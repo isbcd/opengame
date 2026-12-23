@@ -425,6 +425,33 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
       assert.equal(res.isError, undefined, `${tool} should succeed for viewer: ${JSON.stringify(res.structuredContent)}`);
     }
     assert.deepEqual(calls, ['getProject', 'listVersions', 'getProject', 'getProject', 'openPreview:open']);
+
+    // OPEND-8646: opendesign_file_write defaults studio="motion" and synthesizes a deterministic requestId when omitted.
+    const editReqs: Array<Record<string, unknown>> = [];
+    const autoFwDispatcher = new McpToolDispatcher(config, {
+      projects: {
+        async getProject() { return {}; },
+        async createProject() { return {}; },
+        async editProject(_auth, args) { editReqs.push(args); return { id: 'p1', revision: 'b'.repeat(64) }; },
+        async openPreview() { return {}; },
+        async manageProject() { return {}; },
+      },
+    });
+    const editor = makePilotAuth({ role: 'editor' });
+    const fwArgs = {
+      action: 'write',
+      projectId: 'p1',
+      expectedRevision: rev,
+      expectedVersionId: 'v1',
+      files: [{ path: 'index.html', content: '<h1>Motion</h1>' }],
+    };
+    const rA = await autoFwDispatcher.dispatch('opendesign_file_write', fwArgs, { auth: editor, supportsMcpAppsUi: false });
+    const rB = await autoFwDispatcher.dispatch('opendesign_file_write', fwArgs, { auth: editor, supportsMcpAppsUi: false });
+    assert.equal(rA.isError, undefined, JSON.stringify(rA.structuredContent));
+    assert.equal(rB.isError, undefined, JSON.stringify(rB.structuredContent));
+    assert.equal(editReqs.length, 2);
+    assert.match(String(editReqs[0].requestId), /^auto-fw-[0-9a-f]{24}$/);
+    assert.equal(editReqs[0].requestId, editReqs[1].requestId, 'identical retry must synthesize the exact same requestId');
   });
 
   it('T1-07: serves opendesign_catalog(studio="tv") templates & skills and merges TV templates in cross-studio lookup', async () => {
