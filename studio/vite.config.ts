@@ -317,7 +317,7 @@ export default defineConfig({
   plugins: [{
     // A native import lets this optional catalog fail without Vite's page recovery.
     // Emit the compiled module URL, not the raw TypeScript asset returned by ?url.
-    name: 'openmotion-bundled-catalog-url',
+    name: 'bundled-game-catalog-url',
     enforce: 'pre',
     apply: 'build',
     load(id) {

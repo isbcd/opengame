@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { LEGACY_STORAGE_NAMESPACE } from '../shared/product-identity.ts';
 
 const build = new URL('../studio/build/', import.meta.url);
 const origin = 'https://studio.test';
@@ -17,9 +18,9 @@ for (const scenario of ['motion', 'templates', 'game']) {
     try {
       const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 900 } });
       page.setDefaultTimeout(10_000);
-      const runtime = cloud ? '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="guest">' : '';
+      const runtime = cloud ? `<meta name="${LEGACY_STORAGE_NAMESPACE}-runtime" content="cloud-diskless"><meta name="${LEGACY_STORAGE_NAMESPACE}-auth" content="guest">` : '';
       const html = (await readFile(new URL('index.html', build), 'utf8')).replace('<head>',
-        '<head><meta name="cloud-features" content="gameStudio,designStudio">' + runtime + '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script>');
+        '<head><meta name="cloud-features" content="gameStudio,designStudio">' + runtime);
       const blocked = cloud ? /\/integration-.*\.js$/ : /\/gameBundledCatalog-.*\.js$/;
       const requests = [];
       let documents = 0;
@@ -63,7 +64,8 @@ for (const scenario of ['motion', 'templates', 'game']) {
         gate.resolve();
         await page.evaluate(() => {
           history.pushState(null, '', '/agent?templates=1');
-          dispatchEvent(new PopStateEvent('popstate'));
+          history.pushState(null, '', '/agent');
+          history.back();
         });
         await page.getByText('No templates available yet.', { exact: true }).first().waitFor();
         assert.equal(documents, 1);

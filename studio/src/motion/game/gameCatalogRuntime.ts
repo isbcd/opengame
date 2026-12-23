@@ -1,4 +1,4 @@
-import catalogUrl from './gameBundledCatalog.ts?url';
+import { loadBundledCatalog } from './loadBundledCatalog';
 import { normalizeGameCatalog } from './gameCatalogValidation';
 import type { GameTrialRequest } from '../../../../shared/game-trial-request';
 import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
@@ -48,26 +48,7 @@ export function composeBrief({ prompt, genre, style, setting, multiplayer }: Gam
   return [parts.join(', '), prompt.trim()].filter(Boolean).join('. ');
 }
 
-type BundledCatalog = typeof import('./gameBundledCatalog');
-let catalogLoad: Promise<BundledCatalog> | undefined;
-let catalogAttempt = 0;
-
-function loadBundledCatalog(): Promise<BundledCatalog> {
-  // Browsers cache failed module loads by URL. Share an in-flight attempt and
-  // retry once with a fresh URL, leaving the next interaction free to try again.
-  const load = (): Promise<BundledCatalog> => {
-    const url = new URL(catalogUrl, import.meta.url);
-    if (catalogAttempt > 0) url.searchParams.set('retry', String(catalogAttempt));
-    catalogAttempt++;
-    return import(/* @vite-ignore */ url.href);
-  };
-  return catalogLoad ??= load().catch(load).catch(error => {
-    catalogLoad = undefined;
-    throw error;
-  });
-}
-
-export const loadBundledGames = async (): Promise<GameCard[]> => (await loadBundledCatalog()).bundledGames;
+export { loadBundledGames } from './loadBundledCatalog';
 
 // Original browser games shared publicly by their creators. They open on the creator's page and are not
 // copied into OpenMotion; covers are frames from the creators' own posts, credited on each card.
