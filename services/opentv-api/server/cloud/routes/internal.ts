@@ -2184,6 +2184,68 @@ export function internalSuperAgentRoutes(
     throw new Denied(400, 'INVALID_ASPECT_RATIO');
   }
 
+  function normalizeInteractiveCondition(raw: unknown): unknown {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+    const cond = raw as Record<string, unknown>;
+    const rawClauses = Array.isArray(cond.clauses)
+      ? cond.clauses
+      : Array.isArray(cond.conditions)
+        ? cond.conditions
+        : (cond.variableId ?? cond.variable ?? cond.key ?? cond.var)
+          ? [cond]
+          : undefined;
+    if (!rawClauses) return raw;
+    const opAlias: Record<string, string> = {
+      '=': 'eq', '==': 'eq', '===': 'eq', equals: 'eq',
+      '!=': 'neq', '!==': 'neq', ne: 'neq',
+      '>': 'gt', '>=': 'gte', '<': 'lt', '<=': 'lte',
+    };
+    const clauses = rawClauses.map(entry => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+      const c = entry as Record<string, unknown>;
+      const varId = [c.variableId, c.variable, c.key, c.var, c.id].find(
+        v => typeof v === 'string' && v.trim().length > 0,
+      ) as string | undefined;
+      const rawOp = typeof c.op === 'string' ? c.op.trim().toLowerCase()
+        : typeof c.operator === 'string' ? c.operator.trim().toLowerCase() : '';
+      return {
+        ...c,
+        ...(varId ? { variableId: varId.trim() } : {}),
+        ...(rawOp ? { op: opAlias[rawOp] ?? rawOp } : {}),
+      };
+    });
+    const mode = cond.mode === 'any' || cond.mode === 'all' ? cond.mode : 'all';
+    return { mode, clauses };
+  }
+
+  function normalizeInteractiveEffects(raw: unknown): unknown {
+    if (!Array.isArray(raw)) return raw;
+    const opAlias: Record<string, string> = {
+      '=': 'set', assign: 'set',
+      '+': 'add', '+=': 'add', inc: 'add', increment: 'add',
+      '-': 'sub', '-=': 'sub', dec: 'sub', decrement: 'sub',
+      flip: 'toggle', invert: 'toggle',
+    };
+    return raw.map(entry => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+      const e = entry as Record<string, unknown>;
+      const varId = [e.variableId, e.variable, e.key, e.var, e.id].find(
+        v => typeof v === 'string' && v.trim().length > 0,
+      ) as string | undefined;
+      const rawOp = typeof e.op === 'string' ? e.op.trim().toLowerCase()
+        : typeof e.operator === 'string' ? e.operator.trim().toLowerCase()
+          : typeof e.action === 'string' ? e.action.trim().toLowerCase() : '';
+      const mappedOp = opAlias[rawOp] ?? rawOp;
+      const val = e.value ?? e.delta ?? e.amount;
+      return {
+        ...e,
+        ...(varId ? { variableId: varId.trim() } : {}),
+        ...(mappedOp ? { op: mappedOp } : {}),
+        ...(val !== undefined ? { value: val } : {}),
+      };
+    });
+  }
+
   function normalizeInteractiveNode(raw: unknown, index: number): StoryNode {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new Denied(400, 'INVALID_STORY_NODE');
@@ -2249,10 +2311,57 @@ export function internalSuperAgentRoutes(
             id: typeof ch.id === 'string' && ch.id.trim() ? ch.id.trim() : `${nodeId}-choice-${cIdx + 1}`,
             label,
             targetNodeId: targetCandidate ?? null,
+            ...(ch.condition !== undefined ? { condition: normalizeInteractiveCondition(ch.condition) } : {}),
+            ...(ch.effects !== undefined ? { effects: normalizeInteractiveEffects(ch.effects) } : {}),
           };
         })
       : [];
-    const events = Array.isArray(n.events) ? n.events : [];
+    const events = Array.isArray(n.events)
+      ? n.events.map(ev => {
+          if (!ev || typeof ev !== 'object' || Array.isArray(ev)) return ev;
+          const e = ev as Record<string, unknown>;
+          return {
+            ...e,
+            ...(e.effects !== undefined ? { effects: normalizeInteractiveEffects(e.effects) } : {}),
+            ...(Array.isArray(e.branches)
+              ? {
+                  branches: e.branches.map(br => {
+                    if (!br || typeof br !== 'object' || Array.isArray(br)) return br;
+                    const b = br as Record<string, unknown>;
+                    return {
+                      ...b,
+                      ...(b.condition !== undefined ? { condition: normalizeInteractiveCondition(b.condition) } : {}),
+                      ...(b.effects !== undefined ? { effects: normalizeInteractiveEffects(b.effects) } : {}),
+                    };
+                  }),
+                }
+              : {}),
+            ...(e.hotspot && typeof e.hotspot === 'object' && !Array.isArray(e.hotspot)
+              ? {
+                  hotspot: {
+                    ...(e.hotspot as Record<string, unknown>),
+                    ...((e.hotspot as Record<string, unknown>).effects !== undefined
+                      ? { effects: normalizeInteractiveEffects((e.hotspot as Record<string, unknown>).effects) }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(e.qte && typeof e.qte === 'object' && !Array.isArray(e.qte)
+              ? {
+                  qte: {
+                    ...(e.qte as Record<string, unknown>),
+                    ...((e.qte as Record<string, unknown>).successEffects !== undefined
+                      ? { successEffects: normalizeInteractiveEffects((e.qte as Record<string, unknown>).successEffects) }
+                      : {}),
+                    ...((e.qte as Record<string, unknown>).failEffects !== undefined
+                      ? { failEffects: normalizeInteractiveEffects((e.qte as Record<string, unknown>).failEffects) }
+                      : {}),
+                  },
+                }
+              : {}),
+          };
+        })
+      : [];
     const ending =
       n.ending && typeof n.ending === 'object' && !Array.isArray(n.ending)
         ? {

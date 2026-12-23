@@ -398,5 +398,10 @@ describe('Dynamic AMR model capability extraction & parameter adaptation', () =>
     const audStep = steps.find(s => s.nodeId === 'aud-1')!;
     assert.equal(JSON.parse(audStep.body).voice, 'zh_female_xiaohe_uranus_bigtts');
     assert.deepEqual(JSON.parse(audStep.body).parameters, { text: '雨停了' });
+
+    // Fractional durationSec (e.g. 2.5s / 3.5s) is accepted and snapped cleanly in estimate & offline duration fallback
+    const fracEst = prepareMediaEstimateSpec({ model: 'happywan', nodeType: 'video', durationSec: 2.5 });
+    assert.equal(fracEst.amrBody?.duration, 3);
+    assert.equal(resolveCloudVideoDuration(3.5, undefined), 4);
   });
 });

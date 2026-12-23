@@ -462,7 +462,7 @@ export function resolveCloudVideoDuration(
 ): number | undefined {
   if (requestedDuration === undefined) return capabilities?.defaultDuration;
   const published = capabilities?.durations;
-  if (!published?.length) return requestedDuration;
+  if (!published?.length) return Math.max(1, Math.round(requestedDuration));
   if (published.includes(requestedDuration)) return requestedDuration;
   return [...published].sort((a, b) => Math.abs(a - requestedDuration) - Math.abs(b - requestedDuration))[0];
 }
