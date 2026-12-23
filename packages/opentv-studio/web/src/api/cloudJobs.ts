@@ -319,15 +319,28 @@ export function draftTracker(
   };
 }
 
-type Batch = { canvasId: string; expectedRevision: string; batchId: string; nodeId?: string; nodeIds?: string[] };
-type Card = { quoteId: string; baselineCost: string; retakeCap: string };
+export type CloudQuoteBatch = {
+  canvasId: string;
+  expectedRevision: string;
+  batchId: string;
+  nodeId?: string;
+  nodeIds?: string[];
+};
+export type CloudQuoteCard = {
+  quoteId: string;
+  baselineCost: string;
+  retakeCap: string;
+  nodeId?: string;
+  nodeIds?: string[];
+  pricedNodeIds?: string[];
+};
 export async function quoteBatch(
-  request: CloudRequest, project: string, batch: Batch, signal: AbortSignal,
-  approve: (card: Card) => Promise<boolean>,
+  request: CloudRequest, project: string, batch: CloudQuoteBatch, signal: AbortSignal,
+  approve: (card: CloudQuoteCard) => Promise<boolean>,
 ) {
   const path = '/projects/' + encodeURIComponent(project) + '/quote-confirmations';
   const init = { method: 'POST', body: JSON.stringify(batch), signal };
-  const card = await request<Card>(path, init);
+  const card = await request<CloudQuoteCard>(path, init);
   signal.throwIfAborted();
   if (!card.quoteId || !/^\d+$/.test(card.baselineCost) || !/^\d+$/.test(card.retakeCap)) throw new Error('Invalid quote');
   if (!await approve(card)) return;
