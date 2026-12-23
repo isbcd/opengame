@@ -310,7 +310,7 @@ it('does not refresh the old workflow under a new account on a late version conf
   expect(document.body.textContent).not.toContain('Showing the latest version');
 });
 
-it.each([true, false])('reconciles lost history responses after focus (receipt visible: %s)', async confirmed => {
+it.each([true, false])('reconciles lost history responses after tab visibility is restored (receipt visible: %s)', async confirmed => {
   publish('first');
   const shown = structuredClone(run);
   const iterations = shown.steps['product-images'].iterations;
@@ -334,7 +334,7 @@ it.each([true, false])('reconciles lost history responses after focus (receipt v
     await act(async () => button.click());
   };
   await retry('failed');
-  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
   expect(requests).toHaveLength(1);
   await retry('other');
   await retry('failed');
