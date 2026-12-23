@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { access, mkdir, mkdtemp, readlink, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import puppeteer from 'puppeteer-core';
 import { bullMqJobDurationSeconds } from '../../src/observability/metrics.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { sweepStaleRenderTempDirs } from '../../src/workers/render-export.ts';
-import { checkRenderSpace, dedicatedRenderTmp, measureRenderDelivery, scratchPrefix, RENDER_DELAYED, runWithRenderScratch, withRenderScratch } from '../../src/workers/render-scratch.ts';
+import { checkRenderSpace, createRenderRoot, dedicatedRenderTmp, measureRenderDelivery, scratchPrefix, RENDER_DELAYED, runWithRenderScratch, withRenderScratch } from '../../src/workers/render-scratch.ts';
 
 const SILENT_LOGGER = createLogger({ level: 'error', sink: () => {} });
 
@@ -70,7 +72,7 @@ describe('Render worker scratch isolation', () => {
 
 it('reclaims recent crash residue on a dedicated pod volume but protects shared local work', async () => {
   await withRenderScratch(os.tmpdir(), SILENT_LOGGER, async base => {
-    const residue = await Promise.all([scratchPrefix, 'trailer-cover-', 'openmotion-trailer-frames-',
+    const residue = await Promise.all([scratchPrefix, 'om-worker-render-', 'om-render-', 'om-thumb-', 'om-filmstrip-', 'trailer-cover-', 'openmotion-trailer-frames-',
       'opengame-revision-', 'openmotion-game-chrome-'].map(prefix => mkdtemp(path.join(base, prefix))));
     const unrelated = await mkdtemp(path.join(base, 'other-'));
     assert.equal(await sweepStaleRenderTempDirs(base, SILENT_LOGGER), 0);
@@ -87,4 +89,45 @@ it('requires the render deployment tmp emptyDir mount before bypassing the age g
   assert.equal(await dedicatedRenderTmp('render', '/shared', SILENT_LOGGER, async () => mount), false);
   assert.equal(await dedicatedRenderTmp('render', '/tmp', SILENT_LOGGER, async () => mount.replace('empty-dir', 'host-path')), false);
   assert.equal(await dedicatedRenderTmp('render', '/tmp', SILENT_LOGGER, async () => { throw new Error('unavailable'); }), false);
+});
+
+it('keeps Linux Chromium singleton sockets within 90 bytes under the worker temp mount', async () => {
+  await withRenderScratch(os.tmpdir(), SILENT_LOGGER, async dir => {
+    const roots = await Promise.all((['render', 'thumb', 'filmstrip'] as const).map(kind => createRenderRoot(dir, kind)));
+    const temps = [...roots.map(root => path.join(root, 'tmp')), dir, path.join(dir, 'trailer-cover-XXXXXX')];
+    for (const temp of temps) {
+      const socket = path.posix.join('/tmp', path.basename(dir), ...path.relative(dir, temp).split(path.sep),
+        'org.chromium.Chromium.XXXXXX', 'SingletonSocket');
+      assert.ok(Buffer.byteLength(socket) <= 90, socket);
+    }
+  });
+});
+
+const chrome = process.env.HYPERFRAMES_BROWSER_PATH ?? '/usr/bin/google-chrome';
+
+it('starts a real Linux Chrome with the longest nested render TMPDIR', {
+  skip: process.platform !== 'linux' || !existsSync(chrome),
+  timeout: 30_000,
+}, async () => {
+  await withRenderScratch('/tmp', SILENT_LOGGER, async dir => {
+    const root = await createRenderRoot(dir, 'filmstrip');
+    const tmp = path.join(root, 'tmp');
+    const profile = path.join(root, 'profile');
+    await mkdir(tmp);
+    const browser = await puppeteer.launch({
+      executablePath: chrome,
+      userDataDir: profile,
+      env: { PATH: process.env.PATH, HOME: root, TMPDIR: tmp },
+      headless: true,
+      pipe: true,
+      timeout: 20_000,
+    });
+    try {
+      const socket = await readlink(path.join(profile, 'SingletonSocket'));
+      assert.ok(socket.startsWith(tmp + path.sep), socket);
+      assert.ok(Buffer.byteLength(socket) <= 90, socket);
+    } finally {
+      await browser.close();
+    }
+  });
 });
