@@ -6,7 +6,7 @@ import { removeScratch, scratchPrefix } from './render-scratch.ts';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { queuedDeliveryWhere, renewDeliveryClaim } from '../db/queued-delivery.ts';
 import sharp from 'sharp';
 import {
@@ -1248,7 +1248,7 @@ async function verifyContainerHeader(filePath: string, format: string): Promise<
  * 5. Run `verify-export` technical validation on MP4 outputs.
  * 6. Upload MP4 + `render.log` to `exportKey(wid, jobId, name)`, update PG `jobs` checking `claim_token`
  *    (or delete uploaded MP4 and finalize `cancelled` if cancelled mid-flight), publish `om:job:{jobId}`.
- * 7. UNCONDITIONALLY wipe `/tmp/om-render-<jobId>` in `finally`!
+ * 7. Only the owner cleans up `/tmp/om-render-<jobId>` in `finally`.
  */
 export async function processExportRenderJob(
   deps: RenderExportDeps,
@@ -1458,6 +1458,21 @@ export async function processExportRenderJob(
       deps.eventBus.publish(jobChannel(jobId), jobEvent),
       deps.eventBus.publish(projectChannel(workspaceId, projectId), projEvent),
     ]);
+  };
+
+  const finalizeCancellation = async (terminalAt: Date) => {
+    const [cancelled] = await deps.db.update(jobs).set(asUpdate(jobs, {
+      state: 'cancelled', stage: 'cancelled', terminalAt, updatedAt: terminalAt,
+    })).where(and(
+      eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.claimToken, claimToken),
+      eq(jobs.state, 'cancelling'), isNull(jobs.terminalAt), isNull(jobs.deletedAt),
+    )).returning({ id: jobs.id });
+    if (!cancelled) return false;
+    await publishProgress('cancelled', 'cancelled', 0);
+    await emitExportTerminalTelemetry({
+      jobState: 'cancelled', terminalAt, durationMs: Math.max(0, Date.now() - startedMs), technicalCheck: 'unknown',
+    });
+    return true;
   };
 
   const checkpointStage = async (stage: string, progress: number) => {
@@ -1819,31 +1834,7 @@ export async function processExportRenderJob(
       // Job was cancelled while uploading; delete uploaded artifact and transition cleanly to cancelled.
       await deps.storage.deleteObject(outputKey).catch(() => {});
       uploadedOutputKey = null;
-      await deps.db
-        .update(jobs)
-        .set(
-          asUpdate(jobs, {
-            state: 'cancelled',
-            stage: 'cancelled',
-            terminalAt: finishNow,
-            updatedAt: finishNow,
-          }),
-        )
-        .where(
-          and(
-            eq(jobs.id, jobId),
-            eq(jobs.workspaceId, workspaceId),
-            eq(jobs.claimToken, claimToken),
-            eq(jobs.state, 'cancelling'),
-          ),
-        );
-      await publishProgress('cancelled', 'cancelled', 0);
-      await emitExportTerminalTelemetry({
-        jobState: 'cancelled',
-        terminalAt: finishNow,
-        durationMs: Math.max(0, Date.now() - startedMs),
-        technicalCheck: 'unknown',
-      });
+      if (!await finalizeCancellation(finishNow)) return { jobId, skipped: true };
       return { jobId, state: 'cancelled' };
     }
 
@@ -1885,28 +1876,7 @@ export async function processExportRenderJob(
 
       const failNow = new Date();
       if (isCancelled) {
-        try {
-          await deps.db
-            .update(jobs)
-            .set(
-              asUpdate(jobs, {
-                state: 'cancelled',
-                stage: 'cancelled',
-                terminalAt: failNow,
-                updatedAt: failNow,
-              }),
-            )
-            .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.claimToken, claimToken)));
-        } catch {
-          // Best-effort terminal persistence during error handling.
-        }
-        await publishProgress('cancelled', 'cancelled', 0);
-        await emitExportTerminalTelemetry({
-          jobState: 'cancelled',
-          terminalAt: failNow,
-          durationMs: Math.max(0, Date.now() - startedMs),
-          technicalCheck: 'unknown',
-        });
+        await finalizeCancellation(failNow).catch(() => {});
       } else {
         const errorMessage = error instanceof Error ? error.message : 'Export render failed';
         try {
