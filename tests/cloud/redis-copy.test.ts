@@ -5,20 +5,37 @@ import { it } from 'node:test';
 import { Redis } from 'ioredis';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 
-function run(mode: string, from: string, to: string, failure?: string) {
-  const result = spawnSync(process.execPath, ['scripts/redis-copy.mjs', mode], {
-    encoding: 'utf8',
+type Expected = Record<string, string>;
+
+async function identity(client: Redis, side: string): Promise<Expected> {
+  const server = await client.info('server');
+  const version = /^valkey_version:(\d+\.\d+)\./m.exec(server)?.[1];
+  return {
+    [`REDIS_${side}_RUN_ID`]: /^run_id:(\w+)/m.exec(server)![1],
+    [`REDIS_${side}_DB`]: String(client.options.db),
+    [`REDIS_${side}_ENGINE`]: version ? `valkey-${version}` : 'redis-7.4',
+  };
+}
+
+function invoke(args: string[], from: string, to: string, expected: Expected, failure?: string, inject?: string) {
+  const hook = inject ? ['--import', 'data:text/javascript,' + encodeURIComponent(
+    `import { Redis } from '${import.meta.resolve('ioredis')}';\n${inject}`)] : [];
+  const result = spawnSync(process.execPath, [...hook, 'scripts/redis-copy.mjs', ...args], {
+    encoding: 'utf8', timeout: 15000,
     env: { NODE_EXTRA_CA_CERTS: runtimeEnv.source.NODE_EXTRA_CA_CERTS,
-      DEBUG: 'ioredis:*', REDIS_SOURCE_URL: from, REDIS_TARGET_URL: to },
+      DEBUG: inject ? '' : 'ioredis:*', REDIS_SOURCE_URL: from, REDIS_TARGET_URL: to, ...expected },
   });
-  assert.equal(result.status, failure ? 1 : 0);
   assert.equal(result.stderr.trim(), failure ?? '');
+  assert.equal(result.status, failure ? 1 : 0);
+  if (failure) assert.equal(result.stdout, '');
   return result.stdout.trim();
 }
 
-it('rejects invalid settings and arguments without echoing input', () => {
-  assert.equal(run('copy', 'invalid-sensitive-input', '', 'invalid connection settings'), '');
-  assert.equal(run('unexpected-input', '', '', 'expected copy or verify'), '');
+it('rejects invalid settings and unsafe arguments without echoing input', () => {
+  invoke([], 'invalid-sensitive-input', '', {}, 'invalid connection settings');
+  for (const args of [['copy'], ['--write'], ['verify', '--write'], ['copy', '--write', 'extra']]) {
+    invoke(args, '', '', {}, 'expected verify or copy --write');
+  }
 });
 
 // Opt in with two empty disposable loopback databases, Redis 7.4 then Valkey 8.1.
@@ -35,12 +52,65 @@ it('round trips binary values, absolute expirations, stream history and pending 
   const target = new Redis(to);
   t.after(() => { source.disconnect(); target.disconnect(); });
   for (const database of [source, target]) assert.equal(await database.dbsize(), 0);
+  const forward = { ...await identity(source, 'SOURCE'), ...await identity(target, 'TARGET') };
+  const reverse = { ...await identity(target, 'SOURCE'), ...await identity(source, 'TARGET') };
+  const write = ['copy', '--write'];
+  const run = (mode: string, left: string, right: string, failure?: string) =>
+    invoke(mode === 'copy' ? write : [mode], left, right, left === from ? forward : reverse, failure);
+  const mismatch = 'endpoint identity mismatch or missing expectations';
+  invoke(write, from, to, {}, mismatch);
+  for (const field of Object.keys(forward)) {
+    invoke(write, from, to, { ...forward, [field]: 'wrong' }, mismatch);
+  }
+  invoke(write, to, from, forward, mismatch);
+  const other = new URL(from);
+  const db = source.options.db === 0 ? '1' : '0';
+  other.pathname = '/' + db;
+  invoke(write, from, other.href, { ...forward, ...await identity(source, 'TARGET'), REDIS_TARGET_DB: db },
+    'endpoints must be distinct instances');
+  assert.equal(await target.dbsize(), 0);
+  assert.equal(JSON.parse(invoke([], from, to, {})).verified, 0);
   const prefix = randomUUID();
   const keys = Array.from({ length: 9 }, (_, i) => Buffer.concat([Buffer.from(prefix), Buffer.from([0, 255, i])]));
   const [str, hash, list, set, zset, stream, empty, extra, expiring] = keys;
   const a = Buffer.from([0, 255]), b = Buffer.from([0, 254]);
   const deadline = Date.now() + 600_000;
   try {
+    await source.set(str, a);
+    invoke([], from, to, {}, 'key sets differ');
+    assert.equal(await target.dbsize(), 0);
+    for (const side of ['SOURCE', 'TARGET']) {
+      // Write the same bytes after the last read. Repeated scans cannot detect this.
+      const inject = (last: number) => `
+        const original = Redis.prototype.pexpiretime;
+        let reads = 0;
+        Redis.prototype.pexpiretime = async function (key) {
+          const result = await original.call(this, key);
+          if (++reads === ${last}) {
+            const writer = new Redis(process.env.REDIS_${side}_URL);
+            const value = await writer.getBuffer(key);
+            await writer.set(key, value);
+            writer.disconnect();
+          }
+          return result;
+        };`;
+      const unexpected = 'unexpected activity during transfer or verification';
+      invoke(write, from, to, forward, unexpected, inject(3));
+      invoke([], from, to, {}, unexpected, inject(2));
+      await target.del(str);
+    }
+    await source.set(extra, b);
+    invoke(write, from, to, forward, 'Redis operation failed', `
+      const watch = Redis.prototype.watch;
+      let count = 0;
+      Redis.prototype.watch = async function (key) {
+        if (++count === 2) throw new Error('private test marker');
+        return watch.call(this, key);
+      };`);
+    assert.equal(await source.dbsize(), 2);
+    assert.equal(await target.dbsize(), 1);
+    run('copy', from, to, 'target must be empty');
+    await Promise.all([source.del(str, extra), target.del(str, extra)]);
     await source.hset(expiring, a, b);
     await source.call('HPEXPIRE', expiring, 600_000, 'FIELDS', 1, a);
     run('copy', from, to, 'hash field expiry or concurrent change');

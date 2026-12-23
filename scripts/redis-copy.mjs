@@ -1,7 +1,10 @@
 // Offline, single logical database only. Stop all writers on both sides before either command.
 // Set REDIS_SOURCE_URL and REDIS_TARGET_URL in the environment, then run
-// node scripts/redis-copy.mjs copy  (empty target only, includes verification)
-// node scripts/redis-copy.mjs verify  (read-only, also usable with read-only ACLs)
+// node scripts/redis-copy.mjs copy --write  (empty target only, includes verification)
+// Supply independent REDIS_SOURCE_{RUN_ID,DB,ENGINE} and REDIS_TARGET_{RUN_ID,DB,ENGINE}
+// expectations for writes. Use the approved INFO server run_id, DB number and engine
+// (redis-7.4, valkey-8.1 or valkey-8.2). Never derive approval from the supplied URLs.
+// node scripts/redis-copy.mjs verify  (default, read-only)
 // After any failure discard the partial target and retry into a fresh empty database.
 // Memory scales with the key names and largest individual value. No server configuration,
 // ACLs, subscriptions, or consumer activity clocks are transferred.
@@ -39,7 +42,7 @@ function connect(raw) {
   return client;
 }
 
-async function open(client) {
+async function open(client, side, writing) {
   await client.connect();
   // ioredis reports failed initial SELECT through an error event and can stay on DB 0.
   if (client.options.db) await client.select(client.options.db);
@@ -47,11 +50,51 @@ async function open(client) {
   const valkey = /^valkey_version:(\d+\.\d+)\./m.exec(info);
   requireCondition(valkey ? ['8.1', '8.2'].includes(valkey[1]) : /^redis_version:7\.4\./m.test(info),
     'unsupported engine version');
+  const runId = /^run_id:([a-f0-9]{40})\r?$/m.exec(info)?.[1];
+  const engine = valkey ? `valkey-${valkey[1]}` : 'redis-7.4';
+  const db = /(?:^| )db=(\d+)(?: |$)/.exec(await client.call('CLIENT', 'INFO'))?.[1];
+  requireCondition(runId && db === String(client.options.db), 'cannot confirm connection identity');
+  const expected = key => runtimeEnv.source[`REDIS_${side}_${key}`];
+  if (writing || ['RUN_ID', 'DB', 'ENGINE'].some(key => expected(key) !== undefined)) {
+    requireCondition(expected('RUN_ID') === runId && expected('DB') === db && expected('ENGINE') === engine,
+      'endpoint identity mismatch or missing expectations');
+  }
   // Probe both directions. A provider may backport field expiration independently of its version.
   const [readExpiry, setExpiry] = await client.call('COMMAND', 'INFO', 'HPEXPIRETIME', 'HPEXPIRE');
   requireCondition(readExpiry || (valkey && readExpiry === null && setExpiry === null),
     'cannot inspect hash field expiration');
-  return { client, fieldTtl: Boolean(readExpiry) };
+  return { client, runId, fieldTtl: Boolean(readExpiry), writes: new Map() };
+}
+
+// Conservative, instance-wide tripwire, not a snapshot or write barrier. Ignore only
+// known reads and connection/transaction bookkeeping. Count actual EXEC subcommands.
+// Unknown traffic (even another DB) can abort a run. A stats reset, replication or a
+// write after the last sample cannot be ruled out. Fence writers through cutover.
+const ignored = new Set([
+  'info', 'ping', 'auth', 'hello', 'select', 'client|info', 'client|setinfo', 'client|setname',
+  'command|info', 'replconf', 'dbsize', 'scan', 'exists', 'watch', 'multi', 'exec', 'time',
+  'type', 'get', 'lrange', 'smembers', 'zrange', 'hkeys', 'hmget', 'hpexpiretime', 'xinfo|stream', 'pexpiretime',
+]);
+
+async function sample({ client, runId }) {
+  const info = await client.call('INFO', 'server', 'replication', 'stats', 'commandstats');
+  const evicted = /^evicted_keys:(\d+)\r?$/m.exec(info)?.[1];
+  const calls = new Map();
+  for (const [, name, count] of info.matchAll(/^cmdstat_([^:]+):calls=(\d+),/gm)) {
+    if (!ignored.has(name)) calls.set(name, BigInt(count));
+  }
+  requireCondition(/^run_id:([a-f0-9]{40})\r?$/m.exec(info)?.[1] === runId &&
+    /^role:master\r?$/m.test(info) && /^cmdstat_info:calls=\d+,/m.test(info) && evicted !== undefined,
+    'cannot confirm primary or command counters');
+  return { calls, evicted };
+}
+
+async function checkWrites(db, before) {
+  const after = await sample(db);
+  for (const [name, count] of db.writes) {
+    before.calls.set(name, (before.calls.get(name) ?? 0n) + count);
+  }
+  requireCondition(isDeepStrictEqual(before, after), 'unexpected activity during transfer or verification');
 }
 
 async function keys({ client }) {
@@ -131,7 +174,7 @@ async function read(db, key) {
   return expires === '-2' ? null : { type, expires, data };
 }
 
-function writeStream(tx, key, data) {
+function writeStream(add, key, data) {
   // A deleted entry can still be pending. Recreate it until XCLAIM has restored its owner.
   const entries = new Map(data.entries.map(([id, args]) => [id.toString(), args]));
   const missing = new Set();
@@ -147,20 +190,20 @@ function writeStream(tx, key, data) {
     const [bm, bs] = b.split('-').map(BigInt);
     return Number(am - bm || as - bs);
   });
-  for (const id of ids) tx.xadd(key, id, ...entries.get(id));
+  for (const id of ids) add('xadd', key, id, ...entries.get(id));
   if (!ids.length) {
-    tx.xgroup('CREATE', key, 'temporary', '0', 'MKSTREAM');
-    tx.xgroup('DESTROY', key, 'temporary');
+    add('xgroup', 'CREATE', key, 'temporary', '0', 'MKSTREAM');
+    add('xgroup', 'DESTROY', key, 'temporary');
   }
   for (const group of data.groups) {
-    tx.xgroup('CREATE', key, group.name, group.last, 'ENTRIESREAD', group.read ?? -1);
-    for (const name of group.consumers) tx.xgroup('CREATECONSUMER', key, group.name, name);
+    add('xgroup', 'CREATE', key, group.name, group.last, 'ENTRIESREAD', group.read ?? -1);
+    for (const name of group.consumers) add('xgroup', 'CREATECONSUMER', key, group.name, name);
     for (const [id, owner, time, deliveries] of group.pending) {
-      tx.xclaim(key, group.name, owner, 0, id, 'TIME', time, 'RETRYCOUNT', deliveries, 'FORCE', 'JUSTID');
+      add('xclaim', key, group.name, owner, 0, id, 'TIME', time, 'RETRYCOUNT', deliveries, 'FORCE', 'JUSTID');
     }
   }
-  for (const id of missing) tx.xdel(key, id);
-  tx.xsetid(key, data.last, 'ENTRIESADDED', data.added, 'MAXDELETEDID', data.deleted);
+  for (const id of missing) add('xdel', key, id);
+  add('xsetid', key, data.last, 'ENTRIESADDED', data.added, 'MAXDELETEDID', data.deleted);
 }
 
 async function waitForDeliveryClock(client, groups) {
@@ -176,13 +219,18 @@ async function waitForDeliveryClock(client, groups) {
   if (ahead > 0) await delay(ahead + 1);
 }
 
-async function write({ client }, key, { type, data, expires }) {
+async function write({ client, writes }, key, { type, data, expires }) {
   if (type === 'stream') await waitForDeliveryClock(client, data.groups);
   await client.watch(key);
   requireCondition(String(await client.exists(key)) === '0', 'target changed during copy');
   const tx = client.multi();
-  if (type === 'stream') writeStream(tx, key, data);
-  else if (type === 'string') tx.set(key, data);
+  const add = (command, ...args) => {
+    const name = command === 'xgroup' ? `xgroup|${args[0].toLowerCase()}` : command;
+    writes.set(name, (writes.get(name) ?? 0n) + 1n);
+    tx[command](...args);
+  };
+  if (type === 'stream') writeStream(add, key, data);
+  else if (type === 'string') add('set', key, data);
   else {
     const command = { hash: 'hset', list: 'rpush', set: 'sadd', zset: 'zadd' }[type];
     for (let i = 0; i < data.length; i += 512) {
@@ -190,10 +238,10 @@ async function write({ client }, key, { type, data, expires }) {
       if (type === 'zset') {
         for (let j = 0; j < args.length; j += 2) [args[j], args[j + 1]] = [args[j + 1], args[j]];
       }
-      tx[command](key, ...args);
+      add(command, key, ...args);
     }
   }
-  if (expires !== '-1') tx.pexpireat(key, expires);
+  if (expires !== '-1') add('pexpireat', key, expires);
   const results = await tx.exec();
   requireCondition(results?.length && results.every(([error]) => !error), 'target transaction failed');
 }
@@ -216,28 +264,34 @@ async function verify(source, target) {
     counts[left.type] = (counts[left.type] ?? 0) + 1;
     total++;
   }
-  console.log(JSON.stringify({ verified: total, counts }));
+  return { verified: total, counts };
 }
 
-async function run(mode) {
-  requireCondition(process.argv.length === 3 && ['copy', 'verify'].includes(mode), 'expected copy or verify');
+async function run([mode = 'verify', flag, ...extra]) {
+  const writing = mode === 'copy' && flag === '--write';
+  requireCondition(!extra.length && (writing || (mode === 'verify' && flag === undefined)),
+    'expected verify or copy --write');
   const from = connect(runtimeEnv.source.REDIS_SOURCE_URL);
   const to = connect(runtimeEnv.source.REDIS_TARGET_URL);
   try {
-    const source = await open(from);
-    const target = await open(to);
-    if (mode === 'copy') {
+    const source = await open(from, 'SOURCE', writing);
+    const target = await open(to, 'TARGET', writing);
+    requireCondition(source.runId !== target.runId, 'endpoints must be distinct instances');
+    const [startSource, startTarget] = await Promise.all([sample(source), sample(target)]);
+    let copied = 0;
+    if (writing) {
       requireCondition(String(await to.dbsize()) === '0', 'target must be empty');
-      let copied = 0;
       for (const key of (await keys(source)).values()) {
         const record = await read(source, key);
         if (!record) continue;
         await write(target, key, record);
         copied++;
       }
-      console.log(JSON.stringify({ copied }));
     }
-    await verify(source, target);
+    const report = await verify(source, target);
+    await Promise.all([checkWrites(source, startSource), checkWrites(target, startTarget)]);
+    if (writing) console.log(JSON.stringify({ copied }));
+    console.log(JSON.stringify(report));
   } finally {
     from.disconnect();
     to.disconnect();
@@ -245,7 +299,7 @@ async function run(mode) {
 }
 
 try {
-  await run(process.argv[2]);
+  await run(process.argv.slice(2));
 } catch (error) {
   console.error(error instanceof Stop ? error.message : 'Redis operation failed');
   process.exitCode = 1;
