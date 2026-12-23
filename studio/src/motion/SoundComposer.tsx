@@ -1,4 +1,5 @@
-import { reportMediaError, useMediaSubmission, AcceptedChatOutsideScope, type MediaSubmission } from './useMediaSubmission';
+import { reportMediaError, AcceptedChatOutsideScope } from './useMediaSubmission';
+import { useMediaBatch, type MediaBatch, type MediaTrigger } from './useMediaBatch';
 import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -275,12 +276,11 @@ export function SoundComposer({
   const cjkLocale = locale === 'zh-CN' || locale === 'ja';
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
-
-  const captureMedia = useMediaSubmission();
-  const submitRef = useRef<(autoRetry?: MediaSubmission) => Promise<void>>(async () => {});
-  const submit = async (autoRetry?: MediaSubmission) => {
+  const { captureMedia, press, toast } = useMediaBatch(account, [active, effectiveTab, selected?.id, activeCapability?.id, draft.prompt, draft.references, parameters, capabilityOptions]);
+  const submitRef = useRef<(autoRetry?: MediaBatch) => Promise<void>>(async () => {});
+  const submit = async (autoRetry?: MediaBatch, event?: MediaTrigger) => {
     if (!selected || accountNotIncluded || !promptReady || promptTooLong || !referencesReady || busy) return;
-    const media = autoRetry ?? captureMedia();
+    const media = autoRetry ?? captureMedia(event);
     setBusy(true);
     const studioContext = { studio: studio.destination.studio.id, scene: effectiveTab, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) };
     try {
@@ -320,7 +320,7 @@ export function SoundComposer({
       }
       tracking.reportAssetGenerationSubmit('audio', 'success', draft.references.length, false, studioContext);
     } catch (error) {
-      if (error instanceof AcceptedChatOutsideScope) return;
+      if (error instanceof AcceptedChatOutsideScope || !media.reportable(error)) return;
       tracking.reportAssetGenerationSubmit('audio', 'failure', draft.references.length, false, studioContext);
       if (autoRetry) throw error;
       const gate = handleMonetizationGateError(
@@ -340,7 +340,6 @@ export function SoundComposer({
     }
   };
   submitRef.current = submit;
-
   const soundDraftKey = studio.draftKey ?? `sound/${effectiveTab}`;
   useEffect(() => {
     if (!active || cloudGuestSubmit || cloudFreeUpgradeSubmit || !canSubmit || !selected) return;
@@ -404,10 +403,10 @@ export function SoundComposer({
     };
   }, [soundDraftKey]);
 
-  const submitOrSignIn = async () => {
+  const submitOrSignIn = async (event: MediaTrigger) => {
     if (!cloudGuestSubmit) {
       if (cloudFreeUpgradeSubmit) openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
-      else await submit();
+      else await submit(undefined, event);
       return;
     }
     if (signInInFlightRef.current || busy) return;
@@ -523,6 +522,7 @@ export function SoundComposer({
       data-scene={effectiveTab}
       aria-label={t('Audio generator')}
     >
+      {toast}
       <div className="om-sound-composer-scroll">
         {maxReferences > 0 && (
           <section className="om-sound-block" aria-label={t('Source media')}>
@@ -641,7 +641,7 @@ export function SoundComposer({
             onKeyDown={event => {
               if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && canSubmit) {
                 event.preventDefault();
-                void submitOrSignIn();
+                void submitOrSignIn(event);
               }
             }}
           />
@@ -989,7 +989,7 @@ export function SoundComposer({
           className="om-button om-creation-submit-button"
           data-primary
           disabled={!canSubmit}
-          onClick={() => void submitOrSignIn()}
+          {...press} onClick={event => void submitOrSignIn(event)}
         >
           <RemixIcon
             name={busy ? 'loader-4-line' : 'sparkling-fill'}

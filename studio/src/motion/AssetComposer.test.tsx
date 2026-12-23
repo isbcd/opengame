@@ -20,7 +20,7 @@ import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '.
 import type { Model, ProviderState } from '../../../shared/gateway';
 import { defaultCapabilities, type CapabilityDefinition } from '../../../shared/capability-registry';
 const { generate, loadGateway, gatewayRequest, chrome, translate } = vi.hoisted(() => ({
-  generate: vi.fn(), loadGateway: vi.fn(), gatewayRequest: vi.fn(), translate: vi.fn((text: string, _values?: Record<string, unknown>) => text),
+  generate: vi.fn(), loadGateway: vi.fn(), gatewayRequest: vi.fn(), translate: vi.fn((text: string, values?: Record<string, unknown>) => text.replace('{account}', String(values?.account))),
   chrome: { openModelSettings: vi.fn(), openProviderSettings: vi.fn(), openAccountSettings: vi.fn(), openSubscriptionSettings: vi.fn() },
 }));
 vi.mock('./tracking', async importOriginal => ({ ...await importOriginal<typeof import('./tracking')>(), trackMotion: vi.fn(async () => 'queued') }));

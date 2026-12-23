@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { registerMusicScreenTests } from './fixtures/mediaScreen.test-utils';
 import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -411,18 +412,7 @@ describe('SoundStudioWorkspace', () => {
     };
   }
 
-  it('binds audio generation to the click and keeps the draft through a workspace conflict', async () => {
-    const submission = { binding: { owner: { user: 'first', workspace: 'shared' } } };
-    const { getDraft, onCreated } = await renderSound(makeStudio('music'), { initialPrompt: 'piano' });
-    const capture = vi.spyOn(await import('./chatOwner'), 'captureChatSubmission').mockReturnValue(submission);
-    assetRequestMock.mockRejectedValueOnce(Object.assign(new Error('Conflict'), { status: 409, code: 'DRAFT_WORKSPACE_MISMATCH',
-      current: { user: 'first', workspace: 'other', label: 'First' } }));
-    await act(async () => host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
-    expect(capture).toHaveBeenCalledOnce();
-    expect(assetRequestMock.mock.calls.at(-1)?.[1]).toBe(submission);
-    expect(getDraft().prompt).toBe('piano');
-    expect(onCreated).not.toHaveBeenCalled();
-  });
+  registerMusicScreenTests(() => host, assetRequestMock, initialPrompt => renderSound(makeStudio('music'), { initialPrompt, locale: 'en' }));
 
   it('binds the standalone audio retry before handing it to the recovery callback', async () => {
     const failed: GenerationJob = {

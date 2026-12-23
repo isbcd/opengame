@@ -14,15 +14,16 @@ interface StudioToastProps {
   /** Plays the exit animation when true (owner removes the node after ~160ms). */
   leaving?: boolean;
   onDismiss?: () => void;
+  dismissible?: boolean;
   singleLine?: boolean;
   status?: string;
 }
 
-export function StudioToast({ message, tone, presentation, leaving, onDismiss, singleLine, status, action, pending }: StudioToastProps) {
+export function StudioToast({ message, tone, presentation, leaving, onDismiss, dismissible, singleLine, status, action, pending }: StudioToastProps) {
   const { t } = useI18n();
   const isError = tone === "error";
-  const actions = action && <>
-    <Button variant="plain" type="button" className="hf-toast-action" disabled={pending || leaving} aria-busy={pending} onClick={() => void action.onClick()}><RemixIcon name="arrow-go-back-line" size={14} />{action.label}</Button>
+  const actions = (action || dismissible) && <>
+    {action && <Button variant="plain" type="button" className="hf-toast-action" disabled={pending || leaving} aria-busy={pending} onClick={() => void action.onClick()}><RemixIcon name="arrow-go-back-line" size={14} />{action.label}</Button>}
     {onDismiss && <IconButton variant="plain" type="button" className="hf-toast-action" disabled={pending || leaving} aria-label={t('Dismiss notification')} onClick={onDismiss} icon={<RemixIcon name="close-line" size={14} />} />}
   </>;
   const icon = (

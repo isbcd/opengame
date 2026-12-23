@@ -82,10 +82,8 @@ const LazyStudioCommunityShowcase = lazy(() => Promise.all([
 export type LibraryAssetTab = AssetKind | 'games';
 
 export function AssetsPage({ active, hasProject = false, studio, routeId, routeVersion, onAssetRoute, backLabel, onBackToSource, requestedTab, onOpenBrandKit }: { routeId?: string | null; routeVersion?: string | null; onAssetRoute?: (id: string | null, version: string | null) => void; backLabel?: string; onBackToSource?: () => void; active: boolean; hasProject?: boolean; studio?: StudioCreation; requestedTab?: { kind: LibraryAssetTab; epoch: number } | null; onOpenBrandKit?: (kitId?: string | null) => void }) {
-  const { t } = useI18n(), toast = useMediaToast();
-  const { onError, onInfo } = toast;
-  const cloudWeb = useCloudWebMode();
-  const knownCloudGuest = useIsKnownCloudGuest();
+  const { t } = useI18n(), toast = useMediaToast(), { onError, onInfo, clearConflict } = toast;
+  const cloudWeb = useCloudWebMode(), knownCloudGuest = useIsKnownCloudGuest();
   const { account } = useAccountSummary({ eager: active && !studio });
   const chrome = useOptionalWorkspaceChrome();
   const [promptAppliedToken, setPromptAppliedToken] = useState(0);
@@ -95,6 +93,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const initialLibraryDraft = !studio && cloudWeb ? readPersistedStudioDrafts<AssetDraft>()['assets/create'] : undefined;
   const [kind, setKind] = useState<AssetKind>(studio?.destination.scene.modality ?? 'all'), [revision, setRevision] = useState(0), [creating, setCreating] = useState(() => Boolean((studio && !studio.openCreate) || initialLibraryDraft)), [picking, setPicking] = useState(false), [pickerMulti, setPickerMulti] = useState(false), [pickerRole, setPickerRole] = useState<AssetReferenceRole | undefined>(undefined), [uploading, setUploading] = useState(false), [selected, setSelected] = useState<LibraryAsset>(), [versionId, setVersionId] = useState(''), [jobs, setJobs] = useState<GenerationJob[]>(() => initialHistory?.jobs ?? []), [sessionJobIds, setSessionJobIds] = useState<string[]>([]), [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set());
   const [draft, setDraft] = useState<AssetDraft>(() => studio?.initialDraft ?? initialLibraryDraft ?? { modality: studio?.destination.scene.modality ?? 'image', prompt: '', references: [] });
+  useEffect(clearConflict, [clearConflict, draft.prompt, draft.batchCount, draft.references]);
   const libraryDraftUntouchedRef = useRef(true);
   libraryDraftUntouchedRef.current = !creating && !draft.prompt.trim() && draft.references.length === 0 && !draft.target && !draft.parameters && !(draft.batchCount && draft.batchCount > 1);
   const restoredLibraryDraftRef = useRef(Boolean(initialLibraryDraft));
@@ -526,6 +525,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const retrySave = (job: GenerationJob) => recoverJob(job, 'retry_save');
   const resumeJob = (job: GenerationJob) => recoverJob(job, 'resume');
   const registerGeneratedJob = (job: GenerationJob, { announce = true } = {}) => {
+    clearConflict();
     knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
     setSessionJobIds(prev => prev.includes(job.id) ? prev : [...prev, job.id]);
     setDismissedJobIds(prev => { if (!prev.has(job.id)) return prev; const next = new Set(prev); next.delete(job.id); return next; });
@@ -1222,7 +1222,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         onResumeJob={resumeJob}
         onViewJob={viewJob}
         onCreated={job => {
-          knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
+          clearConflict(); knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
           refresh();
         }}
         onError={onError}

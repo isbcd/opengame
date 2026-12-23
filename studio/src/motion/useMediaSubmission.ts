@@ -2,7 +2,7 @@ import { chatHeaders, submissionConflict, type ChatSubmission } from '../../../s
 import { useI18n } from '../i18n/I18n';
 import { useCallback, useRef } from 'react';
 import { useToast } from '../hooks/useToast';
-import { MediaNotice, mediaConflict, submitMediaBatch, type PendingBatch } from './mediaBatch';
+import { MediaNotice, mediaConflict } from './mediaBatch';
 import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
 import { assetRequest } from './assetClient';
 import { generateAsset, type GenerateInput, type GenerationJob } from './gatewayClient';
@@ -20,17 +20,20 @@ export function reportMediaError(report: (message: string, presentation?: 'feedb
 export function useMediaToast() {
   const { toasts, showToast, dismissToast } = useToast();
   const conflictToast = useRef<number | undefined>(undefined);
+  const clearConflict = useCallback(() => {
+    if (conflictToast.current !== undefined) dismissToast(conflictToast.current);
+    conflictToast.current = undefined;
+  }, [dismissToast]);
   const onError = useCallback((message: string, presentation?: 'feedback') => {
-    if (presentation && conflictToast.current !== undefined) dismissToast(conflictToast.current);
+    if (presentation) clearConflict();
     const id = showToast(message, 'error', presentation);
     if (presentation) conflictToast.current = id;
-  }, [showToast, dismissToast]);
+  }, [showToast, clearConflict]);
   const onInfo = useCallback((message: string) => showToast(message, 'info'), [showToast]);
-  return { toasts, showToast, dismissToast, onError, onInfo };
+  return { toasts, showToast, dismissToast, onError, onInfo, clearConflict };
 }
 
 export function useMediaSubmission() {
-  const pending = useRef<PendingBatch | null>(null);
   const recoveries = useRef(new Map<string, ChatSubmission>());
   const capture = useStudioSubmission();
   const { t } = useI18n();
@@ -60,8 +63,6 @@ export function useMediaSubmission() {
     return {
       current, prepare, assertCurrent,
       model: (input: GenerateInput) => generateAsset(input, { submission, prepare, assertCurrent }).catch(fail),
-      batch: (input: Record<string, unknown>, count: number, onStart?: (ids: string[]) => void) =>
-        submitMediaBatch(pending, submission, t, input, count, onStart),
       asset: (args: Record<string, unknown>) => {
         type Result = { job: GenerationJob };
         const request = submission ? assetRequest<Result>(args, submission) : assetRequest<Result>(args);

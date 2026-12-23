@@ -6,6 +6,7 @@ import { recordBrowserDiagnostic } from "../motion/diagnostics";
 
 interface ToastItem extends AppToast {
   id: number;
+  dismissible?: boolean;
   pending?: boolean;
   /** True while the exit animation plays, just before removal. */
   leaving?: boolean;
