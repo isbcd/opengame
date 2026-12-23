@@ -18,10 +18,10 @@ export type AuthPopupOutcome =
   | { readonly kind: 'timeout' };
 
 export interface OpenAuthPopupOptions {
-  /** Cancel only this caller's attempt, without affecting a replacement popup. */
   /** Reserve the window in the click, then navigate after the provider returns its authorization URL. */
   readonly prepareUrl?: () => Promise<string>;
   readonly requireWindowSource?: boolean;
+  /** Cancel only this caller's attempt, without affecting a replacement popup. */
   readonly signal?: AbortSignal;
   /** Optional caller-supplied attempt correlation id (auto-generated when omitted). */
   readonly attemptId?: string;

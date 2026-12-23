@@ -885,10 +885,18 @@ it('keeps the hosted window sessionless and only lets the same account complete 
     const response = await app.request('/auth/session', { headers: { ...(merged && gateway), cookie, 'x-studio-popup-id': id } });
     return response.json() as Promise<{ authenticated: boolean; popupReady?: boolean }>;
   };
+  for (const [error, status] of [['login_required', 'error'], ['access_denied', 'cancelled']] as const) {
+    const popup = await authorizeLogin('/auth/login?popup=1&prompt=none&popup_id=studio_cancel');
+    const response = await app.request('/auth/callback?error=' + error + '&state=' + encodeURIComponent(popup.state), {
+      headers: { ...gateway, cookie: cookiePair(popup.res, 'om_oidc_tx=') },
+    });
+    assert.ok((await response.text()).includes('status: "' + status + '"'));
+    assert.equal(harness.store.sessions.size, 0);
+  }
   for (const scenario of ['match', 'switched', 'signed-out']) {
     const id = 'studio_' + scenario;
     selectSubject('first');
-    const interactive = await authorizeLogin('/auth/login?popup=1&prompt=login&popup_id=' + id);
+    const interactive = await authorizeLogin('/auth/login?popup=1&prompt=none&popup_id=' + id);
     const intent = cookiePair(interactive.res, 'om_oidc_intent=');
     assert.equal(interactive.authorize.searchParams.get('redirect_uri'), site + '/studio/auth/callback');
     const response = await complete(interactive.state, intent + '; ' + cookiePair(interactive.res, 'om_oidc_tx='));

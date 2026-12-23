@@ -1,3 +1,4 @@
+import { interruptsSignIn } from './accountStorage';
 import { safeLocalStorage } from './safeStorage';
 
 /** The document sets this once. Provider responses, query parameters and drafts never select the API. */
@@ -53,8 +54,7 @@ export function claimHostedPopup(cancel: () => void, signal: AbortSignal) {
   cancelLocal = cancel;
   const current = () => !signal.aborted && storageArea.getItem(key) === marker && Number(marker.split(':')[0]) > Date.now();
   const storage = (event: StorageEvent) => {
-    if (!current() || (event.newValue && (event.key === 'om_od_silent_signin_opt_out' ||
-        event.key === 'ogsd.logoutPending.v1' || (event.key === 'om:account-switch-pending' && event.newValue.includes('"via":"switch"'))))) cancel();
+    if (!current() || interruptsSignIn(event)) cancel();
   };
   window.addEventListener('storage', storage);
   window.addEventListener('pagehide', cancel);

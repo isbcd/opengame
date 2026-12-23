@@ -936,8 +936,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           clearAttemptCookies(headers);
         }
         if (verified && popup) {
+          const needsInteraction = oauthError.endsWith('_required') && hostedPopup(deps, canonicalAppOrigin, cookies).accepts(popupAttemptId);
           return renderAuthPopupCallbackResponse({
-            status: 'cancelled',
+            status: needsInteraction ? 'error' : 'cancelled',
             switchScript: clearSwitch,
             attemptId: popupAttemptId,
             targetOrigin: canonicalAppOrigin,
