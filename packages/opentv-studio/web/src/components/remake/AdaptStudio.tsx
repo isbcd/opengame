@@ -59,12 +59,7 @@ import { useI18n } from '../../store/useI18n';
 import { isApiMounted } from '../../api/transport';
 import { useLinkPreview } from './useLinkPreview';
 import { classifyVideoLink, storyLimits, validateVideo } from './adapt-input';
-import {
-  cacheRemakePlatformImport,
-  getCachedRemakePlatformImport,
-  resolveRemakeCapabilitiesState,
-  type RemakeCapabilityResolution,
-} from './remakeCapabilities';
+import { useRemakeCapabilities } from './useRemakeCapabilities';
 import { agentDraftScope, homeDraftKey, useAppStore } from '../../store/useAppStore';
 import { clearSourceDraft, sourceDraftStore, type SourceTab } from './source-draft';
 import { ConfirmDialog } from '../common/ConfirmDialog';
@@ -1136,35 +1131,7 @@ export function AdaptStudio() {
 
   const scrape = cloudEnabled('YtDlpScrape');
   const scope = cloudScope();
-  const cloudGeneration = scope?.generation ?? null;
-  const [capabilitiesResolution, setCapabilitiesResolution] = useState<RemakeCapabilityResolution | null>(
-    () => getCachedRemakePlatformImport(cloudGeneration),
-  );
-  useEffect(() => {
-    if (cloudGeneration === null || scrape) return;
-    const cached = getCachedRemakePlatformImport(cloudGeneration);
-    if (cached) {
-      setCapabilitiesResolution(cached);
-      return;
-    }
-    const controller = new AbortController();
-    void remakeApi.platformImport(controller.signal).then(result => {
-      if (!controller.signal.aborted) {
-        setCapabilitiesResolution(cacheRemakePlatformImport(cloudGeneration, result.platformImport === true));
-      }
-    }).catch(() => {
-      if (!controller.signal.aborted) {
-        // Older cloud deployments or transient errors settle cleanly without caching transient failure.
-        setCapabilitiesResolution({ generation: cloudGeneration, platformImport: false });
-      }
-    });
-    return () => controller.abort();
-  }, [cloudGeneration, scrape]);
-  const capabilityState = resolveRemakeCapabilitiesState({
-    scrape,
-    cloudGeneration,
-    resolved: capabilitiesResolution,
-  });
+  const capabilityState = useRemakeCapabilities(scrape);
   const capabilitiesLoading = capabilityState.loading;
   const platform = capabilityState.platform;
   const mode = capabilityState.validationMode;

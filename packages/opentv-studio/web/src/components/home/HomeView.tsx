@@ -1,6 +1,7 @@
 import { ComposerSources } from './ComposerSources';
 import { adaptationInput, detectReference, isScript } from './homeAdapt';
 import { validateVideo } from '../remake/adapt-input';
+import { useRemakeCapabilities } from '../remake/useRemakeCapabilities';
 import { useLinkPreview } from '../remake/useLinkPreview';
 import { isApiMounted } from '../../api/transport';
 import { remakeApi, remakeErrorMessage } from '../../api/remake';
@@ -164,14 +165,16 @@ export function HomeView() {
   const canAdapt = !isCloud() || cloudEnabled('AdaptStudio');
   const [adaptChoice, setAdaptChoice] = useState<{ scope: string; enabled: boolean }>();
   const [analyzing, setAnalyzing] = useState(false);
-  const reference = detectReference(prompt, stagedFiles.map(item => item.file));
+  const scrape = cloudEnabled('YtDlpScrape');
+  const capabilities = useRemakeCapabilities(scrape, canAdapt && /https?:\/\//i.test(prompt));
+  const reference = detectReference(prompt, stagedFiles.map(item => item.file), capabilities.validationMode);
   const adaptActive = useRef(false);
   useEffect(() => {
     adaptActive.current = true;
     return () => { adaptActive.current = false; };
   }, []);
   const adapting = canAdapt && (adaptChoice?.scope === scope ? adaptChoice.enabled : reference.auto);
-  const previewLink = adapting && !isApiMounted() && cloudEnabled('YtDlpScrape') ? reference.url : null;
+  const previewLink = adapting && !stagedFiles.length && !isApiMounted() && scrape ? reference.link : null;
   const preview = useLinkPreview(previewLink);
   const adaptCopy = t.remake.studio;
   const changeAdapt = () => {
@@ -182,7 +185,14 @@ export function HomeView() {
     setCreating(true);
     setAnalyzing(true);
     try {
-      const source = await adaptationInput(prompt, files, aspectRatio);
+      if (reference.url && capabilities.loading) return;
+      if (reference.url && !reference.link) {
+        const issue = reference.issue;
+        pushToast(issue === 'unsupported' ? t.cloud.unsupportedPage : issue === 'bilibili' ? t.cloud.bilibiliPage
+          : issue === 'directOnly' ? t.cloud.directOnly : t.home.sourceError, 'warning');
+        return;
+      }
+      const source = await adaptationInput(prompt, files, aspectRatio, capabilities.validationMode);
       if (!source) {
         pushToast(t.home.sourceError, 'warning');
         return;
@@ -639,7 +649,7 @@ export function HomeView() {
   const handleComposerLaunch = async () => {
     const trimmedPrompt = prompt.trim();
     const filesToUpload = stagedFiles.map((s) => s.file);
-    if (writeDisabled || (!trimmedPrompt && filesToUpload.length === 0)) return;
+    if (writeDisabled || (reference.url && capabilities.loading) || (!trimmedPrompt && filesToUpload.length === 0)) return;
     if (adapting) {
       closePopovers();
       await launchAdapt(filesToUpload);
@@ -1252,7 +1262,7 @@ export function HomeView() {
                   variant="primary"
                   size="sm"
                   className="rounded-full"
-                  disabled={writeDisabled || (!prompt.trim() && stagedFiles.length === 0)}
+                  disabled={writeDisabled || (!!reference.url && capabilities.loading) || (!prompt.trim() && stagedFiles.length === 0)}
                   aria-busy={busy || undefined}
                   onClick={() => void handleComposerLaunch()}
                   title={readOnly ? readOnlyTitle : launchLabel}

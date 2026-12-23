@@ -33,3 +33,14 @@ it('imports a script with its title and ratio and checks story length', async ()
   assert.equal(await adaptationInput('too short', [], 'auto'), null);
   assert.equal(await adaptationInput('a'.repeat(15001), [], 'auto'), null);
 });
+
+it('validates manual adaptation and preview links against the host capabilities', async () => {
+  const page = 'https://youtu.be/example';
+  const mixed = page + ' https://example.org/second.mp4';
+  assert.equal(await adaptationInput('https://example.org/article', [], 'auto'), null);
+  assert.equal(await adaptationInput(page, [], 'auto', 'direct'), null);
+  assert.equal(detectReference(mixed, [], 'local').link, null);
+  assert.equal(await adaptationInput(mixed, [], 'auto', 'local'), null);
+  const direct = 'https://example.org/clip.mp4';
+  assert.equal((await adaptationInput(direct, [], 'auto', 'direct'))?.input.videoUrl, direct);
+});
