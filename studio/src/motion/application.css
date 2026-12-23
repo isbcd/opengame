@@ -842,7 +842,7 @@
 .om-project-grants { display: flex; flex-direction: column; gap: var(--motion-space-16); }
 .om-auth-recovery-banner {
   position: fixed;
-  top: calc(var(--motion-topbar, 48px) + var(--motion-space-12));
+  top: var(--motion-space-12);
   left: 50%;
   transform: translateX(-50%);
   z-index: 1800;
@@ -852,7 +852,7 @@
   gap: var(--motion-space-12);
   box-sizing: border-box;
   width: max-content;
-  max-width: min(640px, calc(100vw - 32px));
+  max-width: min(640px, calc(100% - 32px));
   padding: 9px 12px 9px 14px;
   border: 1px solid color-mix(in srgb, var(--motion-danger) 42%, var(--motion-border));
   border-radius: var(--motion-radius-full);
@@ -929,9 +929,17 @@
   from { opacity: 0; transform: translateX(-50%) translateY(-6px); }
   to { opacity: 1; transform: translateX(-50%) translateY(0); }
 }
+@container app-stage (max-width: 600px) {
+  .om-auth-recovery-banner {
+    width: calc(100% - 24px);
+    border-radius: var(--motion-radius-step-14);
+    flex-wrap: wrap;
+    row-gap: var(--motion-space-8);
+  }
+}
 @media (max-width: 600px) {
   .om-auth-recovery-banner {
-    width: calc(100vw - 24px);
+    width: calc(100% - 24px);
     border-radius: var(--motion-radius-step-14);
     flex-wrap: wrap;
     row-gap: var(--motion-space-8);
