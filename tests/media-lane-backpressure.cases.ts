@@ -1779,7 +1779,6 @@ test('bounded busy-queue invariants: batch tail jobs keep retry budget under lan
       attemptsByPrompt.set(body.prompt, n);
       batchNow += 5;
       if (n === 1 || (body.prompt === 'batch-3' && n === 2)) return Response.json({ error: 'server_busy' }, { status: 429 });
-      batchNow += 100;
       return Response.json({ task_id: `batch_task_${++batchSeq}`, status: 'queued' }, { status: 202 });
     }
     if (url.includes('/images/tasks/')) {
@@ -1812,6 +1811,7 @@ test('bounded busy-queue invariants: batch tail jobs keep retry budget under lan
       const cur = await Promise.all(jobs.map(j => gwBatch.getJob(j.id)));
       if (cur.every(j => j.state === 'completed' || j.state === 'failed')) break;
       batchNow = Math.max(batchNow, ...cur.map(j => gwBatch.effectiveNextAttemptAt(j) ?? batchNow));
+      if (step === 0) batchNow += 200; // Local queue wait exceeds the budget without charging concurrent requests.
     }
     const finalJobs = await Promise.all(jobs.map(j => gwBatch.getJob(j.id)));
     for (const j of finalJobs) {
