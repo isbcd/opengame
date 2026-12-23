@@ -17,9 +17,15 @@ const email = 'fixtureMailbox@example.invalid';
 const password = 'fixtureVisiblePassword';
 const otp = '847193';
 const responseMarker = 'fixtureResponseValue';
-const markers = [email, password, otp, responseMarker, 'privateExposure', 'privateControl'];
+const markers = [email, password, otp, responseMarker, 'privateExposure', 'privateControl', 'privateError', 'privateBreadcrumb'];
 const requests = [];
 let register = false;
+const sink = createServer(async (request, response) => {
+  let body = '';
+  for await (const chunk of request) body += chunk;
+  requests.push({ url: request.url, headers: request.headers, body });
+  response.writeHead(200, { 'Access-Control-Allow-Origin': '*' }).end('{}');
+});
 const server = createServer(async (request, response) => {
   const url = request.url;
   let body = '';
@@ -30,10 +36,12 @@ const server = createServer(async (request, response) => {
     response.setHeader('Content-Type', asset.type === 'chunk' ? 'application/javascript' : 'text/css');
     return response.end(asset.code ?? asset.source);
   }
-  if (url === '/') {
+  if (url === '/' || url === '/?register') {
     response.setHeader('Content-Type', 'text/html');
-    response.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'");
-    return response.end(`<meta name="openmotion-auth" data-embedded-auth="1">
+    const receiver = '127.0.0.1:' + sink.address().port;
+    response.setHeader('Content-Security-Policy', `default-src 'self'; connect-src 'self' http://${receiver}; style-src 'self' 'unsafe-inline'; object-src 'none'`);
+    return response.end(`<meta name="openmotion-auth" ${register ? 'data-hosted-popup-origin="https://id.example.test"' : 'data-embedded-auth="1"'}>
+      <body data-sink="${receiver}">
       <div id="root"></div><button id="outside">Public control</button><script type="module" src="/${entry}"></script>`);
   }
   response.setHeader('Content-Type', 'application/json');
@@ -56,8 +64,10 @@ const server = createServer(async (request, response) => {
 const correlated = request => Object.keys(request.headers).some(key =>
   /^(?:x-tracert-|x-tracking-context|sentry-trace|baggage|traceparent)/.test(key));
 try {
+  await new Promise(resolve => sink.listen(0, '127.0.0.1', resolve));
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
+  const allowed = [origin, 'http://127.0.0.1:' + sink.address().port];
   for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch();
     try {
@@ -69,14 +79,17 @@ try {
         const errors = [];
         page.on('pageerror', error => errors.push(error.name));
         await page.route('**/*', route => {
-          if (new URL(route.request().url()).origin === origin) return route.continue();
+          if (allowed.includes(new URL(route.request().url()).origin)) return route.continue();
           external.push(route.request().resourceType());
           return route.abort();
         });
-        await page.goto(origin);
+        await page.goto(origin + (register ? '/?register' : '/'));
         const form = page.locator('form');
         await form.evaluate(node => {
-          node.setAttribute('data-tracert-expo', 'privateExposure');
+          const exposure = document.createElement('span');
+          exposure.setAttribute('data-tracert-expo', 'privateExposure');
+          exposure.textContent = 'Fixture';
+          node.append(exposure);
           node.querySelector('input').id = 'privateControl';
         });
         await page.locator('[type=email]').pressSequentially(email);
@@ -119,6 +132,8 @@ try {
     }
   }
 } finally {
+  sink.close();
+  sink.closeAllConnections();
   server.close();
   server.closeAllConnections();
 }

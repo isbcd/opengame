@@ -284,7 +284,10 @@ function initializeSdkInstance(
     const wrappedSdk: SentryBrowserSdkLike = {
       ...sdk,
       browserTracingIntegration(options) {
-        return sdk.browserTracingIntegration(privateDocument ? { ...options, webVitals: { ignore: ['inp', 'lcp', 'cls'] } } : options);
+        // These Sentry metrics include DOM selectors. Tracert keeps the numeric vitals.
+        return sdk.browserTracingIntegration(privateDocument
+          ? { ...options, webVitals: { ignore: ['inp', 'lcp', 'cls'] } }
+          : options);
       },
       init(initOptions) {
         const prevBeforeSendTransaction = initOptions.beforeSendTransaction;
@@ -297,10 +300,12 @@ function initializeSdkInstance(
           beforeSend(event, hint) {
             // Discard duplicates before Lens charges its shared session quota.
             if (authSurfaceMounted() || AUTH_REQUEST.test(event.request?.url ?? '') ||
-                AUTH_REQUEST.test(String(event.extra?.url ?? '')) || !allowEvent(event)) return null;
+                (typeof event.extra?.url === 'string' && AUTH_REQUEST.test(event.extra.url)) ||
+                !allowEvent(event)) return null;
             return initOptions.beforeSend ? initOptions.beforeSend(event, hint) : event;
           },
           beforeSendTransaction(event, hint) {
+            if (AUTH_REQUEST.test(event.request?.url ?? '') || AUTH_REQUEST.test(event.transaction ?? '')) return null;
             if (shouldDropBrowserEvent(event as unknown as SentryLikeEvent, { previewOrigin: config.previewOrigin })) {
               return null;
             }

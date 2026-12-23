@@ -985,11 +985,19 @@ describe('Cloud Node Lens P0 correlation + P1 OTLP/HTTP JSON traces -> Tempo', (
     assert.equal(typeof beforeSendTransaction, 'function');
     assert.equal(typeof beforeBreadcrumb, 'function');
 
+    // Drop auth details before quota accounting. Keep testing URL redaction on other routes.
+    for (const path of ['/auth/callback', '/studio/auth/session', '/api/auth/sign-in/email']) {
+      const url = 'https://app.example.test' + path;
+      assert.equal(beforeSend({ request: { url } }), null);
+      assert.equal(beforeSend({ extra: { url } }), null);
+      assert.equal(beforeBreadcrumb({ category: 'fetch', data: { url } }), null);
+    }
+
     // 1. Scrubs om_pt_/om_pl_ preview credentials, preview_token, X-Amz-Signature, and OAuth code/state
     const scrubbed = beforeSend({
       message: `Leak om_pt_abc123.def456 and om_pl_${'x'.repeat(43)}`,
       request: {
-        url: 'https://app.open-design.ai/auth/callback?code=secret_code&state=secret_state&preview_token=tok1&X-Amz-Signature=sig123',
+        url: 'https://app.example.test/integration/callback?code=secret_code&state=secret_state&preview_token=tok1&X-Amz-Signature=sig123',
       },
     });
     assert.ok(scrubbed);

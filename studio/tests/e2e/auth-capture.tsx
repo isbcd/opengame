@@ -2,7 +2,7 @@ import { createRoot } from 'react-dom/client';
 import { EmbeddedAuthForm } from '../../src/motion/EmbeddedAuthForm';
 import { flushMotionTracking, initializeTracking, trackMotion } from '../../src/motion/tracking';
 import {
-  captureBrowserException, flushBrowserObservability, initBrowserObservability, waitForBrowserObservabilityReady,
+  addObservabilityBreadcrumb, captureBrowserException, flushBrowserObservability, initBrowserObservability, waitForBrowserObservabilityReady,
 } from '../../../packages/observability/browser';
 
 const root = createRoot(document.getElementById('root')!);
@@ -16,8 +16,13 @@ async function submit(path: string, input: object) {
 }
 
 async function mount() {
+  const trackingFirst = location.search === '?register';
+  if (trackingFirst) {
+    await initializeTracking();
+    await flushMotionTracking();
+  }
   initBrowserObservability({ config: {
-    dsn: `http://publickey@${location.host}/42`, environment: 'test', tracesSampleRate: 1,
+    dsn: `http://publickey@${document.body.dataset.sink}/42`, environment: 'test', tracesSampleRate: 1,
     tracePropagationTargets: [location.origin],
   } });
   if (!await waitForBrowserObservabilityReady()) throw new Error('Monitoring unavailable');
@@ -36,6 +41,8 @@ async function mount() {
     }} />);
   return async () => {
     await fetch(new Request(location.origin + '/api/auth/get-session'));
+    addObservabilityBreadcrumb({ category: 'fixture', message: 'privateBreadcrumb' });
+    captureBrowserException(new Error('privateError'));
     root.unmount();
     document.getElementById('outside')!.click();
     await fetch('/api/catalog');
