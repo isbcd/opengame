@@ -61,6 +61,7 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=false
 WORKDIR /workspace
 COPY packages/opentv-contracts packages/opentv-contracts
 COPY packages/opentv-shared packages/opentv-shared
+COPY shared/public-base.ts shared/public-base.ts
 COPY packages/opentv-studio packages/opentv-studio
 WORKDIR /workspace/packages/opentv-studio
 RUN ln -s /workspace/packages/opentv-studio/node_modules /workspace/node_modules && \

@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 import { downloadGameFile } from './gameDownload';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { gamePortalRoot } from '../gameHostBoundary/chrome';
@@ -728,7 +729,7 @@ export function ArtifactDeliverableCard({
         const ext = cloudFormat === 'html' ? 'html' : 'zip';
         const fallback = `${safeFilenameSlug(artifact.title, artifact.projectId)}.${ext}`;
         const filename = await triggerFetchDownload(
-          `/api/design/projects/${encodeURIComponent(artifact.projectId)}/export?${params.toString()}`,
+          apiPath(`/api/design/projects/${encodeURIComponent(artifact.projectId)}/export?${params.toString()}`),
           fallback,
         );
         onNotify?.(t('Exported {name}', { name: filename }), 'info');

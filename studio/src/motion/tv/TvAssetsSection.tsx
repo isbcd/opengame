@@ -1,3 +1,4 @@
+import { apiPath } from '../../../../shared/public-base';
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { OPENTV_API_PREFIX, OPENTV_WORKSPACE_HEADER } from '../../../../packages/opentv-contracts';
@@ -238,8 +239,8 @@ export function useMyTvWorkspace(
     const load = async () => {
       try {
         const [projRes, assetRes] = await Promise.all([
-          browserRequest(`${OPENTV_API_PREFIX}/projects`, { credentials: 'include', headers, signal: controller.signal }),
-          browserRequest(`${OPENTV_API_PREFIX}/assets`, { credentials: 'include', headers, signal: controller.signal }),
+          browserRequest(apiPath(`${OPENTV_API_PREFIX}/projects`), { credentials: 'include', headers, signal: controller.signal }),
+          browserRequest(apiPath(`${OPENTV_API_PREFIX}/assets`), { credentials: 'include', headers, signal: controller.signal }),
         ]);
         if (cancelled) return;
         if (projRes.status === 401 || projRes.status === 403 || projRes.status === 404) {

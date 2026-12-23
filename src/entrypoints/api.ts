@@ -4612,6 +4612,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/web/inline-video.js', handleStaticPath);
   app.get('/web/inline-video-notices.txt', handleStaticPath);
   mountOpentvStaticApp(app, {
+    mergedSite: config,
     runtimeRoot,
     documentHeaders: studioEmbeddedDocumentSecurityHeaders,
     // Require explicit runtime SENTRY_WEB_DSN opt-in for OpenTV while preserving managed-site isolation.
