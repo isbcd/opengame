@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { terminalPath } from '../../../shared/landing-flow';
 import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -47,7 +48,7 @@ vi.mock('./landingHomeHandoff', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./landingHomeHandoff')>();
   return {
     ...actual,
-    readLandingHomeHandoff: (id: string) => mocks.readLandingHomeHandoff(id),
+    readLandingHomeHandoff: (...args: unknown[]) => mocks.readLandingHomeHandoff(...args),
     claimLandingHomeHandoff: (...args: unknown[]) => mocks.claimLandingHomeHandoff(...args),
     deleteLandingHomeHandoff: (id: string) => mocks.deleteLandingHomeHandoff(id),
   };
@@ -204,6 +205,61 @@ describe('useLandingHomeHandoff', () => {
     expect(mocks.holdSuperAgentHandoff).toHaveBeenLastCalledWith(expect.objectContaining({
       autoSend: false, prompt: 'updated', attachments: [first, next],
     }));
+  });
+
+  it.each([
+    ['editor', 'restored', 'ok'], ['missing', 'failed', 'not_found'], ['expired', 'expired', 'expired'],
+    ['owner', 'failed', 'owner_mismatch'], ['conflict', 'conflict', 'kept_existing'], ['storage', 'failed', 'save_failed'],
+    ['claim', 'failed', 'save_failed'], ['read', 'failed', 'read_failed'], ['guest', 'failed', 'read_failed'],
+    ['upload', 'failed', 'unknown'], ['other', '', ''], ['legacy', '', ''],
+  ])('reports the terminal state once without personal data for %s', async (scenario, result, reason_code) => {
+    const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
+    vi.stubGlobal('fetch', send);
+    const id = 'h-model-1';
+    const rollout = { flowId: 'landing-prompt-to-studio', operationRef: crypto.randomUUID(), variant: 'new',
+      reason: 'included', revision: '00013', autoSend: false };
+    const record = { id, files: scenario === 'upload' ? [new File(['file'], 'secret.txt')] : [],
+      media: {}, ownerKind: scenario === 'guest' ? 'guest' : 'authenticated', ownerAccountId: 'private-account',
+      prompt: 'private-text', createdAt: Date.now(), rolloutAutoSend: false };
+    mocks.currentHref = 'https://example.test/studio/agent?home_handoff=' + id;
+    safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
+    mocks.readLandingHomeHandoff.mockImplementation(async (_, observe) => {
+      if (scenario === 'missing') return null;
+      if (scenario === 'read') return 'unavailable';
+      observe?.(scenario === 'legacy' ? undefined : rollout);
+      return scenario === 'expired' ? 'expired' : record;
+    });
+    mocks.readHostedAccountSummary.mockResolvedValue(scenario === 'guest' ? { state: 'unavailable' } :
+      { state: 'signed-in', appUserId: scenario === 'owner' ? 'other' : 'private-account', activeWorkspace: { id: 'private-space' } });
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ record, canAutoSend: false,
+      status: scenario === 'other' ? 'claimed-by-other' : scenario === 'claim' ? 'unavailable' :
+        scenario === 'guest' ? 'unverified-guest' : 'claimed' });
+    mocks.uploadSuperAgentFile.mockRejectedValue(new Error('offline'));
+    if (scenario === 'storage') vi.stubGlobal('sessionStorage', null);
+    const controls = {} as HandoffHarnessControls;
+    const edit = (prompt: string) => controls.onEdit?.({ requestId: id, prompt, occupied: true, busy: false, attachments: [] });
+    if (scenario === 'conflict') mocks.readLandingHomeHandoff.mockImplementationOnce(async (_, observe) => {
+      observe?.(rollout);
+      edit('keep');
+      return record;
+    });
+    await act(async () => root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />));
+    await flush();
+    if (scenario === 'editor') expect(send).not.toHaveBeenCalled();
+    edit(record.prompt);
+    edit(record.prompt);
+    await act(async () => controls.setEpoch(2));
+    await flush();
+    expect(send).toHaveBeenCalledTimes(result ? 1 : 0);
+    if (!result) return;
+    const [path, options] = send.mock.calls[0];
+    expect(path).toBe(terminalPath);
+    expect(options).toMatchObject({ method: 'POST', keepalive: true, credentials: 'omit', referrerPolicy: 'no-referrer' });
+    const empty = scenario === 'missing' || scenario === 'read';
+    expect(JSON.parse(options.body)).toEqual({ flow_id: rollout.flowId, operation_ref: empty ? null : rollout.operationRef,
+      variant: empty ? null : 'new', revision: empty ? null : rollout.revision, reason: empty ? null : rollout.reason,
+      result, reason_code, auto_send: 'skipped' });
+    expect(JSON.stringify(options)).not.toMatch(/private|secret|h-model|home_handoff/);
   });
 
   it.each(['handoff', 'pointer', 'prompt'])('keeps Studio drafts private in mounted Game for %s', async entry => {

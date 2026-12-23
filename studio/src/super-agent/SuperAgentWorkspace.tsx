@@ -3750,6 +3750,7 @@ export function SuperAgentWorkspace({
     setPendingAutoSends(current => current.map(entry => (entry.id === pendingAutoSend.id ? { ...entry, inFlight: true } : entry)));
     void (async () => {
       beginSending();
+      let outcome: ((status: 'sent' | 'failed' | 'unknown') => void) | undefined;
       const handoffScopeKey = composerScopeRef.current.key;
       const scopeStillOwned = () => composerScopeRef.current.key === handoffScopeKey;
       try {
@@ -3769,18 +3770,20 @@ export function SuperAgentWorkspace({
           bindWorkflowRunAgentTask(handoffAttachments, result.conversation.id, result.conversation.state);
           if (scopeStillOwned() && (!existingChatId || routedChatIdRef.current === reuse.id)) applyChatSnapshot(result.conversation, false);
         } else {
-          // A new conversation and its first message go in one request, so a failed send leaves no empty one.
+          outcome = verify?.sending();
           const conversation = await createChat({
             ...(intent ? { intent } : {}), ...(payload.title ? { title: payload.title } : {}),
             ...(payload.initialArtifact ? { initialArtifact: payload.initialArtifact } : {}),
             interactionTrack: handoffTrack, supportsChoiceCard: handoffSupportsChoiceCard,
             ...(payload.requestId ? { requestId } : {}), turn,
           });
+          outcome?.('sent');
           if (verify && payload.requestId) await landing?.finish(payload.requestId);
           bindWorkflowRunAgentTask(handoffAttachments, conversation.id, conversation.state);
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
         }
       } catch (error) {
+        outcome?.(error instanceof Error && 'status' in error ? 'failed' : 'unknown');
         if (!scopeStillOwned()) return;
         if (existingChatId) { showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent')); return; }
         if (!verify) setAttachments(handoffAttachments);

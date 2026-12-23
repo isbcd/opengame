@@ -25,13 +25,16 @@ import {
   type HostedAccountIdentity,
 } from './landingHomeHandoff';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
+import { landingTerminal } from './landingTerminal';
 import { landingCommit, type LandingEntry } from './optimisticHandoff';
 import { useLandingDraft } from './useLandingDraft';
 import { uploadSuperAgentFile } from './superAgentClient';
 
 // Object spread keeps this guard through queueing. JSON serialization never carries it.
 const submissionCheck = Symbol('landing owner check');
-type GuardedPayload = LandingEntry & { [submissionCheck]?: (prefill?: boolean) => Promise<boolean> };
+type GuardedPayload = LandingEntry & {
+  [submissionCheck]?: ((prefill?: boolean) => Promise<boolean>) & { sending: ReturnType<typeof landingTerminal>['sending'] };
+};
 export function landingSubmissionGuard(payload: GuardedPayload) {
   return payload[submissionCheck];
 }
@@ -144,6 +147,11 @@ function useStudioLandingHomeHandoff({
   const { remember, clear, onEditor, keepExisting } = useLandingDraft({
     active, chatId, cloudGuest, cloudAccountEpoch, applyPendingHandoff, resetLandingEditor, onNotice,
   }, readHostedAccountIdentity);
+  const latestTerminal = useRef<{ id: string; event: ReturnType<typeof landingTerminal> } | null>(null);
+  const terminal = useCallback((id: string) => {
+    if (latestTerminal.current?.id !== id) latestTerminal.current = { id, event: landingTerminal(id) };
+    return latestTerminal.current.event;
+  }, []);
   const pendingManual = useRef<string | null>(null);
   const consumingLandingHandoffRef = useRef<string | null>(null);
   const pendingModelDispatchRef = useRef<PendingModelDispatch | null>(null);
@@ -180,8 +188,8 @@ function useStudioLandingHomeHandoff({
       setRetryTick(tick => tick + 1);
     } else if (retry.current?.id !== id) {
       retry.current = { id, timer: window.setTimeout(() => setRetryTick(tick => tick + 1), 1000) };
-    }
-  }, []);
+    } else terminal(id).report('read_failed');
+  }, [terminal]);
 
   // Always read the latest readiness state inside async steps so mid-flight updates
   // to `agentsLoaded` or account identity are never dropped by stale closures.
@@ -190,24 +198,27 @@ function useStudioLandingHomeHandoff({
 
   // A mismatch ends this attempt, never the original owner's IndexedDB draft.
   const stopForOwner = useCallback((id: string, href: string) => {
+    terminal(id).report('owner_mismatch');
     clear(id);
     if (!mounted.current || currentGameUrl().href !== href) return;
     completed.current = id;
     latestRef.current.onNotice?.('Switch back to the original account and workspace to retrieve your prompt.');
-  }, [clear]);
+  }, [clear, terminal]);
 
   const conflict = useCallback((id: string, href: string, owner: HostedAccountIdentity | null, queued = false, occupied = false) => {
     if (!occupied && !keepExisting(id, owner, queued)) return false;
     completed.current = id;
+    terminal(id).report('kept_existing');
     if (queued) clear(id);
     clearLandingHomeHandoffPointer(id);
     replaceGameUrl(withoutSuperAgentPromptLink(href));
     latestRef.current.onNotice?.('Your content was kept. The homepage prompt was not added. You can resubmit it from the homepage.');
     return true;
-  }, [clear, keepExisting]);
+  }, [clear, keepExisting, terminal]);
 
   const dispatch = useCallback(async (queued: PendingModelDispatch) => {
     const { handoffId, owner, payload, urlHref, createdAt } = queued;
+    const event = terminal(handoffId);
     const stillHere = () => mounted.current && latestRef.current.active && !latestRef.current.cloudGuest &&
       currentGameUrl().href === urlHref;
     const retire = () => {
@@ -226,6 +237,7 @@ function useStudioLandingHomeHandoff({
         return 'stop';
       }
       if (expired(createdAt)) {
+        event.report('expired');
         clear(handoffId);
         latestRef.current.onExpired?.();
         retire();
@@ -241,18 +253,20 @@ function useStudioLandingHomeHandoff({
     if (owner && !remember(owner, payload, queued.temporary)) {
       payload.autoSend = false;
       queued.keepFiles = true;
-    }
+      event.report('save_failed');
+    } else if (queued.keepFiles || !owner) event.report('unknown');
     let submitted = false;
     payload[landingCommit] = occupied => {
       // After submission, any new input belongs to the next turn. Even a failed request must not replace it.
       if (submitted) return !occupied;
       if (occupied) return !conflict(handoffId, urlHref, owner, true, true);
+      event.expectEditor();
       if (!queued.keepFiles) retire();
       return true;
     };
     if (owner && payload.autoSend) {
       waitingForQueue.current = handoffId;
-      payload[submissionCheck] = async prefill => {
+      payload[submissionCheck] = Object.assign(async (prefill?: boolean) => {
         if (waitingForQueue.current !== handoffId) return false;
         const decision = await verify(true);
         if (waitingForQueue.current !== handoffId) return false;
@@ -268,7 +282,7 @@ function useStudioLandingHomeHandoff({
           unlock(handoffId, true);
         }
         return false;
-      };
+      }, { sending: event.sending });
     } else {
       if (queued.keepFiles) pendingManual.current = handoffId;
       completed.current = handoffId;
@@ -277,7 +291,7 @@ function useStudioLandingHomeHandoff({
     if (routedChatIdRef.current) onChatIdChange(null, true, payload.mode ?? null);
     else applyPendingHandoff();
     return true;
-  }, [applyPendingHandoff, clear, conflict, onChatIdChange, remember, routedChatIdRef, stopForOwner, unlock]);
+  }, [applyPendingHandoff, clear, conflict, onChatIdChange, remember, routedChatIdRef, stopForOwner, terminal, unlock]);
 
   useEffect(() => {
     const queued = pendingModelDispatchRef.current;
@@ -319,6 +333,7 @@ function useStudioLandingHomeHandoff({
       retryQueuedRef.current = false;
       const fallbackLink = link;
       const tabId = getOrCreateLandingTabId();
+      const event = terminal(homeHandoffId);
       let unavailable = false;
       const attemptAccountEpoch = latestRef.current.cloudAccountEpoch;
       const tracksCloudAccountEpoch = getCachedCloudDisklessMode();
@@ -334,6 +349,7 @@ function useStudioLandingHomeHandoff({
         };
         const fallback = async (wasExpired: boolean) => {
           if (!mounted.current || currentGameUrl().href !== url.href) return;
+          if (wasExpired || explicitId) event.report(wasExpired ? 'expired' : 'not_found');
           if (fallbackLink && conflict(homeHandoffId, url.href, null)) return;
           closeLink();
           if (completed.current !== homeHandoffId) return;
@@ -349,7 +365,7 @@ function useStudioLandingHomeHandoff({
         try {
           // 1. Peek without claiming so we can verify account ownership (by appUserId)
           // and wait for model catalog before acquiring the cross-tab processing lock.
-          const peeked = await readLandingHomeHandoff(homeHandoffId);
+          const peeked = await readLandingHomeHandoff(homeHandoffId, event.observe);
           if (peeked === 'unavailable') { unavailable = true; return; }
           if (!peeked || peeked === 'expired') {
             await fallback(peeked === 'expired');
@@ -359,6 +375,7 @@ function useStudioLandingHomeHandoff({
           const explainGuestFailure = () => {
             if (!mounted.current || !latestRef.current.active || currentGameUrl().href !== url.href) return;
             completed.current = homeHandoffId;
+            if (isGuestHandoffAuthorizedInCurrentTab(peeked.id)) event.report('read_failed');
             latestRef.current.onNotice?.(!isGuestHandoffAuthorizedInCurrentTab(peeked.id)
               ? 'Your prompt could not be transferred.'
               : 'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.');
@@ -392,7 +409,11 @@ function useStudioLandingHomeHandoff({
           const bindOnly = incomplete || waitingForModel || accountEpochChanged();
           const claimed = await claimLandingHomeHandoff(homeHandoffId, tabId, owner, bindOnly);
           if (claimed.status === 'unverified-guest') return explainGuestFailure();
-          if (claimed.status === 'unavailable') { unavailable = true; return; }
+          if (claimed.status === 'unavailable') {
+            event.report('save_failed');
+            unavailable = true;
+            return;
+          }
           if (claimed.status === 'mismatch') {
             stopForOwner(homeHandoffId, url.href);
             return;
@@ -439,6 +460,7 @@ function useStudioLandingHomeHandoff({
           if (!mounted.current || currentGameUrl().href !== url.href) return;
 
           if (expired(record.createdAt)) {
+            event.report('expired');
             latestRef.current.onExpired?.();
             await deleteLandingHomeHandoff(homeHandoffId);
             closeLink();
@@ -474,6 +496,8 @@ function useStudioLandingHomeHandoff({
           }
 
           unavailable = !await dispatch(queued);
+        } catch {
+          event.report('unknown');
         } finally {
           if (!pendingModelDispatchRef.current) unlock(homeHandoffId, unavailable);
         }
@@ -485,7 +509,7 @@ function useStudioLandingHomeHandoff({
     holdSuperAgentHandoff(link);
     if (chatId) onChatIdChange(null, true, link.mode ?? null);
     else applyPendingHandoff();
-  }, [active, conflict, dispatch, unlock, stopForOwner, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, markModelPicked, onChatIdChange, applyPendingHandoff, retryTick, routedChatIdRef, selection.engine, selection.model, setSelection]);
+  }, [active, conflict, dispatch, unlock, stopForOwner, terminal, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, markModelPicked, onChatIdChange, applyPendingHandoff, retryTick, routedChatIdRef, selection.engine, selection.model, setSelection]);
 
   const finish = useCallback(async (requestId: string) => {
     clear(requestId);
@@ -495,5 +519,9 @@ function useStudioLandingHomeHandoff({
     if (url.searchParams.get('home_handoff') === requestId) replaceGameUrl(withoutSuperAgentPromptLink(url.href));
     await deleteLandingHomeHandoff(requestId);
   }, [clear]);
-  return { finish, onEditor, clear };
+  const trackEditor = useCallback((state: Parameters<typeof onEditor>[0]) => {
+    onEditor(state);
+    if (state.occupied && !state.busy && state.requestId === latestTerminal.current?.id) latestTerminal.current?.event.edited();
+  }, [onEditor]);
+  return { finish, onEditor: trackEditor, clear };
 }

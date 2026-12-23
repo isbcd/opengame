@@ -1,3 +1,4 @@
+import { landingRollout } from '../../../shared/landing-flow';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { openDesignModels } from '../../../shared/opendesign-models';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
@@ -324,12 +325,7 @@ function normalizeOwnerKind(raw: unknown): LandingHandoffOwnerKind {
 }
 
 export function isRolloutAutoSendEnabled(rollout: unknown): boolean {
-  if (!rollout || typeof rollout !== 'object' || Array.isArray(rollout)) return false;
-  const { flowId, variant, operationRef, reason, revision, autoSend } = rollout as Record<string, unknown>;
-  return autoSend === true && flowId === 'landing-prompt-to-studio' && variant === 'new' &&
-    typeof operationRef === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationRef) &&
-    (reason === 'included' || reason === 'full' || reason === 'bucket') &&
-    typeof revision === 'string' && /^\d{1,40}$/.test(revision);
+  return landingRollout(rollout)?.autoSend === true;
 }
 
 function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHomeHandoff | null {
@@ -361,7 +357,7 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
  * Peeks a landing handoff record without claiming or deleting it (used to verify
  * account ownership before acquiring the cross-tab processing lock).
  */
-export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandingHomeHandoff | null | 'unavailable' | 'expired'> {
+export async function readLandingHomeHandoff(id: string, observe?: (rollout: unknown) => void): Promise<ConsumedLandingHomeHandoff | null | 'unavailable' | 'expired'> {
   const trimmedId = id.trim();
   if (!trimmedId) return null;
   const db = await openHandoffDb();
@@ -383,6 +379,7 @@ export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandin
     }
   });
   if (!record || record === 'unavailable') return record;
+  observe?.(record.rollout);
   if (isHandoffExpired(record.createdAt)) {
     await deleteLandingHomeHandoff(trimmedId);
     return 'expired';
