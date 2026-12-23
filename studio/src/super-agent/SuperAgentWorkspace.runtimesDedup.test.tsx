@@ -7,7 +7,7 @@ import { SUPER_AGENT_API } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { resetAccountSummaryCacheForTest, useAccountSummary } from '../motion/AccountSettings';
 import { AgentSettings } from '../motion/AgentSettings';
-import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from '../motion/swrCache';
 import { resetAgentRuntimesCacheForTest, useAgentRuntimes } from '../motion/useAgentRuntimes';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { clearSuperAgentCache } from './superAgentClient';
@@ -477,7 +477,7 @@ function emptyGrantResponse() {
 async function switchScope(userId: string, workspaceId: string) {
   await act(async () => {
     setPrivateSwrIdentity({ userId, workspaceId });
-    window.dispatchEvent(new Event('motion:account-changed'));
+    dispatchPrivateAccountChanged(false);
   });
 }
 

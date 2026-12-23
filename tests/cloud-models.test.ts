@@ -409,11 +409,9 @@ describe('public cloud model catalog and fallback', () => {
       }
       const partial = (await registry.directory(origin, makeAccess('partial-ticket').access)).runtimes[0];
       assert.deepEqual(partial?.agents[0]?.models, freeDir.runtimes[0]?.agents[0]?.models);
-      const created = (await quiet(() => registry.directory(origin, makeAccess('created-ticket').access))).runtimes[0];
-      assert.equal(created?.status, 'offline');
-      assert.equal(created?.emptyModelGrant, undefined);
-      assert.equal(created?.agents[0]?.previewModels, undefined);
       const empty = (await registry.directory(origin, makeAccess('empty-ticket').access)).runtimes[0];
+      const created = (await registry.directory(origin, makeAccess('created-ticket').access)).runtimes[0];
+      assert.deepEqual(created, empty);
       assert.equal(empty?.status, 'online');
       assert.equal(empty?.emptyModelGrant, true);
       assert.equal(empty?.error, undefined);

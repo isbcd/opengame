@@ -17,7 +17,7 @@ import {
 } from '../../../shared/agent-runtimes.ts';
 import { observePilotRequest, recordPilotRequest } from '../../../src/observability/gateway-metrics.ts';
 import { pilotPreviewModels } from './preview-models.ts';
-import { pilotAddresses, pilotClient, readPilotModelCatalog } from './client.ts';
+import { pilotAddresses, pilotClient } from './client.ts';
 
 export type CloudModel = {
   /** `<provider>/<id>`, the value stored on the conversation. */
@@ -318,12 +318,11 @@ export async function warmCloudModels(env: NodeJS.ProcessEnv = process.env): Pro
 export async function listGrantedCloudModels(client: PilotClient, signal?: AbortSignal): Promise<CloudModel[]> {
   const deadline = AbortSignal.timeout(DEFAULT_MODEL_LIST_TIMEOUT_MS);
   try {
-    const { status, catalog } = await observePilotRequest('list_models', () =>
-      readPilotModelCatalog(client, signal ? AbortSignal.any([signal, deadline]) : deadline),
+    const response = await observePilotRequest('list_models', () =>
+      client.listModels(signal ? AbortSignal.any([signal, deadline]) : deadline),
     );
-    const models = normalizeModelList(catalog.models);
-    const confirmedEmpty = status === 200 && Array.isArray(catalog.models) && catalog.models.length === 0;
-    if (!models.length && !confirmedEmpty) {
+    const models = normalizeModelList(response.models);
+    if (!Array.isArray(response.models) || (response.models.length > 0 && models.length === 0)) {
       throw new Error('Invalid Pilot model catalog');
     }
     return models;
