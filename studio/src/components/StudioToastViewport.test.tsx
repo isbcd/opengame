@@ -116,3 +116,19 @@ it('keeps the shared stack and its actions inside the active dialog boundary', a
   await act(async () => render({ modal: false }));
   expect(layer.parentElement).toBe(document.body);
 });
+
+it('only adds a localized close action to explicitly dismissible feedback', () => {
+  const dismiss = vi.fn();
+  act(() => root.render(<I18nProvider initialLocale="zh-CN">
+    <Owner name="first" />
+    <StudioToastViewport toasts={[{ id: -1, message: 'Pinned', presentation: 'feedback', tone: 'error', dismissible: true }]} dismissToast={dismiss} />
+  </I18nProvider>));
+  act(() => { owners.first.showToast('Transient', 'error', 'feedback'); });
+  const stack = document.querySelector('.hf-toast-viewport')!;
+  expect(stack.querySelectorAll('button')).toHaveLength(1);
+  expect(stack.textContent).toContain('Transient');
+  act(() => vi.advanceTimersByTime(3160));
+  expect(stack.textContent).toBe('已保留');
+  act(() => stack.querySelector<HTMLButtonElement>('[aria-label="关闭通知"]')!.click());
+  expect(dismiss).toHaveBeenCalledWith(-1);
+});

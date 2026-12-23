@@ -1,3 +1,4 @@
+import { verifyMediaScreen } from './mediaScreen.test-utils';
 import { act, type ComponentProps } from 'react';
 import type { Root } from 'react-dom/client';
 import { expect, it, vi, type Mock } from 'vitest';
@@ -7,6 +8,21 @@ import { AssetComposer } from '../AssetComposer';
 export function registerBatchSubmissionTests(fixture: () => {
   root: Root; container: HTMLDivElement; props: ComponentProps<typeof AssetComposer>; generate: Mock; unifiedCloudProvider: ProviderState;
 }) {
+  it.each(['image', 'video'] as const)('requires a visible confirmation for the current %s draft', async modality => {
+    const { root, container, props, generate, unifiedCloudProvider } = fixture();
+    const { mediaEditorDestination } = await import('../creativeStudios');
+    const model: Model = { id: 'opendesign:fixture', provider: 'opendesign', modelId: 'fixture', label: 'Fixture',
+      modality, mode: modality === 'video' ? 'text-to-video' : 'text-to-image', source: 'live' };
+    const studio = { catalog: { catalog: { models: [model], status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination(modality === 'video' ? 'text-to-video' : 'text-to-image', model.id) };
+    const edit = async (prompt: string) => {
+      await act(async () => root.render(<AssetComposer {...props} draft={{ modality, prompt, references: [] }} studio={studio} />));
+    };
+    generate.mockReset().mockResolvedValue({ job: { id: 'new' } });
+    await edit('Original');
+    await verifyMediaScreen(container, generate, edit);
+  });
+
   it.each(['image', 'video'] as const)('binds a parallel %s batch once and retries only the rejected items', async modality => {
     const { root, container, props, generate, unifiedCloudProvider } = fixture();
     const { mediaEditorDestination } = await import('../creativeStudios');
@@ -31,7 +47,7 @@ export function registerBatchSubmissionTests(fixture: () => {
       expect(generate).toHaveBeenCalledTimes(4);
       expect(capture).toHaveBeenCalledOnce();
       expect(generate.mock.calls.every(([, bound]) => bound === original)).toBe(true);
-      expect(onError).toHaveBeenCalledWith(expect.stringContaining('charge its credits'), 'feedback');
+      expect(document.querySelector('.hf-toast-viewport')?.textContent).toContain('charge its credits');
       expect(onCreated).toHaveBeenCalledTimes(2);
       await click();
       expect(generate).toHaveBeenCalledTimes(6);
@@ -63,9 +79,10 @@ export function registerBatchSubmissionTests(fixture: () => {
           chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image', model.id) }} />));
       const click = () => act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
       await click();
+      const notice = document.querySelector('.hf-toast-viewport')?.textContent;
       if (scenario === 'workspace') {
-        expect(onError.mock.calls[0][0]).toContain('Switch back to the original workspace');
-        expect(onError.mock.calls[0][0]).not.toContain('Refresh');
+        expect(notice).toContain('Switch back to the original workspace');
+        expect(notice).not.toContain('Refresh');
         return;
       }
       await click();
@@ -74,7 +91,7 @@ export function registerBatchSubmissionTests(fixture: () => {
         expect(retried.map(([args]) => args)).toEqual(generate.mock.calls.slice(2, 4).map(([args]) => args));
       } else {
         expect(retried.map(([, owner]) => owner.binding.owner.user)).toEqual(scenario === 'mixed' ? ['first', 'first'] : ['second', 'second']);
-        if (scenario === 'mixed') expect(onError.mock.calls[0][0]).toContain('original account and workspace');
+        if (scenario === 'mixed') expect(notice).toContain('original account and workspace');
       }
     } finally { capture.mockRestore(); }
   });

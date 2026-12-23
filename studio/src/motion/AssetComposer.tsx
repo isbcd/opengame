@@ -1,4 +1,5 @@
-import { reportMediaError, useMediaBatch, type MediaBatch } from './useMediaSubmission';
+import { reportMediaError } from './useMediaSubmission';
+import { useMediaBatch, type MediaBatch } from './useMediaBatch';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
@@ -195,7 +196,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const featureMode = isFeatureScene(scene);
   const modelId = studio?.destination.model ?? draft.model;
   const [busy, setBusy] = useState(false), [agentSending, setAgentSending] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [failure, setSubmitError] = useState<string | null>(null);
   const directScrollRef = useRef<HTMLDivElement>(null);
   const lastScrolledJobIdRef = useRef<string | undefined>(undefined);
   const [parameterDrafts, setParameterDrafts] = useState<Record<string, ParameterDraft>>({});
@@ -442,7 +443,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   }, [grantJob, refreshAccount]);
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
-  const captureMedia = useMediaBatch(account);
+  const { captureMedia, notice, toast, dismiss } = useMediaBatch(account, [
+    active, mode, scene?.id, selected?.id, activeCapability?.id, draft.modality, draft.prompt, draft.relight, draft.videoChoices,
+    submittedReferences, mergedCapabilityOptions, parameters, batchCount, draft.target?.asset.id, draft.target?.versionId,
+  ]);
+  const submitError = notice ?? failure;
   const submitRef = useRef<(autoRetry?: MediaBatch) => Promise<void>>(async () => {});
   const submit = async (autoRetry?: MediaBatch) => {
     if (exhaustedGrant) { openGrantPricing('quota_exhausted'); return; }
@@ -535,7 +540,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 primaryFailure,
                 { pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, provider: selected.provider },
               );
-              if (!gate) { if (conflict) setSubmitError(conflict.message); reportMediaError(onError, primaryFailure); }
+              if (!gate && media.reportable(primaryFailure)) reportMediaError(onError, primaryFailure);
             }
           }
           tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
@@ -560,7 +565,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         },
         { openModal: mounted.current },
       );
-      if (!gate && mounted.current) {
+      if (!gate && mounted.current && media.reportable(error)) {
         const message = (error as Error).message;
         setSubmitError(message);
         reportMediaError(onError, error);
@@ -1104,7 +1109,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     <RemixIcon name="arrow-right-line" size={18} />
   </Button>;
 
-  const generate = <>{showGrantWarning && <Button variant="plain" className="om-trial-low-upgrade" data-testid="trial-low-upgrade-bar" onClick={() => openGrantPricing('insufficient_credits')}>
+  const generate = <>{toast}{showGrantWarning && <Button variant="plain" className="om-trial-low-upgrade" data-testid="trial-low-upgrade-bar" onClick={() => openGrantPricing('insufficient_credits')}>
         <span className="om-trial-low-lead"><RemixIcon name="flashlight-fill" size={14} className="om-trial-low-icon" /><span className="om-trial-low-copy">{t('Free trial credits running low')}</span></span>
         <span className="om-trial-low-action">{t('Upgrade to Plus')}<RemixIcon name="arrow-right-line" size={14} className="om-trial-low-arrow" /></span></Button>}{generateButton}</>;
 
@@ -1457,6 +1462,19 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     </section>}
   </>;
 
+  const submissionAlert = submitError && (
+    <div className="om-composer-submit-error" role="alert">
+      <div className="om-composer-submit-error-head">
+        <RemixIcon name="error-warning-line" size={16} />
+        <p>{submitError}</p>
+      </div>
+      <div className="om-composer-submit-error-actions">
+        <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
+        <Button variant="plain" className="om-nav-item" onClick={() => { dismiss(); setSubmitError(null); }}>{t('Dismiss')}</Button>
+      </div>
+    </div>
+  );
+
   if (isDock) {
     if (dockCollapsed) {
       const pillPreview = draft.prompt.trim() || t(scene?.label ?? 'Create image');
@@ -1509,18 +1527,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           {hasDockCapabilityControls && <div className="om-dock-capability-bar">{renderCapabilityControls()}</div>}
           {!hostedGuest && hasSetupContent && setup}
           {!hostedGuest && (unknownReferences || cloudModelMissing) && modelNotice}
-          {!hostedGuest && submitError && (
-            <div className="om-composer-submit-error" role="alert">
-              <div className="om-composer-submit-error-head">
-                <RemixIcon name="error-warning-line" size={16} />
-                <p>{submitError}</p>
-              </div>
-              <div className="om-composer-submit-error-actions">
-                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
-                <Button variant="plain" className="om-nav-item" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
-              </div>
-            </div>
-          )}
+          {!hostedGuest && submissionAlert}
         </div>
       )}
       <div ref={dockCardRef} className="om-image-dock-card" data-dragging={draggingFiles || undefined}>
@@ -1638,18 +1645,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       ) : (
         <div ref={directScrollRef} className="om-asset-direct-scroll">
           {showCurrentJob && latest && <div className="om-asset-current-job"><ConcurrencyQueueUpgradeBar jobs={jobs} pageName={trackingPage} studioId={effectiveStudioId} /><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
-          {submitError && (
-            <div className="om-composer-submit-error" role="alert">
-              <div className="om-composer-submit-error-head">
-                <RemixIcon name="error-warning-line" size={16} />
-                <p>{submitError}</p>
-              </div>
-              <div className="om-composer-submit-error-actions">
-                <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
-                <Button variant="plain" className="om-nav-item" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
-              </div>
-            </div>
-          )}
+          {submissionAlert}
           <div className="om-asset-direct">
             {draft.target && <div className="om-card om-asset-edit-target"><span><RemixIcon name="history-line" size={16} />{draft.target.asset.name} · V{draft.target.asset.versions.findIndex(v => v.id === draft.target!.versionId) + 1}</span><Button variant="plain" className="om-nav-item" onClick={() => setDraft({ ...draft, target: undefined })}>{t('Create separately')}</Button></div>}
             {!scene && <div className="om-creation-types" role="group" aria-label={t('Media type')}>{creationKinds.map(item => <Button variant="plain" key={item.id} className="om-creation-type" data-tone={item.id} aria-pressed={draft.modality === item.id} disabled={Boolean(draft.target) && item.id !== draft.modality} onClick={() => setDraft({ ...draft, modality: item.id, model: undefined, parameters: undefined, ...(item.id === 'audio' ? { references: [] } : {}) })}><span className="om-creation-icon" data-tone={item.id}><RemixIcon name={item.icon} size={20} /></span><span>{t(item.label)}</span>{draft.modality === item.id && <RemixIcon name="check-line" size={13} />}</Button>)}</div>}

@@ -26,15 +26,30 @@ export function mediaConflict(error: CloudApiError, t: Translate, submission?: C
 export function mediaBatchClick(
   pending: { current: PendingBatch | null }, t: Translate, account?: CloudAccountSummary | null,
   capture: () => ChatSubmission | undefined = captureChatSubmission,
+  display?: { visible?: PendingBatch; show: (batch: PendingBatch | null) => void; current: () => boolean },
 ) {
   let click: { key: string; submission?: ChatSubmission; current: () => boolean } | undefined;
   return {
     current: () => click?.current() ?? false,
+    reportable: (error: unknown) => !(error instanceof MediaNotice) && (!display || display.current()),
     async batch(input: Record<string, unknown>, count: number, onStart?: (ids: string[]) => void) {
       // Both composers finish building the input synchronously, before the first await.
       const key = JSON.stringify([input, count]);
       const previous = pending.current?.key === key ? pending.current.step : null;
       if (!click) {
+        // A displayed step must still match the final payload, even if model defaults changed.
+        if (display?.visible && (!previous || display.visible !== pending.current)) {
+          display.show(previous ? pending.current : null);
+          throw new MediaNotice(display.visible.step.notice);
+        }
+        if (display && previous?.notice && !display.visible) {
+          const owner = previous.owner;
+          if (owner && (owner.user !== account?.userId || (owner.workspace && owner.workspace !== account.activeWorkspace?.id))) {
+            display.show(pending.current);
+            throw new MediaNotice(previous.notice);
+          }
+        }
+        display?.show(null);
         const submission = previous?.owner ? { binding: { owner: previous.owner } } : capture();
         const epoch = getPrivateCacheEpoch();
         const current = submission ? captureChatResponseScope(submission).current : () => epoch === getPrivateCacheEpoch();
@@ -46,6 +61,7 @@ export function mediaBatchClick(
       const step = previous ?? nextMediaStep<Request>({ owner: bound?.binding.owner, fresh: count, unknown: [] }, t)!;
       const result = await executeStep(step, bound, t, input, onStart, account);
       pending.current = result.next && { key, step: result.next };
+      if (display?.current()) display.show(result.next?.notice ? pending.current : null);
       return result;
     },
   };

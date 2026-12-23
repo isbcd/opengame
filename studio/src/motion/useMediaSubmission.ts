@@ -2,12 +2,11 @@ import { chatHeaders, submissionConflict, type ChatSubmission } from '../../../s
 import { useI18n } from '../i18n/I18n';
 import { useCallback, useRef } from 'react';
 import { useToast } from '../hooks/useToast';
-import { MediaNotice, mediaConflict, mediaBatchClick, type PendingBatch } from './mediaBatch';
+import { MediaNotice, mediaConflict } from './mediaBatch';
 import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
 import { assetRequest } from './assetClient';
 import type { GenerationJob } from './gatewayClient';
 import { getPrivateCacheEpoch } from './swrCache';
-import type { CloudAccountSummary } from './cloudAccountTypes';
 import { useStudioSubmission } from '../hooks/useStudioSubmission';
 
 // Only localized owner conflicts can bypass the generic diagnostic filter.
@@ -33,14 +32,6 @@ export function useMediaToast() {
   const onInfo = useCallback((message: string) => showToast(message, 'info'), [showToast]);
   return { toasts, showToast, dismissToast, onError, onInfo, clearConflict };
 }
-
-export function useMediaBatch(account?: CloudAccountSummary | null) {
-  const pending = useRef<PendingBatch | null>(null);
-  const { t } = useI18n();
-  return () => mediaBatchClick(pending, t, account);
-}
-
-export type MediaBatch = ReturnType<typeof mediaBatchClick>;
 
 export function useMediaSubmission() {
   const recoveries = useRef(new Map<string, ChatSubmission>());

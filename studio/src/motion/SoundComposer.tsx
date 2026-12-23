@@ -1,4 +1,5 @@
-import { reportMediaError, useMediaBatch, AcceptedChatOutsideScope, type MediaBatch } from './useMediaSubmission';
+import { reportMediaError, AcceptedChatOutsideScope } from './useMediaSubmission';
+import { useMediaBatch, type MediaBatch } from './useMediaBatch';
 import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -275,8 +276,7 @@ export function SoundComposer({
   const cjkLocale = locale === 'zh-CN' || locale === 'ja';
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
-
-  const captureMedia = useMediaBatch(account);
+  const { captureMedia, toast } = useMediaBatch(account, [active, effectiveTab, selected?.id, activeCapability?.id, draft.prompt, draft.references, parameters, capabilityOptions]);
   const submitRef = useRef<(autoRetry?: MediaBatch) => Promise<void>>(async () => {});
   const submit = async (autoRetry?: MediaBatch) => {
     if (!selected || accountNotIncluded || !promptReady || promptTooLong || !referencesReady || busy) return;
@@ -320,7 +320,7 @@ export function SoundComposer({
       }
       tracking.reportAssetGenerationSubmit('audio', 'success', draft.references.length, false, studioContext);
     } catch (error) {
-      if (error instanceof AcceptedChatOutsideScope) return;
+      if (error instanceof AcceptedChatOutsideScope || !media.reportable(error)) return;
       tracking.reportAssetGenerationSubmit('audio', 'failure', draft.references.length, false, studioContext);
       if (autoRetry) throw error;
       const gate = handleMonetizationGateError(
@@ -340,7 +340,6 @@ export function SoundComposer({
     }
   };
   submitRef.current = submit;
-
   const soundDraftKey = studio.draftKey ?? `sound/${effectiveTab}`;
   useEffect(() => {
     if (!active || cloudGuestSubmit || cloudFreeUpgradeSubmit || !canSubmit || !selected) return;
@@ -523,6 +522,7 @@ export function SoundComposer({
       data-scene={effectiveTab}
       aria-label={t('Audio generator')}
     >
+      {toast}
       <div className="om-sound-composer-scroll">
         {maxReferences > 0 && (
           <section className="om-sound-block" aria-label={t('Source media')}>
