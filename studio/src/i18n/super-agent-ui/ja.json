@@ -1542,5 +1542,6 @@
   "Downloading…": "ダウンロード中…",
   "Preview kit": "キットをプレビュー",
   "Full kit · {count} items": "フルキット · {count} 件",
-  "Download ZIP": "ZIP を保存"
+  "Download ZIP": "ZIP を保存",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} をダウンロードしました（{included} 件成功、{failed} 件失敗）"
 }

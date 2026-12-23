@@ -15,14 +15,13 @@ import {
   loudnessMeasureArgs,
   parseEbur128Summary,
 } from '@hyperframes/studio-server/loudness';
-import { UnrecoverableError } from 'bullmq';
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import sharp, { type OverlayOptions } from 'sharp';
 import { resolveBrandAddresses } from '../../gateway/brand-network.ts';
 import { NonPublicAddressError } from '../../gateway/public-address-error.ts';
 import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import { indexChatOutputs } from '../../gateway/cloud/shelf/outputs.ts';
-import { execute, pluginRoot } from '../../hyperframes.ts';
+import { type CommandResult, execute, pluginRoot } from '../../hyperframes.ts';
 import { verificationBinaries } from '../../scripts/verify-export.ts';
 import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
 import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '../../shared/project-validation.ts';
@@ -111,6 +110,8 @@ import {
   type LibraryFileLocation,
   type LibraryFileStore,
 } from '../services/shelf-asset-store.ts';
+import { runMediaDecoder } from './media-decoder.ts';
+import { isInvalidMedia, isLibraryLimit, isPermanentArchiveFailure, rejectInvalidMedia, TerminalMediaJobError } from './media-job-failure.ts';
 import { failMediaImport, isTransientStatus } from './media-import-failure.ts';
 export { TerminalMediaImportError } from './media-import-failure.ts';
 export const DEFAULT_MAX_REDIRECTS = 3;
@@ -457,7 +458,7 @@ export interface MediaIngestDeps {
     cwd: string,
     timeoutMs?: number,
     signal?: AbortSignal,
-  ) => Promise<{ code: number; stdout: string; stderr: string }>;
+  ) => Promise<CommandResult>;
   readonly applyBlobDeltas?: (
     tx: DbExecutor,
     workspaceId: string,
@@ -498,10 +499,11 @@ async function defaultRunFfmpegCommand(
   cwd: string,
   timeoutMs = 60_000,
   signal?: AbortSignal,
-): Promise<{ code: number; stdout: string; stderr: string }> {
+): Promise<CommandResult> {
   const bins = verificationBinaries();
   return execute(binary === 'ffmpeg' ? bins.ffmpeg : bins.ffprobe, args, cwd, timeoutMs, {}, signal);
 }
+
 /**
  * Inspect media bytes using `ffprobe` + 1-frame `ffmpeg` decode check (matching `gateway/asset-probe.ts`
  * without calling local desktop `requireNativeRuntime`).
@@ -516,15 +518,12 @@ export async function probeMediaFile(
       status: 400,
     });
   }
-  const probe = await runCmd(
+  const probe = await runMediaDecoder(
+    runCmd,
     'ffprobe',
     ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', filePath],
     path.dirname(filePath),
-    60_000,
   );
-  if (probe.code !== 0) {
-    throw new CloudError('INVALID_ARGUMENT', 'File is not readable image, video, or audio media', { status: 400 });
-  }
   const parsed = JSON.parse(probe.stdout) as {
     streams?: Array<Record<string, unknown>>;
     format?: {
@@ -583,7 +582,8 @@ export async function probeMediaFile(
   }
   // Verify at least 1 frame/packet decodes cleanly (guards against spoofed headers).
   const streamIndex = Number(primary.index ?? 0);
-  const decodeCheck = await runCmd(
+  await runMediaDecoder(
+    runCmd,
     'ffmpeg',
     [
       '-v',
@@ -602,11 +602,7 @@ export async function probeMediaFile(
       '-',
     ],
     path.dirname(filePath),
-    60_000,
   );
-  if (decodeCheck.code !== 0) {
-    throw new CloudError('INVALID_ARGUMENT', 'Media file failed decode validation', { status: 400 });
-  }
   const sideData = Array.isArray(primary.side_data_list)
     ? (primary.side_data_list as Array<Record<string, unknown>>)
     : [];
@@ -2064,56 +2060,44 @@ export async function handleExportArchiveJob(
     const errorCode = isCloudError(error) ? error.code : 'EXPORT_ARCHIVE_FAILED';
     // A Shelf storage limit rejects every queue retry the same way (OPEND-6960); the user saves again from the export
     // once the limit changes, and that save reuses the same asset and version IDs.
-    const isPermanent =
-      errorCode === 'ASSET_TOO_LARGE' ||
-      errorCode === 'LIBRARY_STORAGE_LIMIT' ||
-      errorCode === 'LIBRARY_QUOTA_EXCEEDED' ||
-      errorCode === 'EXPORT_NOT_FOUND' ||
-      errorCode === 'NOT_FOUND';
+    const isPermanent = isPermanentArchiveFailure(error);
     const willRetry = !isPermanent && deps.isFinalAttempt === false;
     const now = new Date();
-    try {
-      await deps.db
-        .update(jobs)
-        .set(
-          asUpdate(
-            jobs,
-            willRetry
-              ? {
-                  // Keep the job queued while BullMQ backs off so Studio keeps showing "Saving to Assets…" and polling.
-                  state: 'queued',
-                  stage: 'export_archive',
-                  errorCode,
-                  errorMessage: message,
-                  updatedAt: now,
-                }
-              : {
-                  state: 'failed',
-                  stage: 'failed',
-                  failureStage: 'export_archive',
-                  errorCode,
-                  errorMessage: message,
-                  terminalAt: now,
-                  updatedAt: now,
-                },
-          ),
-        )
-        .where(
-          and(
-            eq(jobs.id, payload.jobId),
-            eq(jobs.workspaceId, payload.workspaceId),
-            sql`${jobs.state} <> 'completed'`,
-          ),
-        );
-    } catch {
-      // Keep the original error; the queue retry or a later save request records the failure again.
-    }
+    await deps.db
+      .update(jobs)
+      .set(
+        asUpdate(
+          jobs,
+          willRetry
+            ? {
+                // Keep the job queued while BullMQ backs off so Studio keeps showing "Saving to Assets…" and polling.
+                state: 'queued',
+                stage: 'export_archive',
+                errorCode,
+                errorMessage: message,
+                updatedAt: now,
+              }
+            : {
+                state: 'failed',
+                stage: 'failed',
+                failureStage: 'export_archive',
+                errorCode,
+                errorMessage: message,
+                terminalAt: now,
+                updatedAt: now,
+              },
+        ),
+      )
+      .where(
+        and(
+          eq(jobs.id, payload.jobId),
+          eq(jobs.workspaceId, payload.workspaceId),
+          sql`${jobs.state} <> 'completed'`,
+        ),
+      );
     // Permanent failures cannot succeed on a queue retry; stop BullMQ from burning the ~1h retry window.
     if (isPermanent) {
-      throw Object.assign(new UnrecoverableError(message), {
-        code: errorCode,
-        ...(isCloudError(error) ? { status: error.status } : {}),
-      });
+      throw new TerminalMediaJobError(message, error, errorCode !== 'NOT_FOUND');
     }
     throw error;
   } finally {
@@ -2260,7 +2244,7 @@ export async function handleMediaProbeJob(
       };
     }
 
-    const probed = await probe(localFile);
+    const probed = await probe(localFile).catch(rejectInvalidMedia);
     const metadata = toBlobMetadata(probed);
     if (payload.blobScope === 'workspace') {
       await updateWorkspaceBlobMetadata(deps.db, payload.workspaceId, payload.sha256, metadata);
@@ -2310,7 +2294,7 @@ export async function handleImageThumbnailJob(
       await streamS3ObjectToFile(deps.storage, sourceKey, localFile, MAX_ASSET_BYTES);
     }
 
-    const media = await probe(localFile);
+    const media = await probe(localFile).catch(rejectInvalidMedia);
     const format = thumbnailFormatForSpec(payload.spec);
     const contentType = thumbnailContentTypeForSpec(payload.spec);
     const buffer = await thumbFn(localFile, media, {
@@ -2318,6 +2302,10 @@ export async function handleImageThumbnailJob(
       height: payload.height,
       timestampSec: payload.timestampSec,
       format,
+    }).catch((error: unknown) => {
+      // A video thumbnail uses a worker-generated frame, not the original input.
+      if (media.modality === 'image') rejectInvalidMedia(error);
+      throw error;
     });
     if (!buffer || buffer.byteLength === 0) {
       throw new CloudError('INVALID_ARGUMENT', 'Could not generate thumbnail for this media asset', { status: 400 });
@@ -3909,7 +3897,11 @@ export async function handleLibraryCopyJob(
     let probed: ProbedMediaInfo;
     try {
       probed = await probe(localFile);
-    } catch { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released'); return { status: 'skipped', reason: 'not_media' }; }
+    } catch (error) {
+      if (!isInvalidMedia(error)) throw error;
+      await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released');
+      return { status: 'skipped', reason: 'not_media' };
+    }
     if (!isLibraryModality(probed.modality)) { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released'); return { status: 'skipped', reason: 'not_media' }; }
     const assetId = deterministicUuid(`library-copy:${payload.sourceId}:asset`);
     const versionId = deterministicUuid(`library-copy:${payload.sourceId}:version`);
@@ -3987,6 +3979,10 @@ export async function handleLibraryCopyJob(
       });
     }
     return outcome;
+  } catch (error) {
+    if (!isLibraryLimit(error)) throw error;
+    await settleLibraryCopyReservationLocked(deps.db, payload.workspaceId, payload.sourceId);
+    throw new TerminalMediaJobError(error.message, error, true);
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }

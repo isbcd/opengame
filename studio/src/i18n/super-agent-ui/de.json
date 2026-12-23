@@ -1548,5 +1548,6 @@
   "Downloading…": "Wird heruntergeladen…",
   "Preview kit": "Kit ansehen",
   "Full kit · {count} items": "Komplett-Kit · {count} Elemente",
-  "Download ZIP": "ZIP laden"
+  "Download ZIP": "ZIP laden",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} heruntergeladen ({included} enthalten, {failed} fehlgeschlagen)"
 }

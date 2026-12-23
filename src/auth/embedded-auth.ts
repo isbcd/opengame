@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { hasIsolatedStudioContentOrigins, type AppConfig } from '../infra/config.ts';
-import { normalizeStrictHttpsCspOrigin } from '../infra/studio-csp.ts';
+import { normalizeStrictHttpsCspOrigin, studioCspEnforced } from '../infra/studio-csp.ts';
 import { resolveTrustedClientIp, WindowedRateLimiter } from '../infra/request-rate-limit.ts';
 import type { AmrIdentityClient } from './amr-identity.ts';
 import type { AmrPilotAuthClient } from './amr-pilot-auth.ts';
@@ -26,8 +26,9 @@ export const EMBEDDED_COOKIE_PATH = '/auth';
 const cookieOptions = { httpOnly: true, secure: true, sameSite: 'Strict', path: EMBEDDED_COOKIE_PATH, maxAgeSec: TTL_SEC } as const;
 
 export function embeddedAuthConfigured(config: AppConfig): boolean {
-  return config.AUTH_MODE === 'oidc' && config.AMR_EMBEDDED_AUTH_ENABLED === true &&
-    config.STUDIO_CSP_ENFORCE === true && hasIsolatedStudioContentOrigins(config) &&
+  if (!config.AMR_EMBEDDED_AUTH_ENABLED) return false;
+  const site = config.APP_MERGED_SITE_ORIGIN ? config.AMR_EMBEDDED_AUTH_ORIGIN : new URL(config.APP_PUBLIC_ORIGIN).origin;
+  return config.AUTH_MODE === 'oidc' && Boolean(site && studioCspEnforced(config, site)) && hasIsolatedStudioContentOrigins(config) &&
     Boolean(normalizeStrictHttpsCspOrigin(config.AMR_EMBEDDED_AUTH_ORIGIN) &&
       config.AMR_EMBEDDED_AUTH_CLIENT_ID && config.AMR_EMBEDDED_AUTH_CLIENT_SECRET &&
       config.OPENGAME_INTERNAL_API_TOKEN &&
@@ -37,6 +38,7 @@ export function embeddedAuthConfigured(config: AppConfig): boolean {
 
 // When a merged site is configured, keep the legacy host on hosted sign-in.
 export function embeddedAuthOrigin(config: AppConfig, request: Request): string | null {
+  if (!embeddedAuthConfigured(config)) return null;
   if (!config.APP_MERGED_SITE_ORIGIN) return new URL(config.APP_PUBLIC_ORIGIN).origin;
   const base = resolveMergedSiteBase(config, request);
   if (!base || base.origin !== config.AMR_EMBEDDED_AUTH_ORIGIN || new URL(base.origin).hostname === new URL(config.APP_PUBLIC_ORIGIN).hostname) return null;

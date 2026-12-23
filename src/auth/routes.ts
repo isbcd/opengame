@@ -650,7 +650,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (name === ONETAP_CTX_COOKIE_NAME || name.startsWith(ONETAP_CTX_COOKIE_PREFIX)) await revokeOneTapBinding(sha256Hex(value));
     }
   }
-  const embeddedEnabled = (request: Request) => embeddedAuthConfigured(deps.config) && embeddedAuthOrigin(deps.config, request) !== null;
+  const embeddedEnabled = (request: Request) => Boolean(deps.cache?.getdel && deps.amrIdentity && amrPilotAuth) && embeddedAuthOrigin(deps.config, request) !== null;
   if (embeddedAuthConfigured(deps.config) && deps.cache?.getdel && deps.amrIdentity && amrPilotAuth) {
     app.route('/auth/embedded', createEmbeddedAuthRoutes({
       config: deps.config, cache: deps.cache, store: deps.store, identity: deps.amrIdentity, pilot: amrPilotAuth, limiter: deps.authRateLimiter,

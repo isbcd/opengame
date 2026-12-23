@@ -21,7 +21,7 @@ import {
 import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
 import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
-import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
+import { normalizeStrictHttpsCspOrigin, studioCspEnforced } from './studio-csp.ts';
 import { mergedSiteEnvSchema, mergedSiteOrigins, validateMergedSiteConfig } from './merged-site.ts';
 
 const booleanEnv = z.preprocess((value) => {
@@ -84,6 +84,7 @@ const rawConfigSchema = z.object({
   // Optional comma/whitespace-separated extra HTTPS origins appended to Studio CSP `frame-src`.
   STUDIO_CSP_EXTRA_FRAME_ORIGINS: optionalNonEmptyString,
   STUDIO_CSP_ENFORCE: booleanEnv.optional(),
+  STUDIO_CSP_ENFORCE_ORIGIN: z.string().min(1).optional(),
   AMR_EMBEDDED_AUTH_ENABLED: booleanEnv.default(false),
   // Runtime kill switch for the post-sign-in AMR browser session sync (`/auth/amr-session/sync`).
   AMR_SESSION_SYNC_ENABLED: booleanEnv.default(true),
@@ -232,6 +233,7 @@ const rawConfigSchema = z.object({
   APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(1000).default(100),
   APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(100).default(12),
   APP_MEDIA_BUSY_QUEUE_WINDOW_MS: z.coerce.number().int().min(1000).max(24 * 60 * 60_000).default(75 * 60_000),
+  KUBERNETES_SERVICE_HOST: z.string().optional(),
   RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
   TRAILER_RECORDING_MODE: z.enum(['legacy', 'drain', 'scoped']).optional(),
   TRAILER_BROKER_ORIGIN: optionalNonEmptyString,
@@ -351,17 +353,11 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const rawNodeEnv = (env.NODE_ENV ?? '').trim().toLowerCase();
   const isExplicitNonProdNodeEnv = rawNodeEnv === 'development' || rawNodeEnv === 'test';
   // Test deployments exercise the enforcing policy before production opts in.
-  config.STUDIO_CSP_ENFORCE ??= config.APP_DEPLOYMENT_MODE === 'cloud' && normalizedTrackingEnv === 'test' && config.NODE_ENV !== 'test';
+  config.STUDIO_CSP_ENFORCE ??= !config.STUDIO_CSP_ENFORCE_ORIGIN &&
+    config.APP_DEPLOYMENT_MODE === 'cloud' && normalizedTrackingEnv === 'test' && config.NODE_ENV !== 'test';
   if (config.STUDIO_CSP_ENFORCE && !hasIsolatedStudioContentOrigins(config)) {
     throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE requires HTTPS app, preview and publication origins on separate app/content hostnames.');
   }
-  if (config.AMR_EMBEDDED_AUTH_ENABLED && (
-    !config.STUDIO_CSP_ENFORCE || !hasIsolatedStudioContentOrigins(config) ||
-    !normalizeStrictHttpsCspOrigin(config.AMR_EMBEDDED_AUTH_ORIGIN) ||
-    !config.AMR_EMBEDDED_AUTH_CLIENT_ID || !config.AMR_EMBEDDED_AUTH_CLIENT_SECRET ||
-    config.AUTH_MODE !== 'oidc' || !config.OPENGAME_INTERNAL_API_TOKEN ||
-    !(config.OPENDESIGN_INTERNAL_API_TOKEN || config.OPENDESIGN_S2S_API_KEY) || config.TRUST_PROXY_HOPS <= 0
-  )) throw new Error('INVALID_CONFIG: AMR_EMBEDDED_AUTH_ENABLED requires approved HTTPS isolation, enforcing CSP, enrolled AMR and Pilot service credentials, and trusted ingress.');
   const isProductionCloud =
     config.APP_DEPLOYMENT_MODE === 'cloud' &&
     (
@@ -370,25 +366,31 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
     );
   const gameTestVerifier = gameTestConfig(env, config, isProductionCloud);
+  // Split-prefix mode can discard a multi-origin setting during validation.
+  if (config.STUDIO_CSP_ENFORCE_ORIGIN && config.APP_MERGED_SITE_ORIGIN && !config.APP_MERGED_SITE_PASSTHROUGH) {
+    throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE_ORIGIN requires passthrough for merged sites.');
+  }
   const mergedOrigin = validateMergedSiteConfig(config, isProductionCloud);
-  if (config.AMR_EMBEDDED_AUTH_ENABLED && config.APP_MERGED_SITE_ORIGIN) {
-    const sites = mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN);
-    const enrolled = config.AMR_EMBEDDED_AUTH_ORIGIN;
-    if (!enrolled || !sites.includes(enrolled)) {
-      throw new Error('INVALID_CONFIG: AMR_EMBEDDED_AUTH_ORIGIN must exactly match one origin in APP_MERGED_SITE_ORIGIN.');
-    }
-    if (!mergedOrigin) {
-      throw new Error('INVALID_CONFIG: Multiple embedded login sites require APP_MERGED_SITE_PASSTHROUGH.');
-    }
-    const service = normalizeStrictHttpsCspOrigin(config.AMR_API_INTERNAL_URL);
-    if (!service || sites.includes(service) || service === new URL(config.APP_PUBLIC_ORIGIN).origin) {
-      throw new Error('INVALID_CONFIG: Merged embedded authentication requires a separate HTTPS AMR_API_INTERNAL_URL service origin.');
-    }
-    if (!hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: enrolled })) {
-      throw new Error('INVALID_CONFIG: AMR_EMBEDDED_AUTH_ORIGIN must be isolated from preview and publication hosts.');
-    }
+  if (config.AMR_EMBEDDED_AUTH_ENABLED && config.APP_MERGED_SITE_ORIGIN && !mergedOrigin) {
+    throw new Error('INVALID_CONFIG: Multiple embedded login sites require APP_MERGED_SITE_PASSTHROUGH.');
   }
   config.APP_MERGED_SITE_ORIGIN = mergedOrigin;
+  if (config.STUDIO_CSP_ENFORCE_ORIGIN) {
+    const origin = config.STUDIO_CSP_ENFORCE_ORIGIN;
+    if (config.STUDIO_CSP_ENFORCE) {
+      throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE_ORIGIN cannot be combined with STUDIO_CSP_ENFORCE=true.');
+    }
+    if (normalizeStrictHttpsCspOrigin(origin) !== origin ||
+        (origin !== normalizeStrictHttpsCspOrigin(config.APP_PUBLIC_ORIGIN) &&
+          !mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN).includes(origin))) {
+      throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE_ORIGIN must be one exact HTTPS application or merged-site origin.');
+    }
+    if (!hasIsolatedStudioContentOrigins(config) ||
+        !hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: origin })) {
+      throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE_ORIGIN requires isolated HTTPS app and content hostnames.');
+    }
+  }
+  if (config.AMR_EMBEDDED_AUTH_ENABLED) validateEmbeddedAuth(config);
   if (isProductionCloud) {
     if (config.ALLOW_INSECURE_DEV_AUTH === true) {
       throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');
@@ -567,6 +569,34 @@ export function gamePlayOrigins(config: AppConfig) {
     previewOrigin: config.PREVIEW_PUBLIC_ORIGIN,
     publicTemplateExtraFrameAncestors: config.GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS,
   };
+}
+
+function validateEmbeddedAuth(config: AppConfig): void {
+  const enrolled = normalizeStrictHttpsCspOrigin(config.AMR_EMBEDDED_AUTH_ORIGIN);
+  if (!enrolled) throw new Error('INVALID_CONFIG: AMR_EMBEDDED_AUTH_ENABLED requires one HTTPS AMR_EMBEDDED_AUTH_ORIGIN.');
+  const app = new URL(config.APP_PUBLIC_ORIGIN);
+  const sites = mergedSiteOrigins(config.APP_MERGED_SITE_ORIGIN);
+  if ((sites.length || config.STUDIO_CSP_ENFORCE_ORIGIN) && !sites.includes(enrolled)) {
+    throw new Error('INVALID_CONFIG: AMR_EMBEDDED_AUTH_ENABLED requires merged-site enrollment. AMR_EMBEDDED_AUTH_ORIGIN must exactly match one origin in APP_MERGED_SITE_ORIGIN.');
+  }
+  if (!studioCspEnforced(config, sites.length ? enrolled : app.origin)) {
+    throw new Error('INVALID_CONFIG: AMR_EMBEDDED_AUTH_ENABLED requires STUDIO_CSP_ENFORCE=true or STUDIO_CSP_ENFORCE_ORIGIN matching the enrolled AMR_EMBEDDED_AUTH_ORIGIN.');
+  }
+  if (!hasIsolatedStudioContentOrigins(config) || !config.AMR_EMBEDDED_AUTH_CLIENT_ID || !config.AMR_EMBEDDED_AUTH_CLIENT_SECRET ||
+      config.AUTH_MODE !== 'oidc' || !config.OPENGAME_INTERNAL_API_TOKEN ||
+      !(config.OPENDESIGN_INTERNAL_API_TOKEN || config.OPENDESIGN_S2S_API_KEY) || config.TRUST_PROXY_HOPS <= 0) {
+    throw new Error('INVALID_CONFIG: AMR_EMBEDDED_AUTH_ENABLED requires HTTPS isolation, OIDC, enrolled AMR and Pilot service credentials, and trusted ingress.');
+  }
+  if (!sites.length) return;
+  if (new URL(enrolled).hostname === app.hostname || !hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: enrolled })) {
+    throw new Error('INVALID_CONFIG: AMR_EMBEDDED_AUTH_ORIGIN must be isolated from the application, preview and publication hosts.');
+  }
+  const service = normalizeStrictHttpsCspOrigin(config.AMR_API_INTERNAL_URL);
+  if (!service || sites.includes(service) || service === app.origin ||
+      !hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: service })) {
+    throw new Error('INVALID_CONFIG: Merged embedded authentication requires a separate HTTPS AMR_API_INTERNAL_URL service origin isolated from content hosts.');
+  }
+  config.AMR_EMBEDDED_AUTH_ORIGIN = enrolled;
 }
 
 /** A credential-bearing app must not share its cookie hostname with executable user content. */
