@@ -1213,7 +1213,7 @@ function ToolStepRow({
               onOpenArtifactId(ev.artifactId!);
             }}
           >
-            <span>{t('View in Viewer')}</span>
+            <span>{t('Open editor')}</span>
             <RiArrowRightUpLine size={13} />
           </Button>
         )}
@@ -1708,7 +1708,7 @@ function WorkLogSection({
                         className="om-sa-tool-view-btn"
                         onClick={() => onOpenArtifactId(milestone.artifactId!)}
                       >
-                        <span>{t('View in Viewer')}</span>
+                        <span>{t('Open editor')}</span>
                         <RiArrowRightUpLine size={13} />
                       </Button>
                     )}
