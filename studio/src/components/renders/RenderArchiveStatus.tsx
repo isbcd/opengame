@@ -49,13 +49,14 @@ export function RenderArchiveStatus({ jobId, archive, onError, onNavigate }: {
     const submission = capture(jobId);
     setSaving(true);
     try {
-      const headers = await submission.headers().catch(() => null);
-      if (!headers) return onError(submission.unavailable);
+      const headers = await submission.headers();
+      if (!headers) return;
+      if (typeof headers === "string") return onError(headers);
       const res = await fetch(`/motion-api/exports/${encodeURIComponent(jobId)}/archive`, {
         method: "POST", headers,
         credentials: "same-origin",
       });
-      const body = await res.json().catch(() => ({})) as { archive?: unknown; code?: string; current?: unknown };
+      const body = await res.json() as { archive?: unknown; code?: string; current?: unknown };
       const conflict = submission.conflict(res.status, body);
       if (conflict) return onError(conflict);
       if (!submission.current()) return;

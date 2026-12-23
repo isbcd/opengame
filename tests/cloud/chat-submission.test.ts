@@ -62,8 +62,11 @@ for (const mode of ['single', 'split', 'legacy'] as const) {
     t.after(() => rm(root, { recursive: true, force: true }));
     const api = createMergedSiteTestApp(root, { ...env, APP_DATA_DIR: root }, store);
     const owner = { 'x-studio-draft-state': 'owned', 'x-studio-draft-user-id': a.user.id, 'x-studio-draft-workspace-id': a.workspace.id };
-    for (const path of ['/api/projects/shared/render', '/motion-api/projects/shared/render', '/motion-api/projects/shared/exports',
-      '/motion-api/exports/job/archive', '/motion-api/render/job/archive', '/api/exports/job/archive']) {
+    const studio = '/api';
+    const paths = [studio + '/projects/shared/render', studio + '/exports/job/archive',
+      ...['/projects/shared/render', '/projects/shared/exports', '/exports/job/archive', '/render/job/archive']
+        .map(path => LEGACY_API_PREFIX + path)];
+    for (const path of paths) {
       for (const current of [b, other]) {
         const actual = await post(current, path, owner, api);
         assert.equal(actual.status, 409, path);

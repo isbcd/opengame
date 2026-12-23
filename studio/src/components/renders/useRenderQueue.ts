@@ -442,10 +442,11 @@ export function useRenderQueue(
         }
       }
       const notify = (message: string) => showToast ? showToast(message, "error", "feedback") : setActionError(message);
-      const headers = submission ? await submission.headers().catch(() => null) : {};
-      if (!headers) {
+      const headers = submission ? await submission.headers() : {};
+      if (!headers) return;
+      if (typeof headers === "string") {
         requestResult("rejected", "REQUEST_REJECTED");
-        notify(submission!.unavailable);
+        notify(headers);
         return;
       }
       if (currentProject.current !== projectId) return;
@@ -601,49 +602,15 @@ export function useRenderQueue(
         })();
         return jobId;
       }
-      // "auto" / undefined means "render at the composition's authored size".
-      // Omit the field entirely — sending "auto" would trip the route's
-      // enum validation set.
-      const body: {
-        requestId: string;
-        fps: number;
-        quality: string;
-        format: string;
-        resolution?: string;
-        composition?: string;
-        variables?: Record<string, unknown>;
-        gpu?: boolean;
-        gifLoop?: number;
-        telemetryDistinctId?: string;
-        telemetryOptOut?: boolean;
-      } = {
-        requestId,
-        fps,
-        quality,
-        format,
+      // Omit "auto" (not a server preset). Never mint a telemetry id after opt-out.
+      const body = {
+        requestId, fps, quality, format, composition,
+        resolution: resolution === "auto" ? undefined : resolution,
+        gpu: opts.gpu || undefined,
+        gifLoop: format === "gif" ? opts.gifLoop : undefined,
+        variables: opts.variables && Object.keys(opts.variables).length ? opts.variables : undefined,
+        ...(browserTelemetryAllowed() ? { telemetryDistinctId: getAnonymousId() } : { telemetryOptOut: true }),
       };
-      // The id is MINTED by getAnonymousId(), so calling it unconditionally
-      // created a telemetry identity for a profile that had opted out — and
-      // then shipped it to the server. The server's own policy cannot see this
-      // browser's localStorage or DoNotTrack, so it has to be told: an
-      // explicit `telemetryOptOut` suppresses the render outcome, which
-      // omitting the id alone does NOT (an old client omits it too, and that
-      // falls back to the install id).
-      if (browserTelemetryAllowed()) {
-        // So the server-emitted render_complete/render_error is attributed to
-        // this browser user (same id studio_* events use), making the render
-        // funnel joinable. Matches studio_render_start fired just above.
-        body.telemetryDistinctId = getAnonymousId();
-      } else {
-        body.telemetryOptOut = true;
-      }
-      if (resolution && resolution !== "auto") body.resolution = resolution;
-      if (composition) body.composition = composition;
-      if (opts.gpu) body.gpu = true;
-      if (format === "gif" && opts.gifLoop !== undefined) body.gifLoop = opts.gifLoop;
-      if (opts.variables && Object.keys(opts.variables).length > 0) {
-        body.variables = opts.variables;
-      }
       const keepUnconfirmedRequest = (cause: string,
         errorCode: Parameters<typeof reportExportRequest>[0]["error_code"] = "SERVER_UNREACHABLE") => {
         if (!submission?.current()) return;
@@ -735,6 +702,7 @@ export function useRenderQueue(
       addSessionJob(job, settings);
       return nativeJobId;
       } finally {
+        if (requestKey && submission && !submission.current()) trackedExports.current.delete(requestKey);
         if (startingRef.current === projectId) startingRef.current = null;
         setStartingProject(previous => previous === projectId ? null : previous);
       }

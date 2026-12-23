@@ -101,6 +101,7 @@ for (const action of actions) {
         pending.resolve(phase === "receipt" ? success() : summary());
       });
       expect(page.results()).toBe(change === "same" ? 1 : 0);
+      if (phase !== "receipt" && ["return", "relogin"].includes(change)) expect(page.post).not.toHaveBeenCalled();
       if (change === "same") {
         expect(page.queued()).toBe(true);
         expect(page.post).toHaveBeenCalledTimes(1);
