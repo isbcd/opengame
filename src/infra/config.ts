@@ -23,6 +23,7 @@ import { cloudTrackingLockReason } from '../cloud-tracking.ts';
 import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
 import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
 import { mergedSiteEnvSchema, validateMergedSiteConfig } from './merged-site.ts';
+import { MAX_MEDIA_SAVE_PENDING_RETRIES } from '../contracts/jobs.ts';
 
 const booleanEnv = z.preprocess((value) => {
   if (typeof value === 'boolean') return value;
@@ -240,6 +241,15 @@ const rawConfigSchema = z.object({
   MEDIA_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
   MEDIA_INGEST_CONCURRENCY: z.coerce.number().int().min(1).max(100).optional(),
   MEDIA_GENERATE_CONCURRENCY: z.coerce.number().int().min(1).max(200).optional(),
+  MEDIA_SAVE_PENDING_RETRY_DELAYS_MS: z.preprocess((value) => {
+    if (Array.isArray(value)) return value;
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) return undefined;
+      return trimmed.split(',').map((part) => Number.parseInt(part.trim(), 10));
+    }
+    return value;
+  }, z.array(z.number().int().min(0).max(3_600_000)).min(0).max(MAX_MEDIA_SAVE_PENDING_RETRIES).default([2_000, 10_000, 30_000])),
   APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(1000).default(100),
   APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(100).default(12),
   APP_MEDIA_BUSY_QUEUE_WINDOW_MS: z.coerce.number().int().min(1000).max(24 * 60 * 60_000).default(75 * 60_000),

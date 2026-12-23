@@ -165,6 +165,7 @@ export interface McpDomainPorts {
         compatAlias: boolean;
         entrySurface?: MediaGenerationEntrySurface;
         hostContext?: HostContext;
+        isSynthetic?: boolean;
       },
     ): Promise<Record<string, unknown>>;
     importFromPublicUrl?(
@@ -1379,7 +1380,12 @@ export class McpToolDispatcher {
       }
 
       case 'openmotion_media_use': {
-        return this.handleMediaUse(auth, args, ctx.clientInfo ? identifyHost(ctx.clientInfo) : undefined);
+        return this.handleMediaUse(
+          auth,
+          args,
+          ctx.clientInfo ? identifyHost(ctx.clientInfo) : undefined,
+          ctx.synthetic,
+        );
       }
 
       case 'openmotion_assets_use':
@@ -1396,6 +1402,7 @@ export class McpToolDispatcher {
           {
             clientName: resolveAuthClientAppRaw(auth, explicitClientName),
             traceId: ctx.traceId,
+            ...(ctx.synthetic ? { isSynthetic: true } : {}),
           },
         );
       }
@@ -1412,6 +1419,7 @@ export class McpToolDispatcher {
     auth: AuthContext,
     args: Record<string, unknown>,
     hostContext?: HostContext,
+    isSynthetic?: boolean,
   ): Promise<Record<string, unknown>> {
     const action = String(args.action ?? '');
 
@@ -1522,6 +1530,7 @@ export class McpToolDispatcher {
     return this.ports.mediaJobs.handleMediaAction(auth, args, {
       entrySurface: auth.entry === 'mcp' ? 'mcp_media_use' : auth.entry === 'web' ? 'studio' : 'unknown',
       ...(hostContext ? { hostContext } : {}),
+      ...(isSynthetic ? { isSynthetic: true } : {}),
     });
   }
 
@@ -1530,7 +1539,7 @@ export class McpToolDispatcher {
     args: Record<string, unknown>,
     compatAlias: boolean,
     hostContext?: HostContext,
-    meta?: { clientName?: string; traceId?: string },
+    meta?: { clientName?: string; traceId?: string; isSynthetic?: boolean },
   ): Promise<Record<string, unknown>> {
     const action = String(args.action ?? '');
 
@@ -1764,6 +1773,7 @@ export class McpToolDispatcher {
       compatAlias,
       entrySurface: auth.entry === 'mcp' ? 'mcp_assets_use' : auth.entry === 'web' ? 'studio' : 'unknown',
       ...(hostContext ? { hostContext } : {}),
+      ...(meta?.isSynthetic ? { isSynthetic: true } : {}),
     });
 
     const job = action === 'status' ? result.job as (GenerationJob & Record<string, unknown>) | undefined : undefined;

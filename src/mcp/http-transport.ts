@@ -707,7 +707,7 @@ export function createMcpHttpRoutes(deps: McpRoutesDeps): Hono<AuthEnv> {
 
   app.all('/mcp', bearerOnly, async (c) => {
     const auth = getAuthContext(c);
-    return handler.handle(c.req.raw, auth, { synthetic: deps.isSynthetic?.(c) === true });
+    return handler.handle(c.req.raw, auth, { synthetic: deps.isSynthetic?.(c) === true || Boolean(c.get('isSynthetic')) });
   });
 
   return app;
