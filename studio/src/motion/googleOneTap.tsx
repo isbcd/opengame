@@ -123,7 +123,6 @@ let oneTapGeneration = 0;
 let suppressedAfterLogoutInPage = false;
 const activeCancelHooks = new Set<() => void>();
 subscribeHostedPopup(() => { if (hostedPopupPending()) cancelLocalOneTapRuntime(); });
-
 function createFetchSignal(parentSignal: AbortSignal, timeoutMs: number): AbortSignal {
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   return AbortSignal.any([parentSignal, timeoutSignal]);
@@ -745,7 +744,8 @@ export function useMotionGoogleOneTap({
     window.parent === window &&
     !isKnownCrawler() && !popupPending && !(hostedPopupApi && modalOpen);
   const eligible = oneTapSupported && documentVisible && !accountError &&
-    account?.state === 'signed-out' &&
+    account !== null &&
+    account.state === 'signed-out' &&
     account.authMode !== 'dev';
 
   // Keep desktop anchor top offset synced with Black Friday banner state and viewport resizes.
@@ -1226,7 +1226,7 @@ export function useMotionGoogleOneTap({
       window.removeEventListener('pagehide', onPageHide);
       activeCancelHooks.delete(cancelRun);
       cancelRun();
-      if (hostedPopupApi || explicitButton || isEmbeddedAuthEnabled()) window.google?.accounts?.id?.cancel?.();
+      if (explicitButton || isEmbeddedAuthEnabled()) window.google?.accounts?.id?.cancel?.();
       explicitButton?.replaceChildren();
     };
   }, [eligible, oneTapSupported, delayMs, loadTimeoutMs, exchangeTimeoutMs, retrySeq, explicitButton]);
