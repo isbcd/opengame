@@ -89,7 +89,8 @@ export async function stitch(s: Sandbox, clips: { file: string; info: Probe }[],
   );
   await ffmpeg(s, [...clipInputs, ...audio], ['-filter_complex', filters.join(';'),
     '-map', cues.length ? '[captioned]' : '[video]', '-map', audio.length ? '[mix]' : '[original]',
-    '-map_metadata', '-1', '-t', String(duration), '-c:v', 'libx264', '-threads', config.threads,
+    '-map_metadata', '-1', '-t', String(duration), '-c:v', 'libx264', '-preset', config.stitchPreset,
+    '-threads', config.threads,
     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', file]);
   const info = await probe(s, file);
   if (!info.width || !info.hasAudio || Math.abs(info.duration - duration) > Math.max(0.1, clips.length / 25)) {

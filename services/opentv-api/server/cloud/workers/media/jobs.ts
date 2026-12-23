@@ -15,6 +15,44 @@ import { build, render, sculta } from './sculta.ts';
 
 type AdaptStage = 'download' | 'probe' | 'frames' | 'encode' | 'read' | 'write' | 'publish';
 
+export async function mapWithConcurrency<T>(
+  items: readonly T[],
+  limit: number,
+  signal: AbortSignal,
+  worker: (item: T, index: number, workerSignal: AbortSignal) => Promise<void>,
+  onFail?: (error: unknown) => void,
+): Promise<void> {
+  if (!items.length) return;
+  const width = Math.max(1, Math.min(limit, items.length));
+  const localAbort = new AbortController();
+  const workerSignal = AbortSignal.any([signal, localAbort.signal]);
+  let cursor = 0;
+  let hasError = false;
+  let firstError: unknown;
+  const runWorker = async () => {
+    while (!hasError && cursor < items.length) {
+      workerSignal.throwIfAborted();
+      const index = cursor++;
+      try {
+        await worker(items[index], index, workerSignal);
+      } catch (error) {
+        if (!hasError) {
+          hasError = true;
+          firstError = error;
+          localAbort.abort(error);
+          onFail?.(error);
+        }
+        return;
+      }
+    }
+  };
+  const settled = await Promise.allSettled(Array.from({ length: width }, () => runWorker()));
+  if (hasError) throw firstError;
+  for (const outcome of settled) {
+    if (outcome.status === 'rejected') throw outcome.reason;
+  }
+}
+
 async function prepare<T>(sourceId: string, stage: AdaptStage, signal: AbortSignal, work: () => Promise<T>) {
   try {
     return await work();
@@ -127,13 +165,33 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
           for (const { angle, file } of model.previews) await output(angle, file, 'image/png');
         } else {
           if (job.clips.length > config.maxClips) throw new Error('Too many clips');
-          const clips = [];
-          for (const id of job.clips) {
-            const file = await asset(id);
-            clips.push({ file, info: await probe(s, file) });
-          }
-          const audio = [];
-          for (const id of job.audio) audio.push(await asset(id));
+          const prepConcurrency = config.stitchPrepConcurrency;
+          const uniqueAssetIds = [...new Set([...job.clips, ...job.audio])];
+          const resolvedFiles = new Map<string, string>();
+          // Download inputs in a bounded concurrent pass before probing so scratch accounting stays consistent.
+          await mapWithConcurrency(
+            uniqueAssetIds,
+            prepConcurrency,
+            s.signal,
+            async id => {
+              resolvedFiles.set(id, await asset(id));
+            },
+            err => s.cancel?.(err),
+          );
+          const clipFiles = job.clips.map(id => resolvedFiles.get(id)!);
+          const audio = job.audio.map(id => resolvedFiles.get(id)!);
+          const uniqueClipFiles = [...new Set(clipFiles)];
+          const probedFiles = new Map<string, Awaited<ReturnType<typeof probe>>>();
+          await mapWithConcurrency(
+            uniqueClipFiles,
+            prepConcurrency,
+            s.signal,
+            async file => {
+              probedFiles.set(file, await probe(s, file));
+            },
+            err => s.cancel?.(err),
+          );
+          const clips = clipFiles.map(file => ({ file, info: probedFiles.get(file)! }));
           const result = await stitch(s, clips, audio, job.subtitles);
           metadata = result.info;
           await output('video', result.file, 'video/mp4');

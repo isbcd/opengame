@@ -1,13 +1,38 @@
+import { fromPublic } from './public-base.ts';
 import type { SuperAgentArtifact } from './super-agent.ts';
 
 const TV_CANVAS_PATH_RE = /^\/opentv-app\/projects\/([^/?#]+)\/canvas\/([^/?#]+)/;
 const TV_STUDIO_CANVAS_SUBPATH_RE = /^\/projects\/([^/?#]+)\/(?:canvas|storyboard)(?:\/([^/?#]+))?(?:\/)?(?:[?#].*)?$/;
-const TV_LOCALE_MAP: Record<string, 'zh-CN' | 'en'> = {
-  'zh-CN': 'zh-CN',
+export type TvStudioHostLocale =
+  | 'zh-CN'
+  | 'en'
+  | 'de'
+  | 'es'
+  | 'fr'
+  | 'it'
+  | 'ja'
+  | 'ko'
+  | 'pt-BR'
+  | 'ru'
+  | 'tr';
+
+const TV_LOCALE_BY_BASE: Record<string, TvStudioHostLocale> = {
+  zh: 'zh-CN',
+  en: 'en',
+  de: 'de',
+  es: 'es',
+  fr: 'fr',
+  it: 'it',
+  ja: 'ja',
+  ko: 'ko',
+  pt: 'pt-BR',
+  ru: 'ru',
+  tr: 'tr',
 };
 
-export function toTvLocale(locale: string): 'zh-CN' | 'en' {
-  return TV_LOCALE_MAP[locale] ?? 'en';
+export function toTvLocale(locale: string): TvStudioHostLocale {
+  const base = locale.trim().toLowerCase().split(/[-_]/)[0] ?? '';
+  return TV_LOCALE_BY_BASE[base] ?? 'en';
 }
 
 export function readTvHostTheme(): 'light' | 'dark' {
@@ -24,11 +49,23 @@ export function readValidTvWorkspaceId(value?: string | null): string | undefine
   return TV_WORKSPACE_ID_RE.test(trimmed) ? trimmed : undefined;
 }
 
+export interface TvHostAgentModelOption {
+  id: string;
+  label: string;
+  provider?: string;
+}
+
+export interface TvHostAgentModelsSync {
+  models: readonly TvHostAgentModelOption[];
+  defaultModelId?: string;
+}
+
 export function bindTvHostSync(
   getFrame: () => HTMLIFrameElement | null,
   locale: string,
   workspaceId?: string | null,
   effectiveWriteAccess?: 'writable' | 'read_only' | 'unknown' | null,
+  agentModels?: TvHostAgentModelsSync | null,
 ): () => void {
   const validWorkspaceId = readValidTvWorkspaceId(workspaceId);
   const pushSync = () => {
@@ -41,17 +78,53 @@ export function bindTvHostSync(
         locale: toTvLocale(locale),
         ...(validWorkspaceId ? { workspaceId: validWorkspaceId } : {}),
         ...(effectiveWriteAccess ? { effectiveWriteAccess } : {}),
+        ...(agentModels?.models.length
+          ? {
+              agentModels: agentModels.models.map((m) => ({
+                id: m.id,
+                label: m.label,
+                ...(m.provider ? { provider: m.provider } : {}),
+              })),
+              ...(agentModels.defaultModelId ? { defaultAgentModelId: agentModels.defaultModelId } : {}),
+            }
+          : {}),
       },
       window.location.origin,
     );
   };
   pushSync();
+  const handleReady = (event: MessageEvent) => {
+    if (typeof window === 'undefined' || event.origin !== window.location.origin) return;
+    if (event.source !== getFrame()?.contentWindow) return;
+    const payload = event.data as { type?: unknown } | null;
+    if (payload?.type === 'opentv:host-ready') {
+      pushSync();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('message', handleReady);
+  }
+  const frame = getFrame();
+  if (frame && typeof frame.addEventListener === 'function') {
+    frame.addEventListener('load', pushSync);
+  }
+  const detachLoad = () => {
+    if (frame && typeof frame.removeEventListener === 'function') {
+      frame.removeEventListener('load', pushSync);
+    }
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('message', handleReady);
+    }
+  };
   if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
-    return () => {};
+    return detachLoad;
   }
   const observer = new MutationObserver(pushSync);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  return () => observer.disconnect();
+  return () => {
+    detachLoad();
+    observer.disconnect();
+  };
 }
 
 export interface TvCanvasFocusNodesMessage {
@@ -102,11 +175,13 @@ export function buildTvCanvasArtifactUrl(
 
 export function tvCanvasEmbedPath(url?: string | null): string | null {
   if (!url) return null;
-  if (TV_CANVAS_PATH_RE.test(url)) return url;
+  const candidate = url.startsWith('/') ? fromPublic(url) : url;
+  if (TV_CANVAS_PATH_RE.test(candidate)) return candidate;
   try {
-    const parsed = new URL(url);
-    if (TV_CANVAS_PATH_RE.test(parsed.pathname)) {
-      return `${parsed.pathname}${parsed.search}`;
+    const parsed = new URL(candidate);
+    const pathname = fromPublic(parsed.pathname);
+    if (TV_CANVAS_PATH_RE.test(pathname)) {
+      return `${pathname}${parsed.search}`;
     }
   } catch {
     // fail-open: non-URL strings simply do not match a TV canvas path
@@ -328,6 +403,7 @@ export type TvSuperAgentLaunchPayload = {
   aspectRatio?: string;
   executionMode?: TvSuperAgentExecutionMode;
   permissionMode?: TvSuperAgentPermissionMode;
+  modelId?: string;
 };
 
 function isFileLike(value: unknown): value is File {
@@ -378,6 +454,9 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
     payload.permissionMode === 'on-request' || payload.permissionMode === 'auto'
       ? payload.permissionMode
       : undefined;
+  const modelId = typeof payload.modelId === 'string' && payload.modelId.trim()
+    ? payload.modelId.trim().slice(0, 128)
+    : undefined;
   const files = Array.isArray(payload.files)
     ? payload.files.filter(isFileLike)
     : undefined;
@@ -397,6 +476,7 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
     ...(aspectRatio ? { aspectRatio } : {}),
     ...(executionMode ? { executionMode } : {}),
     ...(permissionMode ? { permissionMode } : {}),
+    ...(modelId ? { modelId } : {}),
   };
 }
 

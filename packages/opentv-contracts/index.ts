@@ -131,6 +131,35 @@ export interface TvInternalCanvasRecord {
   embedPath: string;
 }
 
+export interface TvInternalNodeOutputAsset {
+  assetId: string;
+  kind: 'image' | 'video' | 'audio' | string;
+  name?: string;
+  relativePath?: string;
+  url?: string;
+  sizeBytes?: number;
+}
+
+export interface TvInternalNodeOutputSummary {
+  nodeId: string;
+  label?: string;
+  type: string;
+  status: string;
+  model?: string;
+  aspectRatio?: string;
+  errorCode?: string;
+  errorMessage?: string;
+  outputText?: string;
+  assets: TvInternalNodeOutputAsset[];
+}
+
+export interface TvInternalCanvasOutputsResponse {
+  projectId: string;
+  canvasId: string;
+  revision: string;
+  outputs: TvInternalNodeOutputSummary[];
+}
+
 export interface TvInternalAuthorOperation {
   op: 'replace_graph' | 'add_node' | 'update_node' | 'delete_node' | 'connect_nodes' | 'disconnect_nodes';
   graph?: TvCanvasGraphDocument;
@@ -242,6 +271,8 @@ export interface TvInternalQuoteCard {
   pricedNodeIds?: string[];
   pricedNodeLabels?: Record<string, string>;
   totalCanvasNodeCount?: number;
+  /** Count of billable media nodes on the canvas that are neither in this batch nor already completed/running (OPEND-8762). */
+  remainingUnfinishedNodeCount?: number;
   activeNodeIds?: string[];
   completedNodeIds?: string[];
   alreadyCovered?: boolean;
@@ -327,11 +358,32 @@ export interface TvInternalInteractiveStoryGraph {
 }
 
 /** Thin-adapter iframe postMessage contract between `studio/` and `packages/opentv-studio/`. */
+export interface TvStudioHostAgentModel {
+  id: string;
+  label: string;
+  provider?: string;
+}
+
+export type TvStudioHostLocale =
+  | 'zh-CN'
+  | 'en'
+  | 'de'
+  | 'es'
+  | 'fr'
+  | 'it'
+  | 'ja'
+  | 'ko'
+  | 'pt-BR'
+  | 'ru'
+  | 'tr';
+
 export interface TvStudioHostSyncMessage {
   type: 'opentv:host-sync';
   theme: 'light' | 'dark';
-  locale: 'zh-CN' | 'en';
+  locale: TvStudioHostLocale;
   workspaceId?: string;
+  agentModels?: TvStudioHostAgentModel[];
+  defaultAgentModelId?: string;
 }
 
 export interface TvStudioAuthRequiredMessage {
@@ -358,6 +410,7 @@ export interface TvStudioSuperAgentLaunchMessage {
   aspectRatio?: string;
   executionMode?: 'auto' | 'plan' | 'canvas';
   permissionMode?: 'on-request' | 'auto';
+  modelId?: string;
 }
 
 export type TvStudioEmbedMessage =
