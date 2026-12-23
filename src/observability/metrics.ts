@@ -1076,9 +1076,10 @@ export function recordMediaAssetPersist(params: {
   product?: string;
   surface?: string;
   stabilityModule?: string;
+  isInternal?: boolean;
   isSynthetic?: boolean;
 }): boolean {
-  if (params.isSynthetic) return false;
+  if (params.isInternal || params.isSynthetic) return false;
   if (!MEDIA_ASSET_PERSIST_OUTCOMES.has(params.outcome)) return false;
   const product = normalizeProductLabel(params.product);
   const surface = normalizeMediaPersistSurfaceLabel(params.surface);
@@ -1107,9 +1108,10 @@ export function recordMediaSavePendingRetry(params: {
   outcome: MediaSavePendingRetryOutcome;
   product?: string;
   surface?: string;
+  isInternal?: boolean;
   isSynthetic?: boolean;
 }): boolean {
-  if (params.isSynthetic) return false;
+  if (params.isInternal || params.isSynthetic) return false;
   const attempt = normalizeMediaSavePendingRetryAttemptLabel(params.attempt);
   if (!attempt) return false;
   if (!MEDIA_SAVE_PENDING_RETRY_OUTCOMES.has(params.outcome)) return false;

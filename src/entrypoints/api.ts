@@ -1231,6 +1231,10 @@ function createCloudMediaJobsPort(deps: {
       && (await isMediaBalanceCircuitOpen(auth.workspaceId, { redis: deps.balanceCircuitRedis }));
     const prior = circuitOpen && hasRequestId ? await findExisting() : undefined;
     const actorUserId = auth.appUserId ?? auth.userId;
+    const internalActor = deps.cloudTracking?.isInternalActor?.({
+      accountId: actorUserId,
+      email: auth.email ?? null,
+    }) === true;
     if (circuitOpen && prior?.idempotencyKey !== requestId) {
       // Non-charging admission probe while circuit is open: if spendable wallet balance recovered,
       // atomically claim `cleared` before lifting the circuit (external MCP only; never auto-resubmit).
@@ -1581,6 +1585,9 @@ function createCloudMediaJobsPort(deps: {
         ? { amrWorkspaceLifecycleState: auth.amrWorkspaceLifecycleState }
         : {}),
       ...(context?.isSynthetic ? { isSynthetic: true } : {}),
+      // Non-PII internal marker: worker-media has no user email, so internal status is decided here
+      // (including APP_TRACKING_INTERNAL_EMAIL_DOMAINS matches) and persisted as a boolean only.
+      ...(internalActor ? { isInternal: true } : {}),
     };
 
     let admission: Awaited<ReturnType<typeof admitWorkspaceMediaGeneration>>;
@@ -3450,6 +3457,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           workType: event.workType,
           surface: event.surface ?? (event.caller === 'external_client' ? 'external_mcp' : 'cloud_web'),
           traceId: event.traceId ?? actor.traceId ?? event.turnId ?? event.generationId,
+          ...(actor.isSynthetic ? { isSynthetic: true } : {}),
         },
         {
           generation_id: event.generationId,

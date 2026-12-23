@@ -171,6 +171,12 @@ export interface V2ServerActorContext {
    * excluded from Prometheus business-counter mirroring.
    */
   readonly isSynthetic?: boolean;
+  /**
+   * Non-PII internal-account marker persisted onto job payloads when the submitter matched the
+   * internal principals matcher (including by email domain) but the job actor no longer carries email.
+   * Never emitted as an event property; drives `is_internal` on the emitted event.
+   */
+  readonly isInternal?: boolean;
 }
 
 export interface V2EmitMeta {
@@ -213,6 +219,11 @@ export interface CloudTrackingHandle {
   lockReason(): 'environment' | null;
   env(): V2Env;
   isExternalProductionAccount(accountId: string, email?: string | null): boolean;
+  isInternalActor(input: {
+    readonly accountId?: string | null;
+    readonly deviceId?: string | null;
+    readonly email?: string | null;
+  }): boolean;
   browserConfig(): BrowserTrackingRuntimeConfig;
   setInternalPrincipalsMatcher(matcher: InternalPrincipalsMatcher): void;
   flushUnknownHostSummary(now?: Date): UnknownHostSummary;
@@ -268,6 +279,7 @@ function disabledCloudTracking(
     lockReason: () => reason,
     env: () => envValue,
     isExternalProductionAccount: () => false,
+    isInternalActor: () => false,
     browserConfig: () => browserRuntimeConfig,
     setInternalPrincipalsMatcher: () => {},
     flushUnknownHostSummary: (now?: Date) => hostGate.flushDailySummary(now),
@@ -694,11 +706,13 @@ export function createCloudTracking(
       workspace_id: workspaceId,
       workspace_type: workspaceType,
       distinct_id: distinctId,
-      is_internal: principalsMatcher.isInternal({
-        accountId,
-        deviceId,
-        email: actor.email ?? null,
-      }),
+      is_internal:
+        actor.isInternal === true ||
+        principalsMatcher.isInternal({
+          accountId,
+          deviceId,
+          email: actor.email ?? null,
+        }),
       is_bot: false,
       // Context
       ...v2AttributionContext(eventName, actor.studio, actor.workType, props),
@@ -766,6 +780,13 @@ export function createCloudTracking(
     isExternalProductionAccount(accountId, email) {
       return trackingEnv === 'production' && isActive() && Boolean(sanitizeV2EntityId(accountId))
         && !principalsMatcher.isInternal({ accountId, email });
+    },
+    isInternalActor(input) {
+      return principalsMatcher.isInternal({
+        accountId: input.accountId ?? null,
+        deviceId: input.deviceId ?? null,
+        email: input.email ?? null,
+      });
     },
     browserConfig() {
       const currentLock = cloudTrackingLockReason(env);
