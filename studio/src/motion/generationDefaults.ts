@@ -115,6 +115,109 @@ export function resolveVideoSubmissionParameters(
   return next;
 }
 
+/** Return true when an error represents an intentional abort (e.g. workspace switch). */
+export function isAbortError(error: unknown): boolean {
+  return (error instanceof Error || error instanceof DOMException) && error.name === 'AbortError';
+}
+
+/**
+ * Return true when explicit video parameters already carry duration, resolution, and either
+ * ratio/aspect_ratio or a first-frame anchor (so a non-Abort catalog outage won't send an
+ * incomplete payload).
+ */
+export function hasCompleteExplicitVideoParameters(
+  parameters: Record<string, unknown> | undefined,
+  hasFirstFrameInput = false,
+): boolean {
+  if (!parameters) return false;
+  const hasDuration = parameters.duration !== undefined || parameters.num_frames !== undefined;
+  const hasResolution = parameters.resolution !== undefined;
+  if (!hasDuration || !hasResolution) return false;
+  if (hasFirstFrameInput) return true;
+  if (parameters.ratio !== undefined || parameters.aspect_ratio !== undefined) return true;
+  return Array.isArray(parameters.images)
+    && parameters.images.some(item => Boolean(item) && typeof item === 'object' && ((item as { role?: unknown }).role === 'first_frame' || (item as { role?: unknown }).role === 'last_frame'));
+}
+
+export type MediaGeneratorVideoControls = {
+  ratio: string;
+  ratioOptions: string[];
+  duration: number;
+  durationChoices?: number[];
+  durationMin?: number;
+  durationMax?: number;
+  durationStep?: number;
+};
+
+const DEFAULT_GENERATOR_RATIOS = ['16:9', '9:16', '1:1', '4:3', '3:4'];
+
+/**
+ * Compute the exact Shape and Duration values/constraints rendered by MediaGenerator so
+ * displayed controls match the submitted payload for saved model.defaults and model bounds.
+ */
+export function resolveMediaGeneratorVideoControls(
+  model: Model | undefined,
+  ratio: string,
+  duration: number,
+  options: { ratioTouched: boolean; durationTouched: boolean },
+): MediaGeneratorVideoControls {
+  if (!model || model.modality !== 'video') {
+    return { ratio, ratioOptions: DEFAULT_GENERATOR_RATIOS, duration };
+  }
+  const fields = (model.generationOptions ?? generationOptions(model, false))?.fields ?? [];
+  const ratioField = fields.find(field => field.key === 'ratio' || field.key === 'aspect_ratio');
+  const durationField = fields.find(field => field.key === 'duration');
+  const defaults = resolveVideoSubmissionParameters(model, {}, false);
+
+  const ratioOptions = ratioField?.kind === 'choice' && ratioField.choices?.length
+    ? ratioField.choices.map(choice => String(choice.value))
+    : DEFAULT_GENERATOR_RATIOS;
+  const defaultRatio = typeof defaults.ratio === 'string'
+    ? defaults.ratio
+    : typeof defaults.aspect_ratio === 'string'
+      ? defaults.aspect_ratio
+      : undefined;
+  let effectiveRatio = ratio;
+  if (!options.ratioTouched) {
+    if (defaultRatio && ratioOptions.includes(defaultRatio)) effectiveRatio = defaultRatio;
+    else if (!ratioOptions.includes(effectiveRatio)) effectiveRatio = ratioOptions[0] ?? effectiveRatio;
+  }
+
+  const durationChoices = durationField?.kind === 'choice' && durationField.choices?.length
+    ? durationField.choices.map(choice => Number(choice.value)).filter(value => Number.isFinite(value) && value > 0)
+    : undefined;
+  const defaultDuration = typeof defaults.duration === 'number' && Number.isFinite(defaults.duration)
+    ? defaults.duration
+    : undefined;
+  let effectiveDuration = duration;
+  if (!options.durationTouched && durationField) {
+    let savedDuration: number | undefined;
+    try {
+      const resolvedSaved = resolveGenerationParameters(model, {}, false);
+      if (typeof resolvedSaved.duration === 'number' && isValidVideoOptionValue(model, durationField, resolvedSaved.duration)) {
+        savedDuration = resolvedSaved.duration;
+      }
+    } catch {
+      // fail-open: fall back to model field default below
+    }
+    if (savedDuration !== undefined) {
+      effectiveDuration = savedDuration;
+    } else if (!isValidVideoOptionValue(model, durationField, effectiveDuration)) {
+      effectiveDuration = defaultDuration ?? durationChoices?.[0] ?? durationField.min ?? effectiveDuration;
+    }
+  }
+
+  return {
+    ratio: effectiveRatio,
+    ratioOptions,
+    duration: effectiveDuration,
+    ...(durationChoices?.length ? { durationChoices } : {}),
+    ...(durationField?.kind === 'number'
+      ? { durationMin: durationField.min, durationMax: durationField.max, durationStep: durationField.step ?? 1 }
+      : {}),
+  };
+}
+
 export function studioDefaultValues(model?: Model, currentGrantModel?: SignupGrantModel): Record<string, unknown> | undefined {
   if (currentGrantModel?.parameters) {
     const defaults = Object.fromEntries(Object.entries(currentGrantModel.parameters).map(([key, rule]) => [key, rule.defaultValue]));

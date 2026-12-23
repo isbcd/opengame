@@ -16,7 +16,7 @@ import {
   saveCachedGateway,
   type LoadedGateway,
 } from './gatewayCache';
-import { resolveVideoSubmissionParameters } from './generationDefaults';
+import { hasCompleteExplicitVideoParameters, isAbortError, resolveVideoSubmissionParameters } from './generationDefaults';
 export type { GatewayStatus, Model, GenerationJob, GenerateInput, Modality, GeneratedAsset } from '../../../shared/gateway';
 export { peekCachedGateway, type LoadedGateway } from './gatewayCache';
 
@@ -220,17 +220,25 @@ export async function loadGateway(options?: { refresh?: boolean }): Promise<Load
 }
 /** Shared entry point for future property panels and other editor consumers. */
 export async function generateAsset(input: GenerateInput) {
-  if (input.modality === 'video' && input.model) {
-    let model = getFreshCachedGateway({ prefetch: true })?.models.find(entry => entry.id === input.model);
+  const modelId = input.model?.trim();
+  if (input.modality === 'video' && modelId) {
+    const accountEpoch = getPrivateCacheEpoch();
+    const references: readonly { role?: string }[] = input.referenceAsset ? [{}] : (input.library?.references ?? []);
+    const hasFirstFrameInput = Boolean(input.referenceAsset)
+      || references.some(ref => ref.role === 'first_frame' || ref.role === 'last_frame')
+      || (references.length === 1 && !references[0]?.role);
+    let model = getFreshCachedGateway({ prefetch: true })?.models.find(entry => entry.id === modelId);
     if (!model) {
       try {
-        model = (await loadGateway()).models.find(entry => entry.id === input.model);
-      } catch {
-        // fail-open: proceed with caller parameters when catalog hydration is unavailable
+        const loaded = await loadGateway();
+        assertGatewayAccount(accountEpoch);
+        model = loaded.models.find(entry => entry.id === modelId);
+      } catch (error) {
+        if (isAbortError(error) || getPrivateCacheEpoch() !== accountEpoch) throw error;
+        if (!hasCompleteExplicitVideoParameters(input.parameters, hasFirstFrameInput)) throw error;
       }
     }
     if (model) {
-      const references = input.referenceAsset ? [{}] : (input.library?.references ?? []);
       const parameters = resolveVideoSubmissionParameters(model, input.parameters, references);
       return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', { ...input, parameters });
     }

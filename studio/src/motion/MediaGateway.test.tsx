@@ -203,28 +203,24 @@ it('fills displayed video defaults for OpenDesign and Account models in MediaGen
     durations: [5, 10],
   });
 
-  // Direct helper coverage: OpenDesign & Account defaults, invalid timeline duration fallback, user overrides, saved defaults, auto duration -1, and first-frame adaptive ratio.
+  // Direct helper coverage: OpenDesign & Account defaults, explicit unsupported duration rejection (no silent substitution), user overrides, auto duration -1, and first-frame adaptive ratio.
   expect(generationParameters(happywan, '16:9', 5, {})).toEqual({
     ratio: '16:9',
     duration: 5,
     resolution: '720p',
   });
-  expect(generationParameters(seedance26, '16:9', 3, {})).toEqual({
-    ratio: '16:9',
-    duration: 5,
-    resolution: '720p',
-    generate_audio: true,
+  expect(() => generationParameters(seedance26, '16:9', 3, {})).toThrow(/Invalid Duration/);
+  const only5s = makeVideo('opendesign', 'only-5s-video', 'Only 5s Video', {
+    ratios: ['16:9'],
+    resolutions: ['720p'],
+    durations: [5],
   });
-  expect(generationParameters(seedance26, '9:16', 10, {}, { explicitRatio: true, explicitDuration: true })).toEqual({
+  expect(() => generationParameters(only5s, '16:9', 6, {})).toThrow(/Invalid Duration/);
+  expect(generationParameters(seedance26, '9:16', 10, {})).toEqual({
     ratio: '9:16',
     duration: 10,
     resolution: '720p',
     generate_audio: true,
-  });
-  expect(generationParameters(happywanSaved, '16:9', 5, {}, { explicitRatio: false, explicitDuration: false })).toEqual({
-    ratio: '9:16',
-    duration: 8,
-    resolution: '1080p',
   });
   expect(generationParameters(happywan, '16:9', 5, { duration: -1, videos: [{ asset_id: 'vid_ref_1' }] })).toEqual({
     duration: -1,
@@ -238,9 +234,24 @@ it('fills displayed video defaults for OpenDesign and Account models in MediaGen
     resolution: '720p',
   });
 
-  // End-to-end Timeline/MediaGenerator submit + direct generateAsset fallback via cached catalog.
+  // End-to-end Timeline/MediaGenerator WYSIWYS: displayed controls match submitted JSON for saved model.defaults, constrained 5s-only model, and retry button.
   usePlayerStore.setState({ timelineProjectId: 'native-project', rangeSelection: { t0: 0, t1: 3 } });
   const submittedPayloads: Record<string, unknown>[] = [];
+  const failedPreFixJob: GenerationJob = {
+    id: 'failed-pre-fix-1',
+    projectId: 'native-project',
+    state: 'failed',
+    error: 'Your OpenDesign balance is too low for this request.',
+    errorCode: 'insufficient_balance',
+    prompt: 'Retry me with defaults',
+    model: { id: happywan.id, provider: 'opendesign', modelId: 'happywan', label: 'HappyWan', modality: 'video', mode: 'text-to-video', source: 'live' },
+    modality: 'video',
+    parameters: {},
+    createdAt: 1,
+    updatedAt: 2,
+    requestHash: 'old-hash',
+    assets: [],
+  };
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     if (url.includes('models/capabilities')) {
       return Response.json({
@@ -249,11 +260,11 @@ it('fills displayed video defaults for OpenDesign and Account models in MediaGen
           { id: 'account', available: true },
         ],
         agents: [],
-        routes: { video: seedance26.id },
+        routes: { video: happywanSaved.id },
         capabilities: [],
       });
     }
-    if (url.includes('/models?')) return Response.json({ models: [happywan, seedance26], nextOffset: null });
+    if (url.includes('/models?')) return Response.json({ models: [happywanSaved, seedance26, only5s], nextOffset: null });
     if (url.includes('project/status')) return Response.json({ projectId: 'native-project' });
     if (url.endsWith('/models/generate') && init?.method === 'POST') {
       const body = JSON.parse(init.body as string) as Record<string, unknown>;
@@ -264,17 +275,17 @@ it('fills displayed video defaults for OpenDesign and Account models in MediaGen
           projectId: 'native-project',
           state: 'queued',
           prompt: String(body.prompt ?? ''),
-          model: body.model === happywan.id ? happywan : seedance26,
+          model: body.model === only5s.id ? only5s : body.model === seedance26.id ? seedance26 : happywanSaved,
           modality: 'video',
           parameters: (body.parameters as Record<string, unknown>) ?? {},
-          createdAt: 1,
-          updatedAt: 1,
+          createdAt: 10,
+          updatedAt: 10,
           requestHash: 'hash',
           assets: [],
         } as GenerationJob,
       });
     }
-    if (url.includes('/generations?')) return Response.json({ jobs: [] });
+    if (url.includes('/generations?')) return Response.json({ jobs: [failedPreFixJob] });
     throw new Error('Unexpected request ' + url);
   }));
 
@@ -286,9 +297,74 @@ it('fills displayed video defaults for OpenDesign and Account models in MediaGen
   </MediaGatewayProvider></I18nProvider>));
   await act(async () => button('Generate media').click());
   await act(async () => button('Video').click());
+
+  // 1) Saved model.defaults (9:16 / 8s / 1080p) must be visibly shown in the Shape & Duration controls AND submitted identically.
+  const shapeSelect = () => document.querySelector<HTMLSelectElement>('select[aria-label="Shape"]')
+    ?? [...document.querySelectorAll<HTMLLabelElement>('.motion-generator label')].find(l => l.textContent?.includes('Shape'))!.querySelector('select')!;
+  const durationControl = () => [...document.querySelectorAll<HTMLLabelElement>('.motion-generator label')].find(l => l.textContent?.includes('Duration'))!.querySelector<HTMLInputElement | HTMLSelectElement>('input, select')!;
+  expect(shapeSelect().value).toBe('9:16');
+  expect(durationControl().value).toBe('8');
   await act(async () => type('textarea[aria-label="Describe your media"]', 'Coastal drone shot'));
   await act(async () => button('Generate').click());
   expect(submittedPayloads[0]).toMatchObject({
+    modality: 'video',
+    model: happywanSaved.id,
+    parameters: {
+      ratio: '9:16',
+      duration: 8,
+      resolution: '1080p',
+    },
+  });
+
+  // 2) Switching to a 5s-only model constrains the displayed Duration control to 5 and submits 5 (never shows 6s while submitting 5s).
+  const modelSelect = document.querySelector<HTMLSelectElement>('select[aria-label="Generation model"]')!;
+  await act(async () => {
+    modelSelect.value = only5s.id;
+    modelSelect.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(shapeSelect().value).toBe('16:9');
+  expect(durationControl().value).toBe('5');
+  await act(async () => button('Generate').click());
+  expect(submittedPayloads[1]).toMatchObject({
+    modality: 'video',
+    model: only5s.id,
+    parameters: {
+      ratio: '16:9',
+      duration: 5,
+      resolution: '720p',
+    },
+  });
+
+  // 3) Triggering MediaGenerator's failed-job retry recovery on a historical pre-fix job fills missing displayed defaults.
+  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+  closeMonetizationGate();
+  try {
+    await act(async () => button('Top up credits').click());
+    const gate = getMonetizationGateSnapshot();
+    expect(gate?.onRecovered).toBeTypeOf('function');
+    await act(async () => { await gate!.onRecovered!(); });
+  } finally {
+    closeMonetizationGate();
+  }
+  expect(submittedPayloads[2]).toMatchObject({
+    modality: 'video',
+    model: happywan.id,
+    parameters: {
+      ratio: '9:16',
+      duration: 8,
+      resolution: '1080p',
+    },
+  });
+
+  // 4) Direct gatewayClient.generateAsset call omitting video defaults fills missing displayed defaults from catalog.
+  await generateAsset({
+    modality: 'video',
+    model: seedance26.id,
+    prompt: 'Direct gateway submit',
+    projectId: 'native-project',
+    parameters: {},
+  });
+  expect(submittedPayloads[3]).toMatchObject({
     modality: 'video',
     model: seedance26.id,
     parameters: {
@@ -298,22 +374,88 @@ it('fills displayed video defaults for OpenDesign and Account models in MediaGen
       generate_audio: true,
     },
   });
+});
 
-  // Direct gatewayClient.generateAsset call omitting video defaults still fills missing displayed defaults from cached catalog.
-  await generateAsset({
-    modality: 'video',
-    model: happywan.id,
-    prompt: 'Direct gateway submit',
-    projectId: 'native-project',
-    parameters: {},
-  });
-  expect(submittedPayloads[1]).toMatchObject({
-    modality: 'video',
-    model: happywan.id,
-    parameters: {
-      ratio: '16:9',
-      duration: 5,
-      resolution: '720p',
-    },
-  });
+it('propagates workspace-switch AbortError, allows model-less auto-route, and guards non-Abort catalog failure in gatewayClient.generateAsset', async () => {
+  const { setPrivateSwrIdentity } = await import('./swrCache');
+  invalidateGatewayCache();
+  setPrivateSwrIdentity({ userId: 'u1', workspaceId: 'ws-1' });
+  let postCount = 0;
+
+  try {
+    // 1) Workspace switch during catalog hydration must reject with AbortError and NEVER issue POST /models/generate.
+    let releaseCatalog!: (response: Response) => void;
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => {
+      if (url.endsWith('/models/generate') && init?.method === 'POST') {
+        postCount++;
+        return Promise.resolve(Response.json({ job: { id: 'unexpected-post' } }));
+      }
+      if (url.includes('models/capabilities')) {
+        return new Promise<Response>(resolve => { releaseCatalog = resolve; });
+      }
+      if (url.includes('/models?')) return Promise.resolve(Response.json({ models: [], nextOffset: null }));
+      if (url.includes('capabilities?action=catalog')) return Promise.resolve(Response.json({ capabilities: [] }));
+      throw new Error('Unexpected request ' + url);
+    }));
+    const pending = generateAsset({
+      modality: 'video',
+      model: 'opendesign:happywan',
+      prompt: 'Abort on workspace switch',
+      parameters: {},
+    });
+    await Promise.resolve();
+    setPrivateSwrIdentity({ userId: 'u2', workspaceId: 'ws-2' });
+    releaseCatalog(Response.json({ providers: [], routes: {} }));
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' });
+    expect(postCount).toBe(0);
+
+    // 2) Legitimate model-less auto-route passes straight through even when catalog fetch fails.
+    const autoRoutePayloads: Record<string, unknown>[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/models/generate') && init?.method === 'POST') {
+        postCount++;
+        const body = JSON.parse(init.body as string) as Record<string, unknown>;
+        autoRoutePayloads.push(body);
+        return Response.json({ job: { id: `job-${postCount}` } });
+      }
+      return new Response(JSON.stringify({ error: 'Catalog temporarily unavailable' }), { status: 503 });
+    }));
+    await generateAsset({
+      modality: 'video',
+      prompt: 'Auto routed video',
+      parameters: {},
+    });
+    expect(autoRoutePayloads).toHaveLength(1);
+    expect(autoRoutePayloads[0]).toEqual({
+      modality: 'video',
+      prompt: 'Auto routed video',
+      parameters: {},
+    });
+
+    // 3) Non-Abort catalog failure (503) rejects incomplete explicit-model video requests instead of silently sending broken params,
+    //    while still allowing requests that already carry complete explicit video parameters.
+    const postsBeforeIncomplete = postCount;
+    await expect(generateAsset({
+      modality: 'video',
+      model: 'opendesign:happywan',
+      prompt: 'Missing defaults during outage',
+      parameters: {},
+    })).rejects.toThrow(/Catalog temporarily unavailable/);
+    expect(postCount).toBe(postsBeforeIncomplete);
+
+    await generateAsset({
+      modality: 'video',
+      model: 'opendesign:happywan',
+      prompt: 'Complete explicit params during outage',
+      parameters: { duration: 5, resolution: '720p', ratio: '16:9' },
+    });
+    expect(postCount).toBe(postsBeforeIncomplete + 1);
+    expect(autoRoutePayloads[1]).toMatchObject({
+      model: 'opendesign:happywan',
+      parameters: { duration: 5, resolution: '720p', ratio: '16:9' },
+    });
+  } finally {
+    setPrivateSwrIdentity(null);
+    invalidateGatewayCache();
+  }
 });

@@ -22,7 +22,7 @@ import { AssetTaskMenu } from './AssetTaskHistory';
 import { assetTasks, externalBalanceCards, newExternalBalanceFailures, rememberActiveJobs, isExternalBalanceFailure, hasSavedGeneration, type ListedGenerationJob, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
 import { peekCachedGateway } from './gatewayCache';
-import { hydrateModelForDefaults, resolveVideoSubmissionParameters } from './generationDefaults';
+import { hasCompleteExplicitVideoParameters, hydrateModelForDefaults, isAbortError, resolveVideoSubmissionParameters } from './generationDefaults';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationCard } from './AssetCreationVisuals';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
@@ -552,7 +552,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (announce) toast.showToast(t(studio ? 'Added to Generations' : 'Generation started. Track it in Tasks.'), 'info');
   };
   const retryFailedJob = async (job: GenerationJob) => {
+    const accountEpoch = getPrivateCacheEpoch();
     const references = job.library?.references ?? [];
+    const hasFirstFrameInput = references.some(ref => ref.role === 'first_frame' || ref.role === 'last_frame')
+      || (references.length === 1 && !references[0]?.role);
     let retryModel = hydrateModelForDefaults(job.model, [
       ...(studio?.catalog.catalog?.models ?? []),
       ...(peekCachedGateway()?.models ?? []),
@@ -562,10 +565,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         const mod = await import('./gatewayClient');
         if (typeof mod.loadGateway === 'function') {
           const loaded = await mod.loadGateway();
+          if (getPrivateCacheEpoch() !== accountEpoch) {
+            throw new DOMException('The active workspace changed.', 'AbortError');
+          }
           retryModel = hydrateModelForDefaults(job.model, loaded.models);
         }
-      } catch {
-        // fail-open: retry with existing job parameters when catalog hydration is unavailable
+      } catch (error) {
+        if (isAbortError(error) || getPrivateCacheEpoch() !== accountEpoch) throw error;
+        if (!hasCompleteExplicitVideoParameters(job.parameters, hasFirstFrameInput)) throw error;
       }
     }
     const parameters = job.modality === 'video'

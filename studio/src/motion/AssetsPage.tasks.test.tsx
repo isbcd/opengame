@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AssetsPage } from './AssetsPage';
 import type { AssetComposer } from './AssetComposer';
 import { assetRequest } from './assetClient';
-import { gatewayRequest } from './gatewayClient';
+import { gatewayRequest, loadGateway } from './gatewayClient';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import type { GenerationJob } from '../../../shared/gateway';
 import type { AssetChatSummary } from './assetTasks';
@@ -13,7 +13,7 @@ import type { AssetChatSummary } from './assetTasks';
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string, values?: { count: number }) => text.replace('{count}', String(values?.count)), formatDate: () => 'Nov 15' }) }));
 vi.mock('./ResizablePane', () => ({ ResizablePane: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
-vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn() }));
+vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn(), loadGateway: vi.fn() }));
 vi.mock('./game/gameCatalogRuntime', async importOriginal => {
   const actual = await importOriginal<typeof import('./game/gameCatalogRuntime')>();
   return { ...actual, gameApi: { ...actual.gameApi, catalog: async () => ({ games: [] }) } };
@@ -210,6 +210,66 @@ it('fills missing displayed video defaults when replaying historical failed jobs
   } finally {
     clearGatewayCacheState();
     setClientCacheOverrideForTest(null);
+  }
+});
+
+it('propagates AbortError and blocks incomplete retries on non-Abort catalog failure while allowing complete explicit historical retries', async () => {
+  const { clearGatewayCacheState } = await import('./gatewayCache');
+  const { setPrivateSwrIdentity } = await import('./swrCache');
+  clearGatewayCacheState();
+  setPrivateSwrIdentity({ userId: 'u1', workspaceId: 'ws-1' });
+
+  const generateCalls: Record<string, unknown>[] = [];
+  vi.mocked(assetRequest).mockImplementation(async args => {
+    if (args.action === 'jobs') return { jobs: structuredClone(jobs) };
+    if (args.action === 'list') return { assets: [structuredClone(asset)], total: 1, nextOffset: null };
+    if (args.action === 'get') return { asset: structuredClone(asset) };
+    if (args.action === 'generate') {
+      generateCalls.push(args);
+      return { job: { ...job('retried-' + generateCalls.length, 60, 'queued'), modality: 'video' } };
+    }
+    throw new Error(`Unexpected action ${args.action}`);
+  });
+
+  const strippedIncompleteJob: GenerationJob = {
+    ...job('old-stripped-incomplete', 20, 'failed'),
+    modality: 'video',
+    prompt: 'Incomplete historical job',
+    model: { id: 'opendesign:happywan', provider: 'opendesign', modelId: 'happywan', label: 'HappyWan', modality: 'video', mode: 'text-to-video', source: 'live' },
+    parameters: {},
+    library: undefined,
+    saveToLibrary: true,
+  };
+  const strippedCompleteJob: GenerationJob = {
+    ...strippedIncompleteJob,
+    id: 'old-stripped-complete',
+    prompt: 'Complete historical job',
+    parameters: { duration: 10, resolution: '720p', ratio: '16:9' },
+  };
+  jobs = [strippedIncompleteJob, strippedCompleteJob];
+
+  try {
+    await render();
+    await selectTask('Incomplete historical job');
+
+    // 1) Workspace-switch AbortError during catalog hydration must abort and never call assetRequest(generate).
+    vi.mocked(loadGateway).mockRejectedValueOnce(new DOMException('The active workspace changed.', 'AbortError'));
+    await expect(composer.onRetryJob!(strippedIncompleteJob)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(generateCalls).toHaveLength(0);
+
+    // 2) Non-Abort hydration failure (503) blocks incomplete historical retry instead of sending missing defaults.
+    vi.mocked(loadGateway).mockRejectedValueOnce(new Error('Catalog temporarily unavailable'));
+    await expect(composer.onRetryJob!(strippedIncompleteJob)).rejects.toThrow(/Catalog temporarily unavailable/);
+    expect(generateCalls).toHaveLength(0);
+
+    // 3) Non-Abort hydration failure does NOT block a historical job that already has complete explicit video parameters.
+    vi.mocked(loadGateway).mockRejectedValueOnce(new Error('Catalog temporarily unavailable'));
+    await act(async () => composer.onRetryJob!(strippedCompleteJob));
+    expect(generateCalls).toHaveLength(1);
+    expect(generateCalls[0]?.parameters).toEqual({ duration: 10, resolution: '720p', ratio: '16:9' });
+  } finally {
+    clearGatewayCacheState();
+    setPrivateSwrIdentity(null);
   }
 });
 
