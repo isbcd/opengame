@@ -6,6 +6,7 @@ import { quoteBatch, workflowJob, type CloudQuoteBatch, type CloudQuoteCard } fr
 import { ApiError } from '../web/src/api/job-poll.ts';
 import { buildTvCanvasAttachNodesMessage } from '../web/src/components/home/superAgentHandoff.ts';
 import { cloudErrorCode, failureMessage, latestNodeJobs } from '../web/src/store/cloudFailures.ts';
+import { getTranslations } from '../web/src/i18n/index.ts';
 import { cloudEn } from '../web/src/i18n/cloud.ts';
 import {
   executeCloudQuoteRun,
@@ -725,7 +726,7 @@ it('unknown outcomes use refresh guidance, including persisted jobs from earlier
   ]) {
     const failed = { errorCode, errorMessage: 'private diagnostics' };
     assert.equal(cloudErrorCode(failed), 'generation_result_unconfirmed', errorCode);
-    assert.equal(failureMessage(failed, 'zh-CN'), '结果未确认，请先刷新查看');
+    assert.equal(failureMessage(failed, 'zh-CN'), '结果未确认，请先刷新查看，再决定要不要重试');
     assert.equal(failureMessage(failed, 'en-US'), 'Result not confirmed. Refresh to check before trying again.');
   }
   for (const errorCode of ['video_submission_not_found', 'order_not_found', 'UPSTREAM_HTTP_422',
@@ -740,5 +741,18 @@ it('an unconfirmed take outranks a definite failure from the same batch in eithe
   const unconfirmed = workflowJob({ ...row, id: 'z', errorCode: 'UPSTREAM_TASK_TIMEOUT' });
   for (const jobs of [[unconfirmed, rejected], [rejected, unconfirmed]]) {
     assert.equal([...latestNodeJobs(jobs).values()][0].id, 'z');
+  }
+});
+
+it('asks users to check before retrying in all other supported locales', () => {
+  const guidance = {
+    'ja-JP': '再試行する前に', 'ko-KR': '다시 시도하기 전에', 'de-DE': 'bevor du es erneut versuchst',
+    'es-ES': 'antes de volver a intentarlo', 'fr-FR': 'avant de réessayer', 'it-IT': 'prima di riprovare',
+    'pt-BR': 'antes de tentar novamente', 'ru-RU': 'перед повторной попыткой', 'tr-TR': 'tekrar denemeden önce',
+  };
+  for (const locale of Object.keys(guidance) as (keyof typeof guidance)[]) {
+    const message = failureMessage({ errorCode: 'UPSTREAM_TIMEOUT' }, locale);
+    assert.equal(message, getTranslations(locale).cloud.confirmUncertain);
+    assert.ok(message.toLowerCase().includes(guidance[locale]), locale);
   }
 });

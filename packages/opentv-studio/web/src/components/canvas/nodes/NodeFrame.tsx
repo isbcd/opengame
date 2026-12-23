@@ -5,6 +5,7 @@ import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit
 import { displayNodeLabel } from '@/utils/nodeVisuals';
 import { animateSpinner } from '@/utils/animateSpinner';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Alert } from 'open-design-ui/alert';
 import { Handle, Position, useStore, useUpdateNodeInternals } from '@xyflow/react';
 import RiArrowRightUpLine from 'open-design-ui/icons/arrow-right-up-line';
 import RiErrorWarningLine from 'open-design-ui/icons/error-warning-line';
@@ -75,6 +76,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const latest = outcome ?? safeData;
   const failure = cloud && latest.status === 'error' ? latest : undefined;
   const cloudError = failure && failureMessage(failure, locale);
+  const unconfirmed = failure && cloudErrorCode(failure) === 'generation_result_unconfirmed';
   data = safeData;
   if (failure) {
     data = { ...safeData, status: 'error', errorCode: nodeActionCode(failure), errorMessage: cloudError };
@@ -389,6 +391,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         takeCount > 1 && 'otv-node-has-takes',
         errorNumber && 'preflight-error',
       )}
+      data-unconfirmed={unconfirmed || undefined}
       data-connect-target={isConnectTargetHovered ? 'true' : undefined}
       data-connect-side={connectTargetSide}
       onMouseEnter={() => setHovered(true)}
@@ -542,6 +545,13 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
       </div>
 
       {isError && (() => {
+        if (unconfirmed) return (
+          <Alert variant="warning" compact className="otv-node-error-strip nodrag" description={
+            <span className="otv-node-error-summary">{cloudError}</span>
+          }>
+            {!!batchWarning && <span className="otv-batch-warning">{failureGuide[locale].batch(batchWarning)}</span>}
+          </Alert>
+        );
         const isOtherWorkspaceTierFailure =
           data.errorCode === 'tier_limit_exceeded' && !showTierUpgrade && Boolean(errorMessage);
         const mediaLimitErr = isOtherWorkspaceTierFailure ? undefined : mediaLimitMessage(data.errorCode, isZh);
@@ -560,10 +570,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--od-space-6)' }}>
               <RiErrorWarningLine size={12} className="otv-node-error-icon" />
-              <span className="otv-node-error-summary"
-                data-unconfirmed={failure && cloudErrorCode(failure) === 'generation_result_unconfirmed' || undefined}>
-                {displayError}
-              </span>
+              <span className="otv-node-error-summary">{displayError}</span>
             </div>
             {!!batchWarning && <span className="otv-batch-warning">{failureGuide[locale].batch(batchWarning)}</span>}
             {rejectedInput && !hasOpenOrder && (

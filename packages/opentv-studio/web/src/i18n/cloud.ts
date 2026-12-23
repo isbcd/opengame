@@ -1,3 +1,19 @@
+import type { Locale } from './locale.ts';
+
+export const unconfirmedResult: Record<Locale, string> = {
+  'zh-CN': '结果未确认，请先刷新查看，再决定要不要重试',
+  'en-US': 'Result not confirmed. Refresh to check before trying again.',
+  'ja-JP': '結果を確認できませんでした。再試行する前にページを更新して確認してください。',
+  'ko-KR': '결과가 확인되지 않았습니다. 다시 시도하기 전에 페이지를 새로고침해 확인하세요.',
+  'de-DE': 'Ergebnis nicht bestätigt. Aktualisiere die Seite und prüfe das Ergebnis, bevor du es erneut versuchst.',
+  'es-ES': 'Resultado sin confirmar. Actualiza la página y comprueba el resultado antes de volver a intentarlo.',
+  'fr-FR': 'Résultat non confirmé. Actualisez la page et vérifiez le résultat avant de réessayer.',
+  'it-IT': 'Risultato non confermato. Aggiorna la pagina e controlla il risultato prima di riprovare.',
+  'pt-BR': 'Resultado não confirmado. Atualize a página e confira o resultado antes de tentar novamente.',
+  'ru-RU': 'Результат не подтверждён. Перед повторной попыткой обновите страницу и проверьте результат.',
+  'tr-TR': 'Sonuç doğrulanmadı. Tekrar denemeden önce sayfayı yenileyip sonucu kontrol edin.',
+};
+
 export const cloudEn = {
   contentPolicy: 'Content review failed. Adjust the prompt or references and try again.',
   generationResolution: 'Select a resolution supported by this model.',
@@ -87,7 +103,7 @@ export const cloudEn = {
   noRunnableNodes: 'No runnable nodes with a configured model were found in this selection.',
   allCompletedConfirm: (count: number) =>
     `All ${count} priced node(s) on this canvas are already completed and up to date.\nRe-run all ${count} node(s) anyway?`,
-  confirmUncertain: 'Result not confirmed. Refresh to check before trying again.',
+  confirmUncertain: unconfirmedResult['en-US'],
   jobsRefreshFailed:
     'Batch submitted, but Jobs could not refresh automatically. Open Jobs or refresh to view progress.',
   failed: 'The operation failed. Please try again.',
@@ -201,7 +217,7 @@ export const cloudZh = {
   noRunnableNodes: '当前范围内没有可运行的计费节点，请先为节点配置生成模型。',
   allCompletedConfirm: (count: number) =>
     `画布上全部 ${count} 个计费节点均已完成且无上游变更。\n是否仍要重新运行全部 ${count} 个节点？`,
-  confirmUncertain: '结果未确认，请先刷新查看',
+  confirmUncertain: unconfirmedResult['zh-CN'],
   jobsRefreshFailed: '已提交本批次生成，但任务列表未能自动刷新，请打开「任务」或刷新查看进度。',
   failed: '操作失败，请重试。',
   token: '创建令牌', revoke: '吊销', write: '允许写入', read: '只读',

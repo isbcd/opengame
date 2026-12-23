@@ -131,7 +131,7 @@ import type { ProviderSetupPendingAction } from '../components/modals/ProviderSe
 import type { WorkflowErrors, RunInputFocus } from './runPreflight';
 import type { CloudJob } from '../api/cloudJobs';
 import { cloudFailures, failureMessage, latestNodeJobs, nodeKey } from './cloudFailures';
-import { cloudEn, cloudZh } from '../i18n/cloud';
+import { cloudEn, cloudZh, unconfirmedResult } from '../i18n/cloud';
 import type { WorkflowActionContext } from './workflowActions';
 
 export type { ThemeMode };
@@ -1722,12 +1722,12 @@ function createAppStore(
     const { projectId, canvasId, runId } = current[0];
     if (state.activeProjectId !== projectId || state.activeCanvasId !== canvasId) return;
     const copy = state.locale === 'zh-CN' ? cloudZh : cloudEn;
-    const message = unconfirmed ? copy.confirmUncertain
+    const message = unconfirmed ? unconfirmedResult[state.locale]
       : current.length > 1 ? copy.batchFailure : failureMessage(current[0], state.locale);
     for (const toast of state.toasts) {
       if (toast.canvasFailure?.runId === runId) state.dismissToast(toast.id);
     }
-    showToast(message, 'error', undefined, {
+    showToast(message, unconfirmed ? 'warning' : 'error', undefined, {
       runId: runId!, keys: current.map(job => nodeKey(projectId, canvasId, job.nodeId!)),
     });
     return true;

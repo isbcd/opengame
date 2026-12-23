@@ -2,7 +2,7 @@ import { contentPolicyCodeCategory } from '../../../../../packages/opentv-shared
 import { isUnconfirmedGeneration } from '../../../../../packages/opentv-shared/generation-outcome.ts';
 import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-limit.ts';
 import type { CloudJob } from '../api/cloudJobs.ts';
-import { cloudEn, cloudZh } from '../i18n/cloud.ts';
+import { cloudEn, cloudZh, unconfirmedResult } from '../i18n/cloud.ts';
 import { outputPolicyNotice } from '../i18n/content-policy.ts';
 import type { Locale } from '../i18n/locale.ts';
 
@@ -68,7 +68,7 @@ export function failureMessage(job: FailureCode, locale: Locale) {
   const limit = mediaLimitMessage(code, zh);
   if (limit) return copy.failureReason(limit);
   switch (code) {
-    case 'generation_result_unconfirmed': return copy.confirmUncertain;
+    case 'generation_result_unconfirmed': return unconfirmedResult[locale];
     case 'content_policy': return copy.contentPolicy;
     case 'invalid_resolution': return copy.generationResolution;
     case 'model_unpriced': return copy.generationUnpriced;

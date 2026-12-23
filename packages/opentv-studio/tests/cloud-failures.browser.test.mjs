@@ -399,19 +399,28 @@ for (const mode of ['interactive', 'storyboard']) {
 }
 
 for (const [locale, expected] of [['en-US', 'Result not confirmed. Refresh to check before trying again.'],
-  ['zh-CN', '结果未确认，请先刷新查看']]) {
+  ['zh-CN', '结果未确认，请先刷新查看，再决定要不要重试']]) {
   test('unconfirmed outcomes survive reload and take precedence in mixed failures in ' + locale, async t => {
     const page = await fixture(t, { ...staleNode, errorCode: 'UPSTREAM_TASK_TIMEOUT' });
     await page.addStyleTag({ path: src + 'components/canvas/workspace-panels.css' });
     await page.addStyleTag({ content: '.otv-node { width: 220px }' });
     await page.evaluate(locale => window.mount.setLocale(locale), locale);
     assert.deepEqual(await feedback(page), { messages: [], strip: expected });
-    assert.ok(await page.locator('.otv-node-error-summary').evaluate(el => el.scrollWidth <= el.clientWidth));
+    assert.equal(await page.locator('.otv-node-error-strip').getAttribute('data-variant'), 'warning');
+    const size = await page.locator('.otv-node-error-summary').evaluate(el => {
+      const text = document.createRange();
+      text.selectNodeContents(el);
+      return { fits: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+        lines: text.getClientRects().length };
+    });
+    assert.ok(size.fits);
+    if (locale === 'zh-CN') assert.ok(size.lines > 0 && size.lines <= 2);
     await page.evaluate(() => {
       window.send({ id: 'other', nodeId: 'other', errorCode: 'invalid_request' });
       window.send({ errorCode: 'GENERATION_RESULT_UNCONFIRMED' });
     });
     assert.deepEqual(await feedback(page), { messages: [expected], strip: expected });
+    assert.equal(await page.evaluate(() => window.store.getState().toasts[0].kind), 'warning');
     await page.evaluate(() => window.send({ id: 'retry', runId: 'second', status: 'running',
       runCreatedAt: new Date().toISOString() }));
     assert.equal((await feedback(page)).strip, '');
@@ -436,9 +445,12 @@ for (const sameNode of [false, true]) {
       const noticeId = () => page.evaluate(() => window.store.getState().toasts[0]?.id);
       const first = await sendFailure('z', sameNode ? 'n' : 'other', unknownFirst);
       assert.deepEqual(first.messages, [unknownFirst ? refreshMessage : retryMessage]);
+      const kind = () => page.evaluate(() => window.store.getState().toasts[0].kind);
+      assert.equal(await kind(), unknownFirst ? 'warning' : 'error');
       const original = await noticeId();
       const second = await sendFailure('m', 'n', !unknownFirst);
       assert.deepEqual(second.messages, [refreshMessage]);
+      assert.equal(await kind(), 'warning');
       assert.equal(second.strip, sameNode || !unknownFirst ? refreshMessage : retryMessage);
       const upgraded = await noticeId();
       assert.equal(original === upgraded, unknownFirst);

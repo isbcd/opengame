@@ -694,7 +694,7 @@
   box-shadow: var(--otv-shadow-sm);
 }
 
-.otv-node.error .otv-node-surface {
+.otv-node.error:not([data-unconfirmed]) .otv-node-surface {
   border-color: var(--otv-danger);
 }
 
@@ -977,6 +977,9 @@
 
 .otv-node-error-strip {
   margin-top: var(--od-space-6);
+}
+
+.otv-node-error-strip:not([data-variant='warning']) {
   padding: var(--od-space-6) var(--od-space-8);
   border-radius: var(--otv-radius-xs);
   background: var(--otv-danger-soft);
@@ -995,7 +998,8 @@
   white-space: nowrap;
 }
 
-.otv-node-error-summary[data-unconfirmed] {
+.otv-node-error-strip[data-variant='warning'] .otv-node-error-summary {
+  display: block;
   white-space: normal;
   overflow-wrap: anywhere;
 }
