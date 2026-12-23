@@ -130,7 +130,9 @@ function handoffToPendingSubmission(entry: {
   id: string;
   queuedAt: number;
   payload: SuperAgentHandoffPayload;
-}): SuperAgentPendingSubmission {
+}): SuperAgentPendingSubmission | null {
+  // The homepage queue can still reject a different account or workspace.
+  if (landingCommit in entry.payload) return null;
   const { payload } = entry;
   return {
     id: entry.id,
