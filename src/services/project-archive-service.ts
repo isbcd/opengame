@@ -733,7 +733,6 @@ export class ProjectArchiveService {
       })
       .returning();
 
-    let progress: Record<string, unknown> | null = null;
     if (claimed.length === 0) {
       const reclaimNow = new Date();
       const staleCutoff = new Date(reclaimNow.getTime() - this.pendingImportLeaseMs);
@@ -783,21 +782,7 @@ export class ProjectArchiveService {
           { status: 409, applied: 'unknown' },
         );
       }
-      progress = reclaimed[0].responsePayload;
     }
-
-    const ownedLease = and(
-      eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-      eq(idempotencyReceipts.scope, scope),
-      eq(idempotencyReceipts.requestId, requestId),
-      eq(idempotencyReceipts.state, 'pending'),
-      eq(idempotencyReceipts.resourceId, leaseToken),
-    );
-    const imported = (progress?.imported ?? []) as ArchiveImportedProjectEntry[];
-    const checkpoint = () => ({
-      imported: [...imported],
-      ownerUserId: progress ? progress.ownerUserId : ctx.userId,
-    });
 
     // Keep the pending lease fresh while creating projects (up to 500 MB / 5,000 files / 100 projects)
     // via both periodic heartbeats and per-project renewals, fenced by our leaseToken.
@@ -809,7 +794,15 @@ export class ProjectArchiveService {
       const refreshed = await this.db
         .update(idempotencyReceipts)
         .set(asUpdate(idempotencyReceipts, { updatedAt: new Date() }))
-        .where(ownedLease)
+        .where(
+          and(
+            eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
+            eq(idempotencyReceipts.scope, scope),
+            eq(idempotencyReceipts.requestId, requestId),
+            eq(idempotencyReceipts.state, 'pending'),
+            eq(idempotencyReceipts.resourceId, leaseToken),
+          ),
+        )
         .returning();
       if (refreshed.length === 0) {
         leaseLost = true;
@@ -830,11 +823,10 @@ export class ProjectArchiveService {
       await pendingHeartbeat;
     };
 
+    // Create each project independently (never overwriting or auto-switching active project).
+    const imported: ArchiveImportedProjectEntry[] = [];
     try {
-      if (progress) await this.assertReceiptProjectsReadable(ctx, progress, 'imported');
-      // Once the first project is written, finish the batch and receipt so retries replay it.
-      archiveSignal()?.throwIfAborted();
-      for (let i = imported.length; i < extractedProjects.length; i++) {
+      for (let i = 0; i < extractedProjects.length; i++) {
         if (i > 0 && (leaseLost || !(await refreshImportLease()))) {
           throw new CloudError(
             'REQUEST_ID_CONFLICT',
@@ -854,8 +846,6 @@ export class ProjectArchiveService {
         });
 
         const created = await this.workspace.createProject(ctx, {
-          // Replay the committed creation if the process exits before the batch checkpoint.
-          requestId: `archive-${canonicalInputHash({ requestId, index: i })}`,
           title: proj.title,
           templateId: proj.templateId,
           namingLanguage: proj.namingLanguage,
@@ -870,13 +860,6 @@ export class ProjectArchiveService {
           revision: created.revision,
           versionId: created.versionId,
           fileCount: initialFiles.length,
-        });
-        // Persist each success independently of subsequent renewals or project writes.
-        const saved = await this.db.update(idempotencyReceipts)
-          .set(asUpdate(idempotencyReceipts, { responsePayload: checkpoint(), updatedAt: new Date() }))
-          .where(ownedLease).returning();
-        if (!saved.length) throw new CloudError('REQUEST_ID_CONFLICT', 'Import lease lost while saving progress.', {
-          status: 409, applied: 'unknown',
         });
       }
 
@@ -904,7 +887,15 @@ export class ProjectArchiveService {
             updatedAt: new Date(),
           }),
         )
-        .where(ownedLease)
+        .where(
+          and(
+            eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
+            eq(idempotencyReceipts.scope, scope),
+            eq(idempotencyReceipts.requestId, requestId),
+            eq(idempotencyReceipts.state, 'pending'),
+            eq(idempotencyReceipts.resourceId, leaseToken),
+          ),
+        )
         .returning();
 
       if (completed.length === 0) {
@@ -918,14 +909,18 @@ export class ProjectArchiveService {
       return result;
     } catch (error) {
       await stopHeartbeat();
-      if (imported.length) {
-        // Expire only our lease so a same-input retry can resume immediately.
-        await this.db.update(idempotencyReceipts)
-          .set(asUpdate(idempotencyReceipts, { responsePayload: checkpoint(), updatedAt: new Date(0) }))
-          .where(ownedLease).returning();
-      } else {
-        await this.db.delete(idempotencyReceipts).where(ownedLease);
-      }
+      await this.db
+        .delete(idempotencyReceipts)
+        .where(
+          and(
+            eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
+            eq(idempotencyReceipts.scope, scope),
+            eq(idempotencyReceipts.requestId, requestId),
+            eq(idempotencyReceipts.state, 'pending'),
+            eq(idempotencyReceipts.resourceId, leaseToken),
+          ),
+        )
+        .catch(() => {});
       throw error;
     } finally {
       leaseActive = false;
