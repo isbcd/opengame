@@ -1327,7 +1327,7 @@ export function ConversationStream({
   useLayoutEffect(() => {
     if (active && !chat && prevScopeKeyRef.current === effectiveScopeKey) onLandingEditor?.({
       requestId: pendingDraftRequestIdRef.current?.requestId, prompt: text, attachments,
-      busy: uploading || submittingRef.current || sending, occupied: Boolean(text || hasDraft || attachments.length),
+      busy: uploading || submittingRef.current || sending, occupied: Boolean(text || hasDraft || attachments.length || uploading || inlineMentions.length),
     });
   });
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);

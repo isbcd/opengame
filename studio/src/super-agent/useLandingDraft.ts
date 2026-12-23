@@ -85,6 +85,23 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
   }, [clear]);
   useEffect(() => subscribePrivateStorageInvalidation(leaving => { if (leaving) leave(); }), [leave]);
 
+  const restore = useCallback((saved: StoredDraft) => {
+    current.current = saved;
+    const { prompt, attachments, requestId, mode, contextTags, hiddenInstructions } = saved.payload;
+    holdSuperAgentHandoff({ prompt, attachments, requestId, mode, contextTags, hiddenInstructions, autoSend: false, newChat: true });
+    latest.current.applyPendingHandoff();
+  }, []);
+
+  const keepExisting = useCallback((id: string, owner: HostedAccountIdentity | null, queued: boolean) => {
+    const snapshot = editor.current;
+    if (snapshot?.occupied || (!queued && snapshot?.busy)) return true;
+    const stored = owner && !window.opener ? readDraft() : null;
+    if (!stored || stored.payload.requestId === id || !sameHostedAccountIdentity(stored.owner, owner)) return false;
+    // A previous visit can have a saved draft even before this page has rendered its text.
+    restore(stored);
+    return true;
+  }, [restore]);
+
   useEffect(() => {
     if (cloudGuest) { leave(); return; }
     if (!active || chatId || window.opener) return;
@@ -100,13 +117,10 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       if (readDraft()?.payload.requestId !== saved.payload.requestId) return;
       if (owner === 'signed-out' || !sameHostedAccountIdentity(owner, saved.owner)) { leave(); return; }
       if (current.current || editor.current?.busy || editor.current?.occupied) return;
-      current.current = saved;
-      const { prompt, attachments, requestId, mode, contextTags, hiddenInstructions } = saved.payload;
-      holdSuperAgentHandoff({ prompt, attachments, requestId, mode, contextTags, hiddenInstructions, autoSend: false, newChat: true });
-      latest.current.applyPendingHandoff();
+      restore(saved);
     });
     return () => { cancelled = true; };
-  }, [active, chatId, cloudAccountEpoch, cloudGuest, identify, leave]);
+  }, [active, chatId, cloudAccountEpoch, cloudGuest, identify, leave, restore]);
 
   const failed = useRef(false);
   const persist = useCallback((draft: StoredDraft, temporary = false) => {
@@ -149,5 +163,5 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     persist(draft);
   }, [persist]);
 
-  return { remember, clear, onEditor, editor };
+  return { remember, clear, onEditor, keepExisting };
 }

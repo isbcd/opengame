@@ -141,7 +141,7 @@ function useStudioLandingHomeHandoff({
   onChatIdChange,
   applyPendingHandoff,
 }: LandingHomeHandoffOptions) {
-  const { remember, clear, onEditor } = useLandingDraft({
+  const { remember, clear, onEditor, keepExisting } = useLandingDraft({
     active, chatId, cloudGuest, cloudAccountEpoch, applyPendingHandoff, resetLandingEditor, onNotice,
   }, readHostedAccountIdentity);
   const pendingManual = useRef<string | null>(null);
@@ -196,6 +196,16 @@ function useStudioLandingHomeHandoff({
     latestRef.current.onNotice?.('Switch back to the original account and workspace to retrieve your prompt.');
   }, [clear]);
 
+  const conflict = useCallback((id: string, href: string, owner: HostedAccountIdentity | null, queued = false) => {
+    if (!keepExisting(id, owner, queued)) return false;
+    completed.current = id;
+    if (queued) clear(id);
+    clearLandingHomeHandoffPointer(id);
+    replaceGameUrl(withoutSuperAgentPromptLink(href));
+    latestRef.current.onNotice?.('Your content was kept. The homepage prompt was not added. You can resubmit it from the homepage.');
+    return true;
+  }, [clear, keepExisting]);
+
   const dispatch = useCallback(async (queued: PendingModelDispatch) => {
     const { handoffId, owner, payload, urlHref, createdAt } = queued;
     const stillHere = () => mounted.current && latestRef.current.active && !latestRef.current.cloudGuest &&
@@ -226,6 +236,7 @@ function useStudioLandingHomeHandoff({
     const result = await verify(Boolean(queued.targetModel || queued.keepFiles));
     if (result === 'wait') return false;
     if (result === 'stop' || result === 'left') return true;
+    if (conflict(handoffId, urlHref, owner)) return true;
     if (result === 'prefill') payload.autoSend = false;
     if (owner && !remember(owner, payload, queued.temporary)) {
       payload.autoSend = false;
@@ -239,6 +250,7 @@ function useStudioLandingHomeHandoff({
         if (waitingForQueue.current !== handoffId) return false;
         waitingForQueue.current = null;
         if (decision === 'ready') {
+          if (conflict(handoffId, urlHref, owner, true)) return false;
           retire();
           return true;
         }
@@ -258,7 +270,7 @@ function useStudioLandingHomeHandoff({
     if (routedChatIdRef.current) onChatIdChange(null, true, payload.mode ?? null);
     else applyPendingHandoff();
     return true;
-  }, [applyPendingHandoff, clear, onChatIdChange, remember, routedChatIdRef, stopForOwner, unlock]);
+  }, [applyPendingHandoff, clear, conflict, onChatIdChange, remember, routedChatIdRef, stopForOwner, unlock]);
 
   useEffect(() => {
     const queued = pendingModelDispatchRef.current;
@@ -314,10 +326,15 @@ function useStudioLandingHomeHandoff({
           completed.current = homeHandoffId;
         };
         const fallback = async (wasExpired: boolean) => {
+          if (!mounted.current || currentGameUrl().href !== url.href) return;
+          if (fallbackLink && conflict(homeHandoffId, url.href, null)) return;
           closeLink();
           if (completed.current !== homeHandoffId) return;
           if (wasExpired) latestRef.current.onExpired?.();
-          if (!fallbackLink) return;
+          if (!fallbackLink) {
+            if (!wasExpired && explicitId) latestRef.current.onNotice?.('Your prompt was not found. Paste it here or resubmit it from the homepage.');
+            return;
+          }
           holdSuperAgentHandoff(fallbackLink);
           if (routedChatIdRef.current) onChatIdChange(null, true, fallbackLink.mode ?? null);
           else applyPendingHandoff();
@@ -461,7 +478,7 @@ function useStudioLandingHomeHandoff({
     holdSuperAgentHandoff(link);
     if (chatId) onChatIdChange(null, true, link.mode ?? null);
     else applyPendingHandoff();
-  }, [active, dispatch, unlock, stopForOwner, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, markModelPicked, onChatIdChange, applyPendingHandoff, retryTick, routedChatIdRef, selection.engine, selection.model, setSelection]);
+  }, [active, conflict, dispatch, unlock, stopForOwner, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, markModelPicked, onChatIdChange, applyPendingHandoff, retryTick, routedChatIdRef, selection.engine, selection.model, setSelection]);
 
   const finish = useCallback(async (requestId: string) => {
     clear(requestId);

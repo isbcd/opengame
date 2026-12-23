@@ -62,7 +62,7 @@ async function flush(ticks = 8) {
 
 interface HandoffHarnessControls {
   onSent?: (id: string) => Promise<void>;
-  onEdit?: (draft: { requestId?: string; prompt: string; attachments: []; busy: boolean; occupied: boolean }) => void;
+  onEdit?: (draft: import('./useLandingDraft').LandingEditor) => void;
   setEpoch: (epoch: number) => void;
   setAgentsLoaded: (loaded: boolean) => void;
 }
@@ -524,6 +524,57 @@ describe('useLandingHomeHandoff', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it.each(['text', 'file', 'reference', 'upload', 'account', 'model', 'queue', 'closed', 'fallback', 'legacy'])(
+    'preserves user work at the landing boundary for %s', async scenario => {
+      const id = 'conflict';
+      const controls = {} as HandoffHarnessControls;
+      const record = { id, ownerKind: 'authenticated', ownerAccountId: 'first', createdAt: Date.now(),
+        prompt: 'incoming', files: [], media: {}, rolloutAutoSend: scenario !== 'closed', model: scenario === 'model' ? 'waiting' : undefined };
+      mocks.currentHref = 'https://example.test/agent?' + (scenario === 'legacy' ? 'prompt=legacy' : 'home_handoff=conflict&prompt=backup');
+      const owner = { state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } };
+      const edit = () => controls.onEdit?.({ prompt: scenario === 'text' ? '   ' : '',
+        attachments: scenario === 'file' ? [{ id: 'a', kind: 'file', title: 'file' }] : [],
+        busy: scenario === 'upload', occupied: scenario !== 'upload' });
+      mocks.readLandingHomeHandoff.mockImplementation(async () => {
+        if (!['queue', 'account', 'model'].includes(scenario)) edit();
+        return scenario === 'fallback' ? null : record;
+      });
+      mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+      mocks.readHostedAccountSummary.mockImplementation(async () => {
+        if (scenario === 'account') edit();
+        return owner;
+      });
+      await act(async () => { root.render(<HandoffHarness controls={controls} initialAgentsLoaded={scenario !== 'model'} applyPendingHandoff={vi.fn()} />); });
+      await flush();
+      if (scenario === 'model') {
+        edit();
+        await act(async () => { controls.setAgentsLoaded(true); });
+        await flush();
+      }
+      if (scenario === 'legacy') {
+        expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: 'legacy', autoSend: false }));
+        expect(mocks.notice).not.toHaveBeenCalled();
+        return;
+      }
+      if (scenario === 'queue') {
+        const payload = mocks.holdSuperAgentHandoff.mock.calls[0][0];
+        edit();
+        expect(await landingSubmissionGuard(payload)!()).toBe(false);
+      } else expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+      expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('Your content was kept. The homepage prompt was not added. You can resubmit it from the homepage.');
+      expect(mocks.currentHref).not.toContain('home_handoff');
+    },
+  );
+
+  it('explains a missing landing draft without touching a normal visit', async () => {
+    mocks.currentHref = 'https://example.test/agent?home_handoff=missing';
+    mocks.readLandingHomeHandoff.mockResolvedValue(null);
+    await act(async () => { root.render(<HandoffHarness controls={{} as HandoffHarnessControls} applyPendingHandoff={vi.fn()} />); });
+    await flush();
+    expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('Your prompt was not found. Paste it here or resubmit it from the homepage.');
+  });
+
   it.each(['prefill', 'edited', 'retyped', 'cleared', 'sent', 'queued', 'sending', 'confirmed', 'different user',
     'different workspace', 'logout', 'unknown', 'disabled', 'corrupt', 'reload before claim', 'legacy'])(
     'restores only a verified, unsent manual draft on %s', async scenario => {
@@ -551,6 +602,7 @@ describe('useLandingHomeHandoff', () => {
       const payload = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0];
       if (scenario === 'disabled' || scenario === 'corrupt') {
         expect(payload).toMatchObject({ prompt, autoSend: false });
+        expect(mocks.notice).toHaveBeenCalledWith('Your prompt was not saved. Copy it before leaving this page.');
         expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
         expect(mocks.currentHref).toContain('home_handoff');
         return;
