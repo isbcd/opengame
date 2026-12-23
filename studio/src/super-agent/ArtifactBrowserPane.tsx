@@ -1,5 +1,5 @@
 import { sameBrowserUrl } from './browserUrlComparison';
-import { SessionActions } from '../motion/SessionActions';
+import { SessionActions } from '../contexts/SessionActions';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';

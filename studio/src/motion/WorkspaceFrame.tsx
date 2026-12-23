@@ -57,7 +57,7 @@ import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
 import { HOME_COMMUNITY_PATH } from './homeRoutes';
 import { MediaTabsHost } from './MediaTabsHost';
-import { SessionActionsContext } from './SessionActions';
+import { SessionActionsContext } from '../contexts/SessionActions';
 import { PricingEntry } from './PricingEntry';
 import { HelpMenu, StageTopRightBar } from './AppsCornerEntries';
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';

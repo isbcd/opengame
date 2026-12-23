@@ -1,5 +1,5 @@
 import { artifactKindFromContentType } from './artifactContentType';
-import { SessionActionsInViewer } from '../motion/SessionActions';
+import { SessionActionsInViewer } from '../contexts/SessionActions';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';

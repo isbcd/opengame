@@ -1,5 +1,5 @@
 import { SuspenseMountSignal } from './SuspenseMountSignal';
-import { SessionActions } from '../motion/SessionActions';
+import { SessionActions } from '../contexts/SessionActions';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
