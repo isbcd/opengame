@@ -1,20 +1,24 @@
+import { useHubModelMatch } from './useHubModelMatch';
 import { hasUnseenJobOutput } from './unseenJobOutput';
+import { communityDraftSource } from './seedanceTracking';
+import { CategoryStrip } from './CategoryStrip';
+import { MediaTabsHost } from './MediaTabsHost';
+import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { destinationTarget, reportCreativePageView, reportHubClick } from './exploreTracking';
-import { communityDraftSource } from './seedanceTracking';
-import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Skeleton } from '../components/ui/Skeleton';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { assetMediaUrl, assetVersion, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
 import { findCapability } from '../../../shared/capability-registry';
-import { modelReferenceLimit, resumableJob, type GenerationJob } from '../../../shared/gateway';
+import { resumableJob, type GenerationJob } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
-import { AssetBrowserContent, useAssetBrowser, AssetPicker, assetKinds, type AssetKind } from './AssetBrowser';
+import { AssetBrowserContent, useAssetBrowser, AssetPicker, type AssetKind } from './AssetBrowser';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { GameAssetsGrid, GameAssetsRow, openGameStudio, useMyGames } from './game/GameAssetsSection';
@@ -46,9 +50,9 @@ import { resolveAudioModelLabel, resolveSavedVoiceName } from './soundPresets';
 import { classifyAudioTrackTab } from './soundTabs';
 import { formatDuration } from '../components/sidebar/assetHelpers';
 import { useCreationModels } from './useCreationModels';
-import { attachableReferenceLimit, creationModels } from './creationModels';
-import { isFeatureScene, supportsScene, usesCreateVideoLayout } from './creativeStudios';
-import { resolveStudioModelForHub, type MediaShowcaseHubId } from './mediaHubTargets';
+import { attachableReferenceLimit } from './creationModels';
+import { isFeatureScene, usesCreateVideoLayout } from './creativeStudios';
+import { type MediaShowcaseHubId } from './mediaHubTargets';
 import { resolveCommunityRemixModelSelection, useUnavailableHubModelFallback } from './hubModelFallback';
 import type { ShowcaseCaseEntry, ShowcaseRemixMeta } from './ModelShowcaseGallery';
 import type { StudioRouteTab } from './workspacePageRouting';
@@ -167,6 +171,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const selectionRequest = useRef(0);
   const selectedAsset = useRef<LibraryAsset | undefined>(undefined), assetReadRequest = useRef(0);
   const pendingWrites = useRef(new Set<string>()), [updatingAssets, setUpdatingAssets] = useState<Set<string>>(new Set());
+  const mediaHost = useContext(MediaTabsHost);
   const mediaGenerations = Boolean(studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video'));
   const browser = useAssetBrowser({ kind, revision, active, lockedSource: mediaGenerations ? 'generated' : undefined });
   const browserDataRef = useRef(browser.settledData);
@@ -250,24 +255,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     toast.showToast(t(studio?.destination.scene.id === 'speech' ? 'Script loaded into editor' : 'Prompt loaded into editor'), 'info');
   };
   const reusePrompt = (prompt: string) => applyPrompt(isFeatureScene(studio?.destination.scene) ? assetPromptForReuse(prompt, studio!.destination.scene.modality) : prompt);
-  const matchHubModelId = useCallback((
-    hubId: MediaShowcaseHubId,
-    targetDestination = studio?.destination,
-    referenceCount = draft.references.length,
-  ): string | undefined => {
-    const gateway = studio?.catalog.catalog;
-    if (!gateway || !studio || !targetDestination) return undefined;
-    const modality = targetDestination.scene.modality;
-    if (modality !== 'image' && modality !== 'video') return undefined;
-    const fitsReferenceCount = (model: (typeof gateway.models)[number]) => (
-      modality !== 'image' || referenceCount < 2 || modelReferenceLimit(model) >= referenceCount
-    );
-    const compatible = creationModels(gateway, modality, undefined, targetDestination, referenceCount).compatible.filter(fitsReferenceCount);
-    const fallbackPool = gateway.models.filter(model => (
-      supportsScene(model, targetDestination.scene) && fitsReferenceCount(model)
-    ));
-    return resolveStudioModelForHub(hubId, compatible, gateway.status.providers, fallbackPool)?.id;
-  }, [studio, draft.references.length]);
+  const matchHubModelId = useHubModelMatch(studio, draft.references.length);
   const lastObservedModelRef = useRef<string | null | undefined>(studio?.destination.model);
   const bannerArrivalHandledRef = useRef(false);
   useEffect(() => {
@@ -1252,7 +1240,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     <div className="om-assets-library">
     {creating && studio && !isImageDockStudio && <ResizablePane className="om-creator-pane" storageKey="motion-studio-controls-width" initial={studio.setSceneTabsHost ? 312 : isVideoStudio ? 328 : 378} min={isVideoStudio ? 296 : 310} max={isVideoStudio ? 520 : 650} edge="right" label={t('Resize creator')}>
       {isVideoStudio && <span ref={videoPickerAnchor} className="om-video-picker-anchor" aria-hidden="true" />}
-      {videoPanels && <div className="om-video-panel-modes" ref={studio.setSceneTabsHost} />}
+      {videoPanels && !mediaHost && <div className="om-video-panel-modes" ref={studio.setSceneTabsHost} />}
       {composer}
     </ResizablePane>}
     <main ref={gallery} className="om-assets-main" hidden={!active} onDragOver={e => { if (!mediaGenerations && e.dataTransfer.types.includes('Files')) e.preventDefault(); }} onDrop={e => { if (!mediaGenerations && e.dataTransfer.files.length) { e.preventDefault(); if (hostedGuest) { openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' }); return; } void importFiles(Array.from(e.dataTransfer.files), false, 'library_drop'); } }}>
@@ -1265,7 +1253,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         </div>
       ) : undefined;
       return <>
-      {studio ? <header className={panelViewTabs ? 'om-assets-heading om-studio-bar-views' : 'om-assets-heading'}>{studioHeadingTabs ?? <h2 className="om-subtitle">{t('Generations')}</h2>}{!mediaGenerations && <div className="om-asset-actions">{taskMenu}</div>}</header> : <header className="om-assets-heading"><div><h1 className="om-title">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1><p className="om-muted">{t('One library for every creation.')}</p></div><div className="om-asset-actions">{localGuestEntry && <Tooltip label={t('Trash')}><IconButton variant="ghost" aria-label={t('Trash')} icon={<RemixIcon name="delete-bin-line" size={16} />} onClick={() => setKind('trash')} /></Tooltip>}{taskMenu}<Button variant="ghost" className="om-button h-auto" disabled={uploading} onClick={() => { if (hostedGuest) { openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' }); return; } tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}><RemixIcon name="upload-2-line" size={16} />{t(uploading ? 'Uploading…' : 'Upload')}</Button><Button variant="ghost" className="om-button h-auto" data-primary onClick={create}><RemixIcon name="add-line" size={16} />{t('AI Create')}</Button></div></header>}
+      {active && mediaGenerations && !(isVideoStudio && studio?.destination.landing) && mediaHost && studioHeadingTabs ? createPortal(
+        <CategoryStrip label="Guide & assets" selection={guide ? 'guide' : communityView ? 'community' : 'library'} plainArrows>
+          <div className="om-studio-bar-views">{studioHeadingTabs}</div>
+        </CategoryStrip>, mediaHost,
+      ) : studio ? <header className={panelViewTabs ? 'om-assets-heading om-studio-bar-views' : 'om-assets-heading'}>{studioHeadingTabs ?? <h2 className="om-subtitle">{t('Generations')}</h2>}{!mediaGenerations && <div className="om-asset-actions">{taskMenu}</div>}</header> : <header className="om-assets-heading"><div><h1 className="om-title">{t(kind === 'trash' ? 'Trash' : 'Workspace assets')}</h1><p className="om-muted">{t('One library for every creation.')}</p></div><div className="om-asset-actions">{localGuestEntry && <Tooltip label={t('Trash')}><IconButton variant="ghost" aria-label={t('Trash')} icon={<RemixIcon name="delete-bin-line" size={16} />} onClick={() => setKind('trash')} /></Tooltip>}{taskMenu}<Button variant="ghost" className="om-button h-auto" disabled={uploading} onClick={() => { if (hostedGuest) { openEntitlementModal({ mode: 'guest', hookId: 'assets_empty' }); return; } tracking.reportAssetsClick('assets_library', 'upload'); upload.current?.click(); }}><RemixIcon name="upload-2-line" size={16} />{t(uploading ? 'Uploading…' : 'Upload')}</Button><Button variant="ghost" className="om-button h-auto" data-primary onClick={create}><RemixIcon name="add-line" size={16} />{t('AI Create')}</Button></div></header>}
 
       {communityView && studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video') ? (
         <Suspense fallback={<div className="om-studio-community-loading"><Skeleton className="om-featured-template-skeleton" /></div>}>

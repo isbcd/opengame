@@ -122,6 +122,7 @@
     "Free (signup grant)": "免费",
     "Your OpenDesign balance is too low to continue.": "你的 OpenDesign 余额不足，暂时无法继续。",
     "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "当前可用余额不足以继续调用多模态工具。充值后将自动恢复。",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "配置已复制。升级 Plus 即可为外部 Agent 解锁云端生图、视频与音频生成额度。",
     "Max or above": "Max 及以上",
     "Upgrade to Max": "升级至 Max",
     "Upgrade to Max to unlock 4K high-resolution image generation and higher plan limits.": "升级至 Max 解锁 4K 超清生图与更高套餐配额。",
@@ -149,8 +150,7 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "升级 Ultra，解锁更高并发与大额创作额度",
     "Unlock 2K HD images, flagship models & priority queue": "解锁 2K 超清生图、旗舰模型与高速队列",
     "Unlock 4K ultra-HD images & larger quota": "解锁 4K 超清生图与更大额度",
-    "Unlock higher concurrency & heavy-duty quota": "解锁更高并发与大额创作额度",
-    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "配置已复制。升级 Plus 即可为外部 Agent 解锁云端生图、视频与音频生成额度。"
+    "Unlock higher concurrency & heavy-duty quota": "解锁更高并发与大额创作额度"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -275,6 +275,7 @@
     "Free (signup grant)": "無料",
     "Your OpenDesign balance is too low to continue.": "OpenDesign の残高が不足しているため続行できません。",
     "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "残高不足のためマルチモーダルツールの呼び出しを続行できません。チャージ後に自動的に再開します。",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "設定をコピーしました。Plus にアップグレードすると、外部 Agent でクラウド画像・動画・音声生成が使えます。",
     "Max or above": "Max 以上",
     "Upgrade to Max": "Max にアップグレード",
     "Upgrade to Max to unlock 4K high-resolution image generation and higher plan limits.": "Max にアップグレードすると 4K 高解像度画像生成と上位プラン上限が利用できます。",
@@ -302,8 +303,7 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Ultra にアップグレードして高並列実行と大容量制作枠を解放",
     "Unlock 2K HD images, flagship models & priority queue": "2K 高解像度生成・主力モデル・高速キューを解放",
     "Unlock 4K ultra-HD images & larger quota": "4K 超高解像度生成と大容量枠を解放",
-    "Unlock higher concurrency & heavy-duty quota": "高並列実行と大容量制作枠を解放",
-    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "設定をコピーしました。Plus にアップグレードすると、外部 Agent でクラウド画像・動画・音声生成が使えます。"
+    "Unlock higher concurrency & heavy-duty quota": "高並列実行と大容量制作枠を解放"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -428,6 +428,7 @@
     "Free (signup grant)": "무료",
     "Your OpenDesign balance is too low to continue.": "OpenDesign 잔액이 부족해 계속할 수 없습니다.",
     "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "잔액이 부족하여 멀티모달 도구 호출을 계속할 수 없습니다. 충전 후 자동으로 재개됩니다.",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "설정이 복사되었습니다. Plus로 업그레이드하면 외부 Agent에서 클라우드 이미지·비디오·오디오 생성을 바로 쓸 수 있습니다.",
     "Max or above": "Max 이상",
     "Upgrade to Max": "Max로 업그레이드",
     "Upgrade to Max to unlock 4K high-resolution image generation and higher plan limits.": "Max로 업그레이드하여 4K 고해상도 이미지 생성과 더 높은 플랜 한도를 사용하세요.",
@@ -455,8 +456,7 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Ultra로 업그레이드하고 더 높은 동시 실행과 대용량 제작 한도를 해제하세요",
     "Unlock 2K HD images, flagship models & priority queue": "2K 고화질 이미지, 플래그십 모델 및 우선 대기열 해제",
     "Unlock 4K ultra-HD images & larger quota": "4K 초고화질 이미지 및 더 넉넉한 한도 해제",
-    "Unlock higher concurrency & heavy-duty quota": "더 높은 동시 실행 및 대용량 제작 한도 해제",
-    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "설정이 복사되었습니다. Plus로 업그레이드하면 외부 Agent에서 클라우드 이미지·비디오·오디오 생성을 바로 쓸 수 있습니다."
+    "Unlock higher concurrency & heavy-duty quota": "더 높은 동시 실행 및 대용량 제작 한도 해제"
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -581,6 +581,7 @@
     "Free (signup grant)": "Kostenlos",
     "Your OpenDesign balance is too low to continue.": "Dein OpenDesign-Guthaben reicht zum Fortfahren nicht aus.",
     "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Dein verfügbares Guthaben reicht nicht aus, um multimodale Tools weiter aufzurufen. Nach der Aufladung wird automatisch fortgesetzt.",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Konfiguration kopiert. Upgraden Sie auf Plus, um Cloud-Bilder, Videos und Audio für Ihren externen Agent freizuschalten.",
     "Max or above": "Max oder höher",
     "Upgrade to Max": "Auf Max upgraden",
     "Upgrade to Max to unlock 4K high-resolution image generation and higher plan limits.": "Upgrade auf Max für hochauflösende 4K-Bildgenerierung und höhere Planlimits.",
@@ -608,8 +609,7 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Auf Ultra upgraden für höhere Parallelität und Hochlast-Kontingent",
     "Unlock 2K HD images, flagship models & priority queue": "2K-HD-Bilder, Flaggschiff-Modelle und Prioritäts-Warteschlange freischalten",
     "Unlock 4K ultra-HD images & larger quota": "4K-Ultra-HD-Bilder und größeres Kontingent freischalten",
-    "Unlock higher concurrency & heavy-duty quota": "Höhere Parallelität und Hochlast-Kontingent freischalten",
-    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Konfiguration kopiert. Upgraden Sie auf Plus, um Cloud-Bilder, Videos und Audio für Ihren externen Agent freizuschalten."
+    "Unlock higher concurrency & heavy-duty quota": "Höhere Parallelität und Hochlast-Kontingent freischalten"
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -734,6 +734,7 @@
     "Free (signup grant)": "Gratuit",
     "Your OpenDesign balance is too low to continue.": "Votre solde OpenDesign est trop bas pour continuer.",
     "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Votre solde disponible est insuffisant pour continuer à appeler les outils multimodaux. La reprise sera automatique après recharge.",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuration copiée. Passez à Plus pour débloquer la génération cloud d’images, de vidéos et d’audio pour votre agent externe.",
     "Max or above": "Max ou supérieur",
     "Upgrade to Max": "Passer à Max",
     "Upgrade to Max to unlock 4K high-resolution image generation and higher plan limits.": "Passez à Max pour débloquer la génération d’images 4K haute résolution et des limites supérieures.",
@@ -761,8 +762,7 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Passez à Ultra pour plus de tâches simultanées et un quota intensif",
     "Unlock 2K HD images, flagship models & priority queue": "Images 2K HD, modèles phares et file prioritaire",
     "Unlock 4K ultra-HD images & larger quota": "Images 4K ultra-HD et quota élargi",
-    "Unlock higher concurrency & heavy-duty quota": "Plus de tâches simultanées et quota intensif",
-    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuration copiée. Passez à Plus pour débloquer la génération cloud d’images, de vidéos et d’audio pour votre agent externe."
+    "Unlock higher concurrency & heavy-duty quota": "Plus de tâches simultanées et quota intensif"
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -887,6 +887,7 @@
     "Free (signup grant)": "Бесплатно",
     "Your OpenDesign balance is too low to continue.": "Недостаточно средств на балансе OpenDesign для продолжения.",
     "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Недостаточно средств для продолжения вызова мультимодальных инструментов. Работа продолжится автоматически после пополнения.",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Конфигурация скопирована. Перейдите на Plus, чтобы открыть облачную генерацию изображений, видео и аудио для внешнего агента.",
     "Max or above": "Max и выше",
     "Upgrade to Max": "Перейти на Max",
     "Upgrade to Max to unlock 4K high-resolution image generation and higher plan limits.": "Перейдите на Max, чтобы открыть генерацию изображений 4K и повышенные лимиты.",
@@ -914,8 +915,7 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Перейдите на Ultra: высокая параллельность и максимальная квота",
     "Unlock 2K HD images, flagship models & priority queue": "2K HD-изображения, флагманские модели и приоритетная очередь",
     "Unlock 4K ultra-HD images & larger quota": "4K Ultra-HD изображения и увеличенная квота",
-    "Unlock higher concurrency & heavy-duty quota": "Высокая параллельность и максимальная квота",
-    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Конфигурация скопирована. Перейдите на Plus, чтобы открыть облачную генерацию изображений, видео и аудио для внешнего агента."
+    "Unlock higher concurrency & heavy-duty quota": "Высокая параллельность и максимальная квота"
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -1040,6 +1040,7 @@
     "Free (signup grant)": "Gratis",
     "Your OpenDesign balance is too low to continue.": "Tu saldo de OpenDesign es demasiado bajo para continuar.",
     "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Tu saldo disponible no es suficiente para seguir usando herramientas multimodales. Se reanudará automáticamente tras recargar.",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuración copiada. Mejora a Plus para desbloquear generación en la nube de imágenes, video y audio para tu agente externo.",
     "Max or above": "Max o superior",
     "Upgrade to Max": "Mejorar a Max",
     "Upgrade to Max to unlock 4K high-resolution image generation and higher plan limits.": "Mejora a Max para desbloquear la generación de imágenes en 4K y límites más altos.",
@@ -1067,8 +1068,7 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Sube a Ultra para mayor concurrencia y cuota de alto volumen",
     "Unlock 2K HD images, flagship models & priority queue": "Desbloquea imágenes 2K HD, modelos insignia y cola prioritaria",
     "Unlock 4K ultra-HD images & larger quota": "Desbloquea imágenes 4K ultra-HD y mayor cuota",
-    "Unlock higher concurrency & heavy-duty quota": "Desbloquea mayor concurrencia y cuota de alto volumen",
-    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuración copiada. Mejora a Plus para desbloquear generación en la nube de imágenes, video y audio para tu agente externo."
+    "Unlock higher concurrency & heavy-duty quota": "Desbloquea mayor concurrencia y cuota de alto volumen"
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -1193,6 +1193,7 @@
     "Free (signup grant)": "Grátis",
     "Your OpenDesign balance is too low to continue.": "Seu saldo do OpenDesign está muito baixo para continuar.",
     "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Seu saldo disponível é insuficiente para continuar chamando ferramentas multimodais. A execução será retomada automaticamente após a recarga.",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuração copiada. Faça upgrade para o Plus para liberar geração na nuvem de imagens, vídeo e áudio para seu agente externo.",
     "Max or above": "Max ou superior",
     "Upgrade to Max": "Fazer upgrade para Max",
     "Upgrade to Max to unlock 4K high-resolution image generation and higher plan limits.": "Faça upgrade para o Max para desbloquear geração de imagens em 4K e limites mais altos.",
@@ -1220,8 +1221,7 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Faça upgrade para Ultra: maior concorrência e cota de alta capacidade",
     "Unlock 2K HD images, flagship models & priority queue": "Libere imagens 2K HD, modelos flagship e fila prioritária",
     "Unlock 4K ultra-HD images & larger quota": "Libere imagens 4K ultra-HD e cota maior",
-    "Unlock higher concurrency & heavy-duty quota": "Libere maior concorrência e cota de alta capacidade",
-    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuração copiada. Faça upgrade para o Plus para liberar geração na nuvem de imagens, vídeo e áudio para seu agente externo."
+    "Unlock higher concurrency & heavy-duty quota": "Libere maior concorrência e cota de alta capacidade"
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -1346,6 +1346,7 @@
     "Free (signup grant)": "Gratis",
     "Your OpenDesign balance is too low to continue.": "Il tuo saldo OpenDesign è troppo basso per continuare.",
     "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Il saldo disponibile non è sufficiente per continuare a usare gli strumenti multimodali. Riprenderà automaticamente dopo la ricarica.",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configurazione copiata. Passa a Plus per sbloccare la generazione cloud di immagini, video e audio per il tuo agente esterno.",
     "Max or above": "Max o superiore",
     "Upgrade to Max": "Passa a Max",
     "Upgrade to Max to unlock 4K high-resolution image generation and higher plan limits.": "Passa a Max per sbloccare la generazione di immagini in 4K ad alta risoluzione e limiti più elevati.",
@@ -1373,8 +1374,7 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Passa a Ultra per maggiore concorrenza e quota per carichi intensivi",
     "Unlock 2K HD images, flagship models & priority queue": "Sblocca immagini 2K HD, modelli di punta e coda prioritaria",
     "Unlock 4K ultra-HD images & larger quota": "Sblocca immagini 4K ultra-HD e quota più ampia",
-    "Unlock higher concurrency & heavy-duty quota": "Sblocca maggiore concorrenza e quota per carichi intensivi",
-    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configurazione copiata. Passa a Plus per sbloccare la generazione cloud di immagini, video e audio per il tuo agente esterno."
+    "Unlock higher concurrency & heavy-duty quota": "Sblocca maggiore concorrenza e quota per carichi intensivi"
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1499,6 +1499,7 @@
     "Free (signup grant)": "Ücretsiz",
     "Your OpenDesign balance is too low to continue.": "Devam etmek için OpenDesign bakiyeniz yetersiz.",
     "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Çok modlu araçları çağırmaya devam etmek için mevcut bakiyeniz yetersiz. Bakiye yükledikten sonra otomatik olarak devam eder.",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Yapılandırma kopyalandı. Harici Agent’ınız için bulut görsel, video ve ses üretimini açmak üzere Plus’a yükseltin.",
     "Max or above": "Max ve üzeri",
     "Upgrade to Max": "Max planına yükselt",
     "Upgrade to Max to unlock 4K high-resolution image generation and higher plan limits.": "4K yüksek çözünürlüklü görsel üretimi ve daha yüksek plan limitleri için Max planına yükseltin.",
@@ -1526,7 +1527,6 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Daha yüksek eşzamanlılık ve yoğun üretim kotası için Ultra’ya yükselt",
     "Unlock 2K HD images, flagship models & priority queue": "2K HD görseller, amiral gemisi modeller ve öncelikli kuyruk aç",
     "Unlock 4K ultra-HD images & larger quota": "4K ultra-HD görseller ve daha yüksek kota aç",
-    "Unlock higher concurrency & heavy-duty quota": "Daha yüksek eşzamanlılık ve yoğun üretim kotası aç",
-    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Yapılandırma kopyalandı. Harici Agent’ınız için bulut görsel, video ve ses üretimini açmak üzere Plus’a yükseltin."
+    "Unlock higher concurrency & heavy-duty quota": "Daha yüksek eşzamanlılık ve yoğun üretim kotası aç"
   }
 }

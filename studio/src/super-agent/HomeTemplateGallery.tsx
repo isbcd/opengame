@@ -1,3 +1,5 @@
+import { CategoryStrip } from '../motion/CategoryStrip';
+import { stageFilterBar } from '../utils/stageFilterBar';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { Tab, TabPanel, Tabs, TabsList } from 'open-design-ui-tabs/tabs';
@@ -533,13 +535,15 @@ export function HomeTemplateGallery(props: GalleryProps) {
         }
         choose(nextFilter);
       }}>
-        <div className="om-home-template-toolbar" data-stuck={!headingVisible || undefined}>
-          <TabsList className="om-home-template-tabs" aria-labelledby={titleId} activateOnFocus>
-            <Tab value="recommended" data-tab-id="recommended">{t('Recommended')}</Tab>
-            {available.filter(item => !extra.has(item.id) || item.id === selected).map(item => (
-              <Tab key={item.id} value={item.id} data-tab-id={item.id}>{title(item)}</Tab>
-            ))}
-          </TabsList>
+        <div ref={stageFilterBar} className="om-home-template-toolbar" data-stuck={!headingVisible || undefined}>
+          <CategoryStrip label="Template filters" selection={selected} plainArrows>
+            <TabsList className="om-home-template-tabs" aria-labelledby={titleId} activateOnFocus>
+              <Tab value="recommended" data-tab-id="recommended">{t('Recommended')}</Tab>
+              {available.filter(item => !extra.has(item.id) || item.id === selected).map(item => (
+                <Tab key={item.id} value={item.id} data-tab-id={item.id}>{title(item)}</Tab>
+              ))}
+            </TabsList>
+          </CategoryStrip>
         </div>
         <TabPanel value={selected} className="om-home-template-panel">
           {groups.map(({ id, label, grid, count, pending, retry }) => (

@@ -2,6 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import type { EntitlementHookId, ProviderSetupEntry } from '../../../tracking/events.ts';
+import { getCachedCloudDisklessMode, isCloudDisklessModeProbePending, isKnownCloudGuest, resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
+import type { CloudSummaryApiResponse } from './cloudAccountTypes';
+import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { gatewayRequest } from './gatewayClient';
 import { newTrackingId, reportEntitlementRefresh, settingsEntryFrom, type AttributionModality } from './pageTracking';
 import type { Fields } from './reporting';
@@ -170,8 +173,17 @@ export function evaluateEntitlementRefresh(
   return { billingOk, planChanged };
 }
 
+async function readCheckoutAccount(refresh: boolean): Promise<AccountSummary | undefined> {
+  const cloud = getCachedCloudDisklessMode()
+    || (isCloudDisklessModeProbePending() && await resolvePendingCloudDisklessMode());
+  if (!cloud) return gatewayRequest<AccountSummary>(refresh ? 'settings/account?refresh=true' : 'settings/account');
+  if (isKnownCloudGuest()) return undefined;
+  const raw = await gatewayRequest<CloudSummaryApiResponse>(refresh ? 'account/summary?refresh=true' : 'account/summary');
+  return normalizeAccountSummary(raw);
+}
+
 export function captureCurrentPlan(): Promise<string | undefined> {
-  return gatewayRequest<AccountSummary>('settings/account')
+  return readCheckoutAccount(false)
     .then(summary => readAccountPlan(summary))
     .catch(() => undefined);
 }
@@ -190,7 +202,7 @@ export function refreshEntitlementAfterCheckout(
     ...(context?.modality ? { modality: context.modality } : {}),
     ...(context?.entryFrom ? { entry_from: context.entryFrom } : {}),
   };
-  return Promise.all([prevPlanPromise, gatewayRequest<AccountSummary>('settings/account?refresh=true')])
+  return Promise.all([prevPlanPromise, readCheckoutAccount(true)])
     .then(([prevPlan, updated]) => {
       const { billingOk, planChanged } = evaluateEntitlementRefresh(prevPlan, updated);
       reportEntitlementRefresh(trackingPage, hookId, entryId, billingOk ? 'success' : 'failure', planChanged, extra);
