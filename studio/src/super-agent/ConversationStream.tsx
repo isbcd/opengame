@@ -3711,7 +3711,8 @@ export function ConversationStream({
               activeViewerArtifactId={activeViewerArtifactId}
               onOpenArtifactId={onOpenArtifactId}
               onFocusTvCanvasNodes={onFocusTvCanvasNodes}
-              onContinueTvWorkflow={prompt => void onSend(prompt, {
+              onContinueTvWorkflow={(prompt, hiddenInstructions) => void onSend(prompt, {
+                ...(hiddenInstructions ? { hiddenInstructions, overrideAttachments: [] } : {}),
                 interactionTrack: 'direct',
                 supportsChoiceCard: false,
                 keepDraftAttachments: true,

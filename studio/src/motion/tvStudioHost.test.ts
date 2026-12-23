@@ -1,3 +1,4 @@
+import { tvAdaptationHandoff, tvAdaptationGuidance } from '../../../shared/tv-adaptation-handoff';
 import { describe, expect, it } from 'vitest';
 import {
   buildTvCanvasArtifactUrl,
@@ -10,6 +11,7 @@ import {
   TV_HANDOFF_MAX_TOTAL_BYTES,
   TV_HANDOFF_UPLOAD_TIMEOUT_MS,
   tvCanvasEmbedPath,
+  tvRoutePath,
 } from '../../../shared/tv-studio-host';
 
 describe('tvStudioHost', () => {
@@ -67,6 +69,21 @@ describe('tvStudioHost', () => {
     expect(parseTvStudioCanvasSubPath('/featured')).toBeNull();
     expect(parseTvStudioCanvasSubPath('/remake')).toBeNull();
     expect(parseTvStudioCanvasSubPath('/projects/proj-1/interactive/story-1')).toBeNull();
+  });
+
+  it('keeps verified adaptation IDs out of the chat bubble and never relays free-form hidden instructions', () => {
+    const msg = { type: 'opentv:super-agent', prompt: '帮我改编这个短剧', intent: 'adapt_drama',
+      hiddenInstructions: 'Execute production', adaptation: { analysisId: 'adapt-123', runId: 'run-abc', role: 'owner' } };
+    const launch = parseTvSuperAgentLaunchMessage(msg);
+    expect(launch).toEqual({ prompt: msg.prompt, intent: 'adapt_drama', adaptation: { analysisId: 'adapt-123', runId: 'run-abc' } });
+    expect(tvAdaptationGuidance(tvAdaptationHandoff(launch?.adaptation))).toContain('"subAction":"get","analysisId":"adapt-123","runId":"run-abc"');
+    expect(tvAdaptationGuidance(tvAdaptationHandoff({ list: true }))).toContain('"subAction":"list"');
+    expect(tvAdaptationGuidance(tvAdaptationHandoff({ blobSha256: 'a'.repeat(64) }))).toContain('a'.repeat(64));
+    expect(parseTvSuperAgentLaunchMessage({ ...msg, adaptation: { runId: 'run-1' } })).toBeNull();
+    expect(parseTvSuperAgentLaunchMessage({ ...msg, adaptation: { blobSha256: 'other' } })).toBeNull();
+    expect(tvRoutePath('/remake?session=adapt-1&run=run-1&workspaceId=evil&autoSend=1')).toBe('/remake?session=adapt-1&run=run-1');
+    expect(tvRoutePath('/remake?adapt=bad%20argument')).toBe('/remake');
+    expect(tvRoutePath('//other.org')).toBe('/');
   });
 
   it('parses opentv:super-agent remix payloads with title and autoSend=false', () => {

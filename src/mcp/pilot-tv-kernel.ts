@@ -106,6 +106,7 @@ export interface PilotTvActor {
   readonly role: string;
   readonly writable: boolean;
   readonly workspaceType?: 'personal' | 'team';
+  readonly pilotIdentity?: { authUserId: string; appUserId: string; turnId: string };
 }
 
 export interface PilotTvPort {
@@ -148,6 +149,9 @@ export interface PilotTvPort {
   getQuoteStatus(actor: PilotTvActor, input: { projectId: string; quoteId: string }): Promise<TvInternalQuoteCard | null>;
   /** Paid production dispatch (ONLY callable after human confirmation + fingerprint + retake cap verification). */
   executeStageProduce(actor: PilotTvActor, input: TvInternalProduceRequest): Promise<TvInternalProduceResponse>;
+  ingestAdaptSource?(actor: PilotTvActor, input: {
+    bytes: Uint8Array; mimeType: string; expectedSha256: string;
+  }): Promise<{ blobSha256: string }>;
   adaptDrama?(actor: PilotTvActor, input: { projectId?: string; subAction: string; params: Args }): Promise<Args>;
   sculta3d?(actor: PilotTvActor, input: { projectId?: string; subAction: string; params: Args }): Promise<Args>;
   interactiveStory?(actor: PilotTvActor, input: { projectId: string; subAction: string; params: Args }): Promise<Args>;
@@ -1788,27 +1792,99 @@ export async function dispatchPilotTvTool(
 
       if (action === 'adapt_drama') {
         const subAction = typeof params.subAction === 'string' ? params.subAction.trim().toLowerCase() : 'analyze';
-        const isRead = subAction === 'get' || subAction === 'list';
+        const isRead = ['get', 'list', 'status'].includes(subAction);
         requireTvScopes(auth, [isRead ? 'projects:read' : 'projects:write']);
-
-        // 0ms deterministic anti-bot social URL interception BEFORE any network/DB/service call!
-        assertValidTvUrlFields(params, { videoOnly: true });
+        const pilotIdentity = auth.authMethod === 'pilot_turn' && auth.pilotTurn?.chatId?.trim()
+          && auth.pilotTurn.turnId?.trim() && auth.authUserId?.trim() && auth.appUserId?.trim()
+          ? { authUserId: auth.authUserId, appUserId: auth.appUserId, turnId: auth.pilotTurn.turnId }
+          : undefined;
+        const adaptActor = pilotIdentity ? { ...actor, pilotIdentity } : actor;
+        const input = { ...params };
+        // Only the designated source of an authenticated Pilot analysis may use
+        // the TV platform importer. OpenTV enforces its flag, DNS and redirect policy.
+        if (subAction === 'analyze' && input.referenceUrl !== undefined && input.videoUrl === undefined) {
+          input.videoUrl = input.referenceUrl;
+          delete input.referenceUrl;
+        }
+        const { videoUrl, ...otherFields } = input;
+        const url = typeof videoUrl === 'string' && videoUrl.trim() ? URL.parse(videoUrl) : null;
+        if (url?.username || url?.password) {
+          throw new ToolInputError('Remove credentials from the public video URL.', 'params.videoUrl', 'invalid_format');
+        }
+        const sourceCheck = url && inspectTvReferenceUrl(url.href, { videoOnly: true });
+        const platformSource = pilotIdentity && subAction === 'analyze' && url
+          && !url.port && /^https?:$/.test(url.protocol)
+          && !/\.(mp4|mov|webm|m4v|mkv)$/i.test(url.pathname)
+          && (sourceCheck && 'code' in sourceCheck && sourceCheck.code === 'SOCIAL_VIDEO_URL_UNSUPPORTED'
+            || /(^|\.)(x|twitter)\.com$/i.test(url.hostname));
+        const checked = platformSource ? otherFields : input;
+        assertValidTvUrlFields(checked, { videoOnly: true });
         assertValidTvUrlFields(rawArgs, { videoOnly: true });
-        assertNoSocialUrlsInPayload(params, { videoOnly: true });
+        assertNoSocialUrlsInPayload(checked, { videoOnly: true });
         assertNoSocialUrlsInText(rawArgs.prompt, 'prompt', { videoOnly: true });
 
         const port = requireTvPort(tvPort);
         if (!port.adaptDrama) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'TV drama adaptation service is unavailable.', { status: 503, applied: false });
         }
-        const adapted = await port.adaptDrama(actor, {
-          ...(projectId ? { projectId } : {}),
-          subAction,
-          params,
-        });
+        if (subAction === 'analyze') {
+          const sources = [videoUrl, input.storyText, input.blobSha256, input.uploadId];
+          if (sources.filter(value => typeof value === 'string' && value.trim()).length !== 1) {
+            throw new ToolInputError('Provide one videoUrl, storyText, blobSha256 or uploadId.', 'params', 'invalid_format');
+          }
+          if (input.blobSha256 !== undefined) {
+            requireTvScopes(auth, ['assets:read']);
+            if (typeof input.blobSha256 !== 'string' || !TV_ASSET_SHA256_RE.test(input.blobSha256)) {
+              throw new ToolInputError('Invalid staged video digest.', 'params.blobSha256', 'invalid_format');
+            }
+          }
+          if (input.uploadId !== undefined) {
+            requireTvScopes(auth, ['assets:read', 'assets:write', 'projects:write']);
+            if (!pilotIdentity || !options.readChatUploadBytes || !port.ingestAdaptSource) {
+              throw new CloudError('FORBIDDEN', 'A verified Pilot conversation is required for video uploads.', { status: 403, applied: false });
+            }
+            if (typeof input.uploadId !== 'string' || !input.uploadId.trim() || input.uploadId.length > 128) {
+              throw new ToolInputError('Invalid uploadId.', 'params.uploadId', 'invalid_format');
+            }
+            const maxBytes = 50 * 1024 * 1024;
+            const video = await options.readChatUploadBytes(auth, { uploadId: input.uploadId.trim(), maxBytes });
+            if (!video.mimeType.startsWith('video/') || !video.bytes.length || video.bytes.length > maxBytes) {
+              throw new ToolInputError('Attach a video up to 50 MiB, or use TV upload for larger files.', 'params.uploadId', 'invalid_format');
+            }
+            const expectedSha256 = createHash('sha256').update(video.bytes).digest('hex');
+            const stored = await port.ingestAdaptSource(adaptActor, { bytes: video.bytes, mimeType: video.mimeType, expectedSha256 });
+            if (stored.blobSha256 !== expectedSha256) {
+              throw new CloudError('SERVICE_UNAVAILABLE', 'Uploaded video digest mismatch.', { status: 502, applied: false });
+            }
+            delete input.uploadId;
+            input.blobSha256 = expectedSha256;
+          }
+        }
+
+        const request = { ...(projectId ? { projectId } : {}), subAction, params: input };
+        const deadline = Date.now() + (subAction === 'status' && typeof input.waitMs === 'number'
+          ? Math.min(10000, Math.max(0, input.waitMs)) : 0);
+        let adapted = await port.adaptDrama(adaptActor, request);
+        while ((adapted.status === 'queued' || adapted.status === 'running') && Date.now() < deadline) {
+          await new Promise(resolve => setTimeout(resolve, Math.min(2000, deadline - Date.now())));
+          adapted = await port.adaptDrama(adaptActor, request);
+        }
+        const workflow = isPlainRecord(adapted.workflow) ? adapted.workflow : adapted;
+        const workId = typeof workflow.projectId === 'string' ? workflow.projectId : undefined;
+        const canvasId = typeof workflow.canvasId === 'string' ? workflow.canvasId : undefined;
+        const phase = workId && canvasId ? 'workflow' : adapted.draft ? 'draft' : adapted.analysis ? 'analysis' : undefined;
+        // Timeline previews are clipped. Put the identifiers before the potentially long screenplay.
         return {
-          workId: projectId || (typeof adapted.projectId === 'string' ? adapted.projectId : undefined),
-          result: { studio: 'tv', action: 'adapt_drama', subAction, ...adapted },
+          workId: workId || projectId || undefined,
+          result: {
+            studio: 'tv', action, subAction,
+            analysisId: adapted.analysisId ?? input.analysisId,
+            runId: adapted.runId ?? adapted.activeRunId ?? input.runId,
+            jobId: adapted.jobId, kind: adapted.kind, status: adapted.status, phase,
+            revision: isPlainRecord(adapted.draft) ? adapted.draft.revision : undefined,
+            ...(workId && canvasId ? { projectId: workId, canvasId, embedPath: buildTvEmbedPath(workId, canvasId) } : {}),
+            ...adapted,
+          },
         };
       }
 
@@ -2046,6 +2122,54 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
   const fetchFn = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? 15_000;
 
+  function actorHeaders(actor: PilotTvActor) {
+    return {
+      [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
+      'x-od-workspace-id': actor.workspaceId,
+      'x-od-member-id': actor.memberId,
+      'x-od-member-role': actor.role,
+      'x-od-workspace-type': actor.workspaceType ?? 'personal',
+      'x-od-writable': actor.writable ? '1' : '0',
+      ...(actor.pilotIdentity ? {
+        'x-od-auth-user-id': actor.pilotIdentity.authUserId,
+        'x-od-app-user-id': actor.pilotIdentity.appUserId,
+        'x-od-pilot-turn-id': actor.pilotIdentity.turnId,
+      } : {}),
+    };
+  }
+
+  async function ingestBytes<T>(path: string, actor: PilotTvActor, input: {
+    bytes: Uint8Array; filename?: string; mimeType?: string; expectedSha256?: string;
+  }): Promise<T> {
+    const url = new URL(`${OPENTV_INTERNAL_PREFIX}${path}`, base);
+    const res = await fetchFn(url, {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(Math.max(timeoutMs, 60_000)),
+      headers: {
+        ...actorHeaders(actor),
+        'Content-Type': 'application/octet-stream',
+        ...(input.filename ? { 'x-od-asset-filename': encodeURIComponent(input.filename) } : {}),
+        ...(input.mimeType ? { 'x-od-asset-mime': input.mimeType } : {}),
+        ...(input.expectedSha256 ? { 'x-od-asset-sha256': input.expectedSha256 } : {}),
+      },
+      body: Buffer.from(input.bytes),
+    });
+    const rawText = await res.text();
+    let parsed: unknown = {};
+    if (rawText.trim()) {
+      try {
+        parsed = JSON.parse(rawText);
+      } catch {
+        parsed = { message: rawText.slice(0, 240) };
+      }
+    }
+    if (!res.ok) {
+      throw mapInternalTvError(res.status, parsed);
+    }
+    return parsed as T;
+  }
+
   async function requestJson<T>(method: 'GET' | 'POST' | 'PUT' | 'PATCH', subPath: string, actor: PilotTvActor, body?: unknown): Promise<T> {
     const url = new URL(`${OPENTV_INTERNAL_PREFIX}${subPath}`, base);
     const res = await fetchFn(url, {
@@ -2053,12 +2177,7 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
       redirect: 'error',
       signal: AbortSignal.timeout(timeoutMs),
       headers: {
-        [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
-        'x-od-workspace-id': actor.workspaceId,
-        'x-od-member-id': actor.memberId,
-        'x-od-member-role': actor.role,
-        'x-od-workspace-type': actor.workspaceType ?? 'personal',
-        'x-od-writable': actor.writable ? '1' : '0',
+        ...actorHeaders(actor),
         ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
       },
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
@@ -2126,43 +2245,9 @@ export function createHttpPilotTvPort(options: HttpPilotTvPortOptions): PilotTvP
         actor,
         input,
       ),
-    ingestProjectAsset: async (actor, input) => {
-      const url = new URL(
-        `${OPENTV_INTERNAL_PREFIX}/projects/${encodeURIComponent(input.projectId)}/assets/ingest`,
-        base,
-      );
-      const res = await fetchFn(url, {
-        method: 'POST',
-        redirect: 'error',
-        signal: AbortSignal.timeout(Math.max(timeoutMs, 60_000)),
-        headers: {
-          [INTERNAL_SERVICE_TOKEN_HEADER]: options.serviceToken,
-          'x-od-workspace-id': actor.workspaceId,
-          'x-od-member-id': actor.memberId,
-          'x-od-member-role': actor.role,
-          'x-od-workspace-type': actor.workspaceType ?? 'personal',
-          'x-od-writable': actor.writable ? '1' : '0',
-          'Content-Type': 'application/octet-stream',
-          ...(input.filename ? { 'x-od-asset-filename': encodeURIComponent(input.filename) } : {}),
-          ...(input.mimeType ? { 'x-od-asset-mime': input.mimeType } : {}),
-          ...(input.expectedSha256 ? { 'x-od-asset-sha256': input.expectedSha256 } : {}),
-        },
-        body: Buffer.from(input.bytes),
-      });
-      const rawText = await res.text();
-      let parsed: unknown = {};
-      if (rawText.trim()) {
-        try {
-          parsed = JSON.parse(rawText);
-        } catch {
-          parsed = { message: rawText.slice(0, 240) };
-        }
-      }
-      if (!res.ok) {
-        throw mapInternalTvError(res.status, parsed);
-      }
-      return parsed as TvInternalIngestProjectAssetResponse;
-    },
+    ingestProjectAsset: (actor, input) =>
+      ingestBytes(`/projects/${encodeURIComponent(input.projectId)}/assets/ingest`, actor, input),
+    ingestAdaptSource: (actor, input) => ingestBytes('/adapt/ingest', actor, input),
     previewQuote: (actor, input) =>
       requestJson('POST', `/projects/${encodeURIComponent(input.projectId)}/quotes/preview`, actor, input),
     getQuoteStatus: async (actor, input) => {

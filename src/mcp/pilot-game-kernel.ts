@@ -351,7 +351,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
         nodeId: { type: 'string', minLength: 1, maxLength: 128 },
         nodeIds: { type: 'array', maxItems: 100, items: { type: 'string', minLength: 1, maxLength: 128 } },
         assetId: { type: 'string', minLength: 1, maxLength: 128 },
-        uploadId: { type: 'string', minLength: 1, maxLength: 128, description: 'Chat attachment uploadId for TV bind_node_asset' },
+        uploadId: { type: 'string', minLength: 1, maxLength: 128, description: 'TV chat attachment' },
         blobSha256: { type: 'string', minLength: 1, maxLength: 128 },
         title: { type: 'string', maxLength: 200 },
         aspectRatio: { type: 'string', maxLength: 16 },
@@ -359,7 +359,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
           type: 'string',
           minLength: 1,
           maxLength: 64,
-          description: 'interactive_story: get|list|create|replace|update|link_node|import_canvas; adapt_drama: list|get|build_workflow',
+          description: 'interactive_story: get|list|create|replace|update|link_node|import_canvas; adapt_drama: analyze(videoUrl|uploadId|blobSha256|storyText), status(jobId,analysisId,runId,waitMs=10000), list|get, regenerate_suggestions, draft_script(suggestionId|customDirection), replan, build_workflow',
         },
         storyId: { type: 'string', minLength: 1, maxLength: 128 },
         story: {

@@ -114,7 +114,8 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
 
   const [showUserMenu, setShowUserMenu] = useState(false);
 
-  const matchedTab = pathToHomeTab(location.pathname);
+  const routeTab = pathToHomeTab(location.pathname);
+  const matchedTab = cloud && studioEmbed && routeTab === 'remake' ? 'home' : routeTab;
   const mainRef = useRef<HTMLElement>(null);
 
   // The scroll container survives navigation. Reset it only when changing sections.
@@ -128,7 +129,7 @@ export function HomeShell({ hostChrome: hostChromeProp }: { hostChrome?: boolean
 
   const mainNav: Array<{ id: HomeTab; label: string; icon: typeof RiEditBoxLine }> = [
     { id: 'home', label: t.app.home, icon: RiEditBoxLine },
-    ...(!cloud || cloudEnabled('AdaptStudio') ? [{ id: 'remake' as const, label: t.app.adaptDrama, icon: RiFilmLine }] : []),
+    ...(!cloud ? [{ id: 'remake' as const, label: t.app.adaptDrama, icon: RiFilmLine }] : []),
     ...(!cloud || cloudEnabled('InteractiveStudio') ? [{ id: 'interactive' as const, label: t.app.interactiveFilm, icon: RiGitBranchLine }] : []),
     { id: 'projects', label: t.app.projects, icon: RiKanbanView },
     { id: 'assets', label: t.app.assets, icon: RiMultiImageLine },

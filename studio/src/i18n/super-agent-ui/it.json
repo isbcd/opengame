@@ -1613,5 +1613,18 @@
   "Available for slide decks only": "Disponibile solo per le presentazioni",
   "Available for HTML and Markdown files only": "Disponibile solo per file HTML e Markdown",
   "Selectable text, external fonts & full CSS": "Testo selezionabile, font esterni e CSS completo",
-  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Popup bloccato dal browser. Consenti i popup per questo sito e riprova."
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Popup bloccato dal browser. Consenti i popup per questo sito e riprova.",
+  "Could not load this adaptation.": "Impossibile caricare questo adattamento.",
+  "Working on your adaptation…": "Sto preparando il tuo adattamento…",
+  "I couldn’t open the link. Attach a video file to continue.": "Non ho potuto aprire il link. Allega un video per continuare.",
+  "Adaptation failed. Ask me to try again.": "L’adattamento non è riuscito. Chiedimi di riprovare.",
+  "Script draft": "Bozza della sceneggiatura",
+  "Story breakdown": "Analisi della trama",
+  "Character map": "Mappa dei personaggi",
+  "Shot list": "Elenco delle inquadrature",
+  "Story beats": "Momenti chiave",
+  "Build this script on the TV canvas and show me the estimate.": "Prepara questa sceneggiatura sulla tela TV e mostrami il costo stimato.",
+  "Choose a direction or tell me your own idea.": "Scegli una direzione o raccontami la tua idea.",
+  "Draft a script using direction {number}.": "Scrivi una bozza della sceneggiatura seguendo la direzione {number}.",
+  "You can change the story or choose a model in chat.": "Puoi modificare la storia o scegliere un modello nella chat."
 }

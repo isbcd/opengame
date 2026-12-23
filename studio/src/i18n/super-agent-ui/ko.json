@@ -1607,5 +1607,18 @@
   "Available for slide decks only": "슬라이드 덱만 PPTX 내보내기를 지원합니다",
   "Available for HTML and Markdown files only": "HTML 및 Markdown 파일만 PDF 내보내기를 지원합니다",
   "Selectable text, external fonts & full CSS": "선택 가능한 텍스트, 외부 글꼴 및 전체 CSS 지원",
-  "Popup blocked by browser. Allow pop-ups for this site and try again.": "브라우저가 팝업을 차단했습니다. 이 사이트의 팝업을 허용한 뒤 다시 시도해 주세요."
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "브라우저가 팝업을 차단했습니다. 이 사이트의 팝업을 허용한 뒤 다시 시도해 주세요.",
+  "Could not load this adaptation.": "각색 내용을 불러올 수 없습니다.",
+  "Working on your adaptation…": "각색을 진행하고 있어요…",
+  "I couldn’t open the link. Attach a video file to continue.": "링크를 열 수 없어요. 동영상 파일을 첨부하면 계속할 수 있어요.",
+  "Adaptation failed. Ask me to try again.": "각색에 실패했어요. 다시 시도해 달라고 말씀해 주세요.",
+  "Script draft": "대본 초안",
+  "Story breakdown": "줄거리 분석",
+  "Character map": "인물 관계도",
+  "Shot list": "숏 목록",
+  "Story beats": "주요 사건",
+  "Build this script on the TV canvas and show me the estimate.": "이 대본을 TV 캔버스에 구성하고 예상 비용을 보여 주세요.",
+  "Choose a direction or tell me your own idea.": "각색 방향을 고르거나 원하는 아이디어를 알려 주세요.",
+  "Draft a script using direction {number}.": "{number}번 방향에 따라 대본 초안을 작성해 주세요.",
+  "You can change the story or choose a model in chat.": "채팅에서 줄거리를 바꾸거나 모델을 선택할 수 있어요."
 }

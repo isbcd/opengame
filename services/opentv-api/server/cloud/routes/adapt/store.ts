@@ -92,6 +92,7 @@ export interface Document {
   visibility?: 'private' | 'team';
   storyText?: string;
   analysisJobId?: string;
+  pilotJobs?: { jobId: string; runId: string; requestHash: string; turnHash: string }[];
   analysis: Record<string, unknown> & { id: string; sourceTitle: string; sourceKind: string; aspectRatio: '9:16' | '16:9' | '1:1' };
   media: Record<string, string>;
   runs: Record<string, Run>;

@@ -25,7 +25,10 @@ import { queueHostFocusRequest } from './utils/remoteCanvasFocus';
 
 installVitePreloadErrorHandler();
 const initialUrl = new URL(window.location.href);
-const initialWorkspace = standaloneWorkspace(initialUrl, tabStorage());
+// A top-level TV bookmark is redirected to the authenticated host. Do not
+// persist a workspace supplied by its query before the host has loaded.
+const directAdaptation = window.self === window.top && /^\/opentv-app\/remake\/?$/.test(initialUrl.pathname);
+const initialWorkspace = directAdaptation ? '' : standaloneWorkspace(initialUrl, tabStorage());
 const studioEmbed = isStudioEmbed();
 switchWorkspace(initialWorkspace);
 const cloudReporter = isCloud()

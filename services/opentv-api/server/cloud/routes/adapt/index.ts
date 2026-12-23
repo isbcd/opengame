@@ -25,6 +25,7 @@ const action = binding.extend({
   aspectRatio: z.enum(['9:16','16:9','1:1']).optional(), useCustomOnly: z.boolean().optional(),
   videoModelMode: z.enum(['auto','fixed']).optional(), directorPass: z.boolean().optional(),
 });
+const buildAction = action.extend({ expectedDraftRevision: z.int().positive().optional() });
 const suggestions = z.object({ runId: name.optional(), excludeTitles: z.array(name).max(20).optional(),
   preferenceHint: z.string().max(8192).optional() });
 
@@ -40,7 +41,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
   const app = router();
   const studio = router();
   const ws = (c: Context<CloudEnv>) => c.get('actor').workspaceId;
-  const cookie = (c: Context<CloudEnv>) => resolveSessionSecret(c)!;
+  const authorization = (c: Context<CloudEnv>) => c.get('adaptPilot') ?? resolveSessionSecret(c)!;
   // Do not share a pending import or its cached result across workspace members.
   const platformScope = (c: Context<CloudEnv>) => platformImport
     ? 'platform:' + hash(JSON.stringify([ws(c), c.get('actor').memberId])) + ':' : undefined;
@@ -48,7 +49,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
   app.use('*', async (c, next) => {
     if (c.req.query('workspaceId') && c.req.query('workspaceId') !== ws(c)) return c.body(null, 403);
     if (!['GET','HEAD'].includes(c.req.method)) {
-      if (!c.get('actor').writable || !cookie(c)) return c.body(null, 403);
+      if (!c.get('actor').writable || !authorization(c)) return c.body(null, 403);
       if (c.req.raw.body && c.req.header('content-type')?.split(';')[0].trim() !== 'application/json') {
         return c.body(null, 415);
       }
@@ -103,7 +104,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
   });
   app.post('/cast/generate', async c => {
     const input = await body(c, cast);
-    return submit(c, await transaction(db, tx => reserve(tx, c.get('actor'), cookie(c), { kind: 'adapt_cast_generate', input })));
+    return submit(c, await transaction(db, tx => reserve(tx, c.get('actor'), authorization(c), { kind: 'adapt_cast_generate', input })));
   });
 
   studio.get('/sessions', async c => c.json({
@@ -127,7 +128,8 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
     const result = await transaction(db, async tx => {
       // 0008 indexes sources by ID only. Serialize simultaneous first submissions per workspace and fingerprint.
       await tx.query('SELECT pg_advisory_xact_lock(hashtext($1),hashtext($2))', [workspace, ref.key]);
-      if (!input.force) {
+      // Pilot retries must not bypass the reference lock or force a second charge.
+      if (!input.force || c.get('adaptPilot')) {
         const [hit] = await sessions(tx, workspace, ref.key, actor);
         if (hit && !['failed','cancelled'].includes(hit.status)) {
           const existing = await session(tx, workspace, hit.analysisId, hit.latestRunId, false, actor);
@@ -148,7 +150,7 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
       const doc = initial(analysisId, ref, { ownerMemberId: actor.memberId, visibility: 'private' });
       await tx.query(`INSERT INTO tv_adapt_sources(workspace_id,source_id,blob_sha256,source_kind,source_key,source_text)
         VALUES ($1,$2,$3,$4,$5,$6)`, [workspace, analysisId, ref.sha, ref.kind, ref.key, JSON.stringify(doc)]);
-      const ticket = await reserve(tx, actor, cookie(c), { kind: 'adapt_analyze', analysisId,
+      const ticket = await reserve(tx, actor, authorization(c), { kind: 'adapt_analyze', analysisId,
         input: { locale: input.locale, startSec: input.startSec, endSec: input.endSec }, ref: { sha: ref.sha, videoUrl: ref.videoUrl } });
       doc.analysisJobId = ticket.jobId;
       ticket.runId = await addRun(tx, workspace, doc);
@@ -240,9 +242,29 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
         const state = await session(tx, ws(c), analysisId, input.runId, true, c.get('actor'));
         if (!state) return;
         if (state.access !== 'writable') return 'forbidden' as const;
-        if (isUnfinishedImport(state.row.status)) return 'conflict' as const;
         const { doc, detail } = state;
         let runId = detail.activeRunId;
+        // Under the same source lock as reservation, deduplicate agent retries
+        // in this turn and identical in-flight work resumed by a later turn.
+        const pilot = c.get('adaptPilot');
+        const signature = pilot && {
+          requestHash: hash(JSON.stringify([c.get('actor').memberId, kind, { ...input, runId: undefined }],
+            (_key, value) => value && typeof value === 'object' && !Array.isArray(value)
+              ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value)),
+          turnHash: hash(pilot.turnId),
+        };
+        if (signature) {
+          const prior = doc.pilotJobs?.findLast(entry => entry.requestHash === signature.requestHash &&
+            (!input.runId || entry.runId === input.runId));
+          if (prior) {
+            const { rows: [job] } = await tx.query('SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2',
+              [ws(c), prior.jobId]);
+            if (job && (prior.turnHash === signature.turnHash || ['queued','running','cancelling'].includes(job.status))) {
+              return { resumed: { analysisId, jobId: prior.jobId, runId: prior.runId } };
+            }
+          }
+        }
+        if (isUnfinishedImport(state.row.status)) return 'conflict' as const;
         if ('draft' in input && input.draft) {
           if (!await validDraft(tx, ws(c), doc, runId, input.draft)) return;
           if (input.draft.revision !== undefined && input.draft.revision !== detail.draft?.revision) return 'conflict';
@@ -251,21 +273,35 @@ export function adapt(db: Pool, enqueue: Enqueue = productionQueue(db, process),
             !(kind === 'adapt_draft_script' && !input.runId)) return 'conflict';
         if (kind === 'adapt_revise_shot' && (!('index' in input) || !detail.draft?.shots?.some(s => s.index === input.index))) return;
         if (kind === 'adapt_draft_script' && !input.runId && detail.draft) runId = await addRun(tx, ws(c), doc);
-        return reserve(tx, c.get('actor'), cookie(c), { kind, analysisId, runId, input,
+        const ticket = await reserve(tx, c.get('actor'), authorization(c), { kind, analysisId, runId, input,
           revision: doc.runs[runId]?.draft?.revision ?? 0 });
+        if (signature) {
+          // tv_jobs.run_id identifies the queue operation, not the script revision.
+          // Bind polls to the right source and run even after later edits.
+          doc.pilotJobs = [...(doc.pilotJobs ?? []).slice(-63), { jobId: ticket.jobId, runId, ...signature }];
+          await save(tx, ws(c), doc);
+        }
+        return ticket;
       });
       if (ticket === 'forbidden') return c.json({ error: 'forbidden' }, 403);
       if (ticket === 'conflict') return c.json({ error: 'draft_conflict' }, 409);
+      if (ticket && 'resumed' in ticket) return c.json(ticket.resumed);
       return ticket ? submit(c, ticket) : c.notFound();
     });
   }
   studio.post('/build-workflow', async c => {
-    const input = await body(c, action);
+    const input = await body(c, buildAction);
     return transaction(db, async tx => {
       const state = await session(tx, ws(c), input.analysisId, input.runId, true, c.get('actor'));
       if (!state) return c.notFound();
       if (state.access !== 'writable') return c.json({ error: 'forbidden' }, 403);
       const { doc, detail } = state;
+      // Check the reviewed version under the source/run lock, including
+      // replays. Pilot must never replace the persisted script with tool input.
+      if (input.expectedDraftRevision !== undefined && input.expectedDraftRevision !== detail.draft?.revision) {
+        return c.json({ error: 'stale_draft', code: 'stale_draft' }, 409);
+      }
+      if (c.get('adaptPilot') && input.draft !== undefined) return c.json({ error: 'saved_draft_required' }, 400);
       const draft = input.draft ?? detail.draft;
       if (!draft?.shots?.length) return c.json({ error: 'draft_required' }, 409);
       if (!await validDraft(tx, ws(c), doc, detail.activeRunId, draft)) return c.notFound();

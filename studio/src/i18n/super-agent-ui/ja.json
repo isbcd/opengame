@@ -1607,5 +1607,18 @@
   "Available for slide decks only": "スライド資料のみ PPTX 書き出しに対応しています",
   "Available for HTML and Markdown files only": "HTML および Markdown ファイルのみ PDF 書き出しに対応しています",
   "Selectable text, external fonts & full CSS": "選択可能なテキスト・外部フォント・フル CSS に対応",
-  "Popup blocked by browser. Allow pop-ups for this site and try again.": "ブラウザによりポップアップがブロックされました。このサイトのポップアップを許可して再試行してください。"
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "ブラウザによりポップアップがブロックされました。このサイトのポップアップを許可して再試行してください。",
+  "Could not load this adaptation.": "この翻案を読み込めませんでした。",
+  "Working on your adaptation…": "翻案を進めています…",
+  "I couldn’t open the link. Attach a video file to continue.": "リンクを開けませんでした。続行するには動画ファイルを添付してください。",
+  "Adaptation failed. Ask me to try again.": "翻案に失敗しました。再試行するにはチャットでお知らせください。",
+  "Script draft": "脚本の下書き",
+  "Story breakdown": "ストーリー分析",
+  "Character map": "人物相関図",
+  "Shot list": "ショット一覧",
+  "Story beats": "物語の要点",
+  "Build this script on the TV canvas and show me the estimate.": "この脚本を TV キャンバスに展開し、費用の見積もりを見せてください。",
+  "Choose a direction or tell me your own idea.": "翻案の方向性を選ぶか、ご自身のアイデアを教えてください。",
+  "Draft a script using direction {number}.": "方向性 {number} に沿って脚本の下書きを作成してください。",
+  "You can change the story or choose a model in chat.": "ストーリーの変更やモデルの指定はチャットでできます。"
 }

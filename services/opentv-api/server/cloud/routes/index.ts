@@ -188,6 +188,10 @@ export function cloudApp(
     }
   };
 
+  const hasAdaptDirector = directorAvailable(env);
+  const adaptRoutes = adapt(db, undefined, production(db, amr, env), hasAdaptDirector,
+    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
+
   // Contract ②: Internal SuperAgent -> opentv-api routes (isolated from browser CSRF/session middleware).
   if (env.OPENTV_SUPERAGENT_SERVICE_TOKEN) {
     const pricing = env.AMR_API_INTERNAL_URL && env.AMR_INTERNAL_TOKEN
@@ -212,6 +216,10 @@ export function cloudApp(
       OPENTV_INTERNAL_PREFIX,
       internalSuperAgentRoutes(db, env.OPENTV_SUPERAGENT_SERVICE_TOKEN, {
         quoteSecret: env.SESSION_SECRET,
+        adaptation: {
+          routes: adaptRoutes, directorAvailable: hasAdaptDirector,
+          membership: (auth, workspace) => amr.membership(auth, workspace),
+        },
         storage,
         ...(pricing
           ? {
@@ -332,8 +340,6 @@ export function cloudApp(
 
   const presence = createOpenTvPresenceStore(env);
   process.once('SIGTERM', () => presence.close());
-  const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
-    env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
   app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr, presence }));
   app.route(cloudPrefix + '/assets', assets(db, storage));

@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { SuperAgentMessage } from '../../../shared/super-agent';
+import { I18nProvider } from '../i18n/I18n';
+import { extractTurnTvAdaptations } from './tvAdaptation';
+import { TvAdaptationCard } from './TvAdaptationCard';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+vi.mock('../motion/AccountSettings', () => ({
+  useAccountSummary: () => ({ account: { activeWorkspace: { externalWorkspaceId: 'ws-1' } } }),
+}));
+
+const scope = { analysisId: 'analysis-1', runId: 'run-1' };
+const analysis = {
+  id: scope.analysisId,
+  sourceTitle: 'Hidden garden',
+  logline: 'The sisters meet again.',
+  characters: [{ id: 'p1', name: 'June' }, { id: 'p2', name: 'Ivy' }, { id: 'p3', name: 'Bob' }],
+  relationships: [{ from: 'p1', to: 'p2', label: 'Sisters' }, { from: 'p1', to: 'unknown', label: 'Missing' }],
+  beats: [{ timeRange: '0–5s', summary: 'June discovers a letter.' }],
+  suggestions: [{ id: 's2', title: 'A mystery', hookPitch: 'The letter is fake.' }],
+};
+const draft = {
+  ...scope, revision: 3, adaptedTitle: 'The forged letter', shots: [{ title: 'Garden', dialogue: 'I know that handwriting.' }],
+};
+const session = { analysis, activeRunId: scope.runId, draft };
+const envelope = { studio: 'tv', action: 'adapt_drama', subAction: 'get', ...scope, phase: 'analysis', status: 'succeeded' };
+function event(value: unknown, tool = 'mcp__opendesign__opendesign_studio_action'): SuperAgentMessage {
+  return {
+    role: 'tool', text: '', id: 't1', createdAt: 1,
+    toolEvent: {
+      tool, status: 'completed', callId: 'call-1', label: 'TV', startedAt: 1,
+      outputPreview: typeof value === 'string' ? value : JSON.stringify(value),
+    },
+  };
+}
+function clipped() {
+  return JSON.stringify({ ...envelope, analysis: { ...analysis, notes: 'a'.repeat(3000) } }, null, 2).slice(0, 2400) + '\n…';
+}
+
+describe('TV adaptation in Super Agent', () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const onContinue = vi.fn();
+  beforeEach(() => {
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    onContinue.mockReset();
+  });
+  async function render(value: unknown, interactive = true, poll = true) {
+    const [card] = extractTurnTvAdaptations([event(value)]);
+    expect(card).toBeDefined();
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="en">
+        <TvAdaptationCard card={card} poll={poll} onContinue={interactive ? onContinue : undefined} />
+      </I18nProvider>);
+    });
+  }
+
+  it('rejects forged fields, wrong tools, unrelated results and incomplete job references', () => {
+    expect(extractTurnTvAdaptations([
+      event({ ...envelope, analysis }, 'shell'), event({ ...envelope, studio: 'motion' }),
+      event({ ...envelope, action: 'unrelated' }), event({ ...envelope, runId: '../invalid' }),
+      event({ ...envelope, phase: undefined }), event({ ...envelope, status: 'running' }),
+      event('{"wrapper":' + clipped()),
+    ])).toEqual([]);
+  });
+
+  it('displays only actual relationships and submits a normal scoped reply without copying model text', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    await render({ ...envelope, analysis });
+    expect(container.querySelector('.om-sa-tv-relationship')?.textContent).toBe('JuneSistersIvy');
+    expect(container.textContent).toContain('June discovers a letter.');
+    expect(container.textContent).toContain('Bob');
+    expect(container.textContent).not.toContain('Missing');
+    expect(container.textContent).not.toContain('analysis-1');
+    container.querySelector('button')!.click();
+    expect(onContinue).toHaveBeenCalledWith('Draft a script using direction 1.', expect.stringContaining('"analysisId":"analysis-1","runId":"run-1","suggestionId":"s2"'));
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await render({ ...envelope, analysis }, false);
+    expect(container.querySelector('button')).toBeNull();
+    expect(container.textContent).toContain('Sisters');
+  });
+
+  it('rehydrates a clipped analysis with workspace and run scope without upgrading it into a later draft', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json(session));
+    await render(clipped());
+    expect(fetchSpy).toHaveBeenCalledWith('/api/opentv/remake/adapt/analysis-1?runId=run-1', expect.objectContaining({
+      method: 'GET', credentials: 'include', headers: { 'x-od-workspace-id': 'ws-1' },
+    }));
+    expect(container.textContent).toContain('Sisters');
+    expect(container.textContent).not.toContain('The forged letter');
+    await render(clipped());
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('offers only a quote request after the exact draft is available, without direct production', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ ...session, activeRunId: 'run-other' }))
+      .mockResolvedValueOnce(Response.json(session));
+    await render({ ...envelope, phase: 'draft', revision: 3 });
+    expect(container.textContent).toContain('Could not load this adaptation.');
+    expect(container.textContent).not.toContain('The forged letter');
+    await act(async () => container.querySelector('button')!.click());
+    expect(container.textContent).toContain('I know that handwriting.');
+    container.querySelector('button')!.click();
+    expect(onContinue).toHaveBeenCalledWith(expect.stringContaining('estimate'), expect.stringContaining('"subAction":"build_workflow"'));
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('checks a paused job, reads its completed session once and never retries an inaccessible video', async () => {
+    const pending = { ...envelope, subAction: 'status', jobId: 'job-1', status: 'running' };
+    const snapshot = { id: pending.jobId, projectId: 'adapt-studio', nodeId: 'adapt_analyze' };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ ...snapshot, status: 'succeeded' }))
+      .mockResolvedValueOnce(Response.json(session));
+    await render(pending);
+    expect(fetchSpy.mock.calls[0][0]).toBe('/api/opentv/generation/jobs/job-1');
+    expect(container.textContent).toContain('Sisters');
+    await render({ ...pending, status: 'failed', error: { code: 'VIDEO_RESTRICTED' } });
+    expect(container.textContent).toContain('Attach a video file');
+    expect(container.textContent).not.toContain('Sisters');
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(extractTurnTvAdaptations([event(pending), event({ ...envelope, analysis })])).toHaveLength(1);
+  });
+
+  it('polls only when idle and stops after hydration, then reads the next draft revision separately', async () => {
+    vi.useFakeTimers();
+    const pending = { ...envelope, subAction: 'status', phase: undefined, kind: 'adapt_replan', jobId: 'job-2', status: 'running' };
+    const snapshot = { id: pending.jobId, projectId: 'adapt-studio', nodeId: pending.kind };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(Response.json({ ...snapshot, status: 'submitting' }))
+      .mockResolvedValueOnce(Response.json({ ...snapshot, status: 'succeeded' }))
+      .mockResolvedValueOnce(Response.json(session))
+      .mockResolvedValueOnce(Response.json({ ...session, draft: { ...draft, revision: 4, adaptedTitle: 'Second version' } }));
+    await render(pending, false, false);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await render(pending);
+    expect(fetchSpy).toHaveBeenCalledOnce();
+    expect(container.textContent).toContain('Working on your adaptation');
+    await act(() => vi.advanceTimersByTimeAsync(6000));
+    expect(container.textContent).toContain('The forged letter');
+    container.querySelector('button')!.click();
+    expect(onContinue).toHaveBeenCalledWith(expect.stringContaining('estimate'), expect.stringContaining('"expectedDraftRevision":3'));
+    await render(pending, false, false);
+    expect(container.textContent).toContain('The forged letter');
+    expect(container.querySelector('button')).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(10000));
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    await render({ ...envelope, phase: 'draft', revision: 4 });
+    expect(container.textContent).toContain('Second version');
+    expect(container.textContent).not.toContain('The forged letter');
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+  });
+
+  it('stops polling when replaced and never shows another revision in an existing draft card', async () => {
+    vi.useFakeTimers();
+    const snapshot = { id: 'job-1', projectId: 'adapt-studio', nodeId: 'adapt_analyze', status: 'running' };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json(snapshot))
+      .mockResolvedValueOnce(Response.json(session));
+    await render({ ...envelope, status: 'running', jobId: snapshot.id });
+    await render({ ...envelope, phase: 'draft', revision: 1 });
+    expect(fetchSpy.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    await act(() => vi.advanceTimersByTimeAsync(10000));
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain('The forged letter');
+    expect(container.textContent).toContain('Could not load this adaptation.');
+  });
+});

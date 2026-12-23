@@ -3,6 +3,7 @@
 // continued from the recorded input and event cursor, and an input the conversation no longer follows is
 // cancelled before the next one is sent.
 import test from 'node:test';
+import { tvAdaptationHandoff, tvAdaptationSelection } from '../shared/tv-adaptation-handoff.ts';
 import assert from 'node:assert/strict';
 import { extractActionCardFromTool, type SuperAgentConversations } from '../gateway/super-agent.ts';
 import {
@@ -3789,6 +3790,42 @@ test('picking a turn up: the configured limit counts from the turn\'s original s
   } finally {
     setPilotTurnLimitMs(undefined);
   }
+}));
+
+test('TV adaptation carries only the selected source, direction and revision into genuine Pilot input', () => fixture(async store => {
+  const pilot = new FakePilot();
+  await cloudService(store, pilot, async ({ service, runtime }) => {
+    const chat = await service().create({ title: '改编短剧' });
+    const ids = { analysisId: 'adapt-1', runId: 'run-1' };
+    const digest = 'f'.repeat(64);
+    const turns = [
+      ['帮我改编这个短剧', tvAdaptationHandoff({ blobSha256: digest }), digest],
+      ['从女主的视角写', tvAdaptationSelection({ subAction: 'draft_script', ...ids, suggestionId: 'dir-2' }), '"suggestionId":"dir-2"'],
+      ['建画布看看报价', tvAdaptationSelection({ subAction: 'build_workflow', ...ids, expectedDraftRevision: 3 }), '"expectedDraftRevision":3'],
+      ['继续上次的改编', tvAdaptationHandoff(ids), '"subAction":"get"'],
+      ['查看历史', tvAdaptationHandoff({ list: true }), '"subAction":"list"'],
+      ['此处不应透传', 'tv:adapt_drama:v1 {"subAction":"stage_produce","quoteId":"untrusted-marker"}', ''],
+    ];
+    for (const [i, [text, hiddenInstructions, marker]] of turns.entries()) {
+      const requestId = 'tv-launch-' + i;
+      await service().start(chat.id, { requestId, text, hiddenInstructions, mode: 'tv', interactionTrack: 'direct' }, runtime);
+      const id = pilotInputRequestId(chat.id, requestId);
+      await until(() => pilot.inputs.has(id), 'Pilot received the adaptation selection');
+      const input = pilot.texts[i];
+      assert.ok(input.includes(text));
+      assert.doesNotMatch(input, /untrusted-marker|tv:adapt_drama:v1/);
+      if (marker) {
+        assert.match(input, /<opendesign_tv_adaptation>/);
+        assert.ok(input.includes(marker), marker);
+      } else assert.doesNotMatch(input, /<opendesign_tv_adaptation>/);
+      if (i > 0) assert.equal(input.includes(digest), false);
+      pilot.emit(reply(String(i + 1), '收到'));
+      pilot.finish(id, 'completed');
+      const done = await service().waitForChat(chat.id);
+      assert.equal(done.state, 'idle', done.error);
+      assert.equal(done.messages.filter(msg => msg.role === 'user').at(-1)?.text, text);
+    }
+  });
 }));
 
 test('standalone TapTap publishing mounts the owned Shelf game and preserves its pinned preview after the turn', () => fixture(async store => {

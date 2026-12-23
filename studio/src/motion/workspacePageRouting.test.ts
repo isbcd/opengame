@@ -669,3 +669,13 @@ it('redirects legacy cloud model links to English for an unsupported browser loc
     setCachedCloudDisklessMode(null);
   }
 });
+
+it('round-trips saved TV adaptations without carrying the session into a new destination', () => {
+  const old = 'http://localhost/studios/tv/remake?session=source-123&run=run-1';
+  expect(readWorkspacePage('?session=source-123&run=run-1', '', '/studios/tv/remake').tvPath)
+    .toBe('/remake?session=source-123&run=run-1');
+  const next = new URL(workspacePageHref(old, { tvPath: '/remake?adapt=adapt-abcd' }), old);
+  expect(next.pathname + next.search).toBe('/studios/tv/remake?adapt=adapt-abcd');
+  expect(workspacePageHref(old, { tvPath: null })).toBe('/studios/tv');
+  expect(workspacePageHref(old, { superAgent: true })).not.toMatch(/source-123|run-1/);
+});

@@ -106,6 +106,7 @@ export function isTvWriteToolCall(
     const isDryRun = params?.dryRun === true || outRec?.dryRun === true || sub === 'quote' || sub === 'preview_quote' || sub === 'status';
     return !isDryRun;
   }
+  if (action === 'adapt_drama' && sub === 'status') return false;
   if (action === 'interactive_story' || action === 'adapt_drama') {
     return sub !== 'get' && sub !== 'list';
   }

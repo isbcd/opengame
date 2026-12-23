@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { RouterProvider } from 'react-router';
 import { IconTooltips } from './components/common/IconTooltips';
 import { createAppRouter } from './router';
-import { parseWorkspacePath } from './router/paths';
+import { parseWorkspacePath, studioRoutePath } from './router/paths';
 import { useAppStore } from './store/useAppStore';
 import { registerTrackingLoader } from './tracking/tracert';
 import { isStudioEmbed, isStudioPaneEmbed } from './utils/studioEmbed';
@@ -52,13 +52,15 @@ export function App() {
       });
     }
 
-    const notify = (pathname: string) => {
-      window.parent.postMessage({ type: 'opentv:route', path: toRelativePath(pathname) }, window.location.origin);
+    const studioPath = () => {
+      const { pathname, search } = router.state.location;
+      return studioRoutePath(toRelativePath(pathname), search);
     };
-    notify(router.state.location.pathname);
-    const unsubscribe = router.subscribe((state) => {
-      notify(state.location.pathname);
-    });
+    const notify = () => {
+      window.parent.postMessage({ type: 'opentv:route', path: studioPath() }, window.location.origin);
+    };
+    notify();
+    const unsubscribe = router.subscribe(notify);
     const handleHostMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== window.parent) return;
       const data = event.data as { type?: unknown; path?: unknown } | null;
@@ -73,8 +75,7 @@ export function App() {
       }
       if (data.type !== 'opentv:navigate' || typeof data.path !== 'string') return;
       const target = data.path.startsWith('/') && !data.path.startsWith('//') ? data.path : '/';
-      const currentRel = toRelativePath(router.state.location.pathname);
-      if (target !== currentRel) {
+      if (target !== studioPath()) {
         void router.navigate(target);
       }
     };

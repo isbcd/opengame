@@ -1613,5 +1613,18 @@
   "Available for slide decks only": "Disponible solo para presentaciones",
   "Available for HTML and Markdown files only": "Disponible solo para archivos HTML y Markdown",
   "Selectable text, external fonts & full CSS": "Texto seleccionable, fuentes externas y CSS completo",
-  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Ventana emergente bloqueada por el navegador. Permite ventanas emergentes en este sitio e inténtalo de nuevo."
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Ventana emergente bloqueada por el navegador. Permite ventanas emergentes en este sitio e inténtalo de nuevo.",
+  "Could not load this adaptation.": "No se pudo cargar esta adaptación.",
+  "Working on your adaptation…": "Preparando tu adaptación…",
+  "I couldn’t open the link. Attach a video file to continue.": "No pude abrir el enlace. Adjunta un archivo de vídeo para continuar.",
+  "Adaptation failed. Ask me to try again.": "La adaptación ha fallado. Pídeme que lo intente de nuevo.",
+  "Script draft": "Borrador del guion",
+  "Story breakdown": "Desglose de la trama",
+  "Character map": "Mapa de personajes",
+  "Shot list": "Lista de planos",
+  "Story beats": "Momentos clave",
+  "Build this script on the TV canvas and show me the estimate.": "Prepara este guion en el lienzo de TV y muéstrame el coste estimado.",
+  "Choose a direction or tell me your own idea.": "Elige un enfoque o cuéntame tu idea.",
+  "Draft a script using direction {number}.": "Escribe un borrador del guion siguiendo el enfoque {number}.",
+  "You can change the story or choose a model in chat.": "Puedes cambiar la historia o elegir un modelo en el chat."
 }

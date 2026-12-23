@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type {
@@ -83,7 +84,7 @@ function makePilotAuth(overrides: Partial<AuthContext> = {}): AuthContext {
       'exports:write',
       'mcp:tools',
     ],
-    pilotTurn: { chatId: 'chat-tv-1', turnId: 'turn-tv-1' },
+    pilotTurn: { chatId: 'chat-tv-1', turnId: 'og-turn:chat-tv-1:turn-tv-1' },
     ...overrides,
   };
 }
@@ -2585,5 +2586,122 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(nodeIndex[1].model, 'nano-banana-3');
     assert.equal(nodeIndex[2].durationSec, 3);
     assert.equal(nodeIndex[104].id, 'n-shot-104');
+  });
+});
+
+describe('Super Agent short-drama conversation', () => {
+  const auth = makePilotAuth({ authUserId: 'auth-1', appUserId: 'app-1', amrWorkspaceMemberId: 'member-1' });
+  const ids = { analysisId: 'source-1', runId: 'run-1' };
+  const videoUrl = 'https://www.bilibili.com/video/BV1vLtj65EvB';
+  const args = (params: Record<string, unknown>) => ({ studio: 'tv', action: 'adapt_drama', params });
+
+  it('routes a source, decision, script and canvas through the same TV tool without production', async () => {
+    const called: string[] = [];
+    const requests: Record<string, unknown>[] = [];
+    const analysis = { id: ids.analysisId, sourceTitle: '演示', logline: '情节'.repeat(1800) };
+    const draft = { ...ids, revision: 3, shots: [{ index: 1 }] };
+    const port = createHttpPilotTvPort({
+      baseUrl: 'https://tv.internal', serviceToken: 'service',
+      fetchImpl: async (url, init) => {
+        assert.equal(new URL(String(url)).pathname, '/api/internal/opentv/adapt');
+        const headers = new Headers(init?.headers);
+        assert.equal(headers.get('x-od-pilot-turn-id'), 'og-turn:chat-tv-1:turn-tv-1');
+        assert.equal(headers.get('x-od-auth-user-id'), 'auth-1');
+        assert.equal(headers.get('x-od-app-user-id'), 'app-1');
+        assert.equal(headers.get('x-od-member-id'), 'member-1');
+        assert.equal(headers.has('cookie'), false);
+        assert.equal(headers.has('authorization'), false);
+        const { subAction, params } = JSON.parse(String(init?.body));
+        called.push(subAction);
+        requests.push(params);
+        if (subAction === 'get') return Response.json({ analysis, activeRunId: ids.runId, runStatus: 'analyzed', status: 'succeeded' });
+        if (subAction === 'build_workflow') return Response.json({ workflow: { ...draft, projectId: 'proj-1', canvasId: 'canvas-1' } });
+        if (subAction === 'status') return Response.json({
+          analysis, ...ids, jobId: params.jobId, status: 'succeeded', ...(params.jobId === 'job-b' ? { draft } : {}),
+        });
+        const writing = subAction === 'draft_script';
+        return Response.json({ ...ids, status: 'queued', kind: writing ? 'adapt_draft_script' : 'adapt_analyze', jobId: writing ? 'job-b' : 'job-a' });
+      },
+    });
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), { pilotTv: port });
+    const send = async (params: Record<string, unknown>) => {
+      const res = await dispatcher.dispatch('opendesign_studio_action', args(params), { auth, supportsMcpAppsUi: false });
+      assert.notEqual(res.isError, true, JSON.stringify(res.structuredContent));
+      assert.doesNotMatch(JSON.stringify(res.structuredContent), /auth-1|app-1|turn-tv-1/);
+      return res.structuredContent as Record<string, unknown>;
+    };
+    const start = await send({ subAction: 'analyze', videoUrl });
+    assert.equal(start.status, 'queued');
+    assert.equal(requests[0].videoUrl, videoUrl);
+    const done = await send({ subAction: 'status', ...ids, jobId: start.jobId });
+    assert.match(JSON.stringify(done).slice(0, 300), /"phase":"analysis"/);
+    assert.equal(done.runId, ids.runId);
+    const resume = await send({ subAction: 'get', analysisId: ids.analysisId });
+    assert.equal(resume.runId, ids.runId);
+    assert.equal(resume.status, 'succeeded');
+    const writing = await send({ subAction: 'draft_script', ...ids, customDirection: '从妹妹的角度重写' });
+    assert.equal(requests[3].customDirection, '从妹妹的角度重写');
+    const ready = await send({ subAction: 'status', ...ids, jobId: writing.jobId });
+    assert.match(JSON.stringify(ready).slice(0, 300), /"phase":"draft","revision":3/);
+    const canvas = await send({ subAction: 'build_workflow', ...ids });
+    assert.equal(canvas.phase, 'workflow');
+    assert.equal(canvas.canvasId, 'canvas-1');
+    assert.equal(canvas.embedPath, '/opentv-app/projects/proj-1/canvas/canvas-1?cloud=1&embed=studio');
+    assert.deepEqual(called, ['analyze', 'status', 'get', 'draft_script', 'status', 'build_workflow']);
+  });
+
+  it('binds only a verified video in the active chat and verifies the transferred bytes', async () => {
+    const uploadId = 'a-video';
+    const bytes = Buffer.from('chat video bytes');
+    const digest = createHash('sha256').update(bytes).digest('hex');
+    const seen: string[] = [];
+    const port = createHttpPilotTvPort({
+      baseUrl: 'https://tv.internal', serviceToken: 'service',
+      fetchImpl: async (url, init) => {
+        const path = new URL(String(url)).pathname;
+        seen.push(path);
+        if (path.endsWith('/ingest')) {
+          const headers = new Headers(init?.headers);
+          assert.equal(headers.get('x-od-pilot-turn-id'), 'og-turn:chat-tv-1:turn-tv-1');
+          assert.equal(headers.get('x-od-asset-sha256'), digest);
+          assert.deepEqual(init?.body, bytes);
+          return Response.json({ blobSha256: digest });
+        }
+        assert.deepEqual(JSON.parse(String(init?.body)).params, { subAction: 'analyze', blobSha256: digest });
+        return Response.json({ ...ids, jobId: 'job-1', status: 'queued' });
+      },
+    });
+    const video = { uploadId, filename: 'test.mp4', sizeBytes: bytes.length, mimeType: 'video/mp4', bytes };
+    const invoke = (actor: AuthContext, mimeType = video.mimeType) => dispatchPilotTvTool('opendesign_studio_action',
+      args({ subAction: 'analyze', uploadId }), actor, port, {
+        readChatUploadBytes: async (ctx, input) => {
+          assert.equal(ctx.pilotTurn?.chatId, 'chat-tv-1');
+          assert.equal(input.uploadId, uploadId);
+          return { ...video, mimeType };
+        },
+      });
+    await assert.rejects(invoke(makePilotAuth()), /verified Pilot/);
+    await assert.rejects(invoke(auth, 'image/png'), /Attach a video/);
+    assert.deepEqual(seen, []);
+    const uploaded = await invoke(auth);
+    assert.equal(uploaded.result.status, 'queued');
+    assert.deepEqual(seen, ['/api/internal/opentv/adapt/ingest', '/api/internal/opentv/adapt']);
+  });
+
+  it('does not expand platform imports to nested prompts, credentials, unverified sessions or other actions', async () => {
+    const mock = createMockTvPort();
+    for (const [actor, params] of [
+      [makePilotAuth(), { subAction: 'analyze', videoUrl, authUserId: 'auth-1', appUserId: 'app-1' }],
+      [auth, { subAction: 'analyze', videoUrl: videoUrl.replace('www.', 'user:pass@www.') }],
+      [auth, { subAction: 'analyze', videoUrl, title: videoUrl }],
+      [auth, { subAction: 'analyze', storyText: videoUrl }],
+      [auth, { subAction: 'analyze', videoUrl: 'https://127.0.0.1/video.mp4' }],
+      [auth, { subAction: 'analyze', videoUrl, uploadId: 'second' }],
+      [makePilotAuth({ scopes: ['mcp:tools', 'projects:write'] }), { subAction: 'analyze', blobSha256: 'c'.repeat(64) }],
+      [auth, { subAction: 'draft_script', videoUrl }],
+    ] as const) {
+      await assert.rejects(dispatchPilotTvTool('opendesign_studio_action', args(params), actor, mock.port));
+    }
+    assert.equal(mock.calls.adaptDrama, 0);
   });
 });

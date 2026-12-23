@@ -1607,5 +1607,18 @@
   "Available for slide decks only": "Yalnızca sunumlar için kullanılabilir",
   "Available for HTML and Markdown files only": "Yalnızca HTML ve Markdown dosyaları için kullanılabilir",
   "Selectable text, external fonts & full CSS": "Seçilebilir metin, harici yazı tipleri ve tam CSS",
-  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Açılır pencere tarayıcı tarafından engellendi. Bu site için açılır pencerelere izin verip tekrar deneyin."
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Açılır pencere tarayıcı tarafından engellendi. Bu site için açılır pencerelere izin verip tekrar deneyin.",
+  "Could not load this adaptation.": "Bu uyarlama yüklenemedi.",
+  "Working on your adaptation…": "Uyarlaman hazırlanıyor…",
+  "I couldn’t open the link. Attach a video file to continue.": "Bağlantıyı açamadım. Devam etmek için bir video dosyası ekle.",
+  "Adaptation failed. Ask me to try again.": "Uyarlama başarısız oldu. Tekrar denememi isteyebilirsin.",
+  "Script draft": "Senaryo taslağı",
+  "Story breakdown": "Olay örgüsü analizi",
+  "Character map": "Karakter ilişkileri",
+  "Shot list": "Çekim listesi",
+  "Story beats": "Önemli olaylar",
+  "Build this script on the TV canvas and show me the estimate.": "Bu senaryoyu TV tuvalinde oluştur ve tahmini maliyeti göster.",
+  "Choose a direction or tell me your own idea.": "Bir yaklaşım seç veya kendi fikrini anlat.",
+  "Draft a script using direction {number}.": "{number}. yaklaşıma göre bir senaryo taslağı yaz.",
+  "You can change the story or choose a model in chat.": "Sohbette hikâyeyi değiştirebilir veya bir model seçebilirsin."
 }

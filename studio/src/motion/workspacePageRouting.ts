@@ -1,3 +1,4 @@
+import { tvRoutePath } from '../../../shared/tv-studio-host';
 import type { CapabilityDefinition } from '../../../shared/capability-registry';
 import { findTemplateCollection, type TemplateCollection } from './templateCollectionRoutes';
 import { skillCategories, type SkillCategory } from './skillCategories';
@@ -196,7 +197,7 @@ export function readWorkspacePage(search: string, hash = '', pathname = '', capa
   const superAgentDesignModule: SuperAgentDesignModuleId | null =
     isSuperAgentDesignModule(rawSuperAgentDesignModule) ? rawSuperAgentDesignModule : null;
   const isGameRoute = specialty?.id === 'game' || (page === 'agent' && superAgentMode === 'game');
-  const tvPath = specialty?.id === 'tv' ? query.get('tvPath') || null : null;
+  const tvPath = specialty?.id === 'tv' && query.has('tvPath') ? tvRoutePath(query.get('tvPath'), query) : null;
   const gameId = isGameRoute
     ? query.get('game') || query.get('id') || null
     : null;
@@ -259,6 +260,10 @@ export function workspacePageHref(
     isSpaRoute ? spaPathnameToSearch(originalPathname, url.search) : url.search,
   ).get('page');
   if (isSpaRoute) url.pathname = '/';
+  if (current.tvPath?.split('?')[0] === '/remake') {
+    url.searchParams.delete('session');
+    url.searchParams.delete('adapt');
+  }
   if (current.templates || page.templates) url.searchParams.delete('industry');
   // `community=real` is not an Explore community: it switches the game Community tab to recorded counts only, for
   // checking, and has to survive navigation (for example the root page redirecting to the game page).
@@ -436,8 +441,9 @@ export function workspacePageHref(
       : `/model-hub/${encodeURIComponent(page.modelHub)}`;
   } else if (page.specialty) {
     if (page.specialty.id === 'tv') {
-      const sub = page.tvPath && page.tvPath !== '/' ? (page.tvPath.startsWith('/') ? page.tvPath : `/${page.tvPath}`) : '';
-      url.pathname = `/studios/tv${sub}`;
+      const [sub, search] = tvRoutePath(page.tvPath).split('?');
+      url.pathname = `/studios/tv${sub === '/' ? '' : sub}`;
+      new URLSearchParams(search).forEach((value, key) => url.searchParams.set(key, value));
       url.searchParams.delete('tvPath');
     } else {
       url.pathname = `/studios/${encodeURIComponent(page.specialty.id)}`;

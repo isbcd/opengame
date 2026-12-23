@@ -1612,5 +1612,18 @@
   "Available for slide decks only": "Доступно только для презентаций",
   "Available for HTML and Markdown files only": "Доступно только для файлов HTML и Markdown",
   "Selectable text, external fonts & full CSS": "Выделяемый текст, внешние шрифты и полный CSS",
-  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Всплывающее окно заблокировано браузером. Разрешите всплывающие окна для этого сайта и повторите попытку."
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Всплывающее окно заблокировано браузером. Разрешите всплывающие окна для этого сайта и повторите попытку.",
+  "Could not load this adaptation.": "Не удалось загрузить эту адаптацию.",
+  "Working on your adaptation…": "Готовлю адаптацию…",
+  "I couldn’t open the link. Attach a video file to continue.": "Не удалось открыть ссылку. Прикрепите видеофайл, чтобы продолжить.",
+  "Adaptation failed. Ask me to try again.": "Не удалось выполнить адаптацию. Попросите меня повторить попытку.",
+  "Script draft": "Черновик сценария",
+  "Story breakdown": "Разбор сюжета",
+  "Character map": "Связи персонажей",
+  "Shot list": "Список кадров",
+  "Story beats": "Ключевые события",
+  "Build this script on the TV canvas and show me the estimate.": "Собери этот сценарий на холсте TV и покажи оценку стоимости.",
+  "Choose a direction or tell me your own idea.": "Выберите направление или предложите свою идею.",
+  "Draft a script using direction {number}.": "Напиши черновик сценария по варианту {number}.",
+  "You can change the story or choose a model in chat.": "Сюжет можно изменить, а модель выбрать в чате."
 }

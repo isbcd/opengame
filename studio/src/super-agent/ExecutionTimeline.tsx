@@ -66,6 +66,8 @@ import { SimpleMarkdown } from './SimpleMarkdown';
 import { PreviewLink, PreviewLinkContext } from './PreviewLink';
 import { taptapStoreImages } from './gamePublish/taptapStoreImages';
 import { InlineTuningCard } from './InlineTuningCard';
+import { TvAdaptationCard } from './TvAdaptationCard';
+import { extractTurnTvAdaptations, type TvAdaptation } from './tvAdaptation';
 import { TvStageQuoteCard, type TvStageQuoteFocusPayload } from './TvStageQuoteCard';
 import {
   collectExecutedTvQuoteIds,
@@ -89,6 +91,7 @@ type TurnGroup = {
   actionCards: SuperAgentActionCard[];
   tuningCards: SuperAgentTuningCard[];
   tvQuoteCards: TvStageQuoteCardData[];
+  tvAdaptations: TvAdaptation[];
   hasRunning: boolean;
   hasStreamingChoiceCard: boolean;
   hasFailure: boolean;
@@ -453,6 +456,7 @@ function groupMessagesIntoTurns(chat: SuperAgentChat, isChatActive: boolean): Tu
       actionCards,
       tuningCards,
       tvQuoteCards,
+      tvAdaptations: extractTurnTvAdaptations(workItems),
       hasRunning,
       hasStreamingChoiceCard,
       hasFailure: hasUnrecoveredFailure,
@@ -2502,7 +2506,7 @@ export function ExecutionTimeline({
   activeViewerArtifactId?: string | null;
   onOpenArtifactId: (artifactId: string) => void;
   onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
-  onContinueTvWorkflow?: (prompt: string) => void;
+  onContinueTvWorkflow?: (prompt: string, hiddenInstructions?: string) => void;
   onOpenChangedFile?: (file: SuperAgentFileOperation) => void;
   onPreviewAttachment: (attachment: SuperAgentResourceAttachment) => void;
   onOpenFilePath?: (filePath: string, label?: string) => void;
@@ -2892,6 +2896,19 @@ export function ExecutionTimeline({
 
               return (
                 <>
+                  {turn.tvAdaptations.map((card, index) => {
+                    const current = isLastTurn && index === turn.tvAdaptations.length - 1;
+                    const hasChoice = turn.hasStreamingChoiceCard || turn.assistantItems.some(item => item.choiceCard);
+                    return (
+                      <TvAdaptationCard
+                        key={card.analysisId + '/' + card.runId + '/' + card.phase}
+                        card={card}
+                        poll={current && !busy && !sending}
+                        disabled={busy || sending || continueDisabled || Boolean(chat.approvals?.length)}
+                        onContinue={current && !hasChoice ? onContinueTvWorkflow : undefined}
+                      />
+                    );
+                  })}
                   {turn.assistantItems.map(msg => {
                     const translatedNotice = msg.text === 'Delivery failed: no playable or previewable project card was created this turn. Ask the Agent to create a new project and deliver again.'
                       ? t(msg.text)

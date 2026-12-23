@@ -1,6 +1,9 @@
 import { cloudEnabled, isCloud } from '@/api/cloud';
 import agentPanelCss from '../agent/agent-panel.css?inline';
 import { launchCloudPrompt } from './cloudLaunch';
+import { isStudioEmbed } from '../../utils/studioEmbed';
+import { isSourceVideo } from './adaptHandoff';
+import { validateVideo } from '../remake/adapt-input';
 import { use, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiArrowUpLine from 'open-design-ui/icons/arrow-up-line';
@@ -25,7 +28,7 @@ import { Button } from 'open-design-ui/button';
 import { PortalContainer } from '../../productRoot';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui/dropdown';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import type { AgentPermissionMode } from '@shared/agent-types';
 import { getAgentModelItems } from '@shared/agent-utils';
 import {
@@ -37,7 +40,7 @@ import {
 import { normalizeTrackingAgentId, normalizeTrackingModelId } from '@shared/tracking-config';
 import type { AgentExecutionMode, AspectRatio, MentionItem } from '@shared/types';
 import { publicSkillTrackingId } from '@shared/skill-catalog';
-import { buildWorkspacePath } from '../../router/paths';
+import { adaptationTarget, buildWorkspacePath, pathToHomeTab } from '../../router/paths';
 import { useAgentTextModels } from '../../store/useAgentTextModels';
 import { agentDraftScope, homeDraftKey, useAppStore } from '../../store/useAppStore';
 import { useSkillsStore } from '../../store/useSkillsStore';
@@ -118,8 +121,19 @@ export function HomeView() {
   const trackSkillMarketplaceAction = useSkillsStore((s) => s.trackSkillMarketplaceAction);
 
   const drafts = useAppStore((s) => s.preferences);
-  const scope = agentDraftScope(accountStatus);
-  const storageKey = homeDraftKey(accountStatus);
+  const location = useLocation();
+  const embedded = isCloud() && isStudioEmbed() && window.self !== window.top;
+  const [choice, setChoice] = useState<{ key: string; active: boolean }>();
+  const onAdapt = (active: boolean) => setChoice({ key: location.key, active });
+  const fromBookmark = pathToHomeTab(location.pathname) === 'remake';
+  const adapting = embedded && cloudEnabled('AdaptStudio')
+    && (choice?.key === location.key ? choice.active : fromBookmark);
+  const target = adapting && fromBookmark && choice?.key !== location.key ? adaptationTarget(location.search) : undefined;
+  const placeholder = target ? t.home.adaptResumePlaceholder : adapting ? t.home.adaptPlaceholder : t.home.composerPlaceholder;
+  // A bookmarked run must not inherit, submit, or clear an unrelated home draft.
+  const accountScope = agentDraftScope(accountStatus);
+  const scope = target ? JSON.stringify([accountScope, target.analysisId, target.runId]) : accountScope;
+  const storageKey = target ? undefined : homeDraftKey(accountStatus);
   const [texts, updateTexts] = useState<Record<string, string>>({});
   // Show the submitted draft while setup awaits confirmation without copying it to the signed-in account.
   const setupPrompt = useAppStore(s => s.modal?.kind === 'provider-setup' && s.modal.pendingAction?.kind === 'home-launch'
@@ -286,6 +300,9 @@ export function HomeView() {
   const attachFolderInputRef = useRef<HTMLInputElement | null>(null);
   const composerCardRef = useRef<HTMLDivElement | null>(null);
   const composerInputRef = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    if (adapting) composerInputRef.current?.focus();
+  }, [adapting]);
   const importDragDepthRef = useRef(0);
   const composerDragDepthRef = useRef(0);
   const filesByAccount = useRef(files);
@@ -475,7 +492,7 @@ export function HomeView() {
 
   const stageComposerFiles = (fileList: FileList | File[] | null) => {
     const incoming = fileList ? Array.from(fileList) : [];
-    if (!incoming.length) return;
+    if (busy || !incoming.length) return;
     const isZh = locale === 'zh-CN';
     const next = [...stagedFilesRef.current];
     let skippedUnsupported = 0;
@@ -498,7 +515,13 @@ export function HomeView() {
         skippedEmpty += 1;
         continue;
       }
-      if (file.size > MAX_UPLOAD_FILE_BYTES) {
+      if (adapting && isSourceVideo(file)) {
+        const issue = validateVideo(file);
+        if (issue) {
+          pushToast(t.remake.studio[issue], 'warning');
+          continue;
+        }
+      } else if (file.size > MAX_UPLOAD_FILE_BYTES) {
         skippedTooLarge += 1;
         continue;
       }
@@ -558,7 +581,11 @@ export function HomeView() {
   const handleComposerLaunch = async () => {
     const trimmedPrompt = prompt.trim();
     const filesToUpload = stagedFiles.map((s) => s.file);
-    if (writeDisabled || (!trimmedPrompt && filesToUpload.length === 0)) return;
+    if (writeDisabled || (!trimmedPrompt && filesToUpload.length === 0 && !target)) return;
+    if (!adapting && filesToUpload.some(file => file.size > MAX_UPLOAD_FILE_BYTES)) {
+      pushToast(t.home.adaptLargeVideo, 'warning');
+      return;
+    }
     const safeModel = normalizeTrackingModelId(selectedModelId);
     const draftId = draftTracking.id(scope);
     trackUiClick('home_composer', 'launch_prompt', {
@@ -575,8 +602,17 @@ export function HomeView() {
         : `Please inspect and work with my attached file(s): ${filesToUpload.map((f) => f.name).join(', ')}.`);
     closePopovers();
     if (isCloud()) {
+      const listingHistory = !target && !filesToUpload.length && trimmedPrompt === t.home.adaptHistoryPrompt;
       await launchCloudPrompt({
-        prompt: effectivePrompt,
+        prompt: adapting ? trimmedPrompt : effectivePrompt,
+        adaptation: adapting ? {
+          target,
+          list: listingHistory,
+          introduction: listingHistory ? '' : target ? t.home.adaptResumePrompt : t.home.adaptPrompt,
+          multipleVideos: t.home.adaptOneVideo,
+          invalidVideo: t.remake.studio.invalidFile,
+          uploadError: t.cloud.failed,
+        } : undefined,
         files: filesToUpload.length > 0 ? filesToUpload : undefined,
         aspectRatio,
         executionMode,
@@ -585,7 +621,11 @@ export function HomeView() {
         navigate,
         setCreating,
         fallbackError: t.cloud.failed,
-        onSuccess: () => { setPrompt(''); clearStagedFiles(); },
+        onSuccess: () => {
+          setPrompt('');
+          clearStagedFiles();
+          if (adapting) onAdapt(false);
+        },
         onError: msg => pushToast(msg, 'error'),
       });
       return;
@@ -920,11 +960,41 @@ export function HomeView() {
             )}
             <ComposerAttachmentTray
               items={stagedFiles}
+              readOnly={adapting && busy}
               isZh={isZh}
               onRemove={removeStagedFile}
               onClear={clearStagedFiles}
             />
               <div className="otv-agent-chips-row otv-home-chips-row">
+                {adapting && (
+                  <Button
+                    type="button"
+                    variant="plain"
+                    className="otv-mode-status-chip"
+                    aria-label={t.home.adaptCancel}
+                    data-testid="home-exit-adaptation"
+                    disabled={busy}
+                    onClick={() => onAdapt(false)}
+                  >
+                    <RiFilmLine size={11} />
+                    <span>{target ? t.home.adaptResume : t.app.adaptDrama}</span>
+                    <RiCloseLine size={11} />
+                  </Button>
+                )}
+                {adapting && !target && !prompt.trim() && !stagedFiles.length && (
+                  <Button
+                    type="button"
+                    variant="plain"
+                    className="otv-mode-status-chip"
+                    disabled={writeDisabled}
+                    onClick={() => {
+                      setPrompt(t.home.adaptHistoryPrompt);
+                      composerInputRef.current?.focus();
+                    }}
+                  >
+                    {t.home.adaptHistory}
+                  </Button>
+                )}
                 <Button
                   variant="plain"
                   type="button"
@@ -990,9 +1060,9 @@ export function HomeView() {
             <textarea
               ref={composerInputRef}
               rows={1}
-              disabled={readOnly}
-              aria-label={t.home.composerPlaceholder}
-              placeholder={readOnly ? readOnlyTitle : t.home.composerPlaceholder}
+              disabled={readOnly || (adapting && busy)}
+              aria-label={placeholder}
+              placeholder={readOnly ? readOnlyTitle : placeholder}
               value={setupPrompt ?? prompt}
               onCompositionStart={() => {
                 composingRef.current = true;
@@ -1233,7 +1303,7 @@ export function HomeView() {
                   variant="primary"
                   size="sm"
                   className="rounded-full"
-                  disabled={writeDisabled || (!prompt.trim() && stagedFiles.length === 0)}
+                  disabled={writeDisabled || (!target && !prompt.trim() && stagedFiles.length === 0)}
                   aria-busy={busy || undefined}
                   onClick={() => void handleComposerLaunch()}
                   title={readOnly ? readOnlyTitle : t.home.composerLaunch}
@@ -1465,7 +1535,14 @@ export function HomeView() {
             )}
           </div>
 
-          <HomeExamples prompt={prompt} inputRef={composerInputRef} example={example} busy={busy} />
+          <HomeExamples
+            prompt={prompt}
+            inputRef={composerInputRef}
+            example={example}
+            busy={busy}
+            adapting={adapting}
+            onAdapt={embedded ? onAdapt : undefined}
+          />
         </div>
       </section>
 

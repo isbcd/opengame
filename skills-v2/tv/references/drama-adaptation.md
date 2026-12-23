@@ -7,7 +7,8 @@ End-to-end dramatic breakdown and original-asset adaptation methodology (active 
 ## 1. Cloud reference input boundary
 
 - **Supported inputs:** User-uploaded local MP4 video files, direct public `.mp4` / media URLs, story outlines/scripts, or previously persisted adaptation sources.
-- **Anti-bot social links blocked in cloud:** Links from Douyin, Xiaohongshu, Bilibili, YouTube, or TikTok cannot be scraped in cloud. Never attempt scraping or pretend to inspect them—immediately guide the user to upload a local MP4 file (or share a direct public MP4 URL or written story outline) to proceed.
+- **Public platform links:** Submit the link once through the TV importer. If unavailable or restricted, state that no footage was analyzed and request an authorized MP4 upload in the same conversation. Never scrape or bypass platform controls.
+- **Conversation:** Resume the saved analysis for an existing source. Wait for the actual result before describing it. Explain the central conflict, relationships and turning point, distinguishing uncertain details from evidence. Offer distinct adaptation directions or take free-form changes. Apply choices the user already made without asking again. Show the resulting script and shot plan for revision, then build the editable canvas after approval. Keep the same source and version throughout. Confirm each paid production stage separately.
 
 ## 2. Phase 1 — Dramatic breakdown (causality extraction)
 

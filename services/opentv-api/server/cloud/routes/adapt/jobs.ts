@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { adaptErrorCode, adaptErrorKey, parseMediaFailure, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
+import type { CloudEnv } from '../../auth/session.ts';
 import { register, type Output } from '../../workers/media/db.ts';
 import { transaction } from '../projects/common.ts';
 import { checkedBeats, selection, type SourceInfo } from './analysis-clock.ts';
@@ -17,6 +18,7 @@ export interface Ticket {
   workspaceId: string;
   jobId: string;
   sessionHash: string;
+  pilotGrant?: true;
   analysisId?: string;
   runId?: string;
   revision?: number;
@@ -36,8 +38,9 @@ export interface Services {
 // 0003 requires a canvas FK even for workspace jobs. Share one job container,
 // never bind a user's adaptation to it or run it through the video-order worker.
 const container = 'adapt-studio';
-export async function reserve(tx: PoolClient, actor: WorkspaceActor, cookie: string,
-  job: Omit<Ticket, 'workspaceId' | 'jobId' | 'sessionHash'>): Promise<Ticket> {
+export async function reserve(tx: PoolClient, actor: WorkspaceActor,
+  auth: string | NonNullable<CloudEnv['Variables']['adaptPilot']>,
+  job: Omit<Ticket, 'workspaceId' | 'jobId' | 'sessionHash' | 'pilotGrant'>): Promise<Ticket> {
   const { workspaceId: ws, memberId, role } = actor;
   const jobId = randomUUID();
   await tx.query(`INSERT INTO tv_projects(workspace_id,project_id,owner_member_id,title)
@@ -49,7 +52,19 @@ export async function reserve(tx: PoolClient, actor: WorkspaceActor, cookie: str
     VALUES ($1,$2,$2,$3,1)`, [ws, container, jobId]);
   await tx.query(`INSERT INTO tv_jobs(workspace_id,job_id,run_id,node_id,amr_workspace_member_id,amr_workspace_role)
     VALUES ($1,$2,$2,$3,$4,$5)`, [ws, jobId, job.kind, memberId, role]);
-  return { ...job, workspaceId: ws, jobId, sessionHash: digest(cookie) };
+  if (typeof auth === 'string') return { ...job, workspaceId: ws, jobId, sessionHash: digest(auth) };
+  // A verified Pilot turn has no browser cookie. Only the worker gets this
+  // per-job digest. Never issue a usable browser secret or borrow another login.
+  const sessionHash = digest(JSON.stringify(['pilot-adapt', auth.turnId, jobId, randomUUID()]));
+  await tx.query(`INSERT INTO tv_auth_sessions(session_sha256,auth_user_id,app_user_id,workspace_id,expires_at)
+    VALUES ($1,$2,$3,$4,now()+interval '30 minutes')`, [sessionHash, auth.authUserId, actor.appUserId, ws]);
+  return { ...job, workspaceId: ws, jobId, sessionHash, pilotGrant: true };
+}
+
+async function releasePilotGrant(tx: PoolClient, ticket: Ticket) {
+  if (!ticket.pilotGrant) return;
+  await tx.query('DELETE FROM tv_auth_sessions WHERE workspace_id=$1 AND session_sha256=$2',
+    [ticket.workspaceId, ticket.sessionHash]);
 }
 
 export async function failed(db: Pool, ticket: Ticket, errorCode?: string, detail?: string) {
@@ -63,6 +78,7 @@ export async function failed(db: Pool, ticket: Ticket, errorCode?: string, detai
       error_message=CASE WHEN status='cancelling' THEN NULL ELSE $4 END
       WHERE workspace_id=$1 AND job_id=$2 AND status IN ('queued','running','cancelling')
       RETURNING status`, [ws, jobId, safeCode, diagnostic ?? null]);
+    await releasePilotGrant(tx, ticket);
     if (!row) return;
     await tx.query('UPDATE tv_dag_runs SET status=$3 WHERE workspace_id=$1 AND run_id=$2', [ws, jobId, row.status]);
     await tx.query(`UPDATE tv_adapt_runs SET status=$4 WHERE workspace_id=$1 AND run_id=$2 AND source_id=$3
@@ -153,7 +169,18 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
       WHERE workspace_id=$1 AND source_id=$2 AND run_id=$3 AND status='queued'
       AND EXISTS (SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND job_id=$4 AND status='cancelled')`,
       [ws, analysisId, runId, jobId]);
+    if (ticket.pilotGrant) {
+      await db.query(`DELETE FROM tv_auth_sessions WHERE workspace_id=$1 AND session_sha256=$2
+        AND EXISTS (SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND job_id=$3 AND status='cancelled')`,
+        [ws, ticket.sessionHash, jobId]);
+    }
     return;
+  }
+  async function authorize() {
+    const actor = await services.authorize(ticket);
+    if (!actor.writable || actor.workspaceId !== ws || actor.memberId !== claim.rows[0].amr_workspace_member_id ||
+      actor.role !== claim.rows[0].amr_workspace_role) throw new Error('Membership changed');
+    return actor;
   }
   let downloadDetail: string | undefined;
   try {
@@ -161,6 +188,9 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
     if (analysisId && !state) throw new Error('Missing source');
     let clock: ReturnType<typeof selection> | undefined;
     if (ref && (ref.videoUrl || ref.sha)) {
+      // An agent turn can sit in the queue. Recheck before media access as
+      // well as after long downloads, immediately before the model request.
+      if (ticket.pilotGrant) await authorize();
       let outputs: Awaited<ReturnType<Services['media']>>;
       try {
         outputs = await services.media(ticket);
@@ -186,9 +216,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
         Object.assign(state!.doc.media, current.doc.media);
       });
     }
-    const actor = await services.authorize(ticket);
-    if (!actor.writable || actor.workspaceId !== ws || actor.memberId !== claim.rows[0].amr_workspace_member_id ||
-      actor.role !== claim.rows[0].amr_workspace_role) throw new Error('Membership changed');
+    const actor = await authorize();
     const active = await db.query("SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2 AND status='running'", [ws, jobId]);
     if (!active.rowCount) throw new Error('Job cancelled');
     const cast = kind === 'adapt_cast_generate' ? await services.cast(ticket, actor) : undefined;
@@ -220,6 +248,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
         await tx.query(`INSERT INTO tv_materials(workspace_id,material_id,blob_sha256,name) VALUES ($1,$2,$3,$4)`,
           [ws, 'cast-' + jobId, cast.blobSha256, ticket.input.name || 'Cast']);
       } else await complete(tx, ticket, result);
+      await releasePilotGrant(tx, ticket);
       await tx.query("UPDATE tv_dag_runs SET status='succeeded' WHERE workspace_id=$1 AND run_id=$2", [ws, jobId]);
     });
   } catch (error) {

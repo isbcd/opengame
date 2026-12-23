@@ -131,6 +131,21 @@ export function parseTvCanvasArtifactUrl(
   }
 }
 
+// Legacy adaptation bookmarks can carry a source and a selected run. Leave
+// workspace, authentication, flags and user text out of the iframe handoff.
+export function tvRoutePath(raw?: string | null, outer?: URLSearchParams): string {
+  if (!raw || raw.startsWith('//')) return '/';
+  const [path, search] = (raw.startsWith('/') ? raw : `/${raw}`).split(/[?#]/, 2);
+  if (path !== '/remake' && path !== '/remake/') return path || '/';
+  const params = search ? new URLSearchParams(search) : outer;
+  const key = params?.get('session') ? 'session' : 'adapt';
+  const id = params?.get(key);
+  const run = params?.get('run');
+  const valid = /^[a-zA-Z0-9_-]{4,80}$/;
+  if (!id || !valid.test(id) || (run && !valid.test(run))) return '/remake';
+  return '/remake?' + new URLSearchParams({ [key]: id, ...(run ? { run } : {}) });
+}
+
 export function parseTvStudioCanvasSubPath(
   subPath?: string | null,
 ): { projectId: string; canvasId?: string } | null {
@@ -322,6 +337,8 @@ export type TvSuperAgentLaunchPayload = {
   prompt: string;
   title?: string;
   autoSend?: boolean;
+  intent?: 'adapt_drama';
+  adaptation?: { analysisId?: string; runId?: string; blobSha256?: string; list?: boolean };
   projectId?: string;
   canvasId?: string;
   files?: File[];
@@ -353,6 +370,23 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
   const payload = raw as Record<string, unknown>;
   if (payload.type !== 'opentv:super-agent' || typeof payload.prompt !== 'string') return null;
   const prompt = payload.prompt.trim();
+  let adaptation: TvSuperAgentLaunchPayload['adaptation'];
+  if (payload.intent === 'adapt_drama' && payload.adaptation !== undefined) {
+    if (!payload.adaptation || typeof payload.adaptation !== 'object') return null;
+    const { analysisId, runId, blobSha256, list } = payload.adaptation as Record<string, unknown>;
+    const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-zA-Z0-9_-]{4,80}$/.test(id);
+    if ((analysisId !== undefined && !validId(analysisId))
+      || (runId !== undefined && (!analysisId || !validId(runId)))
+      || (blobSha256 !== undefined && (typeof blobSha256 !== 'string' || !/^[a-f0-9]{64}$/.test(blobSha256)))) {
+      return null;
+    }
+    adaptation = {
+      ...(typeof analysisId === 'string' ? { analysisId } : {}),
+      ...(typeof runId === 'string' ? { runId } : {}),
+      ...(typeof blobSha256 === 'string' ? { blobSha256 } : {}),
+      ...(list === true ? { list: true } : {}),
+    };
+  }
 
   const handoffId = typeof payload.handoffId === 'string' && payload.handoffId.trim()
     ? payload.handoffId.trim().slice(0, 128)
@@ -391,6 +425,8 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
     prompt,
     ...(title ? { title } : {}),
     ...(autoSend !== undefined ? { autoSend } : {}),
+    ...(payload.intent === 'adapt_drama' ? { intent: payload.intent } : {}),
+    ...(adaptation ? { adaptation } : {}),
     ...(projectId ? { projectId } : {}),
     ...(canvasId ? { canvasId } : {}),
     ...(files && files.length > 0 ? { files } : {}),

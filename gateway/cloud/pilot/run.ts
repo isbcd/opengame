@@ -23,6 +23,7 @@
  * while this input is the conversation's active input, and revokes them once the input is cleared.
  */
 import { randomUUID } from 'node:crypto';
+import { tvAdaptationGuidance } from '../../../shared/tv-adaptation-handoff.ts';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { AttachmentRef, Command, ControlledInputReceipt, InputStatus, ModelSelection, Page, PilotClient } from '@powerformer-internal/pilot-sdk';
 import { canonicalV2TurnId } from '../../../tracking/v2/contract.ts';
@@ -1479,8 +1480,10 @@ export async function runPilotTurn(
         attachedTemplateIds,
         attachedDesignSystemIds,
       });
+      // Only reconstitute validated TV selections. Free-form hidden instructions stay local.
       const text = await buildPilotInput({
         text: input.text,
+        tvAdaptation: tvAdaptationGuidance(turnUserMessage?.hiddenInstructions),
         attachments: handed?.text,
         publishInstructions,
         designGuidance,

@@ -1607,5 +1607,18 @@
   "Available for slide decks only": "仅演示文稿 (PPT) 支持导出 PPTX",
   "Available for HTML and Markdown files only": "仅 HTML / Markdown 页面支持导出 PDF",
   "Selectable text, external fonts & full CSS": "文字可选中，支持外链字体与复杂样式",
-  "Popup blocked by browser. Allow pop-ups for this site and try again.": "浏览器拦截了打印弹窗，请允许此站点弹窗后重试。"
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "浏览器拦截了打印弹窗，请允许此站点弹窗后重试。",
+  "Could not load this adaptation.": "暂时无法加载这次改编。",
+  "Working on your adaptation…": "正在处理你的改编…",
+  "I couldn’t open the link. Attach a video file to continue.": "这个链接打不开。请上传视频文件继续。",
+  "Adaptation failed. Ask me to try again.": "改编失败了。你可以让我再试一次。",
+  "Script draft": "剧本草稿",
+  "Story breakdown": "剧情拆解",
+  "Character map": "人物关系图",
+  "Shot list": "分镜清单",
+  "Story beats": "关键情节",
+  "Build this script on the TV canvas and show me the estimate.": "按这版剧本搭建 TV 画布，先给我看费用预估。",
+  "Choose a direction or tell me your own idea.": "选一个改编方向，或直接告诉我你的想法。",
+  "Draft a script using direction {number}.": "按第 {number} 个方向写剧本。",
+  "You can change the story or choose a model in chat.": "想改剧情或指定模型，直接在对话里告诉我。"
 }
