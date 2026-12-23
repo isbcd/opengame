@@ -11,6 +11,7 @@ import { defaultEstimateNodeCredits, internalSuperAgentRoutes, preserveServerNod
 import {
   canonicalQuoteNodeScope,
   fingerprint as pilotQuoteFingerprint,
+  retakeFingerprint,
   signQuoteCard,
 } from '../pilot/quotes.ts';
 import { quoteInputs } from '../pilot/estimate-inputs.ts';
@@ -2730,7 +2731,10 @@ describe('SuperAgent paid media guardrails', () => {
     graph: TvCanvasGraphDocument,
     listCloudModels: () => Promise<CloudCatalogModelEntry[] | undefined>,
     pricingError?: Denied,
-    options: { replay?: boolean; capture?: string[]; priced?: string[]; tiers?: Record<string, string>; readyCount?: number } = {},
+    options: {
+      replay?: boolean; capture?: string[]; priced?: string[]; tiers?: Record<string, string>;
+      readyCount?: number; staged?: boolean; original?: string;
+    } = {},
   ) {
     let calls = 0;
     let locked = false;
@@ -2744,7 +2748,7 @@ describe('SuperAgent paid media guardrails', () => {
       if (sql.includes('FROM tv_projects')) return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }] };
       if (sql.includes('FROM tv_canvases')) return { rows: [{ graph, graph_text: graphText, revision: '1' }] };
       if (sql.includes('FROM tv_quote_confirmations')) return { rowCount: 1, rows: [{
-        input_fingerprint: pilotQuoteFingerprint('p1', input, graphText), execution_id: 'run', session_sha256: 'session',
+        input_fingerprint: pilotQuoteFingerprint('p1', input, options.original ?? graphText), execution_id: 'run', session_sha256: 'session',
         video_resolutions: options.tiers,
       }] };
       if (sql.includes('SELECT COALESCE(max')) return { rows: [{ seq: '0' }] };
@@ -2752,6 +2756,13 @@ describe('SuperAgent paid media guardrails', () => {
         return { rows: (params[1] as string[]).map(id => ({
           id, runId: 'run', projectId: 'p1', canvasId: 'c1', nodeId: 'shot', status: 'queued',
         })) };
+      }
+      if (sql.includes("status='succeeded'") && sql.includes('FROM tv_jobs')) {
+        assert.deepEqual(params.slice(0, 2), ['ws-1', 'run']);
+        return { rows: [{ node_id: 'frame', job_id: 'generated' }] };
+      }
+      if (options.staged && sql.includes('LEFT JOIN tv_video_orders')) {
+        return { rows: [{ job_id: 'pending', node_id: 'shot', has_order: false }] };
       }
       if (sql.includes('FROM tv_jobs')) return options.replay
         ? { rows: [{ job_id: 'prior', node_id: 'shot', has_order: true }], rowCount: 1 }
@@ -2798,6 +2809,57 @@ describe('SuperAgent paid media guardrails', () => {
   }
 
   const production = { requestId: 'r1', quoteId: 'a'.repeat(64) };
+
+  for (const staged of [false, true]) {
+    for (const change of ['none', 'duration', 'price']) {
+      it(`${staged ? 'pre-staged' : 'new'} batch dispatch checks for changes: ${change}`, async () => {
+        const graph = { nodes: [shot], edges: [] };
+        const bindings = new Map<string, string>();
+        await quoteInputs(graph.nodes, graph, bindings, catalog);
+        bindings.set('unit:shot', change === 'price' ? '11' : '10');
+        const capture: string[] = [];
+        const request = fixture(graph, async () => (await catalog()).map(entry => ({
+          ...entry, capabilities: { ...entry.capabilities, durations: [change === 'duration' ? 8 : 5] },
+        })), undefined, { capture, staged, priced: [], tiers: Object.fromEntries(bindings) });
+        const result = await request('produce', production);
+        assert.equal(result.status, change === 'none' ? 202 : 409);
+        assert.equal(capture.length, change === 'none' ? 1 : 0);
+      });
+    }
+  }
+
+  for (const source of ['generated', 'replaced', 'missing', 'duration', 'price', 'resolution', 'model', 'video']) {
+    it(`prices only the chat retake and checks its original batch inputs: ${source}`, async () => {
+      const video = source === 'video' || source === 'duration';
+      const frame = { id: 'frame', type: video ? 'video' : 'image', data: {
+        model: video ? 'kling-video-o3' : 'nano-banana-3', prompt: 'sky', durationSec: 5,
+      } };
+      const current = structuredClone(shot);
+      const graph = { nodes: [frame, current], edges: [{ id: 'edge', source: 'frame', target: 'shot' }] };
+      const bindings = new Map<string, string>();
+      await quoteInputs(graph.nodes, graph, bindings, catalog);
+      const original = JSON.stringify(graph);
+      const tiers = Object.fromEntries(bindings);
+      tiers['quote:inputs'] = retakeFingerprint('p1', input, graph, tiers);
+      tiers['unit:shot'] = source === 'price' ? '11' : '10';
+      const asset = { id: source === 'replaced' ? 'other' : 'generated', kind: frame.type, durationSec: source === 'duration' ? 6 : 5 };
+      const take = { id: asset.id, outputAssets: [asset] };
+      if (source !== 'missing') Object.assign(frame.data, {
+        takes: [take], takeHistory: [take], activeOrderSeq: 1, activeTakeIndex: 0, status: 'completed',
+        outputAssets: [asset], lastJobId: asset.id,
+      });
+      if (source === 'resolution') Object.assign(current.data, { resolution: '1080p' });
+      if (source === 'model') current.data.model = 'happywan';
+      const capture: string[] = [];
+      const priced: string[] = [];
+      const request = fixture(graph, catalog, undefined, { capture, priced, tiers, original });
+      const result = await request('produce', { ...production, stage: 'retake', targetNodeId: 'shot' });
+      const allowed = source === 'generated' || source === 'video';
+      assert.equal(result.status, allowed ? 202 : source === 'missing' ? 400 : 409, JSON.stringify(result));
+      assert.equal(capture.length, allowed ? 1 : 0);
+      if (allowed) assert.deepEqual(priced, ['opendesign:kling-4.5-preview']);
+    });
+  }
 
   it('leaves new interactive image resolution to the catalog', () => {
     const story = createBlankStory({ projectId: 'p1' });

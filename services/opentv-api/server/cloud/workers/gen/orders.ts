@@ -1,4 +1,4 @@
-import { mediaReferences } from './references.ts';
+import { matchQuotedReferences, mediaReferences } from './references.ts';
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
@@ -484,12 +484,9 @@ async function buildRuntimeMediaBody(
     };
   }
   const quoted = step.quotedReferences;
-  if (quoted && (quoted.length !== pendingAssets.length || quoted.some((ref, i) => {
-    const actual = pendingAssets[i];
-    return ref.role !== actual.role
-      || (ref.assetId !== actual.assetId && !ref.plannedSource)
-      || (ref.role === 'video_ref' && ref.durationSec !== actual.durationSec);
-  }))) return { failure: quoteInvalid };
+  if (quoted && !await matchQuotedReferences(db, order.workspaceId, order.run_id, quoted, pendingAssets)) {
+    return { failure: quoteInvalid };
+  }
   if (pendingAssets.length === 0) return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
 
   // Multimodal text/script nodes (e.g. image -> text "Image to Prompt" or video -> text)

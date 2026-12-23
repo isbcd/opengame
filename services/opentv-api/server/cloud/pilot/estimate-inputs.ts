@@ -1,6 +1,9 @@
 import type { TvCanvasGraphDocument, TvCanvasGraphNode } from '../../../../../packages/opentv-contracts/index.ts';
-import { InvalidGraph, planSteps, quoteReferences, videoPlanDigest, videoPlanKey } from '../workers/gen/plan.ts';
-import { normalizeCloudMediaModel, type CloudCatalogModelEntry } from './media.ts';
+import type { PoolClient } from 'pg';
+import { matchQuotedReferences, mediaReferences } from '../workers/gen/references.ts';
+import { type Step, InvalidGraph, planSteps, quoteReferences, videoPlanDigest, videoPlanKey } from '../workers/gen/plan.ts';
+import { priceNodesWithDedup } from './quote-pricing.ts';
+import { prepareMediaEstimateSpec, normalizeCloudMediaModel, type CloudCatalogModelEntry } from './media.ts';
 import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
 import { hasMediaModels } from '../auth/sessionCoalesce.ts';
 import { findCatalogModel } from './model-capabilities.ts';
@@ -127,7 +130,8 @@ export async function quoteInputs(
   confirmed?: Record<string, string>,
 ) {
   validateQuoteGraph(graph);
-  const planned = new Set(selected.map(node => node.id));
+  // A retake prices only its target, but its signed video plan still refers to the original batch.
+  const planned = new Set(confirmed ? Object.keys(confirmed) : selected.map(node => node.id));
   const needsCatalog = selected.some(needsMediaCatalog);
   const catalog = needsCatalog ? await requirePaidCatalog(loadCatalog) : undefined;
   const items = await Promise.all(selected.map(async node => {
@@ -142,4 +146,44 @@ export async function quoteInputs(
     return { ...node, data };
   }));
   return { items, catalog };
+}
+
+// Retakes do not regenerate their parents. Bind the verified outputs before
+// reserving credits so a later canvas edit cannot substitute a different take.
+export async function bindRetakeReferences(
+  client: PoolClient, ws: string, run: string, step: Step, graph: TvCanvasGraphDocument,
+) {
+  if (!step.quotedReferences?.some(ref => ref.plannedSource)) return;
+  const nodes = new Map(graph.nodes.map(node => [node.id, node.data]));
+  const { assets, missing } = mediaReferences(step, nodes);
+  if (missing) throw new Denied(400, 'MISSING_UPSTREAM_ASSET');
+  if (!await matchQuotedReferences(client, ws, run, step.quotedReferences, assets)) {
+    throw new Denied(409, 'QUOTE_CHANGED');
+  }
+  step.quotedReferences = assets;
+}
+
+// Only compare unit estimates. The signed batch total and retake budget keep
+// their existing semantics, including batchCount and exact zero-credit prices.
+export async function checkDeferredPrices(
+  graph: TvCanvasGraphDocument,
+  ids: ReadonlySet<string>,
+  confirmed: Record<string, string> | undefined,
+  catalog: readonly CloudCatalogModelEntry[],
+  estimate: (node: TvCanvasGraphNode, entry: ReturnType<typeof catalogForNode>) => Promise<bigint>,
+) {
+  if (!confirmed) return;
+  const selected = graph.nodes.filter(node => ids.has(node.id) && Object.hasOwn(confirmed, 'unit:' + node.id));
+  if (!selected.length) return;
+  const { items } = await quoteInputs(selected, graph, new Map(), async () => catalog, confirmed);
+  const { costs } = await priceNodesWithDedup(items, {
+    getCacheKey(node) {
+      const spec = prepareMediaEstimateSpec(node.data, process.env, catalogForNode(node, catalog));
+      return { key: spec.cacheKey, batchCount: 1 };
+    },
+    estimateUnit: node => estimate({ ...node, data: { ...node.data, batchCount: 1 } }, catalogForNode(node, catalog)),
+  });
+  for (const [id, cost] of costs) {
+    if (String(cost) !== confirmed['unit:' + id]) throw new Denied(409, 'QUOTE_CHANGED');
+  }
 }

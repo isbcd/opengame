@@ -34,3 +34,28 @@ export function mediaReferences(
     ? assets.slice(0, Math.max(0, step.maxInputImages))
     : assets } as const;
 }
+
+// writeTake uses the successful job ID as the stored asset ID. Never trust a
+// canvas-supplied lastJobId or accept an unrelated take of the same duration.
+export async function matchQuotedReferences(
+  db: Pick<import('pg').Pool, 'query'>,
+  workspaceId: string,
+  runId: string,
+  quoted: StepStaticAsset[],
+  actual: StepStaticAsset[],
+) {
+  if (quoted.length !== actual.length) return false;
+  const sources = quoted.flatMap(ref => ref.plannedSource ? [ref.plannedSource] : []);
+  const jobs = sources.length ? (await db.query<{ job_id: string; node_id: string }>(
+    `SELECT job_id, node_id FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2
+     AND status='succeeded' AND node_id=ANY($3::text[])`,
+    [workspaceId, runId, sources],
+  )).rows : [];
+  return quoted.every((ref, i) => {
+    const asset = actual[i];
+    return ref.role === asset.role && (ref.role !== 'video_ref' || ref.durationSec === asset.durationSec)
+      && (ref.plannedSource
+        ? jobs.some(job => job.node_id === ref.plannedSource && job.job_id === asset.assetId)
+        : ref.assetId === asset.assetId);
+  });
+}

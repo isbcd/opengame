@@ -8,6 +8,10 @@ import type { CanvasNode } from '../../../../../packages/opentv-shared/types.ts'
 import type { Amr } from '../auth/amr.ts';
 import type { CloudEnv } from '../auth/session.ts';
 import { quoteInputs } from './estimate-inputs.ts';
+import { createBlankStory } from '../../../../../packages/opentv-shared/interactive-templates.ts';
+import { jobs } from '../routes/interactive/jobs.ts';
+import { start } from '../routes/generation/runs.ts';
+import type { Denied } from './access.ts';
 import { planSteps } from '../workers/gen/plan.ts';
 import { advance, type JobView, type Transport } from '../workers/gen/queue.ts';
 import {
@@ -17,7 +21,7 @@ import {
   type CloudCatalogModelEntry,
 } from './media.ts';
 import { NodePricingDenied, priceNodesWithDedup } from './quote-pricing.ts';
-import { quotes, selectQuotedNodes, signQuoteCard } from './quotes.ts';
+import { fingerprint, quotes, selectQuotedNodes, signQuoteCard } from './quotes.ts';
 import { adaptCanvasNodesForCloud, resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
 
 const ACTOR: WorkspaceActor = {
@@ -727,4 +731,156 @@ describe('Media quote tiers', () => {
       { ...entry, capabilities: { durations: [8] } },
     ], Object.fromEntries(tiers)), /QUOTE_CHANGED/);
   });
+});
+
+describe('Deferred generation from confirmed video inputs', () => {
+  for (const interactive of [true, false]) {
+    for (const change of ['same', 'duration', 'unavailable', 'price']) {
+      it(`${interactive ? 'interactive story' : 'first generation'} dispatch with ${change} catalog`, async () => {
+        const graph = { nodes: [{ id: 'shot', type: 'video', data: {
+          model: 'kling-video-o3', prompt: 'night', durationSec: 5,
+        } }], edges: [] };
+        const binding = { canvasId: 'canvas', batchId: 'batch', expectedRevision: '1', nodeId: 'shot' };
+        const draft = createBlankStory({ projectId: 'project' });
+        Object.assign(draft.nodes[0].media, { sourceCanvasId: 'canvas', sourceCanvasNodeId: 'shot' });
+        const entry = { ...LIVE_CATALOG[3], id: 'opendesign:kling-4.5-preview',
+          capabilities: { durations: [8], resolutions: ['480p'] } };
+        const tiers = new Map<string, string>();
+        await quoteInputs(graph.nodes, graph, tiers, async () => [entry]);
+        tiers.set('unit:shot', '10');
+        tiers.set('quote:inputs', 'bound');
+        const quote = { node_id: 'shot', video_resolutions: Object.fromEntries(tiers), execution_id: 'run', batch_id: 'batch',
+          input_fingerprint: fingerprint('project', binding, JSON.stringify(graph)), graph: JSON.stringify(graph), revision: '1' };
+        let locked = false;
+        let orders = 0;
+        let loads = 0;
+        const query = async (sql: string) => {
+          if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) locked = sql === 'BEGIN';
+          if (sql.includes('FROM tv_interactive_stories')) return { rows: [{ draft, story_id: draft.id, project_id: 'project' }] };
+          if (sql.includes('FROM tv_quote_confirmations')) return { rows: [quote], rowCount: 1 };
+          if (sql.includes('FROM tv_canvases')) return { rows: [{ graph, graph_text: JSON.stringify(graph), revision: '1' }] };
+          if (sql.includes('SELECT job_id, node_id, status')) return { rows: [{ job_id: 'job', node_id: 'shot', status: 'queued' }] };
+          if (sql.includes('SELECT 1 FROM tv_video_orders')) return { rowCount: orders };
+          if (sql.includes('COALESCE(max')) return { rows: [{ seq: '0' }] };
+          if (sql.includes('INSERT INTO tv_video_orders')) orders++;
+          if (sql.includes('FROM tv_jobs j') && orders) return {
+            rows: [{ id: 'job', nodeId: 'shot', runId: 'run', canvasId: 'canvas', status: 'running' }], rowCount: 1,
+          };
+          return { rows: [], rowCount: 0 };
+        };
+        const db = { query, connect: async () => ({ query, release() {} }) } as unknown as Pool;
+        let steps: ReturnType<typeof planSteps> = [];
+        const bus = { async save(_ws: string, _run: string, plan: { steps: typeof steps }) { steps = plan.steps; },
+          async load() { return { steps }; }, client: { async publish() {} },
+        } as unknown as Transport;
+        const media = { estimateUnit: async () => {
+          assert.equal(locked, false);
+          return change === 'price' ? 11n : 10n;
+        }, catalog: async () => {
+          assert.equal(locked, false);
+          loads++;
+          if (change === 'unavailable' || orders) throw new Error('offline');
+          return [{ ...entry, capabilities: { ...entry.capabilities, durations: [change === 'duration' ? 10 : 8] } }];
+        } };
+        const app = new Hono<CloudEnv>();
+        app.use('*', async (c, next) => {
+          c.set('actor', ACTOR);
+          c.set('sessionSecret', 'session');
+          await next();
+        });
+        app.onError((error, c) => c.json({ error: error.message }, (error as Denied).status ?? 500));
+        jobs(app, db, bus, undefined, media);
+        const submit = async () => {
+          if (!interactive) {
+            const result = await start(db, bus, ACTOR, {
+              project: 'project', canvas: 'canvas', node: 'shot', quoteId: 'quote', sessionHash: 'session', media,
+            }).catch((error: Denied) => ({ code: error.status, error: error.message }));
+            return 'jobs' in result ? 202 : result.code;
+          }
+          const res = await app.request('/' + draft.id + '/generate-node', { method: 'POST',
+            body: JSON.stringify({ nodeId: draft.nodes[0].id, target: 'video', quoteId: 'quote' }) });
+          if (res.status === 202) assert.partialDeepStrictEqual(await res.json(), { runId: 'run', jobs: [{ id: 'job' }] });
+          return res.status;
+        };
+        assert.equal(await submit(), change === 'same' ? 202 : change === 'unavailable' ? 503 : 409);
+        if (change === 'same') {
+          assert.partialDeepStrictEqual(JSON.parse(steps[0].body), { duration: 8, model: 'kling-4.5-preview' });
+          assert.equal(await submit(), 202);
+        }
+        assert.equal(orders, change === 'same' ? 1 : 0);
+        assert.equal(loads, 1);
+      });
+    }
+  }
+});
+
+describe('Batch confirmation and pilot retake', () => {
+  for (const scenario of ['same', 'price', 'replacement', 'edited', 'retake-price']) {
+    it(`checks the signed batch and the completed upstream take on ${scenario}`, async () => {
+      const frame = { id: 'frame', type: 'image', data: { model: 'nano-banana-3', prompt: 'sun',
+        outputAssets: [] as { id: string; kind: string }[] } };
+      const shot = { id: 'shot', type: 'video', data: { model: 'happywan', durationSec: 5, prompt: 'rise' } };
+      const graph = { nodes: [frame, shot], edges: [{ id: 'e', source: 'frame', target: 'shot' }] };
+      let confirmation: Record<string, unknown> | undefined;
+      let amount = 10n;
+      let reserves = 0;
+      let orders = 0;
+      const query = async (sql: string, params: unknown[] = []) => {
+        const rows = (values: unknown[]) => ({ rows: values, rowCount: values.length });
+        if (sql.includes('FROM tv_projects')) return rows([{ owner_member_id: ACTOR.memberId, visibility: 'team' }]);
+        if (sql.includes('SELECT graph::text')) return rows([{ graph: JSON.stringify(graph), revision: '1' }]);
+        if (sql.includes('SELECT auth_user_id')) return rows([{ auth_user_id: 'user' }]);
+        if (sql.includes('INSERT INTO tv_quote_confirmations')) confirmation = {
+          input_fingerprint: params[6], execution_id: params[7], video_resolutions: params[11],
+        };
+        if (sql.includes('FROM tv_quote_confirmations')) return rows(confirmation
+          ? [{ ...confirmation, replay: !params[7] || orders > 0 }] : []);
+        if (sql.includes("status='succeeded'") && sql.includes('FROM tv_jobs')) {
+          assert.deepEqual(params.slice(0, 2), [ACTOR.workspaceId, confirmation?.execution_id]);
+          return rows([{ node_id: 'frame', job_id: 'made' }]);
+        }
+        if (sql.includes('UPDATE tv_quote_confirmations')) reserves++;
+        if (sql.includes('SELECT job_id, node_id FROM tv_jobs')) return rows([{ job_id: 'video-job', node_id: 'shot' }]);
+        if (sql.includes('COALESCE(max(order_seq)')) return rows([{ seq: '0' }]);
+        if (sql.includes('INSERT INTO tv_video_orders')) orders++;
+        if (sql.includes('FROM tv_jobs')) return rows([]);
+        return { rows: [], rowCount: 1 };
+      };
+      const db = { query, connect: async () => ({ query, release() {} }) } as unknown as Pool;
+      const app = new Hono<CloudEnv>();
+      app.use('*', async (c, next) => {
+        c.set('actor', ACTOR);
+        c.set('sessionSecret', 'session');
+        await next();
+      });
+      app.route('/', quotes(db, { membership: async () => ACTOR } as unknown as Amr,
+        { estimate: async (_actor, data) => (data as { nodeType: string }).nodeType === 'image' ? 100n : amount,
+          catalog: async () => LIVE_CATALOG }, 'fixture'));
+      const post = (path = '', extra = {}) => app.request('/projects/p/quote-confirmations' + path, {
+        method: 'POST', body: JSON.stringify({ canvasId: 'c', expectedRevision: '1', batchId: 'b', ...extra }),
+      });
+      const preview = await post();
+      assert.equal(preview.status, 200);
+      const { quoteId } = await preview.json() as { quoteId: string };
+      if (scenario === 'price') amount++;
+      const confirm = await post('/' + quoteId + '/confirm');
+      assert.equal(confirm.status, scenario === 'price' ? 409 : 200);
+      if (scenario === 'price') return;
+      frame.data.outputAssets.push({ id: scenario === 'replacement' ? 'other' : 'made', kind: 'image' });
+      if (scenario === 'edited') shot.data.prompt = 'other';
+      if (scenario === 'retake-price') amount++;
+      const retry = await post('/' + quoteId + '/retakes', { targetNodeId: 'shot', requestId: 'retry' });
+      assert.equal(retry.status, scenario === 'same' ? 200 : 409, await retry.text());
+      assert.equal(reserves, scenario === 'same' ? 1 : 0);
+      if (scenario === 'same') {
+        amount++;
+        const repeated = await post('/' + quoteId + '/retakes', { targetNodeId: 'shot', requestId: 'retry' });
+        assert.equal(repeated.status, 200);
+        const repeatConfirm = await post('/' + quoteId + '/confirm');
+        assert.equal(repeatConfirm.status, 200);
+        assert.equal(reserves, 1);
+      }
+      assert.equal(orders, reserves);
+    });
+  }
 });

@@ -1653,19 +1653,21 @@ describe('OPEND-8361 generation recovery', () => {
   });
 
   it('rejects a changed or missing quoted video input before submitting a paid request', async () => {
-    for (const scenario of ['changed', 'missing-uploader', 'missing-canvas', 'same', 'planned']) {
+    for (const scenario of ['changed', 'missing-uploader', 'missing-canvas', 'same', 'planned', 'planned-replaced']) {
       const f = fixture('video');
       const node = { id: 'node', type: 'video', data: { model: 'happywan', durationSec: 5 } };
       const source = { id: 'still', type: 'image', data: { outputAssets: [{ id: 'old', kind: 'image' }] } };
       const graph = { nodes: [node, source], edges: [{ source: 'still', target: 'node' }] };
       const tiers: Record<string, string> = { node: '720p' };
-      if (scenario === 'planned') tiers.still = '2K';
+      if (scenario.startsWith('planned')) tiers.still = '2K';
       const [step] = planSteps(graph as never, 'node', [], tiers);
       f.plan.steps = [step];
       Object.assign(f.order, { request_body_sha256: digest(step.body), project_id: 'p', canvas_id: 'c' });
-      if (scenario === 'changed' || scenario === 'planned') source.data.outputAssets[0].id = 'new';
+      if (scenario === 'changed' || scenario.startsWith('planned')) source.data.outputAssets[0].id = 'new';
       const db = { ...f.db, query: async (sql: string, params: unknown[]) =>
-        sql.includes('SELECT graph FROM tv_canvases') ? { rows: scenario === 'missing-canvas' ? [] : [{ graph }] }
+        sql.includes("status='succeeded'") && sql.includes('FROM tv_jobs')
+          ? { rows: [{ job_id: scenario === 'planned' ? 'new' : 'other', node_id: 'still' }] }
+          : sql.includes('SELECT graph FROM tv_canvases') ? { rows: scenario === 'missing-canvas' ? [] : [{ graph }] }
           : f.db.query(sql, params) } as unknown as Pool;
       const submitted: string[] = [];
       const api = {

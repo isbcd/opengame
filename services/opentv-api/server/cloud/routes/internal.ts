@@ -1,4 +1,4 @@
-import { catalogForNode, needsMediaCatalog, quoteInputs, requirePaidCatalog, validateQuoteGraph } from '../pilot/estimate-inputs.ts';
+import { bindRetakeReferences, catalogForNode, checkDeferredPrices, needsMediaCatalog, quoteInputs, requirePaidCatalog, validateQuoteGraph } from '../pilot/estimate-inputs.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
@@ -44,6 +44,7 @@ import {
   findActiveCanvasJobNodeIds,
   findAutoReadyEditorNodeIds,
   fingerprint,
+  retakeFingerprint,
   hasPricedModel,
   isNodeInQuoteScope,
   parseQuoteNodeScope,
@@ -51,7 +52,7 @@ import {
   selectQuotedNodes,
   signQuoteCard,
 } from '../pilot/quotes.ts';
-import { planSteps, type Step } from '../workers/gen/plan.ts';
+import { planSteps, videoPlanKey, type Step } from '../workers/gen/plan.ts';
 import { isRenderableEditorNode, orderKey } from '../workers/gen/plan.ts';
 import { channel, transport, type Transport } from '../workers/gen/queue.ts';
 import {
@@ -1841,7 +1842,9 @@ export function internalSuperAgentRoutes(
         graphText: canvas.graph_text,
       });
 
-      if (quoteRow.input_fingerprint !== expectedFingerprint) {
+      const bindings = quoteRow.video_resolutions;
+      if (quoteRow.input_fingerprint !== expectedFingerprint && !(isRetake && bindings?.[videoPlanKey(input.targetNodeId!)] && bindings['quote:inputs']
+        && bindings['quote:inputs'] === retakeFingerprint(input.projectId, { ...input, nodeId: fingerprintNodeScope }, canvas.graph, bindings))) {
         return { status: 409 as const, body: { error: 'QUOTE_FINGERPRINT_MISMATCH' } };
       }
 
@@ -1876,7 +1879,7 @@ export function internalSuperAgentRoutes(
 
       const buildStep = (node: TvCanvasGraphDocument['nodes'][number]): Step => {
         if (needsMediaCatalog(node) || String(node.type ?? node.data.nodeType).trim().toLowerCase() === 'editor') {
-          const resolutions = isRetake ? Object.fromEntries(retakeResolutions) : quoteRow.video_resolutions;
+          const resolutions = isRetake ? { ...Object.fromEntries(retakeResolutions), ...bindings } : bindings;
           return planSteps(canvas.graph as Parameters<typeof planSteps>[0], node.id, productionCatalog, resolutions)[0];
         }
         return {
@@ -1924,7 +1927,11 @@ export function internalSuperAgentRoutes(
         );
         const jobIds = prior.rows.map(row => row.job_id);
         if (!jobIds.length) {
-          if (serverRetakeCost === undefined) return { prepare: [targetNode], graph: canvas.graph, confirmed: quoteRow.video_resolutions };
+          if (serverRetakeCost === undefined) return { prepare: [targetNode], graph: canvas.graph, confirmed: bindings };
+          const step = buildStep(targetNode);
+          await bindRetakeReferences(client, input.workspaceId, quoteRow.execution_id, step, canvas.graph);
+          const unit = bindings?.['unit:' + targetNodeId];
+          if (unit !== undefined && unit !== String(serverRetakeCost)) throw new Denied(409, 'QUOTE_CHANGED');
           const latestSeqRow = await client.query<{ seq: string }>(
             `SELECT COALESCE(max(o.order_seq), 0)::text AS seq FROM tv_video_orders o
              JOIN tv_jobs j USING (workspace_id, job_id) JOIN tv_dag_runs r USING (workspace_id, run_id)
@@ -1951,7 +1958,6 @@ export function internalSuperAgentRoutes(
             throw new Denied(409, 'RETAKE_BUDGET_EXCEEDED');
           }
           const jobId = randomUUID();
-          const step = buildStep(targetNode);
           const orderSeq = String(++seq);
           await client.query(
             `INSERT INTO tv_jobs (workspace_id, job_id, run_id, node_id, amr_workspace_member_id, amr_workspace_role)
@@ -2037,7 +2043,7 @@ export function internalSuperAgentRoutes(
           .filter((n): n is (typeof graphNodes)[number] => Boolean(n));
         const executionNodes = [...selectedNodes, ...extraEditorNodes];
         if (executionNodes.length > 0) {
-          if (!productionCatalog && selectedNodes.some(needsMediaCatalog)) return { prepare: selectedNodes, graph: canvas.graph };
+          if (!productionCatalog && selectedNodes.some(needsMediaCatalog)) return { prepare: selectedNodes, graph: canvas.graph, confirmed: bindings };
           const confirmedSessionHash = await resolveConfirmedSessionHash();
           await client.query(
             `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
@@ -2096,7 +2102,7 @@ export function internalSuperAgentRoutes(
           const nodeById = new Map(graphNodes.map(n => [n.id, n]));
           const selectedSet = new Set(undispatched.map(r => r.node_id));
           const pending = graphNodes.filter(n => selectedSet.has(n.id));
-          if (!productionCatalog && pending.some(needsMediaCatalog)) return { prepare: pending, graph: canvas.graph };
+          if (!productionCatalog && pending.some(needsMediaCatalog)) return { prepare: pending, graph: canvas.graph, confirmed: bindings };
           const confirmedSessionHash = await resolveConfirmedSessionHash();
           const parentsByNode = computeTransitiveParents(graphEdges, selectedSet);
           const steps: Step[] = [];
@@ -2160,6 +2166,9 @@ export function internalSuperAgentRoutes(
           ? await estimateCredits(node, productionActor, catalogForNode(node, productionCatalog))
           : 0n;
         if (serverRetakeCost < 0n) throw new Denied(409, 'EXACT_PRICE_REQUIRED');
+      } else if (productionCatalog) {
+        await checkDeferredPrices(first.graph, new Set(first.prepare.map(node => node.id)), first.confirmed,
+          productionCatalog, (node, entry) => estimateCredits(node, productionActor, entry));
       }
       const result = await stage();
       if (result.prepare) throw new Denied(409, 'REVISION_CONFLICT');

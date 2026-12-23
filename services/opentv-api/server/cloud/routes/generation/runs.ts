@@ -4,7 +4,9 @@ import type { CanvasNode } from '../../../../../../packages/opentv-shared/types.
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { digest } from '../../auth/amr.ts';
 import type { CloudCatalogModelEntry, Media } from '../../pilot/media.ts';
-import { requirePaidCatalog, validateQuoteGraph } from '../../pilot/estimate-inputs.ts';
+import { Denied } from '../../pilot/access.ts';
+import { fingerprint } from '../../pilot/quotes.ts';
+import { checkDeferredPrices, requirePaidCatalog, validateQuoteGraph } from '../../pilot/estimate-inputs.ts';
 import { isSpeechNode, orderKey, planSteps, transaction } from '../../workers/gen/plan.ts';
 import { advance, jobView, type JobView, type Transport } from '../../workers/gen/queue.ts';
 
@@ -15,7 +17,7 @@ interface Start {
   quoteId: string;
   revision?: string;
   sessionHash: string;
-  media?: Pick<Media, 'catalog'>;
+  media?: Pick<Media, 'catalog'> & Partial<Pick<Media, 'estimateUnit'>>;
 }
 
 export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, input: Start) {
@@ -24,7 +26,7 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
   // The merged schema has no executed_run_id. A confirmation maps to exactly one run.
   const run = digest(JSON.stringify([ws, quoteId]));
   const stage = (catalog?: readonly CloudCatalogModelEntry[]) => transaction(db, async cx => {
-    const quote = await cx.query(`SELECT video_resolutions FROM tv_quote_confirmations WHERE workspace_id=$1
+    const quote = await cx.query(`SELECT video_resolutions, input_fingerprint, batch_id, node_id FROM tv_quote_confirmations WHERE workspace_id=$1
       AND project_id=$2 AND quote_id=$3 AND member_id=$4 AND revoked_at IS NULL
       AND confirmed_at<=now() AND expires_at>now()
       FOR UPDATE`, [ws, project, quoteId, memberId]);
@@ -39,15 +41,19 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
 
     // tv_active_order protects a job. Lock the canvas to also serialize *different*
     // jobs competing for the same node, and allocate monotonic per-canvas sequences.
-    const { rows: [row] } = await cx.query(`SELECT graph, revision::text FROM tv_canvases
+    const { rows: [row] } = await cx.query(`SELECT graph, revision::text, graph::text AS graph_text FROM tv_canvases
       WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 FOR UPDATE`, [ws, project, canvas]);
     if (!row) return { error: 'Canvas not found', code: 404 } as const;
-    if (!catalog && input.media && Array.isArray(row.graph?.nodes) && row.graph.nodes.some((n: CanvasNode) => {
+    const confirmed = quote.rows[0];
+    if (confirmed.video_resolutions?.['quote:inputs'] && (confirmed.node_id !== (node ?? null)
+      || confirmed.input_fingerprint !== fingerprint(project, { canvasId: canvas, expectedRevision: row.revision,
+        batchId: confirmed.batch_id, nodeId: node }, row.graph_text))) throw new Denied(409, 'QUOTE_CHANGED');
+    if (!catalog && Array.isArray(row.graph?.nodes) && row.graph.nodes.some((n: CanvasNode) => {
       if (node && n?.id !== node) return false;
       if (isSpeechNode(n)) return true;
       const kind = String(n?.type ?? (n?.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
       return kind === 'image' || kind === 'video' || kind === 'audio';
-    })) return null;
+    })) return { prepare: row.graph, confirmed: confirmed.video_resolutions };
     validateQuoteGraph(row.graph);
     const steps = planSteps(row.graph, node, catalog, quote.rows[0]?.video_resolutions);
     const existing = await cx.query<JobView>(jobView + ` AND r.project_id=$2 AND r.canvas_id=$3
@@ -81,8 +87,17 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
     return { jobs: (await cx.query<JobView>(jobView + ' AND j.run_id=$2', [ws, run])).rows };
   });
   // Fetch live dynamic model capabilities/voices outside DB locks, then recheck the quote and canvas.
-  const result = await stage() ?? await stage(await requirePaidCatalog(() => input.media!.catalog(actor)));
-  if (!result) throw new Error('Missing model catalog');
+  let result = await stage();
+  if (result.prepare) {
+    const catalog = await requirePaidCatalog(() => input.media?.catalog(actor));
+    const ids = new Set<string>(result.prepare.nodes.map((n: CanvasNode) => n.id).filter((id: string) => !node || node === id));
+    await checkDeferredPrices(result.prepare, ids, result.confirmed, catalog, async (item, entry) => {
+      if (!input.media?.estimateUnit) throw new Denied(503, 'PRICING_UNAVAILABLE');
+      return input.media.estimateUnit(actor, item.data, entry);
+    });
+    result = await stage(catalog);
+    if (result.prepare) throw new Denied(409, 'QUOTE_CHANGED');
+  }
   if (result.jobs) await advance(db, bus, ws, result.jobs[0].runId);
   return result;
 }

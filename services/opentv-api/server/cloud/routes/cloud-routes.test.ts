@@ -447,6 +447,7 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
       edges: [],
     });
     let persistedNodeId: string | null = null;
+    let storedQuote: Record<string, unknown> | undefined;
     const confirmedRuns = new Set<string>();
     const insertedJobNodeIds: string[] = [];
 
@@ -467,7 +468,11 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
         }
         if (sql.includes('INSERT INTO tv_quote_confirmations')) {
           persistedNodeId = (params[9] as string | null) ?? null;
+          storedQuote = { input_fingerprint: params[6], execution_id: params[7], video_resolutions: params[11] };
           return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_quote_confirmations q')) {
+          return { rows: storedQuote ? [storedQuote] : [], rowCount: Number(Boolean(storedQuote)) };
         }
         if (sql.includes('SELECT 1 FROM tv_quote_confirmations')) {
           return { rows: [{ '?column?': 1 }], rowCount: 1 };

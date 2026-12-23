@@ -1,4 +1,4 @@
-import { catalogForNode, quoteInputs, validateQuoteGraph } from './estimate-inputs.ts';
+import { bindRetakeReferences, catalogForNode, quoteInputs, validateQuoteGraph } from './estimate-inputs.ts';
 import { createHmac } from 'node:crypto';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
@@ -300,6 +300,23 @@ export function fingerprint(
   );
 }
 
+// writeTake patches these fields without changing the revision. Keep the
+// original signed fingerprint and a second binding for retakes after completion.
+export function retakeFingerprint(
+  project: string, input: Parameters<typeof fingerprint>[1],
+  graph: { nodes: { id: string; data: unknown }[] }, bindings: Record<string, string>,
+) {
+  const nodes = graph.nodes.map(node => {
+    if (!Object.hasOwn(bindings, node.id)) return node;
+    const data = { ...node.data as Record<string, unknown> };
+    for (const key of ['takes', 'takeHistory', 'activeOrderSeq', 'activeTakeIndex', 'outputAssets', 'lastJobId', 'status']) {
+      delete data[key];
+    }
+    return { ...node, data };
+  });
+  return fingerprint(project, input, JSON.stringify({ ...graph, nodes }));
+}
+
 export function buildQuoteDisplayMetadata(
   allNodes: readonly { id: string; type?: string; data: Record<string, unknown> }[],
   selectedNodes: readonly { id: string; data: Record<string, unknown> }[],
@@ -479,6 +496,8 @@ async function price(
   actor: WorkspaceActor,
   project: string,
   input: Batch,
+  confirmed?: { input_fingerprint: string; video_resolutions: Record<string, string> },
+  retakeTarget?: string,
 ) {
   const access = await checkTvProjectAccess(db, actor, project);
   if (access === 'hidden') throw new Denied(404, 'PROJECT_NOT_FOUND');
@@ -548,7 +567,7 @@ async function price(
   const resolutions = new Map<string, string>();
   const { items: pricedSelected, catalog: quoteCatalog } = isEditorOnlyBatch
     ? { items: rawSelected, catalog: undefined }
-    : await quoteInputs(rawSelected, parsed, resolutions, () => media.catalog?.(actor));
+    : await quoteInputs(rawSelected, parsed, resolutions, () => media.catalog?.(actor), confirmed?.video_resolutions);
   const graphNodesById = new Map(fullGraph.nodes.map((n) => [n.id, n]));
   const resolveAudioEstimateText = (item: { id: string; type?: string; data?: Record<string, unknown> }): string | undefined => {
     const rawKind = String(item.type ?? item.data?.nodeType ?? '').trim().toLowerCase();
@@ -620,16 +639,16 @@ async function price(
       ];
   const activeJobNodeIds = await findActiveCanvasJobNodeIds(db, actor.workspaceId, project, input.canvasId);
   const overlap = classifyNodeOverlap(nodes, new Set(costs.keys()), activeJobNodeIds);
-  const inputFingerprint = fingerprint(
-    project,
-    {
-      canvasId: input.canvasId,
-      expectedRevision: input.expectedRevision,
-      batchId: input.batchId,
-      ...(nodeScope ? { nodeId: nodeScope } : {}),
-    },
-    canvas.graph,
-  );
+  const binding = { ...input, nodeId: nodeScope };
+  let inputFingerprint = fingerprint(project, binding, canvas.graph);
+  if (confirmed && inputFingerprint !== confirmed.input_fingerprint) {
+    const stored = confirmed.video_resolutions;
+    if (!retakeTarget || !stored?.[videoPlanKey(retakeTarget)] || !stored['quote:inputs']
+      || stored['quote:inputs'] !== retakeFingerprint(project, binding, fullGraph, stored)) {
+      throw new Denied(409, 'QUOTE_CHANGED');
+    }
+    inputFingerprint = confirmed.input_fingerprint;
+  }
   const signature = signQuoteCard(secret, actor, inputFingerprint, costs, resolutions);
   const scopedIds = parseQuoteNodeScope(nodeScope);
   const displayMeta = buildQuoteDisplayMetadata(nodes, pricedSelected);
@@ -771,8 +790,22 @@ export function quotes(
       const body = await c.req.json();
       const order = action === 'retakes' ? retake.parse(body) : undefined;
       const input = order ?? batch.parse(body);
-      const { card, costs, resolutions, quoteCatalog, extraEditorNodeIds, graphText, nodeScope } = await price(db, media, secret, actor, project, input);
-      if (!sameSecret(quote, card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
+      const retryRun = order ? digest(JSON.stringify(['retake', quote, order.requestId])) : undefined;
+      const { rows: [prior] } = await db.query(
+        `SELECT q.input_fingerprint, q.execution_id, q.video_resolutions,
+            EXISTS (SELECT 1 FROM tv_jobs j WHERE j.workspace_id=q.workspace_id
+              AND j.run_id=COALESCE($8, q.execution_id) AND ($9::text IS NULL OR j.node_id=$9)) AS replay
+         FROM tv_quote_confirmations q JOIN tv_dag_runs r ON r.workspace_id=q.workspace_id AND r.run_id=q.execution_id
+         WHERE q.workspace_id=$1 AND q.quote_id=$2 AND q.project_id=$3 AND q.member_id=$4
+           AND q.batch_id=$5 AND r.canvas_id=$6 AND r.revision=$7
+           AND q.revoked_at IS NULL AND q.expires_at>clock_timestamp()`,
+        [actor.workspaceId, quote, project, actor.memberId, input.batchId, input.canvasId, input.expectedRevision,
+          retryRun ?? null, order?.targetNodeId ?? null],
+      );
+      if (order && !prior) throw new Denied(409, 'QUOTE_EXPIRED');
+      const priced = prior?.replay ? undefined
+        : await price(db, media, secret, actor, project, input, order ? prior : undefined, order?.targetNodeId);
+      if (priced && !sameSecret(quote, priced.card.quoteId)) throw new Denied(409, 'QUOTE_CHANGED');
       const { workspaceId, memberId } = actor;
       const session = await db.query(
         `SELECT auth_user_id FROM tv_auth_sessions WHERE workspace_id=$1 AND app_user_id=$2 AND session_sha256=$3
@@ -781,12 +814,25 @@ export function quotes(
       );
       if (!session.rowCount) throw new Denied(403, 'SESSION_REVOKED');
       await verifyWriter(amr, session.rows[0].auth_user_id, actor);
+      if (!priced) {
+        if (!actor.writable || await checkTvProjectAccess(db, actor, project) !== 'writable') throw new Denied(403, 'FORBIDDEN');
+        return c.json({ executedRunId: retryRun ?? prior.execution_id });
+      }
+      const { card, costs, resolutions, quoteCatalog, extraEditorNodeIds, graphText, nodeScope } = priced;
       const parsedGraph = JSON.parse(graphText) as { nodes: CanvasNode[]; edges?: CanvasEdge[] };
       // Resolve dynamic catalog metadata (image output profiles, video capabilities, speech voices)
       // once per confirmation or retake, before taking any database locks.
       const catalog = quoteCatalog ?? [];
       // The existing JSONB column stores the priced tier for both image and video nodes.
       const quotedResolutions = Object.fromEntries(resolutions);
+      if (!order && parsedGraph.nodes.some(node => resolutions.has(videoPlanKey(node.id)))) {
+        quotedResolutions['quote:inputs'] = retakeFingerprint(project, { ...input, nodeId: nodeScope }, parsedGraph, quotedResolutions);
+      }
+      for (const node of parsedGraph.nodes) {
+        if (!resolutions.has(videoPlanKey(node.id))) continue;
+        const count = normalizeBatchCount((node.data as Record<string, unknown>).batchCount);
+        quotedResolutions['unit:' + node.id] = String(costs.get(node.id)! / BigInt(count));
+      }
       const dispatchRef: { current: { runId: string; steps: Step[] } | null } = { current: null };
       const result = await transaction(db, async (client) => {
         // No network calls under row locks. Recheck the snapshot and project write access after pricing.
@@ -806,9 +852,11 @@ export function quotes(
         if (order) {
           const cost = costs.get(order.targetNodeId);
           if (cost === undefined) throw new Denied(400, 'INVALID_RETAKE');
-          const runId = digest(JSON.stringify(['retake', quote, order.requestId]));
+          const runId = retryRun!;
           // Insert and reserve in one transaction. A replay never consumes budget twice.
           if (await queue(client, actor, project, input, runId, [order.targetNodeId])) {
+            const retakeSteps = planSteps(parsedGraph, order.targetNodeId, catalog, quotedResolutions);
+            await bindRetakeReferences(client, workspaceId, prior.execution_id, retakeSteps[0], graphSchema.parse(parsedGraph));
             const reserved = await client.query(
               `UPDATE tv_quote_confirmations SET reserved_cost=reserved_cost+$5
               WHERE workspace_id=$1 AND quote_id=$2 AND project_id=$3 AND member_id=$4
@@ -817,7 +865,6 @@ export function quotes(
               [...scope, cost],
             );
             if (!reserved.rowCount) throw new Denied(409, 'RETAKE_BUDGET_EXCEEDED');
-            const retakeSteps = planSteps(parsedGraph, order.targetNodeId, catalog, quotedResolutions);
             if (await stageOrders(client, actor, project, input, quote, runId, retakeSteps)) {
               dispatchRef.current = { runId, steps: retakeSteps };
             }
