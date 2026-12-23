@@ -51,13 +51,13 @@ import {
 import { DesignDeployService, designDeployFor } from './gateway/design-deploy.ts';
 import { getCloudTrackingBridge } from './gateway/cloud-tracking-context.ts';
 import { runTrackedDesignExport } from './gateway/design-export-tracking.ts';
-import { designScenarioToV2WorkType } from './shared/cloud-tracking-bridge.ts';
-export { designScenarioToV2WorkType };
+import { designScenarioToV2WorkSubCategory, designScenarioToV2WorkType } from './shared/cloud-tracking-bridge.ts';
+export { designScenarioToV2WorkSubCategory, designScenarioToV2WorkType };
 import { requireLocalPublishApproval, requireLocalPublishIdentity } from './gateway/publish-approval.ts';
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
 import { uuidForRequest } from './gateway/request-uuid.ts';
 import {
-  designEditorHref, designExportFormats, designRoutes, designScenarios, findDesignScenario, isDesignScenario, normalizeDesignScenario,
+  DESIGN_WRITE_RECOVERY_HINT, designEditorHref, designExportFormats, designRoutes, designScenarios, findDesignScenario, isDesignScenario, normalizeDesignScenario,
   type DesignComment, type DesignCommentAnchor, type DesignDeployMode, type DesignEditorApp, type DesignExportFormat,
   type DesignFile, type DesignProject, type DesignProjectDetail, type DesignScenarioId, type DesignVersion,
 } from './shared/design-project.ts';
@@ -2012,7 +2012,7 @@ export class DesignProjects {
       if (bridge) {
         void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
           workId: stored.id,
-          workType: designScenarioToV2WorkType(stored.scenario),
+          workType: designScenarioToV2WorkType(stored.scenario), workSubCategory: designScenarioToV2WorkSubCategory(stored.scenario),
           studio: 'design',
           createMode: template ? 'template' : bridge.actor.caller === 'own_agent' ? 'brief' : 'blank',
           ...(template ? { templateId: template.id } : {}),
@@ -2060,7 +2060,7 @@ export class DesignProjects {
       if (bridge) {
         void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
           workId: stored.id,
-          workType: designScenarioToV2WorkType(stored.scenario),
+          workType: designScenarioToV2WorkType(stored.scenario), workSubCategory: designScenarioToV2WorkSubCategory(stored.scenario),
           studio: 'design',
           createMode: 'remix',
           sourceWorkId: source.id,
@@ -2159,9 +2159,7 @@ export class DesignProjects {
     const pid = validateId(id);
     return this.lock(() => this.idempotent(`write:${pid}`, input.requestId, { expectedRevision: input.expectedRevision, files: input.files, deletes: input.deletes, summary: input.summary, entry: input.entry }, async () => {
       const stored = await this.stored(pid, { trashed: false });
-      const current = await this.expectRevision(stored, input.expectedRevision,
-        '. No changes were applied. Re-read the affected files and reapply your changes to the latest content. ' +
-        'If a target was removed, leave it removed. Submit with the revision from that read and a new requestId.');
+      const current = await this.expectRevision(stored, input.expectedRevision, DESIGN_WRITE_RECOVERY_HINT);
       const writes = input.files ?? [];
       const deletes = input.deletes ?? [];
       if (!writes.length && !deletes.length) throw new DesignError('INVALID_ARGUMENT', 'Provide at least one file write or delete');
@@ -4068,7 +4066,7 @@ export class DesignProjects {
         if (bridge) {
           void Promise.resolve(bridge.hooks.onWorkUsableReached(bridge.actor, {
             workId: stored.id,
-            workType: designScenarioToV2WorkType(stored.scenario),
+            workType: designScenarioToV2WorkType(stored.scenario), workSubCategory: designScenarioToV2WorkSubCategory(stored.scenario),
             studio: 'design',
             dedupKey: `design:${revision}`.slice(0, 200),
             verification: 'preview_verified',
@@ -4168,7 +4166,7 @@ export class DesignProjects {
     if (bridge) {
       void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
         workId: stored.id,
-        workType: designScenarioToV2WorkType(stored.scenario),
+        workType: designScenarioToV2WorkType(stored.scenario), workSubCategory: designScenarioToV2WorkSubCategory(stored.scenario),
         studio: 'design',
         createMode: 'import',
         ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
