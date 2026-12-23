@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Eye, EyeSlash, RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import { AuthProviderIcon } from '../../../packages/design-system/react/AuthProviderIcon';
+import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
 import { EmbeddedTurnstile } from './EmbeddedTurnstile';
 import { useI18n } from '../i18n/I18n';
 
