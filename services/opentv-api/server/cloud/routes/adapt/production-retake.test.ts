@@ -107,6 +107,7 @@ it('binds the price to the reviewed take, submits once and changes films only af
   assert.deepEqual(plans.get(runId)?.steps.map(s => s.nodeId), ['shot-2']);
   assert.deepEqual(plans.get(runId)?.steps[0].staticAssets,
     [{ assetId: 'cast-mei', role: 'reference', expectedSha256: portraitHash }]);
+  assert.deepEqual(plans.get(runId)?.steps[0].quoteCapabilities?.resolutions, ['720p']);
   assert.equal((await read()).film.asset, film);
   rows[0].status = 'failed';
   assert.equal((await quote(card, 409)).error, 'ALREADY_CONFIRMED');
@@ -121,6 +122,11 @@ it('binds the price to the reviewed take, submits once and changes films only af
   assert.equal(failed.shots[1].asset, retake.asset);
   assert.equal(failed.film.asset, film);
   assert.deepEqual(failed.review, review);
+  // A new stitch request may reuse the film after a failed retake, without buying another shot.
+  const stitch = await app.request('/s/r/production/stitch', { method: 'POST' });
+  assert.equal(stitch.status, 202);
+  assert.deepEqual(await stitch.json(), {});
+  assert.equal((await read()).film.asset, film);
   assert.equal((await quote(card, 409)).error, 'QUOTE_CHANGED');
   assert.deepEqual(orders, ['shot-2']);
   assert.deepEqual(enqueued, [rows[0].job_id]);

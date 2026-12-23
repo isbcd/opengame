@@ -1250,6 +1250,8 @@ describe('OPEND-8361 generation recovery', () => {
     ['invalid_request', 'Prompt too long'],
     ['invalid_request', '参考图片中包含的文字过长'],
     ['invalid_request', '音频模型已停用，请检查时长设置'],
+    ['invalid_request', '积分不足，无法使用当前清晰度'],
+    ['invalid_request', '参考视频的文案长度超出限制'],
     ['invalid_request', '参考素材上传失败，请稍后再试'],
     ['invalid_request', '当前账户余额不足，无法生成指定分辨率的视频'],
     ['invalid_request', 'unable to process 720p'],
@@ -1270,6 +1272,34 @@ describe('OPEND-8361 generation recovery', () => {
       assert.equal(f.job.errorMessage, policy ? 'Content blocked by safety checks.' : message);
     });
   }
+
+  it('shows no alternatives without a catalog and never resubmits the rejected request', async () => {
+    const f = fixture('video');
+    Object.assign(f.order, { quote_id: 'confirmed' });
+    await f.send(() => Response.json({ message: 'supported resolutions: 480p, 1080p' }, { status: 400 }));
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.job.errorMessage, 'Resolution unavailable. Adjust the settings and request a new quote.');
+  });
+
+  it('matches exact image profiles per operation without recombining ratios and resolutions', async () => {
+    const profile = (ratio: string, size: string) => ({ aspect_ratio: ratio, resolution: size });
+    const generation = profile('1:1', '2K');
+    const edit = profile('9:16', '4K');
+    const message = 'unpublished output profile; supported { aspect_ratio, resolution } profiles: ' +
+      '{ aspect_ratio: "1:1", resolution: "4K" }, { aspect_ratio: "9:16", resolution: "4K" }, { aspect_ratio: "1:1", resolution: "2K" }';
+    for (const editing of [false, true]) {
+      const f = fixture('image');
+      const body = JSON.stringify({ model: 'test', ...(editing && { images: ['ref'] }) });
+      Object.assign(f.order, { quote_id: 'confirmed', request_body_sha256: digest(body) });
+      Object.assign(f.plan.steps[0], { body, quoteCapabilities: { outputProfiles: {
+        generations: { profiles: [generation] }, edits: { profiles: [edit] },
+      } } });
+      await f.send(() => Response.json({ message }, { status: 400 }));
+      assert.equal(f.calls.length, 1);
+      assert.equal(f.job.errorMessage, 'Image format unavailable. Available options include ' +
+        (editing ? '9:16 / 4K' : '1:1 / 2K') + '. Adjust the settings and request a new quote.');
+    }
+  });
 
   it('submits a quoted cast as references only and never rebinds them as first frames', async () => {
     const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);

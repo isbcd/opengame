@@ -46,6 +46,10 @@ const imageRoles = z.object({ input_schema: z.object({ properties: z.object({
 }) }) });
 
 export function videoOptions(raw: unknown) {
+  return videoOptionsWithCapabilities(raw).map(({ quoteCapabilities: _, ...option }) => option);
+}
+
+export function videoOptionsWithCapabilities(raw: unknown) {
   return z.array(z.unknown()).parse(raw).flatMap(row => {
     const parsed = profile.safeParse(row);
     if (!parsed.success || parsed.data.kind !== 'video' || parsed.data.enabled === false) return [];

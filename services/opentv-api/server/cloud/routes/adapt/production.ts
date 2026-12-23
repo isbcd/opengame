@@ -13,7 +13,7 @@ import { orderKey, type Step } from '../../workers/gen/plan.ts';
 import { advance, transport, type Transport } from '../../workers/gen/queue.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
 import { jobNotice } from '../job-notice.ts';
-import { orderedShots, planMissing, productionScript, retakeTarget, videoOptions } from './shots.ts';
+import { orderedShots, planMissing, productionScript, retakeTarget, videoOptions, videoOptionsWithCapabilities } from './shots.ts';
 import { checkFilm } from './film-check.ts';
 import { save, session } from './store.ts';
 
@@ -87,10 +87,8 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
   }
   // The review endpoint only runs on explicit user action, never after stitching.
   const canReview = () => env.OPENTV_ADAPT_FILM_REVIEW === undefined || env.OPENTV_ADAPT_FILM_REVIEW === '1';
-  const models = async (c: Context<CloudEnv>) => videoOptions((await call(c.get('actor'), 'models')).models);
-  app.get(path + '/models', async c => c.json({
-    models: (await models(c)).map(({ quoteCapabilities: _, ...option }) => option),
-  }));
+  const models = async (c: Context<CloudEnv>) => (await call(c.get('actor'), 'models')).models;
+  app.get(path + '/models', async c => c.json({ models: videoOptions(await models(c)) }));
   app.get(path, async c => {
     const { shots, rows, film, busy, projectId, script, doc, access } = await snapshot(db, c);
     const reviewEnabled = canReview() && c.get('actor').writable && access === 'writable';
@@ -151,7 +149,7 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
     if (current.access !== 'writable') throw new Denied(403, 'FORBIDDEN');
     const { key, ws, projectId, canvasId, revision, shots } = current;
     if (current.busy) throw new Denied(409, 'ACTIVE_GENERATION');
-    const option = (await models(c)).find(m => m.model === input.model);
+    const option = videoOptionsWithCapabilities(await models(c)).find(m => m.model === input.model);
     if (!option) throw new Denied(409, 'MODEL_UNAVAILABLE');
     const steps = planMissing(shots, option, input.preview, input.retake, input.useCastReferences);
     await bindPortraits(db, ws, projectId, steps);

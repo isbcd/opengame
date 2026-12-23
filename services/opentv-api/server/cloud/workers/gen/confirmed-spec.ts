@@ -50,7 +50,7 @@ export function confirmedSpecFailure(rawCode: unknown, message: string, caps?: C
   // Prefer concrete service errors over incidental mentions of media settings.
   const detail = (code + ' ' + message).replaceAll('_', ' ');
   if (/insufficient (balance|credits?)|voice (?:id )?not found|model (?:is )?(?:disabled|unavailable|not found)/i.test(detail) ||
-      /(?:prompt|text) too long|余额不足|音色不存在|模型(?:已)?停用|(?:文案|文字|提示词|文本)(?:内容)?(?:太长|过长)|上传失败/i.test(detail)) return;
+      /(?:prompt|text) too long|余额不足|积分不足|音色(?:已)?(?:不存在|下架|停用)|模型(?:已)?(?:停用|禁用|下架)|(?:文案|文字|提示词|文本)(?:内容|长度)?(?:太长|过长|超限|超过|超出)|(?:上传|下载|读取)失败/i.test(detail)) return;
 
   // Only accept an explicit supported list, never the rejected value or surrounding prose.
   const profiles = /\bsupported\s+\{\s*aspect_ratio\s*,\s*resolution\s*\}\s+profiles\s*:[^;\n]*/i.exec(message);
