@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { request } from 'node:http';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { once } from 'node:events';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -192,7 +193,7 @@ it('exits directly on a main port conflict without a private recording listener'
   ], {
     cwd: runtimeRoot, timeout: 45_000,
     env: {
-      NODE_ENV: 'test', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock', TMPDIR: process.env.TMPDIR,
+      NODE_ENV: 'test', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock', TMPDIR: tmpdir(),
       BIND_HOST: '127.0.0.1', PORT: String(occupied.port), AWS_EC2_METADATA_DISABLED: 'true',
       // Keep dependency connections local. The occupied socket immediately closes them.
       DATABASE_URL: 'postgres://' + address + '/fixture', REDIS_URL: 'redis://' + address,
