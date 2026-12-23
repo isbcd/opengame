@@ -7,11 +7,12 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { safeSessionStorage } from '../utils/safeStorage';
 import type { AgentSelection } from './ConversationStream';
 import { LANDING_HOME_HANDOFF_POINTER_KEY } from './landingHomeHandoff';
-import { useLandingHomeHandoff } from './useLandingHomeHandoff';
+import { landingSubmissionGuard, useLandingHomeHandoff } from './useLandingHomeHandoff';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mocks = vi.hoisted(() => ({
+  cloud: true,
   currentHref: 'https://open-design.ai/studio/agent?home_handoff=h-model-1&auto_send=1&prompt=fallback+prompt',
   replaceGameUrl: vi.fn((next: string) => {
     mocks.currentHref = new URL(next, 'https://open-design.ai').href;
@@ -35,7 +36,7 @@ vi.mock('../motion/AccountSettings', () => ({
   readHostedAccountSummary: (...args: unknown[]) => mocks.readHostedAccountSummary(...args),
 }));
 vi.mock('../utils/cloudRuntime', () => ({
-  getCachedCloudDisklessMode: () => true,
+  getCachedCloudDisklessMode: () => mocks.cloud,
 }));
 vi.mock('./superAgentClient', () => ({
   uploadSuperAgentFile: (file: File) => mocks.uploadSuperAgentFile(file),
@@ -119,9 +120,15 @@ describe('useLandingHomeHandoff', () => {
       root.unmount();
     });
     container.remove();
+    mocks.cloud = true;
   });
 
-  it('resolves a provider-qualified cloud model and auto-sends once with the uploaded attachment', async () => {
+  it.each(['explicit', 'queued account', 'queued workspace', 'queued pending', 'pointer', 'local', 'upload pending', 'upload mismatch', 'model pending', 'model mismatch'])('dispatches once after model selection and upload for %s', async scenario => {
+    mocks.cloud = scenario !== 'local';
+    if (scenario === 'pointer') {
+      mocks.currentHref = 'https://example.test/studio/agent';
+      safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id: 'h-model-1', createdAt: Date.now() }));
+    }
     const file = new File(['img-bytes'], 'card.png', { type: 'image/png' });
     const record = {
       id: 'h-model-1',
@@ -136,10 +143,19 @@ describe('useLandingHomeHandoff', () => {
     };
 
     mocks.readHostedAccountSummary.mockResolvedValue({
-      state: 'signed-in',
+      state: 'signed-in', activeWorkspace: { id: 'workspace' },
       userId: 'studio-internal-id',
       appUserId: 'app-user-1',
     });
+    const pending = scenario.endsWith('pending') && scenario !== 'queued pending';
+    const mismatch = scenario.endsWith('mismatch');
+    if (pending || mismatch) {
+      const signedIn = { state: 'signed-in', activeWorkspace: { id: 'workspace' }, appUserId: 'app-user-1' };
+      mocks.readHostedAccountSummary.mockResolvedValueOnce(signedIn);
+      if (scenario.startsWith('model')) mocks.readHostedAccountSummary.mockResolvedValueOnce(signedIn);
+      if (pending) mocks.readHostedAccountSummary.mockRejectedValueOnce(new Error('unavailable'));
+      else mocks.readHostedAccountSummary.mockResolvedValueOnce({ ...signedIn, appUserId: 'other' });
+    }
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
     mocks.claimLandingHomeHandoff.mockResolvedValue({
       status: 'claimed',
@@ -173,7 +189,7 @@ describe('useLandingHomeHandoff', () => {
     const markModelPicked = vi.fn();
     const harness = { latestModel: '' };
 
-    function Harness() {
+    function Harness({ epoch = 1 }) {
       const [selection, setSelection] = useState<AgentSelection>({
         engine: 'pilot',
         model: 'default',
@@ -187,7 +203,7 @@ describe('useLandingHomeHandoff', () => {
         agentsLoaded: true,
         chatId: null,
         cloudGuest: false,
-        cloudAccountEpoch: 1,
+        cloudAccountEpoch: epoch,
         selection,
         routedChatIdRef,
         setSelection,
@@ -203,14 +219,42 @@ describe('useLandingHomeHandoff', () => {
     });
     await flush(12);
 
+    if (pending || mismatch) {
+      expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      expect(applyPendingHandoff).not.toHaveBeenCalled();
+      expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledTimes(mismatch ? 1 : 0);
+      if (mismatch) return;
+      expect(mocks.replaceGameUrl).not.toHaveBeenCalled();
+      mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false });
+      await act(async () => { root.render(<Harness epoch={2} />); });
+      await flush();
+      expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ autoSend: false }));
+      return;
+    }
     expect(harness.latestModel).toBe('bytedance/doubao-seedance-2-5-260628');
     expect(markModelPicked).toHaveBeenCalledTimes(1);
     expect(mocks.claimLandingHomeHandoff).toHaveBeenCalledTimes(1);
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
     expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
     const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
-    expect(dispatched.autoSend).toBe(true);
-    expect(dispatched.prompt).toBe('给我生成一个圣诞节礼物卡片');
+    expect(dispatched.autoSend).toBe(scenario === 'explicit' || scenario.startsWith('queued'));
+    if (dispatched.autoSend) {
+      const guard = landingSubmissionGuard({ ...dispatched });
+      expect(guard).toBeDefined();
+      if (scenario.startsWith('queued')) {
+        if (scenario === 'queued pending') mocks.readHostedAccountSummary.mockRejectedValueOnce(new Error('unavailable'));
+        else mocks.readHostedAccountSummary.mockResolvedValueOnce({ state: 'signed-in',
+          appUserId: scenario === 'queued account' ? 'other' : 'app-user-1',
+          activeWorkspace: { id: scenario === 'queued workspace' ? 'other' : 'workspace' } });
+      }
+      expect(await guard!()).toBe(scenario === 'explicit');
+      expect(await guard!()).toBe(false);
+      if (scenario === 'queued pending') {
+        expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+        return;
+      }
+    }
+    expect(dispatched.prompt).toBe(record.prompt);
     expect(dispatched.mode).toBe('media');
     expect(dispatched.contextTags).toContainEqual({
       kind: 'param',
@@ -221,6 +265,97 @@ describe('useLandingHomeHandoff', () => {
     expect(dispatched.attachments).toEqual([{ id: 'att-1', kind: 'file', title: 'card.png' }]);
     expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith('h-model-1');
     expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['legacy decision', 'start timeout', 'disabled flow', 'remix'])('ignores stale pointers after %s', async scenario => {
+    safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id: 'old', createdAt: Date.now() }));
+    mocks.currentHref = scenario === 'remix'
+      ? 'https://example.test/studio/agent?remix=game'
+      : 'https://example.test/studio/agent?prompt=legacy&auto_send=1';
+    mocks.readLandingHomeHandoff.mockResolvedValue({ id: 'old', rolloutAutoSend: true, prompt: 'other' });
+    function Harness() {
+      const [selection, setSelection] = useState<AgentSelection>({ engine: 'pilot', model: 'default', reasoning: 'default' });
+      useLandingHomeHandoff({ active: true, agents: [], agentsLoaded: true, chatId: null, cloudGuest: false,
+        cloudAccountEpoch: 1, selection, setSelection, markModelPicked: vi.fn(), routedChatIdRef: useRef(null),
+        onChatIdChange: vi.fn(), applyPendingHandoff: vi.fn() });
+      return null;
+    }
+    await act(async () => { root.render(<Harness />); });
+    await flush();
+    expect(mocks.readLandingHomeHandoff).not.toHaveBeenCalled();
+    expect(safeSessionStorage()?.getItem(LANDING_HOME_HANDOFF_POINTER_KEY)).toBeNull();
+    if (scenario === 'remix') expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+    else expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: 'legacy', autoSend: false }));
+  });
+
+  it.each(['early', 'after', 'silent', 'guest', 'workspace', 'mode', 'offline', 'emptyAfter', 'noAccount', 'noWorkspace', 'reauthGuest', 'abort', 'read error'])('protects the claimed owner on %s recovery', async scenario => {
+    const id = 'h-model-1';
+    safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
+    if (scenario === 'mode') mocks.currentHref = 'https://example.test/agent?mode=game';
+    const record = { id, ownerKind: 'guest', ownerAccountId: null, rolloutAutoSend: true,
+      prompt: 'original', files: [new File(['a'], 'a.txt')], media: {}, model: 'wanted' };
+    let account = 'first', workspace = 'original', reads = 0, claims = 0;
+    let rejectRead!: (error: Error) => void;
+    mocks.readHostedAccountSummary.mockImplementation(async () => {
+      reads++;
+      if (reads === 2 && scenario === 'reauthGuest') return { state: 'reauth-required' };
+      if (scenario === 'noAccount') return { state: 'signed-in', activeWorkspace: { id: workspace } };
+      if (scenario === 'noWorkspace' || (scenario === 'emptyAfter' && reads >= 2)) return { state: 'signed-in', appUserId: account };
+      if (scenario === 'offline' && reads >= 2) throw new Error('unavailable');
+      if (reads === 3 && ['early', 'after', 'guest'].includes(scenario)) {
+        return new Promise((_, reject) => { rejectRead = reject; });
+      }
+      return { state: 'signed-in', appUserId: account, activeWorkspace: { id: workspace } };
+    });
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockImplementation(async () => ({ status: 'claimed', record, canAutoSend: ++claims === 1 }));
+    if (scenario === 'abort') mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'unavailable' });
+    if (scenario === 'read error') mocks.readLandingHomeHandoff.mockResolvedValue('unavailable');
+    mocks.uploadSuperAgentFile.mockImplementation(async () => {
+      if (scenario === 'workspace') workspace = 'another';
+      if (scenario === 'silent') account = 'second';
+      return { id: 'file', kind: 'file', title: 'a.txt' };
+    });
+    const agents = [{ id: 'pilot', models: [{ id: 'wanted', label: 'Wanted' }] }] as LocalAgent[];
+    function Harness({ epoch }: { epoch: number }) {
+      const [selection, setSelection] = useState<AgentSelection>({ engine: 'pilot', model: 'default', reasoning: 'default' });
+      useLandingHomeHandoff({ active: true, agents, agentsLoaded: true, chatId: null, cloudGuest: false, cloudAccountEpoch: epoch,
+        selection, setSelection, markModelPicked: vi.fn(), routedChatIdRef: useRef(null), onChatIdChange: vi.fn(), applyPendingHandoff: vi.fn() });
+      return null;
+    }
+    const render = async (epoch: number) => { await act(async () => { root.render(<Harness epoch={epoch} />); }); await flush(); };
+    if (scenario === 'offline') vi.useFakeTimers();
+    try {
+      await render(1);
+      if (['abort', 'read error', 'noAccount', 'noWorkspace', 'emptyAfter'].includes(scenario)) {
+        expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+        expect(mocks.replaceGameUrl).not.toHaveBeenCalled();
+        expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+        expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(scenario === 'emptyAfter' ? 1 : 0);
+        return;
+      }
+      if (scenario === 'reauthGuest') {
+        account = 'second';
+        await render(2);
+      }
+      if (scenario === 'early') await render(2);
+      if (rejectRead) {
+        await act(async () => { rejectRead(new Error('unavailable')); });
+        if (scenario === 'guest') account = 'second';
+        if (scenario !== 'early') await render(2);
+        await flush();
+      }
+      if (scenario === 'offline') {
+        await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+        expect(reads).toBe(3);
+        expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+      }
+      if (['early', 'after', 'mode'].includes(scenario)) {
+        expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ autoSend: false }));
+      } else expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
+      if (scenario === 'silent') expect(mocks.readHostedAccountSummary.mock.calls.every(args => args[1] === false)).toBe(true);
+    } finally { vi.useRealTimers(); }
   });
 
   it('does not stall when agentsLoaded becomes true while readHostedAccountSummary is in flight', async () => {
@@ -240,7 +375,7 @@ describe('useLandingHomeHandoff', () => {
     let resolveAccount!: (val: unknown) => void;
     mocks.readHostedAccountSummary
       .mockImplementationOnce(() => new Promise(resolve => { resolveAccount = resolve; }))
-      .mockResolvedValue({ state: 'signed-in', userId: 'studio-u1', appUserId: 'app-user-1' });
+      .mockResolvedValue({ state: 'signed-in', activeWorkspace: { id: 'workspace' }, userId: 'studio-u1', appUserId: 'app-user-1' });
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
     mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
@@ -293,7 +428,7 @@ describe('useLandingHomeHandoff', () => {
     await flush(4);
     // Now resolve account summary
     await act(async () => {
-      resolveAccount({ state: 'signed-in', userId: 'studio-u1', appUserId: 'app-user-1' });
+      resolveAccount({ state: 'signed-in', activeWorkspace: { id: 'workspace' }, userId: 'studio-u1', appUserId: 'app-user-1' });
     });
     await flush(10);
 
@@ -323,7 +458,7 @@ describe('useLandingHomeHandoff', () => {
       if (callCount === 1) {
         return new Promise(resolve => { resolveFirstAccount = resolve; });
       }
-      return Promise.resolve({ state: 'signed-in', userId: 'studio-u2', appUserId: 'app-user-2' });
+      return Promise.resolve({ state: 'signed-in', activeWorkspace: { id: 'workspace' }, userId: 'studio-u2', appUserId: 'app-user-2' });
     });
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
@@ -674,7 +809,7 @@ describe('useLandingHomeHandoff', () => {
     await act(async () => { controls.setEpoch(2); });
     await flush(12);
 
-    expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(2);
+    expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
     expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
     const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
     expect(dispatched.autoSend).toBe(false);
@@ -748,7 +883,7 @@ describe('useLandingHomeHandoff', () => {
     };
     mocks.currentHref = 'https://open-design.ai/studio/agent?home_handoff=h-rollout-off&auto_send=1';
     mocks.readHostedAccountSummary.mockResolvedValue({
-      state: 'signed-in',
+      state: 'signed-in', activeWorkspace: { id: 'workspace' },
       userId: 'studio-u1',
       appUserId: 'app-user-1',
     });
