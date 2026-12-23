@@ -199,6 +199,9 @@ export function inferPilotToolStudio(name: string, rawArgs: Args): Args {
       : undefined;
     return inferred ? { ...rawArgs, studio: inferred } : rawArgs;
   }
+  if (name === 'opendesign_file_read' || name === 'opendesign_file_write') {
+    return { ...rawArgs, studio: 'motion' };
+  }
   return rawArgs;
 }
 
@@ -231,10 +234,10 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_file_read',
-    'Read UTF-8 source files or list file inventory inside a workspace Motion project. Omit path to list files, or pass relative path with optional offset/length. Game and HTML files live directly under /workspace/projects/ instead.',
+    'Read UTF-8 source files or list file inventory inside a workspace Motion project (studio defaults to "motion"; pass projectId). Omit path to list files, or pass relative path with optional offset/length. Game and HTML files live directly under /workspace/projects/ instead.',
     ['path', 'offset', 'length'],
     {},
-    { studios: ['motion'], projectIdRequired: true },
+    { studios: ['motion'], projectIdRequired: true, requiredExtra: ['studio_optional'] },
   ),
   buildScopedKernelTool(
     'opendesign_asset_read',
@@ -287,13 +290,13 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_file_write',
-    'Write UTF-8 source files into a workspace Motion project with requestId, expectedRevision, and expectedVersionId concurrency locks. Edit Game and HTML files directly in their mounted /workspace/projects/ directory instead.',
+    'Write UTF-8 source files into a workspace Motion project (studio defaults to "motion"). Always pass projectId, requestId, expectedRevision, and expectedVersionId concurrency locks, and keep each write concise (<=12 KB). Edit Game and HTML files directly under /workspace/projects/ instead.',
     ['requestId', 'expectedRevision', 'expectedVersionId', 'files', 'summary', 'params'],
     { action: ['write'] },
     {
       studios: ['motion'],
       projectIdRequired: true,
-      requiredExtra: ['requestId', 'expectedRevision', 'expectedVersionId'],
+      requiredExtra: ['studio_optional', 'requestId', 'expectedRevision', 'expectedVersionId'],
     },
   ),
   buildScopedKernelTool(

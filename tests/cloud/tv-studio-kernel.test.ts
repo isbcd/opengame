@@ -2049,18 +2049,34 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(inferPilotToolStudio('opendesign_verify', { verifier: 'validate' }).studio, 'game');
     assert.equal(inferPilotToolStudio('opendesign_studio_action', { studio: 'game', action: 'canvas_author' }).studio, 'game');
     assert.equal(inferPilotToolStudio('opendesign_project_write', { action: 'create' }).studio, undefined);
+    // OPEND-8630: Motion-only file tools default omitted/blank studio to "motion" while preserving explicit studio.
+    assert.equal(inferPilotToolStudio('opendesign_file_write', { action: 'write', projectId: 'm1' }).studio, 'motion');
+    assert.equal(inferPilotToolStudio('opendesign_file_write', { studio: '', action: 'write', projectId: 'm1' }).studio, 'motion');
+    assert.equal(inferPilotToolStudio('opendesign_file_read', { projectId: 'm1' }).studio, 'motion');
+    assert.equal(inferPilotToolStudio('opendesign_file_write', { studio: 'design', action: 'write', projectId: 'd1' }).studio, 'design');
 
-    // 2. Schema exposes studio as optional on opendesign_studio_action & opendesign_verify, plus subAction/storyId hints
+    // 2. Schema exposes studio as optional on opendesign_studio_action, opendesign_verify, opendesign_file_read & opendesign_file_write
     const studioActionTool = pilotTurnKernelTools.find(t => t.name === 'opendesign_studio_action')!;
     const verifyTool = pilotTurnKernelTools.find(t => t.name === 'opendesign_verify')!;
+    const fileReadTool = pilotTurnKernelTools.find(t => t.name === 'opendesign_file_read')!;
+    const fileWriteTool = pilotTurnKernelTools.find(t => t.name === 'opendesign_file_write')!;
     const studioActionRequired = Array.isArray(studioActionTool.inputSchema.required)
       ? (studioActionTool.inputSchema.required as string[])
       : [];
     const verifyRequired = Array.isArray(verifyTool.inputSchema.required)
       ? (verifyTool.inputSchema.required as string[])
       : [];
+    const fileReadRequired = Array.isArray(fileReadTool.inputSchema.required)
+      ? (fileReadTool.inputSchema.required as string[])
+      : [];
+    const fileWriteRequired = Array.isArray(fileWriteTool.inputSchema.required)
+      ? (fileWriteTool.inputSchema.required as string[])
+      : [];
     assert.ok(!studioActionRequired.includes('studio'));
     assert.ok(!verifyRequired.includes('studio'));
+    assert.ok(!fileReadRequired.includes('studio'));
+    assert.ok(!fileWriteRequired.includes('studio'));
+    assert.match(fileWriteTool.description, /projectId/);
     const paramProps = (studioActionTool.inputSchema.properties as Record<string, Record<string, unknown>>).params.properties as Record<string, unknown>;
     assert.ok('subAction' in paramProps);
     assert.ok('storyId' in paramProps);

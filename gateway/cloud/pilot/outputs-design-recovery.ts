@@ -18,6 +18,7 @@ import { chatOutputsShelfProject } from '../shelf/outputs.ts';
 import { conversationEntryMode, resolveTurnDesignScenario, resolveTurnDesignSystemIds } from './input.ts';
 
 const RECOVERABLE_DESIGN_ENTRY_MODES = new Set<EntryMode>([
+  'super-agent',
   'design',
   'slides',
   'document',
@@ -76,6 +77,7 @@ export function isDesignOutputsRecoveryEligible(input: {
       artifact.kind === 'design-project'
       || artifact.kind === 'game-project'
       || artifact.kind === 'motion-project'
+      || artifact.kind === 'tv-project'
     ) {
       return false;
     }
