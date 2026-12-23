@@ -6,7 +6,7 @@ import { removeScratch, scratchPrefix } from './render-scratch.ts';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import sharp from 'sharp';
 import {
   CANVAS_DIMENSIONS,
@@ -1494,7 +1494,8 @@ export async function processExportRenderJob(
           updatedAt: now,
         }),
       )
-      .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.state, 'queued')))
+      .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.kind, 'export_render'),
+        eq(jobs.state, 'queued'), isNull(jobs.deletedAt), isNull(jobs.terminalAt)))
       .returning();
 
     if (claimedRows.length === 0) {
@@ -1946,8 +1947,7 @@ export async function processExportRenderJob(
     if (unsubscribeCancel) {
       await unsubscribeCancel().catch(() => {});
     }
-    // CRITICAL INVARIANT: ALWAYS wipe ephemeral /tmp/om-render-<jobId> on success, failure, or cancellation!
-    await rm(renderRootDir, { recursive: true, force: true }).catch(() => {});
+    if (claimed) await rm(renderRootDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 

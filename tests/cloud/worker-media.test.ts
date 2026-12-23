@@ -3234,10 +3234,10 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
                   Object.assign(projectRow, values);
                 } else if (table === uploadTickets && activeTicketId) {
                   const row = ticketMap.get(activeTicketId);
-                  if (row) Object.assign(row, values);
+                  if (row) return Promise.resolve([Object.assign(row, values)]);
                 } else if (table === jobs && activeJobId) {
                   const row = jobMap.get(activeJobId);
-                  if (row) Object.assign(row, values);
+                  if (row) return Promise.resolve([Object.assign(row, values)]);
                 }
                 return Promise.resolve([]);
               };

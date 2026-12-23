@@ -112,6 +112,7 @@ import {
 } from '../services/shelf-asset-store.ts';
 import { runMediaDecoder } from './media-decoder.ts';
 import { isInvalidMedia, isLibraryLimit, isPermanentArchiveFailure, rejectInvalidMedia, TerminalMediaJobError } from './media-job-failure.ts';
+import { claimIngest, completeIngest, failStudioIngest } from './media-ingest-claim.ts';
 import { failMediaImport, isTransientStatus } from './media-import-failure.ts';
 export { TerminalMediaImportError } from './media-import-failure.ts';
 export const DEFAULT_MAX_REDIRECTS = 3;
@@ -1088,6 +1089,7 @@ async function promoteFileToLibraryOrProject(
   deps: MediaIngestDeps,
   params: {
     jobId: string;
+    claimToken?: string;
     workspaceId: string;
     filePath: string;
     name: string;
@@ -1702,7 +1704,8 @@ async function promoteFileToLibraryOrProject(
           );
       }
 
-      await tx
+      if (params.claimToken) await completeIngest(tx, params, params.claimToken, resultPayload);
+      else await tx
         .update(jobs)
         .set(
           asUpdate(jobs, {
@@ -1825,11 +1828,12 @@ export async function handleUploadCommitJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['upload_commit'],
 ): Promise<Record<string, unknown>> {
-  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}`);
+  const claimToken = await claimIngest(deps, payload, 'probing');
+  if (!claimToken) return { skipped: true, jobId: payload.jobId };
+  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}-${claimToken}`);
   const stagingKey = uploadStagingKey(payload.workspaceId, payload.uploadId);
   let licenseKey: string | null = null;
   let licenseFilename: string | null = null;
-  const claimToken = randomUUID();
 
   try {
     await mkdir(workDir, { recursive: true, mode: 0o700 });
@@ -1847,6 +1851,7 @@ export async function handleUploadCommitJob(
     }
     const ticket = ticketRows[0];
     if (ticket.state === 'committed' && ticket.resultPayload) {
+      await completeIngest(deps.db, payload, claimToken, ticket.resultPayload);
       return ticket.resultPayload;
     }
 
@@ -1854,25 +1859,14 @@ export async function handleUploadCommitJob(
     licenseFilename = ticket.licenseFilename ?? null;
 
     const now = new Date();
-    await deps.db
+    const [processing] = await deps.db
       .update(uploadTickets)
       .set(asUpdate(uploadTickets, { state: 'processing', updatedAt: now }))
-      .where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, payload.workspaceId)));
-
-    await deps.db
-      .update(jobs)
-      .set(
-        asUpdate(jobs, {
-          state: 'running',
-          stage: 'probing',
-          progress: 20,
-          workerId: deps.workerId,
-          claimToken,
-          startedAt: now,
-          updatedAt: now,
-        }),
-      )
-      .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId)));
+      .where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, payload.workspaceId),
+        sql`${uploadTickets.state} in ('uploaded', 'processing')`,
+        sql`coalesce(${uploadTickets.resultPayload}->>'jobId', ${payload.jobId}) = ${payload.jobId}`,
+      )).returning({ id: uploadTickets.id });
+    if (!processing) throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404 });
 
     const stagedFilePath = path.join(workDir, 'staged.bin');
     const maxBytes = Math.min(Number(ticket.maxBytes), MAX_ASSET_BYTES);
@@ -1918,7 +1912,7 @@ export async function handleUploadCommitJob(
     }
 
     const promoted = await promoteFileToLibraryOrProject(deps, {
-      jobId: payload.jobId,
+      jobId: payload.jobId, claimToken,
       workspaceId: payload.workspaceId,
       filePath: stagedFilePath,
       name: payload.name,
@@ -1945,7 +1939,7 @@ export async function handleUploadCommitJob(
 
     return promoted;
   } catch (error) {
-    return await failMediaImport(deps, payload, error);
+    return await failMediaImport(deps, payload, claimToken, error);
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -2110,30 +2104,15 @@ export async function handleUrlFetchJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['url_fetch'],
 ): Promise<Record<string, unknown>> {
-  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}`);
-  const claimToken = randomUUID();
+  const claimToken = await claimIngest(deps, payload, 'downloading');
+  if (!claimToken) return { skipped: true, jobId: payload.jobId };
+  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}-${claimToken}`);
   const fetchToFile = deps.fetchPublicUrlToFile ?? safePublicHttpsFetchToFile;
   let downloading = false;
 
   try {
     await mkdir(workDir, { recursive: true, mode: 0o700 });
     const validatedUrl = validatePublicImportUrl(payload.url);
-
-    const now = new Date();
-    await deps.db
-      .update(jobs)
-      .set(
-        asUpdate(jobs, {
-          state: 'running',
-          stage: 'downloading',
-          progress: 15,
-          workerId: deps.workerId,
-          claimToken,
-          startedAt: now,
-          updatedAt: now,
-        }),
-      )
-      .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId)));
 
     const fetchedPath = path.join(workDir, 'fetched.bin');
     downloading = true;
@@ -2180,7 +2159,7 @@ export async function handleUrlFetchJob(
       ? deps.libraryQuotaLimitBytes ?? await resolveWorkerLibraryQuotaLimit(deps.db, deps.libraryQuota, payload.workspaceId)
       : null;
     return await promoteFileToLibraryOrProject(deps, {
-      jobId: payload.jobId,
+      jobId: payload.jobId, claimToken,
       workspaceId: payload.workspaceId,
       filePath: fetchedPath,
       name: payload.name,
@@ -2196,7 +2175,7 @@ export async function handleUrlFetchJob(
       ingestSource: 'mcp_url',
     });
   } catch (error) {
-    return await failMediaImport(deps, payload, error, downloading);
+    return await failMediaImport(deps, payload, claimToken, error, downloading);
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -2840,7 +2819,9 @@ export async function handleLoudnessNormalizeJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['loudness_normalize'],
 ): Promise<Record<string, unknown>> {
-  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-loudness-${payload.jobId}`);
+  const claimToken = await claimIngest(deps, payload, 'loudness_normalize');
+  if (!claimToken) return { skipped: true, jobId: payload.jobId };
+  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-loudness-${payload.jobId}-${claimToken}`);
   const runCmd = deps.runFfmpegCommand ?? defaultRunFfmpegCommand;
 
   try {
@@ -2892,20 +2873,7 @@ export async function handleLoudnessNormalizeJob(
       });
     }
 
-    const now = new Date();
-    await deps.db
-      .update(jobs)
-      .set(
-        asUpdate(jobs, {
-          state: 'completed',
-          stage: 'completed',
-          progress: 100,
-          resultJson: summaryPayload,
-          terminalAt: now,
-          updatedAt: now,
-        }),
-      )
-      .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId)));
+    await completeIngest(deps.db, payload, claimToken, summaryPayload);
 
     await deps.eventBus
       .publish(jobChannel(payload.jobId), {
@@ -2922,6 +2890,8 @@ export async function handleLoudnessNormalizeJob(
       .catch(() => {});
 
     return summaryPayload;
+  } catch (error) {
+    return failStudioIngest(deps, payload, claimToken, 'loudness_normalize', error);
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -2932,7 +2902,9 @@ export async function handleFreezeFrameJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['freeze_frame'],
 ): Promise<Record<string, unknown>> {
-  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-freeze-${payload.jobId}`);
+  const claimToken = await claimIngest(deps, payload, 'freeze_frame');
+  if (!claimToken) return { skipped: true, jobId: payload.jobId };
+  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-freeze-${payload.jobId}-${claimToken}`);
   const runCmd = deps.runFfmpegCommand ?? defaultRunFfmpegCommand;
   const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
   const applyDeltas = deps.applyBlobDeltas ?? applyWorkspaceBlobRefDeltas;
@@ -3070,19 +3042,7 @@ export async function handleFreezeFrameJob(
             }),
           });
 
-        await tx
-          .update(jobs)
-          .set(
-            asUpdate(jobs, {
-              state: 'completed',
-              stage: 'completed',
-              progress: 100,
-              resultJson: resultPayload,
-              terminalAt: now,
-              updatedAt: now,
-            }),
-          )
-          .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId)));
+        await completeIngest(tx, payload, claimToken, resultPayload);
       }),
     );
 
@@ -3110,6 +3070,8 @@ export async function handleFreezeFrameJob(
     ]);
 
     return resultPayload;
+  } catch (error) {
+    return failStudioIngest(deps, payload, claimToken, 'freeze_frame', error);
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }

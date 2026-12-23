@@ -1,5 +1,5 @@
 import { TerminalMediaJobError } from './media-job-failure.ts';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { isTransientNetworkError } from '../../gateway/network.ts';
 import { isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
@@ -8,6 +8,7 @@ import { asUpdate } from '../db/helpers.ts';
 import { uploadTickets } from '../db/schema/blobs-assets.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { jobChannel, projectChannel } from '../infra/redis.ts';
+import { ownsIngest } from './media-ingest-claim.ts';
 import type { MediaIngestDeps } from './media-ingest.ts';
 
 export { TerminalMediaJobError as TerminalMediaImportError } from './media-job-failure.ts';
@@ -61,16 +62,17 @@ function classifyImportFailure(error: unknown, downloading: boolean): ImportFail
 export async function failMediaImport(
   deps: Pick<MediaIngestDeps, 'db' | 'eventBus' | 'isFinalAttempt'>,
   payload: MediaIngestPayloadMap['upload_commit' | 'url_fetch'],
+  claimToken: string,
   error: unknown,
   downloading = false,
 ): Promise<never> {
   const kind = classifyImportFailure(error, downloading);
   const now = new Date();
-  const jobScope = and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId));
+  const jobScope = ownsIngest(payload, claimToken);
   if (kind === 'transient' && deps.isFinalAttempt === false) {
     // Do not fail the ticket or notify clients while BullMQ still has attempts left.
     await deps.db.update(jobs)
-      .set(asUpdate(jobs, { state: 'queued', stage: 'queued', updatedAt: now }))
+      .set(asUpdate(jobs, { state: 'queued', stage: 'queued', claimToken: null, workerId: null, startedAt: null, updatedAt: now }))
       .where(jobScope);
     throw error;
   }
@@ -83,7 +85,8 @@ export async function failMediaImport(
       deps.db
         .update(uploadTickets)
         .set(asUpdate(uploadTickets, { state: 'failed', error: message, updatedAt: now }))
-        .where(and(eq(uploadTickets.id, payload.uploadId), eq(uploadTickets.workspaceId, payload.workspaceId))),
+        .where(and(eq(uploadTickets.id, payload.uploadId), eq(uploadTickets.workspaceId, payload.workspaceId),
+          sql`${uploadTickets.state} = 'processing' and coalesce(${uploadTickets.resultPayload}->>'jobId', ${payload.jobId}) = ${payload.jobId}`)),
     ] : []),
     deps.db
       .update(jobs)

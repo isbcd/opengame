@@ -1,0 +1,51 @@
+import { randomUUID } from 'node:crypto';
+import { and, eq, isNull } from 'drizzle-orm';
+import type { DbExecutor } from '../db/client.ts';
+import { asUpdate } from '../db/helpers.ts';
+import { jobs } from '../db/schema/jobs.ts';
+import type { MediaIngestDeps } from './media-ingest.ts';
+
+type Identity = { jobId: string; workspaceId: string };
+
+export async function claimIngest(
+  deps: MediaIngestDeps,
+  job: Identity,
+  stage: 'probing' | 'downloading' | 'freeze_frame' | 'loudness_normalize',
+) {
+  const now = new Date();
+  const claimToken = randomUUID();
+  const [claimed] = await deps.db.update(jobs).set(asUpdate(jobs, {
+    state: 'running', stage, workerId: deps.workerId, claimToken, startedAt: now, updatedAt: now,
+    progress: stage === 'probing' ? 20 : stage === 'downloading' ? 15 : 0,
+  })).where(and(
+    eq(jobs.id, job.jobId), eq(jobs.workspaceId, job.workspaceId), eq(jobs.kind, 'media_ingest'),
+    eq(jobs.state, 'queued'), isNull(jobs.deletedAt), isNull(jobs.terminalAt),
+  )).returning({ id: jobs.id });
+  return claimed ? claimToken : null;
+}
+
+export function ownsIngest(job: Identity, token: string) {
+  return and(eq(jobs.id, job.jobId), eq(jobs.workspaceId, job.workspaceId),
+    eq(jobs.claimToken, token), eq(jobs.state, 'running'), isNull(jobs.deletedAt));
+}
+
+export async function completeIngest(db: DbExecutor, job: Identity, token: string, resultJson: Record<string, unknown>) {
+  const now = new Date();
+  const [finished] = await db.update(jobs).set(asUpdate(jobs, {
+    state: 'completed', stage: 'completed', progress: 100, resultJson, terminalAt: now, updatedAt: now,
+  })).where(ownsIngest(job, token)).returning({ id: jobs.id });
+  if (!finished) throw new Error('COMMAND_CANCELLED');
+}
+
+export async function failStudioIngest(
+  deps: MediaIngestDeps, job: Identity, token: string, stage: string, error: unknown,
+): Promise<never> {
+  const now = new Date();
+  await deps.db.update(jobs).set(asUpdate(jobs, {
+    ...deps.isFinalAttempt === false
+      ? { state: 'queued', stage }
+      : { state: 'failed', stage: 'failed', failureStage: stage, terminalAt: now, errorCode: 'IMPORT_FAILED' },
+    claimToken: null, workerId: null, updatedAt: now,
+  })).where(ownsIngest(job, token));
+  throw error;
+}
