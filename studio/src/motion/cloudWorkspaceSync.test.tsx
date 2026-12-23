@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { WORKSPACE_TRANSITION, workspaceUncertain } from './workspaceTransition';
 import { savePersistedStudioDraft, clearPersistedStudioDraft, saveAuthPendingDraft, clearAuthPendingDraft } from './authRecoveryStore';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import {
@@ -56,6 +57,7 @@ afterEach(() => {
   resetAccountSummaryCacheForTest();
   setPrivateSwrIdentity(null);
   setCachedCloudDisklessMode(null);
+  localStorage.removeItem(WORKSPACE_TRANSITION);
   vi.unstubAllGlobals();
   vi.resetAllMocks();
   vi.useRealTimers();
@@ -318,5 +320,33 @@ it('adopts the verified session from another tab without a second write', async 
   respond({ ...session, activeWorkspaceId: team.id, workspaceMemberId: 'member-team' }, selectedTeam, teamAccount);
   await send(event);
   expect(requests.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
+  expect(state.account?.activeWorkspace?.id).toBe(team.id);
+});
+
+it.each(['confirm', 'summary'])('blocks writes and recovers after a failed %s without focus', async step => {
+  await mount();
+  enableIdleTab();
+  respond(session, selectedTeam, { ok: true, activeWorkspaceId: team.id });
+  if (step === 'summary') respond(selectedTeam);
+  requests.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await send(event);
+  expect(workspaceUncertain()).toBe(true);
+  expect(state.account?.activeWorkspace?.id).toBe(personal.id);
+  respond({ ...session, activeWorkspaceId: team.id, workspaceMemberId: 'member-team' }, selectedTeam, teamAccount);
+  await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+  expect(state.account?.activeWorkspace?.id).toBe(team.id);
+  expect(workspaceUncertain()).toBe(false);
+  expect(requests.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+});
+
+it('releases the pending draft lock at expiry without manual cleanup', async () => {
+  await mount();
+  enableIdleTab();
+  saveAuthPendingDraft({ instruction: 'pending', action: 'generic' });
+  respond(session, selectedTeam);
+  await send(event);
+  expect(state.account?.activeWorkspace?.id).toBe(personal.id);
+  respond(session, selectedTeam, { ok: true, activeWorkspaceId: team.id }, selectedTeam, teamAccount);
+  await act(async () => { await vi.advanceTimersByTimeAsync(30 * 60_000 + 100); });
   expect(state.account?.activeWorkspace?.id).toBe(team.id);
 });

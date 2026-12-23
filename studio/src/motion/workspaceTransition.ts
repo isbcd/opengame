@@ -19,6 +19,10 @@ export function markWorkspaceUncertain(value: boolean) {
   for (const listener of listeners) listener();
 }
 
+export function currentWorkspaceTransition() {
+  try { return localStorage.getItem(WORKSPACE_TRANSITION); } catch { return null; }
+}
+
 function blockMutation(method: string, input: string | URL) {
   if (/^(GET|HEAD|OPTIONS)$/i.test(method)) return false;
   const url = new URL(input, location.href);
@@ -26,8 +30,7 @@ function blockMutation(method: string, input: string | URL) {
   const path = url.pathname.replace(/^\/studio(?:\/_api\/(?:game|site))?\//, '/');
   if (!/^\/(?:motion-api|cloud-api|design-api|api)\//.test(path) ||
       path === '/motion-api/account/workspaces/sync') return false;
-  if (uncertain) return true;
-  try { return Boolean(localStorage.getItem(WORKSPACE_TRANSITION)); } catch { return false; }
+  return uncertain || Boolean(currentWorkspaceTransition());
 }
 
 // Never enqueue a write for replay under a different owner. Reject it through
@@ -35,6 +38,8 @@ function blockMutation(method: string, input: string | URL) {
 export function installWorkspaceWriteGuard() {
   const original = window.fetch;
   const open = XMLHttpRequest.prototype.open;
+  const send = XMLHttpRequest.prototype.send;
+  const targets = new WeakMap<XMLHttpRequest, { method: string; url: string }>();
   const wrapped: typeof fetch = (input, init) => {
     const request = input instanceof Request ? input : null;
     if (blockMutation(init?.method ?? request?.method ?? 'GET', request?.url ?? String(input))) {
@@ -44,11 +49,17 @@ export function installWorkspaceWriteGuard() {
   };
   window.fetch = wrapped;
   XMLHttpRequest.prototype.open = function (this: XMLHttpRequest, method: string, url: string | URL, ...args: unknown[]) {
-    if (blockMutation(method, url)) throw new DOMException('Workspace change in progress', 'InvalidStateError');
     Reflect.apply(open, this, [method, url, ...args]);
+    targets.set(this, { method, url: new URL(url, location.href).href });
+  };
+  XMLHttpRequest.prototype.send = function (body) {
+    const target = targets.get(this);
+    if (target && blockMutation(target.method, target.url)) throw new DOMException('', 'InvalidStateError');
+    send.call(this, body);
   };
   return () => {
     if (window.fetch === wrapped) window.fetch = original;
     XMLHttpRequest.prototype.open = open;
+    XMLHttpRequest.prototype.send = send;
   };
 }

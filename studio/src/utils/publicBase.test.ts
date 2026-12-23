@@ -314,7 +314,8 @@ describe('built file URLs', () => {
 it.each(['/studio', '/studio/_api/site'])('keeps the host selection URL at the origin with API prefix %s', async apiPrefix => {
   document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({ ...base, apiPrefix }));
   resetPublicBaseCache();
-  const transport = vi.spyOn(host, 'fetch').mockResolvedValue(Response.json({}));
+  const transport = vi.fn<typeof fetch>().mockResolvedValue(Response.json({}));
+  host.fetch = transport;
   uninstall = installPublicBaseRouting(host);
   await host.fetch('/api/v1/workspaces/current');
   expect(new URL(String(transport.mock.calls[0][0]), origin).href).toBe(origin + '/api/v1/workspaces/current');

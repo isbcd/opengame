@@ -1,4 +1,4 @@
-import { markWorkspaceUncertain, workspaceUncertain, WORKSPACE_TRANSITION } from './workspaceTransition';
+import { currentWorkspaceTransition, markWorkspaceUncertain, workspaceUncertain, WORKSPACE_TRANSITION } from './workspaceTransition';
 import { guardStoredDrafts, canChangeWorkspace, WORKSPACE_LOCK } from './workspaceEditGuard';
 import { apiUrl } from '../../../shared/api-paths';
 import type { CloudAccountSummary, CloudSummaryApiResponse, CloudWorkspaceSummary } from './cloudAccountTypes';
@@ -71,7 +71,7 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
   let failures = 0;
   let marker: string | null = null;
   function finishTransition() {
-    if (marker && localStorage.getItem(WORKSPACE_TRANSITION) === marker) localStorage.removeItem(WORKSPACE_TRANSITION);
+    if (marker && currentWorkspaceTransition() === marker) localStorage.removeItem(WORKSPACE_TRANSITION);
     marker = null;
     failures = 0;
     markWorkspaceUncertain(false);
@@ -170,7 +170,8 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
     window.clearTimeout(timer);
     const refresh = begin();
     pending = undefined;
-    if (!refresh || (retryGeneration !== undefined && refresh.generation !== retryGeneration)) return;
+    if (!refresh) return;
+    if (!workspaceUncertain() && retryGeneration !== undefined && refresh.generation !== retryGeneration) return;
     pending = refresh.generation;
     controller = new AbortController();
     const signal = controller.signal;
@@ -180,7 +181,12 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
       // Even a return to the original space must wait for an older POST to settle.
       const run = async () => {
         if (navigator.locks && canChangeWorkspace()) {
-          await navigator.locks.request(WORKSPACE_LOCK, { signal }, () => reconcile(refresh, signal, true));
+          await navigator.locks.request(WORKSPACE_LOCK, { signal }, () => {
+            // If the writer closed, only the next exclusive holder may retire
+            // its marker, and only after reconciling the shared cookie.
+            marker = currentWorkspaceTransition();
+            return reconcile(refresh, signal, true);
+          });
         } else {
           await reconcile(refresh, signal, false);
         }
@@ -210,10 +216,14 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
   const storage = (event: StorageEvent) => {
     if (event.key !== WORKSPACE_TRANSITION) return;
     if (event.newValue) markWorkspaceUncertain(true);
-    else if (workspaceUncertain()) invalidate();
+    if (workspaceUncertain()) invalidate();
   };
   window.addEventListener('storage', storage);
-  if (localStorage.getItem(WORKSPACE_TRANSITION)) {
+  const hydrated = () => {
+    if (workspaceUncertain() && pending === undefined) invalidate();
+  };
+  window.addEventListener('motion:account-changed', hydrated);
+  if (currentWorkspaceTransition()) {
     markWorkspaceUncertain(true);
     invalidate();
   }
@@ -226,10 +236,11 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
     channel.onmessage = null;
     channel.close();
     window.removeEventListener('storage', storage);
-    stopDraftGuard();
-    finishTransition();
+    window.removeEventListener('motion:account-changed', hydrated);
     window.removeEventListener('motion:workspace-idle', retry);
     window.removeEventListener('focus', retry);
     document.removeEventListener('visibilitychange', retry);
+    stopDraftGuard();
+    markWorkspaceUncertain(false);
   };
 }

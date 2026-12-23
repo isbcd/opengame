@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { AmrIdentityClient, createBrowserSession } from '../../src/auth/index.ts';
+import { sessionCacheKey } from '../../src/auth/session.ts';
 import type { createApiFixture } from './api-integration.test.ts';
 
 export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
@@ -12,6 +13,7 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
     let current = 'personal';
     let proof: Record<string, unknown> = {};
     let reads = 0;
+    let reverseAfterRead = false;
     const amrIdentity = new AmrIdentityClient({
       apiUrl: 'https://identity.example.test', internalToken: 'fixture',
       fetcher: async (input, init) => {
@@ -25,6 +27,7 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
           reads++;
         }
         const id = explicit ?? current;
+        if (!explicit && reverseAfterRead) current = 'personal';
         return Response.json({
           active: true, status: 'active', authUserId: 'subject', appUserId: 'actor',
           workspace: {
@@ -34,7 +37,7 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
         });
       },
     });
-    const { app, authStore, config, pgClient, gateway, enqueued } = fixture({
+    const { app, authStore, authCache, config, pgClient, gateway, enqueued } = fixture({
       config: { AUTH_MODE: 'oidc' }, deps: { amrIdentity },
     });
     const billing = t.mock.method(gateway, 'getBillingSummary');
@@ -79,8 +82,19 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
     }
     assert.equal((await authStore.findActiveSessionByTokenHash(session.tokenHash))?.workspaceId, personal.workspaceId);
     proof = {};
+    reverseAfterRead = true;
+    assert.equal((await sync()).status, 409);
+    reverseAfterRead = false;
+    current = 'team';
+    const cacheKey = sessionCacheKey(session.tokenHash);
+    const previousSession = await authCache.get(cacheKey);
+    assert.ok(previousSession);
     assert.equal((await sync()).status, 200);
-    assert.equal(reads, 9);
+    assert.equal(reads, 11);
+    // Complete a stale cache fill after the successful switch evicted the old value.
+    await authCache.set(cacheKey, previousSession, 60);
+    const me = await app.request('/auth/me', { headers });
+    assert.equal((await me.json()).activeWorkspaceId, team.workspaceId);
     assert.equal((await sync()).status, 409);
     assert.equal(await authStore.updateSessionWorkspace(session.sessionId, personal.workspaceId, personal.workspaceId), false);
     const summary = await app.request('/motion-api/account/summary?refresh=true', { headers });
@@ -102,5 +116,9 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
     assert.deepEqual(jobs.map(row => (row.input_payload as { externalWorkspaceId: string }).externalWorkspaceId), ['personal', 'personal', 'team']);
     assert.deepEqual(enqueued.filter(entry => entry.queue === 'media-generate').map(entry =>
       (entry.payload as { workspaceId: string }).workspaceId), [personal.workspaceId, personal.workspaceId, team.workspaceId]);
+    t.mock.method(authStore, 'updateSessionWorkspace', async () => false);
+    const expired = await post('account/workspaces/switch', { workspaceId: personal.workspaceId });
+    assert.equal(expired.status, 401);
+    assert.equal((await expired.json()).ok, false);
   });
 }
