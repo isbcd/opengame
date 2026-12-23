@@ -2,7 +2,10 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { apiUrl } from '../../shared/api-paths.ts';
 
+// Hosted Studio discovery uses the same-origin Studio proxy. Standalone Studio keeps
+// its local capability catalog. This endpoint does not grant cross-origin access.
 export const capabilitiesPath = apiUrl('capabilities');
+export const landingPromptAgentCapability = 'studio:landing-prompt-agent@1';
 const capabilities: readonly string[] = [];
 
 export function studioManifest(release: string) {
