@@ -1,4 +1,5 @@
-import { collectSceneScripts, createScriptMerger, compactScriptBodies, versionLargeScript } from './preview-scripts.ts';
+import { collectSceneScripts, createScriptMerger, versionLargeScript } from './preview-scripts.ts';
+import { compactScriptBodies } from './preview-script-bodies.ts';
 import { MAX_PREVIEW_SOURCE_BYTES, previewSizeError } from './preview-sources.ts';
 import { isRelativeUrl, withRootPathsRelative } from './preview-root-paths.ts';
 import { formatFileVersion } from '../etag.ts';
@@ -13,7 +14,6 @@ import {
   AFTER_FONTS_SCRIPT_TYPE,
   CSS_URL_RE,
   RUNTIME_BOOTSTRAP_ATTR,
-  addScenePartsManifest,
   assignBundledRuntimeCompositionIds,
   assignMediaRenderIds,
   compileTimingAttrs,
@@ -528,6 +528,11 @@ function injectPreviewVariables(html: string, values: Record<string, unknown>): 
   return tag + html;
 }
 
+// Avoid two full lower-case copies when neither HTML delimiter is present.
+function escapePreviewScript(source: string) {
+  return /<\/script|<!--/i.test(source) ? escapeInlineScriptSource(source) : source;
+}
+
 function htmlHasGsapCore(html: string): boolean {
   return /<script\b[^>]*src=["'][^"']*gsap(?:\.min)?\.js/i.test(html) || /\bwindow\.gsap\b/.test(html);
 }
@@ -555,8 +560,9 @@ function injectGsapCdnFallback(html: string, baseUrl: string): string {
   return injectTagsAtHeadStart(html, script);
 }
 
-function injectMotionPathPluginIfNeeded(html: string, baseUrl: string): string {
-  if (!htmlUsesMotionPath(html) || htmlHasMotionPathPlugin(html)) return html;
+function injectMotionPathPluginIfNeeded(html: string, baseUrl: string, scripts?: ReturnType<typeof compactScriptBodies>): string {
+  if (!htmlUsesMotionPath(html) && !scripts?.some(htmlUsesMotionPath)) return html;
+  if (htmlHasMotionPathPlugin(html) || scripts?.some(htmlHasMotionPathPlugin)) return html;
   const pluginUrl = baseUrl.startsWith('/')
     ? `${resolveGsapDistUrl(baseUrl)}MotionPathPlugin.min.js`
     : motionPathPluginUrl(undefined, baseUrl);
@@ -663,7 +669,7 @@ async function applyStudioPreviewAugmentations(
   html: string,
   project: VirtualProjectReader,
   activeCompositionPath: string,
-  options: { capture: boolean; gsapBaseUrl: string; restoreScripts?: (html: string) => string; bridgeOrigin?: string; studioOrigin?: string; canRebindTiming?: boolean; declarativePlacement?: boolean; smallMountedSources?: string[]; independentSceneFiles?: () => string[] | undefined; htmlSources?: string[]; variables?: Record<string, unknown> | null },
+  options: { capture: boolean; gsapBaseUrl: string; scripts?: ReturnType<typeof compactScriptBodies>; bridgeOrigin?: string; studioOrigin?: string; canRebindTiming?: boolean; declarativePlacement?: boolean; smallMountedSources?: string[]; independentSceneFiles?: () => string[] | undefined; htmlSources?: string[]; variables?: Record<string, unknown> | null },
 ): Promise<string> {
   let out = repairCodeExtrudeMaterial(html);
   let bridgeScript: string | undefined;
@@ -711,8 +717,7 @@ async function applyStudioPreviewAugmentations(
     out = injectTagsAtHeadStart(out, `<script type="application/json" data-openmotion-source-versions>${data}</script>`);
   }
 
-  // Restore script content before library detection and scene fingerprinting.
-  if (options.restoreScripts) out = options.restoreScripts(out);
+  const { scripts } = options;
 
   // 3. GSAP base URL meta + project signature meta + CDN fallback
   out = injectTagsAtHeadStart(
@@ -720,7 +725,7 @@ async function applyStudioPreviewAugmentations(
     `<meta name="${GSAP_BASE_URL_META}" content="${escapeGsapUrl(options.gsapBaseUrl)}">`,
   );
   out = injectProjectSignature(out, project.revision);
-  out = injectGsapCdnFallback(out, options.gsapBaseUrl);
+  if (!scripts?.some(source => source.includes(GSAP_FALLBACK_ATTR))) out = injectGsapCdnFallback(out, options.gsapBaseUrl);
 
   // 4. Studio motion manifest (.hyperframes/studio-motion.json)
   const motionManifest = project.readText(STUDIO_MOTION_PATH) ?? '';
@@ -729,7 +734,7 @@ async function applyStudioPreviewAugmentations(
       activeCompositionPath,
     });
     if (motionScript) {
-      if (!htmlHasGsapCore(out)) {
+      if (!htmlHasGsapCore(out) && !scripts?.some(htmlHasGsapCore)) {
         out =
           insertBeforeCloseTag(out, 'head', `${gsapScriptTag('gsap.min.js', options.gsapBaseUrl)}\n`) ??
           `${gsapScriptTag('gsap.min.js', options.gsapBaseUrl)}\n${out}`;
@@ -737,7 +742,7 @@ async function applyStudioPreviewAugmentations(
       try {
         const parsed = JSON.parse(motionManifest) as { motions?: Array<{ customEase?: unknown }> };
         const hasCustomEase = Array.isArray(parsed.motions) && parsed.motions.some((m) => Boolean(m?.customEase));
-        if (hasCustomEase && !htmlHasCustomEase(out)) {
+        if (hasCustomEase && !htmlHasCustomEase(out) && !scripts?.some(htmlHasCustomEase)) {
           out =
             insertBeforeCloseTag(out, 'head', `${gsapScriptTag('CustomEase.min.js', options.gsapBaseUrl)}\n`) ?? out;
         }
@@ -760,7 +765,7 @@ async function applyStudioPreviewAugmentations(
   }
 
   // 6. MotionPath plugin auto-injection when needed
-  out = injectMotionPathPluginIfNeeded(out, options.gsapBaseUrl);
+  out = injectMotionPathPluginIfNeeded(out, options.gsapBaseUrl, scripts);
 
   // 7. Preview variable overrides
   if (options.variables && Object.keys(options.variables).length > 0) {
@@ -769,7 +774,7 @@ async function applyStudioPreviewAugmentations(
 
   // The preload pins the bridge implementation. Its per-file version receipts
   // change after a scene edit without changing the shared film.
-  if (options.restoreScripts) out = addScenePartsManifest(out, [`meta[name="${PROJECT_SIGNATURE_META}"]`]);
+  if (scripts) out = scripts.manifest(out, `meta[name="${PROJECT_SIGNATURE_META}"]`);
   return bridgeScript ? insertBeforeCloseTag(out, 'body', bridgeScript) ?? out + bridgeScript : out;
 }
 
@@ -921,7 +926,7 @@ export async function bundlePreviewInMemory(
     if (js === null) continue;
     account(js);
     el.removeAttribute('src');
-    el.textContent = escapeInlineScriptSource(js);
+    el.textContent = escapePreviewScript(js);
   }
 
   for (const link of subCompResult.externalLinks) {
@@ -948,7 +953,7 @@ export async function bundlePreviewInMemory(
     for (const piece of pieces) {
       const script = document.createElement('script');
       if (scene) script.setAttribute('data-hf-scene', scene);
-      script.textContent = escapeInlineScriptSource(piece);
+      script.textContent = escapePreviewScript(piece);
       document.body.appendChild(script);
     }
   }
@@ -975,7 +980,7 @@ export async function bundlePreviewInMemory(
     if (!mergedJs) continue;
     for (const el of members) el.remove();
     const inlineScript = document.createElement('script');
-    inlineScript.textContent = escapeInlineScriptSource(mergedJs);
+    inlineScript.textContent = escapePreviewScript(mergedJs);
     if (anchor) anchor.before(inlineScript);
     else document.body.appendChild(inlineScript);
   }
@@ -1005,7 +1010,7 @@ export async function bundlePreviewInMemory(
   }
   ensurePreviewMediaCrossOrigin(document, Boolean(options.capture));
 
-  const restoreScripts = compactScriptBodies(document, baseHref, options.apiPrefix);
+  const scripts = compactScriptBodies(document, baseHref, options.apiPrefix);
   let html = document.toString();
   html = withPreviewBase(html, baseHref, options.apiPrefix);
   const fonts = await applyDeterministicFonts(html, options);
@@ -1020,10 +1025,11 @@ export async function bundlePreviewInMemory(
     declarativePlacement,
     smallMountedSources: [...smallMountedSources],
     independentSceneFiles: allCompositionsResolved && smallMountedSources.size > 1 ? () => independentSceneFiles(document, smallMountedSources) : undefined,
-    restoreScripts,
+    scripts,
     htmlSources: htmlSources?.paths(),
   });
-  return fonts.tags ? insertBeforeCloseTag(html, 'head', fonts.tags) ?? html : html;
+  if (fonts.tags) html = insertBeforeCloseTag(html, 'head', fonts.tags) ?? html;
+  return scripts.restore(html);
 }
 
 function rewriteSubCompDomPaths(doc: Document, compPath: string, project: VirtualProjectReader): void {
