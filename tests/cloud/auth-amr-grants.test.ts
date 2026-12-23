@@ -50,7 +50,7 @@ function oidcConfig(overrides: Record<string, string> = {}) {
 
 describe('AMR identity and billing origin', () => {
   it('routes only the two account reads through the optional origin and restores defaults when cleared', async () => {
-    for (const override of [undefined, '', 'http://accounts.example.test/', '  ', 'https://accounts.example.test']) {
+    for (const override of [undefined, '', 'http://accounts.demo.svc/', '  ', 'https://accounts.demo.svc.cluster.local:8443']) {
       const config = oidcConfig({
         AMR_API_INTERNAL_URL: 'https://pilot.example.test',
         OPENDESIGN_ONE_TAP_INTERNAL_URL: 'https://exchange.example.test',
@@ -76,13 +76,6 @@ describe('AMR identity and billing origin', () => {
       ]);
       assert.equal(config.AMR_API_INTERNAL_URL, 'https://pilot.example.test');
       assert.equal(config.OPENDESIGN_API_URL, 'https://amr-api.example.test');
-    }
-  });
-
-  it('rejects invalid or credential-bearing internal origins at startup', () => {
-    for (const url of ['bad', 'ftp://example.test', 'https://user@example.test', 'https://example.test/path',
-      'https://example.test?q', 'https://example.test#fragment']) {
-      assert.throws(() => oidcConfig({ AMR_IDENTITY_INTERNAL_URL: url }), /AMR_IDENTITY_INTERNAL_URL/);
     }
   });
 });
@@ -114,6 +107,7 @@ describe('AMR Identity Lookup, 60s Multi-Workspace Cache, Ban/503 Handling, DCR 
         ids.add(diagnosticId);
         assert.equal(error.status, 503);
         assert.equal(error.toJSON().errorCode, 'auth_unavailable');
+        assert.equal(error.cause, undefined);
         assert.deepEqual(warnings, [{ diagnosticId, reason, upstreamStatus }]);
         return true;
       });

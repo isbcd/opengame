@@ -12,6 +12,7 @@ import {
   type WorkspaceRole,
 } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
+import { protectIdentityCache } from './key-value-cache.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { createLogger, type Logger } from '../infra/logger.ts';
 import {
@@ -238,7 +239,8 @@ export class AmrIdentityClient {
   private readonly fetcher: typeof fetch;
   private readonly logger: Pick<Logger, 'warn'>;
 
-  constructor(options: AmrIdentityClientOptions) {
+  constructor(input: AmrIdentityClientOptions) {
+    const options = { ...input, cache: input.cache && protectIdentityCache(input.cache) };
     this.rejectReadRedirects = options.rejectReadRedirects ?? false;
     this.apiUrl = options.apiUrl.replace(/\/$/, '');
     this.internalToken = options.internalToken;
@@ -260,18 +262,15 @@ export class AmrIdentityClient {
     return Boolean(this.oneTapApiUrl && this.oneTapInternalToken);
   }
 
-  private unavailable(
-    reason: LookupFailureReason,
-    message: string,
-    context: { upstreamStatus?: number; cause?: unknown },
-  ): CloudError {
+  private unavailable(reason: LookupFailureReason, message: string, context: { upstreamStatus?: number; cause?: unknown }): CloudError {
     const diagnosticId = randomUUID();
     this.logger.warn('AMR identity lookup unavailable', {
       diagnosticId,
       reason,
       upstreamStatus: context.upstreamStatus,
     });
-    return new CloudError('AUTH_UNAVAILABLE', message, { status: 503, details: { diagnosticId }, cause: context.cause });
+    // Transport causes can include account URLs or credentials, even if toJSON omits them.
+    return new CloudError('AUTH_UNAVAILABLE', message, { status: 503, details: { diagnosticId } });
   }
 
   async lookupIdentity(
