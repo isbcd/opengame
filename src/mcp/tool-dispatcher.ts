@@ -120,6 +120,7 @@ import {
 
 export interface McpToolCallMeta {
   readonly clientName?: string;
+  readonly synthetic?: boolean;
 }
 
 export type CloudAssetIndexCall = { revisions: PilotShelfRevisions; checkJobId?: string } & (
@@ -147,8 +148,8 @@ export interface McpDomainPorts {
     restoreVersion(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
   };
   exports?: {
-    exportRequest(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
-    exportCancel(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+    exportRequest(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
+    exportCancel(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
   };
   catalog?: {
     listTemplates(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -281,6 +282,7 @@ export interface McpDispatchContext {
   skipMcpToolTracking?: boolean;
   clientName?: string;
   isInternalProbe?: boolean;
+  synthetic?: boolean;
   traceId?: string;
   externalGame?: { definition: typeof externalGameTools[number]; call?: ExternalGameProjectTool };
   templatePresentation?: McpTemplatePresentation | null;
@@ -764,7 +766,10 @@ export class McpToolDispatcher {
             throw new CloudError('FORBIDDEN', 'This workspace is read-only.', { status: 403, applied: false });
           }
           accepted = true;
-          const rawResult = await prepared.execute(ctx.auth, this.ports, ctx.boundSessionId);
+          const rawResult = await prepared.execute(ctx.auth, this.ports, ctx.boundSessionId, {
+            clientName: ctx.clientName ?? ctx.clientInfo?.name,
+            ...(ctx.synthetic ? { synthetic: true } : {}),
+          });
           if (
             typeof rawResult.projectId === 'string'
             && typeof rawResult.sessionId === 'string'
@@ -1262,7 +1267,10 @@ export class McpToolDispatcher {
         if (!this.ports.exports) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });
         }
-        return this.ports.exports.exportRequest(auth, args);
+        return this.ports.exports.exportRequest(auth, args, {
+          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+          ...(ctx.synthetic ? { synthetic: true } : {}),
+        });
       }
 
       case 'openmotion_export_cancel': {
@@ -1270,7 +1278,10 @@ export class McpToolDispatcher {
         if (!this.ports.exports) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });
         }
-        return this.ports.exports.exportCancel(auth, args);
+        return this.ports.exports.exportCancel(auth, args, {
+          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+          ...(ctx.synthetic ? { synthetic: true } : {}),
+        });
       }
 
       case 'openmotion_game_community':

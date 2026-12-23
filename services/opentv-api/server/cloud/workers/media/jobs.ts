@@ -3,7 +3,7 @@ import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { downloadCode } from '../../adapt-errors.ts';
+import { downloadCode, downloadDiagnostic } from '../../adapt-errors.ts';
 import { downloadAdaptSource } from './adapt-source.ts';
 import { projectAssets } from './assets.ts';
 import { claim, finish, publish, type Output } from './db.ts';
@@ -21,15 +21,14 @@ async function prepare<T>(sourceId: string, stage: AdaptStage, signal: AbortSign
   } catch (error) {
     const code = stage === 'download' ? downloadCode(error, signal)
       : stage === 'read' || stage === 'write' || stage === 'publish' ? 'MEDIA_STORAGE_FAILED'
+      : stage === 'frames' && error instanceof Error && error.message === 'VIDEO_RANGE_TOO_LONG' ? 'VIDEO_RANGE_TOO_LONG'
       : error instanceof Error && ['Invalid media', 'Unsupported source video', 'Invalid source range'].includes(error.message)
         ? 'INVALID_MEDIA' : 'MEDIA_PROCESSING_FAILED';
     // The queue source key is generated from the job UUID. Never log arbitrary IDs, URLs or tool output.
     const jobId = /^media-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.exec(sourceId)?.[1];
-    const status = error instanceof Error && 'upstreamStatus' in error ? error.upstreamStatus : undefined;
-    const upstream = stage === 'download' && typeof status === 'number' && Number.isInteger(status) &&
-      status >= 400 && status <= 599 ? { upstreamStatus: status } : {};
-    console.error('[opentv-adapt-media-failed]', { jobId, stage, code, ...upstream });
-    throw new Error(code);
+    const diagnostic = stage === 'download' ? downloadDiagnostic(error) : undefined;
+    console.error('[opentv-adapt-media-failed]', { jobId, stage, code, ...diagnostic });
+    throw new Error(diagnostic?.detail ? code + '|' + diagnostic.detail : code);
   }
 }
 
@@ -96,7 +95,7 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
         const until = Math.min(job.endSec ?? info.duration, info.duration);
         const { sheet, frames } = await stage('frames', async () => {
           if (offset >= until) throw new Error('Invalid source range');
-          return extractFrames(s, file, info, offset, until);
+          return extractFrames(s, file, info, offset, until, job.readVideo);
         });
         if (job.readVideo) {
           for (const [i, { start, end }] of readerWindows(until - offset).entries()) {

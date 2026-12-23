@@ -387,10 +387,12 @@ import {
   beginHttpInFlight,
   elapsedSecondsSince,
   initBrowserStabilitySignals,
+  initMotionExportMetrics,
   isBrowserStabilitySignal,
   isMetricsScrapeAuthorized,
   isSyntheticTraffic,
   normalizeHttpRouteLabel,
+  normalizeMotionExportCancelReason,
   normalizeProductLabel,
   observeDependencyOp,
   recordBrowserStabilitySignal,
@@ -2531,7 +2533,7 @@ export function createMcpDomainPorts(deps: {
     },
 
     exports: {
-      async exportRequest(auth, args) {
+      async exportRequest(auth, args, meta) {
         const projectId = String(args.projectId ?? '');
         if (args.action === 'record_review') {
           const review = (args.review ?? {}) as Record<string, unknown>;
@@ -2545,12 +2547,16 @@ export function createMcpDomainPorts(deps: {
           workId: typeof args.workId === 'string' ? args.workId : undefined,
           exportRoute: 'mcp',
           phase1: true,
+          synthetic: meta?.synthetic === true,
         });
         return started as unknown as Record<string, unknown>;
       },
 
-      async exportCancel(auth, args) {
-        const job = await deps.exports.cancelExport(auth, String(args.jobId ?? ''));
+      async exportCancel(auth, args, meta) {
+        const job = await deps.exports.cancelExport(auth, String(args.jobId ?? ''), {
+          cancelReason: normalizeMotionExportCancelReason(args.cancel_reason ?? args.cancelReason),
+          synthetic: meta?.synthetic === true,
+        });
         return { projectId: args.projectId, job };
       },
     },
@@ -3479,6 +3485,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   });
   cloudLibraryIndexer = assets;
   cloudMotionCatalog = { catalog, runtimeRoot };
+  const stabilitySurface = config.APP_DEPLOYMENT_MODE === 'cloud' ? 'cloud' : 'desktop';
   const exportsService = new ExportService({
     db,
     storage,
@@ -3486,6 +3493,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     presignGetTtlSec: config.S3_PRESIGN_GET_TTL_SEC,
     cloudTracking,
+    surface: stabilitySurface,
     libraryQuota: assets.libraryQuota,
   });
   cloudTrailerServices = {
@@ -4586,6 +4594,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       eventBus,
       rateLimiter: deps.rateLimiter,
       logger,
+      isSynthetic: isTrustedSynthetic,
     }),
   );
   if (deps.pilotSkillBundleStore) app.route('/', createPilotSkillBundleRoute({ config, store: deps.pilotSkillBundleStore, authStore, rateLimiter: deps.rateLimiter }));
@@ -4881,8 +4890,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.json({ ok: true, accepted: acceptedCount > 0, acceptedCount }, 202);
   });
 
-  const stabilitySurface = config.APP_DEPLOYMENT_MODE === 'cloud' ? 'cloud' : 'desktop';
   initBrowserStabilitySignals(config.APP_PRODUCT, stabilitySurface);
+  initMotionExportMetrics(stabilitySurface);
 
   for (const prefix of ['/motion-api', '/cloud-api']) {
     app.post(`${prefix}/tracking/stability-signal`, bodyLimit({
@@ -5482,7 +5491,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
   mountStudioProductRoutes(app, { config, authenticate: authWithWelcome, db });
   app.route('/', createLibraryUsageRoutes({ db, guard: assets.libraryQuota, auth: authWithWelcome }));
-  app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
+  app.route('/motion-api', createExportRoutes({ exportService: exportsService, isSynthetic: isTrustedSynthetic }));
   app.route(
     modelPaths.root,
     createModelRoutes({
@@ -6248,7 +6257,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   }
   app.use('/api/render/*', authWithWelcome);
   app.use('/api/exports/*', authWithWelcome);
-  app.route('/api', createExportRoutes({ exportService: exportsService, exportsOnly: true }));
+  app.route('/api', createExportRoutes({ exportService: exportsService, exportsOnly: true, isSynthetic: isTrustedSynthetic }));
   app.use('/api/media-jobs/*', authWithWelcome);
   app.use('/api/fonts/*', fontsAuthMiddleware);
   app.use('/api/events', authWithWelcome);
@@ -6325,6 +6334,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     studioVersion: VERSION,
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     studioOrigin: appOriginUrl.origin,
+    isSynthetic: (c) => isTrustedSynthetic(c as unknown as Context<AuthEnv>),
+    surface: stabilitySurface,
   };
   const studioApp = createDisklessStudioApp(studioDeps);
   app.route('/', studioApp);

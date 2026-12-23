@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import type { Queryable } from '../db/types.js';
 import { handleShareAuthRequest } from '../share-auth/routes.js';
 import type { ShareAuthService } from '../share-auth/service.js';
+import type { DesignBackendMetrics } from '../observability/metrics.js';
 import { handlePublicShareApiRequest, resolveLegacyShareRedirect } from './public-comments.js';
 
 export interface ShareShellHostDeps {
@@ -15,6 +16,7 @@ export interface ShareShellHostDeps {
   previewPublicOrigin: string;
   distDir?: string;
   now?: () => Date;
+  metrics?: DesignBackendMetrics;
 }
 
 const STATIC_MIME: Record<string, string> = {
@@ -166,6 +168,7 @@ export async function handleShareShellHostRequest(
       previewPublicOrigin: deps.previewPublicOrigin,
       shareShellOrigin: deps.shareShellOrigin,
       ...(deps.now && { now: deps.now }),
+      ...(deps.metrics && { metrics: deps.metrics }),
     })
   ) {
     return;
@@ -185,6 +188,7 @@ export async function handleShareShellHostRequest(
         res.setHeader('Referrer-Policy', 'no-referrer');
         res.setHeader('Location', `/s/${target.publicToken}`);
         res.end();
+        deps.metrics?.recordPublicShareAccess({ surface: 'shell', outcome: 'success', failureCode: 'none' });
         return;
       }
     } catch {
@@ -192,6 +196,7 @@ export async function handleShareShellHostRequest(
     }
     const distDir = resolveShareWebDistDir(deps.distDir);
     await serveSpaIndex(res, distDir, deps.previewPublicOrigin, 404);
+    deps.metrics?.recordPublicShareAccess({ surface: 'shell', outcome: 'not_found', failureCode: 'not_found' });
     return;
   }
 
@@ -230,6 +235,7 @@ export async function handleShareShellHostRequest(
   // Serve SPA shell for `/s/:token` and `/s/*` routes (and root fallback to SPA status screen).
   if (pathname === '/' || pathname.startsWith('/s/')) {
     await serveSpaIndex(res, distDir, deps.previewPublicOrigin, 200);
+    deps.metrics?.recordPublicShareAccess({ surface: 'shell', outcome: 'success', failureCode: 'none' });
     return;
   }
 

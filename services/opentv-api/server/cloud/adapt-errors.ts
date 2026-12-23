@@ -4,9 +4,38 @@ const downloads = new Set([
   'DOWNLOAD_FAILED', 'DOWNLOAD_TIMEOUT', 'VIDEO_RESTRICTED', 'VIDEO_GONE', 'VIDEO_UNSUPPORTED',
   'MEDIA_TOO_LARGE', 'UNSAFE_URL', 'YT_DLP_REQUIRED', 'INVALID_MEDIA',
   'VIDEO_FORMAT_UNAVAILABLE', 'VIDEO_NETWORK_ERROR', 'MEDIA_PROCESSING_FAILED',
+  'VIDEO_LOGIN_REQUIRED', 'VIDEO_RATE_LIMITED',
 ]);
 
-const mediaFailures = new Set(['MEDIA_STORAGE_FAILED', 'MEDIA_PREPARATION_FAILED', 'INCOMPLETE_TIMELINE']);
+const mediaFailures = new Set(['VIDEO_RANGE_TOO_LONG', 'MEDIA_STORAGE_FAILED', 'MEDIA_PREPARATION_FAILED', 'INCOMPLETE_TIMELINE']);
+
+// The error message is the only part BullMQ preserves across worker processes.
+// Keep the old single-code form when no additional evidence is available.
+export function downloadDiagnostic(error: unknown) {
+  if (!(error instanceof Error)) return;
+  const step = 'step' in error ? error.step : undefined;
+  const http = 'upstreamStatus' in error ? error.upstreamStatus : undefined;
+  const bili = 'platformCode' in error ? error.platformCode : undefined;
+  const status = typeof http === 'number' && Number.isInteger(http) && http >= 400 && http <= 599 ? http : undefined;
+  const platform = bili === -352 || bili === -412 ? bili : undefined;
+  if (!step && !status && !platform) return;
+  const detail = 'download/' + (typeof step === 'string' ? step : 'unknown') +
+    (status ? ' HTTP ' + status : '') + (platform ? ' BILI ' + platform : '');
+  return { detail: safeDownloadDetail(detail), ...(status && { upstreamStatus: status }) };
+}
+
+function safeDownloadDetail(detail?: string) {
+  return detail && /^download\/(?:api|page|stream|proxy|resolver|unknown)(?: HTTP [45]\d\d)?(?: BILI -(?:352|412))?$/.test(detail)
+    ? detail : undefined;
+}
+
+export function parseMediaFailure(message: unknown) {
+  if (typeof message !== 'string') return {};
+  const [code, detail, extra] = message.split('|', 3);
+  if (detail === undefined) return { code: adaptErrorCode(code) };
+  if (extra !== undefined || !downloads.has(code) || !safeDownloadDetail(detail)) return {};
+  return { code, detail };
+}
 
 export function downloadCode(error: unknown, signal: AbortSignal) {
   const code = error instanceof Error && 'code' in error ? error.code : undefined;

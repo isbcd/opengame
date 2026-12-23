@@ -33,7 +33,7 @@ import { CloudError } from '../contracts/errors.ts';
 import { BuiltinTemplateGameSource, createGameTemplateRootResolver } from '../services/game-play-service.ts';
 import type { TvInternalTemplateItem } from '../../packages/opentv-contracts/index.ts';
 import { tvActorFromAuth } from './pilot-tv-kernel.ts';
-import type { McpDomainPorts } from './tool-dispatcher.ts';
+import type { McpDomainPorts, McpToolCallMeta } from './tool-dispatcher.ts';
 
 type Args = Record<string, unknown>;
 
@@ -959,7 +959,7 @@ function resolveSubAction(
 export interface PreparedPilotMotionCall {
   readonly write: boolean;
   readonly scopes: readonly PatScope[];
-  execute(auth: AuthContext, ports: McpDomainPorts, boundSessionId?: string): Promise<Args>;
+  execute(auth: AuthContext, ports: McpDomainPorts, boundSessionId?: string, meta?: McpToolCallMeta): Promise<Args>;
 }
 
 /**
@@ -1471,11 +1471,21 @@ export function preparePilotMotionOperation(
           return {
             write: true,
             scopes: ['exports:write'],
-            async execute(auth, ports) {
+            async execute(auth, ports, _boundSessionId, meta) {
               if (!ports.exports) {
                 throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });
               }
-              const res = await ports.exports.exportCancel(auth, { projectId, requestId, jobId: exportArgs.jobId });
+              const res = await ports.exports.exportCancel(
+                auth,
+                {
+                  projectId,
+                  requestId,
+                  jobId: exportArgs.jobId,
+                  ...(exportArgs.cancel_reason !== undefined ? { cancel_reason: exportArgs.cancel_reason } : {}),
+                  ...(exportArgs.cancelReason !== undefined ? { cancelReason: exportArgs.cancelReason } : {}),
+                },
+                meta,
+              );
               return { studio: 'motion', ...res };
             },
           };
@@ -1488,18 +1498,22 @@ export function preparePilotMotionOperation(
         return {
           write: true,
           scopes: subAction === 'record_review' ? ['projects:write'] : ['exports:write'],
-          async execute(auth, ports) {
+          async execute(auth, ports, _boundSessionId, meta) {
             if (!ports.exports) {
               throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });
             }
             return coordinator.enqueue(projectId, async () => {
               try {
-                const res = await ports.exports!.exportRequest(auth, {
-                  ...exportArgs,
-                  action: subAction,
-                  projectId,
-                  ...(resolvedExportRequestId ? { requestId: resolvedExportRequestId } : {}),
-                });
+                const res = await ports.exports!.exportRequest(
+                  auth,
+                  {
+                    ...exportArgs,
+                    action: subAction,
+                    projectId,
+                    ...(resolvedExportRequestId ? { requestId: resolvedExportRequestId } : {}),
+                  },
+                  meta,
+                );
                 return { studio: 'motion', ...res };
               } catch (error) {
                 throw enrichMotionMutationError(error);
