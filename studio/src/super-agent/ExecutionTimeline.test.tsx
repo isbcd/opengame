@@ -1210,7 +1210,7 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     expect(milestones[1].textContent).toContain('Checked media generation job');
 
     const viewBtn = milestones[1].querySelector<HTMLButtonElement>('.om-sa-tool-view-btn')!;
-    expect(viewBtn).toBeTruthy();
+    expect(viewBtn.textContent).toContain('Open editor');
     await act(async () => viewBtn.click());
     expect(onOpenArtifactId).toHaveBeenCalledWith('asset:bgm-1');
   });
