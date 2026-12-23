@@ -1,5 +1,5 @@
-import type { ChatSubmission } from '../../../shared/chat-submission';
-import { useGameSubmission } from '../motion/game/useGameSubmission';
+import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
+import { captureChatSubmission } from '../motion/chatOwner';
 import { chatConflict } from '../utils/chatConflict';
 import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
 import { isDeferredP2Error } from '../motion/p2Deferred';
@@ -372,7 +372,7 @@ export function useScenarioRun({
     return options?.throwOnError ? promise : promise.catch(() => {});
   }, [applyRun]);
 
-  const captureSubmission = useGameSubmission();
+  const lastGeneration = useRef<{ key: string; submission?: ChatSubmission } | null>(null);
   const mutate = useCallback(
     async <T = { run: ScenarioRun }>(
       intent: string,
@@ -380,7 +380,14 @@ export function useScenarioRun({
       args: Record<string, unknown> = {},
     ): Promise<T> => {
       // All three generation actions enter here synchronously, before any draft creation.
-      const submission = command === 'generate' ? captureSubmission(`${scenarioId}:${runRef.current?.id}:${intent}`) : undefined;
+      let submission: ChatSubmission | undefined;
+      if (command === 'generate') {
+        const key = `${scenarioId}:${runRef.current?.id}:${intent}`;
+        const prior = lastGeneration.current;
+        submission = prior?.key === key && prior.submission?.retry
+          ? manualSubmission(prior.submission) : captureChatSubmission();
+        lastGeneration.current = { key, submission };
+      }
       const scope = submission && captureChatResponseScope(submission);
       beginBusy(intent);
       try {
@@ -446,7 +453,7 @@ export function useScenarioRun({
         endBusy(intent);
       }
     },
-    [applyRun, beginBusy, captureSubmission, endBusy, ensureRun, scenarioId],
+    [applyRun, beginBusy, endBusy, ensureRun, scenarioId],
   );
 
   const pendingJobs = useMemo(() => countPendingJobs(run), [run]);

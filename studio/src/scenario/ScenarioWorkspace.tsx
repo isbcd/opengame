@@ -58,7 +58,7 @@ import { ScenarioStepper } from './ScenarioStepper';
 import type { BriefSaveRef, ScenarioWorkspaceProps, StepOutputPanelMeta, StepProps } from './stepContract';
 import { resolveStepPrompt } from './StepExportMenu';
 import { StepRouter } from './steps/StepRouter';
-import { isScenarioConflictError } from './steps/stepUtils';
+import { isScenarioConflictError, reportGenerationError } from './steps/stepUtils';
 import { useScenarioBundleExport } from './useScenarioBundleExport';
 import { countStepPendingJobs, emptyStepState, useScenarioRun } from './useScenarioRun';
 import {
@@ -677,10 +677,7 @@ export function ScenarioWorkspace({
         });
         toast.showToast(t('Generation started'), 'info', 'feedback');
       } catch (err) {
-        if (err instanceof AcceptedChatOutsideScope) return;
-        if (!isScenarioConflictError(err)) {
-          toast.showToast(err instanceof Error ? err.message : t('Could not retry generation'), 'error', 'feedback');
-        }
+        reportGenerationError(err, t, toast);
       }
     },
     [mutate, t, toast],

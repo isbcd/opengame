@@ -1,4 +1,3 @@
-import { AcceptedChatOutsideScope } from '../../utils/chatResponseScope';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useImperativeHandle, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { assetDownloadUrl, assetMediaUrl, assetUploadAccept, type AssetReference, type LibraryAsset } from '../../../../shared/asset-library';
@@ -23,7 +22,6 @@ import { DurationControl } from '../../motion/GenerationParameters';
 import { providerDisplayName } from '../../motion/imageMenuModels';
 import { ConcurrencyQueueUpgradeBar } from '../../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
-import { ScenarioApiError } from '../scenarioClient';
 import type { StepProps } from '../stepContract';
 import { BindingSlot } from './BindingSlot';
 import { MotionPanel } from './MotionPanel';
@@ -35,6 +33,7 @@ import {
   isScenarioConflictError,
   jobStateLabel,
   pickDefaultScenarioModelId,
+  reportGenerationError,
   selectScenarioModels,
   triggerUrlDownload,
 } from './stepUtils';
@@ -310,13 +309,7 @@ export function MediaStep(props: StepProps) {
       });
       toast.showToast(t('Generation started'), 'info', 'feedback');
     } catch (error) {
-      if (error instanceof AcceptedChatOutsideScope) return;
-      if (error instanceof ScenarioApiError && error.code === 'PROVIDER_UNAVAILABLE') {
-        setProviderUnavailable(true);
-        toast.showToast(t('No configured model provider is available for this step.'), 'error', 'feedback');
-      } else if (!isScenarioConflictError(error)) {
-        toast.showToast(extractErrorMessage(error, t('Generation failed to start.')), 'error', 'feedback');
-      }
+      reportGenerationError(error, t, toast, setProviderUnavailable);
     } finally {
       setGenerating(false);
     }

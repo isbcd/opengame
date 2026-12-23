@@ -1,3 +1,6 @@
+import type { Translate } from '../../i18n/I18n';
+import { AcceptedChatOutsideScope } from '../../utils/chatResponseScope';
+import type { StepProps } from '../stepContract';
 import { isModelRunnableOnProvider, type Modality, type Model } from '../../../../shared/gateway';
 import {
   scenarioAgentPrompt,
@@ -90,6 +93,22 @@ export function jobStateLabel(state: NonNullable<StepIteration['job']>['state'])
 
 export function isScenarioConflictError(error: unknown): boolean {
   return error instanceof ScenarioApiError && error.code === 'SCENARIO_CONFLICT';
+}
+
+export function reportGenerationError(
+  error: unknown,
+  t: Translate,
+  toast: StepProps['toast'],
+  setProviderUnavailable?: (value: boolean) => void,
+) {
+  if (error instanceof AcceptedChatOutsideScope || isScenarioConflictError(error)) return;
+  if (setProviderUnavailable && error instanceof ScenarioApiError && error.code === 'PROVIDER_UNAVAILABLE') {
+    setProviderUnavailable(true);
+    toast.showToast(t('No configured model provider is available for this step.'), 'error', 'feedback');
+    return;
+  }
+  const fallback = setProviderUnavailable ? t('Generation failed to start.') : t('Could not retry generation');
+  toast.showToast(extractErrorMessage(error, fallback), 'error', 'feedback');
 }
 
 export function parsePriceNumber(raw: unknown): number | null {

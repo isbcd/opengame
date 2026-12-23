@@ -3,7 +3,9 @@ import { act } from 'react';
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { resetAccountSummaryCacheForTest } from '../motion/AccountSettings';
 import { chatHydration, hydrationCases } from '../motion/chatHydrationTestHarness';
-import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { bindChatAccount } from '../motion/chatOwner';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { ScenarioWorkspace } from './ScenarioWorkspace';
 import { clearScenarioListCache } from './scenarioClient';
 import { makeBaseRun, mountStep, setFieldValue } from './steps/stepTestHelpers';
@@ -25,10 +27,11 @@ beforeEach(() => {
 afterEach(() => {
   setCachedCloudDisklessMode(null);
   resetAccountSummaryCacheForTest();
+  setPrivateSwrIdentity(null);
   vi.restoreAllMocks();
 });
 
-const entries = ['media', 'quick', 'history'] as const;
+const entries = ['media', 'quick', 'history', 'output'] as const;
 type Entry = typeof entries[number];
 
 async function openGeneration(entry: Entry, draft = false) {
@@ -42,21 +45,25 @@ async function openGeneration(entry: Entry, draft = false) {
   onTestFinished(mounted.unmount);
   const button = (name: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === name)!;
   if (entry !== 'media') {
-    const tool = entry === 'quick' ? 'agent' : 'history';
+    const tool = entry === 'quick' ? 'agent' : entry;
     await act(async () => document.querySelector<HTMLButtonElement>(`[data-card-tool="${tool}"]`)!.click());
   }
   if (entry === 'quick') await act(async () => button('Generate media').click());
-  if (entry !== 'history') {
+  if (entry === 'quick' || entry === 'media') {
     const field = document.querySelector<HTMLTextAreaElement>(entry === 'quick' ? '#quick-gen-prompt-brief' : '#media-prompt-product-images')!;
     await act(async () => setFieldValue(field, 'Tote photo'));
   }
-  const submit = entry === 'history' ? document.querySelector<HTMLButtonElement>('.om-scenario-iter-error button')! : button('Generate');
+  const submit = entry === 'history' || entry === 'output' ? button('Retry') : button('Generate');
   expect(submit.disabled).toBe(false);
-  return () => act(async () => submit.click());
+  return (afterClick?: () => void) => act(async () => {
+    submit.click();
+    afterClick?.();
+  });
 }
 
 const run = makeBaseRun('black-friday', {
   steps: { 'product-images': {
+    activeIterationId: 'failed',
     iterations: [{ id: 'failed', number: 1, createdAt: 1, inputs: [], outputs: [], source: 'generated', prompt: 'Tote photo',
       job: { jobId: 'job', state: 'failed', modality: 'image', model: 'fal:flux' } }],
   } },
@@ -74,8 +81,12 @@ function serve(read: () => Promise<Response>, write: (command: string, init: Req
 for (const entry of entries) {
   it.each(hydrationCases)(entry + ' generation during $stage hydration ($change)', async testCase => {
     const hydration = chatHydration(testCase);
-    const write = vi.fn((_command: string, init: RequestInit) => hydration.post(init, () =>
-      Response.json({ run: { ...run, revision: 2, steps: { ...run.steps, [entry === 'quick' ? 'brief' : 'product-images']: { ...run.steps['product-images'], iterations: [] } } } })));
+    const next = structuredClone(run);
+    const step = next.steps[entry === 'quick' ? 'brief' : 'product-images'];
+    const previousCount = step.iterations.length;
+    next.revision++;
+    step.iterations.push({ ...run.steps['product-images'].iterations[0], id: 'accepted', number: previousCount + 1 });
+    const write = vi.fn((_command: string, init: RequestInit) => hydration.post(init, () => Response.json({ run: next })));
     serve(hydration.read, write);
     const click = await openGeneration(entry);
     await click();
@@ -84,7 +95,8 @@ for (const entry of entries) {
     expect(write).toHaveBeenCalledOnce();
     expect(document.body.textContent).not.toContain('The active workspace changed.');
     expect(document.body.textContent?.includes('Generation started')).toBe(testCase.change === 'same');
-    if (entry !== 'quick') expect(document.querySelector('[data-card-tool="history"] .om-scenario-card-tool-count') === null).toBe(testCase.change === 'same');
+    const versions = document.querySelector('[data-card-tool="history"] .om-scenario-card-tool-count');
+    expect(Number(versions?.textContent ?? 0)).toBe(previousCount + Number(testCase.change === 'same'));
     if (hydration.rejected) {
       expect(document.body.textContent).toContain(testCase.change === 'user' ? 'signed in as Second' : 'Your workspace changed');
     }
@@ -155,4 +167,58 @@ it('does not publish a late success after switching away and back', async () => 
   expect(hydration.read).toHaveBeenCalledOnce();
   await hydration.finish({ switchBack: true });
   expect(document.body.textContent).not.toMatch(/Generation started|active workspace changed|failed to start/);
+});
+
+function publish(userId: string, workspaceId = 'shared') {
+  bindChatAccount({ userId, state: 'signed-in', consoleUrl: '', activeWorkspace: {
+    id: workspaceId, slug: workspaceId, name: workspaceId, role: 'owner',
+  } });
+  setPrivateSwrIdentity({ userId, workspaceId });
+}
+
+it.each(['user', 'workspace'])('captures the click before ensureRun yields to a %s change', async change => {
+  publish('first');
+  const write = vi.fn(async () => Response.json({
+    code: change === 'user' ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH',
+    current: { user: 'second', workspace: 'next', label: 'Second' },
+  }, { status: 409 }));
+  const headers: Headers[] = [];
+  serve(vi.fn(), async (_, init) => {
+    headers.push(new Headers(init.headers));
+    return write();
+  });
+  const click = await openGeneration('media');
+  await click(() => change === 'user' ? publish('second') : publish('first', 'next'));
+  expect(write).toHaveBeenCalledOnce();
+  expect(headers[0].get('x-studio-draft-user-id')).toBe('first');
+  expect(headers[0].get('x-studio-draft-workspace-id')).toBe('shared');
+  expect(document.body.textContent).toContain(change === 'user' ? 'signed in as Second' : 'Your workspace changed');
+});
+
+it.each(['renewal', 'sign-out', 'guest', 'local'])('handles %s while generating', async change => {
+  if (change === 'guest') setCloudAuthHint('guest');
+  else if (change === 'local') setCachedCloudDisklessMode(false);
+  else publish('first');
+  const response = Promise.withResolvers<Response>();
+  const headers: Headers[] = [];
+  serve(vi.fn(), async (_, init) => {
+    headers.push(new Headers(init.headers));
+    return response.promise;
+  });
+  const click = await openGeneration('media');
+  await click(() => {
+    if (change === 'guest') publish('first');
+  });
+  expect(headers).toHaveLength(1);
+  expect(headers[0].get('x-studio-draft-user-id')).toBe(change === 'local' ? null : 'first');
+  await act(async () => {
+    if (change === 'sign-out') {
+      bindChatAccount(null);
+      setPrivateSwrIdentity(null);
+    }
+    if (change === 'renewal' || change === 'sign-out') publish('first');
+    response.resolve(Response.json({ run }));
+  });
+  expect(document.body.textContent).not.toContain('The active workspace changed.');
+  expect(document.body.textContent?.includes('Generation started')).toBe(change !== 'sign-out');
 });

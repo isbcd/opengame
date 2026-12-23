@@ -1,4 +1,3 @@
-import { AcceptedChatOutsideScope } from '../../utils/chatResponseScope';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -14,17 +13,15 @@ import { RemixIcon } from '../../icons/RemixIcons';
 import { providerDisplayName } from '../../motion/imageMenuModels';
 import { useIntegrationInfo } from '../../motion/useIntegrationInfo';
 import { useMediaCatalog } from '../../motion/useMediaCatalog';
-import { ScenarioApiError } from '../scenarioClient';
 import type { StepProps } from '../stepContract';
 import { countStepPendingJobs } from '../useScenarioRun';
 import {
   briefStringValue,
   buildStepAgentPrompt,
   copyText,
-  extractErrorMessage,
-  isScenarioConflictError,
   jobStateLabel,
   pickDefaultScenarioModelId,
+  reportGenerationError,
   poolKindIcon,
   selectScenarioModels,
 } from './stepUtils';
@@ -293,13 +290,7 @@ export function StepCapabilityBar({
         'feedback',
       );
     } catch (error) {
-      if (error instanceof AcceptedChatOutsideScope) return;
-      if (error instanceof ScenarioApiError && error.code === 'PROVIDER_UNAVAILABLE') {
-        setProviderUnavailable(true);
-        toast.showToast(t('No configured model provider is available for this step.'), 'error', 'feedback');
-      } else if (!isScenarioConflictError(error)) {
-        toast.showToast(extractErrorMessage(error, t('Generation failed to start.')), 'error', 'feedback');
-      }
+      reportGenerationError(error, t, toast, setProviderUnavailable);
     } finally {
       setGenerating(false);
     }
