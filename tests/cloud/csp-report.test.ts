@@ -57,7 +57,7 @@ describe('Studio CSP reports', () => {
     assert.equal((await report({ 'csp-report': { huge: 'x'.repeat(40_000) } })).status, 413);
     for (let i = 0; i < 3; i++) assert.equal((await report(Array(20).fill(entry), 'application/reports+json')).status, 204);
     assert.equal((await report([entry], 'application/reports+json')).status, 429);
-    assert.equal(entries.length, 60);
+    assert.equal(entries.length, 61);
   });
 });
 
@@ -159,4 +159,38 @@ it('propagates a matching reset from a downstream dependency', async t => {
   });
   assert.equal((await report({})).status, 500);
   assert.deepEqual(errors, [reset]);
+});
+
+for (const framing of ['chunked', 'fixed-length']) {
+  it(`returns 413 for an oversized ${framing} report under the API error handler`, async () => {
+    const { router, logger, entries } = fixture();
+    router.onError((error, c) => {
+      logger.error('Unhandled API error', { error });
+      return c.body(null, 500);
+    });
+    const headers = new Headers({ 'content-type': 'application/csp-report' });
+    for (const size of [32768, 32769]) {
+      if (framing === 'fixed-length') headers.set('content-length', String(size));
+      else headers.set('transfer-encoding', 'chunked');
+      const body = '{"private":"sample"}'.padEnd(size);
+      const response = await router.request('/', { method: 'POST', headers, body });
+      assert.equal(response.status, size === 32768 ? 204 : 413);
+    }
+    assert.deepEqual(entries.map(entry => entry.level), ['warn']);
+    assert.doesNotMatch(JSON.stringify(entries), /private|sample/);
+  });
+}
+
+it('keeps expected script reports out of both real violation budgets', async () => {
+  const { report, entries } = fixture();
+  const expected = { 'csp-report': {
+    'effective-directive': 'script-src', 'blocked-uri': 'https://static.cloudflareinsights.com/beacon.min.js',
+  } };
+  for (let i = 0; i < 120; i++) assert.equal((await report(expected)).status, 204);
+  assert.equal((await report(expected)).status, 429);
+  assert.deepEqual(entries, []);
+  assert.equal((await report({ 'csp-report': {
+    'effective-directive': 'script-src', 'blocked-uri': 'https://other.example.test',
+  } })).status, 204);
+  assert.equal(entries.length, 1);
 });
