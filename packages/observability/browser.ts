@@ -1,5 +1,6 @@
 import type * as SentryTypes from '@sentry/react';
 import { AUTH_REQUEST, authSurfaceMounted, canShowAuthForm, protectAuthFetch } from './auth-privacy.ts';
+import { cleanBrowserEnvelope, cleanRequestUrls, excludedSpan } from './browser-urls.ts';
 import { createPageBundleFilter, PAGE_BUNDLE } from './page-bundles.ts';
 import type { ErrorInfo } from 'react';
 import { sentryPlugin, type SentryBrowserSdkLike as LensSentrySdkLike } from '@powerformer/lens/plugins/sentry';
@@ -300,9 +301,18 @@ function initializeSdkInstance(
         const prevBeforeSendTransaction = initOptions.beforeSendTransaction;
         renderCrashClient = sdk.init({
           ...initOptions,
+          dataCollection: { ...initOptions.dataCollection, urlQueryParams: false },
+          beforeSendSpan(span) {
+            const accepted = initOptions.beforeSendSpan ? initOptions.beforeSendSpan(span) : span;
+            if (!accepted) {
+              Object.assign(span, { [excludedSpan]: true });
+              return accepted;
+            }
+            return cleanRequestUrls(accepted);
+          },
           beforeBreadcrumb(crumb, hint) {
             if (authSurfaceMounted()) return null;
-            return initOptions.beforeBreadcrumb ? initOptions.beforeBreadcrumb(crumb, hint) : crumb;
+            return cleanRequestUrls(initOptions.beforeBreadcrumb ? initOptions.beforeBreadcrumb(crumb, hint) : crumb);
           },
           beforeSend(event, hint) {
             // Discard duplicates before Lens charges its shared session quota.
@@ -321,6 +331,7 @@ function initializeSdkInstance(
               : event;
           },
         });
+        renderCrashClient?.on?.('beforeEnvelope', cleanBrowserEnvelope);
         return renderCrashClient;
       },
     };

@@ -23,6 +23,12 @@ const requests = [];
 const trackingPath = apiUrl('tracking');
 const authPath = new URL('https://id.example.test/api/auth/').pathname;
 const catalogPath = new URL('https://app.example.test/api/catalog').pathname;
+const checks = [200, 400].map(status => {
+  const path = new URL('api/catalog/' + status, 'https://app.example.test').pathname;
+  const params = new URLSearchParams(['code', 'state', 'signature', 'X-Amz-Signature', 'preview_token', 'access_token', 'token']
+    .map((key, index) => [key, 'fixtureQuery' + status + 'Field' + index]));
+  return { path, status, url: path + '?next=/auth/session&' + params, markers: [...params.values()] };
+});
 let register = false;
 const sink = createServer(async (request, response) => {
   let body = '';
@@ -49,6 +55,8 @@ const server = createServer(async (request, response) => {
       <div id="root"></div><button id="outside">Public control</button><script type="module" src="/${entry}"></script>`);
   }
   response.setHeader('Content-Type', 'application/json');
+  const check = checks.find(item => item.url === url);
+  if (check) return response.writeHead(check.status).end('{}');
   if (url === trackingPath) return response.end(JSON.stringify({
     enabled: true, posthogEnabled: true, tracert: { spmA: 42, environment: 'test', endpoint: '/t/events' },
   }));
@@ -110,13 +118,25 @@ try {
         await submit.click();
         if (register) await ready;
         else await page.getByRole('alert').waitFor();
-        await page.evaluate(async () => (await window.finishCaptureTest)());
+        await page.evaluate(async urls => (await window.finishCaptureTest)(urls), checks.map(item => item.url));
         // The auth root in a query must keep ordinary correlation, even with no trailing slash.
         const catalogReturn = catalogPath + '?next=/auth';
+        await page.goto('about:blank');
         await page.close();
         assert.ok(requests.some(r => r.url === catalogReturn && correlated(r)));
         const auth = requests.filter(r => r.url.startsWith(authPath) || r.url === '/auth/session');
-        const other = requests.filter(r => !auth.includes(r));
+        const other = requests.filter(r => !auth.includes(r) && !checks.some(item => item.url === r.url));
+        const envelopes = other.filter(r => r.url.includes('/envelope/'));
+        const spans = envelopes.flatMap(r => r.body.split('\n').filter(Boolean)
+          .flatMap(line => JSON.parse(line).items ?? []));
+        for (const { url, markers, path } of checks) {
+          assert.ok(requests.some(r => r.url === url && correlated(r)));
+          const span = spans.find(item => item.attributes?.['url.full']?.value?.includes(path));
+          assert.ok(span, 'Missing request span for ' + path);
+          assert.deepEqual(markers.map(value => JSON.stringify(envelopes).includes(value)), markers.map(() => false));
+          assert.equal(span.attributes['url.query'], undefined);
+          assert.equal(span.attributes['url.full'].value, path);
+        }
         const sent = JSON.stringify(other);
         assert.ok(auth.some(r => r.body.includes(password)) && auth.some(r => r.body.includes(email)));
         assert.equal(auth.some(r => r.body.includes(otp)), register);

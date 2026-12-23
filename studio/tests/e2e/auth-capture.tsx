@@ -41,7 +41,7 @@ async function mount() {
       complete: input => submit(fetcher, 'email-flow/complete', input),
       password: input => submit(fetcher, 'sign-in/email', input),
     }} />);
-  return async () => {
+  return async (checks: string[]) => {
     await fetcher(new Request(new URL('api/auth/get-session', location.origin)));
     addObservabilityBreadcrumb({ category: 'fixture', message: 'privateBreadcrumb' });
     captureBrowserException(new Error('privateError'));
@@ -49,6 +49,11 @@ async function mount() {
     document.getElementById('outside')!.click();
     await fetcher(new URL('api/catalog', location.origin));
     await fetcher(new URL('api/catalog?next=/auth', location.origin));
+    const { startSpan } = await import('@sentry/react');
+    await startSpan({ name: 'catalog checks', op: 'test' }, async () => {
+      for (const path of checks) await (await fetcher(new URL(path, location.origin))).text();
+    });
+    await new Promise(resolve => setTimeout(resolve, 1100));
     await trackMotion('ui_click', { page_name: 'home', area: 'workspace', element: 'new_creation' });
     captureBrowserException(new Error('outside-form-check'));
     await Promise.all([flushMotionTracking(), flushBrowserObservability()]);
