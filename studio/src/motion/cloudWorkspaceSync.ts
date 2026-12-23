@@ -45,12 +45,17 @@ function uniqueWorkspace(directory: CloudWorkspaceSummary[], selection: CloudSel
   }
 }
 
+class WorkspaceConflict extends Error {}
+
 async function request<T>(url: string, signal: AbortSignal, body?: object): Promise<T> {
   const response = await browserRequest(url, {
     ...(body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
       : { method: 'GET' }),
     credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store', signal,
   });
+  if (body && response.status === 409 && (await response.json()).code === 'WORKSPACE_CHANGED') {
+    throw new WorkspaceConflict();
+  }
   if (response.status !== 200 || !response.headers.get('content-type')?.startsWith('application/json')) {
     throw new Error('Workspace refresh unavailable');
   }
@@ -178,6 +183,7 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
       preflight = false;
       storage.setItem(WORKSPACE_TRANSITION, 'pending:' + id);
       let switched = false;
+      let conflict = false;
       try {
         const result = await request<{ ok: boolean; activeWorkspaceId: string }>(
           apiUrl('account/workspaces/sync'), read, { userId, appUserId, workspaceId, activeWorkspaceId,
@@ -187,9 +193,14 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
           const after = await request<CloudSelection>(hostAccountPaths.currentWorkspace, read);
           if (after.activeWorkspaceVersion > selection.activeWorkspaceVersion) revision++;
         }
+      } catch (error) {
+        if (!(error instanceof WorkspaceConflict)) throw error;
+        // Even an unchanged workspace ID can have a newer revision. Re-read the
+        // session and current selection before deciding whether another write is needed.
+        conflict = true;
       } finally {
-        storage.setItem(WORKSPACE_TRANSITION, switched ? id : id + ':' + failure);
-        if (start === revision || signingOut) reload();
+        storage.setItem(WORKSPACE_TRANSITION, switched || conflict ? id : id + ':' + failure);
+        if (!conflict && (start === revision || signingOut)) reload();
       }
       return;
     }

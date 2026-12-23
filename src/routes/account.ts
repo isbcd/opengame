@@ -159,11 +159,10 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
         body, auth, deps.authStore, deps.amrIdentity, deps.cache,
       );
       if (!member || c.req.raw.signal.aborted) return c.json({ ok: false }, 409);
-      if (!await deps.authStore.updateSessionWorkspace(
-        auth.sessionId, member.workspace.id, expected,
-      )) return c.json({ ok: false }, 409);
+      const updated = await deps.authStore.updateSessionWorkspace(auth.sessionId, member.workspace.id, expected);
       // Pilot resolves the workspace from the active DB membership on each request.
       if (deps.cache) await invalidateWorkspaceSession(deps.cache, tokenHash);
+      if (!updated) return c.json({ ok: false, code: 'WORKSPACE_CHANGED' }, 409);
       return c.json({ ok: true, activeWorkspaceId: member.workspace.id });
     } catch {
       return c.json({ ok: false }, 503);

@@ -237,3 +237,19 @@ it('recovers an unchanged owner after a failed sync even when a draft appeared',
   expect(editor.value).toBe('Private draft');
   expect(reload).not.toHaveBeenCalled();
 });
+
+it('rechecks after a concurrent selection wins the revision even if the original workspace is still active', async () => {
+  respond(session, selection);
+  requests.mockResolvedValueOnce(Response.json({ code: 'WORKSPACE_CHANGED' }, { status: 409 }));
+  notify();
+  await settle();
+  expect(blocked()).toBe(true);
+  expect(reload).not.toHaveBeenCalled();
+  respond(session, selection, { ok: true, activeWorkspaceId: team.id }, selection);
+  await vi.advanceTimersByTimeAsync(500);
+  expect(requests.mock.calls.slice(3, 6).map(([url]) => url)).toEqual([
+    '/auth/me', hostAccountPaths.currentWorkspace, apiUrl('account/workspaces/sync'),
+  ]);
+  expect(reload).toHaveBeenCalledOnce();
+  expect(blocked()).toBe(true);
+});
