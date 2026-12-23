@@ -1,5 +1,7 @@
 import { CARRY_STUDIO_DRAFTS_KEY, STUDIO_DRAFT_OWNER_KEY as ownerKey } from '../../../shared/draft-carry';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+import { isKnownCloudGuest } from '../utils/cloudRuntime';
+import { privateSessionEnabled, readPrivateView } from './privateSession';
 import { PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION } from './privateAccountStorage';
 import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
 
@@ -40,8 +42,25 @@ function discardSession(storage: Storage) {
   removeStoredValue(storage, ownerKey);
 }
 
+export function studioDraftStorageReady(): boolean {
+  if (!privateSessionEnabled() || getPrivateSwrIdentity() || readPrivateView().guest) return true;
+  // Guest pages can skip the summary. Only allow a new or explicitly guest-bound
+  // draft there, never rebind an unread private draft based on a page hint.
+  if (!isKnownCloudGuest()) return false;
+  try {
+    const storage = safeSessionStorage();
+    const owner = storage?.getItem(ownerKey);
+    return !owner ? !storage?.getItem(STUDIO_DRAFTS_STORAGE_KEY)
+      : owner === JSON.stringify([null, null, safeLocalStorage()?.getItem(STUDIO_LOGOUT_REVISION)]);
+  } catch {
+    // fail-open: allow the editor to work in memory without access to unverified storage.
+    return false;
+  }
+}
+
 /** Also check ownership on cold loads, when the previous document missed storage events. */
 export function studioSessionStorage(): Storage | null {
+  if (!studioDraftStorageReady()) return null;
   const storage = safeSessionStorage();
   if (!storage) return null;
   const shared = safeLocalStorage();

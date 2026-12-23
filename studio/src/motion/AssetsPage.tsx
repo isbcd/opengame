@@ -59,7 +59,8 @@ import { workspacePageHref } from './workspacePageRouting';
 import { AssetsGuestEmptyState } from './EntitlementTouchpointCards';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
-import { clearGuestStudioAutoSubmit, clearPersistedStudioDraft, readPersistedStudioDrafts } from './authRecoveryStore';
+import { useCreationDraft } from './useCreationDraft';
+import { clearGuestStudioAutoSubmit, clearPersistedStudioDraft } from './authRecoveryStore';
 import { openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import '../../../packages/design-system/studio/mcp.css';
 import '../../../packages/design-system/studio/media-detail.css';
@@ -84,22 +85,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const hostedGuest = cloudWeb && (studio?.guestPreview || knownCloudGuest || account?.state === 'signed-out');
   const gameStudioEnabled = useCloudFeatureEnabled('gameStudio');
   const initialHistory = cloudWeb ? undefined : peekCachedAssetHistory();
-  const initialLibraryDraft = !studio && cloudWeb ? readPersistedStudioDrafts<AssetDraft>()['assets/create'] : undefined;
-  const [kind, setKind] = useState<AssetKind>(studio?.destination.scene.modality ?? 'all'), [revision, setRevision] = useState(0), [creating, setCreating] = useState(() => Boolean((studio && !studio.openCreate) || initialLibraryDraft)), [picking, setPicking] = useState(false), [pickerMulti, setPickerMulti] = useState(false), [pickerRole, setPickerRole] = useState<AssetReferenceRole | undefined>(undefined), [uploading, setUploading] = useState(false), [selected, setSelected] = useState<LibraryAsset>(), [versionId, setVersionId] = useState(''), [jobs, setJobs] = useState<GenerationJob[]>(() => initialHistory?.jobs ?? []), [sessionJobIds, setSessionJobIds] = useState<string[]>([]), [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set());
-  const [draft, setDraft] = useState<AssetDraft>(() => studio?.initialDraft ?? initialLibraryDraft ?? { modality: studio?.destination.scene.modality ?? 'image', prompt: '', references: [] });
-  const libraryDraftUntouchedRef = useRef(true);
-  libraryDraftUntouchedRef.current = !creating && !draft.prompt.trim() && draft.references.length === 0 && !draft.target && !draft.parameters && !(draft.batchCount && draft.batchCount > 1);
-  const restoredLibraryDraftRef = useRef(Boolean(initialLibraryDraft));
-  useEffect(() => {
-    if (studio || !cloudWeb || restoredLibraryDraftRef.current) return;
-    restoredLibraryDraftRef.current = true;
-    if (!libraryDraftUntouchedRef.current) return;
-    const persisted = readPersistedStudioDrafts<AssetDraft>()['assets/create'];
-    if (!persisted) return;
-    setDraft(persisted);
-    setCreating(true);
-  }, [studio, cloudWeb]);
-  const [draftKeyState, setDraftKeyState] = useState(studio?.draftKey);
+  const { draft, setDraft, creating, setCreating, draftKeyState, canRemember, verified } = useCreationDraft(studio, cloudWeb);
+  const [kind, setKind] = useState<AssetKind>(studio?.destination.scene.modality ?? 'all'), [revision, setRevision] = useState(0), [picking, setPicking] = useState(false), [pickerMulti, setPickerMulti] = useState(false), [pickerRole, setPickerRole] = useState<AssetReferenceRole | undefined>(undefined), [uploading, setUploading] = useState(false), [selected, setSelected] = useState<LibraryAsset>(), [versionId, setVersionId] = useState(''), [jobs, setJobs] = useState<GenerationJob[]>(() => initialHistory?.jobs ?? []), [sessionJobIds, setSessionJobIds] = useState<string[]>([]), [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set());
   const layout = studio && sceneLayout(studio.destination.scene);
   const [studioTab, setStudioTab] = useState<StudioRouteTab | undefined>(() => studio?.initialTab ?? undefined);
   const [communityHub, setCommunityHub] = useState<MediaShowcaseHubId | null>(() => studio?.communityHub ?? null);
@@ -119,8 +106,6 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const nextPropHub = studio?.communityHub ?? null;
   const nextPropArrival = studio?.communityHubArrival ?? 0;
   if (studio?.draftKey && studio.draftKey !== draftKeyState) {
-    setDraftKeyState(studio.draftKey);
-    setDraft(studio.initialDraft ?? { modality: studio.destination.scene.modality, prompt: '', references: [] });
     if (studio.destination.scene.modality !== 'audio') {
       prevPropsRouteRef.current = { tab: nextPropTab, hub: nextPropHub };
       lastBannerArrivalRef.current = nextPropArrival;
@@ -158,9 +143,9 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (studioForm && !studioForm.openCreate && (!studioForm.draftKey || studioForm.draftKey === draftKeyState) && !draft.target && draft.modality === studioForm.destination.scene.modality) {
       if (active && draft.prompt !== lastStudioDraft.current.prompt) clearStudioRemixParams();
       lastStudioDraft.current = draft;
-      studioForm.remember(draft);
+      if (canRemember) studioForm.remember(draft, { persist: verified });
     }
-  }, [active, studioForm, draft, draftKeyState]);
+  }, [active, studioForm, draft, draftKeyState, canRemember, verified]);
   const selectionRequest = useRef(0);
   const selectedAsset = useRef<LibraryAsset | undefined>(undefined), assetReadRequest = useRef(0);
   const pendingWrites = useRef(new Set<string>()), [updatingAssets, setUpdatingAssets] = useState<Set<string>>(new Set());
@@ -193,7 +178,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       setVersionId('');
       setCreating(false);
     }
-  }, [studio, requestedTab, gameStudioEnabled]);
+  }, [studio, requestedTab, gameStudioEnabled, setCreating]);
   const myGames = useMyGames(active && !studio && gameStudioEnabled);
   // One page view each time the library is shown; the page stays mounted while hidden. Inside a Design, Cinema or
   // Sound Studio the same page is that Studio's form, so it reports the Studio and scene instead of the library.
@@ -299,7 +284,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       setDraft(current => ({ ...current, model: matchedModelId, parameters: undefined }));
       studio.chooseModel(matchedModelId, true);
     }
-  }, [hasCommunity, communityView, communityHub, studio, cloudWeb, draft.model, draft.preferredModel, matchHubModelId]);
+  }, [hasCommunity, communityView, communityHub, studio, cloudWeb, draft.model, draft.preferredModel, matchHubModelId, setDraft]);
   useUnavailableHubModelFallback({ active, studio, draft, setDraft, pendingBannerHubRef, bannerArrivalHandledRef });
   useLayoutEffect(() => {
     if (selected || !gallery.current || !browser.data || !galleryScroll.current) return;
@@ -323,7 +308,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     setSelectingTask(false); setSelected(undefined); setVersionId(''); setCreating(scoped && !studio?.openCreate);
     setPromptAppliedToken(0);
     if (scoped) { setMode('direct'); setDraft(lastStudioDraft.current); setTaskIds({}); }
-  }, [scoped, Boolean(studio?.openCreate)]);
+  }, [scoped, studio?.openCreate, setCreating, setDraft]);
   const closePreview = useCallback(() => {
     clearPreview();
     onAssetRoute?.(null, null);
@@ -331,7 +316,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const selectVersion = useCallback((asset: LibraryAsset, id: string) => {
     selectionRequest.current++; assetReadRequest.current++; selectedAsset.current = asset;
     setSelectingTask(false); setSelected(asset); setVersionId(id); setCreating(false); setPromptAppliedToken(0);
-  }, []);
+  }, [setCreating]);
   const open = useCallback((asset: LibraryAsset, id = asset.currentVersionId) => {
     if (gallery.current && browser.data) galleryScroll.current = { top: gallery.current.scrollTop, key: browser.data.key };
     selectVersion(asset, id);

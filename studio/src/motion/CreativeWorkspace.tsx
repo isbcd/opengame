@@ -37,6 +37,7 @@ export type StudioCreation = {
   destination: StudioDestination;
   catalog: StudioMediaCatalog;
   initialDraft?: AssetDraft;
+  initialDraftIsTemplate?: boolean;
   draftKey?: string;
   initialTab?: StudioRouteTab | null;
   communityHub?: MediaShowcaseHubId | null;
@@ -269,10 +270,10 @@ export function CreativeWorkspace({ destination, soundTab, studioTab, communityH
     </header>
     </>}
     <div key={`${studio.id}:${scene.modality}`} className="om-creative-workspace-body om-route-surface">
-    <AssetsPage key={(isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`) + (urlPrefillEpoch ? `:prefill-${urlPrefillEpoch}` : '')} active={active} hasProject={hasProject} studio={{ destination, catalog, guestPreview, draftKey, initialTab: studioTab, communityHub, communityHubArrival, onSelectStudioTab, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, dockSceneSwitcher: imageDockTabs, setSceneTabsHost: useCreateVideoPanels ? setSceneTabsHost : undefined,
-      remember: draft => {
+    <AssetsPage key={(isSoundStudio ? `sound/${visit}${destination.home ? ':home' : ''}` : `${studio.id}:${scene.modality}:${skill ?? ''}:${cinemaTemplate?.id ?? ''}:${visit}`) + (urlPrefillEpoch ? `:prefill-${urlPrefillEpoch}` : '')} active={active} hasProject={hasProject} studio={{ destination, catalog, guestPreview, draftKey, initialTab: studioTab, communityHub, communityHubArrival, onSelectStudioTab, soundTab: activeSoundTab, selectSoundTab, useAsFirstFrame, reuseInScene, initialDraft, initialDraftIsTemplate: Boolean(cinemaTemplate && !storedDraft && !urlPrefill), dockSceneSwitcher: imageDockTabs, setSceneTabsHost: useCreateVideoPanels ? setSceneTabsHost : undefined,
+      remember: (draft, options) => {
         drafts.current.set(draftKey, draft);
-        savePersistedStudioDraft(draftKey, draft);
+        if (options?.persist !== false) savePersistedStudioDraft(draftKey, draft);
       }, chooseModel: (model, replace) => onNavigate({ ...destination, model }, activeSoundTab === 'music' || activeSoundTab === 'speech' ? null : activeSoundTab, replace), openCreate }} />
     </div>
   </div>;

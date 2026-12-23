@@ -50,13 +50,26 @@ it('binds the first private payload before any summary and retires late imports 
   expect(readPrivateView().revision).toBe(1);
 });
 
+it.each(['one', 'two'])('waits for a return check and reuses only a matching first read (%s)', async owner => {
+  const first = Promise.withResolvers<Response>();
+  const check = Promise.withResolvers<Response>();
+  network.mockReturnValueOnce(first.promise).mockReturnValueOnce(check.promise).mockResolvedValueOnce(response(owner));
+  const read = studioApiFetch(projects);
+  verifyPrivateSession();
+  first.resolve(response('one'));
+  await Promise.resolve();
+  check.resolve(me(owner));
+  expect((await read).headers.get('X-Studio-Owner')).toBe(owner);
+  expect(network).toHaveBeenCalledTimes(owner === 'one' ? 2 : 3);
+});
+
 it('does not let an older initial response reverse the first owner', async () => {
   const late = Promise.withResolvers<Response>();
-  network.mockReturnValueOnce(late.promise).mockResolvedValueOnce(response('new'));
+  network.mockReturnValueOnce(late.promise).mockResolvedValueOnce(response('new')).mockResolvedValueOnce(response('new'));
   const old = studioApiFetch(projects);
   await studioApiFetch(projects);
   late.resolve(response('old'));
-  await expect(old).rejects.toMatchObject({ name: 'AbortError' });
+  expect((await old).headers.get('X-Studio-Owner')).toBe('new');
   expect(readPrivateView().revision).toBe(0);
 });
 
@@ -68,18 +81,42 @@ it('retires the old view on a new private header without waiting for either acco
   expect(verified).toHaveBeenCalledWith({ changed: true, account: undefined });
 });
 
-it('keeps an explicit departure covered through bounded retries, then restores the same owner', async () => {
+it('keeps checking a covered view every fifteen seconds and stops when the same owner returns', async () => {
   vi.useFakeTimers();
   network.mockResolvedValueOnce(response('one')).mockImplementation(async () => response(undefined, {}, 503));
   await studioApiFetch(projects);
   verifyPrivateSession(true);
-  await vi.advanceTimersByTimeAsync(60000);
-  expect(network).toHaveBeenCalledTimes(5);
+  await vi.advanceTimersByTimeAsync(39200);
+  expect(network).toHaveBeenCalledTimes(7);
   expect(readPrivateView()).toMatchObject({ masked: true, revision: 0 });
   network.mockResolvedValueOnce(me('one'));
-  verifyPrivateSession();
-  await vi.advanceTimersByTimeAsync(1);
+  await vi.advanceTimersByTimeAsync(15000);
   expect(readPrivateView()).toEqual({ masked: false, revision: 0, guest: false });
+  await vi.advanceTimersByTimeAsync(60000);
+  expect(network).toHaveBeenCalledTimes(8);
+});
+
+it('pauses covered retries in the background and checks immediately on return', async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  const page: EventTarget = document;
+  try {
+    network.mockImplementation(async () => response(undefined, {}, 503));
+    verifyPrivateSession(true);
+    await vi.advanceTimersByTimeAsync(1);
+    hidden.mockReturnValue(true);
+    page.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(network).toHaveBeenCalledTimes(1);
+    hidden.mockReturnValue(false);
+    network.mockResolvedValueOnce(me('one'));
+    page.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(network).toHaveBeenCalledTimes(2);
+    expect(readPrivateView().masked).toBe(false);
+  } finally {
+    hidden.mockRestore();
+  }
 });
 
 it('uses the verified account even when the summary is denied', async () => {

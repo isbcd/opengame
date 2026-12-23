@@ -1,3 +1,4 @@
+import { isCancelledRequest } from './designRequestError';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DesignComment, DesignEditorApp, DesignProjectDetail, DesignVersion } from '../../../shared/design-project';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
@@ -62,6 +63,7 @@ export function useDesignProject(projectId: string): DesignProjectState {
       setComments(Array.isArray(comRes?.comments) ? comRes.comments : []);
       setError(null);
     } catch (err) {
+      if (isCancelledRequest(err)) return;
       const unavailable = isDeferredP2Error(err);
       setDeferred(unavailable);
       setError(unavailable ? null : err instanceof Error ? err.message : 'Failed to load design project');

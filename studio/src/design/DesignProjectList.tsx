@@ -1,3 +1,4 @@
+import { reportDesignError } from './designRequestError';
 import { capturePrivateView } from '../motion/privateSession';
 import { withPrivateView } from '../hooks/withPrivateView';
 import { isDeferredP2Error } from '../motion/p2Deferred';
@@ -283,7 +284,7 @@ function AccountDesignProjectList({
         setDeferred(true);
         setProjects([]);
       } else if (!silent) {
-        showToast(err instanceof Error ? err.message : t('Could not load design projects'), 'error', 'feedback');
+        reportDesignError(showToast, err, t('Could not load design projects'));
       }
     } finally {
       if (!silent) {
@@ -322,7 +323,7 @@ function AccountDesignProjectList({
         setDeferred(true);
         showToast(t('Design Studio is coming in Phase 2.'), 'info', 'feedback');
       } else {
-        showToast(err instanceof Error ? err.message : t('Could not create project'), 'error', 'feedback');
+        reportDesignError(showToast, err, t('Could not create project'));
       }
     }
   };
@@ -345,7 +346,7 @@ function AccountDesignProjectList({
         setDeferred(true);
         showToast(t('Design Studio is coming in Phase 2.'), 'info', 'feedback');
       } else {
-        showToast(err instanceof Error ? err.message : t('Could not import ZIP'), 'error', 'feedback');
+        reportDesignError(showToast, err, t('Could not import ZIP'));
       }
     } finally {
       setImporting(false);
@@ -363,7 +364,7 @@ function AccountDesignProjectList({
       showToast(t('Project renamed'), 'info', 'feedback');
       await load();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not rename project'), 'error', 'feedback');
+      reportDesignError(showToast, err, t('Could not rename project'));
     }
   }, [renaming, showToast, t, load]);
 
@@ -385,7 +386,7 @@ function AccountDesignProjectList({
       showToast(t('Project duplicated'), 'info', 'feedback');
       await load();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not duplicate project'), 'error', 'feedback');
+      reportDesignError(showToast, err, t('Could not duplicate project'));
     }
   };
 
@@ -395,7 +396,7 @@ function AccountDesignProjectList({
       showToast(t('Moved to Trash'), 'info', 'feedback');
       await load();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not trash project'), 'error', 'feedback');
+      reportDesignError(showToast, err, t('Could not trash project'));
     }
   };
 
@@ -406,7 +407,7 @@ function AccountDesignProjectList({
         showToast(t('Project restored'), 'info', 'feedback');
         await load();
       } catch (err) {
-        showToast(err instanceof Error ? err.message : t('Could not restore project'), 'error', 'feedback');
+        reportDesignError(showToast, err, t('Could not restore project'));
       }
     })();
   }, [showToast, t, load]);
@@ -418,7 +419,7 @@ function AccountDesignProjectList({
         showToast(t('Project permanently deleted'), 'info', 'feedback');
         await load();
       } catch (err) {
-        showToast(err instanceof Error ? err.message : t('Could not delete project'), 'error', 'feedback');
+        reportDesignError(showToast, err, t('Could not delete project'));
       }
     })();
   }, [showToast, t, load]);
@@ -440,7 +441,7 @@ function AccountDesignProjectList({
       const filename = await designClient.downloadExport(project.id, { format });
       showToast(t('Exported {filename}', { filename }), 'info', 'feedback');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Export failed'), 'error', 'feedback');
+      reportDesignError(showToast, err, t('Export failed'));
     }
   };
 
@@ -449,7 +450,7 @@ function AccountDesignProjectList({
       await designClient.openIn(project.id, editor.id);
       showToast(t('Opened in {app}', { app: editor.label }), 'info', 'feedback');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not open editor'), 'error', 'feedback');
+      reportDesignError(showToast, err, t('Could not open editor'));
     }
   };
 

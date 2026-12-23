@@ -1,3 +1,4 @@
+import { reportDesignError } from './designRequestError';
 import { withPrivateView } from '../hooks/withPrivateView';
 import { DesignDeployPopover } from './DesignDeployPopover';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
@@ -497,11 +498,8 @@ function AccountDesignProjectEditor({
   }, [effectiveViewMode, setEffectiveViewMode, onAnnotateStateChange]);
 
   const showToast = useCallback((message: string, tone: 'error' | 'info' = 'info', _category?: 'feedback') => {
-    if (embedded && onNotify) {
-      onNotify(message, tone);
-    } else {
-      toast.showToast(message, tone, 'feedback');
-    }
+    if (embedded && onNotify) onNotify(message, tone);
+    else toast.showToast(message, tone, 'feedback');
   }, [embedded, onNotify, toast]);
 
   // Sync controlled props from Super Agent host
@@ -786,7 +784,7 @@ function AccountDesignProjectEditor({
       showToast(t('Project renamed'), 'info', 'feedback');
     } catch (err) {
       setTitleDraft(project.title);
-      showToast(err instanceof Error ? err.message : t('Could not rename project'), 'error', 'feedback');
+      reportDesignError(showToast, err, t('Could not rename project'));
     }
   };
 
@@ -813,7 +811,7 @@ function AccountDesignProjectEditor({
         setCodeConflict(true);
         showToast(t('Project changed externally. Reload to get the latest revision.'), 'error', 'feedback');
       } else {
-        showToast(err instanceof Error ? err.message : t('Could not save file'), 'error', 'feedback');
+        reportDesignError(showToast, err, t('Could not save file'));
       }
     } finally {
       setSavingCode(false);
@@ -837,7 +835,7 @@ function AccountDesignProjectEditor({
       setCodeConflict(false);
     } catch (err) {
       if (fileReadSeqRef.current === seq) {
-        showToast(err instanceof Error ? err.message : t('Could not reload file'), 'error', 'feedback');
+        reportDesignError(showToast, err, t('Could not reload file'));
       }
     } finally {
       if (fileReadSeqRef.current === seq) setCodeLoading(false);
@@ -860,7 +858,7 @@ function AccountDesignProjectEditor({
       await refresh();
       showToast(t(changed ? 'Set {label} as the current version' : '{label} is already the current version.', { label: version.label }), 'info', 'feedback');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not restore version'), 'error', 'feedback');
+      reportDesignError(showToast, err, t('Could not restore version'));
     } finally {
       setRestoringVersion(false);
     }
@@ -894,7 +892,7 @@ function AccountDesignProjectEditor({
       const filename = await designClient.downloadExport(project.id, { format, versionId: exportVersionId, filePath });
       showToast(t('Exported {filename}', { filename }), 'info', 'feedback');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Export failed'), 'error', 'feedback');
+      reportDesignError(showToast, err, t('Export failed'));
     } finally {
       setExporting(null);
     }
@@ -908,7 +906,7 @@ function AccountDesignProjectEditor({
       await designClient.openIn(project.id, editorId);
       showToast(t('Opened in {app}', { app: label }), 'info', 'feedback');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not open editor'), 'error', 'feedback');
+      reportDesignError(showToast, err, t('Could not open editor'));
     }
   };
 
@@ -1172,7 +1170,7 @@ function AccountDesignProjectEditor({
       setSidebarTab('comments');
       showToast(t('Annotation saved'), 'info', 'feedback');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not save annotation'), 'error', 'feedback');
+      reportDesignError(showToast, err, t('Could not save annotation'));
     } finally {
       setSubmittingComment(false);
     }
@@ -1187,7 +1185,7 @@ function AccountDesignProjectEditor({
       });
       setComments(comments.map(c => (c.id === updated.id ? updated : c)));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not update annotation'), 'error', 'feedback');
+      reportDesignError(showToast, err, t('Could not update annotation'));
     }
   };
 
@@ -1197,7 +1195,7 @@ function AccountDesignProjectEditor({
       await designClient.deleteComment(project.id, commentId);
       setComments(comments.filter(c => c.id !== commentId));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : t('Could not delete annotation'), 'error', 'feedback');
+      reportDesignError(showToast, err, t('Could not delete annotation'));
     }
   };
 

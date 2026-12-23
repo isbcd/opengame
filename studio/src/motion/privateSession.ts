@@ -59,6 +59,7 @@ export function installPrivateSession(onResult: (result: SessionResult) => void)
   let sequence = 0;
   let confirmed = 0;
   let pending: AbortController | undefined;
+  let verification: Promise<void> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let lastProbe = -Infinity;
 
@@ -105,8 +106,11 @@ export function installPrivateSession(onResult: (result: SessionResult) => void)
       clearTimeout(timeout);
       if (pending === controller) pending = undefined;
     }
-    if (generation === signal && view.masked && attempt < retryDelays.length) {
-      retry = setTimeout(() => void probe(attempt + 1, generation), retryDelays[attempt]);
+    if (generation === signal && view.masked && !document.hidden) {
+      retry = setTimeout(() => {
+        retry = undefined;
+        if (generation === signal && view.masked && !document.hidden) verification = probe(attempt + 1, generation);
+      }, retryDelays[attempt] ?? 15000);
     }
   }
 
@@ -116,10 +120,11 @@ export function installPrivateSession(onResult: (result: SessionResult) => void)
     clearTimeout(retry);
     retry = undefined;
     pending?.abort();
-    void probe(0, ++signal);
+    signal++;
+    if (!view.masked || !document.hidden) verification = probe(0, signal);
   };
 
-  const wrapped: typeof fetch = async (input, init) => {
+  const wrapped = async (input: RequestInfo | URL, init?: RequestInit, canRetry = true): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
     const path = url.pathname.startsWith(base.apiPrefix + '/') ? url.pathname.slice(base.apiPrefix.length) : url.pathname;
     if (url.origin !== location.origin || !/^\/(?:motion-api|cloud-api|api)\//.test(path)) {
@@ -142,8 +147,18 @@ export function installPrivateSession(onResult: (result: SessionResult) => void)
       settle(next, order, guest ? null : data);
     } else {
       const label = response.headers.get('X-Studio-Owner');
+      // An initial read can span a focus or login check. Keep the payload until the
+      // newer check settles, even if a second notice replaces the first check.
+      while (label && !owner && pending && generation !== signal && !stale()) await verification;
+      if (stale()) throw new DOMException('Stale account request', 'AbortError');
       if (label && label !== owner) {
-        if (generation !== signal) throw new DOMException('Superseded request', 'AbortError');
+        if (owner && (order < confirmed || generation !== signal)) {
+          // No revision changed on first binding, so no remount will repeat this read.
+          // Never replay a write or fetch a private resource after a confirmed logout.
+          const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
+          if (canRetry && !view.guest && method.toUpperCase() === 'GET') return wrapped(input, init, false);
+          throw new DOMException('Stale account request', 'AbortError');
+        }
         settle(label, order);
         if (stale()) throw new DOMException('Workspace changed', 'AbortError');
       }
@@ -152,7 +167,12 @@ export function installPrivateSession(onResult: (result: SessionResult) => void)
   };
   window.fetch = wrapped;
   const onReturn = (event: Event) => {
-    if (!document.hidden && (event.type === 'online' || performance.now() - lastProbe > 250)) verifyPrivateSession();
+    if (document.hidden) {
+      clearTimeout(retry);
+      retry = undefined;
+      return;
+    }
+    if (event.type !== 'focus' || performance.now() - lastProbe > 250) verifyPrivateSession();
   };
   window.addEventListener('focus', onReturn);
   window.addEventListener('online', onReturn);
