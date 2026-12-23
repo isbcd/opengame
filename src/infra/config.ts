@@ -22,6 +22,7 @@ import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../trackin
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
 import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
 import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
+import { mergedSiteEnvSchema, validateMergedSiteConfig } from './merged-site.ts';
 
 const booleanEnv = z.preprocess((value) => {
   if (typeof value === 'boolean') return value;
@@ -182,6 +183,7 @@ const rawConfigSchema = z.object({
   PILOT_TURN_TIMEOUT_MINUTES: z.coerce.number().int().min(1).max(24 * 60).default(DEFAULT_PILOT_TURN_TIMEOUT_MINUTES),
   // Workspace library storage quota (OPEND-8106). Hard blocking is opt-in; the default is observe-only (usage API,
   // warning levels) so public quota commitments and enforcement can be switched on per environment.
+  // Enable only after the historical backfill finishes and a full audit reports no differences.
   LIBRARY_QUOTA_HARD_BLOCK_ENABLED: booleanEnv.default(false),
   // JSON object of plan name -> GiB, merged over the defaults (Free=1, Plus=5, Pro=20, Max=100, Enterprise=500).
   LIBRARY_QUOTA_TIERS_GIB_JSON: optionalNonEmptyString,
@@ -218,6 +220,9 @@ const rawConfigSchema = z.object({
   // OpenGame defaults to the Game shell setting unless the Motion mount is configured separately.
   APP_MOTION_LANE_ENABLED: booleanEnv.optional(),
   APP_GAME_ARCHIVE_IMPORT_ENABLED: booleanEnv.default(false),
+  // Serving under another host's path prefix; every switch stays off while APP_MERGED_SITE_ORIGIN is unset.
+  ...mergedSiteEnvSchema,
+  APP_MERGED_SITE_PASSTHROUGH: booleanEnv.default(false),
   ALLOW_DOH_FAKEIP_FALLBACK: booleanEnv.default(false),
 
   // Worker tuning, history coalescing & GC
@@ -227,6 +232,7 @@ const rawConfigSchema = z.object({
   APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(1000).default(100),
   APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(100).default(12),
   APP_MEDIA_BUSY_QUEUE_WINDOW_MS: z.coerce.number().int().min(1000).max(24 * 60 * 60_000).default(75 * 60_000),
+  KUBERNETES_SERVICE_HOST: z.string().optional(),
   RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
   TRAILER_RECORDING_MODE: z.enum(['legacy', 'drain', 'scoped']).optional(),
   TRAILER_BROKER_ORIGIN: optionalNonEmptyString,
@@ -274,6 +280,10 @@ const rawConfigSchema = z.object({
     z.enum(['prod', 'test']).optional(),
   ),
 });
+
+export function maintenanceDatabaseUrl(env = new RuntimeEnv().source): string {
+  return rawConfigSchema.shape.DATABASE_URL.parse(env.DATABASE_URL);
+}
 
 export type AppConfig = z.infer<typeof rawConfigSchema> & {
   readonly gameTestVerifier?: GameTestConfig;
@@ -361,6 +371,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
     );
   const gameTestVerifier = gameTestConfig(env, config, isProductionCloud);
+  config.APP_MERGED_SITE_ORIGIN = validateMergedSiteConfig(config, isProductionCloud);
   if (isProductionCloud) {
     if (config.ALLOW_INSECURE_DEV_AUTH === true) {
       throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');

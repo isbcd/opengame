@@ -120,6 +120,8 @@
     "Go to upgrade": "去升级",
     "Could not open billing page. Try again.": "无法打开账单页面，请重试。",
     "Free (signup grant)": "免费",
+    "Your OpenDesign balance is too low to continue.": "你的 OpenDesign 余额不足，暂时无法继续。",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "当前可用余额不足以继续调用多模态工具。充值后将自动恢复。",
     "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "配置已复制。升级 Plus 即可为外部 Agent 解锁云端生图、视频与音频生成额度。"
   },
   "ja": {
@@ -243,6 +245,8 @@
     "Go to upgrade": "アップグレード",
     "Could not open billing page. Try again.": "請求ページを開けませんでした。もう一度お試しください。",
     "Free (signup grant)": "無料",
+    "Your OpenDesign balance is too low to continue.": "OpenDesign の残高が不足しているため続行できません。",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "残高不足のためマルチモーダルツールの呼び出しを続行できません。チャージ後に自動的に再開します。",
     "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "設定をコピーしました。Plus にアップグレードすると、外部 Agent でクラウド画像・動画・音声生成が使えます。"
   },
   "ko": {
@@ -366,6 +370,8 @@
     "Go to upgrade": "업그레이드",
     "Could not open billing page. Try again.": "결제 페이지를 열 수 없습니다. 다시 시도해 주세요.",
     "Free (signup grant)": "무료",
+    "Your OpenDesign balance is too low to continue.": "OpenDesign 잔액이 부족해 계속할 수 없습니다.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "잔액이 부족하여 멀티모달 도구 호출을 계속할 수 없습니다. 충전 후 자동으로 재개됩니다.",
     "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "설정이 복사되었습니다. Plus로 업그레이드하면 외부 Agent에서 클라우드 이미지·비디오·오디오 생성을 바로 쓸 수 있습니다."
   },
   "de": {
@@ -489,6 +495,8 @@
     "Go to upgrade": "Upgraden",
     "Could not open billing page. Try again.": "Abrechnungsseite konnte nicht geöffnet werden. Bitte erneut versuchen.",
     "Free (signup grant)": "Kostenlos",
+    "Your OpenDesign balance is too low to continue.": "Dein OpenDesign-Guthaben reicht zum Fortfahren nicht aus.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Dein verfügbares Guthaben reicht nicht aus, um multimodale Tools weiter aufzurufen. Nach der Aufladung wird automatisch fortgesetzt.",
     "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Konfiguration kopiert. Upgraden Sie auf Plus, um Cloud-Bilder, Videos und Audio für Ihren externen Agent freizuschalten."
   },
   "fr": {
@@ -612,6 +620,8 @@
     "Go to upgrade": "Mettre à niveau",
     "Could not open billing page. Try again.": "Impossible d'ouvrir la page de facturation. Réessayez.",
     "Free (signup grant)": "Gratuit",
+    "Your OpenDesign balance is too low to continue.": "Votre solde OpenDesign est trop bas pour continuer.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Votre solde disponible est insuffisant pour continuer à appeler les outils multimodaux. La reprise sera automatique après recharge.",
     "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuration copiée. Passez à Plus pour débloquer la génération cloud d’images, de vidéos et d’audio pour votre agent externe."
   },
   "ru": {
@@ -735,6 +745,8 @@
     "Go to upgrade": "Обновить тариф",
     "Could not open billing page. Try again.": "Не удалось открыть страницу оплаты. Попробуйте ещё раз.",
     "Free (signup grant)": "Бесплатно",
+    "Your OpenDesign balance is too low to continue.": "Недостаточно средств на балансе OpenDesign для продолжения.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Недостаточно средств для продолжения вызова мультимодальных инструментов. Работа продолжится автоматически после пополнения.",
     "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Конфигурация скопирована. Перейдите на Plus, чтобы открыть облачную генерацию изображений, видео и аудио для внешнего агента."
   },
   "es": {
@@ -858,6 +870,8 @@
     "Go to upgrade": "Mejorar plan",
     "Could not open billing page. Try again.": "No se pudo abrir la página de facturación. Inténtalo de nuevo.",
     "Free (signup grant)": "Gratis",
+    "Your OpenDesign balance is too low to continue.": "Tu saldo de OpenDesign es demasiado bajo para continuar.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Tu saldo disponible no es suficiente para seguir usando herramientas multimodales. Se reanudará automáticamente tras recargar.",
     "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuración copiada. Mejora a Plus para desbloquear generación en la nube de imágenes, video y audio para tu agente externo."
   },
   "pt-BR": {
@@ -981,6 +995,8 @@
     "Go to upgrade": "Fazer upgrade",
     "Could not open billing page. Try again.": "Não foi possível abrir a página de cobrança. Tente novamente.",
     "Free (signup grant)": "Grátis",
+    "Your OpenDesign balance is too low to continue.": "Seu saldo do OpenDesign está muito baixo para continuar.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Seu saldo disponível é insuficiente para continuar chamando ferramentas multimodais. A execução será retomada automaticamente após a recarga.",
     "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuração copiada. Faça upgrade para o Plus para liberar geração na nuvem de imagens, vídeo e áudio para seu agente externo."
   },
   "it": {
@@ -1104,6 +1120,8 @@
     "Go to upgrade": "Effettua upgrade",
     "Could not open billing page. Try again.": "Impossibile aprire la pagina di fatturazione. Riprova.",
     "Free (signup grant)": "Gratis",
+    "Your OpenDesign balance is too low to continue.": "Il tuo saldo OpenDesign è troppo basso per continuare.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Il saldo disponibile non è sufficiente per continuare a usare gli strumenti multimodali. Riprenderà automaticamente dopo la ricarica.",
     "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configurazione copiata. Passa a Plus per sbloccare la generazione cloud di immagini, video e audio per il tuo agente esterno."
   },
   "tr": {
@@ -1227,6 +1245,8 @@
     "Go to upgrade": "Yükselt",
     "Could not open billing page. Try again.": "Faturalandırma sayfası açılamadı. Tekrar deneyin.",
     "Free (signup grant)": "Ücretsiz",
+    "Your OpenDesign balance is too low to continue.": "Devam etmek için OpenDesign bakiyeniz yetersiz.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Çok modlu araçları çağırmaya devam etmek için mevcut bakiyeniz yetersiz. Bakiye yükledikten sonra otomatik olarak devam eder.",
     "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Yapılandırma kopyalandı. Harici Agent’ınız için bulut görsel, video ve ses üretimini açmak üzere Plus’a yükseltin."
   }
 }

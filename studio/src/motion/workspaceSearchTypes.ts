@@ -10,6 +10,7 @@ import type { CreativeStudio, ExploreCommunity, StudioScene } from '../../../sha
 import type { SuperAgentChatSummary, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { Translate } from '../i18n/messages';
 import { escapeRegex } from '../utils/regex';
+import { studioPathname } from '../utils/publicBase';
 import type { MotionSkill } from './skillCatalog';
 
 export type SearchScope = 'all' | 'actions' | 'chats' | 'templates' | 'studios' | 'files' | 'tools';
@@ -159,6 +160,7 @@ export function defaultScopeForLocation(
   search = '',
   hasStudioDestination = false,
 ): SearchScope {
+  pathname = studioPathname(pathname);
   const path = pathname.toLowerCase();
   const params = new URLSearchParams(search);
   if (path.startsWith('/templates') || params.get('templates') === '1' || params.has('template')) {

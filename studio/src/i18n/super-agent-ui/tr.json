@@ -1542,5 +1542,6 @@
   "Downloading…": "İndiriliyor…",
   "Preview kit": "Kiti önizle",
   "Full kit · {count} items": "Tam kit · {count} öğe",
-  "Download ZIP": "ZIP indir"
+  "Download ZIP": "ZIP indir",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} indirildi ({included} dahil, {failed} başarısız)"
 }

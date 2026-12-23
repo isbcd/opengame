@@ -1,3 +1,30 @@
+-- A failed attempt must release every partial lock before retrying, regardless of writer order.
+DO $lock$
+DECLARE
+  deadline timestamptz := clock_timestamp() + interval '5 seconds';
+  target text;
+BEGIN
+  LOOP
+    BEGIN
+      FOREACH target IN ARRAY ARRAY['assets', 'asset_versions', 'upload_tickets', 'library_quota_ledger', 'workspaces'] LOOP
+        IF to_regclass('public.' || target) IS NOT NULL THEN
+          EXECUTE format('LOCK TABLE public.%I IN SHARE ROW EXCLUSIVE MODE NOWAIT', target);
+        END IF;
+      END LOOP;
+      FOREACH target IN ARRAY ARRAY['library_quota_reservations'] LOOP
+        IF to_regclass('public.' || target) IS NOT NULL THEN
+          EXECUTE format('LOCK TABLE public.%I IN ACCESS EXCLUSIVE MODE NOWAIT', target);
+        END IF;
+      END LOOP;
+      EXIT;
+    EXCEPTION WHEN lock_not_available THEN
+      IF clock_timestamp() >= deadline THEN RAISE; END IF;
+    END;
+    PERFORM pg_sleep(0.010);
+  END LOOP;
+END;
+$lock$;
+--> statement-breakpoint
 CREATE TABLE IF NOT EXISTS "library_quota_ledger" (
   "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
   "workspace_id" uuid NOT NULL REFERENCES "workspaces"("id") ON DELETE CASCADE,
@@ -44,24 +71,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS "uq_library_quota_reservations_request" ON "li
 --> statement-breakpoint
 CREATE INDEX IF NOT EXISTS "idx_library_quota_reservations_held" ON "library_quota_reservations" ("workspace_id", "state", "expires_at");
 --> statement-breakpoint
--- Backfill (idempotent): every existing library version is counted once; trashed assets count as `trash`. When several
--- versions point at the same Shelf object (workspace, project, path) only the newest is counted.
-INSERT INTO "library_quota_ledger" ("workspace_id", "asset_id", "asset_version_id", "size_bytes", "state", "shelf_project_id", "shelf_path")
-SELECT v."workspace_id", v."asset_id", v."id", v."size_bytes",
-       CASE WHEN v."trashed" THEN 'trash' ELSE 'active' END,
-       v."shelf_project_id", v."shelf_path"
-FROM (
-  SELECT av."workspace_id", av."asset_id", av."id", av."size_bytes", av."shelf_project_id", av."shelf_path", a."trashed",
-         ROW_NUMBER() OVER (
-           PARTITION BY av."workspace_id", av."shelf_project_id", av."shelf_path"
-           ORDER BY av."created_at" DESC, av."id" DESC
-         ) AS rn
-  FROM "asset_versions" av
-  JOIN "assets" a ON a."id" = av."asset_id"
-) v
-WHERE v."shelf_path" IS NULL OR v."shelf_project_id" IS NULL OR v.rn = 1
-ON CONFLICT ("asset_version_id") DO NOTHING;
---> statement-breakpoint
 -- Ledger sync is done by triggers so that every write path (upload commit, generation, URL import, library copy, Shelf
 -- index, soft delete/restore, permanent delete) stays consistent without each caller having to remember it.
 CREATE OR REPLACE FUNCTION "library_quota_sync_version_insert"() RETURNS trigger AS $$
@@ -86,9 +95,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
-DROP TRIGGER IF EXISTS "trg_library_quota_version_insert" ON "asset_versions";
---> statement-breakpoint
-CREATE TRIGGER "trg_library_quota_version_insert" AFTER INSERT ON "asset_versions"
+CREATE OR REPLACE TRIGGER "trg_library_quota_version_insert" AFTER INSERT ON "asset_versions"
   FOR EACH ROW EXECUTE FUNCTION "library_quota_sync_version_insert"();
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION "library_quota_sync_version_update"() RETURNS trigger AS $$
@@ -100,9 +107,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
-DROP TRIGGER IF EXISTS "trg_library_quota_version_update" ON "asset_versions";
---> statement-breakpoint
-CREATE TRIGGER "trg_library_quota_version_update" AFTER UPDATE OF "size_bytes", "shelf_project_id", "shelf_path" ON "asset_versions"
+CREATE OR REPLACE TRIGGER "trg_library_quota_version_update" AFTER UPDATE OF "size_bytes", "shelf_project_id", "shelf_path" ON "asset_versions"
   FOR EACH ROW EXECUTE FUNCTION "library_quota_sync_version_update"();
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION "library_quota_sync_version_delete"() RETURNS trigger AS $$
@@ -113,9 +118,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
-DROP TRIGGER IF EXISTS "trg_library_quota_version_delete" ON "asset_versions";
---> statement-breakpoint
-CREATE TRIGGER "trg_library_quota_version_delete" AFTER DELETE ON "asset_versions"
+CREATE OR REPLACE TRIGGER "trg_library_quota_version_delete" AFTER DELETE ON "asset_versions"
   FOR EACH ROW EXECUTE FUNCTION "library_quota_sync_version_delete"();
 --> statement-breakpoint
 CREATE OR REPLACE FUNCTION "library_quota_sync_asset_trashed"() RETURNS trigger AS $$
@@ -127,9 +130,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
-DROP TRIGGER IF EXISTS "trg_library_quota_asset_trashed" ON "assets";
---> statement-breakpoint
-CREATE TRIGGER "trg_library_quota_asset_trashed" AFTER UPDATE OF "trashed" ON "assets"
+CREATE OR REPLACE TRIGGER "trg_library_quota_asset_trashed" AFTER UPDATE OF "trashed" ON "assets"
   FOR EACH ROW WHEN (OLD."trashed" IS DISTINCT FROM NEW."trashed") EXECUTE FUNCTION "library_quota_sync_asset_trashed"();
 --> statement-breakpoint
 -- An upload ticket's capacity hold ends with the ticket: `committed` consumes it (the bytes are now in the ledger),
@@ -143,8 +144,6 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 --> statement-breakpoint
-DROP TRIGGER IF EXISTS "trg_library_quota_upload_ticket" ON "upload_tickets";
---> statement-breakpoint
-CREATE TRIGGER "trg_library_quota_upload_ticket" AFTER UPDATE OF "state" ON "upload_tickets"
+CREATE OR REPLACE TRIGGER "trg_library_quota_upload_ticket" AFTER UPDATE OF "state" ON "upload_tickets"
   FOR EACH ROW WHEN (NEW."state" IN ('committed', 'failed', 'expired') AND OLD."state" IS DISTINCT FROM NEW."state")
   EXECUTE FUNCTION "library_quota_sync_upload_ticket"();
