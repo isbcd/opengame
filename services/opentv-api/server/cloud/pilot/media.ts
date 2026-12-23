@@ -329,21 +329,49 @@ function catalogSpeechVoices(
   return { voices, ...(defaultVoice ? { defaultVoice } : {}) };
 }
 
+const NON_IMAGE_3D_OPERATION_RE = /^(?:text_to_model|image_to_model|multiview_to_model|retopology|texture|uv|rig)$/i;
+
+function isUnsupported3dCatalogRow(row: Record<string, unknown>, bare: string, kind: string): boolean {
+  if (/(?:^|[-_/\s])3d(?:[-_/\s]|$)|mesh|model_3d/.test(kind)) return true;
+  const endpoint = String(row.endpoint ?? row.path ?? '').trim().toLowerCase();
+  if (endpoint.includes('/3d/')) return true;
+  const ops = Array.isArray(row.operations)
+    ? row.operations
+    : Array.isArray((row.capabilities as Record<string, unknown> | undefined)?.operations)
+      ? ((row.capabilities as Record<string, unknown>).operations as unknown[])
+      : [];
+  if (ops.some(op => typeof op === 'string' && NON_IMAGE_3D_OPERATION_RE.test(op.trim()))) return true;
+  if (!kind && /(?:^|[-_/])3d(?:[-_/]|$)/i.test(bare)) return true;
+  return false;
+}
+
 function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.ProcessEnv): CloudCatalogModelEntry | null {
   const rawCandidate = typeof row.model === 'string' ? row.model : typeof row.id === 'string' ? row.id : '';
   const rawModel = rawCandidate.trim();
   if (!rawModel) return null;
   const bare = rawModel.replace(/^opendesign:/, '');
-  const kind = String(row.kind ?? row.modality ?? '').toLowerCase();
+  const kind = String(row.kind ?? row.modality ?? row.type ?? row.task_type ?? '').trim().toLowerCase();
+  if (isUnsupported3dCatalogRow(row, bare, kind)) {
+    return null;
+  }
   const textId = normalizeCloudMediaModel(rawModel, env);
-  const modality: 'image' | 'video' | 'audio' | 'text' =
+  // Only classify AMR rows whose declared kind/modality matches a supported OpenTV generation
+  // modality (`image`, `video`, `audio`, `text`). Unhandled AMR modalities (e.g. `3d`, `mesh`,
+  // `embedding`, `rerank`, `moderation`) must NOT fall through into `image`, otherwise OpenTV
+  // displays them as image models and submits them to `/v1/media/images/generations`.
+  const modality: 'image' | 'video' | 'audio' | 'text' | null =
     kind.includes('video')
       ? 'video'
-      : kind.includes('audio') || kind.includes('speech') || kind.includes('music')
+      : kind.includes('audio') || kind.includes('speech') || kind.includes('music') || kind.includes('sfx') || kind.includes('tts')
         ? 'audio'
         : kind.includes('text') || kind.includes('chat') || DEFAULT_CLOUD_TEXT_MODELS.some(model => model.id === textId)
           ? 'text'
-          : 'image';
+          : kind === '' || kind.includes('image') || kind.includes('photo') || kind.includes('picture')
+            ? 'image'
+            : null;
+  if (!modality) {
+    return null;
+  }
   // Exclude ASR / multimodal audio-understanding models (e.g. seed-audio-1.5) from audio generation catalog entries.
   if (modality === 'audio' && NON_GENERATION_AUDIO_MODEL_RE.test(bare)) {
     return null;
