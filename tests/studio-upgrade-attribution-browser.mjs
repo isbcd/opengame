@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { chromium } from 'playwright';
+import { LEGACY_STORAGE_NAMESPACE } from '../shared/product-identity.ts';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
 
 const build = new URL('../studio/build/', import.meta.url);
@@ -191,6 +192,10 @@ async function checkAccountMenu(unavailable) {
       for (const width of [390, 1440]) {
         const mobile = width === 390;
         const context = await browser.newContext({
+          timezoneId: 'UTC',
+          storageState: unavailable ? { cookies: [], origins: [{ origin, localStorage: [
+            { name: `${LEGACY_STORAGE_NAMESPACE}.black-friday-banner.dismissed-on`, value: '2026-12-15' },
+          ] }] } : undefined,
           locale, viewport: { width, height: mobile ? 844 : 940 }, hasTouch: mobile, serviceWorkers: 'block',
         });
         const summary = Promise.withResolvers();
@@ -213,9 +218,6 @@ async function checkAccountMenu(unavailable) {
           });
           const page = await context.newPage();
           await page.clock.setFixedTime(new Date('2026-12-15T12:00:00Z'));
-          if (unavailable) await page.addInitScript(() => {
-            localStorage.setItem('openmotion.black-friday-banner.dismissed-on', '2026-12-15');
-          });
           await page.goto(origin + '/motion', { waitUntil: 'domcontentloaded' });
           const trigger = page.locator('button.om-account-trigger:visible').last();
           const banner = page.locator('[data-bf-top-banner]');
