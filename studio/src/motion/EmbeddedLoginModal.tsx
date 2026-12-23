@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
@@ -167,7 +168,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     password: ({ password, turnstileToken }) => request('password', { password, ...(turnstileToken ? { turnstileToken } : {}) }, activeId.current!),
   };
   if (!props.open) return null;
-  return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
+  return <dialog {...authCaptureAttributes} ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
     onCancel={event => { event.preventDefault(); close(); }}>
     <div className="om-embedded-auth-layout">

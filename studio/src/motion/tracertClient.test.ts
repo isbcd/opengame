@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AUTH_REQUEST } from '../../../packages/observability/auth-privacy';
 import { currentProductId } from '../../../shared/product-identity';
 import {
   captureTracertEvent,
@@ -735,6 +736,7 @@ describe('tracertClient adapter', () => {
         mode: 'entries',
         slowThresholdMs: 1000,
         maxEntries: 150,
+        excludeUrls: [AUTH_REQUEST],
         sampleRate: 1,
       },
     });
@@ -750,6 +752,7 @@ describe('tracertClient adapter', () => {
               mode: 'entries',
               slowThresholdMs: 1000,
               maxEntries: 150,
+              excludeUrls: [AUTH_REQUEST],
               sampleRate: 1,
             },
           },

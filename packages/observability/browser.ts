@@ -1,4 +1,5 @@
 import type * as SentryTypes from '@sentry/react';
+import { AUTH_REQUEST, authSurfaceMounted, canShowAuthForm, protectAuthFetch } from './auth-privacy.ts';
 import { createPageBundleFilter, PAGE_BUNDLE } from './page-bundles.ts';
 import type { ErrorInfo } from 'react';
 import { sentryPlugin, type SentryBrowserSdkLike as LensSentrySdkLike } from '@powerformer/lens/plugins/sentry';
@@ -33,6 +34,7 @@ export const PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN = new RegExp(
 
 export interface SentryBrowserSdkLike {
   init: typeof SentryTypes.init;
+  breadcrumbsIntegration?: typeof SentryTypes.breadcrumbsIntegration;
   browserTracingIntegration: typeof SentryTypes.browserTracingIntegration;
   captureException: typeof SentryTypes.captureException;
   captureReactException: typeof SentryTypes.captureReactException;
@@ -127,11 +129,11 @@ function resolveTracePropagationTargets(
     // Sentry tests custom strings as substrings, against the full URL and,
     // for same-origin requests, the pathname. Exclude redirects in both forms.
     return config.tracePropagationTargets.map(target => new RegExp(
-      `^(?!(?:https?://[^/?#]+)?${storagePath}).*${escapeRegExp(target)}`, 'i',
+      `^(?!.*${AUTH_REQUEST.source})(?!(?:https?://[^/?#]+)?${storagePath}).*${escapeRegExp(target)}`, 'i',
     ));
   }
   // A pathname target matches only same-origin requests in the browser SDK.
-  return [new RegExp(`^(?!${storagePath})${apiPrefix}`)];
+  return [new RegExp(`^(?!.*${AUTH_REQUEST.source})(?!${storagePath})${apiPrefix}`, 'i')];
 }
 
 function resolveBrowserAppName(): string {
@@ -154,7 +156,7 @@ function isEmbeddedPresentation(): boolean {
 }
 
 function enqueueOperation(op: QueuedOperation): void {
-  if (queuedOperations.length >= MAX_QUEUED_BOOT_OPERATIONS) return;
+  if (authSurfaceMounted() || queuedOperations.length >= MAX_QUEUED_BOOT_OPERATIONS) return;
   queuedOperations.push(op);
 }
 
@@ -278,15 +280,24 @@ function initializeSdkInstance(
     // `/t/events` anti-loop filtering, PII scrubbing, session error quota, and live `session_id`
     // linkage are enabled uniformly by default, while also preserving OpenGame's preview-path
     // suppression on transactions (`beforeSendTransaction`).
+    const privateDocument = typeof document !== 'undefined' && canShowAuthForm(document);
     const wrappedSdk: SentryBrowserSdkLike = {
       ...sdk,
+      browserTracingIntegration(options) {
+        return sdk.browserTracingIntegration(privateDocument ? { ...options, webVitals: { ignore: ['inp', 'lcp', 'cls'] } } : options);
+      },
       init(initOptions) {
         const prevBeforeSendTransaction = initOptions.beforeSendTransaction;
         renderCrashClient = sdk.init({
           ...initOptions,
+          beforeBreadcrumb(crumb, hint) {
+            if (authSurfaceMounted()) return null;
+            return initOptions.beforeBreadcrumb ? initOptions.beforeBreadcrumb(crumb, hint) : crumb;
+          },
           beforeSend(event, hint) {
             // Discard duplicates before Lens charges its shared session quota.
-            if (!allowEvent(event)) return null;
+            if (authSurfaceMounted() || AUTH_REQUEST.test(event.request?.url ?? '') ||
+                AUTH_REQUEST.test(String(event.extra?.url ?? '')) || !allowEvent(event)) return null;
             return initOptions.beforeSend ? initOptions.beforeSend(event, hint) : event;
           },
           beforeSendTransaction(event, hint) {
@@ -312,6 +323,10 @@ function initializeSdkInstance(
       storageRedirectPaths: [PRESIGNED_STORAGE_REDIRECT_PATH_PATTERN],
       previewOrigin: config.previewOrigin ?? null,
       replay: false,
+      extraIgnoreUrls: [AUTH_REQUEST],
+      // Avoid installing the keypress listener in the first place.
+      extraIntegrations: privateDocument && sdk.breadcrumbsIntegration
+        ? [sdk.breadcrumbsIntegration({ dom: false })] : [],
       captureHttpErrors: {
         enabled: true,
         ...(previewExcludeUrls.length > 0 ? { excludeUrls: previewExcludeUrls } : {}),
@@ -323,6 +338,7 @@ function initializeSdkInstance(
       },
     });
 
+    const previous = globalThis.window?.fetch;
     monitor.init({
       app: resolveBrowserAppName(),
       environment: config.environment,
@@ -332,6 +348,7 @@ function initializeSdkInstance(
         liveIdentityProvider?.() ?? { userId: null, sessionId: null, anonymousId: null },
     });
 
+    protectAuthFetch(previous);
     sdk.setTag('app_surface', 'studio-web');
     sdk.setTag('deployment_mode', config.deploymentMode ?? 'cloud-container');
     if (config.appVersion) sdk.setTag('app_version', config.appVersion);
@@ -431,7 +448,7 @@ export function captureBrowserException(
   error: unknown,
   context: CaptureExceptionContext = {},
 ): string | undefined {
-  if (!enabled) return undefined;
+  if (!enabled || authSurfaceMounted()) return undefined;
   if (!activeSdk) {
     enqueueOperation({ kind: 'exception', error, context });
     return undefined;
@@ -568,7 +585,7 @@ export function captureReactBoundaryError(
   info: Pick<ErrorInfo, 'componentStack'>,
   boundaryName = 'StudioErrorBoundary',
 ): string | undefined {
-  if (!enabled) return undefined;
+  if (!enabled || authSurfaceMounted()) return undefined;
   if (!activeSdk) {
     enqueueOperation({
       kind: 'react_boundary',
@@ -647,7 +664,7 @@ export function recordPerformanceMetric(
 }
 
 export function addObservabilityBreadcrumb(breadcrumb: ObservabilityBreadcrumbInput): void {
-  if (!enabled) return;
+  if (!enabled || authSurfaceMounted()) return;
   if (!activeSdk) {
     enqueueOperation({ kind: 'breadcrumb', breadcrumb });
     return;

@@ -140,7 +140,7 @@ it('adds the same stored context to all same-origin cloud and motion API fetches
     expect(new Headers(fetcher.mock.calls.at(-1)![1]?.headers).get('content-type')).toBe('application/json');
     expect(new Headers(fetcher.mock.calls.at(-1)![1]?.headers).get('x-tracking-context')).toBe(context);
 
-    for (const target of ['https://other.example/cloud-api/games', '/cloud-api-other/games', '/auth/session']) {
+    for (const target of ['https://other.example/cloud-api/games', '/cloud-api-other/games', '/auth/session', '/cloud-api/auth/session', '/motion-api/auth/session']) {
       const init = { headers: { Accept: 'application/json' } };
       await host.fetch(target, init);
       expect(fetcher.mock.calls.at(-1)![1]).toBe(init);

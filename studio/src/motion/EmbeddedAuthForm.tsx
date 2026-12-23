@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { authCaptureAttributes } from '../../../packages/observability/auth-privacy';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Eye, EyeSlash, RemixIcon } from '../../../packages/design-system/react/RemixIcons';
@@ -160,7 +161,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
   };
   const action = initial ? 'Continue' : verifying ? (english ? 'Verify email' : 'Verify') : !profile ? (english ? 'Log in' : 'Sign in')
     : flow?.kind === 'set_password' ? 'Set password' : english ? 'Create your account' : 'Create account';
-  return <div className="om-auth-surface">
+  return <div className="om-auth-surface" {...authCaptureAttributes}>
     <header className="om-auth-heading">
       <h1>{t('Welcome to OpenDesign')}</h1>
       <p>{t('Turn your ideas into designs.')}</p>

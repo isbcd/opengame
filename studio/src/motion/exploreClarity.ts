@@ -1,3 +1,4 @@
+import { canShowAuthForm } from '../../../packages/observability/auth-privacy';
 import { useEffect } from 'react';
 import { studioPathname } from '../utils/publicBase';
 import {
@@ -140,7 +141,7 @@ export function createExploreClarityController(
     projectId: string,
     meta?: ExploreClarityMeta,
   ) => {
-    if (started || stopped) return;
+    if (started || stopped || canShowAuthForm(env.document)) return;
     started = true;
 
     const win = env.window;
@@ -191,7 +192,8 @@ export function createExploreClarityController(
         return;
       }
 
-      if (!env || env.isTestMode || stopped) return;
+      // Stopping a recorder cannot unload its script from the document.
+      if (!env || env.isTestMode || stopped || canShowAuthForm(env.document)) return;
       if ('__OPENMOTION_DESKTOP__' in env.window && env.window.__OPENMOTION_DESKTOP__) return;
       if (isLoopbackOrNonWebOrigin(env.window)) return;
       if (isPrivacyOptOut(env.window, env.navigator)) return;

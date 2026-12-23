@@ -1,0 +1,124 @@
+// Run with node studio/tests/e2e/auth-capture.mjs. All recipients are local.
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { fileURLToPath } from 'node:url';
+import { chromium, firefox, webkit } from 'playwright';
+import { build } from 'vite';
+
+const { output } = await build({
+  configFile: 'studio/vite.config.ts', envDir: false, logLevel: 'error',
+  build: {
+    write: false, sourcemap: false,
+    rollupOptions: { input: fileURLToPath(new URL('./auth-capture.tsx', import.meta.url)) },
+  },
+});
+const entry = output.find(file => file.isEntry).fileName;
+const email = 'fixtureMailbox@example.invalid';
+const password = 'fixtureVisiblePassword';
+const otp = '847193';
+const responseMarker = 'fixtureResponseValue';
+const markers = [email, password, otp, responseMarker, 'privateExposure', 'privateControl'];
+const requests = [];
+let register = false;
+const server = createServer(async (request, response) => {
+  const url = request.url;
+  let body = '';
+  for await (const chunk of request) body += chunk;
+  requests.push({ url, headers: request.headers, body });
+  const asset = output.find(file => '/' + file.fileName === url);
+  if (asset) {
+    response.setHeader('Content-Type', asset.type === 'chunk' ? 'application/javascript' : 'text/css');
+    return response.end(asset.code ?? asset.source);
+  }
+  if (url === '/') {
+    response.setHeader('Content-Type', 'text/html');
+    response.setHeader('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'");
+    return response.end(`<meta name="openmotion-auth" data-embedded-auth="1">
+      <div id="root"></div><button id="outside">Public control</button><script type="module" src="/${entry}"></script>`);
+  }
+  response.setHeader('Content-Type', 'application/json');
+  if (url === '/motion-api/tracking') return response.end(JSON.stringify({
+    enabled: true, posthogEnabled: true, tracert: { spmA: 42, environment: 'test', endpoint: '/t/events' },
+  }));
+  if (url === '/t/events') return response.end(JSON.stringify({
+    schema_version: 1, request_id: 'fixture',
+    results: JSON.parse(body).batch.map(({ id }, index) => ({ index, id, status: 'accepted' })),
+  }));
+  if (url.startsWith('/api/auth/') || url === '/auth/session') {
+    response.setHeader('x-request-id', responseMarker);
+    if (url.endsWith('sign-in/email')) response.writeHead(401, responseMarker);
+    return response.end(JSON.stringify({ kind: register ? 'register' : 'password', stage: 'profile',
+      needsName: false, token: responseMarker }));
+  }
+  response.end('{}');
+});
+
+const correlated = request => Object.keys(request.headers).some(key =>
+  /^(?:x-tracert-|x-tracking-context|sentry-trace|baggage|traceparent)/.test(key));
+try {
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  for (const engine of [chromium, firefox, webkit]) {
+    const browser = await engine.launch();
+    try {
+      for (register of [false, true]) {
+        requests.length = 0;
+        const page = await browser.newPage({ serviceWorkers: 'block' });
+        page.setDefaultTimeout(10000);
+        const external = [];
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.name));
+        await page.route('**/*', route => {
+          if (new URL(route.request().url()).origin === origin) return route.continue();
+          external.push(route.request().resourceType());
+          return route.abort();
+        });
+        await page.goto(origin);
+        const form = page.locator('form');
+        await form.evaluate(node => {
+          node.setAttribute('data-tracert-expo', 'privateExposure');
+          node.querySelector('input').id = 'privateControl';
+        });
+        await page.locator('[type=email]').pressSequentially(email);
+        await page.waitForTimeout(650); // Exercise the real 500 ms exposure threshold.
+        const submit = form.locator('[type=submit]');
+        await submit.click();
+        if (register) {
+          await page.locator('[autocomplete=one-time-code]').pressSequentially(otp);
+          await submit.click();
+        }
+        await page.locator('[type=password]').pressSequentially(password);
+        await page.getByRole('button', { name: 'Show password' }).click();
+        const ready = register && page.waitForResponse(r => r.url().endsWith('/auth/session'));
+        await submit.click();
+        if (register) await ready;
+        else await page.getByRole('alert').waitFor();
+        await page.evaluate(async () => (await window.finishCaptureTest)());
+        await page.close();
+        const auth = requests.filter(r => r.url.startsWith('/api/auth/') || r.url === '/auth/session');
+        const other = requests.filter(r => !auth.includes(r));
+        const sent = JSON.stringify(other);
+        assert.ok(auth.some(r => r.body.includes(password)) && auth.some(r => r.body.includes(email)));
+        assert.equal(auth.some(r => r.body.includes(otp)), register);
+        assert.ok(other.some(r => r.url === '/motion-api/tracking' && r.body.includes('new_creation')));
+        assert.ok(other.some(r => r.url === '/t/events' && r.body.includes('element_click')));
+        assert.ok(other.some(r => r.url.includes('/envelope/') && r.body.includes('outside-form-check')));
+        assert.ok(other.some(r => r.url === '/api/catalog' && correlated(r)));
+        assert.deepEqual({ external, errors }, { external: [], errors: [] });
+        const failures = {
+          correlated: auth.filter(correlated).length,
+          captured: markers.map((m, i) => sent.includes(m) ? i : -1).filter(i => i >= 0),
+          authUrls: /\/auth\//.test(sent),
+          formEvents: /element_(?:submit|change)|ui\.input|om-auth-/.test(sent),
+        };
+        console.log(engine.name(), register ? 'register' : 'password', auth.length, other.length, failures);
+        assert.deepEqual(failures, { correlated: 0, captured: [], authUrls: false, formEvents: false });
+      }
+    } finally {
+      await browser.close();
+    }
+  }
+} finally {
+  server.close();
+  server.closeAllConnections();
+}

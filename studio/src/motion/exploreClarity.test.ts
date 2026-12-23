@@ -41,6 +41,25 @@ afterEach(() => {
 });
 
 describe('Explore-only Microsoft Clarity controller (Plan A)', () => {
+  it.each(['data-embedded-auth="1"', 'data-hosted-popup-origin="https://accounts.example.test"'])(
+    'never schedules recording for a sign-in capable document (%s)', marker => {
+      vi.useFakeTimers();
+      Object.defineProperty(document, 'readyState', { configurable: true, value: 'complete' });
+      setLocationUrl('https://app.example.test/studio/explore');
+      mountTrackingConfig('og123456');
+      document.head.insertAdjacentHTML('beforeend', `<meta name="openmotion-auth" ${marker}>`);
+      const controller = createExploreClarityController({ isTestMode: false });
+      controller.sync(true);
+      expect(controller.getState().scheduled).toBe(false);
+      vi.advanceTimersByTime(2000);
+      controller.sync(false);
+      controller.sync(true);
+      vi.advanceTimersByTime(2000);
+      expect(document.querySelector('script[data-openmotion-clarity]')).toBeNull();
+      expect('clarity' in window).toBe(false);
+    },
+  );
+
   it('stays silent when clarityProjectId is unset, on loopback, on desktop, or under DNT', () => {
     vi.useFakeTimers();
     Object.defineProperty(document, 'readyState', { configurable: true, value: 'complete' });

@@ -81,6 +81,9 @@ describe('@openmotion/observability/browser', () => {
         (url.origin === origin && matchesTracePropagationTargets(url.pathname, targets));
     }
     for (const path of [
+      '/api/auth/email-flow/start', '/api/auth/email-flow/verify', '/api/auth/email-flow/complete',
+      '/api/auth/sign-in/email', '/api/auth/get-session', '/auth/session', '/studio/_api/game/auth/session',
+      'https://services.example.test/api/auth/account/resolve', 'https://services.example.test/api/auth/list-sessions',
       '/api/projects/p/preview/assets/soundtrack.m4a?original=1',
       '/api/projects/p/sprite-sheet/0/video.mp4', '/api/projects/p/thumbnail?time=1',
       '/api/projects/p/image-thumbnail/assets/image.webp', '/api/projects/p/renders/file/export.mp4',
