@@ -77,11 +77,11 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HeadBucketCommand } from '@aws-sdk/client-s3';
-import { listenApi } from './api-listeners.ts';
+import { listenApi, measureHttp, resolveResponseStatus } from './api-listeners.ts';
 import type { HttpBindings, ServerType } from '@hono/node-server';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { Hono, type Context, type MiddlewareHandler } from 'hono';
+import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { routePath } from 'hono/route';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -371,8 +371,7 @@ import { amrSessionSyncFrameOrigin } from '../auth/amr-session-sync.ts';
 import { gameTrailerRecordJobId, QueueService } from '../infra/queues.ts';
 import { readAssetPreviews, type AssetReadPreviewDeps } from '../services/asset-read-previews.ts';
 import {
-  METRICS_CONTENT_TYPE, beginHttpInFlight, elapsedSecondsSince, isMetricsScrapeAuthorized,
-  normalizeHttpRouteLabel, observeDependencyOp, recordHttpRequest, renderPrometheusMetrics,
+  METRICS_CONTENT_TYPE, isMetricsScrapeAuthorized, observeDependencyOp, renderPrometheusMetrics,
 } from '../observability/metrics.ts';
 import { createPilotSkillBundleRoute } from '../mcp/skill-bundle-route.ts';
 import { startPilotSkillBundleRuntime, type PilotSkillBundleStore } from '../services/pilot-skill-bundle-store.ts';
@@ -3762,30 +3761,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.json({ code: 'INTERNAL_ERROR', error: 'Internal server error' }, 500);
   });
 
-  const resolveResponseStatus = (c: Context<AuthEnv>): number => {
-    const outgoing = (c.env as Partial<HttpBindings> | undefined)?.outgoing;
-    if (c.res === RESPONSE_ALREADY_SENT && outgoing && typeof outgoing.statusCode === 'number' && outgoing.statusCode > 0) {
-      return outgoing.statusCode;
-    }
-    return c.res?.status ?? 500;
-  };
-
-  const measureHttp: MiddlewareHandler<AuthEnv> = async (c, next) => {
-    const endInFlight = beginHttpInFlight();
-    const startNs = process.hrtime.bigint();
-    try {
-      await next();
-    } finally {
-      endInFlight();
-      const status = resolveResponseStatus(c);
-      recordHttpRequest({
-        method: c.req.method,
-        route: normalizeHttpRouteLabel(routePath(c), c.req.path, status),
-        status,
-        durationSeconds: elapsedSecondsSince(startNs),
-      });
-    }
-  };
   app.use('*', measureHttp);
 
   // Structured audit/access log for API, Auth, OAuth & MCP traffic (spec §验收 2).

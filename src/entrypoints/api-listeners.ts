@@ -1,8 +1,40 @@
-import { serve, type ServerType } from '@hono/node-server';
+import { serve, type HttpBindings, type ServerType } from '@hono/node-server';
+import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
+import type { Context, MiddlewareHandler } from 'hono';
+import { routePath } from 'hono/route';
+import type { AuthEnv } from '../auth/middleware.ts';
+import {
+  beginHttpInFlight, elapsedSecondsSince, normalizeHttpRouteLabel, recordHttpRequest,
+} from '../observability/metrics.ts';
 import { TRAILER_REQUEST_TIMEOUT_MS } from '../contracts/trailer-recording.ts';
 import type { AppConfig } from '../infra/config.ts';
 import type { Logger } from '../infra/logger.ts';
 import { closeHttpServerWithDrain } from '../infra/shutdown.ts';
+
+export const resolveResponseStatus = (c: Context<AuthEnv>): number => {
+  const outgoing = (c.env as Partial<HttpBindings> | undefined)?.outgoing;
+  if (c.res === RESPONSE_ALREADY_SENT && outgoing && typeof outgoing.statusCode === 'number' && outgoing.statusCode > 0) {
+    return outgoing.statusCode;
+  }
+  return c.res?.status ?? 500;
+};
+
+export const measureHttp: MiddlewareHandler<AuthEnv> = async (c, next) => {
+  const endInFlight = beginHttpInFlight();
+  const startNs = process.hrtime.bigint();
+  try {
+    await next();
+  } finally {
+    endInFlight();
+    const status = resolveResponseStatus(c);
+    recordHttpRequest({
+      method: c.req.method,
+      route: normalizeHttpRouteLabel(routePath(c), c.req.path, status),
+      status,
+      durationSeconds: elapsedSecondsSince(startNs),
+    });
+  }
+};
 
 type Fetch = Parameters<typeof serve>[0]['fetch'];
 

@@ -3,6 +3,7 @@ import { createServer, request } from 'node:http';
 import { once } from 'node:events';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { healthPaths } from '../../gateway/health-paths.ts';
 import { MOTION_RUNTIME_CONFIG_ROUTE } from '../../shared/spa-routes.ts';
 import { TRAILER_ENDPOINT } from '../../src/contracts/trailer-recording.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
@@ -149,14 +150,14 @@ it('review: cleanup runs without dispatch, follows empty windows and stops on sh
   assert.deepEqual(seen, [undefined, 'next']);
 });
 
-function send(port: number, path: string, method = 'POST') {
+function send(port: number, path: string, method = 'POST', forwarded = true) {
   return new Promise<number | undefined>((resolve, reject) => {
     const req = request({
       host: '127.0.0.1', port, path, method,
-      headers: {
+      headers: forwarded ? {
         'x-forwarded-for': '127.0.0.1', 'x-forwarded-host': '127.0.0.1',
         forwarded: 'for=127.0.0.1;proto=https', 'x-original-url': TRAILER_ENDPOINT + '/claim',
-      },
+      } : {},
     }, res => {
       res.resume();
       res.once('end', () => resolve(res.statusCode));
@@ -229,11 +230,9 @@ for (const mode of ['scoped', 'drain'] as const) {
     for (const action of ['claim', 'read', 'submit', 'fail']) {
       assert.equal(await send(main, TRAILER_ENDPOINT + '/' + action), 404);
     }
-    assert.equal(await send(main, '/api/health/live', 'GET'), 200);
-    const metrics = await fetch('http://127.0.0.1:' + main + '/metrics');
-    assert.equal(metrics.status, 200);
-    await metrics.text();
-    assert.equal(await send(port, '/api/health/live', 'GET'), 404);
+    assert.equal(await send(main, healthPaths.live, 'GET'), 200);
+    assert.equal(await send(main, '/metrics', 'GET', false), 200);
+    assert.equal(await send(port, healthPaths.live, 'GET'), 404);
     assert.equal(await send(port, '/metrics', 'GET'), 404);
     assert.equal(await send(port, TRAILER_ENDPOINT + '/claim', 'GET'), 404);
     assert.equal(calls, 0);
