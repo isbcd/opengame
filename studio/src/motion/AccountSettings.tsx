@@ -1,5 +1,5 @@
 import { privateSessionEnabled, summaryChange, verifyPrivateSession, type Identity } from './privateSession';
-import { hasOneTapGuestEvidence, pauseAutomaticOneTap, probeBrowserSession, publishOneTapAccount } from './oneTapAccountCheck';
+import { hasOneTapGuestEvidence, isOneTapAccountCheckPending, pauseAutomaticOneTap, probeBrowserSession, publishOneTapAccount } from './oneTapAccountCheck';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
@@ -596,7 +596,7 @@ function checkMergedSession(state: MergedSessionState, source: MergedSessionSour
   dispatchPrivateAccountChanged(false, true);
 }
 subscribeMergedSessionChanges(checkMergedSession, {
-  isSignedOut: () => getHostedAccountState() === 'signed-out' && !hadAuthenticatedSession(),
+  isSignedOut: () => getHostedAccountState() === 'signed-out' && !hadAuthenticatedSession() && !(privateSessionEnabled() && isOneTapAccountCheckPending()),
 });
 
 subscribeRemoteAccountChange(change => {

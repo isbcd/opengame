@@ -39,13 +39,15 @@ const finish = vi.fn();
 let nextSummary: () => Promise<Response>;
 let current: string | null;
 let focusResponse: Promise<Response> | undefined;
-let focusTab: () => void;
+let focusTab: (event?: 'focus' | 'online' | 'visibilitychange') => void;
 let recheck: Promise<void> | undefined;
 let dispose: () => void;
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
 beforeEach(() => {
+  sessionStorage.clear();
+  localStorage.clear();
   document.head.innerHTML = `<meta name="od-public-base" content="/studio" data-origin="${location.origin}"
     data-api="/studio/site-api" data-assets="/studio/assets" data-auth="/studio/auth-api">`;
   resetPublicBaseCache();
@@ -64,6 +66,7 @@ beforeEach(() => {
     if (path === '/auth/me' && focusResponse) return focusResponse;
     if (path === '/auth/me') return current ? account(current) : Response.json({ errorCode: 'auth_required' }, { status: 401 });
     if (path.endsWith('/account/summary')) return nextSummary();
+    if (path.endsWith('/projects')) return new Response(null, { status: 401 });
     if (path.endsWith('/begin')) return Response.json({
       providers: ['email'], turnstile: { enabled: false }, attemptId: 'attempt', embeddedEmailEnabled: true,
     });
@@ -78,7 +81,7 @@ beforeEach(() => {
   const focus = listeners.mock.calls.find(([type]) => type === 'focus')?.[1];
   listeners.mockRestore();
   if (typeof focus !== 'function') throw new Error('Missing session focus listener');
-  focusTab = () => focus.call(window, new Event('focus'));
+  focusTab = (event = 'focus') => focus.call(window, new Event(event));
   expect(readPrivateView().owner).toBeUndefined();
   host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
@@ -149,9 +152,9 @@ it.each([
   now.mockRestore();
   if (order === 'summary first') {
     await act(async () => { summary.resolve(account('first')); });
-    expect(host.querySelector('dialog[open]')).not.toBeNull();
+    expect(host.querySelector('dialog[open]')).toBeNull();
     expect(host.querySelector('[role=alert]')).toBeNull();
-    expect(finish).not.toHaveBeenCalled();
+    expect(finish).toHaveBeenCalledOnce();
   }
   await act(async () => {
     focus.resolve(account('first'));
@@ -169,7 +172,6 @@ it.each([
   ['other workspace', () => Response.json({ authenticated: true, user: { id: 'first' }, activeWorkspaceId: 'other' },
     { headers: { 'X-Studio-Owner': 'other' } }), 'first:other'],
   ['guest', () => Response.json({ errorCode: 'auth_required' }, { status: 401 }), null],
-  ['failed check', () => new Response(null, { status: 503 }), null],
 ] as const)('rejects a login summary when focus returns %s', async (scenario, response, scope) => {
   const summary = Promise.withResolvers<Response>();
   nextSummary = vi.fn().mockReturnValueOnce(summary.promise);
@@ -185,30 +187,60 @@ it.each([
   if (scenario === 'guest') expect(readPrivateView().guest).toBe(true);
 });
 
-it.each(['pending', 'confirmed'])('rejects a refresh interrupted by a session notice while focus is %s', async state => {
+it.each(['twice', 'online', 'visibilitychange', '401', '503', 'offline'] as const)(
+  'accepts a valid sign-in summary across a background check (%s)', async event => {
+    const summary = Promise.withResolvers<Response>();
+    nextSummary = vi.fn().mockReturnValueOnce(summary.promise);
+    await login();
+    expect(nextSummary).toHaveBeenCalledOnce();
+    await act(async () => {
+      if (event === '503') focusResponse = Promise.resolve(new Response(null, { status: 503 }));
+      if (event === 'offline') focusResponse = Promise.reject(new TypeError('offline'));
+      if (event === '401') await fetch('/motion-api/projects');
+      else if (event === 'online' || event === 'visibilitychange') focusTab(event);
+      else focusTab();
+    });
+    if (event === 'twice') {
+      const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 380);
+      await act(async () => { focusTab(); });
+      now.mockRestore();
+    }
+    await act(async () => { summary.resolve(account('first')); });
+    expect(getPrivateSwrIdentity()).toBe('first:workspace');
+    expect(host.querySelector('dialog[open]')).toBeNull();
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    expect(finish).toHaveBeenCalledOnce();
+  },
+);
+
+it.each([
+  ['login', 'pending'], ['login', 'confirmed'], ['switch', 'pending'],
+  ['logout', 'pending'], ['logout', 'confirmed guest'],
+] as const)('discards an outstanding sign-in after %s (%s)', async (reason, state) => {
+  if (state === 'confirmed guest') await confirmGuest();
   const summary = Promise.withResolvers<Response>();
   const focus = Promise.withResolvers<Response>();
-  nextSummary = vi.fn(async () => account('first')).mockReturnValueOnce(summary.promise);
+  nextSummary = vi.fn(async () => current ? account(current) : Response.json({ authenticated: false }))
+    .mockReturnValueOnce(summary.promise);
   await login();
   expect(nextSummary).toHaveBeenCalledOnce();
   focusResponse = focus.promise;
+  const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 500);
   await act(async () => {
     focusTab();
     if (state === 'confirmed') focus.resolve(account('first'));
-    else summary.resolve(account('first'));
   });
-  expect(finish).not.toHaveBeenCalled();
+  now.mockRestore();
   focusResponse = undefined;
+  if (reason === 'logout') current = null;
   await act(async () => {
     notices.dispatchEvent(new MessageEvent('message', {
-      data: { type: 'od-session-changed', source: 'cloud', reason: 'login' },
+      data: { type: 'od-session-changed', source: 'cloud', reason },
     }));
   });
-  await act(async () => {
-    if (state === 'confirmed') summary.resolve(account('first'));
-    else focus.resolve(account('first'));
-  });
-  expect(getPrivateSwrIdentity()).toBe('first:workspace');
+  await act(async () => { summary.resolve(account('first')); });
+  await act(async () => { focus.resolve(account('first')); });
+  expect(getPrivateSwrIdentity()).toBe(current ? 'first:workspace' : null);
   expect(host.querySelector('dialog[open]')).not.toBeNull();
   expect(host.querySelector('[role=alert]')).not.toBeNull();
   expect(finish).not.toHaveBeenCalled();

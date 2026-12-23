@@ -15,7 +15,7 @@ export const summaryChange = (data: Identity | null) => data ? summaryChanges.ge
 
 const listeners = new Set<() => void>();
 let view: View = { revision: 0, masked: false, guest: false };
-let check: ((explicit: boolean) => void) | undefined;
+let check: ((mask: boolean) => void) | undefined;
 
 export const privateSessionEnabled = () => Boolean(check);
 export const readPrivateView = () => view;
@@ -26,8 +26,9 @@ export function subscribePrivateView(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
-export function verifyPrivateSession(explicit = false) {
-  check?.(explicit);
+/** Account notifications invalidate outstanding summaries even when the view stays visible. */
+export function verifyPrivateSession(mask = false) {
+  check?.(mask);
 }
 
 function publish(next: View) {
@@ -59,26 +60,17 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
   const original = window.fetch;
   let userId: string | undefined;
   let generation = 0;
+  let accountNotice = 0;
   let sequence = 0;
   let confirmed = 0;
   let controller: AbortController | undefined;
-  let pending: Promise<{ owner: string | null; change: number | void } | undefined> | undefined;
-  let returnCheck: { from: number; to: number } | undefined;
+  let pending: Promise<void> | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let lastProbe = -Infinity;
 
-  async function confirm(response: Response, data: Identity, order: number, notice: number, guest: boolean, refresh = false) {
+  async function confirm(response: Response, data: Identity, order: number, current: () => boolean, guest: boolean) {
     const next = guest ? null : await identityOwner(response, data);
-    if (next === undefined || order < confirmed && next !== view.owner) throw cancelled();
-    if (notice !== generation) {
-      // Only a tab return may bridge a pending refresh. Reuse its exact confirmation
-      // without publishing the older summary or accepting an intervening notice.
-      const focus = returnCheck;
-      if (!refresh || !next || focus?.from !== notice || focus.to !== generation) throw cancelled();
-      const result = await pending;
-      if (focus.to !== generation || result?.owner !== next || view.owner !== next) throw cancelled();
-      return result;
-    }
+    if (next === undefined || !current() || order < confirmed && next !== view.owner) throw cancelled();
     const changed = view.owner !== undefined && view.owner !== next;
     // A workspace switch still rebinds SWR, but must not reset the same user's open project.
     const leaving = changed && (!userId || guest || data.user?.id !== userId);
@@ -86,7 +78,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     confirmed = Math.max(order, confirmed);
     clearTimeout(retry);
     publish({ owner: next, revision: view.revision + Number(leaving), masked: false, guest });
-    return { owner: next, change: onIdentity(guest ? null : data, changed) };
+    return onIdentity(guest ? null : data, changed);
   }
 
   async function probe(attempt: number, notice: number) {
@@ -98,7 +90,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
       const response = await original.call(window, '/auth/me', { cache: 'no-store', redirect: 'error', signal: current.signal });
       const data = await response.json();
       const guest = response.status === 401 && data?.errorCode === 'auth_required';
-      if (!current.signal.aborted && (guest || response.ok)) return await confirm(response, data, order, notice, guest);
+      if (!current.signal.aborted && (guest || response.ok)) await confirm(response, data, order, () => notice === generation, guest);
     } catch {
       if (notice !== generation) return;
     } finally {
@@ -112,26 +104,30 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     }
   }
 
-  check = explicit => {
-    if (explicit) publish({ ...view, masked: true });
+  function recheck() {
     clearTimeout(retry);
     controller?.abort();
     generation++;
     if (!view.masked || !document.hidden) pending = probe(0, generation);
+  }
+  check = mask => {
+    accountNotice++;
+    if (mask) publish({ ...view, masked: true });
+    recheck();
   };
 
   const guarded = async (input: RequestInfo | URL, init?: RequestInit, retryRead = true): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
     const path = url.pathname.startsWith(base.apiPrefix + '/') ? url.pathname.slice(base.apiPrefix.length) : url.pathname;
     if (url.origin !== location.origin || !/^\/(?:motion-api|cloud-api|api)\//.test(path)) return original.call(window, input, init);
-    const order = ++sequence, notice = generation, revision = view.revision;
+    const order = ++sequence, notice = generation, revision = view.revision, account = accountNotice;
     const response = await original.call(window, input, init);
-    if (response.status === 401 && notice === generation && !controller && !view.masked && performance.now() - lastProbe > 800) check?.(false);
+    if (response.status === 401 && notice === generation && !controller && !view.masked && performance.now() - lastProbe > 800) recheck();
     if (!response.ok || response.redirected) return response;
     if (path === apiUrl('account/summary')) {
       const data = await response.clone().json();
       const guest = data?.authenticated === false && !data.user && (!data.state || data.state === 'signed-out');
-      const { change } = await confirm(response, data, order, notice, guest, url.searchParams.get('refresh') === 'true');
+      const change = await confirm(response, data, order, () => account === accountNotice, guest);
       if (typeof change === 'number') summaryChanges.set(response, change);
       return response;
     }
@@ -150,7 +146,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     // A response may cross the current verification, never an entire A → B → A cycle.
     if (label === view.owner && view.revision <= revision + 1) return response;
     if (retryRead && notice === generation && order > confirmed) {
-      verifyPrivateSession();
+      recheck();
       await pending;
     }
     if (revision !== view.revision) throw cancelled();
@@ -162,16 +158,13 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
   window.fetch = guarded;
   const onReturn = (event: Event) => {
     if (document.hidden) clearTimeout(retry);
-    else if (event.type !== 'focus' || performance.now() - lastProbe > 250) {
-      const from = generation;
-      verifyPrivateSession();
-      if (!view.masked && event.type !== 'online') returnCheck = { from, to: generation };
-    }
+    else if (event.type !== 'focus' || performance.now() - lastProbe > 250) recheck();
   };
   window.addEventListener('focus', onReturn);
   window.addEventListener('online', onReturn);
   document.addEventListener('visibilitychange', onReturn);
   return () => {
+    accountNotice++;
     generation++;
     controller?.abort();
     clearTimeout(retry);
