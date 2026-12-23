@@ -135,6 +135,10 @@ test('classifyChannelError maps explicit codes, platform patterns, HTTP statuses
     classifyChannelError({ rawMessage: 'Too many concurrent turns running' }).code,
     'CONCURRENCY_LIMITED',
   );
+  assert.equal(classifyChannelError({ rawMessage: 'maximum context length exceeded' }).code, 'CONTEXT_OVERFLOW');
+  const overflow = getSeedChannelErrorCatalog();
+  assert.match(resolveChannelErrorEntry(overflow, 'CONTEXT_OVERFLOW', { locale: 'zh-CN' }).summary, /\/new/);
+  assert.match(resolveChannelErrorEntry(overflow, 'CONTEXT_OVERFLOW', { locale: 'en-US' }).summary, /\/new/);
 
   const fallback = classifyChannelError({ rawMessage: 'completely unknown glitch' });
   assert.equal(fallback.code, 'TURN_EXECUTION_FAILED');
