@@ -1,3 +1,6 @@
+import { hostedPopup } from '../../src/auth/hosted-popup.ts';
+import { createRedisAuthCache } from '../../src/auth/key-value-cache.ts';
+import { InMemoryAuthStore } from '../../src/auth/store.ts';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { it } from 'node:test';
@@ -103,4 +106,39 @@ it('returns a sessionless, origin-scoped dismissal page for provider cancellatio
     await app.request(path.replace('studio_current_attempt', 'incorrect'), { headers: merged }),
     await app.request('/auth/popup-error/studio_current_attempt', { headers: { host: new URL(PUBLIC_ORIGIN).host } }),
   ]) assert.doesNotMatch(await response.text(), /om:auth-popup-result/);
+});
+
+it('requires atomic consumption before registering a popup proof with a Redis adapter', async () => {
+  const config = parseConfig({ ...MERGED_SITE_BASE_ENV, ...enabled });
+  const store = new InMemoryAuthStore();
+  const data = new Map<string, string>();
+  const adapter = {
+    async get(key: string) { return data.get(key) ?? null; },
+    async set(key: string, value: string) { data.set(key, value); },
+    async del(key: string) { data.delete(key); },
+  };
+  const popup = (redis: Parameters<typeof createRedisAuthCache>[0]) => hostedPopup({
+    config, store, cache: createRedisAuthCache(redis),
+  }, MERGED_ORIGIN, { om_oidc_intent: 'current' });
+  const id = 'studio_test_atomic';
+  const destination = '/auth/silent-complete?popup_id=' + id;
+  assert.equal(await popup(adapter).record(id, 'user'), false);
+  assert.equal(data.size, 0);
+  const unavailable = popup({ ...adapter, async getdel() { throw new Error('Unavailable'); } });
+  assert.equal(await unavailable.record(id, 'user'), true);
+  await assert.rejects(unavailable.allows(destination, 'user'), /Unavailable/);
+  assert.equal(data.size, 1);
+  const scripted = popup({
+    ...adapter,
+    async eval(script, count, key) {
+      assert.match(script, /redis.call\('GET'.+redis.call\('DEL'/);
+      assert.equal(count, 1);
+      const result = data.get(key);
+      data.delete(key);
+      return result;
+    },
+  });
+  assert.equal(await scripted.record(id, 'user'), true);
+  assert.equal(await scripted.allows(destination, 'user'), true);
+  assert.equal(await scripted.allows(destination, 'user'), false);
 });

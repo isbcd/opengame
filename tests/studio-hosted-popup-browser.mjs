@@ -24,6 +24,8 @@ const { outputFiles } = await build({
     contents: `
       import { createRoot } from 'react-dom/client';
       import { EntitlementPromoModal } from './studio/src/motion/EntitlementPromoModal';
+      import { requestInteractionSignIn } from './studio/src/motion/game/gameAuthPrompt';
+      import { saveAuthPendingDraft } from './studio/src/motion/authRecoveryStore';
       import { startAccountLogin } from './studio/src/motion/accountLogin';
       import { subscribeEntitlementModal } from './studio/src/motion/entitlementModalBus';
       import { startOdSilentSignInIfEligible } from './studio/src/motion/odSilentSignIn';
@@ -31,15 +33,23 @@ const { outputFiles } = await build({
       import { setCachedCloudDisklessMode } from './studio/src/utils/cloudRuntime';
       setCachedCloudDisklessMode(true);
       const root = createRoot(document.querySelector('main'));
-      subscribeEntitlementModal(request => root.render(<EntitlementPromoModal {...request} open
+      const interaction = window.interaction;
+      window.replays = [];
+      subscribeEntitlementModal(request => root.render(<EntitlementPromoModal entryId="fixture" {...request} open
         onClose={() => { root.render(null); window.cancelled = true; }}
         onBeforeAuthRedirect={() => sessionStorage.setItem('saved', 'once')}
-        pendingRedirectDraft={{ action: 'create_game', instruction: 'my draft' }}
-        onAuthSuccess={() => { window.replayed = true; }}
+        pendingRedirectDraft={request.pendingRedirectDraft ?? { action: 'create_game', instruction: 'my draft' }}
+        onAuthSuccess={request.onAuthSuccess ?? (() => { window.replayed = true; })}
         onCompleted={() => { window.completed = getHostedAccountState(); root.render(null); }} />));
       window.auto = startOdSilentSignInIfEligible;
-      window.login = () => startAccountLogin({ hookId: 'header_signin', entryId: 'fixture', studioId: 'game' });
-      window.login();
+      if (interaction) {
+        if (interaction === 'favorite-draft') saveAuthPendingDraft({ action: 'create_game', instruction: 'existing text', autoResume: true });
+        requestInteractionSignIn({
+          gameId: 'sample', ...(interaction.startsWith('favorite') ? { action: 'game_favorite', favoriteValue: true }
+            : { action: 'game_reaction', reactionValue: interaction === 'like' ? 1 : -1 }),
+          onAuthSuccess: () => window.replays.push([interaction, getHostedAccountState()]),
+        });
+      } else startAccountLogin({ hookId: 'studio_generate', entryId: 'fixture', studioId: 'design', workType: 'design' });
     `,
   },
   bundle: true, write: false, format: 'esm', jsx: 'automatic', banner: { js: 'const emptyGlob = () => ({});' }, outfile: 'application.js', loader: { '.css': 'empty', '.svg': 'dataurl' },
@@ -58,6 +68,9 @@ const { outputFiles } = await build({
 const providerOrigins = { google: 'https://accounts.google.com', github: 'https://github.com', apple: 'https://appleid.apple.com' };
 async function run(browser, scenario) {
   const mobile = scenario === 'mobile';
+  const interaction = ['favorite', 'like', 'dislike', 'favorite-blocked', 'favorite-draft'].includes(scenario);
+  const blocked = ['blocked', 'favorite-blocked', 'favorite-draft'].includes(scenario);
+  const release = Promise.withResolvers();
   const context = await browser.newContext(mobile
     ? { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: browser.browserType() !== firefox }
     : { viewport: { width: 720, height: 800 } });
@@ -65,12 +78,19 @@ async function run(browser, scenario) {
   page.setDefaultTimeout(9000);
   // WebKit's interception API rejects synthetic 302s. Model Fetch's redirect rejection
   // only when the client explicitly requested it, otherwise the normal stub succeeds.
-  const simulateRedirect = scenario === 'service-redirect' && browser.browserType() === webkit;
-  if (simulateRedirect) await page.addInitScript(() => {
+  if (interaction) await page.addInitScript(value => { window.interaction = value; }, scenario);
+  const simulateRedirect = scenario.endsWith('-redirect') && browser.browserType() === webkit;
+  if (scenario.endsWith('-redirect')) await page.addInitScript(({ endpoint, simulateRedirect }) => {
     const send = window.fetch;
-    window.fetch = (url, init) => String(url).split('?')[0].endsWith('/sign-in/social') && init?.redirect === 'error'
-      ? Promise.reject(new TypeError('Redirect refused')) : send(url, init);
-  });
+    window.fetch = (url, init) => {
+      if (String(url).split('?')[0].endsWith(endpoint)) {
+        const mode = new Request(url, init).redirect;
+        sessionStorage.setItem('redirectMode', mode);
+        if (simulateRedirect && mode === 'error') return Promise.reject(new TypeError('Redirect refused'));
+      }
+      return send(url, init);
+    };
+  }, { endpoint: scenario === 'summary-redirect' ? '/account/summary' : '/sign-in/social', simulateRedirect });
   const errors = [], requests = [];
   if (scenario === 'dnt') await page.addInitScript(() => Object.defineProperty(navigator, 'doNotTrack', { value: '1' }));
   const decline = { cancel: 'access_denied', 'provider-failure': 'failed', 'cancel-old': 'user_cancelled_authorize' }[scenario];
@@ -90,6 +110,7 @@ async function run(browser, scenario) {
         <meta name="od-public-base" content="/studio" data-origin="${studio}" data-api="/studio" data-auth="/studio" data-assets="/studio">
         <meta name="auth-fixture" ${scenario === 'off' ? '' : 'data-hosted-popup-origin="' + api + '"'}>
         <textarea>my draft</textarea><main></main><script type="module" src="/app.js"></script>`);
+      if (path === '/motion-api/tracking') return route.fulfill({ json: {} });
       if (path === '/app.js') return route.fulfill({ contentType: 'text/javascript', body: outputFiles[0].text });
       if (path.startsWith('/auth/popup-error/')) {
         dismissals++;
@@ -116,12 +137,17 @@ async function run(browser, scenario) {
           const landing = '/studio' + url.searchParams.get('returnTo') + (scenario === 'silent-miss' ? '&od_sso=miss' : '');
           return html(`<script>history.replaceState(null, '', ${JSON.stringify(landing)})</script>`);
         }
+        if (!interaction && (url.searchParams.get('studio') !== 'design' || url.searchParams.get('work_type') !== 'design' ||
+            url.searchParams.get('entry_id') !== 'fixture')) errors.push('Lost fallback attribution');
         redirects++;
         return html('Hosted login');
       }
       if (path === '/auth/session') return route.fulfill({ json: {
         authenticated: scenario === 'cancel-old', popupReady: ready && request.headers()['x-studio-popup-id'] === callback?.searchParams.get('popup_id'),
       } });
+      if (path.endsWith('/account/summary') && scenario === 'summary-redirect' && !simulateRedirect) {
+        return route.fulfill({ status: 302, headers: { location: studio + '/unexpected-summary' } });
+      }
       if (path.endsWith('/account/summary')) return route.fulfill({ json: {
         authenticated: true, user: { id: 'studio-id', appUserId: scenario === 'mismatch' ? 'other' : 'account-id', email },
       } });
@@ -152,8 +178,10 @@ async function run(browser, scenario) {
         if (errorCallback?.href !== studio + '/studio/auth/popup-error/' + callback.searchParams.get('popup_id')) errors.push('Invalid error target');
         if (scenario === 'dnt') {
           if (url.search || callback.searchParams.get('tracking') !== 'off') errors.push('Unexpected attribution');
-        } else if (url.searchParams.get('hook_id') !== 'header_signin' || url.searchParams.get('entry_id') !== 'fixture' ||
-          url.searchParams.get('studio') !== 'game' || !/^[a-f0-9-]{36}$/.test(url.searchParams.get('attempt_id') ?? '')) {
+        } else if (url.searchParams.get('hook_id') !== 'onboarding_signin' || url.searchParams.get('entry_id') !== 'fixture' ||
+          url.searchParams.get('studio') !== (interaction ? 'game' : 'design') ||
+          (!interaction && [url, callback].some(target => target.searchParams.get('work_type') !== 'design' ||
+            target.searchParams.get('studio') !== 'design' || target.searchParams.get('entry_id') !== 'fixture')) || !/^[a-f0-9-]{36}$/.test(url.searchParams.get('attempt_id') ?? '')) {
           errors.push('Missing attribution');
         }
         if (['popup_id', 'returnTo', 'prompt', 'popup'].some(key => url.searchParams.has(key))) errors.push('Unexpected navigation fields');
@@ -168,6 +196,7 @@ async function run(browser, scenario) {
       }
       if (path.endsWith('/account/resolve')) {
         resolutions++;
+        if (scenario === 'refocus' && resolutions === 1) await release.promise;
         if (decline && scenario !== 'cancel-old') return json({ current: null });
         return json({ current: { appUserId: 'account-id', email, sessionId: scenario === 'changed' ? String(resolutions) : 'same' } });
       }
@@ -183,7 +212,7 @@ async function run(browser, scenario) {
       await button.waitFor();
       assert.equal(await page.locator('input[type=password]').count(), 0);
       assert.equal(await page.evaluate(() => window.auto()), null);
-      if (scenario === 'blocked') await page.evaluate(() => { window.open = () => null; });
+      if (blocked) await page.evaluate(() => { window.open = () => null; });
       const popupOpened = scenario === 'another-tab' || decline ? page.waitForEvent('popup') : null;
       if (mobile) await button.tap();
       else await button.click();
@@ -225,15 +254,34 @@ async function run(browser, scenario) {
           return;
         }
         ready = true;
+        const resolving = page.waitForRequest('**/account/resolve');
         await page.dispatchEvent('body', 'focus', { bubbles: true });
+        await resolving;
+        await page.locator('dialog [role=status]').waitFor({ timeout: 2000 });
+        assert.equal(await page.locator('[data-auth-provider]').count(), 0);
+        release.resolve();
       }
     }
-    if (['off', 'blocked', 'unavailable', 'silent-miss', 'mismatch', 'changed', 'wrong-origin', 'service-redirect', 'slow'].includes(scenario)) {
+    if (blocked || ['off', 'summary-redirect', 'unavailable', 'silent-miss', 'mismatch', 'changed', 'wrong-origin', 'service-redirect', 'slow'].includes(scenario)) {
       await page.waitForURL('**/auth/login?*');
       assert.equal(redirects, 1);
       const stored = await page.evaluate('JSON.stringify(sessionStorage)');
+      if (scenario.endsWith('-redirect')) assert.equal(JSON.parse(stored).redirectMode, 'error');
       if (scenario === 'off') assert.deepEqual(requests, []);
-      else {
+      else if (interaction) {
+        const draft = Object.values(JSON.parse(stored)).map(value => {
+          try { return JSON.parse(value); } catch { return null; }
+        }).find(value => value?.action);
+        if (scenario === 'favorite-draft') {
+          assert.equal(draft?.instruction, 'existing text');
+          assert.equal(draft.autoResume, false);
+        } else {
+          assert.equal(draft?.action, 'game_favorite');
+          assert.equal(draft.favoriteValue, true);
+          assert.equal(draft.gameId, 'sample');
+          assert.equal(draft.autoResume, true);
+        }
+      } else {
         assert.match(stored, /my draft/);
         assert.match(stored, /saved/);
         assert.doesNotMatch(stored, /autoResume\\":true/);
@@ -242,6 +290,7 @@ async function run(browser, scenario) {
       await page.waitForFunction(() => window.completed === 'signed-in');
       assert.equal(await page.locator('textarea').inputValue(), 'my draft');
       assert.equal(await page.evaluate(() => !!window.replayed), false);
+      assert.deepEqual(await page.evaluate(() => window.replays), interaction ? [[scenario, 'signed-in']] : []);
       assert.equal(redirects, 0);
       assert.equal(resolutions, 2);
       assert.equal(exchanges, 1);
@@ -251,6 +300,7 @@ async function run(browser, scenario) {
   } catch (error) {
     throw new Error(JSON.stringify({ scenario, requests, errors, redirects, exchanges }), { cause: error });
   } finally {
+    release.resolve();
     await context.close();
   }
 }
@@ -259,7 +309,8 @@ for (const engine of [chromium, firefox, webkit]) {
   test(engine.name(), async t => {
     const browser = await engine.launch();
     try {
-      for (const scenario of ['cancel', 'provider-failure', 'cancel-old', 'dnt', 'google', 'github', 'apple', 'mobile', 'blocked', 'closed', 'refocus', 'slow',
+      for (const scenario of ['favorite', 'like', 'dislike', 'favorite-blocked', 'favorite-draft', 'summary-redirect',
+        'cancel', 'provider-failure', 'cancel-old', 'dnt', 'google', 'github', 'apple', 'mobile', 'blocked', 'closed', 'refocus', 'slow',
         'silent-miss', 'unavailable', 'mismatch', 'changed', 'wrong-origin', 'service-redirect', 'another-tab', 'off']) {
         await t.test(scenario, () => run(browser, scenario));
       }

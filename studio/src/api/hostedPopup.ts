@@ -22,6 +22,8 @@ function socialAttribution(params: URLSearchParams) {
   }
   const studio = params.get('studio');
   if (studio) query.set('studio', studio);
+  const workType = params.get('work_type');
+  if (workType) query.set('work_type', workType);
   return query;
 }
 

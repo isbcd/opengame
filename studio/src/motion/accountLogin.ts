@@ -53,8 +53,8 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
   if (!await resolvePendingCloudDisklessMode()) {
     return gatewayRequest<AccountSummary>('settings/account/login', 'POST', attribution);
   }
-  const loginUrl = buildLoginUrl(returnTo, attribution);
   if (isDesktopApp()) {
+    const loginUrl = buildLoginUrl(returnTo, attribution);
     const result = await startDesktopBrowserLogin({ loginUrl, returnTo });
     if (!result.ok) throw new Error(result.error || 'Could not start sign-in');
     return;
@@ -62,11 +62,12 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
   if (hostedPopupApi && hasEntitlementModalListeners()) {
     openEntitlementModal({
       mode: 'guest', hookId: isEntitlementHookId(attribution.hookId) ? attribution.hookId : 'other_hook',
-      entryId: attribution.entryId, attribution: { studioId: attribution.studioId }, returnTo,
+      entryId: attribution.entryId, returnTo,
+      attribution: { studioId: attribution.studioId, workType: attribution.workType, signInClickReported: true },
     });
     return;
   }
-  window.location.assign(publicUrl(loginUrl));
+  window.location.assign(publicUrl(buildLoginUrl(returnTo, attribution)));
 }
 
 /** Create is the default workspace. Keep the offer off existing chats and editor modes. */

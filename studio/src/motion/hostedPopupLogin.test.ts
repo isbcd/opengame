@@ -165,6 +165,24 @@ it('reserves one window and submits one provider request for rapid clicks, then 
   expect(odSilentSignInFrame.run).not.toHaveBeenCalled();
 });
 
+it('reuses one generated entry across social sign-in, its callback and redirect recovery', async () => {
+  const attempt = beginStudioLogin({ ...options, studioId: 'design', workType: 'design' });
+  attempts.push(attempt);
+  const popup = { closed: false, close: vi.fn(), focus: vi.fn(), location: { replace: vi.fn() } } as unknown as Window;
+  vi.spyOn(window, 'open').mockReturnValue(popup);
+  read.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await attempt.popup('google');
+  const [input, init] = vi.mocked(fetch).mock.calls[0]!;
+  const social = new URL(String(input)).searchParams;
+  const callback = new URL(JSON.parse(String(init?.body)).callbackURL).searchParams;
+  const redirect = new URL(String(vi.mocked(window.location.assign).mock.calls[0]![0]), location.origin).searchParams;
+  expect(social.get('entry_id')).toBeTruthy();
+  for (const key of ['entry_id', 'hook_id', 'studio', 'work_type']) {
+    expect(callback.get(key)).toBe(social.get(key));
+    expect(redirect.get(key)).toBe(social.get(key));
+  }
+});
+
 it('lets the user change providers after denial, keeping the entry but issuing a fresh attribution attempt', async () => {
   const attempt = beginStudioLogin({ ...options, hookId: 'studio_generate', entryId: 'original', studioId: 'games' });
   attempts.push(attempt);

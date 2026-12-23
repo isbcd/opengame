@@ -12,6 +12,8 @@ interface Options {
   hookId: string;
   entryId?: string;
   studioId?: string;
+  workType?: string;
+  onExchanging?: () => void;
   disconnect: () => void;
   beforeRedirect: () => void;
   complete: () => void;
@@ -21,6 +23,10 @@ interface Options {
 /** Own a single guest dialog, including any later silent exchange or redirect. */
 export function beginStudioLogin(options: Options) {
   const api = hostedPopupApi;
+  const attribution = {
+    hookId: options.hookId, entryId: options.entryId ?? crypto.randomUUID(),
+    studioId: options.studioId ?? getV2ActivePageContext()?.studio, workType: options.workType,
+  };
   const controller = new AbortController();
   const { signal } = controller;
   const abort = () => controller.abort();
@@ -33,9 +39,9 @@ export function beginStudioLogin(options: Options) {
   const fallback = () => {
     if (!current()) return;
     abort();
-    options.beforeRedirect();
     cancelAuthPendingIntent();
-    window.location.assign(buildLoginUrl(options.returnTo, options));
+    options.beforeRedirect();
+    window.location.assign(buildLoginUrl(options.returnTo, attribution));
   };
   try {
     if (!api) throw new Error('Login unavailable');
@@ -71,6 +77,7 @@ export function beginStudioLogin(options: Options) {
   async function exchangeSession(expectedEmail?: string, popupId?: string) {
     if (!current() || exchanging) return;
     exchanging = true;
+    options.onExchanging?.();
     retirePopup();
     const timer = window.setTimeout(fallback, 45_000);
     try {
@@ -106,7 +113,7 @@ export function beginStudioLogin(options: Options) {
     const id = 'studio_' + createAuthPopupAttemptId();
     const owns = () => current() && !popupSignal.aborted;
     const callback = new URL(buildLoginUrl(options.returnTo, {
-      ...options, studio: options.studioId ?? getV2ActivePageContext()?.studio, popup: true, popupAttemptId: id,
+      ...attribution, popup: true, popupAttemptId: id,
     }), location.origin);
     callback.searchParams.set('prompt', 'none');
     const ready = async () => owns() && await providerClient.ready(id) && owns();
