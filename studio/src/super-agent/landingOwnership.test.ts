@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { afterEach, expect, it, vi } from 'vitest';
-import { claimLandingHomeHandoff, readLandingHomeHandoff } from './landingHomeHandoff';
+import { claimLandingHomeHandoff, readLandingHomeHandoff, rememberLandingUploads } from './landingHomeHandoff';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -67,4 +67,18 @@ it('does not transfer an unverified first login to the next account after reload
   const owner = { appUserId: 'later', workspaceId: 'workspace' };
   expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toEqual({ status: 'unverified-guest' });
   expect(await readLandingHomeHandoff('draft')).toMatchObject({ prompt: 'original' });
+});
+
+it('resumes partial uploads only on the original claim and ignores stale writes', async () => {
+  await seed('authenticated');
+  const owner = { appUserId: 'first', workspaceId: 'original' };
+  const claim = await claimLandingHomeHandoff('draft', 'tab', owner);
+  if (claim.status !== 'claimed') throw Error('Expected the original claim');
+  const uploads = [null, { id: 'file', kind: 'file' as const, title: 'second' }];
+  await rememberLandingUploads(claim.record, 'tab', owner, uploads);
+  await rememberLandingUploads(claim.record, 'other', owner, []);
+  await rememberLandingUploads({ ...claim.record, createdAt: 1 }, 'tab', owner, []);
+  await rememberLandingUploads(claim.record, 'tab', { ...owner, workspaceId: 'other' }, []);
+  expect(await claimLandingHomeHandoff('draft', 'other', owner)).toEqual({ status: 'claimed-by-other' });
+  expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toMatchObject({ status: 'claimed', uploads, canAutoSend: false });
 });

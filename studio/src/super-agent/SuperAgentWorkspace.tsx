@@ -2207,6 +2207,7 @@ export function SuperAgentWorkspace({
         // A new conversation and its first message go in one request, so a failed send leaves no empty one.
         const created = await createChat({ ...init, ...(meta?.requestId ? { requestId: meta.requestId } : {}), turn: turnPayload });
         meta?.onTargetChat?.(created.id);
+        if (meta?.requestId) await finishLandingSend?.(meta.requestId);
       }
       if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
       return true;
@@ -3596,12 +3597,12 @@ export function SuperAgentWorkspace({
   const agentsLoaded = agentDir !== null || runtimesDir !== null;
   const handoffRuntimeId = selection.runtimeId ?? (isCloudOnly ? PILOT_RUNTIME_ID : undefined);
   const handoffRuntime = availableRuntimes.find(runtime => runtime.id === handoffRuntimeId);
-  const markHandoffModelPicked = useCallback(() => { userPickedEngineRef.current = true; }, []);
-  useLandingHomeHandoff({
-    active, agents: handoffRuntime?.agents ?? (isCloudOnly ? [] : agents), onNotice: message => showToast(t(message), 'error', 'feedback'),
+  const finishLandingSend = useLandingHomeHandoff({
+    active, agents: handoffRuntime?.agents ?? (isCloudOnly ? [] : agents), onChatIdChange, applyPendingHandoff,
     agentsLoaded: handoffRuntimeId ? runtimesDir !== null : agentDir !== null,
     chatId, cloudAccountEpoch, cloudGuest, selection, routedChatIdRef, setSelection,
-    markModelPicked: markHandoffModelPicked, onChatIdChange, applyPendingHandoff,
+    markModelPicked: useCallback(() => { userPickedEngineRef.current = true; }, []),
+    onNotice: message => showToast(t(message), 'error', 'feedback'),
     onExpired: () => showToast(t('This prompt expired. Return to the homepage and try again.'), 'error', 'feedback'),
   });
   const openRuntimes = useCallback(() => {

@@ -20,6 +20,7 @@ import {
   isGuestHandoffAuthorizedInCurrentTab,
   peekLandingHomeHandoffId,
   readLandingHomeHandoff,
+  rememberLandingUploads,
   sameHostedAccountIdentity,
   type HostedAccountIdentity,
 } from './landingHomeHandoff';
@@ -61,18 +62,11 @@ interface PendingModelDispatch {
   urlHref: string;
 }
 
-async function uploadHandoffFiles(
-  files: File[],
-): Promise<{ attachments: SuperAgentResourceAttachment[]; failedCount: number }> {
-  if (files.length === 0) return { attachments: [], failedCount: 0 };
-  const results = await Promise.allSettled(files.map(file => uploadSuperAgentFile(file)));
-  const attachments: SuperAgentResourceAttachment[] = [];
-  let failedCount = 0;
-  for (const result of results) {
-    if (result.status === 'fulfilled' && result.value) attachments.push(result.value);
-    else failedCount += 1;
-  }
-  return { attachments, failedCount };
+async function uploadHandoffFiles(files: File[], previous?: (SuperAgentResourceAttachment | null)[]) {
+  const results = await Promise.allSettled(files.map((file, index) => previous?.[index] ?? uploadSuperAgentFile(file)));
+  const uploads = results.map(result => result.status === 'fulfilled' ? result.value : null);
+  const attachments = uploads.filter((file): file is SuperAgentResourceAttachment => Boolean(file));
+  return { attachments, uploads, failedCount: files.length - attachments.length };
 }
 
 async function readHostedAccountIdentity(): Promise<HostedAccountIdentity | 'signed-out' | null> {
@@ -123,6 +117,7 @@ function useMountedPrompt({ active, chatId, onChatIdChange, applyPendingHandoff 
     if (chatId) onChatIdChange(null, true, link.mode ?? null);
     else applyPendingHandoff();
   }, [active, chatId, onChatIdChange, applyPendingHandoff]);
+  return undefined;
 }
 
 function useStudioLandingHomeHandoff({
@@ -140,7 +135,8 @@ function useStudioLandingHomeHandoff({
   onNotice,
   onChatIdChange,
   applyPendingHandoff,
-}: LandingHomeHandoffOptions): void {
+}: LandingHomeHandoffOptions) {
+  const pendingManual = useRef<string | null>(null);
   const consumingLandingHandoffRef = useRef<string | null>(null);
   const pendingModelDispatchRef = useRef<PendingModelDispatch | null>(null);
   const retryQueuedRef = useRef(false);
@@ -210,7 +206,7 @@ function useStudioLandingHomeHandoff({
       }
       return epoch === queued.epoch ? 'ready' : 'prefill';
     };
-    const result = await verify(Boolean(queued.targetModel));
+    const result = await verify(Boolean(queued.targetModel || queued.keepFiles));
     if (result === 'wait') return false;
     if (result === 'stop' || result === 'left') return true;
     if (result === 'prefill') payload.autoSend = false;
@@ -233,6 +229,7 @@ function useStudioLandingHomeHandoff({
         return false;
       };
     } else if (queued.keepFiles) {
+      pendingManual.current = handoffId;
       // Retain the original blobs and link for a reload. The claim prevents another automatic send.
       completed.current = handoffId;
     } else retire();
@@ -390,7 +387,7 @@ function useStudioLandingHomeHandoff({
           }
 
           // 4. Upload attachments; if any file fails, stop and prefill for manual send.
-          const { attachments: uploadedAttachments, failedCount } = attempt.uploads ??= await uploadHandoffFiles(record.files);
+          const { attachments: uploadedAttachments, failedCount, uploads } = attempt.uploads ??= await uploadHandoffFiles(record.files, claimed.uploads);
           if (failedCount > 0) {
             canAutoSend = false;
           }
@@ -414,6 +411,9 @@ function useStudioLandingHomeHandoff({
             }
           }
 
+          if (owner && failedCount && uploadedAttachments.length) {
+            await rememberLandingUploads(record, tabId, owner, uploads);
+          }
           const payload = buildLandingHomeHandoffPayload(record, uploadedAttachments, { autoSend: canAutoSend });
           const queued = { handoffId: homeHandoffId, owner, payload, urlHref: url.href,
             createdAt: record.createdAt, keepFiles: failedCount > 0, epoch: attemptAccountEpoch };
@@ -440,4 +440,12 @@ function useStudioLandingHomeHandoff({
     if (chatId) onChatIdChange(null, true, link.mode ?? null);
     else applyPendingHandoff();
   }, [active, dispatch, unlock, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, markModelPicked, onChatIdChange, applyPendingHandoff, retryTick, routedChatIdRef, selection.engine, selection.model, setSelection]);
+
+  return useCallback(async (requestId: string) => {
+    if (pendingManual.current !== requestId) return;
+    pendingManual.current = null;
+    const url = currentGameUrl();
+    if (url.searchParams.get('home_handoff') === requestId) replaceGameUrl(withoutSuperAgentPromptLink(url.href));
+    await deleteLandingHomeHandoff(requestId);
+  }, []);
 }

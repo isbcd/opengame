@@ -61,6 +61,7 @@ async function flush(ticks = 8) {
 }
 
 interface HandoffHarnessControls {
+  onSent?: (id: string) => Promise<void>;
   setEpoch: (epoch: number) => void;
   setAgentsLoaded: (loaded: boolean) => void;
 }
@@ -86,7 +87,7 @@ function HandoffHarness({
   const routedChatIdRef = useRef<string | null>(null);
   const markModelPicked = useRef(() => {}).current;
   const onChatIdChange = useRef(() => {}).current;
-  useLandingHomeHandoff({
+  controls.onSent = useLandingHomeHandoff({
     active: true,
     onNotice: mocks.notice,
     agents: [],
@@ -445,6 +446,34 @@ describe('useLandingHomeHandoff', () => {
       expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
       if (scenario === 'silent') expect(mocks.readHostedAccountSummary.mock.calls.every(args => args[1] === false)).toBe(true);
     } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['retry', 'manual'])('keeps only pending file work on %s', async scenario => {
+    const id = 'h-model-1';
+    const record = { id, createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'first', rolloutAutoSend: true,
+      prompt: 'original', files: [new File(['a'], 'first'), new File(['b'], 'second')], media: {} };
+    const uploaded = { id: 'done', kind: 'file', title: 'second' };
+    const retried = { id: 'retry', kind: 'file', title: 'first' };
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false, uploads: [null, uploaded] });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    if (scenario === 'manual') mocks.uploadSuperAgentFile.mockRejectedValueOnce(new Error('retry'));
+    else mocks.uploadSuperAgentFile.mockResolvedValue(retried);
+    const controls = {} as HandoffHarnessControls;
+    await act(async () => { root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />); });
+    await flush();
+    expect(mocks.uploadSuperAgentFile).toHaveBeenCalledExactlyOnceWith(record.files[0]);
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      autoSend: false, attachments: scenario === 'manual' ? [uploaded] : [retried, uploaded],
+    }));
+    if (scenario === 'manual') {
+      await controls.onSent?.('unrelated');
+      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+      await controls.onSent?.(id);
+      await controls.onSent?.(id);
+      expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledExactlyOnceWith(id);
+      expect(mocks.currentHref).not.toContain('home_handoff');
+    }
   });
 
   it.each(['text', 'files', 'other tab', 'reload', 'popup'])('explains a blocked guest transfer once for %s', async scenario => {

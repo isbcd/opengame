@@ -75,7 +75,10 @@ export function conflictsWithLandingOwner(bound: HostedAccountIdentity, current:
     Boolean(bound.workspaceId && current.workspaceId && bound.workspaceId !== current.workspaceId);
 }
 
+type LandingUploads = (SuperAgentResourceAttachment | null)[];
+
 interface LandingHomeHandoffRecord {
+  processingUploads?: LandingUploads;
   processingOwner?: HostedAccountIdentity;
   guestIdentityUncertain?: boolean;
   id: string;
@@ -117,7 +120,7 @@ type ClaimLandingHomeHandoffResult =
   | { status: 'mismatch' }
   | { status: 'bound' }
   | { status: 'claimed-by-other' }
-  | { status: 'claimed'; record: ConsumedLandingHomeHandoff; canAutoSend: boolean };
+  | { status: 'claimed'; record: ConsumedLandingHomeHandoff; canAutoSend: boolean; uploads?: LandingUploads };
 
 function closeDbQuietly(db: IDBDatabase): void {
   try {
@@ -470,7 +473,8 @@ export async function claimLandingHomeHandoff(
             }
             store.put({ ...raw, processingOwner: owner });
           }
-          outcome = { status: 'claimed', record: parsed, canAutoSend: false };
+          const uploads = owner && raw.processingOwner && Array.isArray(raw.processingUploads) ? raw.processingUploads : undefined;
+          outcome = { status: 'claimed', record: parsed, canAutoSend: false, uploads };
           return;
         }
         store.put({
@@ -488,6 +492,29 @@ export async function claimLandingHomeHandoff(
       closeDbQuietly(db);
       resolve({ status: 'unavailable' });
     }
+  });
+}
+
+// Keep file positions stable even when uploads finish out of order or filenames repeat.
+export async function rememberLandingUploads(
+  record: ConsumedLandingHomeHandoff, tabId: string, owner: HostedAccountIdentity, uploads: LandingUploads,
+): Promise<void> {
+  const db = await openHandoffDb();
+  if (!db) return;
+  await new Promise<void>(resolve => {
+    const finish = () => { closeDbQuietly(db); resolve(); };
+    try {
+      const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readwrite');
+      tx.oncomplete = tx.onabort = tx.onerror = finish;
+      const store = tx.objectStore(LANDING_HOME_HANDOFF_STORE);
+      const read = store.get(record.id);
+      read.onsuccess = () => {
+        const raw = read.result as LandingHomeHandoffRecord | undefined;
+        if (raw?.processingTabId !== tabId || raw.createdAt !== record.createdAt ||
+          !sameHostedAccountIdentity(raw.processingOwner ?? null, owner)) return;
+        store.put({ ...raw, processingUploads: uploads });
+      };
+    } catch { finish(); }
   });
 }
 
