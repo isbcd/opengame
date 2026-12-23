@@ -365,7 +365,7 @@ import {
 import { registerGameRequestContextBridge } from '../../gateway/cloud/shelf/request-context.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp, type RateLimitConsumer } from '../infra/request-rate-limit.ts';
 import { cspReportRoutes, STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
-import { embeddedAuthOrigin } from '../auth/embedded-auth.ts';
+import { availableEmbeddedOrigin } from '../auth/embedded-auth.ts';
 import { amrSessionSyncFrameOrigin } from '../auth/amr-session-sync.ts';
 import { gameTrailerRecordJobId, QueueService } from '../infra/queues.ts';
 import { readAssetPreviews, type AssetReadPreviewDeps } from '../services/asset-read-previews.ts';
@@ -5915,8 +5915,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       // Validate the selected browser session before including authenticated editor preloads.
       const { cookies: browserCookies, hasSession: hasValidBrowserSession, cloudAuthState } = page;
       const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
-      const embeddedAuth = !notFoundRoute && !allowSameOriginEmbed && Boolean(authDeps.cache?.getdel && authDeps.amrIdentity) &&
-        embeddedAuthOrigin(config, c.req.raw) === publicOrigin;
+      const embeddedAuth = !notFoundRoute && !allowSameOriginEmbed && availableEmbeddedOrigin(authDeps, c.req.raw) === publicOrigin;
       const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuth ? '1' : '0'}"${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.

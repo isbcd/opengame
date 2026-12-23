@@ -62,6 +62,7 @@ export const mergedSiteEnvSchema = {
 };
 
 export interface MergedSiteConfig {
+  readonly AMR_EMBEDDED_AUTH_ENABLED?: boolean;
   readonly APP_MERGED_SITE_PASSTHROUGH?: boolean;
   readonly APP_MERGED_SITE_GATEWAY_HOST?: string;
   readonly PREVIEW_PUBLIC_ORIGIN?: string;

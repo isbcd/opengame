@@ -1,6 +1,7 @@
 import { createAmrSessionSyncRoutes, grantAmrSessionSyncQuota, type AmrSessionSyncRouteDeps } from './amr-session-sync.ts';
 import { isSafeOpenDesignHandoffUrl } from './desktop-handoff.ts';
 import { mountOneTapLifecycleRoutes, oneTapExplicitChallengeKey } from './one-tap-rate-limit.ts';
+import { explicitOneTapAllowed } from './embedded-auth.ts';
 import type { AuthRoutesDeps } from './routes.ts';
 
 type SessionRoutes = Pick<Parameters<typeof mountOneTapLifecycleRoutes>[0],
@@ -23,6 +24,14 @@ export function mountOneTapSessionRoutes(options: SessionRoutes): void {
     hasUserLoggedOutSince,
     explicitChallengeKey: oneTapExplicitChallengeKey,
   }));
+  if (deps.config.AMR_EMBEDDED_AUTH_ENABLED) {
+    for (const path of ['/auth/one-tap/cancel', '/auth/one-tap/finish']) {
+      app.use(path, async (c, next) => {
+        if (!explicitOneTapAllowed(deps, c)) return c.json({ code: 'ORIGIN_NOT_ALLOWED' }, 403);
+        await next();
+      });
+    }
+  }
   mountOneTapLifecycleRoutes({
     ...lifecycle,
     app,

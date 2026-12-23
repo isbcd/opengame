@@ -203,3 +203,72 @@ describe('Studio document policy per public origin', () => {
     assert.notEqual(hosted, await tag(MERGED_ORIGIN, false));
   });
 });
+
+it('isolates login hints, Turnstile, silent probes and cached documents across the gateway', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const other = 'https://second.example.test';
+  const settings = {
+    ...env, APP_MERGED_SITE_ORIGIN: other + ',' + MERGED_ORIGIN, STUDIO_CSP_ENFORCE_ORIGIN: MERGED_ORIGIN,
+    AMR_EMBEDDED_AUTH_ORIGIN: MERGED_ORIGIN, AMR_API_INTERNAL_URL: 'https://service.example.test',
+    AMR_EMBEDDED_AUTH_CLIENT_ID: 'fixture-client', AMR_EMBEDDED_AUTH_CLIENT_SECRET: 'x'.repeat(32),
+    OPENGAME_INTERNAL_API_TOKEN: 'p'.repeat(32), OPENDESIGN_INTERNAL_API_TOKEN: 'i'.repeat(32),
+  };
+  const enabled = createMergedSiteTestApp(root, { ...settings, AMR_EMBEDDED_AUTH_ENABLED: 'true' });
+  const off = createMergedSiteTestApp(root, settings);
+  const disabled = createMergedSiteTestApp(root, { ...settings, AMR_EMBEDDED_AUTH_ENABLED: 'false' });
+  const sites = [
+    { prefix: '', headers: legacy, enrolled: false },
+    { prefix: '/studio', headers: { ...merged, 'x-od-public-origin': other }, enrolled: false },
+    { prefix: '/studio', headers: merged, enrolled: true },
+  ];
+  const visits = sites.flatMap(({ prefix, headers, enrolled }) => [false, true].map(embed => ({
+    path: prefix + '/motion' + (embed ? '?embed=1' : ''), headers, enrolled, embed,
+  })));
+  const tags = await Promise.all(visits.map(async ({ path, headers, enrolled, embed }) => {
+    const res = await enabled.request(path, { headers });
+    assert.equal(res.status, 200);
+    assert.ok((await res.text()).includes(`data-embedded-auth="${enrolled && !embed ? '1' : '0'}"`));
+    const tag = res.headers.get('etag')!;
+    assert.ok(tag);
+    return tag;
+  }));
+  assert.equal(new Set(tags).size, visits.length);
+  for (const [index, { path, headers, enrolled, embed }] of visits.entries()) {
+    const interactive = enrolled && !embed;
+    for (const tag of tags) {
+      const res = await enabled.request(path, { headers: { ...headers, 'if-none-match': tag } });
+      assert.equal(res.status, tag === tags[index] ? 304 : 200);
+      assert.equal(res.headers.get('etag'), tags[index]);
+      assert.equal(res.headers.has('content-security-policy-report-only'), !enrolled);
+      assert.equal(res.headers.get('x-frame-options'), embed ? 'SAMEORIGIN' : 'DENY');
+      const policy = res.headers.get(enrolled ? 'content-security-policy' : 'content-security-policy-report-only')!;
+      for (const directive of ['script-src', 'frame-src', 'connect-src']) {
+        const sources = policy.split('; ').find(value => value.startsWith(directive + ' '))!;
+        assert.equal(sources.includes('https://challenges.cloudflare.com'), interactive);
+      }
+    }
+    const original = await off.request(path, { headers });
+    const explicitOff = await disabled.request(path, { headers });
+    assert.equal(await explicitOff.text(), await original.text());
+    for (const key of ['etag', 'content-security-policy', 'content-security-policy-report-only', 'vary', 'cache-control']) {
+      assert.equal(original.headers.get(key), explicitOff.headers.get(key));
+    }
+    const stale = { ...headers, 'if-none-match': tags[index]! };
+    const rollback = await off.request(path, { headers: stale });
+    assert.equal(rollback.status, interactive ? 200 : 304);
+    assert.doesNotMatch(rollback.headers.get('content-security-policy')!, /challenges\.cloudflare\.com/);
+    if (interactive) assert.match(await rollback.text(), /data-embedded-auth="0"/);
+  }
+  for (const { prefix, headers, enrolled } of sites) {
+    const path = prefix + '/auth/login?returnTo=%2Fagent&prompt=none';
+    const probe = { ...headers, cookie: 'om_embedded_attempt=stale' };
+    for (const app of [enabled, off, disabled]) {
+      const response = await app.request(path, { headers: probe });
+      assert.equal(response.status, 302);
+      const location = response.headers.get('location')!;
+      if (app === enabled && enrolled) assert.match(location, /miss/);
+      else assert.equal(new URL(location).searchParams.get('prompt'), 'none');
+    }
+  }
+});

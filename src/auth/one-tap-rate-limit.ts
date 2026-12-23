@@ -2,6 +2,8 @@ import { resolveTrustedClientIp, type WindowedRateLimiter } from '../infra/reque
 import { Hono } from 'hono';
 import {
   clearCookie,
+  ONETAP_CTX_COOKIE_NAME,
+  ONETAP_CTX_COOKIE_PREFIX,
   oneTapChallengeCookieName,
   oneTapSessionBindingCacheKey,
   parseCookies,
@@ -162,6 +164,11 @@ interface OneTapInvalidBindingContext {
 
 export function oneTapChallengeBindingKey(challengeId: string): string {
   return `om:onetap:challenge:${sha256Hex(challengeId)}`;
+}
+
+export function oneTapBindings(cookies: Record<string, string>) {
+  return Object.entries(cookies).filter(([name, value]) =>
+    Boolean(value) && (name === ONETAP_CTX_COOKIE_NAME || name.startsWith(ONETAP_CTX_COOKIE_PREFIX)));
 }
 
 export function oneTapExplicitChallengeKey(bindingHash: string): string {

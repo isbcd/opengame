@@ -21,12 +21,13 @@ import { isUuid } from '../../shared/project-validation.ts';
 import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
 import { applyOAuthConsentSecurityHeaders, applyOAuthRedirectSecurityHeaders, storeOAuthConsentToken, verifyAndConsumeOAuthConsentToken } from './oauth-consent-security.ts';
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
-import { createEmbeddedAuthRoutes, embeddedAuthConfigured, embeddedAuthOrigin, EMBEDDED_AUTH_COOKIE, EMBEDDED_COOKIE_PATH, revokeEmbeddedAttempt } from './embedded-auth.ts';
+import { createEmbeddedAuthRoutes, embeddedAuthConfigured, availableEmbeddedOrigin, explicitOneTapAllowed, EMBEDDED_AUTH_COOKIE, EMBEDDED_COOKIE_PATH, revokeEmbeddedAttempt } from './embedded-auth.ts';
 import { isAmrOneTapError, type AmrOneTapAttribution } from './amr-identity.ts';
 import { createAmrSessionFallbackRoutes, grantAmrSessionSyncQuota, revokeAmrSessionSyncQuota } from './amr-session-sync.ts';
 import { mountOneTapSessionRoutes } from './amr-session-sync-routes.ts';
 import {
   oneTapExplicitChallengeKey,
+  oneTapBindings,
   createOneTapRateLimiter,
   invalidIssuedOneTapBindingResponse,
   missingOneTapBindingResponse,
@@ -646,11 +647,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
   async function cancelPendingLogins(cookies: Record<string, string>) {
     await cancelPendingSilentSignIns(cookies);
-    for (const [name, value] of Object.entries(cookies)) {
-      if (name === ONETAP_CTX_COOKIE_NAME || name.startsWith(ONETAP_CTX_COOKIE_PREFIX)) await revokeOneTapBinding(sha256Hex(value));
-    }
+    for (const [, value] of oneTapBindings(cookies)) await revokeOneTapBinding(sha256Hex(value));
   }
-  const embeddedEnabled = (request: Request) => Boolean(deps.cache?.getdel && deps.amrIdentity && amrPilotAuth) && embeddedAuthOrigin(deps.config, request) !== null;
+  const embeddedEnabled = (request: Request) => availableEmbeddedOrigin(deps, request) !== null;
   if (embeddedAuthConfigured(deps.config) && deps.cache?.getdel && deps.amrIdentity && amrPilotAuth) {
     app.route('/auth/embedded', createEmbeddedAuthRoutes({
       config: deps.config, cache: deps.cache, store: deps.store, identity: deps.amrIdentity, pilot: amrPilotAuth, limiter: deps.authRateLimiter,
@@ -776,7 +775,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       return c.redirect(silentSignInMissLocation(returnTo), 302);
     }
     if (!silent) {
-      await revokeEmbeddedAttempt(deps.cache, cookies);
+      if (!deps.config.AMR_EMBEDDED_AUTH_ENABLED || embeddedEnabled(c.req.raw)) await revokeEmbeddedAttempt(deps.cache, cookies);
       if (embeddedEnabled(c.req.raw)) await cancelPendingLogins(cookies);
       else await cancelPendingSilentSignIns(cookies);
     }
@@ -1137,10 +1136,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
   app.post('/auth/logout', async (c) => {
     const cookies = parseCookies(c.req.header('cookie'));
     const rawSession = readBrowserSessionToken(cookies);
-    const oneTapCookieEntries = Object.entries(cookies).filter(
-      ([name, value]) =>
-        Boolean(value) && (name === ONETAP_CTX_COOKIE_NAME || name.startsWith(ONETAP_CTX_COOKIE_PREFIX)),
-    );
+    const oneTapCookieEntries = oneTapBindings(cookies);
 
     if (rawSession || oneTapCookieEntries.length > 0 || deps.config.AUTH_MODE === 'oidc') {
       if (!verifyCsrfOrigin(c.req.raw, deps.config.APP_PUBLIC_ORIGIN)) {
@@ -1159,7 +1155,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       return c.json({ ok: false, code: 'ACCOUNT_MISMATCH' }, 409);
     }
 
-    await revokeEmbeddedAttempt(deps.cache, cookies);
+    if (!deps.config.AMR_EMBEDDED_AUTH_ENABLED || embeddedEnabled(c.req.raw)) await revokeEmbeddedAttempt(deps.cache, cookies);
     await cancelPendingSilentSignIns(cookies);
     let cachedIdToken: string | null = null;
     if (rawSession) {
@@ -1339,7 +1335,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         attemptId = sanitized;
       }
 
-      const explicit = rawBody.explicit === true && embeddedEnabled(c.req.raw) && Boolean(deps.cache);
+      if (rawBody.explicit === true && !explicitOneTapAllowed(deps, c)) return c.json({ code: 'ORIGIN_NOT_ALLOWED' }, 403);
+      const explicit = rawBody.explicit === true && embeddedEnabled(c.req.raw);
       const embeddedCookie = parseCookies(c.req.header('cookie'))[EMBEDDED_AUTH_COOKIE];
       if (embeddedEnabled(c.req.raw) && embeddedCookie && !explicit) {
         return c.json({ code: 'CHALLENGE_INVALID', message: 'An explicit sign-in is already in progress.' }, 409);
@@ -1481,6 +1478,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         );
       }
       const explicit = Boolean(await deps.cache?.get(explicitChallengeKey(browserBindingHash)));
+      if (explicit && !explicitOneTapAllowed(deps, c)) return c.json({ code: 'ORIGIN_NOT_ALLOWED' }, 403);
       if (embeddedEnabled(c.req.raw) && cookies[EMBEDDED_AUTH_COOKIE] && !explicit) {
         c.header('Set-Cookie', clearCookie(matchedCookieName, secureCookie, matchedCookiePath));
         return c.json({ code: 'CHALLENGE_INVALID', message: 'An explicit sign-in is already in progress.' }, 409);

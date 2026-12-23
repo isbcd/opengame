@@ -373,12 +373,45 @@ describe('First-party embedded authentication BFF', () => {
     });
   }
 
-  for (const prefix of ['', '/studio', '/workspace']) {
-    it(`scopes embedded sign-in, session reload and logout to ${prefix || '/'}`, async t => {
+  it('requires the enrolled HTTPS site, CSP target and isolated service to agree at startup', () => {
+    const site = 'https://merged.example.test';
+    const other = 'https://second.example.test';
+    const scoped = {
+      APP_MERGED_SITE_ORIGIN: other + ',' + site + '/', APP_MERGED_SITE_PASSTHROUGH: 'true',
+      APP_MERGED_SITE_GATEWAY_HOST: 'gateway.example.test', AMR_EMBEDDED_AUTH_ORIGIN: site + '/',
+      STUDIO_CSP_ENFORCE: undefined, STUDIO_CSP_ENFORCE_ORIGIN: site,
+    };
+    const settings = config(scoped);
+    assert.equal(settings.AMR_EMBEDDED_AUTH_ORIGIN, site);
+    assert.equal(settings.STUDIO_CSP_ENFORCE, false);
+    assert.equal(embeddedAuthConfigured(settings), true);
+    for (const target of [origin, other, site + ',' + other, undefined]) {
+      assert.throws(() => config({ ...scoped, STUDIO_CSP_ENFORCE_ORIGIN: target }), /STUDIO_CSP_ENFORCE/);
+    }
+    for (const enrolled of [undefined, origin, other, site + ',' + other, 'https://unknown.example.test']) {
+      assert.throws(() => config({ ...scoped, AMR_EMBEDDED_AUTH_ORIGIN: enrolled }), /AMR_EMBEDDED_AUTH_ORIGIN/);
+    }
+    assert.throws(() => config({ ...scoped, APP_MERGED_SITE_ORIGIN: undefined, STUDIO_CSP_ENFORCE_ORIGIN: origin }), /APP_MERGED_SITE_ORIGIN/);
+    assert.throws(() => config({ ...scoped, STUDIO_CSP_ENFORCE: 'true' }), /cannot be combined/);
+    assert.throws(() => config({ ...scoped, APP_MERGED_SITE_PASSTHROUGH: 'false' }), /passthrough/);
+    const sameHost = origin + ':8443';
+    assert.throws(() => config({ ...scoped, APP_MERGED_SITE_ORIGIN: sameHost, STUDIO_CSP_ENFORCE_ORIGIN: sameHost,
+      AMR_EMBEDDED_AUTH_ORIGIN: sameHost }), /isolated from the application/);
+    const publish = 'https://publish.example.test';
+    const game = 'https://game.example.test';
+    for (const service of [origin, site, other, 'http://service.example.test', settings.PREVIEW_PUBLIC_ORIGIN, publish, game]) {
+      assert.throws(() => config({ ...scoped, AMR_API_INTERNAL_URL: service,
+        WEB_PUBLISH_PUBLIC_ORIGIN: publish, APP_GAME_PREVIEW_ORIGIN: game }), /separate HTTPS AMR_API_INTERNAL_URL/);
+    }
+  });
+
+  for (const [prefix, scoped] of [['', false], ['/studio', false], ['/workspace', false], ['/studio', true]] as const) {
+    it(`scopes embedded sign-in, session reload and logout to ${prefix || '/'} with ${scoped ? 'scoped' : 'global'} CSP`, async t => {
       const site = prefix ? 'https://merged.example.test' : origin;
       const host = prefix ? 'gateway.example.test' : new URL(origin).host;
       const settings = config(prefix ? {
-        APP_MERGED_SITE_ORIGIN: `https://second.example.test,${site}`, AMR_EMBEDDED_AUTH_ORIGIN: site,
+        APP_MERGED_SITE_ORIGIN: `https://second.example.test,${site}`, AMR_EMBEDDED_AUTH_ORIGIN: site + '/',
+        ...(scoped ? { STUDIO_CSP_ENFORCE: 'false', STUDIO_CSP_ENFORCE_ORIGIN: site } : {}),
         APP_MERGED_SITE_PAGE_PREFIX: prefix, APP_MERGED_SITE_PASSTHROUGH: 'true', APP_MERGED_SITE_GATEWAY_HOST: host,
       } : {});
       const forwarded: string[] = [];
@@ -562,13 +595,16 @@ describe('First-party embedded authentication BFF', () => {
 it('retains the explicit GIS context until confirmation, cancels an unconfirmed session and preserves a confirmed one', () => checkExplicitGoogle(''));
 it('uses the merged origin for explicit Google challenge and exchange under Studio', () => checkExplicitGoogle('/studio'));
 
-async function checkExplicitGoogle(prefix: string) {
+it('checks the original browser origin throughout explicit One Tap under scoped CSP', () => checkExplicitGoogle('/studio', true));
+
+async function checkExplicitGoogle(prefix: string, scoped = false) {
   const service = 'https://idp.example.test';
   const site = prefix ? 'https://site.example.test' : origin;
   const gateway: Record<string, string> = prefix ? { host: 'gateway.example.test', [MERGED_SITE_ORIGIN_HEADER]: site } : { host: new URL(site).host };
   const settings = config({
     ...(prefix ? { APP_MERGED_SITE_ORIGIN: site, APP_MERGED_SITE_GATEWAY_HOST: gateway.host, APP_MERGED_SITE_PASSTHROUGH: 'true' } : {}),
-    STUDIO_CSP_ENFORCE: 'true', PREVIEW_origin: 'https://preview.example.test',
+    STUDIO_CSP_ENFORCE: scoped ? 'false' : 'true',
+    ...(scoped ? { STUDIO_CSP_ENFORCE_ORIGIN: site, APP_MERGED_SITE_ORIGIN: site + ',https://second.example.test' } : {}),
     AMR_EMBEDDED_AUTH_ENABLED: 'true', AMR_EMBEDDED_AUTH_ORIGIN: prefix ? site : service,
     AMR_EMBEDDED_AUTH_CLIENT_ID: 'fixture-client', AMR_EMBEDDED_AUTH_CLIENT_SECRET: 'a'.repeat(32),
     OPENGAME_INTERNAL_API_TOKEN: 'p'.repeat(32),
@@ -618,12 +654,33 @@ async function checkExplicitGoogle(prefix: string) {
     return decodeURIComponent(header.split(';')[0]!.slice(name.length + 1));
   }
 
+  const denied = async (path: string, body: object, cookie = '') => {
+    for (const [mount, headers] of [
+      [prefix, { ...gateway, origin }],
+      [prefix, { ...gateway, origin: 'https://second.example.test', [MERGED_SITE_ORIGIN_HEADER]: 'https://second.example.test' }],
+      ['', { host: new URL(origin).host, origin }],
+    ] as const) {
+      const response = await app.request(mount + '/auth/one-tap' + path, {
+        method: 'POST', headers: { ...headers, cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      assert.equal(response.status, 403);
+      assert.deepEqual(response.headers.getSetCookie(), []);
+    }
+  };
+  if (scoped) {
+    await denied('/challenge', { explicit: true });
+    assert.equal(attempt, 0);
+    await denied('/cancel', {});
+    await denied('/finish', {});
+  }
+
   for (const terminal of ['cancel', 'finish'] as const) {
     const challenge = await post('/auth/one-tap/challenge', { explicit: true });
     assert.equal(challenge.status, 200);
     const { challengeId } = await challenge.json() as { challengeId: string };
     const name = oneTapChallengeCookieName(challengeId);
     const value = cookieValue(challenge, name);
+    if (scoped) await denied('', { challengeId, idToken: 'fixture-token' }, `${name}=${value}`);
     const exchange = await post('/auth/one-tap', { challengeId, idToken: 'fixture-token' }, `${name}=${value}`);
     assert.equal(exchange.status, 200);
     const issuedContext = exchange.headers.getSetCookie().find(header => header.startsWith(name + '='));

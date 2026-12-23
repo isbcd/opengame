@@ -1,5 +1,5 @@
 import { isIP } from 'node:net';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { hasIsolatedStudioContentOrigins, type AppConfig } from '../infra/config.ts';
@@ -8,7 +8,7 @@ import { resolveTrustedClientIp, WindowedRateLimiter } from '../infra/request-ra
 import type { AmrIdentityClient } from './amr-identity.ts';
 import type { AmrPilotAuthClient } from './amr-pilot-auth.ts';
 import { resolveMergedSiteBase } from '../infra/merged-site.ts';
-import type { AuthEnv } from './middleware.ts';
+import type { AuthEnv, AuthMiddlewareDeps } from './middleware.ts';
 import { randomBase64Url, sha256Hex, type AuthKeyValueCache, type AuthStore } from './store.ts';
 import {
   amrPilotSessionCacheKey, clearCookie, createBrowserSession, DEFAULT_SESSION_TTL_SEC,
@@ -43,6 +43,20 @@ export function embeddedAuthOrigin(config: AppConfig, request: Request): string 
   const base = resolveMergedSiteBase(config, request);
   if (!base || base.origin !== config.AMR_EMBEDDED_AUTH_ORIGIN || new URL(base.origin).hostname === new URL(config.APP_PUBLIC_ORIGIN).hostname) return null;
   return hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: base.origin }) ? base.origin : null;
+}
+
+type EmbeddedDeps = Pick<AuthMiddlewareDeps, 'config' | 'cache' | 'amrIdentity'>;
+
+export function availableEmbeddedOrigin(deps: EmbeddedDeps, request: Request): string | null {
+  return deps.cache?.getdel && deps.amrIdentity ? embeddedAuthOrigin(deps.config, request) : null;
+}
+
+/** Only an explicit challenge, exchange or confirmation needs the embedded site's browser origin. */
+export function explicitOneTapAllowed(deps: EmbeddedDeps, c: Context<AuthEnv>): boolean {
+  if (!deps.config.AMR_EMBEDDED_AUTH_ENABLED) return true;
+  const expected = availableEmbeddedOrigin(deps, c.req.raw);
+  const browser = c.get('mergedBrowserOrigin');
+  return expected !== null && (browser === undefined ? c.req.header('origin') : browser) === expected;
 }
 
 export async function revokeEmbeddedAttempt(cache: AuthKeyValueCache | undefined, cookies: Record<string, string>): Promise<void> {
