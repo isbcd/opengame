@@ -431,7 +431,7 @@ type StopOptions = {
   pilotAnswered?: boolean;
   pilotFailure?: SuperAgentPilotFailure;
   pilotReason?: string;
-  pilotTerminalCode?: Extract<PilotTurnOutcome, { state: 'failed' }>['terminalCode'];
+  pilotTerminalCode?: Extract<PilotTurnOutcome, { state: 'failed' }>['terminalCode'] | 'EMPTY_LENGTH_CAPPED_TURN';
 };
 type ApprovalDecision =
   | { accepted: true }
