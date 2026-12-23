@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
 import { access, mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
-import { createRenderRoot, legacyScratchPrefix, removeScratch, scratchPrefix } from './render-scratch.ts';
+import { classifyRenderTempDir, createRenderRoot, removeScratch } from './render-scratch.ts';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -576,8 +576,7 @@ export function startRenderHealthHeartbeat(options: {
   };
 }
 
-const TRAILER_TEMP_PREFIXES = ['opengame-revision-', 'openmotion-game-chrome-'];
-const TRAILER_TEMP_MAX_AGE_MS = 60 * 60_000;
+const SHARED_TEMP_MAX_AGE_MS = 60 * 60_000;
 
 /** Sweep before starting the consumer. Shared local directories may still belong to other processes. */
 export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?: Logger, exclusive = false): Promise<number> {
@@ -586,16 +585,11 @@ export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?
     const entries = await readdir(tmpBaseDir, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
-      const sharedTrailer = TRAILER_TEMP_PREFIXES.some(prefix => entry.name.startsWith(prefix)) ||
-        /^(?:openmotion-trailer-frames|trailer-cover)-[a-zA-Z0-9]{6}$/.test(entry.name);
-      const scratch = entry.name.startsWith(legacyScratchPrefix) ||
-        (entry.name.startsWith(scratchPrefix) && /^[a-zA-Z0-9]{6}$/.test(entry.name.slice(scratchPrefix.length)));
-      const workerOwned = scratch || ['om-render-', 'om-thumb-', 'om-filmstrip-'].some(prefix => entry.name.startsWith(prefix));
-      if (!sharedTrailer && !workerOwned) continue;
-      // These names are also used by the api and the desktop; on a shared machine only long-abandoned ones go.
-      if (!exclusive && (scratch || sharedTrailer || /^om-(?:render|thumb|filmstrip)-[a-zA-Z0-9]{6}$/.test(entry.name))) {
+      const kind = classifyRenderTempDir(entry.name);
+      if (!kind) continue;
+      if (!exclusive && kind === 'shared') {
         const modified = await stat(path.join(tmpBaseDir, entry.name)).then((info) => info.mtimeMs).catch(() => Date.now());
-        if (Date.now() - modified < TRAILER_TEMP_MAX_AGE_MS) continue;
+        if (Date.now() - modified < SHARED_TEMP_MAX_AGE_MS) continue;
       }
       if (await removeScratch(path.join(tmpBaseDir, entry.name), logger)) removed += 1;
     }

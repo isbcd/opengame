@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import puppeteer from 'puppeteer-core';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { bullMqJobDurationSeconds } from '../../src/observability/metrics.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { sweepStaleRenderTempDirs } from '../../src/workers/render-export.ts';
@@ -103,7 +104,7 @@ it('keeps Linux Chromium singleton sockets within 90 bytes under the worker temp
   });
 });
 
-const chrome = process.env.HYPERFRAMES_BROWSER_PATH ?? '/usr/bin/google-chrome';
+const chrome = runtimeEnv.source.HYPERFRAMES_BROWSER_PATH ?? '/usr/bin/google-chrome';
 
 it('starts a real Linux Chrome with the longest nested render TMPDIR', {
   skip: process.platform !== 'linux' || !existsSync(chrome),
@@ -117,7 +118,7 @@ it('starts a real Linux Chrome with the longest nested render TMPDIR', {
     const browser = await puppeteer.launch({
       executablePath: chrome,
       userDataDir: profile,
-      env: { PATH: process.env.PATH, HOME: root, TMPDIR: tmp },
+      env: { PATH: runtimeEnv.source.PATH, HOME: root, TMPDIR: tmp },
       headless: true,
       pipe: true,
       timeout: 20_000,

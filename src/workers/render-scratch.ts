@@ -12,7 +12,17 @@ const run = promisify(execFile);
 const GiB = 1024 ** 3;
 // Linux Chromium appends its own directory and SingletonSocket to TMPDIR.
 export const scratchPrefix = 'om-wr-';
-export const legacyScratchPrefix = 'om-worker-render-';
+
+// Shared volumes may still contain live attempts from either generation of workers.
+export function classifyRenderTempDir(name: string): 'shared' | 'legacy' | undefined {
+  if (name.startsWith('om-worker-render-') || name.startsWith('opengame-revision-') ||
+      name.startsWith('openmotion-game-chrome-') ||
+      (name.startsWith(scratchPrefix) && /^[a-zA-Z0-9]{6}$/.test(name.slice(scratchPrefix.length))) ||
+      /^(?:om-render|om-thumb|om-filmstrip|openmotion-trailer-frames|trailer-cover)-[a-zA-Z0-9]{6}$/.test(name)) {
+    return 'shared';
+  }
+  if (/^om-(?:render|thumb|filmstrip)-/.test(name)) return 'legacy';
+}
 
 export function createRenderRoot(base: string, kind: 'render' | 'thumb' | 'filmstrip') {
   return mkdtemp(path.join(base, `om-${kind}-`));
