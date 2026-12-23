@@ -5,7 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
 import { gatewayRequest, generateAsset, loadGateway, type GatewayStatus, type Model, type GenerationJob, type Modality } from './gatewayClient';
 import { generationOptions, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions } from '../../../shared/generation-options';
-import { applyVideoDisplayedDefaults, hasCompleteExplicitVideoParameters, hydrateModelForDefaults, isAbortError, resolveMediaGeneratorVideoControls, resolveVideoSubmissionParameters } from './generationDefaults';
+import { applyVideoDisplayedDefaults, isAbortError, resolveMediaGeneratorVideoControls, resolveRetryVideoParameters, resolveVideoSubmissionParameters } from './videoSubmissionDefaults';
 import { peekCachedGateway } from './gatewayCache';
 import { getPrivateCacheEpoch } from './swrCache';
 import type { MediaRequest } from './MediaGatewayContext';
@@ -237,30 +237,17 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   }
   submitRef.current = submit;
   async function retryFailedJob(failedJob: GenerationJob) {
-    const accountEpoch = getPrivateCacheEpoch();
     const hasRef = Boolean(failedJob.reference?.path);
-    let retryModel = hydrateModelForDefaults(failedJob.model, [
-      ...(data?.models ?? []),
-      ...(peekCachedGateway()?.models ?? []),
-    ]);
-    if (failedJob.modality === 'video' && !retryModel.nativeOptions && !retryModel.generationOptions) {
-      try {
-        const loaded = await loadGateway();
-        if (getPrivateCacheEpoch() !== accountEpoch) {
-          throw new DOMException('The active workspace changed.', 'AbortError');
-        }
-        retryModel = hydrateModelForDefaults(failedJob.model, loaded.models);
-        if (!retryModel.nativeOptions && !retryModel.generationOptions && !hasCompleteExplicitVideoParameters(failedJob.parameters, hasRef)) {
-          throw new Error(`Model ${failedJob.model.id} metadata is unavailable to resolve required video parameters.`);
-        }
-      } catch (error) {
-        if (isAbortError(error) || getPrivateCacheEpoch() !== accountEpoch) throw error;
-        if (!hasCompleteExplicitVideoParameters(failedJob.parameters, hasRef)) throw error;
-      }
-    }
-    const retryParameters = failedJob.modality === 'video'
-      ? resolveVideoSubmissionParameters(retryModel, failedJob.parameters, hasRef ? [{}] : [])
-      : failedJob.parameters;
+    const retryParameters = await resolveRetryVideoParameters({
+      model: failedJob.model,
+      modality: failedJob.modality,
+      parameters: failedJob.parameters,
+      references: hasRef ? [{}] : [],
+      hasFirstFrameInput: hasRef,
+      cachedModels: [...(data?.models ?? []), ...(peekCachedGateway()?.models ?? [])],
+      getEpoch: getPrivateCacheEpoch,
+      loadCatalogModels: async () => (await loadGateway()).models,
+    });
     const { job } = await generateAsset({
       modality: failedJob.modality,
       model: failedJob.model.id,

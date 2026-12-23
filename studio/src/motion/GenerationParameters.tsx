@@ -1,11 +1,12 @@
-import { applyImageProfileDefaults, applyVideoDisplayedDefaults, defaultProfileResolution } from './generationDefaults';
+import { applyImageProfileDefaults, defaultProfileResolution } from './generationDefaults';
+import { applyVideoDisplayedDefaults, isValidDraftOptionValue } from './videoSubmissionDefaults';
 import { RatioGlyph } from './RatioGlyph';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Slider } from 'open-design-ui/slider';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { modelReferenceLimit, type Model } from '../../../shared/gateway';
-import { compatibleImageResolutions, formatResolutionLabel, generationOptions, hasGenerationImage, type GenerationImageInput, resolveGenerationParameters, resolveSpeechVoice, supportsAutoVideoDuration, usesInputImageRatio, validateGenerationOptions, videoAudioAlwaysOn, type GenerationOption } from '../../../shared/generation-options';
+import { compatibleImageResolutions, formatResolutionLabel, generationOptions, hasGenerationImage, type GenerationImageInput, resolveGenerationParameters, resolveSpeechVoice, usesInputImageRatio, validateGenerationOptions, videoAudioAlwaysOn, type GenerationOption } from '../../../shared/generation-options';
 import type { ImageDockSettings } from './MediaModelPopover';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { cn } from '../components/ui/cn';
@@ -68,24 +69,7 @@ export function sanitizeParameterDraft(draft: ParameterDraft, model: Model, hasI
   for (const [key, val] of entries) {
     const field = fieldByKey.get(key);
     if (!field) { changed = true; continue; }
-    let valid = false;
-    if (key === 'duration' && val === -1 && supportsAutoVideoDuration(model)) {
-      valid = true;
-    } else if (field.kind === 'choice') {
-      const inChoices = Boolean(field.choices?.some(choice => choice.value === val))
-        || Boolean(field.allowCustom && typeof val === 'string' && val.trim());
-      valid = inChoices && (key !== 'resolution' || !allowedResolutions || allowedResolutions.includes(String(val)));
-    } else if (field.kind === 'boolean') {
-      valid = typeof val === 'boolean';
-    } else if (field.kind === 'number') {
-      valid = typeof val === 'number' && Number.isFinite(val)
-        && (field.step !== 1 || Number.isInteger(val))
-        && (field.min === undefined || val >= field.min)
-        && (field.max === undefined || val <= field.max);
-    } else if (field.kind === 'text') {
-      valid = typeof val === 'string';
-    }
-    if (valid) nextValues[key] = val;
+    if (isValidDraftOptionValue(model, field, val, allowedResolutions)) nextValues[key] = val;
     else changed = true;
   }
   return changed ? { ...draft, values: nextValues } : draft;

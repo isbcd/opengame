@@ -22,7 +22,7 @@ import { AssetTaskMenu } from './AssetTaskHistory';
 import { assetTasks, externalBalanceCards, newExternalBalanceFailures, rememberActiveJobs, isExternalBalanceFailure, hasSavedGeneration, type ListedGenerationJob, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
 import { peekCachedGateway } from './gatewayCache';
-import { hasCompleteExplicitVideoParameters, hydrateModelForDefaults, isAbortError, resolveVideoSubmissionParameters } from './generationDefaults';
+import { buildRetryAssetRequest } from './videoSubmissionDefaults';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationCard } from './AssetCreationVisuals';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
@@ -552,48 +552,16 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (announce) toast.showToast(t(studio ? 'Added to Generations' : 'Generation started. Track it in Tasks.'), 'info');
   };
   const retryFailedJob = async (job: GenerationJob) => {
-    const accountEpoch = getPrivateCacheEpoch();
-    const references = job.library?.references ?? [];
-    const hasFirstFrameInput = references.some(ref => ref.role === 'first_frame' || ref.role === 'last_frame')
-      || (references.length === 1 && !references[0]?.role);
-    let retryModel = hydrateModelForDefaults(job.model, [
-      ...(studio?.catalog.catalog?.models ?? []),
-      ...(peekCachedGateway()?.models ?? []),
-    ]);
-    if (job.modality === 'video' && !retryModel.nativeOptions && !retryModel.generationOptions) {
-      try {
+    const request = await buildRetryAssetRequest(
+      job,
+      [...(studio?.catalog.catalog?.models ?? []), ...(peekCachedGateway()?.models ?? [])],
+      getPrivateCacheEpoch,
+      async () => {
         const mod = await import('./gatewayClient');
-        if (typeof mod.loadGateway === 'function') {
-          const loaded = await mod.loadGateway();
-          if (getPrivateCacheEpoch() !== accountEpoch) {
-            throw new DOMException('The active workspace changed.', 'AbortError');
-          }
-          retryModel = hydrateModelForDefaults(job.model, loaded.models);
-          if (!retryModel.nativeOptions && !retryModel.generationOptions && !hasCompleteExplicitVideoParameters(job.parameters, hasFirstFrameInput)) {
-            throw new Error(`Model ${job.model.id} metadata is unavailable to resolve required video parameters.`);
-          }
-        }
-      } catch (error) {
-        if (isAbortError(error) || getPrivateCacheEpoch() !== accountEpoch) throw error;
-        if (!hasCompleteExplicitVideoParameters(job.parameters, hasFirstFrameInput)) throw error;
-      }
-    }
-    const parameters = job.modality === 'video'
-      ? resolveVideoSubmissionParameters(retryModel, job.parameters, references)
-      : job.parameters;
-    const { job: next } = await assetRequest<{ job: GenerationJob }>({
-      action: 'generate',
-      requestId: crypto.randomUUID(),
-      modality: job.modality,
-      prompt: job.prompt,
-      model: job.model.id,
-      mode: job.model.mode,
-      parameters,
-      ...(job.capabilityId ? { capabilityId: job.capabilityId } : {}),
-      ...(job.capabilityOptions ? { capabilityOptions: job.capabilityOptions } : {}),
-      ...(job.library && !job.library.createNew ? { assetId: job.library.assetId, parentVersionId: job.library.parentVersionId } : {}),
-      references,
-    });
+        return typeof mod.loadGateway === 'function' ? (await mod.loadGateway()).models : undefined;
+      },
+    );
+    const { job: next } = await assetRequest<{ job: GenerationJob }>(request);
     registerGeneratedJob(next);
   };
   const retryFailedSoundJob = async (job: GenerationJob) => {
