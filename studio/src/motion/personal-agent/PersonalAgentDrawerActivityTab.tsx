@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { CHANNEL_PLATFORM_CATALOG } from '../../../../shared/channels';
-import type {
-  ManagedSessionSummary,
-  PersonalAgentActivityItem,
-  PersonalAgentSessionAction,
-  PersonalAgentStateSnapshot,
+import {
+  RECOMMENDED_SCHEDULE_PRESETS,
+  type ManagedSessionSummary,
+  type PersonalAgentActivityItem,
+  type PersonalAgentSessionAction,
+  type PersonalAgentStateSnapshot,
 } from '../../../../shared/personal-agent';
 import {
   MenuItem,
@@ -27,6 +28,9 @@ import {
   type DrawerFileItem,
   type DrawerTab,
 } from './drawerHelpers';
+import { localizeScheduleLabel } from './personalAgentHelpers';
+
+const PRESET_BY_ID = new Map(RECOMMENDED_SCHEDULE_PRESETS.map((preset) => [preset.id, preset]));
 
 export type PersonalAgentDrawerActivityTabProps = {
   state: PersonalAgentStateSnapshot | null;
@@ -49,13 +53,13 @@ export function PersonalAgentDrawerActivityTab({
   onOpenFile,
   onChangeTab,
 }: PersonalAgentDrawerActivityTabProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [activitySearch, setActivitySearch] = useState('');
   const activityMenuHandle = useMemo(() => createMenuHandle<DrawerActivityMenuPayload>(), []);
 
   const channelNameByPlatform = useMemo(
-    () => new Map(CHANNEL_PLATFORM_CATALOG.map((spec) => [spec.id, spec.name])),
-    [],
+    () => new Map(CHANNEL_PLATFORM_CATALOG.map((spec) => [spec.id, t(spec.name)])),
+    [t],
   );
 
   const unifiedActivities = useMemo(() => {
@@ -92,34 +96,98 @@ export function PersonalAgentDrawerActivityTab({
     });
   }, [state?.activities, state?.sessions]);
 
+  const presetSchedulesByTitle = useMemo(() => {
+    const map = new Map<string, { presetId: string; cadence: 'once' | 'hourly' | 'daily' | 'weekly'; scheduleLabel: string }>();
+    for (const sched of state?.schedules ?? []) {
+      if (!sched.presetId) continue;
+      const preset = PRESET_BY_ID.get(sched.presetId);
+      if (preset && sched.title === preset.title) {
+        map.set(sched.title, {
+          presetId: sched.presetId,
+          cadence: sched.cadence,
+          scheduleLabel: sched.scheduleLabel,
+        });
+      }
+    }
+    return map;
+  }, [state?.schedules]);
+
+  const scheduleByTitle = useMemo(() => {
+    const map = new Map<string, { presetId?: string; cadence: 'once' | 'hourly' | 'daily' | 'weekly' }>();
+    for (const sched of state?.schedules ?? []) {
+      if (!map.has(sched.title)) {
+        map.set(sched.title, { presetId: sched.presetId, cadence: sched.cadence });
+      }
+    }
+    return map;
+  }, [state?.schedules]);
+
+  const resolveActivityDisplay = useMemo(() => {
+    return (item: PersonalAgentActivityItem) => {
+      const session = item.chatId ? sessionById.get(item.chatId) : undefined;
+      const effectiveStatus: PersonalAgentActivityItem['status'] =
+        (session?.pendingApprovalCount ?? 0) > 0
+          ? 'waiting'
+          : session?.state === 'running'
+            ? 'in_progress'
+            : item.status;
+      const originLabel = item.platform
+        ? (channelNameByPlatform.get(item.platform) ?? item.platform)
+        : undefined;
+      const rawInnerTitle = item.kind === 'schedule' && item.title.startsWith('Scheduled: ')
+        ? item.title.slice('Scheduled: '.length)
+        : item.title;
+      const matchedPresetSched = item.kind === 'schedule' ? presetSchedulesByTitle.get(rawInnerTitle) : undefined;
+      const matchedSched = item.kind === 'schedule' ? scheduleByTitle.get(rawInnerTitle) : undefined;
+      const localizedInnerTitle = matchedPresetSched ? t(rawInnerTitle) : rawInnerTitle;
+      const displayTitle = item.kind === 'schedule' && item.title.startsWith('Scheduled: ')
+        ? t('Scheduled: {title}', { title: localizedInnerTitle })
+        : localizedInnerTitle;
+      const rawSummary = item.summary || session?.previewText || '';
+      const localizedSummary = item.kind === 'schedule'
+        ? localizeScheduleLabel(rawSummary, t, matchedPresetSched ?? matchedSched)
+        : rawSummary;
+      const summaryText = cleanActivitySummary(localizedSummary);
+      const statusText = t(activityStatusLabel(effectiveStatus));
+      return {
+        session,
+        effectiveStatus,
+        originLabel,
+        displayTitle,
+        summaryText,
+        statusText,
+      };
+    };
+  }, [channelNameByPlatform, presetSchedulesByTitle, scheduleByTitle, sessionById, t]);
+
   const filteredActivities = useMemo(() => {
     const q = activitySearch.trim().toLowerCase();
     if (!q) return unifiedActivities;
     return unifiedActivities.filter((item) => {
-      const session = item.chatId ? sessionById.get(item.chatId) : undefined;
-      const originLabel = item.platform
-        ? (channelNameByPlatform.get(item.platform) ?? item.platform)
-        : '';
+      const display = resolveActivityDisplay(item);
       return (
         item.title.toLowerCase().includes(q)
+        || display.displayTitle.toLowerCase().includes(q)
         || (item.summary?.toLowerCase().includes(q) ?? false)
-        || (session?.previewText?.toLowerCase().includes(q) ?? false)
+        || display.summaryText.toLowerCase().includes(q)
+        || display.statusText.toLowerCase().includes(q)
+        || (display.session?.previewText?.toLowerCase().includes(q) ?? false)
         || (item.chatId?.toLowerCase().includes(q) ?? false)
-        || originLabel.toLowerCase().includes(q)
+        || (display.originLabel?.toLowerCase().includes(q) ?? false)
       );
     });
-  }, [unifiedActivities, activitySearch, sessionById, channelNameByPlatform]);
+  }, [unifiedActivities, activitySearch, resolveActivityDisplay]);
 
   const groupedActivities = useMemo(() => {
     const groups: Array<{ label: string; items: PersonalAgentActivityItem[] }> = [];
     for (const item of filteredActivities) {
-      const label = formatDayHeading(item.updatedAt, t);
+      const label = formatDayHeading(item.updatedAt, t, locale);
       const last = groups.at(-1);
       if (last && last.label === label) last.items.push(item);
       else groups.push({ label, items: [item] });
     }
     return groups;
-  }, [filteredActivities, t]);
+  }, [filteredActivities, t, locale]);
 
   return (
     <div className="om-pa-drawer-body">
@@ -145,20 +213,17 @@ export function PersonalAgentDrawerActivityTab({
           <div key={group.label} className="om-pa-day-group">
             <div className="om-pa-day-heading">{group.label}</div>
             {group.items.map((item) => {
-              const session = item.chatId ? sessionById.get(item.chatId) : undefined;
+              const {
+                session,
+                effectiveStatus,
+                originLabel,
+                displayTitle,
+                summaryText,
+                statusText,
+              } = resolveActivityDisplay(item);
               const isFocused = Boolean(item.chatId && state?.profile.activeWorkerChatId === item.chatId);
               const busy = Boolean(item.chatId && busySessionId === item.chatId);
-              const effectiveStatus: PersonalAgentActivityItem['status'] =
-                (session?.pendingApprovalCount ?? 0) > 0
-                  ? 'waiting'
-                  : session?.state === 'running'
-                    ? 'in_progress'
-                    : item.status;
-              const summaryText = cleanActivitySummary(item.summary || session?.previewText || '');
               const sessionFiles = item.chatId ? (filesBySessionId.get(item.chatId) ?? []) : [];
-              const originLabel = item.platform
-                ? (channelNameByPlatform.get(item.platform) ?? item.platform)
-                : undefined;
               const hasUrgent = Boolean(
                 item.chatId && ((session?.pendingApprovalCount ?? 0) > 0 || session?.state === 'running'),
               );
@@ -186,7 +251,7 @@ export function PersonalAgentDrawerActivityTab({
                   </span>
                   <span className="om-pa-activity-copy">
                     <span className="om-pa-activity-head">
-                      <span className="om-pa-activity-title">{item.title}</span>
+                      <span className="om-pa-activity-title">{displayTitle}</span>
                       {isFocused && (
                         <span className="om-pa-activity-current-tag">{t('Current task')}</span>
                       )}
@@ -199,10 +264,10 @@ export function PersonalAgentDrawerActivityTab({
                     <span className="om-pa-activity-meta">
                       <span className="om-pa-state-dot" data-state={effectiveStatus} aria-hidden="true" />
                       <span className="om-pa-activity-status-label" data-state={effectiveStatus}>
-                        {t(activityStatusLabel(effectiveStatus))}
+                        {statusText}
                       </span>
                       <span className="om-pa-activity-sep" aria-hidden="true">·</span>
-                      <span className="om-pa-activity-time">{formatDividerTimestamp(item.updatedAt)}</span>
+                      <span className="om-pa-activity-time">{formatDividerTimestamp(item.updatedAt, locale)}</span>
                       {originLabel && (
                         <>
                           <span className="om-pa-activity-sep" aria-hidden="true">·</span>

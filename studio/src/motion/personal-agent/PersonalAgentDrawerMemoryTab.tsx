@@ -24,6 +24,21 @@ export type PersonalAgentDrawerMemoryTabProps = {
   onJumpToMessage?: (messageId: string) => void;
 };
 
+const ARCHIVE_ORIGIN_KEY_BY_ID: Record<string, string> = {
+  web: 'Web studio',
+  feishu: 'Feishu / Lark',
+  worker: 'Worker event',
+  schedule: 'Follow up',
+};
+
+const AUTO_MEMORY_KEY_LABELS: Record<string, string> = {
+  current_focus: 'Current focus',
+  communication_preference: 'Communication preference',
+  preferred_language: 'Preferred language',
+  creative_style: 'Creative style',
+  work_role: 'Work role',
+};
+
 export function PersonalAgentDrawerMemoryTab({
   state,
   compacting,
@@ -35,7 +50,7 @@ export function PersonalAgentDrawerMemoryTab({
   onDeleteArchivedMessage,
   onJumpToMessage,
 }: PersonalAgentDrawerMemoryTabProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [manualMemOpen, setManualMemOpen] = useState(false);
   const [memScope, setMemScope] = useState<PersonalAgentMemoryScope>('user_profile');
   const [memKey, setMemKey] = useState('');
@@ -208,7 +223,7 @@ export function PersonalAgentDrawerMemoryTab({
                 options={[
                   { value: 'all', label: t('All sources') },
                   { value: 'web', label: t('Web studio') },
-                  { value: 'feishu', label: 'Feishu / Lark' },
+                  { value: 'feishu', label: t('Feishu / Lark') },
                   { value: 'discord', label: 'Discord' },
                   { value: 'slack', label: 'Slack' },
                 ]}
@@ -232,7 +247,7 @@ export function PersonalAgentDrawerMemoryTab({
                     onClick={() => onJumpToMessage?.(hit.messageId)}
                   >
                     <span className="om-pa-archive-hit-meta">
-                      {hit.origin} · {formatDividerTimestamp(hit.createdAt)}
+                      {ARCHIVE_ORIGIN_KEY_BY_ID[hit.origin] ? t(ARCHIVE_ORIGIN_KEY_BY_ID[hit.origin]!) : hit.origin} · {formatDividerTimestamp(hit.createdAt, locale)}
                     </span>
                     <span className="om-pa-archive-hit-snippet">{hit.snippet}</span>
                   </Button>
@@ -306,7 +321,9 @@ export function PersonalAgentDrawerMemoryTab({
                   <span className="om-pa-memory-scope" data-scope={item.scope}>
                     {item.scope === 'user_profile' ? t('About you') : t('Working notes')}
                   </span>
-                  <span className="om-pa-memory-key">{item.key}</span>
+                  <span className="om-pa-memory-key">
+                    {AUTO_MEMORY_KEY_LABELS[item.key] ? t(AUTO_MEMORY_KEY_LABELS[item.key]!) : item.key}
+                  </span>
                   {item.origin === 'auto' && <span className="om-pa-auto-badge">{t('Auto saved')}</span>}
                 </div>
                 <span className="om-pa-memory-content">{item.content}</span>

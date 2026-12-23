@@ -78,8 +78,8 @@ export function ChannelEditorForm({
           <div>
             <h2 className="om-subtitle">
               {form.editingId
-                ? t('Edit {name}', { name: activeSpec.name })
-                : t('Connect {name}', { name: activeSpec.name })}
+                ? t('Edit {name}', { name: t(activeSpec.name) })
+                : t('Connect {name}', { name: t(activeSpec.name) })}
             </h2>
             <span className="om-channel-transport-pill">{t(activeSpec.transportLabel)}</span>
           </div>
@@ -100,16 +100,16 @@ export function ChannelEditorForm({
             <input
               type="text"
               value={form.name}
-              placeholder={activeSpec.name}
+              placeholder={t(activeSpec.name)}
               onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
             />
           </label>
 
           {form.platform === 'feishu' && (
             <div className="om-channel-field">
-              <span>{t('Region')}</span>
+              <span>{t('Service region')}</span>
               <Select
-                label={t('Region')}
+                label={t('Service region')}
                 value={form.feishuDomain}
                 onCommit={(value) =>
                   setForm((prev) => ({

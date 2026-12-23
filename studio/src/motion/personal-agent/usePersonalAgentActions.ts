@@ -151,7 +151,7 @@ export function usePersonalAgentActions({
       const next = await odiRequest<PersonalAgentStateSnapshot>('personal-agent/profile', 'PATCH', {
         name: trimmed,
       });
-      const normalized = normalizeSnapshot(next);
+      const normalized = normalizeSnapshot(next, t);
       setState(normalized);
       setNameDraft(normalized.profile.name);
       showToast(t('Name updated'), 'info');
@@ -167,7 +167,7 @@ export function usePersonalAgentActions({
         paused,
         proactivePushEnabled: !paused,
       });
-      setState(normalizeSnapshot(next));
+      setState(normalizeSnapshot(next, t));
     } catch (err) {
       setReaction({ mood: 'concerned' });
       showToast(err instanceof Error ? err.message : t('Session action failed.'), 'error');
@@ -179,7 +179,7 @@ export function usePersonalAgentActions({
       const next = await odiRequest<PersonalAgentStateSnapshot>('personal-agent/profile', 'PATCH', {
         persona,
       });
-      setState(normalizeSnapshot(next));
+      setState(normalizeSnapshot(next, t));
       showToast(t('Persona saved'), 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Session action failed.'), 'error');
@@ -198,7 +198,7 @@ export function usePersonalAgentActions({
       const next = await odiRequest<PersonalAgentStateSnapshot>('personal-agent/profile', 'PATCH', {
         activeWorkerChatId: null,
       });
-      setState(normalizeSnapshot(next));
+      setState(normalizeSnapshot(next, t));
       showToast(t('Cleared active task — next message starts fresh'), 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Session action failed.'), 'error');
@@ -315,7 +315,7 @@ export function usePersonalAgentActions({
         key,
         content,
       });
-      setState(normalizeSnapshot(next));
+      setState(normalizeSnapshot(next, t));
       showToast(t('Memory saved'), 'info');
       return true;
     } catch (err) {
@@ -589,7 +589,7 @@ export function usePersonalAgentActions({
         `personal-agent/memories/${encodeURIComponent(id)}`,
         'DELETE',
       );
-      setState(normalizeSnapshot(next));
+      setState(normalizeSnapshot(next, t));
       showToast(t('Memory removed'), 'info');
     } catch (err) {
       showToast(err instanceof Error ? err.message : t('Could not remove note.'), 'error');

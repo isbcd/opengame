@@ -3,14 +3,17 @@
  * worker payload formatting for the Personal Agent (Odi) runtime.
  */
 import { randomUUID } from 'node:crypto';
-import type {
-  ManagedSessionSummary,
-  PersonalAgentActivityItem,
-  PersonalAgentActivityStatus,
-  PersonalAgentMessage,
-  PersonalAgentProfile,
-  PersonalAgentScheduledTask,
+import {
+  RECOMMENDED_SCHEDULE_PRESETS,
+  type ManagedSessionSummary,
+  type PersonalAgentActivityItem,
+  type PersonalAgentActivityStatus,
+  type PersonalAgentMessage,
+  type PersonalAgentProfile,
+  type PersonalAgentScheduledTask,
 } from '../../shared/personal-agent.ts';
+import { formatPaTemplate, paRuntimeMessages } from './i18n.ts';
+import { hasChineseChars } from './runtime-intent.ts';
 import {
   buildSessionActions,
   buildSessionLinks,
@@ -257,6 +260,7 @@ export async function executeScheduleLocked(
   deps: RuntimeWorkerSupportDeps,
   owner: PersonalAgentOwner,
   schedule: PersonalAgentScheduledTask,
+  opts?: { locale?: string },
 ): Promise<void> {
   const now = new Date();
   const nowIso = now.toISOString();
@@ -267,6 +271,20 @@ export async function executeScheduleLocked(
     deps.store.listMemories(owner),
     deps.sessions.listSessions(owner),
   ]);
+  const cleanLocale = (opts?.locale ?? '').split(',')[0]?.trim().toLowerCase() ?? '';
+  const useZh = cleanLocale
+    ? cleanLocale.startsWith('zh')
+    : (hasChineseChars(schedule.title) || hasChineseChars(schedule.prompt) || memories.some((m) => hasChineseChars(m.content)));
+  const rt = paRuntimeMessages(useZh);
+  const preset = schedule.presetId ? RECOMMENDED_SCHEDULE_PRESETS.find((p) => p.id === schedule.presetId) : undefined;
+  const isPresetTitle = Boolean(preset && schedule.title === preset.title);
+  const isPresetDesc = Boolean(preset && schedule.description === preset.description);
+  const localizedScheduleTitle = useZh && isPresetTitle
+    ? (rt.schedulePresetTitles?.[preset!.id] ?? schedule.title)
+    : schedule.title;
+  const localizedScheduleDesc = useZh && isPresetDesc
+    ? (rt.schedulePresetDescriptions?.[preset!.id] ?? schedule.description)
+    : (schedule.description || schedule.prompt);
 
   if (schedule.kind === 'creative_task') {
     const hiddenInstructions = buildWorkerHiddenInstructions(memories, schedule.targetPlatform, profile.persona);
@@ -313,13 +331,15 @@ export async function executeScheduleLocked(
         nextRunAt,
         runCount: schedule.runCount + 1,
         lastWorkerChatId: started.chatId,
-        lastResultSummary: `Dispatched Work Agent session (${started.state}).`,
+        lastResultSummary: formatPaTemplate(rt.scheduleDispatchedState, { state: started.state }),
         status: nextStatus,
       });
       await deps.store.upsertActivity(owner, {
         kind: 'schedule',
-        title: schedule.title,
-        summary: started.state === 'running' ? 'Dispatched Work Agent session in background.' : `Dispatched Work Agent session (${started.state}).`,
+        title: localizedScheduleTitle,
+        summary: started.state === 'running'
+          ? rt.scheduleDispatchedBackground
+          : formatPaTemplate(rt.scheduleDispatchedState, { state: started.state }),
         status: mapStartedStateToActivityStatus(started.state),
         chatId: started.chatId,
       });
@@ -327,8 +347,8 @@ export async function executeScheduleLocked(
         role: 'assistant',
         proactive: true,
         scheduleId: schedule.id,
-        title: schedule.title,
-        text: `Scheduled task started: "${schedule.title}" is now running in a Work Agent session. I'll share the result here once it's ready.`,
+        title: localizedScheduleTitle,
+        text: formatPaTemplate(rt.scheduleStartedText, { title: localizedScheduleTitle }),
         source: { kind: 'schedule', workerChatId: started.chatId },
         links: buildSessionLinks(started.chatId, deps.publicOrigin),
       });
@@ -339,7 +359,7 @@ export async function executeScheduleLocked(
         hiddenInstructions,
         requestId: `pa-sched-${randomUUID().slice(0, 12)}`,
       });
-      const summary = res.assistantText || res.error || `Finished (${res.state}).`;
+      const summary = res.assistantText || res.error || formatPaTemplate(rt.scheduleFinishedState, { state: res.state });
       const mappedArtifacts = mapArtifactsForMessage(res.artifacts, summary);
       await deps.store.updateSchedule(owner, schedule.id, {
         lastRunAt: nowIso,
@@ -351,7 +371,7 @@ export async function executeScheduleLocked(
       });
       await deps.store.upsertActivity(owner, {
         kind: 'schedule',
-        title: schedule.title,
+        title: localizedScheduleTitle,
         summary,
         status: res.state === 'failed' ? 'failed' : 'completed',
         chatId: res.chatId,
@@ -360,7 +380,7 @@ export async function executeScheduleLocked(
         role: 'assistant',
         proactive: true,
         scheduleId: schedule.id,
-        title: schedule.title,
+        title: localizedScheduleTitle,
         text: summary,
         source: { kind: 'schedule', workerChatId: res.chatId },
         links: buildSessionLinks(res.chatId, deps.publicOrigin, mappedArtifacts),
@@ -375,26 +395,26 @@ export async function executeScheduleLocked(
   const ready = sessions.filter((s) => s.state === 'idle' && s.latestProjectKind && s.latestProjectId);
   const bullets: string[] = [];
   if (pending.length > 0) {
-    bullets.push(`• ${pending.length} session(s) awaiting approval: ${pending.slice(0, 3).map((s) => s.title).join(', ')}`);
+    bullets.push(`• ${formatPaTemplate(rt.scheduleBriefPending, { count: pending.length, titles: pending.slice(0, 3).map((s) => s.title).join(rt.scheduleListJoiner) })}`);
   }
   if (running.length > 0) {
-    bullets.push(`• ${running.length} Work Agent task(s) actively running: ${running.slice(0, 3).map((s) => s.title).join(', ')}`);
+    bullets.push(`• ${formatPaTemplate(rt.scheduleBriefRunning, { count: running.length, titles: running.slice(0, 3).map((s) => s.title).join(rt.scheduleListJoiner) })}`);
   }
   if (ready.length > 0) {
-    bullets.push(`• ${ready.length} project(s) ready to publish: ${ready.slice(0, 3).map((s) => s.title).join(', ')}`);
+    bullets.push(`• ${formatPaTemplate(rt.scheduleBriefReady, { count: ready.length, titles: ready.slice(0, 3).map((s) => s.title).join(rt.scheduleListJoiner) })}`);
   }
   if (bullets.length === 0) {
     bullets.push(
       sessions.length > 0
-        ? `• Tracking ${sessions.length} Work Agent session(s). Everything looks calm right now.`
-        : '• No active Work Agent sessions yet. Tell me what you want to create whenever you are ready.',
+        ? `• ${formatPaTemplate(rt.scheduleBriefCalm, { count: sessions.length })}`
+        : `• ${rt.scheduleBriefEmpty}`,
     );
   }
   const focus = memories.find((m) => m.scope === 'working_memory');
   if (focus) {
-    bullets.push(`• Current focus from memory: ${focus.content}`);
+    bullets.push(`• ${formatPaTemplate(rt.scheduleBriefFocus, { content: focus.content })}`);
   }
-  const body = `${schedule.description || schedule.prompt}\n\n${bullets.join('\n')}`;
+  const body = `${localizedScheduleDesc}\n\n${bullets.join('\n')}`;
   const focusChat = pending[0] ?? running[0] ?? ready[0] ?? sessions[0];
   const links = focusChat ? buildSessionLinks(focusChat.chatId, deps.publicOrigin) : [];
   const actions = focusChat
@@ -410,13 +430,13 @@ export async function executeScheduleLocked(
     lastRunAt: nowIso,
     nextRunAt,
     runCount: schedule.runCount + 1,
-    lastResultSummary: bullets[0]?.replace(/^•\s*/, '') || 'Briefing delivered.',
+    lastResultSummary: bullets[0]?.replace(/^•\s*/, '') || rt.scheduleBriefDelivered,
     status: nextStatus,
   });
   await deps.store.upsertActivity(owner, {
     kind: 'schedule',
-    title: schedule.title,
-    summary: bullets[0]?.replace(/^•\s*/, '') || 'Proactive briefing delivered.',
+    title: localizedScheduleTitle,
+    summary: bullets[0]?.replace(/^•\s*/, '') || rt.scheduleBriefProactiveDelivered,
     status: pending.length > 0 ? 'waiting' : 'completed',
     chatId: focusChat?.chatId,
   });
@@ -424,7 +444,7 @@ export async function executeScheduleLocked(
     role: 'assistant',
     proactive: true,
     scheduleId: schedule.id,
-    title: schedule.title,
+    title: localizedScheduleTitle,
     text: body,
     source: { kind: 'schedule', ...(focusChat ? { workerChatId: focusChat.chatId } : {}) },
     links,

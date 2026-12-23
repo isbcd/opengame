@@ -178,10 +178,10 @@ export function PersonalAgentPanel({
     raw: PersonalAgentStateSnapshot,
     _options?: { forceRefresh?: boolean; touchedChatId?: string },
   ) => {
-    const normalized = normalizeSnapshot(raw);
+    const normalized = normalizeSnapshot(raw, t);
     setState(normalized);
     return normalized;
-  }, []);
+  }, [t]);
 
   const loadState = useCallback(async (quiet = false) => {
     if (quiet && sendingRef.current) return;

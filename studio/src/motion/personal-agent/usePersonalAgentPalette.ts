@@ -8,7 +8,12 @@ import {
   replaceTriggerToken,
   type PaletteItem,
 } from './commandPalette';
-import type { AttachedTarget, MainView } from './personalAgentHelpers';
+import {
+  localizeScheduleTask,
+  sessionStateLabel,
+  type AttachedTarget,
+  type MainView,
+} from './personalAgentHelpers';
 
 type UsePersonalAgentPaletteArgs = {
   composerText: string;
@@ -303,36 +308,36 @@ export function usePersonalAgentPalette({
         trigger: '/',
         category: 'work_agents',
         token: '/game',
-        title: 'Game Studio',
+        title: t('Game Studio'),
         description: t('Start a playable game task with Game Studio'),
         badge: 'Prompt kit',
         icon: 'file-code-line',
         aliases: ['arcade', 'prototype'],
-        onSelect: () => paletteActionsRef.current.insertComposerSnippet('Create a playable game: '),
+        onSelect: () => paletteActionsRef.current.insertComposerSnippet(t('Create a playable game: ')),
       },
       {
         id: 'slash-video',
         trigger: '/',
         category: 'work_agents',
         token: '/video',
-        title: 'Motion Studio',
+        title: t('Motion Studio'),
         description: t('Start a promo or motion video task with Motion Studio'),
         badge: 'Prompt kit',
         icon: 'file-video-line',
         aliases: ['motion', 'teaser', 'clip'],
-        onSelect: () => paletteActionsRef.current.insertComposerSnippet('Create a short launch video: '),
+        onSelect: () => paletteActionsRef.current.insertComposerSnippet(t('Create a short launch video: ')),
       },
       {
         id: 'slash-design',
         trigger: '/',
         category: 'work_agents',
         token: '/design',
-        title: 'Design Studio',
+        title: t('Design Studio'),
         description: t('Start a landing page or visual design task'),
         badge: 'Prompt kit',
         icon: 'file-image-line',
         aliases: ['poster', 'website', 'brand'],
-        onSelect: () => paletteActionsRef.current.insertComposerSnippet('Design a landing page and visual kit: '),
+        onSelect: () => paletteActionsRef.current.insertComposerSnippet(t('Design a landing page and visual kit: ')),
       },
       {
         id: 'slash-schedule',
@@ -341,7 +346,7 @@ export function usePersonalAgentPalette({
         token: '/schedule',
         title: t('Create a scheduled task'),
         description: t('Manage recurring routines and scheduled tasks'),
-        usageHint: '/schedule daily …',
+        usageHint: t('/schedule daily …'),
         badge: 'UI surface',
         icon: 'time-line',
         aliases: ['timer', 'daily', 'weekly'],
@@ -357,7 +362,7 @@ export function usePersonalAgentPalette({
         token: '/remember',
         title: t('Remember'),
         description: t('Save a preference or working note into Memory'),
-        usageHint: '/remember key=value',
+        usageHint: t('/remember key=value'),
         badge: 'Prompt kit',
         icon: 'brain-line',
         aliases: ['note', 'save'],
@@ -370,7 +375,7 @@ export function usePersonalAgentPalette({
         token: '/recall',
         title: t('Recall archive'),
         description: t('Search archived conversation history across all channels'),
-        usageHint: '/recall keyword',
+        usageHint: t('/recall keyword'),
         badge: 'Prompt kit',
         icon: 'history-line',
         aliases: ['history', 'archive', 'search'],
@@ -395,7 +400,7 @@ export function usePersonalAgentPalette({
         token: '/persona',
         title: t('Persona'),
         description: t('Adjust how your Personal Agent talks and collaborates'),
-        usageHint: '/persona …',
+        usageHint: t('/persona …'),
         badge: 'Prompt kit',
         icon: 'edit-line',
         aliases: ['style', 'tone'],
@@ -416,18 +421,19 @@ export function usePersonalAgentPalette({
     ];
 
     for (const spec of CHANNEL_PLATFORM_CATALOG.filter((item) => item.id === 'feishu' || item.id === 'discord' || item.id === 'slack')) {
+      const displayPlatform = t(spec.name);
       const extraAliases = spec.id === 'feishu' ? ['lark'] : spec.id === 'discord' ? ['dc'] : ['slack'];
       items.push({
         id: `slash-ch-${spec.id}`,
         trigger: '/',
         category: 'channels',
         token: `/${spec.id}`,
-        title: spec.name,
-        description: t('Open setup for {name}', { name: spec.name }),
+        title: displayPlatform,
+        description: t('Open setup for {name}', { name: displayPlatform }),
         badge: 'Channel app',
         platform: spec.id,
         statusDot: (connectedPlatforms.get(spec.id) ?? 0) > 0 ? 'connected' : undefined,
-        aliases: [spec.name.toLowerCase(), spec.id, ...extraAliases],
+        aliases: [spec.name.toLowerCase(), displayPlatform.toLowerCase(), spec.id, ...extraAliases],
         onSelect: () => paletteActionsRef.current.clearTriggerAndRun(() => paletteActionsRef.current.handlePickPlatform(spec.id)),
       });
     }
@@ -443,7 +449,7 @@ export function usePersonalAgentPalette({
         trigger: '@',
         category: 'work_agents',
         token: `@${s.title}`,
-        title: s.state,
+        title: sessionStateLabel(s.state, t),
         description: s.previewText || t('Focus and reference this Work Agent in your message'),
         badge: 'Context ref',
         icon: 'chat-1-line',
@@ -458,39 +464,41 @@ export function usePersonalAgentPalette({
 
     for (const spec of CHANNEL_PLATFORM_CATALOG.filter((item) => item.id === 'feishu' || item.id === 'discord' || item.id === 'slack')) {
       const connected = (connectedPlatforms.get(spec.id) ?? 0) > 0;
+      const displayPlatform = t(spec.name);
       const extraAliases = spec.id === 'feishu' ? ['lark'] : spec.id === 'discord' ? ['dc'] : ['slack'];
       items.push({
         id: `at-ch-${spec.id}`,
         trigger: '@',
         category: 'channels',
-        token: `@${spec.name}`,
+        token: `@${displayPlatform}`,
         title: connected ? t('Connected') : t('Not connected'),
-        description: t('Route this prompt to {name}', { name: spec.name }),
+        description: t('Route this prompt to {name}', { name: displayPlatform }),
         badge: 'Channel app',
         platform: spec.id,
         statusDot: connected ? 'connected' : undefined,
-        aliases: [spec.id, spec.name.toLowerCase(), ...extraAliases],
+        aliases: [spec.id, spec.name.toLowerCase(), displayPlatform.toLowerCase(), ...extraAliases],
         onSelect: () => {
-          setAttachedTarget({ kind: 'channel', id: spec.id, label: spec.name, platform: spec.id });
-          paletteActionsRef.current.insertComposerSnippet(`@${spec.name} `);
+          setAttachedTarget({ kind: 'channel', id: spec.id, label: displayPlatform, platform: spec.id });
+          paletteActionsRef.current.insertComposerSnippet(`@${displayPlatform} `);
         },
       });
     }
 
     for (const sched of state?.schedules ?? []) {
+      const localized = localizeScheduleTask(sched, t);
       items.push({
         id: `at-sched-${sched.id}`,
         trigger: '@',
         category: 'routines',
-        token: `@${sched.title}`,
-        title: sched.scheduleLabel,
-        description: sched.description || t('Run or reference this scheduled follow-up'),
+        token: `@${localized.title}`,
+        title: localized.scheduleLabel,
+        description: localized.description || t('Run or reference this scheduled follow-up'),
         badge: 'Context ref',
         icon: 'time-line',
-        aliases: [sched.title.toLowerCase(), sched.cadence, 'schedule'],
+        aliases: [sched.title.toLowerCase(), localized.title.toLowerCase(), sched.cadence, 'schedule'],
         onSelect: () => {
-          setAttachedTarget({ kind: 'schedule', id: sched.id, label: sched.title });
-          paletteActionsRef.current.insertComposerSnippet(`@${sched.title} `);
+          setAttachedTarget({ kind: 'schedule', id: sched.id, label: localized.title });
+          paletteActionsRef.current.insertComposerSnippet(`@${localized.title} `);
         },
       });
     }
@@ -518,45 +526,48 @@ export function usePersonalAgentPalette({
         id: 'at-studio-game',
         trigger: '@',
         category: 'studios',
-        token: '@Game Studio',
-        title: 'Game',
+        token: `@${t('Game Studio')}`,
+        title: t('Game'),
         description: t('Start a playable game task with Game Studio'),
         badge: 'Prompt kit',
         icon: 'file-code-line',
-        aliases: ['game', 'arcade'],
+        aliases: ['game', 'arcade', t('Game').toLowerCase(), t('Game Studio').toLowerCase()],
         onSelect: () => {
-          setAttachedTarget({ kind: 'studio', id: 'game', label: 'Game Studio' });
-          paletteActionsRef.current.insertComposerSnippet('@Game Studio ');
+          const studioLabel = t('Game Studio');
+          setAttachedTarget({ kind: 'studio', id: 'game', label: studioLabel });
+          paletteActionsRef.current.insertComposerSnippet(`@${studioLabel} `);
         },
       },
       {
         id: 'at-studio-motion',
         trigger: '@',
         category: 'studios',
-        token: '@Motion Studio',
-        title: 'Video',
+        token: `@${t('Motion Studio')}`,
+        title: t('Video'),
         description: t('Start a promo or motion video task with Motion Studio'),
         badge: 'Prompt kit',
         icon: 'file-video-line',
-        aliases: ['video', 'motion'],
+        aliases: ['video', 'motion', t('Video').toLowerCase(), t('Motion Studio').toLowerCase()],
         onSelect: () => {
-          setAttachedTarget({ kind: 'studio', id: 'motion', label: 'Motion Studio' });
-          paletteActionsRef.current.insertComposerSnippet('@Motion Studio ');
+          const studioLabel = t('Motion Studio');
+          setAttachedTarget({ kind: 'studio', id: 'motion', label: studioLabel });
+          paletteActionsRef.current.insertComposerSnippet(`@${studioLabel} `);
         },
       },
       {
         id: 'at-studio-design',
         trigger: '@',
         category: 'studios',
-        token: '@Design Studio',
-        title: 'Design',
+        token: `@${t('Design Studio')}`,
+        title: t('Creative design'),
         description: t('Start a landing page or visual design task'),
         badge: 'Prompt kit',
         icon: 'file-image-line',
-        aliases: ['design', 'poster', 'website'],
+        aliases: ['design', 'poster', 'website', t('Creative design').toLowerCase(), t('Design Studio').toLowerCase()],
         onSelect: () => {
-          setAttachedTarget({ kind: 'studio', id: 'design', label: 'Design Studio' });
-          paletteActionsRef.current.insertComposerSnippet('@Design Studio ');
+          const studioLabel = t('Design Studio');
+          setAttachedTarget({ kind: 'studio', id: 'design', label: studioLabel });
+          paletteActionsRef.current.insertComposerSnippet(`@${studioLabel} `);
         },
       },
     );

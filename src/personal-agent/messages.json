@@ -562,7 +562,32 @@
       "clarifyTask": "在后台启动创作前，先快速确认两个关键方向（直接回复编号或一句话补充即可，确认后立刻开做）：\n1. **核心玩法或版式结构**（推荐默认：经典街机闯关 / 清晰单页主视觉 + 核心卖点区）\n2. **画面与交互偏好**（例如横屏还是竖屏、偏写实还是像素/扁平风）",
       "continueInBackground": "已在后台继续推进「{title}」，完成后我会在这里告诉你。你可以继续和我聊天或安排其他任务。",
       "startedInBackground": "已经在后台开始执行「{title}」，你可以在右侧 Activity 查看进度，完成后我会在这里通知你。",
-      "dryRunReply": "[Dry Run] 将由 {assistantName} 处理来自 {channel} 的消息（未写入存档、未提取记忆、未调用模型或执行工具）。\n\n消息：{snippet}"
+      "dryRunReply": "[Dry Run] 将由 {assistantName} 处理来自 {channel} 的消息（未写入存档、未提取记忆、未调用模型或执行工具）。\n\n消息：{snippet}",
+      "scheduleBriefPending": "{count} 个任务等待审批：{titles}",
+      "scheduleBriefRunning": "{count} 个后台 Agent 任务正在运行：{titles}",
+      "scheduleBriefReady": "{count} 个项目已就绪可发布：{titles}",
+      "scheduleBriefCalm": "正在跟进 {count} 个后台 Agent 任务，目前一切正常。",
+      "scheduleBriefEmpty": "当前没有进行中的 Agent 任务。随时告诉我你想创作什么。",
+      "scheduleBriefFocus": "当前记忆中的关注重点：{content}",
+      "scheduleBriefDelivered": "简报已送达。",
+      "scheduleBriefProactiveDelivered": "主动简报已送达。",
+      "scheduleDispatchedBackground": "已派发后台 Agent 任务。",
+      "scheduleDispatchedState": "已派发后台 Agent 任务（{state}）。",
+      "scheduleStartedText": "已启动跟进任务：「{title}」正在后台 Agent 会话中运行，完成后我会第一时间同步结果给你。",
+      "scheduleFinishedState": "已完成（{state}）。",
+      "scheduleListJoiner": "、",
+      "schedulePresetTitles": {
+        "daily_creative_brief": "每日创意简报",
+        "weekly_inspiration": "每周创意灵感",
+        "stale_draft_checkin": "未完成草稿跟进",
+        "approval_watch": "审批与发布提醒"
+      },
+      "schedulePresetDescriptions": {
+        "daily_creative_brief": "每天早上汇总进行中的 Agent 任务进展、新产物与待审批事项。",
+        "weekly_inspiration": "结合你的历史偏好与关注方向，每周分享全新的游戏、视频和设计灵感。",
+        "stale_draft_checkin": "定期检查搁置的 Agent 草稿，帮你持续推进有潜力的游戏和视频项目。",
+        "approval_watch": "及时提醒你哪些任务需要审批，哪些成果已可发布分享。"
+      }
     },
     "en": {
       "stepDispatchTitled": "Starting task \"{title}\"…",
@@ -605,7 +630,20 @@
       "clarifyTask": "Before I spin up the background build, let's quickly lock two details (reply with a quick preference or \"use default\" and I'll start right away):\n1. **Core loop or layout structure** (Recommended default: classic arcade action loop / clean hero + feature showcase)\n2. **Visual & viewport style** (e.g. desktop 16:9 vs. mobile 9:16, pixel/stylized vs. modern minimal)",
       "continueInBackground": "Continuing \"{title}\" in the background — I'll update you here as soon as it's done. Feel free to keep chatting in the meantime.",
       "startedInBackground": "Started \"{title}\" in the background — track it in Activity, and I'll ping you here when it's ready. Feel free to keep chatting.",
-      "dryRunReply": "[Dry Run] {assistantName} would handle this message from {channel} (no archive write, memory extraction, model call, or tool execution).\n\nPrompt: {snippet}"
+      "dryRunReply": "[Dry Run] {assistantName} would handle this message from {channel} (no archive write, memory extraction, model call, or tool execution).\n\nPrompt: {snippet}",
+      "scheduleBriefPending": "{count} session(s) awaiting approval: {titles}",
+      "scheduleBriefRunning": "{count} Work Agent task(s) actively running: {titles}",
+      "scheduleBriefReady": "{count} project(s) ready to publish: {titles}",
+      "scheduleBriefCalm": "Tracking {count} Work Agent session(s). Everything looks calm right now.",
+      "scheduleBriefEmpty": "No active Work Agent sessions yet. Tell me what you want to create whenever you are ready.",
+      "scheduleBriefFocus": "Current focus from memory: {content}",
+      "scheduleBriefDelivered": "Briefing delivered.",
+      "scheduleBriefProactiveDelivered": "Proactive briefing delivered.",
+      "scheduleDispatchedBackground": "Dispatched Work Agent session in background.",
+      "scheduleDispatchedState": "Dispatched Work Agent session ({state}).",
+      "scheduleStartedText": "Scheduled task started: \"{title}\" is now running in a Work Agent session. I'll share the result here once it's ready.",
+      "scheduleFinishedState": "Finished ({state}).",
+      "scheduleListJoiner": ", "
     }
   }
 }

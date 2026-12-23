@@ -165,10 +165,10 @@ export function cleanActivitySummary(raw: string): string {
     .slice(0, 320);
 }
 
-export function formatDividerTimestamp(iso: string): string {
+export function formatDividerTimestamp(iso: string, locale?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(locale, {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
@@ -176,7 +176,7 @@ export function formatDividerTimestamp(iso: string): string {
   });
 }
 
-export function formatDayHeading(iso: string, t: (key: string) => string): string {
+export function formatDayHeading(iso: string, t: (key: string) => string, locale?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const now = new Date();
@@ -185,7 +185,7 @@ export function formatDayHeading(iso: string, t: (key: string) => string): strin
   const diffDays = Math.round((startOfToday - startOfItem) / 86_400_000);
   if (diffDays === 0) return t('This day');
   if (diffDays === 1) return t('Prev day');
-  return date.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  return date.toLocaleDateString(locale, { weekday: 'long', month: 'short', day: 'numeric' });
 }
 
 export function collectDrawerFiles(
