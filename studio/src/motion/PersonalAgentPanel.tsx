@@ -6,6 +6,7 @@ import {
   type PersonalAgentMessageReplyRef,
   type PersonalAgentStateSnapshot,
 } from '../../../shared/personal-agent';
+import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
@@ -287,6 +288,7 @@ export function PersonalAgentPanel({
     applySnapshot,
     t,
     showToast: toast.showToast,
+    onAuthRequired: () => setAuthRequired(true),
     state,
     setState,
     nameDraft,
@@ -657,6 +659,7 @@ export function PersonalAgentPanel({
           />
         </>
       )}
+      <StudioToastViewport {...toast} />
     </div>
   );
 }
