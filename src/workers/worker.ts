@@ -46,6 +46,7 @@ import { ShutdownCoordinator } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { RedisCatalogFilmstripBakeState } from '../services/catalog-filmstrip-autobake.ts';
 import { startFeedbackSync } from './feedback-sync.ts';
+import { reconcileMediaQueue } from './media-queue-reconciliation.ts';
 import { processBlobGcJob } from './blob-gc.ts';
 import {
   createMediaDownloadSemaphore,
@@ -424,6 +425,10 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
       runWorkerJobWithLens(lens, QUEUE_NAMES.blobGc, job, () =>
         runWithBullMqJobDuration(QUEUE_NAMES.blobGc, async () => {
           const name = job.name as BlobGcJobName;
+          if (name === 'reconcile_media_queue') {
+            validateBlobGcPayload(name, job.data);
+            return reconcileMediaQueue(db, queues.mediaGenerate, logger);
+          }
           const validated = validateBlobGcPayload(name, job.data);
           return processBlobGcJob(
             {

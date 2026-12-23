@@ -1,0 +1,130 @@
+import type { Queue } from 'bullmq';
+import { and, eq, isNull, lt, sql } from 'drizzle-orm';
+import { resumeQueueJobId, retrySaveQueueJobId, type MediaGenerateJobName } from '../contracts/jobs.ts';
+import type { Database } from '../db/client.ts';
+import { jobs } from '../db/schema/jobs.ts';
+import type { Logger } from '../infra/logger.ts';
+import { validateMediaGeneratePayload } from '../infra/queues.ts';
+import { DEFAULT_GENERATION_LOST_TIMEOUT_MS } from '../services/tracking-reconciliation.ts';
+
+export const MEDIA_RECONCILE_BATCH_SIZE = 50;
+
+// Keep the scan on idx_jobs_workspace_active and avoid fetching prompts or outputs.
+const columns = {
+  id: jobs.id,
+  workspaceId: jobs.workspaceId,
+  stage: jobs.stage,
+  remoteId: jobs.remoteId,
+  savePending: jobs.savePending,
+  claimToken: jobs.claimToken,
+  resumeRequest: sql<string | null>`${jobs.inputPayload}->>'__resumeRequestId'`,
+  saveRequest: sql<string | null>`${jobs.resultJson}->>'retrySaveRequestId'`,
+};
+type Candidate = {
+  id: string;
+  workspaceId: string;
+  stage: string | null;
+  remoteId: string | null;
+  savePending: boolean;
+  claimToken: string | null;
+  resumeRequest: string | null;
+  saveRequest: string | null;
+};
+
+function delivery(row: Candidate): { name: MediaGenerateJobName; jobId: string } | undefined {
+  if (row.savePending) {
+    // Retry-save preserves the failed attempt's claim token as part of its queue ID.
+    if (!row.remoteId || !row.saveRequest || row.stage !== 'saving') return;
+    return { name: 'retry_save_generation', jobId: retrySaveQueueJobId(row.id, row.claimToken, row.saveRequest) };
+  }
+  if (row.claimToken || row.stage === 'saving') return;
+  if (row.stage === 'resuming') {
+    // Older resume requests did not persist their request ID. Never guess another queue key.
+    if (!row.remoteId || !row.resumeRequest) return;
+    return { name: 'resume_generation', jobId: resumeQueueJobId(row.id, row.resumeRequest) };
+  }
+  if (row.remoteId) return { name: 'resume_generation', jobId: row.id };
+  if (row.stage === 'queued' || row.stage === 'queued_busy') return { name: 'generate_media', jobId: row.id };
+}
+
+// A BullMQ producer may wait indefinitely during failover. Bound each wait, particularly
+// while holding a PG row lock. A late add is still fenced by the stable ID and PG claim.
+async function bounded<T>(operation: Promise<T>): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([operation, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Media queue unavailable')), 2_000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Logger) {
+  const counts = { scanned: 0, present: 0, requeued: 0, skipped: 0, errors: 0 };
+  const cursorKey = queue.toKey('reconcile-cursor');
+  const eligible = and(
+    eq(jobs.kind, 'media_generate'),
+    sql`${jobs.state} = 'queued'`,
+    isNull(jobs.deletedAt),
+    isNull(jobs.terminalAt),
+    lt(jobs.updatedAt, new Date(Date.now() - DEFAULT_GENERATION_LOST_TIMEOUT_MS)),
+  );
+
+  try {
+    const redis = await bounded(queue.client);
+    if (redis.status !== 'ready') throw new Error('Media queue unavailable');
+    const cursor = await bounded(redis.get(cursorKey));
+    const [workspace, id] = cursor?.split('/') ?? [];
+    const rows = await db.select(columns).from(jobs).where(and(
+      eligible,
+      workspace && id ? sql`(${jobs.workspaceId}, ${jobs.id}) > (${workspace}, ${id})` : undefined,
+    )).orderBy(jobs.workspaceId, jobs.id).limit(MEDIA_RECONCILE_BATCH_SIZE);
+
+    for (const row of rows) {
+      counts.scanned++;
+      const target = delivery(row);
+      if (!target) {
+        counts.skipped++;
+        continue;
+      }
+      // Check the job hash regardless of state, including retained terminal records.
+      if (await bounded(queue.getJob(target.jobId)) !== undefined) {
+        counts.present++;
+        continue;
+      }
+      const result = await db.transaction(async (tx) => {
+        const [current] = await tx.select(columns).from(jobs).where(and(
+          eligible, eq(jobs.workspaceId, row.workspaceId), eq(jobs.id, row.id),
+        )).for('update', { skipLocked: true });
+        const next = current && delivery(current);
+        if (!next || next.jobId !== target.jobId || next.name !== target.name) return 'skipped';
+        if (await bounded(queue.getJob(target.jobId)) !== undefined) return 'present';
+        const payload = validateMediaGeneratePayload(next.name, {
+          jobId: current.id, workspaceId: current.workspaceId, remoteId: current.remoteId,
+        });
+        // Explicit user retries can replace terminal entries. Reconciliation must never
+        // remove one, so use BullMQ's atomic add-by-ID directly.
+        await bounded(queue.add(next.name, payload, {
+          jobId: next.jobId, attempts: 1, priority: next.name === 'generate_media' ? 1 : 0,
+        }));
+        return 'requeued';
+      });
+      counts[result]++;
+    }
+
+    // Shared keyset pagination advances past healthy jobs even when workers alternate.
+    const last = rows.at(-1);
+    if (last && rows.length === MEDIA_RECONCILE_BATCH_SIZE) {
+      await bounded(redis.set(cursorKey, `${last.workspaceId}/${last.id}`, { EX: 3600 }));
+    } else if (cursor) {
+      await bounded(redis.del(cursorKey));
+    }
+  } catch {
+    // No error payloads: Redis errors can contain command arguments.
+    counts.errors++;
+  }
+  if (counts.errors || counts.skipped) logger.warn('Media queue reconciliation incomplete', counts);
+  else if (counts.scanned) logger.info('Media queue reconciliation finished', counts);
+  return counts;
+}
