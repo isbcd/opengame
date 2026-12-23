@@ -17,6 +17,7 @@ let visibility: DocumentVisibilityState;
 let session: () => Promise<Response>;
 const exchanges = vi.fn();
 const success = vi.fn();
+const onError = vi.fn();
 const prompt = vi.fn();
 
 function mount(explicit = false) {
@@ -25,7 +26,7 @@ function mount(explicit = false) {
   const props = {
     account: { state: 'signed-out', consoleUrl: '/', authMode: 'oidc' } as const,
     accountError: false, bfBannerVisible: false, refreshAccount: async () => {},
-    onSuccess: success, delayMs: 0, explicitButton: explicit ? document.createElement('div') : null,
+    onSuccess: success, onError, delayMs: 0, explicitButton: explicit ? document.createElement('div') : null,
   };
   act(() => root.render(<MotionGoogleOneTap {...props} />));
   return () => act(() => root.render(<MotionGoogleOneTap {...props} account={{ ...props.account, state: 'signed-in' }} />));
@@ -124,6 +125,7 @@ it.each(['logout', 'sibling logout', 'pagehide', 'account switch', 'existing ses
   await receive();
   expect(exchanges).not.toHaveBeenCalled();
   expect(success).not.toHaveBeenCalled();
+  expect(onError).not.toHaveBeenCalled();
   if (reason === 'logout') expect(prompt).toHaveBeenCalledOnce();
 });
 
@@ -165,3 +167,25 @@ it('ignores an older picker after a second instance succeeds', async () => {
   expect(exchanges).toHaveBeenCalledExactlyOnceWith('challenge-1');
   expect(success).toHaveBeenCalledOnce();
 });
+
+it.each(['expired', 'failed probe', 'unknown session', 'pagehide', 'logout'])(
+  'hands the explicit button back to the modal only for a live failed resume after %s', async reason => {
+    mount(true);
+    await vi.advanceTimersByTimeAsync(0);
+    await changeVisibility('hidden');
+    switch (reason) {
+      case 'expired': await vi.advanceTimersByTimeAsync(10_000); break;
+      case 'failed probe': session = async () => { throw new Error('Offline'); }; break;
+      case 'unknown session': session = async () => Response.json({}); break;
+      case 'pagehide': simulateBrowserEvent(window, new Event('pagehide')); break;
+      case 'logout': suppressOneTapAfterConfirmedLogout(); break;
+    }
+    await changeVisibility('visible');
+    await receive();
+    await receive();
+    expect(onError).toHaveBeenCalledTimes(reason === 'pagehide' || reason === 'logout' ? 0 : 1);
+    expect(callbacks).toHaveLength(1);
+    expect(exchanges).not.toHaveBeenCalled();
+    expect(success).not.toHaveBeenCalled();
+  },
+);

@@ -821,6 +821,12 @@ export function useMotionGoogleOneTap({
       if (!explicitButton) onPickerHidden.current = null;
       onPromptSettledRef.current?.(true);
     };
+    const rejectResume = () => {
+      if (isStale()) return;
+      settleWithoutSignIn();
+      // The modal replaces the consumed GIS button with its existing provider fallback.
+      if (explicitButton) onErrorRef.current?.('Sign-in failed. Please try again or choose another sign-in method.', 'ONE_TAP_UNAVAILABLE');
+    };
     let credentialReceived = false;
     // Business pages prompt no earlier than `delayMs` after the page was entered (an explicit retry prompts at
     // once). The challenge and then the GIS script are fetched right away, so their round trips overlap that wait
@@ -1002,18 +1008,16 @@ export function useMotionGoogleOneTap({
             // document and never extend the original deadline while waiting for the picker.
             if (pickerHidden || isDocumentHidden()) {
               const expiresAt = Date.parse(challenge.expiresAt);
-              if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return settleWithoutSignIn();
-              if (isDocumentHidden()) {
-                await waitForPickerReturn(abortController.signal, expiresAt);
-              }
+              if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return rejectResume();
+              if (isDocumentHidden()) await waitForPickerReturn(abortController.signal, expiresAt);
               const canResume = () => !isStale() && !isDocumentHidden() && Date.now() < expiresAt &&
                 (isExplicitRetry || !isOdSilentSignInOptedOut());
-              if (!canResume()) return settleWithoutSignIn();
+              if (!canResume()) return rejectResume();
               // Another tab may have signed in while the original page was suspended.
               const guest = await confirmGuestSession(createFetchSignal(abortController.signal, exchangeTimeoutMs))
-                .catch(settleWithoutSignIn);
+                .catch(rejectResume);
               if (guest === undefined) return;
-              if (!guest || !canResume()) return settleWithoutSignIn();
+              if (!guest || !canResume()) return rejectResume();
             }
             const { attribution, referralCode, utmSource, utmMedium, utmCampaign, utmContent, utmTerm } =
               collectOneTapAttribution();
