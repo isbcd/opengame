@@ -80,7 +80,7 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
     assert.equal((await authStore.findActiveSessionByTokenHash(session.tokenHash))?.workspaceId, personal.workspaceId);
     proof = {};
     assert.equal((await sync()).status, 200);
-    assert.equal(reads, 8);
+    assert.equal(reads, 9);
     assert.equal((await sync()).status, 409);
     assert.equal(await authStore.updateSessionWorkspace(session.sessionId, personal.workspaceId, personal.workspaceId), false);
     const summary = await app.request('/motion-api/account/summary?refresh=true', { headers });

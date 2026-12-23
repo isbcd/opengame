@@ -29,14 +29,20 @@ export async function verifyWorkspaceSelection(
       member.user.appUserId !== input.appUserId || member.workspace.externalWorkspaceId !== input.workspaceId ||
       member.workspace.workspaceType !== input.workspaceType) return null;
 
-  const lookup = await client.lookupIdentity(member.user.oidcSub, { currentSelection: true });
-  if (lookup.kind !== 'ok') return null;
-  const { active, status, authUserId, appUserId, workspace, accessRevokedAt } = lookup.data;
-  if (active !== true || status !== 'active' || accessRevokedAt != null || authUserId !== input.userId ||
-      appUserId !== input.appUserId || workspace?.workspaceId !== input.workspaceId ||
-      workspace.workspaceMemberId !== input.workspaceMemberId || workspace.workspaceType !== input.workspaceType ||
-      workspace.role !== input.role || workspace.lifecycleState !== input.lifecycleState ||
-      workspace.effectiveWriteAccess !== 'writable') return null;
-  await cache?.del(amrIdentityCacheKey(authUserId, workspace.workspaceId));
+  // The current identity response has no selection version. Confirm it again
+  // before writing, in case a delayed first response predates a reversal.
+  const matchesCurrent = async () => {
+    const lookup = await client.lookupIdentity(member.user.oidcSub, { currentSelection: true });
+    if (lookup.kind !== 'ok') return null;
+    const { active, status, authUserId, appUserId, workspace, accessRevokedAt } = lookup.data;
+    if (active !== true || status !== 'active' || accessRevokedAt != null || authUserId !== input.userId ||
+        appUserId !== input.appUserId || workspace?.workspaceId !== input.workspaceId ||
+        workspace.workspaceMemberId !== input.workspaceMemberId || workspace.workspaceType !== input.workspaceType ||
+        workspace.role !== input.role || workspace.lifecycleState !== input.lifecycleState ||
+        workspace.effectiveWriteAccess !== 'writable') return null;
+    return true;
+  };
+  if (!await matchesCurrent() || !await matchesCurrent()) return null;
+  await cache?.del(amrIdentityCacheKey(input.userId, input.workspaceId));
   return member;
 }

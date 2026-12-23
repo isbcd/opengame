@@ -321,7 +321,7 @@ export function readAuthPendingDraft(nowMs = Date.now()): AuthPendingDraft | nul
     const parsed = JSON.parse(raw) as Partial<AuthPendingDraft>;
     if (!parsed || typeof parsed !== 'object' || typeof parsed.idempotencyKey !== 'string') return null;
     if (typeof parsed.savedAt !== 'number' || nowMs - parsed.savedAt > PENDING_DRAFT_TTL_MS) {
-      window.sessionStorage.removeItem(AUTH_PENDING_DRAFT_KEY);
+      clearAuthPendingDraft();
       return null;
     }
     const validGameSource =

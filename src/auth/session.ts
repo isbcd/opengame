@@ -182,6 +182,17 @@ export function sessionCacheKey(tokenHash: string): string {
   return `om:auth:session:${tokenHash}`;
 }
 
+// A delayed set after eviction must not repopulate the session with an old
+// workspace. The revision outlives the maximum lifetime of a cached payload.
+export function workspaceRevisionKey(tokenHash: string): string {
+  return sessionCacheKey(tokenHash) + ':workspace-revision';
+}
+
+export async function invalidateWorkspaceSession(cache: AuthKeyValueCache, tokenHash: string) {
+  await cache.set(workspaceRevisionKey(tokenHash), randomBase64Url(16), DEFAULT_SESSION_TTL_SEC);
+  await cache.del(sessionCacheKey(tokenHash));
+}
+
 export interface CreatedBrowserSession {
   sessionId: string;
   token: string;
@@ -227,6 +238,7 @@ export async function createBrowserSession(
 }
 
 interface CachedSessionPayload {
+  workspaceRevision?: string;
   id: string;
   userId: string;
   workspaceId: string;
@@ -300,13 +312,17 @@ export async function resolveBrowserSessionByTokenHash(
     }
   }
 
+  let workspaceRevision: string | undefined;
   let sessionMeta: CachedSessionPayload | null = null;
   if (options.cache) {
-    const cached = await options.cache.get(cacheKey);
+    const [cached, revision] = await Promise.all([
+      options.cache.get(cacheKey), options.cache.get(workspaceRevisionKey(tokenHash)),
+    ]);
+    workspaceRevision = revision ?? undefined;
     if (cached) {
       try {
         const parsed = JSON.parse(cached) as CachedSessionPayload;
-        if (parsed.expiresAtMs > Date.now()) {
+        if (parsed.expiresAtMs > Date.now() && parsed.workspaceRevision === workspaceRevision) {
           sessionMeta = parsed;
         } else {
           await options.cache.del(cacheKey);
@@ -328,6 +344,7 @@ export async function resolveBrowserSessionByTokenHash(
       return null;
     }
     sessionMeta = {
+      workspaceRevision,
       id: row.id,
       userId: row.userId,
       workspaceId: row.workspaceId,

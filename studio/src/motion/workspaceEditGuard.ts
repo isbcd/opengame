@@ -1,5 +1,5 @@
 import {
-  AUTH_PENDING_DRAFT_CHANGED_EVENT, STUDIO_DRAFT_CHANGED_EVENT, hasPersistedStudioDraft, readAuthPendingDraft,
+  AUTH_PENDING_DRAFT_CHANGED_EVENT, PENDING_DRAFT_TTL_MS, STUDIO_DRAFT_CHANGED_EVENT, hasPersistedStudioDraft, readAuthPendingDraft,
 } from './authRecoveryStore';
 
 export const WORKSPACE_LOCK = 'om:workspace-session';
@@ -36,8 +36,12 @@ function hasStoredDraft() {
 // until the last draft is consumed, including drafts restored on reload.
 export function guardStoredDrafts() {
   let release: (() => void) | undefined;
+  let expiry: number | undefined;
   const update = () => {
-    if (hasStoredDraft()) release ??= pinWorkspace();
+    window.clearTimeout(expiry);
+    const pending = readAuthPendingDraft();
+    if (pending) expiry = window.setTimeout(update, Math.max(1, pending.savedAt + PENDING_DRAFT_TTL_MS + 1 - Date.now()));
+    if (pending || hasPersistedStudioDraft()) release ??= pinWorkspace();
     else {
       release?.();
       release = undefined;
@@ -47,6 +51,7 @@ export function guardStoredDrafts() {
   window.addEventListener(STUDIO_DRAFT_CHANGED_EVENT, update);
   window.addEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, update);
   return () => {
+    window.clearTimeout(expiry);
     window.removeEventListener(STUDIO_DRAFT_CHANGED_EVENT, update);
     window.removeEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, update);
     release?.();

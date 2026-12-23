@@ -1,3 +1,4 @@
+import { markWorkspaceUncertain, workspaceUncertain, WORKSPACE_TRANSITION } from './workspaceTransition';
 import { guardStoredDrafts, canChangeWorkspace, WORKSPACE_LOCK } from './workspaceEditGuard';
 import { apiUrl } from '../../../shared/api-paths';
 import type { CloudAccountSummary, CloudSummaryApiResponse, CloudWorkspaceSummary } from './cloudAccountTypes';
@@ -67,6 +68,14 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
     return () => {};
   }
   const stopDraftGuard = guardStoredDrafts();
+  let failures = 0;
+  let marker: string | null = null;
+  function finishTransition() {
+    if (marker && localStorage.getItem(WORKSPACE_TRANSITION) === marker) localStorage.removeItem(WORKSPACE_TRANSITION);
+    marker = null;
+    failures = 0;
+    markWorkspaceUncertain(false);
+  }
   let controller: AbortController | undefined;
   let timer: number | undefined;
   let pending: number | undefined;
@@ -97,7 +106,7 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
       if (selection.activeWorkspaceVersion < previous.activeWorkspaceVersion) return;
       if (selection.activeWorkspaceVersion === previous.activeWorkspaceVersion) {
         if (selection.workspaceId !== previous.workspaceId) return;
-        if (latest.complete && session.activeWorkspaceId === account.activeWorkspace?.id &&
+        if (!workspaceUncertain() && latest.complete && session.activeWorkspaceId === account.activeWorkspace?.id &&
             selection.workspaceId === account.activeWorkspace?.externalWorkspaceId) {
           pending = undefined;
           return;
@@ -121,6 +130,9 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
         memberStatus, role, lifecycleState } = selection;
       // Keep the lock until the server settles, even if a newer notification
       // supersedes this result. Never forward cookies or authorization headers.
+      marker = crypto.randomUUID();
+      localStorage.setItem(WORKSPACE_TRANSITION, marker);
+      markWorkspaceUncertain(true);
       const result = await request<{ ok: boolean; activeWorkspaceId: string }>(
         apiUrl('account/workspaces/sync'), AbortSignal.timeout(12_000),
         { userId, appUserId, workspaceId, activeWorkspaceId, workspaceMemberId, workspaceType,
@@ -148,11 +160,12 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
         raw.activeWorkspace?.id !== target.id || raw.activeWorkspace.externalWorkspaceId !== selection.workspaceId ||
         uniqueWorkspace(raw.workspaces ?? [], selection)?.id !== target.id || !raw.billing || raw.billing.unavailable) return;
     refresh.commit(raw);
+    finishTransition();
     if (latest?.selection === selection) latest.complete = true;
     pending = undefined;
   }
 
-  function invalidate(retryGeneration?: number) {
+  function invalidate(retryGeneration?: number, delay = 50) {
     controller?.abort();
     window.clearTimeout(timer);
     const refresh = begin();
@@ -162,7 +175,7 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
     controller = new AbortController();
     const signal = controller.signal;
     timer = window.setTimeout(() => {
-      if (signal.aborted || !refresh.current()) return;
+      if (signal.aborted) return;
       // Serialize the entire read/write/read sequence across idle Studio tabs.
       // Even a return to the original space must wait for an older POST to settle.
       const run = async () => {
@@ -173,9 +186,13 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
         }
       };
       void run().catch(() => {
-        // Keep the last verified view and retry an incomplete read on return.
+        // A failed response does not tell us whether the session was written.
+      }).finally(() => {
+        if (!signal.aborted && workspaceUncertain() && pending !== undefined) {
+          invalidate(undefined, Math.min(5000, 100 * 2 ** Math.min(failures++, 6)));
+        }
       });
-    }, 50);
+    }, delay);
   }
   channel.onmessage = ({ data }) => {
     if (data?.type === 'workspace_changed' && Object.keys(data).length === 1) invalidate();
@@ -184,11 +201,22 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
       window.clearTimeout(timer);
       pending = undefined;
       latest = undefined;
+      finishTransition();
     }
   };
   const retry = () => {
     if (pending !== undefined && document.visibilityState === 'visible') invalidate(pending);
   };
+  const storage = (event: StorageEvent) => {
+    if (event.key !== WORKSPACE_TRANSITION) return;
+    if (event.newValue) markWorkspaceUncertain(true);
+    else if (workspaceUncertain()) invalidate();
+  };
+  window.addEventListener('storage', storage);
+  if (localStorage.getItem(WORKSPACE_TRANSITION)) {
+    markWorkspaceUncertain(true);
+    invalidate();
+  }
   window.addEventListener('motion:workspace-idle', retry);
   window.addEventListener('focus', retry);
   document.addEventListener('visibilitychange', retry);
@@ -197,7 +225,9 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
     controller?.abort();
     channel.onmessage = null;
     channel.close();
+    window.removeEventListener('storage', storage);
     stopDraftGuard();
+    finishTransition();
     window.removeEventListener('motion:workspace-idle', retry);
     window.removeEventListener('focus', retry);
     document.removeEventListener('visibilitychange', retry);
