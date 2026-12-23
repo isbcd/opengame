@@ -1087,3 +1087,39 @@ describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', 
     assert.equal(projectTitleMutated, false, 'unknown canvasId must abort PATCH atomically before mutating project title');
   });
 });
+
+describe('Generation catalog rejections', () => {
+  const client = {
+    async query(sql: string) {
+      if (sql.includes('FROM tv_projects')) return { rows: [{}] };
+      if (sql.includes('FROM tv_quote_confirmations')) return { rowCount: 1 };
+      if (sql.includes('FROM tv_canvases')) {
+        return { rows: [{ graph: { nodes: [{ id: 'n1', type: 'image', data: {} }] } }] };
+      }
+      return { rows: [], rowCount: 0 };
+    },
+    release() {},
+  };
+  const db = { ...client, connect: async () => client } as unknown as Pool;
+  for (const suffix of ['/run', '/nodes/n1/run']) {
+    for (const [status, code, upstreamCode] of [
+      [400, 'MEDIA_REQUEST_INVALID', undefined], [409, 'MEDIA_CONFLICT', undefined],
+      [400, 'GENERATION_REQUEST_REJECTED', 'PRIVATE_UPSTREAM_CODE'],
+      [422, 'MEDIA_REQUEST_INVALID'], [503, 'MEDIA_UNAVAILABLE'],
+    ] as const) {
+      it(`preserves catalog HTTP ${status} (${code}) on ${suffix} without exposing upstream details`, async () => {
+        const media = pilotMedia({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'fixture' },
+          async () => Response.json({ code: upstreamCode, message: 'private upstream detail' }, { status }));
+        const app = withActor(new Hono<CloudEnv>());
+        app.route('/', generation(db, {} as Transport, { media }));
+        const response = await app.request('/projects/p1/canvases/c1' + suffix, {
+          method: 'POST', body: JSON.stringify({ quoteId: 'q1' }),
+        });
+        assert.equal(response.status, status);
+        const body = await response.json() as { errorCode: string };
+        assert.equal(body.errorCode, code);
+        assert.doesNotMatch(JSON.stringify(body), /private upstream detail|PRIVATE_UPSTREAM_CODE/);
+      });
+    }
+  }
+});

@@ -5,12 +5,19 @@ import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/te
 import { adaptErrorCode, adaptErrorKey, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
 import { resolveSessionSecret, type CloudEnv } from '../../auth/session.ts';
+import { Denied } from '../../pilot/access.ts';
 import type { Media } from '../../pilot/media.ts';
 import { runtime } from '../../runtime.ts';
 import { InvalidGraph } from '../../workers/gen/plan.ts';
 import { channel, jobDiagnosticView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import { checkTvProjectAccess, tvProjectReadableSql } from '../projects/common.ts';
 import { cancel, start } from './runs.ts';
+
+const publicGenerationCodes = new Set([
+  'MEDIA_REQUEST_INVALID', 'MEDIA_CONFLICT', 'MEDIA_UNAVAILABLE', 'MEDIA_FORBIDDEN',
+  'MEDIA_MODEL_NOT_FOUND', 'MEDIA_RATE_LIMITED', 'MEDIA_UPSTREAM_AUTH_FAILED',
+  'MEDIA_UPSTREAM_INVALID', 'INSUFFICIENT_BALANCE', 'CONTENT_POLICY_VIOLATION',
+]);
 
 export interface GenerationRoutesOptions {
   readonly media?: Pick<Media, 'catalog'>;
@@ -82,6 +89,16 @@ export function generation(db: Pool, connection?: Transport, options: Generation
       if (error instanceof SyntaxError || error instanceof InvalidGraph) {
         const message = 'Invalid generation input. / 生成参数无效。';
         return c.json({ error: message, errorCode: 'INVALID_GENERATION_INPUT', message }, 422);
+      }
+      if (error instanceof Denied) {
+        const message = error.status === 503
+          ? 'Generation service temporarily unavailable. / 生成服务暂时不可用，请稍后重试。'
+          : 'Generation request rejected. / 生成请求被拒绝。';
+        // Catalog codes can originate upstream. Never echo arbitrary codes or details.
+        const errorCode = publicGenerationCodes.has(error.message)
+          ? error.message
+          : 'GENERATION_REQUEST_REJECTED';
+        return c.json({ error: message, errorCode, message }, error.status);
       }
       const raw = error instanceof Error ? sanitizeSafeText(error.message) : '';
       console.error('[opentv-generation-dispatch-failed]', {
