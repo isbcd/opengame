@@ -10,7 +10,7 @@ import { getCachedCloudDisklessMode, isEmbeddedAuthEnabled } from '../utils/clou
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn } from './AccountSettings';
 import { buildCloudSubscriptionUrl } from './accountOffer';
-import { clearAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import { saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
 import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import {
   entitlementAttributionFields,
@@ -214,7 +214,6 @@ function EntitlementMarketingModal({
         const announceSession = () => {
           if (sessionAnnounced) return;
           sessionAnnounced = true;
-          clearAuthPendingDraft();
           // The lane callback already published the cross-tab result, including same-account retries.
           dispatchPrivateAccountChanged(false, motionLaneEnabled());
         };

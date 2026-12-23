@@ -155,7 +155,7 @@ it('finds a Studio by its localized or English name and opens the same destinati
       const row = rows[0];
       expect(row?.textContent).toBe('营销工作室');
       await act(async () => row!.click());
-      expect(onStudio).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'marketing' }));
+      expect(onStudio).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'ads' }));
     }
     expect(onStudio).toHaveBeenCalledTimes(2);
   } finally {

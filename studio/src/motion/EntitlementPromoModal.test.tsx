@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { EntitlementPromoModal, type EntitlementPromoModalProps } from './EntitlementPromoModal';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { setHostedSubscriptionAccount } from './accountOffer';
+import { clearAuthPendingDraft, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { attributedEntryId, currentProductId } from '../../../shared/product-identity';
 
 const openAuthPopup = vi.hoisted(() => vi.fn<typeof import('./popupAuth').openAuthPopup>());
@@ -95,6 +96,19 @@ it.each([true, false])('joins the close probe before completing correlated popup
     expect(onBeforeAuthRedirect).not.toHaveBeenCalled();
   } finally {
     window.removeEventListener('motion:account-changed', listener);
+  }
+});
+
+it('preserves a saved guest draft after a successful popup sign-in', async () => {
+  openAuthPopup.mockResolvedValue({ kind: 'success' });
+  saveAuthPendingDraft({ action: 'create_brief', instruction: 'Keep my brief', returnTo: '/' });
+  try {
+    render(true, { preferPopup: true });
+    await clickSignIn();
+    await act(async () => { await Promise.resolve(); });
+    expect(readAuthPendingDraft()?.instruction).toBe('Keep my brief');
+  } finally {
+    clearAuthPendingDraft();
   }
 });
 

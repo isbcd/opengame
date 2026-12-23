@@ -36,6 +36,7 @@ export function GalleryFilterPopover({ groups, open, onOpenChange, draft, onChan
   renderValue?: (key: string, value: string) => ReactNode;
 }) {
   const { t } = useI18n();
+  const facetLabel = (key: string, value: string) => key === 'brand' ? value : t(value);
   return <Popover tooltip={t('Filters')} modal={false} open={open} onOpenChange={onOpenChange} container={null} align="end" aria-label={t('Filters')} className="om-selection-panel om-gallery-filter"
     trigger={<IconButton variant="plain" className="om-button om-icon-button om-gallery-filter-trigger" aria-label={t('Filters')} icon={<><MotionIcon name="sliders" size={16} />{active && <span className="om-status-dot" aria-hidden="true" />}</>} />}>
     <header className="om-gallery-filter-header"><strong>{t('Filters')}</strong>{extra && <button role="checkbox" aria-checked={extra.checked} className="om-gallery-filter-extra" onClick={() => extra.onChange(!extra.checked)}>{t(extra.label)}<span className="om-gallery-choice-check" aria-hidden="true">{extra.checked && <MotionIcon name="check" size={12} />}</span></button>}<Tooltip label={t('Close filters')}><IconButton variant="ghost" className="om-button om-icon-button" onClick={() => onOpenChange(false)} aria-label={t('Close filters')} icon={<MotionIcon name="close" size={17} />} /></Tooltip></header>
@@ -46,11 +47,11 @@ export function GalleryFilterPopover({ groups, open, onOpenChange, draft, onChan
       {groups.map(group => <TabPanel key={group.key} value={group.key} className="om-gallery-filter-panel">
         <div className="om-gallery-facet-header"><strong>{t(group.label)}</strong><Button variant="plain" className="om-nav-item" disabled={!draft[group.key]?.length} onClick={() => onChange({ ...draft, [group.key]: [] })}>{t('Clear selection')}</Button></div>
         {group.values.length > 12 && <GallerySearchField label={t('Search options…')} value={query} onChange={onQueryChange} className="om-gallery-facet-search" />}
-        <div className="om-gallery-facet-grid">{group.values.filter(value => !query.trim() || matchesSearchDocument({ title: t(value), aliases: [value] }, query)).map(value => {
+        <div className="om-gallery-facet-grid">{group.values.filter(value => !query.trim() || matchesSearchDocument({ title: facetLabel(group.key, value), aliases: [value] }, query)).map(value => {
           const checked = draft[group.key]?.includes(value) ?? false;
-          return <button key={value} role="checkbox" aria-checked={checked} aria-label={t(value)} className="om-gallery-facet-choice" onClick={() => onChange(toggleGalleryFilter(draft, group.key, value))}><span className="om-gallery-facet-option">{renderValue?.(group.key, value)}<span>{t(value)}</span></span><span className="om-gallery-choice-check" aria-hidden="true">{checked && <MotionIcon name="check" size={12} />}</span></button>;
+          return <button key={value} role="checkbox" aria-checked={checked} aria-label={facetLabel(group.key, value)} className="om-gallery-facet-choice" onClick={() => onChange(toggleGalleryFilter(draft, group.key, value))}><span className="om-gallery-facet-option">{renderValue?.(group.key, value)}<span>{facetLabel(group.key, value)}</span></span><span className="om-gallery-choice-check" aria-hidden="true">{checked && <MotionIcon name="check" size={12} />}</span></button>;
         })}</div>
-        {query.trim() && !group.values.some(value => matchesSearchDocument({ title: t(value), aliases: [value] }, query)) && <p className="om-muted">{t('No matching options.')}</p>}
+        {query.trim() && !group.values.some(value => matchesSearchDocument({ title: facetLabel(group.key, value), aliases: [value] }, query)) && <p className="om-muted">{t('No matching options.')}</p>}
       </TabPanel>)}
     </Tabs>
     <footer className="om-gallery-filter-footer"><Button variant="plain" className="om-nav-item" disabled={!hasDraft} onClick={onClear}>{t('Clear filters')}</Button><span role="status" aria-live="polite" aria-atomic="true">{countLabel}</span><Button variant="ghost" className="om-button h-auto" data-primary onClick={onApply}>{t('Apply filters')}<MotionIcon name="arrow-right" size={14} /></Button></footer>

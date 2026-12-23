@@ -2,13 +2,15 @@ import { prepareSearchDocument } from '../../../shared/fuzzy-search';
 import { creativeStudios } from '../../../shared/studio-catalog';
 
 export function prepareStudioSearchCatalog(translate: (text: string) => string) {
-  const seen = new Set<string>();
-  const items = creativeStudios.filter(studio => {
+  const itemByLabel = new Map<string, (typeof creativeStudios)[number]>();
+  for (const studio of creativeStudios) {
     const label = translate(studio.title);
-    if (seen.has(label)) return false;
-    seen.add(label);
-    return true;
-  });
+    const existing = itemByLabel.get(label);
+    // Keep the primary Ads studio that opens ScenarioHub when the legacy marketing entry shares its title.
+    if (existing && studio.id !== 'ads') continue;
+    itemByLabel.set(label, studio);
+  }
+  const items = [...itemByLabel.values()];
   return {
     items,
     indexed: items.map(studio => ({
