@@ -9,7 +9,7 @@ import { Hono } from 'hono';
 import type { CloudEnv } from '../../auth/session.ts';
 import type { Storage } from '../../storage/index.ts';
 import { amr as createAmr, digest, type Amr } from '../../auth/amr.ts';
-import { dispatch, inspectDue, recoverStaleEditorHandoffs, type Services } from './orders.ts';
+import { dispatch, submitVideo, inspectDue, recoverStaleEditorHandoffs, type Services } from './orders.ts';
 import { guardApiRequests } from '../../../request-guard.ts';
 import { buildCloudVideoBody, orderKey, planSteps, type Plan } from './plan.ts';
 import { advance, type Transport } from './queue.ts';
@@ -1093,7 +1093,7 @@ describe('OPEND-8361 generation recovery', () => {
     const order = {
       workspaceId: 'ws', memberId: 'member', role: 'member', job_id: 'job', run_id: 'run', node_id: 'node',
       order_seq: '1', idempotency_key: 'key', request_body_sha256: digest('{}'), task_id: null as string | null,
-      status: 'queued', modality, uncertain_ms: 0,
+      status: 'queued', modality, uncertain_ms: 0, quote_id: null, execution_id: null,
     };
     const plan: Plan = { sessionHash: 'hash', steps: [{ nodeId: 'node', body: '{}', parents: [], modality }] };
     const outputs: string[] = [];
@@ -1154,8 +1154,44 @@ describe('OPEND-8361 generation recovery', () => {
     };
   }
 
+  it('honors execution-only confirmations in submitVideo and keeps legacy retries without either identifier', async () => {
+    for (const executionId of ['run', undefined]) {
+      const f = fixture('video');
+      const body = JSON.stringify({ resolution: '720p' });
+      const keys: string[] = [];
+      const client = {
+        async query(sql: string, args: unknown[] = []) {
+          if (sql.includes('FROM tv_quote_confirmations')) {
+            return { rows: [{ member_id: 'member', input_fingerprint: digest(body), auth_user_id: null }], rowCount: 1 };
+          }
+          if (sql.includes('WITH inserted AS')) {
+            return { rows: [{
+              ...f.order, status: 'submitting', request_body_sha256: args[4], idempotency_key: args[3],
+              quote_id: args[6], execution_id: args[7],
+            }], rowCount: 1 };
+          }
+          return f.db.query(sql, args);
+        },
+        release() {},
+      };
+      const db = { query: client.query, connect: async () => client } as unknown as Pool;
+      const api = {
+        submit: async (_actor: unknown, key: string) => {
+          keys.push(key);
+          return Response.json({ message: 'supported resolutions: 480p, 1080p' }, { status: 400 });
+        },
+      } as unknown as Amr;
+      const outcome = await submitVideo(db, api, { ...f.ticket, executionId, body, orderSeq: '1' });
+      const key = orderKey('ws', 'job', '1');
+      assert.deepEqual(keys, executionId ? [key] : [key, key + ':video-adapt']);
+      assert.equal(outcome.rejected, 'upstream_rejected');
+      assert.equal(f.job.errorCode, executionId ? 'QUOTE_SPEC_UNAVAILABLE' : 'UPSTREAM_HTTP_400');
+    }
+  });
+
   for (const [modality, input, rejection, setting, options] of [
     ['video', { resolution: '720p' }, 'supported resolutions: 480p, 1080p, 1080p, 9999p', 'Resolution', '480p, 1080p'],
+    ['video', { resolution: '720p' }, '支持的清晰度：480p、1080p。', 'Resolution', '480p, 1080p'],
     ['video', { generate_audio: true }, 'generate_audio not supported', 'Audio', ''],
     ['video', { ratio: '16:9' }, 'invalid ratio; supported ratios: 1:1, 9:16', 'Aspect ratio', '1:1, 9:16'],
     ['video', { images: [{ asset_id: 'ref', role: 'reference' }] }, 'reference not supported', 'Reference media', ''],
@@ -1164,6 +1200,7 @@ describe('OPEND-8361 generation recovery', () => {
     ['image', { output: { resolution: '1K', aspect_ratio: '9:16' } },
       'unpublished output profile; supported { aspect_ratio, resolution } profiles: { aspect_ratio: "1:1", resolution: "2K" }, { aspect_ratio: "4:5", resolution: "secret" }',
       'Image format', '1:1 / 2K'],
+    ['image', { output: { resolution: '1K' } }, 'supported resolutions: 2K, 4K', 'Resolution', '2K, 4K'],
     ['image', { images: ['a', 'b'] }, 'at most 1 input images', 'Reference media', ''],
     ['image', { images: ['a'] }, 'does not support edits', 'Reference media', ''],
     ['image', { quality: 'high' }, 'invalid quality', 'Quality', ''],
