@@ -1,14 +1,14 @@
 import './productAssets.css';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { findTechniqueStudio } from '../../../shared/studio-catalog';
 import { Tooltip } from '../components/ui/Tooltip';
 import type { useToast } from '../hooks/useToast';
 import { useAssetRowColumns } from '../hooks/useVirtualGridRows';
-import { useI18n } from '../i18n/I18n';
+import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { StudioProduct } from '../scenario/productLibrary';
 import {
@@ -18,7 +18,12 @@ import {
   setPendingAdsProductSelection,
   subscribeStudioProducts,
 } from '../scenario/productStore';
-import { StudioProductDialog } from '../scenario/StudioProductPicker';
+const LazyStudioProductDialog = lazy(() =>
+  Promise.all([
+    import('../scenario/StudioProductPicker'),
+    ensureActiveLocaleNamespaces(['scenario']),
+  ]).then(([mod]) => ({ default: mod.StudioProductDialog })),
+);
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from './swrCache';
 import { workspacePageHref } from './workspacePageRouting';
@@ -395,14 +400,17 @@ export function ProductAssetsDialog({
   onSaved: () => void;
   toast: Pick<ReturnType<typeof useToast>, 'showToast'>;
 }) {
+  if (!controller.dialog) return null;
   return (
-    <StudioProductDialog
-      open={Boolean(controller.dialog)}
-      onOpenChange={open => { if (!open) controller.closeDialog(); }}
-      initialMode={controller.dialog?.mode ?? 'add'}
-      editingProduct={controller.dialog?.product ?? null}
-      onSaved={() => { onSaved(); }}
-      toast={toast}
-    />
+    <Suspense fallback={null}>
+      <LazyStudioProductDialog
+        open
+        onOpenChange={open => { if (!open) controller.closeDialog(); }}
+        initialMode={controller.dialog.mode}
+        editingProduct={controller.dialog.product ?? null}
+        onSaved={() => { onSaved(); }}
+        toast={toast}
+      />
+    </Suspense>
   );
 }

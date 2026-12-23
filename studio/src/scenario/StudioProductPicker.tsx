@@ -159,7 +159,7 @@ export function StudioProductDialog({
           added.push({ assetId: asset.id, versionId: asset.currentVersionId, name: asset.name || file.name });
         } catch (error) {
           if (!isCurrentPrivateStorageEpoch(startEpoch)) return;
-          if (cloudWeb && error instanceof AssetUploadError && error.reason === 'unauthorized') {
+          if (cloudWeb && error instanceof AssetUploadError && error.httpStatus === 401) {
             onOpenChange(false);
             openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
             return;

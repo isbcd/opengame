@@ -549,9 +549,9 @@ const MentionPanel = forwardRef<ComposerMentionMenuHandle, MentionMenuProps & {
       const entries: MenuActionEntry[] = [
         { entryType: 'action', id: 'upload-files', label: t('Local upload'), icon: 'file-add-line' },
         { entryType: 'action', id: 'asset', label: t('From asset library'), icon: 'image-line' },
-        { entryType: 'action', id: 'products', label: t('Products'), icon: 'box-3-line' },
         { entryType: 'action', id: 'brand-kit', label: t('Brand Kit'), icon: 'palette-line' },
         { entryType: 'action', id: 'projects', label: t('Reference other projects'), icon: 'folder-line' },
+        { entryType: 'action', id: 'products', label: t('Products'), icon: 'box-3-line' },
         { entryType: 'action', id: 'skills', label: t('Skills & Workflows'), icon: 'sparkling-line' },
         { entryType: 'action', id: 'templates', label: t('Templates'), icon: 'layout-grid-line' },
       ];

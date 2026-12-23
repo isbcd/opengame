@@ -163,7 +163,7 @@ export function useAdsHubProduct({
       });
     } catch (err) {
       setHeroPhoto(prev => (prev && prev.previewUrl === previewUrl ? null : prev));
-      if (cloudWeb && err instanceof AssetUploadError && err.reason === 'unauthorized') {
+      if (cloudWeb && err instanceof AssetUploadError && err.httpStatus === 401) {
         openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
         return;
       }

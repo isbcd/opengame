@@ -230,7 +230,7 @@ export function reportReferenceEntryShown(context: ListContext) {
 }
 
 const referenceImportErrors = {
-  size: 'too_large', unreadable: 'unreadable', unsupported: 'unsupported_format', unauthorized: 'other',
+  size: 'too_large', unreadable: 'unreadable', unsupported: 'unsupported_format',
 } as const satisfies Record<AssetUploadReason, Fields<'studio_asset_import_result'>['error_category']>;
 
 export function reportReferenceImport(outcome: 'success' | 'failure' | 'unknown', context: ListContext, entry?: ReferenceEntry, reason?: AssetUploadReason) {
