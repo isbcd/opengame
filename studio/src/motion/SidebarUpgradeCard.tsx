@@ -1,3 +1,4 @@
+import { upgradeReadiness } from './upgradeReadiness';
 import { LEGACY_STORAGE_NAMESPACE } from '../../../shared/product-identity';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { Button } from 'open-design-ui/button';
@@ -105,6 +106,7 @@ export function SidebarUpgradeCard({
   const rawPlan = billingAvailable ? account.plan?.trim().toLowerCase() : undefined;
   const normalizedPlan = normalizePlanTier(rawPlan);
   const billingInterval = billingAvailable ? resolveBillingInterval(account) : undefined;
+  const readiness = upgradeReadiness(account, handoff);
   const isAnnual = billingInterval === 'year';
   const isUltraPlan = isUltraPlanTier(rawPlan);
   const isMaxPlan = isMaxPlanTier(rawPlan);
@@ -114,16 +116,17 @@ export function SidebarUpgradeCard({
 
   const guestOffer = useSignupGrantOffer(cloudWeb && account?.state === 'signed-out');
   const hidden = Boolean(defaultSignupGrantImageModel(guestOffer)) || (isUltraPlan && billingInterval !== 'month');
-  const isYearEndActive = campaign;
+  const ready = readiness === 'ready' && (!isPaidPlan || Boolean(billingInterval));
+  const isYearEndActive = campaign && ready;
 
   useEffect(() => {
-    if (!isCreatePage || hidden || manuallyCollapsed || createMode !== 'pending') return;
+    if (!ready || !isCreatePage || hidden || manuallyCollapsed || createMode !== 'pending') return;
     const timer = window.setTimeout(() => {
       createCardMode = 'collapsed';
       setCreateMode(createCardMode);
     }, AUTO_COLLAPSE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [isCreatePage, hidden, manuallyCollapsed, createMode]);
+  }, [ready, isCreatePage, hidden, manuallyCollapsed, createMode]);
 
   const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const href = handoff
@@ -147,11 +150,35 @@ export function SidebarUpgradeCard({
   const yearEnd = { ...yearEndFields('ye_04', { account, campaign, ...(targetTier ? { targetTier } : {}), targetInterval: 'year' }), offer_variant: STRATEGY_VARIANT[strategy] };
   // A collapsed card is still an exposure of the same offer; a collapsed sidebar or suppressed/redirecting route is not.
   // Each entry (a new one after every click) is one exposure; v1 and v2 share the entry_id the next click reuses.
-  const afterExposure = useYearEndExposure(visible && !hidden && !routeCtx.suppressed && account !== null, yearEndExposureKey(yearEnd, `${strategy}|${entryId}`), () => {
+  const afterExposure = useYearEndExposure(visible && !hidden && !routeCtx.suppressed && ready, yearEndExposureKey(yearEnd, `${strategy}|${entryId}`), () => {
     reportYearEndView(trackingPage, 'sidebar', 'upgrade', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId });
     reportYearEndViewV2('sidebar_card', routeCtx.page, entryId, {}, templateTrackingIds());
   });
   if (hidden) return null;
+  if (readiness === 'pending') {
+    return (
+      <section className={collapsed ? `${styles.card} ${styles.cardCollapsed}` : styles.card}
+        data-upgrade-state="pending" aria-hidden="true" inert style={{ visibility: 'hidden' }}>
+        {!collapsed && <>
+          <span className={styles.title}><br /></span>
+          <div className={styles.perks}>
+            {[0, 1, 2].map(i => <span key={i} className={styles.perk}><br /></span>)}
+          </div>
+          <span className={styles.cta} />
+        </>}
+      </section>
+    );
+  }
+  if (!ready) {
+    return (
+      <section className={styles.card} data-upgrade-state="generic">
+        <a className={styles.cta} data-layout="sidebar" href={href} {...pricingLinkTargetProps()}
+          onClick={open} onAuxClick={event => { if (event.button === 1) open(event); }}>
+          {t('View Plans')}
+        </a>
+      </section>
+    );
+  }
 
   const heading = (() => {
     switch (strategy) {
@@ -279,7 +306,7 @@ export function SidebarUpgradeCard({
         });
     const report = (destination: UpgradeDestination) =>
       reportYearEndClick(trackingPage, 'sidebar', 'open_pricing', {
-        ...yearEnd,
+        ...(ready ? yearEnd : yearEndFields('ye_04', { account, campaign: false })),
         hook_id: 'header_pricing',
         entry_id: clickedEntryId,
         destination,
@@ -288,7 +315,7 @@ export function SidebarUpgradeCard({
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, source, clickedEntryId, { context: { studioId: 'sidebar', modality: 'all', ...readActiveTemplateAttribution() }, report });
     // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
-    window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
+    if (ready) window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   }
 
   // Collapsing is a layout preference outside the upgrade funnel, so it is not tracked.

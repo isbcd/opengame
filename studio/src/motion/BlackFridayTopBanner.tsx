@@ -1,3 +1,4 @@
+import { upgradeReadiness } from './upgradeReadiness';
 import { useCloudWebMode } from './entitlementModalBus';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Button } from 'open-design-ui/button';
@@ -60,7 +61,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   // Hide during initial cold fetch and when CMS explicitly returns 0 active notices;
   // fall back to native campaign rendering if Prism is unreachable (`error`).
   const cmsEmpty = cmsStatus === 'ready' && cmsNotices.length === 0;
-  const cmsHidden = cmsPending || cmsEmpty;
+  const cmsHidden = cmsPending || cmsEmpty || upgradeReadiness(account, cloudWeb && !isDesktopApp()) !== 'ready';
   const [slideIndex, setSlideIndex] = useState(0);
   const [rotationPaused, setRotationPaused] = useState(false);
   const activeCmsNotice = cmsNotices.length > 0 ? cmsNotices[slideIndex % cmsNotices.length] : null;
@@ -107,7 +108,7 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
   const routeCtxRef = useRef(routeCtx);
   routeCtxRef.current = routeCtx;
   const v2ImpressionReportedRef = useRef(false);
-  // Touchpoint 03: the exposure may fire before the account is read (plan `unknown`); clicks carry the plan.
+  // Touchpoint 03: wait for the same audience and placement used by the link.
   const yearEnd = yearEndFields('ye_03', { account, campaign: true });
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'bf_banner');
   useEffect(() => {
