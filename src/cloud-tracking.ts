@@ -969,7 +969,7 @@ export function createCloudTracking(
         }
       }
 
-      if (accepted && (entry || isBot)) void context.botSignals?.sample?.(entry, uaInfo.botMatch);
+      if (accepted && (entry || uaInfo.botMatch)) void context.botSignals?.sample?.(entry, uaInfo.botMatch);
       return accepted;
     },
 

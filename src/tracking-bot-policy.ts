@@ -118,7 +118,7 @@ export function createTrackingBotPolicy(
       return {
         edgeBot,
         async sample(entry, uaMatch) {
-          if (!entry && !edgeBot && !uaMatch) return;
+          if (!entry && !uaMatch) return;
           try {
             // One cluster-wide budget. Never fall back to a per-replica counter.
             if (!(await limiter.consume('tracking:bot-diagnostics', 10, 60_000)).allowed) return;

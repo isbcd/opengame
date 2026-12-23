@@ -93,6 +93,9 @@ it('uses one shared budget, a separate IP key and a context-free log with only a
     },
   }, { draw: () => 9, sink: (_, line) => lines.push(line) });
   const headers = signed({ cookie: 'private', authorization: 'Bearer private', 'x-request-id': 'private' });
+  await (await inspect(headers, readBody))?.sample?.(null, null);
+  assert.equal(consumed, 0);
+  assert.equal(lines.length, 0);
   for (let i = 0; i < 2; ++i) await (await inspect(headers, readBody))?.sample?.('/settings/mcp', null);
   assert.equal(consumed, 2);
   assert.equal(lines.length, 1);
@@ -182,6 +185,40 @@ it('fails closed on invalid sampling, unavailable budget or a failed sink', asyn
   assert.deepEqual(lines, []);
 });
 
+it('counts a signed-in Edge visit to Explore with a verified low score as a bot without sampling it', async () => {
+  const capture = createPosthogSink();
+  const lines: string[] = [];
+  const inspect = createTrackingBotPolicy(config, allow, { draw: () => 0, sink: (_, line) => lines.push(line) });
+  const tracking = createCloudTracking('1.0.0', {
+    APP_TRACKING_ENABLED: '1', APP_POSTHOG_TOKEN: 'phc_test', APP_TRACKING_ENV: 'test',
+    APP_TRACKING_TEST_RUN_ID: randomUUID(),
+  }, { posthogFetch: capture.posthogFetch });
+  try {
+    const accountId = randomUUID();
+    const events = [{ event_id: randomUUID(), device_id: randomUUID(), visit_id: randomUUID(),
+      event_name: 'page_viewed', properties: { page: 'explore' } }];
+    const payload = JSON.stringify(events);
+    const headers = signed({ 'user-agent': edge, referer: origin + '/explore', 'x-od-bot-score': '1' }, payload);
+    const signals = await inspect(headers, async () => payload);
+    assert.ok(signals?.edgeBot && signals.sample);
+    let attempts = 0;
+    const sample = signals.sample;
+    const accepted = tracking.acceptBrowserBatch(events, {
+      accountId, userAgent: edge, origin,
+      botSignals: { ...signals, sample: (...args) => { attempts++; return sample(...args); } },
+    });
+    assert.equal(accepted, 1);
+    await tracking.flush();
+    assert.equal(capture.events.length, 1);
+    assert.equal(capture.events[0].properties.account_id, accountId);
+    assert.equal(capture.events[0].properties.is_bot, true);
+    assert.equal(attempts, 0);
+    assert.deepEqual(lines, []);
+  } finally {
+    await tracking.shutdown();
+  }
+});
+
 it('samples only accepted batches, keeps UA fallback and isolates diagnostics from analytics', async () => {
   const lines: string[] = [];
   const sent: string[] = [];
@@ -226,9 +263,8 @@ it('samples only accepted batches, keeps UA fallback and isolates diagnostics fr
     assert.equal(await submit([page('explore')], 'curl/8.1.0', '99'), 1);
     assert.equal(await submit([page('explore')], edge, '1'), 1);
     await tracking.flush();
-    assert.deepEqual(lines.map(line => JSON.parse(line).entry), ['/settings/mcp', '/settings', '/account', null, null]);
+    assert.deepEqual(lines.map(line => JSON.parse(line).entry), ['/settings/mcp', '/settings', '/account', null]);
     assert.equal(JSON.parse(lines[3]).ua_match, 'curl');
-    assert.equal(JSON.parse(lines[4]).edge_bot, true);
     const events = sent.flatMap(line => JSON.parse(line).batch);
     assert.deepEqual(events.map(event => event.properties.is_bot), [false, false, false, false, false, true, true]);
     assert.ok(traces.join('').includes('page_viewed'));
