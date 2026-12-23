@@ -14,9 +14,11 @@ import type { EntitlementPromoModalProps } from './EntitlementPromoModal';
 import { MotionGoogleOneTap } from './googleOneTap';
 import { startAmrSessionSync } from './amrSessionSync';
 import './EmbeddedLoginModal.css';
+import { hostedPopupApi } from '../utils/hostedPopup';
+import { beginStudioLogin } from './hostedPopupLogin';
 import { publicUrl } from '../utils/publicBase';
 
-type Begin = EmbeddedAuthFormProps['providers'] & { attemptId: string; embeddedEmailEnabled: boolean };
+type Begin = EmbeddedAuthFormProps['providers'] & { attemptId?: string; embeddedEmailEnabled: boolean };
 type Start = { kind: 'password' | 'register' | 'set_password' };
 type Verify = { stage: 'profile'; needsName: boolean };
 
@@ -43,7 +45,7 @@ const completeGoogleAttempt = (action: 'cancel' | 'finish', challengeId: string 
 export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const { locale, t } = useI18n();
   const theme = useShownStudioTheme();
-  const { account, error: accountError } = useAccountSummary();
+  const { account, error: accountError } = useAccountSummary({ enabled: !hostedPopupApi });
   const dialog = useRef<HTMLDialogElement>(null);
   const [showcaseVisible, setShowcaseVisible] = useState(() => window.matchMedia?.(showcaseQuery).matches ?? false);
   useEffect(() => {
@@ -67,7 +69,10 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const activeId = useRef<string | null>(null);
   const googleChallenge = useRef<string | null>(null);
   const returnTo = props.returnTo ?? currentReturnToPath();
-  const supportsFedCM = typeof window !== 'undefined' && 'IdentityCredential' in window;
+  const [direct, setDirect] = useState<ReturnType<typeof beginStudioLogin>>();
+  const latest = useRef(props);
+  latest.current = props;
+  const supportsFedCM = !hostedPopupApi && typeof window !== 'undefined' && 'IdentityCredential' in window;
   useLayoutEffect(() => {
     if (props.open && !dialog.current?.open) dialog.current?.showModal();
   }, [props.open]);
@@ -85,9 +90,23 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     activeId.current = null;
     googleChallenge.current = null;
     clearGuestStudioAutoSubmit();
+    if (hostedPopupApi) {
+      const attempt = beginStudioLogin({
+        returnTo, hookId: props.hookId, entryId: props.entryId,
+        beforeRedirect: () => { setRedirecting(true); preserveDraft(); },
+        cancel: () => latest.current.onClose(),
+        disconnect: () => setRedirecting(false),
+        complete: () => (latest.current.onCompleted ?? latest.current.onClose)(),
+      });
+      setDirect(attempt);
+      void attempt.providers().then(result => {
+        if (attempt.current()) setConfiguration({ ...result, embeddedEmailEnabled: false });
+      }).catch(attempt.fallback);
+      return () => { closed.current = true; attempt.abort(); };
+    }
     void request<Begin>('begin').then(result => {
       if (disposed) { void request('cancel', {}, result.attemptId).catch(() => undefined); return; }
-      activeId.current = result.attemptId;
+      activeId.current = result.attemptId ?? null;
       setConfiguration(result);
     }).catch(() => { if (!disposed) setFailed(true); });
     return () => {
@@ -109,6 +128,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (draft?.autoResume) saveAuthPendingDraft({ ...draft, autoResume: false });
   };
   const close = () => {
+    direct?.abort();
     closed.current = true;
     redirectIntent.current = false;
     props.onClose();
@@ -167,7 +187,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     password: ({ password, turnstileToken }) => request('password', { password, ...(turnstileToken ? { turnstileToken } : {}) }, activeId.current!),
   };
   if (!props.open) return null;
-  return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
+  return <dialog data-clarity-mask={hostedPopupApi ? "true" : undefined} data-sentry-mask={hostedPopupApi ? "" : undefined} ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
     onCancel={event => { event.preventDefault(); close(); }}>
     <div className="om-embedded-auth-layout">
@@ -189,9 +209,11 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
             configuration.providers.includes(provider) && (provider !== 'email' || configuration.embeddedEmailEnabled)),
         }} transport={transport}
           theme={theme} compact={!showcaseVisible}
-          onAuthenticated={authenticated} onProvider={hosted} onHostedRecovery={hosted}
+          onAuthenticated={authenticated}
+          onProvider={direct ? provider => { setRedirecting(true); void direct.popup(provider); } : hosted}
+          onHostedRecovery={direct?.fallback ?? hosted}
           hostedRecoveryNotice={!configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}
-          onRestart={() => { setConfiguration(null); setFailed(false); setEmailStarted(false); setAttemptVersion(value => value + 1); }}
+          onRestart={() => { direct?.abort(); setConfiguration(null); setFailed(false); setEmailStarted(false); setAttemptVersion(value => value + 1); }}
           termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"
           hideGoogleFallback={googleReady && !googleError && !emailStarted}
           renderGoogle={!emailStarted && supportsFedCM && <>

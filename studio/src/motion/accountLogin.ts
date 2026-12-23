@@ -1,3 +1,4 @@
+import { isEntitlementHookId } from '../../../shared/entitlement-hooks';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
@@ -9,7 +10,7 @@ import { isOdSilentSignInOptedOut } from './odSilentSignIn';
 import { isBrowserTrackingSuppressed } from './tracking';
 import { appendV2AuthHandoffParams } from './trackingV2';
 import { hostedPopupApi } from '../utils/hostedPopup';
-import { startHostedPopupLogin } from './hostedPopupLogin';
+import { hasEntitlementModalListeners, openEntitlementModal } from './entitlementModalBus';
 import { publicUrl } from '../utils/publicBase';
 
 export function buildLoginUrl(
@@ -49,10 +50,6 @@ export function buildLoginUrl(
 export async function startAccountLogin(attribution: EntryAttribution & { workType?: string }): Promise<AccountSummary | undefined> {
   if (attribution.hookId !== 'studio_generate') clearGuestStudioAutoSubmit();
   const returnTo = currentReturnToPath();
-  if (hostedPopupApi && !isDesktopApp()) {
-    void startHostedPopupLogin(buildLoginUrl(returnTo, attribution));
-    return;
-  }
   if (!await resolvePendingCloudDisklessMode()) {
     return gatewayRequest<AccountSummary>('settings/account/login', 'POST', attribution);
   }
@@ -60,6 +57,10 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
   if (isDesktopApp()) {
     const result = await startDesktopBrowserLogin({ loginUrl, returnTo });
     if (!result.ok) throw new Error(result.error || 'Could not start sign-in');
+    return;
+  }
+  if (hostedPopupApi && hasEntitlementModalListeners()) {
+    openEntitlementModal({ mode: 'guest', hookId: isEntitlementHookId(attribution.hookId) ? attribution.hookId : 'other_hook', entryId: attribution.entryId, returnTo });
     return;
   }
   window.location.assign(publicUrl(loginUrl));
