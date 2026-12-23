@@ -147,31 +147,65 @@ preserves the existing recording route on the main API port. **Set the port on
 every API replica before enabling scoped jobs.** ConfigMap keys alone do not
 populate the Deployments' explicit environment lists.
 
+### Private route and access
+
 1. Set `TRAILER_BROKER_PORT` on the API to an unused TCP port (1–65535) distinct
-   from `PORT`. In `drain` and `scoped`, the API binds HTTP on IPv4 loopback
-   before opening the main listener. A bind error logs the address and fails
-   startup. The main router rejects the recording path. Health probes and
-   `/metrics` stay on the main port. Legacy mode opens no recording listener.
-2. Run a private HTTPS proxy in the API pod. Point its dedicated Service on
-   TCP 443 only at the proxy. Forward only POST requests to the four exact
-   paths `/internal/trailer-recording/{claim,read,submit,fail}` on
+   from `PORT` and the proxy port. In `drain` and `scoped`, the API binds HTTP on
+   `127.0.0.1` only, before opening the main listener. IPv6 `::1` is unsupported.
+   Use the numeric IPv4 address for the upstream. A bind error logs the address
+   and fails startup. The main router rejects the recording path. Health probes
+   and `/metrics` stay on the main port. Other processes in the pod can connect
+   to loopback but still need a valid delivery lease and task scope. Use only
+   trusted containers and keep `hostNetwork` disabled.
+2. Run an HTTPS proxy in the API pod. For example, bind the proxy to
+   `0.0.0.0:8443` in the pod network namespace and give it a dedicated ClusterIP
+   Service with TCP `port: 443` and `targetPort: 8443`. Match the API Service's
+   selectors (`app.kubernetes.io/name: openmotion-api` and
+   `app.kubernetes.io/component: api` in the example manifests) plus a
+   pod-template label such as `trailer-proxy: enabled` present only on
+   revisions running both listeners and the proxy. Keep
+   `publishNotReadyAddresses` false. Never expose the loopback port through
+   a Service, host port or public route.
+3. Forward only POST requests to the four exact paths
+   `/internal/trailer-recording/{claim,read,submit,fail}` on
    `127.0.0.1:$TRAILER_BROKER_PORT`. Reject other paths and methods. Keep
    ordinary traffic on its existing route and block the prefix at public
-   ingress as well. Never expose the loopback port via a Service, host port
-   or public route. Avoid host networking and untrusted containers in the
-   same network namespace, since any local process can connect to loopback.
-3. Use a certificate valid for the private DNS name and a CA trusted by the
-   render worker. Mount the private key only in the proxy and plan rotation.
-   Restrict ingress on the proxy port to render workers and allow their egress
-   only to this listener in addition to existing destinations. Verify both
+   ingress as well. Preserve Authorization, X-* headers, Content-Length and
+   binary bodies. Exclude credentials, request bodies and recording headers
+   from logs. Allow at least **256 MiB** per private submit, budget memory for
+   concurrent uploads and account for the worker's 120-second request timeout.
+   Keep the public upload limit unchanged.
+4. Restrict ingress on the proxy **pod port** to render workers. Allow their
+   egress to the private Service in addition to existing destinations. Check
+   whether the network plugin evaluates egress before or after Service address
+   translation and apply the matching destination and port. Verify both
    directions, including denial from other workloads. Keep storage permissions
    unchanged. Set `TRAILER_BROKER_ORIGIN` on worker-render to the canonical
    HTTPS origin without a path or trailing slash. Do not redirect requests.
-4. Preserve Authorization, X-* headers, Content-Length and binary bodies.
-   Exclude credentials, request bodies and recording headers from logs.
-   Allow at least **256 MiB** per private submit, budget memory for concurrent
-   uploads and account for the worker's 120-second request timeout. Keep
-   the public upload limit unchanged.
+
+### Certificates and readiness
+
+- Use a certificate whose SAN covers the private DNS name. Mount the private
+  key only in the proxy. Monitor the served chain on each replica. Alert the
+  platform on-call at 30 days to expiry and page the platform and rendering
+  on-calls at 7 days. For CA changes, distribute overlapping trust to all
+  render workers before rotating the leaf. Reload each proxy and verify the
+  new serial, expiry, hostname and chain from a render worker using its actual
+  trust store and the Service DNS name for SNI against each endpoint. Verify
+  a scoped recording through the Service before retiring the old trust.
+- In `drain` and `scoped`, have a proxy readiness probe check both the TLS
+  handshake and the local HTTP upstream. An unauthenticated POST to the
+  upstream claim path must return 403 with `Cache-Control: no-store`. Verify
+  that the proxy forwards the same probe and response. A TCP connection alone
+  cannot confirm the handler is mounted. Keep the API readiness probe on its
+  normal port. Fail readiness if either leg fails and confirm the pod leaves
+  the ready Service endpoints before sending more traffic. Kubernetes pod
+  readiness affects both Services, so retain healthy replicas during rollout.
+- In `legacy` the private listener is absent by design. Omit the private
+  Service label and proxy probe, or skip the private checks by mode if the
+  sidecar remains installed. Keep normal API readiness active.
+
+### Rollout and rollback
 
 Roll out compatible workers first, then all API pods with the port, proxy and
 `drain` mode. This accepts outstanding scoped requests while issuing legacy
@@ -184,7 +218,26 @@ listener retains its 5-second drain window. The private listener allows up to
 120 seconds for active requests. Set the pod termination grace period to cover
 proxy draining plus the API's 150-second shutdown budget in this mode.
 
-To roll back, retain the private port and proxy in `drain` until all scoped jobs
-finish. Restore `legacy` on all replicas before removing the private route,
-network grants and port setting. Removing only the port in `drain` or `scoped`
-would restore the recording route on the main listener.
+To roll back, retain the private port and proxy and switch all API replicas
+to `drain`. Start a **35-minute** deadline when the last scoped producer stops.
+This allows for the 30-minute delivery lifetime, a 120-second request and
+reconciliation. Require all of the following for two continuous minutes.
+
+- BullMQ `render-export` events show no new `game_trailer_scoped` additions.
+  Filter by job name and check for zero waiting, prioritized, delayed, paused,
+  waiting-children and active jobs, including stalled jobs awaiting recovery.
+- Proxy metrics on every replica show no in-flight recording requests,
+  including buffered submits. Check worker completions and failures against
+  the PostgreSQL `jobs` journal by workspace and run ID. For `kind=game_trailer`,
+  inspect `input_payload.trailerStage.phase`. Account for every scoped run.
+  No live run may remain in `staging`, `issued`, `claimed` or `submitting`.
+  Reconcile missing enqueue or submit acknowledgements against the queue and
+  journal. Require a committed transition out of recording or a confirmed
+  terminal outcome for each run, even if a worker lost its response.
+
+If evidence is missing or the deadline expires with work outstanding, stay in
+`drain`, preserve access and alert the rendering on-call to reconcile the
+remaining runs. Do not purge jobs or replay uploads. Once the checks pass,
+restore `legacy` on all replicas before removing the private route, network
+grants and port setting. Removing only the port in `drain` or `scoped` would
+restore the recording route on the main listener.
