@@ -154,6 +154,7 @@ async function run(browser, scenario) {
         authenticated: true, user: { id: 'studio-id', appUserId: scenario === 'mismatch' ? 'other' : 'account-id', email },
       } });
     }
+    if (scenario === 'challenge-offline' && url.origin === 'https://challenges.cloudflare.com') return route.abort();
     if (url.origin === providerOrigins[provider]) {
       if (scenario === 'closed' || scenario === 'refocus') return html('<script>window.close()</script>');
       if (scenario === 'slow' || scenario === 'another-tab') return html('Waiting');
@@ -172,7 +173,10 @@ async function run(browser, scenario) {
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
       const json = (data, status = 200) => route.fulfill({ headers, json: data, status });
       requests.push(path);
-      if (path.endsWith('/providers')) return json({ providers: ['email','google','github','apple'] });
+      if (path.endsWith('/providers')) return json({
+        providers: ['email','google','github','apple'],
+        turnstile: scenario === 'challenge-offline' ? { enabled: true, siteKey: 'test' } : undefined,
+      });
       if (path.endsWith('/sign-in/social')) {
         const input = request.postDataJSON();
         callback = new URL(input.callbackURL);
@@ -213,6 +217,11 @@ async function run(browser, scenario) {
     if (scenario !== 'off') {
       const button = page.locator('[data-auth-provider=' + provider + ']');
       await button.waitFor();
+      if (scenario === 'challenge-offline') {
+        await page.getByRole('alert').waitFor();
+        assert.equal(await page.getByRole('button', { name: 'Retry' }).isEnabled(), true);
+        assert.equal(redirects, 0);
+      }
       assert.equal(await page.locator('input[type=password]').count(), 0);
       assert.equal(await page.evaluate(() => window.auto()), null);
       if (blocked) await page.evaluate(() => { window.open = () => null; });
@@ -311,7 +320,7 @@ for (const engine of [chromium, firefox, webkit]) {
   test(engine.name(), async t => {
     const browser = await engine.launch();
     try {
-      for (const scenario of ['favorite', 'like', 'dislike', 'favorite-blocked', 'favorite-draft', 'summary-redirect',
+      for (const scenario of ['challenge-offline', 'favorite', 'like', 'dislike', 'favorite-blocked', 'favorite-draft', 'summary-redirect',
         'cancel', 'provider-failure', 'cancel-old', 'dnt', 'google', 'github', 'apple', 'mobile', 'blocked', 'closed', 'refocus', 'slow',
         'silent-miss', 'unavailable', 'mismatch', 'changed', 'wrong-origin', 'service-redirect', 'another-tab', 'off']) {
         await t.test(scenario, () => run(browser, scenario));

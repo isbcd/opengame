@@ -58,6 +58,8 @@ export function beginStudioLogin(options: Options) {
   markOdSilentSignInResolved();
   cancelAuthPendingIntent();
   const unsubscribe = subscribePrivateAccountChanged(cancel);
+  let waitingForProvider = false;
+  let exchanging = false;
   const deadline = window.setTimeout(() => {
     if (signal.aborted) return;
     if (!emailSelected || waitingForProvider || exchanging || !options.onEmailExpired) return cancel();
@@ -84,13 +86,11 @@ export function beginStudioLogin(options: Options) {
   }
 
   let activePopup: AbortController | undefined;
-  let waitingForProvider = false;
   function retirePopup() {
     waitingForProvider = false;
     activePopup?.abort();
     activePopup = undefined;
   }
-  let exchanging = false;
   async function exchangeSession(expectedEmail?: string, popupId?: string) {
     if (!current() || exchanging) return;
     exchanging = true;

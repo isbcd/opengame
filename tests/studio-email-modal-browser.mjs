@@ -11,7 +11,7 @@ const api = 'https://accounts.example.test';
 const email = 'visitor@example.test';
 const privateValues = /private-flow|fixture-password|527183|unused-response-field|private-challenge/;
 const recoveryCases = ['script-error', 'script-hang', 'widget-timeout', 'offline', 'lost-start',
-  'lost-password', 'lost-complete', 'lost-mismatch', 'late-code', 'last-resend'];
+  'lost-password', 'lost-complete', 'lost-mismatch', 'late-code', 'last-resend', 'profile-timeout'];
 const badOrigins = { off: '', insecure: 'http://accounts.example.test', unlisted: 'https://other.example.test', same: studio };
 const storage = await build({
   entryPoints: ['studio/src/utils/safeStorage.ts'], write: false, format: 'iife', globalName: 'probe',
@@ -117,7 +117,7 @@ async function run(browser, scenario, mobile) {
   if (interaction) await context.addInitScript(value => { window.interaction = value; }, interaction);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
-  const expires = ['late-code', 'last-resend'].includes(scenario);
+  const expires = ['late-code', 'last-resend', 'profile-timeout'].includes(scenario);
   if (expires || scenario === 'script-hang' || scenario === 'lost-start') await page.clock.install();
   const beacon = 'https://static.cloudflareinsights.com/beacon.min.js';
   const inject = '<script src="' + beacon + '"></script>';
@@ -352,7 +352,11 @@ async function run(browser, scenario, mobile) {
           assert.equal(starts, 2);
         }
         await otp.fill('527183');
-        await page.clock.fastForward(11_000);
+        if (scenario === 'profile-timeout') {
+          await submit.click();
+          await password.fill('fixture-password');
+          await page.clock.fastForward(601_000);
+        } else await page.clock.fastForward(11_000);
         await alert.waitFor();
         assert.match(await alert.innerText(), /expired/);
         assert.equal(await otp.count(), 0);
@@ -361,7 +365,13 @@ async function run(browser, scenario, mobile) {
         await ready();
         assert.equal(await address.inputValue(), email);
         assert.equal(await password.count(), 0);
-        assert.equal(posts.length, starts);
+        assert.equal(posts.length, starts + Number(scenario === 'profile-timeout'));
+        if (scenario === 'last-resend') {
+          await twice(submit);
+          await alert.waitFor();
+          assert.equal(starts, 2);
+          assert.equal(await submit.isDisabled(), true);
+        }
         assert.equal(redirects, 0);
       }
       if (scenario === 'start-failed') {

@@ -198,6 +198,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
     event.preventDefault();
     void submit(false);
   };
+  const retry = paused || checking || (initial && errorCode === 'NETWORK_ERROR');
   const action = initial ? 'Continue' : verifying ? (english ? 'Verify email' : 'Verify') : !profile ? (english ? 'Log in' : 'Sign in')
     : flow?.kind === 'set_password' ? 'Set password' : english ? 'Create your account' : 'Create account';
   return <div className="om-auth-surface">
@@ -220,9 +221,9 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
     </>}
     {emailEnabled && <form method={direct ? 'post' : undefined} onSubmit={onSubmit}>
       {initial ? <>
-        <div className="om-auth-offer">{english
+        {!props.expired && <div className="om-auth-offer">{english
           ? <>Sign up with your work email for <strong>2× free credits.</strong></>
-          : t('Sign up with your work email for 2× free credits.')}</div>
+          : t('Sign up with your work email for 2× free credits.')}</div>}
         <input className="om-field om-auth-control" type="email" name="email"
           aria-invalid={errorCode === 'EMAIL_DOMAIN_BLOCKED'} autoComplete="email" required maxLength={254}
           aria-label={t(english ? 'Email address' : 'Email')} placeholder={t(props.compact || !english ? 'Enter your email address' : 'Enter your email address (work email recommended)')}
@@ -242,13 +243,13 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
       {profile && needsName && <input className="om-field om-auth-control" aria-label={t(english ? 'Nickname' : 'Your name')} placeholder={t(english ? 'Nickname' : 'Your name')}
         autoComplete="nickname" required pattern=".*\S.*" maxLength={direct ? 100 : 128} value={name} disabled={locked} onChange={event => setName(event.target.value)} />}
       {(profile || step === 'password') && <>
-        {!profile && <p>{t('Enter your password to continue.')}</p>}
+        {!profile && !checking && !paused && <p>{t('Enter your password to continue.')}</p>}
         <div className="om-auth-password">
           <input className="om-field om-auth-control" aria-label={t('Password')} placeholder={t('Password')}
             type={visible ? 'text' : 'password'} autoComplete={profile ? 'new-password' : 'current-password'}
-            required minLength={profile ? 8 : 1} maxLength={128} disabled={locked} aria-invalid={Boolean(error)} aria-describedby={error ? errorId : undefined}
+            required minLength={profile ? 8 : 1} maxLength={128} disabled={locked} aria-invalid={Boolean(error) && !checking && !paused && errorCode !== 'NETWORK_ERROR'} aria-describedby={error ? errorId : undefined}
             value={password} onChange={event => { setErrorCode(''); setPassword(event.target.value); }} />
-          <IconButton type="button" variant="ghost" aria-label={t(visible ? 'Hide password' : 'Show password')}
+          <IconButton type="button" variant="ghost" disabled={checking || paused} aria-label={t(visible ? 'Hide password' : 'Show password')}
             icon={visible ? <EyeSlash size={16} /> : <Eye size={16} />} onClick={() => setVisible(!visible)} />
         </div>
       </>}
@@ -263,10 +264,12 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
           {t('Forgot password?')}
         </a>
       </div>}
-      {restart && <Button type="button" variant="ghost" onClick={() => props.onRestart(direct ? email : undefined)}>{t('Start again')}</Button>}
+      {restart && <Button type="button" variant={props.expired ? 'primary' : 'ghost'} onClick={() => props.onRestart(direct ? email : undefined)}>
+        {t('Start again')}
+      </Button>}
       {!props.expired && <Button className="om-auth-control" type="submit" variant="primary" loading={busy}
         disabled={paused || checking ? busy : locked || ((!verifying && !profile) && missingToken)}>
-        {!busy && <RemixIcon name="login-box-line" size={16} />}{t(paused || checking || (initial && errorCode === 'NETWORK_ERROR') ? 'Retry' : action)}
+        {!busy && <RemixIcon name="login-box-line" size={16} />}{t(retry ? 'Retry' : action)}
         {retrySeconds > 0 && ` (${retrySeconds})`}
       </Button>}
     </form>}
