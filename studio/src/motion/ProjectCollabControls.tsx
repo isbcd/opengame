@@ -1,4 +1,5 @@
 import { Popover } from '@base-ui/react/popover';
+import { Button } from 'open-design-ui/button';
 import { useEffect, useState } from 'react';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -215,8 +216,9 @@ export function ProjectPresenceBar({
       <Popover.Root modal={false} open={open} onOpenChange={setOpen}>
         <Popover.Trigger
           render={
-            <button
+            <Button
               type="button"
+              variant="plain"
               className="om-presence-trigger"
               aria-label={ariaLabel}
               data-testid="project-presence-trigger"
@@ -236,7 +238,7 @@ export function ProjectPresenceBar({
                   +{overflow}
                 </span>
               )}
-            </button>
+            </Button>
           }
         />
         <Popover.Portal>
@@ -346,8 +348,9 @@ export function ProjectVisibilityControl({
     <Menu
       align="end"
       trigger={
-        <button
+        <Button
           type="button"
+          variant="plain"
           className="om-header-visibility-pill"
           data-visibility={isTeam ? 'team' : 'private'}
           disabled={busy}
@@ -357,7 +360,7 @@ export function ProjectVisibilityControl({
           <RemixIcon name={iconName} size={13} />
           <span>{label}</span>
           <RemixIcon name="arrow-down-s-line" size={13} className="om-header-visibility-caret" />
-        </button>
+        </Button>
       }
     >
       <MenuItem

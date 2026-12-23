@@ -114,7 +114,7 @@ export function TvProjectCollabControls({
     project.visibility === 'team' ||
     Boolean(
       accountStatus?.workspaces?.some(
-        (ws) => ws.id === accountStatus.workspaceId && ws.workspaceType === 'team',
+        (ws) => ws.workspaceId === accountStatus.workspaceId && ws.workspaceType === 'team',
       ),
     );
   const selfUserId = serverSelfUserId ?? accountStatus?.userId ?? null;

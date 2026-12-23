@@ -194,13 +194,21 @@ export function projects(
     if (wsType !== 'team' || existing.rows[0].visibility !== 'team' || !opts.presence) {
       return c.json({ viewers: [] });
     }
+    const role =
+      actor.role === 'owner' ||
+      actor.role === 'admin' ||
+      actor.role === 'editor' ||
+      actor.role === 'member' ||
+      actor.role === 'viewer'
+        ? actor.role
+        : undefined;
     const viewers = await opts.presence.touch(
       { workspaceId: actor.workspaceId, projectId },
       {
         userId: actor.memberId,
         displayName: actor.displayName ?? '',
         avatarUrl: actor.avatarUrl ?? null,
-        role: actor.role,
+        role,
       },
     );
     return c.json({ selfUserId: actor.memberId, viewers });
