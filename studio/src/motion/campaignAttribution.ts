@@ -277,11 +277,12 @@ export type CampaignPricingContext = {
   hookId?: EntitlementHookId;
   studioId?: string;
   modality?: MonetizationModality;
+  placementId?: string;
   gameId?: string;
   templateId?: string;
   recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
   billingCycle?: 'monthly' | 'yearly';
-  placementId?: string;
+  utmContent?: string;
   at?: Date;
   campaign?: boolean;
   campaignId?: string;
@@ -397,6 +398,9 @@ function publicCampaignPricingUrl(
     ...(templateId ? { template_id: templateId } : {}),
   });
   appendLandingAttribution(searchParams);
+  if (context?.utmContent?.trim() && !searchParams.has('utm_content')) {
+    searchParams.set('utm_content', context.utmContent.trim());
+  }
   appendV2CheckoutParams(searchParams, {
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
@@ -476,13 +480,26 @@ export function campaignPricingHref(
   source: CampaignEntrySource,
   entryId: string,
   useUpgradeHandoff: boolean,
-  signedInBinding?: PricingHandoffBinding & { persistAuthContext?: boolean; studioId?: string },
+  signedInBinding?: PricingHandoffBinding & {
+    persistAuthContext?: boolean;
+    studioId?: string;
+    placementId?: string;
+    recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
+    billingCycle?: 'monthly' | 'yearly';
+  },
 ): string {
   const directContext: CampaignPricingContext | undefined =
-    signedInBinding?.persistAuthContext || signedInBinding?.studioId
+    signedInBinding?.persistAuthContext
+    || signedInBinding?.studioId
+    || signedInBinding?.placementId
+    || signedInBinding?.recommendedPlan
+    || signedInBinding?.billingCycle
       ? {
           ...(signedInBinding.persistAuthContext ? { persistAuthContext: true } : {}),
           ...(signedInBinding.studioId ? { studioId: signedInBinding.studioId } : {}),
+          ...(signedInBinding.placementId ? { placementId: signedInBinding.placementId } : {}),
+          ...(signedInBinding.recommendedPlan ? { recommendedPlan: signedInBinding.recommendedPlan } : {}),
+          ...(signedInBinding.billingCycle ? { billingCycle: signedInBinding.billingCycle } : {}),
         }
       : undefined;
   const direct = publicCampaignPricingUrl(locale, source, entryId, directContext);
@@ -494,13 +511,20 @@ export function campaignPricingHref(
  * console plans dialog (`/dashboard?billing=plan`) with the same `od_entry_source`, `od_entry_id` (product-prefixed) and
  * `od_placement_id` this entry's Pricing link carries.
  */
-export function campaignPlansAttribution(source: CampaignEntrySource, entryId: string, context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId'>) {
+export function campaignPlansAttribution(
+  source: CampaignEntrySource,
+  entryId: string,
+  context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'placementId' | 'recommendedPlan' | 'billingCycle' | 'gameId' | 'templateId' | 'hookId'>,
+) {
   const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
   return {
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
     studioId: context?.studioId ?? defaultStudioForSource[source],
     modality: context?.modality ?? 'all',
+    ...(context?.placementId ? { placementId: context.placementId } : {}),
+    ...(context?.recommendedPlan ? { recommendedPlan: context.recommendedPlan } : {}),
+    ...(context?.billingCycle ? { billingCycle: context.billingCycle } : {}),
     ...(gameId ? { gameId } : {}),
     ...(templateId ? { templateId } : {}),
   };
