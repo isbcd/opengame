@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { createRequire } from 'node:module';
+import { createServer, type AddressInfo } from 'node:net';
+import { monitorPublisher } from '../../src/infra/redis-publisher.ts';
 import { setImmediate } from 'node:timers/promises';
 import { it, type TestContext } from 'node:test';
 import { Redis } from 'ioredis';
@@ -74,9 +78,12 @@ it('times out INFO once per stuck socket and resumes on a new connection', async
   assert.equal(disconnect.mock.callCount(), 0);
   pub.stream = new (await import('node:net')).Socket();
   await tick(2000);
-  assert.equal(info.mock.callCount(), 2);
+  assert.equal(info.mock.callCount(), 1);
   stuck.resolve('role:slave\r\n');
   await tick(100);
+  assert.equal(disconnect.mock.callCount(), 0);
+  await tick(1900);
+  assert.equal(info.mock.callCount(), 2);
   assert.equal(disconnect.mock.callCount(), 1);
   await bus.close();
 });
@@ -107,4 +114,62 @@ it('bounds shutdown when a probe and QUIT are both stuck', { timeout: 2000 }, as
   await closed;
   await tick(60000);
   assert.equal(info.mock.callCount(), 1);
+});
+
+it('limits alternating roles to four reconnects per minute', async t => {
+  const { info, tick, disconnect, bus } = publisher(t);
+  let calls = 0;
+  info.mock.mockImplementation(async () => ++calls % 2 ? 'role:slave\r\n' : 'role:master\r\n');
+  for (let i = 0; i < 30; i++) await tick(2000);
+  assert.equal(disconnect.mock.callCount(), 4);
+  await bus.close();
+});
+
+it('never resends the monitor INFO across reconnects or drops an unrelated command', { timeout: 5000 }, async t => {
+  assert.equal(createRequire(import.meta.url)('ioredis/package.json').version, '5.11.1');
+  // Accept commands without replying, including on each subsequent connection.
+  const server = createServer(socket => socket.resume());
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const pub = new Redis({
+    host: '127.0.0.1', port: (server.address() as AddressInfo).port, disableClientInfo: true,
+    enableReadyCheck: false, retryStrategy: () => 1,
+  });
+  await once(pub, 'ready');
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  t.mock.method(Math, 'random', () => 0);
+  const stop = monitorPublisher(pub);
+  t.after(() => { stop(); pub.disconnect(); server.close(); });
+  const commands = () => pub.commandQueue.toArray().map(item => item.command.name);
+  const other = assert.rejects(pub.get('fixture'), /Connection is closed/);
+  for (let i = 0; i < 3; i++) {
+    assert.deepEqual(commands(), ['get']);
+    t.mock.timers.tick(2000);
+    await setImmediate();
+    assert.deepEqual(commands(), ['get', 'info']);
+    t.mock.timers.tick(1000);
+    await setImmediate();
+    const reconnecting = once(pub, 'reconnecting');
+    pub.stream.destroy();
+    await reconnecting;
+    const ready = once(pub, 'ready');
+    t.mock.timers.tick(1);
+    await ready;
+  }
+  assert.deepEqual(commands(), ['get']);
+  pub.disconnect();
+  await other;
+});
+
+it('resets the burst budget only after a stable minute on one primary', async t => {
+  const { info, tick, disconnect, bus } = publisher(t);
+  await tick(2000);
+  info.mock.mockImplementation(async () => 'role:master\r\n');
+  await tick(4000);
+  for (let i = 1; i < 30; i++) await tick(2000);
+  info.mock.mockImplementation(async () => 'role:slave\r\n');
+  await tick(2000);
+  await tick(4000);
+  assert.equal(disconnect.mock.callCount(), 3);
+  await bus.close();
 });
