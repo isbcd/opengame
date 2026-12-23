@@ -113,7 +113,7 @@ import {
 import { runMediaDecoder } from './media-decoder.ts';
 import { isInvalidMedia, isLibraryLimit, isPermanentArchiveFailure, rejectInvalidMedia, TerminalMediaJobError } from './media-job-failure.ts';
 import { claimUpload } from './upload-claim.ts';
-import type { RejectedFile } from '../services/upload-cleanup.ts';
+import { cleanTerminalUpload, markForCleanup, type RejectedFile } from '../services/upload-cleanup.ts';
 import { failMediaImport, isTransientStatus } from './media-import-failure.ts';
 export { TerminalMediaImportError } from './media-import-failure.ts';
 export const DEFAULT_MAX_REDIRECTS = 3;
@@ -1712,7 +1712,7 @@ async function promoteFileToLibraryOrProject(
           .set(
             asUpdate(uploadTickets, {
               state: 'committed',
-              resultPayload,
+              resultPayload: params.uploadClaim?.file ? { ...resultPayload, cleanup: {} } : resultPayload,
               updatedAt: now,
             }),
           )
@@ -1736,7 +1736,8 @@ async function promoteFileToLibraryOrProject(
             updatedAt: now,
           }),
         )
-        .where(and(eq(jobs.id, params.jobId), eq(jobs.workspaceId, params.workspaceId)));
+        .where(and(eq(jobs.id, params.jobId), eq(jobs.workspaceId, params.workspaceId),
+          params.uploadClaim ? eq(jobs.claimToken, params.uploadClaim.token) : undefined));
 
       return {
         assetId: createdAssetId,
@@ -1847,7 +1848,7 @@ export async function handleUploadCommitJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['upload_commit'],
 ): Promise<Record<string, unknown>> {
-  const claim = { token: randomUUID() };
+  const claim: { token: string; file?: RejectedFile } = { token: randomUUID() };
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}-${claim.token}`);
   const stagingKey = uploadStagingKey(payload.workspaceId, payload.uploadId);
   let claimed = false;
@@ -1930,14 +1931,28 @@ export async function handleUploadCommitJob(
     });
 
     // Clean up staging object(s) after durable PG + CAS commit.
-    await deps.storage.deleteObject(stagingKey).catch(() => {});
-    if (licenseKey) {
-      await deps.storage.deleteObject(licenseKey).catch(() => {});
+    if (enforce) {
+      await cleanTerminalUpload(deps, { ...ticket, state: 'committed', resultPayload: { cleanup: {} } })
+        .catch(() => deps.logger.warn('Upload cleanup deferred to sweep', { uploadId: payload.uploadId }));
+    } else {
+      await deps.storage.deleteObject(stagingKey).catch(() => {});
+      if (licenseKey) await deps.storage.deleteObject(licenseKey).catch(() => {});
     }
 
     return promoted;
   } catch (error) {
-    if (error instanceof TerminalMediaJobError) throw error;
+    if (error instanceof TerminalMediaJobError) {
+      // A late Shelf put may finish after the new owner has already rejected
+      // the job and removed its file. Never delete a running or committed version.
+      if (claim.file) {
+        const [failed] = await deps.db.update(uploadTickets).set(asUpdate(uploadTickets, {
+          resultPayload: markForCleanup(claim.file),
+        })).where(and(eq(uploadTickets.workspaceId, payload.workspaceId), eq(uploadTickets.id, payload.uploadId),
+          eq(uploadTickets.state, 'failed'), sql`${uploadTickets.resultPayload}->>'jobId' = ${payload.jobId}`)).returning();
+        if (failed) await cleanTerminalUpload(deps, failed).catch(() => {});
+      }
+      throw error;
+    }
     if (!claimed && !isCloudError(error) && deps.isFinalAttempt === false) throw error;
     return await failMediaImport(deps, payload, error, false, claimed ? claim : undefined);
   } finally {

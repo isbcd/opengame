@@ -1,5 +1,5 @@
 import { TerminalMediaJobError } from './media-job-failure.ts';
-import { cleanRejectedUpload, markForCleanup, type RejectedFile } from '../services/upload-cleanup.ts';
+import { cleanTerminalUpload, markForCleanup, type RejectedFile } from '../services/upload-cleanup.ts';
 import { and, eq, isNull, sql } from 'drizzle-orm';
 import { isTransientNetworkError } from '../../gateway/network.ts';
 import { isCloudError } from '../contracts/errors.ts';
@@ -103,7 +103,7 @@ export async function failMediaImport(
       return ticket;
     });
     if (!terminal) throw error;
-    if (cleanup) await cleanRejectedUpload(deps, terminal).catch(() => {
+    if (cleanup) await cleanTerminalUpload(deps, terminal).catch(() => {
       deps.logger.warn('Upload cleanup deferred to sweep', { uploadId: payload.uploadId });
     });
   } else {

@@ -18,7 +18,7 @@ import type { ProjectEvent } from '../contracts/events.ts';
 import type { BlobMetadata, MultipartPartInfo, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
 import type { Database, DbTransaction } from '../db/client.ts';
-import { cleanRejectedUpload, markForCleanup } from './upload-cleanup.ts';
+import { cleanTerminalUpload, markForCleanup, publicUploadResult } from './upload-cleanup.ts';
 import { createLibraryQuotaGuard, settleLibraryQuotaReservation, type LibraryQuotaGuard } from './library-quota-ledger.ts';
 import { requireUuid, validateMimeType, validateSafeFilename } from './asset-library-validation.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
@@ -1339,7 +1339,7 @@ export class AssetLibraryService {
         assertTenantScopedKey(ctx.workspaceId, ticket.s3StagingKey);
         await this.storage.abortMultipartUpload?.(ticket.s3StagingKey, mp.s3UploadId).catch(() => {});
       }
-      await cleanRejectedUpload({ db: this.db, storage: this.storage }, expired).catch(() => {});
+      await cleanTerminalUpload({ db: this.db, storage: this.storage }, expired).catch(() => {});
       return { uploadId: ticket.id, aborted: true };
     }
     if (ticket.state === 'committed') {
@@ -1411,7 +1411,7 @@ export class AssetLibraryService {
         jobId: typeof ticket.resultPayload?.jobId === 'string' ? ticket.resultPayload.jobId : null,
         state: 'committed',
         replayed: true,
-        result: ticket.resultPayload ?? null,
+        result: publicUploadResult(ticket.resultPayload),
       };
     }
 
@@ -1502,7 +1502,7 @@ export class AssetLibraryService {
           replayed: true,
           state: current.state,
           jobId: typeof current.resultPayload?.jobId === 'string' ? current.resultPayload.jobId : null,
-          result: current.resultPayload ?? null,
+          result: publicUploadResult(current.resultPayload),
           ticket: current,
         };
       }

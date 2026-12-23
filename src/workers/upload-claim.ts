@@ -5,6 +5,7 @@ import type { MediaIngestPayloadMap } from '../contracts/jobs.ts';
 import { asUpdate } from '../db/helpers.ts';
 import { uploadTickets } from '../db/schema/blobs-assets.ts';
 import { jobs } from '../db/schema/jobs.ts';
+import { publicUploadResult } from '../services/upload-cleanup.ts';
 import type { MediaIngestDeps } from './media-ingest.ts';
 import { TerminalMediaJobError } from './media-job-failure.ts';
 
@@ -23,7 +24,7 @@ export async function claimUpload(deps: MediaIngestDeps, p: Upload, claimToken: 
   return deps.db.transaction(async tx => {
     const [ticket] = await tx.select().from(uploadTickets).where(scope).for('update');
     if (!ticket) throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404 });
-    if (ticket.state === 'committed') return { result: ticket.resultPayload ?? {} };
+    if (ticket.state === 'committed') return { result: publicUploadResult(ticket.resultPayload) ?? {} };
     const enforce = deps.libraryQuotaHardBlockEnabled && ticket.purpose === 'library_asset';
     if (enforce && (ticket.resultPayload?.jobId !== p.jobId || !['uploaded', 'processing'].includes(ticket.state))) {
       const message = ticket.error ?? 'Upload ticket is no longer active';

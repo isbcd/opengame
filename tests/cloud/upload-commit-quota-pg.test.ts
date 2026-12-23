@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { Queue, Worker } from 'bullmq';
+import { Redis } from 'ioredis';
+import { mediaIngestAttempt } from '../../src/workers/upload-claim.ts';
 import { QueueService } from '../../src/infra/queues.ts';
 import { handleUploadCommitJob } from '../../src/workers/media-ingest.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
@@ -254,3 +259,286 @@ for (const enforce of [false, true]) {
     });
   }
 }
+
+const redisUrl = testEnv.OPENMOTION_TEST_REDIS_URL;
+const withQueue = { skip: !base || !redisUrl, timeout: 30_000 };
+
+function queueFixture(t: TestContext) {
+  const connection = new Redis(redisUrl!, { maxRetriesPerRequest: null });
+  const queue = new Queue('upload-' + randomUUID(), { connection });
+  t.after(async () => {
+    await queue.obliterate({ force: true });
+    await queue.close();
+    await connection.quit();
+  });
+  return { queue, connection };
+}
+
+for (const enforce of [false, true]) {
+  const mode = enforce ? 'enforced' : 'observe';
+
+  test(`${mode}: exhausted claim writes settle an unclaimed job`, withQueue, async t => {
+    const f = await ingestFixture(t, enforce);
+    const { queue, connection } = queueFixture(t);
+    await f.pool.query(`CREATE FUNCTION reject_claim() RETURNS trigger AS $$
+      BEGIN RAISE EXCEPTION 'claim unavailable'; END $$ LANGUAGE plpgsql;
+      CREATE TRIGGER reject_claim BEFORE UPDATE ON jobs FOR EACH ROW WHEN (NEW.state='running')
+      EXECUTE FUNCTION reject_claim()`);
+    const queued = await queue.add('upload_commit', f.payload, { jobId: f.jobId, attempts: 3 });
+    let attempts = 0;
+    const worker = new Worker(queue.name, job => {
+      attempts++;
+      return handleUploadCommitJob({ ...f.deps, ...mediaIngestAttempt(job) }, job.data);
+    }, { connection });
+    try {
+      await t.waitFor(async () => assert.equal(await queued.getState(), 'failed'), { timeout: 10_000 });
+      assert.equal(attempts, 3);
+      const job = await f.job();
+      assert.equal(job.state, 'failed');
+      assert.equal(job.error_code, 'UPLOAD_COMMIT_FAILED');
+      assert.equal((await f.confirm()).status, 400);
+      if (enforce) await f.check(0);
+      else assert.equal(f.storage.objects.has(f.key), true);
+    } finally {
+      await worker.close();
+      await f.pool.query('DROP FUNCTION reject_claim() CASCADE');
+    }
+  });
+
+  test(`${mode}: BullMQ recovers a killed claimant after another upload commits`, withQueue, async t => {
+    const f = await ingestFixture(t, enforce);
+    const { queue, connection } = queueFixture(t);
+    const queued = await queue.add('upload_commit', f.payload, { jobId: f.jobId });
+    const child = fork(new URL('./upload-stalled-worker.ts', import.meta.url), [], { execArgv: [] });
+    try {
+      const ready = once(child, 'message', { signal: AbortSignal.timeout(15_000) });
+      child.send({ connectionString, redisUrl, queueName: queue.name, enforce });
+      assert.equal((await ready)[0], 0);
+      assert.equal((await f.job()).state, 'running');
+    } finally {
+      if (child.exitCode === null && !child.signalCode) {
+        const exit = once(child, 'exit');
+        child.kill('SIGKILL');
+        await exit;
+      }
+    }
+    await f.expire();
+    await f.lapse();
+    await (await f.replace()).run();
+    let stalled = 0;
+    const worker = new Worker(queue.name, job => {
+      stalled = job.stalledCounter;
+      return handleUploadCommitJob({ ...f.deps, ...mediaIngestAttempt(job) }, job.data);
+    }, { connection, stalledInterval: 100 });
+    try {
+      const expected = enforce ? 'failed' : 'completed';
+      await t.waitFor(async () => assert.equal(await queued.getState(), expected), { timeout: 10_000 });
+      assert.equal(stalled, 1);
+      assert.equal((await f.job()).state, expected);
+      if (enforce) assert.equal((await f.job()).error_code, 'LIBRARY_QUOTA_EXCEEDED');
+      await f.check(enforce ? 100 : 200);
+    } finally {
+      await worker.close();
+    }
+  });
+
+  test(`${mode}: the previous consumer cannot fail a completed job after lease loss`, withQueue, async t => {
+    const f = await ingestFixture(t, enforce);
+    const { queue, connection } = queueFixture(t);
+    const paused = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const read = f.storage.getObjectStream.bind(f.storage);
+    f.storage.getObjectStream = async key => {
+      f.storage.getObjectStream = read;
+      paused.resolve();
+      await resume.promise;
+      return read(key);
+    };
+    const queued = await queue.add('upload_commit', f.payload, { jobId: f.jobId });
+    const old = new Worker(queue.name, job =>
+      handleUploadCommitJob({ ...f.deps, ...mediaIngestAttempt(job) }, job.data),
+    { connection, skipLockRenewal: true, skipStalledCheck: true, lockDuration: 400 });
+    // The late consumer reports the expected missing BullMQ lock on return.
+    old.on('error', error => assert.match(error.message, /Missing lock/));
+    let replacement: Worker | undefined;
+    try {
+      await paused.promise;
+      await old.pause(true);
+      assert.deepEqual(await f.run(), { state: 'processing' });
+      let stalled = 0;
+      replacement = new Worker(queue.name, job => {
+        stalled = job.stalledCounter;
+        return handleUploadCommitJob({ ...f.deps, ...mediaIngestAttempt(job) }, job.data);
+      }, { connection, stalledInterval: 100 });
+      await t.waitFor(async () => assert.equal(await queued.getState(), 'completed'), { timeout: 10_000 });
+      assert.equal(stalled, 1);
+      resume.resolve();
+      await old.close();
+      assert.equal((await f.job()).state, 'completed');
+      assert.equal((await (await f.confirm()).json()).state, 'committed');
+      assert.equal(await queued.getState(), 'completed');
+      await f.check(100);
+    } finally {
+      resume.resolve();
+      await old.close();
+      await replacement?.close();
+    }
+  });
+
+  test(`${mode}: a superseded success cannot overwrite or remove a committed version`, options, async t => {
+    const f = await ingestFixture(t, enforce);
+    const write = f.library.put.bind(f.library);
+    f.library.put = async input => {
+      f.library.put = write;
+      const location = await write(input);
+      await f.run(true);
+      return location;
+    };
+    await assert.rejects(f.run(), /superseded/);
+    assert.equal((await f.job()).state, 'completed');
+    await f.check(100);
+  });
+}
+
+test('a retained queue entry survives a lost enqueue acknowledgement', withQueue, async t => {
+  const f = await fixture(t);
+  const { queue } = queueFixture(t);
+  const enqueue = QueueService.prototype.enqueueMediaIngest.bind({ mediaIngest: queue });
+  f.queues.hasUploadCommit = QueueService.prototype.hasUploadCommit.bind({ mediaIngest: queue });
+  f.queues.enqueueMediaIngest = async (...args) => {
+    await enqueue(...args);
+    throw new Error('Lost acknowledgement');
+  };
+  assert.equal((await f.complete()).status, 200);
+  assert.equal((await f.confirm()).status, 500);
+  const replay = await (await f.confirm()).json();
+  assert.equal(replay.state, 'uploaded');
+  assert.ok(await queue.getJob(replay.jobId));
+  assert.equal(await queue.count(), 1);
+});
+
+test('sweep retries a rejected file deletion without touching the winning upload', options, async t => {
+  const f = await ingestFixture(t, true);
+  await f.lapse();
+  await (await f.replace()).run();
+  const remove = f.library.remove.bind(f.library);
+  f.library.remove = async () => { throw new Error('Delete unavailable'); };
+  await assert.rejects(f.run(), { code: 'LIBRARY_QUOTA_EXCEEDED' });
+  assert.equal(f.library.files.size, 2);
+  f.library.remove = remove;
+  assert.deepEqual(await f.sweep(), { swept: 1, failed: 0 });
+  assert.deepEqual(await f.sweep(), { swept: 0, failed: 0 });
+  await f.check(100);
+  assert.equal([...f.library.files.values()][0].body[0], 2);
+});
+
+test('a late put after a replacement rejection leaves no orphan', options, async t => {
+  const f = await ingestFixture(t, true);
+  await f.lapse();
+  await (await f.replace()).run();
+  const write = f.library.put.bind(f.library);
+  f.library.put = async input => {
+    f.library.put = write;
+    await assert.rejects(f.run(true), { code: 'LIBRARY_QUOTA_EXCEEDED' });
+    return write(input);
+  };
+  await assert.rejects(f.run(), /superseded/);
+  assert.equal((await f.job()).state, 'failed');
+  await f.check(100);
+});
+
+test('sweep retries staging deletion after commit without leaking the internal receipt', options, async t => {
+  const f = await ingestFixture(t, true);
+  const remove = f.storage.deleteObject.bind(f.storage);
+  f.storage.deleteObject = async () => { throw new Error('Delete unavailable'); };
+  await f.run();
+  assert.equal(f.storage.objects.size, 1);
+  assert.equal((await f.run()).cleanup, undefined);
+  const replay = await (await f.confirm()).json();
+  assert.equal(replay.state, 'committed');
+  assert.equal(replay.result.cleanup, undefined);
+  f.storage.deleteObject = remove;
+  assert.deepEqual(await f.sweep(), { swept: 1, failed: 0 });
+  await f.check(100);
+});
+
+test('a lost or released hold can be reacquired when capacity is still available', options, async t => {
+  for (const missing of [false, true]) {
+    const f = await ingestFixture(t, true);
+    await f.pool.query(missing ? 'DELETE FROM library_quota_reservations WHERE workspace_id=$1'
+      : "UPDATE library_quota_reservations SET state='released' WHERE workspace_id=$1", [f.auth.workspaceId]);
+    await handleUploadCommitJob({ ...f.deps, libraryQuotaLimitBytes: 100 }, f.payload);
+    await f.check(100);
+    if (!missing) assert.equal((await f.hold()).hold, 'committed');
+  }
+});
+
+test('the commit guard counts trash even with no reservation row', options, async t => {
+  const f = await ingestFixture(t, true);
+  await f.pool.query('DELETE FROM library_quota_reservations WHERE workspace_id=$1', [f.auth.workspaceId]);
+  await (await f.replace()).run();
+  await f.pool.query('UPDATE assets SET trashed=true, trashed_at=now() WHERE workspace_id=$1', [f.auth.workspaceId]);
+  await assert.rejects(handleUploadCommitJob({ ...f.deps, libraryQuotaLimitBytes: 100 }, f.payload),
+    { code: 'LIBRARY_QUOTA_EXCEEDED' });
+  await f.check(100);
+});
+
+for (const enforce of [false, true]) {
+  const mode = enforce ? 'enforced' : 'observe';
+  test(`${mode}: expiry while waiting for the ticket lock`, options, async t => {
+    const f = await ingestFixture(t, enforce);
+    const writer = await f.pool.connect();
+    try {
+      await writer.query('BEGIN');
+      await writer.query('SELECT id FROM upload_tickets WHERE id=$1 FOR UPDATE', [f.id]);
+      const result = Promise.allSettled([f.run()]);
+      await t.waitFor(async () => {
+        const { rowCount } = await writer.query('SELECT pid FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid))');
+        assert.ok(rowCount);
+      }, { timeout: 5000 });
+      await writer.query('UPDATE upload_tickets SET expires_at=clock_timestamp() WHERE id=$1', [f.id]);
+      await writer.query('COMMIT');
+      assert.equal((await result)[0].status, enforce ? 'rejected' : 'fulfilled');
+      await f.check(enforce ? 0 : 100);
+    } finally {
+      await writer.query('ROLLBACK');
+      writer.release();
+    }
+  });
+
+  test(`${mode}: a processing retry can finish after both deadlines when there is room`, options, async t => {
+    const f = await ingestFixture(t, enforce);
+    f.library.failNextPut = Object.assign(new Error('Unavailable'), { status: 503 });
+    await assert.rejects(f.run(), /Unavailable/);
+    await f.expire();
+    await f.lapse();
+    assert.equal((await f.sweep()).swept, 0);
+    const result = await f.run();
+    assert.equal((await f.run()).versionId, result.versionId);
+    await f.check(100);
+  });
+}
+
+test('an issued ticket failure releases the hold immediately', options, async t => {
+  const f = await fixture(t);
+  await f.cancel();
+  const create = f.storage.createMultipartUpload.bind(f.storage);
+  f.storage.createMultipartUpload = async () => { throw new Error('Unavailable'); };
+  assert.equal((await f.issue()).status, 500);
+  f.storage.createMultipartUpload = create;
+  assert.equal((await f.issue()).status, 201);
+});
+
+test('the upload is protected from cancellation after handoff', options, async t => {
+  const f = await ingestFixture(t, true);
+  const read = f.storage.getObjectStream.bind(f.storage);
+  f.storage.getObjectStream = async key => {
+    assert.equal((await (await f.cancel()).json()).aborted, false);
+    await f.expire();
+    assert.equal((await f.sweep()).swept, 0);
+    assert.equal((await f.issue()).status, 413);
+    return read(key);
+  };
+  await f.run();
+  await f.check(100);
+});

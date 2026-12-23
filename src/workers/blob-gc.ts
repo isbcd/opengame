@@ -1,4 +1,4 @@
-import { cleanupPending, cleanRejectedUpload, markForCleanup } from '../services/upload-cleanup.ts';
+import { cleanupPending, cleanTerminalUpload, markForCleanup } from '../services/upload-cleanup.ts';
 import type { LibraryFileStore } from '../services/shelf-asset-store.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { and, eq, inArray, lte, or, sql } from 'drizzle-orm';
@@ -183,7 +183,8 @@ export async function sweepExpiredUploads(
     .from(uploadTickets)
     .where(or(
       and(inArray(uploadTickets.state, ['issued', 'uploaded']), lte(uploadTickets.expiresAt, now)),
-      and(inArray(uploadTickets.state, ['failed', 'expired']), cleanupPending),
+      deps.libraryQuotaHardBlockEnabled
+        ? and(inArray(uploadTickets.state, ['failed', 'expired', 'committed']), cleanupPending) : undefined,
     ))
     .limit(payload.batchSize);
 
@@ -192,7 +193,7 @@ export async function sweepExpiredUploads(
 
   for (const ticket of expiredTickets) {
     try {
-      if (ticket.purpose === 'library_asset' && (deps.libraryQuotaHardBlockEnabled || ticket.resultPayload?.cleanup)) {
+      if (ticket.purpose === 'library_asset' && deps.libraryQuotaHardBlockEnabled) {
         const expired = ticket.resultPayload?.cleanup ? ticket : await deps.db.transaction(async tx => {
           const [row] = await tx.update(uploadTickets).set(asUpdate(uploadTickets, {
             state: 'expired', updatedAt: now, resultPayload: markForCleanup(),
@@ -208,7 +209,7 @@ export async function sweepExpiredUploads(
           return row;
         });
         if (!expired) continue;
-        await cleanRejectedUpload(deps, expired);
+        await cleanTerminalUpload(deps, expired);
         swept++;
         continue;
       }
