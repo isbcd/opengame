@@ -185,12 +185,12 @@ it.each([
     } else if (withReference) {
       expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         model: base.id, references: [{ assetId: 'input', versionId: 'v1' }],
-      }));
+      }), expect.objectContaining({ binding: expect.any(Object) }));
       expect(generate.mock.calls[0][0]).not.toHaveProperty('requireSignupGrant');
     } else if (active) {
       expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         model: base.id, requireSignupGrant: true, parameters: expect.objectContaining({ quality: 'medium', size: '1024x1024' }),
-      }));
+      }), expect.objectContaining({ binding: expect.any(Object) }));
       expect(open).not.toHaveBeenCalled();
     } else {
       expect(generate).not.toHaveBeenCalled();

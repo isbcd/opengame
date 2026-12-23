@@ -30,10 +30,13 @@ beforeEach(() => {
     const hosted = getCachedCloudDisklessMode();
     if (pathname === (hosted ? '/motion-api/models/catalog' : '/motion-api/models')) return Response.json({ models: musicRoute === music ? [music] : [musicRoute, music], defaults: {}, nextOffset: null });
     if (pathname === (hosted ? '/motion-api/models/status' : '/motion-api/models/capabilities')) return Response.json({ providers: [{ id: music.provider, available: true }], routes: { audio: musicRoute.id }, agents: [], capabilities: [] });
+    if (hosted && pathname.endsWith('/account/summary')) return Response.json({
+      authenticated: true, user: { id: 'owner' }, activeWorkspace: { id: 'space' }, billing: { plan: 'pro', hasBalance: true },
+    });
     if (pathname.endsWith('/phase1/call')) {
       const args = JSON.parse(String(init?.body)).arguments;
       if (args.action === 'generate') {
-        generate(args);
+        generate(args, new Headers(init?.headers).get('x-studio-draft-user-id'));
         return Response.json({ job: { id: 'generated', modality: 'audio', model: music, state: 'completed', createdAt: 1, updatedAt: 1, assets: [] } });
       }
       return Response.json({ jobs: [], assets: [], total: 0, nextOffset: null });
@@ -121,5 +124,6 @@ it.each([false, true])('corrects out-of-range music durations on blur and submit
   expect(input.value).toBe('300');
   await edit('4');
   await act(async () => host.querySelector<HTMLButtonElement>('.om-sound-submit button[data-primary]')!.click());
-  expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: music.id, parameters: { music_length_ms: 4000 } }));
+  const request = expect.objectContaining({ model: music.id, parameters: { music_length_ms: 4000 } });
+  expect(generate).toHaveBeenCalledExactlyOnceWith(request, hosted ? 'owner' : null);
 });
