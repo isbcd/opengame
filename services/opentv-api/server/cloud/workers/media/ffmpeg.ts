@@ -1,11 +1,13 @@
-import { readdir, symlink, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { basename, dirname, join } from 'node:path';
 import { captions, type Cue, type OverlayCard, type SubtitleStylePreset } from './captions.ts';
 import type { Sandbox } from './runtime.ts';
 
 // Never let an input select a playlist, concat script or network protocol.
 const MEDIA_FORMAT_WHITELIST = 'mov,matroska,webm,mp3,wav,flac,aac,ogg,image2,png_pipe,jpeg_pipe,webp_pipe';
 const STILL_IMAGE_FORMAT_RE = /^(?:image2|png_pipe|jpeg_pipe|webp_pipe)(?:,|$)/i;
+const MP4_FORMAT_RE = /^mov(?:,|$)/i;
+const SAFE_SANDBOX_FILENAME_RE = /^[a-zA-Z0-9._-]+$/;
 const DEFAULT_STILL_CLIP_DURATION_SEC = 3;
 
 function input(s: Sandbox, file: string, extraBeforeInput: string[] = []) {
@@ -23,11 +25,14 @@ function ffmpeg(s: Sandbox, files: Array<string | { file: string; extraBeforeInp
 
 type Stream = {
   codec_type: string;
+  codec_name?: string;
+  pix_fmt?: string;
   width: number;
   height: number;
   duration?: string;
   r_frame_rate?: string;
   avg_frame_rate?: string;
+  time_base?: string;
   side_data_list?: { rotation?: number }[];
 };
 
@@ -61,11 +66,16 @@ export interface Probe {
   format: string;
   isImage: boolean;
   fps?: number;
+  hasRotation?: boolean;
+  videoCodec?: string;
+  pixFmt?: string;
+  frameRate?: string;
+  videoTimeBase?: string;
 }
 
 export async function probe(s: Sandbox, file: string): Promise<Probe> {
   const data = JSON.parse(await s.run(s.config.ffprobe, ['-v', 'error', '-of', 'json', '-show_entries',
-    'format=duration,format_name:stream=codec_type,width,height,duration,r_frame_rate,avg_frame_rate:stream_side_data=rotation',
+    'format=duration,format_name:stream=codec_type,codec_name,pix_fmt,width,height,duration,r_frame_rate,avg_frame_rate,time_base:stream_side_data=rotation',
     ...input(s, file)]));
   const video = (data.streams as Stream[]).find(stream => stream.codec_type === 'video');
   const hasAudio = (data.streams as Stream[]).some(stream => stream.codec_type === 'audio');
@@ -83,6 +93,7 @@ export async function probe(s: Sandbox, file: string): Promise<Probe> {
   }
   // FFmpeg autorotates decoded frames. Report display dimensions for phone recordings.
   const rotated = video?.side_data_list?.some(data => Math.abs(data.rotation ?? 0) % 180 === 90);
+  const hasRotation = Boolean(video?.side_data_list?.some(data => ((data.rotation ?? 0) % 360) !== 0));
   const fps = isImage ? undefined : (parseFrameRate(video?.avg_frame_rate) ?? parseFrameRate(video?.r_frame_rate));
   return {
     width: rotated ? video?.height : video?.width,
@@ -92,6 +103,11 @@ export async function probe(s: Sandbox, file: string): Promise<Probe> {
     format,
     isImage,
     ...(fps !== undefined ? { fps } : {}),
+    ...(hasRotation ? { hasRotation } : {}),
+    ...(video?.codec_name ? { videoCodec: video.codec_name } : {}),
+    ...(video?.pix_fmt ? { pixFmt: video.pix_fmt } : {}),
+    ...(video?.r_frame_rate ? { frameRate: video.r_frame_rate } : {}),
+    ...(video?.time_base ? { videoTimeBase: video.time_base } : {}),
   };
 }
 
@@ -533,6 +549,124 @@ export function buildStitchFilterGraph(
   };
 }
 
+function canStreamCopyConcat(
+  dir: string,
+  clips: readonly StitchClipInput[],
+  audioTracks: readonly StitchAudioTrackInput[],
+  cues: readonly Cue[],
+  packaging: StitchPackagingOptions,
+  plan: BuiltStitchFilterGraph,
+): boolean {
+  if (
+    audioTracks.length > 0
+    || cues.length > 0
+    || plan.hasCaptionsOrOverlays
+    || packaging.vignette
+    || packaging.keepClipAudio === false
+    || typeof packaging.targetLufs === 'number'
+    || clips.length === 0
+  ) {
+    return false;
+  }
+  const first = clips[0].info;
+  if (
+    first.isImage
+    || !first.hasAudio
+    || first.hasRotation
+    || !first.width
+    || !first.height
+    || !MP4_FORMAT_RE.test(first.format)
+    || first.videoCodec !== 'h264'
+    || first.pixFmt !== 'yuv420p'
+    || !first.frameRate
+    || !first.videoTimeBase
+  ) {
+    return false;
+  }
+  if (typeof packaging.fps === 'number' && first.fps !== undefined && Math.abs(packaging.fps - first.fps) > 0.1) {
+    return false;
+  }
+  return clips.every(clip => {
+    const { file, info } = clip;
+    if (
+      info.isImage
+      || !info.hasAudio
+      || info.hasRotation
+      || !MP4_FORMAT_RE.test(info.format)
+      || info.width !== first.width
+      || info.height !== first.height
+      || info.videoCodec !== first.videoCodec
+      || info.pixFmt !== first.pixFmt
+      || info.frameRate !== first.frameRate
+      || info.videoTimeBase !== first.videoTimeBase
+    ) {
+      return false;
+    }
+    if (
+      (clip.trimStartSec !== undefined && clip.trimStartSec > 0)
+      || (clip.trimEndSec !== undefined && clip.trimEndSec < info.duration - 0.05)
+      || (clip.durationSec !== undefined && Math.abs(clip.durationSec - info.duration) > 0.05)
+      || (clip.speed !== undefined && Math.abs(clip.speed - 1) > 0.001)
+      || (clip.transitionIn !== undefined && clip.transitionIn !== 'none' && clip.transitionIn !== 'cut')
+      || clip.keepAudio === false
+      || (clip.filterPreset !== undefined && clip.filterPreset !== 'none')
+    ) {
+      return false;
+    }
+    if (clips.length === 1) return true;
+    // Only allow trusted direct sandbox filenames in generated concat lists (-safe 1).
+    return dirname(file) === dir && SAFE_SANDBOX_FILENAME_RE.test(basename(file));
+  });
+}
+
+async function tryStreamCopyStitch(
+  s: Sandbox,
+  clips: readonly StitchClipInput[],
+  plan: BuiltStitchFilterGraph,
+  outFile: string,
+): Promise<Probe | null> {
+  const concatList = join(s.dir, 'concat-fast.txt');
+  try {
+    if (clips.length === 1) {
+      await ffmpeg(s, [clips[0].file], [
+        '-map', '0:v:0', '-map', '0:a:0', '-map_metadata', '-1',
+        '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2',
+        '-movflags', '+faststart', outFile,
+      ]);
+    } else {
+      // Every clip was already downloaded into `s.dir` and validated via `probe()` with MEDIA_FORMAT_WHITELIST.
+      // Stream-copy H.264 video (lossless, ~1-2s) while normalizing AAC audio across clip boundaries so
+      // per-clip AAC priming padding never triggers non-monotonic DTS muxing errors.
+      const lines = clips.map(clip => `file '${basename(clip.file)}'`);
+      await writeFile(concatList, `${lines.join('\n')}\n`, 'utf8');
+      await s.run(s.config.ffmpeg, [
+        '-nostdin', '-v', 'error', '-xerror',
+        '-protocol_whitelist', 'file,pipe',
+        '-f', 'concat', '-safe', '1', '-i', concatList,
+        '-map', '0:v:0', '-map', '0:a:0', '-map_metadata', '-1',
+        '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2',
+        '-movflags', '+faststart', outFile,
+      ]);
+    }
+    const copiedInfo = await probe(s, outFile);
+    if (
+      copiedInfo.width
+      && copiedInfo.hasAudio
+      && Math.abs(copiedInfo.duration - plan.totalDuration) <= Math.max(0.25, clips.length / plan.fps)
+    ) {
+      return copiedInfo;
+    }
+    await rm(outFile, { force: true }).catch(() => {});
+    return null;
+  } catch {
+    // fail-open: fall back to normalized filter_complex + libx264 re-encode when stream copy fails.
+    await rm(outFile, { force: true }).catch(() => {});
+    return null;
+  } finally {
+    await rm(concatList, { force: true }).catch(() => {});
+  }
+}
+
 export async function stitch(
   s: Sandbox,
   clips: StitchClipInput[],
@@ -550,47 +684,55 @@ export async function stitch(
     maxDuration: config.maxDuration,
   });
 
-  if (plan.hasCaptionsOrOverlays) {
-    const assContent = captions(cues, plan.width, plan.height, {
-      preset: packaging.subtitlePreset,
-      speakerStyles: packaging.speakerStyles,
-      overlayCards: plan.overlayCards,
-    });
-    await writeFile(join(dir, 'captions.ass'), assContent);
-    if (config.fontDir) await symlink(config.fontDir, join(dir, 'fonts'), 'dir');
+  const file = join(dir, 'export.mp4');
+  let info: Probe | null = null;
+
+  if (canStreamCopyConcat(dir, clips, audioTracks, cues, packaging, plan)) {
+    info = await tryStreamCopyStitch(s, clips, plan, file);
   }
 
-  const file = join(dir, 'export.mp4');
-  const clipInputs = clips.map(c => {
-    const stillDur = c.durationSec && c.durationSec > 0 ? c.durationSec : c.info.duration;
-    return c.info.isImage
-      ? { file: c.file, extraBeforeInput: ['-loop', '1', '-t', String(stillDur)] }
-      : c.file;
-  });
-  const audioInputs = audioTracks.map(track => track.file);
+  if (!info) {
+    if (plan.hasCaptionsOrOverlays) {
+      const assContent = captions(cues, plan.width, plan.height, {
+        preset: packaging.subtitlePreset,
+        speakerStyles: packaging.speakerStyles,
+        overlayCards: plan.overlayCards,
+      });
+      await writeFile(join(dir, 'captions.ass'), assContent);
+      if (config.fontDir) await symlink(config.fontDir, join(dir, 'fonts'), 'dir');
+    }
 
-  await ffmpeg(s, [...clipInputs, ...audioInputs], [
-    '-filter_complex', plan.filters.join(';'),
-    '-map', plan.videoMap,
-    '-map', plan.audioMap,
-    '-map_metadata', '-1',
-    '-t', String(plan.totalDuration),
-    '-r', String(plan.fps),
-    '-c:v', 'libx264',
-    '-preset', config.stitchPreset || 'medium',
-    '-crf', '18',
-    '-threads', config.threads,
-    '-pix_fmt', 'yuv420p',
-    '-c:a', 'aac',
-    '-b:a', '192k',
-    '-ar', '48000',
-    '-ac', '2',
-    '-movflags', '+faststart',
-    file,
-  ]);
-  const info = await probe(s, file);
-  if (!info.width || !info.hasAudio || Math.abs(info.duration - plan.totalDuration) > Math.max(0.25, clips.length / plan.fps)) {
-    throw new Error('Incomplete export');
+    const clipInputs = clips.map(c => {
+      const stillDur = c.durationSec && c.durationSec > 0 ? c.durationSec : c.info.duration;
+      return c.info.isImage
+        ? { file: c.file, extraBeforeInput: ['-loop', '1', '-t', String(stillDur)] }
+        : c.file;
+    });
+    const audioInputs = audioTracks.map(track => track.file);
+
+    await ffmpeg(s, [...clipInputs, ...audioInputs], [
+      '-filter_complex', plan.filters.join(';'),
+      '-map', plan.videoMap,
+      '-map', plan.audioMap,
+      '-map_metadata', '-1',
+      '-t', String(plan.totalDuration),
+      '-r', String(plan.fps),
+      '-c:v', 'libx264',
+      '-preset', config.stitchPreset || 'medium',
+      '-crf', '18',
+      '-threads', config.threads,
+      '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac',
+      '-b:a', '192k',
+      '-ar', '48000',
+      '-ac', '2',
+      '-movflags', '+faststart',
+      file,
+    ]);
+    info = await probe(s, file);
+    if (!info.width || !info.hasAudio || Math.abs(info.duration - plan.totalDuration) > Math.max(0.25, clips.length / plan.fps)) {
+      throw new Error('Incomplete export');
+    }
   }
   const cover = join(dir, 'cover.jpg');
   await ffmpeg(s, [file], ['-frames:v', '1', '-threads', config.threads, cover]);
