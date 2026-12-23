@@ -8,7 +8,8 @@ import { Hono } from 'hono';
 import type { CloudEnv } from '../../auth/session.ts';
 import type { Storage } from '../../storage/index.ts';
 import { amr as createAmr, digest, type Amr } from '../../auth/amr.ts';
-import { dispatch, inspectDue, type Services } from './orders.ts';
+import { dispatch, inspectDue, recoverStaleEditorHandoffs, type Services } from './orders.ts';
+import { guardApiRequests } from '../../../request-guard.ts';
 import { buildCloudVideoBody, orderKey, planSteps, type Plan } from './plan.ts';
 import { advance, type Transport } from './queue.ts';
 
@@ -1870,5 +1871,30 @@ describe('OPEND-8361 generation recovery', () => {
     }
     assert.equal(hydratedBodies[0].prompt, 'Golden lighthouse beam sweeping over misty cliffs.\ncinematic lighting');
     assert.deepEqual(hydratedBodies[1].parameters, { text: 'Golden lighthouse beam sweeping over misty cliffs.' });
+  });
+
+  it('recovers stale unclaimed media:% editor handoffs and permits empty-body POST /generation/jobs/:id/cancel', async () => {
+    let executedSql = '';
+    const mockDb = {
+      async query(sql: string) {
+        executedSql = sql;
+        return { rowCount: 2, rows: [] };
+      },
+    } as unknown as Pool;
+    const recovered = await recoverStaleEditorHandoffs(mockDb);
+    assert.equal(recovered, 2);
+    assert.match(executedSql, /j\.status\s*=\s*'queued'/i);
+    assert.match(executedSql, /o\.task_id\s+LIKE\s+'media:%'/i);
+    assert.match(executedSql, /SET\s+status\s*=\s*'queued',\s*task_id\s*=\s*NULL/i);
+
+    const app = new Hono();
+    app.use('/api/opentv/*', guardApiRequests(true, ['https://app.test']));
+    app.post('/api/opentv/generation/jobs/:id/cancel', c => c.json({ ok: true, id: c.req.param('id') }));
+    const res = await app.request('https://app.test/api/opentv/generation/jobs/job-123/cancel', {
+      method: 'POST',
+      headers: { Origin: 'https://app.test' },
+    });
+    assert.equal(res.status, 200, 'empty-body POST /generation/jobs/:id/cancel must not fail with 415');
+    assert.deepEqual(await res.json(), { ok: true, id: 'job-123' });
   });
 });

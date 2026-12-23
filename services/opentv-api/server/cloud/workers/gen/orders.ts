@@ -1098,7 +1098,7 @@ async function dispatchEditorStitch(
   const mediaTaskId = `media:${jobId}`;
   await transaction(db, async cx => {
     await cx.query(
-      `UPDATE tv_video_orders SET status='running', task_id=$2, inspect_at=now()+interval '10 minutes'
+      `UPDATE tv_video_orders SET status='running', task_id=$2, inspect_at=now()+interval '3 minutes'
        WHERE idempotency_key=$1`,
       [order.idempotency_key, mediaTaskId],
     );
@@ -1260,6 +1260,24 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
 
   const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality);
   return typeof delay === 'number' ? delay : undefined;
+}
+
+export async function recoverStaleEditorHandoffs(db: Pool): Promise<number> {
+  // If tv-worker-media restarted or lost a queued stitch ticket after dispatchEditorStitch
+  // handed it off (o.status='running', o.task_id LIKE 'media:%', j.status='queued'), reset
+  // the order lease once inspect_at expires so reconcile()'s advance() re-dispatches cleanly.
+  const res = await db.query(
+    `UPDATE tv_video_orders o
+     SET status = 'queued', task_id = NULL, inspect_at = now()
+     FROM tv_jobs j
+     WHERE o.workspace_id = j.workspace_id
+       AND o.job_id = j.job_id
+       AND j.status = 'queued'
+       AND o.status = 'running'
+       AND o.task_id LIKE 'media:%'
+       AND o.inspect_at <= now()`,
+  );
+  return res.rowCount ?? 0;
 }
 
 export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOnly = false) {
