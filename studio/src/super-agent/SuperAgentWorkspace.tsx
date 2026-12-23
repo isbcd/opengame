@@ -63,7 +63,7 @@ import {
 } from '../motion/superAgentHandoff';
 import {
   buildAutoSendTurnPayload,
-  buildHandoffDraftSeed, landingCommit, type LandingEntry,
+  buildHandoffDraftSeed, landingCommit, silentLandingRestore, type LandingEntry,
   resolveExternalPendingSubmission,
   type QueuedAutoSendHandoff,
   type SuperAgentDraftSeed,
@@ -1897,7 +1897,7 @@ export function SuperAgentWorkspace({
         initialArtifact: payload.initialArtifact,
       }).catch(() => { /* composer still holds draft + attachments */ });
     }
-
+    if (landingCommit in payload || silentLandingRestore in payload) return;
     if (!payload.gameBriefRequestId && (payload.prompt.trim() || payload.mode || mergedAttachments.length > 0 || payload.initialArtifact)) {
       showToast(t('Loaded into Super Agent'), 'info', 'feedback');
     }

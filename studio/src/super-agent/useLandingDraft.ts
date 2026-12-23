@@ -5,6 +5,7 @@ import { currentGameUrl } from '../gameHostBoundary/chrome';
 import { holdSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+import { silentLandingRestore } from './optimisticHandoff';
 import { peekLandingHomeHandoffId, sameHostedAccountIdentity, type HostedAccountIdentity } from './landingHomeHandoff';
 
 export type LandingEditor = {
@@ -89,7 +90,8 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
   const restore = useCallback((saved: StoredDraft) => {
     current.current = saved;
     const { prompt, attachments, requestId, mode, contextTags, hiddenInstructions } = saved.payload;
-    holdSuperAgentHandoff({ prompt, attachments, requestId, mode, contextTags, hiddenInstructions, autoSend: false, newChat: true });
+    const entry = { prompt, attachments, requestId, mode, contextTags, hiddenInstructions, autoSend: false, newChat: true, [silentLandingRestore]: true };
+    holdSuperAgentHandoff(entry);
     latest.current.applyPendingHandoff();
   }, []);
 

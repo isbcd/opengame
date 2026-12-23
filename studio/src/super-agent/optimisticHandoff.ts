@@ -42,6 +42,7 @@ export type QueuedAutoSendHandoff = {
 
 // Only in-memory homepage entries carry a commit check. Never serialize it with a turn.
 export const landingCommit = Symbol('landing prefill');
+export const silentLandingRestore = Symbol('silent landing restore');
 export type LandingEntry = SuperAgentHandoffPayload & { [landingCommit]?: (occupied: boolean) => boolean };
 
 export type SuperAgentDraftSeed = {
