@@ -6,7 +6,7 @@ import {
 import { updateAccountSwitch, type AccountSwitchAction } from '../../shared/account-switch.ts';
 import { redirectWithAccountSwitch, renderAuthPopupCallbackResponse, serializeScriptJson } from './browser-handoff.ts';
 import { isPublicPricingTargetPath, normalizePricingTicket } from './pricing-ticket.ts';
-import { LOCALIZED_PRICING_PREFIXES } from '../../shared/pricing-locales.ts';
+import { canonicalPricingHref, LOCALIZED_PRICING_PREFIXES } from '../../shared/pricing-locales.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
 import { Hono, type Context } from 'hono';
@@ -158,7 +158,7 @@ function resolveGuestPricingRedirectUrl(targetPath: string, config: AppConfig): 
     const baseUrl = new URL(baseSource);
     const pathname = parsedTarget.pathname === '/plans' ? '/pricing' : parsedTarget.pathname;
     const dest = new URL(`${pathname}${parsedTarget.search}`, baseUrl.origin);
-    return isSafeOpenDesignHandoffUrl(dest.toString(), config) ? dest.toString() : null;
+    return isSafeOpenDesignHandoffUrl(dest.href, config) ? canonicalPricingHref(dest) : null;
   } catch {
     return null;
   }
@@ -245,7 +245,7 @@ function resolveFallbackUpgradeRedirectUrl(targetPath: string, config: AppConfig
         ? `${basePrefix}${pathname}`
         : pathname;
     const dest = new URL(`${resolvedPathname}${parsedTarget.search}`, baseUrl.origin);
-    return isSafeOpenDesignHandoffUrl(dest.toString(), config) ? dest.toString() : null;
+    return isSafeOpenDesignHandoffUrl(dest.href, config) ? canonicalPricingHref(dest) : null;
   } catch {
     return null;
   }
