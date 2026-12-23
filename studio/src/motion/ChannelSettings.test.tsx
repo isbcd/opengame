@@ -396,7 +396,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
 
     expect(container.textContent).toContain('PAIR-1111');
     expect(container.textContent).toContain('PAIR-2222');
-    expect(container.textContent).toContain('send it to this bot in DM');
+    expect(container.textContent).toContain('send it to this bot in DM or @mention it in a group');
 
     // Approve first pairing
     const firstRow = container.querySelectorAll('.om-channel-pairing-row')[0]!;
@@ -1170,7 +1170,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     expect(savedCard!.textContent).toContain('App Secret');
     expect(savedCard!.textContent).not.toContain('appSecret');
 
-    // Open Feishu editor -> Region switcher uses non-colliding 服务区域 (never 框选) and dynamically switches Feishu/Lark console link.
+    // Open Feishu editor -> Region switcher uses non-colliding 服务区域 (never 框选), shows quiet visibility tooltip, and dynamically switches Feishu/Lark console link.
     const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]');
     await act(async () => {
       (feishuCard!.querySelector('button') as HTMLButtonElement).click();
@@ -1179,6 +1179,14 @@ describe('ChannelSettings pure-cloud channel management', () => {
     const editor = container.querySelector('.om-channel-editor')!;
     expect(editor.querySelector('[role="radiogroup"]')?.getAttribute('aria-label')).toBe('服务区域');
     expect(editor.textContent).not.toContain('框选');
+    const visibilityTrigger = editor.querySelector<HTMLButtonElement>('.om-channel-quick-connect .om-channel-info-trigger');
+    expect(visibilityTrigger?.textContent).toContain('仅本人可见');
+    act(() => visibilityTrigger!.focus());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('飞书开放平台');
+    act(() => visibilityTrigger!.blur());
 
     // Expand manual bot section -> defaults to Feishu console URL
     const manualToggle = editor.querySelector<HTMLButtonElement>('.om-channel-disclosure-toggle')!;
@@ -1210,7 +1218,8 @@ describe('ChannelSettings pure-cloud channel management', () => {
       pairingsBtn!.click();
     });
     await flushMicrotasks();
-    expect(savedCard!.textContent).toContain('私聊此机器人');
+    expect(savedCard!.textContent).toContain('私聊或在群里 @此机器人');
+    expect(savedCard!.querySelector('.om-channel-pairings-drawer .om-channel-info-trigger')?.textContent).toContain('同事搜不到？');
     expect(savedCard!.textContent).toContain('批准');
     expect(savedCard!.textContent).not.toContain('确认执行');
     expect(savedCard!.textContent).toContain('协作者');

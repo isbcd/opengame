@@ -626,7 +626,6 @@
     "Invite the bot to your server with the generated link, then send your pairing code to the bot in DM.": "使用生成的邀请链接将机器人加入服务器，再把配对码私聊发给此机器人。",
     "Click Create Slack App above to create a ready-to-use Socket Mode app.": "点击上方「一键创建 Slack 应用」，自动创建配好权限的应用。",
     "Paste both tokens below, save, then send your pairing code to this bot in DM.": "在下方粘贴两个令牌并保存，再把配对码私聊发给此机器人。",
-    "Auto-create a personal bot, no console setup": "自动创建个人机器人，无需配置后台",
     "Connect with Feishu": "一键连接飞书",
     "Connect with Lark": "一键连接 Lark",
     "Scan QR or open above to confirm…": "手机扫码，或点上方按钮打开确认…",
@@ -647,7 +646,6 @@
     "Group: @Bot to reply": "群聊：@机器人 回复",
     "Group: replies to all messages": "群聊：回复全部消息",
     "Pairings & invites": "配对与邀请",
-    "Share an invite code — teammates send it to this bot in DM to join.": "把邀请码发给伙伴，让 TA 私聊此机器人发送即可加入。",
     "New invite code": "生成邀请码",
     "Confirm remove": "确认移除",
     "Disconnect and remove this bot?": "确认移除并断开此机器人？",
@@ -655,7 +653,13 @@
     "Approved": "已通过",
     "Rejected": "已拒绝",
     "Used": "已使用",
-    "Expired": "已过期"
+    "Expired": "已过期",
+    "Auto-create a personal bot": "自动创建个人机器人",
+    "Visible to you only": "仅本人可见",
+    "Teammates can't find it?": "同事搜不到？",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "一键创建的机器人默认仅你本人可见。如需同事搜到或群内共用，在飞书开放平台「版本管理与发布」扩大可用范围并发布新版本即可。",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "一键创建的机器人默认仅你本人可见。如需同事搜到或群内共用，在 Lark 开放平台「版本管理与发布」扩大可用范围并发布新版本即可。",
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "把邀请码发给伙伴，私聊或在群里 @此机器人发送即可加入。"
   },
   "ja": {
     "Channels": "チャネル",
@@ -1284,7 +1288,6 @@
     "Invite the bot to your server with the generated link, then send your pairing code to the bot in DM.": "生成された招待リンクでボットをサーバーに追加し、DM でボットにペアリングコードを送信します。",
     "Click Create Slack App above to create a ready-to-use Socket Mode app.": "上の「Slack アプリを作成」から設定済みの Socket Mode アプリを作成します。",
     "Paste both tokens below, save, then send your pairing code to this bot in DM.": "下に2つのトークンを貼り付けて保存し、このボットに DM でペアリングコードを送信します。",
-    "Auto-create a personal bot, no console setup": "個人ボットを自動作成（コンソール設定不要）",
     "Connect with Feishu": "Feishu に接続",
     "Connect with Lark": "Lark に接続",
     "Scan QR or open above to confirm…": "QR コードを読み取るか、上のボタンから開いて承認してください…",
@@ -1305,7 +1308,6 @@
     "Group: @Bot to reply": "グループ：@Bot で返信",
     "Group: replies to all messages": "グループ：全メッセージに返信",
     "Pairings & invites": "ペアリングと招待",
-    "Share an invite code — teammates send it to this bot in DM to join.": "招待コードをメンバーに共有し、このボットへ DM で送ってもらうと参加できます。",
     "New invite code": "招待コードを作成",
     "Confirm remove": "削除を確定",
     "Disconnect and remove this bot?": "このボットの接続を解除して削除しますか？",
@@ -1313,7 +1315,13 @@
     "Approved": "承認済み",
     "Rejected": "拒否済み",
     "Used": "使用済み",
-    "Expired": "期限切れ"
+    "Expired": "期限切れ",
+    "Auto-create a personal bot": "個人ボットを自動作成",
+    "Visible to you only": "自分のみに表示",
+    "Teammates can't find it?": "メンバーに見つからない？",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "自動作成されたボットは初期設定で自分のみ利用できます。チームで共有するには、Feishu コンソールで利用範囲を広げて新バージョンを公開してください。",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "自動作成されたボットは初期設定で自分のみ利用できます。チームで共有するには、Lark コンソールで利用範囲を広げて新バージョンを公開してください。",
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "招待コードを共有し、このボットへ DM またはグループで @メンションして送信すると参加できます。"
   },
   "ko": {
     "Channels": "채널",
@@ -1942,7 +1950,6 @@
     "Invite the bot to your server with the generated link, then send your pairing code to the bot in DM.": "생성된 링크로 봇을 서버에 초대한 뒤, 봇에게 DM으로 페어링 코드를 보내세요.",
     "Click Create Slack App above to create a ready-to-use Socket Mode app.": "위의 Slack 앱 만들기를 눌러 Socket Mode 앱을 바로 생성하세요.",
     "Paste both tokens below, save, then send your pairing code to this bot in DM.": "아래에 두 토큰을 붙여넣고 저장한 뒤, 이 봇에게 DM으로 페어링 코드를 보내세요.",
-    "Auto-create a personal bot, no console setup": "개인 봇 자동 생성, 콘솔 설정 불필요",
     "Connect with Feishu": "Feishu 연결",
     "Connect with Lark": "Lark 연결",
     "Scan QR or open above to confirm…": "QR 코드를 스캔하거나 위 버튼으로 열어 승인하세요…",
@@ -1963,7 +1970,6 @@
     "Group: @Bot to reply": "그룹: @Bot 멘션 시 응답",
     "Group: replies to all messages": "그룹: 모든 메시지에 응답",
     "Pairings & invites": "페어링 및 초대",
-    "Share an invite code — teammates send it to this bot in DM to join.": "초대 코드를 팀원에게 공유하세요. 팀원이 이 봇에게 DM으로 보내면 바로 참여됩니다.",
     "New invite code": "초대 코드 생성",
     "Confirm remove": "삭제 확인",
     "Disconnect and remove this bot?": "이 봇의 연결을 끊고 삭제할까요?",
@@ -1971,7 +1977,13 @@
     "Approved": "승인됨",
     "Rejected": "거절됨",
     "Used": "사용됨",
-    "Expired": "만료됨"
+    "Expired": "만료됨",
+    "Auto-create a personal bot": "개인 봇 자동 생성",
+    "Visible to you only": "나만 사용 가능",
+    "Teammates can't find it?": "팀원이 못 찾나요?",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "자동 생성된 봇은 기본적으로 본인에게만 표시됩니다. 팀원과 함께 쓰려면 Feishu 콘솔에서 사용 범위를 넓히고 새 버전을 게시하세요.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "자동 생성된 봇은 기본적으로 본인에게만 표시됩니다. 팀원과 함께 쓰려면 Lark 콘솔에서 사용 범위를 넓히고 새 버전을 게시하세요.",
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "초대 코드를 공유하세요. 팀원이 이 봇에게 DM하거나 그룹에서 @멘션해 보내면 바로 참여됩니다."
   },
   "de": {
     "Channels": "Kanäle",
@@ -2600,7 +2612,6 @@
     "Invite the bot to your server with the generated link, then send your pairing code to the bot in DM.": "Laden Sie den Bot über den generierten Link auf Ihren Server ein und senden Sie ihm den Kopplungscode per DM.",
     "Click Create Slack App above to create a ready-to-use Socket Mode app.": "Klicken Sie oben auf „Slack-App erstellen“, um eine vorkonfigurierte Socket-Mode-App anzulegen.",
     "Paste both tokens below, save, then send your pairing code to this bot in DM.": "Fügen Sie beide Tokens unten ein, speichern Sie und senden Sie diesem Bot den Kopplungscode per DM.",
-    "Auto-create a personal bot, no console setup": "Persönlichen Bot automatisch erstellen – ohne Konsolen-Setup",
     "Connect with Feishu": "Mit Feishu verbinden",
     "Connect with Lark": "Mit Lark verbinden",
     "Scan QR or open above to confirm…": "QR-Code scannen oder oben öffnen und bestätigen…",
@@ -2621,7 +2632,6 @@
     "Group: @Bot to reply": "Gruppe: @Bot für Antwort",
     "Group: replies to all messages": "Gruppe: antwortet auf alle Nachrichten",
     "Pairings & invites": "Kopplungen & Einladungen",
-    "Share an invite code — teammates send it to this bot in DM to join.": "Teilen Sie einen Einladungscode – Teammitglieder senden ihn per DM an diesen Bot.",
     "New invite code": "Neuer Einladungscode",
     "Confirm remove": "Entfernen bestätigen",
     "Disconnect and remove this bot?": "Diesen Bot trennen und entfernen?",
@@ -2629,7 +2639,13 @@
     "Approved": "Genehmigt",
     "Rejected": "Abgelehnt",
     "Used": "Verwendet",
-    "Expired": "Abgelaufen"
+    "Expired": "Abgelaufen",
+    "Auto-create a personal bot": "Persönlichen Bot automatisch erstellen",
+    "Visible to you only": "Nur für Sie sichtbar",
+    "Teammates can't find it?": "Team findet ihn nicht?",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "Automatisch erstellte Bots sind standardmäßig nur für Sie sichtbar. Erweitern Sie die Verfügbarkeit in der Feishu-Konsole und veröffentlichen Sie eine neue Version, um ihn mit dem Team zu teilen.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "Automatisch erstellte Bots sind standardmäßig nur für Sie sichtbar. Erweitern Sie die Verfügbarkeit in der Lark-Konsole und veröffentlichen Sie eine neue Version, um ihn mit dem Team zu teilen.",
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Teilen Sie einen Einladungscode – Teammitglieder senden ihn per DM an diesen Bot oder @erwähnen ihn in einer Gruppe."
   },
   "fr": {
     "Channels": "Canaux",
@@ -3258,7 +3274,6 @@
     "Invite the bot to your server with the generated link, then send your pairing code to the bot in DM.": "Invitez le bot sur votre serveur avec le lien généré, puis envoyez-lui votre code d'association par DM.",
     "Click Create Slack App above to create a ready-to-use Socket Mode app.": "Cliquez sur « Créer une appli Slack » ci-dessus pour créer une appli Socket Mode prête à l'emploi.",
     "Paste both tokens below, save, then send your pairing code to this bot in DM.": "Collez les deux jetons ci-dessous, enregistrez, puis envoyez votre code d'association à ce bot par DM.",
-    "Auto-create a personal bot, no console setup": "Créez automatiquement un bot personnel, sans configuration manuelle",
     "Connect with Feishu": "Connecter Feishu",
     "Connect with Lark": "Connecter Lark",
     "Scan QR or open above to confirm…": "Scannez le QR code ou ouvrez le lien ci-dessus pour confirmer…",
@@ -3279,7 +3294,6 @@
     "Group: @Bot to reply": "Groupe : @Bot pour répondre",
     "Group: replies to all messages": "Groupe : répond à tous les messages",
     "Pairings & invites": "Associations et invitations",
-    "Share an invite code — teammates send it to this bot in DM to join.": "Partagez un code d'invitation : vos collègues l'envoient à ce bot par DM pour rejoindre.",
     "New invite code": "Nouveau code d'invitation",
     "Confirm remove": "Confirmer la suppression",
     "Disconnect and remove this bot?": "Déconnecter et supprimer ce bot ?",
@@ -3287,7 +3301,13 @@
     "Approved": "Approuvé",
     "Rejected": "Refusé",
     "Used": "Utilisé",
-    "Expired": "Expiré"
+    "Expired": "Expiré",
+    "Auto-create a personal bot": "Créer automatiquement un bot personnel",
+    "Visible to you only": "Visible par vous seul",
+    "Teammates can't find it?": "Introuvable pour vos collègues ?",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "Les bots créés automatiquement ne sont visibles que par vous par défaut. Pour les partager avec votre équipe, élargissez la disponibilité et publiez une nouvelle version dans la console Feishu.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "Les bots créés automatiquement ne sont visibles que par vous par défaut. Pour les partager avec votre équipe, élargissez la disponibilité et publiez une nouvelle version dans la console Lark.",
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Partagez un code d'invitation : vos collègues l'envoient à ce bot par DM ou le @mentionnent dans un groupe."
   },
   "ru": {
     "Channels": "Каналы",
@@ -3916,7 +3936,6 @@
     "Invite the bot to your server with the generated link, then send your pairing code to the bot in DM.": "Пригласите бота на сервер по созданной ссылке и отправьте ему код привязки в личные сообщения.",
     "Click Create Slack App above to create a ready-to-use Socket Mode app.": "Нажмите «Создать приложение Slack» выше, чтобы создать готовое приложение с Socket Mode.",
     "Paste both tokens below, save, then send your pairing code to this bot in DM.": "Вставьте оба токена ниже, сохраните и отправьте код привязки этому боту в личные сообщения.",
-    "Auto-create a personal bot, no console setup": "Автоматическое создание личного бота без настройки в консоли",
     "Connect with Feishu": "Подключить Feishu",
     "Connect with Lark": "Подключить Lark",
     "Scan QR or open above to confirm…": "Отсканируйте QR-код или откройте ссылку выше для подтверждения…",
@@ -3937,7 +3956,6 @@
     "Group: @Bot to reply": "Группа: ответ по @Bot",
     "Group: replies to all messages": "Группа: отвечает на все сообщения",
     "Pairings & invites": "Привязки и приглашения",
-    "Share an invite code — teammates send it to this bot in DM to join.": "Отправьте код приглашения коллегам — они перешлют его этому боту в личные сообщения.",
     "New invite code": "Новый код приглашения",
     "Confirm remove": "Подтвердить удаление",
     "Disconnect and remove this bot?": "Отключить и удалить этого бота?",
@@ -3945,7 +3963,13 @@
     "Approved": "Одобрено",
     "Rejected": "Отклонено",
     "Used": "Использован",
-    "Expired": "Истёк"
+    "Expired": "Истёк",
+    "Auto-create a personal bot": "Автоматически создать личного бота",
+    "Visible to you only": "Видно только вам",
+    "Teammates can't find it?": "Коллеги не находят бота?",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "Автоматически созданный бот по умолчанию виден только вам. Чтобы открыть доступ коллегам, расширьте область видимости и опубликуйте новую версию в консоли Feishu.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "Автоматически созданный бот по умолчанию виден только вам. Чтобы открыть доступ коллегам, расширьте область видимости и опубликуйте новую версию в консоли Lark.",
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Отправьте код приглашения коллегам — они пришлют его этому боту в ЛС или через @упоминание в группе."
   },
   "es": {
     "Channels": "Canales",
@@ -4574,7 +4598,6 @@
     "Invite the bot to your server with the generated link, then send your pairing code to the bot in DM.": "Invita al bot a tu servidor con el enlace generado y envíale tu código de vinculación por DM.",
     "Click Create Slack App above to create a ready-to-use Socket Mode app.": "Haz clic en «Crear app de Slack» arriba para crear una app con Socket Mode lista para usar.",
     "Paste both tokens below, save, then send your pairing code to this bot in DM.": "Pega ambos tokens abajo, guarda y envía tu código de vinculación a este bot por DM.",
-    "Auto-create a personal bot, no console setup": "Crea un bot personal automáticamente, sin configurar la consola",
     "Connect with Feishu": "Conectar con Feishu",
     "Connect with Lark": "Conectar con Lark",
     "Scan QR or open above to confirm…": "Escanea el código QR o ábrelo arriba para confirmar…",
@@ -4595,7 +4618,6 @@
     "Group: @Bot to reply": "Grupo: @Bot para responder",
     "Group: replies to all messages": "Grupo: responde a todos los mensajes",
     "Pairings & invites": "Vinculaciones e invitaciones",
-    "Share an invite code — teammates send it to this bot in DM to join.": "Comparte un código de invitación: tus compañeros lo envían a este bot por DM para unirse.",
     "New invite code": "Nuevo código",
     "Confirm remove": "Confirmar eliminación",
     "Disconnect and remove this bot?": "¿Desconectar y eliminar este bot?",
@@ -4603,7 +4625,13 @@
     "Approved": "Aprobado",
     "Rejected": "Rechazado",
     "Used": "Usado",
-    "Expired": "Expirado"
+    "Expired": "Expirado",
+    "Auto-create a personal bot": "Crea un bot personal automáticamente",
+    "Visible to you only": "Visible solo para ti",
+    "Teammates can't find it?": "¿Tus compañeros no lo ven?",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "Los bots creados automáticamente solo son visibles para ti por defecto. Para compartirlos con tu equipo, amplía la disponibilidad y publica una nueva versión en la consola de Feishu.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "Los bots creados automáticamente solo son visibles para ti por defecto. Para compartirlos con tu equipo, amplía la disponibilidad y publica una nueva versión en la consola de Lark.",
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Comparte un código de invitación: tus compañeros lo envían a este bot por DM o lo @mencionan en un grupo."
   },
   "pt-BR": {
     "Channels": "Canais",
@@ -5232,7 +5260,6 @@
     "Invite the bot to your server with the generated link, then send your pairing code to the bot in DM.": "Convide o bot para o servidor com o link gerado e envie o código de pareamento para ele por DM.",
     "Click Create Slack App above to create a ready-to-use Socket Mode app.": "Clique em Criar app do Slack acima para criar um app Socket Mode pronto para uso.",
     "Paste both tokens below, save, then send your pairing code to this bot in DM.": "Cole os dois tokens abaixo, salve e envie o código de pareamento para este bot por DM.",
-    "Auto-create a personal bot, no console setup": "Crie um bot pessoal automaticamente, sem configurar o console",
     "Connect with Feishu": "Conectar com Feishu",
     "Connect with Lark": "Conectar com Lark",
     "Scan QR or open above to confirm…": "Escaneie o QR code ou abra acima para confirmar…",
@@ -5253,7 +5280,6 @@
     "Group: @Bot to reply": "Grupo: @Bot para responder",
     "Group: replies to all messages": "Grupo: responde todas as mensagens",
     "Pairings & invites": "Pareamentos e convites",
-    "Share an invite code — teammates send it to this bot in DM to join.": "Envie um código de convite: seus colegas mandam para este bot por DM para entrar.",
     "New invite code": "Novo código de convite",
     "Confirm remove": "Confirmar remoção",
     "Disconnect and remove this bot?": "Desconectar e remover este bot?",
@@ -5261,7 +5287,13 @@
     "Approved": "Aprovado",
     "Rejected": "Rejeitado",
     "Used": "Usado",
-    "Expired": "Expirado"
+    "Expired": "Expirado",
+    "Auto-create a personal bot": "Crie um bot pessoal automaticamente",
+    "Visible to you only": "Visível só para você",
+    "Teammates can't find it?": "Colegas não encontram?",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "Bots criados automaticamente ficam visíveis só para você por padrão. Para compartilhar com a equipe, amplie a disponibilidade e publique uma nova versão no Console Feishu.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "Bots criados automaticamente ficam visíveis só para você por padrão. Para compartilhar com a equipe, amplie a disponibilidade e publique uma nova versão no Console Lark.",
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Envie um código de convite: seus colegas mandam para este bot por DM ou o @mencionam em um grupo."
   },
   "it": {
     "Channels": "Canali",
@@ -5890,7 +5922,6 @@
     "Invite the bot to your server with the generated link, then send your pairing code to the bot in DM.": "Invita il bot nel server con il link generato e inviagli il codice di abbinamento via DM.",
     "Click Create Slack App above to create a ready-to-use Socket Mode app.": "Fai clic su Crea app Slack sopra per creare un'app Socket Mode pronta all'uso.",
     "Paste both tokens below, save, then send your pairing code to this bot in DM.": "Incolla entrambi i token sotto, salva e invia il codice di abbinamento a questo bot via DM.",
-    "Auto-create a personal bot, no console setup": "Crea automaticamente un bot personale, senza configurare la console",
     "Connect with Feishu": "Connetti con Feishu",
     "Connect with Lark": "Connetti con Lark",
     "Scan QR or open above to confirm…": "Scansiona il codice QR o apri sopra per confermare…",
@@ -5911,7 +5942,6 @@
     "Group: @Bot to reply": "Gruppo: @Bot per rispondere",
     "Group: replies to all messages": "Gruppo: risponde a tutti i messaggi",
     "Pairings & invites": "Abbinamenti e inviti",
-    "Share an invite code — teammates send it to this bot in DM to join.": "Condividi un codice invito: i colleghi lo inviano a questo bot via DM per unirsi.",
     "New invite code": "Nuovo codice invito",
     "Confirm remove": "Conferma rimozione",
     "Disconnect and remove this bot?": "Disconnettere e rimuovere questo bot?",
@@ -5919,7 +5949,13 @@
     "Approved": "Approvato",
     "Rejected": "Rifiutato",
     "Used": "Usato",
-    "Expired": "Scaduto"
+    "Expired": "Scaduto",
+    "Auto-create a personal bot": "Crea automaticamente un bot personale",
+    "Visible to you only": "Visibile solo a te",
+    "Teammates can't find it?": "I colleghi non lo trovano?",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "I bot creati automaticamente sono visibili solo a te per impostazione predefinita. Per condividerli con il team, amplia la disponibilità e pubblica una nuova versione nella Console Feishu.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "I bot creati automaticamente sono visibili solo a te per impostazione predefinita. Per condividerli con il team, amplia la disponibilità e pubblica una nuova versione nella Console Lark.",
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Condividi un codice invito: i colleghi lo inviano a questo bot via DM o lo @menzionano in un gruppo."
   },
   "tr": {
     "Channels": "Kanallar",
@@ -6548,7 +6584,6 @@
     "Invite the bot to your server with the generated link, then send your pairing code to the bot in DM.": "Oluşturulan bağlantıyla botu sunucunuza davet edin, ardından eşleştirme kodunu bota DM ile gönderin.",
     "Click Create Slack App above to create a ready-to-use Socket Mode app.": "Hazır bir Socket Mode uygulaması oluşturmak için yukarıdaki Slack Uygulaması Oluştur düğmesine tıklayın.",
     "Paste both tokens below, save, then send your pairing code to this bot in DM.": "Her iki belirteci aşağıya yapıştırıp kaydedin, ardından eşleştirme kodunu bu bota DM ile gönderin.",
-    "Auto-create a personal bot, no console setup": "Konsol ayarı olmadan kişisel botu otomatik oluşturun",
     "Connect with Feishu": "Feishu ile bağlan",
     "Connect with Lark": "Lark ile bağlan",
     "Scan QR or open above to confirm…": "QR kodu tarayın veya onaylamak için yukarıdan açın…",
@@ -6569,7 +6604,6 @@
     "Group: @Bot to reply": "Grup: yanıt için @Bot",
     "Group: replies to all messages": "Grup: tüm mesajları yanıtlar",
     "Pairings & invites": "Eşleştirmeler ve davetler",
-    "Share an invite code — teammates send it to this bot in DM to join.": "Davet kodunu paylaşın — ekip arkadaşlarınız katılmak için kodu bu bota DM ile gönderir.",
     "New invite code": "Yeni davet kodu",
     "Confirm remove": "Kaldırmayı onayla",
     "Disconnect and remove this bot?": "Bu botun bağlantısı kesilip kaldırılsın mı?",
@@ -6577,6 +6611,12 @@
     "Approved": "Onaylandı",
     "Rejected": "Reddedildi",
     "Used": "Kullanıldı",
-    "Expired": "Süresi doldu"
+    "Expired": "Süresi doldu",
+    "Auto-create a personal bot": "Kişisel botu otomatik oluştur",
+    "Visible to you only": "Yalnızca size görünür",
+    "Teammates can't find it?": "Ekibiniz bulamıyor mu?",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "Otomatik oluşturulan botlar varsayılan olarak yalnızca size görünür. Ekiple paylaşmak için Feishu Konsolunda erişim kapsamını genişletip yeni bir sürüm yayınlayın.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "Otomatik oluşturulan botlar varsayılan olarak yalnızca size görünür. Ekiple paylaşmak için Lark Konsolunda erişim kapsamını genişletip yeni bir sürüm yayınlayın.",
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Davet kodunu paylaşın — ekip arkadaşlarınız bu bota DM ile gönderebilir veya grupta @bahsedebilir."
   }
 }
