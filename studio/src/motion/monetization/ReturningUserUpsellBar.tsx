@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { AccountSummary } from '../../../../shared/provider-directory';
 import { normalizeStudio } from '../../../../tracking/v2/contract.ts';
 import { useI18n } from '../../i18n/I18n';
 import { safeLocalStorage } from '../../utils/safeStorage';
 import { useAccountSummary } from '../AccountSettings';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../swrCache';
+import { resolveAccountStorageKey } from './highArpuUpsell';
 import { InlineUpgradeStrip, resolveUpsellAudience } from './InlineUpgradeStrip';
 
 const DISMISSED_AT_KEY_PREFIX = 'opendesign.e22-returning-upsell.dismissed-at.v1:';
@@ -16,13 +16,6 @@ subscribePrivateStorageInvalidation(() => {
   dismissedAtMemory.clear();
   for (const listener of listeners) listener();
 });
-
-function returningAccountKey(account: AccountSummary | null | undefined): string {
-  if (!account || account.state !== 'signed-in') return 'anonymous';
-  const appUserId = (account as AccountSummary & { appUserId?: string | null }).appUserId?.trim();
-  const raw = appUserId || account.user?.email?.trim().toLowerCase() || account.user?.name?.trim().toLowerCase();
-  return raw || 'signed-in';
-}
 
 function readDismissedAt(accountKey: string): number | null {
   const inMemory = dismissedAtMemory.get(accountKey);
@@ -85,12 +78,16 @@ export function ReturningUserUpsellBar({
 }) {
   const { t } = useI18n();
   const { account } = useAccountSummary({ eager: false });
-  const accountKey = returningAccountKey(account);
+  const accountKey = resolveAccountStorageKey(account);
   const storageEpoch = getPrivateStorageEpoch();
-  const [inCooldown, setInCooldown] = useState(() => isReturningUpsellInCooldown(accountKey));
+  const [cooldown, setCooldown] = useState(() => ({
+    accountKey,
+    inCooldown: isReturningUpsellInCooldown(accountKey),
+  }));
+  const [dismissedAccountKey, setDismissedAccountKey] = useState<string | null>(null);
 
   useEffect(() => {
-    const sync = () => setInCooldown(isReturningUpsellInCooldown(accountKey));
+    const sync = () => setCooldown({ accountKey, inCooldown: isReturningUpsellInCooldown(accountKey) });
     sync();
     listeners.add(sync);
     return () => {
@@ -98,8 +95,12 @@ export function ReturningUserUpsellBar({
     };
   }, [accountKey]);
 
+  const inCooldown = cooldown.accountKey === accountKey
+    ? cooldown.inCooldown
+    : isReturningUpsellInCooldown(accountKey);
+
   const audience = resolveUpsellAudience(account, { allowGuest: false });
-  if (audience !== 'free' || historyCount < 2 || inCooldown) return null;
+  if (audience !== 'free' || historyCount < 2 || inCooldown || dismissedAccountKey === accountKey) return null;
 
   const cleanStudio = studioId.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '_') || 'super_agent';
   const placementId = `cloud_web__returning__${cleanStudio}__all__e22_soft_upsell`;
@@ -111,6 +112,7 @@ export function ReturningUserUpsellBar({
       compact
       dismissible
       onDismiss={() => {
+        setDismissedAccountKey(accountKey);
         if (isCurrentPrivateStorageEpoch(storageEpoch)) {
           writeDismissedAt(accountKey);
         }

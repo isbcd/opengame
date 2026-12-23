@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import type { AccountSummary } from '../../../../shared/provider-directory';
 import type { CreativePage } from '../exploreTracking';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
@@ -16,7 +15,7 @@ import { reportEntitlementGateClick, reportEntitlementGateView } from '../pageTr
 import { isTrackingV2Protocol, trackV2ElementClicked, trackV2ElementViewedWithEntryId } from '../trackingV2';
 import { resolveTieredUpsellAudience, type UpgradeTargetTier } from './InlineUpgradeStrip';
 import { openBalanceGate } from './monetizationGateBus';
-import { resolveMonthlyToAnnualPlan } from './highArpuUpsell';
+import { resolveAccountStorageKey, resolveMonthlyToAnnualPlan } from './highArpuUpsell';
 import './wave2Upsell.css';
 
 const DISMISSED_KEY_PREFIX = 'opengame.first-export-upsell.dismissed.v1:';
@@ -34,13 +33,6 @@ subscribePrivateStorageInvalidation(() => {
   activeUpsellSlotByAccount.clear();
   for (const listener of dismissalListeners) listener();
 });
-
-function accountDismissalKey(account?: AccountSummary | null): string {
-  if (!account || account.state !== 'signed-in') return 'anonymous';
-  const appUserId = (account as AccountSummary & { appUserId?: string | null }).appUserId?.trim();
-  const raw = appUserId || account.user?.email?.trim().toLowerCase() || account.user?.name?.trim().toLowerCase();
-  return raw || 'signed-in';
-}
 
 function readDismissed(accountKey: string): boolean {
   if (dismissedAccountsInMemory.has(accountKey)) return true;
@@ -187,7 +179,7 @@ export function FirstExportUpsellBar({
   const { t } = useI18n();
   const campaign = useBlackFridayActive();
   const { account } = useAccountSummary({ eager: false });
-  const accountKey = accountDismissalKey(account);
+  const accountKey = resolveAccountStorageKey(account);
   const storageEpoch = getPrivateStorageEpoch();
   const [slotId] = useState(() => `e15-slot-${++nextUpsellSlotSeq}`);
   const [slotAllowed, setSlotAllowed] = useState(false);

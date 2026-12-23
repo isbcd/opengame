@@ -21,12 +21,11 @@ function templateUsageSeedEnabled(search = typeof location === 'undefined' ? '' 
   }
 }
 
-/** Deterministic cold-start base count in [160, 1680]; identical across page reloads for the same templateId. */
-export function templateSeedUsageCount(templateId: string, heatWeight = 0.35): number {
+/** Deterministic cold-start base count in [160, 1680]; derived from templateId only so every surface shows the same count. */
+export function templateSeedUsageCount(templateId: string): number {
   const normalizedId = templateId.trim() || 'template';
   const jitter = (hashTemplateKey(normalizedId) % 1000) / 1000;
-  const clampedHeat = Math.max(0, Math.min(1, Number.isFinite(heatWeight) ? heatWeight : 0.35));
-  return Math.round(160 + 1520 * (0.3 * clampedHeat + 0.7 * jitter));
+  return Math.round(160 + 1520 * jitter);
 }
 
 const listeners = new Set<() => void>();
@@ -88,10 +87,10 @@ function subscribe(listener: () => void): () => void {
 /** Total displayed usage count: deterministic cold-start seed (unless `?templates=real`) + real persisted increments. */
 export function getTemplateUsageCount(
   templateId: string,
-  options?: { heatWeight?: number; search?: string },
+  options?: { search?: string },
 ): number {
   const seed = templateUsageSeedEnabled(options?.search)
-    ? templateSeedUsageCount(templateId, options?.heatWeight)
+    ? templateSeedUsageCount(templateId)
     : 0;
   const delta = readIncrements()[templateId] ?? 0;
   return seed + delta;
@@ -108,9 +107,9 @@ export function recordTemplateUsage(templateId: string): number {
 }
 
 /** Reactive React hook returning the live displayed usage count for a template card. */
-export function useTemplateUsageCount(templateId: string, heatWeight = 0.35): number {
+export function useTemplateUsageCount(templateId: string): number {
   const increments = useSyncExternalStore(subscribe, readIncrements, readIncrements);
-  const seed = templateUsageSeedEnabled() ? templateSeedUsageCount(templateId, heatWeight) : 0;
+  const seed = templateUsageSeedEnabled() ? templateSeedUsageCount(templateId) : 0;
   return seed + (increments[templateId] ?? 0);
 }
 

@@ -11,6 +11,8 @@ import { MediaGenerator } from '../MediaGenerator';
 import { MediaModelPopover } from '../MediaModelPopover';
 import { usePlayerStore } from '../../player/store/playerStore';
 import { TemplateUsageBadge } from '../TemplateUsageBadge';
+import { PRIVATE_SCOPE_STORAGE_KEY } from '../privateAccountStorage';
+import { safeLocalStorage } from '../../utils/safeStorage';
 import {
   getTemplateUsageCount,
   recordTemplateUsage,
@@ -562,6 +564,25 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       }
     });
 
+    it('shares E21 dismissal across mounted keep-alive instances', async () => {
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <div>
+              <GenerationWaitUpsellBar jobs={[runningJob]} studioId="motion" pageName="creative_studio" />
+              <GenerationWaitUpsellBar jobs={[runningJob]} studioId="motion" pageName="creative_studio" />
+            </div>
+          </I18nProvider>,
+        );
+      });
+      const bars = host.querySelectorAll('[data-testid="e21-wait-upsell-bar"]');
+      expect(bars).toHaveLength(2);
+      const dismiss = bars[0]!.querySelector<HTMLButtonElement>('button[aria-label]');
+      expect(dismiss).not.toBeNull();
+      await act(async () => { dismiss!.click(); });
+      expect(host.querySelectorAll('[data-testid="e21-wait-upsell-bar"]')).toHaveLength(0);
+    });
+
     it('renders E21 inside the Motion MediaGenerator dialog for active jobs and suppresses it when concurrency queue banner is active', async () => {
       const activeJobs: GenerationJob[] = [runningJob];
       const fetchMock = vi.fn(async (input: string | URL) => {
@@ -645,15 +666,16 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
 
   describe('E22 · Template usage cold-start + persistent +1 + returning Free/Go soft upsell', () => {
     it('produces deterministic seed in [160, 1680], respects ?templates=real, and persists +1 across remount', async () => {
-      const seedA = templateSeedUsageCount('plants-vs-zombies', 0.5);
-      const seedB = templateSeedUsageCount('plants-vs-zombies', 0.5);
+      const seedA = templateSeedUsageCount('plants-vs-zombies');
+      const seedB = templateSeedUsageCount('plants-vs-zombies');
       expect(seedA).toBe(seedB);
       expect(seedA).toBeGreaterThanOrEqual(160);
       expect(seedA).toBeLessThanOrEqual(1680);
+      expect(getTemplateUsageCount('plants-vs-zombies', { search: '' })).toBe(seedA);
       expect(getTemplateUsageCount('plants-vs-zombies', { search: '?templates=real' })).toBe(0);
 
       await act(async () => {
-        root.render(<I18nProvider initialLocale="zh-CN"><TemplateUsageBadge templateId="plants-vs-zombies" heatWeight={0.5} /></I18nProvider>);
+        root.render(<I18nProvider initialLocale="zh-CN"><TemplateUsageBadge templateId="plants-vs-zombies" /></I18nProvider>);
       });
       const badge = host.querySelector('[data-testid="template-usage-count"]')!;
       const before = Number(badge.getAttribute('data-usage-count'));
@@ -671,7 +693,7 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       await act(async () => { root.unmount(); });
       root = createRoot(host);
       await act(async () => {
-        root.render(<I18nProvider initialLocale="zh-CN"><TemplateUsageBadge templateId="plants-vs-zombies" heatWeight={0.5} /></I18nProvider>);
+        root.render(<I18nProvider initialLocale="zh-CN"><TemplateUsageBadge templateId="plants-vs-zombies" /></I18nProvider>);
       });
       expect(Number(host.querySelector('[data-testid="template-usage-count"]')!.getAttribute('data-usage-count'))).toBe(seedA + 1);
     });
@@ -696,6 +718,66 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
       expect(host.querySelector('[data-testid="e22-returning-upsell-bar"]')).toBeNull();
       expect(isReturningUpsellInCooldown('user-wave2', Date.now() + 3 * 24 * 60 * 60 * 1000)).toBe(true);
       expect(isReturningUpsellInCooldown('user-wave2', Date.now() + RETURNING_UPSELL_COOLDOWN_MS + 1000)).toBe(false);
+    });
+
+    it('keys E22 storage by userId and re-evaluates cooldown when the account changes', async () => {
+      mocks.account = {
+        state: 'signed-in',
+        userId: 'acct-one',
+        plan: 'free',
+        billingUnavailable: false,
+        user: { email: 'shared@example.com' },
+      };
+      await act(async () => {
+        root.render(<I18nProvider initialLocale="en"><ReturningUserUpsellBar historyCount={3} studioId="super_agent" /></I18nProvider>);
+      });
+      const bar = host.querySelector('[data-testid="e22-returning-upsell-bar"]');
+      expect(bar).not.toBeNull();
+      await act(async () => {
+        bar!.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!.click();
+      });
+      expect(host.querySelector('[data-testid="e22-returning-upsell-bar"]')).toBeNull();
+      expect(isReturningUpsellInCooldown('acct-one')).toBe(true);
+      expect(isReturningUpsellInCooldown('shared@example.com')).toBe(false);
+
+      mocks.account = {
+        state: 'signed-in',
+        userId: 'acct-two',
+        plan: 'free',
+        billingUnavailable: false,
+        user: { email: 'shared@example.com' },
+      };
+      await act(async () => {
+        root.render(<I18nProvider initialLocale="en"><ReturningUserUpsellBar historyCount={3} studioId="super_agent" /></I18nProvider>);
+      });
+      expect(host.querySelector('[data-testid="e22-returning-upsell-bar"]')).not.toBeNull();
+    });
+
+    it('hides E22 locally without persisting when the private storage epoch has moved', async () => {
+      mocks.account = {
+        state: 'signed-in',
+        userId: 'acct-stale-epoch',
+        plan: 'free',
+        billingUnavailable: false,
+      };
+      await act(async () => {
+        root.render(<I18nProvider initialLocale="en"><ReturningUserUpsellBar historyCount={3} studioId="super_agent" /></I18nProvider>);
+      });
+      const bar = host.querySelector('[data-testid="e22-returning-upsell-bar"]');
+      expect(bar).not.toBeNull();
+      const storage = safeLocalStorage()!;
+      const previousScope = storage.getItem(PRIVATE_SCOPE_STORAGE_KEY);
+      storage.setItem(PRIVATE_SCOPE_STORAGE_KEY, 'moved-private-scope');
+      try {
+        await act(async () => {
+          bar!.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!.click();
+        });
+      } finally {
+        if (previousScope === null) storage.removeItem(PRIVATE_SCOPE_STORAGE_KEY);
+        else storage.setItem(PRIVATE_SCOPE_STORAGE_KEY, previousScope);
+      }
+      expect(host.querySelector('[data-testid="e22-returning-upsell-bar"]')).toBeNull();
+      expect(isReturningUpsellInCooldown('acct-stale-epoch')).toBe(false);
     });
   });
 

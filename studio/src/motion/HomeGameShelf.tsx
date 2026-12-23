@@ -562,7 +562,7 @@ export function HomeGameCard({
       </div>
       <div className="om-template-card-meta">
         <span className="om-template-card-meta-title" title={localizedGameTitle(game, locale)}>{localizedGameTitle(game, locale)}</span>
-        <TemplateUsageBadge templateId={game.id} heatWeight={game.badges?.includes('hot') ? 0.85 : 0.45} />
+        <TemplateUsageBadge templateId={game.id} />
       </div>
       <span className="om-home-game-play-cue" ref={playCue} aria-hidden="true">
         <RemixIcon name="gamepad-line" size={15} />

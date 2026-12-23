@@ -585,9 +585,9 @@ it('derives the ye_08 targetTier from the highest locked resolution (Max when 4K
         kind: 'choice',
         default: '1K',
         choices: [
+          { value: '4K', label: '4K' },
           { value: '1K', label: '1K' },
           { value: '2K', label: '2K' },
-          { value: '4K', label: '4K' },
         ],
       }],
     },

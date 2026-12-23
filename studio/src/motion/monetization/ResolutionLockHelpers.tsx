@@ -102,7 +102,16 @@ export function LockedResolutionYearEndHint({
   const { t } = useI18n();
   if (!campaign || (field.key !== 'resolution' && field.key !== 'size') || !onLockedResolutionClick) return null;
   const lockedResolutions = options.filter(option => typeof option.value === 'string' && Boolean(isLockedResolution?.(option.value)));
-  const highestLocked = lockedResolutions[lockedResolutions.length - 1];
+  const resolutionRank = (option: { value: string | number | boolean }): number => {
+    const value = typeof option.value === 'string' ? option.value : '';
+    const tier = value ? lockedResolutionTier?.(value) : undefined;
+    const tierRank = tier === 'Max' ? 2 : tier === 'Pro' ? 1 : 0;
+    return tierRank * 1000 + (parseResolutionScore(value) ?? 0);
+  };
+  const highestLocked = lockedResolutions.reduce<typeof lockedResolutions[number] | undefined>(
+    (best, option) => (!best || resolutionRank(option) > resolutionRank(best) ? option : best),
+    undefined,
+  );
   if (!highestLocked || typeof highestLocked.value !== 'string') return null;
   const lockedLabels = [...new Set(lockedResolutions.map(option => formatResolutionLabel(option.label)))];
   const highestTierLabel = lockedResolutionTier?.(highestLocked.value);

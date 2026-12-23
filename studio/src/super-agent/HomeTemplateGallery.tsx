@@ -297,7 +297,7 @@ function PromptCard({ active, item, kind, position, onNavigate }: {
       </span>
       <span className="om-template-card-meta">
         <span className="om-template-card-meta-title" title={title}>{title}</span>
-        <TemplateUsageBadge templateId={item.id} heatWeight={0.55} />
+        <TemplateUsageBadge templateId={item.id} />
       </span>
     </Button>
   );

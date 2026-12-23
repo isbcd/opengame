@@ -217,7 +217,7 @@ export function HomeDesignCards({ active, items, onOpenProject, onPreview }: {
         </div>
         <div className="om-template-card-meta">
           <strong className="om-home-design-title om-template-card-meta-title" title={template.title}>{template.title}</strong>
-          <TemplateUsageBadge templateId={template.id} heatWeight={0.4} />
+          <TemplateUsageBadge templateId={template.id} />
         </div>
         {scene && <div className="om-motion-template-tags"><span className="om-badge">{t(scene.label)}</span></div>}
       </article>;

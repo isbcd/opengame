@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { GenerationJob } from '../../../../shared/gateway';
 import type { MonetizationModality } from '../../../../shared/product-identity';
 import { normalizeStudio } from '../../../../tracking/v2/contract.ts';
@@ -17,6 +17,8 @@ import { buildStudioPlacementId } from './composerModelGates';
 import { InlineUpgradeStrip, resolveTieredUpsellAudience, type UpgradeTargetTier } from './InlineUpgradeStrip';
 
 const SESSION_DISMISSED_KEY = 'opendesign.e21-wait-upsell.dismissed.v1';
+const waitDismissedListeners = new Set<() => void>();
+let waitDismissedInMemory = false;
 
 const WAIT_COPY_BY_TIER: Record<UpgradeTargetTier, { title: string; cta: string }> = {
   plus: {
@@ -34,6 +36,7 @@ const WAIT_COPY_BY_TIER: Record<UpgradeTargetTier, { title: string; cta: string 
 };
 
 function readWaitDismissed(): boolean {
+  if (waitDismissedInMemory) return true;
   try {
     return safeSessionStorage()?.getItem(SESSION_DISMISSED_KEY) === '1';
   } catch {
@@ -43,14 +46,17 @@ function readWaitDismissed(): boolean {
 }
 
 function writeWaitDismissed(): void {
+  waitDismissedInMemory = true;
   try {
     safeSessionStorage()?.setItem(SESSION_DISMISSED_KEY, '1');
   } catch {
     // fail-open: keep in-memory dismissal when sessionStorage is restricted.
   }
+  for (const listener of waitDismissedListeners) listener();
 }
 
 export function resetGenerationWaitUpsellDismissal(): void {
+  waitDismissedInMemory = false;
   try {
     safeSessionStorage()?.removeItem(SESSION_DISMISSED_KEY);
   } catch {
@@ -82,6 +88,15 @@ export function GenerationWaitUpsellBar({
   const { t } = useI18n();
   const { account } = useAccountSummary({ eager: false });
   const [dismissed, setDismissed] = useState(readWaitDismissed);
+
+  useEffect(() => {
+    const sync = () => setDismissed(readWaitDismissed());
+    sync();
+    waitDismissedListeners.add(sync);
+    return () => {
+      waitDismissedListeners.delete(sync);
+    };
+  }, []);
 
   const effectiveJobs = useMemo(
     () => (jobs ? jobs : job ? [job] : []),
@@ -120,8 +135,8 @@ export function GenerationWaitUpsellBar({
       compact
       dismissible
       onDismiss={() => {
-        writeWaitDismissed();
         setDismissed(true);
+        writeWaitDismissed();
       }}
       audience={offer.audience}
       requiredPlan={offer.targetTier}
