@@ -1,5 +1,7 @@
 {
   "zh-CN": {
+    "The preview changed. Open the original composition and export again.": "预览已切换。请打开原合成后重新导出。",
+    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "当前账号是 {account}。此项目或任务仍在原工作区。请切回原账号和工作区继续，或重新开始。",
     "Not saved to Assets": "未存入素材库",
     "Saved to Assets": "已存入素材库",
     "Too large to save to Assets": "文件过大，无法存入素材库",
@@ -11,6 +13,8 @@
     "Could not save to Assets. Please try again.": "存入素材库失败，请重试。"
   },
   "ja": {
+    "The preview changed. Open the original composition and export again.": "プレビューが変わりました。元のコンポジションを開いて、もう一度書き出してください。",
+    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "現在のアカウントは {account} です。このプロジェクトまたはタスクは元のワークスペースにあります。元のアカウントとワークスペースに戻って続けるか、最初からやり直してください。",
     "Not saved to Assets": "アセットに未保存",
     "Saved to Assets": "アセットに保存済み",
     "Too large to save to Assets": "サイズが大きすぎてアセットに保存できません",
@@ -22,6 +26,8 @@
     "Could not save to Assets. Please try again.": "アセットに保存できませんでした。もう一度お試しください。"
   },
   "ko": {
+    "The preview changed. Open the original composition and export again.": "미리보기가 변경되었습니다. 원래 컴포지션을 열고 다시 내보내세요.",
+    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "현재 계정은 {account}입니다. 이 프로젝트 또는 작업은 원래 워크스페이스에 있습니다. 원래 계정과 워크스페이스로 돌아가 계속하거나 처음부터 다시 시작하세요.",
     "Not saved to Assets": "에셋에 저장되지 않음",
     "Saved to Assets": "에셋에 저장됨",
     "Too large to save to Assets": "파일이 너무 커서 에셋에 저장할 수 없음",
@@ -33,6 +39,8 @@
     "Could not save to Assets. Please try again.": "에셋에 저장하지 못했습니다. 다시 시도하세요."
   },
   "de": {
+    "The preview changed. Open the original composition and export again.": "Die Vorschau hat sich geändert. Öffne die ursprüngliche Komposition und exportiere sie erneut.",
+    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "Du bist als {account} angemeldet. Dieses Projekt oder diese Aufgabe ist noch im ursprünglichen Arbeitsbereich. Wechsle zum ursprünglichen Konto und Arbeitsbereich zurück, um fortzufahren, oder beginne von vorn.",
     "Not saved to Assets": "Nicht in Assets gespeichert",
     "Saved to Assets": "In Assets gespeichert",
     "Too large to save to Assets": "Zu groß zum Speichern in Assets",
@@ -44,6 +52,8 @@
     "Could not save to Assets. Please try again.": "Speichern in Assets fehlgeschlagen. Bitte erneut versuchen."
   },
   "fr": {
+    "The preview changed. Open the original composition and export again.": "L’aperçu a changé. Ouvrez la composition d’origine et relancez l’exportation.",
+    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "Le compte actif est {account}. Ce projet ou cette tâche se trouve toujours dans l’espace de travail d’origine. Revenez au compte et à l’espace de travail d’origine pour continuer ou recommencez à zéro.",
     "Not saved to Assets": "Non enregistré dans les ressources",
     "Saved to Assets": "Enregistré dans les ressources",
     "Too large to save to Assets": "Trop volumineux pour les ressources",
@@ -55,6 +65,8 @@
     "Could not save to Assets. Please try again.": "Échec de l’enregistrement dans les ressources. Veuillez réessayer."
   },
   "ru": {
+    "The preview changed. Open the original composition and export again.": "Предпросмотр изменился. Откройте исходную композицию и повторите экспорт.",
+    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "Текущий аккаунт — {account}. Проект или задача остались в исходном рабочем пространстве. Чтобы продолжить, вернитесь в исходный аккаунт и рабочее пространство или начните заново.",
     "Not saved to Assets": "Не сохранено в ресурсах",
     "Saved to Assets": "Сохранено в ресурсах",
     "Too large to save to Assets": "Слишком большой файл для ресурсов",
@@ -66,6 +78,8 @@
     "Could not save to Assets. Please try again.": "Не удалось сохранить в ресурсах. Повторите попытку."
   },
   "es": {
+    "The preview changed. Open the original composition and export again.": "La vista previa ha cambiado. Abre la composición original y vuelve a exportarla.",
+    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "Tu cuenta actual es {account}. Este proyecto o tarea sigue en el espacio de trabajo original. Vuelve a la cuenta y al espacio de trabajo originales para continuar o empieza de nuevo.",
     "Not saved to Assets": "No guardado en Recursos",
     "Saved to Assets": "Guardado en Recursos",
     "Too large to save to Assets": "Demasiado grande para guardar en Recursos",
@@ -77,6 +91,8 @@
     "Could not save to Assets. Please try again.": "No se pudo guardar en Recursos. Inténtalo de nuevo."
   },
   "pt-BR": {
+    "The preview changed. Open the original composition and export again.": "A prévia mudou. Abra a composição original e exporte de novo.",
+    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "A conta atual é {account}. Este projeto ou tarefa continua no espaço de trabalho original. Volte à conta e ao espaço de trabalho originais para continuar ou recomece.",
     "Not saved to Assets": "Não salvo em Recursos",
     "Saved to Assets": "Salvo em Recursos",
     "Too large to save to Assets": "Grande demais para salvar em Recursos",
@@ -88,6 +104,8 @@
     "Could not save to Assets. Please try again.": "Não foi possível salvar em Recursos. Tente novamente."
   },
   "it": {
+    "The preview changed. Open the original composition and export again.": "L’anteprima è cambiata. Apri la composizione originale ed esportala di nuovo.",
+    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "L’account attivo è {account}. Il progetto o l’attività si trova ancora nello spazio di lavoro originale. Torna all’account e allo spazio di lavoro originali per continuare o ricomincia da capo.",
     "Not saved to Assets": "Non salvato in Risorse",
     "Saved to Assets": "Salvato in Risorse",
     "Too large to save to Assets": "Troppo grande per salvarlo in Risorse",
@@ -99,6 +117,8 @@
     "Could not save to Assets. Please try again.": "Impossibile salvare in Risorse. Riprova."
   },
   "tr": {
+    "The preview changed. Open the original composition and export again.": "Önizleme değişti. İlk kompozisyonu açıp yeniden dışa aktarın.",
+    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "Şu an {account} hesabıyla oturum açtınız. Bu proje veya görev hâlâ ilk çalışma alanında. Devam etmek için önceki hesabınıza ve çalışma alanınıza dönün ya da baştan başlayın.",
     "Not saved to Assets": "Varlıklara kaydedilmedi",
     "Saved to Assets": "Varlıklara kaydedildi",
     "Too large to save to Assets": "Varlıklara kaydetmek için çok büyük",

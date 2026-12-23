@@ -1,7 +1,5 @@
 {
   "zh-CN": {
-    "The preview changed. Open the original composition and export again.": "预览已切换。请打开原合成后重新导出。",
-    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "当前账号是 {account}。此项目或任务仍在原工作区。请切回原账号和工作区继续，或重新开始。",
     "Export completed": "导出已完成",
     "Cancelling…": "取消中…",
     "Result needs checking": "结果待核对",
@@ -30,8 +28,6 @@
     "Reload editor": "刷新编辑器"
   },
   "ja": {
-    "The preview changed. Open the original composition and export again.": "プレビューが変わりました。元のコンポジションを開いて、もう一度書き出してください。",
-    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "現在のアカウントは {account} です。このプロジェクトまたはタスクは元のワークスペースにあります。元のアカウントとワークスペースに戻って続けるか、最初からやり直してください。",
     "Export completed": "書き出し完了",
     "Cancelling…": "キャンセル中…",
     "Result needs checking": "結果の確認が必要です",
@@ -60,8 +56,6 @@
     "Reload editor": "エディターを再読み込み"
   },
   "ko": {
-    "The preview changed. Open the original composition and export again.": "미리보기가 변경되었습니다. 원래 컴포지션을 열고 다시 내보내세요.",
-    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "현재 계정은 {account}입니다. 이 프로젝트 또는 작업은 원래 워크스페이스에 있습니다. 원래 계정과 워크스페이스로 돌아가 계속하거나 처음부터 다시 시작하세요.",
     "Export completed": "내보내기 완료",
     "Cancelling…": "취소 중…",
     "Result needs checking": "결과 확인 필요",
@@ -90,8 +84,6 @@
     "Reload editor": "편집기 새로고침"
   },
   "de": {
-    "The preview changed. Open the original composition and export again.": "Die Vorschau hat sich geändert. Öffne die ursprüngliche Komposition und exportiere sie erneut.",
-    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "Du bist als {account} angemeldet. Dieses Projekt oder diese Aufgabe ist noch im ursprünglichen Arbeitsbereich. Wechsle zum ursprünglichen Konto und Arbeitsbereich zurück, um fortzufahren, oder beginne von vorn.",
     "Export completed": "Export abgeschlossen",
     "Cancelling…": "Wird abgebrochen…",
     "Result needs checking": "Ergebnis muss geprüft werden",
@@ -120,8 +112,6 @@
     "Reload editor": "Editor neu laden"
   },
   "fr": {
-    "The preview changed. Open the original composition and export again.": "L’aperçu a changé. Ouvrez la composition d’origine et relancez l’exportation.",
-    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "Le compte actif est {account}. Ce projet ou cette tâche se trouve toujours dans l’espace de travail d’origine. Revenez au compte et à l’espace de travail d’origine pour continuer ou recommencez à zéro.",
     "Export completed": "Export terminé",
     "Cancelling…": "Annulation en cours…",
     "Result needs checking": "Résultat à vérifier",
@@ -150,8 +140,6 @@
     "Reload editor": "Recharger l’éditeur"
   },
   "ru": {
-    "The preview changed. Open the original composition and export again.": "Предпросмотр изменился. Откройте исходную композицию и повторите экспорт.",
-    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "Текущий аккаунт — {account}. Проект или задача остались в исходном рабочем пространстве. Чтобы продолжить, вернитесь в исходный аккаунт и рабочее пространство или начните заново.",
     "Export completed": "Экспорт завершён",
     "Cancelling…": "Отмена…",
     "Result needs checking": "Результат требует проверки",
@@ -180,8 +168,6 @@
     "Reload editor": "Перезагрузить редактор"
   },
   "es": {
-    "The preview changed. Open the original composition and export again.": "La vista previa ha cambiado. Abre la composición original y vuelve a exportarla.",
-    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "Tu cuenta actual es {account}. Este proyecto o tarea sigue en el espacio de trabajo original. Vuelve a la cuenta y al espacio de trabajo originales para continuar o empieza de nuevo.",
     "Export completed": "Exportación completada",
     "Cancelling…": "Cancelando…",
     "Result needs checking": "Resultado pendiente de comprobar",
@@ -210,8 +196,6 @@
     "Reload editor": "Recargar editor"
   },
   "pt-BR": {
-    "The preview changed. Open the original composition and export again.": "A prévia mudou. Abra a composição original e exporte de novo.",
-    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "A conta atual é {account}. Este projeto ou tarefa continua no espaço de trabalho original. Volte à conta e ao espaço de trabalho originais para continuar ou recomece.",
     "Export completed": "Exportação concluída",
     "Cancelling…": "Cancelando…",
     "Result needs checking": "Resultado precisa ser verificado",
@@ -240,8 +224,6 @@
     "Reload editor": "Recarregar editor"
   },
   "it": {
-    "The preview changed. Open the original composition and export again.": "L’anteprima è cambiata. Apri la composizione originale ed esportala di nuovo.",
-    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "L’account attivo è {account}. Il progetto o l’attività si trova ancora nello spazio di lavoro originale. Torna all’account e allo spazio di lavoro originali per continuare o ricomincia da capo.",
     "Export completed": "Esportazione completata",
     "Cancelling…": "Annullamento…",
     "Result needs checking": "Risultato da verificare",
@@ -270,8 +252,6 @@
     "Reload editor": "Ricarica editor"
   },
   "tr": {
-    "The preview changed. Open the original composition and export again.": "Önizleme değişti. İlk kompozisyonu açıp yeniden dışa aktarın.",
-    "You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.": "Şu an {account} hesabıyla oturum açtınız. Bu proje veya görev hâlâ ilk çalışma alanında. Devam etmek için önceki hesabınıza ve çalışma alanınıza dönün ya da baştan başlayın.",
     "Export completed": "Dışa aktarma tamamlandı",
     "Cancelling…": "İptal ediliyor…",
     "Result needs checking": "Sonuç kontrol edilmeli",
