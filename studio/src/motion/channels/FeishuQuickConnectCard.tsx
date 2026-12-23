@@ -152,11 +152,17 @@ export function FeishuQuickConnectCard({
             schedulePoll(registrationId, retryDelay);
             return;
           }
-          setErrorMessage(err instanceof Error ? err.message : t('Could not check Feishu authorization status.'));
+          setErrorMessage(
+            err instanceof Error
+              ? err.message
+              : domain === 'lark'
+                ? t('Could not check Lark authorization status.')
+                : t('Could not check Feishu authorization status.'),
+          );
           setPhase('error');
         });
     }, Math.max(200, delaySec * 1000));
-  }, [stopPolling, t]);
+  }, [domain, stopPolling, t]);
 
   const handleStart = useCallback(async () => {
     stopPolling();
@@ -185,7 +191,13 @@ export function FeishuQuickConnectCard({
       schedulePoll(begun.registrationId, begun.intervalSeconds || 5);
     } catch (err: unknown) {
       if (!mountedRef.current || controller.signal.aborted) return;
-      setErrorMessage(err instanceof Error ? err.message : t('Could not start Feishu 1-click connect.'));
+      setErrorMessage(
+        err instanceof Error
+          ? err.message
+          : domain === 'lark'
+            ? t('Could not start Lark 1-click connect.')
+            : t('Could not start Feishu 1-click connect.'),
+      );
       setPhase('error');
     }
   }, [accessPolicy, allowWebDeploy, domain, groupRequireMention, schedulePoll, stopPolling, t]);
@@ -314,7 +326,7 @@ export function FeishuQuickConnectCard({
                 ? t('Authorization expired. Start again to get a fresh QR code.')
                 : phase === 'denied'
                   ? (errorMessage || t('Authorization was declined.'))
-                  : (errorMessage || t('Could not complete Feishu 1-click connect.'))}
+                  : (errorMessage || (isLark ? t('Could not complete Lark 1-click connect.') : t('Could not complete Feishu 1-click connect.')))}
             </p>
             <Button
               variant="plain"

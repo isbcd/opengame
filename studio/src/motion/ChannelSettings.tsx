@@ -475,7 +475,9 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
       setTestErrorMeta(null);
       toast.showToast(
         autoBoundOwner
-          ? t('Feishu connected and linked to your account')
+          ? (created.config.domain === 'lark'
+              ? t('Lark connected and linked to your account')
+              : t('Feishu connected and linked to your account'))
           : t('Channel saved'),
         'info',
       );

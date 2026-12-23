@@ -1153,7 +1153,7 @@
   cursor: pointer;
 }
 
-.om-channel-guide-tab:hover {
+.om-channel-guide-tab:not([data-active='true']):hover {
   background: color-mix(in srgb, var(--motion-text) 6%, transparent);
   color: var(--motion-text);
 }
