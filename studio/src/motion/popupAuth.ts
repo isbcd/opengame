@@ -19,6 +19,8 @@ export type AuthPopupOutcome =
 
 export interface OpenAuthPopupOptions {
   /** Cancel only this caller's attempt, without affecting a replacement popup. */
+  /** Reserve the window in the click, then navigate after the provider returns its authorization URL. */
+  readonly prepareUrl?: () => Promise<string>;
   readonly requireWindowSource?: boolean;
   readonly signal?: AbortSignal;
   /** Optional caller-supplied attempt correlation id (auto-generated when omitted). */
@@ -287,7 +289,7 @@ export function openAuthPopup(
 
   let opened: Window | null = null;
   try {
-    opened = window.open(targetUrl, `${POPUP_WINDOW_NAME_PREFIX}${attemptId}`, buildPopupFeatures());
+    opened = window.open(options.prepareUrl ? 'about:blank' : targetUrl, `${POPUP_WINDOW_NAME_PREFIX}${attemptId}`, buildPopupFeatures());
   } catch {
     opened = null;
   }
@@ -302,6 +304,11 @@ export function openAuthPopup(
   }
 
   popupRef = opened;
+  if (options.prepareUrl) {
+    void options.prepareUrl().then(destination => {
+      if (!settled && !opened.closed) opened.location.replace(destination);
+    }).catch(() => finish({ kind: 'error' }, true));
+  }
   try {
     opened.focus();
   } catch {
