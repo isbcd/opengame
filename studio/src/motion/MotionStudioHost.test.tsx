@@ -645,7 +645,7 @@ it.each(['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr']
   expect(container.querySelector<HTMLAnchorElement>(`a[href="${OPENDESIGN_GITHUB_REPOSITORY}"]`)?.target).toBe('_blank');
   expect(link.querySelector('img')?.getAttribute('src')).toBe(locale === 'zh-CN' ? feishuLogo : discordLogo);
   expect(link.getAttribute('aria-label')).toContain(channel);
-  expect(link.getAttribute('aria-label')).toContain('OpenMotion');
+  expect(link.getAttribute('aria-label')).toContain('OpenDesign');
   const appChrome = container.querySelector('.om-app-sidebar');
   expect(appChrome?.contains(link)).toBe(true);
   expect(appChrome?.contains(container.querySelector(`a[href="${OPENDESIGN_GITHUB_REPOSITORY}"]`))).toBe(true);

@@ -222,11 +222,13 @@ describe('Cloud Phase 1 feature gates', () => {
     ['/agent', 390, true],
     ['/agent/review-chat', 375, true],
     ['/agent/review-chat', 767, true],
+    ['/agent?mode=game', 390, true],
+    ['/agent?mode=motion', 390, true],
+    ['/agent?mode=game', 768, false],
     ['/agent', 768, false],
     ['/agent/review-chat', 1440, false],
     ['/explore', 390, false],
-    ['/agent?mode=motion', 390, false],
-  ] as const)('places Help beside navigation only on narrow Agent home and chat pages (%s, %d px)', async (path, width, inDrawer) => {
+  ] as const)('places Help beside navigation on narrow Studio/Agent pages (%s, %d px)', async (path, width, inDrawer) => {
     vi.stubGlobal('innerWidth', width);
     await mountApp(path);
     const floating = document.querySelector('[data-testid="floating-help-widget"]');

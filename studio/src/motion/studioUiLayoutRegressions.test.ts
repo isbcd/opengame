@@ -137,4 +137,21 @@ describe('Studio UI layout regressions', () => {
     expect(heroCss).toContain(':global(.om-app-shell:has(> [data-bf-top-banner="true"])) .hero');
     expect(heroCss).toContain('min-height: 390px;');
   });
+
+  it('prevents MCP manual configuration preview blocks from clipping URLs', () => {
+    const css = readStudioCss('./McpConnectionPage.css');
+    const rule = css.match(/^\.om-mcp-manual-code\[data-preview\]\s*\{([^}]*)\}/m)?.[1] ?? '';
+    expect(rule).toContain('overflow-x: auto;');
+    expect(rule).toContain('white-space: pre-wrap;');
+    expect(rule).toContain('overflow-wrap: anywhere;');
+    expect(rule).not.toMatch(/overflow:\s*hidden/);
+  });
+
+  it('balances promo modal headlines inside both default and Shadow DOM CMS bodies', () => {
+    const css = readStudioCss('./Magi2LaunchModal.module.css');
+    const headline = css.match(/^\.headline\s*\{([^}]*)\}/m)?.[1] ?? '';
+    expect(headline).toContain('text-wrap: balance;');
+    const tsx = readStudioCss('./Magi2LaunchModal.tsx');
+    expect(tsx).toContain('extraCss="h2{text-wrap:balance;}"');
+  });
 });
