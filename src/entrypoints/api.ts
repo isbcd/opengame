@@ -82,6 +82,7 @@ import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { HTTPException } from 'hono/http-exception';
 import { routePath } from 'hono/route';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { Redis } from 'ioredis';
@@ -3727,6 +3728,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
     }
     if (isCloudError(error)) {
       return c.json(error.toJSON(), error.status as ContentfulStatusCode);
+    }
+    if (error instanceof HTTPException && error.status >= 400 && error.status < 500) {
+      // Keep protocol headers, but discard metadata for the body we replace.
+      error.res?.headers.forEach((value, name) => {
+        if (['content-type', 'content-length', 'content-encoding', 'transfer-encoding', 'etag', 'digest'].includes(name)) return;
+        c.header(name, value, { append: name === 'set-cookie' });
+      });
+      return c.json({
+        code: 'INVALID_ARGUMENT',
+        error: error.status === 413 ? 'Payload too large' : 'Invalid request',
+      }, error.status);
     }
     lens.captureError(error, {
       feature: 'api',
