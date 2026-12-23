@@ -16,12 +16,12 @@ export function leavePrivatePageAfterMergedLogout(readChange: () => number) {
     const page = readWorkspacePage(search, hash, pathname);
     const path = studioPathname(pathname);
     // Public destinations can retain the last editor's project hash.
-    const editorProject = isEditorSpaPath(path, search, hash)
-      && (requestedProject(search, hash, pathname) || new URLSearchParams(search).get('session'));
+    const privateEditor = isEditorSpaPath(path, search, hash)
+      && (!page.templates || requestedProject(search, hash, pathname) !== null || new URLSearchParams(search).get('session'));
     const privateKit = page.brandKit && page.brandKit !== 'official' && page.brandKit !== 'new';
     // Public galleries and guest composers can hold unsent work. Only leave account-owned destinations.
     if (page.designScene === 'projects' || page.designProject || page.assets || page.scenarioRun
-      || page.superAgentChat || editorProject || privateKit) {
+      || page.superAgentChat || privateEditor || privateKit) {
       redirectAfterLogout();
     }
   });
