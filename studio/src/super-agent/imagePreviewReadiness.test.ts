@@ -42,8 +42,47 @@ describe('imagePreviewReadiness (OPEND-8621)', () => {
     expect(isUncommittedMidTurnPilotMedia(midTurnArtifact, true)).toBe(true);
     expect(isUncommittedMidTurnPilotMedia(midTurnArtifact, false)).toBe(false);
     expect(isUncommittedMidTurnPilotMedia({ ...midTurnArtifact, url: committedUrl, previewUrl: committedUrl }, true)).toBe(false);
-    expect(isUncommittedMidTurnPilotMedia({ ...midTurnArtifact, assetId: 'asset-1', versionId: 'ver-1' }, true)).toBe(false);
+    expect(isUncommittedMidTurnPilotMedia({ ...midTurnArtifact, assetId: 'asset-1', versionId: 'ver-1' }, true)).toBe(true);
     expect(isUncommittedMidTurnPilotMedia({ ...midTurnArtifact, id: 'asset:asset-1:ver-1', url: libUrl, previewUrl: libUrl }, true)).toBe(false);
+  });
+
+  it('treats a reused pilot-asset card with stale assetId/versionId and a mid-turn workspace URL as uncommitted', () => {
+    const midTurnUrl = '/cloud-api/super-agent/file-content?chatId=c1&rootKey=workspace%3Ac1&path=assets%2Fwitch.png&raw=1&v=mjob_new';
+    const committedUrl = '/cloud-api/super-agent/file-content?chatId=c1&rootKey=workspace%3Ac1&path=assets%2Fwitch.png&raw=1&v=rev-2';
+    const reusedPilotCard: SuperAgentArtifact = {
+      id: 'pilot-asset:c1:assets/witch.png',
+      kind: 'asset-image',
+      title: 'witch',
+      assetId: 'asset-1',
+      versionId: 'ver-1',
+      url: midTurnUrl,
+      previewUrl: midTurnUrl,
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    expect(isUncommittedMidTurnPilotMedia(reusedPilotCard, true)).toBe(true);
+    expect(isUncommittedMidTurnPilotMedia({ ...reusedPilotCard, url: committedUrl, previewUrl: committedUrl }, true)).toBe(false);
+    expect(isUncommittedMidTurnPilotMedia(reusedPilotCard, false)).toBe(false);
+  });
+
+  it('keeps archived library asset cards exempt even when previewUrl carries a paired pilot URL', () => {
+    const libUrl = assetMediaUrl('asset-1', 'ver-1');
+    const pairedPilotUrl = '/cloud-api/super-agent/file-content?chatId=c1&rootKey=workspace%3Ac1&path=assets%2Fwitch.png&raw=1&v=mjob_new';
+    const archivedLibraryCard: SuperAgentArtifact = {
+      id: 'asset:asset-1:ver-1',
+      kind: 'asset-image',
+      title: 'Witch Portrait',
+      assetId: 'asset-1',
+      versionId: 'ver-1',
+      url: libUrl,
+      previewUrl: pairedPilotUrl,
+      createdAt: 1,
+      updatedAt: 2,
+    };
+
+    expect(isUncommittedMidTurnPilotMedia(archivedLibraryCard, true)).toBe(false);
+    expect(isUncommittedMidTurnPilotMedia({ ...archivedLibraryCard, url: undefined }, true)).toBe(false);
   });
 
   it('prefers canonical library url over inherited pilot previewUrl in resolveViewerMediaUrl', () => {

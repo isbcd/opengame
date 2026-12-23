@@ -914,4 +914,53 @@ describe('SupportingAssetsSection component', () => {
     expect(completedImgs).toHaveLength(1);
     expect(completedImgs[0]?.getAttribute('src')).toBe(libraryUrl);
   });
+
+  it('keeps a reused pilot-asset card with stale assetId/versionId and a mid-turn URL in remote_ready instead of rendering stale bytes (OPEND-8621)', async () => {
+    const midTurnUrl = '/cloud-api/super-agent/file-content?chatId=chat-8621&rootKey=workspace%3Achat-8621&path=assets%2Fwitch_sparks.png&raw=1&v=mjob_new';
+    const job: SuperAgentLiveMediaJob = {
+      id: 'mjob_new',
+      modality: 'image',
+      capabilityId: 'text-to-image',
+      title: 'witch_sparks',
+      state: 'completed',
+      stage: 'completed',
+      artifactId: 'pilot-asset:chat-8621:assets/witch_sparks.png',
+      previewUrl: midTurnUrl,
+      startedAt: 1000,
+      updatedAt: 5000,
+      finishedAt: 5000,
+    };
+    const reusedArtifact: SuperAgentArtifact = {
+      id: 'pilot-asset:chat-8621:assets/witch_sparks.png',
+      kind: 'asset-image',
+      title: 'witch_sparks',
+      filePath: 'assets/witch_sparks.png',
+      assetId: 'stale-asset',
+      versionId: 'stale-version',
+      url: midTurnUrl,
+      previewUrl: midTurnUrl,
+      createdAt: 5000,
+      updatedAt: 5000,
+    };
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <LiveMediaShelf
+            jobs={[job]}
+            artifacts={[reusedArtifact]}
+            onOpenArtifactId={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    expect(container.querySelector('[data-live-stage="remote_ready"]')).not.toBeNull();
+    expect(container.querySelector('.om-sa-visual-card-img')).toBeNull();
+  });
 });

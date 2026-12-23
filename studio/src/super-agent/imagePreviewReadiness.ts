@@ -82,6 +82,12 @@ function isWorkspaceFileContentUrl(url?: string | null): boolean {
  * visual artifact has not yet been committed to Shelf or indexed into the workspace library.
  * Requesting its mid-turn URL returns 404 (for new files) or stale bytes (on overwrites)
  * (OPEND-6755, OPEND-8621).
+ *
+ * Workspace `file-content` URLs take precedence over any `assetId`/`versionId` on the card:
+ * when a later turn overwrites an existing `_outputs` file, `upsertChatArtifact` keeps the
+ * previous `assetId`/`versionId` on the reused `pilot-asset:` card while advancing its URL to
+ * the new mid-turn job key. Archived library `asset:` cards that carry `assetId`/`versionId`
+ * still bypass this check even if their `previewUrl` inherited a paired pilot URL.
  */
 export function isUncommittedMidTurnPilotMedia(
   artifact: Pick<SuperAgentArtifact, 'id' | 'kind' | 'url' | 'previewUrl' | 'assetId' | 'versionId'> | undefined,
@@ -89,9 +95,14 @@ export function isUncommittedMidTurnPilotMedia(
 ): boolean {
   if (!chatRunning || !artifact) return false;
   if (artifact.kind !== 'asset-image' && artifact.kind !== 'asset-video') return false;
+  const isPilotArtifact = artifact.id.startsWith('pilot-asset:');
+  const mediaUrl = artifact.url
+    || (isPilotArtifact || !(artifact.assetId && artifact.versionId) ? artifact.previewUrl : undefined);
+  if (isWorkspaceFileContentUrl(mediaUrl)) {
+    return !isCommittedPilotMediaUrl(mediaUrl);
+  }
   if (artifact.assetId && artifact.versionId) return false;
-  const mediaUrl = artifact.url || artifact.previewUrl;
-  const isPilotOutput = artifact.id.startsWith('pilot-asset:') || isWorkspaceFileContentUrl(mediaUrl);
+  const isPilotOutput = isPilotArtifact || isWorkspaceFileContentUrl(mediaUrl);
   if (!isPilotOutput) return false;
   if (!mediaUrl) return true;
   return !isCommittedPilotMediaUrl(mediaUrl);
