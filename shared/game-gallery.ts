@@ -1,6 +1,7 @@
 import { type GameCard, gameGenreLabels } from './game-contract.ts';
 import { gameBadge, gameGenreTag, gameTag, gameTagLabel, gameTags } from './game-tags.ts';
 import { rankSearchResults, type SearchDocumentInput } from './fuzzy-search.ts';
+import { partitionGameGalleryByDisplayPolicy } from './template-display-policy.ts';
 
 export const TOP_EARNING_TAG = 'TOP赚钱';
 
@@ -59,6 +60,16 @@ export function interleavePortrait(list: GameCard[]): GameCard[] {
     if (index % 2 === 1 && portrait.length) mixed.push(portrait.shift()!);
   });
   return [...mixed, ...portrait];
+}
+
+/**
+ * Default relevance ordering for game galleries: apply display-policy guardrails first,
+ * balance orientations strictly within the eligible tier, then append demoted cards at the tail
+ * so a demoted landscape card can never leap ahead of eligible portrait templates.
+ */
+export function orderGameGalleryDefault(list: readonly GameCard[], locale?: string | null): GameCard[] {
+  const { eligible, demoted } = partitionGameGalleryByDisplayPolicy(list, locale);
+  return [...interleavePortrait(eligible), ...demoted];
 }
 
 export type GameHeroCover = Pick<GameCard, 'id' | 'cover' | 'tags' | 'badges'>;
@@ -176,7 +187,7 @@ export function gameGalleryPage(games: GameCard[], params: URLSearchParams): Gam
   if (category !== 'mine') {
     if (sort === 'plays') ranked.sort((a, b) => b.plays - a.plays);
     else if (sort === 'newest') ranked.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    else if (!query) ranked = interleavePortrait(ranked);
+    else if (!query) ranked = orderGameGalleryDefault(ranked, locale);
   }
   const items = ranked.slice(offset, offset + limit).map(({ i18n, ...game }) => {
     const translation = i18n?.[locale];

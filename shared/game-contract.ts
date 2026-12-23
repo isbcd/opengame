@@ -427,28 +427,39 @@ export type GameComplianceAuditSummary = {
  * backed by upgraded full-bleed covers and hover preview clips instead of arbitrary A-Z folder names.
  */
 export const CURATED_TOP_EARNING_ORDER: readonly string[] = [
-  // Tier 1 (Top 1–30): First-fold viral blockbusters & 3D showcase hits
+  // Tier 1 (Top 1–30): Multi-dimensional conversion leaders & 3D showcase hits
   'catch-goose-3d',
   'plants-vs-zombies',
-  'archero-bow-legend',
-  'billiards-3d-pro',
   'screw-puzzle',
-  'fruit-slash-frenzy',
   'tile-stack',
+  'candy-match',
+  'backpack-hero',
   'dream-kitchen-chef',
+  'crowd-rush-3d',
+  'billiards-3d-pro',
+  'dungeon-escape-horde',
+  'breakout-siege-3d',
+  'archero-bow-legend',
+  'village-guard-td',
+  'gold-miner',
+  'block-blast',
+  '3d-mahjong',
   'watermelon-merge-3d',
+  'fruit-slash-frenzy',
+  'boba-tea-adventure',
+  'goods-sort-master',
+  'supermarket-tycoon',
+  'big-hero-squad',
+  'hoop-dunk-master',
+  'arrow-out-3d',
   'beach-soccer-pro',
   'haunted-dorm-clash',
-  'big-hero-squad',
-  'backpack-hero',
   'bear-dash-runner',
-  'arrow-out-3d',
-  'hoop-dunk-master',
-  '3d-mahjong',
   'zuma-marble-blast',
   'bus-queue-sort',
   'heroes-tactics-war',
-  'block-blast',
+
+  // Tier 2 (Top 31–65): High-recognition mini-game classics & second-fold hits
   'billiards-trick-shot',
   'monkey-mart-idle',
   'assault-duel-combat',
@@ -456,23 +467,15 @@ export const CURATED_TOP_EARNING_ORDER: readonly string[] = [
   'battle-cats-clash',
   'knit-yarn-unravel',
   'human-cannon-blast',
-  'dungeon-escape-horde',
   'apex-drift-3d',
-
-  // Tier 2 (Top 31–65): High-recognition mini-game classics & second-fold hits
   'save-the-dog',
-  'gold-miner',
-  'goods-sort-master',
   'doomsday-survivor',
-  'supermarket-tycoon',
   'sand-tetris',
-  'crowd-rush-3d',
   'water-sort-puzzle',
   'zombie-siege-3d',
   'cut-the-rope-mini',
   'rope-untangle-3d',
   'knife-throw-frenzy',
-  'candy-match',
   'dino-island-3d',
   'jump-jump-3d',
   'life-restart-sim',
@@ -492,13 +495,12 @@ export const CURATED_TOP_EARNING_ORDER: readonly string[] = [
   'flappy-pixel-bird',
   'catch-piggy',
   'happy-glass-draw',
+
+  // Tier 3 (Top 66–100): Polished 3D action, cozy tycoons, & evergreen puzzle/board staples
   'battle-cars-arena',
   'my-burger-bistro',
   'magic-tower-rpg',
-
-  // Tier 3 (Top 66–100): Polished 3D action, cozy tycoons, & evergreen puzzle/board staples
   'gomoku-ai-pro',
-  'breakout-siege-3d',
   'button-cut-200',
   'kitty-snack-shop',
   'hanzi-meme',
@@ -514,7 +516,6 @@ export const CURATED_TOP_EARNING_ORDER: readonly string[] = [
   'ludo-aero-chess',
   'blade-clash-arena',
   'lipstick-pin-hit',
-  'boba-tea-adventure',
   'merge-tower-defense',
   'fire-water-duo',
   'tower-stack-3d',
@@ -531,7 +532,6 @@ export const CURATED_TOP_EARNING_ORDER: readonly string[] = [
   'daily-drift-3d',
   'ball-laser-bounce',
   'imperial-palace-merge',
-  'one-stroke-dots',
 ];
 
 const curatedOrderIndex = new Map(CURATED_TOP_EARNING_ORDER.map((id, index) => [id, index]));
