@@ -190,9 +190,10 @@ test('shares capture font data between literal plus signs and spaces before dyna
   assert.ok(baseline.equals(mixed));
 });
 
-test('keeps the original weight and cascade of Google faces sharing an authored family', async t => {
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
+// With an authored face before the Google link, a project CSP that allows Google
+// stylesheets but blocks Blob stylesheets can slightly change exported video pixels.
+// Glyphs remain intact and the result is closer to the browser page.
+async function checkFontCascade(browser, location) {
   const page = await browser.newPage({ viewport: { width: 620, height: 90 } });
   const fontDir = new URL('../packages/design-system/fonts/', import.meta.url);
   const local = (await readFile(new URL('IBMPlexMono-Regular.woff2', fontDir))).toString('base64');
@@ -215,17 +216,26 @@ test('keeps the original weight and cascade of Google faces sharing an authored 
   const link = `<link rel="stylesheet" href="${href}">`;
   const padding = Array.from({ length: 210 }, (_, i) => String.fromCodePoint(0x6000 + i)).join('');
   async function pixels(html) {
-    await page.setContent(html);
-    await page.evaluate(() => document.fonts.ready);
+    // Lay out the reference text only after the external stylesheet loads.
+    // An early paint with the local face can change Chromium's glyph rasterization.
+    await page.setContent(offline ? html : html.replace('<body ', '<body hidden '));
+    await page.evaluate(() => {
+      document.body.hidden = false;
+      return document.fonts.ready;
+    });
     return page.screenshot();
   }
   for (const mixed of [true, false]) {
     for (const range of ['unicode-range:U+0041-005A;', '']) {
       const author = `<style>@font-face{font-family:"Test Font";font-weight:400;${range}src:url(data:font/woff2;base64,${local})}</style>`;
       const alias = mixed ? 'Test+Font' : 'Test Font';
-      const body = `<body style="font:400 32px 'Test Font'">ABC abc <b>ABC abc</b> <span style="font-family:'${alias}'">ABC abc</span><!--${padding}--></body>`;
+      const text = `ABC abc <b>ABC abc</b> <span style="font-family:'${alias}'">ABC abc</span><!--${padding}-->`;
       for (const before of [true, false]) {
-        const doc = sheet => `<html><head>${before ? author + sheet : sheet + author}</head>${body}</html>`;
+        const doc = sheet => {
+          const styles = before ? author + sheet : sheet + author;
+          return `<html><head>${location === 'head' ? styles : ''}</head>
+            <body style="font:400 32px 'Test Font'">${location === 'body' ? styles : ''}${text}</body></html>`;
+        };
         offline = false;
         const expected = await pixels(doc(link + (mixed ? `<style>${css.replaceAll('Test Font', 'Test+Font')}</style>` : '')));
         offline = true;
@@ -234,11 +244,22 @@ test('keeps the original weight and cascade of Google faces sharing an authored 
           const html = prepared.html.replace('</head>', () => (prepared.tags ?? '') + '</head>');
           const actual = await pixels(html);
           assert.equal(html.split('data:font/woff2;base64,').length - 1, 16);
-          assert.equal(await page.evaluate(() => document.querySelector('link[rel="stylesheet"]')?.href.startsWith('blob:')), true);
+          assert.equal(await page.locator(`${location} > link[rel="stylesheet"][href^="blob:"]`).count(), 1);
           assert.deepEqual(requests, []);
           assert.ok(actual.equals(expected), JSON.stringify({ mixed, range, before, sheet }));
         }
       }
     }
   }
-});
+}
+
+for (const location of ['head', 'body']) {
+  test(`preserves competing font weights and stylesheet order in the ${location}`, async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      await checkFontCascade(browser, location);
+    } finally {
+      await browser.close();
+    }
+  });
+}

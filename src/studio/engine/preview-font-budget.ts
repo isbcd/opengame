@@ -23,6 +23,10 @@ const WOFF2_USER_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleW
 const STYLESHEET_LINK = 'link[rel~="stylesheet"][href]:not([disabled])';
 const GOOGLE_IMPORT = /@import\s+(?:url\(\s*)?['"]?(https:\/\/fonts\.googleapis\.com\/css2?\?[^'"\s)]+)['"]?\s*\)?\s*(?:screen|all)?\s*;/gi;
 
+function googleFamily(family: string) {
+  return resolveAliasDisplayName(family.toLowerCase()) ?? family.replaceAll('+', ' ');
+}
+
 function stylesheetUrls(html: string, capture: boolean) {
   const document = parseHTMLContent(html);
   // Hyperframes requests a small text= subset until the encoded alphabet exceeds 1,700 bytes.
@@ -42,7 +46,8 @@ function stylesheetUrls(html: string, capture: boolean) {
     if (!href.startsWith('https://fonts.googleapis.com/css')) return;
     for (const value of new URL(href).searchParams.getAll('family')) {
       for (const entry of value.split('|')) {
-        const name = entry.split(':')[0].trim().toLowerCase();
+        const family = entry.split(':')[0].trim();
+        const name = (capture ? googleFamily(family) : family).toLowerCase();
         if (!authored.has(name)) authored.set(name, new Set());
         authored.get(name)!.add(href);
       }
@@ -61,21 +66,20 @@ function stylesheetUrls(html: string, capture: boolean) {
     for (const family of resolveFontFamilyDeclarationFamilies(declaration, properties)) {
       const name = family.toLowerCase();
       if (GENERIC_FAMILIES.has(name) || name.startsWith('var(')) continue;
+      const google = googleFamily(family);
+      const canonical = google.toLowerCase();
+      const links = authored.get(canonical);
       // A local face can cover just one weight or Unicode range. Only an
       // explicit Google stylesheet can supply the rest of that same family.
       if (local.has(name)) {
-        const links = authored.get(name);
         if (!capture || !links) continue;
         for (const href of links) {
           if (!overlaps.has(href)) overlaps.set(href, new Set());
           overlaps.get(href)!.add(name);
         }
       }
-      const google = resolveAliasDisplayName(name) ?? family.replaceAll('+', ' ');
-      const canonical = google.toLowerCase();
       if (!names.has(canonical)) names.set(canonical, new Set());
       names.get(canonical)!.add(family);
-      const links = authored.get(canonical);
       if (links) {
         for (const href of links) urls.add(href);
       } else {
@@ -225,11 +229,8 @@ function restoreLinkedSheets(slots: Map<number, number>, shared: [number, number
     let block = document.currentScript.previousElementSibling;
     const slots = ${JSON.stringify([...slots.values()])};
     for (let i = slots.length - 1; i >= 0; i--) {
-      const previous = block.previousElementSibling;
-      const markers = document.querySelectorAll('meta[data-preview-font-slot="' + slots[i] + '"]');
-      if (markers.length) markers[markers.length - 1].replaceWith(block);
       blocks[i] = block;
-      block = previous;
+      block = block.previousElementSibling;
     }
     const bind = () => {
       const rules = blocks.flatMap(style => Array.from(style.sheet.cssRules));
@@ -237,9 +238,10 @@ function restoreLinkedSheets(slots: Map<number, number>, shared: [number, number
         rules[target].style.setProperty('src', rules[source].style.getPropertyValue('src'));
       }
     };
-    bind();
-    blocks.forEach((style, i) => {
-      if (slots[i] < 0) return;
+    const restore = (style, i) => {
+      const markers = document.querySelectorAll('meta[data-preview-font-slot="' + slots[i] + '"]');
+      if (!markers.length) return false;
+      markers[markers.length - 1].replaceWith(style);
       const link = document.createElement('link');
       link.rel = 'stylesheet';
       link.media = 'not all';
@@ -257,7 +259,19 @@ function restoreLinkedSheets(slots: Map<number, number>, shared: [number, number
         link.remove();
       };
       style.before(link);
+      return true;
+    };
+    const pending = [];
+    blocks.forEach((style, i) => {
+      if (slots[i] >= 0 && !restore(style, i)) pending.push(i);
     });
+    bind();
+    // Body markers appear after this head script. Keep inline faces active
+    // until parsing finishes, then rebind the CSSOM rules reset by the move.
+    if (pending.length) document.addEventListener('readystatechange', () => {
+      for (const i of pending) restore(blocks[i], i);
+      bind();
+    }, { once: true });
   }</script>`;
 }
 

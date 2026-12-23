@@ -159,6 +159,31 @@ it('uses the authored alias for large interactive and capture faces', async () =
   }
 });
 
+for (const [family, canonical] of [['Noto+Sans+SC', 'Noto Sans SC'], ['Helvetica', 'Inter']]) {
+  it(`embeds the linked ${canonical} weights competing with a local ${family} face`, async () => {
+    const href = `https://fonts.googleapis.com/css2?family=${canonical.replaceAll(' ', '+')}:wght@400;700`;
+    const source = project(`<style>@font-face{font-family:"${family}";font-weight:400;src:url(local.woff2)}</style>
+      <link rel="stylesheet" href="${href}">`, family);
+    const css = Array.from({ length: 65 }, (_, i) => face(i, canonical)).join('\n');
+    const sheets: string[] = [];
+    const html = await bundlePreviewInMemory(source, {
+      capture: true,
+      fetchImpl: async input => {
+        if (!String(input).includes('googleapis')) return new Response('woff2');
+        sheets.push(String(input));
+        return new Response(css + css.replaceAll('weight: 400', 'weight: 700'));
+      },
+    });
+    assert.deepEqual(sheets, [href]);
+    assert.ok(html && html.includes('local.woff2'));
+    assert.ok(!html.includes('fonts.googleapis.com') && !html.includes('fonts.gstatic.com'));
+    assert.equal(html.split('data:font/woff2;base64,').length - 1, 65);
+    for (const weight of [400, 700]) {
+      assert.equal(html.split(`font-family: "${family}"; font-style: normal; font-weight: ${weight};`).length - 1, 65);
+    }
+  });
+}
+
 it('shares a failed font build without caching or revalidating its fallback', async () => {
   for (const failure of ['stylesheet', 'file']) {
     const source = project('');
