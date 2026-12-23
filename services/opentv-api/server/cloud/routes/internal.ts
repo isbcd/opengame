@@ -1980,8 +1980,10 @@ export function internalSuperAgentRoutes(
       });
 
       const bindings = quoteRow.video_resolutions;
-      if (quoteRow.input_fingerprint !== expectedFingerprint && !(isRetake && bindings?.[videoPlanKey(input.targetNodeId!)] && bindings['quote:inputs']
-        && bindings['quote:inputs'] === retakeFingerprint(input.projectId, { ...input, nodeId: fingerprintNodeScope }, canvas.graph, bindings))) {
+      const outputsChanged = quoteRow.input_fingerprint !== expectedFingerprint;
+      if (outputsChanged && (!bindings?.['quote:inputs']
+        || (isRetake && !bindings[videoPlanKey(input.targetNodeId!)])
+        || bindings['quote:inputs'] !== retakeFingerprint(input.projectId, { ...input, nodeId: fingerprintNodeScope }, canvas.graph, bindings))) {
         return { status: 409 as const, body: { error: 'QUOTE_FINGERPRINT_MISMATCH' } };
       }
 
@@ -2159,6 +2161,11 @@ export function internalSuperAgentRoutes(
          ORDER BY j.job_id`,
         [input.workspaceId, quoteRow.execution_id],
       );
+      // Completed jobs can change the canvas before a replay. A new batch
+      // order still needs the exact confirmed graph.
+      if (outputsChanged && (!existingJobs.rows.length || existingJobs.rows.some(row => !row.has_order))) {
+        throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
+      }
       const jobIds = existingJobs.rows.map(r => r.job_id);
       if (jobIds.length === 0) {
         const selectedNodes = selectQuotedNodes(graphNodes, fingerprintNodeScope);

@@ -2848,6 +2848,7 @@ describe('SuperAgent paid media guardrails', () => {
         takes: [take], takeHistory: [take], activeOrderSeq: 1, activeTakeIndex: 0, status: 'completed',
         outputAssets: [asset], lastJobId: asset.id,
       });
+      Object.assign(current.data, { status: 'error', lastJobId: 'failed', errorCode: 'MODEL_BUSY', errorMessage: 'Busy' });
       if (source === 'resolution') Object.assign(current.data, { resolution: '1080p' });
       if (source === 'model') current.data.model = 'happywan';
       const capture: string[] = [];
@@ -2860,6 +2861,15 @@ describe('SuperAgent paid media guardrails', () => {
       if (allowed) assert.deepEqual(priced, ['opendesign:kling-4.5-preview']);
     });
   }
+
+  it('returns the original ordered batch after a worker writes back a failure', async () => {
+    const graph = { nodes: [structuredClone(shot)], edges: [] };
+    const original = JSON.stringify(graph);
+    const tiers = { shot: '480p', 'quote:inputs': retakeFingerprint('p1', input, graph, { shot: '480p' }) };
+    Object.assign(graph.nodes[0].data, { status: 'error', errorCode: 'MODEL_BUSY', lastJobId: 'prior' });
+    const request = fixture(graph, async () => undefined, undefined, { original, tiers, replay: true });
+    assert.deepEqual((await request('produce', production)).jobIds, ['prior']);
+  });
 
   it('leaves new interactive image resolution to the catalog', () => {
     const story = createBlankStory({ projectId: 'p1' });

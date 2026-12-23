@@ -300,7 +300,7 @@ export function fingerprint(
   );
 }
 
-// writeTake patches these fields without changing the revision. Keep the
+// Successful and failed jobs patch outputs without changing the revision. Keep the
 // original signed fingerprint and a second binding for retakes after completion.
 export function retakeFingerprint(
   project: string, input: Parameters<typeof fingerprint>[1],
@@ -309,7 +309,7 @@ export function retakeFingerprint(
   const nodes = graph.nodes.map(node => {
     if (!Object.hasOwn(bindings, node.id)) return node;
     const data = { ...node.data as Record<string, unknown> };
-    for (const key of ['takes', 'takeHistory', 'activeOrderSeq', 'activeTakeIndex', 'outputAssets', 'lastJobId', 'status']) {
+    for (const key of ['takes', 'takeHistory', 'activeOrderSeq', 'activeTakeIndex', 'outputAssets', 'lastJobId', 'status', 'errorCode', 'errorMessage']) {
       delete data[key];
     }
     return { ...node, data };

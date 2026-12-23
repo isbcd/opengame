@@ -26,14 +26,18 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
   // The merged schema has no executed_run_id. A confirmation maps to exactly one run.
   const run = digest(JSON.stringify([ws, quoteId]));
   const stage = (catalog?: readonly CloudCatalogModelEntry[]) => transaction(db, async cx => {
-    const quote = await cx.query(`SELECT video_resolutions, input_fingerprint, batch_id, node_id FROM tv_quote_confirmations WHERE workspace_id=$1
+    const quote = await cx.query(`SELECT video_resolutions, input_fingerprint, batch_id, node_id, execution_id FROM tv_quote_confirmations WHERE workspace_id=$1
       AND project_id=$2 AND quote_id=$3 AND member_id=$4 AND revoked_at IS NULL
       AND confirmed_at<=now() AND expires_at>now()
       FOR UPDATE`, [ws, project, quoteId, memberId]);
     if (!quote.rowCount) return { error: 'Quote confirmation required', code: 402 } as const;
-    const prior = await cx.query<JobView>(jobView + ' AND j.run_id=$2', [ws, run]);
+    const confirmed = quote.rows[0];
+    // Pilot may already have ordered this confirmation under its own execution ID.
+    const prior = await cx.query<JobView>(jobView + ` AND (j.run_id=$2 OR (j.run_id=$3 AND EXISTS (
+      SELECT 1 FROM tv_video_orders o WHERE o.workspace_id=j.workspace_id AND o.job_id=j.job_id AND o.quote_id=$4)))`,
+      [ws, run, confirmed.execution_id, quoteId]);
     if (prior.rowCount) {
-      if (prior.rows[0].canvasId !== canvas || (node && (prior.rows.length !== 1 || prior.rows[0].nodeId !== node))) {
+      if (prior.rows[0].canvasId !== canvas || (node && prior.rows.some(job => job.nodeId !== node))) {
         return { error: 'Quote already used', code: 409 } as const;
       }
       return { jobs: prior.rows };
@@ -44,7 +48,6 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
     const { rows: [row] } = await cx.query(`SELECT graph, revision::text, graph::text AS graph_text FROM tv_canvases
       WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 FOR UPDATE`, [ws, project, canvas]);
     if (!row) return { error: 'Canvas not found', code: 404 } as const;
-    const confirmed = quote.rows[0];
     if (confirmed.video_resolutions?.['quote:inputs'] && (confirmed.node_id !== (node ?? null)
       || confirmed.input_fingerprint !== fingerprint(project, { canvasId: canvas, expectedRevision: row.revision,
         batchId: confirmed.batch_id, nodeId: node }, row.graph_text))) throw new Denied(409, 'QUOTE_CHANGED');
@@ -55,7 +58,7 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
       return kind === 'image' || kind === 'video' || kind === 'audio';
     })) return { prepare: row.graph, confirmed: confirmed.video_resolutions };
     validateQuoteGraph(row.graph);
-    const steps = planSteps(row.graph, node, catalog, quote.rows[0]?.video_resolutions);
+    const steps = planSteps(row.graph, node, catalog, confirmed.video_resolutions);
     const existing = await cx.query<JobView>(jobView + ` AND r.project_id=$2 AND r.canvas_id=$3
       AND j.node_id=ANY($4) AND j.status IN ('queued','running','submitting','cancelling')`,
       [ws, project, canvas, steps.map(s => s.nodeId)]);

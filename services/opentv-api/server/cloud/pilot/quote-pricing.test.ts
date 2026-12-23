@@ -760,7 +760,7 @@ describe('Deferred generation from confirmed video inputs', () => {
           if (sql.includes('FROM tv_quote_confirmations')) return { rows: [quote], rowCount: 1 };
           if (sql.includes('FROM tv_canvases')) return { rows: [{ graph, graph_text: JSON.stringify(graph), revision: '1' }] };
           if (sql.includes('SELECT job_id, node_id, status')) return { rows: [{ job_id: 'job', node_id: 'shot', status: 'queued' }] };
-          if (sql.includes('SELECT 1 FROM tv_video_orders')) return { rowCount: orders };
+          if (sql.startsWith('SELECT 1 FROM tv_video_orders')) return { rowCount: orders };
           if (sql.includes('COALESCE(max')) return { rows: [{ seq: '0' }] };
           if (sql.includes('INSERT INTO tv_video_orders')) orders++;
           if (sql.includes('FROM tv_jobs j') && orders) return {
