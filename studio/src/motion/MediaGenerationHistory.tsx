@@ -1157,11 +1157,8 @@ export function MediaGenerationHistory({
               data-primary
               onClick={() => {
                 const loginUrl = buildLoginUrl(undefined, reportSignInClick('assets_empty', 'assets_library'));
-                if (isDesktopApp()) {
-                  void startDesktopBrowserLogin({ loginUrl });
-                  return;
-                }
-                redirectWithGuestDraft(loginUrl);
+                if (isDesktopApp()) void startDesktopBrowserLogin({ loginUrl });
+                else redirectWithGuestDraft(loginUrl);
               }}
             >
               <RemixIcon name="login-box-line" size={16} />

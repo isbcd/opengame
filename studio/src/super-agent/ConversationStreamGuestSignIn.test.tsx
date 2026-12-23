@@ -7,7 +7,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { guestAttachments } from './guestSendDraft';
 import { claimGuestSendDraft, guestLogoutRevision, saveGuestSendDraft, takeGuestSendDraft } from '../utils/guestSendDraftSession';
 import { setPrivateSwrIdentity } from '../motion/swrCache';
-import { dispatchCloudSignOutAccountChanged } from '../utils/cloudRuntime';
+import { PRIVATE_SCOPE_STORAGE_KEY } from '../motion/privateAccountStorage';
+import { redirectWithGuestDraft } from '../utils/guestDraftRedirect';
+import { dispatchCloudSignOutAccountChanged, setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import * as availability from '../gameHostBoundary/availability';
@@ -229,6 +231,83 @@ it('puts the saved prompt back once and forgets it', async () => {
   await flush();
   expect(sessionStorage.getItem(DRAFT_KEY)).toBeNull();
   expect(container!.textContent).toContain('Make a game like Turbo Kart');
+});
+
+function simulateRemoteScope(target: EventTarget, scope: string) {
+  writeStorage('local', PRIVATE_SCOPE_STORAGE_KEY, scope);
+  target.dispatchEvent(new StorageEvent('storage', { key: PRIVATE_SCOPE_STORAGE_KEY, newValue: scope }));
+}
+
+it.each(['first', 'same', 'switch', 'new input'])('waits for this document to verify the returning account (%s)', async scenario => {
+  setCachedCloudDisklessMode(true);
+  cloudState.guest = false;
+  try {
+    if (scenario !== 'first') {
+      simulateRemoteScope(window, 'B:workspace');
+    }
+    saveGuestSendDraft({ text: 'Guest A draft' });
+    claimGuestSendDraft();
+    const { onSend } = render(undefined, undefined, { key: 1 });
+    await flush();
+    const editor = () => container!.querySelector('.om-sa-composer-editor')!.textContent;
+    expect.soft(editor()).toBe('');
+    if (scenario === 'new input') render('New input', undefined, { key: 1 });
+    await act(async () => {
+      setPrivateSwrIdentity({ userId: scenario === 'switch' ? 'C' : 'B', workspaceId: 'workspace' });
+    });
+    await flush();
+    expect(editor()).toBe(scenario === 'switch' ? '' : scenario === 'new input' ? 'New input' : 'Guest A draft');
+    expect(takeGuestSendDraft()).toBeNull();
+    expect(onSend).not.toHaveBeenCalled();
+  } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it.each(['send', 'sidebar'])('retires an interrupted %s backup on edit, clear and retry', async entry => {
+  const assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
+  try {
+    const { onSend } = render('Guest A draft', undefined, { key: 1 });
+    await flush();
+    if (entry === 'send') await act(async () => sendButton()!.click());
+    else redirectWithGuestDraft('/auth/login');
+    const backup = () => JSON.parse(readStorage('session', DRAFT_KEY) ?? 'null')?.text;
+    expect(backup()).toBe('Guest A draft');
+    render('New after stop', undefined, { key: 1 });
+    await flush();
+    expect.soft(backup()).toBeUndefined();
+    redirectWithGuestDraft('/auth/login');
+    expect(backup()).toBe('New after stop');
+    render('', undefined, { key: 1 });
+    await flush();
+    expect.soft(backup()).toBeUndefined();
+    redirectWithGuestDraft('/auth/login');
+    expect(backup()).toBeUndefined();
+    expect(onSend).not.toHaveBeenCalled();
+  } finally {
+    assign.mockRestore();
+  }
+});
+
+it('keeps an identical retry when an older sign-in cancellation arrives late', async () => {
+  const requests: EntitlementModalRequest[] = [];
+  const unsubscribe = subscribeEntitlementModal(request => requests.push(request));
+  const assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
+  try {
+    render('Same prompt');
+    await flush();
+    await act(async () => sendButton()!.click());
+    requests[0].onBeforeAuthRedirect?.();
+    redirectWithGuestDraft('/auth/login');
+    requests[0].onAuthCancel?.();
+    expect(takeGuestSendDraft()?.text).toBe('Same prompt');
+  } finally {
+    now.mockRestore();
+    assign.mockRestore();
+    unsubscribe();
+  }
 });
 
 it('keeps a live standalone prompt when embedded login completes in place', async () => {

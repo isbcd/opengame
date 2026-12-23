@@ -168,6 +168,11 @@ function getStorage(): Storage | null {
   }
 }
 
+// A persisted scope can come from another tab. Only this document's account summary verifies it.
+export function hasVerifiedPrivateSwrIdentity(): boolean {
+  return scopeVerifiedInTab;
+}
+
 export function getPrivateSwrIdentity(): string | null {
   if (activePrivateScope !== undefined) {
     return activePrivateScope;
@@ -201,6 +206,7 @@ export function setPrivateSwrIdentity(
   // scope already matches the live account still retires drafts on a later sign-out.
   if (nextScope !== null) scopeVerifiedInTab = true;
   if (currentScope === nextScope) {
+    if (!wasVerified && scopeVerifiedInTab) notifyPrivateIdentityChanged();
     return false;
   }
   if (nextScope === null) scopeVerifiedInTab = false;
@@ -396,7 +402,7 @@ if (typeof window !== 'undefined') {
       if (accountChanged) {
         const change = JSON.parse(raw) as { signedOut?: boolean };
         const signedOut = nextScope === null && change.signedOut === true;
-        if (nextScope === null) scopeVerifiedInTab = false;
+        if (scopeChanged || nextScope === null) scopeVerifiedInTab = false;
         activePrivateScope = nextScope;
         const leavingRemoteAccount = signedOut || (scopeChanged && previousScope != null);
         notifyRemoteAccountChange(signedOut ? 'signed-out' : 'account-changed');
@@ -404,7 +410,7 @@ if (typeof window !== 'undefined') {
         if (scopeChanged) notifyPrivateIdentityChanged();
         dispatchPrivateAccountChanged(signedOut, true);
       } else if (scopeChanged) {
-        if (nextScope === null) scopeVerifiedInTab = false;
+        scopeVerifiedInTab = false;
         activePrivateScope = nextScope;
         // A cleared scope can precede the confirmed logout notification. Pause
         // private reads now, but do not treat that alone as a user-initiated logout.

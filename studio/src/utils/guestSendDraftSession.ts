@@ -51,7 +51,7 @@ function validReturn(draft: GuestDraftReturn | null): draft is GuestDraftReturn 
     && (draft.logoutRevision ?? null) === guestLogoutRevision();
 }
 
-// Consume the session entry before validation, even on the wrong route or an invalid return.
+// Consume once per tab before validation. An opener can give another tab its own sessionStorage copy.
 export function takeGuestSendDraft(): GuestDraftReturn | null {
   const claimed = pendingReturn;
   pendingReturn = null;

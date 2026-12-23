@@ -8,7 +8,7 @@ import { getGameRoot } from '../gameHostBoundary/chrome';
 import { captureStorageScope } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario, isDesignScenario } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
@@ -167,11 +167,10 @@ import {
 } from './ModeComposerControls';
 import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
-import { registerGuestDraftSaver } from '../utils/guestDraftRedirect';
-import { saveGuestSendDraft, takeGuestSendDraft } from '../utils/guestSendDraftSession';
-import { guestAttachments, type GuestSendDraft } from './guestSendDraft';
+import { takeGuestSendDraft } from '../utils/guestSendDraftSession';
+import { guestAttachments, useGuestDraftBackup } from './guestSendDraft';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
-import { getPrivateSwrIdentity } from '../motion/swrCache';
+import { hasVerifiedPrivateSwrIdentity, subscribePrivateSwrIdentity } from '../motion/swrCache';
 import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath } from '../motion/authRecoveryStore';
 import { hasEntitlementModalListeners, openEntitlementModal } from '../motion/entitlementModalBus';
@@ -1452,28 +1451,16 @@ export function ConversationStream({
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
   const pickerStudioId = resolvePickerStudioId(requestedMode, chat);
-  function guestRedirectDraft() {
-    const draft: GuestSendDraft = {
-      text,
-      example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
-      gameTemplate,
-      attachments: guestResources,
-      projectStarterId: homeProjectStarter?.id,
-      modeId: activeMode?.id ?? null,
-      ...(activeMode || gameTemplate ? { modeOptions } : {}),
-      ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
-    };
-    const hasSavedDraft = Boolean(draft.text.trim() || draft.attachments?.length || draft.gameTemplate || draft.projectStarterId || cloneUrl);
-    return hasSavedDraft ? draft : null;
-  }
-  useLayoutEffect(() => {
-    if (!active || !cloudGuest || editingQueuedId) return;
-    return registerGuestDraftSaver(() => {
-      const draft = guestRedirectDraft();
-      if (draft && !getPrivateSwrIdentity()) return saveGuestSendDraft(draft);
-    });
-  });
-
+  const saveGuestBackup = useGuestDraftBackup(active && cloudGuest && !editingQueuedId, guestDraftIdentity, {
+    text,
+    example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
+    gameTemplate,
+    attachments: guestResources,
+    projectStarterId: homeProjectStarter?.id,
+    modeId: activeMode?.id ?? null,
+    ...(activeMode || gameTemplate ? { modeOptions } : {}),
+    ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
+  }, cloneUrl);
   async function startSignInToSend(pickerEntryId?: string) {
     const hookId = pickerEntryId ? 'model_picker_upgrade' : 'studio_generate';
     const entryId = pickerEntryId ?? newTrackingId();
@@ -1495,11 +1482,7 @@ export function ConversationStream({
         area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
       }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
     }
-    const draft = guestRedirectDraft();
     let cancelBackup: (() => void) | undefined;
-    const saveRedirectDraft = () => {
-      if (draft) cancelBackup = saveGuestSendDraft(draft);
-    };
     if (pickerEntryId || mediaDraft || hasEntitlementModalListeners()) {
       guestSignInIntentRef.current = entryId;
       const isCurrentDraft = () => mountedRef.current && activeRef.current
@@ -1512,7 +1495,7 @@ export function ConversationStream({
         returnTo: currentReturnToPath(),
         ...(studioId ? { attribution: { studioId } } : {}),
         onBeforeAuthRedirect: () => {
-          if (isCurrentDraft()) saveRedirectDraft();
+          if (isCurrentDraft()) cancelBackup = saveGuestBackup();
         },
         onAuthCancel: () => {
           if (guestSignInIntentRef.current === entryId) guestSignInIntentRef.current = null;
@@ -1521,7 +1504,7 @@ export function ConversationStream({
       });
       return;
     }
-    saveRedirectDraft();
+    cancelBackup = saveGuestBackup();
     setStartingSignIn(true);
     try {
       await startAccountLogin({ hookId, entryId, ...(studioId ? { studioId } : {}) });
@@ -1739,7 +1722,8 @@ export function ConversationStream({
   // Authentication only restores the draft. The next Send must be an explicit user action.
   // A hosted redirect can mount before the account summary arrives. Wait for the owner
   // reset before consuming the draft. A confirmed guest can also return after cancellation.
-  const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !getPrivateSwrIdentity();
+  const verifiedIdentity = useSyncExternalStore(subscribePrivateSwrIdentity, hasVerifiedPrivateSwrIdentity);
+  const awaitingCloudIdentity = getCachedCloudDisklessMode() && !cloudGuest && !verifiedIdentity;
   useEffect(() => {
     if (!active || awaitingCloudIdentity) return;
     const saved = takeGuestSendDraft();

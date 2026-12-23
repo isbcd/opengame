@@ -1,3 +1,7 @@
+import { useLayoutEffect, useRef } from 'react';
+import { getPrivateSwrIdentity } from '../motion/swrCache';
+import { registerGuestDraftSaver } from '../utils/guestDraftRedirect';
+import { saveGuestSendDraft } from '../utils/guestSendDraftSession';
 import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { motionSkills } from '../motion/skillCatalog';
@@ -28,4 +32,33 @@ export function guestAttachments(items?: SuperAgentResourceAttachment[]): SuperA
     if (kind !== 'design-template' && kind !== 'motion-template' && kind !== 'design-skill') return [];
     return [{ id, title, kind, scenario: typeof scenario === 'string' ? scenario : undefined }];
   });
+}
+
+// Navigation can be interrupted after assign returns. Retire this composer's previous
+// attempt on edit or retry, never on page teardown during a successful redirect.
+export function useGuestDraftBackup(enabled: boolean, identity: string, draft: GuestSendDraft, cloneUrl: string) {
+  const pending = useRef<(() => void) | undefined>(undefined);
+  function cancelPending() {
+    pending.current?.();
+    pending.current = undefined;
+  }
+  function save() {
+    cancelPending();
+    if (!draft.text.trim() && !draft.attachments?.length && !draft.gameTemplate && !draft.projectStarterId && !cloneUrl) return;
+    const cancel = saveGuestSendDraft(draft);
+    pending.current = cancel;
+    // Two retries can serialize identically within one millisecond.
+    return () => {
+      if (pending.current === cancel) cancelPending();
+    };
+  }
+  useLayoutEffect(cancelPending, [identity, draft.modeOptions]);
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    return registerGuestDraftSaver(() => {
+      if (!getPrivateSwrIdentity()) return save();
+      cancelPending();
+    });
+  });
+  return save;
 }

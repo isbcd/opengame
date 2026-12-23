@@ -547,11 +547,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
     persistDraft();
     const loginUrl = buildLoginUrl(returnTo, reportSignInClick(hookId, 'entitlement_gate'));
-    if (isDesktopApp()) {
-      void startDesktopBrowserLogin({ loginUrl, returnTo });
-    } else {
-      redirectWithGuestDraft(loginUrl);
-    }
+    if (isDesktopApp()) void startDesktopBrowserLogin({ loginUrl, returnTo });
+    else redirectWithGuestDraft(loginUrl);
   }, [cloudWeb]);
   const resumePendingDraft = useCallback(async (draft: AuthPendingDraft): Promise<boolean> => {
     // Home drafts are restored by the original composer, never replayed.
