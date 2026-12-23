@@ -62,6 +62,8 @@ export interface StoredHandoffFile {
 export interface LandingHomeHandoffRecord {
   id: string;
   createdAt: number;
+  ownerKind?: 'authenticated' | 'guest';
+  ownerAccountId?: string | null;
   prompt: string;
   studio?: string;
   mode?: SuperAgentHandoffPayload['mode'];
@@ -72,12 +74,35 @@ export interface LandingHomeHandoffRecord {
 
 export interface ConsumedLandingHomeHandoff {
   id: string;
+  ownerKind: 'authenticated' | 'guest';
+  ownerAccountId: string | null;
   prompt: string;
   studio?: string;
   mode?: SuperAgentHandoffPayload['mode'];
   model?: string;
   media: Record<string, string>;
   files: File[];
+}
+
+export type HandoffAccountMatch = 'match' | 'mismatch' | 'pending';
+
+export function extractUserIdFromSwrIdentity(identity: string | null | undefined): string | null {
+  if (typeof identity !== 'string') return null;
+  const trimmed = identity.trim();
+  if (!trimmed) return null;
+  const colonIdx = trimmed.indexOf(':');
+  const userPart = colonIdx >= 0 ? trimmed.slice(0, colonIdx).trim() : trimmed;
+  return userPart || null;
+}
+
+export function evaluateHandoffAccountMatch(
+  handoff: Pick<ConsumedLandingHomeHandoff, 'ownerKind' | 'ownerAccountId'>,
+  currentUserId: string | null,
+): HandoffAccountMatch {
+  if (handoff.ownerKind !== 'authenticated') return 'match';
+  if (!currentUserId) return 'pending';
+  if (!handoff.ownerAccountId || handoff.ownerAccountId !== currentUserId) return 'mismatch';
+  return 'match';
 }
 
 function readPointerId(): string | null {
@@ -183,24 +208,23 @@ function reviveFiles(stored: unknown): File[] {
 }
 
 /**
- * Reads and immediately deletes a one-shot landing homepage handoff record from
- * same-origin IndexedDB. Returns `null` if missing or expired.
+ * Reads a landing homepage handoff record from same-origin IndexedDB without
+ * deleting it yet. Call `deleteLandingHomeHandoff(id)` only after the handoff
+ * is safely queued/prefilled or rejected on account mismatch.
  */
-export async function consumeLandingHomeHandoff(id: string): Promise<ConsumedLandingHomeHandoff | null> {
-  clearLandingHomeHandoffPointer();
+export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandingHomeHandoff | null> {
   const trimmedId = id.trim();
   if (!trimmedId) return null;
   const db = await openHandoffDb();
   if (!db) return null;
   const record = await new Promise<LandingHomeHandoffRecord | null>(resolve => {
     try {
-      const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readwrite');
+      const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readonly');
       const store = tx.objectStore(LANDING_HOME_HANDOFF_STORE);
       let found: LandingHomeHandoffRecord | null = null;
       const getReq = store.get(trimmedId);
       getReq.onsuccess = () => {
         found = (getReq.result as LandingHomeHandoffRecord | undefined) ?? null;
-        if (found) store.delete(trimmedId);
       };
       tx.oncomplete = () => {
         db.close();
@@ -221,6 +245,7 @@ export async function consumeLandingHomeHandoff(id: string): Promise<ConsumedLan
   });
   if (!record) return null;
   if (typeof record.createdAt === 'number' && Date.now() - record.createdAt > LANDING_HOME_HANDOFF_TTL_MS) {
+    await deleteLandingHomeHandoff(trimmedId);
     return null;
   }
   const prompt = typeof record.prompt === 'string' ? record.prompt.trim() : '';
@@ -232,6 +257,10 @@ export async function consumeLandingHomeHandoff(id: string): Promise<ConsumedLan
   const canonicalModel = normalizeLandingCloudModelId(record.model);
   return {
     id: record.id,
+    ownerKind: record.ownerKind === 'authenticated' ? 'authenticated' : 'guest',
+    ownerAccountId: typeof record.ownerAccountId === 'string' && record.ownerAccountId.trim()
+      ? record.ownerAccountId.trim()
+      : null,
     prompt,
     ...(typeof record.studio === 'string' && record.studio.trim() ? { studio: record.studio.trim() } : {}),
     ...(mode ? { mode } : {}),
@@ -241,9 +270,30 @@ export async function consumeLandingHomeHandoff(id: string): Promise<ConsumedLan
   };
 }
 
+export async function deleteLandingHomeHandoff(id: string): Promise<void> {
+  clearLandingHomeHandoffPointer();
+  const trimmedId = id.trim();
+  if (!trimmedId) return;
+  const db = await openHandoffDb();
+  if (!db) return;
+  await new Promise<void>(resolve => {
+    try {
+      const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readwrite');
+      tx.objectStore(LANDING_HOME_HANDOFF_STORE).delete(trimmedId);
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); resolve(); };
+      tx.onabort = () => { db.close(); resolve(); };
+    } catch {
+      try { db.close(); } catch { /* ignore */ }
+      resolve();
+    }
+  });
+}
+
 export function buildLandingHomeHandoffPayload(
   handoff: ConsumedLandingHomeHandoff,
   attachments: SuperAgentResourceAttachment[],
+  options?: { autoSend?: boolean },
 ): SuperAgentHandoffPayload {
   const contextTags: SuperAgentContextTag[] = [];
   const instructionLines: string[] = [];
@@ -281,7 +331,7 @@ export function buildLandingHomeHandoffPayload(
     ...(contextTags.length > 0 ? { contextTags } : {}),
     ...(hiddenInstructions ? { hiddenInstructions } : {}),
     newChat: true,
-    autoSend: true,
+    autoSend: options?.autoSend ?? true,
     requestId: handoff.id,
   };
 }

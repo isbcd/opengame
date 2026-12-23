@@ -4,6 +4,8 @@ import {
   LANDING_HOME_HANDOFF_POINTER_KEY,
   buildLandingHomeHandoffPayload,
   clearLandingHomeHandoffPointer,
+  evaluateHandoffAccountMatch,
+  extractUserIdFromSwrIdentity,
   peekLandingHomeHandoffId,
 } from './landingHomeHandoff';
 import { withoutSuperAgentPromptLink } from './superAgentPromptLink';
@@ -35,6 +37,8 @@ describe('landingHomeHandoff', () => {
     const payload = buildLandingHomeHandoffPayload(
       {
         id: 'handoff-uuid-1',
+        ownerKind: 'authenticated',
+        ownerAccountId: 'user-a',
         prompt: '给我生成一个圣诞节礼物卡片',
         studio: 'video',
         mode: 'media',
@@ -68,6 +72,31 @@ describe('landingHomeHandoff', () => {
     expect(payload.hiddenInstructions).toContain('Aspect ratio: 16:9');
     expect(payload.hiddenInstructions).toContain('Duration: 10s');
     expect(payload.hiddenInstructions).toContain('Resolution: 1080p');
+  });
+
+  it('blocks cross-account handoff and supports degrading autoSend to false for review', () => {
+    expect(extractUserIdFromSwrIdentity('user-a:ws-1')).toBe('user-a');
+    expect(extractUserIdFromSwrIdentity(null)).toBeNull();
+    expect(evaluateHandoffAccountMatch({ ownerKind: 'authenticated', ownerAccountId: 'user-a' }, 'user-a')).toBe('match');
+    expect(evaluateHandoffAccountMatch({ ownerKind: 'authenticated', ownerAccountId: 'user-a' }, 'user-b')).toBe('mismatch');
+    expect(evaluateHandoffAccountMatch({ ownerKind: 'authenticated', ownerAccountId: 'user-a' }, null)).toBe('pending');
+    expect(evaluateHandoffAccountMatch({ ownerKind: 'guest', ownerAccountId: null }, 'user-b')).toBe('match');
+
+    const degraded = buildLandingHomeHandoffPayload(
+      {
+        id: 'handoff-uuid-2',
+        ownerKind: 'guest',
+        ownerAccountId: null,
+        prompt: '画一张海报',
+        model: 'unknown-model',
+        media: {},
+        files: [],
+      },
+      [],
+      { autoSend: false },
+    );
+    expect(degraded.autoSend).toBe(false);
+    expect(degraded.prompt).toBe('画一张海报');
   });
 
   it('strips one-shot landing home handoff query parameters from the Studio URL while keeping unrelated params', () => {

@@ -1906,8 +1906,8 @@ export function SuperAgentWorkspace({
   }, [active, chatId, composerScopeKey, attachments, createChat, onChatIdChange, showToast, t]);
 
   useLandingHomeHandoff({
-    active, agents, chatId, cloudGuest, selection, routedChatIdRef, setSelection,
-    onChatIdChange, applyPendingHandoff,
+    active, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, selection,
+    routedChatIdRef, setSelection, onChatIdChange, applyPendingHandoff,
   });
   useEffect(() => {
     applyPendingHandoff();
