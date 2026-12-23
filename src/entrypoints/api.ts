@@ -37,7 +37,7 @@ import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
 import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
-import { signupGrantImageModel, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
+import { signupGrantImageModel, signupGrantUpgradeUrl, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
@@ -55,6 +55,10 @@ import {
   type CloudTrackingHandle,
   type CloudTrackingOptions,
 } from '../cloud-tracking.ts';
+import {
+  forwardCloudBridgeExportFinished,
+  forwardCloudBridgeGenerationFinished,
+} from '../services/cloud-bridge-tracking-hooks.ts';
 import { validHostContext } from '../../tracking/host.ts';
 import type { MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
 import {
@@ -742,6 +746,7 @@ const delegatedCloudBridgeTrackingHooks: CloudTrackingBridgeHooks = {
   onTurnFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onTurnFinished(actor, event),
   onFeedbackSubmitted: (actor, event) => activeCloudBridgeTrackingHooks?.onFeedbackSubmitted(actor, event),
   onGenerationFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onGenerationFinished?.(actor, event),
+  onExportFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onExportFinished?.(actor, event),
 };
 /** The catalog and runtime root the MCP Skill and template tools read; the cloud bridge checks attachments against them. */
 let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
@@ -1357,7 +1362,7 @@ function createCloudMediaJobsPort(deps: {
         if (auth.entry === 'mcp' && billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
           && (state === 'exhausted' || state === 'expired')) {
           throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
-            status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
+            status: 403, applied: false, details: { upgradeUrl: signupGrantUpgradeUrl(deps.consoleUrl) },
           });
         }
       }
@@ -3280,42 +3285,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
         },
       );
     },
-    onGenerationFinished(actor, event) {
-      cloudTracking.trackGenerationFinished(
-        {
-          accountId: actor.accountId,
-          workspaceId: actor.externalWorkspaceId,
-          workspaceType: actor.workspaceType,
-          email: actor.email ?? null,
-          studio: event.studio,
-          workType: event.workType,
-          surface: event.surface ?? (event.caller === 'external_client' ? 'external_mcp' : 'cloud_web'),
-          traceId: event.traceId ?? actor.traceId ?? event.turnId ?? event.generationId,
-        },
-        {
-          generation_id: event.generationId,
-          attempt_no: event.attemptNo,
-          modality: event.modality,
-          model_id: event.modelId,
-          model_provider: event.modelProvider,
-          ...(event.capabilityId ? { capability_id: event.capabilityId } : {}),
-          billing_route: event.billingRoute,
-          caller: event.caller,
-          ...(event.clientApp ? { client_app: event.clientApp } : {}),
-          outcome: event.outcome,
-          ...(event.failureStage ? { failure_stage: event.failureStage } : {}),
-          ...(event.failureCode ? { failure_code: event.failureCode } : {}),
-          ...(event.failureCategory ? { failure_category: event.failureCategory } : {}),
-          ...(event.upstreamErrorCode ? { upstream_error_code: event.upstreamErrorCode } : {}),
-          duration_ms: event.durationMs,
-          ...(event.queueMs !== undefined ? { queue_ms: event.queueMs } : {}),
-          ...(event.workId ? { work_id: event.workId } : {}),
-          ...(event.chatId ? { chat_id: event.chatId } : {}),
-          ...(event.turnId ? { turn_id: event.turnId } : {}),
-        },
-        event.occurredAt ? { occurredAt: event.occurredAt } : undefined,
-      );
-    },
+    onGenerationFinished: (actor, event) => forwardCloudBridgeGenerationFinished(cloudTracking, actor, event),
+    onExportFinished: (actor, event) => forwardCloudBridgeExportFinished(cloudTracking, actor, event),
   };
 
   const assetNames = new AssetNamesService({ db, files });

@@ -67,7 +67,7 @@ import type { ExportJob } from './workspace.ts';
 import { cliPath, ensureRuntime, execute, HYPERFRAMES_VERSION, inspectProject, pluginRoot, runHyperframes, startStudio, stopCommands } from './hyperframes.ts';
 import type { Studio } from './hyperframes.ts';
 import { VERSION } from './preview.ts';
-import { templates } from './template-library.ts';
+import { lookupTemplate, templates } from './template-library.ts';
 import { templateRecipe } from './template-catalog.ts';
 import { templateCatalogFor } from './prism-templates.ts';
 import { upgradeTemplateGuidePage, compactNativeGuideStage, authoredTemplateGuide } from './shared/template-guide.ts';
@@ -2243,7 +2243,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     }
     const poster = url.pathname.match(/^\/api\/templates\/([a-z-]+)\/poster$/);
     if (poster && req.method === 'GET') {
-      if (!templates.some(item => item.id === poster[1])) return json(res, 404, { error: '模板不存在' });
+      if (!lookupTemplate(poster[1])) return json(res, 404, { error: '模板不存在' });
       const image = await readFile(path.join(pluginRoot, 'template-library', poster[1], 'poster.jpg'));
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': image.length }); res.end(image); return;
     }

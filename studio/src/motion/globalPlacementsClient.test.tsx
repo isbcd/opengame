@@ -50,6 +50,20 @@ afterEach(() => {
 });
 
 describe('opengame globalPlacementsClient', () => {
+  it('adds a slash only to direct public pricing pages without changing attribution or fragments', () => {
+    window.history.replaceState({}, '', '/studio/');
+    const merge = (url: string) => mergeAttributedPlacementHref(url, { currentUrl: 'https://open-design.ai/studio/', cookieHeader: '' });
+    for (const prefix of ['', '/zh', '/ja', '/pt-br']) {
+      const base = 'https://open-design.ai' + prefix + '/pricing';
+      const suffix = '?od_entry_id=entry%2B1&utm_source=studio#compare';
+      expect(merge(base + suffix)).toBe(base + '/' + suffix);
+      expect(merge(base + '/' + suffix)).toBe(base + '/' + suffix);
+    }
+    for (const url of ['https://example.org/pricing', 'https://open-design.ai/cloud/pricing', 'https://open-design.ai/ja/pricing/team']) {
+      expect(merge(url)).toBe(url);
+    }
+  });
+
   it('resolves public prod delivery origin by default and supports explicit dev origin override without bundling internal hosts', () => {
     expect(resolvePrismDeliveryEnv('apps.open-design.ai')).toBe('prod');
     expect(resolvePrismDeliveryEnv('studio-test.open-design.ai')).toBe('dev');
@@ -221,6 +235,21 @@ describe('opengame globalPlacementsClient', () => {
     } finally {
       resetTrackingV2ForTests();
       document.cookie = 'od_ads_consent=; Max-Age=0; Path=/';
+    }
+  });
+
+  it('canonicalizes public pricing links and strips click IDs after merging when tracking is denied', () => {
+    const href = 'https://open-design.ai/ja/pricing?gclid=cms#compare';
+    const allowed = placement(href);
+    const denied = placement(href, 'od_ads_opt_out=1');
+    for (const url of [allowed, denied]) {
+      expect(url.pathname).toBe('/ja/pricing/');
+      expect(url.hash).toBe('#compare');
+      expect(url.searchParams.get('utm_source')).toBe('google');
+    }
+    for (const [key, value] of Object.entries(clickIds)) {
+      expect(allowed.searchParams.get(key)).toBe(value);
+      expect(denied.searchParams.has(key)).toBe(false);
     }
   });
 
