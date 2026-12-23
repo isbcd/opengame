@@ -16,7 +16,11 @@ export function createChatOwners(resolve?: () => Promise<ChatOwner | undefined>)
       // Start a cold read at the user action, before waiting for an upload, save or queue.
       if (binding.owner || !resolve) return { binding };
       // The click's own response can arrive after a newer account has already been published.
-      return { binding, initial: resolve().then(owner => owner, () => undefined) };
+      const initial = resolve().catch(() => {
+        console.warn('Could not read the current account for chat submission');
+        return undefined;
+      });
+      return { binding, initial };
     },
     update(user?: string, workspace?: string) {
       if (!user || !workspace) {

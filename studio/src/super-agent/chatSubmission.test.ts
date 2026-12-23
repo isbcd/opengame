@@ -72,3 +72,19 @@ it('starts cold account hydration on click before a delayed send is dispatched',
   expect((await chatHeaders(draft))['x-studio-draft-user-id']).toBe('first');
   expect((await chatHeaders(captureChatSubmission()))['x-studio-draft-user-id']).toBe('second');
 });
+
+it('keeps an unreadable submission pending without dispatching an untagged write', async () => {
+  const { resetAccountSummaryCacheForTest } = await import('../motion/AccountSettings');
+  resetAccountSummaryCacheForTest();
+  const read = vi.fn().mockRejectedValue(new TypeError('Offline'));
+  vi.stubGlobal('fetch', read);
+  const draft = captureChatSubmission();
+  await expect(startSuperAgentTurn('chat', turn, draft)).rejects.toThrow('Could not update account');
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read.mock.calls.every(([, init]) => !init?.method || init.method === 'GET')).toBe(true);
+  bind('first', 'shared');
+  read.mockResolvedValueOnce(Response.json({}));
+  await startSuperAgentTurn('chat', turn, draft);
+  expect(read).toHaveBeenCalledTimes(3);
+  expect(new Headers(read.mock.calls[2][1].headers).get('x-studio-draft-user-id')).toBe('first');
+});
