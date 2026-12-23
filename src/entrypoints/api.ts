@@ -77,10 +77,11 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HeadBucketCommand } from '@aws-sdk/client-s3';
-import { serve, type HttpBindings, type ServerType } from '@hono/node-server';
+import { listenApi } from './api-listeners.ts';
+import type { HttpBindings, ServerType } from '@hono/node-server';
 import { RESPONSE_ALREADY_SENT } from '@hono/node-server/utils/response';
 import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { routePath } from 'hono/route';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
@@ -383,7 +384,7 @@ import {
   RedisEventBus,
   createRedisClient,
 } from '../infra/redis.ts';
-import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
+import { ShutdownCoordinator, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioAuthCspOptions } from './studio-document-headers.ts';
@@ -2791,8 +2792,17 @@ export function createPhase1CallHandler(deps: Phase1CallHandlerDeps) {
 // Main Stateless Hono `api` App Factory (Testable Without Opening Sockets)
 // ---------------------------------------------------------------------------
 
+// The main app has no recording handler in split mode. Also keep aliases out of the SPA fallback.
+function isRecordingPath(pathname: string): boolean {
+  // Decode ASCII separators and letters even beside malformed escapes, including escaped percent signs.
+  const decoded = pathname.replace(/%(?:25)*([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  const normalized = path.posix.normalize(decoded.replaceAll('\\', '/')).toLowerCase();
+  return normalized === TRAILER_ENDPOINT || normalized.startsWith(TRAILER_ENDPOINT + '/');
+}
+
 export function createApiApp(deps: CreateApiAppDeps): {
   app: Hono<AuthEnv>;
+  recordingApp?: Hono<AuthEnv>;
   services: ApiAppServices;
   cloudTracking: CloudTrackingHandle;
   cloudTrackingHooks: CloudTrackingBridgeHooks;
@@ -3713,6 +3723,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
   };
 
   const app = new Hono<AuthEnv>();
+  if (config.TRAILER_BROKER_PORT !== undefined) {
+    app.use('*', async (c, next) => isRecordingPath(c.req.path) ? c.notFound() : next());
+  }
   installMergedSite(app, config);
   installGameBoundary(app, {
     config: config.gameTestVerifier, redis: deps.gameReplayStore, store: authStore, amr: amrIdentity,
@@ -3757,7 +3770,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     return c.res?.status ?? 500;
   };
 
-  app.use('*', async (c, next) => {
+  const measureHttp: MiddlewareHandler<AuthEnv> = async (c, next) => {
     const endInFlight = beginHttpInFlight();
     const startNs = process.hrtime.bigint();
     try {
@@ -3772,7 +3785,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
         durationSeconds: elapsedSecondsSince(startNs),
       });
     }
-  });
+  };
+  app.use('*', measureHttp);
 
   // Structured audit/access log for API, Auth, OAuth & MCP traffic (spec §验收 2).
   app.use('*', async (c, next) => {
@@ -4204,11 +4218,17 @@ export function createApiApp(deps: CreateApiAppDeps): {
     }
   });
 
-  // Workers authenticate with a delivery lease after global tracing and host isolation.
+  // Only one router ever receives the lease-authenticated handler.
+  let recordingApp: Hono<AuthEnv> | undefined;
   if (config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain') {
     const trailerRuntime = deps.trailerRuntime;
     if (!trailerRuntime) throw new Error('Missing trailer runtime');
-    app.post(TRAILER_ENDPOINT + '/:action', c => trailerRuntime.handle(c.req.raw));
+    if (config.TRAILER_BROKER_PORT !== undefined) {
+      recordingApp = new Hono<AuthEnv>();
+      recordingApp.use('*', lens.honoMiddleware());
+      recordingApp.use('*', measureHttp);
+    }
+    (recordingApp ?? app).post(TRAILER_ENDPOINT + '/:action', c => trailerRuntime.handle(c.req.raw));
   }
 
   app.get('/api/cutover-status', (c) => respondCompletedCutoverStatus(c, config.APP_PUBLIC_ORIGIN));
@@ -6006,6 +6026,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
   return {
     app,
+    recordingApp,
     services,
     cloudTracking,
     cloudTrackingHooks: activeCloudBridgeTrackingHooks,
@@ -6139,7 +6160,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;
-  const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge } = createApiApp({
+  const { app, recordingApp, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge } = createApiApp({
     trailerRuntime,
     config,
     db: dbHandle.db,
@@ -6184,29 +6205,19 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     }
   }
 
-  const server = await new Promise<ServerType>((resolve, reject) => {
-    let resolved = false;
-    const instance = serve(
-      {
-        fetch: app.fetch,
-        hostname: config.BIND_HOST,
-        port: config.PORT,
-      },
-      () => {
-        resolved = true;
-        resolve(instance);
-      },
-    );
-    instance.once('error', (error) => {
-      if (!resolved) reject(error);
-    });
+  const { server, listeners, close } = await listenApi(
+    config, app.fetch, recordingApp?.fetch, logger, options.httpDrainTimeoutMs,
+  ).catch(async error => {
+    await shutdown.shutdown('listen-failed');
+    throw error;
   });
   registerHttpShutdown(
     shutdown,
-    () => closeHttpServerWithDrain(server, { activeDrainTimeoutMs: options.httpDrainTimeoutMs, logger }),
+    close,
     isCloudBridgeEnabled(config) ? () => loadCloudBridge(config, authStore) : undefined,
   );
-  retireDrainingSockets(server, shutdown);
+
+  for (const listener of listeners) retireDrainingSockets(listener, shutdown);
 
   // Periodic cleanup of anonymous DCR OAuth clients that never exchanged a token (spec §6.6).
   if (config.AUTH_MODE === 'oidc' && config.MCP_OAUTH_MODE === 'proxy') {
