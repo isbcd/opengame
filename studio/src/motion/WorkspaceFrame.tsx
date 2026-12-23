@@ -52,7 +52,8 @@ import {
 } from '../utils/platformHost';
 import { discord, feishu } from './CommunityLink';
 import { GITHUB_REPOSITORY } from './githubRepository';
-import { useWorkspaceObservability } from './useWorkspaceObservability';
+import { setObservabilityContext } from '@openmotion/observability/browser';
+import { workspacePageName } from './workspacePageName';
 import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
@@ -374,7 +375,10 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
-  useWorkspaceObservability(page, templatesPage, projectId, sessionId);
+  const activePageName = workspacePageName(page, templatesPage);
+  useEffect(() => {
+    setObservabilityContext({ projectId: projectId ?? null, sessionId: sessionId ?? null, page: activePageName });
+  }, [projectId, sessionId, activePageName]);
   const editorActive = editorRoute && !connectionsOpen;
   const mobileEditorGate = phone && mobileViewport && editorRoute && !hostChrome;
   const desktopEditorVisible = editorRoute && !mobileEditorGate;
