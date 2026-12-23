@@ -31,6 +31,7 @@ import {
   CHANNEL_CREDENTIAL_FIELDS,
   CHANNEL_PLATFORM_BY_ID,
   CHANNEL_SLASH_COMMANDS,
+  hasBoundChannelOwner,
   isChannelPlatform,
   isChannelTransport,
   type ChannelCoordinatorPort,
@@ -174,7 +175,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
   async function findActiveOwnerClaimCode(channel: DecryptedChannel): Promise<ChannelOwnerClaimCode | null> {
     if (
       channel.config.accessPolicy !== 'pairing'
-      || channel.config.allowedSenders.length > 0
+      || hasBoundChannelOwner(channel.config)
       || typeof store.listPairings !== 'function'
     ) {
       return null;
@@ -200,7 +201,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
   async function ensureOwnerClaimCode(channel: DecryptedChannel): Promise<ChannelOwnerClaimCode | null> {
     if (
       channel.config.accessPolicy !== 'pairing'
-      || channel.config.allowedSenders.length > 0
+      || hasBoundChannelOwner(channel.config)
       || typeof store.createPairing !== 'function'
     ) {
       return null;
@@ -369,7 +370,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
       });
       if (!updated) throw new CloudError('NOT_FOUND', 'Channel not found.', { status: 404 });
 
-      if (updated.config.accessPolicy !== 'pairing' || updated.config.allowedSenders.length > 0) {
+      if (updated.config.accessPolicy !== 'pairing' || hasBoundChannelOwner(updated.config)) {
         await expireUnboundOwnerClaimCodes(updated.id);
       }
 
@@ -378,7 +379,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
         !ownerClaim
         && current.config.accessPolicy !== 'pairing'
         && updated.config.accessPolicy === 'pairing'
-        && updated.config.allowedSenders.length === 0
+        && !hasBoundChannelOwner(updated.config)
       ) {
         ownerClaim = await ensureOwnerClaimCode(updated);
       }
@@ -527,9 +528,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
       let updatedChannel = channel;
       if (approved && pairing.externalSenderId) {
         const currentCollaborators = channel.config.collaboratorSenders ?? [];
-        const hasExistingOwner = channel.config.allowedSenders.some(
-          (senderId) => !currentCollaborators.includes(senderId),
-        );
+        const hasExistingOwner = hasBoundChannelOwner(channel.config);
         const promoteToOwner = pairing.role === 'owner'
           || (pairing.kind === 'pairing_request' && !hasExistingOwner);
         const nextAllowed = [...new Set([...channel.config.allowedSenders, pairing.externalSenderId])];
