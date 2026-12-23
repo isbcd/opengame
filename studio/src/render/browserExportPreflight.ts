@@ -138,15 +138,11 @@ function readIframeCandidateUrl(iframe: HTMLIFrameElement): string | null {
 
 export function previewMatchesComposition(iframe: HTMLIFrameElement, projectId: string, composition: string) {
   const source = readIframeCandidateUrl(iframe);
-  if (!source) return false;
-  try {
-    const url = new URL(source, location.href);
-    const root = buildProjectApiPath(projectId, "/preview");
-    if (url.pathname === root || url.pathname === root + "/") return composition === "index.html";
-    return projectCompositionPath(url.href, projectId, url.origin) === composition;
-  } catch {
-    return false;
-  }
+  if (!source || !URL.canParse(source, location.href)) return false;
+  const url = new URL(source, location.href);
+  const root = buildProjectApiPath(projectId, "/preview");
+  if (url.pathname === root || url.pathname === root + "/") return composition === "index.html";
+  return projectCompositionPath(url.href, projectId, url.origin) === composition;
 }
 
 export function isOpaqueSandboxedIframe(iframe: HTMLIFrameElement | null | undefined): boolean {

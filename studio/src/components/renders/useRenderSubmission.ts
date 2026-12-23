@@ -10,13 +10,14 @@ import { studioApiFetch } from "../../utils/studioApiFetch";
 async function canRetry(projectId: string, account: ChatOwner, jobId?: string) {
   const action = jobId ? "archive&jobId=" + encodeURIComponent(jobId) : "render";
   try {
+    const epoch = getPrivateStorageEpoch();
     const headers = await chatHeaders({ binding: { owner: account } });
     const res = await studioApiFetch(buildProjectApiPath(projectId, "/renders?checkWrite=" + action), {
       headers, cache: "no-store",
     });
-    return res.ok && (await res.json()).canWrite === true;
+    return res.ok && (await res.json()).canWrite === true && isCurrentPrivateStorageEpoch(epoch);
   } catch {
-    // An unavailable permission check cannot authorize a change of owner.
+    console.warn("Could not verify render write access for the current account");
     return false;
   }
 }
@@ -32,7 +33,7 @@ export function useRenderSubmission(projectId?: string | null, jobId?: string) {
     const current = () => {
       if (!submission || isCurrentPrivateStorageEpoch(epoch)) return true;
       const owner = submission.binding.owner;
-      return cold && owner?.workspace && getPrivateSwrIdentity() === owner.user + ":" + owner.workspace
+      return cold && !!owner?.workspace && getPrivateSwrIdentity() === owner.user + ":" + owner.workspace
         && isCurrentPrivateStorageEpoch(epoch + 1);
     };
     return {

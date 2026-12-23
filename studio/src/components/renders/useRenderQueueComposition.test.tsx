@@ -7,6 +7,7 @@
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mountRenderQueue, renderPosts, startRenderAndReadBody, stubRenderFetch, type MountedQueue } from "./renderQueueTestHarness";
+import { buildProjectApiPath } from "../../utils/projectRouting";
 import { setBrowserExportEnabled } from "./renderSettings";
 import { usePreviewIframeStore } from "../../player/store/previewIframeStore";
 import { usePlayerStore } from "../../player/store/playerStore";
@@ -193,7 +194,7 @@ it.each(["selection", "preview", "both", "neither"])("checks the clicked browser
   meta.content = "https://preview.example.com";
   document.head.append(meta);
   const frame = document.createElement("iframe");
-  const preview = meta.content + "/api/projects/demo/preview/comp/";
+  const preview = meta.content + buildProjectApiPath("demo", "/preview/comp/");
   frame.src = preview + "a.html";
   frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
   usePreviewIframeStore.getState().setIframe(frame);

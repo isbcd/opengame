@@ -1,9 +1,35 @@
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { buildProjectApiPath } from '../../studio/src/utils/projectRouting.ts';
 import type { createStudioTestEnv } from './studio-diskless.test.ts';
 
 export function registerStudioSaveCases(createEnv: typeof createStudioTestEnv) {
+  it('checks project and archive write access without creating a render or saving an asset', async () => {
+    const env = createEnv();
+    const { projectId } = await env.workspace.createProject(env.auth);
+    const jobId = randomUUID();
+    env.pgClient.seed('jobs', {
+      id: jobId, workspace_id: env.auth.workspaceId, project_id: projectId, kind: 'export_render',
+      state: 'completed', result_json: { s3Key: 'video' }, deleted_at: null, created_at: new Date().toISOString(),
+    });
+    const check = (action = 'render') => env.studioApp.request(buildProjectApiPath(projectId, '/renders?checkWrite=' + action));
+    const archive = 'archive&jobId=' + jobId;
+    Object.assign(env.auth, { userId: randomUUID(), role: 'editor', scopes: ['projects:read', 'exports:write', 'assets:write'] });
+    assert.deepEqual(await (await check()).json(), { canWrite: true });
+    assert.deepEqual(await (await check(archive)).json(), { canWrite: true });
+    assert.deepEqual(await (await check('archive&jobId=' + randomUUID())).json(), { canWrite: false });
+    Object.assign(env.auth, { scopes: ['projects:read', 'exports:write'] });
+    assert.equal((await check(archive)).status, 403);
+    Object.assign(env.auth, { role: 'viewer' });
+    assert.equal((await check()).status, 403);
+    Object.assign(env.auth, { role: 'editor', effectiveWriteAccess: 'read_only' });
+    assert.equal((await check()).status, 403);
+    Object.assign(env.auth, { effectiveWriteAccess: 'writable', workspaceId: randomUUID() });
+    assert.equal((await check()).status, 404);
+    assert.equal(env.enqueued.length, 0);
+  });
+
   for (const [scenario, loseReply] of [
     ['ODSM-112 saves exactly one V2 on the first request after idle', false],
     ['ODSM-113 reads back V2 after a lost acknowledgement and replays the same receipt', true],

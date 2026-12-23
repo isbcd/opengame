@@ -1,3 +1,4 @@
+import { publishRenderReceipt, subscribeRenderReceipts } from "./renderReceipts";
 import { useRenderSubmission } from "./useRenderSubmission";
 import { classifyRenderFailure } from '../../../../shared/render-failure.ts';
 import { useEmptyPreview } from "../nle/useEmptyPreview";
@@ -120,8 +121,6 @@ function sanitizeExportFilename(title: string | null | undefined): string {
     .replace(/^[\s.-]+|[\s.-]+$/g, "")
     .slice(0, 80);
 }
-
-const renderReceipts = new Set<(projectId: string, job: RenderJob) => void>();
 
 export function useRenderQueue(
   projectId: string | null,
@@ -266,16 +265,14 @@ export function useRenderQueue(
 
   useEffect(() => {
     void loadRenders();
-    // Initial account confirmation can remount the editor before the previous queue gets a receipt.
-    const recover = (project: string, { id, requestId, createdAt }: RenderJob) => {
-      if (project !== projectId || !requestId || trackedExports.current.has(requestId)) return;
+    if (!projectId) return;
+    return subscribeRenderReceipts(projectId, ({ id, requestId, createdAt }, initial) => {
+      if (trackedExports.current.has(requestId)) return;
       setJobs(previous => previous.some(job => job.id === id || job.requestId === requestId) ? previous : [
         ...previous, { id, requestId, createdAt, status: "unknown", progress: 0, filename: "Export result pending" },
       ]);
-      void loadRenders({ silent: true });
-    };
-    renderReceipts.add(recover);
-    return () => { renderReceipts.delete(recover); };
+      if (!initial) void loadRenders({ silent: true });
+    });
   }, [loadRenders, projectId, setJobs]);
 
   // Listen for manual retry/save triggers from RenderArchiveStatus so the row transitions to queued immediately
@@ -633,7 +630,7 @@ export function useRenderQueue(
           settings,
         };
         if (currentProject.current === projectId) addSessionJob(pendingJob, settings);
-        if (parallelServerExportsRef.current) for (const receive of renderReceipts) receive(projectId, pendingJob);
+        if (parallelServerExportsRef.current) publishRenderReceipt(projectId, pendingJob, submission.current);
       };
       let res: Response;
       try {
@@ -650,6 +647,7 @@ export function useRenderQueue(
       if (!res.ok) {
         const refusal = await res.clone().json().catch(() => null);
         const conflict = await submission?.conflict(res.status, refusal);
+        if (currentProject.current !== projectId) return;
         if (conflict) {
           requestResult("rejected", "REQUEST_REJECTED");
           notify(conflict);
@@ -708,7 +706,7 @@ export function useRenderQueue(
         settings,
       };
       addSessionJob(job, settings);
-      if (parallelServerExportsRef.current) for (const receive of renderReceipts) receive(projectId, job);
+      if (parallelServerExportsRef.current) publishRenderReceipt(projectId, job, submission.current);
       return nativeJobId;
       } finally {
         if (requestKey && submission && !submission.current()) trackedExports.current.delete(requestKey);

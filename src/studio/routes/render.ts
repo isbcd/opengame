@@ -18,12 +18,8 @@ import { cancelChannel, jobChannel } from '../../infra/redis.ts';
 import { assertTenantScopedKey } from '../../infra/storage.ts';
 import { isUuid } from '../../../shared/project-validation.ts';
 import { renderFilenameStem } from '../../../shared/render-name.ts';
-import {
-  assertAuthAccess,
-  getAuthContext,
-  type DisklessStudioDeps,
-  type StudioVariables,
-} from '../context.ts';
+import { getAuthContext, type DisklessStudioDeps, type StudioVariables } from '../context.ts';
+import { checkRenderWriteAccess } from './render-access.ts';
 import {
   PRESIGNED_REDIRECT_HEADERS,
   buildContentDisposition,
@@ -60,9 +56,7 @@ function isTerminalState(state: string): boolean {
   return state === 'completed' || state === 'failed' || state === 'cancelled';
 }
 
-async function readAliveRenderWorkers(
-  deps: DisklessStudioDeps,
-): Promise<RenderWorkerHealth[] | null> {
+async function readAliveRenderWorkers(deps: DisklessStudioDeps): Promise<RenderWorkerHealth[] | null> {
   if (!deps.eventBus) return null;
   try {
     return await deps.eventBus.getRenderWorkersHealth(RENDER_WORKER_HEALTH_WINDOW_MS);
@@ -509,24 +503,12 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
   app.get('/api/projects/:id/renders', async (c) => {
     const auth = await getAuthContext(c, deps, { scope: 'projects:read' });
     const projectId = c.req.param('id');
-    const check = c.req.query('checkWrite');
     const project = await loadProjectOrThrow(deps.db, auth.workspaceId, projectId, { allowTrashed: true, auth });
-    // A conflict may offer a manual retry only after checking the new session against the original resource.
+    const check = c.req.query('checkWrite');
     if (check === 'render' || check === 'archive') {
       c.header('Cache-Control', 'private, no-store');
-      assertAuthAccess(auth, { scope: 'exports:write', minRole: 'editor' });
-      if (project.trashed || project.trashedAt) return c.json({ canWrite: false });
-      if (check === 'render') return c.json({ canWrite: true });
-      assertAuthAccess(auth, { scope: 'assets:write', minRole: 'editor' });
-      const jobId = c.req.query('jobId');
-      if (!jobId || !isUuid(jobId)) return c.json({ canWrite: false });
-      const [job] = await deps.db.select().from(jobs).where(and(
-        eq(jobs.workspaceId, auth.workspaceId), eq(jobs.projectId, projectId), eq(jobs.id, jobId),
-        eq(jobs.kind, 'export_render'), eq(jobs.state, 'completed'), isNull(jobs.deletedAt),
-      )).limit(1);
-      return c.json({ canWrite: Boolean(job?.resultJson?.s3Key) });
+      return c.json({ canWrite: await checkRenderWriteAccess(deps.db, auth, project, check, c.req.query('jobId')) });
     }
-
     const rows = await deps.db
       .select()
       .from(jobs)

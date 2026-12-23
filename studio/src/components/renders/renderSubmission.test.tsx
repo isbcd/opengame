@@ -219,7 +219,7 @@ it.each(["same", "account", "workspace", "return"])("recovers a late receipt aft
   expect(replacement.api().jobs.map(job => job.id)).toEqual(change === "same" ? ["accepted"] : []);
 });
 
-it.each(["lost", "unreadable", "503", "empty"])("keeps an identifiable pending export across remount and %s", async failure => {
+it.each(["lost", "unreadable", "503", "empty", "gap", "gap-lost", "gap-return"])("keeps an identifiable pending export across remount and %s", async failure => {
   const pending = Promise.withResolvers<Response>();
   const post = vi.fn((_body: string) => pending.promise);
   let history = () => Response.json({ renders: [] });
@@ -234,14 +234,25 @@ it.each(["lost", "unreadable", "503", "empty"])("keeps an identifiable pending e
   const { requestId } = JSON.parse(post.mock.calls[0][0]);
   original.unmount();
   publish(first);
+  const settle = () => {
+    if (failure.endsWith("lost")) pending.reject(new Error("disconnected"));
+    else pending.resolve(failure === "unreadable" ? new Response("") : success());
+  };
+  if (failure.startsWith("gap")) await act(async () => settle());
+  if (failure === "gap-return") {
+    publish(second);
+    publish(first);
+  }
   const replacement = mountRenderQueue(useRenderQueue, "shared");
   cleanup = replacement.unmount;
   await act(async () => {});
+  if (failure === "gap-return") {
+    expect(replacement.api().jobs).toEqual([]);
+    expect(post).toHaveBeenCalledTimes(1);
+    return;
+  }
   if (failure !== "empty") history = () => new Response("", { status: 503 });
-  await act(async () => {
-    if (failure === "lost") pending.reject(new Error("disconnected"));
-    else pending.resolve(failure === "unreadable" ? new Response("") : success());
-  });
+  if (!failure.startsWith("gap")) await act(async () => settle());
   expect(replacement.api().jobs).toEqual([expect.objectContaining({ status: "unknown", requestId })]);
   history = () => Response.json({ renders: [{ id: "accepted", filename: "test.mp4", requestId, status: "rendering" }] });
   await act(async () => { await replacement.api().recheckRender(replacement.api().jobs[0].id); });
