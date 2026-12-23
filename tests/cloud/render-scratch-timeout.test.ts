@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -9,8 +9,8 @@ import { test } from 'node:test';
 import { DelayedError, Queue, Worker } from 'bullmq';
 import { createLogger } from '../../src/infra/logger.ts';
 import { gameTrailerRecordJobId } from '../../src/infra/queues.ts';
-import { RENDER_DELAYED, runWithRenderScratch } from '../../src/workers/render-scratch.ts';
-import { handleLowRenderSpace, type RenderWorkerDeps } from '../../src/workers/worker.ts';
+import { handleLowRenderSpace, RENDER_DELAYED, runWithRenderScratch } from '../../src/workers/render-scratch.ts';
+import type { RenderWorkerDeps } from '../../src/workers/worker.ts';
 
 const logger = createLogger({ sink() {} });
 const workspaceId = randomUUID();
@@ -106,13 +106,14 @@ test('scoped recordings use the journal clock and keep their strict delivery int
   await assert.rejects(deliver(), /Recording failed or expired/);
 });
 
-// Set RENDER_TEST_REDIS_SERVER to a redis-server executable. Never connect to an existing database.
+// Run only against a disposable server on a private Unix socket.
 test('BullMQ preserves the first deferral across workers and settles timeout, recovery and cancellation once', {
-  skip: !process.env.RENDER_TEST_REDIS_SERVER, timeout: 30_000,
+  skip: spawnSync('redis-server', ['--version']).status !== 0 && 'redis-server is unavailable',
+  timeout: 30_000,
 }, async t => {
   const dir = await mkdtemp(path.join(os.tmpdir(), 'scratch-'));
   const connection = { path: path.join(dir, 'r.sock') };
-  const server = spawn(process.env.RENDER_TEST_REDIS_SERVER!, [
+  const server = spawn('redis-server', [
     '--port', '0', '--unixsocket', connection.path, '--dir', dir, '--save', '', '--appendonly', 'no',
   ]);
   t.after(async () => {

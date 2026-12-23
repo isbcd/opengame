@@ -1,3 +1,14 @@
+import { and, eq, isNull } from 'drizzle-orm';
+import { asUpdate } from '../db/helpers.ts';
+import { jobs } from '../db/schema/jobs.ts';
+import { normalizeClientApp, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
+import { finishGameTrailerRecording } from '../services/game-trailer-store.ts';
+import { recording, pgTrailerJournal } from '../services/trailer-journal.ts';
+import { gameTrailerRecordJobId, validateRenderExportPayload } from '../infra/queues.ts';
+import { jobChannel, projectChannel, gameTrailerRecordChannel } from '../infra/redis.ts';
+import { gameTrailerStagingPrefix } from '../infra/storage.ts';
+import type { CatalogFilmstripBakeStatePort } from '../services/catalog-filmstrip-autobake.ts';
+import type { RenderWorkerDeps } from './worker.ts';
 import os from 'node:os';
 import { UnrecoverableError, type Job } from 'bullmq';
 import { QUEUE_NAMES } from '../contracts/jobs.ts';
@@ -111,4 +122,82 @@ export async function dedicatedRenderTmp(
 // Both deferrals leave tracing normally, then the worker signals DelayedError to BullMQ.
 export function measureRenderDelivery<T>(execute: () => Promise<T>) {
   return runWithBullMqJobDuration(QUEUE_NAMES.renderExport, execute, { isYieldResult: result => result === RENDER_DELAYED });
+}
+
+// Return false for an obsolete delivery. Only the owner of a terminal transition may notify.
+export async function handleLowRenderSpace(
+  deps: RenderWorkerDeps, bakeState: Pick<CatalogFilmstripBakeStatePort, 'markFailed'>,
+  job: Pick<Job, 'id' | 'name' | 'data'>, expired: boolean, waitedMs: number,
+): Promise<boolean> {
+  const { db, eventBus, storage } = deps;
+  if (job.name === 'game_trailer_scoped') {
+    const delivery = validateRenderExportPayload(job.name, job.data);
+    if (job.id !== gameTrailerRecordJobId(delivery.runId)) throw new Error('Invalid recording delivery');
+    const journal = deps.trailerJournal ?? pgTrailerJournal(db);
+    const run = await journal.resolve(delivery.workspaceId, delivery.runId);
+    const live = await journal.update(run, (row, now) => recording(row) &&
+      row.stage?.dispatchId === delivery.dispatchId && row.stage.expires > now);
+    // The existing failed listener closes only the matching, still-active dispatch.
+    if (!live) throw new UnrecoverableError('Recording failed or expired');
+    return true;
+  }
+  if (job.name === 'bake_catalog_filmstrips' && expired) {
+    const payload = validateRenderExportPayload(job.name, job.data);
+    await bakeState.markFailed(payload.formatVersion, payload.templateBakeHash, 'Render scratch space wait timed out');
+  }
+  if (job.name === 'game_trailer_record' && expired) {
+    const payload = validateRenderExportPayload(job.name, job.data);
+    if (!await finishGameTrailerRecording(db, payload, { error: 'Recording failed or expired' })) return false;
+    await Promise.allSettled([
+      storage.deletePrefix(gameTrailerStagingPrefix(payload.workspaceId, payload.runId)),
+      eventBus.publish(gameTrailerRecordChannel(payload.runId), { state: 'failed' }),
+    ]);
+  }
+  if (job.name !== 'export_render') return true;
+
+  return updateDeferredExport(deps, job.data, expired, waitedMs);
+}
+
+async function updateDeferredExport(
+  { db, eventBus, cloudTracking }: RenderWorkerDeps, data: unknown, expired: boolean, waitedMs: number,
+): Promise<boolean> {
+  const payload = validateRenderExportPayload('export_render', data);
+  const { jobId, workspaceId, projectId, format } = payload;
+  const now = new Date();
+  const failure = { errorCode: 'EXPORT_RENDER_TIMEOUT', errorMessage: 'Export render failed' };
+  // Keep live deferrals out of the stale export scan, even after a long queue backlog.
+  // A queued cancellation or another worker winning the race suppresses all failure effects.
+  const rows = await db.update(jobs).set(asUpdate(jobs, {
+    updatedAt: now,
+    ...(expired ? { state: 'failed' as const, stage: 'failed', failureStage: 'render', terminalAt: now, ...failure } : {}),
+  })).where(and(
+    eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.kind, 'export_render'),
+    eq(jobs.state, 'queued'), isNull(jobs.deletedAt),
+  )).returning({ id: jobs.id });
+  if (!rows.length) return false;
+  if (!expired) return true;
+
+  const event = { jobId, workspaceId, projectId, state: 'failed', stage: 'failed', progress: 0, ts: now.getTime() };
+  await Promise.allSettled([
+    eventBus.publish(jobChannel(jobId), { ...event, kind: 'export_render', ...failure }),
+    eventBus.publish(projectChannel(workspaceId, projectId), { ...event, type: 'render-updated' }),
+  ]);
+  if (cloudTracking?.isEnabled()) {
+    const caller = payload.caller ?? (payload.exportRoute === 'mcp' ? 'external_client' : 'user');
+    cloudTracking.trackExportFinished({
+      accountId: payload.userId, workspaceId: payload.externalWorkspaceId ?? null,
+      workspaceType: payload.workspaceType ?? 'personal', studio: 'motion', workType: 'motion',
+      surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
+      traceId: sanitizeV2EntityId(payload.traceId) ?? jobId,
+    }, {
+      export_id: jobId, attempt_no: payload.attemptNo ?? 1, work_id: projectId,
+      format: format === 'webm' || format === 'gif' ? format : 'mp4',
+      has_manual_edit: Boolean(payload.hasManualEdit), caller,
+      chat_id: sanitizeV2EntityId(payload.chatId),
+      client_app: caller === 'external_client' ? normalizeClientApp(payload.clientApp).clientApp : undefined,
+      outcome: 'failure', failure_stage: 'render', failure_code: 'timeout', failure_category: 'infra',
+      duration_ms: waitedMs,
+    }, { occurredAt: now });
+  }
+  return true;
 }
