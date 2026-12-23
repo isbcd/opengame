@@ -14,6 +14,7 @@ import { DEFAULT_LIBRARY_QUOTA_SETTINGS } from '../../src/services/library-quota
 import { reserveLibraryCapacity } from '../../src/services/library-quota-ledger.ts';
 import { processMediaGenerateJob, type MediaGenerateDeps, type PlatformModelGateway } from '../../src/workers/media-generate.ts';
 import { MEDIA_RECONCILE_BATCH_SIZE, reconcileMediaQueue } from '../../src/workers/media-queue-reconciliation.ts';
+import { testMissingDeliveries } from './missing-delivery-cases.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
 import { SILENT_LOGGER as logger } from './media-queue-test-helpers.ts';
 import { InMemoryStorage } from './worker-media-fixtures.ts';
@@ -297,6 +298,8 @@ test('media dispatch after Redis promotion', { skip: !process.argv.includes('--d
         assert.deepEqual(await snapshot(), before);
         await pool.query("update jobs set state='cancelled' where workspace_id in ($1,$2)", [first, second]);
       });
+
+      await testMissingDeliveries(t, handle, auth, old, queues, peer, promotedUrl, oldUrl);
 
       await t.test('a page of healthy records cannot hide a later missing job', async () => {
         const ids = Array.from({ length: MEDIA_RECONCILE_BATCH_SIZE + 1 }, () => randomUUID()).sort();
