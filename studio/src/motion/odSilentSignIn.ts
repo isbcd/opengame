@@ -1,3 +1,4 @@
+import { OD_SILENT_SIGNIN_OPT_OUT_KEY, LOGOUT_PENDING } from '../utils/accountStorage';
 import { cancelHostedPopup, hostedPopupApi, hostedPopupPending, subscribeHostedPopup } from '../utils/hostedPopup';
 import { beginLegacyHandoff } from '../utils/chunkLoadRecovery';
 import { motionLaneEnabled } from '../utils/motionLane';
@@ -30,7 +31,7 @@ import { expectDraftCarry } from '../utils/draftCarry';
  */
 
 /** Set after a confirmed Studio sign-out; cleared by the next signed-in account summary. */
-export const OD_SILENT_SIGNIN_OPT_OUT_KEY = 'om_od_silent_signin_opt_out' as const;
+export { OD_SILENT_SIGNIN_OPT_OUT_KEY };
 /** Lightweight same-origin landing page for the hidden frame (served by the auth routes). */
 export const OD_SILENT_SIGNIN_COMPLETE_PATH = '/auth/silent-complete' as const;
 export const OD_SILENT_SIGNIN_TIMEOUT_MS = 5000;
@@ -303,7 +304,6 @@ export function resetOdSilentSignInAfterSignIn(pending?: ReturnType<typeof pendi
   writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, null);
 }
 
-const LOGOUT_PENDING = 'ogsd.logoutPending.v1';
 
 /** A failed or superseded logout must not re-enable automatic sign-in. */
 export function beginLaneLogout(userId?: string): string | null {

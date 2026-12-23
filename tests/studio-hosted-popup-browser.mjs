@@ -53,6 +53,14 @@ async function run(browser, scenario) {
     : { viewport: { width: 720, height: 800 } });
   const page = await context.newPage();
   page.setDefaultTimeout(9000);
+  // WebKit's interception API rejects synthetic 302s. Model Fetch's redirect rejection
+  // only when the client explicitly requested it, otherwise the normal stub succeeds.
+  const simulateRedirect = scenario === 'service-redirect' && browser.browserType() === webkit;
+  if (simulateRedirect) await page.addInitScript(() => {
+    const send = window.fetch;
+    window.fetch = (url, init) => String(url).endsWith('/sign-in/social') && init?.redirect === 'error'
+      ? Promise.reject(new TypeError('Redirect refused')) : send(url, init);
+  });
   const errors = [], requests = [];
   const provider = Object.hasOwn(providerOrigins, scenario) ? scenario : 'google';
   let redirects = 0, callback, ready = false, resolutions = 0, exchanges = 0;
@@ -102,8 +110,12 @@ async function run(browser, scenario) {
     }
     if (url.origin === providerOrigins[provider]) {
       if (scenario === 'closed' || scenario === 'refocus') return html('<script>window.close()</script>');
-      if (scenario === 'slow') return html('Waiting');
-      return html(`<script>location.replace(${JSON.stringify(callback.href)})</script>`);
+      if (scenario === 'slow' || scenario === 'another-tab') return html('Waiting');
+      return route.fulfill({
+        contentType: 'text/html',
+        headers: scenario === 'apple' ? { 'cross-origin-opener-policy': 'same-origin' } : {},
+        body: `<script>location.replace(${JSON.stringify(callback.href)})</script>`,
+      });
     }
     if (url.origin === api) {
       const headers = { 'access-control-allow-origin': studio, 'access-control-allow-credentials': 'true',
@@ -118,6 +130,9 @@ async function run(browser, scenario) {
         if (input.provider !== provider || callback.origin !== studio || callback.pathname !== '/studio/auth/login' ||
             callback.searchParams.get('prompt') !== 'none' || !callback.searchParams.get('popup_id')) errors.push('Invalid handoff');
         if (scenario === 'unavailable') return json({}, 503);
+        if (scenario === 'service-redirect' && !simulateRedirect) return route.fulfill({
+          status: 302, headers: { ...headers, location: 'https://untrusted.example.test/redirect' },
+        });
         return json({ url: (scenario === 'wrong-origin' ? 'https://untrusted.example.test' : providerOrigins[provider]) + '/authorize',
           token: 'unused-response-field' });
       }
@@ -138,8 +153,23 @@ async function run(browser, scenario) {
       assert.equal(await page.locator('input[type=password]').count(), 0);
       assert.equal(await page.evaluate(() => window.auto()), null);
       if (scenario === 'blocked') await page.evaluate(() => { window.open = () => null; });
+      const popupOpened = scenario === 'another-tab' ? page.waitForEvent('popup') : null;
       if (mobile) await button.tap();
       else await button.click();
+      if (scenario === 'another-tab') {
+        const popup = await popupOpened;
+        assert.ok(popup);
+        await popup.waitForURL('**/authorize');
+        const next = await context.newPage();
+        await next.goto(studio + '/studio/agent');
+        await next.locator('[data-auth-provider=google]').waitFor();
+        await page.waitForFunction(() => window.cancelled);
+        assert.equal(await page.locator('textarea').inputValue(), 'my draft');
+        assert.equal(redirects, 0);
+        assert.equal(exchanges, 0);
+        assert.deepEqual(errors, []);
+        return;
+      }
       if (scenario === 'slow') {
         await page.clock.fastForward(9 * 60_000);
       } else if (scenario === 'closed' || scenario === 'refocus') {
@@ -155,7 +185,7 @@ async function run(browser, scenario) {
         await page.dispatchEvent('body', 'focus', { bubbles: true });
       }
     }
-    if (['off', 'blocked', 'unavailable', 'silent-miss', 'mismatch', 'changed', 'wrong-origin', 'slow'].includes(scenario)) {
+    if (['off', 'blocked', 'unavailable', 'silent-miss', 'mismatch', 'changed', 'wrong-origin', 'service-redirect', 'slow'].includes(scenario)) {
       await page.waitForURL('**/auth/login?*');
       assert.equal(redirects, 1);
       const stored = await page.evaluate('JSON.stringify(sessionStorage)');
@@ -187,7 +217,7 @@ for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch();
     try {
       for (const scenario of ['google', 'github', 'apple', 'mobile', 'blocked', 'closed', 'refocus', 'slow',
-        'silent-miss', 'unavailable', 'mismatch', 'changed', 'wrong-origin', 'off']) {
+        'silent-miss', 'unavailable', 'mismatch', 'changed', 'wrong-origin', 'service-redirect', 'another-tab', 'off']) {
         await t.test(scenario, () => run(browser, scenario));
       }
     } finally {

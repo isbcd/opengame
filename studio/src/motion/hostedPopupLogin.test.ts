@@ -1,0 +1,153 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { safeLocalStorage } from '../utils/safeStorage';
+
+const fixture = vi.hoisted(() => {
+  const meta = document.createElement('meta');
+  meta.dataset.hostedPopupOrigin = 'https://accounts.example.test';
+  document.head.append(meta);
+  return { accepted: vi.fn(), publish: vi.fn() };
+});
+vi.mock('./AccountSettings', () => ({
+  syncHostedAccountAfterSignIn: async (accept: (value: { appUserId: string }) => boolean) => {
+    fixture.accepted();
+    if (!accept({ appUserId: 'expected' })) return null;
+    fixture.publish();
+    return { state: 'signed-in' };
+  },
+}));
+import { beginStudioLogin } from './hostedPopupLogin';
+import { getOneTapGeneration } from './googleOneTap';
+import { hostedPopupPending } from '../utils/hostedPopup';
+import { odSilentSignInFrame, optOutOfOdSilentSignIn, resetOdSilentSignInForTest, startOdSilentSignInIfEligible } from './odSilentSignIn';
+import { readAuthPendingDraft, saveAuthPendingDraft, clearAuthPendingDraft } from './authRecoveryStore';
+import { dispatchPrivateAccountChanged } from './swrCache';
+
+const email = 'guest@example.test';
+const account = { appUserId: 'expected', sessionId: 'initial', email };
+const options = {
+  returnTo: '/agent', hookId: 'header_signin', complete: vi.fn(), cancel: vi.fn(),
+  beforeRedirect: vi.fn(), disconnect: vi.fn(),
+};
+const attempts: ReturnType<typeof beginStudioLogin>[] = [];
+function begin() {
+  const attempt = beginStudioLogin(options);
+  attempts.push(attempt);
+  return attempt;
+}
+const read = vi.fn(async () => Response.json({ current: account }));
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', read);
+  vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+  vi.spyOn(odSilentSignInFrame, 'run').mockResolvedValue(true);
+  resetOdSilentSignInForTest();
+});
+afterEach(() => {
+  attempts.splice(0).forEach(attempt => attempt.abort());
+  safeLocalStorage()?.clear();
+  clearAuthPendingDraft();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it('accepts the same cookie account once, suspends One Tap and background sync, and retains manual drafts', async () => {
+  const generation = getOneTapGeneration();
+  saveAuthPendingDraft({ action: 'start_session', instruction: 'previous draft', autoResume: true });
+  const attempt = begin();
+  expect(hostedPopupPending()).toBe(true);
+  expect(getOneTapGeneration()).toBeGreaterThan(generation);
+  expect(startOdSilentSignInIfEligible()).toBeNull();
+  await Promise.all([attempt.exchange(email), attempt.exchange(email)]);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(read).toHaveBeenCalledWith('https://accounts.example.test/api/auth/account/resolve',
+    expect.objectContaining({ credentials: 'include', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer' }));
+  expect(odSilentSignInFrame.run).toHaveBeenCalledOnce();
+  expect(fixture.publish).toHaveBeenCalledOnce();
+  expect(options.complete).toHaveBeenCalledOnce();
+  expect(readAuthPendingDraft()?.instruction).toBe('previous draft');
+  expect(readAuthPendingDraft()?.autoResume).toBeFalsy();
+  expect(hostedPopupPending()).toBe(false);
+  attempt.fallback();
+  expect(window.location.assign).not.toHaveBeenCalled();
+});
+
+it.each(['dismiss', 'logout', 'switch', 'newer', 'other tab'])('retires late session callbacks after %s', async reason => {
+  const pending = Promise.withResolvers<boolean>();
+  vi.mocked(odSilentSignInFrame.run).mockReturnValueOnce(pending.promise);
+  const attempt = begin();
+  const exchange = attempt.exchange(email);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(odSilentSignInFrame.run).toHaveBeenCalledOnce();
+  if (reason === 'dismiss') attempt.abort();
+  if (reason === 'logout') optOutOfOdSilentSignIn();
+  if (reason === 'switch') dispatchPrivateAccountChanged(false);
+  if (reason === 'newer') begin();
+  if (reason === 'other tab') safeLocalStorage()?.removeItem('om.hosted-popup.owner.v1');
+  pending.resolve(true);
+  await exchange;
+  expect(fixture.publish).not.toHaveBeenCalled();
+  expect(options.complete).not.toHaveBeenCalled();
+  expect(window.location.assign).not.toHaveBeenCalled();
+});
+
+it.each(['address', 'session', 'timeout'])('saves once before redirect for a mismatched or unavailable %s', async reason => {
+  const attempt = begin();
+  if (reason === 'session') {
+    read.mockResolvedValueOnce(Response.json({ current: account }));
+    read.mockResolvedValueOnce(Response.json({ current: { ...account, sessionId: 'replaced' } }));
+  }
+  if (reason === 'timeout') vi.mocked(odSilentSignInFrame.run).mockResolvedValueOnce(false);
+  await attempt.exchange(reason === 'address' ? 'another@example.test' : email);
+  attempt.fallback();
+  expect(options.beforeRedirect).toHaveBeenCalledOnce();
+  expect(window.location.assign).toHaveBeenCalledOnce();
+  expect(options.beforeRedirect.mock.invocationCallOrder[0]).toBeLessThan(vi.mocked(window.location.assign).mock.invocationCallOrder[0]);
+  expect(fixture.publish).not.toHaveBeenCalled();
+});
+
+function deliverBrowserEvent(target: EventTarget, event: StorageEvent | MessageEvent) {
+  target.dispatchEvent(event);
+}
+
+it.each(['switch', 'invalid', 'logout', 'opt-out'])('discards an attempt on a cross-tab %s but keeps its own login', reason => {
+  const attempt = begin();
+  const notify = (key: string, newValue: string) => deliverBrowserEvent(window, new StorageEvent('storage', { key, newValue }));
+  notify('om:account-switch-pending', JSON.stringify({ via: 'login' }));
+  expect(attempt.current()).toBe(true);
+  if (reason === 'logout') notify('ogsd.logoutPending.v1', 'pending');
+  else if (reason === 'opt-out') notify('om_od_silent_signin_opt_out', '1');
+  else notify('om:account-switch-pending', reason === 'invalid' ? '{' : JSON.stringify({ via: reason }));
+  expect(attempt.current()).toBe(false);
+  expect(options.cancel).toHaveBeenCalledOnce();
+  expect(window.location.assign).not.toHaveBeenCalled();
+});
+
+it('ignores a late popup probe when the user chooses another method in the same dialog', async () => {
+  const attempt = begin();
+  const probe = Promise.withResolvers<Response>();
+  const popup = { closed: false, close: vi.fn(), focus: vi.fn(), location: { replace: vi.fn() } } as unknown as Window;
+  const open = vi.spyOn(window, 'open').mockReturnValue(popup);
+  read.mockResolvedValueOnce(Response.json({ url: 'https://accounts.google.com/authorize' }));
+  read.mockReturnValueOnce(probe.promise);
+  const pending = attempt.popup('google');
+  expect(open).toHaveBeenCalledOnce();
+  const attemptId = open.mock.calls[0]![1]!.slice('om-auth-popup-'.length);
+  await vi.advanceTimersByTimeAsync(1);
+  deliverBrowserEvent(window, new MessageEvent('message', {
+    origin: window.location.origin, source: popup,
+    data: { type: 'om:auth-popup-result', status: 'success', ts: Date.now(), attemptId },
+  }));
+  await vi.advanceTimersByTimeAsync(1);
+  expect(read).toHaveBeenCalledTimes(2);
+  attempt.retirePopup();
+  probe.resolve(Response.json({ popupReady: false }));
+  await pending;
+  expect(attempt.current()).toBe(true);
+  expect(window.location.assign).not.toHaveBeenCalled();
+  await attempt.exchange(email);
+  expect(options.complete).toHaveBeenCalledOnce();
+});

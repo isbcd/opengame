@@ -58,15 +58,22 @@ export function beginStudioLogin(options: Options) {
     return { providers, turnstile: { enabled: false } };
   }
 
+  let activePopup: AbortController | undefined;
+  function retirePopup() {
+    activePopup?.abort();
+    activePopup = undefined;
+  }
   let exchanging = false;
   async function exchangeSession(expectedEmail?: string, popupId?: string) {
     if (!current() || exchanging) return;
     exchanging = true;
+    retirePopup();
     const timer = window.setTimeout(fallback, 45_000);
     try {
       const expected = await client.account(expectedEmail);
       if (!current()) return;
       if (!await odSilentSignInFrame.run(silentSignInFrameUrl(popupId), 12_000, signal, popupId)) return fallback();
+      if (!current()) return;
       const actual = await client.account(expectedEmail);
       if (actual.appUserId !== expected.appUserId || actual.sessionId !== expected.sessionId) return fallback();
       const { syncHostedAccountAfterSignIn } = await import('./AccountSettings');
@@ -85,20 +92,22 @@ export function beginStudioLogin(options: Options) {
     }
   }
 
-  let activeId: string | undefined;
   async function popup(provider: Provider) {
     if (!current() || exchanging) return;
+    retirePopup();
+    activePopup = new AbortController();
+    const popupSignal = AbortSignal.any([signal, activePopup.signal]);
+    const providerClient = hostedPopupClient(popupSignal);
     const id = 'studio_' + createAuthPopupAttemptId();
-    activeId = id;
-    const owns = () => current() && activeId === id;
+    const owns = () => current() && !popupSignal.aborted;
     const callback = new URL(buildLoginUrl(options.returnTo, { ...options, popup: true, popupAttemptId: id }), location.origin);
     callback.searchParams.set('prompt', 'none');
-    const ready = async () => owns() && await client.ready(id) && owns();
+    const ready = async () => owns() && await providerClient.ready(id) && owns();
     let disconnected = false;
     try {
       const outcome = await openAuthPopup(callback.href, {
-        attemptId: id, signal, requireWindowSource: true, timeoutMs: 8 * 60_000,
-        prepareUrl: () => client.authorization(provider, callback.href),
+        attemptId: id, signal: popupSignal, requireWindowSource: true, timeoutMs: 8 * 60_000,
+        prepareUrl: () => providerClient.authorization(provider, callback.href),
         verifySessionOnClose: ready, focusVerifyCooldownMs: 0,
         onPopupDisconnected: () => { disconnected = true; options.disconnect(); },
       });
@@ -107,12 +116,15 @@ export function beginStudioLogin(options: Options) {
         options.disconnect();
         return;
       }
-      if (outcome.kind !== 'success' || (!outcome.verifiedViaSession && !await ready())) return fallback();
-      if (owns()) await exchangeSession(undefined, id);
+      if (outcome.kind !== 'success') return fallback();
+      const confirmed = outcome.verifiedViaSession || await ready();
+      if (!owns()) return;
+      if (!confirmed) return fallback();
+      await exchangeSession(undefined, id);
     } catch {
       if (owns()) fallback();
     }
   }
 
-  return { signal, current, abort, fallback, providers, popup, exchange: (expectedEmail: string) => exchangeSession(expectedEmail) };
+  return { signal, current, abort, fallback, providers, popup, retirePopup, exchange: (expectedEmail: string) => exchangeSession(expectedEmail) };
 }
