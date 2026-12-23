@@ -688,6 +688,7 @@ it('degrades silently on pre-display challenge failure, shows localized failure 
       accountSummaryFetches += 1;
       return Response.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    if (url === '/auth/me') return Response.json({ errorCode: 'auth_required' }, { status: 401 });
     if (url === '/auth/session') return Response.json({ authenticated: false });
     if (url === '/auth/one-tap/challenge') {
       challengeSeq += 1;

@@ -72,7 +72,7 @@ function dispatchTabEvent(type: 'visibilitychange' | 'focus') {
 const signedIn = { authenticated: true, user: { id: 'u1', email: 'a@example.test', displayName: 'A' } };
 const summaryReads = () => hooks.request.mock.calls.filter(([route]) => String(route).startsWith('settings/account') || String(route).startsWith('account/summary')).length;
 
-const switched = { authenticated: true, user: { id: 'u2', email: 'b@example.test', displayName: 'B' } };
+const switched = { authenticated: true, activeWorkspace: { id: 'default' }, user: { id: 'u2', email: 'b@example.test', displayName: 'B' } };
 
 it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console switch', async () => {
   const { ApplicationAccountMenu } = await import('./ApplicationChrome');
@@ -83,8 +83,12 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
   document.body.append(container);
   const root = createRoot(container);
   try {
-    const menu = createElement(ApplicationAccountMenu, { settings: null, openSettings: vi.fn(), trackingPage: 'studio' });
-    await act(async () => root.render(menu));
+    // The hosted workspace owns activation checks even when multiple menus are mounted.
+    const Shell = () => {
+      useAccountSummary({ eager: false, recheckOnReturn: true });
+      return createElement(ApplicationAccountMenu, { settings: null, openSettings: vi.fn(), trackingPage: 'studio' });
+    };
+    await act(async () => root.render(createElement(Shell)));
     expect(getPrivateSwrIdentity()).toBe('u1:default');
     const avatar = () => container.querySelector('[aria-label="Account menu"]')?.textContent;
     expect(avatar()).toBe('A');
@@ -95,6 +99,9 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
     visibility.mockReturnValue('hidden');
     await act(async () => { dispatchTabEvent('visibilitychange'); });
     // No channel messages arrive during suspension. The next visible read must stand alone.
+    const session = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+      authenticated: true, user: switched.user, activeWorkspaceId: 'default',
+    }));
     const next = Promise.withResolvers<typeof switched>();
     hooks.request.mockReturnValue(next.promise);
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
@@ -107,7 +114,9 @@ it('ODSM-077 refreshes A to B when a sleeping Studio tab missed the console swit
       dispatchTabEvent('visibilitychange');
       dispatchTabEvent('focus');
     });
-    // Visibility and focus must share a single in-flight read on this baseline.
+    // Visibility and focus must share a single in-flight read.
+    expect(session).toHaveBeenCalledExactlyOnceWith('/auth/me', expect.anything());
+    session.mockRestore();
     expect(summaryReads()).toBe(before + 1);
     expect(avatar()).not.toBe('B');
     expect(getPrivateSwrIdentity()).not.toBe('u2:default');

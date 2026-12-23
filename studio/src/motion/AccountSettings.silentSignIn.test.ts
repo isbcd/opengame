@@ -22,6 +22,7 @@ import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache
 import { resetAgentRuntimesCacheForTest, useAgentRuntimes } from './useAgentRuntimes';
 
 const originalRun = odSilentSignInFrame.run;
+const guestSession = () => Response.json({ errorCode: 'auth_required' }, { status: 401 });
 const unauthorized = () => Object.assign(new Error('Unauthorized'), { status: 401 });
 const signedInSummary = { authenticated: true, user: { id: 'u1', email: 'a@example.test', displayName: 'A' } };
 
@@ -30,9 +31,11 @@ beforeEach(() => {
   resetAccountSummaryCacheForTest();
   window.localStorage.clear();
   hooks.request.mockReset();
+  vi.stubGlobal('fetch', vi.fn(guestSession));
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   odSilentSignInFrame.run = originalRun;
 });
 
@@ -83,7 +86,7 @@ it('ODSM-157 ignores a late silent frame failure after explicit logout and stays
   resetPublicBaseCache();
   const navigate = vi.spyOn(odSilentSignInPage, 'navigate').mockImplementation(() => {});
   const redirect = vi.spyOn(motionLane, 'redirectAfterLogout').mockImplementation(() => {});
-  const logout = vi.fn().mockResolvedValue(Response.json({ ok: true }));
+  const logout = vi.fn((url: string) => url === '/auth/me' ? guestSession() : Response.json({ ok: true }));
   vi.stubGlobal('fetch', logout);
   let failFrame!: (authenticated: boolean) => void;
   odSilentSignInFrame.run = vi.fn(() => new Promise<boolean>(resolve => { failFrame = resolve; }));

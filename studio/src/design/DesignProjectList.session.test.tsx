@@ -392,7 +392,7 @@ for (const prefix of ['', '/studio']) {
     });
   });
 
-  it.each(['slow', 'login', 'logout then login'])('preserves unverified source on %s at ' + prefix + '/design/projects', async mode => {
+  it.each(['slow', 'login', 'logout then login'])('resolves unverified source ownership on %s at ' + prefix + '/design/projects', async mode => {
     const first = Promise.withResolvers<unknown>();
     request.mockReturnValueOnce(first.promise);
     await onDesignRoute(prefix, id, async () => {
@@ -402,7 +402,7 @@ for (const prefix of ['', '/studio']) {
       if (mode === 'logout then login') {
         request.mockReturnValueOnce(stale.promise);
         await notifySession('logout');
-        expect(editor.isConnected).toBe(true);
+        expect(editor.isConnected).toBe(false);
       }
       if (mode !== 'slow') await notifySession('login');
       await act(async () => {
@@ -410,9 +410,14 @@ for (const prefix of ['', '/studio']) {
         first.resolve(account('first'));
       });
       expect(getPrivateSwrIdentity()).toBe('first:default');
-      expect(host.querySelector('textarea[aria-label="Source editor"]')).toBe(editor);
-      expect(editor.value).toBe('unsaved source');
-      expect(designClient.getProject).toHaveBeenCalledOnce();
+      if (mode === 'logout then login') {
+        expect(editor.isConnected).toBe(false);
+        expect(designClient.getProject).toHaveBeenCalledTimes(2);
+      } else {
+        expect(host.querySelector('textarea[aria-label="Source editor"]')).toBe(editor);
+        expect(editor.value).toBe('unsaved source');
+        expect(designClient.getProject).toHaveBeenCalledOnce();
+      }
     });
   });
 
@@ -496,3 +501,114 @@ it('retires projects on confirmed logout even before the first account summary s
   expect(host.textContent).not.toContain('First card');
   expect(getPrivateSwrIdentity()).toBeNull();
 });
+
+async function publishSiblingScope(userId: string) {
+  await act(async () => {
+    const storageArea = safeLocalStorage()!;
+    const newValue = userId + ':default';
+    storageArea.setItem(PRIVATE_SCOPE_STORAGE_KEY, newValue);
+    simulateBrowserEvent(window, new StorageEvent('storage', { key: PRIVATE_SCOPE_STORAGE_KEY, newValue, storageArea }));
+  });
+}
+
+it.each(['earlyOverlap', 'earlyLate', 'earlySwitch', 'initial503', 'earlySame'])(
+  'binds visible cards before the first successful summary (%s)', async scenario => {
+    const initial = Promise.withResolvers<unknown>();
+    if (scenario === 'initial503') request.mockRejectedValue(Object.assign(new Error('Unavailable'), { status: 503 }));
+    else request.mockReturnValue(initial.promise);
+    await mountList(false);
+    const card = host.querySelector('article');
+    await publishSiblingScope('first');
+    const late = Promise.withResolvers<Response>();
+    if (scenario === 'earlyLate') {
+      nextList = () => late.promise;
+      await act(async () => Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Trash')!.click());
+      expect(reads).toBe(2);
+    }
+    const logout = Promise.withResolvers<unknown>();
+    if (scenario === 'earlyOverlap' || scenario === 'earlyLate') {
+      request.mockReturnValue(logout.promise);
+      await notifySession('logout', true);
+    }
+    const same = scenario === 'earlySame';
+    nextList = async () => cards('Next card');
+    // A sibling can replace the shared scope before this tab confirms either owner.
+    if (scenario === 'earlySwitch') await publishSiblingScope('second');
+    request.mockResolvedValue(account(same ? 'first' : 'second'));
+    await notifySession('login');
+    await act(async () => {
+      initial.resolve(account('first'));
+      logout.resolve({ authenticated: false });
+      late.resolve(cards('Stale title'));
+    });
+    expect(getPrivateSwrIdentity()).toBe((same ? 'first' : 'second') + ':default');
+    if (same) {
+      expect(host.querySelector('article')).toBe(card);
+      expect(reads).toBe(1);
+    } else {
+      expect(host.textContent).not.toContain('Stale title');
+      expect(host.textContent).not.toContain('First card');
+      expect(host.textContent).toContain('Next card');
+    }
+  },
+);
+
+it('earlyDraft discards unverified source on a switch without a prior shared scope', async () => {
+  const initial = Promise.withResolvers<unknown>();
+  request.mockReturnValue(initial.promise);
+  const editor = await editSource();
+  request.mockResolvedValue(account('second'));
+  vi.mocked(designClient.getProject).mockRejectedValue(new Error('Unavailable'));
+  await notifySession('switch');
+  await act(async () => initial.resolve(account('first')));
+  expect(getPrivateSwrIdentity()).toBe('second:default');
+  expect(editor.isConnected).toBe(false);
+  expect(host.textContent).not.toContain('unsaved source');
+});
+
+it('earlyUpload prevents an import started before account hydration from opening the previous project', async () => {
+  const initial = Promise.withResolvers<unknown>();
+  request.mockReturnValue(initial.promise);
+  await mountList(false);
+  await publishSiblingScope('first');
+  const pending = Promise.withResolvers<void>();
+  const project = (await cards('Previous project').json()).projects[0];
+  const upload = vi.spyOn(designClient, 'importZipFile').mockImplementation(async () => {
+    await pending.promise;
+    return { projects: [project] };
+  });
+  const input = host.querySelector<HTMLInputElement>('input[type=file]')!;
+  Object.defineProperty(input, 'files', { value: [new File(['file'], 'project.zip')] });
+  await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(upload).toHaveBeenCalledOnce();
+  request.mockResolvedValue(account('second'));
+  nextList = async () => cards('Next card');
+  await notifySession('switch');
+  await act(async () => { initial.resolve(account('first')); pending.resolve(); });
+  expect(openProject).not.toHaveBeenCalled();
+  expect(host.textContent).toContain('Next card');
+});
+
+it.each(['same owner', 'plain 401', 'offline', 'guest'])(
+  'draftSingle checks a summary 401 against the session before retiring source (%s)', async outcome => {
+    await onDesignRoute('/studio', id, async () => {
+      const editor = await editSource();
+      if (outcome === 'offline') probe.mockRejectedValueOnce(new Error('Offline'));
+      else if (outcome === 'guest') probe.mockResolvedValueOnce(signedOut());
+      else if (outcome === 'plain 401') probe.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+      else probe.mockResolvedValueOnce(identity('first'));
+      request.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { status: 401 }));
+      await notifySession('login');
+      if (outcome === 'guest') {
+        expect(editor.isConnected).toBe(false);
+        expect(getPrivateSwrIdentity()).toBeNull();
+      } else {
+        expect(editor.isConnected).toBe(true);
+        expect(editor.value).toBe('unsaved source');
+        expect(redirect).not.toHaveBeenCalled();
+        expect(getPrivateSwrIdentity()).toBe('first:default');
+      }
+      expect(probe).toHaveBeenCalledOnce();
+    });
+  },
+);

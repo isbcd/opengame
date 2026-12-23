@@ -1,7 +1,7 @@
 import { hasOneTapGuestEvidence, pauseAutomaticOneTap, probeBrowserSession, publishOneTapAccount } from './oneTapAccountCheck';
-import { confirmAccountScope, hasAccountHistory, hasConfirmedAccount, resetConfirmedAccountForTest } from './confirmedAccount';
+import { confirmAccountScope, hasAccountHistory, hasConfirmedAccount, observePrivateScope, resetConfirmedAccountForTest, retireUnverifiedView } from './confirmedAccount';
 import { leavePrivatePageAfterMergedLogout } from './mergedLogoutNavigation';
-import { readAccountOnReturn } from './readAccountOnReturn';
+import { readAccountOnReturn, requestHostedSummary } from './readAccountOnReturn';
 import { useAccountReturn, type ReturnCheck } from './useAccountReturn';
 import { DEFAULT_PAT_SCOPES, formatTokenDate, type PersonalAccessTokenRecord } from './personalAccessTokens';
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
@@ -353,7 +353,7 @@ function fetchCloudAccountSummary(
       const accountEpoch = cloudAccountEpoch;
       const billingEpoch = cloudBillingEpoch;
       let entry!: PendingCloudSummaryEntry;
-      const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true')
+      const promise = requestHostedSummary(true)
         .then(raw => {
           if (change === hostedAccountChange && billingEpoch === cloudBillingEpoch && raw.authenticated === true) {
             const at = Date.now();
@@ -383,7 +383,7 @@ function fetchCloudAccountSummary(
       const accountEpoch = cloudAccountEpoch;
       const billingEpoch = cloudBillingEpoch;
       let entry!: PendingCloudSummaryEntry;
-      const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true')
+      const promise = requestHostedSummary(true)
         .then(raw => {
           if (change === hostedAccountChange && billingEpoch === cloudBillingEpoch && raw.authenticated === true) {
             const at = Date.now();
@@ -408,7 +408,7 @@ function fetchCloudAccountSummary(
     const accountEpoch = cloudAccountEpoch;
     const billingEpoch = cloudBillingEpoch;
     let entry!: PendingCloudSummaryEntry;
-    const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary')
+    const promise = requestHostedSummary(false)
       .then(raw => {
         if (change === hostedAccountChange && accountEpoch === cloudAccountEpoch && raw.authenticated === true) {
           recentCloudAccountSummary = { value: raw, at: Date.now() };
@@ -439,7 +439,7 @@ function fetchCloudAccountSummary(
     const accountEpoch = cloudAccountEpoch;
     const billingEpoch = cloudBillingEpoch;
     let entry!: PendingCloudSummaryEntry;
-    const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary')
+    const promise = requestHostedSummary(false)
       .then(raw => {
         if (change === hostedAccountChange && accountEpoch === cloudAccountEpoch && raw.authenticated === true) {
           recentCloudAccountSummary = { value: raw, at: Date.now() };
@@ -467,29 +467,20 @@ async function readHostedAccountSummaryWithRaw(
   let signedOut = DEFAULT_CLOUD_GUEST_ACCOUNT;
   let confirmedGuest = knownGuest && hasOneTapGuestEvidence();
   if (!knownGuest) {
-    try {
-      const fromBilling = billing || (coalesce && Boolean(pendingCloudBillingSummary || readFreshCloudSummary(true)));
-      const raw = await fetchCloudAccountSummary({ billing, coalesce }, stamp);
-      const account = normalizeAccountSummary(raw);
-      if (account.state !== 'signed-out' || account.authMode === 'dev') {
-        return { account, raw, isBilling: fromBilling, silentSignedIn: false };
-      }
-      if (change !== hostedAccountChange) return { account, raw: null, isBilling: false, silentSignedIn: false };
-      if (pending && raw.authenticated === false) finishLaneLogout(pending.raw);
-      // Clear cached settled summaries without bumping epochs so the caller's own
-      // `superseded()` check does not discard this `signed-out` result.
-      recentCloudAccountSummary = null;
-      recentCloudBillingSummary = null;
-      signedOut = account;
-      confirmedGuest = raw.authenticated === false || (!!checkingLogout && raw.authenticated == null && raw.state === 'signed-out');
-    } catch (error) {
-      if (!(error instanceof Error && 'status' in error && error.status === 401)) throw error;
-      if (change !== hostedAccountChange) throw error;
-      confirmedGuest = true;
-      if (pending) finishLaneLogout(pending.raw);
-      recentCloudAccountSummary = null;
-      recentCloudBillingSummary = null;
+    const fromBilling = billing || (coalesce && Boolean(pendingCloudBillingSummary || readFreshCloudSummary(true)));
+    const raw = await fetchCloudAccountSummary({ billing, coalesce }, stamp);
+    const account = normalizeAccountSummary(raw);
+    if (account.state !== 'signed-out' || account.authMode === 'dev') {
+      return { account, raw, isBilling: fromBilling, silentSignedIn: false };
     }
+    if (change !== hostedAccountChange) return { account, raw: null, isBilling: false, silentSignedIn: false };
+    if (pending && raw.authenticated === false) finishLaneLogout(pending.raw);
+    // Clear cached settled summaries without bumping epochs so the caller's own
+    // `superseded()` check does not discard this `signed-out` result.
+    recentCloudAccountSummary = null;
+    recentCloudBillingSummary = null;
+    signedOut = account;
+    confirmedGuest = raw.authenticated === false || (!!checkingLogout && raw.authenticated == null && raw.state === 'signed-out');
   }
   const silentAttempt = !checkingLogout && startOdSilentSignInIfEligible();
   if (silentAttempt && stamp) stamp.resumeOneTap = pauseAutomaticOneTap();
@@ -578,6 +569,7 @@ function checkMergedSession(state: MergedSessionState, source: MergedSessionSour
     pending.consumed = true;
     return;
   }
+  if (state === 'signed_out' || (state === 'changed' && source === 'od-session')) retireUnverifiedView();
   const rechecking = state === 'changed' && (pending || hasConfirmedAccount() || hostedAccountSummary?.state === 'signed-in' || hadAuthenticatedSession());
   pendingMergedSessionSignOut = state === 'signed_out' || rechecking
     ? { source: state === 'signed_out' ? source : null, consumed: false } : null;
@@ -589,6 +581,7 @@ subscribeMergedSessionChanges(checkMergedSession, {
 });
 
 subscribeRemoteAccountChange(change => {
+  observePrivateScope();
   if (change === 'signed-out') {
     confirmHostedLogout();
     // Leave private routes after the originating tab purges storage.
@@ -800,18 +793,8 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         window.dispatchEvent(event);
       }
       return value;
-    } catch (error) {
+    } catch {
       if (superseded() || returnCheck) return;
-      if (cloud && error instanceof Error && 'status' in error && error.status === 401) {
-        if (hasConfirmedAccount()) return finishVerifiedLogout();
-        invalidateCloudAccountSummary();
-        invalidateCloudBillingSummary();
-        if (hasDocumentCloudAuthMeta()) setCloudAuthHint('guest');
-        setPrivateSwrIdentity(null);
-        confirmAccountScope(null);
-        setAccount(DEFAULT_CLOUD_GUEST_ACCOUNT, true);
-        return DEFAULT_CLOUD_GUEST_ACCOUNT;
-      }
       if (cloud) publishOneTapAccount('invalid');
       setError(true);
     } finally {

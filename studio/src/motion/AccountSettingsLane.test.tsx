@@ -255,6 +255,7 @@ it.each(['401', 'anonymous'])('retires a failed game logout on confirmed %s with
   resetAccountSummaryCacheForTest();
   try {
     beginLaneLogout('previous');
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ errorCode: 'auth_required' }, { status: 401 })));
     if (result === '401') hooks.request.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { status: 401 }));
     else hooks.request.mockResolvedValueOnce({ authenticated: false });
     await readHostedAccountSummary(false, false);

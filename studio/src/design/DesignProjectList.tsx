@@ -1,6 +1,5 @@
-import { hasConfirmedAccount } from '../motion/confirmedAccount';
+import { capturePrivateView } from '../motion/confirmedAccount';
 import { withPrivateView } from '../hooks/withPrivateView';
-import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { isDeferredP2Error } from '../motion/p2Deferred';
 import { memo, useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
@@ -254,7 +253,7 @@ function AccountDesignProjectList({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const canNavigate = (epoch: number | null) => mounted.current && (epoch === null || isCurrentPrivateStorageEpoch(epoch));
+  const canNavigate = (isCurrent: () => boolean) => mounted.current && isCurrent();
 
   // Only the newest request's answer is shown, so a slower earlier one (a background refresh, or the list before a
   // filter changed) never replaces it. A user-started load is never skipped; a background refresh waits for it.
@@ -312,10 +311,10 @@ function AccountDesignProjectList({
 
   const handleCreate = async (scen: DesignScenarioId) => {
     setNewMenuOpen(false);
-    const epoch = hasConfirmedAccount() ? getPrivateStorageEpoch() : null;
+    const isCurrent = capturePrivateView();
     try {
       const { project } = await designClient.createProject({ scenario: scen });
-      if (!canNavigate(epoch)) return;
+      if (!canNavigate(isCurrent)) return;
       if (onCreate) onCreate(project.id); else onOpen(project.id);
     } catch (err) {
       if (isDeferredP2Error(err)) {
@@ -331,14 +330,14 @@ function AccountDesignProjectList({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    const epoch = hasConfirmedAccount() ? getPrivateStorageEpoch() : null;
+    const isCurrent = capturePrivateView();
     setImporting(true);
     try {
       const res = await designClient.importZipFile(file);
-      if (!canNavigate(epoch)) return;
+      if (!canNavigate(isCurrent)) return;
       showToast(t('Imported {count} design project(s)', { count: res.projects.length }), 'info', 'feedback');
       await load();
-      if (canNavigate(epoch) && res.projects[0]) onOpen(res.projects[0].id);
+      if (canNavigate(isCurrent) && res.projects[0]) onOpen(res.projects[0].id);
     } catch (err) {
       if (isDeferredP2Error(err)) {
         setDeferred(true);

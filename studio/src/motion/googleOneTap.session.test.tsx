@@ -75,6 +75,7 @@ beforeEach(() => {
   } } };
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (String(url).includes('account/summary')) return summary();
+    if (url === '/auth/me') return Response.json({ errorCode: 'auth_required' }, { status: 401 });
     if (url === '/auth/session') return session();
     if (url === '/auth/one-tap/challenge') return challenge();
     if (url === '/auth/one-tap') {

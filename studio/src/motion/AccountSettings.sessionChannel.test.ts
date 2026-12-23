@@ -258,6 +258,8 @@ it.each(['guest', '401', 'still signed in', 'network failure', 'ambiguous', 'con
     const { host, root } = await mountAccount();
     history.replaceState(null, '', '/studio/design/projects');
     hooks.redirect.mockClear();
+    const session = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ errorCode: 'auth_required' }, { status: 401 }));
     const consoleTab = new BroadcastChannel('od-auth-session');
     try {
       const response = deferred<unknown>();
@@ -274,6 +276,7 @@ it.each(['guest', '401', 'still signed in', 'network failure', 'ambiguous', 'con
         else response.resolve(result === 'guest' ? { authenticated: false } : result === 'ambiguous' ? {} : signedIn);
         await settle();
       });
+      expect(session).toHaveBeenCalledTimes(result === '401' ? 1 : 0);
       const confirmed = result === 'guest' || result === '401';
       expectLogoutEffects(confirmed);
       expect(hooks.redirect).toHaveBeenCalledTimes(confirmed ? 1 : 0);
@@ -282,6 +285,7 @@ it.each(['guest', '401', 'still signed in', 'network failure', 'ambiguous', 'con
         expect(getPrivateSwrIdentity()).toBeNull();
       }
     } finally {
+      session.mockRestore();
       history.replaceState(null, '', '/');
       consoleTab.close();
       act(() => root.unmount());
