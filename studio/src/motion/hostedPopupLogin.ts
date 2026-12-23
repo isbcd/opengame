@@ -6,7 +6,7 @@ import { cancelAuthPendingIntent } from './authRecoveryStore';
 import { markOdSilentSignInResolved, odSilentSignInFrame, silentSignInFrameUrl } from './odSilentSignIn';
 import { createAuthPopupAttemptId, openAuthPopup } from './popupAuth';
 import { getV2ActivePageContext } from './trackingV2';
-import { dispatchPrivateAccountChanged, subscribePrivateAccountChanged } from './swrCache';
+import { dispatchPrivateAccountChanged, getPrivateStorageEpoch, subscribePrivateAccountChanged } from './swrCache';
 
 interface Options {
   returnTo: string;
@@ -18,7 +18,7 @@ interface Options {
   onExchanging?: () => void;
   disconnect: () => void;
   beforeRedirect: () => void;
-  complete: () => void;
+  complete: (result: { method: 'provider' } | { method: 'email'; ownerEpoch?: number }) => void;
   cancel: () => void;
 }
 
@@ -109,10 +109,15 @@ export function beginStudioLogin(options: Options) {
       const confirmed = await syncHostedAccountAfterSignIn(account => current() && account.appUserId === actual.appUserId);
       if (!confirmed) return fallback();
       if (!current()) return;
+      // A confirmed login can close the dialog even if there is insufficient
+      // evidence to carry a guest action into the signed-in workspace.
+      const emailOwnerEpoch = expectedEmail && confirmed.userId && typeof confirmed.user?.email === 'string'
+        && confirmed.user.email.trim().toLowerCase() === expectedEmail.trim().toLowerCase()
+        ? getPrivateStorageEpoch() : undefined;
       abort();
       cancelAuthPendingIntent();
       dispatchPrivateAccountChanged(false);
-      options.complete();
+      options.complete(expectedEmail === undefined ? { method: 'provider' } : { method: 'email', ownerEpoch: emailOwnerEpoch });
     } catch {
       fallback();
     } finally {

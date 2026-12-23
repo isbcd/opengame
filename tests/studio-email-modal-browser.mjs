@@ -26,6 +26,7 @@ const { outputFiles } = await build({
       import { autoChange, autoClick, autoSubmit } from '@powerformer/tracert/plugins';
       import { EntitlementPromoModal } from './studio/src/motion/EntitlementPromoModal';
       import { saveAuthPendingDraft, readAuthPendingDraft } from './studio/src/motion/authRecoveryStore';
+      import { setPrivateSwrIdentity } from './studio/src/motion/swrCache';
       import { gameApi } from './studio/src/motion/game/gameCatalogRuntime';
       import { requestInteractionSignIn } from './studio/src/motion/game/gameAuthPrompt';
       import { startAccountLogin } from './studio/src/motion/accountLogin';
@@ -80,8 +81,12 @@ const { outputFiles } = await build({
             onAuthSuccess: async () => {
               window.actions.push(getHostedAccountState());
               if (window.interaction.favoriteValue) await favorite();
+              else await gameApi.react('fixture-game', window.interaction.reactionValue, 'community');
             } })
         : startAccountLogin({ hookId: 'header_signin', entryId: 'fixture', studioId: 'game', workType: 'game' });
+      if (window.changeOwner) window.addEventListener('motion:account-changed', () => {
+        setPrivateSwrIdentity({ userId: 'different', workspaceId: 'other' });
+      }, { once: true });
       window.login();
     `,
   },
@@ -122,6 +127,7 @@ async function run(browser, scenario, mobile, t) {
     }
     navigator.sendBeacon = (...args) => { inspect(args); return true; };
   }, { pattern: privateValues.source, api });
+  const rejectedStart = ['start-failed', 'edit-after-error'].includes(scenario);
   const switching = scenario === 'switch-after-loss' || scenario === 'change-email';
   const interaction = {
     favorite: { action: 'game_favorite', favoriteValue: true },
@@ -129,6 +135,12 @@ async function run(browser, scenario, mobile, t) {
     'favorite-miss': { action: 'game_favorite', favoriteValue: true },
     'switch-after-loss': { action: 'game_favorite', favoriteValue: true },
     'change-email': { action: 'game_favorite', favoriteValue: true },
+    'summary-email': { action: 'game_favorite', favoriteValue: true },
+    'summary-missing': { action: 'game_favorite', favoriteValue: true },
+    'owner-changed': { action: 'game_favorite', favoriteValue: true },
+    'edit-after-error': { action: 'game_favorite', favoriteValue: true },
+    register: { action: 'game_favorite', favoriteValue: true },
+    set_password: { action: 'game_favorite', favoriteValue: true },
     'wrong-email': { action: 'game_favorite', favoriteValue: true },
     'resolve-error': { action: 'game_favorite', favoriteValue: true },
     changed: { action: 'game_reaction', reactionValue: 1 },
@@ -136,6 +148,7 @@ async function run(browser, scenario, mobile, t) {
     like: { action: 'game_reaction', reactionValue: 1 },
     dislike: { action: 'game_reaction', reactionValue: -1 },
   }[scenario];
+  if (scenario === 'owner-changed') await context.addInitScript(() => { window.changeOwner = true; });
   if (scenario === 'home-brief') await context.addInitScript(() => { window.homeBrief = true; });
   if (scenario === 'dnt') await context.addInitScript(() => Object.defineProperty(navigator, 'doNotTrack', { value: '1' }));
   if (interaction) await context.addInitScript(value => { window.interaction = value; }, interaction);
@@ -165,7 +178,7 @@ async function run(browser, scenario, mobile, t) {
         params.get('work_type') !== 'game' || params.get('hook_id') !== 'header_signin') errors.push('Missing sign-in attribution');
   }
   const uncertain = unknownResults.includes(scenario);
-  let activeEmail = email, favorites = 0;
+  let activeEmail = email, favorites = 0, reactions = 0;
   let providerLoads = 0, exchanges = 0, applied = false;
   let session = ['lost-none', 'lost-complete'].includes(scenario) ? null : {
     appUserId: 'account-id', email: scenario === 'lost-mismatch' ? 'other@example.test' : email, sessionId: 'existing',
@@ -217,8 +230,14 @@ async function run(browser, scenario, mobile, t) {
         favorites++;
         return route.fulfill({ json: { favorite: true } });
       }
+      if (path.endsWith('/games/fixture-game/reaction') && request.method() === 'POST') {
+        if (request.postDataJSON().value !== interaction.reactionValue) errors.push('Wrong reaction');
+        reactions++;
+        return route.fulfill({ json: { reaction: interaction.reactionValue } });
+      }
       if (path.endsWith('/account/summary')) return route.fulfill({ json: {
-        authenticated: true, user: { id: 'studio-id', appUserId: scenario === 'mismatch' ? 'other' : 'account-id', email: activeEmail },
+        authenticated: true, user: { id: 'studio-id', appUserId: scenario === 'mismatch' ? 'other' : 'account-id',
+          email: scenario === 'summary-email' ? otherEmail : scenario === 'summary-missing' ? undefined : activeEmail },
       } });
     }
     if (url.origin === 'https://challenges.cloudflare.com') {
@@ -273,7 +292,7 @@ async function run(browser, scenario, mobile, t) {
         if (url.searchParams.get('surface') !== 'cloud_web') errors.push('Missing cloud surface');
         if (scenario === 'dnt' && url.searchParams.size !== 1) errors.push('Unexpected attribution');
         if (scenario !== 'dnt') {
-          const retry = (submissions > 0 && !switching) || (scenario === 'lost-start' && starts === 1) || (scenario === 'start-failed' && starts === 1 && path.endsWith('/start'));
+          const retry = (submissions > 0 && !switching) || (scenario === 'lost-start' && starts === 1) || (rejectedStart && starts === 1 && path.endsWith('/start'));
           const id = url.searchParams.get('attempt_id');
           if (!id || (attemptId && (id === attemptId) === retry)) {
             errors.push('Unexpected attribution ID');
@@ -287,7 +306,7 @@ async function run(browser, scenario, mobile, t) {
           challenges.add(body.turnstileToken);
         }
         if (endpoint === 'auth/email-flow/start') {
-          if (scenario === 'start-failed' && starts === 0) {
+          if (rejectedStart && starts === 0) {
             starts++;
             return json({ code: 'TURNSTILE_FAILED' }, 403);
           }
@@ -471,10 +490,14 @@ async function run(browser, scenario, mobile, t) {
         }
         assert.equal(redirects, 0);
       }
-      if (scenario === 'start-failed') {
+      if (rejectedStart) {
         await page.getByRole('alert').waitFor();
         await page.waitForFunction(() => !document.querySelector('button[type=submit]').disabled);
         assert.equal(starts, 1);
+        if (scenario === 'edit-after-error') {
+          activeEmail = otherEmail;
+          await address.fill(activeEmail);
+        }
         await address.press('Enter');
       }
       if (register && !expires && scenario !== 'lost-start') {
@@ -496,7 +519,8 @@ async function run(browser, scenario, mobile, t) {
       }
       if (!expires && !['expired', 'redirect-code', 'lost-start'].includes(scenario)) {
         await protectedDialog.locator('input[type=password]').fill('fixture-password');
-        await submit.click();
+        if (scenario === 'favorite') await twice(submit);
+        else await submit.click();
         if (uncertain) {
           await alert.waitFor();
           assert.equal(await password.inputValue(), '');
@@ -562,13 +586,15 @@ async function run(browser, scenario, mobile, t) {
       await page.waitForFunction(() => window.completed === 'signed-in');
       assert.equal(await page.locator('textarea').inputValue(), 'my draft');
       assert.equal(await page.evaluate(() => !!window.replayed), false);
-      assert.deepEqual(await page.evaluate(() => window.actions), []);
-      assert.equal(favorites, 0);
+      const replay = ['favorite', 'like', 'dislike', 'register', 'set_password'].includes(scenario);
+      assert.deepEqual(await page.evaluate(() => window.actions), replay ? ['signed-in'] : []);
+      assert.equal(favorites, Number(replay && interaction?.favoriteValue === true));
+      assert.equal(reactions, Number(replay && interaction?.action === 'game_reaction'));
       if (switching) {
         assert.equal(starts, 2);
         assert.equal(submissions, scenario === 'switch-after-loss' ? 2 : 1);
       }
-      if (scenario === 'favorite') {
+      if (scenario === 'switch-after-loss') {
         await page.getByRole('button', { name: 'Favorite', exact: true }).click();
         await page.getByText('Saved', { exact: true }).waitFor();
         assert.equal(favorites, 1);
@@ -610,7 +636,7 @@ for (const engine of [chromium, firefox, webkit]) {
   test(engine.name(), async t => {
     const browser = await engine.launch();
     try {
-      for (const scenario of [...recoveryCases, 'switch-after-loss', 'change-email', 'providers-hosted', 'beacon', 'password', 'home-brief', 'start-failed', 'email-only', 'dnt', 'favorite', 'favorite-miss', 'like', 'dislike', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
+      for (const scenario of [...recoveryCases, 'switch-after-loss', 'change-email', 'summary-email', 'summary-missing', 'owner-changed', 'edit-after-error', 'providers-hosted', 'beacon', 'password', 'home-brief', 'start-failed', 'email-only', 'dnt', 'favorite', 'favorite-miss', 'like', 'dislike', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
         'unavailable', 'silent-miss', 'wrong-email', 'resolve-error', 'mismatch', 'changed', 'redirect-password', 'redirect-code', ...Object.keys(badOrigins)]) {
         await t.test(scenario, child => run(browser, scenario, ['register', 'wrong', 'limited'].includes(scenario), child));
       }

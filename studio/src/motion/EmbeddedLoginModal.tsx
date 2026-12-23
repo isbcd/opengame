@@ -20,6 +20,7 @@ import './EmbeddedLoginModal.css';
 import { hostedPopupApi } from '../utils/hostedPopup';
 import { ProviderNetworkError } from '../api/hostedPopup';
 import { directEmail } from '../api/directEmail';
+import { isCurrentPrivateStorageEpoch } from './swrCache';
 import { beginStudioLogin } from './hostedPopupLogin';
 import { publicUrl } from '../utils/publicBase';
 
@@ -103,11 +104,11 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const [emailStarted, setEmailStarted] = useState(false);
   const closed = useRef(false);
   const committed = useRef(false);
-  // A restarted attempt in this dialog must never reclaim the original guest click.
-  const interactionCancelled = useRef(false);
+  // The signal identifies one email attempt in memory. A restart cannot reclaim a consumed click.
+  const interactionOwner = useRef<'guest' | AbortSignal | null>('guest');
   const cancelInteraction = () => {
     if (!isGameInteraction(props.pendingRedirectDraft)) return;
-    interactionCancelled.current = true;
+    interactionOwner.current = null;
     cancelAuthPendingIntent();
   };
   const redirectIntent = useRef(false);
@@ -134,7 +135,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   }, [props.open]);
   useEffect(() => {
     setEmailExpired(false);
-    if (!props.open) { interactionCancelled.current = false; setSavedEmail(''); return; }
+    if (!props.open) { interactionOwner.current = 'guest'; setSavedEmail(''); return; }
     setConfiguration(null);
     setFailed(false);
     setGoogleError(false);
@@ -148,6 +149,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     googleChallenge.current = null;
     clearGuestStudioAutoSubmit();
     if (hostedPopupApi) {
+      const originalInteraction = latest.current.onAuthSuccess;
       const attempt = beginStudioLogin({
         returnTo, hookId: props.hookId, entryId, studioId: props.attribution?.studioId, workType: props.attribution?.workType,
         onEmailExpired: () => setEmailExpired(true),
@@ -155,7 +157,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         beforeRedirect: () => { setRedirecting(true); saveForRedirect.current(); },
         cancel: () => latest.current.onClose(),
         disconnect: () => setRedirecting(false),
-        complete: async () => {
+        complete: async result => {
           if (closed.current || committed.current) return;
           committed.current = true;
           const current = latest.current;
@@ -163,7 +165,13 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           try { preserveDraft(current, returnTo); } catch {
             // fail-open: A draft storage error cannot undo a confirmed session or block the original action.
           }
-          if (!interactionCancelled.current) await resumeGameInteraction(current);
+          const owner = interactionOwner.current;
+          interactionOwner.current = null;
+          const mayResume = result.method === 'provider'
+            ? owner === 'guest'
+            : owner === attempt.signal && result.ownerEpoch !== undefined
+              && current.onAuthSuccess === originalInteraction && isCurrentPrivateStorageEpoch(result.ownerEpoch);
+          if (mayResume) await resumeGameInteraction(current);
           if (!closed.current) (current.onCompleted ?? current.onClose)();
         },
       });
@@ -202,7 +210,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   };
   saveForRedirect.current = () => {
     preserveDraft(props, returnTo);
-    if (interactionCancelled.current) cancelAuthPendingIntent();
+    if (interactionOwner.current !== 'guest') cancelInteraction();
     else saveInteraction();
   };
   const restart = (address?: string) => {
@@ -298,11 +306,16 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           theme={theme} compact={!showcaseVisible}
           onAuthenticated={direct?.finish ?? authenticated}
           onEmailStart={direct ? address => {
-            cancelInteraction();
+            if (isGameInteraction(props.pendingRedirectDraft)) {
+              if (interactionOwner.current === 'guest') interactionOwner.current = direct.signal;
+              else if (savedEmail.toLowerCase() !== address.toLowerCase()) interactionOwner.current = null;
+              cancelAuthPendingIntent();
+            }
             setSavedEmail(address);
             reportPrimaryClick();
           } : undefined}
           onProvider={direct ? provider => {
+            if (interactionOwner.current !== 'guest') cancelInteraction();
             reportPrimaryClick();
             setRedirecting(true);
             void direct.popup(provider);
