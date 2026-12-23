@@ -8,6 +8,20 @@ import { apiUrl } from '../../../shared/api-paths.ts';
 
 const { output } = await build({
   configFile: 'studio/vite.config.ts', envDir: false, logLevel: 'error',
+  plugins: [{
+    name: 'local-sign-in-services',
+    enforce: 'pre',
+    resolveId(id, importer) {
+      if (importer?.endsWith('/EmbeddedLoginModal.tsx') && ['./AccountSettings', './googleOneTap'].includes(id)) return '\0service:' + id;
+    },
+    load(id) {
+      if (id === '\0service:./googleOneTap') return 'export const MotionGoogleOneTap = () => null';
+      if (id === '\0service:./AccountSettings') return `
+        export const useAccountSummary = () => ({ account: { state: 'signed-out' } });
+        export const buildLoginUrl = () => '/auth/login';
+        export const probeHostedAccountAfterSignIn = async () => ({ state: 'signed-out' });`;
+    },
+  }],
   build: {
     write: false, sourcemap: false,
     rollupOptions: { input: fileURLToPath(new URL('./auth-capture.tsx', import.meta.url)) },
@@ -18,7 +32,7 @@ const email = 'fixtureMailbox@example.invalid';
 const password = 'fixtureVisiblePassword';
 const otp = '847193';
 const responseMarker = 'fixtureResponseValue';
-const markers = [email, password, otp, responseMarker, 'privateExposure', 'privateControl', 'privateError', 'privateBreadcrumb'];
+const markers = [email, password, otp, responseMarker, 'privateExposure', 'privateControl', 'privateError', 'privateBreadcrumb', 'privateDialog'];
 const requests = [];
 const trackingPath = apiUrl('tracking');
 const authPath = new URL('https://id.example.test/api/auth/').pathname;
@@ -64,6 +78,10 @@ const server = createServer(async (request, response) => {
     schema_version: 1, request_id: 'fixture',
     results: JSON.parse(body).batch.map(({ id }, index) => ({ index, id, status: 'accepted' })),
   }));
+  if (url === '/auth/embedded/begin') return response.end(JSON.stringify({
+    providers: ['email'], turnstile: { enabled: false }, attemptId: 'test', embeddedEmailEnabled: true,
+  }));
+  if (url === '/auth/embedded/cancel') return response.writeHead(204).end();
   if (url.startsWith(authPath) || url === '/auth/session') {
     response.setHeader('x-request-id', responseMarker);
     if (url.endsWith('sign-in/email')) response.writeHead(401, responseMarker);
@@ -85,7 +103,7 @@ try {
     try {
       for (register of [false, true]) {
         requests.length = 0;
-        const page = await browser.newPage({ serviceWorkers: 'block' });
+        const page = await browser.newPage({ serviceWorkers: 'block', viewport: { width: 800, height: 800 } });
         page.setDefaultTimeout(10000);
         const external = [];
         const errors = [];
@@ -118,22 +136,38 @@ try {
         await submit.click();
         if (register) await ready;
         else await page.getByRole('alert').waitFor();
-        await page.evaluate(async urls => (await window.finishCaptureTest)(urls), checks.map(item => item.url));
+        await page.evaluate(async urls => {
+          window.finishModalTest = await (await window.finishCaptureTest)(urls);
+        }, checks.map(item => item.url));
+        const dialog = page.locator('dialog[open]');
+        await dialog.locator('form').waitFor();
+        await dialog.evaluate(node => {
+          node.setAttribute('data-tracert-click', 'privateDialog');
+          node.addEventListener('click', event => { if (event.target === node) node.dataset.hit = 'yes'; });
+        });
+        const bounds = await dialog.boundingBox();
+        assert.ok(bounds && (bounds.x > 2 || bounds.y > 2));
+        await page.mouse.click(2, 2);
+        assert.equal(await dialog.getAttribute('data-hit'), 'yes');
+        await page.evaluate(() => window.finishModalTest());
         // The auth root in a query must keep ordinary correlation, even with no trailing slash.
         const catalogReturn = catalogPath + '?next=/auth';
         await page.goto('about:blank');
         await page.close();
         assert.ok(requests.some(r => r.url === catalogReturn && correlated(r)));
-        const auth = requests.filter(r => r.url.startsWith(authPath) || r.url === '/auth/session');
+        const auth = requests.filter(r => r.url.startsWith(authPath) || r.url.startsWith('/auth/'));
         const other = requests.filter(r => !auth.includes(r) && !checks.some(item => item.url === r.url));
         const envelopes = other.filter(r => r.url.includes('/envelope/'));
         const spans = envelopes.flatMap(r => r.body.split('\n').filter(Boolean)
           .flatMap(line => JSON.parse(line).items ?? []));
+        const envelopeText = JSON.stringify(envelopes);
+        assert.ok(!envelopeText.includes('excluded-check'));
+        assert.ok(envelopeText.includes('HttpClientError'));
         for (const { url, markers, path } of checks) {
           assert.ok(requests.some(r => r.url === url && correlated(r)));
           const span = spans.find(item => item.attributes?.['url.full']?.value?.includes(path));
           assert.ok(span, 'Missing request span for ' + path);
-          assert.deepEqual(markers.map(value => JSON.stringify(envelopes).includes(value)), markers.map(() => false));
+          assert.ok(markers.every(value => !envelopeText.includes(value)), path);
           assert.equal(span.attributes['url.query'], undefined);
           assert.equal(span.attributes['url.full'].value, path);
         }
@@ -141,7 +175,9 @@ try {
         assert.ok(auth.some(r => r.body.includes(password)) && auth.some(r => r.body.includes(email)));
         assert.equal(auth.some(r => r.body.includes(otp)), register);
         assert.ok(other.some(r => r.url === trackingPath && r.body.includes('new_creation')));
-        assert.ok(other.some(r => r.url === '/t/events' && r.body.includes('element_click')));
+        const clicks = other.filter(r => r.url === '/t/events').flatMap(r => JSON.parse(r.body).batch)
+          .filter(item => item.event === 'element_click');
+        assert.equal(clicks.length, 1);
         assert.ok(other.some(r => r.url.includes('/envelope/') && r.body.includes('outside-form-check')));
         assert.ok(other.some(r => r.url === catalogPath && correlated(r)));
         assert.deepEqual({ external, errors }, { external: [], errors: [] });

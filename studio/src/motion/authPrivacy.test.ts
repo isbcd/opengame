@@ -1,6 +1,7 @@
 import { apiUrl } from '../../../shared/api-paths';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
 import { expect, it } from 'vitest';
 import { AUTH_REQUEST } from '../../../packages/observability/auth-privacy';
 
@@ -17,6 +18,31 @@ it('classifies resolved sign-in paths independently of the query, fragment and b
   ]) expect(AUTH_REQUEST.test(url), url).toBe(false);
 });
 
+function clientTransport(source: string) {
+  const file = ts.createSourceFile('client.tsx', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX);
+  let xhr = false;
+  let fetch = false;
+  function visit(node: ts.Node) {
+    if (ts.isIdentifier(node) && node.text === 'XMLHttpRequest') xhr = true;
+    if (ts.isElementAccessExpression(node) && ts.isStringLiteral(node.argumentExpression) &&
+        node.argumentExpression.text === 'XMLHttpRequest') xhr = true;
+    if (ts.isCallExpression(node)) {
+      const target = ts.isPropertyAccessExpression(node.expression) ? node.expression.name : node.expression;
+      if (ts.isIdentifier(target) && ['fetch', 'fetcher'].includes(target.text)) fetch = true;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  return { xhr, fetch };
+}
+
+it('distinguishes transport syntax from comments and text', () => {
+  expect(clientTransport(`// XMLHttpRequest
+    const text = "new XMLHttpRequest(); fetch()";`)).toEqual({ xhr: false, fetch: false });
+  expect(clientTransport('window.fetch(url); new XMLHttpRequest()')).toEqual({ xhr: true, fetch: true });
+  expect(clientTransport("new window['XMLHttpRequest']()").xhr).toBe(true);
+});
+
 it('keeps sign-in, registration, verification and session clients on the protected fetch transport', () => {
   const clients = ['EmbeddedLoginModal.tsx', 'AccountSettings.tsx', 'googleOneTap.tsx', 'upgradeIntent.ts', '../api/amrSession.ts'];
   const path = (name: string) => fileURLToPath(new URL(name, import.meta.url));
@@ -25,8 +51,8 @@ it('keeps sign-in, registration, verification and session clients on the protect
     if (existsSync(path(name))) clients.push(name);
   }
   for (const name of [...clients, 'EmbeddedAuthForm.tsx']) {
-    const source = readFileSync(path(name), 'utf8');
-    expect(source, name).not.toMatch(/\bXMLHttpRequest\b/);
-    if (clients.includes(name)) expect(source, name).toMatch(/\bfetch(?:er)?\s*\(/);
+    const { xhr, fetch } = clientTransport(readFileSync(path(name), 'utf8'));
+    expect(xhr, name).toBe(false);
+    if (clients.includes(name)) expect(fetch, name).toBe(true);
   }
 });

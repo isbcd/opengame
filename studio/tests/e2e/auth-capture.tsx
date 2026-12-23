@@ -1,4 +1,5 @@
 import { createRoot } from 'react-dom/client';
+import { EmbeddedLoginModal } from '../../src/motion/EmbeddedLoginModal';
 import { EmbeddedAuthForm } from '../../src/motion/EmbeddedAuthForm';
 import { flushMotionTracking, initializeTracking, trackMotion } from '../../src/motion/tracking';
 import {
@@ -46,17 +47,23 @@ async function mount() {
     addObservabilityBreadcrumb({ category: 'fixture', message: 'privateBreadcrumb' });
     captureBrowserException(new Error('privateError'));
     root.unmount();
-    document.getElementById('outside')!.click();
-    await fetcher(new URL('api/catalog', location.origin));
-    await fetcher(new URL('api/catalog?next=/auth', location.origin));
-    const { startSpan } = await import('@sentry/react');
-    await startSpan({ name: 'catalog checks', op: 'test' }, async () => {
-      for (const path of checks) await (await fetcher(new URL(path, location.origin))).text();
-    });
-    await new Promise(resolve => setTimeout(resolve, 1100));
-    await trackMotion('ui_click', { page_name: 'home', area: 'workspace', element: 'new_creation' });
-    captureBrowserException(new Error('outside-form-check'));
-    await Promise.all([flushMotionTracking(), flushBrowserObservability()]);
+    const modal = createRoot(document.getElementById('root')!);
+    modal.render(<EmbeddedLoginModal open mode="guest" hookId="header_signin" onClose={() => {}} />);
+    return async () => {
+      modal.unmount();
+      document.getElementById('outside')!.click();
+      await fetcher(new URL('api/catalog', location.origin));
+      await fetcher(new URL('api/catalog?next=/auth', location.origin));
+      const { startSpan } = await import('@sentry/react');
+      await startSpan({ name: 'catalog checks', op: 'test' }, async () => {
+        for (const path of checks) await (await fetcher(new URL(path, location.origin))).text();
+        startSpan({ name: 'excluded-check', attributes: { 'url.full': '/auth/session' } }, () => {});
+      });
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      await trackMotion('ui_click', { page_name: 'home', area: 'workspace', element: 'new_creation' });
+      captureBrowserException(new Error('outside-form-check'));
+      await Promise.all([flushMotionTracking(), flushBrowserObservability()]);
+    };
   };
 }
 

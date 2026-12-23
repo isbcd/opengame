@@ -68,6 +68,37 @@ describe('@openmotion/observability/browser', () => {
     delete (window as unknown as Record<string, unknown>)[RUNTIME_CONFIG_GLOBAL_KEY];
   });
 
+  it('keeps request paths across span and envelope formats', () => {
+    const { sdk } = createFakeSdk();
+    const on = vi.fn();
+    vi.mocked(sdk.init).mockReturnValueOnce({ on } as unknown as ReturnType<typeof sdk.init>);
+    initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 1 } });
+    const options = vi.mocked(sdk.init).mock.calls[0][0]!;
+    const beforeSpan = options.beforeSendSpan as unknown as (span: Record<string, unknown>) => unknown;
+    const url = 'https://app.example.test/catalog?code=fixtureQuery#fragment';
+    const attrs = { 'url.full': url, 'url.query': 'code=fixtureQuery', 'url.fragment': 'fragment', 'http.url': url };
+    const raw = { name: 'GET ' + url, description: url, attributes: attrs, links: [{ attributes: attrs }] };
+    const span = beforeSpan(raw);
+    expect(span).toMatchObject({ name: 'GET /catalog', description: '/catalog', attributes: { 'url.full': '/catalog' } });
+    expect(JSON.stringify(span)).not.toMatch(/fixtureQuery|fragment/);
+    expect(raw.attributes['url.full']).toBe(url);
+    const ignored = { attributes: { 'url.full': '/auth/session' } };
+    expect(beforeSpan(ignored)).toBeNull();
+    const envelope = [
+      { trace: { transaction: url } },
+      [
+        [{ type: 'span', item_count: 2 }, { items: [{ ...ignored }, { name: url, attributes: { 'url.query': { value: 'fixtureQuery' } } }] }],
+        [{ type: 'event' }, { request: { url, query_string: 'code=fixtureQuery' }, extra: { url }, contexts: { trace: { data: attrs } } }],
+        [{ type: 'transaction' }, { transaction: url, spans: [{ data: attrs }], breadcrumbs: [{ data: { from: url, to: url } }] }],
+        [{ type: 'metric' }, { items: [{ attributes: { 'url.full': { value: url } } }] }],
+      ],
+    ];
+    on.mock.calls.find(([event]) => event === 'beforeEnvelope')![1](envelope);
+    expect(JSON.stringify(envelope)).not.toMatch(/fixtureQuery|fragment|auth\/session/);
+    expect(JSON.stringify(envelope)).toContain('"item_count":1');
+    expect(JSON.stringify(envelope)).toContain('"value":"/catalog"');
+  });
+
   it.each([false, true])('omits trace headers on storage redirect routes (custom targets: %s)', custom => {
     const { sdk, getOptions } = createFakeSdk();
     const origin = window.location.origin;

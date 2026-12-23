@@ -10,7 +10,13 @@ function cleanText(text: string, field: string): string {
     return path.replace(/^https?:\/\/[^/]+/i, '') || '/';
   }
   if (!text.includes('?') && !text.includes('#')) return text;
-  return text.replace(/(?:https?:\/\/[^/\s?#]+)?(\/[^\s?#]*)[?#][^\s"'<>]*/gi, '$1');
+  return text.replace(/[^\s"'<>]+/g, token => {
+    const end = token.search(/[?#]/);
+    if (end < 0) return token;
+    const path = token.slice(0, end);
+    if (!path.includes('/') && !/^[^#?]+\?[^=]+=/.test(token)) return token;
+    return path.replace(/^https?:\/\/[^/]+/i, '') || '/';
+  });
 }
 
 export function cleanRequestUrls<T>(value: T): T {
