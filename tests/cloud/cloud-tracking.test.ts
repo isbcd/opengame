@@ -506,7 +506,7 @@ describe('OpenDesign Tracking v2 — Environment Leak Gates & Config Safety', ()
     assert.equal(capture.events.length, 1);
   });
 
-  it('exposes protocol: v2 in browserConfig and rejects all legacy v1 event names in cloud allowlist', () => {
+  it('limits cloud tracking to v2 browser events including One Tap diagnostics', () => {
     const handle = createCloudTracking('2.0.0', baseTestEnv());
     const cfg = handle.browserConfig();
     assert.equal(cfg.protocol, 'v2');
@@ -514,14 +514,14 @@ describe('OpenDesign Tracking v2 — Environment Leak Gates & Config Safety', ()
     assert.equal(cfg.testRunId, TEST_RUN_ID);
     assert.equal(cfg.surface, 'cloud_web');
 
-    assert.deepEqual(
-      [...CLOUD_V2_CLIENT_EVENTS].sort(),
-      ['element_clicked', 'element_viewed', 'page_viewed', 'search_finished', 'work_load_finished'],
-    );
+    assert.deepEqual([...CLOUD_V2_CLIENT_EVENTS].sort(), [
+      'element_clicked', 'element_viewed', 'onetap_credential_discarded', 'onetap_credential_received',
+      'onetap_login_failed', 'onetap_login_success', 'onetap_prompt_attempt', 'onetap_prompt_observed',
+      'page_viewed', 'search_finished', 'work_load_finished',
+    ]);
     assert.equal(isCloudBrowserEventAllowed({ event_name: 'page_viewed' }), true);
     assert.equal(isCloudBrowserEventAllowed({ event: 'page_view' }), false);
     assert.equal(isCloudBrowserEventAllowed({ event: 'ui_click' }), false);
-    assert.equal(isCloudBrowserEventAllowed({ event: 'onetap_prompt_attempt' }), false);
     assert.equal(isCloudBrowserEventAllowed({ event: 'web_sign_in_result' }), false);
   });
 
@@ -573,7 +573,7 @@ describe('OpenDesign Tracking v2 — Environment Leak Gates & Config Safety', ()
 });
 
 describe('OpenDesign Tracking v2 — Client Batch Ingestion, Privacy & Enrichment', () => {
-  it('accepts all 5 v2 client events with common envelope, bot/geo/internal enrichment, and PII query redaction', async () => {
+  it('accepts v2 page, element, search and work events with common envelope, bot/geo/internal enrichment, and PII query redaction', async () => {
     const capture = createPosthogCapture();
     const internalMatcher = new InternalPrincipalsMatcher([
       { principalType: 'email_domain', principalId: 'powerformer.com' },

@@ -23,6 +23,7 @@ import {
   V2_OFFLINE_EVENT_NAMES,
   V2_OPENDESIGN_SERVER_EVENT_NAMES,
 } from '../tracking/v2/enums.ts';
+import { isV2OneTapEvent } from '../tracking/v2/oneTap.ts';
 import { entitlementHookIds } from '../tracking/events.ts';
 import {
   V2_COMMON_FIELD_SPECS,
@@ -183,7 +184,7 @@ export async function checkTrackingV2(options?: { updateSnapshot?: boolean }): P
   // 1. Naming & Anti-Privacy Gate
   assert.equal(TRACKING_V2_PRODUCT, 'opendesign', 'v2 product identifier must be fixed to opendesign');
   assert.equal(TRACKING_V2_SCHEMA_VERSION, 2, 'v2 schema_version must be 2');
-  assert.equal(V2_EVENT_NAMES.length, 16, 'v2 spec defines exactly 16 canonical events');
+  assert.equal(V2_EVENT_NAMES.length, 22, 'v2 spec defines 16 business events and six One Tap diagnostics');
 
   const partitionedEvents = [
     ...V2_CLIENT_EVENT_NAMES,
@@ -199,11 +200,13 @@ export async function checkTrackingV2(options?: { updateSnapshot?: boolean }): P
   assert.deepEqual(
     [...partitionedEvents].sort(),
     [...V2_EVENT_NAMES].sort(),
-    'Event ownership partitions must cover all 16 V2_EVENT_NAMES',
+    'Event ownership partitions must cover all V2_EVENT_NAMES',
   );
 
   for (const eventName of V2_EVENT_NAMES) {
     assert.match(eventName, V2_EVENT_NAME_RE, `Event name "${eventName}" must be snake_case object_action`);
+    // Only these six established diagnostic names use the cross-surface naming convention.
+    if (isV2OneTapEvent(eventName)) continue;
     for (const badPrefix of FORBIDDEN_EVENT_PREFIXES) {
       assert.ok(
         !eventName.startsWith(badPrefix),
@@ -307,7 +310,7 @@ export async function checkTrackingV2(options?: { updateSnapshot?: boolean }): P
   assert.deepEqual(
     [...CLOUD_V2_CLIENT_EVENTS].sort(),
     [...V2_CLIENT_EVENT_NAMES].sort(),
-    'CLOUD_V2_CLIENT_EVENTS must contain ONLY the 5 canonical v2 client events (no legacy cloud dual-run)',
+    'CLOUD_V2_CLIENT_EVENTS must contain ONLY the canonical v2 client events (no legacy cloud dual-run)',
   );
   for (const legacyHook of entitlementHookIds) {
     assert.ok(

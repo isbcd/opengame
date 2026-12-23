@@ -1,3 +1,4 @@
+import { isV2OneTapEvent } from '../tracking/v2/oneTap.ts';
 import { TracertNode, type FlushResult as TracertFlushResult } from '@powerformer/lens/plugins/tracert/node';
 import {
   CLOUD_ALLOWED_STUDIO_EVENTS,
@@ -803,12 +804,11 @@ export function createCloudTracking(
         }
         const spec = V2_EVENT_SPECS[eventName as V2ClientEventName];
 
-        // `attribution_scope` is server-owned: strip a client-supplied value (so the platform marker
-        // cannot be forged) but keep the event, and record which event and client version sent it.
+        // One Tap diagnostics must never be attributed to a signed-in account.
+        if (isV2OneTapEvent(eventName) && accountId) continue;
         const { item, nestedProps } = stripServerOwnedClientFields(rawItem, eventName);
 
-        // Fail-closed privacy & identity anti-spoofing guard: reject any client event
-        // claiming server-authoritative identity keys or forbidden/unknown private keys.
+        // Reject server-authoritative identity keys and forbidden or unknown private keys.
         const spoofedIdentityKey =
           Object.keys(item).find((k) => CLIENT_SPOOFED_IDENTITY_KEYS.has(k)) ??
           (nestedProps ? Object.keys(nestedProps).find((k) => CLIENT_SPOOFED_IDENTITY_KEYS.has(k)) : undefined);

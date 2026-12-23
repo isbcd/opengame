@@ -1,16 +1,12 @@
 /**
  * OpenDesign Tracking v2 — Browser Client SDK (Direct Replacement for Cloud Web).
  *
- * Implements all 5 client-side v2 events (`page_viewed`, `element_viewed`,
- * `element_clicked`, `search_finished`, `work_load_finished`) with:
- * - `.open-design.ai` root-domain `od_device_id` cookie (NEVER rotated on sign-out / account switch)
- * - 30-day write-once `od_first_touch` and share-refreshed `od_last_touch` cookies (aligned with AMR)
- * - `visit_id` with 30-minute inactivity and calendar-day boundary reset
- * - Per-visit `element_viewed` deduplication & `hook_id` <-> `entry_id` pairing
- * - Route-level `page_viewed` deduplication (prevents duplicate page views on tab switches)
- * - Strict privacy & opt-out compliance (`navigator.doNotTrack === '1'` and explicit user opt-out)
+ * Client events share an anonymous device ID, visit, attribution and privacy controls.
+ * One Tap diagnostics stay anonymous across sign-in and bypass the identity-bound queue.
  */
 
+import { isV2OneTapEvent, type V2OneTapEvent } from '../../../tracking/v2/oneTap.ts';
+import { projectOneTapFields } from './oneTapTracking';
 import {
   TRACKING_V2_PRODUCT,
   TRACKING_V2_SCHEMA_VERSION,
@@ -866,6 +862,11 @@ function readBrowserLocaleAndTz(): {
   }
 }
 
+export function trackV2OneTap(event: V2OneTapEvent, fields: Record<string, unknown>): V2TrackStatus {
+  const projected = projectOneTapFields(event, fields);
+  return projected ? enqueueV2Event(event, projected) : 'invalid';
+}
+
 function enqueueV2Event(
   eventName: V2ClientEventName,
   properties: Record<string, unknown>,
@@ -876,14 +877,10 @@ function enqueueV2Event(
   },
 ): V2TrackStatus {
   if (!isTrackingV2Active()) return 'disabled';
-  if (
-    identityPending &&
-    !currentSessionIdentity.known &&
-    isIdentitySensitivePreHydrationEvent(eventName, properties)
-  ) {
+  if (identityPending && !currentSessionIdentity.known && isIdentitySensitivePreHydrationEvent(eventName, properties)) {
     return 'disabled';
   }
-  if (queue.length >= MAX_QUEUE_SIZE) return 'full';
+  if (queue.length >= MAX_QUEUE_SIZE && !isV2OneTapEvent(eventName)) return 'full';
 
   const now = options?.now ?? new Date();
   const deviceId = getOrCreateV2DeviceId();
@@ -914,6 +911,13 @@ function enqueueV2Event(
     properties,
   };
 
+  if (isV2OneTapEvent(eventName)) {
+    // Guest sign-in clears the normal queue. Diagnostic delivery never waits on the session.
+    void postV2Batch({ expected_authenticated: false, events: [packet] }, deviceId, 'anonymous').catch(() => {
+      // fail-open: a diagnostic failure must never interrupt login or retry a stale event.
+    });
+    return 'queued';
+  }
   if (queue.length === 0 || queuedSessionIdentity === null) {
     queuedSessionIdentity = { ...currentSessionIdentity };
   }
@@ -1242,6 +1246,17 @@ export async function submitV2Feedback(payload: {
   }
 }
 
+function postV2Batch(body: Record<string, unknown>, deviceId: string, mode: 'anonymous' | 'session', signal?: AbortSignal) {
+  return fetch(endpointUrl, {
+    method: 'POST', keepalive: true, signal,
+    ...(mode === 'anonymous'
+      ? { credentials: 'omit', referrerPolicy: 'no-referrer', redirect: 'error' } as const
+      : { credentials: 'same-origin' } as const),
+    headers: { 'content-type': 'application/json', [V2_HEADER_NAMES.surface]: 'cloud_web', [V2_HEADER_NAMES.deviceId]: deviceId },
+    body: JSON.stringify(body),
+  });
+}
+
 async function flushOnce(): Promise<V2FlushStatus> {
   const generation = queueGeneration;
   let lastStatus: V2FlushStatus = 'empty';
@@ -1255,32 +1270,14 @@ async function flushOnce(): Promise<V2FlushStatus> {
     const deviceId = getOrCreateV2DeviceId();
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     activeRequest = controller ? { controller, guestHome: homeIndex >= 0 } : null;
-    const requestPayload: Record<string, unknown> = {
-      device_id: deviceId,
-      events: batch,
-    };
+    const requestPayload: Record<string, unknown> = { device_id: deviceId, events: batch };
     if (batchIdentity?.known) {
       requestPayload.expected_authenticated = batchIdentity.signedIn;
-      if (batchIdentity.accountId) {
-        requestPayload.expected_account_id = batchIdentity.accountId;
-      }
-      if (batchIdentity.workspaceId) {
-        requestPayload.expected_workspace_id = batchIdentity.workspaceId;
-      }
+      if (batchIdentity.accountId) requestPayload.expected_account_id = batchIdentity.accountId;
+      if (batchIdentity.workspaceId) requestPayload.expected_workspace_id = batchIdentity.workspaceId;
     }
     try {
-      const response = await fetch(endpointUrl, {
-        method: 'POST',
-        credentials: 'same-origin',
-        keepalive: true,
-        ...(controller ? { signal: controller.signal } : {}),
-        headers: {
-          'content-type': 'application/json',
-          [V2_HEADER_NAMES.surface]: 'cloud_web',
-          [V2_HEADER_NAMES.deviceId]: deviceId,
-        },
-        body: JSON.stringify(requestPayload),
-      });
+      const response = await postV2Batch(requestPayload, deviceId, 'session', controller?.signal);
       if (generation !== queueGeneration) {
         return 'drop';
       }

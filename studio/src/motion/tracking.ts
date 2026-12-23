@@ -2,6 +2,7 @@ export { getMotionSignedIn, setMotionSignedIn } from './trackingContext';
 import { getMotionSignedIn } from './trackingContext';
 import { createBrowserTracking } from '../../../tracking/browser.ts';
 import { deviceContext, validProperties } from '../../../tracking/core.ts';
+import { isV2OneTapEvent } from '../../../tracking/v2/oneTap.ts';
 import { studioEvents } from '../../../tracking/events.ts';
 import type { StudioEvent } from '../../../tracking/events.ts';
 import type { EventFields } from '../../../tracking/core.ts';
@@ -25,6 +26,7 @@ import {
   resetTrackingV2ForTests,
   setTrackingV2Enabled,
   trackingV2PendingCount,
+  trackV2OneTap,
 } from './trackingV2.ts';
 import {
   captureTracertEvent,
@@ -109,7 +111,7 @@ function applyRuntimeConfig(runtimeConfig: BrowserTrackingRuntimeConfig): void {
     // disable legacy v1 browser queue, while still booting browser WebLens / Tracert
     // foundation auto-instrumentation (4-segment SPM, webPerformance, HTTP session
     // propagation, Sentry linkage) whenever `runtimeConfig.tracert` is configured.
-    // Legacy `trackMotion()` remains disabled in v2 so v2 business events never dual-report.
+    // Only explicitly mapped One Tap diagnostics use the v2 transport from trackMotion.
     posthogEnabled = false;
     allowlistEnabled = true;
     tracking.setEnabled(false);
@@ -185,7 +187,11 @@ export async function trackMotion<E extends StudioEvent>(event: E, fields: Event
         }
       : undefined;
   await initializeTracking();
-  if (isTrackingV2Protocol()) return 'disabled' as const;
+  if (isTrackingV2Protocol()) {
+    return isV2OneTapEvent(event) ? trackV2OneTap(event, fields) : 'disabled' as const;
+  }
+  // The new discard diagnostic must never inherit an identified legacy session.
+  if (event === 'onetap_credential_discarded') return 'disabled' as const;
   if (configuration === 'unavailable' && !isDoNotTrackEnabled()) return 'config_unavailable' as const;
   if (isDoNotTrackEnabled()) return 'disabled' as const;
 

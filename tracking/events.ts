@@ -1,3 +1,4 @@
+import { V2_ONETAP_VALUES } from './v2/oneTap.ts';
 import {
   assetImportErrorCodes, connectorCauseCodes, exportInterruptionReasons, exportSystemErrorCodes, renderFailureReasons, verifyFailureReasons,
   exportFailureCodes,
@@ -751,6 +752,11 @@ export const omEvents = {
     outcome: ['displayed', 'dismissed', 'skipped', 'script_load_failed', 'suppressed_after_logout', 'challenge_failed'],
     reason: 'code',
   }, required: ['surface', 'attempt_id', 'outcome', 'reason'] },
+  onetap_credential_discarded: { producers: ['studio'], fields: {
+    surface: ['motion_web'],
+    attempt_id: 'uuid',
+    cancel_reason: V2_ONETAP_VALUES.cancel_reason,
+  }, required: ['surface', 'attempt_id', 'cancel_reason'] },
   onetap_credential_received: { producers: ['studio'], fields: {
     surface: ['login_page', 'landing', 'motion_web'],
     attempt_id: 'code',

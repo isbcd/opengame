@@ -1,9 +1,5 @@
-/**
- * OpenDesign Tracking v2 — Single-Source Enum Dictionaries.
- *
- * Strictly erasable TypeScript syntax (compatible with Node `--experimental-strip-types`
- * and Vite browser builds — zero Node-only imports).
- */
+/** Browser-safe OpenDesign Tracking v2 enum dictionaries. */
+import { V2_ONETAP_EVENTS, oneTapEnumRows } from './oneTap.ts';
 
 export const TRACKING_V2_SCHEMA_VERSION = 2 as const;
 export const TRACKING_V2_PRODUCT = 'opendesign' as const;
@@ -28,6 +24,7 @@ export const V2_HEADER_NAMES = {
 } as const;
 
 export const V2_EVENT_NAMES = [
+  ...V2_ONETAP_EVENTS,
   'page_viewed',
   'element_viewed',
   'element_clicked',
@@ -48,6 +45,7 @@ export const V2_EVENT_NAMES = [
 export type V2EventName = (typeof V2_EVENT_NAMES)[number];
 
 export const V2_CLIENT_EVENT_NAMES = [
+  ...V2_ONETAP_EVENTS,
   'page_viewed',
   'element_viewed',
   'element_clicked',
@@ -942,6 +940,7 @@ interface EnumGroupSpec {
 }
 
 const ENUM_GROUP_SPECS: readonly EnumGroupSpec[] = [
+  ...oneTapEnumRows,
   { group: 'emitter', scope: 'global', owner: 'shared', values: V2_EMITTERS, labels: { client: '客户端', server: '服务端', offline: '离线任务' } },
   { group: 'surface', scope: 'global', owner: 'shared', values: V2_SURFACES, labels: { cloud_web: '云端网页', desktop: '桌面端', external_mcp: '外部 MCP', cli: '命令行', other: '其他' } },
   { group: 'env', scope: 'global', owner: 'shared', values: V2_ENVS, labels: { production: '生产环境', test: '测试环境', development: '开发环境' } },

@@ -96,6 +96,12 @@
       "required": true,
       "nullable": false,
       "enumValues": [
+        "onetap_prompt_attempt",
+        "onetap_prompt_observed",
+        "onetap_credential_received",
+        "onetap_credential_discarded",
+        "onetap_login_success",
+        "onetap_login_failed",
         "page_viewed",
         "element_viewed",
         "element_clicked",
@@ -1708,6 +1714,201 @@
           "nullable": false,
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:@/-]+$"
+        }
+      }
+    },
+    "onetap_credential_discarded": {
+      "priority": "P1",
+      "emitter": "client",
+      "owner": "opendesign_client",
+      "requireTraceId": false,
+      "fields": {
+        "attempt_id": {
+          "type": "uuid",
+          "required": true,
+          "nullable": false
+        },
+        "cancel_reason": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "hidden",
+            "pagehide",
+            "logout",
+            "account_changed",
+            "replaced",
+            "timeout"
+          ]
+        }
+      }
+    },
+    "onetap_credential_received": {
+      "priority": "P1",
+      "emitter": "client",
+      "owner": "opendesign_client",
+      "requireTraceId": false,
+      "fields": {
+        "attempt_id": {
+          "type": "uuid",
+          "required": true,
+          "nullable": false
+        },
+        "select_by": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "auto",
+            "user",
+            "user_1tap",
+            "user_2tap",
+            "btn",
+            "btn_confirm",
+            "btn_add_session",
+            "btn_confirm_add_session",
+            "fedcm",
+            "fedcm_auto",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "onetap_login_failed": {
+      "priority": "P1",
+      "emitter": "client",
+      "owner": "opendesign_client",
+      "requireTraceId": false,
+      "fields": {
+        "attempt_id": {
+          "type": "uuid",
+          "required": true,
+          "nullable": false
+        },
+        "error_code": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "invalid_id_token",
+            "challenge_invalid",
+            "origin_not_allowed",
+            "account_banned",
+            "account_frozen",
+            "email_domain_blocked",
+            "link_confirm_required",
+            "network_timeout",
+            "auth_unavailable",
+            "one_tap_unavailable",
+            "unknown"
+          ]
+        }
+      }
+    },
+    "onetap_login_success": {
+      "priority": "P1",
+      "emitter": "client",
+      "owner": "opendesign_client",
+      "requireTraceId": false,
+      "fields": {
+        "attempt_id": {
+          "type": "uuid",
+          "required": true,
+          "nullable": false
+        },
+        "is_new_user": {
+          "type": "boolean",
+          "required": true,
+          "nullable": false
+        },
+        "post_login_action": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "redirect_pricing",
+            "in_place"
+          ]
+        }
+      }
+    },
+    "onetap_prompt_attempt": {
+      "priority": "P1",
+      "emitter": "client",
+      "owner": "opendesign_client",
+      "requireTraceId": false,
+      "fields": {
+        "attempt_id": {
+          "type": "uuid",
+          "required": true,
+          "nullable": false
+        },
+        "suppressed": {
+          "type": "boolean",
+          "required": true,
+          "nullable": false
+        }
+      }
+    },
+    "onetap_prompt_observed": {
+      "priority": "P1",
+      "emitter": "client",
+      "owner": "opendesign_client",
+      "requireTraceId": false,
+      "fields": {
+        "attempt_id": {
+          "type": "uuid",
+          "required": true,
+          "nullable": false
+        },
+        "outcome": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "displayed",
+            "dismissed",
+            "skipped",
+            "script_load_failed",
+            "suppressed_after_logout",
+            "challenge_failed"
+          ]
+        },
+        "reason": {
+          "type": "enum",
+          "required": true,
+          "nullable": false,
+          "enumValues": [
+            "displayed",
+            "script_load_failed",
+            "suppressed_after_logout",
+            "browser_not_supported",
+            "invalid_client",
+            "missing_client_id",
+            "opt_out_or_no_session",
+            "secure_http_required",
+            "unregistered_origin",
+            "suppressed_by_user",
+            "unknown_reason",
+            "auto_cancel",
+            "user_cancel",
+            "tap_outside",
+            "issuing_failed",
+            "credential_returned",
+            "cancel_called",
+            "flow_restarted",
+            "invalid_id_token",
+            "challenge_invalid",
+            "origin_not_allowed",
+            "account_banned",
+            "account_frozen",
+            "email_domain_blocked",
+            "link_confirm_required",
+            "network_timeout",
+            "auth_unavailable",
+            "one_tap_unavailable",
+            "unknown"
+          ]
         }
       }
     },

@@ -4,6 +4,7 @@
  * Browser-safe and Node `--experimental-strip-types` compatible (zero Node-only imports).
  */
 
+import { V2_ONETAP_EVENTS } from './oneTap.ts';
 import type { V2AttributionScope, V2Studio, V2WorkType, V2WorkspaceType } from './enums.ts';
 
 /**
@@ -31,7 +32,7 @@ function isV2PlatformPage(page: unknown, scene: unknown): boolean {
 }
 
 /** Account and billing outcomes that belong to the platform shell rather than a studio. */
-const V2_PLATFORM_EVENTS: ReadonlySet<string> = new Set(['signin_finished', 'checkout_finished']);
+const V2_PLATFORM_EVENTS: ReadonlySet<string> = new Set(['signin_finished', 'checkout_finished', ...V2_ONETAP_EVENTS]);
 
 export interface V2AttributionInput {
   readonly event_name: string;

@@ -1,9 +1,5 @@
 import { creationHooks } from './legacyHooks.ts';
-/**
- * OpenDesign Tracking v2 — Single-Source Event Contract, Validation, & Normalization.
- *
- * Browser-safe and Node `--experimental-strip-types` compatible (zero Node-only imports).
- */
+import { oneTapSpecs, type OneTapProperties } from './oneTap.ts';
 
 import { sha256Bytes } from './sha256.ts';
 import { isV2PlatformScopeConflict } from './attribution.ts';
@@ -419,7 +415,7 @@ export interface V2CheckoutFinishedProps {
   duration_ms: number;
 }
 
-export interface V2EventPropertiesMap {
+export interface V2EventPropertiesMap extends OneTapProperties {
   page_viewed: V2PageViewedProps;
   element_viewed: V2ElementViewedProps;
   element_clicked: V2ElementClickedProps;
@@ -580,6 +576,7 @@ const REQ_NONNEG_INT: V2FieldSpec = { type: 'integer', required: true, min: 0 };
 const V2_SNAKE_ENUM_RE = /^[a-z0-9]+(_[a-z0-9]+)*$/;
 
 export const V2_EVENT_SPECS: Readonly<Record<V2EventName, V2EventSpec>> = {
+  ...oneTapSpecs,
   page_viewed: {
     name: 'page_viewed',
     priority: 'P0',

@@ -11,6 +11,7 @@ import { campaignPricingHref, newCampaignEntryId, productCampaignSource } from '
 import { clearPrivateSwrCache } from './swrCache';
 import { clearGuestStudioAutoSubmit } from './authRecoveryStore';
 import { trackMotion } from './tracking';
+import type { OneTapProperties } from '../../../tracking/v2/oneTap';
 import { syncMotionTrackingIdentity } from './trackingIdentity';
 import { buildV2RequestHeaders, getOrCreateV2DeviceId, getV2ActivePageContext, isTrackingV2Active, readV2FirstTouch, readV2LastTouch, trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { readWorkspacePage } from './workspacePageRouting';
@@ -781,6 +782,10 @@ export function useMotionGoogleOneTap({
     const isExplicitRetry = retrySeq > 0 || Boolean(explicitButton);
     const attemptId = crypto.randomUUID();
     const oneTapEntryId = crypto.randomUUID();
+    const attempt = { surface: 'motion_web', attempt_id: attemptId } as const;
+    const observe = (outcome: OneTapProperties['onetap_prompt_observed']['outcome'], reason: string) => {
+      void trackMotion('onetap_prompt_observed', { ...attempt, outcome, reason });
+    };
     const resolveCurrentV2Context = () => {
       const active = getV2ActivePageContext();
       if (active) return active;
@@ -811,17 +816,11 @@ export function useMotionGoogleOneTap({
     // signing out must not invite an immediate re-login); the one-shot flag still covers in-place logout.
     if (!isExplicitRetry && (consumeOneTapLogoutSuppression() || isOdSilentSignInOptedOut())) {
       void trackMotion('onetap_prompt_attempt', {
-        surface: 'motion_web',
-        attempt_id: attemptId,
+        ...attempt,
         device_type: deviceType,
         suppressed: true,
       });
-      void trackMotion('onetap_prompt_observed', {
-        surface: 'motion_web',
-        attempt_id: attemptId,
-        outcome: 'suppressed_after_logout',
-        reason: 'suppressed_after_logout',
-      });
+      observe('suppressed_after_logout', 'suppressed_after_logout');
       onPromptSettledRef.current?.(true);
       return;
     }
@@ -831,6 +830,9 @@ export function useMotionGoogleOneTap({
     let leavingPage = false;
     let timerId: number | null = null;
     const abortController = new AbortController();
+    let cancelled: OneTapProperties['onetap_credential_discarded']['cancel_reason'] | undefined;
+    let discardReported = false;
+    let expiresAt = Number.NaN;
 
     const cancelRun = () => {
       disposed = true;
@@ -838,6 +840,10 @@ export function useMotionGoogleOneTap({
         window.clearTimeout(timerId);
         timerId = null;
       }
+      // Snapshot the first cancellation, before visibility or account state can change again.
+      cancelled ??= leavingPage ? 'pagehide' : generationAtStart !== oneTapGeneration ? 'logout'
+        : accountRef.current?.state === 'signed-in' ? 'account_changed'
+        : isDocumentHidden() ? 'hidden' : Date.now() >= expiresAt ? 'timeout' : 'replaced';
       abortController.abort();
     };
     const onPageHide = () => {
@@ -874,12 +880,7 @@ export function useMotionGoogleOneTap({
               error?: string;
             } | null;
             if (!isStale()) {
-              void trackMotion('onetap_prompt_observed', {
-                surface: 'motion_web',
-                attempt_id: attemptId,
-                outcome: 'challenge_failed',
-                reason: normalizeLoginErrorCode(errData?.code ?? 'AUTH_UNAVAILABLE'),
-              });
+              observe('challenge_failed', normalizeLoginErrorCode(errData?.code ?? 'AUTH_UNAVAILABLE'));
             }
             // Prompt was never shown and the user never clicked One Tap; degrade
             // silently without showing a failure alert (ERR-01/06).
@@ -890,12 +891,7 @@ export function useMotionGoogleOneTap({
         const payload = (await challengeRes.json()) as Partial<typeof challenge>;
         if (!payload.challengeId || !payload.nonce || !payload.clientId) {
           if (!isStale()) {
-            void trackMotion('onetap_prompt_observed', {
-              surface: 'motion_web',
-              attempt_id: attemptId,
-              outcome: 'challenge_failed',
-              reason: 'CHALLENGE_INVALID',
-            });
+            observe('challenge_failed', 'CHALLENGE_INVALID');
           }
           settleWithoutSignIn();
           return;
@@ -909,12 +905,7 @@ export function useMotionGoogleOneTap({
       } catch (err) {
         if (!isStale()) {
           const isTimeout = isTimeoutLikeError(err);
-          void trackMotion('onetap_prompt_observed', {
-            surface: 'motion_web',
-            attempt_id: attemptId,
-            outcome: 'challenge_failed',
-            reason: isTimeout ? 'NETWORK_TIMEOUT' : 'AUTH_UNAVAILABLE',
-          });
+          observe('challenge_failed', isTimeout ? 'NETWORK_TIMEOUT' : 'AUTH_UNAVAILABLE');
         }
         settleWithoutSignIn();
         return;
@@ -930,12 +921,7 @@ export function useMotionGoogleOneTap({
       );
       if (!gis) {
         if (!isStale()) {
-          void trackMotion('onetap_prompt_observed', {
-            surface: 'motion_web',
-            attempt_id: attemptId,
-            outcome: 'script_load_failed',
-            reason: 'script_load_failed',
-          });
+          observe('script_load_failed', 'script_load_failed');
         }
         settleWithoutSignIn();
         return;
@@ -972,12 +958,7 @@ export function useMotionGoogleOneTap({
       ) => {
         if (observedOutcomes.has(outcome)) return;
         observedOutcomes.add(outcome);
-        void trackMotion('onetap_prompt_observed', {
-          surface: 'motion_web',
-          attempt_id: attemptId,
-          outcome,
-          reason: sanitizeTelemetryCode(rawReason) ?? 'unknown',
-        });
+        observe(outcome, sanitizeTelemetryCode(rawReason) ?? 'unknown');
         if (outcome === 'displayed') {
           const v2Ctx = resolveCurrentV2Context();
           trackV2ElementViewed({
@@ -1002,6 +983,7 @@ export function useMotionGoogleOneTap({
         }
       };
 
+      expiresAt = Date.parse(challenge.expiresAt);
       // Initialize GIS (no deprecated use_fedcm_for_prompt; auto_select=false; cancel_on_tap_outside=false).
       gis.initialize({
         ...(explicitButton ? { use_fedcm_for_button: true } : {}),
@@ -1011,15 +993,20 @@ export function useMotionGoogleOneTap({
         cancel_on_tap_outside: false,
         ...(isDesktopViewport ? { prompt_parent_id: ONETAP_ANCHOR_ID } : {}),
         callback: (credentialResponse: GoogleCredentialResponse) => {
-          if (isStale()) return;
+          if (isStale()) {
+            if (!discardReported && credentialResponse?.credential?.trim()) {
+              discardReported = true;
+              void trackMotion('onetap_credential_discarded', { ...attempt, cancel_reason: cancelled ?? 'account_changed' });
+            }
+            return;
+          }
           const idToken = credentialResponse?.credential?.trim();
           if (!idToken) { settleWithoutSignIn(); return; }
           credentialReceived = true;
           onPromptSettledRef.current?.(false);
 
           void trackMotion('onetap_credential_received', {
-            surface: 'motion_web',
-            attempt_id: attemptId,
+            ...attempt,
             select_by: sanitizeTelemetryCode(credentialResponse.select_by) ?? 'unknown',
           });
 
@@ -1068,8 +1055,7 @@ export function useMotionGoogleOneTap({
               const isTimeout = isTimeoutLikeError(err);
               const errorCode: RegisteredLoginErrorCode = isTimeout ? 'NETWORK_TIMEOUT' : 'AUTH_UNAVAILABLE';
               void trackMotion('onetap_login_failed', {
-                surface: 'motion_web',
-                attempt_id: attemptId,
+                ...attempt,
                 error_code: errorCode,
               });
               settleWithoutSignIn();
@@ -1096,8 +1082,7 @@ export function useMotionGoogleOneTap({
             if (!exchangeRes.ok || !data?.authenticated) {
               const errorCode = normalizeLoginErrorCode(data?.code);
               void trackMotion('onetap_login_failed', {
-                surface: 'motion_web',
-                attempt_id: attemptId,
+                ...attempt,
                 error_code: errorCode,
               });
               const fallbackMessage =
@@ -1152,8 +1137,7 @@ export function useMotionGoogleOneTap({
             if (stay) clearGuestStudioAutoSubmit();
 
             const successTracked = trackMotion('onetap_login_success', {
-              surface: 'motion_web',
-              attempt_id: attemptId,
+              ...attempt,
               is_new_user: Boolean(data.isNewUser),
               plan_tier: planTier,
               post_login_action: redirectToPricing ? 'redirect_pricing' : 'in_place',
@@ -1188,8 +1172,7 @@ export function useMotionGoogleOneTap({
       if (isStale()) return;
 
       void trackMotion('onetap_prompt_attempt', {
-        surface: 'motion_web',
-        attempt_id: attemptId,
+        ...attempt,
         device_type: currentDeviceType,
         suppressed: false,
       });
