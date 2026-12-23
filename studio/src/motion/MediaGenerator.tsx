@@ -146,7 +146,16 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   };
   const configuredDefault = editing ? choices.find(m => m.id === data?.status.routes[mediaKind])?.id : data?.status.routes[mediaKind];
   const model = selected ? choices.find(m => m.id === selected) : configuredDefault ? choices.find(m => m.id === configuredDefault) : choices.find(available);
-  const controls = resolveMediaGeneratorVideoControls(model, ratio, duration, { ratioTouched, durationTouched });
+  let parsedExtra: Record<string, unknown> | undefined;
+  try {
+    const candidate = JSON.parse(params);
+    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+      parsedExtra = candidate as Record<string, unknown>;
+    }
+  } catch {
+    // fail-open: keep existing control display while Advanced JSON is edited; submit() reports syntax errors
+  }
+  const controls = resolveMediaGeneratorVideoControls(model, ratio, duration, { ratioTouched, durationTouched, extra: parsedExtra });
   useEffect(() => {
     if (activeProjectId !== openingSession.current.projectId || activeSession !== openingSession.current.epoch) return;
     const previous = usePlayerStore.getState().rangeSelection;
@@ -174,18 +183,31 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     if (!model) return;
     setBusy(true); setError('');
     try {
-      if (!Number.isFinite(start) || start < 0 || start > 36000 || !Number.isFinite(controls.duration) || controls.duration < 0.1 || controls.duration > 600) throw new Error(t('Choose a start from 0–36000 seconds and a duration from 0.1–600 seconds'));
+      const submitEpoch = getPrivateCacheEpoch();
       const extra = JSON.parse(params);
       if (!extra || Array.isArray(extra) || typeof extra !== 'object') throw new Error(t('Advanced parameters must be a JSON object'));
-      const input = { modality: mediaKind, model: model.id, prompt, projectId, ...(editing ? { referenceAsset: request.selection!.path } : {}), parameters: generationParameters(model, controls.ratio, controls.duration, extra), usage: { ...request.usage, ...(request.target ? { compositionId: request.target.compositionId } : {}), ...(editing ? { elementId: request.selection!.elementId, property: 'src' } : {}) } };
+      const submitControls = resolveMediaGeneratorVideoControls(model, ratio, duration, {
+        ratioTouched,
+        durationTouched,
+        extra: extra as Record<string, unknown>,
+      });
+      if (!Number.isFinite(start) || start < 0 || start > 36000 || !Number.isFinite(submitControls.duration) || submitControls.duration < 0.1 || submitControls.duration > 600) throw new Error(t('Choose a start from 0–36000 seconds and a duration from 0.1–600 seconds'));
+      const input = { modality: mediaKind, model: model.id, prompt, projectId, ...(editing ? { referenceAsset: request.selection!.path } : {}), parameters: generationParameters(model, submitControls.ratio, submitControls.duration, extra as Record<string, unknown>), usage: { ...request.usage, ...(request.target ? { compositionId: request.target.compositionId } : {}), ...(editing ? { elementId: request.selection!.elementId, property: 'src' } : {}) } };
       const hash = JSON.stringify({ ...input, count });
       if (submission.current?.hash !== hash || autoRetry) submission.current = { hash, id: `${request.id}-${crypto.randomUUID()}` };
       for (let index = 0; index < count; index++) {
+        if (getPrivateCacheEpoch() !== submitEpoch) {
+          throw new DOMException('The active workspace changed.', 'AbortError');
+        }
         const { job } = await generateAsset({ ...input, idempotencyKey: `${submission.current.id}-${index}` });
+        if (getPrivateCacheEpoch() !== submitEpoch) {
+          throw new DOMException('The active workspace changed.', 'AbortError');
+        }
         if (mountedRef.current) setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
       }
       submission.current = null;
     } catch (e) {
+      if (isAbortError(e)) return;
       const msg = e instanceof Error ? e.message : String(e);
       if (mountedRef.current) setError(msg);
       if (autoRetry) throw e;
@@ -221,6 +243,9 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
           throw new DOMException('The active workspace changed.', 'AbortError');
         }
         retryModel = hydrateModelForDefaults(failedJob.model, loaded.models);
+        if (!retryModel.nativeOptions && !retryModel.generationOptions && !hasCompleteExplicitVideoParameters(failedJob.parameters, hasRef)) {
+          throw new Error(`Model ${failedJob.model.id} metadata is unavailable to resolve required video parameters.`);
+        }
       } catch (error) {
         if (isAbortError(error) || getPrivateCacheEpoch() !== accountEpoch) throw error;
         if (!hasCompleteExplicitVideoParameters(failedJob.parameters, hasRef)) throw error;

@@ -233,6 +233,9 @@ export async function generateAsset(input: GenerateInput) {
         const loaded = await loadGateway();
         assertGatewayAccount(accountEpoch);
         model = loaded.models.find(entry => entry.id === modelId);
+        if (!model && !hasCompleteExplicitVideoParameters(input.parameters, hasFirstFrameInput)) {
+          throw new Error(`Model ${modelId} metadata is unavailable to resolve required video parameters.`);
+        }
       } catch (error) {
         if (isAbortError(error) || getPrivateCacheEpoch() !== accountEpoch) throw error;
         if (!hasCompleteExplicitVideoParameters(input.parameters, hasFirstFrameInput)) throw error;

@@ -267,6 +267,22 @@ it('propagates AbortError and blocks incomplete retries on non-Abort catalog fai
     await act(async () => composer.onRetryJob!(strippedCompleteJob));
     expect(generateCalls).toHaveLength(1);
     expect(generateCalls[0]?.parameters).toEqual({ duration: 10, resolution: '720p', ratio: '16:9' });
+
+    // 4) Catalog HTTP 200 missing the target model rejects incomplete retries, while allowing complete explicit retries.
+    vi.mocked(loadGateway).mockResolvedValueOnce({
+      status: { providers: [{ id: 'opendesign', available: true }], agents: [], routes: {}, capabilities: [] },
+      models: [],
+    });
+    await expect(composer.onRetryJob!(strippedIncompleteJob)).rejects.toThrow(/metadata is unavailable/);
+    expect(generateCalls).toHaveLength(1);
+
+    vi.mocked(loadGateway).mockResolvedValueOnce({
+      status: { providers: [{ id: 'opendesign', available: true }], agents: [], routes: {}, capabilities: [] },
+      models: [],
+    });
+    await act(async () => composer.onRetryJob!(strippedCompleteJob));
+    expect(generateCalls).toHaveLength(2);
+    expect(generateCalls[1]?.parameters).toEqual({ duration: 10, resolution: '720p', ratio: '16:9' });
   } finally {
     clearGatewayCacheState();
     setPrivateSwrIdentity(null);

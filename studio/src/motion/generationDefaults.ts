@@ -159,17 +159,31 @@ export function resolveMediaGeneratorVideoControls(
   model: Model | undefined,
   ratio: string,
   duration: number,
-  options: { ratioTouched: boolean; durationTouched: boolean },
+  options: { ratioTouched: boolean; durationTouched: boolean; extra?: Record<string, unknown> },
 ): MediaGeneratorVideoControls {
+  const extra = options.extra;
+  const extraRatio = typeof extra?.ratio === 'string' && extra.ratio.trim()
+    ? extra.ratio.trim()
+    : typeof extra?.aspect_ratio === 'string' && extra.aspect_ratio.trim()
+      ? extra.aspect_ratio.trim()
+      : undefined;
+  const extraPositiveDuration = typeof extra?.duration === 'number' && Number.isFinite(extra.duration) && extra.duration > 0
+    ? extra.duration
+    : undefined;
+
   if (!model || model.modality !== 'video') {
-    return { ratio, ratioOptions: DEFAULT_GENERATOR_RATIOS, duration };
+    const baseRatio = extraRatio ?? ratio;
+    const baseRatioOptions = extraRatio && !DEFAULT_GENERATOR_RATIOS.includes(extraRatio)
+      ? [...DEFAULT_GENERATOR_RATIOS, extraRatio]
+      : DEFAULT_GENERATOR_RATIOS;
+    return { ratio: baseRatio, ratioOptions: baseRatioOptions, duration: extraPositiveDuration ?? duration };
   }
   const fields = (model.generationOptions ?? generationOptions(model, false))?.fields ?? [];
   const ratioField = fields.find(field => field.key === 'ratio' || field.key === 'aspect_ratio');
   const durationField = fields.find(field => field.key === 'duration');
   const defaults = resolveVideoSubmissionParameters(model, {}, false);
 
-  const ratioOptions = ratioField?.kind === 'choice' && ratioField.choices?.length
+  const baseRatioOptions = ratioField?.kind === 'choice' && ratioField.choices?.length
     ? ratioField.choices.map(choice => String(choice.value))
     : DEFAULT_GENERATOR_RATIOS;
   const defaultRatio = typeof defaults.ratio === 'string'
@@ -178,40 +192,62 @@ export function resolveMediaGeneratorVideoControls(
       ? defaults.aspect_ratio
       : undefined;
   let effectiveRatio = ratio;
-  if (!options.ratioTouched) {
-    if (defaultRatio && ratioOptions.includes(defaultRatio)) effectiveRatio = defaultRatio;
-    else if (!ratioOptions.includes(effectiveRatio)) effectiveRatio = ratioOptions[0] ?? effectiveRatio;
+  if (extraRatio !== undefined) {
+    effectiveRatio = extraRatio;
+  } else if (!options.ratioTouched) {
+    if (defaultRatio && baseRatioOptions.includes(defaultRatio)) effectiveRatio = defaultRatio;
+    else if (!baseRatioOptions.includes(effectiveRatio)) effectiveRatio = baseRatioOptions[0] ?? effectiveRatio;
   }
+  const ratioOptions = effectiveRatio && !baseRatioOptions.includes(effectiveRatio)
+    ? [...baseRatioOptions, effectiveRatio]
+    : baseRatioOptions;
 
   const durationChoices = durationField?.kind === 'choice' && durationField.choices?.length
     ? durationField.choices.map(choice => Number(choice.value)).filter(value => Number.isFinite(value) && value > 0)
     : undefined;
-  const defaultDuration = typeof defaults.duration === 'number' && Number.isFinite(defaults.duration)
+  const positiveFieldDefault = typeof durationField?.default === 'number' && Number.isFinite(durationField.default) && durationField.default > 0
+    ? durationField.default
+    : undefined;
+  const positiveResolvedDefault = typeof defaults.duration === 'number' && Number.isFinite(defaults.duration) && defaults.duration > 0
     ? defaults.duration
     : undefined;
+  const positiveFallbackDuration = positiveResolvedDefault ?? positiveFieldDefault ?? durationChoices?.[0] ?? (durationField?.min && durationField.min > 0 ? durationField.min : undefined);
+
   let effectiveDuration = duration;
-  if (!options.durationTouched && durationField) {
-    let savedDuration: number | undefined;
+  if (extraPositiveDuration !== undefined) {
+    effectiveDuration = extraPositiveDuration;
+  } else if (!options.durationTouched && durationField) {
+    // Ignore non-positive saved defaults (e.g. -1 auto duration) for positive placement controls;
+    // reference-video auto duration (-1) is explicitly carried via Advanced JSON.
+    let savedPositiveDuration: number | undefined;
     try {
       const resolvedSaved = resolveGenerationParameters(model, {}, false);
-      if (typeof resolvedSaved.duration === 'number' && isValidVideoOptionValue(model, durationField, resolvedSaved.duration)) {
-        savedDuration = resolvedSaved.duration;
+      if (
+        typeof resolvedSaved.duration === 'number'
+        && resolvedSaved.duration > 0
+        && isValidVideoOptionValue(model, durationField, resolvedSaved.duration)
+      ) {
+        savedPositiveDuration = resolvedSaved.duration;
       }
     } catch {
-      // fail-open: fall back to model field default below
+      // fail-open: fall back to positive model default below
     }
-    if (savedDuration !== undefined) {
-      effectiveDuration = savedDuration;
-    } else if (!isValidVideoOptionValue(model, durationField, effectiveDuration)) {
-      effectiveDuration = defaultDuration ?? durationChoices?.[0] ?? durationField.min ?? effectiveDuration;
+    if (savedPositiveDuration !== undefined) {
+      effectiveDuration = savedPositiveDuration;
+    } else if (!(effectiveDuration > 0 && isValidVideoOptionValue(model, durationField, effectiveDuration))) {
+      effectiveDuration = positiveFallbackDuration ?? effectiveDuration;
     }
   }
+
+  const effectiveDurationChoices = durationChoices?.length && durationChoices.includes(effectiveDuration)
+    ? durationChoices
+    : undefined;
 
   return {
     ratio: effectiveRatio,
     ratioOptions,
     duration: effectiveDuration,
-    ...(durationChoices?.length ? { durationChoices } : {}),
+    ...(effectiveDurationChoices ? { durationChoices: effectiveDurationChoices } : {}),
     ...(durationField?.kind === 'number'
       ? { durationMin: durationField.min, durationMax: durationField.max, durationStep: durationField.step ?? 1 }
       : {}),

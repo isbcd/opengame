@@ -454,6 +454,173 @@ it('propagates workspace-switch AbortError, allows model-less auto-route, and gu
       model: 'opendesign:happywan',
       parameters: { duration: 5, resolution: '720p', ratio: '16:9' },
     });
+
+    // 4) Catalog HTTP 200 missing target model still rejects incomplete explicit-model video requests,
+    //    while allowing complete explicit parameters and model-less auto-routes.
+    invalidateGatewayCache();
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/models/generate') && init?.method === 'POST') {
+        postCount++;
+        const body = JSON.parse(init.body as string) as Record<string, unknown>;
+        autoRoutePayloads.push(body);
+        return Response.json({ job: { id: `job-${postCount}` } });
+      }
+      if (url.includes('models/capabilities')) return Response.json({ providers: [{ id: 'opendesign', available: true }], routes: {} });
+      if (url.includes('/models?')) return Response.json({ models: [{ id: 'opendesign:other-video', provider: 'opendesign', modelId: 'other-video', label: 'Other', modality: 'video', mode: 'text-to-video', source: 'live' }], nextOffset: null });
+      if (url.includes('capabilities?action=catalog')) return Response.json({ capabilities: [] });
+      throw new Error('Unexpected request ' + url);
+    }));
+    const postsBeforeMiss = postCount;
+    await expect(generateAsset({
+      modality: 'video',
+      model: 'opendesign:happywan',
+      prompt: 'Missing target model in 200 catalog',
+      parameters: {},
+    })).rejects.toThrow(/metadata is unavailable/);
+    expect(postCount).toBe(postsBeforeMiss);
+
+    await generateAsset({
+      modality: 'video',
+      model: 'opendesign:happywan',
+      prompt: 'Complete params despite 200 catalog miss',
+      parameters: { duration: 5, resolution: '720p', ratio: '16:9' },
+    });
+    expect(postCount).toBe(postsBeforeMiss + 1);
+
+    await generateAsset({
+      modality: 'video',
+      prompt: 'Model-less auto-route with 200 catalog',
+      parameters: {},
+    });
+    expect(postCount).toBe(postsBeforeMiss + 2);
+  } finally {
+    setPrivateSwrIdentity(null);
+    invalidateGatewayCache();
+  }
+});
+
+it('handles saved model.defaults.duration=-1, reflects Advanced JSON overrides in controls/footer/timeline, and aborts remaining batch POSTs on workspace switch', async () => {
+  const { setPrivateSwrIdentity } = await import('./swrCache');
+  invalidateGatewayCache();
+  setPrivateSwrIdentity({ userId: 'u1', workspaceId: 'ws-1' });
+  const autoDefaultBase: Model = {
+    id: 'opendesign:happywan',
+    provider: 'opendesign',
+    modelId: 'happywan',
+    label: 'HappyWan',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+    defaults: { duration: -1 },
+    nativeOptions: {
+      supports_auto_duration: true,
+      durations: [5, -1, 2, 3, 4, 6, 7, 8, 9, 10],
+      resolutions: ['720p', '1080p'],
+      ratios: ['16:9', '9:16'],
+    },
+  };
+  const autoDefaultModel: Model = { ...autoDefaultBase, generationOptions: generationOptions(autoDefaultBase) };
+
+  usePlayerStore.setState({ timelineProjectId: 'native-project', rangeSelection: { t0: 0, t1: 3 } });
+  const submittedPayloads: Record<string, unknown>[] = [];
+  let holdNextPost: ((response: Response) => void) | undefined;
+  let holdBatch = false;
+
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes('models/capabilities')) {
+      return Response.json({ providers: [{ id: 'opendesign', available: true }], agents: [], routes: { video: autoDefaultModel.id }, capabilities: [] });
+    }
+    if (url.includes('/models?')) return Response.json({ models: [autoDefaultModel], nextOffset: null });
+    if (url.includes('project/status')) return Response.json({ projectId: 'native-project' });
+    if (url.endsWith('/models/generate') && init?.method === 'POST') {
+      const body = JSON.parse(init.body as string) as Record<string, unknown>;
+      submittedPayloads.push(body);
+      const makeRes = () => Response.json({
+        job: {
+          id: `job-${submittedPayloads.length}`,
+          projectId: 'native-project',
+          state: 'queued',
+          prompt: String(body.prompt ?? ''),
+          model: autoDefaultModel,
+          modality: 'video',
+          parameters: (body.parameters as Record<string, unknown>) ?? {},
+          createdAt: 1,
+          updatedAt: 1,
+          requestHash: 'hash',
+          assets: [],
+        } as GenerationJob,
+      });
+      if (holdBatch) {
+        holdBatch = false;
+        return new Promise<Response>(resolve => { holdNextPost = resolve; });
+      }
+      return makeRes();
+    }
+    if (url.includes('/generations?')) return Response.json({ jobs: [] });
+    throw new Error('Unexpected request ' + url);
+  }));
+
+  try {
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<I18nProvider initialLocale="en"><MediaGatewayProvider>
+      <MotionTimelineMedia projectId="native-project" compositionId="main" disabled={false} />
+    </MediaGatewayProvider></I18nProvider>));
+    await act(async () => button('Generate media').click());
+    await act(async () => button('Video').click());
+
+    const shapeSelect = () => [...document.querySelectorAll<HTMLLabelElement>('.motion-generator label')].find(l => l.textContent?.includes('Shape'))!.querySelector('select')!;
+    const durationControl = () => [...document.querySelectorAll<HTMLLabelElement>('.motion-generator label')].find(l => l.textContent?.includes('Duration'))!.querySelector<HTMLInputElement | HTMLSelectElement>('input, select')!;
+    const countSelect = () => [...document.querySelectorAll<HTMLLabelElement>('.motion-generator label')].find(l => l.textContent?.includes('How many'))!.querySelector('select')!;
+    const footerText = () => document.querySelector('.motion-generator footer')?.textContent ?? '';
+
+    // 1) Saved model.defaults.duration=-1 falls back to valid positive duration (5s) without blocking submission.
+    expect(durationControl().value).toBe('5');
+    expect(footerText()).toContain('0.0–5.0s');
+    await act(async () => type('textarea[aria-label="Describe your media"]', 'Ocean breeze'));
+    await act(async () => button('Generate').click());
+    expect(document.querySelector('.motion-media-error')).toBeNull();
+    expect(submittedPayloads[0]).toMatchObject({
+      parameters: { ratio: '16:9', duration: 5, resolution: '720p' },
+    });
+
+    // 2) Advanced JSON overriding ratio & duration keeps controls, footer, timeline rangeSelection, and submitted JSON strictly in sync.
+    await act(async () => type('textarea[aria-label="Advanced parameters (JSON)"]', '{"ratio":"9:16","duration":10}'));
+    expect(shapeSelect().value).toBe('9:16');
+    expect(durationControl().value).toBe('10');
+    expect(footerText()).toContain('0.0–10.0s');
+    expect(usePlayerStore.getState().rangeSelection).toEqual({ t0: 0, t1: 10 });
+    await act(async () => button('Generate').click());
+    expect(submittedPayloads[1]).toMatchObject({
+      parameters: { ratio: '9:16', duration: 10, resolution: '720p' },
+    });
+
+    // 3) Reference video with duration=-1 in Advanced JSON still submits duration=-1 without failing the positive placement guard.
+    await act(async () => type('textarea[aria-label="Advanced parameters (JSON)"]', '{"duration":-1,"videos":[{"asset_id":"vid_ref_1"}]}'));
+    await act(async () => button('Generate').click());
+    expect(submittedPayloads[2]).toMatchObject({
+      parameters: { duration: -1, videos: [{ asset_id: 'vid_ref_1' }], ratio: '16:9', resolution: '720p' },
+    });
+
+    // 4) Switching workspace mid-batch aborts remaining batch POSTs.
+    await act(async () => type('textarea[aria-label="Advanced parameters (JSON)"]', '{}'));
+    await act(async () => {
+      countSelect().value = '2';
+      countSelect().dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    const postsBeforeBatch = submittedPayloads.length;
+    holdBatch = true;
+    await act(async () => { button('Generate').click(); await Promise.resolve(); });
+    expect(submittedPayloads.length).toBe(postsBeforeBatch + 1);
+    setPrivateSwrIdentity({ userId: 'u2', workspaceId: 'ws-2' });
+    await act(async () => {
+      holdNextPost!(Response.json({
+        job: { id: 'job-batch-0', projectId: 'native-project', state: 'queued', prompt: 'Ocean breeze', model: autoDefaultModel, modality: 'video', parameters: { ratio: '16:9', duration: 5, resolution: '720p' }, createdAt: 1, updatedAt: 1, requestHash: 'h', assets: [] },
+      }));
+      await Promise.resolve();
+    });
+    expect(submittedPayloads.length).toBe(postsBeforeBatch + 1);
   } finally {
     setPrivateSwrIdentity(null);
     invalidateGatewayCache();

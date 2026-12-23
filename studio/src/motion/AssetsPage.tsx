@@ -569,6 +569,9 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
             throw new DOMException('The active workspace changed.', 'AbortError');
           }
           retryModel = hydrateModelForDefaults(job.model, loaded.models);
+          if (!retryModel.nativeOptions && !retryModel.generationOptions && !hasCompleteExplicitVideoParameters(job.parameters, hasFirstFrameInput)) {
+            throw new Error(`Model ${job.model.id} metadata is unavailable to resolve required video parameters.`);
+          }
         }
       } catch (error) {
         if (isAbortError(error) || getPrivateCacheEpoch() !== accountEpoch) throw error;
