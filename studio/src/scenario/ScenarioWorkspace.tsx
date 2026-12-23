@@ -59,7 +59,7 @@ import { ScenarioStepper } from './ScenarioStepper';
 import type { BriefSaveRef, ScenarioWorkspaceProps, StepOutputPanelMeta, StepProps } from './stepContract';
 import { resolveStepPrompt } from './StepExportMenu';
 import { StepRouter } from './steps/StepRouter';
-import { isScenarioConflictError, reportGenerationError } from './steps/stepUtils';
+import { isScenarioConflictError, reportGenerationError, retryGenerationArgs } from './steps/stepUtils';
 import { useScenarioBundleExport } from './useScenarioBundleExport';
 import { countStepPendingJobs, emptyStepState, useScenarioRun } from './useScenarioRun';
 import {
@@ -663,25 +663,15 @@ export function ScenarioWorkspace({
 
   const retryGenerationIteration = useCallback(
     async (stepId: string, stepState: ScenarioStepState, iteration: StepIteration) => {
-      if (!iteration.job) return;
+      const args = retryGenerationArgs(stepId, iteration, iteration.prompt ?? resolveStepPrompt(stepState));
+      if (!args) return;
       const intent = `retry:${stepId}:${iteration.id}`;
       if (isRetryPending(intent)) {
         toast.showToast(t('Generation is already in progress.'), 'info', 'feedback');
         return;
       }
-      const settings = iteration.settings ?? {};
-      const prompt = iteration.prompt ?? resolveStepPrompt(stepState);
       try {
-        await mutate(intent, 'generate', {
-          stepId,
-          modality: iteration.job.modality,
-          model: iteration.job.model,
-          prompt,
-          ...(typeof settings.mode === 'string' ? { mode: settings.mode } : {}),
-          ...(settings.parameters && typeof settings.parameters === 'object' ? { parameters: settings.parameters } : {}),
-          ...(typeof settings.scene === 'string' ? { scene: settings.scene } : {}),
-          ...(iteration.inputs.length > 0 ? { referencePoolItemIds: iteration.inputs } : {}),
-        });
+        await mutate(intent, 'generate', args);
         toast.showToast(t('Generation started'), 'info', 'feedback');
       } catch (err) {
         reportGenerationError(err, t, toast);

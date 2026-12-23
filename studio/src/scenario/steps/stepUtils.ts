@@ -95,6 +95,21 @@ export function isScenarioConflictError(error: unknown): boolean {
   return error instanceof ScenarioApiError && error.code === 'SCENARIO_CONFLICT';
 }
 
+export function retryGenerationArgs(stepId: string, iteration: StepIteration, prompt: string) {
+  if (!iteration.job) return;
+  const settings = iteration.settings ?? {};
+  return {
+    stepId,
+    modality: iteration.job.modality,
+    model: iteration.job.model,
+    prompt,
+    ...(typeof settings.mode === 'string' ? { mode: settings.mode } : {}),
+    ...(settings.parameters && typeof settings.parameters === 'object' ? { parameters: settings.parameters } : {}),
+    ...(typeof settings.scene === 'string' ? { scene: settings.scene } : {}),
+    ...(iteration.inputs.length > 0 ? { referencePoolItemIds: iteration.inputs } : {}),
+  };
+}
+
 export function reportGenerationError(
   error: unknown,
   t: Translate,
