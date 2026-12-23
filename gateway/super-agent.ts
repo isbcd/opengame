@@ -255,7 +255,7 @@ import type {
   SuperAgentStreamPacket,
 } from '../src/contracts/super-agent-cluster.ts';
 import { executeRemoteServiceRun } from './agent-service-adapter.ts';
-import { pilotFailureReason } from './cloud/pilot/failure-reason.ts';
+import { pilotFailureReason, type PilotTurnTerminalCode } from './cloud/pilot/failure-reason.ts';
 import { isTvPilotConversation, tightenMediaPolicyForTv } from './cloud/pilot/input.ts';
 import {
   cancelPilotInput,
@@ -14275,7 +14275,7 @@ export function isSilentEmptyCappedPilotTurn(
 
 export interface SyntheticPilotIdleFailure {
   readonly reason: string;
-  readonly terminalCode: string;
+  readonly terminalCode: PilotTurnTerminalCode;
   readonly error: string;
 }
 

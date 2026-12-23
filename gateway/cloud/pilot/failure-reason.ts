@@ -1,11 +1,20 @@
 import type { SuperAgentPilotFailure } from '../../../shared/super-agent.ts';
 
+export type PilotTurnTerminalCode =
+  | 'TIMEOUT'
+  | 'QUEUE_TIMEOUT'
+  | 'TURN_LOST'
+  | 'INTERRUPTED'
+  | 'NETWORK_ERROR'
+  | 'EMPTY_LENGTH_CAPPED_TURN'
+  | 'WRITE_TRUNCATED_EMPTY_TURN';
+
 export type PilotTurnFailure = {
   state: 'failed';
   error: string;
   pilotFailure?: SuperAgentPilotFailure;
   /** Internal only. Several Pilot reasons share the same user-facing message. */
-  terminalCode?: 'TIMEOUT' | 'QUEUE_TIMEOUT' | 'TURN_LOST' | 'INTERRUPTED' | 'NETWORK_ERROR' | 'EMPTY_LENGTH_CAPPED_TURN';
+  terminalCode?: PilotTurnTerminalCode;
 };
 
 /** Keeps the raw Pilot/session failure reason off enumerable fields compared by deepStrictEqual tests. */
