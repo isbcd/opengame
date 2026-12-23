@@ -174,3 +174,48 @@ it('shares a failed font build without caching or revalidating its fallback', as
     assert.equal(builds, failure === 'stylesheet' ? 3 : 2);
   }
 });
+
+it('embeds variable weight ranges and merges only otherwise identical capture faces', async () => {
+  const family = 'Noto Sans SC';
+  const href = 'https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@100..900';
+  const rules = Array.from({ length: 129 }, (_, i) => face(i, family).replace('400;', '100 900;'));
+  rules[0] = face(0, family).replace('400;', '300 600;');
+  rules.push(face(0, family).replace('400;', '200 500;'), face(0, family).replace('400;', '700;'));
+  let downloads = 0;
+  let fallback = false;
+  const html = await bundlePreviewInMemory(project(`<link rel="stylesheet" href="${href}">`, family), {
+    capture: true,
+    onFontFallback: () => { fallback = true; },
+    fetchImpl: async input => {
+      if (String(input) === href) return new Response(rules.join('\n'));
+      downloads++;
+      return new Response('woff2');
+    },
+  });
+  assert.equal(fallback, false);
+  assert.equal(downloads, 129);
+  assert.ok(html && !html.includes(href));
+  assert.equal(html.match(/font-weight: 100 900;/g)?.length, 128);
+  assert.equal(html.match(/font-weight: 200 700;/g)?.length, 1);
+  assert.equal(html.match(/data:font\/woff2;base64,/g)?.length, 129);
+});
+
+it('falls back before downloading any files for missing or invalid capture weights', async () => {
+  const valid = face(0).repeat(128);
+  for (const weight of ['', 'bold', '900 100', '0 900', '100 1001', '100 500 900', '100..900']) {
+    const css = valid + face(1).replace('font-weight: 400;', weight ? `font-weight: ${weight};` : '');
+    let fallback = false;
+    let downloads = 0;
+    const html = await bundlePreviewInMemory(project(''), {
+      capture: true,
+      onFontFallback: () => { fallback = true; },
+      fetchImpl: async input => {
+        if (!String(input).includes('googleapis')) downloads++;
+        return new Response(css);
+      },
+    });
+    assert.equal(fallback, true, weight);
+    assert.equal(downloads, 0, weight);
+    assert.ok(html?.includes('fonts.googleapis.com/css2'));
+  }
+});
