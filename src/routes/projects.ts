@@ -105,8 +105,6 @@ function handleError(c: Context, error: unknown): Response {
   );
 }
 
-export const PROJECTS_PATH = '/motion-api/projects';
-
 function parseProjectType(value: unknown) {
   if (value == null) return undefined;
   if (value === 'natural_language' || value === 'template' || value === 'reference_video' || value === 'legacy') {
@@ -126,7 +124,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
   // Avoid HTTP disk caching and conditional 304 revalidation for private workspace JSON:
   // behind CDN compression/ETag weakening, a desynced browser cache entry (e.g. Firefox)
   // can trap reloads in repeated 304/empty-body responses.
-  app.get(PROJECTS_PATH, async (c) => {
+  app.get('/motion-api/projects', async (c) => {
     const auth = await requireAuth(c, deps, READ_REQ);
     c.header('Cache-Control', 'private, no-store');
     c.header('Vary', 'Cookie, Authorization');
@@ -134,7 +132,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
   });
 
   // POST /motion-api/projects — Create a new project in the workspace.
-  app.post(PROJECTS_PATH, async (c) => {
+  app.post('/motion-api/projects', async (c) => {
     const auth = await requireAuth(c, deps, WRITE_REQ);
     const body = (await c.req.json().catch(() => ({}))) as {
       title?: string;
