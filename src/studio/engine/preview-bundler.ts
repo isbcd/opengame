@@ -1,7 +1,8 @@
+import { CloudError } from '../../contracts/errors.ts';
 import { withRootPathsRelative } from './preview-root-paths.ts';
 import { formatFileVersion } from '../etag.ts';
 import { standaloneHtmlSources } from './standalone-html-sources.ts';
-import { isPassivePreviewTag, isPreviewDataScript, staticPreviewHtmlSources } from './preview-html-sources.ts';
+import { isPassivePreviewTag, isPreviewDataScript, MAX_PREVIEW_SCRIPT_PARSE_BYTES, staticPreviewHtmlSources } from './preview-html-sources.ts';
 import { verifiedPreviewLiveEdits } from './preview-live-edits.ts';
 import { bridgeDocumentTags, previewBuildBusyScript } from './preview-bridge.ts';
 import { posix } from 'node:path';
@@ -332,12 +333,27 @@ function rebaseCssUrlsVirtual(css: string, cssFileDir: string): string {
   });
 }
 
+// Count each mount and stylesheet import, even when they share one source blob.
+const MAX_INLINE_SOURCE_BYTES = 8 * 1024 * 1024;
+
+function previewInlineBudget() {
+  let remaining = MAX_INLINE_SOURCE_BYTES;
+  return (text: string) => {
+    remaining -= Buffer.byteLength(text);
+    if (remaining < 0) {
+      throw new CloudError('ASSET_TOO_LARGE', 'Combined inline preview sources exceed the 8 MiB limit.', { status: 413 });
+    }
+  };
+}
+
 function inlineCssVirtual(
   project: VirtualProjectReader,
   css: string,
   cssFileDir: string,
   activeImports: Set<string>,
+  account: (text: string) => void,
 ): string {
+  account(css);
   const comments: string[] = [];
   const stripped = css.replace(CSS_COMMENT_RE, (match) => {
     const idx = comments.length;
@@ -357,7 +373,7 @@ function inlineCssVirtual(
       const importedContent = project.readText(resolved);
       if (importedContent === null) return full;
       activeImports.add(resolved);
-      const inlined = inlineCssVirtual(project, importedContent, virtualDirname(resolved), activeImports);
+      const inlined = inlineCssVirtual(project, importedContent, virtualDirname(resolved), activeImports, account);
       activeImports.delete(resolved);
       const trimmedMedia = (mediaQuery || '').trim();
       const block = trimmedMedia ? `@media ${trimmedMedia} {\n${inlined}\n}\n` : `${inlined}\n`;
@@ -392,7 +408,9 @@ function joinCssHoistingImports(sheets: readonly string[]): string {
 
 // Font preparation reads inline @font-face declarations. Keep their URLs relative
 // to the originating stylesheet when moving them into the preview document.
-function inlineLocalStylesheets(document: Document, project: VirtualProjectReader, sourceDir: string): boolean {
+function inlineLocalStylesheets(
+  document: Document, project: VirtualProjectReader, sourceDir: string, account: (text: string) => void,
+): boolean {
   let changed = false;
   for (const el of document.querySelectorAll('link[rel="stylesheet"]')) {
     const href = el.getAttribute('href');
@@ -407,7 +425,7 @@ function inlineLocalStylesheets(document: Document, project: VirtualProjectReade
       const val = el.getAttribute(name);
       if (val !== null) style.setAttribute(name, val);
     }
-    style.textContent = inlineCssVirtual(project, css, virtualDirname(cssPath), new Set([cssPath]));
+    style.textContent = inlineCssVirtual(project, css, virtualDirname(cssPath), new Set([cssPath]), account);
     el.replaceWith(style);
     changed = true;
   }
@@ -415,14 +433,12 @@ function inlineLocalStylesheets(document: Document, project: VirtualProjectReade
 }
 
 // Merging is optional. A dense script can require many times its source size as an AST.
-const MAX_SCRIPT_MERGE_BYTES = 256 * 1024;
-
 function mergeScripts(chunks: readonly string[]): string | null {
   if (chunks.length < 2) return null;
   let bytes = 0;
   for (const chunk of chunks) {
     bytes += Buffer.byteLength(chunk) + 3;
-    if (bytes > MAX_SCRIPT_MERGE_BYTES) return null;
+    if (bytes > MAX_PREVIEW_SCRIPT_PARSE_BYTES) return null;
   }
   const joined = chunks
     .map((chunk) => chunk.trim())
@@ -539,13 +555,18 @@ function injectPreviewVariables(html: string, values: Record<string, unknown>): 
   return tag + html;
 }
 
+function versionedScriptFile(project: VirtualProjectReader, jsPath: string, src: string) {
+  if (!/\.(?:js|cjs)$/i.test(jsPath) || /[?#]/.test(src)) return null;
+  const file = project.getFile(jsPath);
+  return file?.isText && file.sizeBytes >= 32 * 1024 ? file : null;
+}
+
 /** Pin project-local blocking scripts to their authorized immutable asset response. */
 function versionLargeScript(el: Element, project: VirtualProjectReader, jsPath: string, baseHref: string): boolean {
-  const src = el.getAttribute('src') ?? '';
-  if (!isJavaScriptType(el) || !/\.(?:js|cjs)$/i.test(jsPath) || /[?#]/.test(src) ||
-      el.hasAttribute('async') || el.hasAttribute('defer') || el.getAttribute('integrity')?.trim()) return false;
-  const file = project.getFile(jsPath);
-  if (!file?.isText || file.sizeBytes < 32 * 1024) return false;
+  if (!isJavaScriptType(el) || el.hasAttribute('async') || el.hasAttribute('defer') ||
+      el.getAttribute('integrity')?.trim()) return false;
+  const file = versionedScriptFile(project, jsPath, el.getAttribute('src') ?? '');
+  if (!file) return false;
   el.setAttribute('src', `${baseHref}${encodeUrlPath(jsPath)}?om-script=${file.sha256}`);
   return true;
 }
@@ -822,6 +843,8 @@ export async function bundlePreviewInMemory(
     }
   }
 
+  const account = previewInlineBudget();
+  account(entryHtml);
   // Stamp deterministic data-hf-id attributes in memory, then compile timing attributes purely in memory.
   const stampedHtml = ensureHfIds(entryHtml);
   const compiledResult = compileTimingAttrs(stampedHtml);
@@ -832,6 +855,10 @@ export async function bundlePreviewInMemory(
   const runtimeTag = `<script ${RUNTIME_BOOTSTRAP_ATTR}="1" src="${runtimeUrl}"></script>`;
   const withRuntime = insertRuntimeTag(sanitized, runtimeTag);
 
+  // Large captures also need the asset route to stay within the inline budget.
+  const cacheScripts = options.cacheProjectScripts || (options.capture && project.listFiles().reduce(
+    (bytes, file) => bytes + (file.isText && /\.(?:js|cjs)$/i.test(file.path) ? file.sizeBytes : 0), 0,
+  ) > MAX_INLINE_SOURCE_BYTES / 2);
   const document = parseHTMLContent(withRuntime);
   const canRebindTiming = Boolean(options.bridgeOrigin && !options.capture && entryFile === 'index.html' &&
     !Object.keys(options.variables ?? {}).length &&
@@ -842,7 +869,7 @@ export async function bundlePreviewInMemory(
     !Object.keys(options.variables ?? {}).length && !project.exists(STUDIO_MOTION_PATH) && !project.exists(STUDIO_MANUAL_EDITS_PATH)
     ? staticPreviewHtmlSources(entryFile, document, runtimeUrl) : undefined;
 
-  inlineLocalStylesheets(document, project, sourceDir);
+  inlineLocalStylesheets(document, project, sourceDir, account);
 
   // Inline sub-compositions using pure `@hyperframes/core/compiler` virtual callbacks.
   const trackedHosts = Array.from(document.querySelectorAll('[data-composition-src], [data-composition-id]')).filter(
@@ -878,6 +905,7 @@ export async function bundlePreviewInMemory(
       }
       htmlSources?.add(resolved);
       const html = project.readText(resolved);
+      if (html !== null) account(html);
       if (options.bridgeOrigin && !options.capture && html !== null) smallMountedSources.add(resolved);
       return html === null ? null : scopeNestedSources(project, resolved, sourceDir, ensureHfIds(html));
     },
@@ -897,7 +925,10 @@ export async function bundlePreviewInMemory(
     readProjectScript: (scriptPath) => {
       if (!isRelativeUrl(scriptPath)) return null;
       const resolved = resolveVirtualPath(sourceDir, decodedUrlPath(scriptPath));
-      return resolved ? project.readText(resolved) : null;
+      // The scene swapper cannot replay external files. Treat them as unknown
+      // instead of scanning a potentially large data script for inline side effects.
+      if (!resolved || (cacheScripts && versionedScriptFile(project, resolved, scriptPath))) return null;
+      return project.readText(resolved);
     },
     readVariableDefaults: readDeclaredDefaults,
     parseHostVariables: parseHostVariableValues,
@@ -929,9 +960,10 @@ export async function bundlePreviewInMemory(
     if (el.getAttribute('integrity')?.trim()) continue;
     const jsPath = resolveVirtualPath(sourceDir, decodedUrlPath(src));
     if (!jsPath) continue;
-    if (options.cacheProjectScripts && versionLargeScript(el, project, jsPath, baseHref)) continue;
+    if (cacheScripts && versionLargeScript(el, project, jsPath, baseHref)) continue;
     const js = project.readText(jsPath);
     if (js === null) continue;
+    account(js);
     el.removeAttribute('src');
     el.textContent = escapeInlineScriptSource(js);
   }
@@ -968,7 +1000,7 @@ export async function bundlePreviewInMemory(
     if (isRelativeUrl(item.src) && item.type !== 'module') {
       const resolved = resolveVirtualPath(sourceDir, decodedUrlPath(item.src));
       const scene = sourceOwners.get(item.src);
-      if (resolved && options.cacheProjectScripts) {
+      if (resolved && cacheScripts) {
         const script = document.createElement('script');
         script.setAttribute('src', item.src);
         if (versionLargeScript(script, project, resolved, baseHref)) {
@@ -981,6 +1013,7 @@ export async function bundlePreviewInMemory(
       }
       const js = resolved ? project.readText(resolved) : null;
       if (js !== null) {
+        account(js);
         appendScript(js, scene);
         continue;
       }
@@ -1161,7 +1194,7 @@ export async function buildSubCompositionHtmlInMemory(
   const htmlSources = options.bridgeOrigin && !options.capture && !Object.keys(options.variables ?? {}).length &&
     !project.exists(STUDIO_MOTION_PATH) && !project.exists(STUDIO_MANUAL_EDITS_PATH)
     ? await standaloneHtmlSources(project, compPath, scriptsDoc) : undefined;
-  let headChanged = inlineLocalStylesheets(scriptsDoc, project, '');
+  let headChanged = inlineLocalStylesheets(scriptsDoc, project, '', previewInlineBudget());
   if (options.cacheProjectScripts) {
     // The inherited head and the rebased clip body now use project-root paths.
     for (const el of scriptsDoc.querySelectorAll('script[src]')) {

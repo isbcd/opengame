@@ -1,6 +1,9 @@
 import { parse } from 'acorn';
 import { RUNTIME_BOOTSTRAP_ATTR } from '@hyperframes/core/compiler';
 
+// Both script merging and static input detection are optional AST-based optimizations.
+export const MAX_PREVIEW_SCRIPT_PARSE_BYTES = 256 * 1024;
+
 // Only certify static markup whose HTML inputs the compiler can enumerate. Runtime scripts,
 // embedded documents, external styles and unrecognized markup retain whole-preview refresh.
 const layoutTags = new Set(('html head title meta style body main section div article header footer ' +
@@ -20,7 +23,7 @@ export function isPreviewDataScript(el: Element): boolean {
   if (type && type !== 'text/javascript' && type !== 'application/javascript') return false;
   const source = el.textContent ?? '';
   if (!source.trim()) return true;
-  if (!source.includes('__')) return false;
+  if (!source.includes('__') || Buffer.byteLength(source) > MAX_PREVIEW_SCRIPT_PARSE_BYTES) return false;
   try {
     return parse(source, { ecmaVersion: 'latest' }).body.every(statement => {
       if (statement.type === 'EmptyStatement') return true;

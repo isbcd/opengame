@@ -1,4 +1,5 @@
 import { apiPath } from '../../../shared/public-base.ts';
+import { CloudError } from '../../contracts/errors.ts';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -123,6 +124,9 @@ function previewErrorHtml(message: string): string {
 function documentSignature(revision: string, assetBase?: string): string {
   return assetBase ? `${revision}:${createHash('sha256').update(assetBase).digest('hex').slice(0, 16)}` : revision;
 }
+
+// The virtual project loads all text before the compiler can externalize scripts.
+const MAX_PREVIEW_TEXT_BYTES = 64 * 1024 * 1024;
 
 export const SNAPDOM_VENDOR_PATH = '/api/vendor/snapdom.js';
 export const BROWSER_EXPORT_VENDOR_PATH = '/api/vendor/browser-export.js';
@@ -265,7 +269,7 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
         return c.body(null, 304);
       }
       const doc = await cache.get(variant + project.revision, project.revision, async () => {
-        const virtual = await deps.files.loadVirtualProject(auth, projectId);
+        const virtual = await deps.files.loadVirtualProject(auth, projectId, undefined, MAX_PREVIEW_TEXT_BYTES);
         // Use a stable, grant-free base for this project and build variant. Scene
         // fingerprints must not change when a different scene advances the revision.
         const templateBase = origin
@@ -318,6 +322,10 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
         c.header('Retry-After', String(retryAfterSeconds));
         if (assetBase) return c.html(createPreviewBuildBusyHtml(projectId, retryAfterSeconds, studioOrigin), 503);
         return c.json({ error: 'Preview builders are busy.' }, 503);
+      }
+      if (error instanceof CloudError && error.status === 413) {
+        c.header('Cache-Control', 'no-store');
+        return c.html(previewErrorHtml(error.message), 413);
       }
       if (compPath !== undefined) throw error;
       c.header('Cache-Control', 'no-store');

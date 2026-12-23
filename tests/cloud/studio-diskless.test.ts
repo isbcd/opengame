@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { buildProjectApiPath } from '../../studio/src/utils/projectRouting.ts';
 import { registerStudioSaveCases } from './studio-save-cases.ts';
 import { McpToolDispatcher } from '../../src/mcp/tool-dispatcher.ts';
 import { parseConfig } from '../../src/infra/config.ts';
@@ -775,6 +776,7 @@ describe('Pure In-Memory Hyperframes Engines (Bundle, Lint, Info, Timeline)', ()
     assert.ok(html);
     const scripts = Array.from(parseHTMLContent(html).querySelectorAll('script[data-hf-scene="clip"]'));
     assert.equal(scripts.length, 3);
+    assert.ok(html.includes('data-hf-scene-no-swap'));
     assert.match(scripts[0].textContent!, /beforeFrames/);
     assert.equal(scripts[1].getAttribute('src'), baseHref + 'frames.js?om-script=' + sha256Hex(data));
     assert.equal(scripts[1].getAttribute('type'), 'text/hf-after-fonts');
@@ -1999,6 +2001,38 @@ describe('Diskless Studio HTTP Routes (ETag, HEAD direct, 302 headers, DOM & GSA
     assert.deepEqual(full.compositionRevisions, listing.compositionRevisions);
     assert.deepEqual(full.assetNames, details.assetNames);
     assert.deepEqual(full.fonts, details.fonts);
+  });
+
+  it('rejects oversized preview snapshots before reading blobs and does not cache the error', async t => {
+    const env = createStudioTestEnv();
+    const { projectId } = await env.workspace.createProject(env.auth, {
+      initialFiles: [{ path: 'index.html', content: '<main>Ready</main>' }],
+    });
+    const row = env.pgClient.tables.get('project_files')!.find(file => file.project_id === projectId)!;
+    const size = row.size_bytes;
+    row.size_bytes = 65 * 1024 * 1024;
+    const reads = t.mock.method(env.files, 'readTextBlob');
+    const preview = () => env.studioApp.request(buildProjectApiPath(projectId, '/preview'));
+    const error = await preview();
+    assert.equal(error.status, 413);
+    assert.match(await error.text(), /preview size limit/);
+    assert.equal(error.headers.get('cache-control'), 'no-store');
+    assert.equal(reads.mock.callCount(), 0);
+    row.size_bytes = size;
+    assert.equal((await preview()).status, 200);
+  });
+
+  it('charges each inline reference even when the underlying blob is shared', async () => {
+    const env = createStudioTestEnv();
+    const { projectId } = await env.workspace.createProject(env.auth, {
+      initialFiles: [
+        { path: 'index.html', content: '<html><body>' + '<script src="data.js?v=1"></script>'.repeat(9) + '</body></html>' },
+        { path: 'data.js', content: '/*' + 'x'.repeat(1024 * 1024) + '*/' },
+      ],
+    });
+    const response = await env.studioApp.request(buildProjectApiPath(projectId, '/preview'));
+    assert.equal(response.status, 413);
+    assert.match(await response.text(), /inline preview sources/);
   });
 
   it('caches only matching script versions on the project asset route', async () => {

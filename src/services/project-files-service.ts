@@ -737,6 +737,7 @@ export class ProjectFilesService {
     ctx: AuthContext,
     projectId: string,
     includeText?: (path: string) => boolean,
+    maxTextBytes = Infinity,
   ): Promise<InMemoryVirtualProject> {
     const project = await loadProjectOrThrow(this.db, ctx.workspaceId, projectId, {
       allowTrashed: true,
@@ -746,6 +747,11 @@ export class ProjectFilesService {
 
     const textContents = new Map<string, string>();
     const textFiles = files.filter((f) => f.isText && (!includeText || includeText(f.path)));
+
+    // Check the same snapshot we will fetch, before starting any parallel blob reads.
+    if (textFiles.reduce((bytes, file) => bytes + file.sizeBytes, 0) > maxTextBytes) {
+      throw new CloudError('ASSET_TOO_LARGE', 'Project text exceeds the preview size limit.', { status: 413 });
+    }
 
     // Deduplicate blob fetches when multiple paths share the same SHA-256.
     const uniqueBlobs = new Map<string, { blobScope: BlobScope; sha256: string }>();
