@@ -40,7 +40,11 @@ import { assets, assetVersions, type AssetModality } from '../db/schema/blobs-as
 import { jobs } from '../db/schema/jobs.ts';
 import { extractRejectedField, sanitizeLogErrorMessage, type Logger } from '../infra/logger.ts';
 import { currentProductId } from '../../shared/product-identity.ts';
-import { normalizeProductLabel } from '../observability/metrics.ts';
+import {
+  normalizeProductLabel,
+  recordMediaAssetPersist,
+  recordMediaSavePendingRetry,
+} from '../observability/metrics.ts';
 import { cancelChannel, jobChannel, type RedisEventBus } from '../infra/redis.ts';
 import { thumbnailKey, workspaceBlobKey } from '../infra/storage.ts';
 import type { ThumbnailFormat } from '../services/image-thumbnail.ts';
@@ -202,6 +206,21 @@ export interface MediaGenerateDeps {
   readonly maxConcurrencyQueueWindowMs?: number;
   readonly concurrencyCooldownMs?: number;
   readonly balanceCircuitTtlMs?: number;
+  /**
+   * Schedules a delayed `retry_save_generation` job for automatic background `savePending`
+   * persistence recovery without re-invoking upstream generation. Falls back to `delayJob`
+   * when omitted.
+   */
+  readonly scheduleSavePendingRetry?: (params: {
+    jobId: string;
+    workspaceId: string;
+    saveRetryCount: number;
+    delayMs: number;
+    claimToken: string;
+  }) => Promise<void>;
+  readonly savePendingRetryDelaysMs?: readonly number[];
+  readonly product?: string;
+  readonly surface?: string;
   readonly maxBusyRequeues?: number;
   readonly maxBusyQueueWindowMs?: number;
   readonly videoBusyQueueWindowMs?: number;
@@ -234,6 +253,33 @@ function requireLibrary(deps: Pick<MediaGenerateDeps, 'library'>): LibraryFileSt
     });
   }
   return deps.library;
+}
+
+export const DEFAULT_SAVE_PENDING_RETRY_DELAYS_MS: readonly number[] = [2_000, 10_000, 30_000];
+
+/**
+ * Determines whether a Step 5 (`savePending`) asset persistence failure is eligible for
+ * automatic background retry. User cancellations, lost fencing tokens, and deterministic
+ * client/validation 4xx errors (other than 408/429) are non-retryable.
+ */
+export function isRetryableSavePendingError(error: unknown): boolean {
+  if (isMediaJobCancelledError(error)) return false;
+  if (error instanceof Error && error.message === 'CLAIM_TOKEN_LOST') return false;
+  if (isCloudError(error)) {
+    const status = error.status;
+    if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+      return false;
+    }
+    return true;
+  }
+  if (error instanceof GatewayError || error instanceof ProviderError) {
+    const status = error.status;
+    if (typeof status === 'number' && status >= 400 && status < 500 && status !== 408 && status !== 429) {
+      return false;
+    }
+    return true;
+  }
+  return true;
 }
 async function delayWithSignal(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) throw new MediaJobCancelledError();
@@ -329,11 +375,22 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   let pollTimedOut = false;
   let parsedModality: AssetModality | null = null;
   let parsedSpec: ParsedGenerationInput | null = null;
+  let rawInputRecord: Record<string, unknown> = {};
+  let remoteId: string | null = null;
+  let currentSaveRetryCount = 0;
   let actorUserId: string | undefined;
   let resolvedExternalWorkspaceId: string | null = null;
   let resolvedWorkspaceType: 'personal' | 'team' | 'none' = 'personal';
   let terminalResultTracked = false;
   const startedRunMs = Date.now();
+  const savePendingRetryDelays = deps.savePendingRetryDelaysMs ?? DEFAULT_SAVE_PENDING_RETRY_DELAYS_MS;
+  const resolveMetricContext = () => ({
+    product: deps.product ?? currentProductId(),
+    surface: deps.surface ?? parsedSpec?.surface,
+    isSynthetic: parsedSpec?.isSynthetic ?? false,
+  });
+
+  // Set when AMR refused the synchronous submit call, so a policy refusal there is an input rejection.
   let submitRefused = false;
   const classifyGenerationFailure = (
     rawCode?: string,
@@ -558,6 +615,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     }
     claimedJob = claimOutcome.row;
     claimedFromRunning = claimOutcome.kind === 'claimed';
+    savePending = retrySave || Boolean(claimedJob.savePending);
     const retrySaveRequestId = retrySave ? readRetrySaveRequestId(claimedJob.resultJson) : null;
     unsubscribeCancel = await deps.eventBus.subscribe(cancelChannel(jobId), () => {
       abortController.abort(new MediaJobCancelledError());
@@ -565,6 +623,16 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     const spec = parseMediaGenerationInput((claimedJob.inputPayload ?? {}) as Record<string, unknown>);
     parsedSpec = spec;
     parsedModality = spec.modality;
+    const payloadSaveRetryCount =
+      name === 'retry_save_generation'
+        ? (payload as MediaGeneratePayloadMap['retry_save_generation']).saveRetryCount
+        : undefined;
+    currentSaveRetryCount =
+      typeof payloadSaveRetryCount === 'number'
+      && Number.isInteger(payloadSaveRetryCount)
+      && payloadSaveRetryCount >= 0
+        ? payloadSaveRetryCount
+        : spec.savePendingRetryCount;
     actorUserId = spec.appUserId ?? spec.accountId ?? spec.externalUserId;
     resolvedExternalWorkspaceId = spec.externalWorkspaceId ?? null;
     resolvedWorkspaceType = normalizeWorkspaceType(spec.workspaceType ?? 'personal');
@@ -639,7 +707,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       });
       await deps.coordination.clearConcurrencyCooldown(workspaceId, spec.modality);
     };
-    const rawInputRecord: Record<string, unknown> =
+    rawInputRecord =
       claimedJob.inputPayload && typeof claimedJob.inputPayload === 'object' && !Array.isArray(claimedJob.inputPayload)
         ? { ...(claimedJob.inputPayload as Record<string, unknown>) }
         : {};
@@ -697,7 +765,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         { status: 429, retryable: false },
       );
     }
-    let remoteId: string | null =
+    remoteId =
       claimedJob.remoteId
       ?? (name === 'resume_generation' ? (payload as MediaGeneratePayloadMap['resume_generation']).remoteId : null);
     if (name === 'generate_media' && !savePending && !remoteId) {
@@ -1413,6 +1481,19 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     }
 
     const finalPayload = { remoteId, libraryAssets: committedResult.libraryAssets };
+    const metricCtx = resolveMetricContext();
+    if (currentSaveRetryCount >= 1) {
+      recordMediaSavePendingRetry({
+        attempt: currentSaveRetryCount,
+        outcome: 'recovered',
+        ...metricCtx,
+      });
+    }
+    recordMediaAssetPersist({
+      outcome: retrySave || currentSaveRetryCount >= 1 ? 'retry_recovered' : 'succeeded',
+      failureCode: 'none',
+      ...metricCtx,
+    });
     await clearMediaBalanceCircuit(workspaceId, { redis: deps.balanceCircuitRedis });
     await publishProgress('completed', 'completed', 100, { resultJson: finalPayload });
     emitMediaResult('completed', committedResult.libraryAssets.length);
@@ -1453,6 +1534,176 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         await publishProgress('cancelled', 'cancelled', 0);
         emitMediaResult('cancelled', 0);
       } else {
+        const stageAtFailure = currentStage as V2GenerationFailureStage;
+        const isSavePersistenceStage = savePending && (stageAtFailure === 'save' || retrySave);
+        const canScheduleSavePendingRetry =
+          isSavePersistenceStage
+          && Boolean(remoteId)
+          && isRetryableSavePendingError(error)
+          && Boolean(deps.scheduleSavePendingRetry || deps.delayJob)
+          && currentSaveRetryCount < savePendingRetryDelays.length;
+
+        if (canScheduleSavePendingRetry) {
+          const nextSaveRetryCount = currentSaveRetryCount + 1;
+          const delayMs = savePendingRetryDelays[currentSaveRetryCount] ?? DEFAULT_SAVE_PENDING_RETRY_DELAYS_MS[0];
+          const nextAttemptAt = now.getTime() + delayMs;
+          const nextInputPayload: Record<string, unknown> = {
+            ...rawInputRecord,
+            __savePendingRetryCount: nextSaveRetryCount,
+          };
+          let requeuedRow = false;
+          let cancelledRow = false;
+          try {
+            const updatedQueued = await deps.db
+              .update(jobs)
+              .set(
+                asUpdate(jobs, {
+                  state: 'queued',
+                  stage: 'saving',
+                  savePending: true,
+                  failureStage: null,
+                  errorCode: null,
+                  errorMessage: null,
+                  workerId: null,
+                  claimToken: null,
+                  inputPayload: nextInputPayload,
+                  updatedAt: now,
+                }),
+              )
+              .where(
+                and(
+                  eq(jobs.id, jobId),
+                  eq(jobs.workspaceId, workspaceId),
+                  eq(jobs.claimToken, claimToken),
+                  eq(jobs.state, 'running'),
+                ),
+              )
+              .returning({ id: jobs.id });
+            if (updatedQueued.length > 0) {
+              requeuedRow = true;
+            } else {
+              const updatedCancelled = await deps.db
+                .update(jobs)
+                .set(
+                  asUpdate(jobs, {
+                    state: 'cancelled',
+                    stage: 'cancelled',
+                    savePending: false,
+                    workerId: null,
+                    claimToken: null,
+                    terminalAt: now,
+                    updatedAt: now,
+                  }),
+                )
+                .where(
+                  and(
+                    eq(jobs.id, jobId),
+                    eq(jobs.workspaceId, workspaceId),
+                    eq(jobs.claimToken, claimToken),
+                    eq(jobs.state, 'cancelling'),
+                  ),
+                )
+                .returning({ id: jobs.id });
+              if (updatedCancelled.length > 0) {
+                cancelledRow = true;
+              }
+            }
+          } catch (requeueDbErr) {
+            deps.logger.warn('Failed to persist queued state for savePending retry; falling back to terminal failure', {
+              jobId,
+              attempt: nextSaveRetryCount,
+              error: requeueDbErr,
+            });
+          }
+
+          if (cancelledRow) {
+            // fail-open: cancellation must not fail because cleanup could not reach the ledger.
+            await settleGenerationReservation(deps.db, 'released').catch(() => {});
+            await publishProgress('cancelled', 'cancelled', 0);
+            emitMediaResult('cancelled', 0);
+            terminalHandled = true;
+            return { jobId, state: 'cancelled' };
+          }
+
+          if (requeuedRow) {
+            let scheduled = false;
+            try {
+              if (deps.scheduleSavePendingRetry) {
+                await deps.scheduleSavePendingRetry({
+                  jobId,
+                  workspaceId,
+                  saveRetryCount: nextSaveRetryCount,
+                  delayMs,
+                  claimToken,
+                });
+              } else if (deps.delayJob) {
+                await deps.delayJob(delayMs);
+              }
+              scheduled = true;
+            } catch (scheduleErr) {
+              // Reclaim running ownership so the terminal failure path marks the job failed instead of orphaning it.
+              try {
+                await deps.db
+                  .update(jobs)
+                  .set(
+                    asUpdate(jobs, {
+                      state: 'running',
+                      stage: 'saving',
+                      workerId: deps.workerId,
+                      claimToken,
+                      updatedAt: new Date(),
+                    }),
+                  )
+                  .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId), eq(jobs.state, 'queued')));
+              } catch (rollbackErr) {
+                deps.logger.warn('Failed to reclaim running state after savePending retry schedule failure', {
+                  jobId,
+                  error: rollbackErr,
+                });
+              }
+              deps.logger.warn('Failed to schedule delayed savePending retry; falling back to terminal failure', {
+                jobId,
+                attempt: nextSaveRetryCount,
+                delayMs,
+                error: scheduleErr,
+              });
+            }
+
+            if (scheduled) {
+              const metricCtx = resolveMetricContext();
+              if (currentSaveRetryCount >= 1) {
+                recordMediaSavePendingRetry({
+                  attempt: currentSaveRetryCount,
+                  outcome: 'failed',
+                  ...metricCtx,
+                });
+              }
+              recordMediaSavePendingRetry({
+                attempt: nextSaveRetryCount,
+                outcome: 'scheduled',
+                ...metricCtx,
+              });
+              deps.logger.warn('media_save_pending_retry_scheduled', {
+                jobId,
+                workspaceId,
+                attempt: nextSaveRetryCount,
+                maxRetries: savePendingRetryDelays.length,
+                delayMs,
+              });
+              await publishProgress('queued', 'saving', 92, { nextAttemptAt });
+              terminalHandled = true;
+              return {
+                jobId,
+                state: 'requeued',
+                stage: 'saving',
+                savePending: true,
+                saveRetryCount: nextSaveRetryCount,
+                delayMs,
+              };
+            }
+          }
+        }
+
         const errorCode = generationFailureCode(error);
         const errorMessage = error instanceof Error ? error.message : 'Media generation failed';
         let finalizedState: 'failed' | 'cancelled' | null = null;
@@ -1561,6 +1812,22 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             errorMessage,
             error,
           });
+          if (isSavePersistenceStage) {
+            const metricCtx = resolveMetricContext();
+            const persistFailInfo = classifyGenerationFailure(finalCode, currentStage, rawUpstreamCode);
+            if (currentSaveRetryCount >= 1) {
+              recordMediaSavePendingRetry({
+                attempt: currentSaveRetryCount,
+                outcome: 'failed',
+                ...metricCtx,
+              });
+            }
+            recordMediaAssetPersist({
+              outcome: 'failed_exhausted',
+              failureCode: persistFailInfo.failureCode,
+              ...metricCtx,
+            });
+          }
         }
       }
     }

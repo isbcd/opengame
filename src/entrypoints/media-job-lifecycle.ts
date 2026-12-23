@@ -68,6 +68,7 @@ function buildRecoveredAttemptPayload(rawPayload: unknown): Record<string, unkno
     __attemptQueuedAtMs: Date.now(),
     __pollAttempts: 0,
     __transientPollErrors: 0,
+    __savePendingRetryCount: 0,
   };
 }
 

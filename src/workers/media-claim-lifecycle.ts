@@ -77,6 +77,9 @@ export interface ParsedGenerationInput {
   transientPollErrors: number;
   uploadGeneration: number;
   attemptQueuedAtMs?: number;
+  savePendingRetryCount: number;
+  isSynthetic: boolean;
+  surface?: string;
   cachedUploadedInputs: UploadedReferenceRecord[];
 }
 
@@ -195,6 +198,13 @@ export function parseMediaGenerationInput(raw: Record<string, unknown>): ParsedG
     transientPollErrors: nonNegInt(raw.__transientPollErrors),
     uploadGeneration: nonNegInt(raw.__uploadGeneration),
     attemptQueuedAtMs: posNum(raw.__attemptQueuedAtMs),
+    savePendingRetryCount: nonNegInt(raw.__savePendingRetryCount),
+    isSynthetic:
+      raw.isSynthetic === true
+      || raw.is_synthetic === true
+      || raw.is_synthetic === 1
+      || raw.is_synthetic === '1',
+    surface: trimmedStr(raw.surface),
     cachedUploadedInputs: Array.isArray(raw.__cachedUploadedInputs)
       ? raw.__cachedUploadedInputs
           .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))

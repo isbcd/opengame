@@ -294,6 +294,7 @@ export const resumeGenerationPayloadSchema = z.object({
 export const retrySaveGenerationPayloadSchema = z.object({
   jobId: uuidSchema,
   workspaceId: uuidSchema,
+  saveRetryCount: z.number().int().min(0).max(10).optional(),
 });
 
 /**
