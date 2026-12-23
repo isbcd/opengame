@@ -9,7 +9,10 @@ import { test } from 'node:test';
 import { DelayedError, Queue, Worker } from 'bullmq';
 import { createLogger } from '../../src/infra/logger.ts';
 import { gameTrailerRecordJobId } from '../../src/infra/queues.ts';
-import { handleLowRenderSpace, RENDER_DELAYED, runWithRenderScratch } from '../../src/workers/render-scratch.ts';
+import { DEFAULT_PAT_SCOPES } from '../../src/contracts/auth.ts';
+import type { DisklessStudioDeps } from '../../src/studio/context.ts';
+import { createStudioRenderRoutes } from '../../src/studio/routes/render.ts';
+import { delayYieldedCatalogBake, handleLowRenderSpace, RENDER_DELAYED, runWithRenderScratch } from '../../src/workers/render-scratch.ts';
 import type { RenderWorkerDeps } from '../../src/workers/worker.ts';
 
 const logger = createLogger({ sink() {} });
@@ -96,16 +99,57 @@ test('obsolete recordings clean up cancelled and missing runs without disturbing
   }
 });
 
-test('a healthy catalog delivery may yield but does not restart the total disk budget', async () => {
-  const job = {
-    name: 'bake_catalog_filmstrips', data: { scratchDeferredAt: 100 },
-    async updateData() { assert.fail('unexpected timer reset'); }, async moveToDelayed() { assert.fail(); },
+test('only a catalog yield with persisted previews resets the disk wait before releasing the job', async () => {
+  for (const bakedCount of [0, 1]) {
+    const writes: string[] = [];
+    const job = {
+      name: 'bake_catalog_filmstrips',
+      data: { scratchDeferredAt: 100, templateId: 'test' } as Record<string, unknown>,
+      async updateData(data: Record<string, unknown>) { this.data = data; writes.push('save'); },
+      async moveToDelayed() { writes.push('delay'); },
+    };
+    const yieldBake = () => delayYieldedCatalogBake(job, 'lease', { status: 'yielded', bakedCount });
+    assert.equal(await runWithRenderScratch(job, 'lease', 1, logger, yieldBake, false, {
+      measure: async () => ({ ...await low(), low: false }), now: () => 30_100,
+    }), RENDER_DELAYED);
+    assert.deepEqual(writes, bakedCount ? ['save', 'delay'] : ['delay']);
+    const next = () => runWithRenderScratch(job, 'lease', 1, logger, async () => assert.fail(), false, {
+      measure: low, now: () => 100 + limit + 1_000,
+    });
+    if (bakedCount) {
+      assert.deepEqual({ ...job.data }, { templateId: 'test' });
+      assert.equal(await next(), RENDER_DELAYED);
+      assert.equal(job.data.scratchDeferredAt, 100 + limit + 1_000);
+    } else {
+      await assert.rejects(next(), /Export render failed/);
+    }
+  }
+});
+
+test('Studio returns the winning timeout without publishing a cancellation after a stale queued read', async () => {
+  const { deps, events, tracked, bake, row } = fixture();
+  const job = { name: 'export_render', data: payload };
+  const db = {
+    select: () => ({ from: () => ({ where: async () => [{ ...row, id: payload.jobId }] }) }),
+    update: () => ({ set: () => ({ where: () => ({
+      async returning() {
+        // The worker commits after Studio reads queued but before the conditional cancellation.
+        await handleLowRenderSpace(deps, bake, job, true, limit);
+        return [];
+      },
+    }) }) }),
   };
-  const deliver = (healthy: boolean) => runWithRenderScratch(job, 'lease', 1, logger, async () => RENDER_DELAYED, false, {
-    measure: async () => ({ ...await low(), low: !healthy }), now: () => 100 + limit,
-  });
-  assert.equal(await deliver(true), RENDER_DELAYED);
-  await assert.rejects(deliver(false), /Export render failed/);
+  const app = createStudioRenderRoutes({
+    db, eventBus: deps.eventBus,
+    resolveAuth: () => ({ workspaceId, userId: randomUUID(), role: 'editor', scopes: [...DEFAULT_PAT_SCOPES],
+      effectiveWriteAccess: 'writable' }),
+  } as unknown as DisklessStudioDeps);
+  const response = await app.request(`http://studio.local/api/render/${payload.jobId}/cancel`, { method: 'POST' });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { jobId: payload.jobId, status: 'failed', state: 'failed', workerActive: false });
+  assert.equal(tracked.length, 1);
+  assert.equal(events.length, 2);
+  for (const event of events) assert.partialDeepStrictEqual(event, { state: 'failed' });
 });
 
 test('scoped recordings use the journal clock and keep their strict delivery intact', async () => {

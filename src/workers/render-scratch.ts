@@ -8,6 +8,7 @@ import { gameTrailerRecordJobId, validateRenderExportPayload } from '../infra/qu
 import { jobChannel, projectChannel, gameTrailerRecordChannel } from '../infra/redis.ts';
 import { gameTrailerStagingPrefix } from '../infra/storage.ts';
 import type { CatalogFilmstripBakeStatePort } from '../services/catalog-filmstrip-autobake.ts';
+import { isYieldedCatalogBakeResult } from './worker-catalog-bake.ts';
 import type { RenderWorkerDeps } from './worker.ts';
 import os from 'node:os';
 import { UnrecoverableError, type Job } from 'bullmq';
@@ -65,6 +66,22 @@ export async function checkRenderSpace(base: string, logger: Logger, limit?: num
 
 export const RENDER_DELAYED = Symbol('render-delayed');
 
+const CATALOG_BAKE_YIELD_DELAY_MS = 2_000;
+
+export async function delayYieldedCatalogBake(
+  job: Pick<Job, 'data' | 'updateData' | 'moveToDelayed'>, token: string, result: unknown,
+) {
+  if (!isYieldedCatalogBakeResult(result)) return result;
+  // Only a persisted preview breaks the low-space streak. A pre-launch yield makes no progress.
+  const { bakedCount } = result as { bakedCount: number };
+  if (bakedCount > 0 && job.data.scratchDeferredAt !== undefined) {
+    const { scratchDeferredAt: _first, ...remaining } = job.data;
+    await job.updateData(remaining);
+  }
+  await job.moveToDelayed(Date.now() + CATALOG_BAKE_YIELD_DELAY_MS, token);
+  return RENDER_DELAYED;
+}
+
 const maxScratchWaitMs = 30 * 60_000;
 
 export async function runWithRenderScratch<T>(
@@ -100,7 +117,6 @@ export async function runWithRenderScratch<T>(
     await job.moveToDelayed(current + Math.min(30_000, maxScratchWaitMs - waitedMs), token);
     return RENDER_DELAYED;
   }
-  // Catalog bakes can yield and return. The total budget starts at the job's first disk deferral.
   logger.info(Number.isSafeInteger(first) ? 'Starting render after scratch space recovered' : 'Starting render with scratch space', context);
   return withRenderScratch(base, logger, runJob);
 }

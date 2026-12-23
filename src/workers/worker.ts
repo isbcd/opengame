@@ -3,8 +3,7 @@ import { consumeScopedTrailer } from './scoped-trailer.ts';
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
-import { isYieldedCatalogBakeResult } from './worker-catalog-bake.ts';
-import { handleLowRenderSpace, dedicatedRenderTmp, measureRenderDelivery, runWithRenderScratch, RENDER_DELAYED } from './render-scratch.ts';
+import { delayYieldedCatalogBake, handleLowRenderSpace, dedicatedRenderTmp, measureRenderDelivery, runWithRenderScratch, RENDER_DELAYED } from './render-scratch.ts';
 import { DelayedError, Worker, type Job } from 'bullmq';
 import { VERSION } from '../../shared/version.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
@@ -491,8 +490,6 @@ export interface RenderWorkerDeps {
   readonly shutdown: ShutdownCoordinator;
 }
 
-const CATALOG_BAKE_YIELD_DELAY_MS = 2_000;
-
 export function registerRenderWorkerShutdownHooks(params: {
   shutdown: ShutdownCoordinator;
   heartbeat: RenderHealthHeartbeatHandle;
@@ -578,9 +575,8 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
                 name,
                 validated,
               );
-              if (name === 'bake_catalog_filmstrips' && isYieldedCatalogBakeResult(result) && token) {
-                await job.moveToDelayed(Date.now() + CATALOG_BAKE_YIELD_DELAY_MS, token);
-                return RENDER_DELAYED;
+              if (name === 'bake_catalog_filmstrips' && token) {
+                return delayYieldedCatalogBake(job, token, result);
               }
               return result;
             }, Boolean(config.KUBERNETES_SERVICE_HOST), {
