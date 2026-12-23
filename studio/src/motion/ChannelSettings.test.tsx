@@ -1079,4 +1079,107 @@ describe('ChannelSettings pure-cloud channel management', () => {
       expect(renderedImgs).toEqual(expectedDiscordImages);
     }
   });
+
+  it('refetches channels automatically after account change following a cold-start 401 (OPEND-8730)', async () => {
+    const { dispatchPrivateAccountChanged } = await import('./swrCache');
+    let authenticated = false;
+    let channelGets = 0;
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          channelGets += 1;
+          if (!authenticated) {
+            return jsonResponse({ code: 'UNAUTHORIZED', errorCode: 'auth_required', error: 'Authentication required' }, 401);
+          }
+          return jsonResponse({ channels: [makeChannel({ name: 'Recovered Bot' })] });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    expect(channelGets).toBe(1);
+    expect(container.textContent).toContain('Authentication required');
+
+    authenticated = true;
+    await act(async () => {
+      dispatchPrivateAccountChanged(false);
+    });
+    await flushMicrotasks();
+
+    expect(channelGets).toBe(2);
+    expect(container.textContent).toContain('Recovered Bot');
+    expect(container.textContent).not.toContain('Authentication required');
+  });
+
+  it('hides broken guide screenshot thumbnails cleanly on image load error (OPEND-8733)', async () => {
+    const brokenUrl = 'https://r.open-design.ai/files/broken-guide-shot';
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          return jsonResponse({ channels: [] });
+        }
+        if (url.includes(apiUrl('channels/setup-guide')) && method === 'GET') {
+          return jsonResponse({
+            platform: 'slack',
+            locale: 'zh-CN',
+            resourceId: 'ada78771-216b-4f24-b793-d447137a382c',
+            source: 'seed-fallback',
+            guide: {
+              title: 'Slack 接入指南',
+              summary: 'Test broken image fallback',
+              modes: [
+                {
+                  id: 'console',
+                  label: 'Web',
+                  steps: [
+                    { stepNumber: 1, title: 'Step 1', description: 'Check fallback', imageUrl: brokenUrl, imageAlt: 'Broken shot' },
+                  ],
+                },
+              ],
+            },
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    const slackCard = container.querySelector('.om-channel-catalog-card[data-platform="slack"]');
+    expect(slackCard).not.toBeNull();
+    await act(async () => {
+      (slackCard!.querySelector('button') as HTMLButtonElement).click();
+    });
+    await flushMicrotasks();
+
+    const img = container.querySelector<HTMLImageElement>('.om-channel-guide-thumb-img');
+    expect(img).not.toBeNull();
+    await act(async () => {
+      img!.dispatchEvent(new Event('error'));
+    });
+    expect(container.querySelector('.om-channel-guide-thumb')).toBeNull();
+  });
 });

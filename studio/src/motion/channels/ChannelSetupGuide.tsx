@@ -10,6 +10,7 @@ import type {
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { gatewayRequest } from '../gatewayClient';
+import { subscribePrivateAccountChanged } from '../swrCache';
 
 export type ChannelSetupGuideProps = {
   platform: ChannelPlatform;
@@ -49,6 +50,16 @@ export function ChannelSetupGuide({
   });
   const [activeModeId, setActiveModeId] = useState<string>('');
   const [lightbox, setLightbox] = useState<{ url: string; alt: string } | null>(null);
+  const [failedImageUrls, setFailedImageUrls] = useState<ReadonlySet<string>>(() => new Set());
+  const [reloadNonce, setReloadNonce] = useState(0);
+
+  useEffect(() => {
+    return subscribePrivateAccountChanged(() => {
+      if (!guideCache.has(cacheKey)) {
+        setReloadNonce((prev) => prev + 1);
+      }
+    });
+  }, [cacheKey]);
 
   useEffect(() => {
     setExpanded(defaultExpanded);
@@ -92,7 +103,7 @@ export function ChannelSetupGuide({
       active = false;
       controller.abort();
     };
-  }, [cacheKey, locale, platform]);
+  }, [cacheKey, locale, platform, reloadNonce]);
 
   const guide = guideState?.key === cacheKey ? guideState.guide : null;
   const modes = guide?.modes ?? [];
@@ -229,7 +240,7 @@ export function ChannelSetupGuide({
                     </div>
                   )}
 
-                  {step.imageUrl && (
+                  {step.imageUrl && !failedImageUrls.has(step.imageUrl) && (
                     <Button
                       variant="plain"
                       type="button"
@@ -245,6 +256,15 @@ export function ChannelSetupGuide({
                         alt={step.imageAlt || t('Step {number}', { number: step.stepNumber })}
                         loading="lazy"
                         className="om-channel-guide-thumb-img"
+                        onError={() => {
+                          const brokenUrl = step.imageUrl!;
+                          setFailedImageUrls((prev) => {
+                            if (prev.has(brokenUrl)) return prev;
+                            const next = new Set(prev);
+                            next.add(brokenUrl);
+                            return next;
+                          });
+                        }}
                       />
                       <span className="om-channel-guide-thumb-zoom" aria-hidden="true">
                         <RemixIcon name="zoom-in-line" size={14} />

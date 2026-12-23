@@ -461,7 +461,12 @@ export function createPersonalAgentRuntime(deps: PersonalAgentRuntimeDeps) {
           });
         } catch (err) {
           // Billing preflight denials and cloud LLM security guardrails must fail closed (0 fallback / 0 worker spawns).
+          // Roll back the eagerly appended user message so fatal rejections never leave orphan turns persisted.
           if (isFatalBrainError(err)) {
+            await deps.store.deleteMessage(owner, userMessage.id).catch((delErr) => {
+              // fail-open: preserve the original fatal error even if cleanup fails
+              void delErr;
+            });
             throw err;
           }
           console.warn('[personal-agent] Brain turn failed, falling back to deterministic router:', err instanceof Error ? err.message : err);

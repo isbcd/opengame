@@ -10,6 +10,8 @@ import type {
   ChannelUpdateInput,
 } from '../../../shared/channels';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
+import { isOdSilentSignInPending, useOdSilentSignInPending } from './odSilentSignIn';
+import { subscribePrivateAccountChanged } from './swrCache';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { StudioToastViewport } from '../components/StudioToastViewport';
@@ -50,6 +52,9 @@ function extractErrorMeta(err: unknown): ErrorMeta | null {
 export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSettingsProps = {}) {
   const { t } = useI18n();
   const toast = useToast();
+  const silentSignInPending = useOdSilentSignInPending();
+  const prevSilentSignInPendingRef = useRef(silentSignInPending);
+  const lastLoadStatusRef = useRef<number | null>(null);
 
   const [channels, setChannels] = useState<ChannelSummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -106,8 +111,17 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
           : [];
         setChannels(list);
         setLoadError(null);
+        lastLoadStatusRef.current = 200;
       } catch (err) {
         if (!mountedRef.current || opts?.signal?.aborted) return;
+        const rawStatus = (err as CloudApiError)?.status;
+        const status = typeof rawStatus === 'number' ? rawStatus : null;
+        if (status !== null) lastLoadStatusRef.current = status;
+        // Hold off surfacing a 401 error while silent sign-in is still in flight on cold start.
+        if (status === 401 && isOdSilentSignInPending()) {
+          if (!opts?.silent) setLoadError(null);
+          return;
+        }
         if (!opts?.silent) {
           setLoadError(err instanceof Error ? err.message : t('Could not load channels.'));
         }
@@ -115,14 +129,34 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
           throw err;
         }
       } finally {
-        if (mountedRef.current && !opts?.silent) setLoading(false);
+        if (mountedRef.current && !opts?.silent) {
+          if (!(lastLoadStatusRef.current === 401 && isOdSilentSignInPending())) {
+            setLoading(false);
+          }
+        }
       }
     },
     [t],
   );
 
   useEffect(() => {
+    if (silentSignInPending) {
+      prevSilentSignInPendingRef.current = true;
+      return;
+    }
+    const justSettled = prevSilentSignInPendingRef.current && !silentSignInPending;
+    prevSilentSignInPendingRef.current = false;
+    if (justSettled) {
+      void loadChannels();
+      return;
+    }
     void loadChannels();
+  }, [loadChannels, silentSignInPending]);
+
+  useEffect(() => {
+    return subscribePrivateAccountChanged(() => {
+      if (mountedRef.current) void loadChannels();
+    });
   }, [loadChannels]);
 
   const hasEnabledChannel = useMemo(() => channels.some((item) => item.enabled), [channels]);

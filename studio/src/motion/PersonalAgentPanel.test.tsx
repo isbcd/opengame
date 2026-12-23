@@ -371,4 +371,25 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     expect(feedbackCall).toBeDefined();
     expect(feedbackCall!.body).toMatchObject({ feedback: 'up', locale: 'zh-CN' });
   });
+
+  it('does not classify upstream billing/LLM 401 errors as expired user session (OPEND-8732)', async () => {
+    const { classifyAuthHttpError } = await import('./authRecoveryStore');
+    expect(classifyAuthHttpError(401, {
+      code: 'UNAUTHORIZED',
+      errorCode: 'auth_required',
+      error: 'Billing preflight rejected',
+      details: { billingGate: 'amr_preflight', errorCode: 'BILLING_SERVICE_UNAUTHENTICATED' },
+    })).toBeNull();
+    expect(classifyAuthHttpError(401, {
+      code: 'UNAUTHORIZED',
+      errorCode: 'auth_required',
+      error: 'Invalid internal token',
+      details: { errorCode: 'CLOUD_MODEL_AUTH_FAILED' },
+    })).toBeNull();
+    expect(classifyAuthHttpError(401, {
+      code: 'UNAUTHORIZED',
+      errorCode: 'auth_required',
+      error: 'Authentication required',
+    })).toMatchObject({ kind: 'auth_required', status: 401 });
+  });
 });

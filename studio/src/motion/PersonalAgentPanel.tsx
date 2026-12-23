@@ -10,6 +10,8 @@ import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
+import { isOdSilentSignInPending, useOdSilentSignInPending } from './odSilentSignIn';
+import { subscribePrivateAccountChanged } from './swrCache';
 import { PersonalAgentAboutView } from './personal-agent/PersonalAgentAboutView';
 import { PersonalAgentBriefsView } from './personal-agent/PersonalAgentBriefsView';
 import { PersonalAgentChatStream } from './personal-agent/PersonalAgentChatStream';
@@ -67,6 +69,9 @@ export function PersonalAgentPanel({
     [locale],
   );
   const toast = useToast();
+  const silentSignInPending = useOdSilentSignInPending();
+  const prevSilentSignInPendingRef = useRef(silentSignInPending);
+  const deferredForSilentAuthRef = useRef(false);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -201,17 +206,39 @@ export function PersonalAgentPanel({
     } catch (err) {
       const apiErr = err as CloudApiError;
       if (apiErr.status === 401) {
-        setAuthRequired(true);
+        if (isOdSilentSignInPending()) {
+          deferredForSilentAuthRef.current = true;
+        } else {
+          setAuthRequired(true);
+        }
       } else if (!quiet) {
         setError(apiErr.message || t('Could not load Personal Agent.'));
       }
     } finally {
-      if (!quiet) setLoading(false);
+      if (!quiet && !(deferredForSilentAuthRef.current && isOdSilentSignInPending())) {
+        setLoading(false);
+      }
     }
   }, [applySnapshot, odiRequest, t]);
 
   useEffect(() => {
+    if (silentSignInPending) {
+      prevSilentSignInPendingRef.current = true;
+      return;
+    }
+    const justSettled = prevSilentSignInPendingRef.current && !silentSignInPending;
+    prevSilentSignInPendingRef.current = false;
+    if (justSettled) {
+      deferredForSilentAuthRef.current = false;
+    }
     void loadState(false);
+  }, [loadState, silentSignInPending]);
+
+  useEffect(() => {
+    return subscribePrivateAccountChanged(() => {
+      deferredForSilentAuthRef.current = false;
+      void loadState(false);
+    });
   }, [loadState]);
 
   const hasActiveBackgroundWork = useMemo(
