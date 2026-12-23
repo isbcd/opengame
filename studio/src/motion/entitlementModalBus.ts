@@ -19,6 +19,8 @@ export interface EntitlementAttributionContext {
   modelProvider?: string;
   modality?: 'image' | 'video' | 'audio';
   studioId?: string;
+  workType?: string;
+  signInClickReported?: boolean;
   sceneId?: string;
   gameId?: string;
   templateId?: string;

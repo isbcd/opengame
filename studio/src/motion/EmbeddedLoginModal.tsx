@@ -1,3 +1,6 @@
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { reportEntitlementPrimaryClick } from './entitlementPrimaryClick';
+import { newCampaignEntryId } from './campaignAttribution';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -54,6 +57,15 @@ const completeGoogleAttempt = (action: 'cancel' | 'finish', challengeId: string 
   ? fetch(`/auth/one-tap/${action}`, { method: 'POST', credentials: 'same-origin', headers: { 'x-one-tap-challenge': challengeId }, keepalive: true, signal: AbortSignal.timeout(3000) }).catch(() => undefined)
   : Promise.resolve(undefined);
 
+function isGameInteraction(pending: EntitlementPromoModalProps['pendingRedirectDraft']) {
+  return pending?.action === 'game_reaction' || pending?.action === 'game_favorite';
+}
+
+async function resumeGameInteraction(props: EntitlementPromoModalProps) {
+  if (!isGameInteraction(props.pendingRedirectDraft) || !props.onAuthSuccess) return;
+  try { await props.onAuthSuccess(); } catch { /* The interaction owns its error feedback. */ }
+}
+
 export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const { locale, t } = useI18n();
   const theme = useShownStudioTheme();
@@ -82,6 +94,10 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const googleChallenge = useRef<string | null>(null);
   const returnTo = props.returnTo ?? currentReturnToPath();
   const [direct, setDirect] = useState<ReturnType<typeof beginStudioLogin> & ReturnType<typeof directEmail>>();
+  const routeCtx = useV2RouteContext({ page: 'studio' });
+  const [fallbackEntry] = useState(() => hostedPopupApi && !props.entryId ? newCampaignEntryId() : undefined);
+  const entryId = props.entryId ?? fallbackEntry;
+  const reported = useRef(false);
   const latest = useRef(props);
   latest.current = props;
   const saveForRedirect = useRef<() => void>(() => {});
@@ -104,12 +120,20 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     googleChallenge.current = null;
     clearGuestStudioAutoSubmit();
     if (hostedPopupApi) {
+      reported.current = false;
       const attempt = beginStudioLogin({
-        returnTo, hookId: props.hookId, entryId: props.entryId,
+        returnTo, hookId: props.hookId, entryId, studioId: props.attribution?.studioId, workType: props.attribution?.workType,
+        onExchanging: () => setRedirecting(true),
         beforeRedirect: () => { setRedirecting(true); saveForRedirect.current(); },
         cancel: () => latest.current.onClose(),
         disconnect: () => setRedirecting(false),
-        complete: () => (latest.current.onCompleted ?? latest.current.onClose)(),
+        complete: async () => {
+          if (closed.current || committed.current) return;
+          committed.current = true;
+          const current = latest.current;
+          await resumeGameInteraction(current);
+          if (!closed.current) (current.onCompleted ?? current.onClose)();
+        },
       });
       setDirect({ ...attempt, ...directEmail(attempt) });
       void attempt.providers().then(result => {
@@ -131,7 +155,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         void completeGoogleAttempt('cancel', googleChallenge.current);
       }
     };
-  }, [attemptVersion, props.open, props.hookId, props.entryId, returnTo]);
+  }, [attemptVersion, props.open, props.hookId, entryId, props.attribution?.studioId, props.attribution?.workType, returnTo]);
 
   const preserveDraft = (saveRedirectIntent = true) => {
     clearGuestStudioAutoSubmit();
@@ -140,18 +164,27 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     const draft = readAuthPendingDraft();
     if (draft?.autoResume) saveAuthPendingDraft({ ...draft, autoResume: false });
   };
-  saveForRedirect.current = preserveDraft;
+  const saveInteraction = () => {
+    const pending = props.pendingRedirectDraft;
+    const saved = readAuthPendingDraft();
+    if (pending && isGameInteraction(pending) && (!saved || isGameInteraction(saved))) {
+      saveAuthPendingDraft({ ...pending, returnTo, autoResume: true });
+    }
+  };
+  saveForRedirect.current = () => {
+    preserveDraft(!isGameInteraction(props.pendingRedirectDraft));
+    saveInteraction();
+  };
   const close = () => {
     direct?.abort();
     closed.current = true;
     redirectIntent.current = false;
-    props.onClose();
+    if (direct && committed.current) (props.onCompleted ?? props.onClose)();
+    else props.onClose();
   };
   const hosted = async () => {
     if (redirectIntent.current || closed.current || committed.current) return;
-    const pending = props.pendingRedirectDraft;
-    const gameInteraction = pending?.action === 'game_reaction' || pending?.action === 'game_favorite';
-    preserveDraft(!gameInteraction);
+    preserveDraft(!isGameInteraction(props.pendingRedirectDraft));
     setRedirecting(true);
     redirectIntent.current = true;
     closed.current = true;
@@ -159,17 +192,13 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (!redirectIntent.current) return;
     // Restore only explicit game clicks on a full-page redirect, without replacing
     // a saved authoring draft. In that case the player can repeat the click on return.
-    const saved = readAuthPendingDraft();
-    if (gameInteraction && (!saved || saved.action === 'game_reaction' || saved.action === 'game_favorite')) {
-      saveAuthPendingDraft({ ...pending, returnTo, autoResume: true });
-    }
+    saveInteraction();
     // The hosted login route independently invalidates the embedded and One Tap attempts.
     window.location.assign(publicUrl(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId })));
   };
   const authenticated = async (options: { viaGoogle?: boolean } = {}) => {
     if (closed.current || committed.current) return;
-    const action = props.pendingRedirectDraft?.action;
-    const resumeInteraction = (action === 'game_reaction' || action === 'game_favorite') && props.onAuthSuccess;
+    const resumeInteraction = isGameInteraction(props.pendingRedirectDraft) && props.onAuthSuccess;
     // Same-page game interactions use their live callback, not the redirect recovery store.
     preserveDraft(!resumeInteraction);
     const confirmed = await probeHostedAccountAfterSignIn();
@@ -183,9 +212,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     window.dispatchEvent(new Event('motion:account-changed'));
     // Only replay explicit reaction/favorite clicks after account-scoped consumers advance.
     // Creation, remixing, and other authoring callbacks must remain user-initiated.
-    if (resumeInteraction) {
-      try { await resumeInteraction(); } catch { /* The interaction owns its error feedback. */ }
-    }
+    if (resumeInteraction) await resumeGameInteraction(props);
     if (closed.current) return;
     (props.onCompleted ?? props.onClose)();
   };
@@ -225,7 +252,14 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         }} transport={direct?.transport ?? transport} onChallengeUnavailable={direct?.fallback}
           theme={theme} compact={!showcaseVisible}
           onAuthenticated={direct?.finish ?? authenticated}
-          onProvider={direct ? provider => { setRedirecting(true); void direct.popup(provider); } : hosted}
+          onProvider={direct ? provider => {
+            if (!reported.current && !props.attribution?.signInClickReported && entryId) {
+              reported.current = true;
+              reportEntitlementPrimaryClick(true, props.hookId, entryId, props.attribution, routeCtx);
+            }
+            setRedirecting(true);
+            void direct.popup(provider);
+          } : hosted}
           onHostedRecovery={direct?.fallback ?? hosted}
           hostedRecoveryNotice={!configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}
           onRestart={() => { direct?.abort(); setConfiguration(null); setFailed(false); setEmailStarted(false); setAttemptVersion(value => value + 1); }}

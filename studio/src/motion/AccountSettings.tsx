@@ -648,7 +648,7 @@ export async function syncHostedAccountAfterSignIn(accept?: (account: CloudAccou
   const change = ++hostedAccountChange, pending = pendingGameLogout();
   invalidateCloudBillingSummary();
   try {
-    const raw = await gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true', 'GET', undefined, { suppressAuthRecovery: true });
+    const raw = await gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true', 'GET', undefined, { suppressAuthRecovery: true, ...(accept && { rejectRedirects: true }) });
     const value = normalizeAccountSummary(raw);
     if (change !== hostedAccountChange || value.state !== 'signed-in' || (accept && !accept(value))) return null;
     clearPrivateSwrCache();

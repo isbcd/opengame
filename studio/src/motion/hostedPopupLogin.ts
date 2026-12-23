@@ -5,12 +5,16 @@ import { buildLoginUrl } from './accountLogin';
 import { cancelAuthPendingIntent } from './authRecoveryStore';
 import { markOdSilentSignInResolved, odSilentSignInFrame, silentSignInFrameUrl } from './odSilentSignIn';
 import { createAuthPopupAttemptId, openAuthPopup } from './popupAuth';
+import { getV2ActivePageContext } from './trackingV2';
 import { dispatchPrivateAccountChanged, subscribePrivateAccountChanged } from './swrCache';
 
 interface Options {
   returnTo: string;
   hookId: string;
   entryId?: string;
+  studioId?: string;
+  workType?: string;
+  onExchanging?: () => void;
   disconnect: () => void;
   beforeRedirect: () => void;
   complete: () => void;
@@ -20,6 +24,10 @@ interface Options {
 /** Own a single guest dialog, including any later silent exchange or redirect. */
 export function beginStudioLogin(options: Options) {
   const api = hostedPopupApi;
+  const attribution = {
+    hookId: options.hookId, entryId: options.entryId ?? crypto.randomUUID(),
+    studioId: options.studioId ?? getV2ActivePageContext()?.studio, workType: options.workType,
+  };
   const controller = new AbortController();
   const { signal } = controller;
   const abort = () => controller.abort();
@@ -33,9 +41,9 @@ export function beginStudioLogin(options: Options) {
   const fallback = () => {
     if (!current()) return;
     abort();
-    options.beforeRedirect();
     cancelAuthPendingIntent();
-    const login = new URL(buildLoginUrl(options.returnTo, options), location.origin);
+    options.beforeRedirect();
+    const login = new URL(buildLoginUrl(options.returnTo, attribution), location.origin);
     // An interrupted email exchange must never silently adopt a different browser account.
     if (emailSelected) login.searchParams.set('prompt', 'login');
     window.location.assign(login.href);
@@ -70,7 +78,9 @@ export function beginStudioLogin(options: Options) {
   }
 
   let activePopup: AbortController | undefined;
+  let waitingForProvider = false;
   function retirePopup() {
+    waitingForProvider = false;
     activePopup?.abort();
     activePopup = undefined;
   }
@@ -78,6 +88,7 @@ export function beginStudioLogin(options: Options) {
   async function exchangeSession(expectedEmail?: string, popupId?: string) {
     if (!current() || exchanging) return;
     exchanging = true;
+    options.onExchanging?.();
     retirePopup();
     const timer = window.setTimeout(fallback, 45_000);
     try {
@@ -104,27 +115,35 @@ export function beginStudioLogin(options: Options) {
   }
 
   async function popup(provider: Provider) {
-    if (!current() || exchanging) return;
+    if (!current() || exchanging || waitingForProvider) return;
     retirePopup();
+    waitingForProvider = true;
     activePopup = new AbortController();
     const popupSignal = AbortSignal.any([signal, activePopup.signal]);
     const providerClient = hostedPopupClient(popupSignal);
     const id = 'studio_' + createAuthPopupAttemptId();
     const owns = () => current() && !popupSignal.aborted;
-    const callback = new URL(buildLoginUrl(options.returnTo, { ...options, popup: true, popupAttemptId: id }), location.origin);
+    const callback = new URL(buildLoginUrl(options.returnTo, {
+      ...attribution, popup: true, popupAttemptId: id,
+    }), location.origin);
     callback.searchParams.set('prompt', 'none');
     const ready = async () => owns() && await providerClient.ready(id) && owns();
     let disconnected = false;
+    const unlock = () => {
+      if (!owns()) return;
+      waitingForProvider = false;
+      options.disconnect();
+    };
     try {
       const outcome = await openAuthPopup(callback.href, {
         attemptId: id, signal: popupSignal, requireWindowSource: true, timeoutMs: 8 * 60_000,
-        prepareUrl: () => providerClient.authorization(provider, callback.href),
+        prepareUrl: () => providerClient.authorization(provider, callback, id),
         verifySessionOnClose: ready, focusVerifyCooldownMs: 0,
-        onPopupDisconnected: () => { disconnected = true; options.disconnect(); },
+        onPopupDisconnected: () => { disconnected = true; unlock(); },
       });
       if (!owns()) return;
       if (outcome.kind === 'cancelled' || outcome.kind === 'closed' || (outcome.kind === 'timeout' && disconnected)) {
-        options.disconnect();
+        unlock();
         return;
       }
       if (outcome.kind !== 'success') return fallback();

@@ -211,7 +211,7 @@ export function openAuthPopup(
   const handleSignal = (raw: unknown) => {
     if (!isAuthPopupResultMessage(raw)) return;
     if (!matchesAttempt(raw)) return;
-    finish({ kind: raw.status }, true);
+    finish({ kind: raw.status === 'provider-error' ? 'cancelled' : raw.status }, true);
   };
 
   const onMessage = (event: MessageEvent) => {

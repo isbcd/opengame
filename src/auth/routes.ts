@@ -1,4 +1,4 @@
-import { browserSessionStatus, hostedPopup } from './hosted-popup.ts';
+import { browserSessionStatus, hostedPopup, hostedPopupError } from './hosted-popup.ts';
 import {
   HANDOFF_SILENT_PREFIX, SILENT_SIGNIN_COOKIE_PREFIX, SILENT_SIGNIN_COOKIE_MAX_AGE_SEC,
   silentSignInCookieName, silentSignInCookie, markHandoffDenial, releaseHandoffGroup, HANDOFF_COOKIE_PREFIX,
@@ -1235,6 +1235,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
    * checks never generate console 401 noise when a visitor cancels sign-in.
    */
   app.get('/auth/session', c => browserSessionStatus(deps, c));
+  if (deps.config.STUDIO_HOSTED_POPUP_ORIGIN) app.get('/auth/popup-error/:attemptId', c => hostedPopupError(deps, c));
 
   // Popups and silent frames ask the opener to refresh its existing account summary.
   app.use('/motion-api/account/summary', async (c, next) => {
