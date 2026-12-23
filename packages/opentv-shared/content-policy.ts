@@ -38,7 +38,11 @@ export function contentPolicyCategory(text: string) {
 // Availability, timeout, billing/quota/rate-limit and risk-policy faults share tokens with content
 // moderation codes but are never content-policy rejections. Applied before the positive match.
 const NON_CONTENT_POLICY_CODE_RE =
-  /(?:unavailable|timeout|timed_out|service_error|internal_error|bad_gateway|unreachable|overload|rate_limit|quota|billing|risk_policy|insufficient)/;
+  /(?:unavailable|timeout|timed_out|bad_gateway|unreachable|overload|rate_limit|too_many_requests|throttl|concurrency_limit|quota|billing|risk_policy|insufficient)/;
+// Match fault tokens without discarding explicit denials such as
+// InvalidParameter.InputAudioSensitiveContentDetected or DataInspectionFailed.
+const MODERATION_FAULT_RE =
+  /(?:^|[^a-z0-9])(?:error|config(?:uration)?|invalid|missing|network|offline|outage|(?:service|system)_(?:down|fail(?:ed|ure)?))(?:$|[^a-z0-9])/;
 // Underscore is a valid token boundary so prefixed codes like `input_moderation_blocked`,
 // `output_policy_violation` and `output_nsfw` match. Concatenated provider codes
 // (`InputImageSensitiveContentDetected`, `DataInspectionFailed`) are matched unanchored.
@@ -48,7 +52,7 @@ const CONTENT_POLICY_CODE_RE =
 export function isContentPolicyCode(raw?: string | null): boolean {
   if (!raw) return false;
   const normalized = raw.trim().toLowerCase().replace(/-/g, '_');
-  if (!normalized || NON_CONTENT_POLICY_CODE_RE.test(normalized)) return false;
+  if (!normalized || NON_CONTENT_POLICY_CODE_RE.test(normalized) || MODERATION_FAULT_RE.test(normalized)) return false;
   return CONTENT_POLICY_CODE_RE.test(normalized);
 }
 
@@ -56,7 +60,7 @@ export function isContentPolicyCode(raw?: string | null): boolean {
 // side can justify an input-edit action or an output-specific notice.
 export function contentPolicyCodeCategory(code: string) {
   const normalized = code.trim().toLowerCase().replace(/-/g, '_');
-  if (!isContentPolicyCode(normalized) || /(?:error|config|invalid|missing|network|offline|outage|(?:service|system)_(?:down|fail))/.test(normalized)) return;
+  if (!isContentPolicyCode(normalized)) return;
   const category = contentPolicyCategory(normalized);
   if (category && category !== 'content_policy') return category;
   const sides = new Set(Array.from(normalized.matchAll(/(?:^|[_.])(input|output)(?=[_.]|image|text|prompt|audio|video|datainspectionfailed|$)/g),
