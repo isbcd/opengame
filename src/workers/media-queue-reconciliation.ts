@@ -2,7 +2,7 @@ import type { Queue } from 'bullmq';
 import { and, eq, isNull, lt, sql } from 'drizzle-orm';
 import { QUEUE_NAMES, resumeQueueJobId, retrySaveQueueJobId, type MediaGenerateJobName } from '../contracts/jobs.ts';
 import type { Database } from '../db/client.ts';
-import { exportIngestRecoveryEnabled } from '../db/queued-delivery.ts';
+import { exportIngestRecoveryEnabled, queuedDeliveryWhere } from '../db/queued-delivery.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import type { Logger } from '../infra/logger.ts';
 import { validateMediaGeneratePayload } from '../infra/queues.ts';
@@ -159,6 +159,8 @@ export async function reconcileMediaQueue(
         if (next.name === 'export_render' || next.name === 'media_ingest') {
           const restored = restoreDelivery(current);
           if (!restored) return failMissingDelivery(tx, current);
+          const [claimable] = await tx.select({ id: jobs.id }).from(jobs).where(queuedDeliveryWhere(restored.name, restored.data));
+          if (!claimable) return failMissingDelivery(tx, current);
           await bounded(queue.add(restored.name, restored.data, { jobId: current.id, priority: restored.priority }));
           return 'requeued';
         }

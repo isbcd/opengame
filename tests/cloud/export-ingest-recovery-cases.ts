@@ -346,6 +346,17 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       }
     });
 
+    await t.test('conflicting operation, legacy kind and stage cannot select a consumer', async () => {
+      for (const stage of ['queued', 'loudness_normalize', 'freeze_frame']) {
+        const id = await insert(stage, { operation: 'url_fetch', kind: 'upload_ticket' });
+        for (const name of ['loudness_normalize', 'freeze_frame', 'upload_commit', 'url_fetch', 'export_render'] as const) {
+          assert.equal(await claimable(name, id), false);
+        }
+        assert.equal((await sweep()).failed, 1);
+        assert.equal(await queue.getJob(id), undefined);
+      }
+    });
+
     await t.test('a retryable Studio failure releases the claim and only the last failure publishes a terminal result', async () => {
       const id = await insert('loudness_normalize', { targetLufs: -16, blobScope: 'workspace', sha256: revision,
         targetPath: 'assets/quiet.wav' }, projectId);

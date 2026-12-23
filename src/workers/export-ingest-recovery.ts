@@ -3,6 +3,7 @@ import { isUuid } from '../../shared/project-validation.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
 import { exportRenderPayloadSchema, mediaIngestJobSchemas } from '../contracts/jobs.ts';
 import { asUpdate } from '../db/helpers.ts';
+import type { RecoverableDelivery } from '../db/queued-delivery.ts';
 import type { DbTransaction } from '../db/client.ts';
 import { uploadTickets } from '../db/schema/blobs-assets.ts';
 import { idempotencyReceipts, jobs } from '../db/schema/jobs.ts';
@@ -12,7 +13,7 @@ import { settleLibraryCopyReservation } from '../services/library-quota-ledger.t
 type Row = Pick<typeof jobs.$inferSelect,
   'id' | 'state' | 'kind' | 'workspaceId' | 'projectId' | 'versionId' | 'revision' | 'workId' | 'requestId' | 'stage' | 'inputPayload'>;
 
-function ingestName(row: Omit<Row, 'state'>) {
+function ingestName(row: Omit<Row, 'state'>): Exclude<RecoverableDelivery, 'export_render'> | undefined {
   if (row.stage === 'freeze_frame' || row.stage === 'loudness_normalize') return row.stage;
   const { operation, kind } = row.inputPayload;
   if (operation === 'upload_commit' || kind === 'upload_ticket') return 'upload_commit';
@@ -27,7 +28,7 @@ export function restoreDelivery(row: Omit<Row, 'state'>) {
       ...input, ...identity, projectId: row.projectId, versionId: row.versionId,
       revision: row.revision, workId: row.workId ?? undefined,
     });
-    if (parsed.success) return { name: 'export_render', data: parsed.data, priority: 1 };
+    if (parsed.success) return { name: 'export_render' as const, data: parsed.data, priority: 1 };
     return;
   }
 

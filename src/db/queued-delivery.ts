@@ -14,10 +14,16 @@ export function exportIngestRecoveryEnabled(): boolean {
 
 /** Admission can SELECT this predicate after a lost reply. Only the worker's UPDATE consumes the claim. */
 export function queuedDeliveryWhere(name: RecoverableDelivery, job: { jobId: string; workspaceId: string }) {
-  const operation = name === 'upload_commit' || name === 'url_fetch'
-    ? sql`(${jobs.inputPayload}->>'operation' = ${name}
-        or ${jobs.inputPayload}->>'kind' = ${name === 'upload_commit' ? 'upload_ticket' : 'url'})`
-    : name === 'export_render' ? undefined : eq(jobs.stage, name);
+  const op = sql`${jobs.inputPayload}->>'operation'`;
+  const kind = sql`${jobs.inputPayload}->>'kind'`;
+  const upload = name === 'upload_commit';
+  // Old project imports use kind, library imports use operation. Every supplied marker must agree.
+  const operation = upload || name === 'url_fetch'
+    ? sql`(${jobs.stage} in ('queued', ${upload ? 'probing' : 'downloading'})
+        and (${op} is not null or ${kind} is not null)
+        and (${op} is null or ${op} = ${name})
+        and (${kind} is null or ${kind} = ${upload ? 'upload_ticket' : 'url'}))`
+    : and(eq(jobs.stage, name === 'export_render' ? 'queued' : name), isNull(op), isNull(kind));
   return and(
     eq(jobs.workspaceId, job.workspaceId), eq(jobs.id, job.jobId),
     eq(jobs.kind, name === 'export_render' ? 'export_render' : 'media_ingest'),
