@@ -1,4 +1,4 @@
-import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
+import { PILOT_SAVE_UNCONFIRMED_MESSAGE, PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 
 export const PILOT_MESSAGES = {
   mediaPolicyChanged: 'Paid media settings changed while retrying. The previous cloud request could not be safely replayed. No new request was sent. Send a new message once it has stopped.',
@@ -11,7 +11,7 @@ export const PILOT_MESSAGES = {
   attachmentUnsupported: 'The cloud model cannot take these attachments. Choose another model or remove them.',
   turnFailed: 'The cloud Agent could not finish this message.',
   turnFailedRetry: 'The cloud Agent could not finish this message. Try again.',
-  saveUnconfirmed: 'We couldn’t confirm that the changes from this turn were saved. Check the latest version of your project first.',
+  saveUnconfirmed: PILOT_SAVE_UNCONFIRMED_MESSAGE,
   turnCancelled: 'The cloud Agent stopped this message.',
   turnLost: 'The cloud Agent no longer has this message. Send it again.',
   rateLimited: 'The cloud model is receiving too many requests. Try again in a moment.',

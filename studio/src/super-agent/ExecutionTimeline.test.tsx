@@ -3,6 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { APPROVAL_CONNECTION_MESSAGE, type SuperAgentActionCard, type SuperAgentChat } from '../../../shared/super-agent';
+import { ensureLocaleLoaded } from '../i18n/messages';
 import { I18nProvider } from '../i18n/I18n';
 import * as availability from '../gameHostBoundary/availability';
 import { gatewayRequest } from '../motion/gatewayClient';
@@ -108,6 +109,30 @@ it.each([
   expect(onChooseModel).toHaveBeenCalledTimes(topUp ? 0 : 1);
   expect(getMonetizationGateSnapshot()?.reason).toBe(topUp ? 'insufficient_balance' : undefined);
   expect(getMonetizationGateSnapshot()?.onRecovered).toBeUndefined();
+});
+
+it('keeps Continue on an unconfirmed save and hides the warning after a successful reload', async () => {
+  await ensureLocaleLoaded('zh-CN');
+  const chat = {
+    ...chatWithCards([]),
+    state: 'failed' as const,
+    error: 'We couldn’t confirm that the changes from this turn were saved. Check the latest version of your project first.',
+  };
+  const onContinue = vi.fn();
+  container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+  const render = (snapshot: SuperAgentChat) => act(async () => root!.render(
+    <I18nProvider initialLocale="zh-CN">
+      <ExecutionTimeline {...timelineCallbacks} chat={snapshot} busy={false} sending={false} onContinue={onContinue} />
+    </I18nProvider>,
+  ));
+  await render(chat);
+  const card = container.querySelector('.om-sa-error-card');
+  expect(card?.querySelector('p')?.textContent).toBe('本轮改动尚未确认保存。请先检查项目中的最新版本。');
+  card?.querySelector('button')?.click();
+  expect(onContinue).toHaveBeenCalledOnce();
+  await render({ ...chat, state: 'idle' });
+  expect(container.querySelector('.om-sa-error-card')).toBeNull();
 });
 
 it.each(['An ordinary pause', 'A temporary network error'])('keeps Continue usable for %s', async error => {
