@@ -5,14 +5,14 @@ import { it, type TestContext } from 'node:test';
 import { connectReplayStore } from '../../src/auth/game-test/boundary.ts';
 import { buildRedisOptions, createRedisClient } from '../../src/infra/redis.ts';
 
-for (const purpose of ['command', 'pubsub', 'bullmq'] as const) {
+for (const purpose of ['command', 'producer', 'pubsub', 'bullmq'] as const) {
   it(`${purpose} reconnects on READONLY without resending a rejected write`, () => {
     const options = buildRedisOptions(purpose);
     assert.equal(options.reconnectOnError?.(new Error('READONLY replica')), true);
     assert.equal(options.reconnectOnError?.(new Error('ERR unrelated READONLY')), false);
     assert.equal(options.reconnectOnError?.(new Error('OOM command not allowed')), false);
     assert.equal(options.autoResendUnfulfilledCommands, false);
-    assert.equal(options.maxRetriesPerRequest, purpose === 'command' ? 3 : null);
+    assert.equal(options.maxRetriesPerRequest, purpose === 'command' || purpose === 'producer' ? 3 : null);
   });
 }
 
@@ -29,6 +29,7 @@ it('requires certificate verification on encrypted connections and their duplica
 // Minimal RESP server for the ASCII commands below. Lose a reply after accepting a write.
 async function fixture(t: TestContext, readonly: boolean) {
   let writes = 0;
+  let reads = 0;
   const server = createServer(socket => {
     let buffer = '';
     socket.on('data', chunk => {
@@ -41,6 +42,10 @@ async function fixture(t: TestContext, readonly: boolean) {
         switch (lines[2].toLowerCase()) {
           case 'info': socket.write('$0\r\n\r\n'); break;
           case 'ping': socket.write('+PONG\r\n'); break;
+          case 'get':
+            if (++reads === 2 && readonly) socket.write('+recovered\r\n');
+            else socket.destroy();
+            break;
           case 'incr':
             if (++writes > 1) socket.write(':2\r\n');
             else if (readonly) socket.write('-READONLY replica\r\n');
@@ -54,7 +59,7 @@ async function fixture(t: TestContext, readonly: boolean) {
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
-  return { url: `redis://127.0.0.1:${(server.address() as AddressInfo).port}`, writes: () => writes };
+  return { url: `redis://127.0.0.1:${(server.address() as AddressInfo).port}`, reads: () => reads, writes: () => writes };
 }
 
 for (const mode of ['command', 'blocking duplicate', 'replay store'] as const) {
@@ -74,4 +79,15 @@ for (const mode of ['command', 'blocking duplicate', 'replay store'] as const) {
       assert.equal(writes(), 1);
     });
   }
+}
+
+for (const recover of [true, false]) {
+  it('retries a standalone read at most once even through repeated disconnects', { timeout: 3000 }, async t => {
+    const { url, reads } = await fixture(t, recover);
+    const redis = createRedisClient(url);
+    t.after(() => redis.disconnect());
+    if (recover) assert.equal(await redis.get('fixture'), 'recovered');
+    else await assert.rejects(redis.get('fixture'), /closed/i);
+    assert.equal(reads(), 2);
+  });
 }

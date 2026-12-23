@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import { ConnectionClosedError, Job, UnrecoverableError, Worker, type MinimalQueue } from 'bullmq';
 import { Redis } from 'ioredis';
 import { isDemotionReply } from './redis-client.ts';
@@ -23,6 +24,8 @@ async function isPrimary(client: Redis, queue: MinimalQueue): Promise<boolean> {
   }
 }
 
+class RetryDemotion extends ConnectionClosedError {}
+
 class SettlementJob<Data, Result, Name extends string> extends Job<Data, Result, Name> {
   #demotions = 0;
   #previousSocket?: Redis['stream'];
@@ -34,7 +37,7 @@ class SettlementJob<Data, Result, Name extends string> extends Job<Data, Result,
       throw error;
     }
     this.#previousSocket = client.stream;
-    throw new ConnectionClosedError('Redis primary demoted during job settlement');
+    throw new RetryDemotion('Redis primary demoted during job settlement');
   }
 
   async #settle<T>(submit: () => Promise<T>): Promise<T> {
@@ -53,12 +56,27 @@ class SettlementJob<Data, Result, Name extends string> extends Job<Data, Result,
     }
   }
 
+  // A lost settlement reply also loses a job claimed by the same Lua call.
+  // Let the worker fetch the next job separately so it cannot be stranded active.
   override moveToCompleted(...args: Parameters<Job['moveToCompleted']>) {
-    return this.#settle(() => super.moveToCompleted(...args));
+    return this.#settle(() => super.moveToCompleted(args[0], args[1], false));
+  }
+
+  // Deferral happens inside the processor, outside BullMQ's settlement retry loop.
+  // Preserve the original deadline and lock token. Never repeat the processor.
+  override async moveToDelayed(...args: Parameters<Job['moveToDelayed']>) {
+    for (;;) {
+      try {
+        return await this.#settle(() => super.moveToDelayed(...args));
+      } catch (error) {
+        if (!(error instanceof RetryDemotion)) throw error;
+        await delay(1000 * 2 ** (this.#demotions - 1));
+      }
+    }
   }
 
   override moveToFailed(...args: Parameters<Job['moveToFailed']>) {
-    return this.#settle(() => super.moveToFailed(...args));
+    return this.#settle(() => super.moveToFailed(args[0], args[1], false));
   }
 }
 

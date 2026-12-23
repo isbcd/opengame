@@ -6095,6 +6095,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   shutdown.register('redis-event-bus', () => eventBus.close());
 
   const queues = new QueueService(config.REDIS_URL, {
+    db: dbHandle.db,
     getTraceCarrier: () => lens.exportContext(),
   });
   shutdown.register('bullmq-queues', () => queues.close());
