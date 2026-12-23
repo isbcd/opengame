@@ -7,7 +7,7 @@ import {
   type TvCanvasGraphDocument,
 } from '../../../../../packages/opentv-contracts/index.ts';
 import { createBlankStory } from '../../../../../packages/opentv-shared/interactive-templates.ts';
-import { defaultEstimateNodeCredits, internalSuperAgentRoutes } from './internal.ts';
+import { defaultEstimateNodeCredits, internalSuperAgentRoutes, preserveServerNodeOutputs } from './internal.ts';
 import {
   canonicalQuoteNodeScope,
   fingerprint as pilotQuoteFingerprint,
@@ -362,6 +362,8 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     for (const badData of [
       { outputUrl: 'https://forged.example/x.png' },
       { takeHistory: [{ id: 't1', outputAssets: [{ id: 'a1' }] }] },
+      { takes: [] },
+      { takes: [{ id: 't1', outputAssets: [{ id: 'a1' }] }] },
       { nested: { items: [{ outputAssets: [{ id: 'a2' }] }] } },
     ]) {
       const badAuthor = await app.request('/projects/p1/canvas/author', {
@@ -2464,6 +2466,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
             stale: false,
             outputAssets: [{ id: 'bound-f018', kind: 'image', relativePath: 'bound-f018.png', source: 'bound_workspace_asset' }],
             takeHistory: [{ id: 'bind-1', outputAssets: [{ id: 'bound-f018' }] }],
+            takes: [{ id: 'bind-1', outputAssets: [{ id: 'bound-f018' }] }],
             activeTakeIndex: 0,
           },
         },
@@ -2480,6 +2483,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
             stale: false,
             outputAssets: [{ id: 'gen-kf1', kind: 'image', relativePath: 'gen-kf1.png' }],
             takeHistory: [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }],
+            takes: [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }],
             activeTakeIndex: 0,
             activeOrderSeq: 7,
             lastJobId: 'job-kf1',
@@ -2493,6 +2497,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
             label: 'Will Become Video',
             status: 'completed',
             activeOrderSeq: 4,
+            takes: [{ id: 'old-take', outputAssets: [{ id: 'old-img' }] }],
             outputAssets: [{ id: 'old-img', kind: 'image', relativePath: 'old-img.png' }],
           },
         },
@@ -2622,6 +2627,8 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
 
     const savedKf1 = savedNodes.find(n => n.id === 'n-kf-1')!;
     assert.equal((savedKf1.data.outputAssets as Array<{ id: string }>)[0]?.id, 'gen-kf1');
+    assert.deepEqual(savedKf1.data.takes, [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }]);
+    assert.deepEqual(savedKf1.data.takeHistory, [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }]);
     assert.equal(savedKf1.data.activeOrderSeq, 7, 'activeOrderSeq must survive full-graph rewrites to prevent stale-job overwrites');
     assert.equal(savedKf1.data.lastJobId, 'job-kf1');
     assert.equal(savedKf1.data.stale, true, 'priced node whose prompt changed must be marked stale while keeping paid takeHistory');
@@ -2629,7 +2636,64 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     const savedVideo = savedNodes.find(n => n.id === 'n-type-shift')!;
     assert.equal(savedVideo.type, 'video');
     assert.equal(savedVideo.data.outputAssets, undefined, 'type-changed node must not inherit mismatched modality outputAssets');
+    assert.equal(savedVideo.data.takes, undefined, 'type-changed node must not inherit mismatched modality takes');
     assert.equal(savedVideo.data.activeOrderSeq, undefined, 'type-changed node must not inherit previous activeOrderSeq');
     assert.equal(savedVideo.data.durationSec, 3, 'numeric-string float durationSec must round to integer 3');
+
+    // 3. update_node with caller-supplied takes: [] is rejected and leaves persisted take history intact
+    const clearTakesRes = await app.request('/projects/p-1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-8595-clear-takes',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p-1',
+        canvasId: 'c-1',
+        expectedRevision: revision,
+        operations: [{ op: 'update_node', nodeId: 'n-kf-1', data: { takes: [] } }],
+      }),
+    });
+    assert.equal(clearTakesRes.status, 400);
+    const clearTakesBody = (await clearTakesRes.json()) as { error?: string; field?: string };
+    assert.equal(clearTakesBody.error, 'TV_OUTPUT_SLOT_WRITE_FORBIDDEN');
+    assert.equal(clearTakesBody.field, 'takes');
+    const persistedKf1AfterReject = (persistedGraph.nodes as Array<{ id: string; data: Record<string, unknown> }>).find(
+      n => n.id === 'n-kf-1',
+    )!;
+    assert.deepEqual(persistedKf1AfterReject.data.takes, [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }]);
+
+    // 4. Direct defense-in-depth: preserveServerNodeOutputs gives server-owned slots precedence over caller-provided takes: []
+    const preserved = preserveServerNodeOutputs(
+      [
+        {
+          id: 'n-kf-1',
+          type: 'image',
+          data: {
+            prompt: 'Old prompt',
+            outputAssets: [{ id: 'gen-kf1', kind: 'image', relativePath: 'gen-kf1.png' }],
+            takes: [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }],
+            takeHistory: [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }],
+            activeTakeIndex: 0,
+          },
+        },
+      ],
+      [
+        {
+          id: 'n-kf-1',
+          type: 'image',
+          data: {
+            prompt: 'New prompt',
+            takes: [],
+            takeHistory: [],
+            activeTakeIndex: 99,
+          },
+        },
+      ],
+    );
+    assert.equal(preserved[0].data.prompt, 'New prompt');
+    assert.deepEqual(preserved[0].data.takes, [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }]);
+    assert.deepEqual(preserved[0].data.takeHistory, [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }]);
+    assert.equal(preserved[0].data.activeTakeIndex, 0);
   });
 });

@@ -272,6 +272,7 @@ const FORBIDDEN_OUTPUT_KEYS = new Set([
   'outputs',
   'outputText',
   'takeHistory',
+  'takes',
   'activeTakeIndex',
   'activeTakeId',
   'activeOrderSeq',
@@ -379,7 +380,7 @@ const PRESERVED_SERVER_OUTPUT_KEYS = [
  * `(id, canonicalType)`. Prevents full-graph rewrites from silently wiping bound uploaded photos
  * or paid media history while callers remain blocked from forging output slots directly.
  */
-function preserveServerNodeOutputs<
+export function preserveServerNodeOutputs<
   T extends { id: string; type?: string; position?: { x: number; y: number }; data: Record<string, unknown> },
 >(
   prevNodes: readonly { id: string; type?: string; position?: { x: number; y: number }; data?: Record<string, unknown> }[] | undefined,
@@ -398,7 +399,7 @@ function preserveServerNodeOutputs<
 
     const inheritedSlots: Record<string, unknown> = {};
     for (const key of PRESERVED_SERVER_OUTPUT_KEYS) {
-      if (prevData[key] !== undefined && nextData[key] === undefined) {
+      if (prevData[key] !== undefined) {
         inheritedSlots[key] = prevData[key];
       }
     }
@@ -409,9 +410,10 @@ function preserveServerNodeOutputs<
       return nextNode;
     }
 
+    // Server-owned output slots always take precedence over caller-supplied fields.
     const mergedData: Record<string, unknown> = {
-      ...inheritedSlots,
       ...nextData,
+      ...inheritedSlots,
     };
     if (hasExistingOutput) {
       if (mergedData.status === undefined && typeof prevData.status === 'string') {
