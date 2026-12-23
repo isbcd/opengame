@@ -474,6 +474,17 @@ export type ChannelLogger = {
 };
 
 /**
+ * Returns true when the given senderId is currently bound as a non-collaborator owner.
+ */
+export function isBoundChannelOwner(
+  config: Pick<ChannelConfig, 'allowedSenders' | 'collaboratorSenders'>,
+  senderId: string,
+): boolean {
+  const collaborators = config.collaboratorSenders ?? [];
+  return config.allowedSenders.includes(senderId) && !collaborators.includes(senderId);
+}
+
+/**
  * Returns true only when at least one allowed sender is a non-collaborator owner.
  * Collaborator invite redemptions populate both allowedSenders and collaboratorSenders
  * and must not suppress or expire the pending owner claim code.
@@ -481,6 +492,5 @@ export type ChannelLogger = {
 export function hasBoundChannelOwner(
   config: Pick<ChannelConfig, 'allowedSenders' | 'collaboratorSenders'>,
 ): boolean {
-  const collaborators = config.collaboratorSenders ?? [];
-  return config.allowedSenders.some((senderId) => !collaborators.includes(senderId));
+  return config.allowedSenders.some((senderId) => isBoundChannelOwner(config, senderId));
 }

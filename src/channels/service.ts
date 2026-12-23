@@ -32,6 +32,7 @@ import {
   CHANNEL_PLATFORM_BY_ID,
   CHANNEL_SLASH_COMMANDS,
   hasBoundChannelOwner,
+  isBoundChannelOwner,
   isChannelPlatform,
   isChannelTransport,
   type ChannelCoordinatorPort,
@@ -529,10 +530,11 @@ export function createChannelService(deps: ChannelServiceDeps) {
       if (approved && pairing.externalSenderId) {
         const currentCollaborators = channel.config.collaboratorSenders ?? [];
         const hasExistingOwner = hasBoundChannelOwner(channel.config);
+        const isExistingSenderOwner = isBoundChannelOwner(channel.config, pairing.externalSenderId);
         const promoteToOwner = pairing.role === 'owner'
           || (pairing.kind === 'pairing_request' && !hasExistingOwner);
         const nextAllowed = [...new Set([...channel.config.allowedSenders, pairing.externalSenderId])];
-        const nextCollaborators = promoteToOwner
+        const nextCollaborators = promoteToOwner || isExistingSenderOwner
           ? currentCollaborators.filter((senderId) => senderId !== pairing.externalSenderId)
           : [...new Set([...currentCollaborators, pairing.externalSenderId])];
         const saved = await store.update(owner, id, {
