@@ -657,9 +657,10 @@
     "Auto-create a personal bot": "自动创建个人机器人",
     "Visible to you only": "仅本人可见",
     "Teammates can't find it?": "同事搜不到？",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "一键创建的机器人默认仅你本人可见。如需同事搜到或群内共用，在飞书开放平台「版本管理与发布」扩大可用范围并发布新版本即可。",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "一键创建的机器人默认仅你本人可见。如需同事搜到或群内共用，在 Lark 开放平台「版本管理与发布」扩大可用范围并发布新版本即可。",
-    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "把邀请码发给伙伴，私聊或在群里 @此机器人发送即可加入。"
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "把邀请码发给伙伴，私聊或在群里 @此机器人发送即可加入。",
+    "Version Management & Release": "版本管理与发布",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Feishu Console.": "一键创建的机器人默认仅你本人可见。如需同事搜到或群内共用，前往飞书开放平台「{link}」扩大可用范围并发布新版本即可。",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Lark Console.": "一键创建的机器人默认仅你本人可见。如需同事搜到或群内共用，前往 Lark 开放平台「{link}」扩大可用范围并发布新版本即可。"
   },
   "ja": {
     "Channels": "チャネル",
@@ -1319,9 +1320,10 @@
     "Auto-create a personal bot": "個人ボットを自動作成",
     "Visible to you only": "自分のみに表示",
     "Teammates can't find it?": "メンバーに見つからない？",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "自動作成されたボットは初期設定で自分のみ利用できます。チームで共有するには、Feishu コンソールで利用範囲を広げて新バージョンを公開してください。",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "自動作成されたボットは初期設定で自分のみ利用できます。チームで共有するには、Lark コンソールで利用範囲を広げて新バージョンを公開してください。",
-    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "招待コードを共有し、このボットへ DM またはグループで @メンションして送信すると参加できます。"
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "招待コードを共有し、このボットへ DM またはグループで @メンションして送信すると参加できます。",
+    "Version Management & Release": "バージョン管理とリリース",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Feishu Console.": "自動作成されたボットは初期設定で自分のみ利用できます。チームで共有するには、Feishu コンソールの「{link}」で利用範囲を広げて新バージョンを公開してください。",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Lark Console.": "自動作成されたボットは初期設定で自分のみ利用できます。チームで共有するには、Lark コンソールの「{link}」で利用範囲を広げて新バージョンを公開してください。"
   },
   "ko": {
     "Channels": "채널",
@@ -1981,9 +1983,10 @@
     "Auto-create a personal bot": "개인 봇 자동 생성",
     "Visible to you only": "나만 사용 가능",
     "Teammates can't find it?": "팀원이 못 찾나요?",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "자동 생성된 봇은 기본적으로 본인에게만 표시됩니다. 팀원과 함께 쓰려면 Feishu 콘솔에서 사용 범위를 넓히고 새 버전을 게시하세요.",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "자동 생성된 봇은 기본적으로 본인에게만 표시됩니다. 팀원과 함께 쓰려면 Lark 콘솔에서 사용 범위를 넓히고 새 버전을 게시하세요.",
-    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "초대 코드를 공유하세요. 팀원이 이 봇에게 DM하거나 그룹에서 @멘션해 보내면 바로 참여됩니다."
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "초대 코드를 공유하세요. 팀원이 이 봇에게 DM하거나 그룹에서 @멘션해 보내면 바로 참여됩니다.",
+    "Version Management & Release": "버전 관리 및 게시",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Feishu Console.": "자동 생성된 봇은 기본적으로 본인에게만 표시됩니다. 팀원과 함께 쓰려면 Feishu 콘솔의 「{link}」에서 사용 범위를 넓히고 새 버전을 게시하세요.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Lark Console.": "자동 생성된 봇은 기본적으로 본인에게만 표시됩니다. 팀원과 함께 쓰려면 Lark 콘솔의 「{link}」에서 사용 범위를 넓히고 새 버전을 게시하세요."
   },
   "de": {
     "Channels": "Kanäle",
@@ -2643,9 +2646,10 @@
     "Auto-create a personal bot": "Persönlichen Bot automatisch erstellen",
     "Visible to you only": "Nur für Sie sichtbar",
     "Teammates can't find it?": "Team findet ihn nicht?",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "Automatisch erstellte Bots sind standardmäßig nur für Sie sichtbar. Erweitern Sie die Verfügbarkeit in der Feishu-Konsole und veröffentlichen Sie eine neue Version, um ihn mit dem Team zu teilen.",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "Automatisch erstellte Bots sind standardmäßig nur für Sie sichtbar. Erweitern Sie die Verfügbarkeit in der Lark-Konsole und veröffentlichen Sie eine neue Version, um ihn mit dem Team zu teilen.",
-    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Teilen Sie einen Einladungscode – Teammitglieder senden ihn per DM an diesen Bot oder @erwähnen ihn in einer Gruppe."
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Teilen Sie einen Einladungscode – Teammitglieder senden ihn per DM an diesen Bot oder @erwähnen ihn in einer Gruppe.",
+    "Version Management & Release": "Versionsverwaltung & Freigabe",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Feishu Console.": "Automatisch erstellte Bots sind standardmäßig nur für Sie sichtbar. Erweitern Sie zum Teilen die Verfügbarkeit unter „{link}“ in der Feishu-Konsole und veröffentlichen Sie eine neue Version.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Lark Console.": "Automatisch erstellte Bots sind standardmäßig nur für Sie sichtbar. Erweitern Sie zum Teilen die Verfügbarkeit unter „{link}“ in der Lark-Konsole und veröffentlichen Sie eine neue Version."
   },
   "fr": {
     "Channels": "Canaux",
@@ -3305,9 +3309,10 @@
     "Auto-create a personal bot": "Créer automatiquement un bot personnel",
     "Visible to you only": "Visible par vous seul",
     "Teammates can't find it?": "Introuvable pour vos collègues ?",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "Les bots créés automatiquement ne sont visibles que par vous par défaut. Pour les partager avec votre équipe, élargissez la disponibilité et publiez une nouvelle version dans la console Feishu.",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "Les bots créés automatiquement ne sont visibles que par vous par défaut. Pour les partager avec votre équipe, élargissez la disponibilité et publiez une nouvelle version dans la console Lark.",
-    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Partagez un code d'invitation : vos collègues l'envoient à ce bot par DM ou le @mentionnent dans un groupe."
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Partagez un code d'invitation : vos collègues l'envoient à ce bot par DM ou le @mentionnent dans un groupe.",
+    "Version Management & Release": "Gestion des versions et publication",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Feishu Console.": "Les bots créés automatiquement ne sont visibles que par vous par défaut. Pour les partager, élargissez la disponibilité sous « {link} » dans la console Feishu et publiez une nouvelle version.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Lark Console.": "Les bots créés automatiquement ne sont visibles que par vous par défaut. Pour les partager, élargissez la disponibilité sous « {link} » dans la console Lark et publiez une nouvelle version."
   },
   "ru": {
     "Channels": "Каналы",
@@ -3967,9 +3972,10 @@
     "Auto-create a personal bot": "Автоматически создать личного бота",
     "Visible to you only": "Видно только вам",
     "Teammates can't find it?": "Коллеги не находят бота?",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "Автоматически созданный бот по умолчанию виден только вам. Чтобы открыть доступ коллегам, расширьте область видимости и опубликуйте новую версию в консоли Feishu.",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "Автоматически созданный бот по умолчанию виден только вам. Чтобы открыть доступ коллегам, расширьте область видимости и опубликуйте новую версию в консоли Lark.",
-    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Отправьте код приглашения коллегам — они пришлют его этому боту в ЛС или через @упоминание в группе."
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Отправьте код приглашения коллегам — они пришлют его этому боту в ЛС или через @упоминание в группе.",
+    "Version Management & Release": "Управление версиями и публикация",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Feishu Console.": "Автоматически созданный бот по умолчанию виден только вам. Чтобы открыть доступ коллегам, расширьте область видимости в разделе «{link}» консоли Feishu и опубликуйте новую версию.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Lark Console.": "Автоматически созданный бот по умолчанию виден только вам. Чтобы открыть доступ коллегам, расширьте область видимости в разделе «{link}» консоли Lark и опубликуйте новую версию."
   },
   "es": {
     "Channels": "Canales",
@@ -4629,9 +4635,10 @@
     "Auto-create a personal bot": "Crea un bot personal automáticamente",
     "Visible to you only": "Visible solo para ti",
     "Teammates can't find it?": "¿Tus compañeros no lo ven?",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "Los bots creados automáticamente solo son visibles para ti por defecto. Para compartirlos con tu equipo, amplía la disponibilidad y publica una nueva versión en la consola de Feishu.",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "Los bots creados automáticamente solo son visibles para ti por defecto. Para compartirlos con tu equipo, amplía la disponibilidad y publica una nueva versión en la consola de Lark.",
-    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Comparte un código de invitación: tus compañeros lo envían a este bot por DM o lo @mencionan en un grupo."
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Comparte un código de invitación: tus compañeros lo envían a este bot por DM o lo @mencionan en un grupo.",
+    "Version Management & Release": "Gestión de versiones y publicación",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Feishu Console.": "Los bots creados automáticamente solo son visibles para ti por defecto. Para compartirlos, amplía la disponibilidad en «{link}» en la consola de Feishu y publica una nueva versión.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Lark Console.": "Los bots creados automáticamente solo son visibles para ti por defecto. Para compartirlos, amplía la disponibilidad en «{link}» en la consola de Lark y publica una nueva versión."
   },
   "pt-BR": {
     "Channels": "Canais",
@@ -5291,9 +5298,10 @@
     "Auto-create a personal bot": "Crie um bot pessoal automaticamente",
     "Visible to you only": "Visível só para você",
     "Teammates can't find it?": "Colegas não encontram?",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "Bots criados automaticamente ficam visíveis só para você por padrão. Para compartilhar com a equipe, amplie a disponibilidade e publique uma nova versão no Console Feishu.",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "Bots criados automaticamente ficam visíveis só para você por padrão. Para compartilhar com a equipe, amplie a disponibilidade e publique uma nova versão no Console Lark.",
-    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Envie um código de convite: seus colegas mandam para este bot por DM ou o @mencionam em um grupo."
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Envie um código de convite: seus colegas mandam para este bot por DM ou o @mencionam em um grupo.",
+    "Version Management & Release": "Gestão de versões e publicação",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Feishu Console.": "Bots criados automaticamente ficam visíveis só para você por padrão. Para compartilhar, amplie a disponibilidade em «{link}» no Console Feishu e publique uma nova versão.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Lark Console.": "Bots criados automaticamente ficam visíveis só para você por padrão. Para compartilhar, amplie a disponibilidade em «{link}» no Console Lark e publique uma nova versão."
   },
   "it": {
     "Channels": "Canali",
@@ -5953,9 +5961,10 @@
     "Auto-create a personal bot": "Crea automaticamente un bot personale",
     "Visible to you only": "Visibile solo a te",
     "Teammates can't find it?": "I colleghi non lo trovano?",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "I bot creati automaticamente sono visibili solo a te per impostazione predefinita. Per condividerli con il team, amplia la disponibilità e pubblica una nuova versione nella Console Feishu.",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "I bot creati automaticamente sono visibili solo a te per impostazione predefinita. Per condividerli con il team, amplia la disponibilità e pubblica una nuova versione nella Console Lark.",
-    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Condividi un codice invito: i colleghi lo inviano a questo bot via DM o lo @menzionano in un gruppo."
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Condividi un codice invito: i colleghi lo inviano a questo bot via DM o lo @menzionano in un gruppo.",
+    "Version Management & Release": "Gestione versioni e pubblicazione",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Feishu Console.": "I bot creati automaticamente sono visibili solo a te per impostazione predefinita. Per condividerli, amplia la disponibilità in «{link}» nella Console Feishu e pubblica una nuova versione.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Lark Console.": "I bot creati automaticamente sono visibili solo a te per impostazione predefinita. Per condividerli, amplia la disponibilità in «{link}» nella Console Lark e pubblica una nuova versione."
   },
   "tr": {
     "Channels": "Kanallar",
@@ -6615,8 +6624,9 @@
     "Auto-create a personal bot": "Kişisel botu otomatik oluştur",
     "Visible to you only": "Yalnızca size görünür",
     "Teammates can't find it?": "Ekibiniz bulamıyor mu?",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.": "Otomatik oluşturulan botlar varsayılan olarak yalnızca size görünür. Ekiple paylaşmak için Feishu Konsolunda erişim kapsamını genişletip yeni bir sürüm yayınlayın.",
-    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.": "Otomatik oluşturulan botlar varsayılan olarak yalnızca size görünür. Ekiple paylaşmak için Lark Konsolunda erişim kapsamını genişletip yeni bir sürüm yayınlayın.",
-    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Davet kodunu paylaşın — ekip arkadaşlarınız bu bota DM ile gönderebilir veya grupta @bahsedebilir."
+    "Share an invite code — teammates send it to this bot in DM or @mention it in a group.": "Davet kodunu paylaşın — ekip arkadaşlarınız bu bota DM ile gönderebilir veya grupta @bahsedebilir.",
+    "Version Management & Release": "Sürüm Yönetimi ve Yayınlama",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Feishu Console.": "Otomatik oluşturulan botlar varsayılan olarak yalnızca size görünür. Ekiple paylaşmak için Feishu Konsolunda “{link}” bölümünden erişim kapsamını genişletip yeni bir sürüm yayınlayın.",
+    "Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version under {link} in Lark Console.": "Otomatik oluşturulan botlar varsayılan olarak yalnızca size görünür. Ekiple paylaşmak için Lark Konsolunda “{link}” bölümünden erişim kapsamını genişletip yeni bir sürüm yayınlayın."
   }
 }

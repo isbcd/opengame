@@ -1181,12 +1181,18 @@ describe('ChannelSettings pure-cloud channel management', () => {
     expect(editor.textContent).not.toContain('框选');
     const visibilityTrigger = editor.querySelector<HTMLButtonElement>('.om-channel-quick-connect .om-channel-info-trigger');
     expect(visibilityTrigger?.textContent).toContain('仅本人可见');
-    act(() => visibilityTrigger!.focus());
+    await act(async () => {
+      visibilityTrigger!.click();
+    });
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(document.querySelector('[role="tooltip"]')?.textContent).toContain('飞书开放平台');
-    act(() => visibilityTrigger!.blur());
+    const visibilityLink = document.querySelector<HTMLAnchorElement>('.om-channel-info-popover .om-channel-info-link');
+    expect(visibilityLink?.textContent).toBe('版本管理与发布');
+    expect(visibilityLink?.getAttribute('href')).toBe('https://open.feishu.cn/app');
+    await act(async () => {
+      visibilityTrigger!.click();
+    });
 
     // Expand manual bot section -> defaults to Feishu console URL
     const manualToggle = editor.querySelector<HTMLButtonElement>('.om-channel-disclosure-toggle')!;

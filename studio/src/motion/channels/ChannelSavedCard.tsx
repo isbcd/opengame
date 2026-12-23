@@ -1,11 +1,11 @@
 import { Button } from 'open-design-ui/button';
 import type { ChannelPairingRecord, ChannelSummary } from '../../../../shared/channels';
-import { Tooltip } from '../../components/ui/Tooltip';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
 import { Toggle } from '../settingsPrimitives';
 import { ChannelErrorAlert } from './ChannelErrorAlert';
+import { FeishuVisibilityPopover } from './FeishuVisibilityPopover';
 import {
   buildDiscordBotInviteUrl,
   CLOUD_PLATFORM_BY_ID,
@@ -270,21 +270,10 @@ export function ChannelSavedCard({
                   {t('Share an invite code — teammates send it to this bot in DM or @mention it in a group.')}
                 </p>
                 {channel.platform === 'feishu' && (
-                  <Tooltip
-                    label={
-                      channel.config.domain === 'lark'
-                        ? t('Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.')
-                        : t('Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.')
-                    }
-                    wrap
-                    delay={120}
-                    side="top"
-                  >
-                    <Button variant="plain" type="button" className="om-channel-info-trigger">
-                      <span>{t("Teammates can't find it?")}</span>
-                      <RemixIcon name="information-line" size={13} />
-                    </Button>
-                  </Tooltip>
+                  <FeishuVisibilityPopover
+                    domain={channel.config.domain === 'lark' ? 'lark' : 'feishu'}
+                    triggerLabel={t("Teammates can't find it?")}
+                  />
                 )}
               </div>
             </div>
