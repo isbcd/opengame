@@ -1,3 +1,4 @@
+import { quoteSpecCode } from '@shared/quote-spec';
 import { failureGuide, localizeWorkflowSummary, warningCount } from '@/i18n/workflow-failure';
 import { cloudEnabled, cloudNodeBusy, isCloud } from '@/api/cloud';
 import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit';
@@ -529,22 +530,23 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
         const isOtherWorkspaceTierFailure =
           data.errorCode === 'tier_limit_exceeded' && !showTierUpgrade && Boolean(errorMessage);
         const mediaLimitErr = isOtherWorkspaceTierFailure ? undefined : mediaLimitMessage(data.errorCode, isZh);
+        const quoteError = data.errorCode === quoteSpecCode ? t.quoteSpec(errorMessage ?? '') : undefined;
         const displayError =
           data.errorCode === 'auth_expired'
             ? errorSummary
             : isOtherWorkspaceTierFailure
               ? errorMessage
-              : mediaLimitErr ??
+              : quoteError ?? mediaLimitErr ??
                 formatUserError(errorMessage || errorSummary, locale, {
                   errorCode: data.errorCode, batchWarning: !!batchWarning,
                   context: 'node',
                 });
         return (
-        <div role="alert" className="otv-node-error-strip nodrag" title={localizeWorkflowSummary(errorMessage || errorSummary, locale)}>
+        <div role="alert" className="otv-node-error-strip nodrag" title={quoteError ?? localizeWorkflowSummary(errorMessage || errorSummary, locale)}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--od-space-6)' }}>
               <RiErrorWarningLine size={12} className="otv-node-error-icon" />
-              <span className="otv-node-error-summary">{displayError}</span>
+              <span className="otv-node-error-summary" data-quote-error={quoteError ? true : undefined}>{displayError}</span>
             </div>
             {!!batchWarning && <span className="otv-batch-warning">{failureGuide[locale].batch(batchWarning)}</span>}
             {rejectedInput && !hasOpenOrder && (

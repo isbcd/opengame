@@ -1,3 +1,4 @@
+import { quoteSpec } from './quote-spec.ts';
 import { cloudEn, cloudZh } from './cloud.ts';
 import { jaStageActors, koStageActors } from './stage3d.ts';
 import { en as enBase } from './en.ts';
@@ -45,6 +46,7 @@ function applyHomeOverlay(
   const overlay = extraHomeOverlays[locale];
   return {
     ...base,
+    quoteSpec: quoteSpec[locale],
     featuredWall: featuredWallCopy[locale],
     ...(overlay?.seedanceBanner ? { seedanceBanner: overlay.seedanceBanner } : {}),
     ...(overlay?.agentStatus ? { agentStatus: overlay.agentStatus } : {}),

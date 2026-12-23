@@ -1154,6 +1154,45 @@ describe('OPEND-8361 generation recovery', () => {
     };
   }
 
+  for (const [modality, input, rejection, setting, options] of [
+    ['video', { resolution: '720p' }, 'supported resolutions: 480p, 1080p, 1080p, 9999p', 'Resolution', '480p, 1080p'],
+    ['video', { generate_audio: true }, 'generate_audio not supported', 'Audio', ''],
+    ['video', { ratio: '16:9' }, 'invalid ratio; supported ratios: 1:1, 9:16', 'Aspect ratio', '1:1, 9:16'],
+    ['video', { images: [{ asset_id: 'ref', role: 'reference' }] }, 'reference not supported', 'Reference media', ''],
+    ['video', { videos: [{ asset_id: 'clip' }] }, 'videos not supported', 'Reference media', ''],
+    ['video', { duration: 6 }, 'unsupported duration; supported durations: 5s, 10s', 'Duration', '5s, 10s'],
+    ['image', { output: { resolution: '1K', aspect_ratio: '9:16' } },
+      'unpublished output profile; supported { aspect_ratio, resolution } profiles: { aspect_ratio: "1:1", resolution: "2K" }, { aspect_ratio: "4:5", resolution: "secret" }',
+      'Image format', '1:1 / 2K'],
+    ['image', { images: ['a', 'b'] }, 'at most 1 input images', 'Reference media', ''],
+    ['image', { images: ['a'] }, 'does not support edits', 'Reference media', ''],
+    ['image', { quality: 'high' }, 'invalid quality', 'Quality', ''],
+    ['image', { count: 3 }, 'invalid count', 'Output count', ''],
+    ['text', { messages: [{ role: 'user', content: [{ type: 'text', text: 'abc' }, { type: 'image_url' }] }] },
+      'image_url not supported', 'Reference media', ''],
+    ['video', {}, 'unable to process 720p', 'Generation settings', ''],
+  ] as const) {
+    it(`stops a confirmed ${modality} order after 400 for ${setting}: ${rejection.slice(0, 16)}`, async () => {
+      const f = fixture(modality);
+      const body = JSON.stringify({ model: 'test', ...input });
+      f.plan.steps[0].body = body;
+      Object.assign(f.order, { request_body_sha256: digest(body), quote_id: 'confirmed', execution_id: null });
+      const keys: string[] = [];
+      const api = {
+        membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+        submit: async (_actor: unknown, key: string) => {
+          keys.push(key);
+          return Response.json({ error: { code: 'invalid_request', message: rejection + '; private detail 4K' } }, { status: 400 });
+        },
+      } as unknown as Amr;
+      await dispatch(f.db, api, { bus: f.bus, media: {} } as Services, f.ticket);
+      assert.deepEqual(keys, ['key']);
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, 'QUOTE_SPEC_UNAVAILABLE');
+      assert.equal(f.job.errorMessage, setting + ' unavailable.' + (options ? ' Available options include ' + options + '.' : '') + ' Adjust the settings and request a new quote.');
+    });
+  }
+
   it('submits a quoted cast as references only and never rebinds them as first frames', async () => {
     const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
     const hash = createHash('sha256').update(bytes).digest('hex');

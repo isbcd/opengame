@@ -13,9 +13,12 @@ import { isContentPolicyCode, type CloudMonitor, type OpenTvTraceCarrier } from 
 import { buildResolvedStitchPlan } from '../../routes/projects/stitch-plan.ts';
 import { resolveNodeOutputAssetId, writeNodeFailure, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
+import { confirmedSpecFailure } from './confirmed-spec.ts';
 import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
+  quote_id: string | null;
+  execution_id: string | null;
   job_id: string;
   run_id: string;
   project_id?: string;
@@ -1115,11 +1118,14 @@ async function send(
     if (!services) throw error;
     return;
   }
-  // Defense-in-depth Layer 2 (pre-billing, synchronous HTTP 400): if AMR's live published
-  // image output profiles, video input/parameter rules, or text-only multimodal limits shifted
-  // ahead of our catalog cache, adapt once pre-billing and resubmit with a rotated idempotency key.
-  // A consented cast portrait must not silently become a first frame or be
-  // removed by the fallback. A different input set requires a new quote.
+  // Both queued dispatch and submitVideo load the persisted order. Never change
+  // confirmed inputs or rotate the submission key after a pre-billing rejection.
+  if (response.status === 400 && (order.quote_id || order.execution_id)) {
+    const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
+    await finish(db, order, 'failed', null, services, { modality }, confirmedSpecFailure(rawCode, rawMessage), 'submit');
+    return { jobId: order.job_id, submitted: false, rejected: 'upstream_rejected' };
+  }
+  // Retain one compatibility retry for legacy orders without a quote or protected portraits.
   if (!preserveQuote && (modality === 'image' || modality === 'video' || modality === 'text') && response.status === 400) {
     let rawMessage = '';
     try {

@@ -1,3 +1,5 @@
+import { quoteSpecCode } from '../../../../../packages/opentv-shared/quote-spec.ts';
+import { quoteSpec } from '../i18n/quote-spec.ts';
 import { DISPLAY_NAMES } from '../../../../../packages/opentv-shared/brand.ts';
 import { contentPolicyCategory } from '../../../../../packages/opentv-shared/content-policy.ts';
 import { outputPolicyNotice } from '../i18n/content-policy.ts';
@@ -20,6 +22,7 @@ export function registerTemplateMediaMessage(fn: TemplateMediaMessage) {
 }
 
 export type UserErrorCode =
+  | typeof quoteSpecCode
   | 'insufficient_balance'
   | 'tier_limit_exceeded'
   | 'auth_expired'
@@ -175,6 +178,8 @@ export function formatUserError(
   const raw = extractRawMessage(input);
   const context = opts?.context ?? 'general';
 
+  if (opts?.errorCode === quoteSpecCode) return quoteSpec[locale](raw);
+  if (raw.startsWith(quoteSpecCode + ': ')) return quoteSpec[locale](raw.slice(quoteSpecCode.length + 2));
   if (opts?.errorCode) {
     return formatByErrorCode(opts.errorCode, raw, isZh);
   }
