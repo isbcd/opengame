@@ -216,7 +216,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
   const destinationPicker = (editors.length > 0 || !local) && (
     <div className="otv-export-row">
       <span>{zh ? '导出位置' : 'Destination'}</span>
-      <SelectDropdown value={destination} disabled={busy} onValueChange={setDestination}
+      <SelectDropdown size="md" value={destination} disabled={busy} onValueChange={setDestination}
         ariaLabel={zh ? '导出位置' : 'Destination'} testId="export-destination" options={[
           { value: 'local', label: zh ? '本地下载' : 'Local download' },
           ...editors.map(n => ({ value: n.id, label: (zh ? '画布 · ' : 'Canvas · ') + displayNodeLabel(n.data) })),
@@ -372,6 +372,7 @@ export function ExportModal({ initialTab = 'video' }: { initialTab?: ExportModal
                         <div className="otv-export-row">
                           <span>{zh ? '分辨率' : 'Resolution'}</span>
                           <SelectDropdown
+                            size="md"
                             value={ratio}
                             disabled={busy}
                             onValueChange={(value) => {

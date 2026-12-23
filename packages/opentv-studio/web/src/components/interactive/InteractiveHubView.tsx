@@ -344,6 +344,7 @@ export function InteractiveHubView() {
                 onClick={() => open(item.projectId, item.id, true)}>{hub.playNow}</Button>
               {standalone && <IconButton
                 variant="ghost"
+                size="xs"
                 icon={<RiShareForwardLine />}
                 disabled={busy}
                 aria-label={shareCopy.manageShare}
@@ -358,6 +359,7 @@ export function InteractiveHubView() {
               {standalone && item.share?.status === 'published' && item.share.url && (
                 <IconButton
                   variant="ghost"
+                  size="xs"
                   icon={<RiFileCopyLine />}
                   disabled={busy}
                   aria-label={shareCopy.copyQuickLink}
@@ -457,7 +459,7 @@ export function InteractiveHubView() {
             <SelectDropdown
               testId="interactive-project"
               variant="outline"
-              size="sm"
+              size="md"
               ariaLabel={hub.selectProject}
               placeholder={hub.noProjects}
               disabled={busy || !projects.length}
@@ -469,7 +471,7 @@ export function InteractiveHubView() {
             <SelectDropdown
               testId="interactive-canvas"
               variant="outline"
-              size="sm"
+              size="md"
               ariaLabel={hub.projectCanvas}
               placeholder={hub.noCanvases}
               disabled={busy || !canvas}

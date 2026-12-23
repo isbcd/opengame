@@ -443,7 +443,7 @@ export function InteractiveShareModal({
                           onFocus={event => event.currentTarget.select()}
                         />
                         <Button
-                          size="sm"
+                          size="md"
                           variant="primary"
                           icon={copied ? <RiCheckLine size={14} /> : <RiFileCopyLine size={14} />}
                           data-testid="interactive-share-copy"

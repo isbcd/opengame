@@ -911,7 +911,7 @@ export function TemplateDetailModal({
                         <IconButton
                           type="button"
                           variant="secondary"
-                          size="lg"
+                          size="md"
                           aria-label={copiedPrompt ? (zh ? '已复制提示词' : 'Prompt copied') : (zh ? '复制提示词' : 'Copy Prompt')}
                           title={copiedPrompt ? (zh ? '已复制提示词' : 'Prompt copied') : (zh ? '复制提示词' : 'Copy Prompt')}
                           data-icon-tooltip={copiedPrompt ? (zh ? '已复制提示词' : 'Prompt copied') : (zh ? '复制提示词' : 'Copy Prompt')}
@@ -922,7 +922,7 @@ export function TemplateDetailModal({
 
                       {item.sourceUrl && (
                         <a
-                          className={`${buttonClasses('secondary', iconSizeStyles.lg)} otv-tpl-icon-link`}
+                          className={`${buttonClasses('secondary', iconSizeStyles.md)} otv-tpl-icon-link`}
                           href={item.sourceUrl}
                           target="_blank"
                           rel="noopener noreferrer"

@@ -244,7 +244,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
             <Button
               type="button"
               variant="ghost"
-              size="xs"
+              size="sm"
               className="otv-bar-icon-trigger otv-editor-toggle"
               title={copy.titles[viewMode]}
               aria-label={copy.labels[viewMode]}
@@ -347,7 +347,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
       >
         <PopoverTrigger
           render={
-            <Button type="button" variant="ghost" size="xs" className="otv-bar-zoom-btn otv-editor-toggle">
+            <Button type="button" variant="ghost" size="sm" className="otv-bar-zoom-btn otv-editor-toggle">
               <span>{zoomPercent}%</span>
               <RiArrowDownSLine size={11} className="otv-btn-chevron" aria-hidden="true" />
             </Button>
@@ -452,7 +452,7 @@ export const CanvasBottomBar: React.FC<CanvasBottomBarProps> = ({
           <Button
             type="button"
             variant="secondary"
-            size="xs"
+            size="sm"
             className="otv-bar-run-btn"
             disabled={isWorkflowRunning || Boolean(workflowDisabledReason)}
             icon={
