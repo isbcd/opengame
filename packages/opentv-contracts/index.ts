@@ -300,19 +300,48 @@ export interface TvInternalInteractiveScene {
   role?: 'start' | 'main' | 'branch' | 'converge' | 'ending';
   nextNodeId?: string | null;
   timeoutTargetNodeId?: string | null;
+  media?: {
+    kind?: string;
+    durationMs?: number;
+    assetPath?: string;
+    sourceCanvasId?: string;
+    sourceCanvasNodeId?: string;
+    placeholderConfirmed?: boolean;
+  };
   choiceTrigger?: {
     mode?: string;
+    triggerAtMs?: number;
+    countdownMs?: number;
     timeoutChoiceId?: string;
     timeoutTargetNodeId?: string | null;
+  };
+  branchInteraction?: {
+    mode?: string;
+    actor?: { startX?: number; startY?: number };
+    dropTarget?: { xPct?: number; yPct?: number; radiusPct?: number };
+    zones?: Array<{ choiceId?: string; xPct?: number; yPct?: number; radiusPct?: number }>;
   };
   choices?: TvInternalInteractiveSceneChoice[];
   events?: Array<{
     id?: string;
+    kind?: string;
+    triggerAtMs?: number;
+    endAtMs?: number;
     targetNodeId?: string | null;
     successTargetNodeId?: string | null;
     failTargetNodeId?: string | null;
-    branches?: Array<{ id?: string; targetNodeId: string | null }>;
-    hotspot?: { targetNodeId?: string | null };
+    branches?: Array<{
+      id?: string;
+      targetNodeId: string | null;
+      condition?: { mode?: string; clauses?: unknown[] } | null;
+    }>;
+    hotspot?: {
+      xPct?: number;
+      yPct?: number;
+      widthPct?: number;
+      heightPct?: number;
+      targetNodeId?: string | null;
+    };
     qte?: { successTargetNodeId?: string | null; failTargetNodeId?: string | null };
   }>;
   ending?: { id?: string; title?: string; kind?: string };
@@ -322,6 +351,9 @@ export interface TvInternalInteractiveStoryGraph {
   id: string;
   projectId: string;
   title?: string;
+  revision?: string;
+  sourceCanvasId?: string;
+  updatedAt?: string;
   startNodeId: string;
   nodes: TvInternalInteractiveScene[];
 }
@@ -332,6 +364,13 @@ export interface TvStudioHostSyncMessage {
   theme: 'light' | 'dark';
   locale: 'zh-CN' | 'en';
   workspaceId?: string;
+}
+
+export interface TvStudioRefreshInteractiveMessage {
+  type: 'opentv:refresh-interactive';
+  projectId?: string;
+  storyId?: string;
+  revision?: string;
 }
 
 export interface TvStudioAuthRequiredMessage {

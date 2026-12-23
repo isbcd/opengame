@@ -2,9 +2,11 @@ import { toPublic } from '../../../shared/public-base';
 import { useEffect, useMemo, useRef } from 'react';
 import {
   bindTvHostSync,
-  parseTvStudioCanvasSubPath,
+  parseTvStudioWorkspaceSubPath,
   parseTvSuperAgentLaunchMessage,
   readTvHostTheme,
+  readValidTvInteractiveMode,
+  readValidTvInteractiveStoryId,
   readValidTvWorkspaceId,
   toTvLocale,
   type TvSuperAgentLaunchPayload,
@@ -56,6 +58,7 @@ export function TvStudioPage({
   // Lock initial src so internal iframe navigation never reloads the OpenTV React tree.
   const initialSrc = useMemo(() => {
     const startPath = normalizeTvSubPath(subPath);
+    const [rawPathname, rawSearch = ''] = startPath.split('?');
     const params = new URLSearchParams({
       cloud: '1',
       embed: 'studio',
@@ -63,7 +66,14 @@ export function TvStudioPage({
       locale: toTvLocale(locale),
       ...(activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {}),
     });
-    return toPublic(`/opentv-app${startPath === '/' ? '/' : startPath}?${params.toString()}`);
+    if (rawSearch) {
+      const subParams = new URLSearchParams(rawSearch);
+      const story = readValidTvInteractiveStoryId(subParams.get('story'));
+      const mode = readValidTvInteractiveMode(subParams.get('mode'));
+      if (story) params.set('story', story);
+      if (mode) params.set('mode', mode);
+    }
+    return toPublic(`/opentv-app${rawPathname === '/' ? '/' : rawPathname}?${params.toString()}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, []);
 
@@ -98,7 +108,7 @@ export function TvStudioPage({
     const becameActive = active && !wasActiveRef.current;
     wasActiveRef.current = active;
     if (!active) {
-      if (parseTvStudioCanvasSubPath(lastReportedPathRef.current)) {
+      if (parseTvStudioWorkspaceSubPath(lastReportedPathRef.current)) {
         lastReportedPathRef.current = '/';
         frameRef.current?.contentWindow?.postMessage(
           { type: 'opentv:navigate', path: '/' },

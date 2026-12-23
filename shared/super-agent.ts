@@ -2469,10 +2469,10 @@ export function modeToSuperAgentIntent(mode?: SuperAgentModeId | SuperAgentInten
   }
 }
 
-const TV_CANVAS_ARTIFACT_URL_RE = /^(?:https?:\/\/[^/?#]+)?\/opentv-app\/projects\/[^/?#]+\/canvas\/[^/?#]+/;
+const TV_STUDIO_ARTIFACT_URL_RE = /^(?:https?:\/\/[^/?#]+)?\/opentv-app\/projects\/[^/?#]+\/(?:canvas\/[^/?#]+|interactive(?:\/[^/?#]+)?(?:[?#].*)?$)/;
 
-function isTvCanvasWebArtifact(artifact: Pick<SuperAgentArtifact, 'kind' | 'url'>): boolean {
-  return artifact.kind === 'web' && typeof artifact.url === 'string' && TV_CANVAS_ARTIFACT_URL_RE.test(artifact.url);
+function isTvStudioWebArtifact(artifact: Pick<SuperAgentArtifact, 'kind' | 'url'>): boolean {
+  return artifact.kind === 'web' && typeof artifact.url === 'string' && TV_STUDIO_ARTIFACT_URL_RE.test(artifact.url);
 }
 
 export function artifactToSuperAgentIntent(
@@ -2486,7 +2486,7 @@ export function artifactToSuperAgentIntent(
     case 'asset-video':
       return 'video';
     case 'web':
-      return isTvCanvasWebArtifact(artifact) ? 'tv' : undefined;
+      return isTvStudioWebArtifact(artifact) ? 'tv' : undefined;
     case 'asset-image':
       return 'image';
     case 'asset-audio':
@@ -2667,7 +2667,7 @@ export function hasSuperAgentPrimaryProject(
   if (chat.projectKind === 'game' || chat.projectKind === 'motion' || chat.projectKind === 'design') {
     return true;
   }
-  return (chat.artifacts ?? []).some(a => PRIMARY_PROJECT_ARTIFACT_KINDS.has(a.kind) || isTvCanvasWebArtifact(a));
+  return (chat.artifacts ?? []).some(a => PRIMARY_PROJECT_ARTIFACT_KINDS.has(a.kind) || isTvStudioWebArtifact(a));
 }
 
 const DOWNGRADABLE_STUDIO_PROJECT_INTENTS = new Set<SuperAgentIntent>([

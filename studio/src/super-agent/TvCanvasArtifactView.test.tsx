@@ -184,4 +184,84 @@ describe('TvCanvasArtifactView', () => {
     );
     expect(assignSpy).toHaveBeenCalledWith('/auth/login?returnTo=%2Fchats%2Fchat-42%3Ftab%3Dtv');
   });
+
+  it('mounts TV interactive story URLs and sends in-place opentv:refresh-interactive on revision updates without remounting the iframe', () => {
+    const v1Url = '/opentv-app/projects/proj-ig/interactive/c-1?cloud=1&embed=studio&story=story-1&rev=rev-1';
+    const v2Url = '/opentv-app/projects/proj-ig/interactive/c-1?cloud=1&embed=studio&story=story-1&rev=rev-2';
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const root = createRoot(container);
+
+    act(() => {
+      root.render(
+        <I18nProvider>
+          <TvCanvasArtifactView
+            url={v1Url}
+            title="Midnight Elevator"
+            reloadKey={0}
+            artifact={{
+              id: 'tv-interactive:proj-ig:story-1',
+              kind: 'web',
+              title: 'Midnight Elevator',
+              url: v1Url,
+              revision: 'rev-1',
+              createdAt: 1,
+              updatedAt: 1,
+            }}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const iframeBefore = container.querySelector('iframe')!;
+    expect(iframeBefore.getAttribute('src')).toContain('/opentv-app/projects/proj-ig/interactive/c-1?');
+    expect(iframeBefore.getAttribute('src')).toContain('story=story-1');
+    expect(iframeBefore.getAttribute('src')).toContain('pane=1');
+    expect(iframeBefore.getAttribute('src')).not.toContain('rev=');
+
+    const postMessageSpy = vi.fn();
+    Object.defineProperty(iframeBefore, 'contentWindow', {
+      configurable: true,
+      value: { postMessage: postMessageSpy } as unknown as Window,
+    });
+    act(() => {
+      iframeBefore.dispatchEvent(new Event('load'));
+    });
+
+    act(() => {
+      root.render(
+        <I18nProvider>
+          <TvCanvasArtifactView
+            url={v2Url}
+            title="Midnight Elevator"
+            reloadKey={0}
+            artifact={{
+              id: 'tv-interactive:proj-ig:story-1',
+              kind: 'web',
+              title: 'Midnight Elevator',
+              url: v2Url,
+              revision: 'rev-2',
+              createdAt: 1,
+              updatedAt: 2,
+            }}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const iframeAfter = container.querySelector('iframe')!;
+    expect(iframeAfter).toBe(iframeBefore);
+    expect(postMessageSpy).toHaveBeenCalledWith(
+      {
+        type: 'opentv:refresh-interactive',
+        projectId: 'proj-ig',
+        storyId: 'story-1',
+        revision: 'rev-2',
+      },
+      window.location.origin,
+    );
+
+    act(() => root.unmount());
+    container.remove();
+  });
 });

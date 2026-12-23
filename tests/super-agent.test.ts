@@ -8846,3 +8846,85 @@ test('SuperAgentConversations tracks Shelf revision returned by game-kit acquire
     games.setShelfClient(null);
   }
 }));
+
+test('TV interactive story artifacts re-present on revision advance and match SuperAgentConversations.list(projectId)', () => fixture(async store => {
+  const service = new SuperAgentConversations(store);
+  try {
+    const chat = await service.create({ title: 'Midnight Elevator', intent: 'tv' });
+    const loaded = (await service.get(chat.id))!;
+    const active: any = {
+      chat: loaded,
+      runtimeId: 'pilot',
+      stopped: false,
+      deleted: false,
+      timer: setTimeout(() => {}, 60_000),
+      inFlightTools: new Set(),
+      approvals: new Map(),
+      presentedArtifactIds: new Set<string>(),
+      stage: 'running',
+      turnIndex: 1,
+      isResume: false,
+      timing: new TurnTiming(),
+      turnStartedAt: Date.now(),
+      holdToken: '',
+      writes: Promise.resolve(),
+      done: Promise.resolve(),
+      finish: () => {},
+    };
+    const extractTool = (service as unknown as {
+      extractArtifactFromTool: (a: any, toolName: string, args: Record<string, unknown>, value: unknown, origin: string) => Promise<unknown>;
+    }).extractArtifactFromTool.bind(service);
+
+    try {
+      const v1 = {
+        id: 'tv-interactive:tv-proj-ig:story-1',
+        kind: 'web',
+        title: 'Midnight Elevator',
+        subtitle: 'TV Interactive Story',
+        projectId: 'tv-proj-ig',
+        revision: 'rev-1',
+        url: 'https://example.test/opentv-app/projects/tv-proj-ig/interactive?cloud=1&embed=studio&story=story-1&rev=rev-1',
+        createdAt: 100,
+        updatedAt: 100,
+      };
+      await extractTool(
+        active,
+        'opendesign_present',
+        { target: 'artifact', studio: 'tv', projectId: 'tv-proj-ig', storyId: 'story-1' },
+        { artifact: v1 },
+        'https://example.test',
+      );
+      await active.writes;
+      assert.equal(loaded.artifacts.length, 1);
+      assert.equal(loaded.artifacts[0]?.revision, 'rev-1');
+
+      // Re-presenting with advanced revision must update the stored artifact so Studio triggers in-place refresh
+      const v2 = {
+        ...v1,
+        revision: 'rev-2',
+        url: 'https://example.test/opentv-app/projects/tv-proj-ig/interactive?cloud=1&embed=studio&story=story-1&rev=rev-2',
+        updatedAt: 200,
+      };
+      await extractTool(
+        active,
+        'opendesign_present',
+        { target: 'artifact', studio: 'tv', projectId: 'tv-proj-ig', storyId: 'story-1' },
+        { artifact: v2 },
+        'https://example.test',
+      );
+      await active.writes;
+      assert.equal(loaded.artifacts.length, 1);
+      assert.equal(loaded.artifacts[0]?.revision, 'rev-2');
+      assert.match(loaded.artifacts[0]?.url ?? '', /rev=rev-2/);
+
+      // Persist & verify service.list('tv-proj-ig') finds the conversation linked by the interactive artifact
+      const stored = await service.list('tv-proj-ig');
+      assert.equal(stored.length, 1);
+      assert.equal(stored[0]?.id, chat.id);
+    } finally {
+      clearTimeout(active.timer);
+    }
+  } finally {
+    await service.close();
+  }
+}));

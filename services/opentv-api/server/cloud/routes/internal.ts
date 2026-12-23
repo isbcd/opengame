@@ -2818,6 +2818,9 @@ export function internalSuperAgentRoutes(
       id: row.story_id,
       projectId: row.project_id,
       title: typeof row.draft?.title === 'string' ? row.draft.title : undefined,
+      ...(typeof row.draft?.revision === 'string' && row.draft.revision.trim() ? { revision: row.draft.revision.trim() } : {}),
+      ...(typeof row.draft?.sourceCanvasId === 'string' && row.draft.sourceCanvasId.trim() ? { sourceCanvasId: row.draft.sourceCanvasId.trim() } : {}),
+      ...(typeof row.draft?.updatedAt === 'string' && row.draft.updatedAt.trim() ? { updatedAt: row.draft.updatedAt.trim() } : {}),
       startNodeId: typeof row.draft?.startNodeId === 'string' ? row.draft.startNodeId : '',
       nodes: Array.isArray(row.draft?.nodes) ? (row.draft.nodes as TvInternalInteractiveStoryGraph['nodes']) : [],
     };
@@ -2837,7 +2840,7 @@ export function internalSuperAgentRoutes(
       const { rows } = await db.query<{ story_id: string; project_id: string; draft: Record<string, unknown> }>(
         `SELECT story_id, project_id, draft FROM tv_interactive_stories
          WHERE workspace_id = $1 AND project_id = $2
-         ORDER BY story_id`,
+         ORDER BY draft->>'updatedAt' DESC NULLS LAST, story_id`,
         [workspaceId, projectId],
       );
       return c.json({ stories: rows.map(toStoryGraph) });
