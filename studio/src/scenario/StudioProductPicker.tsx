@@ -4,11 +4,15 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { FieldInput, FieldTextarea } from '../components/ui/FormField';
+import { inferUploadMimeType } from '../hooks/cloudDirectUpload';
 import type { useToast } from '../hooks/useToast';
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { uploadLibraryAsset } from '../motion/assetClient';
+import { AssetUploadError } from '../motion/assetUploadError';
+import { openEntitlementModal, useCloudWebMode } from '../motion/entitlementModalBus';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { sanitizePhotoTitle } from './adsHubOptions';
 import { MAX_PRODUCT_IMAGES, type StudioProduct, type StudioProductImage } from './productLibrary';
 import {
@@ -74,14 +78,19 @@ export function StudioProductDialog({
   toast,
 }: StudioProductDialogProps) {
   const { t } = useI18n();
+  const cloudWeb = useCloudWebMode();
+  const knownCloudGuest = useIsKnownCloudGuest();
   const [products, setProducts] = useState<StudioProduct[]>(currentStudioProducts);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadError, setUploadError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const draftKeyRef = useRef<string | null>(null);
+  draftKeyRef.current = draft?.key ?? null;
   const epoch = getPrivateStorageEpoch();
   const openedDirectlyIntoForm = initialMode === 'add' || (initialMode === 'edit' && Boolean(editingProduct));
 
@@ -101,6 +110,7 @@ export function StudioProductDialog({
       // fail-open: English product labels remain legible if the optional locale chunk fails to load.
     });
     setProducts(currentStudioProducts());
+    setUploadError(null);
     if (initialMode === 'edit' && editingProduct) {
       setDraft(draftFromProduct(editingProduct));
     } else if (initialMode === 'add') {
@@ -116,23 +126,50 @@ export function StudioProductDialog({
       .finally(() => { if (isCurrentPrivateStorageEpoch(opened)) setLoading(false); });
   }, [open, initialMode, editingProduct]);
 
+  const requireSignInForUpload = () => {
+    if (!cloudWeb || !knownCloudGuest) return false;
+    onOpenChange(false);
+    openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
+    return true;
+  };
+
+  const triggerPhotoPicker = () => {
+    if (requireSignInForUpload()) return;
+    fileInput.current?.click();
+  };
+
   const addImages = async (files: File[]) => {
-    const images = files.filter(file => file.type.startsWith('image/'));
+    if (requireSignInForUpload()) return;
+    const images = files.filter(file => file.type.startsWith('image/') || inferUploadMimeType(file).startsWith('image/'));
     if (!images.length || !draft) return;
     const draftKey = draft.key;
+    const startEpoch = getPrivateStorageEpoch();
     const room = MAX_PRODUCT_IMAGES - draft.images.length;
+    setUploadError(null);
     if (images.length > room) toast.showToast(t('Up to {count} product photos', { count: MAX_PRODUCT_IMAGES }), 'error', 'feedback');
     setUploading(true);
     try {
       const added: StudioProductImage[] = [];
+      let failedMessage: string | null = null;
       for (const file of images.slice(0, Math.max(0, room))) {
+        if (!isCurrentPrivateStorageEpoch(startEpoch) || draftKeyRef.current !== draftKey) break;
         try {
           const asset = await uploadLibraryAsset(file);
+          if (!isCurrentPrivateStorageEpoch(startEpoch) || draftKeyRef.current !== draftKey) break;
           added.push({ assetId: asset.id, versionId: asset.currentVersionId, name: asset.name || file.name });
-        } catch {
-          toast.showToast(t('Could not upload {name}', { name: file.name }), 'error', 'feedback');
+        } catch (error) {
+          if (!isCurrentPrivateStorageEpoch(startEpoch)) return;
+          if (cloudWeb && error instanceof AssetUploadError && error.reason === 'unauthorized') {
+            onOpenChange(false);
+            openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' });
+            return;
+          }
+          failedMessage = t('Could not upload {name}', { name: file.name });
+          toast.showToast(failedMessage, 'error', 'feedback');
         }
       }
+      if (!isCurrentPrivateStorageEpoch(startEpoch)) return;
+      if (failedMessage && !added.length) setUploadError(failedMessage);
       // Photos land only in the draft that started the upload, never in one opened after cancelling it.
       setDraft(current => {
         if (!current || current.key !== draftKey) return current;
@@ -147,7 +184,7 @@ export function StudioProductDialog({
         };
       });
     } finally {
-      setUploading(false);
+      if (isCurrentPrivateStorageEpoch(startEpoch)) setUploading(false);
     }
   };
 
@@ -186,9 +223,11 @@ export function StudioProductDialog({
   };
 
   const save = async () => {
-    if (!draft || saving || !isCurrentPrivateStorageEpoch(epoch)) return;
+    const saveEpoch = getPrivateStorageEpoch();
+    if (!draft || saving || !isCurrentPrivateStorageEpoch(saveEpoch)) return;
     if (!draft.images.length) { toast.showToast(t('Add at least one product photo'), 'error', 'feedback'); return; }
     if (!draft.name.trim()) { toast.showToast(t('Fill in {field} first', { field: t('Product name') }), 'error', 'feedback'); return; }
+    const saveDraftKey = draft.key;
     const isEditing = Boolean(draft.id);
     const product: StudioProduct = {
       id: draft.id ?? crypto.randomUUID(),
@@ -201,17 +240,19 @@ export function StudioProductDialog({
     setSaving(true);
     try {
       const list = isEditing ? await updateStudioProduct(product) : await saveStudioProduct(product);
-      if (!isCurrentPrivateStorageEpoch(epoch)) return;
+      if (!isCurrentPrivateStorageEpoch(saveEpoch)) return;
       setProducts(list);
     } catch (error) {
+      if (!isCurrentPrivateStorageEpoch(saveEpoch)) return;
       console.warn('[products] Could not save the product', error);
       toast.showToast(t('Could not save the product. Please try again.'), 'error', 'feedback');
       return;
     } finally {
-      setSaving(false);
+      if (isCurrentPrivateStorageEpoch(saveEpoch)) setSaving(false);
     }
     toast.showToast(t(isEditing ? 'Product updated' : 'Product saved to My products'), 'info', 'feedback');
     onSaved?.(product);
+    if (draftKeyRef.current !== saveDraftKey) return;
     if (isEditing && !openedDirectlyIntoForm) {
       setDraft(null);
       if (selected?.id === product.id) onSelect?.(product);
@@ -264,7 +305,7 @@ export function StudioProductDialog({
                   data-dragging={dragging ? 'true' : undefined}
                   data-has-image={cover ? 'true' : undefined}
                   disabled={uploading}
-                  onClick={() => fileInput.current?.click()}
+                  onClick={triggerPhotoPicker}
                   onDragOver={event => { event.preventDefault(); setDragging(true); }}
                   onDragLeave={() => setDragging(false)}
                   onDrop={onDrop}
@@ -298,12 +339,15 @@ export function StudioProductDialog({
                         className="om-studio-product-strip-add"
                         aria-label={t('Upload product photos')}
                         disabled={uploading}
-                        onClick={() => fileInput.current?.click()}
+                        onClick={triggerPhotoPicker}
                       >
                         <RemixIcon name="add-line" size={16} />
                       </Button>
                     )}
                   </div>
+                )}
+                {uploadError && (
+                  <p className="om-studio-product-upload-error" role="alert">{uploadError}</p>
                 )}
                 <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={onFiles} />
               </div>

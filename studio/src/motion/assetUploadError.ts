@@ -1,4 +1,4 @@
-export type AssetUploadReason = 'size' | 'unreadable' | 'unsupported';
+export type AssetUploadReason = 'size' | 'unreadable' | 'unsupported' | 'unauthorized';
 
 /** Only explicit pre-commit refusals establish that an upload was not saved. */
 export class AssetUploadError extends Error {
@@ -18,12 +18,14 @@ const mediaTicketFailures = new Map<string, AssetUploadReason>([
 ]);
 
 export function uploadPollError(status: number, data: { error?: string; applied?: boolean }) {
+  if (status === 401) return new AssetUploadError('unknown', 'unauthorized');
   const reason = status === 400 && data.applied === false && data.error
     ? mediaTicketFailures.get(data.error) : undefined;
   return reason ? new AssetUploadError('rejected', reason) : new AssetUploadError('unknown');
 }
 
 export function uploadResponseError(status: number, data?: { error?: unknown; applied?: unknown }) {
+  if (status === 401) return new AssetUploadError('rejected', 'unauthorized');
   const message = typeof data?.error === 'string' ? data.error : '';
   const reason = status === 400 ? mediaTicketFailures.get(message) : undefined;
   if (reason) return new AssetUploadError('rejected', reason);

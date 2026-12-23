@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type RefObject } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { Button } from 'open-design-ui/button';
 import {
   findScenario,
@@ -7,9 +7,8 @@ import {
   type ScenarioId,
 } from '../../../shared/scenarios';
 import type { ScenarioRun } from '../../../shared/scenario-runs';
-import { assetMediaUrl } from '../../../shared/asset-library';
 import { buildSuperAgentHandoff, type SuperAgentHandoffPayload } from '../../../shared/capability-hub';
-import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import type { SuperAgentContextTag } from '../../../shared/super-agent';
 import type { TechniqueStudio } from '../../../shared/studio-catalog';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { preloadSuperAgentHandoffTargets } from '../motion/superAgentHandoff';
@@ -21,8 +20,7 @@ import { useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntim
 import { ensureActiveLocaleNamespaces, useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { AssetDraft } from '../motion/AssetComposer';
-import { uploadLibraryAsset } from '../motion/assetClient';
-import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import {
   creativeStudios,
   mediaEditorDestination,
@@ -41,7 +39,6 @@ import {
 import {
   setAdsStudioSeed,
   writeSavedOutputsPanelPref,
-  type UploadedSeedReference,
 } from './adsStudioSeed';
 import {
   AdsTemplateCollection,
@@ -50,11 +47,10 @@ import {
 import { AdsTemplateRecreateDialog, type AdsTemplateDraft, type RecreateSinglePayload } from './AdsTemplateRecreateDialog';
 import { reportAdsClick, reportAdsHubPageView } from './adsTracking';
 import { curatedAdArtwork, type CuratedAdTemplate } from './curatedAdTemplates';
-import type { StudioProduct } from './productLibrary';
-import { consumePendingAdsProductSelection, saveStudioProduct } from './productStore';
 import { scenarioClient } from './scenarioClient';
 import type { StudioSceneId } from './scenarioStudios';
 import { StudioProductDialog } from './StudioProductPicker';
+import { buildHeroProductAttachments, resolveHeroProductImages, useAdsHubProduct } from './useAdsHubProduct';
 import '../../../packages/design-system/studio/discovery.css';
 import '../motion/sceneDiscovery.css';
 import '../design/design.css';
@@ -184,173 +180,31 @@ export function ScenarioHub({
     }
   }, []);
   const [heroSubmitting, setHeroSubmitting] = useState(false);
-  const [heroDragOver, setHeroDragOver] = useState(false);
-  const [productDialogOpen, setProductDialogOpen] = useState(false);
-  const [selectedProduct, setSelectedProduct] = useState<StudioProduct | null>(null);
-  const [heroPhoto, setHeroPhoto] = useState<{
-    previewUrl: string;
-    uploaded: UploadedSeedReference | null;
-    uploading: boolean;
-    name: string;
-  } | null>(null);
   const heroInputRef = useRef<HTMLTextAreaElement>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => () => { mountedRef.current = false; }, []);
+  const {
+    heroDragOver,
+    productDialogOpen,
+    setProductDialogOpen,
+    selectedProduct,
+    heroPhoto,
+    handleSelectProduct,
+    clearSelectedProduct,
+    handleHeroPaste,
+    handleHeroDragOver,
+    handleHeroDragLeave,
+    handleHeroDrop,
+  } = useAdsHubProduct({ active, heroUrl, toast });
 
   const activeHeroChannel = HERO_CHANNEL_OPTIONS[heroChannelIdx] ?? HERO_CHANNEL_OPTIONS[0];
   const activeHeroStyle = HERO_STYLE_OPTIONS[heroStyleIdx] ?? HERO_STYLE_OPTIONS[0];
-
-  const handleSelectProduct = useCallback((product: StudioProduct) => {
-    setSelectedProduct(product);
-    const cover = product.images[0];
-    setHeroPhoto(prev => {
-      if (prev?.previewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(prev.previewUrl);
-      }
-      if (!cover) return null;
-      return {
-        previewUrl: assetMediaUrl(cover.assetId, cover.versionId),
-        uploaded: {
-          reference: { assetId: cover.assetId, versionId: cover.versionId },
-          name: product.name || cover.name,
-        },
-        uploading: false,
-        name: product.name || cover.name,
-      };
-    });
-  }, []);
-
-  const clearSelectedProduct = useCallback(() => {
-    setSelectedProduct(null);
-    setHeroPhoto(null);
-  }, []);
-
-  useEffect(() => subscribePrivateStorageInvalidation(() => {
-    setProductDialogOpen(false);
-    setSelectedProduct(null);
-    setHeroPhoto(null);
-  }), []);
-
-  useEffect(() => {
-    if (!active) return;
-    const queued = consumePendingAdsProductSelection();
-    if (queued) handleSelectProduct(queued);
-  }, [active, handleSelectProduct]);
-
-  useEffect(() => {
-    return () => {
-      if (heroPhoto?.previewUrl.startsWith('blob:')) {
-        URL.revokeObjectURL(heroPhoto.previewUrl);
-      }
-    };
-  }, [heroPhoto?.previewUrl]);
 
   useEffect(() => {
     if (category === 'campaign') setScene('ecommerce');
     else if (category === 'role') setScene('social');
     else if (category === null && !draft) setScene('all');
   }, [category, draft]);
-
-  const uploadHeroPhotoFile = async (file: File) => {
-    if (!file.type.startsWith('image/')) {
-      toast.showToast(
-        t('Please drop or paste an image file (JPG, PNG, WebP)'),
-        'error',
-        'feedback',
-      );
-      return;
-    }
-    if (heroPhoto?.previewUrl.startsWith('blob:')) {
-      URL.revokeObjectURL(heroPhoto.previewUrl);
-    }
-    const displayName = file.name?.trim() || t('pasted-product.png');
-    const previewUrl = URL.createObjectURL(file);
-    const uploadEpoch = getPrivateStorageEpoch();
-    setSelectedProduct(null);
-    setHeroPhoto({ previewUrl, uploaded: null, uploading: true, name: displayName });
-    try {
-      const asset = await uploadLibraryAsset(file);
-      if (!isCurrentPrivateStorageEpoch(uploadEpoch)) return;
-      const uploadedRef: UploadedSeedReference = {
-        reference: { assetId: asset.id, versionId: asset.currentVersionId },
-        name: asset.name || displayName,
-      };
-      const baseTitle = sanitizePhotoTitle(asset.name || displayName)
-        || (asset.name || displayName).replace(/\.[^.]+$/, '').trim()
-        || t('Untitled product');
-      const trimmedInput = heroUrl.trim();
-      const inputUrlMatch = trimmedInput.match(/https?:\/\/\S+|www\.\S+/i);
-      const inputUrl = inputUrlMatch ? inputUrlMatch[0] : '';
-      const inputDesc = inputUrl
-        ? trimmedInput.replace(inputUrl, '').replace(/^[\s·—-]+/, '').trim()
-        : trimmedInput;
-      const savedProduct: StudioProduct = {
-        id: crypto.randomUUID(),
-        name: baseTitle.slice(0, 120),
-        url: inputUrl.slice(0, 500),
-        description: inputDesc.slice(0, 1200),
-        images: [{ assetId: asset.id, versionId: asset.currentVersionId, name: asset.name || displayName }],
-        createdAt: Date.now(),
-      };
-      let persistedProduct: StudioProduct | null = null;
-      try {
-        await saveStudioProduct(savedProduct);
-        if (isCurrentPrivateStorageEpoch(uploadEpoch)) {
-          persistedProduct = savedProduct;
-        }
-      } catch (err) {
-        // Fail-open: keep the uploaded reference usable for this run even if product library persistence fails.
-        console.warn('[marketing-studio] Could not persist uploaded product to My products', err);
-      }
-      if (!isCurrentPrivateStorageEpoch(uploadEpoch)) return;
-      setHeroPhoto(prev => {
-        if (!prev || prev.previewUrl !== previewUrl) return prev;
-        if (persistedProduct) {
-          setSelectedProduct(persistedProduct);
-          toast.showToast(t('Product saved to My products'), 'info', 'feedback');
-        }
-        return {
-          ...prev,
-          uploading: false,
-          name: persistedProduct?.name ?? uploadedRef.name,
-          uploaded: uploadedRef,
-        };
-      });
-    } catch {
-      setHeroPhoto(prev => (prev && prev.previewUrl === previewUrl ? null : prev));
-      toast.showToast(t('Could not upload {name}', { name: displayName }), 'error', 'feedback');
-    }
-  };
-
-  const handleHeroPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = Array.from(event.clipboardData?.items ?? []);
-    const imageItem = items.find(item => item.kind === 'file' && item.type.startsWith('image/'));
-    const pastedFile = imageItem?.getAsFile()
-      ?? Array.from(event.clipboardData?.files ?? []).find(file => file.type.startsWith('image/'));
-    if (!pastedFile) return;
-    event.preventDefault();
-    void uploadHeroPhotoFile(pastedFile);
-  };
-
-  const handleHeroDragOver = (event: DragEvent<HTMLDivElement>) => {
-    if (!Array.from(event.dataTransfer?.types ?? []).includes('Files')) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = 'copy';
-    if (!heroDragOver) setHeroDragOver(true);
-  };
-
-  const handleHeroDragLeave = (event: DragEvent<HTMLDivElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
-      setHeroDragOver(false);
-    }
-  };
-
-  const handleHeroDrop = (event: DragEvent<HTMLDivElement>) => {
-    setHeroDragOver(false);
-    const file = Array.from(event.dataTransfer?.files ?? []).find(item => item.type.startsWith('image/'))
-      ?? event.dataTransfer?.files?.[0];
-    if (!file) return;
-    event.preventDefault();
-    void uploadHeroPhotoFile(file);
-  };
 
   const handleHeroStart = async (overrideBrief?: string) => {
     if (heroSubmitting) return;
@@ -363,14 +217,7 @@ export function ScenarioHub({
       return;
     }
     const raw = overrideBrief ?? heroUrl;
-    const productImages: UploadedSeedReference[] = selectedProduct?.images.length
-      ? selectedProduct.images.map(image => ({
-          reference: { assetId: image.assetId, versionId: image.versionId },
-          name: image.name || selectedProduct.name,
-        }))
-      : heroPhoto?.uploaded
-        ? [heroPhoto.uploaded]
-        : [];
+    const productImages = resolveHeroProductImages(selectedProduct, heroPhoto);
     const hasPhoto = productImages.length > 0;
     const hasProductContext = Boolean(selectedProduct || hasPhoto);
     if (overrideBrief === undefined && raw.trim().length === 0 && !hasProductContext) {
@@ -400,6 +247,8 @@ export function ScenarioHub({
     });
 
     if (chrome?.openInSuperAgent) {
+      const submitEpoch = getPrivateStorageEpoch();
+      const stillCurrent = () => mountedRef.current && isCurrentPrivateStorageEpoch(submitEpoch);
       setHeroSubmitting(true);
       chrome.preloadSurface?.('agent');
       preloadSuperAgentHandoffTargets();
@@ -423,12 +272,15 @@ export function ScenarioHub({
         let ensuredRun: ScenarioRun | null = null;
         if (workflowsEnabled && !cloudGuest && scenarioDef) {
           try {
+            const productDesc = selectedProduct?.description?.trim();
+            const briefIdea = productDesc && effectiveIdea && effectiveIdea !== productDesc
+              ? `${effectiveIdea}\n${productDesc}`
+              : (effectiveIdea || visiblePrompt);
             const briefPayload: Record<string, string | string[]> = {
-              idea: effectiveIdea || visiblePrompt,
+              idea: briefIdea,
               aspect: activeHeroChannel.aspect,
               language: locale,
               ...(selectedProduct?.name ? { productName: selectedProduct.name } : {}),
-              ...(selectedProduct?.description ? { productDescription: selectedProduct.description } : {}),
               ...(urlPart ? { pageUrl: urlPart } : {}),
               ...(activeHeroStyle.id !== 'auto'
                 ? { visualStyle: `${activeStyleLabel} — ${activeStyleSub}` }
@@ -441,8 +293,10 @@ export function ScenarioHub({
               brief: briefPayload,
               locale,
             });
+            if (!stillCurrent()) return;
             ensuredRun = created.run;
           } catch (err) {
+            if (!stillCurrent() || (err instanceof DOMException && err.name === 'AbortError')) return;
             console.warn('[marketing-studio] scenarioClient.create failed; launching Super Agent without bound run', err);
             ensuredRun = null;
           }
@@ -464,8 +318,10 @@ export function ScenarioHub({
                   source: 'upload' as const,
                 })),
               });
+              if (!stillCurrent()) return;
               ensuredRun = added.run;
             } catch (err) {
+              if (!stillCurrent() || (err instanceof DOMException && err.name === 'AbortError')) return;
               console.warn('[marketing-studio] scenarioClient.addPool failed; keeping created run', err);
             }
           }
@@ -480,26 +336,22 @@ export function ScenarioHub({
                 stepId,
                 status: 'skipped',
               });
+              if (!stillCurrent()) return;
               ensuredRun = updated.run;
             } catch (err) {
+              if (!stillCurrent() || (err instanceof DOMException && err.name === 'AbortError')) return;
               console.warn(`[marketing-studio] scenarioClient.updateStep(${stepId}) failed; keeping created run`, err);
             }
           }
 
+          if (!stillCurrent()) return;
           if (ensuredRun) {
             writeSavedOutputsPanelPref(ensuredRun.id, true);
           }
         }
+        if (!stillCurrent()) return;
 
-        const extraAttachments: SuperAgentResourceAttachment[] = productImages.map(item => ({
-          id: item.reference.assetId,
-          kind: 'asset',
-          title: item.name,
-          subtitle: t('Product reference'),
-          modality: 'image',
-          versionId: item.reference.versionId,
-          previewUrl: assetMediaUrl(item.reference.assetId, item.reference.versionId),
-        }));
+        const extraAttachments = buildHeroProductAttachments(selectedProduct, productImages, t('Product reference'));
 
         const styleRefTitle = heroStyleTemplate ? t(heroStyleTemplate.titleEn) : null;
         const styleRefPrompt = heroStyleTemplate

@@ -1,42 +1,27 @@
-import './assets.css';
+import './productAssets.css';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { findTechniqueStudio } from '../../../shared/studio-catalog';
 import { Tooltip } from '../components/ui/Tooltip';
-import {
-  ASSET_WORKSPACE_NARROW_MAX_WIDTH,
-  contentInlineSize,
-  resolveAssetGridLayout,
-} from '../hooks/useVirtualGridRows';
+import type { useToast } from '../hooks/useToast';
+import { useAssetRowColumns } from '../hooks/useVirtualGridRows';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import type { StudioProduct } from '../scenario/productLibrary';
 import {
   currentStudioProducts,
+  deleteStudioProduct,
   refreshStudioProducts,
   setPendingAdsProductSelection,
   subscribeStudioProducts,
 } from '../scenario/productStore';
+import { StudioProductDialog } from '../scenario/StudioProductPicker';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from './swrCache';
 import { workspacePageHref } from './workspacePageRouting';
-
-function estimateProductRowColumns(): number {
-  if (typeof window === 'undefined') return 4;
-  const sidebarWidth = window.innerWidth >= 768 ? 232 : 0;
-  const workspaceWidth = Math.max(0, window.innerWidth - sidebarWidth);
-  const galleryPadding = workspaceWidth <= ASSET_WORKSPACE_NARROW_MAX_WIDTH ? 32 : 48;
-  const galleryWidth = Math.max(1, workspaceWidth - galleryPadding);
-  return resolveAssetGridLayout({
-    galleryWidth,
-    workspaceWidth,
-    inAssetsMain: true,
-    compact: false,
-  }).columns;
-}
 
 export type MyProducts = {
   products: StudioProduct[];
@@ -49,7 +34,7 @@ export type MyProducts = {
  * Saved products from Marketing Studio and scenario workflows, surfaced in Workspace Assets
  * so users can inspect, manage, and reuse them across campaigns.
  */
-export function useMyProducts(active: boolean): MyProducts {
+function useMyProducts(active: boolean): MyProducts {
   const [products, setProducts] = useState<StudioProduct[]>(currentStudioProducts);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
@@ -328,34 +313,8 @@ export function ProductAssetsRow({
 }) {
   const { t } = useI18n();
   const row = useRef<HTMLDivElement>(null);
-  const [columns, setColumns] = useState(estimateProductRowColumns);
   const visible = data.products.length > 0;
-
-  useLayoutEffect(() => {
-    const element = row.current;
-    if (!element) return;
-    const main = element.closest<HTMLElement>('.om-assets-main');
-    const workspace = element.closest<HTMLElement>('.om-assets-host');
-    const measure = () => {
-      const mainWidth = main ? contentInlineSize(main) : 0;
-      const galleryWidth = mainWidth > 0 ? mainWidth : Math.round(element.clientWidth);
-      const workspaceWidth = workspace ? contentInlineSize(workspace) : 0;
-      if (galleryWidth <= 0 && workspaceWidth <= 0) return;
-      const next = resolveAssetGridLayout({
-        galleryWidth,
-        workspaceWidth,
-        inAssetsMain: Boolean(main) || galleryWidth > 0,
-        compact: false,
-      }).columns;
-      setColumns(prev => (prev === next ? prev : next));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    if (main && main !== element) observer.observe(main);
-    if (workspace && workspace !== element && workspace !== main) observer.observe(workspace);
-    return () => observer.disconnect();
-  }, [visible]);
+  const columns = useAssetRowColumns(row, visible);
 
   if (!visible) return null;
 
@@ -381,5 +340,69 @@ export function ProductAssetsRow({
         ))}
       </div>
     </section>
+  );
+}
+
+export type ProductAssetsController = {
+  data: MyProducts;
+  deletingId: string | null;
+  dialog: { mode: 'add' | 'edit'; product?: StudioProduct } | null;
+  openAdd: () => void;
+  openEdit: (product: StudioProduct) => void;
+  closeDialog: () => void;
+  remove: (product: StudioProduct) => void;
+  useInAds: (product: StudioProduct) => void;
+};
+
+/** Manages Workspace Assets product listing, add/edit modal state, and deletion feedback. */
+export function useProductAssetsController(
+  active: boolean,
+  toast: Pick<ReturnType<typeof useToast>, 'showToast'>,
+): ProductAssetsController {
+  const { t } = useI18n();
+  const data = useMyProducts(active);
+  const [dialog, setDialog] = useState<{ mode: 'add' | 'edit'; product?: StudioProduct } | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+
+  const remove = useCallback((product: StudioProduct) => {
+    if (deletingId) return;
+    setDeletingId(product.id);
+    void deleteStudioProduct(product.id)
+      .then(() => toast.showToast(t('Product deleted'), 'info', 'feedback'))
+      .catch(() => toast.showToast(t('Could not delete the product. Please try again.'), 'error', 'feedback'))
+      .finally(() => setDeletingId(null));
+  }, [deletingId, t, toast]);
+
+  return {
+    data,
+    deletingId,
+    dialog,
+    openAdd: useCallback(() => setDialog({ mode: 'add' }), []),
+    openEdit: useCallback((product: StudioProduct) => setDialog({ mode: 'edit', product }), []),
+    closeDialog: useCallback(() => setDialog(null), []),
+    remove,
+    useInAds: openMarketingStudioWithProduct,
+  };
+}
+
+/** Dialog shell bound to `useProductAssetsController` for adding/editing saved products in Workspace Assets. */
+export function ProductAssetsDialog({
+  controller,
+  onSaved,
+  toast,
+}: {
+  controller: ProductAssetsController;
+  onSaved: () => void;
+  toast: Pick<ReturnType<typeof useToast>, 'showToast'>;
+}) {
+  return (
+    <StudioProductDialog
+      open={Boolean(controller.dialog)}
+      onOpenChange={open => { if (!open) controller.closeDialog(); }}
+      initialMode={controller.dialog?.mode ?? 'add'}
+      editingProduct={controller.dialog?.product ?? null}
+      onSaved={() => { onSaved(); }}
+      toast={toast}
+    />
   );
 }

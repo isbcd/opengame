@@ -3,7 +3,7 @@
   position: fixed;
   top: calc(50% + var(--om-desktop-safe-top, 0px) / 2);
   left: 50%;
-  z-index: 60;
+  z-index: 221;
   display: flex;
   flex-direction: column;
   gap: var(--motion-space-12);
@@ -136,12 +136,21 @@
   align-items: center;
   gap: var(--motion-space-4);
   opacity: 0;
+  pointer-events: none;
   transition: opacity var(--motion-duration-fast, 140ms) var(--motion-ease-out, ease-out);
 }
 
 .om-studio-product-card-shell:hover .om-studio-product-card-actions,
 .om-studio-product-card-shell:focus-within .om-studio-product-card-actions {
   opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .om-studio-product-card-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 
 .om-studio-product-card-action {
@@ -284,9 +293,37 @@
 
 .om-studio-product-fields label {
   display: grid;
-  gap: var(--motion-space-4);
+  gap: var(--motion-space-6);
   color: var(--motion-muted);
   font-size: var(--motion-text-xs);
+}
+
+.om-studio-product-fields input[data-form-control],
+.om-studio-product-fields textarea[data-form-control] {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: var(--motion-radius-md);
+  font: inherit;
+  font-size: var(--motion-text-sm);
+}
+
+.om-studio-product-fields input[data-form-control] {
+  min-height: 38px;
+  padding: var(--motion-space-8) var(--motion-space-12);
+}
+
+.om-studio-product-fields textarea[data-form-control] {
+  min-height: 112px;
+  padding: var(--motion-space-10) var(--motion-space-12);
+  line-height: var(--motion-leading-body);
+  resize: none;
+}
+
+.om-studio-product-upload-error {
+  margin: 0;
+  color: var(--motion-danger);
+  font-size: var(--motion-text-xs);
+  line-height: var(--motion-leading-body);
 }
 
 .om-studio-product-actions {

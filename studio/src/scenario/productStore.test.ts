@@ -215,10 +215,15 @@ describe('My products storage', () => {
     unsubscribe();
   });
 
-  it('queues and consumes a single pending Marketing Studio product selection', () => {
+  it('queues and consumes a single pending Marketing Studio product selection and drops it across account changes', () => {
     const item = product('queued-1', 5);
     setPendingAdsProductSelection(item);
     expect(consumePendingAdsProductSelection()?.id).toBe('queued-1');
+    expect(consumePendingAdsProductSelection()).toBeNull();
+
+    setPrivateSwrIdentity({ userId: 'user-a', workspaceId: 'workspace-a' });
+    setPendingAdsProductSelection(item);
+    setPrivateSwrIdentity({ userId: 'user-b', workspaceId: 'workspace-b' });
     expect(consumePendingAdsProductSelection()).toBeNull();
   });
 });

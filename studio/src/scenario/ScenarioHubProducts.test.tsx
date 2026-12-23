@@ -157,16 +157,20 @@ describe('ScenarioHub product asset library integration', () => {
     expect(container.querySelector('[data-product-chip]')?.textContent).toContain('Allbirds Runner');
     expect(container.querySelector('[data-product-chip]')?.textContent).toContain('2 photos');
 
-    // Submitting passes all saved product photos and metadata to Super Agent.
+    // Submitting passes structured product context (all photos + URL + selling points) to Super Agent.
     const submitBtn = container.querySelector<HTMLButtonElement>('.om-sume-submit-btn')!;
     await act(async () => { submitBtn.click(); });
     await flush();
 
     expect(openInSuperAgent).toHaveBeenCalledTimes(1);
     const payload = openInSuperAgent.mock.calls[0][0] as SuperAgentHandoffPayload;
-    const assetAttachments = (payload.attachments ?? []).filter(item => item.kind === 'asset');
-    expect(assetAttachments).toHaveLength(2);
-    expect(assetAttachments.map(item => item.id)).toEqual(['prod-existing-img-1', 'prod-existing-img-2']);
+    const productAttachments = (payload.attachments ?? []).filter(item => item.kind === 'product');
+    expect(productAttachments).toHaveLength(1);
+    expect(productAttachments[0].id).toBe('prod-existing');
+    expect(productAttachments[0].title).toBe('Allbirds Runner');
+    expect(productAttachments[0].productUrl).toBe('https://example.com/product');
+    expect(productAttachments[0].productDescription).toBe('Lightweight merino wool sneaker');
+    expect(productAttachments[0].productImages?.map(item => item.assetId)).toEqual(['prod-existing-img-1', 'prod-existing-img-2']);
     expect(payload.hiddenInstructions).toContain('Allbirds Runner');
     expect(payload.hiddenInstructions).toContain('https://example.com/product');
   });
