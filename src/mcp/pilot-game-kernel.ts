@@ -290,13 +290,13 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_file_write',
-    'Write UTF-8 source files into a workspace Motion project (studio defaults to "motion"). Always pass projectId, requestId, expectedRevision, and expectedVersionId concurrency locks, and keep each write concise (<=12 KB). Edit Game and HTML files directly under /workspace/projects/ instead.',
+    'Write UTF-8 source files into a workspace Motion project (studio defaults to "motion"). Always pass projectId, expectedRevision, and expectedVersionId (optional requestId is auto-synthesized if omitted), and keep each write concise (<=12 KB). Edit Game and HTML files directly under /workspace/projects/ instead.',
     ['requestId', 'expectedRevision', 'expectedVersionId', 'files', 'summary', 'params'],
     { action: ['write'] },
     {
       studios: ['motion'],
       projectIdRequired: true,
-      requiredExtra: ['studio_optional', 'requestId', 'expectedRevision', 'expectedVersionId'],
+      requiredExtra: ['studio_optional', 'expectedRevision', 'expectedVersionId'],
     },
   ),
   buildScopedKernelTool(
