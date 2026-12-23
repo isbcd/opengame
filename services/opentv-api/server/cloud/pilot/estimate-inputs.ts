@@ -1,6 +1,5 @@
 import type { TvCanvasGraphDocument, TvCanvasGraphNode } from '../../../../../packages/opentv-contracts/index.ts';
-import { InvalidGraph, planSteps } from '../workers/gen/plan.ts';
-import { mediaReferences } from '../workers/gen/references.ts';
+import { InvalidGraph, planSteps, quoteReferences, videoPlanDigest, videoPlanKey } from '../workers/gen/plan.ts';
 import { normalizeCloudMediaModel, type CloudCatalogModelEntry } from './media.ts';
 import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
 import { hasMediaModels } from '../auth/sessionCoalesce.ts';
@@ -20,22 +19,33 @@ export async function estimateInputs(
   graph: TvCanvasGraphDocument,
   planned = new Set<string>(),
   catalog: readonly CloudCatalogModelEntry[] = [],
+  bindings?: Map<string, string>,
+  confirmed?: Record<string, string>,
 ) {
   const nodeType = String(node.type ?? node.data.nodeType ?? '').trim().toLowerCase();
   const data: Record<string, unknown> = { ...node.data, nodeType, inputImages: 0, inputVideoSeconds: 0, hasVideoInput: false };
   if (nodeType !== 'video' && nodeType !== 'image') return data;
-  const [step] = planSteps(graph as Parameters<typeof planSteps>[0], node.id, catalog);
+  const [step] = planSteps(graph as Parameters<typeof planSteps>[0], node.id, catalog, confirmed, true);
   const body = JSON.parse(step.body);
   if (nodeType === 'video') {
     data.resolution = body.resolution;
+    data.durationSec = body.duration;
+    data.aspectRatio = body.ratio;
+    data.generateAudio = body.generate_audio;
   } else {
     data.resolution = body.output.resolution;
     data.aspectRatio = body.output.aspect_ratio;
   }
   const nodes = new Map(graph.nodes.map(n => [n.id, n.data]));
-  const { assets, missing } = mediaReferences(step, nodes, planned);
+  const { assets, missing } = quoteReferences(step, nodes, planned, catalog);
   if (missing) {
     throw new Denied(400, 'MISSING_UPSTREAM_ASSET', `Generate the upstream ${missing.role === 'video_ref' ? 'video' : 'image'} "${missing.sourceNodeId}" first or include it in this run.`);
+  }
+  if (nodeType === 'video' && bindings) {
+    const key = videoPlanKey(node.id);
+    const value = videoPlanDigest(step, assets);
+    if (confirmed?.[key] && confirmed[key] !== value) throw new Denied(409, 'QUOTE_CHANGED');
+    bindings.set(key, value);
   }
   const videos = assets.filter(asset => asset.role === 'video_ref');
   data.inputImages = assets.length - videos.length;
@@ -114,13 +124,14 @@ export async function quoteInputs(
   graph: TvCanvasGraphDocument,
   resolutions: Map<string, string>,
   loadCatalog: CatalogLoader,
+  confirmed?: Record<string, string>,
 ) {
   validateQuoteGraph(graph);
   const planned = new Set(selected.map(node => node.id));
   const needsCatalog = selected.some(needsMediaCatalog);
   const catalog = needsCatalog ? await requirePaidCatalog(loadCatalog) : undefined;
   const items = await Promise.all(selected.map(async node => {
-    const data: Record<string, unknown> = await estimateInputs(node, graph, planned, catalog);
+    const data: Record<string, unknown> = await estimateInputs(node, graph, planned, catalog, resolutions, confirmed);
     if (typeof data.model === 'string') {
       const mapped = resolveKnownLegacyTemplateModelSlug(data.model, catalog);
       if (mapped) data.model = `opendesign:${mapped}`;

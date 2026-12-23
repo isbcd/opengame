@@ -13,6 +13,7 @@ import {
   fingerprint as pilotQuoteFingerprint,
   signQuoteCard,
 } from '../pilot/quotes.ts';
+import { quoteInputs } from '../pilot/estimate-inputs.ts';
 import { Denied } from '../pilot/access.ts';
 import { media as pilotMedia, resolveCloudTextModels, type CloudCatalogModelEntry } from '../pilot/media.ts';
 import { pilot as openTvPilotRouter } from '../pilot/index.ts';
@@ -518,12 +519,16 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(quoteCard.retakeCap, '20');
     assert.deepEqual(quoteCard.pricedNodeIds, ['shot-1', 'shot-2']);
     assert.equal(quoteCard.totalCanvasNodeCount, 2);
+    const bindings = new Map<string, string>();
+    await quoteInputs(batchGraph.nodes.slice(1), batchGraph, bindings, catalog);
+    assert.equal(bindings.get('shot-1'), '720p');
+    assert.equal(bindings.get('shot-2'), '720p');
     const expectedSig = signQuoteCard(
       token,
       { workspaceId: 'ws-1', memberId: 'm-1' },
       fp,
       new Map([['shot-1', 80n], ['shot-2', 20n]]),
-      new Map([['shot-1', '720p'], ['shot-2', '720p']]),
+      bindings,
     );
     assert.equal(quoteCard.quoteId, fp + expectedSig, 'preview quoteId HMAC must exactly match pilot/quotes.ts');
     assert.equal(insertedJobs.length, 0);
@@ -1489,12 +1494,14 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       threePricedGraphText,
     );
     assert.equal(subsetCard.inputFingerprint, expectedSubsetFp);
+    const bindings = new Map<string, string>();
+    await quoteInputs(threePricedGraph.nodes.slice(1, 3), threePricedGraph, bindings, catalog);
     const expectedSubsetSig = signQuoteCard(
       token,
       { workspaceId: 'ws-1', memberId: 'm-1' },
       expectedSubsetFp,
       new Map([['shot-1', 80n], ['shot-2', 20n]]),
-      new Map([['shot-1', '720p'], ['shot-2', '720p']]),
+      bindings,
     );
     assert.equal(subsetCard.quoteId, expectedSubsetFp + expectedSubsetSig);
 
@@ -2723,7 +2730,7 @@ describe('SuperAgent paid media guardrails', () => {
     graph: TvCanvasGraphDocument,
     listCloudModels: () => Promise<CloudCatalogModelEntry[] | undefined>,
     pricingError?: Denied,
-    options: { replay?: boolean; capture?: string[]; priced?: string[] } = {},
+    options: { replay?: boolean; capture?: string[]; priced?: string[]; tiers?: Record<string, string> } = {},
   ) {
     let calls = 0;
     let locked = false;
@@ -2738,6 +2745,7 @@ describe('SuperAgent paid media guardrails', () => {
       if (sql.includes('FROM tv_canvases')) return { rows: [{ graph, graph_text: graphText, revision: '1' }] };
       if (sql.includes('FROM tv_quote_confirmations')) return { rowCount: 1, rows: [{
         input_fingerprint: pilotQuoteFingerprint('p1', input, graphText), execution_id: 'run', session_sha256: 'session',
+        video_resolutions: options.tiers,
       }] };
       if (sql.includes('SELECT COALESCE(max')) return { rows: [{ seq: '0' }] };
       if (sql.includes('j.job_id = ANY')) {
@@ -2819,6 +2827,15 @@ describe('SuperAgent paid media guardrails', () => {
       assert.equal(loads, 0);
     });
   }
+
+  it('keeps the confirmed video tier for a retake after the catalog default changes', async () => {
+    const capture: string[] = [];
+    const request = fixture({ nodes: [shot], edges: [] }, catalog, undefined,
+      { capture, priced: [], tiers: { shot: '1080p' } });
+    const result = await request('produce', { ...production, stage: 'retake', targetNodeId: 'shot' });
+    assert.equal(result.status, 202);
+    assert.equal(JSON.parse(capture[0]).resolution, '1080p');
+  });
 
   it('dispatches the same mapped template speech model as preview with its catalog voice', async () => {
     const capture: string[] = [];

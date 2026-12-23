@@ -17,7 +17,7 @@ import {
   type CloudCatalogModelEntry,
 } from './media.ts';
 import { NodePricingDenied, priceNodesWithDedup } from './quote-pricing.ts';
-import { quotes, selectQuotedNodes } from './quotes.ts';
+import { quotes, selectQuotedNodes, signQuoteCard } from './quotes.ts';
 import { adaptCanvasNodesForCloud, resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
 
 const ACTOR: WorkspaceActor = {
@@ -503,6 +503,7 @@ describe('OPEND-8400: Multi-take batchCount (1-4) pricing, job expansion & DAG f
       assert.partialDeepStrictEqual(quote, { resolution: '480p', input_images: 1 });
     }
     const dispatched = (await bus.load('ws-1', 'run-1'))?.steps.find(step => step.nodeId === 'vid-1');
+    assert.equal(dispatched!.quotedVideoResolution, '480p');
     assert.partialDeepStrictEqual(JSON.parse(dispatched!.body), { model: 'kling-4.5-preview', resolution: '480p' });
     assert.equal(createdJobs.filter((j) => j.node_id === 'img-1').length, 3);
     assert.equal(createdJobs.filter((j) => j.node_id === 'vid-1').length, 1);
@@ -671,7 +672,7 @@ it('excludes 480p from both Seedance 2.6 variants even when published as the def
   }
 });
 
-describe('Image quote tiers', () => {
+describe('Media quote tiers', () => {
   for (const [resolution, edits] of [['1K', false], ['720p', false], ['', false], ['   ', false], ['1K', true]] as const) {
     it(`adapts ${JSON.stringify(resolution)} to the published ${edits ? 'edit' : 'generation'} tier before pricing`, async () => {
       const node = { id: 'image', type: 'image', data: {
@@ -701,5 +702,29 @@ describe('Image quote tiers', () => {
     ], { image: '2K' });
     assert.equal(JSON.parse(plan(['1K', '2K'])[0].body).output.resolution, '2K');
     assert.throws(() => plan(['1K']), /INVALID_RESOLUTION/);
+  });
+
+  it('binds effective video parameters at equal prices and rejects drift before deferred dispatch', async () => {
+    const node = { id: 'v', type: 'video', data: {
+      model: 'happywan', aspectRatio: '16:9', durationSec: 6, generateAudio: true, batchCount: 2,
+    } };
+    const graph = { nodes: [node], edges: [] };
+    const entry = { ...LIVE_CATALOG[3], capabilities: { durations: [6], resolutions: ['720p'] } };
+    const quote = async (duration: number) => {
+      const tiers = new Map<string, string>();
+      await quoteInputs([node], graph, tiers, async () => [{ ...entry, capabilities: { ...entry.capabilities, durations: [duration] } }]);
+      return tiers;
+    };
+    const tiers = await quote(6);
+    const signature = (bindings: Map<string, string>) => signQuoteCard('fixture', ACTOR, 'graph', new Map([['v', 10n]]), bindings);
+    assert.notEqual(signature(tiers), signature(await quote(8)));
+    for (const data of [{ durationSec: 8 }, { aspectRatio: '1:1' }, { batchCount: 3 },
+      { generateAudio: false }, { model: 'other' }, { referenceImages: ['extra'] }]) {
+      const changed = { nodes: [{ ...node, data: { ...node.data, ...data } }] };
+      assert.throws(() => planSteps(changed as never, 'v', [], Object.fromEntries(tiers)), /QUOTE_CHANGED/, JSON.stringify(data));
+    }
+    assert.throws(() => planSteps(graph as never, 'v', [
+      { ...entry, capabilities: { durations: [8] } },
+    ], Object.fromEntries(tiers)), /QUOTE_CHANGED/);
   });
 });

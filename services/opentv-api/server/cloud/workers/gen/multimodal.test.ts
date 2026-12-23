@@ -1612,6 +1612,77 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(futureModelT2v.ratio, '9:16', 'T2V preserves explicit aspectRatio when no frame is attached');
   });
 
+  for (const message of ['supported resolutions: 1080p', 'generate_audio not supported', 'invalid ratio']) {
+    it('requires a new quote instead of rewriting a confirmed video on HTTP 400: ' + message, async () => {
+      const f = fixture('video');
+      const graph = { nodes: [{ id: 'node', type: 'video', data: {
+        model: 'happywan', resolution: '720p', durationSec: 6, aspectRatio: '16:9', generateAudio: true,
+      } }] };
+      const [step] = planSteps(graph as never, 'node', [], { node: '720p' });
+      f.plan.steps = [step];
+      f.order.request_body_sha256 = digest(step.body);
+      await f.send(() => Response.json({ error: { code: 'invalid_request', message } }, { status: 400 }));
+      assert.equal(f.calls.length, 1);
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, 'QUOTE_INVALID');
+      assert.match(String(f.job.errorMessage), /new quote/i);
+    });
+  }
+
+  it('preserves a genuine policy rejection on a confirmed video even when the message mentions resolution', async () => {
+    const f = fixture('video');
+    const [step] = planSteps({ nodes: [{ id: 'node', type: 'video',
+      data: { model: 'happywan' } }] } as never, 'node', [], { node: '720p' });
+    f.plan.steps = [step];
+    f.order.request_body_sha256 = digest(step.body);
+    await f.send(() => Response.json({ error: {
+      code: 'InputAudioSensitiveContentDetected', message: 'supported resolutions: 1080p',
+    } }, { status: 400 }));
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.job.errorCode, 'InputAudioSensitiveContentDetected');
+  });
+
+  it('retains pre-billing resolution adaptation for old unbound video plans', async () => {
+    const f = fixture('video');
+    const [step] = planSteps({ nodes: [{ id: 'node', type: 'video',
+      data: { model: 'happywan', resolution: '720p' } }] } as never, 'node');
+    f.plan.steps = [step];
+    f.order.request_body_sha256 = digest(step.body);
+    await f.send(() => Response.json({ error: { message: 'supported resolutions: 1080p' } }, { status: 400 }));
+    assert.equal(f.calls.length, 2);
+  });
+
+  it('rejects a changed or missing quoted video input before submitting a paid request', async () => {
+    for (const scenario of ['changed', 'missing-uploader', 'missing-canvas', 'same', 'planned']) {
+      const f = fixture('video');
+      const node = { id: 'node', type: 'video', data: { model: 'happywan', durationSec: 5 } };
+      const source = { id: 'still', type: 'image', data: { outputAssets: [{ id: 'old', kind: 'image' }] } };
+      const graph = { nodes: [node, source], edges: [{ source: 'still', target: 'node' }] };
+      const tiers: Record<string, string> = { node: '720p' };
+      if (scenario === 'planned') tiers.still = '2K';
+      const [step] = planSteps(graph as never, 'node', [], tiers);
+      f.plan.steps = [step];
+      Object.assign(f.order, { request_body_sha256: digest(step.body), project_id: 'p', canvas_id: 'c' });
+      if (scenario === 'changed' || scenario === 'planned') source.data.outputAssets[0].id = 'new';
+      const db = { ...f.db, query: async (sql: string, params: unknown[]) =>
+        sql.includes('SELECT graph FROM tv_canvases') ? { rows: scenario === 'missing-canvas' ? [] : [{ graph }] }
+          : f.db.query(sql, params) } as unknown as Pool;
+      const submitted: string[] = [];
+      const api = {
+        membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+        uploadMedia: scenario === 'missing-uploader' ? undefined : async () => 'uploaded',
+        submit: async (_actor: unknown, _key: string, body: string) => {
+          submitted.push(body);
+          return Response.json({ error: { message: 'reference not supported' } }, { status: 400 });
+        },
+      } as unknown as Amr;
+      const media = { readAsset: async () => ({ bytes: new Uint8Array([1]), contentType: 'image/png' }) } as unknown as Services['media'];
+      await dispatch(db, api, { bus: f.bus, media }, f.ticket);
+      assert.equal(submitted.length, scenario === 'same' || scenario === 'planned' ? 1 : 0, scenario);
+      assert.equal(f.job.status, 'failed');
+    }
+  });
+
   async function submitUnpublishedProfile(quoted: boolean) {
     const f = fixture('image');
     const stepBody = JSON.stringify({
@@ -2476,6 +2547,13 @@ describe('Reference video duration sources', () => {
     const graph = chain({ model: 'happywan', durationSec: 6, outputAssets: [{ id: 'old', durationSec: 10 }] });
     const spec = await estimateInputs(target, graph, new Set(['prior', 'next']));
     assert.equal(spec.inputVideoSeconds, 6);
+  });
+
+  it('prices the catalog-adjusted duration of a scheduled reference video', async () => {
+    const graph = chain({ model: 'happywan', durationSec: 6 });
+    const catalog = [{ id: 'opendesign:happywan', modality: 'video', capabilities: { durations: [8] } }];
+    const spec = await estimateInputs(target, graph, new Set(['prior', 'next']), catalog as never);
+    assert.equal(spec.inputVideoSeconds, 8);
   });
 
   it('keeps the prior shot duration for a new adaptation chain with no output yet', async () => {

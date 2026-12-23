@@ -1881,7 +1881,7 @@ export function internalSuperAgentRoutes(
         );
         const jobIds = prior.rows.map(row => row.job_id);
         if (!jobIds.length) {
-          if (serverRetakeCost === undefined) return { prepare: [targetNode], graph: canvas.graph };
+          if (serverRetakeCost === undefined) return { prepare: [targetNode], graph: canvas.graph, confirmed: quoteRow.video_resolutions };
           const latestSeqRow = await client.query<{ seq: string }>(
             `SELECT COALESCE(max(o.order_seq), 0)::text AS seq FROM tv_video_orders o
              JOIN tv_jobs j USING (workspace_id, job_id) JOIN tv_dag_runs r USING (workspace_id, run_id)
@@ -2094,7 +2094,7 @@ export function internalSuperAgentRoutes(
       if (!first.prepare) return first;
       if (first.prepare.some(needsMediaCatalog)) productionCatalog = await paidCatalog(productionActor);
       if (isRetake) {
-        const { items } = await quoteInputs(first.prepare, first.graph, retakeResolutions, async () => productionCatalog);
+        const { items } = await quoteInputs(first.prepare, first.graph, retakeResolutions, async () => productionCatalog, first.confirmed);
         const node = items[0];
         serverRetakeCost = !['text', 'script'].includes(String(node.data.nodeType))
           ? await estimateCredits(node, productionActor, catalogForNode(node, productionCatalog))

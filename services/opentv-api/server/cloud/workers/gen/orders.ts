@@ -380,6 +380,8 @@ function stripChatMultimodalParts(bodyStr: string): string | null {
 
 const hasQuotedPortraits = (step: Step) => step.staticAssets?.some(asset => asset.expectedSha256) ?? false;
 
+const quoteInvalid = { code: 'QUOTE_INVALID', message: 'Video settings or inputs changed. Please request a new quote.' };
+
 async function buildRuntimeMediaBody(
   db: Pool,
   api: Amr,
@@ -402,6 +404,7 @@ async function buildRuntimeMediaBody(
   const canReadAsset = Boolean(services.media.readAsset);
   const canUploadMedia = Boolean(canReadAsset && typeof api.uploadMedia === 'function');
   const needsMedia = (hasDynamicMedia || hasStaticMedia) && (isTextMultimodal ? canReadAsset : canUploadMedia);
+  if (step.quotedReferences && !canUploadMedia) return { failure: quoteInvalid };
   if (hasQuotedPortraits(step) && !canUploadMedia) {
     return { failure: { code: 'UPSTREAM_MEDIA_UPLOAD_FAILED', message: 'Cannot upload the quoted cast portraits.' } };
   }
@@ -411,6 +414,7 @@ async function buildRuntimeMediaBody(
 
   const canvas = await loadCanvasGraph(db, order.workspaceId, order);
   if (!canvas) {
+    if (step.quotedReferences) return { failure: quoteInvalid };
     if (hasQuotedPortraits(step) || (hasDynamicMedia && (isTextMultimodal ? canReadAsset : canUploadMedia))) {
       return {
         failure: {
@@ -479,6 +483,13 @@ async function buildRuntimeMediaBody(
       },
     };
   }
+  const quoted = step.quotedReferences;
+  if (quoted && (quoted.length !== pendingAssets.length || quoted.some((ref, i) => {
+    const actual = pendingAssets[i];
+    return ref.role !== actual.role
+      || (ref.assetId !== actual.assetId && !ref.plannedSource)
+      || (ref.role === 'video_ref' && ref.durationSec !== actual.durationSec);
+  }))) return { failure: quoteInvalid };
   if (pendingAssets.length === 0) return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
 
   // Multimodal text/script nodes (e.g. image -> text "Image to Prompt" or video -> text)
@@ -562,6 +573,11 @@ async function buildRuntimeMediaBody(
     parsed.images = step.maxInputImages !== undefined && step.maxInputImages > 0
       ? uploadedImageIds.slice(0, step.maxInputImages)
       : uploadedImageIds;
+    bodyMutated = true;
+  } else if (step.quotedVideoResolution) {
+    // The quoted plan already reconciled roles, input limits and frame-dependent ratio.
+    if (uploadedVideoImages.length) parsed.images = uploadedVideoImages.map(({ asset_id, role }) => ({ asset_id, role }));
+    if (uploadedVideos.length) parsed.videos = uploadedVideos;
     bodyMutated = true;
   } else if (step.modality === 'video') {
     const reconciled = reconcileCloudVideoMediaInputs(uploadedVideoImages, uploadedVideos, {
@@ -1098,13 +1114,13 @@ async function send(
   // Defense-in-depth Layer 2 (pre-billing, synchronous HTTP 400): if AMR's live published
   // image output profiles, video input/parameter rules, or text-only multimodal limits shifted
   // ahead of our catalog cache, adapt once pre-billing and resubmit with a rotated idempotency key.
-  // A consented cast portrait must not silently become a first frame or be
-  // removed by the fallback. A different input set requires a new quote.
-  if (!preserveQuote && (modality === 'image' || modality === 'video' || modality === 'text') && response.status === 400) {
+  // For a confirmed video the adapter only detects incompatible inputs. Never send its result.
+  if (response.status === 400 && (modality === 'video' || (!preserveQuote && (modality === 'image' || modality === 'text')))) {
     let rawMessage = '';
     try {
       const parsed = await parseUpstreamErrorBody(response.clone());
-      rawMessage = parsed.rawMessage;
+      const code = typeof parsed.rawCode === 'string' ? parsed.rawCode : '';
+      if (!preserveQuote || !isContentPolicyCode(code)) rawMessage = parsed.rawMessage;
     } catch {
       // Ignore clone read issues and let normal persistResponse surface the original error.
     }
@@ -1115,7 +1131,12 @@ async function send(
           ? adaptImageBodyFromAmrProfileError(body, rawMessage)
           : adaptVideoBodyFromAmrError(body, rawMessage)
         : null;
-    if (adaptedBody) {
+    if (adaptedBody && preserveQuote && modality === 'video') {
+      await response.body?.cancel().catch(() => {});
+      await finish(db, order, 'failed', null, services, { modality }, quoteInvalid, 'submit');
+      return { jobId: order.job_id, submitted: false, rejected: 'quote_invalid' };
+    }
+    if (adaptedBody && !preserveQuote) {
       await response.body?.cancel().catch(() => {});
       const suffix = modality === 'image' ? 'profile-adapt' : modality === 'video' ? 'video-adapt' : 'text-fallback';
       const adaptedKey = `${order.idempotency_key}:${suffix}`;
@@ -1199,6 +1220,7 @@ async function send(
 export async function submitVideo(db: Pool, api: Amr, input: Submission): Promise<SubmitOutcome> {
   const { workspaceId: ws, jobId, orderSeq, body, batchId, quoteId, executionId, authUserId, retryReason } = input;
   const bodySha = digest(body);
+  let preserveQuote = false;
 
   if (executionId || quoteId) {
     const quoteRes = await db.query<{
@@ -1222,6 +1244,7 @@ export async function submitVideo(db: Pool, api: Amr, input: Submission): Promis
       );
       return { jobId, submitted: false, rejected: 'quote_invalid' };
     }
+    preserveQuote = quote.input_fingerprint === bodySha && Boolean(JSON.parse(body).resolution);
     const verifyUser = authUserId ?? quote.auth_user_id;
     if (verifyUser) {
       const liveActor = await api.membership(verifyUser, ws);
@@ -1268,7 +1291,7 @@ export async function submitVideo(db: Pool, api: Amr, input: Submission): Promis
     return rows[0];
   });
   if (!order) return { jobId, submitted: false, deduplicated: true };
-  const outcome = await send(db, api, order, body);
+  const outcome = await send(db, api, order, body, undefined, 'video', preserveQuote);
   return (outcome && typeof outcome === 'object') ? outcome : { jobId, submitted: true };
 }
 
@@ -1489,7 +1512,7 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
 
   order.requestedDurationSec = requestedDuration(step);
   const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality,
-    hasQuotedPortraits(step) || Boolean(step.quotedImageResolution));
+    hasQuotedPortraits(step) || Boolean(step.quotedImageResolution || step.quotedVideoResolution));
   return typeof delay === 'number' ? delay : undefined;
 }
 

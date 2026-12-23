@@ -9,6 +9,7 @@ const studio = new URL('../../packages/opentv-studio/web/src/', import.meta.url)
 const actions = new URL('store/workflowActions.ts', studio).href;
 const fixture = 'data:text/javascript,' + encodeURIComponent(`
   export { getTranslations } from '${new URL('i18n/index.ts', studio)}';
+  export { resolveCloudSelectionBatch } from '${new URL('store/cloudBatchSelection.ts', studio)}';
   export { ApiError, JobCancelledError } from '${new URL('api/job-poll.ts', studio)}';
   export { api } from '${new URL('api/client.ts', studio)}';
   export const isCloud = () => true;

@@ -21,6 +21,7 @@ export function mediaReferences(
     if (!resolved && !scheduled) return { missing: input } as const;
     add({
       role,
+      ...(scheduled ? { plannedSource: sourceNodeId } : {}),
       assetId: resolved?.assetId ?? `planned:${sourceNodeId}`,
       durationSec: scheduled && typeof source?.durationSec === 'number' ? source.durationSec : resolved?.durationSec,
     }, `edge-${idx}-${role}`);

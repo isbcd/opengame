@@ -12,7 +12,7 @@ import {
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CanvasEdge, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
-import { InvalidGraph, extractUpstreamPromptText, isRenderableEditorNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
+import { InvalidGraph, extractUpstreamPromptText, isRenderableEditorNode, orderKey, planSteps, videoPlanKey, type Step } from '../workers/gen/plan.ts';
 import { advance, type Transport } from '../workers/gen/queue.ts';
 import { checkTvProjectAccess, tvProjectWritableSql } from '../routes/projects/common.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
@@ -341,7 +341,10 @@ export function signQuoteCard(
         actor.workspaceId,
         actor.memberId,
         inputFingerprint,
-        [...costs].map(([key, v]) => [key, String(v), ...(resolutions?.has(key) ? [resolutions.get(key)] : [])]),
+        [...costs].map(([key, v]) => [key, String(v),
+          ...(resolutions?.has(key) ? [resolutions.get(key)] : []),
+          ...(resolutions?.has(videoPlanKey(key)) ? [resolutions.get(videoPlanKey(key))] : []),
+        ]),
       ]),
     )
     .digest('hex');
