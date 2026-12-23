@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
 import type { AuthContext, AuthMode } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
+import { createLogger } from '../infra/logger.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { sessionLineageRoot } from './session-lineage-store.ts';
 import {
@@ -22,6 +23,7 @@ export const ONETAP_CTX_TTL_SEC = 300;
 export const DESKTOP_OIDC_CTX_COOKIE_NAME = 'om_desktop_oidc_ctx';
 export const DEFAULT_SESSION_TTL_SEC = 7 * 24 * 60 * 60; // 7 days
 const SESSION_CACHE_TTL_SEC = 60;
+const sessionLog = createLogger({ bindings: { component: 'session' } });
 
 // Bind the fallback to the explicit cookie seen at login (which may itself be expired).
 // An explicit callback always writes a fresh token, including One Tap and desktop.
@@ -190,8 +192,15 @@ function workspaceRevisionKey(tokenHash: string): string {
 }
 
 export async function invalidateWorkspaceSession(cache: AuthKeyValueCache, tokenHash: string) {
-  await cache.set(workspaceRevisionKey(tokenHash), randomBase64Url(16), DEFAULT_SESSION_TTL_SEC);
-  await cache.del(sessionCacheKey(tokenHash));
+  // Redis may reject SET under memory pressure while DEL still works.
+  // A cache hit also checks the database revision if both operations fail.
+  const [marker, payload] = await Promise.allSettled([
+    cache.set(workspaceRevisionKey(tokenHash), randomBase64Url(16), DEFAULT_SESSION_TTL_SEC),
+    cache.del(sessionCacheKey(tokenHash)),
+  ]);
+  if (marker.status === 'rejected' || payload.status === 'rejected') {
+    sessionLog.warn('Workspace cache invalidation incomplete', { marker: marker.status, payload: payload.status });
+  }
 }
 
 export interface CreatedBrowserSession {
@@ -329,13 +338,21 @@ export async function resolveBrowserSessionByTokenHash(
         if (parsed.expiresAtMs > Date.now() && Number.isInteger(parsed.workspaceRevision) &&
             parsed.cacheRevision === cacheRevision) {
           sessionMeta = parsed;
-        } else {
-          await options.cache.del(cacheKey);
         }
       } catch {
-        await options.cache.del(cacheKey);
+        // fail-open: malformed cache entries must be reloaded from the database.
       }
+      // fail-open: the rejected entry is never used, even if Redis refuses deletion.
+      if (!sessionMeta) await options.cache.del(cacheKey).catch(() => {});
     }
+  }
+
+  let membership = null;
+  if (sessionMeta && (!options.requestedWorkspaceId || isUuid(options.requestedWorkspaceId))) {
+    membership = await store.findMembership(
+      options.requestedWorkspaceId || sessionMeta.workspaceId, sessionMeta.userId, sessionMeta,
+    );
+    if (!membership) sessionMeta = null;
   }
 
   if (!sessionMeta) {
@@ -366,7 +383,7 @@ export async function resolveBrowserSessionByTokenHash(
           cacheKey,
           JSON.stringify(sessionMeta),
           Math.min(SESSION_CACHE_TTL_SEC, remainingSec),
-        );
+        ).catch(() => {}); // fail-open: the authoritative row was already verified.
       }
     }
     void store.touchSession(row.id).catch(() => {});
@@ -382,7 +399,7 @@ export async function resolveBrowserSessionByTokenHash(
     targetWorkspaceId = options.requestedWorkspaceId;
   }
 
-  const membership = await store.findMembership(targetWorkspaceId, sessionMeta.userId);
+  membership ??= await store.findMembership(targetWorkspaceId, sessionMeta.userId);
   if (!membership) {
     if (options.requestedWorkspaceId && options.requestedWorkspaceId !== sessionMeta.workspaceId) {
       throw new CloudError(

@@ -90,9 +90,9 @@ export async function restoreReproofWorkspace(input: {
   }
   const workspace = await store.findWorkspaceByExternalId(expectedWorkspace);
   if (!workspace || !await store.findMembership(workspace.id, resolved.auth.userId)) return false;
-  if (!await store.updateSessionWorkspace(resolved.auth.sessionId, workspace.id, resolved.sessionWorkspace)) return false;
+  const updated = await store.updateSessionWorkspace(resolved.auth.sessionId, workspace.id, resolved.sessionWorkspace);
   if (input.cache) await invalidateWorkspaceSession(input.cache, sha256Hex(input.rawSession));
-  return true;
+  return updated;
 }
 
 /**

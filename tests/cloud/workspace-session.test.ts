@@ -31,8 +31,8 @@ async function fixture() {
   const select = (workspaceId: string) => app.request('/account/workspaces/switch', {
     method: 'POST', headers, body: JSON.stringify({ workspaceId }),
   });
-  const me = async () => {
-    const response = await app.request('/auth/me', { headers });
+  const me = async (path = '/auth/me') => {
+    const response = await app.request(path, { headers });
     assert.equal(response.status, 200);
     return (await response.json()).activeWorkspaceId;
   };
@@ -112,7 +112,9 @@ it('does not report a successful switch for a session revoked before the update'
   };
   const response = await select(team.id);
   assert.equal(response.status, 401);
-  assert.equal((await response.json()).ok, false);
+  assert.deepEqual(await response.json(), {
+    ok: false, code: 'UNAUTHORIZED', errorCode: 'auth_required', sessionExpired: true, error: 'Session expired or revoked',
+  });
 });
 
 it('keeps the legacy switch request and response across a round trip with warm caches', async () => {
@@ -133,7 +135,11 @@ it('rejects a cached session that expires before the switch', async () => {
   const { store, session, team, select, me } = await fixture();
   await me();
   store.sessions.get(session.sessionId)!.expiresAt = new Date(Date.now() - 1);
-  assert.equal((await select(team.id)).status, 401);
+  const response = await select(team.id);
+  assert.equal(response.status, 401);
+  const body = await response.json();
+  assert.equal(body.errorCode, 'auth_required');
+  assert.equal(body.sessionExpired, true);
 });
 
 it('does not restore an earlier selection after a manual round trip', async () => {
@@ -149,4 +155,64 @@ it('does not restore an earlier selection after a manual round trip', async () =
     rawSession: session.token, resolved, expectedWorkspace: 'team',
   }), false);
   assert.equal(await me(), personal.id);
+});
+
+it('evicts the old payload when writes are refused and ignores a delayed refill after recovery', async () => {
+  const { cache, session, team, personal, select, me } = await fixture();
+  const key = sessionCacheKey(session.tokenHash);
+  await me();
+  const previous = await cache.get(key);
+  assert.ok(previous);
+  const set = cache.set.bind(cache);
+  cache.set = async () => { throw new Error('Write refused'); };
+  assert.equal((await select(team.id)).status, 200);
+  assert.equal(await cache.get(key), null);
+  assert.equal(await me(), team.id);
+  assert.equal(await me('/account/workspaces'), team.id);
+  cache.set = set;
+  await cache.set(key, previous, 60);
+  assert.equal(await me(), team.id);
+  assert.equal((await select(personal.id)).status, 200);
+  assert.equal(await me('/account/workspaces'), personal.id);
+});
+
+it('checks the stored revision when neither the marker nor the payload could be invalidated', async () => {
+  const { cache, team, personal, select, me } = await fixture();
+  await me();
+  cache.set = cache.del = async () => { throw new Error('Read only'); };
+  assert.equal((await select(team.id)).status, 200);
+  assert.equal(await me(), team.id);
+  assert.equal((await select(personal.id)).status, 200);
+  assert.equal(await me('/account/workspaces'), personal.id);
+  assert.equal((await select(team.id)).status, 200);
+});
+
+it('clears a stale snapshot on conflict so the next selection can succeed', async () => {
+  const { cache, session, store, team, personal, select, me } = await fixture();
+  await me();
+  const update = store.updateSessionWorkspace.bind(store);
+  store.updateSessionWorkspace = async (...args) => {
+    store.updateSessionWorkspace = update;
+    await update(session.sessionId, team.id);
+    return update(...args);
+  };
+  assert.equal((await select(personal.id)).status, 409);
+  assert.equal(await cache.get(sessionCacheKey(session.tokenHash)), null);
+  assert.equal(await me(), team.id);
+  assert.equal((await select(personal.id)).status, 200);
+});
+
+it('recovers a workspace even when the cache cannot store the new marker', async () => {
+  const { config, store, cache, session, team, me } = await fixture();
+  const resolved = await resolveBrowserSession(store, session.token, { authMode: 'oidc', cache });
+  assert.ok(resolved);
+  const target = new URL('/auth/upgrade-handoff', config.APP_PUBLIC_ORIGIN);
+  const grant = buildReproofReturnToPath(target, config.SESSION_SECRET!, 'login', resolved.auth.userId, 'team');
+  cache.set = async () => { throw new Error('Write refused'); };
+  assert.equal(await restoreReproofWorkspace({
+    store, cache, requestUrl: new URL(grant, target), secret: config.SESSION_SECRET!,
+    rawSession: session.token, resolved, expectedWorkspace: 'team',
+  }), true);
+  assert.equal(await cache.get(sessionCacheKey(session.tokenHash)), null);
+  assert.equal(await me(), team.id);
 });

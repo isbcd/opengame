@@ -206,6 +206,50 @@ it('accepts only one concurrent workspace selection per revision in PostgreSQL',
   }
 });
 
+it('rechecks expiry after waiting for the session row lock', { skip: !ONLINE_DB_URL }, async t => {
+  await runMigrations({ connectionString: ONLINE_DB_URL! });
+  const handle = createDbHandle({ connectionString: ONLINE_DB_URL!, max: 3 });
+  try {
+    const store = createPgAuthStore(handle.db);
+    const id = randomUUID();
+    const { user, workspace } = await store.projectAmrUserAndWorkspace({
+      oidcSub: id, appUserId: id, displayName: 'Owner', role: 'owner',
+      externalWorkspaceId: id, workspaceName: 'Personal', workspaceType: 'personal',
+    });
+    const session = await createBrowserSession(store, { userId: user.id, workspaceId: workspace.id });
+    const params = [session.sessionId];
+    const holder = await handle.pool.connect();
+    let pending: Promise<boolean>;
+    try {
+      await holder.query("UPDATE auth_sessions SET expires_at = clock_timestamp() + interval '2 seconds' WHERE id = $1", params);
+      await holder.query('BEGIN');
+      await holder.query('SELECT id FROM auth_sessions WHERE id = $1 FOR UPDATE', params);
+      pending = store.updateSessionWorkspace(session.sessionId, workspace.id, {
+        workspaceId: workspace.id, revision: 0,
+      });
+      await t.waitFor(async () => {
+        const blocked = await holder.query(`SELECT 1 FROM pg_locks
+          WHERE NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid))`);
+        assert.equal(blocked.rowCount, 1);
+      });
+      const remaining = await holder.query('SELECT expires_at > clock_timestamp() AS active FROM auth_sessions WHERE id = $1', params);
+      assert.equal(remaining.rows[0].active, true);
+      await t.waitFor(async () => {
+        const expired = await holder.query('SELECT 1 FROM auth_sessions WHERE id = $1 AND expires_at <= clock_timestamp()', params);
+        assert.equal(expired.rowCount, 1);
+      }, { timeout: 5_000 });
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+    assert.equal(await pending, false);
+    const row = await handle.pool.query('SELECT workspace_revision FROM auth_sessions WHERE id = $1', params);
+    assert.equal(row.rows[0].workspace_revision, 0);
+  } finally {
+    await handle.close();
+  }
+});
+
 describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
   it('links, counts, detects and revokes lineage members with the PG store', { skip: !ONLINE_DB_URL }, async () => {
     await runMigrations({ connectionString: ONLINE_DB_URL! });

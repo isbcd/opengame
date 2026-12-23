@@ -5,7 +5,7 @@ import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { VERSION } from '../../shared/version.ts';
 import { amrPilotIdentitySchema } from '../auth/amr-pilot-auth.ts';
-import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
+import { expiredSessionResponse, getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import { buildOAuth21Config } from '../auth/oauth21.ts';
 import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC, invalidateWorkspaceSession } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
@@ -166,13 +166,14 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
     }
 
     const sessionTokenHash = c.get('sessionTokenHash');
-    if (!await deps.authStore.updateSessionWorkspace(auth.sessionId, workspaceId, expected)) {
+    const updated = await deps.authStore.updateSessionWorkspace(auth.sessionId, workspaceId, expected);
+    if (deps.cache && sessionTokenHash) await invalidateWorkspaceSession(deps.cache, sessionTokenHash);
+    if (!updated) {
       const active = sessionTokenHash && await deps.authStore.findActiveSessionByTokenHash(sessionTokenHash);
-      if (!active || active.id !== auth.sessionId) return c.json({ ok: false, code: 'UNAUTHENTICATED' }, 401);
+      if (!active || active.id !== auth.sessionId) return c.json({ ok: false, ...expiredSessionResponse }, 401);
       return c.json({ ok: false, code: 'WORKSPACE_CHANGED' }, 409);
     }
     if (deps.cache && sessionTokenHash) {
-      await invalidateWorkspaceSession(deps.cache, sessionTokenHash);
       const pilotCacheKey = amrPilotSessionCacheKey(sessionTokenHash);
       if (!membership.workspace.externalWorkspaceId) {
         await deps.cache.del(pilotCacheKey).catch(() => {

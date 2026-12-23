@@ -1,4 +1,6 @@
-import { updatePgSessionWorkspace, type AuthSessionRecord, type SessionWorkspace } from './session-workspace.ts';
+import {
+  matchesCachedWorkspace, updatePgSessionWorkspace, type AuthSessionRecord, type CachedWorkspace, type SessionWorkspace,
+} from './session-workspace.ts';
 import { randomHex } from './crypto.ts';
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gt, isNull, lt, notExists, or, sql } from 'drizzle-orm';
@@ -249,7 +251,7 @@ export interface AuthStore {
     displayName?: string;
   }): Promise<MembershipResolution>;
   listUserWorkspaces(userId: string): Promise<UserWorkspaceSummary[]>;
-  findMembership(workspaceId: string, userId: string): Promise<MembershipResolution | null>;
+  findMembership(workspaceId: string, userId: string, cached?: CachedWorkspace): Promise<MembershipResolution | null>;
   findWorkspaceById(workspaceId: string): Promise<WorkspaceRecord | null>;
   updateWorkspaceDefaultModels(
     workspaceId: string,
@@ -616,7 +618,12 @@ export class InMemoryAuthStore implements AuthStore {
     return out;
   }
 
-  async findMembership(workspaceId: string, userId: string): Promise<MembershipResolution | null> {
+  async findMembership(workspaceId: string, userId: string, cached?: CachedWorkspace): Promise<MembershipResolution | null> {
+    if (cached) {
+      const session = this.sessions.get(cached.id);
+      if (!session || session.userId !== userId || session.workspaceId !== cached.workspaceId ||
+          session.workspaceRevision !== cached.workspaceRevision) return null;
+    }
     const role = this.memberships.get(`${workspaceId}:${userId}`);
     if (!role) return null;
     const user = this.users.get(userId);
@@ -1370,7 +1377,7 @@ export function createPgAuthStore(db: Database): AuthStore {
       }));
     },
 
-    async findMembership(workspaceId, userId) {
+    async findMembership(workspaceId, userId, cached) {
       const [row] = await db
         .select({
           user: users,
@@ -1381,7 +1388,8 @@ export function createPgAuthStore(db: Database): AuthStore {
         .innerJoin(users, eq(workspaceMembers.userId, users.id))
         .innerJoin(workspaces, eq(workspaceMembers.workspaceId, workspaces.id))
         .where(
-          and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId)),
+          and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId),
+            cached && matchesCachedWorkspace(db, userId, cached)),
         )
         .limit(1);
       return row ?? null;
