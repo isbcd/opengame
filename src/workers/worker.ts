@@ -759,8 +759,7 @@ export async function startWorkerRuntime(options: StartWorkerRuntimeOptions): Pr
   });
   const eventBus = new RedisEventBus(config.REDIS_URL);
   const queues = new QueueService(config.REDIS_URL, {
-    db: dbHandle.db,
-    getTraceCarrier: () => lens.exportContext(),
+    db: dbHandle.db, getTraceCarrier: () => lens.exportContext(),
   });
   const effectiveTrackingEnv: NodeJS.ProcessEnv = {
     ...process.env,

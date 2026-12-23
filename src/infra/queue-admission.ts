@@ -4,6 +4,7 @@ import { and, eq } from 'drizzle-orm';
 import type { Redis } from 'ioredis';
 import type { Database } from '../db/client.ts';
 import { jobs } from '../db/schema/jobs.ts';
+import { createLogger } from './logger.ts';
 import { RedisReplyLost } from './redis-client.ts';
 
 // These dispatches follow a committed job row. Their callers roll back receipts,
@@ -41,16 +42,26 @@ async function inspectAdmission(
 export async function addQueueJob(input: Admission): Promise<Job | undefined> {
   const { queue, name, data, options, client } = input;
   const add = () => queue.add(name, data, options);
-  let canRepair = false;
+  if (!durableJobs.has(name) || !options.jobId ||
+      !('workspaceId' in data) || typeof data.workspaceId !== 'string' ||
+      !('jobId' in data) || typeof data.jobId !== 'string') return add();
+
+  // A pending add may still reach Redis. Never repair it on a local timeout.
+  const timeout = new Error('Queue admission is still pending');
+  let pendingTimer: NodeJS.Timeout | undefined;
+  let canRepair: boolean;
   try {
-    return await add();
+    return await Promise.race([
+      add(),
+      new Promise<never>((_, reject) => {
+        pendingTimer = setTimeout(() => reject(timeout), 10_000);
+      }),
+    ]);
   } catch (error) {
-    // An ioredis timeout can still have a pending command. Inspect but never resend it.
     canRepair = error instanceof RedisReplyLost;
-    const timedOut = error instanceof Error && error.message === 'Command timed out';
-    if ((!canRepair && !timedOut) || !durableJobs.has(name) || !options.jobId ||
-        !('workspaceId' in data) || typeof data.workspaceId !== 'string' ||
-        !('jobId' in data) || typeof data.jobId !== 'string') throw error;
+    if (!canRepair && error !== timeout) throw error;
+  } finally {
+    clearTimeout(pendingTimer);
   }
 
   // Bound the lookup and any single repair. Never schedule a write from a late lookup.
@@ -72,7 +83,7 @@ export async function addQueueJob(input: Admission): Promise<Job | undefined> {
       return await Promise.race([add(), deadline]);
     }
   } catch {
-    // A failed read or repair cannot disprove admission of the original request.
+    createLogger().warn('Queue admission check failed. Preserving the durable job.', { name });
   } finally {
     clearTimeout(timer);
   }

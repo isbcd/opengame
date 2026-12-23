@@ -58,10 +58,9 @@ it('does not replay claimed, settled, remote, deleted or ambiguous jobs', async 
     await run();
     assert.equal(state.adds, 1);
   }
-  for (const failure of ['replica', 'timeout', 'read error', 'repair rejected']) {
+  for (const failure of ['replica', 'read error', 'repair rejected']) {
     const { client, state, queue, run } = fixture();
     if (failure === 'replica') client.info = async () => 'role:slave\r\n';
-    if (failure === 'timeout') state.error = new Error('Command timed out');
     if (failure === 'read error') queue.getJob = async () => { throw new Error('offline'); };
     if (failure === 'repair rejected') queue.add = async () => { state.adds++; throw state.error; };
     assert.equal(await run(), undefined);
@@ -81,9 +80,20 @@ it('bounds reconnection and removes the ready listener without late dispatch', a
   client.status = 'reconnecting';
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const pending = run();
-  await Promise.resolve();
+  await new Promise(resolve => setImmediate(resolve));
   t.mock.timers.tick(3001);
   await pending;
   assert.equal(client.listenerCount('ready'), 0);
+  assert.equal(state.adds, 1);
+});
+
+it('bounds a pending add without ever issuing a second add', async t => {
+  const { queue, state, run } = fixture();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  queue.add = async () => { state.adds++; return new Promise<never>(() => {}); };
+  const pending = run();
+  t.mock.timers.tick(10001);
+  assert.equal(await pending, undefined);
+  assert.equal(state.reads, 1);
   assert.equal(state.adds, 1);
 });

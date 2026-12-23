@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { it } from 'node:test';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { Queue } from 'bullmq';
 import { createDbHandle } from '../../src/db/client.ts';
 import { runMigrations } from '../../src/db/migrate.ts';
@@ -15,8 +16,8 @@ import { FakeLibraryFileStore } from './fake-library-store.ts';
 import { InMemoryStorage } from './worker-media-fixtures.ts';
 
 // Opt in only with disposable local services. The database is migrated before use.
-const pgPort = Number(process.env.TEST_ADMISSION_PG_PORT);
-const redisPort = Number(process.env.TEST_ADMISSION_REDIS_PORT);
+const pgPort = Number(runtimeEnv.source.TEST_ADMISSION_PG_PORT);
+const redisPort = Number(runtimeEnv.source.TEST_ADMISSION_REDIS_PORT);
 it('fences a second dispatch after BullMQ removes the paid job', {
   skip: !pgPort || !redisPort, timeout: 30000,
 }, async t => {

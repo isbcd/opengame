@@ -15,7 +15,6 @@ export function buildRedisOptions(purpose: RedisClientPurpose): RedisOptions {
     // BullMQ requires unlimited retries for blocking connections.
     maxRetriesPerRequest: purpose === 'command' || purpose === 'producer' ? 3 : null,
     enableReadyCheck: purpose !== 'bullmq' && purpose !== 'producer',
-    ...(purpose === 'producer' && { commandTimeout: 10_000 }),
     // Re-resolve the endpoint, but return the error to the caller. Returning 2 would replay the write.
     // ioredis exposes the RESP error code as the first space-delimited token.
     reconnectOnError: error => {
