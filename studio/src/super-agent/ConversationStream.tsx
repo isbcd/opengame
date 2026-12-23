@@ -12,7 +12,7 @@ import { RiAddLine, RiArrowDownSLine, RiArrowLeftLine, RiArrowRightLine, RiArrow
 import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario, isDesignScenario } from '../../../shared/design-project';
-import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
+import { isTvStudioArtifact } from '../../../shared/tv-studio-host';
 import { designClient } from '../design/designClient';
 import { isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-contract';
 import type { GatewayStatus, Model } from '../../../shared/gateway';
@@ -3092,7 +3092,7 @@ export function ConversationStream({
     item => item.kind === 'design-project' && Boolean(item.projectId),
   ) ?? null;
   const activeTvArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
-    item => isTvCanvasArtifact(item),
+    item => isTvStudioArtifact(item),
   ) ?? null;
   const isMotionProjectReady = Boolean(
     chat

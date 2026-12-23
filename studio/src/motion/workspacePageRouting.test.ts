@@ -706,7 +706,7 @@ it('ignores host controls reported by TV and refuses paths outside its mount', (
 
 it.each([
   '/projects/p%2Fq/canvas/c%3Fx',
-  '/projects/p/interactive/c?story=x&mode=play',
+  '/projects/p/interactive/c?story=story_01&mode=play',
   '/projects/p/storyboard/c?from=remake&session=s&run=r',
   '/remake?adapt=legacy',
 ])('keeps TV deep link %s scoped to its destination', tvPath => {

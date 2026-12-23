@@ -757,6 +757,10 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       body: JSON.stringify({ workspaceId: 'ws-1', subAction: 'get', params: { storyId: 'story-existing' } }),
     });
     assert.equal(postGetRes.status, 200);
+    const postGetBody = (await postGetRes.json()) as { id?: string; revision?: string; updatedAt?: string };
+    assert.equal(postGetBody.id, 'story-existing');
+    assert.ok(typeof postGetBody.revision === 'string' && postGetBody.revision.length > 0, 'toStoryGraph must expose revision for live refresh');
+    assert.ok(typeof postGetBody.updatedAt === 'string' && postGetBody.updatedAt.length > 0, 'toStoryGraph must expose updatedAt');
     assert.equal(interactiveWrites.length, 0);
 
     const badSubActionRes = await app.request('/projects/p1/interactive', {

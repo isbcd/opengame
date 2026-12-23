@@ -1,3 +1,4 @@
+import { tvRoute } from './tv-route.ts';
 import { findTechniqueStudio } from './studio-catalog.ts';
 import type { CapabilityDefinition } from './capability-registry.ts';
 import { legacyLocalizedModelHubSlug, parseLocalizedModelHubPath } from './localized-model-hub.ts';
@@ -351,7 +352,10 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
         if (second === 'tv') {
           const isTvScene = parts.length === 3 && Boolean(third && findTechniqueStudio('tv')?.scenes.some(id => id === third));
           if (isTvScene && !query.has('scene')) query.set('scene', third);
-          else if (parts.length > 2 && !query.has('tvPath')) query.set('tvPath', normalized.slice('/studios/tv'.length));
+          else if (parts.length > 2 && !query.has('tvPath')) {
+            const subPath = normalized.slice('/studios/tv'.length);
+            query.set('tvPath', parts[2] === 'projects' && parts[4] === 'interactive' ? tvRoute(subPath, query).path : subPath);
+          }
         } else if (second && third && !query.has('scene')) query.set('scene', third);
         else if (second === 'sound' && !third && !query.has('scene') && !query.has('home')) query.set('home', '1');
         break;

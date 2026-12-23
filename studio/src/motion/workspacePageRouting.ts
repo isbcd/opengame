@@ -264,7 +264,7 @@ export function workspacePageHref(
   // `community=real` is not an Explore community: it switches the game Community tab to recorded counts only, for
   // checking, and has to survive navigation (for example the root page redirecting to the game page).
   const realCommunityCounts = url.searchParams.get('community') === 'real';
-  for (const key of ['page', 'home', 'section', 'templates', 'host', 'setup', 'provider', 'template', 'skill', 'skillCategory', 'kit', 'community', 'medium', 'collection', 'hub', 'tab', 'designProject', 'cinemaTemplate', 'scenario', 'run', 'step', 'mode', 'category', 'entry']) url.searchParams.delete(key);
+  for (const key of ['page', 'home', 'section', 'templates', 'host', 'setup', 'provider', 'template', 'skill', 'skillCategory', 'kit', 'community', 'medium', 'collection', 'hub', 'tab', 'designProject', 'cinemaTemplate', 'scenario', 'run', 'step', 'mode', 'story', 'category', 'entry']) url.searchParams.delete(key);
   if (current.tvPath) {
     new URLSearchParams(tvRoute(current.tvPath).search).forEach((_, key) => url.searchParams.delete(key));
   }

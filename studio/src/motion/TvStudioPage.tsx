@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import {
   bindTvHostSync,
-  parseTvStudioCanvasSubPath,
+  parseTvStudioWorkspaceSubPath,
   parseTvSuperAgentLaunchMessage,
   readTvHostTheme,
   readValidTvWorkspaceId,
@@ -132,7 +132,7 @@ export function TvStudioPage({
     const becameActive = active && !wasActiveRef.current;
     wasActiveRef.current = active;
     if (!active) {
-      if (parseTvStudioCanvasSubPath(lastReportedPathRef.current)) {
+      if (parseTvStudioWorkspaceSubPath(lastReportedPathRef.current)) {
         lastReportedPathRef.current = '/';
         frameRef.current?.contentWindow?.postMessage(
           { type: 'opentv:navigate', path: '/' },

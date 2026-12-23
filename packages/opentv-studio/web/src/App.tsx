@@ -44,7 +44,7 @@ export function App() {
       let lastReported = '';
       const notifyActiveCanvas = (pathname: string) => {
         const parsed = parseWorkspacePath(toRelativePath(pathname));
-        if (!parsed?.projectId || !parsed.canvasId) return;
+        if (!parsed?.projectId || !parsed.canvasId || parsed.viewMode !== 'canvas') return;
         const key = `${parsed.projectId}:${parsed.canvasId}`;
         if (key === lastReported) return;
         lastReported = key;

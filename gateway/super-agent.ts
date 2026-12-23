@@ -38,7 +38,7 @@ import {
   isDesignScenario,
   parseDesignPreviewTokenClaims,
 } from '../shared/design-project.ts';
-import { isTvCanvasArtifact, parseTvCanvasArtifactUrl } from '../shared/tv-studio-host.ts';
+import { isTvInteractiveArtifact, isTvStudioArtifact, parseTvStudioArtifactUrl } from '../shared/tv-studio-host.ts';
 import { computeTuningDiffs, formatTuningValue, isGameTuningFilePath, type GameTuningParam, type GameTuningPreset, type GameTuningScalar, type SuperAgentTuningCard } from '../shared/game-tuning.ts';
 import { gameTuningStoreFor } from './game-tuning.ts';
 import { localAgents, type AgentDefinition } from '../shared/local-agents.ts';
@@ -3932,7 +3932,7 @@ export class SuperAgentConversations {
         const artifact = chat.artifacts.find(
           item =>
             ((item.kind === 'game-project' || item.kind === 'design-project') && item.projectId === gameId)
-            || (isTvCanvasArtifact(item) && parseTvCanvasArtifactUrl(item.url)?.projectId === gameId),
+            || (isTvStudioArtifact(item) && parseTvStudioArtifactUrl(item.url)?.projectId === gameId),
         );
         if (!artifact) return [];
         // Starting a project attaches it to the first prompt. Simply previewing it can add an artifact later.
@@ -12163,9 +12163,14 @@ export class SuperAgentConversations {
     ) {
       const candidate = value.artifact as SuperAgentArtifact;
       const existingArtifact = active.chat.artifacts.find(item => item.id === candidate.id);
-      const revisionAdvanced = candidate.kind === 'design-project'
-        && Boolean(candidate.revision)
-        && candidate.revision !== existingArtifact?.revision;
+      const revisionAdvanced = (
+        candidate.kind === 'design-project'
+        || isTvInteractiveArtifact(candidate)
+      )
+        && (
+          (Boolean(candidate.revision) && candidate.revision !== existingArtifact?.revision)
+          || (isTvInteractiveArtifact(candidate) && Boolean(candidate.url) && candidate.url !== existingArtifact?.url)
+        );
       const alreadyPresented = !revisionAdvanced && Boolean(
         active.presentedArtifactIds?.has(candidate.id)
         || (existingArtifact && existingArtifact.presentedAt !== undefined),

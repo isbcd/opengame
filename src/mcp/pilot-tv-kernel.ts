@@ -60,6 +60,10 @@ import {
 } from '../../shared/tv-capabilities.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import {
+  buildTvInteractiveEmbedPath,
+  readValidTvInteractiveStoryId,
+} from '../../shared/tv-studio-host.ts';
+import {
   assertWorkspaceWritable,
   hasMinRole,
   hasScope,
@@ -2090,9 +2094,39 @@ export async function dispatchPilotTvTool(
             ? { ...baseParams, canvasId: rawArgs.canvasId.trim() }
             : baseParams;
         const storyResult = await port.interactiveStory(actor, { projectId, subAction, params: forwardedParams });
+        const rawStoryId =
+          typeof storyResult.storyId === 'string' && storyResult.storyId.trim()
+            ? storyResult.storyId.trim()
+            : isPlainRecord(storyResult.story) && typeof storyResult.story.id === 'string' && storyResult.story.id.trim()
+              ? storyResult.story.id.trim()
+              : undefined;
+        const validStoryId = readValidTvInteractiveStoryId(rawStoryId);
+        const storyCanvasId =
+          typeof storyResult.canvasId === 'string' && storyResult.canvasId.trim()
+            ? storyResult.canvasId.trim()
+            : isPlainRecord(storyResult.story) && typeof storyResult.story.sourceCanvasId === 'string' && storyResult.story.sourceCanvasId.trim()
+              ? storyResult.story.sourceCanvasId.trim()
+              : undefined;
+        const storyRevision =
+          isPlainRecord(storyResult.story) && typeof storyResult.story.revision === 'string' && storyResult.story.revision.trim()
+            ? storyResult.story.revision.trim()
+            : undefined;
+        const embedPath = validStoryId
+          ? buildTvInteractiveEmbedPath(projectId, {
+              storyId: validStoryId,
+              ...(storyCanvasId ? { canvasId: storyCanvasId } : {}),
+              ...(storyRevision ? { revision: storyRevision } : {}),
+            })
+          : undefined;
         return {
           workId: projectId,
-          result: { studio: 'tv', action: 'interactive_story', subAction, ...storyResult },
+          result: {
+            studio: 'tv',
+            action: 'interactive_story',
+            subAction,
+            ...storyResult,
+            ...(embedPath ? { embedPath } : {}),
+          },
         };
       }
 
