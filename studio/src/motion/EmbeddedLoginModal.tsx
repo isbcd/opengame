@@ -94,6 +94,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const [failed, setFailed] = useState(false);
   const [redirecting, setRedirecting] = useState(false);
   const [attemptVersion, setAttemptVersion] = useState(0);
+  const [emailExpired, setEmailExpired] = useState(false);
+  const [savedEmail, setSavedEmail] = useState('');
   const [googleError, setGoogleError] = useState(false);
   const [googleReady, setGoogleReady] = useState(false);
   const [googleNode, setGoogleNode] = useState<HTMLDivElement | null>(null);
@@ -123,7 +125,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (props.open && !dialog.current?.open) dialog.current?.showModal();
   }, [props.open]);
   useEffect(() => {
-    if (!props.open) return;
+    setEmailExpired(false);
+    if (!props.open) { setSavedEmail(''); return; }
     setConfiguration(null);
     setFailed(false);
     setGoogleError(false);
@@ -139,6 +142,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (hostedPopupApi) {
       const attempt = beginStudioLogin({
         returnTo, hookId: props.hookId, entryId, studioId: props.attribution?.studioId, workType: props.attribution?.workType,
+        onEmailExpired: () => setEmailExpired(true),
         onExchanging: () => setRedirecting(true),
         beforeRedirect: () => { setRedirecting(true); saveForRedirect.current(); },
         cancel: () => latest.current.onClose(),
@@ -257,15 +261,16 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>
           <Button variant="primary" type="button" onClick={hosted}>{t('Continue on OpenDesign')}</Button>
         </>}
-        {configuration && !redirecting && <EmbeddedAuthForm key={attemptVersion} locale={locale} providers={{
+        {configuration && !redirecting && <EmbeddedAuthForm key={emailExpired ? 'expired' : attemptVersion}
+          expired={emailExpired} initialEmail={savedEmail} locale={locale} providers={{
           ...configuration,
           // Match hosted provider order without hiding or inventing configured methods.
           providers: (['google', 'github', 'apple', 'email'] as const).filter(provider =>
             configuration.providers.includes(provider) && (provider !== 'email' || configuration.embeddedEmailEnabled)),
-        }} transport={direct?.transport ?? transport} onChallengeUnavailable={direct?.fallback}
+        }} transport={direct?.transport ?? transport}
           theme={theme} compact={!showcaseVisible}
           onAuthenticated={direct?.finish ?? authenticated}
-          onEmailStart={direct ? reportPrimaryClick : undefined}
+          onEmailStart={direct ? address => { setSavedEmail(address); reportPrimaryClick(); } : undefined}
           onProvider={direct ? provider => {
             reportPrimaryClick();
             setRedirecting(true);
@@ -273,7 +278,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           } : hosted}
           onHostedRecovery={direct?.fallback ?? hosted}
           hostedRecoveryNotice={!configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}
-          onRestart={() => { direct?.abort(); setConfiguration(null); setFailed(false); setEmailStarted(false); setAttemptVersion(value => value + 1); }}
+          onRestart={address => { setSavedEmail(address ?? ''); direct?.abort(); setConfiguration(null); setFailed(false); setEmailStarted(false); setAttemptVersion(value => value + 1); }}
           termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"
           hideGoogleFallback={googleReady && !googleError && !emailStarted}
           renderGoogle={!emailStarted && supportsFedCM && <>

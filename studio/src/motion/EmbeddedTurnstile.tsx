@@ -91,6 +91,11 @@ export function EmbeddedTurnstile({ siteKey, resetKey, onTokenChange, appearance
     const unavailable = () => {
       if (!active) return;
       invalidate();
+      if (onUnavailable) {
+        active = false;
+        onUnavailable();
+        return;
+      }
       setLoading(false);
       setFailed(true);
     };
@@ -110,11 +115,11 @@ export function EmbeddedTurnstile({ siteKey, resetKey, onTokenChange, appearance
           onTokenChange(token);
         },
         'expired-callback': invalidate,
-        'timeout-callback': () => active && (onUnavailable ?? unavailable)(),
+        'timeout-callback': unavailable,
         'error-callback': unavailable,
       });
       setLoading(false);
-    }).catch(() => { if (active) (onUnavailable ?? unavailable)(); });
+    }).catch(unavailable);
     return () => {
       active = false;
       if (widget !== undefined) api?.remove(widget);

@@ -40,15 +40,23 @@ export function hostedPopupClient(signal: AbortSignal, fetcher: typeof fetch = f
     if (!response.ok || signal.aborted) throw new Error('Login unavailable');
     return response.json();
   }
+  async function matchingAccount(expectedEmail?: string) {
+    const { current: account } = await request('auth/account/resolve');
+    if (typeof account?.appUserId !== 'string' || !account.appUserId || typeof account.sessionId !== 'string' || !account.sessionId ||
+        (expectedEmail !== undefined && (!expectedEmail.trim() || account.email?.trim().toLowerCase() !== expectedEmail.trim().toLowerCase()))) {
+      return null;
+    }
+    return { appUserId: account.appUserId as string, sessionId: account.sessionId as string };
+  }
   return {
     providers: () => request('v1/auth/providers'),
+    async hasMatchingSession(email: string) {
+      return Boolean(await matchingAccount(email));
+    },
     async account(expectedEmail?: string) {
-      const { current: account } = await request('auth/account/resolve');
-      if (typeof account?.appUserId !== 'string' || !account.appUserId || typeof account.sessionId !== 'string' || !account.sessionId ||
-          (expectedEmail !== undefined && (!expectedEmail.trim() || account.email?.trim().toLowerCase() !== expectedEmail.trim().toLowerCase()))) {
-        throw new Error('No matching account');
-      }
-      return { appUserId: account.appUserId as string, sessionId: account.sessionId as string };
+      const account = await matchingAccount(expectedEmail);
+      if (!account) throw new Error('No matching account');
+      return account;
     },
     async authorization(provider: Provider, callback: URL, attemptId: string) {
       const errorCallbackURL = new URL(publicUrl('/auth/popup-error/' + attemptId), location.origin).href;

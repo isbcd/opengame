@@ -1,3 +1,4 @@
+import { hostedPopupClient } from './hostedPopup';
 import type { EmbeddedAuthTransport } from '../motion/EmbeddedAuthForm';
 import { hostedPopupApi } from '../utils/hostedPopup';
 
@@ -66,11 +67,12 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
   let flowId: string | undefined;
   let attemptId: string | undefined;
   let busy = false;
-  let stage: 'email' | 'password' | 'verify' | 'profile' | 'authenticated' = 'email';
+  let stage: 'email' | 'password' | 'verify' | 'profile' | 'uncertain' | 'authenticated' = 'email';
   signal.addEventListener('abort', () => { flowId = undefined; email = ''; }, { once: true });
 
   async function request(path: Endpoint, body: object) {
     if (!hostedPopupApi || signal.aborted || !current()) throw unavailable;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) throw new FormFailure('NETWORK_ERROR', 0);
     const quota = path === 'sign-in/email' ? signIn : emailFlow;
     quota.reserve();
     const terminal = path === 'sign-in/email' || path === 'email-flow/complete';
@@ -79,22 +81,36 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
     // must not reuse the previous result event ID.
     attemptId = undefined;
     const suffix = query.size ? '?' + query.toString() : '';
+    // A rejected fetch does not prove that the server never received the request.
+    const interrupted = (): never => {
+      if (signal.aborted || !current()) throw unavailable;
+      if (terminal) {
+        stage = 'uncertain';
+        flowId = undefined;
+        throw new FormFailure('SESSION_UNKNOWN', 0);
+      }
+      if (path === 'email-flow/start') {
+        rememberSend(email);
+        throw new FormFailure('NETWORK_ERROR', 0, 60);
+      }
+      throw new FormFailure('NETWORK_ERROR', 0);
+    };
     const response = await fetcher(`${hostedPopupApi}/api/auth/${path}${suffix}`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       credentials: 'include', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
       signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
-    });
+    }).catch(interrupted);
     if (signal.aborted || !current()) throw unavailable;
     // Never consume a successful credential response. Exchange checks the cookie-bound identity.
     if (response.ok && terminal) return;
     const data = await response.json().catch(() => {
       // Rate limits may carry only a Retry-After header.
       if (response.status === 429) return {};
-      throw unavailable;
+      return interrupted();
     });
     if (signal.aborted || !current()) throw unavailable;
     if (!response.ok) {
-      if (data?.code === 'TURNSTILE_UNAVAILABLE') throw unavailable;
+      if (data?.code === 'TURNSTILE_UNAVAILABLE') throw new FormFailure('CHALLENGE_UNAVAILABLE', response.status);
       const code = response.status === 429 && data?.code !== 'OTP_RATE_LIMITED' ? 'RATE_LIMITED' : data?.code;
       if (!recoverable.has(code)) throw unavailable;
       const delay = data?.retryAfterSeconds ?? Number(response.headers.get('retry-after'));
@@ -107,8 +123,8 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
     return data;
   }
 
-  async function submit<T>(run: () => Promise<T>): Promise<T> {
-    if (busy || stage === 'authenticated' || signal.aborted || !current()) throw unavailable;
+  async function submit<T>(run: () => Promise<T>, checking = false): Promise<T> {
+    if (busy || stage === 'authenticated' || (stage === 'uncertain') !== checking || signal.aborted || !current()) throw unavailable;
     busy = true;
     try {
       const result = await run();
@@ -128,6 +144,13 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
   }
 
   const transport: EmbeddedAuthTransport = {
+    recover: () => submit(async () => {
+      const match = await hostedPopupClient(signal, fetcher).hasMatchingSession(email).catch(() => {
+        throw new FormFailure('SESSION_UNKNOWN', 0);
+      });
+      if (!match) throw new FormFailure('SESSION_MISSING', 0);
+      stage = 'authenticated';
+    }, true),
     start: ({ email: address, locale, turnstileToken, resend }) => submit(async () => {
       const normalized = address.trim().toLowerCase();
       if (stage !== (resend ? 'verify' : 'email') || !attempt.chooseEmail() || !turnstileToken || (resend && (!flowId || normalized !== email))) throw unavailable;

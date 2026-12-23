@@ -14,6 +14,7 @@ interface Options {
   entryId?: string;
   studioId?: string;
   workType?: string;
+  onEmailExpired?: () => void;
   onExchanging?: () => void;
   disconnect: () => void;
   beforeRedirect: () => void;
@@ -57,7 +58,12 @@ export function beginStudioLogin(options: Options) {
   markOdSilentSignInResolved();
   cancelAuthPendingIntent();
   const unsubscribe = subscribePrivateAccountChanged(cancel);
-  const deadline = window.setTimeout(cancel, 10 * 60_000);
+  const deadline = window.setTimeout(() => {
+    if (signal.aborted) return;
+    if (!emailSelected || waitingForProvider || exchanging || !options.onEmailExpired) return cancel();
+    abort();
+    options.onEmailExpired();
+  }, 10 * 60_000);
   signal.addEventListener('abort', () => {
     unsubscribe();
     window.clearTimeout(deadline);

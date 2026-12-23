@@ -137,8 +137,10 @@ it('reduces flow responses to UI fields and never reads a successful registratio
 it('rejects raw transport exceptions even when their code looks like an allowed error', async () => {
   const { fetcher, transport, fallback } = await setup();
   fetcher.mockRejectedValueOnce({ code: 'INVALID_OTP', message: 'unused-response-field' });
-  await expect(transport.start(start)).rejects.toStrictEqual({ code: 'AUTH_UNAVAILABLE' });
-  expect(fallback).toHaveBeenCalledOnce();
+  await expect(transport.start(start)).rejects.toStrictEqual({ code: 'NETWORK_ERROR', status: 0, retryAfterSeconds: 60 });
+  await expect(transport.start(start)).rejects.toMatchObject({ code: 'OTP_RATE_LIMITED' });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(fallback).not.toHaveBeenCalled();
 });
 
 it('will not replay the password after AMR success, even if exchange fails', async () => {
@@ -164,5 +166,42 @@ it('cannot complete an attempt or repeat credentials when the exchange returns w
   await expect(transport.password(password)).rejects.toStrictEqual({ code: 'AUTH_UNAVAILABLE' });
   expect(exchange).toHaveBeenCalledExactlyOnceWith(email);
   expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fallback).not.toHaveBeenCalled();
+});
+
+it('checks an uncertain registration once without replaying credentials, even across repeated clicks', async () => {
+  const { fetcher, transport, finish, exchange, fallback } = await setup();
+  const probe = Promise.withResolvers<Response>();
+  fetcher.mockResolvedValueOnce(Response.json(register)).mockResolvedValueOnce(Response.json(profile))
+    .mockRejectedValueOnce(new TypeError('unused-response-field')).mockReturnValueOnce(probe.promise);
+  await transport.start(start);
+  await transport.verify({ otp: '123456' });
+  await expect(transport.complete(password)).rejects.toMatchObject({ code: 'SESSION_UNKNOWN' });
+  await finish();
+  await expect(transport.complete(password)).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' });
+  const checking = transport.recover!();
+  await expect(transport.recover!()).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' });
+  expect(exchange).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(fetcher.mock.calls[3][0]).toBe('https://id.example.test/api/auth/account/resolve');
+  expect(fetcher.mock.calls[3][1]?.body).toBeUndefined();
+  probe.resolve(Response.json({ current: { appUserId: 'id', sessionId: 'session', email } }));
+  await checking;
+  await finish();
+  expect(exchange).toHaveBeenCalledExactlyOnceWith(email);
+  expect(fallback).not.toHaveBeenCalled();
+});
+
+it('never retries a verification code or automatically sends another email after losing a response', async () => {
+  const { fetcher, transport, fallback } = await setup();
+  fetcher.mockResolvedValueOnce(Response.json(register)).mockRejectedValueOnce(new TypeError())
+    .mockRejectedValueOnce(new TypeError());
+  await transport.start(start);
+  await expect(transport.verify({ otp: '123456' })).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+  await vi.advanceTimersByTimeAsync(61_000);
+  await expect(transport.start({ ...start, resend: true })).rejects.toMatchObject({ code: 'NETWORK_ERROR', retryAfterSeconds: 60 });
+  await expect(transport.start({ ...start, resend: true })).rejects.toMatchObject({ code: 'OTP_RATE_LIMITED' });
+  await vi.advanceTimersByTimeAsync(61_000);
+  expect(fetcher).toHaveBeenCalledTimes(3);
   expect(fallback).not.toHaveBeenCalled();
 });

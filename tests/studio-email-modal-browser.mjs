@@ -10,6 +10,8 @@ const studio = 'https://studio.example.test';
 const api = 'https://accounts.example.test';
 const email = 'visitor@example.test';
 const privateValues = /private-flow|fixture-password|527183|unused-response-field|private-challenge/;
+const recoveryCases = ['script-error', 'script-hang', 'widget-timeout', 'offline', 'lost-start',
+  'lost-password', 'lost-complete', 'lost-mismatch', 'late-code', 'last-resend'];
 const badOrigins = { off: '', insecure: 'http://accounts.example.test', unlisted: 'https://other.example.test', same: studio };
 const storage = await build({
   entryPoints: ['studio/src/utils/safeStorage.ts'], write: false, format: 'iife', globalName: 'probe',
@@ -84,6 +86,8 @@ async function run(browser, scenario, mobile) {
   const context = await browser.newContext({ hasTouch: mobile, isMobile: mobile && browser.browserType() !== firefox, viewport: mobile ? { width: 390, height: 844 } : { width: 820, height: 900 } });
   await context.addInitScript({ content: storage.outputFiles[0].text + '\nglobalThis.storageProbe = probe;' });
   await context.addInitScript(({ pattern, api }) => {
+    // The network is entirely simulated, including the browser's connectivity hint.
+    Object.defineProperty(navigator, 'onLine', { configurable: true, value: true });
     const send = window.fetch;
     window.fetch = (url, init) => {
       if (String(url).startsWith(api + '/') && init?.redirect !== 'error') console.error('Unexpected redirect mode');
@@ -113,6 +117,8 @@ async function run(browser, scenario, mobile) {
   if (interaction) await context.addInitScript(value => { window.interaction = value; }, interaction);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
+  const expires = ['late-code', 'last-resend'].includes(scenario);
+  if (expires || scenario === 'script-hang' || scenario === 'lost-start') await page.clock.install();
   const beacon = 'https://static.cloudflareinsights.com/beacon.min.js';
   const inject = '<script src="' + beacon + '"></script>';
   const policy = directEmail => buildStudioDocumentSecurityHeaders({ appOrigin: studio, enforce: true, directEmail });
@@ -142,8 +148,8 @@ async function run(browser, scenario, mobile) {
   });
   const disabled = Object.hasOwn(badOrigins, scenario);
   const origin = disabled ? badOrigins[scenario] : api;
-  const register = ['register', 'expired', 'set_password', 'redirect-code'].includes(scenario);
-  let redirected = false;
+  const register = expires || ['lost-complete', 'lost-start', 'register', 'expired', 'set_password', 'redirect-code'].includes(scenario);
+  let redirected = false, scripts = 0;
   page.on('request', request => { if (request.redirectedFrom()) redirected = true; });
   const kind = scenario === 'set_password' ? scenario : 'register';
   const flowId = 'private-flow'.padEnd(43, 'x');
@@ -180,11 +186,20 @@ async function run(browser, scenario, mobile) {
       } });
     }
     if (url.origin === 'https://challenges.cloudflare.com') {
+      scripts++;
+      if (scripts === 1 && scenario === 'script-error') return route.abort();
+      if (scripts === 1 && scenario === 'script-hang') {
+        await new Promise(resolve => { release = resolve; });
+        return route.abort();
+      }
       return route.fulfill({ contentType: 'text/javascript', body: `
         let count = 0;
         window.turnstile = { render(el, options) {
           if (options.action) throw Error('Unexpected action');
           const id = 'private-challenge-' + (++count);
+          if (${scenario === 'widget-timeout'} && count === 2) {
+            options['timeout-callback']();
+          }
           options.callback(id);
           return id;
         }, remove() {} };
@@ -206,6 +221,8 @@ async function run(browser, scenario, mobile) {
       if (endpoint === 'v1/auth/providers') return json({ apiUrl: 'https://other.example.test', providers: scenario === 'email-only' ? ['email'] : ['email', 'google'], turnstile: { enabled: true, siteKey: 'test' } });
       if (endpoint === 'auth/account/resolve') {
         resolutions++;
+        if (scenario === 'lost-password' && resolutions === 1) return route.abort();
+        if (scenario === 'lost-mismatch') return json({ current: { appUserId: 'other', email: 'other@example.test', sessionId: 'other' } });
         return json({ current: { appUserId: 'account-id', email: scenario === 'wrong-email' ? 'other@example.test' : email,
           sessionId: scenario === 'changed' ? String(resolutions) : 'same' } });
       }
@@ -215,7 +232,7 @@ async function run(browser, scenario, mobile) {
         if (url.searchParams.get('surface') !== 'cloud_web') errors.push('Missing cloud surface');
         if (scenario === 'dnt' && url.searchParams.size !== 1) errors.push('Unexpected attribution');
         if (scenario !== 'dnt') {
-          const retry = submissions > 0 || (scenario === 'start-failed' && starts === 1 && path.endsWith('/start'));
+          const retry = submissions > 0 || (scenario === 'lost-start' && starts === 1) || (scenario === 'start-failed' && starts === 1 && path.endsWith('/start'));
           const id = url.searchParams.get('attempt_id');
           if (!id || (attemptId && (id === attemptId) === retry)) {
             errors.push('Unexpected attribution ID');
@@ -233,6 +250,7 @@ async function run(browser, scenario, mobile) {
             starts++;
             return json({ code: 'TURNSTILE_FAILED' }, 403);
           }
+          if (scenario === 'lost-start' && !starts) { starts++; return route.abort(); }
           if (++starts > 1 && scenario === 'register' && body.flowId !== flowId) errors.push('Wrong resend');
           return json(register ? { kind, stage: 'verify', email, flowId } : { kind: 'password' });
         }
@@ -245,6 +263,7 @@ async function run(browser, scenario, mobile) {
         if (endpoint === (register ? 'auth/email-flow/complete' : 'auth/sign-in/email')) {
           if (body.password !== 'fixture-password' || (register && (body.flowId !== flowId || Boolean(body.name) !== (kind === 'register')))) errors.push('Wrong completion');
           if (++submissions === 1) {
+            if (scenario.startsWith('lost-')) return route.abort();
             if (scenario === 'redirect-password') return redirect('https://other.example.test/unexpected');
             if (scenario === 'unavailable') return json({ code: 'TURNSTILE_UNAVAILABLE' }, 503);
             if (scenario === 'wrong') return json({ code: 'INVALID_EMAIL_OR_PASSWORD', message: 'unused-response-field' }, 401);
@@ -270,20 +289,88 @@ async function run(browser, scenario, mobile) {
       const submit = page.locator('button[type=submit]');
       const password = page.locator('input[type=password]');
       const address = page.locator('input[type=email]');
-      await address.fill(email);
+      await address.waitFor();
+      if (!scenario.startsWith('script-')) await address.fill(email);
       if (scenario === 'email-only') assert.equal(await page.locator('[data-auth-provider]').count(), 0);
       const protectedDialog = page.locator('dialog[data-studio-auth-private][data-tracert-ignore][data-tracert-mask]' +
         '[data-ph-no-capture][data-clarity-mask="true"][data-sentry-block][data-sentry-mask]');
       assert.equal(await protectedDialog.locator('input[type=email]').count(), 1);
-      await page.waitForFunction(() => !document.querySelector('button[type=submit]').disabled);
-      await address.press('Enter');
+      const retry = page.getByRole('button', { name: 'Retry', exact: true });
+      const alert = page.getByRole('alert');
+      const ready = () => page.waitForFunction(() => !!document.querySelector('button[type=submit]:enabled'));
+      const twice = async button => button.evaluate(node => { node.click(); node.click(); });
+      if (scenario.startsWith('script-')) {
+        if (scenario === 'script-hang') {
+          await page.waitForFunction(() => document.querySelector('script[src*="challenges"]'));
+          await page.clock.fastForward(16_000);
+        }
+        await alert.waitFor();
+        assert.equal(await page.locator('[data-auth-provider=google]').isEnabled(), true);
+        assert.equal(await page.getByText('Go to sign-in page').isEnabled(), true);
+        assert.equal(posts.length + redirects, 0);
+        release?.();
+        await retry.press('Enter');
+        await address.fill(email);
+      }
+      await ready();
+      if (scenario === 'late-code') await page.clock.fastForward(590_000);
+      if (scenario === 'offline') {
+        await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }));
+        await address.press('Enter');
+        await alert.waitFor();
+        assert.match(await alert.innerText(), /connection/);
+        assert.equal(await address.inputValue(), email);
+        assert.equal(posts.length + redirects, 0);
+        await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { value: true }));
+        await ready();
+        await twice(submit);
+      } else await address.press('Enter');
+      if (scenario === 'lost-start') {
+        await alert.waitFor();
+        assert.equal(await submit.isDisabled(), true);
+        await page.clock.fastForward(61_000);
+        await ready();
+        await twice(submit);
+        await page.locator('[autocomplete=one-time-code]').waitFor();
+        assert.equal(starts, 2);
+      }
+      if (scenario === 'widget-timeout') {
+        await alert.waitFor();
+        assert.equal(await password.isDisabled(), true);
+        assert.equal(await page.locator('[data-auth-provider=google]').isEnabled(), true);
+        assert.equal(submissions + redirects, 0);
+        await retry.click();
+        await ready();
+      }
+      if (expires) {
+        const otp = protectedDialog.locator('[autocomplete=one-time-code]');
+        await otp.waitFor();
+        if (scenario === 'last-resend') {
+          await page.clock.fastForward(590_000);
+          await twice(page.getByRole('button', { name: 'Resend code', exact: true }));
+          await page.getByText(/^Resend in/).waitFor();
+          assert.equal(starts, 2);
+        }
+        await otp.fill('527183');
+        await page.clock.fastForward(11_000);
+        await alert.waitFor();
+        assert.match(await alert.innerText(), /expired/);
+        assert.equal(await otp.count(), 0);
+        assert.equal(await page.evaluate(() => !!window.cancelled || !!window.completed), false);
+        await page.getByRole('button', { name: 'Start again' }).click();
+        await ready();
+        assert.equal(await address.inputValue(), email);
+        assert.equal(await password.count(), 0);
+        assert.equal(posts.length, starts);
+        assert.equal(redirects, 0);
+      }
       if (scenario === 'start-failed') {
         await page.getByRole('alert').waitFor();
         await page.waitForFunction(() => !document.querySelector('button[type=submit]').disabled);
         assert.equal(starts, 1);
         await address.press('Enter');
       }
-      if (register) {
+      if (register && !expires && scenario !== 'lost-start') {
         if (scenario === 'register') {
           const resend = page.getByRole('button', { name: /^Resend/ });
           assert.equal(await resend.isDisabled(), true);
@@ -298,11 +385,28 @@ async function run(browser, scenario, mobile) {
           await page.getByText('Start again', { exact: true }).click();
           await page.locator('input[type=email]').waitFor();
           assert.equal(submissions, 0);
-        } else if (scenario === 'register') await page.locator('[autocomplete=nickname]').fill('Visitor');
+        } else if (kind === 'register' && scenario !== 'redirect-code') await page.locator('[autocomplete=nickname]').fill('Visitor');
       }
-      if (!['expired', 'redirect-code'].includes(scenario)) {
+      if (!expires && !['expired', 'redirect-code', 'lost-start'].includes(scenario)) {
         await protectedDialog.locator('input[type=password]').fill('fixture-password');
         await submit.click();
+        if (['lost-password', 'lost-complete', 'lost-mismatch'].includes(scenario)) {
+          await alert.waitFor();
+          assert.equal(await password.inputValue(), '');
+          assert.equal(await password.isDisabled(), true);
+          assert.equal(resolutions + redirects, 0);
+          await twice(retry);
+          if (scenario === 'lost-password') {
+            await retry.waitFor();
+            await ready();
+            await twice(retry);
+          }
+          if (scenario === 'lost-mismatch') {
+            await page.getByText('Start again', { exact: true }).waitFor();
+            assert.equal(await page.evaluate(() => !!window.completed), false);
+          }
+          assert.equal(submissions, 1);
+        }
         if (['wrong', 'challenge', 'limited'].includes(scenario)) {
           await page.getByRole('alert').waitFor();
           assert.equal(await password.inputValue(), '');
@@ -327,7 +431,13 @@ async function run(browser, scenario, mobile) {
         }
       }
     }
-    if (disabled || ['favorite-miss', 'redirect-password', 'redirect-code', 'unavailable', 'silent-miss', 'wrong-email', 'mismatch', 'changed'].includes(scenario)) {
+    if (['redirect-password', 'redirect-code', 'unavailable'].includes(scenario)) {
+      await page.getByRole('alert').waitFor();
+      assert.equal(redirects, 0);
+      assert.equal(resolutions, 0);
+      if (scenario === 'unavailable') await page.getByText('Go to sign-in page').click();
+    }
+    if (disabled || ['favorite-miss', 'unavailable', 'silent-miss', 'wrong-email', 'mismatch', 'changed'].includes(scenario)) {
       await page.waitForURL('**/auth/login?*');
       assert.equal(redirects, 1);
       if (!disabled) assert.equal(submissions, scenario === 'redirect-code' ? 0 : 1);
@@ -345,7 +455,7 @@ async function run(browser, scenario, mobile) {
         assert.equal(draft.gameId, 'fixture-game');
         assert.equal(draft.autoResume, true);
       } else assert.ok(await page.evaluate(() => JSON.stringify(window.storageProbe.safeSessionStorage()).includes('my draft')));
-    } else if (!['expired', 'close'].includes(scenario)) {
+    } else if (!expires && !['expired', 'close', 'lost-start', 'lost-mismatch', 'redirect-password', 'redirect-code'].includes(scenario)) {
       await page.waitForFunction(() => window.completed === 'signed-in');
       assert.equal(await page.locator('textarea').inputValue(), 'my draft');
       assert.equal(await page.evaluate(() => !!window.replayed), false);
@@ -358,7 +468,11 @@ async function run(browser, scenario, mobile) {
       }
       if (interaction) assert.equal(await page.evaluate(() => !!window.readDraft()), false);
       assert.equal(redirects, 0);
-      assert.equal(resolutions, 2);
+      assert.equal(resolutions, scenario === 'lost-password' ? 4 : scenario === 'lost-complete' ? 3 : 2);
+    }
+    if (recoveryCases.includes(scenario)) {
+      assert.equal(await page.locator('textarea').inputValue(), 'my draft');
+      assert.equal(redirects, 0);
     }
     const leaked = await page.evaluate(pattern => new RegExp(pattern).test(JSON.stringify([
       window.storageProbe.safeSessionStorage(), window.storageProbe.safeLocalStorage(),
@@ -383,7 +497,7 @@ for (const engine of [chromium, firefox, webkit]) {
   test(engine.name(), async t => {
     const browser = await engine.launch();
     try {
-      for (const scenario of ['beacon', 'password', 'home-brief', 'start-failed', 'email-only', 'dnt', 'favorite', 'favorite-miss', 'like', 'dislike', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
+      for (const scenario of [...recoveryCases, 'beacon', 'password', 'home-brief', 'start-failed', 'email-only', 'dnt', 'favorite', 'favorite-miss', 'like', 'dislike', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
         'unavailable', 'silent-miss', 'wrong-email', 'mismatch', 'changed', 'redirect-password', 'redirect-code', ...Object.keys(badOrigins)]) {
         await t.test(scenario, () => run(browser, scenario, ['register', 'wrong', 'limited'].includes(scenario)));
       }
