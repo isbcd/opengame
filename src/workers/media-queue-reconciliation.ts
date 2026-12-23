@@ -1,10 +1,13 @@
 import type { Queue } from 'bullmq';
 import { and, eq, isNull, lt, sql } from 'drizzle-orm';
-import { resumeQueueJobId, retrySaveQueueJobId, type MediaGenerateJobName } from '../contracts/jobs.ts';
+import { Redis } from 'ioredis';
+import { QUEUE_NAMES, resumeQueueJobId, retrySaveQueueJobId, type MediaGenerateJobName } from '../contracts/jobs.ts';
 import type { Database } from '../db/client.ts';
+import { asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import type { Logger } from '../infra/logger.ts';
 import { validateMediaGeneratePayload } from '../infra/queues.ts';
+import { jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import { DEFAULT_GENERATION_LOST_TIMEOUT_MS } from '../services/tracking-reconciliation.ts';
 
 export const MEDIA_RECONCILE_BATCH_SIZE = 50;
@@ -62,15 +65,45 @@ async function bounded<T>(operation: Promise<T>): Promise<T> {
   }
 }
 
-export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Logger) {
-  const counts = { scanned: 0, present: 0, unreadable: 0, requeued: 0, skipped: 0, errors: 0 };
+// A missing hash alone is insufficient. Check the lock, BullMQ indexes and replication
+// role on the same live QueueService connection while holding the PostgreSQL row.
+async function confirmMissing(queue: Queue, id: string) {
+  const client = queue.opts.connection;
+  if (!(client instanceof Redis) || client.status !== 'ready') throw new Error('Queue unavailable');
+  const socket = client.stream;
+  const key = queue.toKey(id);
+  const [state, exists, info] = await bounded(Promise.all([
+    queue.getJobState(id), client.exists(key, key + ':lock'), client.info('replication'),
+  ]));
+  if (!socket || client.stream !== socket || client.status !== 'ready' || !/^role:master\r?$/m.test(info)) {
+    throw new Error('Queue primary unavailable');
+  }
+  return exists === 0 && state === 'unknown';
+}
+
+export async function reconcileMediaQueue(
+  db: Database, queue: Queue, logger: Logger, eventBus?: Pick<RedisEventBus, 'publish'>,
+) {
+  const render = queue.name === QUEUE_NAMES.renderExport;
+  const ingest = queue.name === QUEUE_NAMES.mediaIngest;
+  if (!render && !ingest && queue.name !== QUEUE_NAMES.mediaGenerate) throw new Error('Unsupported recovery queue');
+  const kind = render ? 'export_render' : ingest ? 'media_ingest' : 'media_generate';
+  // Use the existing lost-export window (twice the export deadline) and allow two
+  // five-minute download windows before reporting a missing ingest.
+  const ageMs = render ? 60 * 60_000 : ingest ? 10 * 60_000 : DEFAULT_GENERATION_LOST_TIMEOUT_MS;
+  const targetFor = (row: Candidate) => kind === 'media_generate' ? delivery(row) : { name: kind, jobId: row.id } as const;
+  const counts = { queue: queue.name, failed: 0, missingIngest: 0, scanned: 0, present: 0, unreadable: 0, requeued: 0, skipped: 0, errors: 0 };
   const cursorKey = queue.toKey('reconcile-cursor');
   const eligible = and(
-    eq(jobs.kind, 'media_generate'),
+    eq(jobs.kind, kind),
+    render ? and(isNull(jobs.startedAt), isNull(jobs.claimToken), isNull(jobs.workerId)) : undefined,
+    ingest ? sql`(${jobs.stage} in ('loudness_normalize','freeze_frame') or
+      (${jobs.stage} = 'queued' and (${jobs.inputPayload}->>'operation' in ('upload_commit','url_fetch')
+        or ${jobs.inputPayload}->>'kind' in ('upload_ticket','url'))))` : undefined,
     sql`${jobs.state} = 'queued'`,
     isNull(jobs.deletedAt),
     isNull(jobs.terminalAt),
-    lt(jobs.updatedAt, new Date(Date.now() - DEFAULT_GENERATION_LOST_TIMEOUT_MS)),
+    lt(jobs.updatedAt, new Date(Date.now() - ageMs)),
   );
 
   try {
@@ -99,7 +132,7 @@ export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Lo
 
     for (const row of rows) {
       counts.scanned++;
-      const target = delivery(row);
+      const target = targetFor(row);
       if (!target) {
         counts.skipped++;
         continue;
@@ -111,13 +144,30 @@ export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Lo
         continue;
       }
       const result = await db.transaction(async (tx) => {
-        const [current] = await tx.select(columns).from(jobs).where(and(
-          eligible, eq(jobs.workspaceId, row.workspaceId), eq(jobs.id, row.id),
-        )).for('update', { skipLocked: true });
-        const next = current && delivery(current);
+        const scope = and(eligible, eq(jobs.workspaceId, row.workspaceId), eq(jobs.id, row.id));
+        const [current] = await tx.select({ ...columns, projectId: jobs.projectId }).from(jobs)
+          .where(scope).for('update', { skipLocked: true });
+        const next = current && targetFor(current);
         if (!next || next.jobId !== target.jobId || next.name !== target.name) return 'skipped';
         const checked = await inspect(target.jobId, current);
         if (checked !== 'missing') return checked;
+        if (next.name === 'media_ingest' || next.name === 'export_render') {
+          if (!await confirmMissing(queue, current.id)) return 'present';
+          // Ingest handlers can still write after losing the Redis record, even while PG
+          // says queued. Only render workers atomically claim a queued row before work.
+          if (next.name === 'media_ingest') return 'missingIngest';
+          const now = new Date();
+          const failure = {
+            state: 'failed' as const, stage: 'failed', errorCode: 'QUEUE_ENQUEUE_FAILED',
+            errorMessage: 'Failed to enqueue render job',
+          };
+          const [updated] = await tx.update(jobs).set(asUpdate(jobs, {
+            ...failure, failureStage: 'enqueue', terminalAt: now, updatedAt: now,
+          })).where(scope).returning({ id: jobs.id });
+          if (!updated) return 'skipped';
+          return { ...failure, jobId: current.id, workspaceId: current.workspaceId, projectId: current.projectId,
+            kind: 'export_render', progress: 0, ts: now.getTime() };
+        }
         const payload = validateMediaGeneratePayload(next.name, {
           jobId: current.id, workspaceId: current.workspaceId, remoteId: current.remoteId,
         });
@@ -128,7 +178,21 @@ export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Lo
         }));
         return 'requeued';
       });
-      counts[result]++;
+      if (typeof result === 'string') {
+        counts[result]++;
+        if (result === 'missingIngest') {
+          logger.warn('Missing ingest delivery requires review', { workspaceId: row.workspaceId, jobId: row.id });
+        }
+      } else {
+        counts.failed++;
+        if (!eventBus) continue;
+        const { jobId, workspaceId, projectId, state, stage, progress, ts } = result;
+        const notices = [eventBus.publish(jobChannel(jobId), result)];
+        if (projectId) notices.push(eventBus.publish(projectChannel(workspaceId, projectId), {
+          type: 'render-updated', workspaceId, projectId, jobId, state, stage, progress, ts,
+        }));
+        await bounded(Promise.all(notices)).catch(() => { counts.errors++; });
+      }
     }
 
     // Shared keyset pagination advances past healthy jobs even when workers alternate.
@@ -143,7 +207,7 @@ export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Lo
     counts.errors++;
   }
   counts.errors += counts.unreadable;
-  if (counts.errors || counts.skipped) logger.warn('Media queue reconciliation incomplete', counts);
+  if (counts.errors || counts.skipped || counts.failed || counts.missingIngest) logger.warn('Media queue reconciliation incomplete', counts);
   else if (counts.scanned) logger.info('Media queue reconciliation finished', counts);
   return counts;
 }
