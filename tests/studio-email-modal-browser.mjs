@@ -8,6 +8,9 @@ const studio = 'https://studio.example.test';
 const api = 'https://accounts.example.test';
 const email = 'visitor@example.test';
 const privateValues = /private-flow|fixture-password|527183|unused-response-field/;
+const storage = await build({
+  entryPoints: ['studio/src/utils/safeStorage.ts'], write: false, format: 'iife', globalName: 'probe',
+});
 const { outputFiles } = await build({
   stdin: {
     resolveDir: process.cwd(), loader: 'tsx',
@@ -17,10 +20,12 @@ const { outputFiles } = await build({
       import { startAccountLogin } from './studio/src/motion/accountLogin';
       import { subscribeEntitlementModal } from './studio/src/motion/entitlementModalBus';
       import { getHostedAccountState } from './studio/src/motion/AccountSettings';
+      import { setCachedCloudDisklessMode } from './studio/src/utils/cloudRuntime';
+      setCachedCloudDisklessMode(true);
       const root = createRoot(document.querySelector('main'));
       subscribeEntitlementModal(request => root.render(<EntitlementPromoModal {...request} open
         onClose={() => { root.render(null); window.cancelled = true; }}
-        onBeforeAuthRedirect={() => sessionStorage.setItem('saved', 'once')}
+        onBeforeAuthRedirect={() => window.storageProbe.safeSessionStorage().setItem('saved', 'once')}
         pendingRedirectDraft={{ action: 'create_game', instruction: 'my draft' }}
         onAuthSuccess={() => { window.replayed = true; }}
         onCompleted={() => { window.completed = getHostedAccountState(); root.render(null); }} />));
@@ -43,6 +48,7 @@ const { outputFiles } = await build({
 
 async function run(browser, scenario, mobile) {
   const context = await browser.newContext({ hasTouch: mobile, isMobile: mobile && browser.browserType() !== firefox, viewport: mobile ? { width: 390, height: 844 } : { width: 820, height: 900 } });
+  await context.addInitScript({ content: storage.outputFiles[0].text + '\nglobalThis.storageProbe = probe;' });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
   const errors = [], posts = [], challenges = new Set();
@@ -59,9 +65,9 @@ async function run(browser, scenario, mobile) {
     const html = body => route.fulfill({ contentType: 'text/html', body });
     if (privateValues.test(url.href) || (url.origin !== api && privateValues.test(request.postData() ?? ''))) errors.push('Unexpected destination');
     if (url.origin === studio) {
-      if (path === '/agent') return html(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="openmotion-runtime" content="cloud-diskless">
+      if (path === '/agent') return html(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="od-public-base" content="/studio" data-origin="${studio}" data-api="/studio" data-auth="/studio" data-assets="/studio">
-        <meta name="openmotion-auth" content="guest" ${scenario === 'off' ? '' : 'data-hosted-popup-origin="' + api + '"'}>
+        <meta name="auth-fixture" ${scenario === 'off' ? '' : 'data-hosted-popup-origin="' + api + '"'}>
         <textarea>my draft</textarea><main></main><script type="module" src="/app.js"></script>`);
       if (path === '/app.js') return route.fulfill({ contentType: 'text/javascript', body: outputFiles[0].text });
       if (path === '/auth/login') {
@@ -90,12 +96,15 @@ async function run(browser, scenario, mobile) {
       ` });
     }
     if (url.origin === api) {
+      const [, prefix, ...segments] = url.pathname.split('/');
+      if (prefix !== 'api' || url.search) errors.push('Unexpected API path');
+      const endpoint = segments.join('/');
       const headers = { 'access-control-allow-origin': studio, 'access-control-allow-credentials': 'true',
         'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'GET, POST' };
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
       const json = (data, status = 200) => route.fulfill({ headers, json: data, status });
-      if (path === '/api/v1/auth/providers') return json({ providers: ['email','google'], turnstile: { enabled: true, siteKey: 'test' } });
-      if (path === '/api/auth/account/resolve') {
+      if (endpoint === 'v1/auth/providers') return json({ providers: ['email','google'], turnstile: { enabled: true, siteKey: 'test' } });
+      if (endpoint === 'auth/account/resolve') {
         resolutions++;
         return json({ current: { appUserId: 'account-id', email: scenario === 'wrong-email' ? 'other@example.test' : email,
           sessionId: scenario === 'changed' ? String(resolutions) : 'same' } });
@@ -107,16 +116,16 @@ async function run(browser, scenario, mobile) {
           if (body.email !== email || !body.turnstileToken || challenges.has(body.turnstileToken)) errors.push('Invalid challenge or email');
           challenges.add(body.turnstileToken);
         }
-        if (path === '/api/auth/email-flow/start') {
+        if (endpoint === 'auth/email-flow/start') {
           if (++starts > 1 && scenario === 'register' && body.flowId !== flowId) errors.push('Wrong resend');
           return json(register ? { kind, stage: 'verify', email, flowId } : { kind: 'password' });
         }
-        if (path === '/api/auth/email-flow/verify') {
+        if (endpoint === 'auth/email-flow/verify') {
           if (body.flowId !== flowId || body.otp !== '527183') errors.push('Wrong verification');
           if (scenario === 'expired') return json({ code: 'EMAIL_FLOW_EXPIRED' }, 400);
           return json({ stage: 'profile', kind, needsName: kind === 'register', email });
         }
-        if (path === (register ? '/api/auth/email-flow/complete' : '/api/auth/sign-in/email')) {
+        if (endpoint === (register ? 'auth/email-flow/complete' : 'auth/sign-in/email')) {
           if (body.password !== 'fixture-password' || (register && (body.flowId !== flowId || Boolean(body.name) !== (kind === 'register')))) errors.push('Wrong completion');
           if (++submissions === 1) {
             if (scenario === 'unavailable') return json({ code: 'TURNSTILE_UNAVAILABLE' }, 503);
@@ -190,7 +199,7 @@ async function run(browser, scenario, mobile) {
       assert.equal(redirects, 1);
       if (scenario !== 'off') assert.equal(submissions, 1);
       if (scenario === 'off') assert.equal(posts.length, 0);
-      else assert.match(await page.evaluate(() => JSON.stringify(sessionStorage)), /my draft/);
+      else assert.ok(await page.evaluate(() => JSON.stringify(window.storageProbe.safeSessionStorage()).includes('my draft')));
     } else if (!['expired', 'close'].includes(scenario)) {
       await page.waitForFunction(() => window.completed === 'signed-in');
       assert.equal(await page.locator('textarea').inputValue(), 'my draft');
@@ -198,7 +207,10 @@ async function run(browser, scenario, mobile) {
       assert.equal(redirects, 0);
       assert.equal(resolutions, 2);
     }
-    assert.doesNotMatch(await page.evaluate(() => JSON.stringify([sessionStorage, localStorage])), privateValues);
+    const leaked = await page.evaluate(pattern => new RegExp(pattern).test(JSON.stringify([
+      window.storageProbe.safeSessionStorage(), window.storageProbe.safeLocalStorage(),
+    ])), privateValues.source);
+    assert.equal(leaked, false);
     assert.deepEqual(errors, []);
   } catch (error) {
     throw new Error(JSON.stringify({ scenario, posts, errors, redirects, resolutions, submissions }), { cause: error });

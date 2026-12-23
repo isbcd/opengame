@@ -72,7 +72,11 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
     if (signal.aborted || !current()) throw unavailable;
     // Never consume a successful credential response. Exchange checks the cookie-bound identity.
     if (response.ok && (path === 'sign-in/email' || path === 'email-flow/complete')) return;
-    const data = await response.json().catch(() => null);
+    const data = await response.json().catch(() => {
+      // Rate limits may carry only a Retry-After header.
+      if (response.status === 429) return {};
+      throw unavailable;
+    });
     if (signal.aborted || !current()) throw unavailable;
     if (!response.ok) {
       if (data?.code === 'TURNSTILE_UNAVAILABLE') throw unavailable;
