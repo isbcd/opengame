@@ -208,6 +208,7 @@
 
 .om-channels-primary-btn:hover:not(:disabled) {
   background: var(--motion-action-hover);
+  color: var(--motion-on-action);
 }
 
 .om-channels-tonal-btn {
@@ -217,6 +218,7 @@
 
 .om-channels-tonal-btn:hover:not(:disabled) {
   background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  color: var(--motion-strong);
 }
 
 .om-channels-tonal-btn[data-tone='danger'] {
@@ -226,10 +228,16 @@
 
 .om-channels-tonal-btn[data-tone='danger']:hover:not(:disabled) {
   background: color-mix(in srgb, var(--motion-danger) 16%, transparent);
+  color: var(--motion-danger);
 }
 
 .om-channels-danger-btn {
   background: var(--motion-danger);
+  color: var(--motion-on-danger);
+}
+
+.om-channels-danger-btn:hover:not(:disabled) {
+  filter: brightness(0.95);
   color: var(--motion-on-danger);
 }
 
@@ -476,7 +484,8 @@
   cursor: pointer;
 }
 
-.om-channel-region-option:hover {
+.om-channel-region-option:not([data-active='true']):hover {
+  background: color-mix(in srgb, var(--motion-text) 6%, transparent);
   color: var(--motion-text);
 }
 
@@ -505,6 +514,7 @@
 
 .om-channel-qr-box {
   flex-shrink: 0;
+  border: 0;
   border-radius: var(--motion-radius-md);
   overflow: hidden;
   line-height: 0;

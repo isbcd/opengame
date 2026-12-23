@@ -127,12 +127,14 @@ export function ChannelEditorForm({
       {isFeishuCreate && (
         <FeishuQuickConnectCard
           domain={form.feishuDomain}
-          onDomainChange={(nextDomain) =>
+          onDomainChange={(nextDomain) => {
+            setTestResult(null);
+            setFormError(null);
             setForm((prev) => ({
               ...prev,
               feishuDomain: nextDomain,
-            }))
-          }
+            }));
+          }}
           accessPolicy={form.accessPolicy}
           groupRequireMention={form.groupRequireMention}
           allowWebDeploy={form.allowWebDeploy}
@@ -301,12 +303,14 @@ export function ChannelEditorForm({
                 <Select
                   label={t('Service region')}
                   value={form.feishuDomain}
-                  onCommit={(value) =>
+                  onCommit={(value) => {
+                    setTestResult(null);
+                    setFormError(null);
                     setForm((prev) => ({
                       ...prev,
                       feishuDomain: value === 'lark' ? 'lark' : 'feishu',
-                    }))
-                  }
+                    }));
+                  }}
                   options={[
                     { value: 'feishu', label: t('Feishu (China)') },
                     { value: 'lark', label: t('Lark (International)') },

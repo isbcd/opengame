@@ -385,3 +385,25 @@ test('GET /setup-guide works without deps.service and validates platform', async
     globalThis.fetch = originalFetch;
   }
 });
+
+test('bundled seed guides instruct direct pairing-code DM binding with zero stale /claim copy', async () => {
+  const notFoundFetch: typeof fetch = async () => new Response('Not Found', { status: 404 });
+  for (const locale of ['zh-CN', 'en-US'] as const) {
+    for (const platform of ['feishu', 'discord', 'slack'] as const) {
+      resetPrismChannelGuidesCacheForTests();
+      const res = await loadPrismChannelSetupGuide({
+        platform,
+        locale,
+        environment: 'prod',
+        fetchImpl: notFoundFetch,
+      });
+      assert.ok(res.guide, `Expected seed guide for ${platform}/${locale}`);
+      const serialized = JSON.stringify(res.guide);
+      assert.equal(
+        serialized.includes('/claim'),
+        false,
+        `Seed guide ${platform}/${locale} must not contain stale /claim instructions`,
+      );
+    }
+  }
+});

@@ -270,22 +270,22 @@
       "locales": {
         "zh-CN": {
           "title": "需要先完成配对绑定",
-          "summary": "为保护工作区安全，首次私聊机器人需通过 /claim 配对码完成审批。",
+          "summary": "为保护工作区安全，首次私聊机器人需通过配对码完成绑定或审批。",
           "bullets": [
             "在渠道设置页的“配对”抽屉中查看待审批请求",
             "批准后即可直接向机器人发送任务指令",
-            "或由管理员生成邀请码让协作者发送 /claim <邀请码>"
+            "或在私聊中直接粘贴管理员生成的邀请码/配对码完成绑定（无需输入斜杠命令）"
           ],
           "hint": "访问 {{channelsUrl}} 管理配对请求。",
           "actions": [{ "id": "channels", "label": "前往审批配对", "kind": "link", "url": "{{channelsUrl}}" }]
         },
         "en-US": {
           "title": "Pairing approval required",
-          "summary": "To keep your workspace secure, first-time direct messages require approving a /claim pairing code.",
+          "summary": "To keep your workspace secure, first-time direct messages require pairing with a one-time code or owner approval.",
           "bullets": [
             "Open the Pairings drawer in Channel Settings to approve this sender",
             "Once approved, you can message the bot directly",
-            "Workspace owners can also issue invite codes for /claim <code>"
+            "Workspace owners can also issue invite or pairing codes to paste directly in DM (no slash command needed)"
           ],
           "hint": "Manage pairings at {{channelsUrl}}.",
           "actions": [{ "id": "channels", "label": "Manage Pairings", "kind": "link", "url": "{{channelsUrl}}" }]
@@ -301,9 +301,9 @@
       "locales": {
         "zh-CN": {
           "title": "配对码或邀请码已失效",
-          "summary": "输入的 /claim 配对码已过期、已被使用或不存在。",
+          "summary": "输入的配对码或邀请码已过期、已被使用或不存在。",
           "bullets": [
-            "请在渠道设置页重新生成一个新的邀请码",
+            "请在渠道设置页重新生成一个新的邀请码，然后在私聊中直接粘贴发送",
             "确认复制时没有遗漏字符或多余空格"
           ],
           "hint": "每个配对码仅能成功兑换一次。",
@@ -311,9 +311,9 @@
         },
         "en-US": {
           "title": "Pairing or invite code expired",
-          "summary": "The /claim code you entered has expired, was already used, or is invalid.",
+          "summary": "The pairing or invite code you entered has expired, was already used, or is invalid.",
           "bullets": [
-            "Create a fresh invite code from Channel Settings",
+            "Create a fresh invite code from Channel Settings and paste it directly in DM",
             "Double-check the code for missing characters or extra spaces"
           ],
           "hint": "Each pairing code can only be claimed once.",
@@ -621,7 +621,7 @@
           "bullets": [
             "打开 Slack App Dashboard → App Home",
             "启用 Show Tabs → Messages Tab，并勾选 Allow users to send Slash commands and messages from the messages tab",
-            "保存设置后重新测试私聊 /claim 配对"
+            "保存设置后重新在私聊中直接粘贴配对码完成绑定"
           ],
           "guideStepHint": "console:step-3",
           "actions": [

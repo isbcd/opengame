@@ -1612,4 +1612,104 @@ describe('ChannelSettings pure-cloud channel management', () => {
     }
   });
 
+  it('syncs Lark region selection from FeishuQuickConnectCard into manual fallback console link, testDraft, and create payloads', async () => {
+    const calls: RecordedFetchCall[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+        calls.push({ url, method, body });
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          return jsonResponse({ channels: [] });
+        }
+        if (url.endsWith(apiUrl('channels/test')) && method === 'POST') {
+          return jsonResponse({ ok: true, message: 'Verified Lark', botIdentity: { botName: 'Odi Lark' } });
+        }
+        if (url.endsWith(apiUrl('channels')) && method === 'POST') {
+          return jsonResponse({ channel: makeChannel({ id: 'ch_lark_1', name: 'Lark Manual Bot' }) }, 201);
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // Open Feishu/Lark create editor
+    const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]')!;
+    await act(async () => {
+      (feishuCard.querySelector('button') as HTMLButtonElement).click();
+    });
+
+    // Pick Lark BEFORE expanding manual fallback
+    const editor = container.querySelector('.om-channel-editor')!;
+    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+      btn.textContent?.includes('Lark'),
+    );
+    expect(larkRadio).toBeDefined();
+    await act(async () => {
+      larkRadio!.click();
+    });
+
+    // Now expand manual fallback -> console link must immediately point to Lark console with localized label
+    const manualToggle = editor.querySelector<HTMLButtonElement>('.om-channel-disclosure-toggle')!;
+    await act(async () => {
+      manualToggle.click();
+    });
+    await flushMicrotasks();
+
+    const consoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
+    expect(consoleLink?.getAttribute('href')).toBe('https://open.larksuite.com/app');
+    expect(consoleLink?.textContent).toContain('打开 Lark 开发者后台');
+
+    // Fill credentials and run Test connection -> config.domain must be 'lark'
+    await act(async () => {
+      setNativeInputValue(editor.querySelector<HTMLInputElement>('#om-ch-feishu-appId')!, 'cli_lark_123456');
+      setNativeInputValue(editor.querySelector<HTMLInputElement>('#om-ch-feishu-appSecret')!, 'sec_lark_123456');
+    });
+    const testBtn = Array.from(editor.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('测试连接'),
+    )!;
+    await act(async () => {
+      testBtn.click();
+    });
+    await flushMicrotasks();
+    expect(editor.querySelector('.om-channel-feedback[data-tone="success"]')).not.toBeNull();
+
+    // Switching back to Feishu clears stale Lark test result and updates console link back to open.feishu.cn
+    const feishuRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+      btn.textContent?.includes('飞书'),
+    )!;
+    await act(async () => {
+      feishuRadio.click();
+    });
+    expect(editor.querySelector('.om-channel-feedback[data-tone="success"]')).toBeNull();
+    expect(editor.querySelector<HTMLAnchorElement>('.om-channel-external-link')?.getAttribute('href')).toBe(
+      'https://open.feishu.cn/app',
+    );
+
+    // Switch back to Lark and submit manual form -> POST /channels receives config.domain === 'lark'
+    await act(async () => {
+      larkRadio!.click();
+    });
+    const form = editor.querySelector<HTMLFormElement>('.om-channel-form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
+
+    const testCall = calls.find((c) => c.method === 'POST' && c.url.endsWith(apiUrl('channels/test')));
+    const createCall = calls.find((c) => c.method === 'POST' && c.url.endsWith(apiUrl('channels')));
+    expect((testCall?.body as { config?: { domain?: string } })?.config?.domain).toBe('lark');
+    expect((createCall?.body as { config?: { domain?: string } })?.config?.domain).toBe('lark');
+  });
+
 });
