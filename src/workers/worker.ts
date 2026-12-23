@@ -50,7 +50,7 @@ import { RedisCatalogFilmstripBakeState } from '../services/catalog-filmstrip-au
 import { startFeedbackSync } from './feedback-sync.ts';
 import { processBlobGcJob } from './blob-gc.ts';
 import {
-  createMediaDownloadSemaphore,
+  buildSavePendingRetryJobId, createMediaDownloadSemaphore,
   processMediaGenerateJob,
   RedisMediaQueueCoordinationStore,
   type GatewayCallContext,
@@ -391,6 +391,32 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
                 libraryQuotaFailOpen: config.LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY === 'fail_open',
                 balanceCircuitRedis: generateStateConn, mcpRecovery, coordination, downloadSemaphore,
                 logger: logger.child({ queue: QUEUE_NAMES.mediaGenerate, bullJobId: job.id, jobName: name }),
+                product: config.APP_PRODUCT,
+                surface: 'cloud',
+                savePendingRetryDelaysMs: config.MEDIA_SAVE_PENDING_RETRY_DELAYS_MS,
+                scheduleSavePendingRetry: async ({
+                  jobId: retryJobId,
+                  workspaceId: retryWorkspaceId,
+                  saveRetryCount,
+                  saveRetryCycle,
+                  saveRetryToken,
+                  delayMs,
+                }) => {
+                  await queues.enqueueMediaGenerate(
+                    'retry_save_generation',
+                    {
+                      jobId: retryJobId,
+                      workspaceId: retryWorkspaceId,
+                      saveRetryCount,
+                      ...(saveRetryCycle !== undefined ? { saveRetryCycle } : {}),
+                      ...(saveRetryToken ? { saveRetryToken } : {}),
+                    },
+                    {
+                      jobId: buildSavePendingRetryJobId(retryJobId, saveRetryCycle ?? 1, saveRetryCount),
+                      delay: delayMs,
+                    },
+                  );
+                },
                 maxRunningPerWorkspace: config.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE,
                 videoBusyQueueWindowMs: config.APP_MEDIA_BUSY_QUEUE_WINDOW_MS,
                 promoteToInFlightPriority: () => job.changePriority({ priority: 0 }),

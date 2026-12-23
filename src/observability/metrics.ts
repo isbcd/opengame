@@ -10,6 +10,7 @@ import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import { finalVideoTool } from '../../shared/phase1-tools.ts';
 import { publicToolName } from '../../shared/public-names.mjs';
 import { PRODUCT_ID, parseProductId } from '../../shared/product-identity.ts';
+import { V2_GENERATION_FAILURE_CODES } from '../../tracking/v2/enums.ts';
 import { QUEUE_NAMES, type QueueName } from '../contracts/jobs.ts';
 import { createBullMqJobWaitHistogram, observeBullMqJobWait, type BullMqClaimedJobTiming } from './bullmq-job-wait.ts';
 import { collectBullMqQueueDepth, type BullMqQueueCollectorTarget } from './bullmq-queue-depth.ts';
@@ -87,6 +88,11 @@ const MCP_TOOL_FAILURE_CODES = new Set<string>([
   'insufficient_balance', 'policy_blocked', 'timeout', 'upstream_error', 'execution_error', 'internal_error',
 ]);
 const OAUTH_REVOCATION_REASONS = new Set<string>(['refresh_reuse', 'explicit_revoke', 'other']);
+const MEDIA_ASSET_PERSIST_OUTCOMES = new Set<string>(['succeeded', 'retry_recovered', 'failed_exhausted']);
+const MEDIA_SAVE_PENDING_RETRY_OUTCOMES = new Set<string>(['scheduled', 'recovered', 'failed']);
+const MEDIA_PERSIST_SURFACES = new Set<string>(['cloud', 'desktop']);
+const MEDIA_PERSIST_FAILURE_CODES = new Set<string>(V2_GENERATION_FAILURE_CODES);
+const MEDIA_PERSIST_STABILITY_MODULES = new Set<string>(['multimodal']);
 
 const KNOWN_DEPENDENCY_OPS = new Set<string>([
   // PG
@@ -208,6 +214,32 @@ export type BullMqJobOutcome = 'completed' | 'failed';
 export type DependencyName = 'pg' | 'redis' | 's3';
 export type McpCallerSource = 'internal_pilot' | 'external_mcp';
 export type OAuthRevocationReason = 'refresh_reuse' | 'explicit_revoke' | 'other';
+export type MediaAssetPersistOutcome = 'succeeded' | 'retry_recovered' | 'failed_exhausted';
+export type MediaSavePendingRetryOutcome = 'scheduled' | 'recovered' | 'failed';
+export type MediaSavePendingRetryAttemptLabel = '1' | '2' | '3' | '4+';
+export type MediaPersistSurface = 'cloud' | 'desktop' | 'other';
+export type MediaPersistStabilityModule = 'multimodal' | 'other';
+
+export function normalizeMediaSavePendingRetryAttemptLabel(
+  attempt: number | string,
+): MediaSavePendingRetryAttemptLabel | null {
+  if (typeof attempt === 'number') {
+    if (!Number.isInteger(attempt) || attempt < 1) return null;
+    if (attempt === 1) return '1';
+    if (attempt === 2) return '2';
+    if (attempt === 3) return '3';
+    return '4+';
+  }
+  const trimmed = attempt.trim();
+  if (trimmed === '4+') return '4+';
+  if (!/^[1-9]\d*$/.test(trimmed)) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) return null;
+  if (parsed === 1) return '1';
+  if (parsed === 2) return '2';
+  if (parsed === 3) return '3';
+  return '4+';
+}
 
 export function resolveMcpCallerSource(auth: string | { readonly authMethod?: string } | undefined): McpCallerSource {
   const method = typeof auth === 'string' ? auth : auth?.authMethod;
@@ -219,6 +251,25 @@ export function normalizeProductLabel(product: string | undefined): string {
   if (parsed) return parsed;
   const normalized = (product ?? '').trim().toLowerCase();
   return EXTRA_KNOWN_PRODUCTS.has(normalized) ? normalized : 'other';
+}
+
+export function normalizeMediaPersistSurfaceLabel(surface: string | undefined): MediaPersistSurface {
+  if (surface === undefined) return 'cloud';
+  const normalized = surface.trim().toLowerCase();
+  if (!normalized) return 'cloud';
+  return MEDIA_PERSIST_SURFACES.has(normalized) ? (normalized as 'cloud' | 'desktop') : 'other';
+}
+
+export function normalizeMediaPersistFailureCode(code: string | undefined): string {
+  const normalized = (code ?? '').trim().toLowerCase();
+  return MEDIA_PERSIST_FAILURE_CODES.has(normalized) ? normalized : 'other';
+}
+
+export function normalizeMediaPersistStabilityModule(module: string | undefined): MediaPersistStabilityModule {
+  if (module === undefined) return 'multimodal';
+  const normalized = module.trim().toLowerCase();
+  if (!normalized) return 'multimodal';
+  return MEDIA_PERSIST_STABILITY_MODULES.has(normalized) ? 'multimodal' : 'other';
 }
 
 function normalizeMcpToolFailureCode(code: string | undefined): string {
@@ -708,6 +759,31 @@ export const oauthTokenRevocationsTotal = new Counter({
   labelNames: ['reason'] as const,
   registers: [metricsRegistry],
 });
+
+/**
+ * Route-less multimodal asset persistence outcome counter (Step 5 writeback after upstream
+ * generation). Kept separate from HTTP histograms with strictly bounded labels.
+ */
+export const mediaAssetPersistTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}media_asset_persist_total`,
+  help: 'Total multimodal asset persistence outcomes by outcome, failure_code, product, surface, and stability_module.',
+  labelNames: ['outcome', 'failure_code', 'product', 'surface', 'stability_module'] as const,
+  registers: [metricsRegistry],
+});
+
+export const mediaSavePendingRetriesTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}media_save_pending_retries_total`,
+  help: 'Total background savePending persistence retry attempts by attempt number, outcome, product, and surface.',
+  labelNames: ['attempt', 'outcome', 'product', 'surface'] as const,
+  registers: [metricsRegistry],
+});
+
+export const mediaSavePendingConsecutiveFailures = new Gauge({
+  name: `${METRIC_NAME_PREFIX}media_save_pending_consecutive_failures`,
+  help: 'Current streak of consecutive exhausted savePending asset persistence failures by product and surface.',
+  labelNames: ['product', 'surface'] as const,
+  registers: [metricsRegistry],
+});
 const registeredBullMqQueues = new Map<string, BullMqQueueCollectorTarget>();
 let activeRegisteredQueuesCollection: Promise<void> | null = null;
 
@@ -907,6 +983,58 @@ export function recordOAuthTokenRevocation(reason: OAuthRevocationReason | strin
   oauthTokenRevocationsTotal.inc({
     reason: OAUTH_REVOCATION_REASONS.has(reason) ? reason : 'other',
   });
+}
+
+export function recordMediaAssetPersist(params: {
+  outcome: MediaAssetPersistOutcome;
+  failureCode?: string;
+  product?: string;
+  surface?: string;
+  stabilityModule?: string;
+  isSynthetic?: boolean;
+}): boolean {
+  if (params.isSynthetic) return false;
+  if (!MEDIA_ASSET_PERSIST_OUTCOMES.has(params.outcome)) return false;
+  const product = normalizeProductLabel(params.product);
+  const surface = normalizeMediaPersistSurfaceLabel(params.surface);
+  const stabilityModule = normalizeMediaPersistStabilityModule(params.stabilityModule);
+  const failureCode =
+    params.outcome === 'failed_exhausted' ? normalizeMediaPersistFailureCode(params.failureCode) : 'none';
+
+  mediaAssetPersistTotal.inc({
+    outcome: params.outcome,
+    failure_code: failureCode,
+    product,
+    surface,
+    stability_module: stabilityModule,
+  });
+
+  if (params.outcome === 'failed_exhausted') {
+    mediaSavePendingConsecutiveFailures.inc({ product, surface }, 1);
+  } else {
+    mediaSavePendingConsecutiveFailures.set({ product, surface }, 0);
+  }
+  return true;
+}
+
+export function recordMediaSavePendingRetry(params: {
+  attempt: number | string;
+  outcome: MediaSavePendingRetryOutcome;
+  product?: string;
+  surface?: string;
+  isSynthetic?: boolean;
+}): boolean {
+  if (params.isSynthetic) return false;
+  const attempt = normalizeMediaSavePendingRetryAttemptLabel(params.attempt);
+  if (!attempt) return false;
+  if (!MEDIA_SAVE_PENDING_RETRY_OUTCOMES.has(params.outcome)) return false;
+  mediaSavePendingRetriesTotal.inc({
+    attempt,
+    outcome: params.outcome,
+    product: normalizeProductLabel(params.product),
+    surface: normalizeMediaPersistSurfaceLabel(params.surface),
+  });
+  return true;
 }
 
 export function recordBullMqJobCompleted(queue: QueueName | string): void {
