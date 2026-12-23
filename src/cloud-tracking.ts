@@ -12,7 +12,11 @@ import {
   type BrowserTracertConfig,
   type BrowserTrackingRuntimeConfig,
 } from '../shared/tracking-runtime-config.ts';
-import { stripServerOwnedClientFields, v2AttributionContext } from './tracking-client-fields.ts';
+import {
+  findSpoofedIdentityKey,
+  stripServerOwnedClientFields,
+  v2AttributionContext,
+} from './tracking-client-fields.ts';
 import { botEntry, type BotEntry, type TrackingBotSignals } from './tracking-bot-policy.ts';
 import { APP_COMMIT as BUILD_APP_COMMIT } from '../shared/build-info.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
@@ -105,16 +109,6 @@ const CLIENT_ALLOWED_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   'timezone',
   'utc_offset_minutes',
   'properties',
-]);
-const CLIENT_SPOOFED_IDENTITY_KEYS: ReadonlySet<string> = new Set([
-  'app_user_id',
-  'user_id',
-  'account_id',
-  'distinct_id',
-  'amr_user_id',
-  'workspace_id',
-  'is_internal',
-  'is_bot',
 ]);
 
 export interface CloudTrackingRequestContext {
@@ -813,9 +807,7 @@ export function createCloudTracking(
 
         // Fail-closed privacy & identity anti-spoofing guard: reject any client event
         // claiming server-authoritative identity keys or forbidden/unknown private keys.
-        const spoofedIdentityKey =
-          Object.keys(item).find((k) => CLIENT_SPOOFED_IDENTITY_KEYS.has(k)) ??
-          (nestedProps ? Object.keys(nestedProps).find((k) => CLIENT_SPOOFED_IDENTITY_KEYS.has(k)) : undefined);
+        const spoofedIdentityKey = findSpoofedIdentityKey(item, nestedProps);
         if (spoofedIdentityKey) {
           options.onDroppedEvent?.('client_spoofed_identity_key', { eventName, key: spoofedIdentityKey });
           continue;

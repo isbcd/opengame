@@ -75,6 +75,29 @@ export interface CoarseGeo {
   region: string | null;
 }
 
+const TRACKING_GEO_HEADERS = [
+  'cf-ipcountry',
+  'x-vercel-ip-country',
+  'cloudfront-viewer-country',
+  'x-geo-country',
+  'x-country-code',
+  'cf-region-code',
+  'cf-region',
+  'x-vercel-ip-country-region',
+  'cloudfront-viewer-country-region',
+  'x-geo-region',
+  'x-region-code',
+] as const;
+
+// Keep IP addresses and other request headers out of the browser event context.
+export function readTrackingGeoHeaders(headers: Headers): Record<string, string | undefined> {
+  const geo: Record<string, string | undefined> = {};
+  for (const name of TRACKING_GEO_HEADERS) {
+    geo[name] = headers.get(name) ?? undefined;
+  }
+  return geo;
+}
+
 export function extractCoarseGeoFromHeaders(
   headers: Record<string, string | string[] | undefined>,
 ): CoarseGeo {
