@@ -5,6 +5,7 @@ import { safeLocalStorage } from '../utils/safeStorage';
 const fixture = vi.hoisted(() => {
   const meta = document.createElement('meta');
   meta.dataset.hostedPopupOrigin = 'https://accounts.example.test';
+  meta.dataset.hostedPopupIssuer = meta.dataset.hostedPopupOrigin;
   document.head.append(meta);
   return { accepted: vi.fn(), publish: vi.fn() };
 });

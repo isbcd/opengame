@@ -190,7 +190,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     password: ({ password, turnstileToken }) => request('password', { password, ...(turnstileToken ? { turnstileToken } : {}) }, activeId.current!),
   };
   if (!props.open) return null;
-  return <dialog data-clarity-mask={hostedPopupApi ? "true" : undefined} data-sentry-mask={hostedPopupApi ? "" : undefined} ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
+  return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
+    data-tracert-ignore={hostedPopupApi ? '' : undefined} data-clarity-mask={hostedPopupApi ? 'true' : undefined}
+    data-sentry-block={hostedPopupApi ? '' : undefined} data-sentry-mask={hostedPopupApi ? '' : undefined}
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
     onCancel={event => { event.preventDefault(); close(); }}>
     <div className="om-embedded-auth-layout">

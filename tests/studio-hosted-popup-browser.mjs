@@ -75,7 +75,7 @@ async function run(browser, scenario) {
     if (url.origin === studio) {
       if (path === '/agent') return html(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="od-public-base" content="/studio" data-origin="${studio}" data-api="/studio" data-auth="/studio" data-assets="/studio">
-        <meta name="auth-fixture" ${scenario === 'off' ? '' : 'data-hosted-popup-origin="' + api + '"'}>
+        <meta name="auth-fixture" data-hosted-popup-issuer="${api}" ${scenario === 'off' ? '' : 'data-hosted-popup-origin="' + api + '"'}>
         <textarea>my draft</textarea><main></main><script type="module" src="/app.js"></script>`);
       if (path === '/app.js') return route.fulfill({ contentType: 'text/javascript', body: outputFiles[0].text });
       if (path === '/auth/login') {

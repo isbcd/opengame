@@ -22,13 +22,26 @@ it('requires a single registered HTTPS passthrough site with enforced CSP and it
     { STUDIO_HOSTED_POPUP_ORIGIN: PUBLIC_ORIGIN }, { STUDIO_HOSTED_POPUP_ORIGIN: other + ',' + MERGED_ORIGIN },
     { STUDIO_HOSTED_POPUP_ORIGIN: 'https://unknown.example.test' }, { AUTH_MODE: 'dev' },
     { APP_MERGED_SITE_PASSTHROUGH: 'false' }, { TRUST_PROXY_HOPS: '0' },
-    { OPENDESIGN_API_URL: api + '/path' }, { OPENDESIGN_API_URL: 'http://idp.example.test' },
-    { OPENDESIGN_API_URL: other }, { OPENDESIGN_API_URL: 'https://wrong.example.test' },
     { AMR_EMBEDDED_AUTH_ENABLED: 'true' },
   ]) assert.throws(() => parse(patch), /INVALID_CONFIG/);
   assert.equal(parse({}).AMR_EMBEDDED_AUTH_ENABLED, false);
   assert.equal(parse({ STUDIO_CSP_ENFORCE_ORIGIN: undefined, STUDIO_CSP_ENFORCE: 'true' }).STUDIO_HOSTED_POPUP_ORIGIN, MERGED_ORIGIN);
   assert.equal(parse({ STUDIO_HOSTED_POPUP_ORIGIN: undefined }).STUDIO_HOSTED_POPUP_ORIGIN, undefined);
+});
+
+it('keeps hosted navigation when the explicit API is missing, insecure or outside the issuer allowlist', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const defaultIssuer = parseConfig(MERGED_SITE_BASE_ENV).OPENDESIGN_API_URL;
+  for (const address of [undefined, api + '/path', 'http://idp.example.test', other, 'https://wrong.example.test']) {
+    const app = createMergedSiteTestApp(root, {
+      ...enabled, OPENDESIGN_API_URL: address, ...(!address && { OIDC_ISSUER: defaultIssuer }),
+    });
+    const response = await app.request('/studio/agent', { headers: merged });
+    assert.equal(response.status, 200);
+    assert.doesNotMatch(await response.text(), /data-hosted-popup-/);
+    assert.doesNotMatch(response.headers.get('content-security-policy') ?? '', /challenges\.cloudflare\.com/);
+  }
 });
 
 it('grants the challenge only on the selected top-level Studio document and partitions 304s', async t => {
@@ -54,6 +67,7 @@ it('grants the challenge only on the selected top-level Studio document and part
     const body = await res.text();
     assert.equal(res.status, old.status, path);
     assert.equal(body.includes(`data-hosted-popup-origin="${api}"`), direct, path);
+    assert.equal(body.includes(`data-hosted-popup-issuer="${api}"`), direct, path);
     assert.doesNotMatch(body, /data-embedded-auth="1"/);
     const policy = res.headers.get('content-security-policy') ?? '';
     const challenge = 'https://challenges.cloudflare.com';

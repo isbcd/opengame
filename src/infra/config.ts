@@ -404,12 +404,16 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     if (!studioCspEnforced(config, site) || !hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: site })) {
       throw new Error('INVALID_CONFIG: STUDIO_HOSTED_POPUP_ORIGIN requires enforced CSP on that exact origin and isolated content hosts.');
     }
-    const api = normalizeStrictHttpsCspOrigin(config.OPENDESIGN_API_URL);
-    if (config.AMR_EMBEDDED_AUTH_ENABLED || config.AUTH_MODE !== 'oidc' || !config.OIDC_ISSUER ||
-        !api || api !== config.OPENDESIGN_API_URL || api !== new URL(config.OIDC_ISSUER).origin ||
+    if (config.AMR_EMBEDDED_AUTH_ENABLED || config.AUTH_MODE !== 'oidc' || !config.OIDC_ISSUER) {
+      throw new Error('INVALID_CONFIG: STUDIO_HOSTED_POPUP_ORIGIN requires OIDC and AMR_EMBEDDED_AUTH_ENABLED=false.');
+    }
+    // Never enable credential entry from the general API default. Keep hosted navigation
+    // available when the explicit endpoint is missing or outside the trusted issuer origin.
+    const api = normalizeStrictHttpsCspOrigin(env.OPENDESIGN_API_URL);
+    if (!api || api !== config.OPENDESIGN_API_URL || api !== new URL(config.OIDC_ISSUER).origin ||
         sites.includes(api) || api === new URL(config.APP_PUBLIC_ORIGIN).origin ||
         !hasIsolatedStudioContentOrigins({ ...config, APP_PUBLIC_ORIGIN: api })) {
-      throw new Error('INVALID_CONFIG: STUDIO_HOSTED_POPUP_ORIGIN requires OIDC, a separate HTTPS OPENDESIGN_API_URL matching the issuer origin and AMR_EMBEDDED_AUTH_ENABLED=false.');
+      config.STUDIO_HOSTED_POPUP_ORIGIN = undefined;
     }
   }
   if (isProductionCloud) {

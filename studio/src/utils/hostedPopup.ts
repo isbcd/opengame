@@ -4,8 +4,10 @@ import { safeLocalStorage } from './safeStorage';
 /** The document sets this once. Provider responses, query parameters and drafts never select the API. */
 function readHostedPopupOrigin() {
   if (typeof document === 'undefined' || window.top !== window) return null;
-  const value = document.head.querySelector('meta[data-hosted-popup-origin]')?.getAttribute('data-hosted-popup-origin');
-  if (!value || !URL.canParse(value)) return null;
+  const markers = document.head.querySelectorAll('meta[data-hosted-popup-origin]');
+  if (markers.length !== 1) return null;
+  const value = markers[0].getAttribute('data-hosted-popup-origin');
+  if (!value || value !== markers[0].getAttribute('data-hosted-popup-issuer') || !URL.canParse(value)) return null;
   const url = new URL(value);
   return url.protocol === 'https:' && url.origin === value && url.origin !== window.location.origin ? value : null;
 }
