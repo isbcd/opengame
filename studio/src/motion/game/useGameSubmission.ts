@@ -18,9 +18,14 @@ export function useGameSubmission() {
   }, []);
 }
 
+export async function gameCreateKey(submission: ChatSubmission | undefined, input: unknown) {
+  const owner = submission?.initial ? await submission.initial : submission?.binding.owner;
+  return JSON.stringify([owner, input]);
+}
+
 async function submitGame<T>(path: string, body: unknown, submission?: ChatSubmission) {
   const headers = submission ? await chatHeaders(submission) : {};
-  return motionApi<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+  return motionApi<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }, undefined, submission?.binding.owner);
 }
 
 export const gameSubmissions = {

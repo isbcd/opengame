@@ -1,6 +1,6 @@
 import type { ChatSubmission } from '../../../../shared/chat-submission';
 import { chatConflict } from '../../utils/chatConflict';
-import { useGameSubmission } from './useGameSubmission';
+import { gameCreateKey, useGameSubmission } from './useGameSubmission';
 import { SectionErrorBoundary } from '../../components/SectionErrorBoundary';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
@@ -786,7 +786,7 @@ export function GameStudio({
       const userPrompt = prompt.trim() || t('Create a game');
       const explicitOptionKeys = [...explicitGameOptions.current];
       if (briefCloudAgent(submission, userPrompt, input, explicitOptionKeys)) { setPrompt(''); return; }
-      const created = await gameApi.create({ ...input, requestId: firstSendRequestId(createRequest, JSON.stringify([submission?.binding.owner, input])) }, submission);
+      const created = await gameApi.create({ ...input, requestId: firstSendRequestId(createRequest, await gameCreateKey(submission, input)) }, submission);
       createRequest.current = null;
       reportGameCreate('brief', { game: created.game, handoff: started(created, { submission, userPrompt, explicitOptionKeys }) }, tracked); setPrompt('');
     }
@@ -807,7 +807,7 @@ export function GameStudio({
         remixIntent.current = gameRemixIntent(game);
       }
       const created = game.external
-        ? await gameApi.create({ prompt: communityRemixPrompt(game), genre: game.genre, style: game.style, setting: game.setting, multiplayer: false, orientation: game.orientation ?? 'landscape', requestId: firstSendRequestId(createRequest, JSON.stringify(['remix', game.id, submission?.binding.owner])) }, submission)
+        ? await gameApi.create({ prompt: communityRemixPrompt(game), genre: game.genre, style: game.style, setting: game.setting, multiplayer: false, orientation: game.orientation ?? 'landscape', requestId: firstSendRequestId(createRequest, await gameCreateKey(submission, ['remix', game.id])) }, submission)
         : await remixIntent.current.copy({}, submission);
       const builtInTemplateRemix = isReadyBuiltInTemplate(game);
       reportGameCreate('remix', { game: created.game, handoff: started(created, { submission, builtInTemplateRemix, openCopy: Boolean(game.templatePublicationId) }) }, { source: game });

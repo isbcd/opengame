@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { resetAccountSummaryCacheForTest } from '../AccountSettings';
+import { setPrivateSwrIdentity } from '../swrCache';
 import { bindChatAccount } from '../chatOwner';
 import { subscribeEntitlementModal } from '../entitlementModalBus';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../../utils/cloudRuntime';
@@ -367,6 +369,39 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
     expect(container.querySelector<HTMLTextAreaElement>('.om-game-hero textarea')?.value).toBe(value);
     expect(container.querySelector<HTMLTextAreaElement>('.om-game-dock textarea')?.value).toBe(value);
   }
+
+  it('keeps one create request ID across the first account publication and a retry', async () => {
+    setCachedCloudDisklessMode(true);
+    resetAccountSummaryCacheForTest();
+    setPrivateSwrIdentity(null);
+    const summary = Promise.withResolvers<Response>();
+    const attempts: string[] = [];
+    customFetchHandler = (url, method, init) => {
+      if (url.includes('/account/summary')) return summary.promise.then(value => value.clone());
+      if (method !== 'POST' || url !== apiUrl('games')) return null;
+      attempts.push(JSON.parse(String(init?.body)).requestId);
+      return jsonResponse({ error: 'Retry' }, 500);
+    };
+    try {
+      await act(async () => root.render(<I18nProvider initialLocale="en">
+        <GameStudio onExplore={vi.fn()} onOpenMcp={vi.fn()} />
+      </I18nProvider>));
+      await editDraft('Keep my game');
+      const click = () => act(async () => container.querySelector<HTMLButtonElement>('.om-game-hero .om-game-send')!.click());
+      await click();
+      expect(attempts).toEqual([]);
+      await act(async () => summary.resolve(jsonResponse({ authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'shared' } })));
+      await flushUi();
+      expect(attempts).toEqual([expect.any(String)]);
+      await click();
+      await flushUi();
+      expect(attempts).toEqual([attempts[0], attempts[0]]);
+    } finally {
+      resetAccountSummaryCacheForTest();
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
 
   describe.each(['creation', 'template remix'] as const)('%s', action => {
     beforeEach(() => {

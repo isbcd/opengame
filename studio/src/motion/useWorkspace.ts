@@ -1,4 +1,4 @@
-import { submissionConflict } from '../../../shared/chat-submission';
+import { submissionConflict, type ChatOwner } from '../../../shared/chat-submission';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { newMotionTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
@@ -19,7 +19,7 @@ import {
   saveAuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
-import { clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from './swrCache';
+import { captureInitialScope, clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from './swrCache';
 import { apiUrl } from '../../../shared/api-paths';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, setCloudAuthHint, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { readV2ShareReferral } from './trackingV2';
@@ -74,8 +74,9 @@ function hasProjectCatalog(value: unknown): value is ProjectCatalog {
   return Boolean(value && typeof value === 'object' && Array.isArray((value as { projects?: unknown }).projects));
 }
 
-export async function motionApi<T>(path: string, init?: MotionApiRequestInit, projectId?: string): Promise<T> {
+export async function motionApi<T>(path: string, init?: MotionApiRequestInit, projectId?: string, owner?: ChatOwner): Promise<T> {
   const accountEpoch = getPrivateCacheEpoch();
+  const confirmsOwner = owner?.workspace ? captureInitialScope(owner.user, owner.workspace) : undefined;
   const { suppressAuthRecovery, ...fetchInit } = init ?? {};
   const endpoint = !getCachedCloudDisklessMode() && /^\/(?:sessions|modes)(?:[/?]|$)/.test(path) ? '/design-api' + path : apiUrl(path);
   const url = endpoint + (projectId ? (path.includes('?') ? '&' : '?') + 'projectId=' + encodeURIComponent(projectId) : '');
@@ -101,7 +102,7 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
   }
   const data = body.ok ? body.data : {};
   const current = submissionConflict(response.status, data);
-  const currentAccount = accountEpoch === getPrivateCacheEpoch();
+  const currentAccount = accountEpoch === getPrivateCacheEpoch() || (response.ok && confirmsOwner?.());
   // Concurrent denied reads can arrive after the first 401 has already retired
   // the guest's cache. They still need to report their typed auth error to the
   // route's sign-in gate; they must not retire the current account again.

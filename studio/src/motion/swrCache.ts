@@ -36,6 +36,15 @@ export function getPrivateCacheEpoch(): number {
   return privateCacheEpoch;
 }
 
+/** A cold request may finish after the page publishes its first verified identity.
+ * Count storage transitions, since the same publication can invalidate the cache twice. */
+export function captureInitialScope(userId: string, workspaceId: string) {
+  if (getPrivateSwrIdentity() !== null) return;
+  const initialEpoch = privateStorageEpoch + 1;
+  const expected = userId + ':' + workspaceId;
+  return () => scopeVerifiedInTab && activePrivateScope === expected && isCurrentPrivateStorageEpoch(initialEpoch);
+}
+
 export function subscribePrivateCacheInvalidation(listener: () => void): () => void {
   privateCacheListeners.add(listener);
   return () => { privateCacheListeners.delete(listener); };

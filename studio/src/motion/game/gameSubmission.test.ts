@@ -1,4 +1,9 @@
 // @vitest-environment happy-dom
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { resetAccountSummaryCacheForTest, useAccountSummary } from '../AccountSettings';
+import { getPrivateCacheEpoch, getPrivateSwrIdentity, setPrivateSwrIdentity } from '../swrCache';
+import { useGameSubmission } from './useGameSubmission';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createChatOwners, manualSubmission, type ChatSubmission } from '../../../../shared/chat-submission';
 import { apiUrl } from '../../../../shared/api-paths';
@@ -99,3 +104,85 @@ it('keeps user-only hosts user-only when the user accepts the new account', asyn
     'x-studio-draft-state': 'user-only', 'x-studio-draft-user-id': 'second',
   }) }));
 });
+
+for (const operation of ['create', 'remix', 'trailer'] as const) {
+  it.each([
+    ['first', 'lookup'], ['second', 'lookup'], ['first', 'response'], ['second', 'response'],
+    ['first', 'workspace switch'], ['first', 'switch back'],
+    ...(operation === 'remix' ? [['first', 'card lookup']] : []),
+  ])(
+    'preserves the cold ' + operation + ' click when the page publishes %s during %s', async (current, phase) => {
+      const delayed = phase !== 'lookup';
+      const cardLookup = phase === 'card lookup';
+      const workspace = phase === 'workspace switch' ? 'other' : 'shared';
+      const keep = current === 'first' && workspace === 'shared' && phase !== 'switch back';
+      vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+      setCachedCloudDisklessMode(true);
+      resetAccountSummaryCacheForTest();
+      setPrivateSwrIdentity(null);
+      const epoch = getPrivateCacheEpoch();
+      const root = createRoot(document.createElement('div'));
+      const summary = (id: string, scope = 'shared') => Response.json({ authenticated: true, user: { id }, activeWorkspace: { id: scope } });
+      const first = Promise.withResolvers<Response>();
+      const read = vi.fn().mockReturnValueOnce(first.promise).mockImplementation(() => summary(current, workspace));
+      const writes: string[] = [];
+      const card = Promise.withResolvers<Response>();
+      const lookup = vi.fn(() => card.promise);
+      const response = Promise.withResolvers<Response>();
+      const accepted = vi.fn(() => response.promise);
+      vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+        if (url.includes('/account/summary')) return read();
+        if (url.endsWith('/card')) return lookup();
+        const user = new Headers(init?.headers).get('x-studio-draft-user-id');
+        writes.push([getPrivateSwrIdentity(), user].join('/'));
+        if (!delayed && current !== user) return Response.json({ code: 'DRAFT_OWNER_MISMATCH', current: { user: current } }, { status: 409 });
+        return accepted();
+      });
+      const intent = gameRemixIntent(cardLookup ? template : { ...template, templatePublicationId: 'published' });
+      let click!: () => Promise<unknown>;
+      let account!: ReturnType<typeof useAccountSummary>;
+      function Page() {
+        account = useAccountSummary({ eager: !delayed });
+        const capture = useGameSubmission();
+        click = () => {
+          const submission = capture(operation)!;
+          return operation === 'remix' ? intent.copy({}, submission) : operations[operation](submission);
+        };
+        return null;
+      }
+      try {
+        await act(async () => root.render(createElement(Page)));
+        let request!: Promise<unknown>;
+        await act(async () => { request = click(); });
+        await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+        expect(writes).toEqual([]);
+        if (delayed) {
+          first.resolve(summary('first'));
+          await vi.waitFor(() => expect(cardLookup ? lookup : accepted).toHaveBeenCalledTimes(1));
+        }
+        if (phase === 'switch back') {
+          read.mockReturnValueOnce(summary('second'));
+          await act(async () => { await account.refresh(); });
+        }
+        if (delayed || current === 'second') await act(async () => { await account.refresh(); });
+        await act(async () => {
+          if (!delayed) first.resolve(summary('first'));
+          if (cardLookup) card.resolve(Response.json({ ...template, templatePublicationId: 'published' }));
+          response.resolve(Response.json({ id: 'success' }));
+          if (keep) await expect(request).resolves.toEqual({ id: 'success' });
+          else if (delayed) await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+          else await expect(request).rejects.toMatchObject({ status: 409, code: 'DRAFT_OWNER_MISMATCH' });
+        });
+        expect(account.account?.userId).toBe(current);
+        expect(getPrivateCacheEpoch()).toBeGreaterThan(epoch);
+        if (keep && operation === 'remix') await expect(click()).resolves.toEqual({ id: 'success' });
+        expect(writes).toEqual([delayed && !cardLookup ? '/first' : current + ':shared/first']);
+        expect(accepted).toHaveBeenCalledTimes(delayed || current === 'first' ? 1 : 0);
+      } finally {
+        act(() => root.unmount());
+        resetAccountSummaryCacheForTest();
+        setPrivateSwrIdentity(null);
+      }
+    },
+  );
+}

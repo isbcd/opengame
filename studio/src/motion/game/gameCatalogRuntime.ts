@@ -1,4 +1,4 @@
-import { chatHeaders, type ChatSubmission } from '../../../../shared/chat-submission';
+import { chatHeaders, type ChatOwner, type ChatSubmission } from '../../../../shared/chat-submission';
 import { normalizeGameCatalog } from './gameCatalogValidation';
 import type { GameTrialRequest } from '../../../../shared/game-trial-request';
 import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
@@ -822,7 +822,7 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
           let callRequestId = requestId;
           if (!publicationId && getCachedCloudDisklessMode() && game.source !== 'mine') {
             // Only a successful lookup can confirm that a bundled starter has no publication to pin.
-            const card = await gameApi.cloudCard(id);
+            const card = await gameApi.cloudCard(id, undefined, submission?.binding.owner);
             if (typeof card?.templatePublicationId === 'string' && card.templatePublicationId) {
               publicationId = card.templatePublicationId;
               if (previousOptions === callSignature) resolvedPublicationId = publicationId;
@@ -870,8 +870,8 @@ export const gameApi = {
       if (inflightGameCatalog.get(localeKey) === run) inflightGameCatalog.delete(localeKey);
     });
   },
-  cloudCard: (id: string, signal?: AbortSignal) =>
-    motionApi<GameCard>(`/games/${encodeURIComponent(id)}/card`, { signal }),
+  cloudCard: (id: string, signal?: AbortSignal, owner?: ChatOwner) =>
+    motionApi<GameCard>(`/games/${encodeURIComponent(id)}/card`, { signal }, undefined, owner),
   lookup: async (id: string, templatePublicationId?: string, playDetails = false) => {
     if (templatePublicationId) return motionApi<GameCard>(`/games/${encodeURIComponent(id)}/card?templatePublicationId=${encodeURIComponent(templatePublicationId)}${playDetails ? '&details=play' : ''}`);
     if (getCachedCloudDisklessMode()) return gameApi.cloudCard(id);
