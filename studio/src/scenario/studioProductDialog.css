@@ -91,7 +91,13 @@
 }
 
 .om-studio-product-card-add .om-studio-product-card-art {
-  border-style: dashed;
+  border: 1px dashed var(--motion-border);
+  background: color-mix(in srgb, var(--motion-strong) 4%, var(--motion-raised));
+}
+
+.om-studio-product-card-add:hover .om-studio-product-card-art {
+  border-color: var(--motion-border-strong);
+  background: var(--motion-hover);
 }
 
 .om-studio-product-card strong {
