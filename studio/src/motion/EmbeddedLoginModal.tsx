@@ -18,6 +18,7 @@ import { MotionGoogleOneTap } from './googleOneTap';
 import { startAmrSessionSync } from './amrSessionSync';
 import './EmbeddedLoginModal.css';
 import { hostedPopupApi } from '../utils/hostedPopup';
+import { ProviderNetworkError } from '../api/hostedPopup';
 import { directEmail } from '../api/directEmail';
 import { beginStudioLogin } from './hostedPopupLogin';
 import { publicUrl } from '../utils/publicBase';
@@ -162,7 +163,11 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
       setDirect({ ...attempt, ...directEmail(attempt) });
       void attempt.providers().then(result => {
         if (attempt.current()) setConfiguration({ ...result, embeddedEmailEnabled: result.providers.includes('email') });
-      }).catch(attempt.fallback);
+      }).catch(error => {
+        if (!attempt.current()) return;
+        if (error instanceof ProviderNetworkError) setFailed(true);
+        else attempt.fallback();
+      });
       return () => { closed.current = true; attempt.abort(); };
     }
     void request<Begin>('begin').then(result => {
@@ -191,6 +196,14 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   saveForRedirect.current = () => {
     preserveDraft(props, returnTo);
     saveInteraction();
+  };
+  const restart = (address?: string) => {
+    setSavedEmail(address ?? '');
+    direct?.abort();
+    setConfiguration(null);
+    setFailed(false);
+    setEmailStarted(false);
+    setAttemptVersion(value => value + 1);
   };
   const close = () => {
     direct?.abort();
@@ -257,7 +270,12 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         </div>}
         {redirecting && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
         {!redirecting && !configuration && !failed && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
-        {failed && !redirecting && <>
+        {failed && !redirecting && direct && <div className="om-auth-surface">
+          <p role="alert">{t('Check your internet connection and try again.')}</p>
+          <Button variant="primary" type="button" onClick={() => restart(savedEmail)}>{t('Retry')}</Button>
+          <Button variant="ghost" type="button" onClick={direct.fallback}>{t('Go to sign-in page')}</Button>
+        </div>}
+        {failed && !redirecting && !direct && <>
           <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>
           <Button variant="primary" type="button" onClick={hosted}>{t('Continue on OpenDesign')}</Button>
         </>}
@@ -278,7 +296,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           } : hosted}
           onHostedRecovery={direct?.fallback ?? hosted}
           hostedRecoveryNotice={!configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}
-          onRestart={address => { setSavedEmail(address ?? ''); direct?.abort(); setConfiguration(null); setFailed(false); setEmailStarted(false); setAttemptVersion(value => value + 1); }}
+          onRestart={restart}
           termsUrl="https://open-design.ai/terms" privacyUrl="https://open-design.ai/privacy"
           hideGoogleFallback={googleReady && !googleError && !emailStarted}
           renderGoogle={!emailStarted && supportsFedCM && <>

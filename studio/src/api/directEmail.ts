@@ -1,4 +1,3 @@
-import { hostedPopupClient } from './hostedPopup';
 import type { EmbeddedAuthTransport } from '../motion/EmbeddedAuthForm';
 import { hostedPopupApi } from '../utils/hostedPopup';
 
@@ -56,9 +55,11 @@ const sentUntil = new Map<string, number>();
 function rememberSend(address: string) {
   const until = Date.now() + 60_000;
   sentUntil.set(address, until);
-  setTimeout(() => {
+  const release = () => {
     if (sentUntil.get(address) === until) sentUntil.delete(address);
-  }, 60_000);
+  };
+  setTimeout(release, 60_000);
+  return release;
 }
 
 export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
@@ -87,7 +88,9 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
       if (terminal) {
         stage = 'uncertain';
         flowId = undefined;
-        throw new FormFailure('SESSION_UNKNOWN', 0);
+        // An existing account cannot prove that this particular submission succeeded.
+        email = '';
+        throw new FormFailure('RESULT_UNKNOWN', 0);
       }
       if (path === 'email-flow/start') {
         rememberSend(email);
@@ -95,6 +98,8 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
       }
       throw new FormFailure('NETWORK_ERROR', 0);
     };
+    // Expiry may abort a send after it reached the server but before any response.
+    const releaseSend = path === 'email-flow/start' ? rememberSend(email) : undefined;
     const response = await fetcher(`${hostedPopupApi}/api/auth/${path}${suffix}`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       credentials: 'include', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
@@ -110,6 +115,8 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
     });
     if (signal.aborted || !current()) throw unavailable;
     if (!response.ok) {
+      if (response.status === 429 || ['TURNSTILE_FAILED', 'TURNSTILE_UNAVAILABLE', 'EMAIL_DOMAIN_BLOCKED',
+        'EMAIL_DELIVERY_REJECTED', 'OTP_RATE_LIMITED'].includes(data?.code)) releaseSend?.();
       if (data?.code === 'TURNSTILE_UNAVAILABLE') throw new FormFailure('CHALLENGE_UNAVAILABLE', response.status);
       const code = response.status === 429 && data?.code !== 'OTP_RATE_LIMITED' ? 'RATE_LIMITED' : data?.code;
       if (!recoverable.has(code)) throw unavailable;
@@ -119,12 +126,13 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
       throw new FormFailure(code, response.status, retryAfterSeconds);
     }
     if (!data || typeof data !== 'object') throw unavailable;
+    if (data.kind === 'password') releaseSend?.();
     attemptId = query.get('attempt_id') ?? undefined;
     return data;
   }
 
-  async function submit<T>(run: () => Promise<T>, checking = false): Promise<T> {
-    if (busy || stage === 'authenticated' || (stage === 'uncertain') !== checking || signal.aborted || !current()) throw unavailable;
+  async function submit<T>(run: () => Promise<T>): Promise<T> {
+    if (busy || stage === 'authenticated' || stage === 'uncertain' || signal.aborted || !current()) throw unavailable;
     busy = true;
     try {
       const result = await run();
@@ -144,13 +152,6 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
   }
 
   const transport: EmbeddedAuthTransport = {
-    recover: () => submit(async () => {
-      const match = await hostedPopupClient(signal, fetcher).hasMatchingSession(email).catch(() => {
-        throw new FormFailure('SESSION_UNKNOWN', 0);
-      });
-      if (!match) throw new FormFailure('SESSION_MISSING', 0);
-      stage = 'authenticated';
-    }, true),
     start: ({ email: address, locale, turnstileToken, resend }) => submit(async () => {
       const normalized = address.trim().toLowerCase();
       if (stage !== (resend ? 'verify' : 'email') || !attempt.chooseEmail() || !turnstileToken || (resend && (!flowId || normalized !== email))) throw unavailable;

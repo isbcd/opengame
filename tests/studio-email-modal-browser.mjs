@@ -10,8 +10,9 @@ const studio = 'https://studio.example.test';
 const api = 'https://accounts.example.test';
 const email = 'visitor@example.test';
 const privateValues = /private-flow|fixture-password|527183|unused-response-field|private-challenge/;
+const unknownResults = ['lost-password', 'lost-set', 'lost-none', 'lost-complete', 'lost-mismatch'];
 const recoveryCases = ['script-error', 'script-hang', 'widget-timeout', 'offline', 'lost-start',
-  'lost-password', 'lost-complete', 'lost-mismatch', 'late-code', 'last-resend', 'profile-timeout'];
+  ...unknownResults, 'providers-offline', 'providers-restart', 'pending-send', 'late-code', 'last-resend', 'profile-timeout'];
 const badOrigins = { off: '', insecure: 'http://accounts.example.test', unlisted: 'https://other.example.test', same: studio };
 const storage = await build({
   entryPoints: ['studio/src/utils/safeStorage.ts'], write: false, format: 'iife', globalName: 'probe',
@@ -117,7 +118,7 @@ async function run(browser, scenario, mobile) {
   if (interaction) await context.addInitScript(value => { window.interaction = value; }, interaction);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
-  const expires = ['late-code', 'last-resend', 'profile-timeout'].includes(scenario);
+  const expires = ['pending-send', 'providers-restart', 'late-code', 'last-resend', 'profile-timeout'].includes(scenario);
   if (expires || scenario === 'script-hang' || scenario === 'lost-start') await page.clock.install();
   const beacon = 'https://static.cloudflareinsights.com/beacon.min.js';
   const inject = '<script src="' + beacon + '"></script>';
@@ -140,6 +141,12 @@ async function run(browser, scenario, mobile) {
     } else if (params.get('entry_id') !== 'fixture' || params.get('studio') !== 'game' ||
         params.get('work_type') !== 'game' || params.get('hook_id') !== 'header_signin') errors.push('Missing sign-in attribution');
   }
+  const uncertain = unknownResults.includes(scenario);
+  const sendStarted = Promise.withResolvers();
+  let providerLoads = 0, exchanges = 0, applied = false;
+  let session = ['lost-none', 'lost-complete'].includes(scenario) ? null : {
+    appUserId: 'account-id', email: scenario === 'lost-mismatch' ? 'other@example.test' : email, sessionId: 'existing',
+  };
   let redirects = 0, resolutions = 0, starts = 0, submissions = 0, release;
   page.on('pageerror', () => errors.push('uncaught'));
   page.on('console', event => {
@@ -148,10 +155,10 @@ async function run(browser, scenario, mobile) {
   });
   const disabled = Object.hasOwn(badOrigins, scenario);
   const origin = disabled ? badOrigins[scenario] : api;
-  const register = expires || ['lost-complete', 'lost-start', 'register', 'expired', 'set_password', 'redirect-code'].includes(scenario);
+  const register = expires || ['lost-set', 'lost-complete', 'lost-start', 'register', 'expired', 'set_password', 'redirect-code'].includes(scenario);
   let redirected = false, scripts = 0;
   page.on('request', request => { if (request.redirectedFrom()) redirected = true; });
-  const kind = scenario === 'set_password' ? scenario : 'register';
+  const kind = ['set_password', 'lost-set'].includes(scenario) ? 'set_password' : 'register';
   const flowId = 'private-flow'.padEnd(43, 'x');
   await context.route('**/*', async route => {
     const request = route.request();
@@ -172,6 +179,7 @@ async function run(browser, scenario, mobile) {
       if (path === '/app.js') return route.fulfill({ contentType: 'text/javascript', body: outputFiles[0].text });
       if (path === '/auth/login') {
         if (url.searchParams.get('prompt') === 'none') {
+          exchanges++;
           const landing = '/studio/auth/silent-complete' + (['silent-miss', 'favorite-miss'].includes(scenario) ? '?od_sso=miss' : '');
           return html(`<script>history.replaceState(null, '', ${JSON.stringify(landing)})</script>`);
         }
@@ -218,11 +226,15 @@ async function run(browser, scenario, mobile) {
       const redirect = location => browser.browserType() === webkit ? route.abort('failed')
         : route.fulfill({ status: 307, headers: { ...headers, location } });
       const json = (data, status = 200) => route.fulfill({ headers, json: data, status });
-      if (endpoint === 'v1/auth/providers') return json({ apiUrl: 'https://other.example.test', providers: scenario === 'email-only' ? ['email'] : ['email', 'google'], turnstile: { enabled: true, siteKey: 'test' } });
+      if (endpoint === 'v1/auth/providers') {
+        providerLoads++;
+        if ((scenario === 'providers-offline' && providerLoads === 1) ||
+            (scenario === 'providers-restart' && providerLoads === 2)) return route.abort('internetdisconnected');
+        return json({ apiUrl: 'https://other.example.test', providers: scenario === 'email-only' ? ['email'] : ['email', 'google'], turnstile: { enabled: true, siteKey: 'test' } });
+      }
       if (endpoint === 'auth/account/resolve') {
         resolutions++;
-        if (scenario === 'lost-password' && resolutions === 1) return route.abort();
-        if (scenario === 'lost-mismatch') return json({ current: { appUserId: 'other', email: 'other@example.test', sessionId: 'other' } });
+        if (uncertain) return json({ current: session });
         return json({ current: { appUserId: 'account-id', email: scenario === 'wrong-email' ? 'other@example.test' : email,
           sessionId: scenario === 'changed' ? String(resolutions) : 'same' } });
       }
@@ -252,6 +264,10 @@ async function run(browser, scenario, mobile) {
           }
           if (scenario === 'lost-start' && !starts) { starts++; return route.abort(); }
           if (++starts > 1 && scenario === 'register' && body.flowId !== flowId) errors.push('Wrong resend');
+          if (scenario === 'pending-send' && starts === 1) {
+            sendStarted.resolve();
+            await new Promise(resolve => { release = resolve; });
+          }
           return json(register ? { kind, stage: 'verify', email, flowId } : { kind: 'password' });
         }
         if (endpoint === 'auth/email-flow/verify') {
@@ -263,7 +279,13 @@ async function run(browser, scenario, mobile) {
         if (endpoint === (register ? 'auth/email-flow/complete' : 'auth/sign-in/email')) {
           if (body.password !== 'fixture-password' || (register && (body.flowId !== flowId || Boolean(body.name) !== (kind === 'register')))) errors.push('Wrong completion');
           if (++submissions === 1) {
-            if (scenario.startsWith('lost-')) return route.abort();
+            if (uncertain) {
+              if (scenario === 'lost-complete') {
+                applied = true;
+                session = { appUserId: 'account-id', email, sessionId: 'new' };
+              }
+              return route.abort();
+            }
             if (scenario === 'redirect-password') return redirect('https://other.example.test/unexpected');
             if (scenario === 'unavailable') return json({ code: 'TURNSTILE_UNAVAILABLE' }, 503);
             if (scenario === 'wrong') return json({ code: 'INVALID_EMAIL_OR_PASSWORD', message: 'unused-response-field' }, 401);
@@ -289,7 +311,17 @@ async function run(browser, scenario, mobile) {
       const submit = page.locator('button[type=submit]');
       const password = page.locator('input[type=password]');
       const address = page.locator('input[type=email]');
+      const retryProviders = async () => {
+        await page.getByRole('alert').waitFor();
+        assert.match(await page.getByRole('alert').innerText(), /connection/);
+        assert.equal(redirects, 0);
+        assert.equal(await page.locator('input').count(), 0);
+        assert.equal(await page.getByText('Go to sign-in page').isEnabled(), true);
+        await page.getByRole('button', { name: 'Retry' }).press('Enter');
+      };
+      if (scenario === 'providers-offline') await retryProviders();
       await address.waitFor();
+      if (scenario === 'providers-offline') assert.equal(providerLoads, 2);
       if (!scenario.startsWith('script-')) await address.fill(email);
       if (scenario === 'email-only') assert.equal(await page.locator('[data-auth-provider]').count(), 0);
       const protectedDialog = page.locator('dialog[data-studio-auth-private][data-tracert-ignore][data-tracert-mask]' +
@@ -313,6 +345,7 @@ async function run(browser, scenario, mobile) {
         await address.fill(email);
       }
       await ready();
+      if (scenario === 'pending-send') await page.clock.fastForward(597_000);
       if (scenario === 'late-code') await page.clock.fastForward(590_000);
       if (scenario === 'offline') {
         await page.evaluate(() => Object.defineProperty(navigator, 'onLine', { configurable: true, value: false }));
@@ -344,33 +377,42 @@ async function run(browser, scenario, mobile) {
       }
       if (expires) {
         const otp = protectedDialog.locator('[autocomplete=one-time-code]');
-        await otp.waitFor();
-        if (scenario === 'last-resend') {
-          await page.clock.fastForward(590_000);
-          await twice(page.getByRole('button', { name: 'Resend code', exact: true }));
-          await page.getByText(/^Resend in/).waitFor();
-          assert.equal(starts, 2);
+        if (scenario === 'pending-send') {
+          await sendStarted.promise;
+          assert.equal(starts, 1);
+          await page.clock.fastForward(4000);
+        } else {
+          await otp.waitFor();
+          if (scenario === 'last-resend') {
+            await page.clock.fastForward(590_000);
+            await twice(page.getByRole('button', { name: 'Resend code', exact: true }));
+            await page.getByText(/^Resend in/).waitFor();
+            assert.equal(starts, 2);
+          }
+          await otp.fill('527183');
+          if (scenario === 'profile-timeout') {
+            await submit.click();
+            await password.fill('fixture-password');
+            await page.clock.fastForward(601_000);
+          } else await page.clock.fastForward(scenario === 'providers-restart' ? 601_000 : 11_000);
         }
-        await otp.fill('527183');
-        if (scenario === 'profile-timeout') {
-          await submit.click();
-          await password.fill('fixture-password');
-          await page.clock.fastForward(601_000);
-        } else await page.clock.fastForward(11_000);
         await alert.waitFor();
         assert.match(await alert.innerText(), /expired/);
         assert.equal(await otp.count(), 0);
         assert.equal(await page.evaluate(() => !!window.cancelled || !!window.completed), false);
         await page.getByRole('button', { name: 'Start again' }).click();
+        if (scenario === 'providers-restart') await retryProviders();
         await ready();
+        if (scenario === 'providers-restart') assert.equal(providerLoads, 3);
         assert.equal(await address.inputValue(), email);
         assert.equal(await password.count(), 0);
         assert.equal(posts.length, starts + Number(scenario === 'profile-timeout'));
-        if (scenario === 'last-resend') {
+        if (scenario === 'pending-send' || scenario === 'last-resend') {
           await twice(submit);
           await alert.waitFor();
-          assert.equal(starts, 2);
+          assert.equal(starts, scenario === 'pending-send' ? 1 : 2);
           assert.equal(await submit.isDisabled(), true);
+          release?.();
         }
         assert.equal(redirects, 0);
       }
@@ -400,22 +442,20 @@ async function run(browser, scenario, mobile) {
       if (!expires && !['expired', 'redirect-code', 'lost-start'].includes(scenario)) {
         await protectedDialog.locator('input[type=password]').fill('fixture-password');
         await submit.click();
-        if (['lost-password', 'lost-complete', 'lost-mismatch'].includes(scenario)) {
+        if (uncertain) {
           await alert.waitFor();
           assert.equal(await password.inputValue(), '');
           assert.equal(await password.isDisabled(), true);
-          assert.equal(resolutions + redirects, 0);
-          await twice(retry);
-          if (scenario === 'lost-password') {
-            await retry.waitFor();
-            await ready();
-            await twice(retry);
-          }
-          if (scenario === 'lost-mismatch') {
-            await page.getByText('Start again', { exact: true }).waitFor();
-            assert.equal(await page.evaluate(() => !!window.completed), false);
-          }
+          assert.match(await alert.innerText(), /couldn’t confirm the result/);
+          assert.equal(await retry.count(), 0);
+          await page.getByRole('button', { name: 'Start again' }).click();
+          await ready();
+          assert.equal(await address.inputValue(), email);
+          assert.equal(applied, scenario === 'lost-complete');
           assert.equal(submissions, 1);
+          assert.equal(starts, 1);
+          assert.equal(resolutions + exchanges + redirects, 0);
+          assert.equal(await page.evaluate(() => !!(window.completed || window.replayed || window.actions.length)), false);
         }
         if (['wrong', 'challenge', 'limited'].includes(scenario)) {
           await page.getByRole('alert').waitFor();
@@ -465,7 +505,7 @@ async function run(browser, scenario, mobile) {
         assert.equal(draft.gameId, 'fixture-game');
         assert.equal(draft.autoResume, true);
       } else assert.ok(await page.evaluate(() => JSON.stringify(window.storageProbe.safeSessionStorage()).includes('my draft')));
-    } else if (!expires && !['expired', 'close', 'lost-start', 'lost-mismatch', 'redirect-password', 'redirect-code'].includes(scenario)) {
+    } else if (!expires && !uncertain && !['expired', 'close', 'lost-start', 'redirect-password', 'redirect-code'].includes(scenario)) {
       await page.waitForFunction(() => window.completed === 'signed-in');
       assert.equal(await page.locator('textarea').inputValue(), 'my draft');
       assert.equal(await page.evaluate(() => !!window.replayed), false);
@@ -478,7 +518,7 @@ async function run(browser, scenario, mobile) {
       }
       if (interaction) assert.equal(await page.evaluate(() => !!window.readDraft()), false);
       assert.equal(redirects, 0);
-      assert.equal(resolutions, scenario === 'lost-password' ? 4 : scenario === 'lost-complete' ? 3 : 2);
+      assert.equal(resolutions, 2);
     }
     if (recoveryCases.includes(scenario)) {
       assert.equal(await page.locator('textarea').inputValue(), 'my draft');

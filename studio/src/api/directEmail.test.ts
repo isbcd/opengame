@@ -169,27 +169,48 @@ it('cannot complete an attempt or repeat credentials when the exchange returns w
   expect(fallback).not.toHaveBeenCalled();
 });
 
-it('checks an uncertain registration once without replaying credentials, even across repeated clicks', async () => {
+it('ends an uncertain registration without a session lookup, exchange or credential replay', async () => {
   const { fetcher, transport, finish, exchange, fallback } = await setup();
-  const probe = Promise.withResolvers<Response>();
   fetcher.mockResolvedValueOnce(Response.json(register)).mockResolvedValueOnce(Response.json(profile))
-    .mockRejectedValueOnce(new TypeError('unused-response-field')).mockReturnValueOnce(probe.promise);
+    .mockRejectedValueOnce(new TypeError('unused-response-field'));
   await transport.start(start);
   await transport.verify({ otp: '123456' });
-  await expect(transport.complete(password)).rejects.toMatchObject({ code: 'SESSION_UNKNOWN' });
+  await expect(transport.complete(password)).rejects.toMatchObject({ code: 'RESULT_UNKNOWN' });
   await finish();
   await expect(transport.complete(password)).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' });
-  const checking = transport.recover!();
-  await expect(transport.recover!()).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' });
+  expect(transport).not.toHaveProperty('recover');
+  expect(fetcher).toHaveBeenCalledTimes(3);
   expect(exchange).not.toHaveBeenCalled();
-  expect(fetcher).toHaveBeenCalledTimes(4);
-  expect(fetcher.mock.calls[3][0]).toBe('https://id.example.test/api/auth/account/resolve');
-  expect(fetcher.mock.calls[3][1]?.body).toBeUndefined();
-  probe.resolve(Response.json({ current: { appUserId: 'id', sessionId: 'session', email } }));
-  await checking;
-  await finish();
-  expect(exchange).toHaveBeenCalledExactlyOnceWith(email);
   expect(fallback).not.toHaveBeenCalled();
+});
+
+it('keeps the original cooldown across cancellation and a late start response', async () => {
+  const first = await setup();
+  const pending = Promise.withResolvers<Response>();
+  first.fetcher.mockReturnValueOnce(pending.promise);
+  const sent = first.transport.start(start);
+  await vi.advanceTimersByTimeAsync(4000);
+  first.controller.abort();
+  const next = await setup();
+  await expect(next.transport.start(start)).rejects.toMatchObject({ code: 'OTP_RATE_LIMITED', retryAfterSeconds: 56 });
+  expect(next.fetcher).not.toHaveBeenCalled();
+  pending.resolve(Response.json(known));
+  await expect(sent).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' });
+  await expect(next.transport.start(start)).rejects.toMatchObject({ code: 'OTP_RATE_LIMITED' });
+  await vi.advanceTimersByTimeAsync(56_000);
+  next.fetcher.mockResolvedValueOnce(Response.json(register));
+  await expect(next.transport.start(start)).resolves.toEqual({ kind: 'register' });
+});
+
+it('releases the provisional send on a rejected challenge or a password step', async () => {
+  const first = await setup();
+  first.fetcher.mockResolvedValueOnce(Response.json({ code: 'TURNSTILE_FAILED' }, { status: 403 }))
+    .mockResolvedValueOnce(Response.json(known));
+  await expect(first.transport.start(start)).rejects.toMatchObject({ code: 'TURNSTILE_FAILED' });
+  await expect(first.transport.start(start)).resolves.toEqual(known);
+  const next = await setup();
+  next.fetcher.mockResolvedValueOnce(Response.json(known));
+  await expect(next.transport.start(start)).resolves.toEqual(known);
 });
 
 it('never retries a verification code or automatically sends another email after losing a response', async () => {
