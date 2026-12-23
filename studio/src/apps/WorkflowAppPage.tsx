@@ -3,7 +3,6 @@ import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
-  hasFreeWalletMediaAccess,
   isModelRunnableOnProvider,
   type Model,
   type ProviderState,
@@ -348,7 +347,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
       catalog?.mode === 'opendesign' &&
         unifiedCloudOnly &&
         primaryProvider?.mediaEntitlement === 'not-included' &&
-        !hasFreeWalletMediaAccess(primaryProvider) &&
+        !primaryProvider.hasBalance &&
         (primaryProvider.plan === 'free' || primaryProvider.plan === 'go'),
     );
   }, [catalog?.mode, catalogProviders, unifiedCloudOnly]);
