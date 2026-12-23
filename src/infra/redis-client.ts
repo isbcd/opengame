@@ -9,7 +9,8 @@ export function buildRedisOptions(purpose: RedisClientPurpose): RedisOptions {
     maxRetriesPerRequest: purpose === 'command' ? 3 : null,
     enableReadyCheck: purpose !== 'bullmq',
     // Re-resolve the endpoint, but return the error to the caller. Returning 2 would replay the write.
-    reconnectOnError: error => /^READONLY(?:\s|$)/.test(error.message),
+    // ioredis exposes the RESP error code as the first space-delimited token.
+    reconnectOnError: error => error.message.split(' ', 1)[0] === 'READONLY',
     autoResendUnfulfilledCommands: false,
   };
 }
