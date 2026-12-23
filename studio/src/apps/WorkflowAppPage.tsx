@@ -1627,15 +1627,30 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                             <Tab value="turnaround" className="od-wa-tab">{t('Turnaround')}</Tab>
                           </TabsList>
                         </Tabs>
-                        <span className="od-wa-stage-meta od-wa-mono">
-                          {`9:16 · ${runVideoModelLabel(selectedRun)}`}
-                        </span>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                          {selectedRunAllShotsReady &&
+                            selectedRun.status !== 'running' &&
+                            selectedRun.status !== 'queued' && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                type="button"
+                                icon={<RemixIcon name="refresh-line" size={12} />}
+                                onClick={() => void handleRetryStitch(selectedRun)}
+                              >
+                                {t('Re-stitch (free)')}
+                              </Button>
+                            )}
+                          <span className="od-wa-stage-meta od-wa-mono">
+                            {`9:16 · ${runVideoModelLabel(selectedRun)}`}
+                          </span>
+                        </div>
                       </div>
 
                       <div className="od-wa-cinema-viewport">
                         {deliveryArtifact && deliveryArtifact.kind === 'video' && deliveryArtifact.url ? (
                           <video
-                            key={deliveryArtifact.url}
+                            key={`${deliveryArtifact.url}:${selectedRun.updatedAtMs}`}
                             src={deliveryArtifact.url}
                             controls
                             playsInline

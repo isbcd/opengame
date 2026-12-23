@@ -59,6 +59,11 @@ export interface ListWorkflowRunsOptions {
   readonly scope?: WorkflowAppQueueScope;
 }
 
+export interface ClaimWorkflowRunOptions {
+  readonly onlySteps?: readonly string[];
+  readonly excludeSteps?: readonly string[];
+}
+
 export interface WorkflowAppsStore {
   listApps(workspaceId: string): Promise<WorkflowAppDefinition[]>;
   getApp(slug: string, workspaceId?: string): Promise<WorkflowAppDefinition | null>;
@@ -73,7 +78,11 @@ export interface WorkflowAppsStore {
    * Atomically claims one runnable (`queued` or `running`) persisted run whose lease has expired,
    * using `FOR UPDATE SKIP LOCKED` in PostgreSQL so multiple worker replicas never double-advance a run.
    */
-  claimNextRunnableRun(workerId: string, leaseMs?: number): Promise<ClaimedWorkflowAppRun | null>;
+  claimNextRunnableRun(
+    workerId: string,
+    leaseMs?: number,
+    options?: ClaimWorkflowRunOptions,
+  ): Promise<ClaimedWorkflowAppRun | null>;
   updateRunProgress(workspaceId: string, runId: string, patch: UpdateWorkflowRunParams): Promise<WorkflowAppRunRecord | null>;
   confirmRunCheckpoint(
     owner: CloudDataOwner,
@@ -491,8 +500,16 @@ export function createPgWorkflowAppsStore(db: Database): WorkflowAppsStore {
       return { run: toRunRecord(row), actorSnapshot: row.actorSnapshot ?? null };
     },
 
-    async claimNextRunnableRun(workerId, leaseMs = 60_000) {
+    async claimNextRunnableRun(workerId, leaseMs = 60_000, options) {
       const leaseSec = Math.max(5, Math.ceil(leaseMs / 1000));
+      const onlySteps = options?.onlySteps?.filter(Boolean) ?? [];
+      const excludeSteps = options?.excludeSteps?.filter(Boolean) ?? [];
+      const stepClause =
+        onlySteps.length > 0
+          ? sql`AND current_step IN (${sql.join(onlySteps.map((s) => sql`${s}`), sql`, `)})`
+          : excludeSteps.length > 0
+            ? sql`AND current_step NOT IN (${sql.join(excludeSteps.map((s) => sql`${s}`), sql`, `)})`
+            : sql``;
       const [row] = await db
         .update(workflowAppRuns)
         .set(
@@ -509,6 +526,7 @@ export function createPgWorkflowAppsStore(db: Database): WorkflowAppsStore {
             FROM workflow_app_runs
             WHERE status IN ('queued', 'running')
               AND (lease_until IS NULL OR lease_until <= now())
+              ${stepClause}
             ORDER BY updated_at_ms ASC
             LIMIT 1
             FOR UPDATE SKIP LOCKED
@@ -871,14 +889,18 @@ export function createMemoryWorkflowAppsStore(): WorkflowAppsStore {
       return { run: entry.run, actorSnapshot: entry.actorSnapshot };
     },
 
-    async claimNextRunnableRun(workerId, leaseMs = 60_000) {
+    async claimNextRunnableRun(workerId, leaseMs = 60_000, options) {
       const nowMs = Date.now();
+      const onlySteps = options?.onlySteps?.filter(Boolean) ?? [];
+      const excludeSteps = options?.excludeSteps?.filter(Boolean) ?? [];
       const candidates = [...runRows.values()]
-        .filter(
-          (entry) =>
-            (entry.run.status === 'queued' || entry.run.status === 'running') &&
-            (entry.leaseUntilMs === null || entry.leaseUntilMs <= nowMs),
-        )
+        .filter((entry) => {
+          if (entry.run.status !== 'queued' && entry.run.status !== 'running') return false;
+          if (entry.leaseUntilMs !== null && entry.leaseUntilMs > nowMs) return false;
+          if (onlySteps.length > 0 && !onlySteps.includes(entry.run.currentStep)) return false;
+          if (excludeSteps.length > 0 && excludeSteps.includes(entry.run.currentStep)) return false;
+          return true;
+        })
         .sort((a, b) => a.run.updatedAtMs - b.run.updatedAtMs);
       const target = candidates[0];
       if (!target) return null;

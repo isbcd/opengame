@@ -34,6 +34,7 @@ import {
   WorkflowAppRunner,
   buildActorSnapshotFromAuth,
   buildInitialWorkflowRunState,
+  hasLocalFfmpegBinary,
   type WorkflowAppAssetByteReader,
   type WorkflowAppLlmPort,
   type WorkflowAppStitchPort,
@@ -835,6 +836,8 @@ export function mountWorkflowAppRoutes(
   deps: MountWorkflowAppRoutesDeps,
 ): { readonly store: WorkflowAppsStore; readonly runner: WorkflowAppRunner; readonly stopRunner: () => Promise<void> } {
   const store = deps.store ?? createPgWorkflowAppsStore(deps.db);
+  // Stateless `api` containers omit ffmpeg; hand off Stage 2B (`stitch`) to `worker-media` when unavailable locally.
+  const canStitchLocally = Boolean(deps.stitcher) || hasLocalFfmpegBinary();
   const runner = new WorkflowAppRunner({
     store,
     mediaJobs: deps.mediaJobs,
@@ -844,6 +847,7 @@ export function mountWorkflowAppRoutes(
     llm: deps.llm,
     stitcher: deps.stitcher,
     logger: deps.logger,
+    ...(canStitchLocally ? {} : { excludeSteps: ['stitch'] }),
   });
 
   const root = workflowAppsApiPath();
