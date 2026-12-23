@@ -5,7 +5,6 @@ import { mediaLimitMessage, sanitizeUserErrorMessage } from '@shared/media-limit
 import { displayNodeLabel } from '@/utils/nodeVisuals';
 import { animateSpinner } from '@/utils/animateSpinner';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Alert } from 'open-design-ui/alert';
 import { Handle, Position, useStore, useUpdateNodeInternals } from '@xyflow/react';
 import RiArrowRightUpLine from 'open-design-ui/icons/arrow-right-up-line';
 import RiErrorWarningLine from 'open-design-ui/icons/error-warning-line';
@@ -545,13 +544,6 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
       </div>
 
       {isError && (() => {
-        if (unconfirmed) return (
-          <Alert variant="warning" compact className="otv-node-error-strip nodrag" description={
-            <span className="otv-node-error-summary">{cloudError}</span>
-          }>
-            {!!batchWarning && <span className="otv-batch-warning">{failureGuide[locale].batch(batchWarning)}</span>}
-          </Alert>
-        );
         const isOtherWorkspaceTierFailure =
           data.errorCode === 'tier_limit_exceeded' && !showTierUpgrade && Boolean(errorMessage);
         const mediaLimitErr = isOtherWorkspaceTierFailure ? undefined : mediaLimitMessage(data.errorCode, isZh);
@@ -566,7 +558,12 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
                   context: 'node',
                 }));
         return (
-        <div role="alert" className="otv-node-error-strip nodrag" title={localizeWorkflowSummary(errorMessage || errorSummary, locale)}>
+        <div
+          role="alert"
+          className="otv-node-error-strip nodrag"
+          data-variant={unconfirmed ? 'warning' : undefined}
+          title={unconfirmed ? undefined : localizeWorkflowSummary(errorMessage || errorSummary, locale)}
+        >
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--od-space-6)' }}>
               <RiErrorWarningLine size={12} className="otv-node-error-icon" />

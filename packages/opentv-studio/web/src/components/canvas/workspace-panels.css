@@ -977,9 +977,6 @@
 
 .otv-node-error-strip {
   margin-top: var(--od-space-6);
-}
-
-.otv-node-error-strip:not([data-variant='warning']) {
   padding: var(--od-space-6) var(--od-space-8);
   border-radius: var(--otv-radius-xs);
   background: var(--otv-danger-soft);
@@ -990,6 +987,16 @@
   display: flex;
   align-items: flex-start;
   gap: var(--od-space-6);
+}
+
+.otv-node-error-strip[data-variant='warning'] {
+  background: color-mix(in srgb, var(--otv-warning) 10%, var(--otv-elevated));
+  border-color: color-mix(in srgb, var(--otv-warning) 20%, transparent);
+  color: var(--otv-text-1);
+}
+
+.otv-node-error-strip[data-variant='warning'] .otv-node-error-icon {
+  color: var(--otv-warning);
 }
 
 .otv-node-error-summary {

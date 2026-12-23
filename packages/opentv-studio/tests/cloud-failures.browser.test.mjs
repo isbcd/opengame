@@ -398,6 +398,37 @@ for (const mode of ['interactive', 'storyboard']) {
   });
 }
 
+test('unconfirmed nodes keep the error strip geometry and match warning toast colors in both themes', async t => {
+  const page = await fixture(t, { ...staleNode, errorCode: 'UPSTREAM_TASK_TIMEOUT' });
+  await page.addStyleTag({ path: fileURLToPath(import.meta.resolve('open-design-ui/styles.css')) });
+  for (const file of ['styles/tokens.css', 'styles/toast.css', 'components/canvas/workspace-panels.css']) {
+    await page.addStyleTag({ path: src + file });
+  }
+  const themes = await page.evaluate(() => {
+    document.documentElement.setAttribute('data-od-ui', '');
+    const strip = document.querySelector('.otv-node-error-strip');
+    const reference = document.createElement('div');
+    reference.innerHTML = '<div class="otv-node-error-strip"></div>' +
+      '<div class="otv-toast-stack"><div class="otv-toast" data-variant="warning"></div></div>';
+    document.body.append(reference);
+    const shape = el => {
+      const s = getComputedStyle(el);
+      return [s.borderRadius, s.borderWidth, s.borderStyle, s.padding, s.fontSize, s.lineHeight];
+    };
+    const colors = el => [getComputedStyle(el).color, getComputedStyle(el).backgroundColor];
+    return ['light', 'dark'].map(theme => {
+      document.documentElement.dataset.theme = theme;
+      return { shape: shape(strip), error: shape(reference.firstElementChild),
+        colors: colors(strip), toast: colors(reference.querySelector('.otv-toast')) };
+    });
+  });
+  for (const { shape, error, colors, toast } of themes) {
+    assert.deepEqual(shape, error);
+    assert.deepEqual(colors, toast);
+  }
+  assert.notDeepEqual(themes[0].colors, themes[1].colors);
+});
+
 for (const [locale, expected] of [['en-US', 'Result not confirmed. Refresh to check before trying again.'],
   ['zh-CN', '结果未确认，请先刷新查看，再决定要不要重试']]) {
   test('unconfirmed outcomes survive reload and take precedence in mixed failures in ' + locale, async t => {
