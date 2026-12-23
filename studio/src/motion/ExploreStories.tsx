@@ -53,9 +53,9 @@ export const ModelCollection = memo(function ModelCollection({ story, gateway, o
   const featured = models.find(model => supportsScene(model, story.cases[0].destination.scene))
     ?? models.find(model => story.cases.some(c => supportsScene(model, c.destination.scene)));
   const action = loading ? <Skeleton className="om-story-action-skeleton" />
-    : gateway.failed ? <Button type="button" variant="secondary" className="om-button" onClick={gateway.retry}>{t('Retry loading models')}</Button>
+    : gateway.failed ? <Button size="sm" type="button" variant="secondary" className="om-button" onClick={gateway.retry}>{t('Retry loading models')}</Button>
       : featured
-        ? <Button type="button" variant="ghost" size="lg" className="text-step-14" onClick={() => {
+        ? <Button type="button" variant="ghost" size="md" className="text-step-14" onClick={() => {
           trackV2ElementClicked({
             page: 'explore',
             area: 'explore_collection',
@@ -65,7 +65,7 @@ export const ModelCollection = memo(function ModelCollection({ story, gateway, o
           });
           onModel(featured.id);
         }}>{t('View examples')}<RemixIcon name="arrow-right-line" size={18} /></Button>
-        : modelProvidersEnabled ? <Button type="button" variant="secondary" className="om-button" onClick={() => {
+        : modelProvidersEnabled ? <Button size="sm" type="button" variant="secondary" className="om-button" onClick={() => {
           trackV2ElementClicked({
             page: 'explore',
             area: 'explore_collection',

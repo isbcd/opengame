@@ -35,7 +35,7 @@ export function DockSideActions({ group, panels }: Pick<IDockviewHeaderActionsPr
   const expandHint = t("Screen too small to expand this panel");
   const toggle = (
     <Tooltip label={unavailable ? expandHint : t(collapsed ? "Expand" : "Collapse")} side={collapsed ? zone === "left" ? "right" : "left" : "bottom"}>
-      <IconButton ref={buttonRef} size={collapsed ? "lg" : "sm"} aria-label={label} disabled={unavailable}
+      <IconButton ref={buttonRef} size={collapsed ? "sm" : "xs"} className={collapsed ? undefined : "size-ctl-sm"} aria-label={label} disabled={unavailable}
         aria-expanded={!collapsed} icon={<RemixIcon name="arrow-right-s-line" size={16} mirrored={zone === "left" ? !collapsed : collapsed} />}
         onClick={event => { restoreFocus.current = true; controller?.setGroupCollapsed?.(first, !collapsed, event.detail > 0); controller?.rememberWorkspace?.(); }} />
     </Tooltip>
@@ -51,7 +51,7 @@ export function DockSideActions({ group, panels }: Pick<IDockviewHeaderActionsPr
           const Icon = TAB_ICONS[id];
           const title = panel.title || t(PANEL_DEFINITIONS[id].title);
           return <Tooltip key={id} label={unavailable ? expandHint : title} side={zone === "left" ? "right" : "left"}>
-            <IconButton size="lg" aria-label={title} aria-expanded={false} disabled={unavailable}
+            <IconButton size="sm" aria-label={title} aria-expanded={false} disabled={unavailable}
               onPointerEnter={() => void warmStudioPanel(id)} onFocus={() => void warmStudioPanel(id)}
               icon={<Icon size={16} />} onClick={event => {
                 // The rail opens a panel without going through its tab, so it reports the same tab click.

@@ -139,7 +139,7 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
             <strong>{selected.name}</strong>
             <span>{selected.url || t('{count} photos', { count: selected.images.length })}</span>
           </span>
-          <Button variant="secondary" size="sm" onClick={openDialog}>{t('Change')}</Button>
+          <Button variant="secondary" size="xs" onClick={openDialog}>{t('Change')}</Button>
         </div>
       ) : (
         <Button variant="plain" className="om-studio-product-entry" data-product-state="empty" onClick={openDialog}>
@@ -157,11 +157,11 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
           <Dialog.Popup className="om-dialog om-studio-product-dialog" data-product-dialog={draft ? 'add' : 'list'} onKeyDown={event => event.stopPropagation()}>
             <header className="om-studio-product-dialog-head">
               {draft && (
-                <IconButton variant="ghost" size="sm" aria-label={t('Back')} icon={<RemixIcon name="arrow-left-line" size={16} />}
+                <IconButton variant="ghost" size="xs" className="size-ctl-sm" aria-label={t('Back')} icon={<RemixIcon name="arrow-left-line" size={16} />}
                   onClick={() => setDraft(null)} />
               )}
               <Dialog.Title className="om-subtitle">{draft ? t('Add a product') : t('My products')}</Dialog.Title>
-              <IconButton variant="ghost" size="sm" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />}
+              <IconButton variant="ghost" size="xs" className="size-ctl-sm" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />}
                 onClick={() => setOpen(false)} />
             </header>
 
@@ -192,7 +192,7 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
                       {draft.images.map(image => (
                         <span key={image.assetId} className="om-studio-product-strip-item">
                           <img src={imageUrl(image)} alt="" />
-                          <IconButton variant="secondary" size="sm" className="om-studio-product-strip-remove"
+                          <IconButton variant="secondary" size="xs" className="om-studio-product-strip-remove size-ctl-sm"
                             aria-label={t('Remove {name}', { name: image.name })} icon={<RemixIcon name="close-line" size={12} />}
                             onClick={() => setDraft({ ...draft, images: draft.images.filter(item => item.assetId !== image.assetId) })} />
                         </span>
@@ -224,8 +224,8 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
                       value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} />
                   </label>
                   <div className="om-studio-product-actions">
-                    <Button variant="ghost" size="sm" onClick={() => setDraft(null)}>{t('Cancel')}</Button>
-                    <Button variant="primary" size="sm" disabled={uploading || saving} onClick={() => { void save(); }}>{t('Save product')}</Button>
+                    <Button variant="ghost" size="xs" onClick={() => setDraft(null)}>{t('Cancel')}</Button>
+                    <Button variant="primary" size="xs" disabled={uploading || saving} onClick={() => { void save(); }}>{t('Save product')}</Button>
                   </div>
                 </div>
               </div>

@@ -342,7 +342,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
       {mode === 'copy' && (
         <>
           {guardHint}
-          <Button variant="ghost" className="om-button h-auto" data-primary disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game ?? gameId, 'cleared'); props.onShare?.(); }}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game ?? gameId, 'cleared'); props.onShare?.(); }}>
             <RemixIcon name="share-forward-line" size={14} /><span>{t('Send to a friend')}</span>
           </Button>
         </>
@@ -373,7 +373,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
             <div className="om-remix-gate" data-testid="remix-sign-in-gate" role="group" aria-label={t('Sign in to keep this game')}>
               <strong>{t('Sign in to keep this game')}</strong>
               <p>{t('Your pick is saved: {summary}', { summary: summary || t('Original version') })}</p>
-              <Button variant="ghost" className="om-button h-auto om-remix-primary" data-primary onClick={props.account?.onSignIn}>
+              <Button size="sm" variant="ghost" className="om-button h-auto om-remix-primary" data-primary onClick={props.account?.onSignIn}>
                 <RemixIcon name="login-box-line" size={15} />
                 <span>{t('Sign in')}</span>
               </Button>
@@ -381,7 +381,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
           ) : (
             <>
               {guardHint}
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto om-remix-primary"
                 data-primary
@@ -474,7 +474,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
             aria-label={t('Who should the hero be?')}
             onChange={event => setSubject(event.target.value)}
           />
-          <Button
+          <Button size="sm"
             variant="ghost"
             className="om-button h-auto"
             data-testid="remix-swap-send"
@@ -489,7 +489,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
         </div>
       </Section>
       {guardHint}
-      <Button variant="ghost" className="om-button h-auto om-remix-share" data-testid="remix-share" disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game ?? gameId, 'panel'); props.onShare?.(); }}>
+      <Button size="sm" variant="ghost" className="om-button h-auto om-remix-share" data-testid="remix-share" disabled={guard.blocked} onClick={() => { reportGameRemixClick('share_copy', game ?? gameId, 'panel'); props.onShare?.(); }}>
         <RemixIcon name="share-forward-line" size={15} /><span>{t('Send to a friend')}</span>
       </Button>
     </aside>

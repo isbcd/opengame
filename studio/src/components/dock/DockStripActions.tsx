@@ -91,7 +91,7 @@ export function DockStripActions({
       <Menu
         align="end"
         aria-label={t("Panel menu")}
-        trigger={<IconButton size="sm" aria-label={t("Panel menu")} icon={<DotsThree size={16} />} />}
+        trigger={<IconButton size="xs" className="size-ctl-sm" aria-label={t("Panel menu")} icon={<DotsThree size={16} />} />}
       >
         {menuPanels.map((id) => (
           <MenuCheckboxItem
@@ -107,7 +107,7 @@ export function DockStripActions({
       </Menu>
       <Tooltip label={maximized ? t("Restore panel") : t("Maximize panel")}>
         <IconButton
-          size="sm"
+          size="xs" className="size-ctl-sm"
           aria-label={maximized ? t("Restore panel") : t("Maximize panel")}
           icon={maximized ? <CornersIn size={16} /> : <CornersOut size={16} />}
           onClick={() => (maximized ? api.exitMaximized() : api.maximize())}
@@ -115,7 +115,7 @@ export function DockStripActions({
       </Tooltip>
       <Tooltip label={t("Close group")}>
         <IconButton
-          size="sm"
+          size="xs" className="size-ctl-sm"
           aria-label={t("Close group")}
           icon={<X size={16} />}
           onClick={() => api.close()}

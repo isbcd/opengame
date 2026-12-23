@@ -203,7 +203,7 @@ export function GameBuildWaitStage({
       {onPlayWhileWaiting && (
         <div className="om-sa-game-draft-actions om-sa-build-wait-actions" data-secondary-row={showYearEndStrip ? 'true' : undefined}>
           <div className="om-sa-build-wait-play-wrap">
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto om-sa-build-wait-play"
               data-primary={!showYearEndStrip || undefined}

@@ -20,7 +20,7 @@ export function GalleryIntro({ eyebrow, title, description, count, disabled, onS
     {description && <p>{description}</p>}
     <div className="om-gallery-intro-actions">
       {createAction ? <>
-        <Button variant="ghost" type="button" className="om-button h-auto" data-primary onClick={createAction.onClick}><RemixIcon name="add-line" size={16} />{createAction.label}</Button>
+        <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-primary onClick={createAction.onClick}><RemixIcon name="add-line" size={16} />{createAction.label}</Button>
         {submit}
         <div className="om-gallery-intro-auxiliary">{surprise}</div>
       </> : <>{surprise}{submit}</>}

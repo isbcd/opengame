@@ -78,7 +78,7 @@ export function BlackFridayCollection({ templates, featuredPreviewsEnabled, sele
         <h1 id={prefix + 'title'} ref={title} tabIndex={-1}>{t('Black Friday')}</h1>
         <p>{t('Find a reference from the first teaser to the last call.')}</p>
         {onStartScenario && (
-          <Button variant="ghost" type="button" className="om-button h-auto" data-primary="media" onClick={() => {
+          <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-primary="media" onClick={() => {
             trackV2ElementClicked({ page: 'explore', area: 'campaign_banner', element: 'cta_primary', hook_id: 'campaign_cta', entry_id: bannerEntryIdRef.current }, { studio: 'motion' });
             onStartScenario();
           }}>

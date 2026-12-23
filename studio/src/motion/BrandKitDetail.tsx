@@ -73,20 +73,20 @@ export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, onAction
                 </header>
                 <TemplateSourceLink template={template} className="om-media-detail-creator om-media-detail-website" />
                 <div className="om-control-row"><span className="om-badge">{t("Brand Kit")}</span><span className="om-badge">{t("Style only")}</span>{kit.category && <span className="om-badge">{t(kit.category)}</span>}</div>
-                {refreshFailed && <div className="om-card om-card-stack" role="status"><span className="om-muted">{t("Could not refresh Brand Kit status")}</span><Button variant="ghost" className="om-button h-auto" onClick={onRefresh}>{t("Retry")}</Button></div>}
+                {refreshFailed && <div className="om-card om-card-stack" role="status"><span className="om-muted">{t("Could not refresh Brand Kit status")}</span><Button size="sm" variant="ghost" className="om-button h-auto" onClick={onRefresh}>{t("Retry")}</Button></div>}
                 {processing ? <div className="om-card om-card-stack" role="status">
                   <div className="om-control-row"><span className="om-muted">{t(brandStage[kit.state])}</span><RemixIcon name="loader-4-line" className="om-busy-icon" size={16} /></div>
                   <ProgressBar value={kit.progress} label={t(brandStage[kit.state])} />
-                  <Button variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void onAction("cancel").catch(() => {})}>{t("Cancel extraction")}</Button>
-                </div> : !ready ? <div className="om-card om-card-stack" role="status"><h2 className="om-subtitle">{t(brandStage[kit.state])}</h2><p className="om-muted">{t(kit.error || "You can retry this website at any time.")}</p><Button variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void onAction("retry").catch(() => {})}>{t("Retry extraction")}</Button></div> : null}
+                  <Button size="sm" variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void onAction("cancel").catch(() => {})}>{t("Cancel extraction")}</Button>
+                </div> : !ready ? <div className="om-card om-card-stack" role="status"><h2 className="om-subtitle">{t(brandStage[kit.state])}</h2><p className="om-muted">{t(kit.error || "You can retry this website at any time.")}</p><Button size="sm" variant="ghost" className="om-button h-auto" disabled={busy} onClick={() => void onAction("retry").catch(() => {})}>{t("Retry extraction")}</Button></div> : null}
                 <div className="om-media-detail-actions">
-                  <Button variant="ghost" className="om-button h-auto" data-primary disabled={busy || !ready} onClick={onCopy}><RemixIcon name="file-copy-line" size={16} />{t("Copy for Agent")}</Button>
-                  {onRunInSuperAgent && <Button variant="ghost" className="om-button h-auto" disabled={busy || !ready} onClick={onRunInSuperAgent}><RemixIcon name="sparkling-line" size={16} />{t("Run in Super Agent")}</Button>}
-                  <Button variant="ghost" className="om-button h-auto" disabled={busy || !ready} onClick={onDownload}><RemixIcon name="download-2-line" size={16} />{t("Download package")}</Button>
+                  <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy || !ready} onClick={onCopy}><RemixIcon name="file-copy-line" size={16} />{t("Copy for Agent")}</Button>
+                  {onRunInSuperAgent && <Button size="sm" variant="ghost" className="om-button h-auto" disabled={busy || !ready} onClick={onRunInSuperAgent}><RemixIcon name="sparkling-line" size={16} />{t("Run in Super Agent")}</Button>}
+                  <Button size="sm" variant="ghost" className="om-button h-auto" disabled={busy || !ready} onClick={onDownload}><RemixIcon name="download-2-line" size={16} />{t("Download package")}</Button>
                 </div>
                 {ready && <>
                   <section className="om-media-detail-prompt" aria-label={t('Brand Kit instruction')}>
-                    <header><h3>{t('Brand Kit instruction')}</h3><Button variant="ghost" className="om-button h-auto" onClick={onCopy}><RemixIcon name="file-copy-line" size={14} />{t('Copy')}</Button></header>
+                    <header><h3>{t('Brand Kit instruction')}</h3><Button size="sm" variant="ghost" className="om-button h-auto" onClick={onCopy}><RemixIcon name="file-copy-line" size={14} />{t('Copy')}</Button></header>
                     <p className="om-media-detail-prompt-text" data-collapsed={!expanded}>{brandKitInstruction(kit)}</p>
                     <Button variant="plain" className="om-text-link om-media-detail-expand" data-quiet aria-expanded={expanded} onClick={() => setExpanded(value => !value)}>{t(expanded ? 'Show less' : 'Show instruction')}<RemixIcon name="arrow-down-s-line" size={14} /></Button>
                   </section>
@@ -123,14 +123,14 @@ export const BrandKitDetail = memo(function BrandKitDetail({ kit, busy, onAction
                 )}
               </p>
               <div className="om-brand-actions">
-                <Button variant="ghost"
+                <Button size="sm" variant="ghost"
                   className="om-button h-auto"
                   disabled={busy}
                   onClick={() => setDeleting(false)}
                 >
                   {t("Cancel")}
                 </Button>
-                <Button variant="ghost"
+                <Button size="sm" variant="ghost"
                   className="om-button h-auto"
                   data-primary
                   disabled={busy}
@@ -249,7 +249,7 @@ function BrandStyleEditor({
           </label>
         ))}
         <div className="om-brand-actions">
-          <Button variant="ghost"
+          <Button size="sm" variant="ghost"
             type="button"
             className="om-button h-auto"
             disabled={busy}
@@ -257,7 +257,7 @@ function BrandStyleEditor({
           >
             {t("Cancel")}
           </Button>
-          <Button variant="ghost" className="om-button h-auto" data-primary disabled={busy}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy}>
             {t("Save styles")}
           </Button>
         </div>

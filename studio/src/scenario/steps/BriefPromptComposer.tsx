@@ -91,7 +91,7 @@ export function BriefPromptComposer({
           <div className="om-step-segmented" role="group" aria-label={t('Brief editor mode')}>
             <Button
               variant="secondary"
-              size="sm"
+              size="xs"
               aria-pressed={true}
               icon={<RemixIcon name="sparkling-line" size={13} />}
               onClick={() => {}}
@@ -100,7 +100,7 @@ export function BriefPromptComposer({
             </Button>
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               aria-pressed={false}
               icon={<RemixIcon name="equalizer-line" size={13} />}
               onClick={onSwitchToForm}
@@ -210,7 +210,7 @@ export function BriefPromptComposer({
               <Button
                 key={preset.id}
                 variant="ghost"
-                size="sm"
+                size="xs"
                 className="om-brief-preset-chip"
                 onClick={() => onApplyPreset(preset)}
               >
@@ -218,7 +218,7 @@ export function BriefPromptComposer({
               </Button>
             ))}
             {hasAnyText && (
-              <Button variant="ghost" size="sm" onClick={onClearAll}>
+              <Button variant="ghost" size="xs" onClick={onClearAll}>
                 {t('Clear')}
               </Button>
             )}
@@ -229,7 +229,7 @@ export function BriefPromptComposer({
           {autosaving && <span className="om-step-muted">{t('Saving…')}</span>}
           <Button
             variant="ghost"
-            size="sm"
+            size="xs"
             icon={<RemixIcon name="save-line" size={14} />}
             loading={savingRevision}
             onClick={onSaveRevision}

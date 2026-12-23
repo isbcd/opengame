@@ -551,7 +551,7 @@ export function SoundComposer({
             {draft.references.length < maxReferences && (
               <div className="om-source-actions">
                 {onPickReference && (
-                  <Button type="button" variant="ghost" className="om-button h-auto" onClick={onPickReference}>
+                  <Button size="sm" type="button" variant="ghost" className="om-button h-auto" onClick={onPickReference}>
                     <RemixIcon name="folder-open-line" size={16} />
                     <span>{t('Choose an asset')}</span>
                   </Button>
@@ -780,7 +780,7 @@ export function SoundComposer({
                   <div className="om-creation-setup" role="status" data-guest-model-guide="true">
                     <RemixIcon name="lock-line" size={18} />
                     <p className="om-muted">{t('Sign in with OpenDesign to continue.')}</p>
-                    <Button
+                    <Button size="sm"
                       type="button"
                       variant="ghost"
                       className="om-button h-auto"
@@ -804,7 +804,7 @@ export function SoundComposer({
                     </Button>
                   </div>
                 ) : failed ? (
-                  <Button type="button" variant="ghost" className="om-button h-auto" onClick={retry}>
+                  <Button size="sm" type="button" variant="ghost" className="om-button h-auto" onClick={retry}>
                     <RemixIcon name="refresh-line" size={16} />
                     {t('Retry loading models')}
                   </Button>
@@ -822,7 +822,7 @@ export function SoundComposer({
                     <RemixIcon name="information-line" size={18} />
                     <p className="om-muted">{t('No models available')}</p>
                     {modelProvidersEnabled && (
-                      <Button
+                      <Button size="sm"
                         type="button"
                         variant="ghost"
                         className="om-button h-auto"
@@ -841,7 +841,7 @@ export function SoundComposer({
                         : 'Configure a provider or sign in to use media models.')}
                     </p>
                     {modelProvidersEnabled && (
-                      <Button
+                      <Button size="sm"
                         type="button"
                         variant="ghost"
                         className="om-button h-auto"
@@ -862,7 +862,7 @@ export function SoundComposer({
               <p className="om-muted">
                 {t('{provider} needs setup before generating.', { provider: preferredProvider!.label ?? preferredProvider!.id })}
               </p>
-              <Button
+              <Button size="sm"
                 type="button"
                 variant="ghost"
                 className="om-button h-auto"
@@ -927,7 +927,7 @@ export function SoundComposer({
 
           {!studio.guestPreview && !cloudGuestSubmit && !hostedPlanUpgrade && !cloudMediaLocked && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && (
             modelProvidersEnabled ? (
-              <Button type="button" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>
+              <Button size="sm" type="button" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>
                 {t('Configure a provider or sign in to use media models.')}
               </Button>
             ) : (
@@ -939,7 +939,7 @@ export function SoundComposer({
             <div className="om-creation-setup" role="status" data-balance-warning="true">
               <RemixIcon name="bank-card-line" size={18} />
               <p className="om-muted">{t('Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.')}</p>
-              <Button
+              <Button size="sm"
                 type="button"
                 variant="ghost"
                 className="om-button h-auto"

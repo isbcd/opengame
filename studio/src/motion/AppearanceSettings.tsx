@@ -1,4 +1,5 @@
 import { Button } from 'open-design-ui/button';
+import { DarkMode } from 'open-design-ui/dark-mode';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { setStudioTheme, studioUsesHostTheme, useStudioThemePreference } from '../utils/studioTheme';
@@ -16,7 +17,20 @@ function ThemeSample({ theme }: { theme: 'light' | 'dark' }) {
 export function AppearanceSettings() {
   const { t } = useI18n(), preference = useStudioThemePreference(), embedded = studioUsesHostTheme();
   return <div className="om-settings-page"><h1 className="om-title">{t('Appearance')}</h1><p className="om-muted">{t('Make this workspace feel like yours.')}</p>
-    <section className="om-card om-card-stack"><h2 className="om-subtitle">{t('Theme')}</h2>
+    <section className="om-card om-card-stack">
+      <div className="om-settings-row">
+        <h2 className="om-subtitle">{t('Theme')}</h2>
+        <DarkMode
+          size="sm"
+          showLabels
+          value={preference}
+          labels={{ light: t('Light'), dark: t('Dark'), system: t('System') }}
+          onValueChange={mode => {
+            if (preference !== mode) trackStudioClick('settings', 'theme_toggle', undefined, 'pointer', clickOption(mode));
+            setStudioTheme(mode);
+          }}
+        />
+      </div>
       <>
         <div className="om-theme-options" role="group" aria-label={t('Theme')}>
           {(['light', 'dark', 'system'] as const).map(value => <Button variant="plain" className="om-theme-choice" key={value} aria-pressed={preference === value} onClick={event => { if (preference !== value) trackStudioClick('settings', 'theme_toggle', undefined, clickMethod(event), clickOption(value)); setStudioTheme(value); }}>

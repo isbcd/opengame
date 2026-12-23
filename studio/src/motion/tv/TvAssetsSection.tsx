@@ -561,7 +561,7 @@ export function TvAssetsGrid({
     return (
       <div className="om-asset-empty">
         <p>{t('Could not load TV projects and assets')}</p>
-        <Button variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
+        <Button size="sm" variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
       </div>
     );
   }
@@ -614,7 +614,7 @@ export function TvAssetsGrid({
               : t('No TV projects or assets yet')}
           </h2>
           {!query.trim() && (
-            <Button variant="primary" onClick={openTvStudioHome}>
+            <Button size="sm" variant="primary" onClick={openTvStudioHome}>
               {t('Create in TV Studio')}
             </Button>
           )}

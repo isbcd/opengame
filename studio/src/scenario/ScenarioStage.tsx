@@ -566,7 +566,7 @@ export function ScenarioStage({
           {canUseInStep && (
             <Button
               variant="secondary"
-              size="sm"
+              size="xs"
               type="button"
               className="om-scenario-stage-action-pill"
               icon={<RemixIcon name="add-line" size={13} />}
@@ -578,7 +578,7 @@ export function ScenarioStage({
           {item.ref.type === 'design' && (
             <Button
               variant="secondary"
-              size="sm"
+              size="xs"
               type="button"
               className="om-scenario-stage-action-pill"
               icon={<RemixIcon name="external-link-line" size={13} />}
@@ -592,7 +592,7 @@ export function ScenarioStage({
           {item.ref.type === 'motion' && (
             <Button
               variant="secondary"
-              size="sm"
+              size="xs"
               type="button"
               className="om-scenario-stage-action-pill"
               icon={<RemixIcon name="external-link-line" size={13} />}
@@ -647,7 +647,7 @@ export function ScenarioStage({
             {audioFailed ? (
               <div className="om-scenario-preview-error">
                 <span>{t('Audio preview unavailable.')}</span>
-                <Button variant="ghost" size="sm" type="button" onClick={() => setAudioFailedId(null)}>
+                <Button variant="ghost" size="xs" type="button" onClick={() => setAudioFailedId(null)}>
                   {t('Retry')}
                 </Button>
               </div>
@@ -680,7 +680,7 @@ export function ScenarioStage({
                   <IconButton
                     key={vp.id}
                     variant={designViewport === vp.id ? 'secondary' : 'ghost'}
-                    size="sm"
+                    size="xs" className="size-ctl-sm"
                     type="button"
                     aria-pressed={designViewport === vp.id}
                     aria-label={t(vp.label)}
@@ -692,7 +692,7 @@ export function ScenarioStage({
               </div>
               <Button
                 variant="secondary"
-                size="sm"
+                size="xs"
                 type="button"
                 icon={<RemixIcon name="external-link-line" size={13} />}
                 onClick={() => {
@@ -732,7 +732,7 @@ export function ScenarioStage({
             </div>
             <Button
               variant="primary"
-              size="sm"
+              size="xs"
               type="button"
               icon={<RemixIcon name="external-link-line" size={14} />}
               onClick={() => void onOpenMotionProject(projectId)}

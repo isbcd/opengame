@@ -44,10 +44,10 @@ export function AssetPreviewDialog({ url, kind, name, onClose, onAdd }: {
           {audioMode && <span className="motion-audio-preview-icon" aria-hidden="true"><RemixIcon name="music-2-line" size={18} /></span>}
           <Tooltip label={name} wrap><Dialog.Title className={`${audioMode ? "flex-1 " : ""}min-w-0 truncate text-step-14 font-semibold`}>{name}</Dialog.Title></Tooltip>
           <div className="flex shrink-0 items-center gap-2">
-            {onAdd && <Button type="button" variant="primary" loading={adding} onClick={add}>
+            {onAdd && <Button size="sm" type="button" variant="primary" loading={adding} onClick={add}>
               {t(adding ? "Adding…" : "Use")}
             </Button>}
-            <Dialog.Close render={<IconButton className="shrink-0" aria-label={t("Close preview")} icon={<RemixIcon name="close-line" size={16} />} />} />
+            <Dialog.Close render={<IconButton size="xs" className="shrink-0" aria-label={t("Close preview")} icon={<RemixIcon name="close-line" size={16} />} />} />
           </div>
         </div>
         <MediaPreviewPlayer key={`${kind}:${url}`} url={url} kind={kind} name={name} />

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
@@ -174,7 +175,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
     onCancel={event => { event.preventDefault(); close(); }}>
     <div className="om-embedded-auth-layout">
-      <IconButton type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={close} />
+      <IconButton size="xs" type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={close} />
       <div className="om-embedded-auth-form-pane">
         {(!configuration || redirecting) && <div className="om-embedded-auth-heading">
           <h1>{t('Welcome to OpenDesign')}</h1>
@@ -182,8 +183,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         {redirecting && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
         {!redirecting && !configuration && !failed && <div className="om-embedded-auth-loading" role="status"><OpenDesignLoadingMark height={28} /><span>{t('Connecting…')}</span></div>}
         {failed && !redirecting && <>
-          <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>
-          <Button variant="primary" type="button" onClick={hosted}>{t('Continue on OpenDesign')}</Button>
+          <Alert variant="error" compact className="w-full">{t('Sign-in failed. Please try again or choose another sign-in method.')}</Alert>
+          <Button size="sm" variant="primary" type="button" onClick={hosted}>{t('Continue on OpenDesign')}</Button>
         </>}
         {configuration && !redirecting && <EmbeddedAuthForm key={attemptVersion} locale={locale} providers={{
           ...configuration,
@@ -200,7 +201,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           renderGoogle={!emailStarted && supportsFedCM && <>
             {!googleError && <div className="om-embedded-auth-google" ref={setGoogleNode} />}
             {googleReady && !googleError && <p className="sr-only">{t('Google may open an account selection or provider window.')}</p>}
-            {googleError && <p role="alert">{t('Sign-in failed. Please try again or choose another sign-in method.')}</p>}
+            {googleError && <Alert variant="error" compact className="w-full">{t('Sign-in failed. Please try again or choose another sign-in method.')}</Alert>}
           </>} />}
         {configuration?.providers.includes('google') && googleNode && supportsFedCM && !googleError && !emailStarted && !redirecting && <MotionGoogleOneTap
           account={account} accountError={accountError} bfBannerVisible={false} stayOnPage explicitButton={googleNode}

@@ -22,7 +22,7 @@ export function SettingsLoading() {
 }
 export function SettingsError({ retry }: { retry: () => void }) {
   const { t } = useI18n();
-  return <div className="om-empty" role="alert"><RemixIcon name="error-warning-line" size={28} /><h2 className="om-subtitle">{t('Could not load settings')}</h2><p className="om-muted">{t('Check your connection and try again.')}</p><Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>;
+  return <div className="om-empty" role="alert"><RemixIcon name="error-warning-line" size={28} /><h2 className="om-subtitle">{t('Could not load settings')}</h2><p className="om-muted">{t('Check your connection and try again.')}</p><Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>;
 }
 export function SettingsDialog({ title, headerContent, onClose, children, returnFocus, className = '' }: { title: string; headerContent?: ReactNode; onClose: () => void; children: ReactNode; returnFocus?: HTMLElement | null; className?: string }) {
   const { t } = useI18n();

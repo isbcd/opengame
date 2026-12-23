@@ -3,8 +3,8 @@ import {
 } from 'react';
 import { getCloudVisualEditCopy } from './visual-edit-copy';
 import { useCloudToolbar } from './CloudToolbarButton';
-import { Button } from 'open-design-ui-tabs/button';
-import { RiCursorLine, RiMarkupLine, RiRectangleLine } from 'open-design-ui-tabs/icons';
+import { Button } from 'open-design-ui/button';
+import { RiCursorLine, RiMarkupLine, RiRectangleLine } from 'open-design-ui/icons';
 import { ChevronLeft, ChevronRight } from '../../shims/lucide-icons';
 import { wrapMarkdownDocument } from '../../artifacts/markdown';
 import { cloudProjectAccess } from '../../collab/cloud-project';

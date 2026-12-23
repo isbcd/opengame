@@ -568,7 +568,7 @@ export function ModelProvidersSection() {
                     <div className="otv-sc-field">
                       <span className="otv-sc-field-label">{isZh ? '协议类型' : 'Protocol'}</span>
                       <SelectDropdown
-                        size="sm"
+                        size="md"
                         style={{ width: '100%' }}
                         value={newKind}
                         disabled={creatingSubmitting}

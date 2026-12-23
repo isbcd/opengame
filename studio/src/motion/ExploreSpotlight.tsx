@@ -207,39 +207,39 @@ export const ExploreSpotlight = memo(function ExploreSpotlight({ active, onNavig
           {slide.credit && <small className="om-explore-credit">{slide.credit}</small>}
           <h2>{t(slide.title)}</h2><p>{t(slide.hint)}</p>
           <div className="om-hero-actions">
-            {showWorkflowPrimary && <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="workflow" data-primary="media" onClick={() => {
+            {showWorkflowPrimary && <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="workflow" data-primary="media" onClick={() => {
               track('slide_action', { slide: slide.id, position: i + 1, navTarget: 'workflow' });
               onStartScenario!(slide.scenario!);
             }}>
               {t('Start workflow')}<RemixIcon name="arrow-right-line" size={16} />
             </Button>}
-            {gameSlide && onBuildGameInSuperAgent && <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="game-agent" data-primary="media" onClick={() => {
+            {gameSlide && onBuildGameInSuperAgent && <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="game-agent" data-primary="media" onClick={() => {
               track('slide_action', { slide: slide.id, position: i + 1, studio: 'game', navTarget: 'super_agent' });
               onBuildGameInSuperAgent();
             }}>
               {t('Build with Super Agent')}<RemixIcon name="arrow-right-line" size={16} />
             </Button>}
-            {gameSlide && onOpenGameStudio ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={onBuildGameInSuperAgent ? undefined : 'media'} onClick={() => {
+            {gameSlide && onOpenGameStudio ? <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={onBuildGameInSuperAgent ? undefined : 'media'} onClick={() => {
               track('slide_action', { slide: slide.id, position: i + 1, studio: 'game' });
               onOpenGameStudio();
             }}>
               {t('Open Game Studio')}<RemixIcon name="arrow-right-line" size={16} />
-            </Button> : slide.hub ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={() => { track('slide_action', { slide: slide.id, position: i + 1 }); onModelHub(slide.hub!); }}>
+            </Button> : slide.hub ? <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={() => { track('slide_action', { slide: slide.id, position: i + 1 }); onModelHub(slide.hub!); }}>
               {t('Try {model} now', { model: slide.title })}<RemixIcon name="arrow-right-line" size={16} />
-            </Button> : blackFriday ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={event => { track('slide_action', { slide: slide.id, position: i + 1 }); onOpenBlackFriday(event.currentTarget); }}>
+            </Button> : blackFriday ? <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={event => { track('slide_action', { slide: slide.id, position: i + 1 }); onOpenBlackFriday(event.currentTarget); }}>
               {t('View collection')}<RemixIcon name="arrow-right-line" size={16} />
-            </Button> : scene ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={() => {
+            </Button> : scene ? <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} onClick={() => {
               track('slide_action', { slide: slide.id, position: i + 1, ...destinationTarget(scene.target) });
               onNavigate(scene.target, t(scene.prompt));
             }}>
               {t(scene.target.scene.label)}<RemixIcon name="arrow-right-line" size={16} />
-            </Button> : motionSlide ? <Button variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} disabled={motionEditorDisabled} onClick={() => {
+            </Button> : motionSlide ? <Button size="sm" variant="ghost" type="button" className="om-button h-auto" data-slide-action="destination" data-primary={showWorkflowPrimary ? undefined : 'media'} disabled={motionEditorDisabled} onClick={() => {
               track('slide_action', { slide: slide.id, position: i + 1, studio: motionStudio.id });
               onOpenMotionEditor();
             }}>
               {t('Open in Motion Editor')}<RemixIcon name="arrow-right-line" size={16} />
             </Button> : null}
-            {current && saveData && slide.clip && <Button variant="ghost" type="button" className="om-button h-auto" disabled={!active || !visible} onClick={() => {
+            {current && saveData && slide.clip && <Button size="sm" variant="ghost" type="button" className="om-button h-auto" disabled={!active || !visible} onClick={() => {
               const video = player.current;
               if (!video) return;
               if (video.paused || video.error) playClip(video, slide.clip!); else video.pause();

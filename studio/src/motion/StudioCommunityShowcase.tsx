@@ -399,7 +399,7 @@ export function StudioCommunityShowcase({
 
   const learnMore = selectedHub?.id === 'seedance-2-6' && (
     <a
-      className={`${buttonBase} ${buttonSizes.lg} om-studio-community-learn`}
+      className={`${buttonBase} ${buttonSizes.md} om-studio-community-learn`}
       href={seedance26Landing[locale] ?? seedance26Landing.en}
       target="_blank"
       rel="noopener noreferrer"

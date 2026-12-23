@@ -230,7 +230,7 @@ export function FirstExportUpsellBar({
         </span>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: '4px', flexShrink: 0 }}>
-        <Button size="sm" variant="primary" type="button" onClick={handleUpgrade}>
+        <Button size="xs" variant="primary" type="button" onClick={handleUpgrade}>
           <RemixIcon name="sparkling-line" size={13} />
           {t('Upgrade to Plus')}
         </Button>

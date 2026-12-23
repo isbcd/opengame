@@ -429,7 +429,7 @@ export function FableModelHubView({
               )}
             </label>
 
-            <Button
+            <Button size="sm"
               type="button"
               variant="ghost"
               className="om-button h-auto om-fable-share-btn"
@@ -478,7 +478,7 @@ export function FableModelHubView({
             )}
 
             <div className="om-fable-hero-actions">
-              <Button
+              <Button size="sm"
                 type="button"
                 variant="primary"
                 className="om-button h-auto"
@@ -491,7 +491,7 @@ export function FableModelHubView({
               </Button>
 
               {featuredGame && (
-                <Button
+                <Button size="sm"
                   type="button"
                   variant="ghost"
                   className="om-button h-auto"
@@ -643,7 +643,7 @@ export function FableModelHubView({
                 if (categoryId !== 'all' && count === 0) return null;
                 const active = selectedCategory === categoryId;
                 return (
-                  <Button
+                  <Button size="sm"
                     key={categoryId}
                     type="button"
                     variant="ghost"
@@ -788,7 +788,7 @@ export function FableModelHubView({
               <div className="om-discovery-empty om-fable-empty">
                 <p className="om-muted">{t('No games match these filters.')}</p>
                 {query && (
-                  <Button
+                  <Button size="sm"
                     type="button"
                     variant="ghost"
                     className="om-button h-auto"

@@ -595,7 +595,7 @@ export function LocalAgentsSection() {
                     <Button
                       type="button"
                       variant="secondary"
-                      size="sm"
+                      size="md"
                       data-testid="local-agent-inspect-btn"
                       loading={inspecting}
                       disabled={discoveryDisabled || inspecting || !activeAgent.installed}
@@ -607,7 +607,7 @@ export function LocalAgentsSection() {
                     <Button
                       type="button"
                       variant="secondary"
-                      size="sm"
+                      size="md"
                       disabled={discoveryDisabled} loading={refreshing}
                       icon={refreshing ? undefined : <RiRadarLine size={13} aria-hidden="true" />}
                       onClick={() => void handleRefresh()}
@@ -646,7 +646,7 @@ export function LocalAgentsSection() {
                     <Button
                       type="button"
                       variant="primary"
-                      size="sm"
+                      size="md"
                       onClick={() => void handleAddCustomModel()}
                     >
                       {isZh ? '添加' : 'Add'}

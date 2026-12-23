@@ -263,10 +263,10 @@ export function ProjectRenameDialog({
         </label>
         {error && <p className="om-asset-action-dialog-error" role="alert">{error}</p>}
         <div className="om-asset-action-dialog-foot">
-          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+          <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button type="submit" variant="primary" loading={busy} disabled={!draft.trim() || busy}>
+          <Button size="sm" type="submit" variant="primary" loading={busy} disabled={!draft.trim() || busy}>
             {t('Save')}
           </Button>
         </div>
@@ -299,10 +299,10 @@ export function ProjectDeleteDialog({
         <p className="om-muted">{description}</p>
         {error && <p className="om-asset-action-dialog-error" role="alert">{error}</p>}
         <div className="om-asset-action-dialog-foot">
-          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+          <Button size="sm" type="button" variant="ghost" disabled={busy} onClick={onClose}>
             {t('Cancel')}
           </Button>
-          <Button type="button" variant="danger" loading={busy} disabled={busy} onClick={onConfirm}>
+          <Button size="sm" type="button" variant="danger" loading={busy} disabled={busy} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </div>

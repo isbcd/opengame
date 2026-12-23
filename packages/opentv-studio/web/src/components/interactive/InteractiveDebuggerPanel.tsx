@@ -34,7 +34,7 @@ export function InteractiveDebuggerPanel({
         <SelectDropdown
           testId="debug-start-node"
           variant="outline"
-          size="sm"
+          size="md"
           ariaLabel={copy.startScene}
           value={selected}
           style={{ minWidth: 160, maxWidth: 260 }}

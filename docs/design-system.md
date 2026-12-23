@@ -4,7 +4,7 @@ The maintained system lives in [`packages/design-system`](../packages/design-sys
 
 React Button, IconButton, Slider and Remix Icon components are consumed from the published [`open-design-ui`](https://github.com/nexu-io/open-design-ui) npm package (`open-design-ui/*`), with its design tokens layered into Studio via `open-design-ui/tokens.css`.
 
-Discover templates on the creation page uses rounded Tabs from `open-design-ui-tabs/tabs`. This npm alias pins the newer Open Design UI release for Tabs while the rest of Studio stays on its existing version. The newer tokens load in the theme layer so existing Studio overrides retain precedence.
+Discover templates on the creation page uses rounded Tabs from `open-design-ui/tabs`. All shared Studio controls consume the unified `open-design-ui` package.
 
 The server exposes the positive public-asset list at `/design-system/`, with `/design-system` as the read-only catalog and `/web/design-system/` as a compatibility URL alias. Stable README logos and font-license paths are generated mirrors. No npm workspace dependency or separate publication is introduced.
 

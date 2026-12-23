@@ -1074,7 +1074,7 @@ export function ScenarioWorkspace({
       <h2 className="om-subtitle">{t('Workflows are coming in Phase 2.')}</h2>
       <p className="om-muted">{t('Scenario workflows are scheduled for Phase 2 in OpenMotion Cloud.')}</p>
       <div className="om-scenario-error-actions">
-        <Button variant="secondary" size="sm" onClick={onExplore}>
+        <Button variant="secondary" size="xs" onClick={onExplore}>
           {t('Explore')}
         </Button>
       </div>
@@ -1085,10 +1085,10 @@ export function ScenarioWorkspace({
       <h2 className="om-subtitle">{t('Could not load workflow')}</h2>
       <p className="om-muted">{error}</p>
       <div className="om-scenario-error-actions">
-        <Button variant="primary" size="sm" onClick={reload}>
+        <Button variant="primary" size="xs" onClick={reload}>
           {t('Retry')}
         </Button>
-        <Button variant="secondary" size="sm" onClick={() => void handleNewRun()}>
+        <Button variant="secondary" size="xs" onClick={() => void handleNewRun()}>
           {t('New draft')}
         </Button>
       </div>
@@ -1369,10 +1369,10 @@ export function ScenarioWorkspace({
                     trigger={
                       <IconButton
                         variant={outputPopoverOpen ? 'secondary' : 'ghost'}
-                        size="sm"
+                        size="xs"
                         type="button"
                         hidden={!outputMeta.mounted}
-                        className="om-scenario-card-tool-btn"
+                        className="om-scenario-card-tool-btn size-ctl-sm"
                         data-card-tool="output"
                         data-tool-status={outputMeta.status}
                         aria-label={
@@ -1415,7 +1415,7 @@ export function ScenarioWorkspace({
                       stepVersionsCount > 0 ? (
                         <Button
                           variant={historyPopoverOpen ? 'secondary' : 'ghost'}
-                          size="sm"
+                          size="xs"
                           type="button"
                           className="om-scenario-card-tool-btn om-scenario-card-tool-btn--count"
                           data-card-tool="history"
@@ -1430,9 +1430,9 @@ export function ScenarioWorkspace({
                       ) : (
                         <IconButton
                           variant={historyPopoverOpen ? 'secondary' : 'ghost'}
-                          size="sm"
+                          size="xs"
                           type="button"
-                          className="om-scenario-card-tool-btn"
+                          className="om-scenario-card-tool-btn size-ctl-sm"
                           data-card-tool="history"
                           aria-label={t('Version history')}
                           aria-pressed={historyPopoverOpen}
@@ -1479,10 +1479,10 @@ export function ScenarioWorkspace({
                     trigger={
                       <IconButton
                         variant={capabilityPopoverOpen ? 'secondary' : 'ghost'}
-                        size="sm"
+                        size="xs"
                         type="button"
                         hidden={!capabilityMounted}
-                        className="om-scenario-card-tool-btn"
+                        className="om-scenario-card-tool-btn size-ctl-sm"
                         data-card-tool="agent"
                         data-tool-status={stepPendingJobs > 0 ? 'running' : undefined}
                         aria-label={t('Agent tools')}
@@ -1576,7 +1576,7 @@ export function ScenarioWorkspace({
                 {prevStep && (
                   <IconButton
                     variant="secondary"
-                    size="lg"
+                    size="sm"
                     type="button"
                     className="om-scenario-prev-cta"
                     aria-label={t('Previous: {step}', { step: t(prevStep.title) })}
@@ -1588,7 +1588,7 @@ export function ScenarioWorkspace({
                 {nextStep ? (
                   <Button
                     variant="primary"
-                    size="lg"
+                    size="md"
                     type="button"
                     className="om-scenario-primary-cta"
                     icon={<RemixIcon name={nextStep.icon} size={15} />}
@@ -1602,7 +1602,7 @@ export function ScenarioWorkspace({
                 ) : (
                   <Button
                     variant="primary"
-                    size="lg"
+                    size="md"
                     type="button"
                     className="om-scenario-primary-cta"
                     loading={exportingBundle}

@@ -19,17 +19,17 @@ export function DesignZoomControls({
   return (
     <div className={className ? `om-design-header-group ${className}` : 'om-design-header-group'} style={{ gap: 2 }}>
       <Tooltip label={t('Zoom out')}>
-        <IconButton
+        <IconButton size="xs"
           aria-label={t('Zoom out')}
           icon={<RemixIcon name="zoom-out-line" size={14} />}
           onClick={() => onChange(z => steps[Math.max(0, steps.indexOf(z) - 1)] ?? 75)}
         />
       </Tooltip>
       <Tooltip label={t('Zoom')}>
-        <Button type="button" size="sm" variant="ghost" onClick={() => onChange(() => 100)}>{zoom}%</Button>
+        <Button type="button" size="xs" variant="ghost" onClick={() => onChange(() => 100)}>{zoom}%</Button>
       </Tooltip>
       <Tooltip label={t('Zoom in')}>
-        <IconButton
+        <IconButton size="xs"
           aria-label={t('Zoom in')}
           icon={<RemixIcon name="zoom-in-line" size={14} />}
           onClick={() => onChange(z => steps[Math.min(steps.length - 1, steps.indexOf(z) + 1)] ?? 125)}

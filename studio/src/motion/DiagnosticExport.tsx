@@ -66,7 +66,7 @@ export function DiagnosticExport({ action, note }: { action?: ReactNode; note?: 
       ? error.message : 'Could not export diagnostics. Use the command line if Studio cannot connect.', 'error', 'feedback'); }
     finally { pending.current = false; setBusy(false); }
   }
-  const exportButton = <Button variant="ghost" className="om-button h-auto" type="button" onClick={() => { tracking.reportSettingsClick('diagnostics', 'export_diagnostics'); void download(); }} disabled={busy}><RemixIcon name="download-2-line" size={15} />{t(busy ? 'Preparing diagnostics…' : 'Export diagnostic ZIP')}</Button>;
+  const exportButton = <Button size="sm" variant="ghost" className="om-button h-auto" type="button" onClick={() => { tracking.reportSettingsClick('diagnostics', 'export_diagnostics'); void download(); }} disabled={busy}><RemixIcon name="download-2-line" size={15} />{t(busy ? 'Preparing diagnostics…' : 'Export diagnostic ZIP')}</Button>;
   return <div className="om-card-stack">
     {action ? <div className="om-recovery-actions">{exportButton}{action}</div> : exportButton}
     <p className="om-muted">{note ?? t('Saves logs on your device with sensitive values redacted. No upload. Review the ZIP before sharing.')}</p>

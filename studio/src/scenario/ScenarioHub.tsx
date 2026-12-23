@@ -800,7 +800,7 @@ export function ScenarioHub({
                     />
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="primary"
                       disabled={heroSubmitting}
                       className="om-fr-hero-command-cta om-sume-submit-btn"

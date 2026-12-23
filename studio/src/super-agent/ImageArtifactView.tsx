@@ -69,7 +69,7 @@ export function ImageArtifactView({
   return (
     <div className="om-sa-media-stage" data-kind="image">
       <div className="om-sa-zoom-bar">
-        <IconButton
+        <IconButton size="xs"
           variant="ghost"
           className="motion-icon-button"
           aria-label={t('Zoom out')}
@@ -87,7 +87,7 @@ export function ImageArtifactView({
         >
           {Math.round(zoom * 100)}%
         </Button>
-        <IconButton
+        <IconButton size="xs"
           variant="ghost"
           className="motion-icon-button"
           aria-label={t('Zoom in')}
@@ -107,7 +107,7 @@ export function ImageArtifactView({
           <div className="om-empty om-sa-viewer-empty" role="alert">
             <RemixIcon name="error-warning-line" size={24} />
             <p>{t('Could not load image preview')}</p>
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
               onClick={() => {

@@ -766,7 +766,7 @@ export function AssetPoolPanel({
             trigger={
               <IconButton
                 variant="ghost"
-                size="sm"
+                size="xs" className="size-ctl-sm"
                 type="button"
                 aria-label={t('Import')}
                 title={t('Import')}
@@ -820,7 +820,7 @@ export function AssetPoolPanel({
               trigger={
                 <IconButton
                   variant="ghost"
-                  size="sm"
+                  size="xs" className="size-ctl-sm"
                   type="button"
                   aria-label={t('Export')}
                   title={t('Export')}
@@ -839,7 +839,7 @@ export function AssetPoolPanel({
                 <div className="om-scenario-export-actions">
                   <Button
                     variant="primary"
-                    size="sm"
+                    size="xs"
                     type="button"
                     loading={exportingBundle}
                     icon={<RemixIcon name="download-2-line" size={14} />}
@@ -858,7 +858,7 @@ export function AssetPoolPanel({
                   {selectedExportIds.length > 0 ? (
                     <Button
                       variant="secondary"
-                      size="sm"
+                      size="xs"
                       type="button"
                       disabled={exportingBundle}
                       onClick={() => {
@@ -871,7 +871,7 @@ export function AssetPoolPanel({
                   ) : (
                     <Button
                       variant="secondary"
-                      size="sm"
+                      size="xs"
                       type="button"
                       disabled={items.length === 0}
                       onClick={() => {
@@ -886,7 +886,7 @@ export function AssetPoolPanel({
                   {hasActiveFilters && visibleItems.length > 0 && (
                     <Button
                       variant="secondary"
-                      size="sm"
+                      size="xs"
                       type="button"
                       disabled={exportingBundle}
                       onClick={() => {
@@ -949,7 +949,7 @@ export function AssetPoolPanel({
                 {onCopySummaryJson && (
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     type="button"
                     icon={<RemixIcon name="file-copy-line" size={14} />}
                     onClick={() => {
@@ -967,7 +967,7 @@ export function AssetPoolPanel({
           {!pickRequest && items.length > 0 && (
             <IconButton
               variant={selectionMode ? 'secondary' : 'ghost'}
-              size="sm"
+              size="xs" className="size-ctl-sm"
               type="button"
               aria-label={t(selectionMode ? 'Done' : 'Select')}
               title={t(selectionMode ? 'Done' : 'Select')}
@@ -987,7 +987,7 @@ export function AssetPoolPanel({
           {onRefresh && (
             <IconButton
               variant="ghost"
-              size="sm"
+              size="xs" className="size-ctl-sm"
               type="button"
               aria-label={t('Sync assets')}
               title={t('Sync assets')}
@@ -999,7 +999,7 @@ export function AssetPoolPanel({
           {presentation !== 'inline' && layoutMode === 'docked' && onToggleCollapsed && (
             <IconButton
               variant="ghost"
-              size="sm"
+              size="xs" className="size-ctl-sm"
               type="button"
               aria-label={t('Collapse assets')}
               title={t('Collapse assets')}
@@ -1011,7 +1011,7 @@ export function AssetPoolPanel({
           {presentation !== 'inline' && layoutMode !== 'docked' && (
             <IconButton
               variant="ghost"
-              size="sm"
+              size="xs" className="size-ctl-sm"
               type="button"
               aria-label={t('Close assets')}
               onClick={() => onOpenChange(false)}
@@ -1034,7 +1034,7 @@ export function AssetPoolPanel({
             <strong>{t('{count} selected', { count: selectedExportIds.length })}</strong>
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               type="button"
               disabled={visibleItems.length === 0}
               onClick={toggleSelectAllVisibleForExport}
@@ -1043,7 +1043,7 @@ export function AssetPoolPanel({
             </Button>
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               type="button"
               onClick={() => {
                 setSelectionMode(false);
@@ -1055,7 +1055,7 @@ export function AssetPoolPanel({
           </div>
           <Button
             variant="primary"
-            size="sm"
+            size="xs"
             type="button"
             loading={exportingBundle}
             disabled={selectedExportIds.length === 0 || (!onExportBundle && selectedExportIds.length > 1)}
@@ -1080,13 +1080,13 @@ export function AssetPoolPanel({
           <div className="om-scenario-pick-actions">
             <Button
               variant="primary"
-              size="sm"
+              size="xs"
               type="button"
               onClick={() => onConfirmPick(selectedPickIds)}
             >
               {t('Use {count} selected', { count: selectedPickIds.length })}
             </Button>
-            <Button variant="ghost" size="sm" type="button" onClick={onCancelPick}>
+            <Button variant="ghost" size="xs" type="button" onClick={onCancelPick}>
               {t('Cancel')}
             </Button>
           </div>
@@ -1135,7 +1135,7 @@ export function AssetPoolPanel({
                 trigger={
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     type="button"
                     icon={<RemixIcon name="filter-3-line" size={14} />}
                   >
@@ -1196,7 +1196,7 @@ export function AssetPoolPanel({
                   <div className="om-scenario-popover-footer">
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       type="button"
                       disabled={stepFilters.length === 0}
                       onClick={() => setStepFilters([])}
@@ -1205,7 +1205,7 @@ export function AssetPoolPanel({
                     </Button>
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       type="button"
                       disabled={!hasActiveFilters}
                       onClick={clearAllFilters}
@@ -1251,7 +1251,7 @@ export function AssetPoolPanel({
               })}
               <Button
                 variant="ghost"
-                size="sm"
+                size="xs"
                 type="button"
                 onClick={clearAllFilters}
               >
@@ -1273,7 +1273,7 @@ export function AssetPoolPanel({
             <div className="om-scenario-pool-empty-actions">
               <Button
                 variant="primary"
-                size="sm"
+                size="xs"
                 type="button"
                 icon={<RemixIcon name="upload-2-line" size={14} />}
                 loading={uploading}
@@ -1284,7 +1284,7 @@ export function AssetPoolPanel({
               </Button>
               <Button
                 variant="secondary"
-                size="sm"
+                size="xs"
                 type="button"
                 icon={<RemixIcon name="folder-open-line" size={14} />}
                 onClick={() => setAssetPickerOpen(true)}
@@ -1303,7 +1303,7 @@ export function AssetPoolPanel({
             />
             {hasActiveFilters && (
               <div className="om-scenario-pool-empty-actions">
-                <Button variant="secondary" size="sm" type="button" onClick={clearAllFilters}>
+                <Button variant="secondary" size="xs" type="button" onClick={clearAllFilters}>
                   {t('Clear all')}
                 </Button>
               </div>
@@ -1412,7 +1412,7 @@ export function AssetPoolPanel({
                       <div className="om-scenario-pool-card-controls">
                         <IconButton
                           variant="ghost"
-                          size="sm"
+                          size="xs" className="size-ctl-sm"
                           type="button"
                           disabled={!canDownloadItem(item)}
                           aria-label={t('Export {label}', { label: item.label })}
@@ -1423,9 +1423,9 @@ export function AssetPoolPanel({
 
                         <IconButton
                           variant="ghost"
-                          size="sm"
+                          size="xs"
                           type="button"
-                          className="om-scenario-pin-button"
+                          className="om-scenario-pin-button size-ctl-sm"
                           aria-label={t(item.pinned ? 'Unpin asset' : 'Pin asset')}
                           aria-pressed={item.pinned}
                           onClick={() => void handleTogglePin(item)}
@@ -1443,7 +1443,7 @@ export function AssetPoolPanel({
                           trigger={
                             <IconButton
                               variant="ghost"
-                              size="sm"
+                              size="xs" className="size-ctl-sm"
                               type="button"
                               aria-label={t('Asset actions')}
                               icon={<RemixIcon name="more-line" size={14} />}
@@ -1561,7 +1561,7 @@ export function AssetPoolPanel({
                 <Dialog.Title className="om-subtitle">{t('Import Design pages')}</Dialog.Title>
                 <IconButton
                   variant="ghost"
-                  size="sm"
+                  size="xs" className="size-ctl-sm"
                   aria-label={t('Close')}
                   onClick={() => setDesignPickerOpen(false)}
                   icon={<RemixIcon name="close-line" size={18} />}
@@ -1571,7 +1571,7 @@ export function AssetPoolPanel({
                 <div className="om-scenario-picker-toolbar">
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="xs"
                     type="button"
                     disabled={importingProjects}
                     onClick={() =>
@@ -1590,7 +1590,7 @@ export function AssetPoolPanel({
                   {selectedDesignIds.length > 0 && (
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       type="button"
                       disabled={importingProjects}
                       onClick={() => setSelectedDesignIds([])}
@@ -1611,7 +1611,7 @@ export function AssetPoolPanel({
                   <div className="om-scenario-runs-error" role="alert">
                     <RemixIcon name="error-warning-line" size={18} />
                     <span>{designError}</span>
-                    <Button variant="secondary" size="sm" onClick={() => void loadDesignProjects()}>
+                    <Button variant="secondary" size="xs" onClick={() => void loadDesignProjects()}>
                       {t('Retry')}
                     </Button>
                   </div>
@@ -1654,7 +1654,7 @@ export function AssetPoolPanel({
                 <footer className="om-scenario-picker-footer">
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="xs"
                     type="button"
                     disabled={importingProjects}
                     onClick={() => void handleImportDesignProjects(designProjects)}
@@ -1663,7 +1663,7 @@ export function AssetPoolPanel({
                   </Button>
                   <Button
                     variant="primary"
-                    size="sm"
+                    size="xs"
                     type="button"
                     loading={importingProjects}
                     disabled={selectedDesignIds.length === 0 || importingProjects}
@@ -1695,7 +1695,7 @@ export function AssetPoolPanel({
                 <Dialog.Title className="om-subtitle">{t('Import Motion projects')}</Dialog.Title>
                 <IconButton
                   variant="ghost"
-                  size="sm"
+                  size="xs" className="size-ctl-sm"
                   aria-label={t('Close')}
                   onClick={() => setMotionPickerOpen(false)}
                   icon={<RemixIcon name="close-line" size={18} />}
@@ -1705,7 +1705,7 @@ export function AssetPoolPanel({
                 <div className="om-scenario-picker-toolbar">
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="xs"
                     type="button"
                     disabled={importingProjects}
                     onClick={() =>
@@ -1724,7 +1724,7 @@ export function AssetPoolPanel({
                   {selectedMotionIds.length > 0 && (
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       type="button"
                       disabled={importingProjects}
                       onClick={() => setSelectedMotionIds([])}
@@ -1772,7 +1772,7 @@ export function AssetPoolPanel({
                 <footer className="om-scenario-picker-footer">
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="xs"
                     type="button"
                     disabled={importingProjects}
                     onClick={() => void handleImportMotionProjects(motionProjects)}
@@ -1781,7 +1781,7 @@ export function AssetPoolPanel({
                   </Button>
                   <Button
                     variant="primary"
-                    size="sm"
+                    size="xs"
                     type="button"
                     loading={importingProjects}
                     disabled={selectedMotionIds.length === 0 || importingProjects}
