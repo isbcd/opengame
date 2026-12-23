@@ -87,6 +87,10 @@ type PatternRule = {
 };
 
 const PATTERN_RULES: readonly PatternRule[] = [
+  {
+    code: 'CONTEXT_OVERFLOW',
+    pattern: /context_length_exceeded|prompt\s+is\s+too\s+long|maximum\s+context\s+length|input_too_large|context_overflow/i,
+  },
   // Cloud S2S / Pilot / Link / AMR auth errors (must precede platform 401 bot-token checks)
   {
     code: 'AMR_SESSION_REQUIRED',

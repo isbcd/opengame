@@ -60,6 +60,7 @@ export type TurnJobConsumerHandle = {
 export type TurnJobConsumerOptions = {
   pollIntervalMs?: number;
   maxBatchPerTick?: number;
+  concurrency?: number;
   onError?: (error: unknown, job?: CloudTurnJob) => void;
 };
 
@@ -94,22 +95,24 @@ function buildPollingConsumer(
 ): TurnJobConsumerHandle {
   const pollIntervalMs = Math.max(20, options?.pollIntervalMs ?? 150);
   const maxBatchPerTick = Math.max(1, options?.maxBatchPerTick ?? 10);
+  const concurrency = Math.max(1, options?.concurrency ?? 4);
   let stopped = false;
   let polling = false;
   let activeTick: Promise<void> | null = null;
+  const activeJobs = new Set<Promise<void>>();
 
   const tick = async () => {
     if (stopped || polling) return;
     polling = true;
     try {
-      for (let i = 0; i < maxBatchPerTick && !stopped; i += 1) {
+      for (let i = 0; i < maxBatchPerTick && activeJobs.size < concurrency && !stopped; i += 1) {
         const job = await claimNextJob();
         if (!job) break;
-        try {
-          await handler(job);
-        } catch (error) {
+        const run = Promise.resolve().then(() => handler(job)).catch((error) => {
           if (!stopped) options?.onError?.(error, job);
-        }
+        });
+        activeJobs.add(run);
+        void run.finally(() => activeJobs.delete(run));
       }
     } catch (error) {
       if (!stopped) options?.onError?.(error);
@@ -140,6 +143,7 @@ function buildPollingConsumer(
           // fail-open: consumer shutdown waits best-effort for in-flight tick.
         });
       }
+      await Promise.allSettled(activeJobs);
     },
   };
 }

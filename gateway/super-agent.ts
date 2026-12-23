@@ -59,6 +59,7 @@ import { recordSuperAgentTurn } from '../src/observability/gateway-metrics.ts';
 import { modelId, slug, uuid } from '../tracking/core.ts';
 import { mcpRawToolNames, mcpToolNames } from '../tracking/events.ts';
 import { superAgentHostContext } from '../tracking/host.ts';
+import { classifyChannelError } from '../shared/channel-error-catalog/index.ts';
 import {
   gameToolFields,
   resolveCanonicalMcpToolName,
@@ -10447,6 +10448,18 @@ export class SuperAgentConversations {
       } catch (error) {
         if (!sawProgress && resumeThreadId && !active.stopped && !active.abortController?.signal.aborted) {
           const message = error instanceof Error ? error.message : String(error);
+          if (classifyChannelError({ rawMessage: message }).code === 'CONTEXT_OVERFLOW') {
+            const digest = conversationDigest(active.chat);
+            active.chat.threadId = undefined;
+            active.chat.threadUsage = undefined;
+            active.turnStartThreadUsage = undefined;
+            await this.persist(active, true);
+            const fallbackPrompt = digest
+              ? `<compacted-history>\nThis conversation continues in a new Agent session because the previous session exceeded the context limit. Earlier messages:\n${digest}\n</compacted-history>\n\n${turnPrompt}`
+              : turnPrompt;
+            await executeClaude(undefined, fallbackPrompt);
+            return;
+          }
           if (STALE_THREAD_RESUME_RE.test(message)) {
             active.resumedFromStale = true;
             const digest = conversationDigest(active.chat);

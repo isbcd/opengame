@@ -533,41 +533,57 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
         }
         case 'pa_start_async': {
           await turnJobs.heartbeat(job.id);
-          const result = payload.input.chatId
-            ? await sessions.sendToSession(payload.owner, {
-                ...payload.input,
-                chatId: payload.input.chatId,
-              })
-            : await sessions.createAndRunSession(payload.owner, payload.input);
-          if (inboundCtx) {
-            const sanitized = sanitizeSessionContextMeta(inboundCtx.contextMeta);
-            const contextMeta: Record<string, unknown> = {
-              ...sanitized,
-              routingMode: 'personal_agent',
-              activeWorkerChatId: result.chatId,
-            };
-            await routerDeps.store.upsertSession({
-              channelId: job.channelId,
-              externalThreadKey: inboundCtx.threadKey,
-              externalChatId: inboundCtx.chatId,
-              externalSenderId: inboundCtx.senderId,
-              externalSenderName: inboundCtx.senderName ?? null,
-              superAgentChatId: PERSONAL_AGENT_SESSION_ID,
-              contextMeta,
-            }).catch(() => {
-              // fail-open: session pointer update is non-fatal before callback enqueue.
-            });
-            const outbound = ensureOdiWorkspaceLink(
-              await formatDirectTurnResult(routerDeps, payload.owner, event, result, false),
-            );
-            await turnJobs.enqueueCallback?.({
-              deliveryId: `cb-${job.id}`,
-              jobId: job.id,
-              channelId: job.channelId,
-              payload: outbound,
-            });
-          }
-          await turnJobs.completeJob?.(job.id, result);
+          void (async () => {
+            const heartbeatTimer = setInterval(() => {
+              void Promise.resolve(turnJobs.heartbeat?.(job.id)).catch(() => {
+                // fail-open: lease renewal is best-effort while the detached session runs.
+              });
+            }, 15_000);
+            (heartbeatTimer as unknown as { unref?: () => void }).unref?.();
+            try {
+              const result = payload.input.chatId
+                ? await sessions.sendToSession(payload.owner, {
+                    ...payload.input,
+                    chatId: payload.input.chatId,
+                  })
+                : await sessions.createAndRunSession(payload.owner, payload.input);
+              if (inboundCtx) {
+                const sanitized = sanitizeSessionContextMeta(inboundCtx.contextMeta);
+                const contextMeta: Record<string, unknown> = {
+                  ...sanitized,
+                  routingMode: 'personal_agent',
+                  activeWorkerChatId: result.chatId,
+                };
+                await routerDeps.store.upsertSession({
+                  channelId: job.channelId,
+                  externalThreadKey: inboundCtx.threadKey,
+                  externalChatId: inboundCtx.chatId,
+                  externalSenderId: inboundCtx.senderId,
+                  externalSenderName: inboundCtx.senderName ?? null,
+                  superAgentChatId: PERSONAL_AGENT_SESSION_ID,
+                  contextMeta,
+                }).catch(() => {
+                  // fail-open: session pointer update is non-fatal before callback enqueue.
+                });
+                const outbound = ensureOdiWorkspaceLink(
+                  await formatDirectTurnResult(routerDeps, payload.owner, event, result, false),
+                );
+                await turnJobs.enqueueCallback?.({
+                  deliveryId: `cb-${job.id}`,
+                  jobId: job.id,
+                  channelId: job.channelId,
+                  payload: outbound,
+                });
+              }
+              await turnJobs.completeJob?.(job.id, result);
+            } catch (error) {
+              await Promise.resolve(turnJobs.failJob?.(job.id, error instanceof Error ? error.message : String(error))).catch(() => {
+                // fail-open: detached failure cleanup must never create an unhandled rejection.
+              });
+            } finally {
+              clearInterval(heartbeatTimer);
+            }
+          })();
           return;
         }
         case 'pa_stop_session': {

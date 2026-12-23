@@ -253,6 +253,34 @@ test('durable turn port deduplicates submissions, consumes jobs, and enforces co
   }
 });
 
+test('polling consumer keeps control jobs responsive while async turns are in flight', async () => {
+  const port = createInMemoryCloudTurnJobPort();
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => { release = resolve; });
+  await port.submit({ idempotencyKey: 'async-1', workspaceId: 'w', channelId: 'c', payload: { kind: 'pa_start_async' } });
+  await port.submit({ idempotencyKey: 'async-2', workspaceId: 'w', channelId: 'c', payload: { kind: 'pa_start_async' } });
+  await port.submit({ idempotencyKey: 'list-1', workspaceId: 'w', channelId: 'c', payload: { kind: 'pa_list_sessions' } });
+  const started = Date.now();
+  const consumer = port.startConsumer!(async (job) => {
+    const kind = (job.payload as { kind: string }).kind;
+    if (kind === 'pa_start_async') await blocked;
+    await port.completeJob!(job.id, kind);
+  }, { pollIntervalMs: 5, concurrency: 4 });
+  try {
+    for (let i = 0; i < 40; i += 1) {
+      const listJob = [...port.jobs.values()].find((job) => job.idempotencyKey === 'list-1');
+      if (listJob?.status === 'completed') break;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    const list = [...port.jobs.values()].find((job) => job.idempotencyKey === 'list-1');
+    assert.equal(list?.status, 'completed');
+    assert.ok(Date.now() - started < 500);
+  } finally {
+    release();
+    await consumer.stop();
+  }
+});
+
 test('deliverChannelCallback retries transient failures with bounded exponential backoff up to maxAttempts=5', async () => {
   const port = createInMemoryCloudTurnJobPort();
   await port.enqueueCallback!({
@@ -346,6 +374,52 @@ test('deliverChannelCallback retries transient failures with bounded exponential
   assert.equal(terminal?.attempts, 5);
   assert.equal(terminal?.nextAttemptAt, undefined);
   assert.equal((await port.claimPendingCallbacks!(1)).length, 0);
+});
+
+test('deliverChannelCallback records an outbound audit row after delivery', async () => {
+  const port = createInMemoryCloudTurnJobPort();
+  const rows: Array<{ direction: string; status: string }> = [];
+  const cb = await port.enqueueCallback!({ deliveryId: 'cb-audit', jobId: 'job-audit', channelId: 'ch-audit', payload: { deliveryUrl: 'https://callback.test', chatId: 'chat-1', text: 'done' } });
+  const outcome = await deliverChannelCallback(cb, {
+    turnJobs: port,
+    store: {
+      getByIdPublic: async () => null,
+      recordMessage: async (input) => { rows.push({ direction: input.direction, status: input.status }); return {} as never; },
+    },
+    workerId: 'worker-test',
+    fetchImpl: (async () => new Response('ok', { status: 200 })) as typeof fetch,
+  });
+  assert.equal(outcome, 'delivered');
+  assert.deepEqual(rows, [{ direction: 'outbound', status: 'sent' }]);
+});
+
+test('deliverChannelCallback stays delivered when outbound audit persistence fails', async () => {
+  const port = createInMemoryCloudTurnJobPort();
+  const cb = await port.enqueueCallback!({
+    deliveryId: 'cb-audit-fail',
+    jobId: 'job-audit-fail',
+    channelId: 'ch-audit',
+    payload: { deliveryUrl: 'https://callback.test', chatId: 'chat-1', text: 'done' },
+  });
+  let retries = 0;
+  const outcome = await deliverChannelCallback(cb, {
+    turnJobs: {
+      ...port,
+      scheduleCallbackRetry: async () => {
+        retries += 1;
+        return null;
+      },
+    },
+    store: {
+      getByIdPublic: async () => null,
+      recordMessage: async () => { throw new Error('database unavailable'); },
+    },
+    workerId: 'worker-test',
+    fetchImpl: (async () => new Response('ok', { status: 200 })) as typeof fetch,
+  });
+  assert.equal(outcome, 'delivered');
+  assert.equal(retries, 0);
+  assert.equal((await port.getCallback!('cb-audit-fail'))?.status, 'delivered');
 });
 
 test('turn-job media codec preserves PNG bytes via bounded base64 and rejects invalid/oversized payloads', () => {

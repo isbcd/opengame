@@ -808,6 +808,24 @@
         }
       }
     },
+    "CONTEXT_OVERFLOW": {
+      "code": "CONTEXT_OVERFLOW",
+      "severity": "error",
+      "retryable": false,
+      "defaultHttpStatus": 400,
+      "locales": {
+        "zh-CN": {
+          "title": "对话上下文过长",
+          "summary": "当前会话内容已超过模型上下文限制，请发送 /new 开始新的会话。",
+          "bullets": ["发送 /new 清除当前会话并重新开始", "重新发送精简后的请求"]
+        },
+        "en-US": {
+          "title": "Conversation context is too long",
+          "summary": "This conversation exceeded the model context limit. Send /new to start a fresh session.",
+          "bullets": ["Send /new to start a fresh session", "Retry with a shorter request"]
+        }
+      }
+    },
     "TURN_EXECUTION_FAILED": {
       "code": "TURN_EXECUTION_FAILED",
       "severity": "error",

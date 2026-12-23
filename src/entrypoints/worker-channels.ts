@@ -174,7 +174,7 @@ function createWorkerFetch(env: EnvSource, baseFetch: typeof fetch = fetch): typ
 
 export type DeliverChannelCallbackDeps = {
   turnJobs: Pick<CloudTurnJobPort, 'markCallbackDelivered' | 'markCallbackFailed' | 'scheduleCallbackRetry'>;
-  store: Pick<ChannelStorePort, 'getByIdPublic'>;
+  store: Pick<ChannelStorePort, 'getByIdPublic'> & Partial<Pick<ChannelStorePort, 'recordMessage'>>;
   workerId: string;
   callbackWebhookUrl?: string;
   fetchImpl?: typeof fetch;
@@ -193,8 +193,31 @@ export async function deliverChannelCallback(
   deps: DeliverChannelCallbackDeps,
 ): Promise<'delivered' | 'retrying' | 'failed'> {
   const fetchImpl = deps.fetchImpl ?? fetch;
+  const payload = (cb.payload && typeof cb.payload === 'object' ? cb.payload : {}) as Record<string, unknown>;
+  const recordAudit = async (status: 'sent' | 'failed', error?: string): Promise<void> => {
+    await Promise.resolve(deps.store.recordMessage?.({
+      channelId: cb.channelId,
+      externalEventId: cb.deliveryId,
+      direction: 'outbound',
+      externalChatId: typeof payload.chatId === 'string' ? payload.chatId.slice(0, 200) : cb.channelId,
+      summary: JSON.stringify({
+        deliveryId: cb.deliveryId,
+        jobId: cb.jobId,
+        status,
+        ...(status === 'sent'
+          ? {
+              text: typeof payload.text === 'string' ? payload.text.slice(0, 300) : undefined,
+              mediaCount: Array.isArray(payload.media) ? payload.media.length : 0,
+            }
+          : {}),
+      }),
+      status,
+      ...(error ? { error } : {}),
+    })).catch(() => {
+      // fail-open: audit persistence must never affect callback delivery or retries.
+    });
+  };
   try {
-    const payload = (cb.payload && typeof cb.payload === 'object' ? cb.payload : {}) as Record<string, unknown>;
     const targetUrl = typeof payload.deliveryUrl === 'string' && /^https?:\/\//i.test(payload.deliveryUrl)
       ? payload.deliveryUrl
       : deps.callbackWebhookUrl;
@@ -221,6 +244,7 @@ export async function deliverChannelCallback(
       await getChannelAdapter(channel.platform).sendMessage(channel, cb.payload as OutboundChannelMessage, fetchImpl);
     }
     await deps.turnJobs.markCallbackDelivered?.(cb.deliveryId);
+    await recordAudit('sent');
     return 'delivered';
   } catch (error) {
     const errMsg = error instanceof Error ? error.message : String(error);
@@ -230,9 +254,15 @@ export async function deliverChannelCallback(
         retryBaseMs: deps.retryBaseMs ?? DEFAULT_CALLBACK_RETRY_BASE_MS,
         retryMaxMs: deps.retryMaxMs ?? DEFAULT_CALLBACK_RETRY_MAX_MS,
       });
+      if (updated?.status === 'failed') {
+        await recordAudit('failed', errMsg);
+      }
       return updated?.status === 'pending' ? 'retrying' : 'failed';
     }
-    await deps.turnJobs.markCallbackFailed?.(cb.deliveryId, errMsg);
+    const failed = await deps.turnJobs.markCallbackFailed?.(cb.deliveryId, errMsg);
+    if (failed?.status === 'failed') {
+      await recordAudit('failed', errMsg);
+    }
     return 'failed';
   }
 }
