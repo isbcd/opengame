@@ -241,6 +241,8 @@ export class GatewayError extends Error {
   readonly outcomeUnknown: boolean;
   /** Raw upstream AMR error code (or `http_<status>` when no response error code was present). */
   readonly upstreamCode?: string;
+  /** Structured allowlisted parameter names rejected by AMR (from `issues[].path` / `error.param`). */
+  readonly invalidParams?: readonly string[];
   /** Explicit upstream cooldown delay in milliseconds parsed from `Retry-After` or reset metadata. */
   readonly retryAfterMs?: number;
 
@@ -252,6 +254,7 @@ export class GatewayError extends Error {
       retryable?: boolean;
       outcomeUnknown?: boolean;
       upstreamCode?: string;
+      invalidParams?: readonly string[];
       retryAfterMs?: number;
     } = {},
   ) {
@@ -262,6 +265,7 @@ export class GatewayError extends Error {
     this.retryable = options.retryable ?? false;
     this.outcomeUnknown = options.outcomeUnknown ?? OUTCOME_UNKNOWN_CODES.has(code);
     this.upstreamCode = options.upstreamCode;
+    this.invalidParams = options.invalidParams;
     this.retryAfterMs = options.retryAfterMs;
   }
 }
