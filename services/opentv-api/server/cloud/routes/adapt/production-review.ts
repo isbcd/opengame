@@ -11,7 +11,7 @@ type Film = { db: Pool; workspaceId: string; projectId: string; assetId: string;
 
 // A successful stitch publishes its job ID as the film's project asset ID.
 // Never read a caller-provided path, a CDN-only asset or an unrelated video job.
-async function readFilm({ db, workspaceId, projectId, assetId, signal }: Film) {
+async function readFilm({ db, workspaceId, projectId, assetId, signal }: Film, onRead?: (tooLarge: boolean) => void) {
   const store = stores.get(db);
   if (!store) throw new Error('Missing application storage');
   const { rows: [asset] } = await db.query<{ blob_sha256: string; size_bytes: string }>(`
@@ -23,6 +23,7 @@ async function readFilm({ db, workspaceId, projectId, assetId, signal }: Film) {
     WHERE a.workspace_id=$1 AND a.project_id=$2 AND a.asset_id=$3
       AND j.status='succeeded' AND j.node_id LIKE 'adapt-film/%'`, [workspaceId, projectId, assetId]);
   const size = Number(asset?.size_bytes);
+  if (size > maxBytes) onRead?.(true);
   if (!asset || !Number.isSafeInteger(size) || size < 12 || size > maxBytes) throw new Error('Film unavailable');
   const Key = blobKey(workspaceId, asset.blob_sha256);
   const deadline = AbortSignal.timeout(30_000);
@@ -53,12 +54,14 @@ async function readFilm({ db, workspaceId, projectId, assetId, signal }: Film) {
 
 export function reviewProductionFilm(input: Film & {
   shots: readonly FilmShot[];
+  onRead?: (tooLarge: boolean) => void;
   generate: (request: { system: string; prompt: string; video: string }) => Promise<string>;
 }): Promise<FilmReview> {
   return reviewFilm({
     shots: input.shots, signal: input.signal,
     generate: async messages => {
-      const video = await readFilm(input);
+      input.onRead?.(false);
+      const video = await readFilm(input, input.onRead);
       input.signal?.throwIfAborted();
       return input.generate({ ...messages, video });
     },

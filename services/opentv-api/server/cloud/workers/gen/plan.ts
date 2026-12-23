@@ -26,6 +26,8 @@ export interface StepMediaInput {
 export interface StepStaticAsset {
   assetId: string;
   role: StepMediaRole;
+  /** An explicitly quoted asset must still match at upload time. */
+  expectedSha256?: string;
 }
 
 export interface StepSubtitleCue {

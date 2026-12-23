@@ -131,8 +131,11 @@ export async function reviewScript(input: ReviewInput) {
   const { shots, selectedModel, logline, generate, models } = input;
   const staged = shots.every(s => s.lines !== undefined);
   // Never turn a timed two-person exchange into a single unlabelled line.
-  if (shots.some(s => s.lines && (sceneDialogueProblem(s.lines, s.durationSec) || dialogueText(s.lines) !== s.dialogue))) {
-    return { status: 'invalid' as const };
+  const invalid = (reason: 'structure' | 'evidence' | 'continuity' | 'timing', shotIndex?: number) =>
+    ({ status: 'invalid' as const, reason, ...(shotIndex && { shotIndex }) });
+  const mistimed = shots.find(s => s.lines && (sceneDialogueProblem(s.lines, s.durationSec) || dialogueText(s.lines) !== s.dialogue));
+  if (mistimed) {
+    return invalid('timing', mistimed.index);
   }
   const timing = shots.map(shot => planShotTiming(shot, selectedModel));
   const actionBudget = { remaining: 6000 };
@@ -168,21 +171,22 @@ export async function reviewScript(input: ReviewInput) {
     return { status: 'unavailable' as const, reason: reviewFailure(error) };
   }
   const parsed = response.safeParse(data);
-  if (!parsed.success) return { status: 'invalid' as const };
+  if (!parsed.success) return invalid('structure');
   const { edits, titleCorrection, starts } = parsed.data;
   if (starts) {
-    if (!stageOpenings || starts.length !== shots.length) return { status: 'invalid' as const };
+    if (!stageOpenings || starts.length !== shots.length) return invalid('structure');
     for (const [i, { index, evidence, opening }] of starts.entries()) {
       const shot = shots[i];
-      if (index !== shot.index || !shot.motionPrompt.includes(evidence)) return { status: 'invalid' as const };
+      if (index !== shot.index || !shot.motionPrompt.includes(evidence)) return invalid('evidence', shot.index);
       if (opening === shot.visualPrompt) continue;
       const edit = edits.find(e => e.index === index);
       if (!edit) edits.push({ index, evidence, issue: copy.issue, patch: { visualPrompt: opening } });
       else edit.patch.visualPrompt = opening;
     }
   }
-  if (draft.overrunShots.some(n => !edits.some(e => e.index === n && e.patch.dialogue))) {
-    return { status: 'invalid' as const };
+  const overrun = draft.overrunShots.find(n => !edits.some(e => e.index === n && e.patch.dialogue));
+  if (overrun) {
+    return invalid('timing', overrun);
   }
   if (!edits.length && !titleCorrection) return { status: 'passed' as const };
 
@@ -195,7 +199,7 @@ export async function reviewScript(input: ReviewInput) {
         requestedTitle(input.userPrompt, input.adaptedTitle) ||
         !original || original.index !== index ||
         ![original.motionPrompt, original.visualPrompt, original.dialogue].some(text => text.includes(evidence))) {
-      return { status: 'invalid' as const };
+      return invalid('evidence', original?.index);
     }
   }
 
@@ -204,21 +208,21 @@ export async function reviewScript(input: ReviewInput) {
     const i = index - 1;
     const shot = shots[i];
     if (!shot || shot.index !== index || replacements.has(i) || !hasEvidence(shot, evidence) ||
-        !Object.keys(patch).length) return { status: 'invalid' as const };
+        !Object.keys(patch).length) return invalid('evidence', shot?.index);
     const { cutToNext, replaceAction: replacement, ...fields } = patch;
     if (replacement !== undefined) {
-      if (!shot.lines || fields.motionPrompt !== undefined) return { status: 'invalid' as const };
+      if (!shot.lines || fields.motionPrompt !== undefined) return invalid('structure', index);
       const motion = replaceAction(shot.motionPrompt, evidence, replacement);
-      if (!motion) return { status: 'invalid' as const };
+      if (!motion) return invalid('evidence', index);
       fields.motionPrompt = motion;
     }
-    if (shot.lines && (fields.dialogue !== undefined || cutToNext !== undefined)) return { status: 'invalid' as const };
+    if (shot.lines && (fields.dialogue !== undefined || cutToNext !== undefined)) return invalid('timing', index);
     if (stageOpenings && input.characters.some(c =>
       !shot.characterIds.includes(c.id) &&
       (['visualPrompt', 'motionPrompt', 'camera'] as const).some(k =>
-        fields[k]?.includes(c.name) && !shot[k].includes(c.name)))) return { status: 'invalid' as const };
-    if (fields.motionPrompt && !keepsActionTiming(shot, fields.motionPrompt)) return { status: 'invalid' as const };
-    if (cutToNext && !canConnectShots(shot, shots[i + 1], cutToNext)) return { status: 'invalid' as const };
+        fields[k]?.includes(c.name) && !shot[k].includes(c.name)))) return invalid('continuity', index);
+    if (fields.motionPrompt && !keepsActionTiming(shot, fields.motionPrompt)) return invalid('timing', index);
+    if (cutToNext && !canConnectShots(shot, shots[i + 1], cutToNext)) return invalid('continuity', index);
     const revised = { ...shot, ...fields };
     if (cutToNext === null) delete revised.cutToNext;
     else if (cutToNext) revised.cutToNext = cutToNext;
@@ -226,7 +230,7 @@ export async function reviewScript(input: ReviewInput) {
       const before = timing[i];
       const after = planShotTiming(revised, selectedModel);
       if (before.speechSec <= before.durationSec || after.speechSec > after.durationSec) {
-        return { status: 'invalid' as const };
+        return invalid('timing', index);
       }
     }
     replacements.set(i, revised);
