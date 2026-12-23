@@ -1,3 +1,7 @@
+import type { ChatSubmission } from '../../../shared/chat-submission';
+import { useGameSubmission } from '../motion/game/useGameSubmission';
+import { chatConflict } from '../utils/chatConflict';
+import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
 import { isDeferredP2Error } from '../motion/p2Deferred';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -317,7 +321,7 @@ export function useScenarioRun({
     };
   }, [applyRun, reloadToken, resumeLatest, runId, scenarioId]);
 
-  const ensureRun = useCallback(async (): Promise<ScenarioRun> => {
+  const ensureRun = useCallback(async (submission?: ChatSubmission): Promise<ScenarioRun> => {
     if (runRef.current && runRef.current.scenarioId === scenarioId) {
       return runRef.current;
     }
@@ -331,7 +335,7 @@ export function useScenarioRun({
           requestId: createRequestIdRef.current,
           scenarioId,
           locale,
-        });
+        }, submission);
         applyRun(res.run, false);
         onRunCreatedRef.current(res.run.id, true);
         return res.run;
@@ -368,15 +372,19 @@ export function useScenarioRun({
     return options?.throwOnError ? promise : promise.catch(() => {});
   }, [applyRun]);
 
+  const captureSubmission = useGameSubmission();
   const mutate = useCallback(
     async <T = { run: ScenarioRun }>(
       intent: string,
       command: ScenarioCommand,
       args: Record<string, unknown> = {},
     ): Promise<T> => {
+      // All three generation actions enter here synchronously, before any draft creation.
+      const submission = command === 'generate' ? captureSubmission(`${scenarioId}:${runRef.current?.id}:${intent}`) : undefined;
+      const scope = submission && captureChatResponseScope(submission);
       beginBusy(intent);
       try {
-        const current = await ensureRun();
+        const current = await ensureRun(submission);
         const signature = stableArgsSignature(command, args);
         let requestId = typeof args.requestId === 'string' && args.requestId ? args.requestId : '';
         if (!requestId) {
@@ -398,7 +406,8 @@ export function useScenarioRun({
           payload.expectedRevision = current.revision;
         }
 
-        const result = await scenarioRequest<T>(command, payload);
+        const result = await scenarioRequest<T>(command, payload, submission);
+        if (scope && !scope.current()) throw new AcceptedChatOutsideScope();
         intentRequestsRef.current.delete(intent);
         if (result && typeof result === 'object' && 'run' in result) {
           const nextRun = (result as { run?: ScenarioRun }).run;
@@ -408,6 +417,10 @@ export function useScenarioRun({
         }
         return result;
       } catch (err) {
+        if (err instanceof AcceptedChatOutsideScope) intentRequestsRef.current.delete(intent);
+        const conflict = submission && chatConflict(err, tRef.current, submission);
+        if (conflict && err instanceof Error) err.message = conflict;
+        if (submission?.unconfirmed && err instanceof Error) err.message = tRef.current('Could not update account');
         if (err instanceof ScenarioApiError && err.code === 'SCENARIO_CONFLICT') {
           const current = runRef.current;
           if (current) {
@@ -433,7 +446,7 @@ export function useScenarioRun({
         endBusy(intent);
       }
     },
-    [applyRun, beginBusy, endBusy, ensureRun],
+    [applyRun, beginBusy, captureSubmission, endBusy, ensureRun, scenarioId],
   );
 
   const pendingJobs = useMemo(() => countPendingJobs(run), [run]);

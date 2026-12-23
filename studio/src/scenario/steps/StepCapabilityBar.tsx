@@ -1,3 +1,4 @@
+import { AcceptedChatOutsideScope } from '../../utils/chatResponseScope';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -292,6 +293,7 @@ export function StepCapabilityBar({
         'feedback',
       );
     } catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) return;
       if (error instanceof ScenarioApiError && error.code === 'PROVIDER_UNAVAILABLE') {
         setProviderUnavailable(true);
         toast.showToast(t('No configured model provider is available for this step.'), 'error', 'feedback');

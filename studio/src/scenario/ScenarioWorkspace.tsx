@@ -665,7 +665,7 @@ export function ScenarioWorkspace({
       const settings = iteration.settings ?? {};
       const prompt = iteration.prompt ?? resolveStepPrompt(stepState);
       try {
-        await mutate(`retry:${stepId}:${iteration.id}:${Date.now()}`, 'generate', {
+        await mutate(`retry:${stepId}:${iteration.id}`, 'generate', {
           stepId,
           modality: iteration.job.modality,
           model: iteration.job.model,
@@ -677,6 +677,7 @@ export function ScenarioWorkspace({
         });
         toast.showToast(t('Generation started'), 'info', 'feedback');
       } catch (err) {
+        if (err instanceof AcceptedChatOutsideScope) return;
         if (!isScenarioConflictError(err)) {
           toast.showToast(err instanceof Error ? err.message : t('Could not retry generation'), 'error', 'feedback');
         }

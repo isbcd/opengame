@@ -1,3 +1,5 @@
+import type { ChatSubmission } from '../../../shared/chat-submission';
+import { gatewayRequest, type CloudApiError } from '../motion/gatewayClient';
 import type { DesignProjectDetail, DesignVersion } from '../../../shared/design-project';
 import type { EmbedImageTarget } from '../../../shared/scenario-content';
 import {
@@ -69,21 +71,27 @@ export class ScenarioApiError extends Error {
   }
 }
 
-export async function scenarioRequest<T>(command: ScenarioCommand, args: Record<string, unknown> = {}): Promise<T> {
+export async function scenarioRequest<T>(command: ScenarioCommand, args: Record<string, unknown> = {}, submission?: ChatSubmission): Promise<T> {
   if (command !== 'catalog' && command !== 'list' && command !== 'get') {
     clearScenarioListCache();
+  }
+  const body = { name: 'openmotion_assets_use', arguments: { action: 'scenario', scenario: { command, ...args } } };
+  if (submission) {
+    try {
+      return await gatewayRequest<T>('phase1/call', 'POST', body, { submission });
+    } catch (error) {
+      const failure = error as CloudApiError;
+      if (!failure?.status || failure.current) throw error;
+      const parsed = parseScenarioError(failure.message);
+      const code = parsed.code === 'SCENARIO_ERROR' ? failure.code ?? parsed.code : parsed.code;
+      throw new ScenarioApiError(code, parsed.message, failure.applied, failure.status);
+    }
   }
   const accountEpoch = getPrivateCacheEpoch();
   const response = await fetch(`${MOTION_API_BASE}/phase1/call`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      name: 'openmotion_assets_use',
-      arguments: {
-        action: 'scenario',
-        scenario: { command, ...args },
-      },
-    }),
+    body: JSON.stringify(body),
   });
   let payload: Record<string, unknown> | null = null;
   try {
@@ -145,8 +153,8 @@ export const scenarioClient = {
   get: (runId: string) =>
     scenarioRequest<{ run: ScenarioRun }>('get', { runId }),
 
-  create: (args: { requestId: string; scenarioId: ScenarioId; title?: string; brief?: Record<string, string | string[]>; locale?: string }) =>
-    scenarioRequest<{ run: ScenarioRun }>('create', args),
+  create: (args: { requestId: string; scenarioId: ScenarioId; title?: string; brief?: Record<string, string | string[]>; locale?: string }, submission?: ChatSubmission) =>
+    scenarioRequest<{ run: ScenarioRun }>('create', args, submission),
 
   updateRun: (args: { runId: string; expectedRevision: number; requestId: string; changes: { title?: string; archived?: boolean; activeStepId?: string } }) =>
     scenarioRequest<{ run: ScenarioRun }>('update_run', args),
