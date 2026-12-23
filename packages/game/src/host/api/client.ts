@@ -1,4 +1,5 @@
 import { chatHeaders, submissionConflict, type ChatSubmission } from '../../../../../shared/chat-submission.ts';
+import { AcceptedChatOutsideScope } from '../../../../../studio/src/utils/chatResponseScope.ts';
 import { accountGatewayRequest, reportAuthFailure } from '../../../../../studio/src/gameHostBoundary/account.ts';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../../../../../studio/src/motion/requestTimeout.ts';
 import type { GatewayStatus, Model } from '../../../../../shared/gateway.ts';
@@ -10,9 +11,9 @@ import { apiUrl } from './paths.ts';
 
 type Options = { submission?: ChatSubmission; signal?: AbortSignal; timeoutMs?: number; suppressAuthRecovery?: boolean };
 
-async function json<T>(endpoint: string, init: RequestInit, suppressAuthRecovery?: boolean): Promise<T> {
+async function json<T>(endpoint: string, init: RequestInit, suppressAuthRecovery?: boolean, submissionGeneration?: number): Promise<T> {
   const { api, storage, signal } = getGameHost();
-  const generation = storage.generation();
+  const generation = submissionGeneration ?? storage.generation();
   const response = await api.request(endpoint, init);
   const data = await response.json().catch(error => {
     if (error?.name === 'AbortError') throw error;
@@ -20,7 +21,11 @@ async function json<T>(endpoint: string, init: RequestInit, suppressAuthRecovery
   });
   signal.throwIfAborted();
   const current = submissionConflict(response.status, data ?? {});
-  if (!current && storage.generation() !== generation) throw new DOMException('Game account changed', 'AbortError');
+  if (!current && storage.generation() !== generation) {
+    if (response.ok && init.method === 'POST' && new Headers(init.headers).has('x-studio-draft-user-id')) throw new AcceptedChatOutsideScope();
+    if (submissionGeneration === undefined) throw new DOMException('Game account changed', 'AbortError');
+    suppressAuthRecovery = true;
+  }
   if (response.ok) return data as T;
 
   const { status } = response;
@@ -61,11 +66,13 @@ export async function gatewayRequest<T>(path: string, method = 'GET', body?: unk
     return await accountGatewayRequest(relative, method, body) as T;
   }
   const timeout = options.timeoutMs ?? (/^(GET|HEAD)$/i.test(method) ? DEFAULT_READ_TIMEOUT_MS : 0);
-  const headers = options.submission && method.toUpperCase() === 'POST' ? await chatHeaders(options.submission) : {};
+  const submission = method.toUpperCase() === 'POST' && options.submission;
+  const generation = submission ? getGameHost().storage.generation() : undefined;
+  const headers = submission ? await chatHeaders(submission) : {};
   return runWithRequestTimeout(signal => json<T>(apiUrl(path), {
     method, signal,
-    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }),
-  }, options.suppressAuthRecovery), timeout, options.signal);
+    ...(body === undefined ? submission && { headers } : { headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }),
+  }, options.suppressAuthRecovery, generation), timeout, options.signal);
 }
 
 export async function loadGateway({ refresh = false } = {}) {

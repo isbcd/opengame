@@ -3,6 +3,7 @@ import type { Root } from 'react-dom/client';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { apiUrl } from '../../../../shared/api-paths';
 import { I18nProvider } from '../../i18n/I18n';
+import { setPrivateSwrIdentity } from '../../motion/swrCache';
 import { bindChatAccount } from '../../motion/chatOwner';
 import { communityGames } from '../../motion/game/gameCatalog';
 import { setSkinSelection } from '../../motion/game/gameSkins';
@@ -21,9 +22,9 @@ export function setupTrialAccount() {
 
 export function registerRemixConflictTests(getRoot: () => Root) {
   for (const change of ['workspace', 'account']) {
-    it.each(['default', 'theme', 'parameter', 'hero', 'reset'])('matches the reskin panel and toast after switching ' + change + ' with %s settings', async pick => {
+    it.each(['default', 'theme', 'parameter', 'hero', 'reset', 'accepted copy', 'accepted chat', 'failed copy'])('matches the reskin panel and toast after switching ' + change + ' with %s settings', async pick => {
       setupTrialAccount();
-      const card = { ...communityGames[0], id: 'trial-' + change + '-' + pick, title: 'Trial Lantern',
+      const card = { ...communityGames[0], id: 'trial-' + change + '-' + pick.replace(' ', '-'), title: 'Trial Lantern',
         source: 'template' as const, external: undefined, multiplayer: false, templatePublicationId: '55555555-5555-4555-8555-555555555555',
         remix: { skins: [
           { id: 'classic', name: 'Classic', thumb: 'assets/classic.png' },
@@ -33,6 +34,13 @@ export function registerRemixConflictTests(getRoot: () => Root) {
       const games = apiUrl('games');
       const path = games + '/' + card.id;
       const fallback = globalThis.fetch;
+      const accepted = pick.startsWith('accepted');
+      const writes: string[] = [];
+      const navigate = vi.fn();
+      if (accepted) {
+        setPrivateSwrIdentity({ userId: 'first', workspaceId: 'shared' });
+        onTestFinished(() => setPrivateSwrIdentity(null));
+      }
       const denied = vi.fn(() => Response.json({
         code: change === 'workspace' ? 'DRAFT_WORKSPACE_MISMATCH' : 'DRAFT_OWNER_MISMATCH',
         current: { user: change === 'workspace' ? 'first' : 'second', workspace: 'other', label: 'Second' },
@@ -41,11 +49,22 @@ export function registerRemixConflictTests(getRoot: () => Root) {
         const url = String(input);
         if (url === games || url.startsWith(games + '?')) return Response.json({ games: [card], templateSource: 'prism' });
         if (url.startsWith(path + '/card')) return Response.json(card);
-        if (url === path + '/remix') return denied();
+        if (url === path + '/remix' || (url === apiUrl('super-agent/chats') && init?.method === 'POST')) {
+          const operation = url === path + '/remix' ? 'copy' : 'chat';
+          writes.push(operation);
+          if (pick === 'failed copy') return Response.json({ error: 'Unavailable' }, { status: 500 });
+          if (!accepted) return denied();
+          if (pick === 'accepted ' + operation) {
+            setPrivateSwrIdentity(change === 'account' ? { userId: 'second', workspaceId: 'shared' } : { userId: 'first', workspaceId: 'other' });
+          }
+          return Response.json(operation === 'copy'
+            ? { game: { ...card, id: 'private-copy', source: 'mine', title: 'Private game' } }
+            : { conversation: { id: 'private-chat' } });
+        }
         return fallback(input, init);
       };
       await act(async () => getRoot().render(<I18nProvider initialLocale="en"><SuperAgentWorkspace active chatId={null}
-        requestedMode="game" requestedGameId={card.id} onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
+        requestedMode="game" requestedGameId={card.id} onChatIdChange={navigate} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
         onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} /></I18nProvider>));
       const button = () => document.querySelector<HTMLButtonElement>('[data-testid="remix-make-mine"]');
       await vi.waitFor(() => expect(button()).toBeTruthy());
@@ -56,6 +75,15 @@ export function registerRemixConflictTests(getRoot: () => Root) {
       }));
       bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as Parameters<typeof bindChatAccount>[0]);
       await act(async () => button()!.click());
+      if (accepted || pick === 'failed copy') {
+        expect(writes).toEqual(pick === 'accepted chat' ? ['copy', 'chat'] : ['copy']);
+        expect(navigate).not.toHaveBeenCalledWith('private-chat', true);
+        expect(document.body.textContent).not.toContain('Private game');
+        const panel = document.querySelector('[data-testid="game-remix-panel"]');
+        expect(panel).toBeTruthy();
+        expect(panel?.querySelector('[role="alert"]')?.textContent).toBe(accepted ? undefined : 'Could not make your copy. Try again.');
+        return;
+      }
       expect(denied).toHaveBeenCalledTimes(1);
       const message = change === 'account'
         ? 'You are now signed in as Second. Sending again will use this account and charge its credits.'

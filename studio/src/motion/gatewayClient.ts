@@ -1,5 +1,5 @@
 import { chatHeaders, submissionConflict, type ChatSubmission } from '../../../shared/chat-submission';
-import { captureChatResponseScope } from '../utils/chatResponseScope';
+import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
 import { trackingContextForRequest } from '../utils/trackingContextFetch';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -87,7 +87,7 @@ export async function gatewayRequest<T>(
       ...(signal ? { signal } : {}),
     });
     const catalogVersion = response.headers?.get?.('X-Gateway-Catalog-Version') ?? undefined;
-    if (catalogVersion) {
+    if (catalogVersion && (!scope || scope.current())) {
       const changed = lastCatalogVersion !== undefined && catalogVersion !== lastCatalogVersion;
       lastCatalogVersion = catalogVersion;
       if (changed) {
@@ -107,7 +107,8 @@ export async function gatewayRequest<T>(
     ? await runWithRequestTimeout(executeFetch, timeoutMs, options?.signal)
     : await executeFetch();
   const current = submissionConflict(response.status, data ?? {});
-  if (!current && scope && !scope.current()) throw new DOMException('The active workspace changed.', 'AbortError');
+  const stale = scope && !scope.current();
+  if (stale && response.ok) throw new AcceptedChatOutsideScope();
   if (!response.ok) {
     const message = typeof data.error === 'string'
       ? data.error
@@ -128,7 +129,7 @@ export async function gatewayRequest<T>(
     const authRecovery = classifyAuthHttpError(response.status, data, message);
     const isMutating = method.toUpperCase() !== 'GET' && method.toUpperCase() !== 'HEAD';
     if (
-      getCachedCloudDisklessMode() && authRecovery &&
+      !stale && getCachedCloudDisklessMode() && authRecovery &&
       (authRecovery.kind === 'auth_unavailable' || (isMutating && !options?.suppressAuthRecovery))
     ) {
       notifyAuthRecovery(authRecovery);
