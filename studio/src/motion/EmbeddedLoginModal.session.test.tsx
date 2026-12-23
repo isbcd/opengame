@@ -39,6 +39,7 @@ const finish = vi.fn();
 let nextSummary: () => Promise<Response>;
 let current: string | null;
 let focusResponse: Promise<Response> | undefined;
+let focusTab: () => void;
 let recheck: Promise<void> | undefined;
 let dispose: () => void;
 let host: HTMLDivElement;
@@ -71,7 +72,13 @@ beforeEach(() => {
     if (path.endsWith('/finish')) finish();
     return Response.json({ authenticated: !!current });
   });
+  // Happy DOM's window.focus() is a no-op. Exercise the installed listener directly.
+  const listeners = vi.spyOn(window, 'addEventListener');
   dispose = installPrivateSession(acceptVerifiedSession);
+  const focus = listeners.mock.calls.find(([type]) => type === 'focus')?.[1];
+  listeners.mockRestore();
+  if (typeof focus !== 'function') throw new Error('Missing session focus listener');
+  focusTab = () => focus.call(window, new Event('focus'));
   expect(readPrivateView().owner).toBeUndefined();
   host = document.body.appendChild(document.createElement('div'));
   root = createRoot(host);
@@ -138,7 +145,7 @@ it.each([
   expect(nextSummary).toHaveBeenCalledOnce();
   focusResponse = focus.promise;
   const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 500);
-  window.dispatchEvent(new Event('focus'));
+  focusTab();
   now.mockRestore();
   if (order === 'summary first') {
     await act(async () => { summary.resolve(account('first')); });
@@ -169,7 +176,7 @@ it.each([
   await login();
   expect(nextSummary).toHaveBeenCalledOnce();
   focusResponse = Promise.resolve(response());
-  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  await act(async () => { focusTab(); });
   await act(async () => { summary.resolve(account('first')); });
   expect(host.querySelector('dialog[open]')).not.toBeNull();
   expect(host.querySelector('[role=alert]')).not.toBeNull();
@@ -186,7 +193,7 @@ it.each(['pending', 'confirmed'])('rejects a refresh interrupted by a session no
   expect(nextSummary).toHaveBeenCalledOnce();
   focusResponse = focus.promise;
   await act(async () => {
-    window.dispatchEvent(new Event('focus'));
+    focusTab();
     if (state === 'confirmed') focus.resolve(account('first'));
     else summary.resolve(account('first'));
   });
