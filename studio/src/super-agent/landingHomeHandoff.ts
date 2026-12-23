@@ -9,6 +9,7 @@ const LANDING_HOME_HANDOFF_STORE = 'drafts';
 export const LANDING_HOME_HANDOFF_POINTER_KEY = 'opendesign.home-studio-handoff-id';
 const LANDING_HOME_TAB_ID_KEY = 'opendesign.home-studio-tab-id';
 const LANDING_HOME_HANDOFF_TTL_MS = 15 * 60 * 1000;
+const WORKSPACE_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export const LANDING_HOME_QUERY_PARAMS = [
   'home_handoff',
@@ -345,7 +346,8 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
     ownerAccountId: typeof record.ownerAccountId === 'string' && record.ownerAccountId.trim()
       ? record.ownerAccountId.trim()
       : null,
-    ownerWorkspaceId: typeof record.ownerWorkspaceId === 'string' ? record.ownerWorkspaceId.trim() || undefined : undefined,
+    ownerWorkspaceId: typeof record.ownerWorkspaceId === 'string' && WORKSPACE_UUID.test(record.ownerWorkspaceId)
+      ? record.ownerWorkspaceId : undefined,
     rolloutAutoSend: isRolloutAutoSendEnabled(record.rollout),
     prompt,
     ...(typeof record.studio === 'string' && record.studio.trim() ? { studio: record.studio.trim() } : {}),
