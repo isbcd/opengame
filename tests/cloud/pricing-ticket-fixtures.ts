@@ -149,14 +149,19 @@ export function registerPricingTicketTests(makeFixture: (billingReturn: boolean)
           targetPath: '/ja/pricing', studioReturnPage: '/agent', entry_id: entry,
           od_origin: product, od_entry_id: product + '-' + entry, ...overrides,
         });
-        const path = billingReturn ? '/dashboard?billing=plan&' : params.get('targetPath')!.slice(3) + '?';
+        const path = billingReturn ? '/dashboard' : params.get('targetPath')!.slice(3);
         const suffix = billingReturn ? '' : '&od_locale=ja';
-        const fixed = path + 'surface=&entry_id=' + params.get('entry_id') + '&od_origin=' + params.get('od_origin')
-          + '&od_entry_id=' + params.get('od_entry_id') + '&workspaceId=ws_active' + suffix;
-        const padding = length - fixed.length;
+        const fixed = path + '?surface=&entry_id=' + params.get('entry_id') + '&od_origin=' + params.get('od_origin')
+          + '&od_entry_id=' + params.get('od_entry_id') + (billingReturn ? '&billing=plan' : '') + '&workspaceId=ws_active';
+        const padding = length - fixed.length - suffix.length;
         params.set('surface', '€'.repeat(Math.floor(padding / 9)) + 'x'.repeat(padding % 9));
         const response = await app.request('/auth/upgrade-handoff?' + params, { headers });
         const ticket = tickets.at(-1)!;
+        // A ticket that already fits, with or without the optional hint, must remain byte-identical.
+        const base = fixed.replace('surface=', 'surface=' + encodeURIComponent(params.get('surface')!));
+        if (base.length <= 1024) {
+          assert.equal(ticket.targetPath, length <= 1024 ? base + suffix : base);
+        }
         const target = new URL(ticket.targetPath, origin);
         assert.equal(target.pathname, billingReturn ? '/dashboard' : '/pricing');
         assert.equal(target.searchParams.get('billing'), billingReturn ? 'plan' : null);
@@ -169,7 +174,13 @@ export function registerPricingTicketTests(makeFixture: (billingReturn: boolean)
       };
       const locale = billingReturn ? null : 'ja';
       assert.deepEqual(await send(1024), { status: 302, length: 1024, entry, locale });
-      assert.deepEqual(await send(1025), { status: 302, length: 979, entry: null, locale });
+      if (billingReturn) {
+        assert.deepEqual(await send(1025), { status: 302, length: 979, entry: null, locale });
+      } else {
+        assert.deepEqual(await send(1025), { status: 302, length: 1012, entry, locale: null });
+        assert.deepEqual(await send(1037), { status: 302, length: 1024, entry, locale: null });
+        assert.deepEqual(await send(1038), { status: 302, length: 992, entry: null, locale });
+      }
       assert.deepEqual(await send(1070), { status: 302, length: 1024, entry: null, locale });
       if (!billingReturn) {
         assert.deepEqual(await send(1071), { status: 302, length: 1012, entry: null, locale: null });

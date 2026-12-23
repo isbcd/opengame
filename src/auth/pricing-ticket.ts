@@ -27,11 +27,15 @@ export function normalizePricingTicket(target: URL, product: ProductId): void {
   const localized = prefix && prefix !== '/zh/pricing';
   if (localized) {
     target.pathname = '/pricing' + target.pathname.slice(prefix.length);
+    // Preserve the existing ticket when omitting the language hint alone is sufficient.
+    const fitsWithoutHint = fitsTicket(target);
     target.searchParams.set('od_locale', prefix.split('/')[1]!);
+    if (fitsWithoutHint && !fitsTicket(target)) target.searchParams.delete('od_locale');
   }
   if (fitsTicket(target)) return;
 
-  // OpenGame Pricing and Dashboard can recover the same UUID from od_entry_id.
+  // Only shorten a ticket that would otherwise fail. Without a matching attribution
+  // cookie, the receiver may use the product-prefixed ID instead of the raw UUID.
   const params = target.searchParams;
   const entry = params.get('entry_id');
   const attributed = params.get('od_entry_id');
