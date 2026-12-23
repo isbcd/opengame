@@ -1176,9 +1176,11 @@ export function ConversationStream({
   const pendingApprovals = chat?.approvals ?? [];
   const hasPendingApproval = pendingApprovals.length > 0;
   useImperativeHandle(catalogComposerRef, () => (conversationId, prompt) => {
-    if (chat?.id !== conversationId || loading || hasPendingApproval) return;
+    const activeId = chat?.id ?? null;
+    const requestedId = conversationId || null;
+    if (activeId !== requestedId || loading || hasPendingApproval) return;
     focusModeComposer();
-    composerRef.current?.appendPrompt(prompt);
+    if (prompt) composerRef.current?.appendPrompt(prompt);
   }, [chat?.id, loading, hasPendingApproval, focusModeComposer]);
   const approvalKey = pendingApprovals.map(item => item.id).join(',');
   const busy = chat?.state === 'running' || chat?.state === 'waiting';

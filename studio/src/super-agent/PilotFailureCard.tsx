@@ -73,12 +73,14 @@ export function hasBalanceRecovered(
 export function PilotFailureCard({
   failure,
   message,
+  studioId,
   onChooseModel,
   onResume,
   resumeDisabled,
 }: {
   failure: SuperAgentPilotFailure;
   message?: string;
+  studioId?: 'game' | 'motion' | 'design' | 'super_agent';
   onChooseModel?: () => void;
   onResume?: () => void | boolean | Promise<unknown>;
   resumeDisabled?: boolean;
@@ -87,7 +89,7 @@ export function PilotFailureCard({
   const chrome = useOptionalWorkspaceChrome();
   const cloudWeb = useCloudWebMode();
   const routeCtx = useV2RouteContext({ page: 'chat' });
-  const resolvedStudio = routeCtx.studio !== 'none' ? routeCtx.studio : 'game';
+  const resolvedStudio = studioId ?? (routeCtx.studio !== 'none' ? routeCtx.studio : 'super_agent');
   const topUp = failure.guidance === 'top_up';
   const { account, refresh } = useAccountSummary({ eager: topUp });
   const storedHostedAccount = getHostedSubscriptionAccount();

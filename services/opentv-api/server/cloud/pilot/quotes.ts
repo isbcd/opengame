@@ -352,6 +352,7 @@ export function buildQuoteDisplayMetadata(
 export function selectQuotedNodes<T extends { id: string; data: Record<string, unknown> }>(
   nodes: readonly T[],
   nodeScope?: string,
+  renderableEditorIds?: ReadonlySet<string>,
 ): T[] {
   const scopedIds = parseQuoteNodeScope(nodeScope);
   if (scopedIds) {
@@ -376,7 +377,7 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
       const found = byId.get(requestedId);
       if (!found) {
         missingNodeIds.push(requestedId);
-      } else if (!hasPricedModel(found)) {
+      } else if (!hasPricedModel(found) && !renderableEditorIds?.has(requestedId)) {
         unpricedNodeIds.push(requestedId);
       }
     }
@@ -523,20 +524,56 @@ async function price(
   const renderableEditorIds = new Set(
     fullGraph.nodes.filter((n) => isRenderableEditorNode(fullGraph, n)).map((n) => n.id),
   );
-  const isSingleEditorTarget =
-    typeof input.nodeId === 'string' && !input.nodeIds && renderableEditorIds.has(input.nodeId);
-  const batchSelection = isSingleEditorTarget
-    ? {
-        nodeScope: input.nodeId,
-        selected: nodes.filter((n) => n.id === input.nodeId),
-        skippedNonBillableIds: [] as string[],
-      }
+  const allPricedIds = new Set(nodes.filter(hasPricedModel).map((n) => n.id));
+  const hasConflictingScope =
+    input.nodeId !== undefined &&
+    input.nodeIds !== undefined &&
+    !(input.nodeIds.length === 1 && input.nodeIds[0] === input.nodeId);
+  const requestedIds =
+    input.nodeIds !== undefined
+      ? input.nodeIds
+      : input.nodeId !== undefined
+        ? [input.nodeId]
+        : undefined;
+  const isFullCanvasEditorsOnly =
+    !requestedIds &&
+    allPricedIds.size === 0 &&
+    renderableEditorIds.size > 0 &&
+    renderableEditorIds.size <= TV_QUOTE_MAX_NODES;
+  const isExplicitEditorsOnly =
+    !hasConflictingScope &&
+    requestedIds !== undefined &&
+    requestedIds.length > 0 &&
+    requestedIds.length <= TV_QUOTE_MAX_NODES &&
+    requestedIds.every((requestedId) => renderableEditorIds.has(requestedId));
+  const isEditorOnlyBatch = isFullCanvasEditorsOnly || isExplicitEditorsOnly;
+
+  const batchSelection = isEditorOnlyBatch
+    ? (() => {
+        const allRunnableScopeIds = new Set([...allPricedIds, ...renderableEditorIds]);
+        const editorScope = isFullCanvasEditorsOnly
+          ? undefined
+          : canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allRunnableScopeIds);
+        const editorSelected = editorScope
+          ? selectQuotedNodes(nodes, editorScope, renderableEditorIds)
+          : nodes.filter((n) => renderableEditorIds.has(n.id));
+        if (!editorScope && new Set(editorSelected.map((n) => n.id)).size !== editorSelected.length) {
+          throw new Denied(400, 'INVALID_BATCH', {
+            detail: 'INVALID_BATCH: Duplicate node IDs found in canvas batch.',
+          });
+        }
+        return {
+          nodeScope: editorScope,
+          selected: editorSelected,
+          skippedNonBillableIds: [] as string[],
+        };
+      })()
     : resolveQuoteBatchSelection(nodes, { nodeId: input.nodeId, nodeIds: input.nodeIds });
   const nodeScope = batchSelection.nodeScope;
   const rawSelected = batchSelection.selected;
   const skippedNonBillableIds = batchSelection.skippedNonBillableIds;
   const needsLegacyResolution =
-    !isSingleEditorTarget &&
+    !isEditorOnlyBatch &&
     rawSelected.some(
       (item) => typeof item.data?.model === 'string' && resolveKnownLegacyTemplateModelSlug(item.data.model) !== undefined,
     );
@@ -553,7 +590,7 @@ async function price(
   if (needsLegacyResolution) {
     await loadLiveCatalog();
   }
-  const selected = needsLegacyResolution
+  const pricedSelected = needsLegacyResolution
     ? rawSelected.map((item) => {
         if (typeof item.data?.model !== 'string') return item;
         const mapped = resolveKnownLegacyTemplateModelSlug(item.data.model, liveCatalog);
@@ -586,12 +623,12 @@ async function price(
     }
     return parts.length > 0 ? parts.join('\n') : undefined;
   };
-  const pricing = isSingleEditorTarget
+  const pricing = isEditorOnlyBatch
     ? {
-        costs: new Map<string, bigint>(selected.map((item) => [item.id, 0n])),
+        costs: new Map<string, bigint>(pricedSelected.map((item) => [item.id, 0n])),
         baseline: 0n,
       }
-    : await priceNodesWithDedup(selected, {
+    : await priceNodesWithDedup(pricedSelected, {
         getCacheKey: (item) => {
           const upstreamText = resolveAudioEstimateText(item);
           const payload = {
@@ -666,7 +703,7 @@ async function price(
   );
   const signature = signQuoteCard(secret, actor, inputFingerprint, costs);
   const scopedIds = parseQuoteNodeScope(nodeScope);
-  const displayMeta = buildQuoteDisplayMetadata(nodes, selected);
+  const displayMeta = buildQuoteDisplayMetadata(nodes, pricedSelected);
   const card = {
     quoteId: inputFingerprint + signature,
     inputFingerprint,
