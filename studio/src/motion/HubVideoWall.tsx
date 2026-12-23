@@ -78,7 +78,7 @@ export function HubVideoWall({ hubId, signedIn, videos, title, query = '' }: { h
   const shown = useMemo(() => {
     const byCategory = videos.filter(video => filter === 'all' || video.category === filter);
     const trimmed = query.trim();
-    if (!trimmed) return [...byCategory].sort((a, b) => b.views - a.views);
+    if (!trimmed) return byCategory;
     return rankSearchResults(byCategory, trimmed, video => ({
       id: video.id,
       title: t(video.title),

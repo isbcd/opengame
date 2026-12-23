@@ -77,6 +77,36 @@ const ROWS: readonly HwRow[] = [
     "Ultra-photorealistic cinematic fantasy, one continuous vertical shot sequence, IMAX-scale, Unreal Engine 5 quality, natural motion blur.\n\nTHE DRAGON: one colossal ancient Frostfire Titan dragon. Massive muscular chest, broad shoulders, thick arched neck, two powerful forelegs, two heavy hindlegs, two enormous wings, one long thick tail ending in a broad horizontal crystalline ice fluke like a whale's tail. About 80% of the body is covered in jagged white-blue glacial ice armor with translucent crystalline spikes along the head, neck, shoulders, wing edges and tail. Beneath the ice is black volcanic basalt skin with thin glowing amber-orange magma cracks, strongest on the chest, neck and wing membranes. Wings have dark volcanic membranes with glowing orange veins and frosted icicle edges. Head has a crown of swept-back ice horns, a long predatory muzzle with icy fangs, and glowing amber-orange eyes. Exactly one head, four legs, two wings, one tail. Same design in every moment.\n\n0-5s: Low angle. The dragon stands proudly on the snowy black-rock summit of a jagged mountain above a vast frozen ocean, chest raised, head high, wings half open, claws gripping the rock, ice tail fluke curled behind him. Dark storm clouds drift, distant peaks in mist, a low sun on the horizon.\n\n5-10s: He crouches, compresses his hindlegs and launches straight up in an explosive vertical leap. Rocks break away from the summit. Camera tilts up from below, showing the strain of his chest and hindquarters as he rockets skyward.\n\n10-14s: He spreads both wings to full span and performs exactly ONE colossal downstroke. The membranes flex under pressure, the blast pushes clouds and mist away, and he surges much higher. Wings then stay extended as he glides upward on momentum. No repeated flapping.\n\n14-19s: At the peak of the climb he slows, pitches his head down, and rotates into a perfectly vertical headfirst dive. Wings fold tight against his body, legs tuck in, tail straight behind. Camera follows from above as he plunges like a spear toward the frozen ocean far below, accelerating, the ice surface rushing closer. He does not pull up.\n\n19-23s: He strikes the ice HEADFIRST at tremendous speed. The ice explodes in a circular fracture, massive slabs launch upward, a huge column of water and shattered ice crystals erupts into the air with sparkling spray in the sunset light. His whole body drives through the hole. He is completely unharmed.\n\n23-30s: Seamless underwater tracking shot in dark blue water with falling ice chunks and a cloud of bubbles. Wings stay folded tight against his body, legs tucked, fully streamlined. His spine undulates and the broad ice fluke beats up and down like a dolphin, propelling him fast and deep. Streams of heated vapor bubbles trail from the glowing orange magma cracks, the orange glow vivid against the cold blue. No flames underwater.\n\nSound: wind and storm, rock cracking, a single thunderous wingbeat, rushing air, a massive ice-shattering impact, then muffled deep underwater rumble and bubbles. No music, no dialogue.\n\nNo extra limbs, no extra heads or wings, no morphing, no fire breath, no cartoon look, no plastic textures, no text, no logos."
   ],
   [
+    "hw-v113",
+    "Young Man Reading on Floating Cloud",
+    1,
+    "local:hw-v113",
+    "o:sora/videos/man-on-the-cloud.mp4",
+    1.7778,
+    20.0,
+    "A young man at his 20s is sitting on a piece of cloud in the sky, reading a book."
+  ],
+  [
+    "hw-v106",
+    "Star Train & Floating Snow Station",
+    1,
+    "c:user_3FcUiNxEkqc8sepvTcXEKrgPT4n/hf_20261119_123522_18372552-8648-4f68-b6e2-28e173f84f4b_thumbnail.webp",
+    "d:user_3FcUiNxEkqc8sepvTcXEKrgPT4n/hf_20261119_123522_18372552-8648-4f68-b6e2-28e173f84f4b.mp4",
+    1.7778,
+    30.0,
+    "Opening frame: the young man and the woman holding hands by the carriage window, warm light ahead. Shot 1 (0-6s): exterior, the sleek dark modern train with plain black carriages descends from the starry sky toward a vast sea of clouds at dawn; far below, a lonely illuminated sky platform floats above the clouds, exactly like image reference 3, covered in fresh snow. Shot 2 (6-12s): wide shot, the train glides onto the snowy floating platform and slows to a stop with a soft cloud of steam, the platform lamps glowing amber against the pale blue dawn, snow falling gently. Shot 3 (12-18s): inside the carriage, the young man with messy black hair, olive canvas jacket and leather backpack (image reference 1) looks out the frosted window and recognizes the station where his journey began, wonder and quiet emotion on his face. Shot 4 (18-24s): the woman with the silver-gray bob and wine-red trench coat (image reference 2) stands up beside him and looks at the platform with deep nostalgia, as if she has seen it many times before; she clutches her antique silver pocket watch to her chest. Shot 5 (24-30s): the carriage door slides open, cold air and snowflakes drift inside; both of them stand at the open doorway side by side, looking out at the empty snowy platform lit by the first golden rays of sunrise breaking over the clouds. Gentle emotional cinematic music with piano and swelling strings, soft wind and snow ambience, no dialogue, anamorphic film look, consistent faces and costumes."
+  ],
+  [
+    "hw-v125",
+    "First-Person Tactile Hand ASMR",
+    4,
+    "local:hw-v125",
+    "b:obj/eden-cn/lapzild-tss/ljhwZthlaukjlkulzlp/user-upload/4uec3mljdqggc.mp4",
+    1.7778,
+    8.1,
+    "Immersive first-person hand ASMR video. Close-up shot, under warm, soft lighting. A pair of slender hands gently triggers different objects in sequence: the light scratching of frosted glass, rubbing of plush fabric, gentle tapping on an acrylic board, light pinching of bubble wrap, and lightly running fingers across a wooden comb's teeth. Finger movements are slow and gentle. Pure, natural trigger sounds with no background music; the visual atmosphere is relaxing and healing."
+  ],
+  [
     "hw-v097",
     "Arctic Frozen Lake Black-Hole Eclipse",
     0,
@@ -87,14 +117,44 @@ const ROWS: readonly HwRow[] = [
     "epic sci-fi — Nolan/Villeneuve hybrid\nSCENE SETUP: Frozen Arctic lake, golden hour dying into blue dusk. Practical location. Alien formations added in post — but all lighting on set designed to match the alien light source from above.\nSHOT 1 — DRONE EPIC RISE: Drone starts 1 meter above the ice, facing the scientist's back. Rises to 400m revealing the full frozen landscape — then the alien rings become visible in the sky, massive, silent, spinning.\nSHOT 2 — GROUND LEVEL TRACK: Camera on a sled rig sliding across the black ice toward the scientist. 35mm wide angle. Ice cracks and reflections fill the foreground. Her wool coat in sharp focus, alien light reflected in the ice beneath her feet.\nSHOT 3 — SLOW PUSH PROFILE: Camera on the scientist's left side, 50mm, slow push in. Her breath fogs the air in pulses. Wind moves single strands of frozen hair. Eyes fixed upward.\nSHOT 4 — REVERSE DRONE: Drone rises from behind the alien formation looking DOWN at the lake — the scientist a tiny figure, the ice below showing the alien rings reflected perfectly.\nLIGHTING: 6 x 40K SkyPanel arrays on cranes surrounding the lake, all aimed upward into fog machines to simulate alien light scatter from above. The ice naturally bounces this light. One 10K warm fresnel at 5° horizon angle creating a dying sunset rim on the scientist. All alien-source lights: 5600K pure white with violet gel.\nCAMERA: IMAX certified. 15-perf 70mm film look. Slow motion 120fps for snowflake sequences. LUT: deep navy sky, electric white, cold violet. Zero warmth except on the scientist's face."
   ],
   [
-    "hw-v044",
-    "Crimson Dress Running Into Tornado",
-    0,
-    "c:user_3JFqEqbrpqYoeiEdPRoTRUXa4sN/hf_20261126_042350_69ba6c2e-6bc0-4e20-996b-93a490948f0b_thumbnail.webp",
-    "d:user_3JFqEqbrpqYoeiEdPRoTRUXa4sN/hf_20261126_042350_69ba6c2e-6bc0-4e20-996b-93a490948f0b.mp4",
+    "hw-v047",
+    "Forest-Green Studio & Bengal Tiger",
+    3,
+    "c:user_3MQCQPTdlDeMFctPloQzpWDMLAP/hf_20261201_093201_f3f5cf08-38b4-4f94-932a-360d28266511_thumbnail.webp",
+    "d:user_3MQCQPTdlDeMFctPloQzpWDMLAP/hf_20261201_093201_f3f5cf08-38b4-4f94-932a-360d28266511.mp4",
     1.7778,
-    11.3,
-    "One continuous 10-second cinematic shot, extreme photorealism, high-definition atmospheric detail. The woman runs barefoot directly toward the colossal tornado, gathering her crimson dress in both hands. The camera accelerates behind her at ground level, tracking her footsteps through violently bending grass before sweeping into a fluid lateral tracking shot. Her hair whips chaotically, individual strands responding naturally to turbulent wind. Heavy crimson fabric twists, ripples and snaps with realistic weight and inertia. The tornado rotates violently with irregular layers of condensation, airborne soil, dust and debris. Lightning briefly illuminates the enormous storm from within. The camera gradually arcs around her into a frontal three-quarter perspective while maintaining her forward movement. She releases her dress, opens her arms and looks upward with an expression of profound liberation. Her feet gradually lose contact with the ground as the wind lifts her. The camera spirals upward alongside her, pulling back to reveal her fragile silhouette against the overwhelming magnitude of the tornado. Physically believable environmental motion, realistic wind dynamics, atmospheric parallax, sharp fabric textures, natural anatomy, IMAX cinematic realism, dramatic exposure changes, no CGI appearance, no artificial particles, no slow-motion throughout, no cuts, no music. Immersive thunder, violent wind and rustling fabric."
+    5.0,
+    "Continues seamlessly from the last frame, same forest-green studio, same hard key light from the left. The woman stops and stands still, the Bengal tiger sits down at her side. The camera pushes in slowly toward her until the red floral brocade of the coat fills the frame, the woven pink peonies catching the raking light, then tilts down to the tiger's face as it stares straight into the lens with amber-gold eyes. Ends holding on the stare. Sound: continuing low sub-bass hum, one low chuffing growl at the end. No music, no voice, no text."
+  ],
+  [
+    "hw-v111",
+    "Frozen Methane Sea & Awakening Monolith",
+    0,
+    "c:user_3MU0UMxYMZSA2UOTbjGzmoZpDAj/hf_20261123_181258_16d7549b-793a-4a9b-a952-5ec5bd6a59e6_thumbnail.webp",
+    "d:user_3MU0UMxYMZSA2UOTbjGzmoZpDAj/hf_20261123_181258_16d7549b-793a-4a9b-a952-5ec5bd6a59e6.mp4",
+    2.3319,
+    15.0,
+    "A survey hauler races across a frozen methane sea as a kilometre-tall alien monolith wakes above it.\n\nThe place is a moon of a banded gas giant: a black ice sheet crazed with blue fracture lines, knee-high ground fog of cryo-vapour sliding right to left, and a horizon owned by a single leaning arc of obsidian 800 metres tall, its surface pitted and rimed. Banded ochre and slate sky fills the top half of frame; low raking dawn light enters from screen right.\n\nThe only crew is one pilot, visible only as a silhouette inside the hauler's bubble cockpit, amber visor down, collar zipped to the chin, both hands on a worn yoke. The hauler is a wedge of scuffed white composite on four turbine pods, its cargo rack strapped with sensor drums.\n\n0.0–4.0s · EWS, one metre over the ice, drone tracking right to left at 14 m/s. First frame: the hauler small at five percent of frame, dragging a hard white plume of frost, the monolith a black slab against the banded sky. Turbine wash flings ice grit into the lens.\n\nHard cut.\n\n4.0–8.5s · MS, gimbal running alongside the front quarter at roof height. Amber cockpit glow pulses on the frozen crust; behind the ship, veins of light ignite across the monolith's surface in a spreading wave, each seam snapping alight and throwing its reflection across the ice beneath the hull.\n\nHard cut.\n\n8.5–12.0s · WS from ice level, camera 20 cm off the ground. A seam along the monolith's spine opens and a pillar of white light punches straight up into the sky; the pressure wave lifts a wall of ice shards that tumble and spin past the lens. The hauler banks hard right, nose lifting.\n\nHard cut.\n\n12.0–15.0s · EWS, crane rising from ice level to 30 m over three seconds. The hauler clears a widening black chasm as the shelf behind it breaks into slabs and drops away; the beam widens overhead, halation blooming across the upper frame; outgoing frame holds the fractured plain and the leaning monolith.\n\nCamera: 21:9 anamorphic, 32mm anamorphic primary lens, 24fps with 180-degree shutter, camera always below the horizon line, one anamorphic flare streak dragged from the beam.\n\nPalette slate, cryo-cyan and amber; contrast pushed high with blacks crushed; the key light is the beam itself, cold and enormous, against warm amber practicals inside the cockpit; heavy halation around the light pillar.\n\nAudio: wind screaming over ice, turbine whine, ice cracking in gunshot reports, a sub-bass pressure swell as the monolith wakes, one distant low brass note rising under the final shot, no dialogue.\n\nCount of visible people: one. Count of monoliths: one. Count of hard cuts: three. Count of on-screen text: zero."
+  ],
+  [
+    "hw-v032",
+    "90s Cel Anime Flames in Eyes",
+    0,
+    "c:user_2zP3dg3BGPslVk9HYwev7Jyqb2b/hf_20261112_143941_f7498128-d977-4f41-b925-88dab912ba37_thumbnail.webp",
+    "d:user_2zP3dg3BGPslVk9HYwev7Jyqb2b/hf_20261112_143941_f7498128-d977-4f41-b925-88dab912ba37.mp4",
+    1.3529,
+    5.0,
+    "[Using image_HGPTAh.png as start frame] A 5-second 1990s dark fantasy adult animated series shot, maintaining the exact gritty 2D cel animation style, thick jagged black ink outlines, comic crosshatching, and VHS rip grain of the reference image. The sorrowful woman's face remains still in tragic shock, her glistening tear-filled eyes trembling slightly without blinking. Inside her glossy dark irises, the reflected crimson and orange flames flicker, dance, and roar upward dynamically. Stylized 2D tongues of red-orange firelight and glowing embers lick and shimmer across the bottom edge of the frame, casting rhythmic, flickering warm firelight reflections across her crimson skin, lower eyelids, and nose bridge. The thin stray strand of dark hair crossing diagonally over her face sways gently in the hot wind, while the pale-teal moonlight rim highlight shimmers faintly along the upper hair edges. Traditional 2D hand-drawn cel animation physics (stepped 12fps motion on twos) for the fire and hair movement, ultra-slow micro-zoom toward the eyes, authentic 1997 HBO Spawn and MTV The Maxx broadcast texture, constant organic 16mm film grain and VHS scanlines --duration 5"
+  ],
+  [
+    "hw-v069",
+    "Koi Pond Bo-Staff Martial Arts",
+    1,
+    "local:hw-v069",
+    "a:$web/nf2/blog-final2/audio/20250929_0337_New%20Video_simple_compose_01k6ags3ztfg8a2xme8kbghq3h%20%281%29.mp4",
+    1.75,
+    10.1,
+    "Martial artist doing a bo-staff kata waist-deep in a koi pond"
   ],
   [
     "hw-v096",
@@ -117,16 +177,6 @@ const ROWS: readonly HwRow[] = [
     "Waves crash against slabs, splashes, and at some point everything freezes and stops. A cold wind begins to blow and snow falls."
   ],
   [
-    "hw-v071",
-    "Stormy Ocean Tall Ship & God-Rays",
-    1,
-    "c:user_37cmn49iC7SAsX3JA164DEqwayi/hf_20260217_134825_466d7d15-ae71-4ef5-b02b-a0aa522ac87d_thumbnail.webp",
-    "d:user_37cmn49iC7SAsX3JA164DEqwayi/hf_20260217_134825_466d7d15-ae71-4ef5-b02b-a0aa522ac87d.mp4",
-    1.7877,
-    5.0,
-    "Massive waves rolling and crashing (realistic ocean dynamics), camera crane up movement revealing more sky (slow 20-degree upward tilt over 10 seconds), lightning strikes illuminating scene at 3-second and 7-second marks, rain streaks moving diagonally across frame, distant ship bobbing violently, spray and foam flying, dramatic stormy motion, realistic water physics, cinematic smooth movement"
-  ],
-  [
     "hw-v060",
     "Deep-Ocean Diver & Abyssal Eye",
     0,
@@ -137,14 +187,124 @@ const ROWS: readonly HwRow[] = [
     "Ultra-photorealistic cinematic deep-ocean footage, vertical, filmed handheld by another diver with a very subtle natural camera shake and drift. Keep the exact scene, framing and look of the starting image. Overall pacing is slow, heavy and deliberate, no sudden movements. At the top of the frame, faint sunlight from the distant surface gently shimmers and ripples, like light filtered through waves overhead. Fine particles and marine snow at the bottom of the frame slowly rise and drift. The lone scuba diver hovers in place, slowly finning to hold position, streams of fine, realistic bubbles rising from the regulator. He slowly sweeps his torch beam from left to right across the colossal creature, his head following the light as he examines it. The massive abyssal creature glides past very slowly, barely moving relative to its immense size, its fins and body undulating gently. Its bioluminescent photophores flicker in quick contrast to the slow scene, rapidly pulsing on and off, brightening and dimming several times. Its huge glowing eye swivels independently like a chameleon's, slowly rolling downward to look at the diver. In the key moment, the torch beam lands directly on the eye just as the eye locks onto the diver, and the pupil visibly contracts in reaction to the light. Photorealistic textures, realistic water physics and light scattering, film grain, moody cinematic colour grade. Audio: muffled deep-water ambience, diver's slow breathing and bubbles, a low ominous rumble from the creature."
   ],
   [
-    "hw-v047",
-    "Forest-Green Studio & Bengal Tiger",
-    3,
-    "c:user_3MQCQPTdlDeMFctPloQzpWDMLAP/hf_20261201_093201_f3f5cf08-38b4-4f94-932a-360d28266511_thumbnail.webp",
-    "d:user_3MQCQPTdlDeMFctPloQzpWDMLAP/hf_20261201_093201_f3f5cf08-38b4-4f94-932a-360d28266511.mp4",
+    "hw-v075",
+    "Apocalyptic Supercell Over Metropolis",
+    0,
+    "c:user_38vEk772GOcSRa1hyRO0GjrhJgp/hf_20260213_053838_938e6337-054d-4f9a-a222-cacbf3405853_thumbnail.webp",
+    "d:user_38vEk772GOcSRa1hyRO0GjrhJgp/hf_20260213_053838_938e6337-054d-4f9a-a222-cacbf3405853.mp4",
     1.7778,
+    6.0,
+    "dark apocalyptic storm clouds forming above destroyed city skyline, lightning flashing inside clouds, heavy rain, cinematic high contrast lighting, ultra realistic atmosphere"
+  ],
+  [
+    "hw-v017",
+    "Sunglasses Meteor Reflection Fly-Through",
+    0,
+    "c:user_37nx0HzFGrQZBev2kh8bmyau6hz/hf_20260208_042259_af628d67-3107-4590-a982-e60ccf9f2745_thumbnail.webp",
+    "d:user_37nx0HzFGrQZBev2kh8bmyau6hz/hf_20260208_042259_af628d67-3107-4590-a982-e60ccf9f2745.mp4",
+    2.3632,
     5.0,
-    "Continues seamlessly from the last frame, same forest-green studio, same hard key light from the left. The woman stops and stands still, the Bengal tiger sits down at her side. The camera pushes in slowly toward her until the red floral brocade of the coat fills the frame, the woven pink peonies catching the raking light, then tilts down to the tiger's face as it stares straight into the lens with amber-gold eyes. Ends holding on the stare. Sound: continuing low sub-bass hum, one low chuffing growl at the end. No music, no voice, no text."
+    "Ultra-realistic live-action cinematic video shot starting on a close-up of a man, camera pushing forward toward his sunglasses, reflections in the lenses already showing fiery meteors racing through the sky and exploding mid-air, no static reflection. The camera continues a smooth, uninterrupted dolly straight into the glasses without changing angle or direction, no portal effect, no cut, the reflection seamlessly becomes reality. As the camera passes through the glass, the exact same forward trajectory and framing are preserved and we are now fully inside the sky, flying directly toward the incoming meteors. Hard, aggressive handheld motion begins immediately after the transition, dynamic shake with realistic inertia while maintaining a consistent forward vector. Flaming meteors roar past the camera, some narrowly missing the lens, others exploding with shockwaves and debris, all motion physically plausible with strong motion blur and scale. Cinematic lighting from burning meteor trails illuminates clouds and atmosphere, deep contrast, high dynamic range, volumetric smoke and fire. Natural lens behavior with subtle distortion, flares, rolling highlights, filmic color grading, ARRI Alexa look, grounded realism, no CGI feel, no stylization, one continuous shot, intense cinematic spectacle."
+  ],
+  [
+    "hw-v040",
+    "Translucent Candy Keyboard ASMR",
+    4,
+    "local:hw-v040",
+    "g:gdm-deepmind-com-prod-public/media/media/veo__veo-3__keyboard.mp4",
+    1.7778,
+    8.0,
+    "A keyboard whose keys are made of different types of candy. Typing makes sweet, crunchy sounds. Audio: Crunchy, sugary typing sounds, delighted giggles."
+  ],
+  [
+    "hw-v129",
+    "Robotic Welding Arms Car Factory",
+    4,
+    "c:user_3JDZ68hDvjPEG7rYJnPCY2rsx71/hf_20261006_122513_321d7889-00eb-4162-b780-7ae4545a39f3_thumbnail.webp",
+    "d:user_3JDZ68hDvjPEG7rYJnPCY2rsx71/hf_20261006_122513_321d7889-00eb-4162-b780-7ae4545a39f3.mp4",
+    0.5625,
+    5.0,
+    "Large automated car factory with rows of orange robotic arms welding car bodies, sparks flying, rhythmic motion, slow tracking shot, cinematic, cold white and steel gray, subtle film grain, no people, realistic."
+  ],
+  [
+    "hw-v101",
+    "IMAX Astronaut EVA Over Earth Clouds",
+    0,
+    "c:user_33nCGcw1THRR5NAMQ0OmrhquPS2/hf_20260916_213430_c47e9725-8b10-4a2f-a211-469a15180122_thumbnail.webp",
+    "d:user_33nCGcw1THRR5NAMQ0OmrhquPS2/hf_20260916_213430_c47e9725-8b10-4a2f-a211-469a15180122.mp4",
+    0.7494,
+    15.0,
+    "Cinematic 12K masterpiece, IMAX hyper-realistic documentary style, 15 seconds long video. Breathtaking high-angle master shot of an astronaut in a detailed white spacesuit on a robotic arm outside the space station. Over the course of 15 seconds, the planet Earth below smoothly rotates from the bright sunlit day side into the deep shadow of the night side. A beautiful, glowing orange and blue atmospheric terminator line sweeps across the planet's surface. As the darkness engulfs the continents, thousands of intricate, golden city light networks gradually spark to life and glitter through the photorealistic translucent cloud layers. The harsh sunlight on the astronaut’s suit subtly shifts into soft, deep blue earthshine reflections. The camera executes a majestic, slow floating pan, capturing the jaw-dropping contrast between day and night. Crisp shadow transitions, cinematic space-documentary color grading, flawless 60fps orbit physics. Motion Intensity : Medium. Camera Movement: Leave the camera in Dolly Side Free Float mode"
+  ],
+  [
+    "hw-v094",
+    "Alpine Blizzard Explorers",
+    4,
+    "local:hw-v094",
+    "a:$web/nf2/blog-final2/audio/20250917_1550_Two%20mountain%20explorers%20in%20bright%20technical%20shells%2C%20ice%20crusted%20faces%2C%20eyes%20narrowed%20with%20urgency%20sho_simple_compose_01k5cxxqm3f3as63704h22e6vp%20%281%29.mp4",
+    1.7778,
+    5.1,
+    "Two mountain explorers in bright technical shells, ice crusted faces, eyes narrowed with urgency shout in the snow, one at a time"
+  ],
+  [
+    "hw-v010",
+    "Sizzling Flame Wok Macro",
+    4,
+    "local:hw-v010",
+    "g:gdm-deepmind-com-prod-public/media/media/veo__veo-3__wok.mp4",
+    1.7778,
+    8.0,
+    "A handheld shot follows a wok as it’s expertly flicked, sending vibrant, sizzling vegetables tumbling over themselves in a flash of motion and steam. Audio: a metallic clank and a sharp whoosh."
+  ],
+  [
+    "hw-v023",
+    "Twin-Sun Desert Planet Train Station",
+    1,
+    "c:user_3FcUiNxEkqc8sepvTcXEKrgPT4n/hf_20261119_100522_6ba1470b-b34c-4388-a554-9e33def7fbf6_thumbnail.webp",
+    "d:user_3FcUiNxEkqc8sepvTcXEKrgPT4n/hf_20261119_100522_6ba1470b-b34c-4388-a554-9e33def7fbf6.mp4",
+    1.7778,
+    30.0,
+    "Opening frame: close-up of the young man inside the warm train carriage. Shot 1 (0-6s): exterior wide shot, the sleek dark train descends through thin amber clouds toward a vast desert planet under two setting suns, a lonely station of rusted iron and cracked glass domes standing on a mesa. Shot 2 (6-12s): the train glides into the station with a long hiss of steam, dust swirling across empty platforms, a flickering old station sign with unreadable glyphs. Shot 3 (12-18s): the carriage door opens; the young man with messy black hair, olive canvas jacket and leather backpack (image reference 1) steps down onto the dusty platform, shielding his eyes from the golden light, wind tugging at his scarf. Shot 4 (18-24s): the woman with the silver-gray bob and wine-red trench coat (image reference 2) follows and stands beside him, she checks her antique silver pocket watch and glances at the departing time, her coat fluttering in the warm wind. Shot 5 (24-30s): slow wide crane shot rising over the two small figures walking side by side along the long empty platform toward the glass-domed town beyond, long shadows cast by the twin suns, the train waiting behind them. Gentle cinematic music continues with warm acoustic guitar joining piano and strings, wind ambience, no dialogue, anamorphic film look, consistent faces and costumes."
+  ],
+  [
+    "hw-v087",
+    "Moonlit Blue Butterflies & White Rabbit",
+    3,
+    "c:user_3JFqEqbrpqYoeiEdPRoTRUXa4sN/hf_20261114_004545_b29f61a0-ae0a-4219-a544-e3efaef040b2_thumbnail.webp",
+    "d:user_3JFqEqbrpqYoeiEdPRoTRUXa4sN/hf_20261114_004545_b29f61a0-ae0a-4219-a544-e3efaef040b2.mp4",
+    1.7778,
+    6.0,
+    "A continuous 6-second cinematic shot. The woman slowly tilts her head farther backward, her eyes closed, breathing softly. The blue butterflies resting on her face gently flutter their wings. Several butterflies lift off and spiral upward, while others fly naturally around her. Her wet hair shifts subtly, delicate ripples spread across the dark water, and the white daisies sway gently. The white rabbit remains still in the background.\n\nThe camera performs a very slow, smooth push-in toward her face. Dreamlike, haunting, ethereal atmosphere. Realistic organic motion, delicate blue moonlight, natural film grain, cinematic photorealism.\n\nPreserve the exact original image, composition, anatomy, lighting, and textures. No CGI, no morphing, no exaggerated movements, no cuts, no music."
+  ],
+  [
+    "hw-v110",
+    "Colossal Canyon Creature Drone Pullback",
+    0,
+    "c:user_3BLmG3tyLHDGrlAIKvlSb4JvAAq/hf_20261125_141513_79d9ebda-98aa-4e24-b473-7944d041fa90_thumbnail.webp",
+    "d:user_3BLmG3tyLHDGrlAIKvlSb4JvAAq/hf_20261125_141513_79d9ebda-98aa-4e24-b473-7944d041fa90.mp4",
+    0.5625,
+    12.2,
+    "Real documentary drone footage, one continuous take, no cuts. The drone drifts very slowly backward and slightly upward in a straight line, smooth and stable, keeping the whole creature, the cliff edge and the tiny lone person standing on the cliff in frame for the entire shot. No orbit, no rotation, no zoom, no sudden moves. The colossal pale creature draped over the cliff is enormous, heavy and almost still: its head stays in the same position and does not turn; only a very slow, deep breathing rise and fall of its back, like a sleeping animal. Its long fabric-like tendrils hang down the cliff and sway slightly and slowly in the wind, with real weight and inertia, loose ends fluttering. Fine sand and dust stream continuously off the tendrils and drift down into the canyon, carried sideways by the wind. Far below, the river flows naturally, light glinting on the water. Heat haze shimmers over the distant plateau. Sound: constant strong desert wind gusting and howling through the canyon, sand hissing, faint distant rushing river echoing from below, occasional small pebbles falling off the cliff, a very deep slow low-frequency breath. No music, no speech, no text."
+  ],
+  [
+    "hw-v044",
+    "Crimson Dress Running Into Tornado",
+    0,
+    "c:user_3JFqEqbrpqYoeiEdPRoTRUXa4sN/hf_20261126_042350_69ba6c2e-6bc0-4e20-996b-93a490948f0b_thumbnail.webp",
+    "d:user_3JFqEqbrpqYoeiEdPRoTRUXa4sN/hf_20261126_042350_69ba6c2e-6bc0-4e20-996b-93a490948f0b.mp4",
+    1.7778,
+    11.3,
+    "One continuous 10-second cinematic shot, extreme photorealism, high-definition atmospheric detail. The woman runs barefoot directly toward the colossal tornado, gathering her crimson dress in both hands. The camera accelerates behind her at ground level, tracking her footsteps through violently bending grass before sweeping into a fluid lateral tracking shot. Her hair whips chaotically, individual strands responding naturally to turbulent wind. Heavy crimson fabric twists, ripples and snaps with realistic weight and inertia. The tornado rotates violently with irregular layers of condensation, airborne soil, dust and debris. Lightning briefly illuminates the enormous storm from within. The camera gradually arcs around her into a frontal three-quarter perspective while maintaining her forward movement. She releases her dress, opens her arms and looks upward with an expression of profound liberation. Her feet gradually lose contact with the ground as the wind lifts her. The camera spirals upward alongside her, pulling back to reveal her fragile silhouette against the overwhelming magnitude of the tornado. Physically believable environmental motion, realistic wind dynamics, atmospheric parallax, sharp fabric textures, natural anatomy, IMAX cinematic realism, dramatic exposure changes, no CGI appearance, no artificial particles, no slow-motion throughout, no cuts, no music. Immersive thunder, violent wind and rustling fabric."
+  ],
+  [
+    "hw-v071",
+    "Stormy Ocean Tall Ship & God-Rays",
+    1,
+    "c:user_37cmn49iC7SAsX3JA164DEqwayi/hf_20260217_134825_466d7d15-ae71-4ef5-b02b-a0aa522ac87d_thumbnail.webp",
+    "d:user_37cmn49iC7SAsX3JA164DEqwayi/hf_20260217_134825_466d7d15-ae71-4ef5-b02b-a0aa522ac87d.mp4",
+    1.7877,
+    5.0,
+    "Massive waves rolling and crashing (realistic ocean dynamics), camera crane up movement revealing more sky (slow 20-degree upward tilt over 10 seconds), lightning strikes illuminating scene at 3-second and 7-second marks, rain streaks moving diagonally across frame, distant ship bobbing violently, spray and foam flying, dramatic stormy motion, realistic water physics, cinematic smooth movement"
   ],
   [
     "hw-v072",
@@ -175,26 +335,6 @@ const ROWS: readonly HwRow[] = [
     1.7778,
     13.0,
     "One continuous, intensely cinematic shot at stormy blue hour. A woman in a magnificent flowing crimson silk gown stands on a vast coastal cliff, holding a handwritten letter.\n\nShe closes her eyes, takes a deep breath, slowly extends her arm and deliberately opens her fingers, surrendering the letter to the powerful ocean wind. She never tries to retrieve it.\n\nCAMERA CHOREOGRAPHY: Begin with a distant three-quarter tracking shot, rapidly accelerate into a tight orbit around her extended arm as her fingers release the paper. Execute a sharp whip-pan following the letter as it catches a violent gust and spirals upward. The camera dives beneath the airborne letter, rolls 180 degrees around its trajectory, then performs an aggressive backward tracking movement as the paper tumbles across the immense coastline.\n\nWithout cutting, the camera sweeps past the flying letter, arcs high above the cliff, then executes a dramatic descending spiral to reveal the woman standing completely still, her crimson dress violently streaming behind her. Finish with an explosive aerial pullback, leaving her as a tiny red silhouette against the monumental dark ocean.\n\nThe letter must visibly travel away from her, carried by realistic turbulent wind. Her emotional release is expressed through complete stillness after opening her hand. Natural human anatomy, physically accurate paper aerodynamics, realistic fabric dynamics, powerful parallax, dynamic focal transitions, extreme camera acceleration and deceleration, breathtaking cinematic scale, photorealistic live-action cinematography.\n\nNo cuts, no slow motion, no reaching for the letter, no regretful gestures, no duplicated paper, no CGI, no artificial floating."
-  ],
-  [
-    "hw-v017",
-    "Sunglasses Meteor Reflection Fly-Through",
-    0,
-    "c:user_37nx0HzFGrQZBev2kh8bmyau6hz/hf_20260208_042259_af628d67-3107-4590-a982-e60ccf9f2745_thumbnail.webp",
-    "d:user_37nx0HzFGrQZBev2kh8bmyau6hz/hf_20260208_042259_af628d67-3107-4590-a982-e60ccf9f2745.mp4",
-    2.3632,
-    5.0,
-    "Ultra-realistic live-action cinematic video shot starting on a close-up of a man, camera pushing forward toward his sunglasses, reflections in the lenses already showing fiery meteors racing through the sky and exploding mid-air, no static reflection. The camera continues a smooth, uninterrupted dolly straight into the glasses without changing angle or direction, no portal effect, no cut, the reflection seamlessly becomes reality. As the camera passes through the glass, the exact same forward trajectory and framing are preserved and we are now fully inside the sky, flying directly toward the incoming meteors. Hard, aggressive handheld motion begins immediately after the transition, dynamic shake with realistic inertia while maintaining a consistent forward vector. Flaming meteors roar past the camera, some narrowly missing the lens, others exploding with shockwaves and debris, all motion physically plausible with strong motion blur and scale. Cinematic lighting from burning meteor trails illuminates clouds and atmosphere, deep contrast, high dynamic range, volumetric smoke and fire. Natural lens behavior with subtle distortion, flares, rolling highlights, filmic color grading, ARRI Alexa look, grounded realism, no CGI feel, no stylization, one continuous shot, intense cinematic spectacle."
-  ],
-  [
-    "hw-v075",
-    "Apocalyptic Supercell Over Metropolis",
-    0,
-    "c:user_38vEk772GOcSRa1hyRO0GjrhJgp/hf_20260213_053838_938e6337-054d-4f9a-a222-cacbf3405853_thumbnail.webp",
-    "d:user_38vEk772GOcSRa1hyRO0GjrhJgp/hf_20260213_053838_938e6337-054d-4f9a-a222-cacbf3405853.mp4",
-    1.7778,
-    6.0,
-    "dark apocalyptic storm clouds forming above destroyed city skyline, lightning flashing inside clouds, heavy rain, cinematic high contrast lighting, ultra realistic atmosphere"
   ],
   [
     "hw-v074",
@@ -277,16 +417,6 @@ const ROWS: readonly HwRow[] = [
     "A single survey craft skims the black water of a drowned alien city as the shadow of a shattered orbital ring falls across the sea.\n\nPLATE: An ocean world at dusk just after a storm, the sea flat and black as engine oil, broken into channels between reefs. Out of the water rise hundreds of tilted megastructure pillars, each fifty metres wide and sheared off at a different height, their glass-steel faces scabbed with rust and barnacle, interior beams exposed like splintered bone. In the sky a broken orbital ring arcs horizon to horizon — a band of grey metal slabs, fractured, drifting a few metres out of alignment, rotating slowly. Low overcast, with one slit of pale gold light along the western horizon. Salt spray drifts east in visible sheets. The eye lands on one sheared pillar face where the water laps at a rusted emergency marker lamp, still blinking a faint orange every two seconds.\n\nCRAFT: A wedge-shaped survey hauler, forty metres long, matte charcoal hull, three dented thruster nacelles, atmospheric skirts of worn white ceramic with the paint burned off the leading edges, one amber running light on the port fin. It flies low and heavy, nose down, ploughing a permanent V of white water behind it, and the hull shudders every time it passes through a pillar's pressure wave.\n\nSHOT 1 — 0:00–0:03.5 — EWS, low angle from 3 m above the swell, drone, craft at the left third and 4% of frame. First frame: the broken ring fills the upper two thirds of a black, still sea, its slabs hanging with visible gaps between them; two pillars stand in foreground silhouette, out of focus in the near 10 m. The craft enters from the right edge as a bright dot with a thin spray wake, crosses the ring's dark band, and at frame's end passes behind a foreground pillar — the camera's exposure lifts half a stop as the ring's shadow starts to swallow the water from left to right.\n\nSHOT 2 — 0:03.5–0:07.5 — WS, water level 1.2 m, gimbal glide tracking 40 m abeam. First frame: a wall of spray and the craft's starboard flank hammering past, wake peeling off in hard sheets. It banks between two pillar bases, thruster wash punching a circular hole in the water that collapses back in, and the ring's shadow sweeps over the whole channel like a curtain, dulling the highlights on the hull as it goes.\n\nHard cut.\n\nSHOT 3 — 0:07.5–0:11 — MS, low angle looking up from a buoy mount bolted to a reef, slight dutch. First frame: dark water in the bottom fifth. The craft screams through the gap directly overhead, filling 120% of frame, nacelle undersides and heat-scorched ceramic crossing the sky, amber light raking the spray so every droplet goes gold, then it clears the frame top and the water it dragged up is still falling back in fat ropes.\n\nHard cut.\n\nSHOT 4 — 0:11–0:15 — EWS, high angle from 200 m, craft at 3% of frame in the lower right. First frame: the craft bursts out from between the pillars on a column of spray and climbs toward the underside of the broken ring, which now fills the entire top of frame as a ceiling of drifting slabs with a cold void between seams. The craft's amber light shrinks to a single point against it and settles at the end of its climb — one bright specular speck under a grey sky, and the spray column falls back to the sea behind it.\n\nCAMERA LAW: 32mm anamorphic, deep focus, 180° shutter with real motion blur on the fast passes; one continuous screen direction, west to east, no crossing; camera never centre-framed, subject held off-centre unless the composition is a pillar gap. Anti-default: the last shot is a ceiling shot, not a hero shot — the megastructure is the hero.\n\nGRADE: storm-desat — slate grey, oil black, cold steel, with one pale gold rift of sky and one amber practical. Contrast pushed high, blacks crushed. Halation blooms on the amber running light and the blinking marker lamp through the spray; wet metal reflects every practical.\n\nAUDIO: diegetic ambient only, no music, no score, no bgm. Deep subharmonic structural hum of the ring at around 30 Hz under everything; wind shearing across open water; spray hissing on the craft's belly; three-phase thruster whine doppler-shifting on each pass; long groaning metal from the ring's slabs; water sluicing off pillar faces.\n\nCount of visible craft: one. Count of shots: four. Count of on-screen words: zero. No subtitles, no captions, no text of any kind."
   ],
   [
-    "hw-v111",
-    "Frozen Methane Sea & Awakening Monolith",
-    0,
-    "c:user_3MU0UMxYMZSA2UOTbjGzmoZpDAj/hf_20261123_181258_16d7549b-793a-4a9b-a952-5ec5bd6a59e6_thumbnail.webp",
-    "d:user_3MU0UMxYMZSA2UOTbjGzmoZpDAj/hf_20261123_181258_16d7549b-793a-4a9b-a952-5ec5bd6a59e6.mp4",
-    2.3319,
-    15.0,
-    "A survey hauler races across a frozen methane sea as a kilometre-tall alien monolith wakes above it.\n\nThe place is a moon of a banded gas giant: a black ice sheet crazed with blue fracture lines, knee-high ground fog of cryo-vapour sliding right to left, and a horizon owned by a single leaning arc of obsidian 800 metres tall, its surface pitted and rimed. Banded ochre and slate sky fills the top half of frame; low raking dawn light enters from screen right.\n\nThe only crew is one pilot, visible only as a silhouette inside the hauler's bubble cockpit, amber visor down, collar zipped to the chin, both hands on a worn yoke. The hauler is a wedge of scuffed white composite on four turbine pods, its cargo rack strapped with sensor drums.\n\n0.0–4.0s · EWS, one metre over the ice, drone tracking right to left at 14 m/s. First frame: the hauler small at five percent of frame, dragging a hard white plume of frost, the monolith a black slab against the banded sky. Turbine wash flings ice grit into the lens.\n\nHard cut.\n\n4.0–8.5s · MS, gimbal running alongside the front quarter at roof height. Amber cockpit glow pulses on the frozen crust; behind the ship, veins of light ignite across the monolith's surface in a spreading wave, each seam snapping alight and throwing its reflection across the ice beneath the hull.\n\nHard cut.\n\n8.5–12.0s · WS from ice level, camera 20 cm off the ground. A seam along the monolith's spine opens and a pillar of white light punches straight up into the sky; the pressure wave lifts a wall of ice shards that tumble and spin past the lens. The hauler banks hard right, nose lifting.\n\nHard cut.\n\n12.0–15.0s · EWS, crane rising from ice level to 30 m over three seconds. The hauler clears a widening black chasm as the shelf behind it breaks into slabs and drops away; the beam widens overhead, halation blooming across the upper frame; outgoing frame holds the fractured plain and the leaning monolith.\n\nCamera: 21:9 anamorphic, 32mm anamorphic primary lens, 24fps with 180-degree shutter, camera always below the horizon line, one anamorphic flare streak dragged from the beam.\n\nPalette slate, cryo-cyan and amber; contrast pushed high with blacks crushed; the key light is the beam itself, cold and enormous, against warm amber practicals inside the cockpit; heavy halation around the light pillar.\n\nAudio: wind screaming over ice, turbine whine, ice cracking in gunshot reports, a sub-bass pressure swell as the monolith wakes, one distant low brass note rising under the final shot, no dialogue.\n\nCount of visible people: one. Count of monoliths: one. Count of hard cuts: three. Count of on-screen text: zero."
-  ],
-  [
     "hw-v019",
     "Megacity Copper Rain Cargo Hauler",
     0,
@@ -295,16 +425,6 @@ const ROWS: readonly HwRow[] = [
     2.3333,
     15.0,
     "A colossal cargo hauler the length of a city block glides through copper rain between arcology towers, and a lone rooftop courier watches its wake tear the neon air apart.\n\nThe place is a rain-slick service rooftop hundreds of storeys up in a stacked megacity: cracked concrete, studded steel, satellite dishes, tangled cable runs, one dead billboard with three black panels. Arcology walls rise past the top of frame on both sides; beyond them a canyon of traffic lanes burns pink and cyan, and holographic ad koi twenty storeys tall drift between towers. Rain falls straight, then bends. The one texture the eye lands on is a long puddle in the roof's crack line, holding the whole burning city upside down.\n\nThe courier is one figure at the roof edge: hooded black rain shell, hood up, sealed satchel strapped high on the back, silhouette cut hard against the glow. He does not move until the hauler is overhead, then only his head turns to follow it.\n\n0.0–5.0s — WS, low angle, locked-off, courier small at the left third on the roof edge. Thin strings of rain stream past the lens twenty centimetres from the glass. A kilometre out between two towers, the hauler's running lights break out of a fog bank and grow: five lights, then hull, then the mass of it. Its pressure wave reaches the roof before the hull does — the puddle shivers into concentric rings, then tilts, water sliding sideways off the concrete. The courier's hood edge lifts.\n\nHard cut.\n\n5.0–10.5s — low angle looking up, gimbal arc lateral from behind the courier's shoulder, 1.2 m/s, so the hull crosses the frame above. The hauler passes directly overhead, filling everything: rust-streaked plating, sweating coolant lines, turbine nacelles burning white-hot rings. Downwash flattens the puddle into a white sheet, then lifts it — water and loose cable whip off the roof and hang in the air. The dead billboard's panels rattle in their frames. Behind them the ad koi holograms warp, tear and flicker out as the hull's shadow crosses them. The satchel strap snaps taut across the courier's chest; the camera shakes once with the pressure wave, then settles.\n\nHard cut.\n\n10.5–15.0s — crane down and pull back past the courier, 24mm, falling away from the roof along the arcology face. The hauler shrinks into a bright streak threading the canyon, its wake still bending the rain behind it, hull lights strobing off a thousand wet windows. The crane keeps falling until the whole stacked city is laid out in burning grid, traffic lanes stacked layer on layer, and the courier is a tiny black silhouette still at the roof edge, five percent of frame.\n\n24mm anamorphic look, gimbal and crane work, 24 fps, 180-degree shutter, motion blur on the rain only. Anti-default: the low-angle shots never level — the horizon stays canted through the whole hail of the hauler's passage, and only settles in the final fall.\n\nNeon-noir: magenta, sodium, wet cyan; contrast pushed high with blacks crushed; key light is the hauler's underbelly flood, second key the ad towers; halation blooming through the rain where light burns; wet surfaces reflecting every practical. Audio diegetic only — heavy rain on steel plate, turbine roar landing in sub-bass, cable slap, water slapping off concrete, a distant maglev horn under everything, hologram electrical buzz as the panels die. No music, no score, no bgm.\n\nCount of human figures: one. Count of cuts: two. Count of visible weapons: zero."
-  ],
-  [
-    "hw-v101",
-    "IMAX Astronaut EVA Over Earth Clouds",
-    0,
-    "c:user_33nCGcw1THRR5NAMQ0OmrhquPS2/hf_20260916_213430_c47e9725-8b10-4a2f-a211-469a15180122_thumbnail.webp",
-    "d:user_33nCGcw1THRR5NAMQ0OmrhquPS2/hf_20260916_213430_c47e9725-8b10-4a2f-a211-469a15180122.mp4",
-    0.7494,
-    15.0,
-    "Cinematic 12K masterpiece, IMAX hyper-realistic documentary style, 15 seconds long video. Breathtaking high-angle master shot of an astronaut in a detailed white spacesuit on a robotic arm outside the space station. Over the course of 15 seconds, the planet Earth below smoothly rotates from the bright sunlit day side into the deep shadow of the night side. A beautiful, glowing orange and blue atmospheric terminator line sweeps across the planet's surface. As the darkness engulfs the continents, thousands of intricate, golden city light networks gradually spark to life and glitter through the photorealistic translucent cloud layers. The harsh sunlight on the astronaut’s suit subtly shifts into soft, deep blue earthshine reflections. The camera executes a majestic, slow floating pan, capturing the jaw-dropping contrast between day and night. Crisp shadow transitions, cinematic space-documentary color grading, flawless 60fps orbit physics. Motion Intensity : Medium. Camera Movement: Leave the camera in Dolly Side Free Float mode"
   ],
   [
     "hw-v073",
@@ -347,16 +467,6 @@ const ROWS: readonly HwRow[] = [
     "macro shot of a explosion on sun surface ejecting massive eletromagnetic waves, camera back dinamifollowing through the waves until reach the earth then open to wide view. the waves keep moving. IMAX documentary, anamorphic light and haze, flares and motion blur"
   ],
   [
-    "hw-v113",
-    "Young Man Reading on Floating Cloud",
-    1,
-    "local:hw-v113",
-    "o:sora/videos/man-on-the-cloud.mp4",
-    1.7778,
-    20.0,
-    "A young man at his 20s is sitting on a piece of cloud in the sky, reading a book."
-  ],
-  [
     "hw-v114",
     "Dark Fantasy Thunder Sword Arrival",
     0,
@@ -385,16 +495,6 @@ const ROWS: readonly HwRow[] = [
     1.7778,
     5.2,
     "SCENE CONTEXT\nMumbai in 2090 during a heavy monsoon night. Flying auto-rickshaws weave between towering neon skyscrapers, and a young woman on a rooftop watches a giant cargo ship descend through the rain clouds.\n\nFORMAT\nControlled multi-shot sequence, three shots, 15 seconds total, HARD CUTS only, real-time motion.\n\nSHOT 1, 0:00 to 0:05\n107° diagonal field of view, wide rectilinear. The camera flies forward between rain-soaked skyscrapers covered in glowing Hindi and English signs, old balconies with laundry and satellite dishes stacked on top of glass towers. Yellow and black flying auto-rickshaws with small glowing thrusters zip past the lens on both sides, splashing rain. Far below, flooded streets glow with reflected neon.\n\nSHOT 2, 0:05 to 0:10\n47° diagonal field of view. On a wet rooftop beside a water tank, a young Indian woman in a translucent yellow raincoat stands with her back to the camera, the hood down, rain running off her shoulders. She looks up. Above the clouds a deep low hum begins and the clouds glow orange from within.\n\nSHOT 3, 0:10 to 0:15\n18° diagonal field of view, camera low on the rooftop looking up past her silhouette. A massive rusted cargo ship, as long as a city block, slowly pushes down out of the clouds, its belly lit with hundreds of orange lights, rain streaming off its hull in waterfalls. Flying rickshaws scatter around it like moths.\n\nPHYSICS\nHeavy realistic rain with wind direction, splashes on every surface, water sheeting off metal, mist around thrusters, the ship has enormous mass and moves very slowly.\n\nLIGHTING\nLow-key night, wet surfaces reflecting magenta, cyan and orange neon, backlit rain streaks, the woman as a dark silhouette against the glowing sky. Photoreal cinematic film still quality, anamorphic lens flares, fine grain.\n\nAUDIO\nPouring rain, thruster whines passing by, distant traffic horns, then a deep rumbling hum that shakes the frame. No music, no dialogue, no subtitles."
-  ],
-  [
-    "hw-v106",
-    "Star Train & Floating Snow Station",
-    1,
-    "c:user_3FcUiNxEkqc8sepvTcXEKrgPT4n/hf_20261119_123522_18372552-8648-4f68-b6e2-28e173f84f4b_thumbnail.webp",
-    "d:user_3FcUiNxEkqc8sepvTcXEKrgPT4n/hf_20261119_123522_18372552-8648-4f68-b6e2-28e173f84f4b.mp4",
-    1.7778,
-    30.0,
-    "Opening frame: the young man and the woman holding hands by the carriage window, warm light ahead. Shot 1 (0-6s): exterior, the sleek dark modern train with plain black carriages descends from the starry sky toward a vast sea of clouds at dawn; far below, a lonely illuminated sky platform floats above the clouds, exactly like image reference 3, covered in fresh snow. Shot 2 (6-12s): wide shot, the train glides onto the snowy floating platform and slows to a stop with a soft cloud of steam, the platform lamps glowing amber against the pale blue dawn, snow falling gently. Shot 3 (12-18s): inside the carriage, the young man with messy black hair, olive canvas jacket and leather backpack (image reference 1) looks out the frosted window and recognizes the station where his journey began, wonder and quiet emotion on his face. Shot 4 (18-24s): the woman with the silver-gray bob and wine-red trench coat (image reference 2) stands up beside him and looks at the platform with deep nostalgia, as if she has seen it many times before; she clutches her antique silver pocket watch to her chest. Shot 5 (24-30s): the carriage door slides open, cold air and snowflakes drift inside; both of them stand at the open doorway side by side, looking out at the empty snowy platform lit by the first golden rays of sunrise breaking over the clouds. Gentle emotional cinematic music with piano and swelling strings, soft wind and snow ambience, no dialogue, anamorphic film look, consistent faces and costumes."
   ],
   [
     "hw-v037",
@@ -527,16 +627,6 @@ const ROWS: readonly HwRow[] = [
     "camera tracking backward directly in front of a horse walking slowly forward — smooth steady movement matching the horse’s pace, detailed view of its head, mane, and powerful steps — natural rhythmic motion as the horse calmly advances, mane gently moving in the wind — cinematic low-angle medium shot emphasizing graceful movement and strength — background slowly drifting past, creating a sense of journey and depth — soft golden-hour lighting, atmospheric dust particles, realistic shadows and highlights — shallow depth of field with focus locked on the horse’s face and movement — hyperrealism, ARRI Alexa 65, 8k"
   ],
   [
-    "hw-v023",
-    "Twin-Sun Desert Planet Train Station",
-    1,
-    "c:user_3FcUiNxEkqc8sepvTcXEKrgPT4n/hf_20261119_100522_6ba1470b-b34c-4388-a554-9e33def7fbf6_thumbnail.webp",
-    "d:user_3FcUiNxEkqc8sepvTcXEKrgPT4n/hf_20261119_100522_6ba1470b-b34c-4388-a554-9e33def7fbf6.mp4",
-    1.7778,
-    30.0,
-    "Opening frame: close-up of the young man inside the warm train carriage. Shot 1 (0-6s): exterior wide shot, the sleek dark train descends through thin amber clouds toward a vast desert planet under two setting suns, a lonely station of rusted iron and cracked glass domes standing on a mesa. Shot 2 (6-12s): the train glides into the station with a long hiss of steam, dust swirling across empty platforms, a flickering old station sign with unreadable glyphs. Shot 3 (12-18s): the carriage door opens; the young man with messy black hair, olive canvas jacket and leather backpack (image reference 1) steps down onto the dusty platform, shielding his eyes from the golden light, wind tugging at his scarf. Shot 4 (18-24s): the woman with the silver-gray bob and wine-red trench coat (image reference 2) follows and stands beside him, she checks her antique silver pocket watch and glances at the departing time, her coat fluttering in the warm wind. Shot 5 (24-30s): slow wide crane shot rising over the two small figures walking side by side along the long empty platform toward the glass-domed town beyond, long shadows cast by the twin suns, the train waiting behind them. Gentle cinematic music continues with warm acoustic guitar joining piano and strings, wind ambience, no dialogue, anamorphic film look, consistent faces and costumes."
-  ],
-  [
     "hw-v024",
     "Eagle-Eye Aerial Golden Desert Walker",
     2,
@@ -587,16 +677,6 @@ const ROWS: readonly HwRow[] = [
     "Create an 8-second cinematic multi-shot video of multiple Bengali dhunuchi dancers performing during Durga Pujo in Kolkata, in daytime with soft cinematic natural light, festive haze, and thick organic dhunuchi smoke. Show several women in elegant traditional sarees, mostly white with red borders along with a few other festive colour variations, wearing gold jewellery, bindis, and festive styling. Their expressions should be graceful, expressive, joyful, devotional, and immersed in the dance. Focus on close-ups and medium close-ups, showing fluid hand movements, soft body sways, elegant turns, and occasional graceful spins. The dancers should feel real, not duplicated, and each one should have slightly different features, styling, and body language.\n\nShot 1 (0:00–0:01.5): Close-up of a dhunuchi dancer’s face and upper body as she performs, expressive eyes, slight smile, graceful wrist movement holding the dhunuchi, smoke drifting across the frame, shallow depth of field, handheld cinematic feel.\n\nShot 2 (0:01.5–0:03): Medium close-up of 2–3 dancers dancing together in rhythm, moving gracefully with soft synchronized steps, one of them doing a gentle spin, saree pleats and pallu flowing naturally, smoke swirling around them.\n\nShot 3 (0:03–0:04.5): Close-up of another dancer mid-performance, turning her face slightly, lifting the dhunuchi with elegance, expressive and devotional, with beautiful smoke layering in the foreground and background.\n\nShot 4 (0:04.5–0:06): Medium close-up side-angle shot of a dancer doing a graceful twirl/spin with the dhunuchi, her movement fluid and elegant, nearby dancers softly visible behind her, festive crowd blurred in the background.\n\nShot 5 (0:06–0:08): Medium close-up hero shot of multiple dancers together, smiling, expressive, immersed in the dance, some swaying and one or two completing soft spins, thick smoke creating a dramatic festive atmosphere, ending on a beautiful graceful celebratory moment.\n\nOverall style: handheld documentary-cinematic feel, close-ups and medium close-ups only, expressive faces, graceful dance moves, realistic smoke, soft festive daylight, shallow depth of field, natural crowd blur in background, premium cinematic look, authentic Durga Pujo atmosphere. Avoid stiff movement, duplicated faces, distorted hands, extra limbs, artificial symmetry, fake smoke, or overly staged commercial framing."
   ],
   [
-    "hw-v032",
-    "90s Cel Anime Flames in Eyes",
-    0,
-    "c:user_2zP3dg3BGPslVk9HYwev7Jyqb2b/hf_20261112_143941_f7498128-d977-4f41-b925-88dab912ba37_thumbnail.webp",
-    "d:user_2zP3dg3BGPslVk9HYwev7Jyqb2b/hf_20261112_143941_f7498128-d977-4f41-b925-88dab912ba37.mp4",
-    1.3529,
-    5.0,
-    "[Using image_HGPTAh.png as start frame] A 5-second 1990s dark fantasy adult animated series shot, maintaining the exact gritty 2D cel animation style, thick jagged black ink outlines, comic crosshatching, and VHS rip grain of the reference image. The sorrowful woman's face remains still in tragic shock, her glistening tear-filled eyes trembling slightly without blinking. Inside her glossy dark irises, the reflected crimson and orange flames flicker, dance, and roar upward dynamically. Stylized 2D tongues of red-orange firelight and glowing embers lick and shimmer across the bottom edge of the frame, casting rhythmic, flickering warm firelight reflections across her crimson skin, lower eyelids, and nose bridge. The thin stray strand of dark hair crossing diagonally over her face sways gently in the hot wind, while the pale-teal moonlight rim highlight shimmers faintly along the upper hair edges. Traditional 2D hand-drawn cel animation physics (stepped 12fps motion on twos) for the fire and hair movement, ultra-slow micro-zoom toward the eyes, authentic 1997 HBO Spawn and MTV The Maxx broadcast texture, constant organic 16mm film grain and VHS scanlines --duration 5"
-  ],
-  [
     "hw-v033",
     "Ginger Cat Chasing Last Sunlight",
     1,
@@ -635,16 +715,6 @@ const ROWS: readonly HwRow[] = [
     0.6667,
     5.0,
     "model creatively posing, wind blowing trough her hair, creative camera movement"
-  ],
-  [
-    "hw-v040",
-    "Translucent Candy Keyboard ASMR",
-    4,
-    "local:hw-v040",
-    "g:gdm-deepmind-com-prod-public/media/media/veo__veo-3__keyboard.mp4",
-    1.7778,
-    8.0,
-    "A keyboard whose keys are made of different types of candy. Typing makes sweet, crunchy sounds. Audio: Crunchy, sugary typing sounds, delighted giggles."
   ],
   [
     "hw-v048",
@@ -797,16 +867,6 @@ const ROWS: readonly HwRow[] = [
     "A medium shot frames an old sailor, his knitted blue sailor hat casting a shadow over his eyes, a thick grey beard obscuring his chin. He holds his pipe in one hand, gesturing with it towards the churning, grey sea beyond the ship's railing. \"This ocean, it's a force, a wild, untamed might. And she commands your awe, with every breaking light"
   ],
   [
-    "hw-v069",
-    "Koi Pond Bo-Staff Martial Arts",
-    1,
-    "local:hw-v069",
-    "a:$web/nf2/blog-final2/audio/20250929_0337_New%20Video_simple_compose_01k6ags3ztfg8a2xme8kbghq3h%20%281%29.mp4",
-    1.75,
-    10.1,
-    "Martial artist doing a bo-staff kata waist-deep in a koi pond"
-  ],
-  [
     "hw-v076",
     "Deep-Sea Armored Dive Suit MULE-9",
     0,
@@ -887,16 +947,6 @@ const ROWS: readonly HwRow[] = [
     "Reflections in the window of a train traveling through the Tokyo suburbs."
   ],
   [
-    "hw-v087",
-    "Moonlit Blue Butterflies & White Rabbit",
-    3,
-    "c:user_3JFqEqbrpqYoeiEdPRoTRUXa4sN/hf_20261114_004545_b29f61a0-ae0a-4219-a544-e3efaef040b2_thumbnail.webp",
-    "d:user_3JFqEqbrpqYoeiEdPRoTRUXa4sN/hf_20261114_004545_b29f61a0-ae0a-4219-a544-e3efaef040b2.mp4",
-    1.7778,
-    6.0,
-    "A continuous 6-second cinematic shot. The woman slowly tilts her head farther backward, her eyes closed, breathing softly. The blue butterflies resting on her face gently flutter their wings. Several butterflies lift off and spiral upward, while others fly naturally around her. Her wet hair shifts subtly, delicate ripples spread across the dark water, and the white daisies sway gently. The white rabbit remains still in the background.\n\nThe camera performs a very slow, smooth push-in toward her face. Dreamlike, haunting, ethereal atmosphere. Realistic organic motion, delicate blue moonlight, natural film grain, cinematic photorealism.\n\nPreserve the exact original image, composition, anatomy, lighting, and textures. No CGI, no morphing, no exaggerated movements, no cuts, no music."
-  ],
-  [
     "hw-v088",
     "Rotating Neon Hollow Cube in Canyon",
     5,
@@ -957,16 +1007,6 @@ const ROWS: readonly HwRow[] = [
     "Vikings Go To War — North Sea Launch (10.0s, Winter cool daylight / early medieval)..."
   ],
   [
-    "hw-v094",
-    "Alpine Blizzard Explorers",
-    4,
-    "local:hw-v094",
-    "a:$web/nf2/blog-final2/audio/20250917_1550_Two%20mountain%20explorers%20in%20bright%20technical%20shells%2C%20ice%20crusted%20faces%2C%20eyes%20narrowed%20with%20urgency%20sho_simple_compose_01k5cxxqm3f3as63704h22e6vp%20%281%29.mp4",
-    1.7778,
-    5.1,
-    "Two mountain explorers in bright technical shells, ice crusted faces, eyes narrowed with urgency shout in the snow, one at a time"
-  ],
-  [
     "hw-v095",
     "Competitive Pair Figure Skating",
     4,
@@ -1015,16 +1055,6 @@ const ROWS: readonly HwRow[] = [
     1.7778,
     30.0,
     "Opening frame: wide shot inside the broken glass dome at twilight, light motes rising. Shot 1 (0-6s): night falls over the desert; the young man with messy black hair, olive canvas jacket and leather backpack (image reference 1) and the woman with the silver-gray bob and wine-red trench coat (image reference 2) walk back along the station platform toward the waiting dark train, its windows glowing amber, the train whistle echoing. Shot 2 (6-11s): they board; the train departs with a burst of steam and lifts off from the mesa into a sky full of stars. Shot 3 (11-18s): inside the dim carriage, the young man has fallen asleep against the window; the woman sits alone across from him and quietly opens her antique silver pocket watch; extreme close-up: its hands are turning slowly backward. Shot 4 (18-24s): she looks at her reflection in the dark window glass, but the reflection shows a little girl in a small wine-red coat holding the same pocket watch, gazing back at her; the woman's eyes fill with tears. Shot 5 (24-30s): she gently closes the watch as the young man stirs; she quickly composes herself and looks away; exterior wide shot of the train gliding past a huge glowing violet nebula. Melancholic cinematic music with solo cello and piano, train rhythm, no dialogue, anamorphic film look, consistent faces and costumes."
-  ],
-  [
-    "hw-v110",
-    "Colossal Canyon Creature Drone Pullback",
-    0,
-    "c:user_3BLmG3tyLHDGrlAIKvlSb4JvAAq/hf_20261125_141513_79d9ebda-98aa-4e24-b473-7944d041fa90_thumbnail.webp",
-    "d:user_3BLmG3tyLHDGrlAIKvlSb4JvAAq/hf_20261125_141513_79d9ebda-98aa-4e24-b473-7944d041fa90.mp4",
-    0.5625,
-    12.2,
-    "Real documentary drone footage, one continuous take, no cuts. The drone drifts very slowly backward and slightly upward in a straight line, smooth and stable, keeping the whole creature, the cliff edge and the tiny lone person standing on the cliff in frame for the entire shot. No orbit, no rotation, no zoom, no sudden moves. The colossal pale creature draped over the cliff is enormous, heavy and almost still: its head stays in the same position and does not turn; only a very slow, deep breathing rise and fall of its back, like a sleeping animal. Its long fabric-like tendrils hang down the cliff and sway slightly and slowly in the wind, with real weight and inertia, loose ends fluttering. Fine sand and dust stream continuously off the tendrils and drift down into the canyon, carried sideways by the wind. Far below, the river flows naturally, light glinting on the water. Heat haze shimmers over the distant plateau. Sound: constant strong desert wind gusting and howling through the canyon, sand hissing, faint distant rushing river echoing from below, occasional small pebbles falling off the cliff, a very deep slow low-frequency breath. No music, no speech, no text."
   ],
   [
     "hw-v112",
@@ -1165,16 +1195,6 @@ const ROWS: readonly HwRow[] = [
     0.5625,
     5.0,
     "Slow push-in toward the silver car's grille; a thin white square frames the vertical chrome ribs, inset close-ups of the grille and of the archer hood ornament grow out on hairlines. One smooth continuous premium architecture-film camera move and transformation, like a luxury design reveal. Keep every shape exactly as in the start and end images. No text, no people, no new random objects."
-  ],
-  [
-    "hw-v129",
-    "Robotic Welding Arms Car Factory",
-    4,
-    "c:user_3JDZ68hDvjPEG7rYJnPCY2rsx71/hf_20261006_122513_321d7889-00eb-4162-b780-7ae4545a39f3_thumbnail.webp",
-    "d:user_3JDZ68hDvjPEG7rYJnPCY2rsx71/hf_20261006_122513_321d7889-00eb-4162-b780-7ae4545a39f3.mp4",
-    0.5625,
-    5.0,
-    "Large automated car factory with rows of orange robotic arms welding car bodies, sparks flying, rhythmic motion, slow tracking shot, cinematic, cold white and steel gray, subtle film grain, no people, realistic."
   ],
   [
     "hw-v130",
@@ -1437,16 +1457,6 @@ const ROWS: readonly HwRow[] = [
     "Extremely slow macro dolly across the skin of the ripe pear, the water droplet catching and shifting light as the camera glides. Shallow depth of field, soft focus falloff. Smooth continuous motion, no cuts, no people, no text."
   ],
   [
-    "hw-v010",
-    "Sizzling Flame Wok Macro",
-    4,
-    "local:hw-v010",
-    "g:gdm-deepmind-com-prod-public/media/media/veo__veo-3__wok.mp4",
-    1.7778,
-    8.0,
-    "A handheld shot follows a wok as it’s expertly flicked, sending vibrant, sizzling vegetables tumbling over themselves in a flash of motion and steam. Audio: a metallic clank and a sharp whoosh."
-  ],
-  [
     "hw-v025",
     "Coastal Turn & Brass Compass",
     1,
@@ -1515,16 +1525,6 @@ const ROWS: readonly HwRow[] = [
     1.7778,
     8.0,
     "Seamless continuation of the existing overhead aerial shot. Preserve the exact cobalt-blue environment, black horses, crimson silk dress, lighting and cinematic realism.\n\nThe camera begins in a rotating bird’s-eye perspective above the circular formation of galloping horses. Their movement accelerates into a powerful, tightly synchronized spiral around the dancing woman.\n\nSuddenly, the spiral breaks apart. The horses surge outward in multiple directions, galloping powerfully across the blue landscape, creating spectacular expanding patterns.\n\nSimultaneously, the camera performs a dramatic twisting aerial dive, descending rapidly through the opening formation while rotating smoothly toward the dancer.\n\nShe continues her hypnotic spinning dance, her original crimson silk extensions unfurling naturally in the air. Preserve the exact dress design, length, volume and fabric structure.\n\nThe camera sweeps close above the dancer, then banks upward in one final fluid movement, revealing the horses racing toward the distant horizon while she remains alone in the center.\n\nComplex continuous camera motion, breathtaking aerial perspective, realistic galloping mechanics, natural motion blur, dramatic spatial depth, seamless choreography, no cuts, no morphing, no collisions, no costume changes."
-  ],
-  [
-    "hw-v125",
-    "First-Person Tactile Hand ASMR",
-    4,
-    "local:hw-v125",
-    "b:obj/eden-cn/lapzild-tss/ljhwZthlaukjlkulzlp/user-upload/4uec3mljdqggc.mp4",
-    1.7778,
-    8.1,
-    "Immersive first-person hand ASMR video. Close-up shot, under warm, soft lighting. A pair of slender hands gently triggers different objects in sequence: the light scratching of frosted glass, rubbing of plush fabric, gentle tapping on an acrylic board, light pinching of bubble wrap, and lightly running fingers across a wooden comb's teeth. Finger movements are slow and gentle. Pure, natural trigger sounds with no background music; the visual atmosphere is relaxing and healing."
   ],
   [
     "hw-v135",
@@ -1625,7 +1625,7 @@ const ROWS: readonly HwRow[] = [
     0.5625,
     12.0,
     "Ultra-realistic view of Earth from space, ISS perspective, glowing blue atmosphere, city lights visible in darkness, slow rotation, cinematic 4K, golden hour light on the terminator line, no watermarks"
-  ]
+  ],
 ];
 
 export const HAPPYWAN_TEMPLATE_ENTRIES: readonly VideoHubTemplateEntry[] = ROWS.map(

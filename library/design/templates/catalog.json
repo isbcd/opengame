@@ -2,6 +2,26 @@
   "schemaVersion": 1,
   "templates": [
     {
+      "id": "saas-landing",
+      "title": "SAAS Landing",
+      "description": "Single-page SaaS landing with hero, features, social proof, pricing, and CTA. Respects the active DESIGN.md color/typography/layout tokens. Trigger keywords: \"saas landing\", \"marketing page\", \"product landing\".",
+      "scenario": "prototype",
+      "category": "marketing",
+      "tags": [
+        "prototype",
+        "marketing",
+        "web",
+        "desktop",
+        "saas-landing",
+        "marketing-page",
+        "product-landing"
+      ],
+      "entry": "example.html",
+      "examplePrompt": null,
+      "license": "MIT",
+      "source": "open-design/design-templates/saas-landing"
+    },
+    {
       "id": "velar-luxury-real-estate",
       "title": "Velar Luxury Real Estate",
       "description": "Cinematic single-page luxury real-estate landing page: a typewriter preloader that lifts away, a scroll-driven building image that rises from below and scales up while pinning to a dark statement section, a sticky dark stats band with co...",
@@ -23,26 +43,6 @@
       "source": "open-design/plugins/_official/examples/velar-luxury-real-estate"
     },
     {
-      "id": "saas-landing",
-      "title": "SAAS Landing",
-      "description": "Single-page SaaS landing with hero, features, social proof, pricing, and CTA. Respects the active DESIGN.md color/typography/layout tokens. Trigger keywords: \"saas landing\", \"marketing page\", \"product landing\".",
-      "scenario": "prototype",
-      "category": "marketing",
-      "tags": [
-        "prototype",
-        "marketing",
-        "web",
-        "desktop",
-        "saas-landing",
-        "marketing-page",
-        "product-landing"
-      ],
-      "entry": "example.html",
-      "examplePrompt": null,
-      "license": "MIT",
-      "source": "open-design/design-templates/saas-landing"
-    },
-    {
       "id": "web-prototype-taste-soft",
       "title": "Web Prototype Taste Soft",
       "description": "Apple-tier soft web prototype. Silver/cream canvas, double-bezel cards, button-in-button CTAs, generous squircle radii, spring motion, ambient mesh. Distilled from Leonxlnx/taste-skill `soft-skill` + sections 4–8 of `taste-skill`.",
@@ -57,6 +57,90 @@
       "examplePrompt": null,
       "license": "MIT",
       "source": "open-design/design-templates/web-prototype-taste-soft"
+    },
+    {
+      "id": "pricing-page",
+      "title": "Pricing Page",
+      "description": "A standalone pricing page — header, plan tiers, feature comparison table, and an FAQ. Use when the brief asks for \"pricing\", \"plans\", \"subscription tiers\", or a \"compare plans\" page.",
+      "scenario": "prototype",
+      "category": "sales",
+      "tags": [
+        "prototype",
+        "sales",
+        "web",
+        "desktop",
+        "pricing",
+        "pricing-page",
+        "plans",
+        "subscription"
+      ],
+      "entry": "example.html",
+      "examplePrompt": null,
+      "license": "MIT",
+      "source": "open-design/design-templates/pricing-page"
+    },
+    {
+      "id": "codex-interactive-capability-map",
+      "title": "Codex Interactive Capability Map",
+      "description": "Turn a long-form article, thread, memo, or product narrative into a Codex-style clickable capability map with a workflow loop, use-case matrix, and responsive detail panel.",
+      "scenario": "prototype",
+      "category": "knowledge",
+      "tags": [
+        "prototype",
+        "knowledge",
+        "web",
+        "desktop",
+        "codex",
+        "article",
+        "thread",
+        "knowledge-map"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Turn this long-form article or thread into a Codex-style interactive capability map. Extract the core concepts, organize them into a workflow loop and use-case matrix, then build a polished single-file HTML prototype with clickable cards and a detail panel.",
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/codex-interactive-capability-map"
+    },
+    {
+      "id": "web-prototype",
+      "title": "Web Prototype",
+      "description": "General-purpose desktop web prototype. Single self-contained HTML file built by copying the seed `assets/template.html` and pasting section layouts from `references/layouts.md`. Default for any landing / marketing / docs / SaaS page when...",
+      "scenario": "prototype",
+      "category": "design",
+      "tags": [
+        "prototype",
+        "design",
+        "web",
+        "desktop",
+        "mockup",
+        "landing",
+        "single-page",
+        "marketing-page"
+      ],
+      "entry": "example.html",
+      "examplePrompt": null,
+      "license": "MIT",
+      "source": "open-design/design-templates/web-prototype"
+    },
+    {
+      "id": "dashboard",
+      "title": "dashboard",
+      "description": "Admin / analytics dashboard in a single HTML file. Fixed left sidebar, top bar with user/search, main grid of KPI cards and one or two charts. Use when the brief asks for a \"dashboard\", \"admin\", \"analytics\", or \"control panel\" screen.",
+      "scenario": "prototype",
+      "category": "operations",
+      "tags": [
+        "prototype",
+        "operations",
+        "web",
+        "desktop",
+        "dashboard",
+        "admin-panel",
+        "analytics",
+        "control-panel"
+      ],
+      "entry": "example.html",
+      "examplePrompt": null,
+      "license": "MIT",
+      "source": "open-design/design-templates/dashboard"
     },
     {
       "id": "web-prototype-taste-editorial",
@@ -91,46 +175,25 @@
       "source": "open-design/design-templates/web-prototype-taste-brutalist"
     },
     {
-      "id": "codex-interactive-capability-map",
-      "title": "Codex Interactive Capability Map",
-      "description": "Turn a long-form article, thread, memo, or product narrative into a Codex-style clickable capability map with a workflow loop, use-case matrix, and responsive detail panel.",
+      "id": "wireframe-greybox",
+      "title": "Wireframe Greybox",
+      "description": "A crisp greybox / blueprint lo-fi wireframe of a desktop SaaS dashboard — neutral grey blocks, image placeholders with a diagonal-cross X, lorem-bar text, a schematic chart panel, and monospace redline annotations on a 12-column grid. Us...",
       "scenario": "prototype",
-      "category": "knowledge",
+      "category": "design",
       "tags": [
         "prototype",
-        "knowledge",
+        "design",
         "web",
         "desktop",
-        "codex",
-        "article",
-        "thread",
-        "knowledge-map"
+        "wireframe",
+        "greybox",
+        "blueprint-wireframe",
+        "lo-fi-dashboard"
       ],
       "entry": "example.html",
-      "examplePrompt": "Turn this long-form article or thread into a Codex-style interactive capability map. Extract the core concepts, organize them into a workflow loop and use-case matrix, then build a polished single-file HTML prototype with clickable cards and a detail panel.",
+      "examplePrompt": "Greybox a lo-fi blueprint wireframe for a desktop SaaS dashboard — app bar, sidebar nav, a 4-up KPI row, a schematic chart panel, and a list/table with image-placeholder thumbnails, all in neutral grey with monospace redline annotations.",
       "license": "MIT",
-      "source": "open-design/plugins/_official/examples/codex-interactive-capability-map"
-    },
-    {
-      "id": "pricing-page",
-      "title": "Pricing Page",
-      "description": "A standalone pricing page — header, plan tiers, feature comparison table, and an FAQ. Use when the brief asks for \"pricing\", \"plans\", \"subscription tiers\", or a \"compare plans\" page.",
-      "scenario": "prototype",
-      "category": "sales",
-      "tags": [
-        "prototype",
-        "sales",
-        "web",
-        "desktop",
-        "pricing",
-        "pricing-page",
-        "plans",
-        "subscription"
-      ],
-      "entry": "example.html",
-      "examplePrompt": null,
-      "license": "MIT",
-      "source": "open-design/design-templates/pricing-page"
+      "source": "open-design/design-templates/wireframe-greybox"
     },
     {
       "id": "trading-analysis-dashboard-template",
@@ -238,6 +301,443 @@
       "source": "open-design/design-templates/waitlist-page"
     },
     {
+      "id": "card-twitter",
+      "title": "Card Twitter",
+      "description": "Twitter quote or data card designed to pair with a post.",
+      "scenario": "prototype",
+      "category": "marketing",
+      "tags": [
+        "prototype",
+        "marketing",
+        "web",
+        "desktop",
+        "twitter",
+        "x",
+        "quote"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Use the Twitter Share Card template to turn my content into a Twitter quote or data card designed to pair with a post. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/card-twitter"
+    },
+    {
+      "id": "dating-web",
+      "title": "Dating Web",
+      "description": "A consumer-feeling dating / matchmaking dashboard — left rail navigation, ticker bar of community signals, headline KPIs, a 30-day mutual-matches bar chart, and a match-rate trend block. Editorial typography, restrained accent. Use when...",
+      "scenario": "prototype",
+      "category": "personal",
+      "tags": [
+        "prototype",
+        "personal",
+        "web",
+        "desktop",
+        "dating-app",
+        "dating-site",
+        "matchmaking",
+        "social-dashboard"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Design ‘mutuals’ — a dating site for X posters. Daily digest dashboard with stats, mutual-matches bar chart, and a community ticker.",
+      "license": "MIT",
+      "source": "open-design/design-templates/dating-web"
+    },
+    {
+      "id": "email-marketing",
+      "title": "Email Marketing",
+      "description": "A brand product-launch email — masthead with wordmark, hero image block, headline lockup with skewed-italic accent, body copy, primary CTA, and a specifications grid. Pure HTML email layout (centered single column, table fallback). Use w...",
+      "scenario": "prototype",
+      "category": "marketing",
+      "tags": [
+        "prototype",
+        "marketing",
+        "web",
+        "desktop",
+        "email",
+        "email-template",
+        "newsletter",
+        "email-blast"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Design a launch email for a sporty running shoe brand — masthead, hero, big headline lockup, specs grid, CTA.",
+      "license": "MIT",
+      "source": "open-design/design-templates/email-marketing"
+    },
+    {
+      "id": "invoice",
+      "title": "invoice",
+      "description": "A printable invoice page — sender + recipient block, line items table, tax breakdown, totals, and payment instructions. Use when the brief mentions \"invoice\", \"bill\", \"billing statement\", or \"发票\".",
+      "scenario": "prototype",
+      "category": "finance",
+      "tags": [
+        "prototype",
+        "finance",
+        "web",
+        "desktop",
+        "invoice",
+        "bill",
+        "billing-statement"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Create an invoice from a freelance design studio billing a client for a brand identity project — three line items, 10% retainer, 9% sales tax.",
+      "license": "MIT",
+      "source": "open-design/design-templates/invoice"
+    },
+    {
+      "id": "kami-landing",
+      "title": "Kami Landing",
+      "description": "Produce a print-grade single-page kami (紙 / 纸) document — warm parchment canvas, ink-blue accent, serif at one weight, no italic, no cool grays. The output reads like a professional white paper or studio one-pager, not an app UI. Multili...",
+      "scenario": "prototype",
+      "category": "brand-page",
+      "tags": [
+        "prototype",
+        "marketing",
+        "web",
+        "desktop",
+        "kami",
+        "paper-one-pager",
+        "white-paper",
+        "parchment-landing"
+      ],
+      "entry": "example.html",
+      "examplePrompt": null,
+      "license": "MIT",
+      "source": "open-design/design-templates/kami-landing"
+    },
+    {
+      "id": "meeting-notes",
+      "title": "Meeting Notes",
+      "description": "Meeting notes page — title bar with attendees, agenda checklist, decisions block, action items table with owners + dates, and a \"next meeting\" footer. Use when the brief mentions \"meeting notes\", \"minutes\", \"1:1 notes\", \"all-hands recap\"...",
+      "scenario": "prototype",
+      "category": "operations",
+      "tags": [
+        "prototype",
+        "operations",
+        "web",
+        "desktop",
+        "meeting-notes",
+        "minutes",
+        "1-1-notes",
+        "all-hands-recap"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Write up notes from a 60-minute Growth squad weekly — agenda, decisions, action items with owners, next meeting.",
+      "license": "MIT",
+      "source": "open-design/design-templates/meeting-notes"
+    },
+    {
+      "id": "orbit-general",
+      "title": "Orbit General",
+      "description": "Open Orbit briefing skill — selected by the Orbit pipeline when the user has two or more connectors connected. Pulls the past 24 hours of activity from every authenticated connector (GitHub, Linear, Notion, Slack, 飞书, Calendar, Gmail, Dr...",
+      "scenario": "prototype",
+      "category": "orbit",
+      "tags": [
+        "prototype",
+        "orbit",
+        "web",
+        "desktop",
+        "daily-digest",
+        "morning-briefing"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Generate today's Open Orbit morning briefing. I have ~10 connectors connected (GitHub, Linear, Notion, Calendar, 飞书, Sentry, Vercel, Slack, Gmail, Drive). Pull yesterday's activity from each and render the editorial bento dashboard.",
+      "license": "MIT",
+      "source": "open-design/design-templates/orbit-general"
+    },
+    {
+      "id": "orbit-github",
+      "title": "Orbit Github",
+      "description": "Open Orbit briefing skill — selected by the Orbit pipeline when GitHub is the user's only connected connector, or when the user explicitly scopes their daily digest to GitHub. Pulls the past 24 hours of PRs, review requests, issues, CI r...",
+      "scenario": "prototype",
+      "category": "orbit",
+      "tags": [
+        "prototype",
+        "orbit",
+        "web",
+        "desktop",
+        "github-briefing",
+        "github-digest",
+        "pr-digest",
+        "github"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Generate today's Open Orbit GitHub briefing. GitHub is my only connected connector — pull yesterday's PRs, review requests, issues, CI runs, and merges and render them as a GitHub Notifications + PR-diff page.",
+      "license": "MIT",
+      "source": "open-design/design-templates/orbit-github"
+    },
+    {
+      "id": "orbit-gmail",
+      "title": "Orbit Gmail",
+      "description": "Open Orbit briefing skill — selected by the Orbit pipeline when Gmail is the user's only connected connector, or when the user explicitly scopes their daily digest to Gmail. Pulls the past 24 hours of inbox activity (replies awaited, men...",
+      "scenario": "prototype",
+      "category": "orbit",
+      "tags": [
+        "prototype",
+        "orbit",
+        "web",
+        "desktop",
+        "gmail-briefing",
+        "inbox-digest",
+        "email-summary",
+        "gmail"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Generate today's Open Orbit Gmail briefing. Gmail is my only connected connector — pull yesterday's mail and render it as the opened Orbit Daily Digest email inside Gmail's reading view.",
+      "license": "MIT",
+      "source": "open-design/design-templates/orbit-gmail"
+    },
+    {
+      "id": "orbit-linear",
+      "title": "Orbit Linear",
+      "description": "Open Orbit briefing skill — selected by the Orbit pipeline when Linear is the user's only connected connector, or when the user explicitly scopes their daily digest to Linear. Pulls the past 24 hours of issue movement, status changes, as...",
+      "scenario": "prototype",
+      "category": "orbit",
+      "tags": [
+        "prototype",
+        "orbit",
+        "web",
+        "desktop",
+        "linear-briefing",
+        "linear-digest",
+        "issue-digest",
+        "linear"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Generate today's Open Orbit Linear briefing. Linear is my only connected connector — pull yesterday's issue movement, cycle progress, status changes, and assignments and render them in Linear's native Inbox layout.",
+      "license": "MIT",
+      "source": "open-design/design-templates/orbit-linear"
+    },
+    {
+      "id": "orbit-notion",
+      "title": "Orbit Notion",
+      "description": "Open Orbit briefing skill — selected by the Orbit pipeline when Notion is the user's only connected connector, or when the user explicitly scopes their daily digest to Notion. Pulls the past 24 hours of document edits, comments, mentions...",
+      "scenario": "prototype",
+      "category": "orbit",
+      "tags": [
+        "prototype",
+        "orbit",
+        "web",
+        "desktop",
+        "notion-briefing",
+        "notion-digest",
+        "doc-digest",
+        "notion"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Generate today's Open Orbit Notion briefing. Notion is my only connected connector — pull yesterday's document edits, comments, @ mentions, and database row changes and render the digest as a native Notion page.",
+      "license": "MIT",
+      "source": "open-design/design-templates/orbit-notion"
+    },
+    {
+      "id": "pm-spec",
+      "title": "Pm Spec",
+      "description": "Product spec / PRD as a single page — problem, success metrics, scope, user stories, design notes, rollout plan, open questions. Use when the brief mentions \"PRD\", \"spec\", \"product spec\", \"feature brief\", or \"需求文档\".",
+      "scenario": "prototype",
+      "category": "product",
+      "tags": [
+        "prototype",
+        "product",
+        "web",
+        "desktop",
+        "prd",
+        "spec",
+        "product-spec",
+        "feature-brief"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Write me a PRD for adding two-factor auth to our SaaS app — problem, scope, milestones, open questions.",
+      "license": "MIT",
+      "source": "open-design/design-templates/pm-spec"
+    },
+    {
+      "id": "social-media-matrix-tracker-template",
+      "title": "Social Media Matrix Tracker Template",
+      "description": "Social Media Matrix Tracker template. Use when users ask for a cinematic, data-dense social media analytics dashboard with multi-platform metrics, interactive charts, hover insights, range compare, and dark/light theme switching in a sin...",
+      "scenario": "prototype",
+      "category": "template",
+      "tags": [
+        "template",
+        "live-artifacts",
+        "web",
+        "desktop",
+        "social-media-matrix-tracker",
+        "social-media-dashboard-template",
+        "creator-analytics-template",
+        "live-social-dashboard"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Create a social media matrix tracker dashboard template using my DESIGN.md. Keep the cinematic glassmorphism style, multi-chart analytics sections, hover tooltips, pin/drag range analysis, and light/dark switching.",
+      "license": "MIT",
+      "source": "open-design/design-templates/social-media-matrix-tracker-template"
+    },
+    {
+      "id": "social-reddit-card",
+      "title": "Social Reddit Card",
+      "description": "Realistic Reddit post card with vote rail and comment count, suited to video overlays or story sharing.",
+      "scenario": "prototype",
+      "category": "marketing",
+      "tags": [
+        "prototype",
+        "marketing",
+        "web",
+        "desktop",
+        "reddit",
+        "social",
+        "card",
+        "overlay"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Use the Reddit Post Card template to turn my content into a realistic Reddit post card with vote rail and comment count for a video overlay or story share. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/social-reddit-card"
+    },
+    {
+      "id": "social-x-post-card",
+      "title": "Social X Post Card",
+      "description": "Realistic X post card with engagement metrics (likes, reposts, views), suited to video overlays or shareable image cards.",
+      "scenario": "prototype",
+      "category": "marketing",
+      "tags": [
+        "prototype",
+        "marketing",
+        "web",
+        "desktop",
+        "twitter",
+        "x",
+        "social",
+        "card"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Use the X / Twitter Post Card template to turn my content into a realistic X post card with engagement metrics for a video overlay or shareable image card. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/social-x-post-card"
+    },
+    {
+      "id": "sprite-animation",
+      "title": "Sprite Animation",
+      "description": "A pixel / sprite-style animated explainer slide — full-bleed cream stage, bold display year, animated pixel-art mascot (e.g. Hanafuda card, mushroom, or 8-bit console), kinetic Japanese display type, ticking timeline ribbon. Reads like a...",
+      "scenario": "prototype",
+      "category": "marketing",
+      "tags": [
+        "prototype",
+        "marketing",
+        "web",
+        "desktop",
+        "sprite-animation",
+        "pixel-art-animation",
+        "8-bit-explainer",
+        "retro-animation"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Create a sprite-based animation introducing trivia about Nintendo's history. Combine pixel mascots, animated text, and a Hanafuda accent. Use color and type that feel like the Nintendo brand.",
+      "license": "MIT",
+      "source": "open-design/design-templates/sprite-animation"
+    },
+    {
+      "id": "team-okrs",
+      "title": "Team Okrs",
+      "description": "OKR tracker page — quarter banner, three objectives with their key results as progress bars, owner avatars, status pills, and a \"this quarter at a glance\" sidebar. Use when the brief mentions \"OKRs\", \"key results\", \"objectives\", or \"目标\".",
+      "scenario": "prototype",
+      "category": "product",
+      "tags": [
+        "prototype",
+        "product",
+        "web",
+        "desktop",
+        "okr",
+        "okrs",
+        "key-results",
+        "objectives"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Build an OKR tracker for Q4 — three objectives, three key results each, progress bars, owners, status pills.",
+      "license": "MIT",
+      "source": "open-design/design-templates/team-okrs"
+    },
+    {
+      "id": "tweaks",
+      "title": "tweaks",
+      "description": "Wrap any HTML artifact with a side panel of live, parameterized controls — accent color, type scale, density, motion, theme — that rewrite CSS custom properties in real time and persist to localStorage. Lets the user explore variants of...",
+      "scenario": "prototype",
+      "category": "design",
+      "tags": [
+        "prototype",
+        "design",
+        "web",
+        "desktop",
+        "tweaks",
+        "variants",
+        "tweak-panel",
+        "live-controls"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Wrap this landing page with a tweak panel — accent color, type scale, density, light/dark — persist to localStorage so the user can refresh without losing their choice.",
+      "license": "MIT",
+      "source": "open-design/design-templates/tweaks"
+    },
+    {
+      "id": "wireframe-annotated",
+      "title": "Wireframe Annotated",
+      "description": "An annotated / redline lo-fi wireframe of a desktop landing page — greybox blocks inside a browser frame, numbered annotation pins (①–⑤), and a right-hand spec panel mapping each pin to a short engineering / UX note. Use when the brief a...",
+      "scenario": "prototype",
+      "category": "design",
+      "tags": [
+        "prototype",
+        "design",
+        "web",
+        "desktop",
+        "wireframe",
+        "annotated-wireframe",
+        "redline",
+        "wireframe-spec"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Draw an annotated redline wireframe for a desktop landing page — greybox nav, hero, logo strip, 3-up feature grid and footer, numbered pins ①–⑤ and a right-hand spec panel with one engineering note per pin.",
+      "license": "MIT",
+      "source": "open-design/design-templates/wireframe-annotated"
+    },
+    {
+      "id": "wireframe-sketch",
+      "title": "Wireframe Sketch",
+      "description": "A hand-drawn wireframe exploration — graph-paper background, marker / pencil tone, multiple tab labels for variants, sticky-note annotations, scribbled chart placeholders, hatched fills. Reads like a designer's whiteboard before any pixe...",
+      "scenario": "prototype",
+      "category": "design",
+      "tags": [
+        "prototype",
+        "design",
+        "web",
+        "desktop",
+        "wireframe",
+        "sketch-wireframe",
+        "lo-fi-mockup",
+        "hand-drawn"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Sketch a hand-drawn wireframe v0.1 for a portal — four tabbed variants on graph paper, marker headlines, sticky-note annotations, hatched chart placeholders.",
+      "license": "MIT",
+      "source": "open-design/design-templates/wireframe-sketch"
+    },
+    {
+      "id": "worker-visualizer",
+      "title": "Worker Visualizer",
+      "description": "Build a real-time visualizer whose heavy compute runs in a Web Worker — particle systems, physics, fractals, data/audio viz — optionally sharing memory via SharedArrayBuffer, rendered to canvas at 60fps. Trigger when the user asks for a...",
+      "scenario": "prototype",
+      "category": "web-worker",
+      "tags": [
+        "prototype",
+        "web",
+        "web-worker",
+        "worker",
+        "simulation",
+        "particles",
+        "sharedarraybuffer",
+        "offscreencanvas"
+      ],
+      "entry": "example.html",
+      "examplePrompt": null,
+      "license": "MIT",
+      "source": "open-design/design-templates/worker-visualizer"
+    },
+    {
       "id": "mobile-app",
       "title": "Mobile App",
       "description": "A mobile-app screen rendered inside a pixel-accurate iPhone 15 Pro frame on the page. Built by copying the seed `assets/template.html` and pasting one screen archetype from `references/layouts.md`. Use when the brief asks for \"mobile app...",
@@ -257,27 +757,6 @@
       "examplePrompt": null,
       "license": "MIT",
       "source": "open-design/design-templates/mobile-app"
-    },
-    {
-      "id": "mobile-onboarding",
-      "title": "Mobile Onboarding",
-      "description": "A multi-screen mobile onboarding flow rendered as three phone frames side by side — splash, value-prop, sign-in. Status bar, swipe dots, primary CTA. Use when the brief mentions \"mobile onboarding\", \"iOS onboarding\", \"phone signup\", or \"...",
-      "scenario": "mobile-app",
-      "category": "design",
-      "tags": [
-        "prototype",
-        "design",
-        "web",
-        "mobile",
-        "mobile-onboarding",
-        "ios-onboarding",
-        "android-onboarding",
-        "phone-signup"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Design a 3-screen mobile onboarding flow for a meditation app — welcome, value props, sign-in.",
-      "license": "MIT",
-      "source": "open-design/design-templates/mobile-onboarding"
     },
     {
       "id": "gamified-app",
@@ -301,6 +780,27 @@
       "source": "open-design/design-templates/gamified-app"
     },
     {
+      "id": "wireframe-mobile-flow",
+      "title": "Wireframe Mobile Flow",
+      "description": "A lo-fi mobile app flow wireframe — three to four phone frames in a row (onboarding → home feed → item detail → confirm), greybox content inside each device, dashed connector arrows with numbered step labels, and sticky-note annotations....",
+      "scenario": "mobile-app",
+      "category": "design",
+      "tags": [
+        "prototype",
+        "design",
+        "mobile",
+        "app",
+        "wireframe",
+        "mobile-wireframe",
+        "app-flow",
+        "user-flow"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Wireframe a lo-fi mobile flow v0.1 — three phone frames in a row (Onboarding → Home feed → Item detail), grey-box screens, dashed step arrows between them, and two annotation callouts.",
+      "license": "MIT",
+      "source": "open-design/design-templates/wireframe-mobile-flow"
+    },
+    {
       "id": "mockup-device-3d",
       "title": "Mockup Device 3D",
       "description": "Static iPhone and MacBook 3D-style showcase with real HTML embedded on screens, glass-lens refraction, and 360-degree turntable composition.",
@@ -320,6 +820,27 @@
       "examplePrompt": "Use the Device 3D Showcase template to turn my content into a static iPhone and MacBook 3D-style showcase with real HTML embedded on the screens. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
       "license": "MIT",
       "source": "open-design/plugins/_official/examples/mockup-device-3d"
+    },
+    {
+      "id": "mobile-onboarding",
+      "title": "Mobile Onboarding",
+      "description": "A multi-screen mobile onboarding flow rendered as three phone frames side by side — splash, value-prop, sign-in. Status bar, swipe dots, primary CTA. Use when the brief mentions \"mobile onboarding\", \"iOS onboarding\", \"phone signup\", or \"...",
+      "scenario": "mobile-app",
+      "category": "design",
+      "tags": [
+        "prototype",
+        "design",
+        "web",
+        "mobile",
+        "mobile-onboarding",
+        "ios-onboarding",
+        "android-onboarding",
+        "phone-signup"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Design a 3-screen mobile onboarding flow for a meditation app — welcome, value props, sign-in.",
+      "license": "MIT",
+      "source": "open-design/design-templates/mobile-onboarding"
     },
     {
       "id": "social-spotify-card",
@@ -383,6 +904,18 @@
       "source": "open-design/design-templates/social-carousel"
     },
     {
+      "id": "contact-widget",
+      "title": "Contact Widget",
+      "description": "Self-contained floating chat widget with welcome screen, social links, meeting button, and message input. Single HTML file, zero dependencies.",
+      "scenario": "mobile-app",
+      "category": "prototype",
+      "tags": [],
+      "entry": "example.html",
+      "examplePrompt": "Create a contact widget for my portfolio site. Primary color #4F7CFF, agent name 'Alex', greeting 'Hey! How can I help you today?', show Telegram and WhatsApp links.",
+      "license": "Apache-2.0",
+      "source": "open-design/design-templates/contact-widget"
+    },
+    {
       "id": "poster-hero",
       "title": "Poster Hero",
       "description": "Vertical poster or Moments-style share image with strong visual impact.",
@@ -401,37 +934,25 @@
       "source": "open-design/plugins/_official/examples/poster-hero"
     },
     {
-      "id": "wireframe-mobile-flow",
-      "title": "Wireframe Mobile Flow",
-      "description": "A lo-fi mobile app flow wireframe — three to four phone frames in a row (onboarding → home feed → item detail → confirm), greybox content inside each device, dashed connector arrows with numbered step labels, and sticky-note annotations....",
-      "scenario": "mobile-app",
-      "category": "design",
+      "id": "magazine-poster",
+      "title": "Magazine Poster",
+      "description": "An editorial-style poster — newsprint paper, dateline, oversized serif headline with a struck-through word and italic accent, a 2-column body block, and 6 numbered sections with annotated pull-quote captions. Reads like a Sunday-paper fu...",
+      "scenario": "poster",
+      "category": "marketing",
       "tags": [
         "prototype",
-        "design",
-        "mobile",
-        "app",
-        "wireframe",
-        "mobile-wireframe",
-        "app-flow",
-        "user-flow"
+        "marketing",
+        "web",
+        "desktop",
+        "magazine-poster",
+        "editorial-poster",
+        "newsprint",
+        "newspaper-layout"
       ],
       "entry": "example.html",
-      "examplePrompt": "Wireframe a lo-fi mobile flow v0.1 — three phone frames in a row (Onboarding → Home feed → Item detail), grey-box screens, dashed step arrows between them, and two annotation callouts.",
+      "examplePrompt": "Design an editorial magazine-style poster — ‘You don't need a designer to ship your first draft anymore.’ Newsprint paper, six numbered sections.",
       "license": "MIT",
-      "source": "open-design/design-templates/wireframe-mobile-flow"
-    },
-    {
-      "id": "contact-widget",
-      "title": "Contact Widget",
-      "description": "Self-contained floating chat widget with welcome screen, social links, meeting button, and message input. Single HTML file, zero dependencies.",
-      "scenario": "mobile-app",
-      "category": "prototype",
-      "tags": [],
-      "entry": "example.html",
-      "examplePrompt": "Create a contact widget for my portfolio site. Primary color #4F7CFF, agent name 'Alex', greeting 'Hey! How can I help you today?', show Telegram and WhatsApp links.",
-      "license": "Apache-2.0",
-      "source": "open-design/design-templates/contact-widget"
+      "source": "open-design/design-templates/magazine-poster"
     },
     {
       "id": "deck-swiss-international",
@@ -453,6 +974,111 @@
       "examplePrompt": "Create \\\"Write a Board Pre-Read like a Fortune-500 Board Chair\\\" as a decision-grade Corporate strategy deck in this template's own visual system. Subject: OpenDesign's FY26 board pre-read: the open-core bet, growth vs burn, and the one decision the board must approve. Audience: board, CEO, CFO. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: would a board member know what to approve and why before page five.",
       "license": "MIT",
       "source": "open-design/plugins/_official/examples/deck-swiss-international"
+    },
+    {
+      "id": "html-ppt-graphify-dark-graph",
+      "title": "HTML PPT Graphify Dark Graph",
+      "description": "OpenDesign's feature business case for the plugin marketplace: the user pain, options, tradeoffs, and the measure of success. Built as a decision-grade product management deck for PM, eng, design, leadership.",
+      "scenario": "deck",
+      "category": "product-management",
+      "tags": [
+        "deck",
+        "engineering",
+        "web",
+        "graph-deck",
+        "dark-graph",
+        "dev-tool-launch",
+        "cli-launch",
+        "data-viz-launch"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Create \\\"Write a Feature Business Case like a Principal PM\\\" as a decision-grade Product management deck in this template's own visual system. Subject: OpenDesign's feature business case for the plugin marketplace: the user pain, options, tradeoffs, and the measure of success. Audience: PM, eng, design, leadership. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: can cross-functional reviewers agree on the next irreversible step.",
+      "license": "MIT",
+      "source": "open-design/design-templates/html-ppt-graphify-dark-graph"
+    },
+    {
+      "id": "guizang-ppt",
+      "title": "Magazine Web PPT",
+      "description": "For marketing and gtm work: bind launches, campaigns, events, and brand plans to growth and pipeline outcomes. Built around the core query \"annual-marketing-plan\", with GTM strategy lead judgment, buyer-ready proof, and this outcome: app...",
+      "scenario": "deck",
+      "category": "marketing",
+      "tags": [
+        "deck",
+        "marketing",
+        "web",
+        "ppt",
+        "slides",
+        "presentation",
+        "magazine",
+        "horizontal-swipe"
+      ],
+      "entry": "assets/template.html",
+      "examplePrompt": "Create \\\"Write a Brand-to-Revenue Story like a Growth Strategy Lead\\\" as a Marketing and GTM deck in the Guizang Ppt visual system. Scene: annual-marketing-plan. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce a commercial-grade slide plan, written slides, visual direction, speaker-ready structure, and critic pass against this rubric: can the plan connect creative choices to measurable growth.",
+      "license": "MIT",
+      "source": "open-design/design-templates/guizang-ppt"
+    },
+    {
+      "id": "huashu-keynote-black",
+      "title": "Huashu Keynote Black",
+      "description": "OpenDesign's all-hands: the year in review, the three priorities, and what every team owns next quarter. Built as a decision-grade corporate strategy deck for whole company.",
+      "scenario": "deck",
+      "category": "corporate-strategy",
+      "tags": [
+        "community",
+        "deck",
+        "slides",
+        "ppt",
+        "presentation",
+        "keynote",
+        "dark",
+        "big-number"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Create \\\"Run an All-Hands Town Hall like a World-Class Founder-CEO\\\" as a decision-grade Corporate strategy deck in this template's own visual system. Subject: OpenDesign's all-hands: the year in review, the three priorities, and what every team owns next quarter. Audience: whole company. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: would a board member know what to approve and why before page five.",
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/huashu-keynote-black"
+    },
+    {
+      "id": "hps-retro-tv",
+      "title": "Hps Retro TV",
+      "description": "A family history told through five decades of home movies — the opening question, the eras, and what the footage reveals. Built as a decision-grade story deck for family, close friends.",
+      "scenario": "deck",
+      "category": "life",
+      "tags": [
+        "community",
+        "deck",
+        "slides",
+        "ppt",
+        "presentation",
+        "retro-tv",
+        "crt",
+        "scanlines"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Create \\\"Turn Home Movies into a Family-History Story like a Documentary Editor\\\" as a decision-grade Life & story deck in this template's own visual system. Subject: A family history told through five decades of home movies — the opening question, the eras, and what the footage reveals. Audience: family, close friends. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: would someone retell the story after seeing it once.",
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/hps-retro-tv"
+    },
+    {
+      "id": "hps-y2k-chrome",
+      "title": "Hps Y2K Chrome",
+      "description": "OpenDesign's KPI decision brief: activation and retention drivers, what's working, and the one metric to move next. Built as a decision-grade data & finance deck for CRO, RevOps, leadership.",
+      "scenario": "deck",
+      "category": "data-finance",
+      "tags": [
+        "community",
+        "deck",
+        "slides",
+        "ppt",
+        "presentation",
+        "y2k",
+        "chrome",
+        "metallic"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Create \\\"Write a KPI Decision Brief like a CFO-Ready Analytics Lead\\\" as a decision-grade Data, KPI & finance deck in this template's own visual system. Subject: OpenDesign's KPI decision brief: activation and retention drivers, what's working, and the one metric to move next. Audience: CRO, RevOps, leadership. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: does every chart have a decision above it.",
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/hps-y2k-chrome"
     },
     {
       "id": "deck-guizang-editorial",
@@ -518,27 +1144,6 @@
       "source": "open-design/plugins/_official/examples/frontend-slides"
     },
     {
-      "id": "guizang-ppt",
-      "title": "Magazine Web PPT",
-      "description": "For marketing and gtm work: bind launches, campaigns, events, and brand plans to growth and pipeline outcomes. Built around the core query \"annual-marketing-plan\", with GTM strategy lead judgment, buyer-ready proof, and this outcome: app...",
-      "scenario": "deck",
-      "category": "marketing",
-      "tags": [
-        "deck",
-        "marketing",
-        "web",
-        "ppt",
-        "slides",
-        "presentation",
-        "magazine",
-        "horizontal-swipe"
-      ],
-      "entry": "assets/template.html",
-      "examplePrompt": "Create \\\"Write a Brand-to-Revenue Story like a Growth Strategy Lead\\\" as a Marketing and GTM deck in the Guizang Ppt visual system. Scene: annual-marketing-plan. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce a commercial-grade slide plan, written slides, visual direction, speaker-ready structure, and critic pass against this rubric: can the plan connect creative choices to measurable growth.",
-      "license": "MIT",
-      "source": "open-design/design-templates/guizang-ppt"
-    },
-    {
       "id": "hps-memphis-pop",
       "title": "Hps Memphis Pop",
       "description": "A pop-culture retrospective on how 1980s design language shaped today's apps — the scenes, the turning point, and the takeaway. Built as a decision-grade story deck for talk audience, design community.",
@@ -600,318 +1205,6 @@
       "examplePrompt": "Create \\\"Write a Renewal & Expansion Business Case like an Account Director\\\" as a decision-grade B2B sales deck in this template's own visual system. Subject: OpenDesign renewal + seat-expansion business case for a growing customer: realized value, usage proof, and the expansion ROI. Audience: champion, finance approver. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: can the champion forward this internally without rewriting it.",
       "license": "MIT",
       "source": "open-design/design-templates/html-ppt-zhangzara-cobalt-grid"
-    },
-    {
-      "id": "article-magazine",
-      "title": "Article Magazine",
-      "description": "Huashu / huashu-md-html-inspired magazine article layout for turning Markdown or notes into a polished long-form HTML essay.",
-      "scenario": "document",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "marketing",
-        "web",
-        "desktop",
-        "blog",
-        "essay",
-        "newsletter"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Use the Magazine Article template to turn my content into a Huashu / huashu-md-html-inspired long-form HTML essay. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
-      "license": "MIT",
-      "source": "open-design/plugins/_official/examples/article-magazine"
-    },
-    {
-      "id": "blog-post",
-      "title": "Blog Post",
-      "description": "A long-form article / blog post — masthead, hero image placeholder, article body with figures and pull quotes, author byline, related posts. Use when the brief asks for \"blog\", \"article\", \"post\", \"essay\", or \"case study\".",
-      "scenario": "document",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "marketing",
-        "web",
-        "desktop",
-        "blog",
-        "blog-post",
-        "article",
-        "essay"
-      ],
-      "entry": "example.html",
-      "examplePrompt": null,
-      "license": "MIT",
-      "source": "open-design/design-templates/blog-post"
-    },
-    {
-      "id": "card-twitter",
-      "title": "Card Twitter",
-      "description": "Twitter quote or data card designed to pair with a post.",
-      "scenario": "prototype",
-      "category": "marketing",
-      "tags": [
-        "prototype",
-        "marketing",
-        "web",
-        "desktop",
-        "twitter",
-        "x",
-        "quote"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Use the Twitter Share Card template to turn my content into a Twitter quote or data card designed to pair with a post. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
-      "license": "MIT",
-      "source": "open-design/plugins/_official/examples/card-twitter"
-    },
-    {
-      "id": "clinical-case-report",
-      "title": "Clinical Case Report",
-      "description": "Structured medical case presentation for clinical rounds, conferences, and documentation. Generates SOAP-format or narrative case reports with physiologically accurate vitals, labs, and evidence-based plans. Use when the brief mentions \"...",
-      "scenario": "document",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "healthcare",
-        "web",
-        "desktop",
-        "case-report",
-        "case-presentation",
-        "soap-note",
-        "clinical-case"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "58-year-old male with 2 hours of substernal chest pain radiating to the left arm, diaphoresis, and ST elevation in leads II, III, aVF. Generate a full emergency cardiology case presentation.",
-      "license": "MIT",
-      "source": "open-design/design-templates/clinical-case-report"
-    },
-    {
-      "id": "critique",
-      "title": "critique",
-      "description": "Run a 5-dimension expert design review on any HTML artifact in the project — Philosophy / Visual hierarchy / Detail / Functionality / Innovation, each scored 0–10. Outputs a single self-contained HTML report with a radar chart, evidence-...",
-      "scenario": "document",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "design",
-        "web",
-        "desktop",
-        "critique",
-        "design-review",
-        "design-audit",
-        "5"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Run a 5-dimension critique on the magazine-web-ppt deck I just generated — score philosophy / hierarchy / detail / function / innovation, give me Keep / Fix / Quick-wins.",
-      "license": "MIT",
-      "source": "open-design/design-templates/critique"
-    },
-    {
-      "id": "dashboard",
-      "title": "dashboard",
-      "description": "Admin / analytics dashboard in a single HTML file. Fixed left sidebar, top bar with user/search, main grid of KPI cards and one or two charts. Use when the brief asks for a \"dashboard\", \"admin\", \"analytics\", or \"control panel\" screen.",
-      "scenario": "prototype",
-      "category": "operations",
-      "tags": [
-        "prototype",
-        "operations",
-        "web",
-        "desktop",
-        "dashboard",
-        "admin-panel",
-        "analytics",
-        "control-panel"
-      ],
-      "entry": "example.html",
-      "examplePrompt": null,
-      "license": "MIT",
-      "source": "open-design/design-templates/dashboard"
-    },
-    {
-      "id": "data-report",
-      "title": "Data Report",
-      "description": "Turns CSV, Excel, or JSON data into a polished visual report page.",
-      "scenario": "document",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "finance",
-        "web",
-        "desktop",
-        "data",
-        "report",
-        "chart"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Use the Data Visualization Report template to turn my CSV, Excel, or JSON data into a polished visual report page. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
-      "license": "MIT",
-      "source": "open-design/plugins/_official/examples/data-report"
-    },
-    {
-      "id": "dating-web",
-      "title": "Dating Web",
-      "description": "A consumer-feeling dating / matchmaking dashboard — left rail navigation, ticker bar of community signals, headline KPIs, a 30-day mutual-matches bar chart, and a match-rate trend block. Editorial typography, restrained accent. Use when...",
-      "scenario": "prototype",
-      "category": "personal",
-      "tags": [
-        "prototype",
-        "personal",
-        "web",
-        "desktop",
-        "dating-app",
-        "dating-site",
-        "matchmaking",
-        "social-dashboard"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Design ‘mutuals’ — a dating site for X posters. Daily digest dashboard with stats, mutual-matches bar chart, and a community ticker.",
-      "license": "MIT",
-      "source": "open-design/design-templates/dating-web"
-    },
-    {
-      "id": "digital-eguide",
-      "title": "Digital Eguide",
-      "description": "A two-spread digital e-guide preview — page 1 is a cover (display title, author, \"What's inside\" stats, table of contents teaser); page 2 is a spread (lesson body with pull-quote and a step list). Lifestyle / creator brand tone. Use when...",
-      "scenario": "document",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "marketing",
-        "web",
-        "desktop",
-        "e-guide",
-        "digital-guide",
-        "lead-magnet",
-        "lookbook"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Design 'The Creator's Style & Format Guide' — cover page and one inside spread, lifestyle creator brand.",
-      "license": "MIT",
-      "source": "open-design/design-templates/digital-eguide"
-    },
-    {
-      "id": "doc-kami-parchment",
-      "title": "Doc Kami Parchment",
-      "description": "Warm parchment canvas (#f5f4ed), monochrome ink-blue accent (#1B365D), one serif family, and editorial-grade typography.",
-      "scenario": "document",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "personal",
-        "web",
-        "desktop",
-        "kami",
-        "parchment",
-        "serif",
-        "editorial"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Use the Kami Parchment Document template to turn my content into a warm parchment document with monochrome ink-blue accents, one serif family, and editorial-grade typography. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
-      "license": "MIT",
-      "source": "open-design/plugins/_official/examples/doc-kami-parchment"
-    },
-    {
-      "id": "docs-page",
-      "title": "Docs Page",
-      "description": "A documentation page — inline-start nav, scrollable article body, inline-end table of contents. Use when the brief mentions \"docs\", \"documentation\", \"guide\", \"API reference\", or \"tutorial\".",
-      "scenario": "document",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "engineering",
-        "web",
-        "desktop",
-        "docs",
-        "documentation",
-        "guide",
-        "tutorial"
-      ],
-      "entry": "example.html",
-      "examplePrompt": null,
-      "license": "MIT",
-      "source": "open-design/design-templates/docs-page"
-    },
-    {
-      "id": "email-marketing",
-      "title": "Email Marketing",
-      "description": "A brand product-launch email — masthead with wordmark, hero image block, headline lockup with skewed-italic accent, body copy, primary CTA, and a specifications grid. Pure HTML email layout (centered single column, table fallback). Use w...",
-      "scenario": "prototype",
-      "category": "marketing",
-      "tags": [
-        "prototype",
-        "marketing",
-        "web",
-        "desktop",
-        "email",
-        "email-template",
-        "newsletter",
-        "email-blast"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Design a launch email for a sporty running shoe brand — masthead, hero, big headline lockup, specs grid, CTA.",
-      "license": "MIT",
-      "source": "open-design/design-templates/email-marketing"
-    },
-    {
-      "id": "eng-runbook",
-      "title": "Eng Runbook",
-      "description": "An engineering runbook — service overview, alerts table, dashboards links, common procedures with copy-pasteable commands, on-call rotation, and an incident-response checklist. Use when the brief mentions \"runbook\", \"ops doc\", \"on-call g...",
-      "scenario": "document",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "engineering",
-        "web",
-        "desktop",
-        "runbook",
-        "ops-doc",
-        "on-call",
-        "sre-doc"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Write a runbook for our auth service — alerts, dashboards, common procedures, on-call rotation.",
-      "license": "MIT",
-      "source": "open-design/design-templates/eng-runbook"
-    },
-    {
-      "id": "finance-report",
-      "title": "Finance Report",
-      "description": "Quarterly / monthly financial report — masthead with KPIs, revenue and burn charts, P&L summary table, top-line highlights, and an outlook paragraph. Use when the brief mentions \"financial report\", \"Q3 report\", \"MRR review\", \"P&L\", or \"财报\".",
-      "scenario": "document",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "finance",
-        "web",
-        "desktop",
-        "financial-report",
-        "finance-report",
-        "quarterly-report",
-        "p-l"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Build me a Q3 financial report for an early-stage SaaS — MRR, burn, gross margin, top accounts.",
-      "license": "MIT",
-      "source": "open-design/design-templates/finance-report"
-    },
-    {
-      "id": "flowai-live-dashboard-template",
-      "title": "Flowai Live Dashboard Template",
-      "description": "Team-management dashboard skill in the FlowAI aesthetic — three tabs (Team Members, Team Details, Activity Log), KPI stat row, member table, role distribution bar chart, online presence and activity sparklines, and a top-contributors pan...",
-      "scenario": "live-artifact",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "operations",
-        "web",
-        "desktop",
-        "flowai-dashboard",
-        "team-dashboard",
-        "team-management-dashboard",
-        "interactive-admin-dashboard"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Create a FlowAI-style team management dashboard with Team Members, Team Details and Activity Log tabs, KPI cards, a member table with status badges, a role-distribution bar chart, an online-presence sparkline, top contributors, light/dark mode, and CSV export.",
-      "license": "MIT",
-      "source": "open-design/design-templates/flowai-live-dashboard-template"
     },
     {
       "id": "fs-creative-voltage",
@@ -1061,27 +1354,6 @@
       "source": "open-design/plugins/_official/examples/hps-bauhaus"
     },
     {
-      "id": "hps-retro-tv",
-      "title": "Hps Retro TV",
-      "description": "A family history told through five decades of home movies — the opening question, the eras, and what the footage reveals. Built as a decision-grade story deck for family, close friends.",
-      "scenario": "deck",
-      "category": "life",
-      "tags": [
-        "community",
-        "deck",
-        "slides",
-        "ppt",
-        "presentation",
-        "retro-tv",
-        "crt",
-        "scanlines"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Create \\\"Turn Home Movies into a Family-History Story like a Documentary Editor\\\" as a decision-grade Life & story deck in this template's own visual system. Subject: A family history told through five decades of home movies — the opening question, the eras, and what the footage reveals. Audience: family, close friends. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: would someone retell the story after seeing it once.",
-      "license": "MIT",
-      "source": "open-design/plugins/_official/examples/hps-retro-tv"
-    },
-    {
       "id": "hps-true-blueprint",
       "title": "Hps True Blueprint",
       "description": "OpenDesign's engineering blueprint: how the sandbox, sidecar, and daemon fit — the system diagram and the invariants. Built as a decision-grade product management deck for engineering org.",
@@ -1103,47 +1375,6 @@
       "source": "open-design/plugins/_official/examples/hps-true-blueprint"
     },
     {
-      "id": "hps-y2k-chrome",
-      "title": "Hps Y2K Chrome",
-      "description": "OpenDesign's KPI decision brief: activation and retention drivers, what's working, and the one metric to move next. Built as a decision-grade data & finance deck for CRO, RevOps, leadership.",
-      "scenario": "deck",
-      "category": "data-finance",
-      "tags": [
-        "community",
-        "deck",
-        "slides",
-        "ppt",
-        "presentation",
-        "y2k",
-        "chrome",
-        "metallic"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Create \\\"Write a KPI Decision Brief like a CFO-Ready Analytics Lead\\\" as a decision-grade Data, KPI & finance deck in this template's own visual system. Subject: OpenDesign's KPI decision brief: activation and retention drivers, what's working, and the one metric to move next. Audience: CRO, RevOps, leadership. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: does every chart have a decision above it.",
-      "license": "MIT",
-      "source": "open-design/plugins/_official/examples/hps-y2k-chrome"
-    },
-    {
-      "id": "hr-onboarding",
-      "title": "HR Onboarding",
-      "description": "A new-hire onboarding plan as a single page — first week schedule, buddy + manager intro, learning track, equipment checklist, and \"you're set when…\" outcomes. Use when the brief mentions \"onboarding\", \"new hire\", \"first week plan\", or \"...",
-      "scenario": "document",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "hr",
-        "web",
-        "desktop",
-        "onboarding",
-        "new-hire",
-        "first-week"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Build a 30-day onboarding plan for a new product designer joining a 40-person startup.",
-      "license": "MIT",
-      "source": "open-design/design-templates/hr-onboarding"
-    },
-    {
       "id": "html-ppt-course-module",
       "title": "HTML PPT Course Module",
       "description": "A first-30-days onboarding module for new hospitality hires — the behaviors, the practice, the checks, and the manager follow-up. Built as a decision-grade professional training deck for new hires, managers.",
@@ -1163,27 +1394,6 @@
       "examplePrompt": "Create \\\"Build a New-Hire Onboarding Module like a Top Enablement Lead\\\" as a decision-grade Professional training deck in this template's own visual system. Subject: A first-30-days onboarding module for new hospitality hires — the behaviors, the practice, the checks, and the manager follow-up. Audience: new hires, managers. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: can a learner perform the target task the next day.",
       "license": "MIT",
       "source": "open-design/design-templates/html-ppt-course-module"
-    },
-    {
-      "id": "html-ppt-graphify-dark-graph",
-      "title": "HTML PPT Graphify Dark Graph",
-      "description": "OpenDesign's feature business case for the plugin marketplace: the user pain, options, tradeoffs, and the measure of success. Built as a decision-grade product management deck for PM, eng, design, leadership.",
-      "scenario": "deck",
-      "category": "product-management",
-      "tags": [
-        "deck",
-        "engineering",
-        "web",
-        "graph-deck",
-        "dark-graph",
-        "dev-tool-launch",
-        "cli-launch",
-        "data-viz-launch"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Create \\\"Write a Feature Business Case like a Principal PM\\\" as a decision-grade Product management deck in this template's own visual system. Subject: OpenDesign's feature business case for the plugin marketplace: the user pain, options, tradeoffs, and the measure of success. Audience: PM, eng, design, leadership. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: can cross-functional reviewers agree on the next irreversible step.",
-      "license": "MIT",
-      "source": "open-design/design-templates/html-ppt-graphify-dark-graph"
     },
     {
       "id": "html-ppt-knowledge-arch-blueprint",
@@ -2142,27 +2352,6 @@
       "source": "open-design/plugins/_official/examples/huashu-golden-circle"
     },
     {
-      "id": "huashu-keynote-black",
-      "title": "Huashu Keynote Black",
-      "description": "OpenDesign's all-hands: the year in review, the three priorities, and what every team owns next quarter. Built as a decision-grade corporate strategy deck for whole company.",
-      "scenario": "deck",
-      "category": "corporate-strategy",
-      "tags": [
-        "community",
-        "deck",
-        "slides",
-        "ppt",
-        "presentation",
-        "keynote",
-        "dark",
-        "big-number"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Create \\\"Run an All-Hands Town Hall like a World-Class Founder-CEO\\\" as a decision-grade Corporate strategy deck in this template's own visual system. Subject: OpenDesign's all-hands: the year in review, the three priorities, and what every team owns next quarter. Audience: whole company. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: would a board member know what to approve and why before page five.",
-      "license": "MIT",
-      "source": "open-design/plugins/_official/examples/huashu-keynote-black"
-    },
-    {
       "id": "huashu-luxe-whitespace",
       "title": "Huashu Luxe Whitespace",
       "description": "A market-entry study for a luxury skincare brand entering Asia — segmentation, positioning, channel, and the phased plan. Built as a decision-grade consulting deck for client leadership.",
@@ -2289,26 +2478,6 @@
       "source": "open-design/design-templates/ib-pitch-book"
     },
     {
-      "id": "invoice",
-      "title": "invoice",
-      "description": "A printable invoice page — sender + recipient block, line items table, tax breakdown, totals, and payment instructions. Use when the brief mentions \"invoice\", \"bill\", \"billing statement\", or \"发票\".",
-      "scenario": "prototype",
-      "category": "finance",
-      "tags": [
-        "prototype",
-        "finance",
-        "web",
-        "desktop",
-        "invoice",
-        "bill",
-        "billing-statement"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Create an invoice from a freelance design studio billing a client for a brand identity project — three line items, 10% retainer, 9% sales tax.",
-      "license": "MIT",
-      "source": "open-design/design-templates/invoice"
-    },
-    {
       "id": "kami-deck",
       "title": "Kami Deck",
       "description": "A lab-meeting deck on gut-microbiome links to sleep quality — the design, the results, the caveats, and the next experiment. Built as a decision-grade academic research deck for lab group, PI.",
@@ -2330,111 +2499,6 @@
       "source": "open-design/design-templates/kami-deck"
     },
     {
-      "id": "kami-landing",
-      "title": "Kami Landing",
-      "description": "Produce a print-grade single-page kami (紙 / 纸) document — warm parchment canvas, ink-blue accent, serif at one weight, no italic, no cool grays. The output reads like a professional white paper or studio one-pager, not an app UI. Multili...",
-      "scenario": "prototype",
-      "category": "brand-page",
-      "tags": [
-        "prototype",
-        "marketing",
-        "web",
-        "desktop",
-        "kami",
-        "paper-one-pager",
-        "white-paper",
-        "parchment-landing"
-      ],
-      "entry": "example.html",
-      "examplePrompt": null,
-      "license": "MIT",
-      "source": "open-design/design-templates/kami-landing"
-    },
-    {
-      "id": "live-artifact",
-      "title": "Live Artifact",
-      "description": "Create refreshable, auditable OpenDesign artifacts backed by connector or local data. Trigger when the user asks for live dashboards, refreshable reports, synced views, or reusable data-backed artifacts.",
-      "scenario": "live-artifact",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "live",
-        "web",
-        "live-artifact",
-        "live-dashboard",
-        "refreshable-dashboard",
-        "live-report",
-        "refreshable-report"
-      ],
-      "entry": "example.html",
-      "examplePrompt": null,
-      "license": "MIT",
-      "source": "open-design/plugins/_official/examples/live-artifact"
-    },
-    {
-      "id": "live-dashboard",
-      "title": "Live Dashboard",
-      "description": "Notion-style team dashboard rendered as a Live Artifact. A single-page, self-contained HTML dashboard with KPIs, a 7-day sparkline, a real-time activity feed and a linked-database task table — wired to Notion via the Composio connector c...",
-      "scenario": "live-artifact",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "operation",
-        "web",
-        "desktop",
-        "team-dashboard",
-        "notion-dashboard",
-        "live-dashboard",
-        "ops-dashboard"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Build me a Notion-style team dashboard for Acme Studio. KPIs: total tasks, done this week, active members, docs in review. Wire it to the Notion connector and let it refresh on demand.",
-      "license": "MIT",
-      "source": "open-design/design-templates/live-dashboard"
-    },
-    {
-      "id": "magazine-poster",
-      "title": "Magazine Poster",
-      "description": "An editorial-style poster — newsprint paper, dateline, oversized serif headline with a struck-through word and italic accent, a 2-column body block, and 6 numbered sections with annotated pull-quote captions. Reads like a Sunday-paper fu...",
-      "scenario": "poster",
-      "category": "marketing",
-      "tags": [
-        "prototype",
-        "marketing",
-        "web",
-        "desktop",
-        "magazine-poster",
-        "editorial-poster",
-        "newsprint",
-        "newspaper-layout"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Design an editorial magazine-style poster — ‘You don't need a designer to ship your first draft anymore.’ Newsprint paper, six numbered sections.",
-      "license": "MIT",
-      "source": "open-design/design-templates/magazine-poster"
-    },
-    {
-      "id": "meeting-notes",
-      "title": "Meeting Notes",
-      "description": "Meeting notes page — title bar with attendees, agenda checklist, decisions block, action items table with owners + dates, and a \"next meeting\" footer. Use when the brief mentions \"meeting notes\", \"minutes\", \"1:1 notes\", \"all-hands recap\"...",
-      "scenario": "prototype",
-      "category": "operations",
-      "tags": [
-        "prototype",
-        "operations",
-        "web",
-        "desktop",
-        "meeting-notes",
-        "minutes",
-        "1-1-notes",
-        "all-hands-recap"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Write up notes from a 60-minute Growth squad weekly — agenda, decisions, action items with owners, next meeting.",
-      "license": "MIT",
-      "source": "open-design/design-templates/meeting-notes"
-    },
-    {
       "id": "open-design-landing-deck",
       "title": "Open Design Landing Deck",
       "description": "OpenDesign's brand-story deck for partners and press: why it exists, what it believes, and where design is going. Built as a decision-grade marketing & GTM deck for partners, press, community.",
@@ -2454,146 +2518,6 @@
       "examplePrompt": "Create \\\"Write a Brand-Story Deck like a Founder Storyteller\\\" as a decision-grade Marketing & GTM deck in this template's own visual system. Subject: OpenDesign's brand-story deck for partners and press: why it exists, what it believes, and where design is going. Audience: partners, press, community. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: can the plan connect creative choices to measurable growth.",
       "license": "MIT",
       "source": "open-design/design-templates/open-design-landing-deck"
-    },
-    {
-      "id": "orbit-general",
-      "title": "Orbit General",
-      "description": "Open Orbit briefing skill — selected by the Orbit pipeline when the user has two or more connectors connected. Pulls the past 24 hours of activity from every authenticated connector (GitHub, Linear, Notion, Slack, 飞书, Calendar, Gmail, Dr...",
-      "scenario": "prototype",
-      "category": "orbit",
-      "tags": [
-        "prototype",
-        "orbit",
-        "web",
-        "desktop",
-        "daily-digest",
-        "morning-briefing"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Generate today's Open Orbit morning briefing. I have ~10 connectors connected (GitHub, Linear, Notion, Calendar, 飞书, Sentry, Vercel, Slack, Gmail, Drive). Pull yesterday's activity from each and render the editorial bento dashboard.",
-      "license": "MIT",
-      "source": "open-design/design-templates/orbit-general"
-    },
-    {
-      "id": "orbit-github",
-      "title": "Orbit Github",
-      "description": "Open Orbit briefing skill — selected by the Orbit pipeline when GitHub is the user's only connected connector, or when the user explicitly scopes their daily digest to GitHub. Pulls the past 24 hours of PRs, review requests, issues, CI r...",
-      "scenario": "prototype",
-      "category": "orbit",
-      "tags": [
-        "prototype",
-        "orbit",
-        "web",
-        "desktop",
-        "github-briefing",
-        "github-digest",
-        "pr-digest",
-        "github"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Generate today's Open Orbit GitHub briefing. GitHub is my only connected connector — pull yesterday's PRs, review requests, issues, CI runs, and merges and render them as a GitHub Notifications + PR-diff page.",
-      "license": "MIT",
-      "source": "open-design/design-templates/orbit-github"
-    },
-    {
-      "id": "orbit-gmail",
-      "title": "Orbit Gmail",
-      "description": "Open Orbit briefing skill — selected by the Orbit pipeline when Gmail is the user's only connected connector, or when the user explicitly scopes their daily digest to Gmail. Pulls the past 24 hours of inbox activity (replies awaited, men...",
-      "scenario": "prototype",
-      "category": "orbit",
-      "tags": [
-        "prototype",
-        "orbit",
-        "web",
-        "desktop",
-        "gmail-briefing",
-        "inbox-digest",
-        "email-summary",
-        "gmail"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Generate today's Open Orbit Gmail briefing. Gmail is my only connected connector — pull yesterday's mail and render it as the opened Orbit Daily Digest email inside Gmail's reading view.",
-      "license": "MIT",
-      "source": "open-design/design-templates/orbit-gmail"
-    },
-    {
-      "id": "orbit-linear",
-      "title": "Orbit Linear",
-      "description": "Open Orbit briefing skill — selected by the Orbit pipeline when Linear is the user's only connected connector, or when the user explicitly scopes their daily digest to Linear. Pulls the past 24 hours of issue movement, status changes, as...",
-      "scenario": "prototype",
-      "category": "orbit",
-      "tags": [
-        "prototype",
-        "orbit",
-        "web",
-        "desktop",
-        "linear-briefing",
-        "linear-digest",
-        "issue-digest",
-        "linear"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Generate today's Open Orbit Linear briefing. Linear is my only connected connector — pull yesterday's issue movement, cycle progress, status changes, and assignments and render them in Linear's native Inbox layout.",
-      "license": "MIT",
-      "source": "open-design/design-templates/orbit-linear"
-    },
-    {
-      "id": "orbit-notion",
-      "title": "Orbit Notion",
-      "description": "Open Orbit briefing skill — selected by the Orbit pipeline when Notion is the user's only connected connector, or when the user explicitly scopes their daily digest to Notion. Pulls the past 24 hours of document edits, comments, mentions...",
-      "scenario": "prototype",
-      "category": "orbit",
-      "tags": [
-        "prototype",
-        "orbit",
-        "web",
-        "desktop",
-        "notion-briefing",
-        "notion-digest",
-        "doc-digest",
-        "notion"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Generate today's Open Orbit Notion briefing. Notion is my only connected connector — pull yesterday's document edits, comments, @ mentions, and database row changes and render the digest as a native Notion page.",
-      "license": "MIT",
-      "source": "open-design/design-templates/orbit-notion"
-    },
-    {
-      "id": "otd-operations-brief",
-      "title": "OTD Operations Brief",
-      "description": "Data-backed live operations dashboard template driven by data.json with KPIs and refreshable sections.",
-      "scenario": "live-artifact",
-      "category": "operations",
-      "tags": [
-        "live-artifact",
-        "dashboard",
-        "operations"
-      ],
-      "entry": "index.html",
-      "examplePrompt": "Build an operations dashboard from data.json showing KPIs, regional metrics and alert status.",
-      "license": "Apache-2.0",
-      "source": "open-design/templates/live-artifacts/otd-operations-brief"
-    },
-    {
-      "id": "pm-spec",
-      "title": "Pm Spec",
-      "description": "Product spec / PRD as a single page — problem, success metrics, scope, user stories, design notes, rollout plan, open questions. Use when the brief mentions \"PRD\", \"spec\", \"product spec\", \"feature brief\", or \"需求文档\".",
-      "scenario": "prototype",
-      "category": "product",
-      "tags": [
-        "prototype",
-        "product",
-        "web",
-        "desktop",
-        "prd",
-        "spec",
-        "product-spec",
-        "feature-brief"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Write me a PRD for adding two-factor auth to our SaaS app — problem, scope, milestones, open questions.",
-      "license": "MIT",
-      "source": "open-design/design-templates/pm-spec"
     },
     {
       "id": "ppt-keynote",
@@ -2638,25 +2562,6 @@
       "source": "open-design/design-templates/replit-deck"
     },
     {
-      "id": "resume-modern",
-      "title": "Resume Modern",
-      "description": "Modern minimal resume, single A4 page, ready for print or PDF export.",
-      "scenario": "document",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "personal",
-        "web",
-        "desktop",
-        "resume",
-        "cv"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Use the Modern Resume template to turn my content into a modern minimal single-page A4 resume ready for print or PDF export. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
-      "license": "MIT",
-      "source": "open-design/plugins/_official/examples/resume-modern"
-    },
-    {
       "id": "simple-deck",
       "title": "Simple Deck",
       "description": "OpenDesign's operating review: growth, burn, and the concrete path to sustainability without losing the open ethos. Built as a decision-grade corporate strategy deck for leadership team.",
@@ -2676,132 +2581,6 @@
       "examplePrompt": "Create \\\"Write an Operating Review like a Disciplined COO\\\" as a decision-grade Corporate strategy deck in this template's own visual system. Subject: OpenDesign's operating review: growth, burn, and the concrete path to sustainability without losing the open ethos. Audience: leadership team. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: would a board member know what to approve and why before page five.",
       "license": "MIT",
       "source": "open-design/design-templates/simple-deck"
-    },
-    {
-      "id": "social-media-matrix-tracker-template",
-      "title": "Social Media Matrix Tracker Template",
-      "description": "Social Media Matrix Tracker template. Use when users ask for a cinematic, data-dense social media analytics dashboard with multi-platform metrics, interactive charts, hover insights, range compare, and dark/light theme switching in a sin...",
-      "scenario": "prototype",
-      "category": "template",
-      "tags": [
-        "template",
-        "live-artifacts",
-        "web",
-        "desktop",
-        "social-media-matrix-tracker",
-        "social-media-dashboard-template",
-        "creator-analytics-template",
-        "live-social-dashboard"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Create a social media matrix tracker dashboard template using my DESIGN.md. Keep the cinematic glassmorphism style, multi-chart analytics sections, hover tooltips, pin/drag range analysis, and light/dark switching.",
-      "license": "MIT",
-      "source": "open-design/design-templates/social-media-matrix-tracker-template"
-    },
-    {
-      "id": "social-reddit-card",
-      "title": "Social Reddit Card",
-      "description": "Realistic Reddit post card with vote rail and comment count, suited to video overlays or story sharing.",
-      "scenario": "prototype",
-      "category": "marketing",
-      "tags": [
-        "prototype",
-        "marketing",
-        "web",
-        "desktop",
-        "reddit",
-        "social",
-        "card",
-        "overlay"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Use the Reddit Post Card template to turn my content into a realistic Reddit post card with vote rail and comment count for a video overlay or story share. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
-      "license": "MIT",
-      "source": "open-design/plugins/_official/examples/social-reddit-card"
-    },
-    {
-      "id": "social-x-post-card",
-      "title": "Social X Post Card",
-      "description": "Realistic X post card with engagement metrics (likes, reposts, views), suited to video overlays or shareable image cards.",
-      "scenario": "prototype",
-      "category": "marketing",
-      "tags": [
-        "prototype",
-        "marketing",
-        "web",
-        "desktop",
-        "twitter",
-        "x",
-        "social",
-        "card"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Use the X / Twitter Post Card template to turn my content into a realistic X post card with engagement metrics for a video overlay or shareable image card. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
-      "license": "MIT",
-      "source": "open-design/plugins/_official/examples/social-x-post-card"
-    },
-    {
-      "id": "sprite-animation",
-      "title": "Sprite Animation",
-      "description": "A pixel / sprite-style animated explainer slide — full-bleed cream stage, bold display year, animated pixel-art mascot (e.g. Hanafuda card, mushroom, or 8-bit console), kinetic Japanese display type, ticking timeline ribbon. Reads like a...",
-      "scenario": "prototype",
-      "category": "marketing",
-      "tags": [
-        "prototype",
-        "marketing",
-        "web",
-        "desktop",
-        "sprite-animation",
-        "pixel-art-animation",
-        "8-bit-explainer",
-        "retro-animation"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Create a sprite-based animation introducing trivia about Nintendo's history. Combine pixel mascots, animated text, and a Hanafuda accent. Use color and type that feel like the Nintendo brand.",
-      "license": "MIT",
-      "source": "open-design/design-templates/sprite-animation"
-    },
-    {
-      "id": "team-okrs",
-      "title": "Team Okrs",
-      "description": "OKR tracker page — quarter banner, three objectives with their key results as progress bars, owner avatars, status pills, and a \"this quarter at a glance\" sidebar. Use when the brief mentions \"OKRs\", \"key results\", \"objectives\", or \"目标\".",
-      "scenario": "prototype",
-      "category": "product",
-      "tags": [
-        "prototype",
-        "product",
-        "web",
-        "desktop",
-        "okr",
-        "okrs",
-        "key-results",
-        "objectives"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Build an OKR tracker for Q4 — three objectives, three key results each, progress bars, owners, status pills.",
-      "license": "MIT",
-      "source": "open-design/design-templates/team-okrs"
-    },
-    {
-      "id": "tweaks",
-      "title": "tweaks",
-      "description": "Wrap any HTML artifact with a side panel of live, parameterized controls — accent color, type scale, density, motion, theme — that rewrite CSS custom properties in real time and persist to localStorage. Lets the user explore variants of...",
-      "scenario": "prototype",
-      "category": "design",
-      "tags": [
-        "prototype",
-        "design",
-        "web",
-        "desktop",
-        "tweaks",
-        "variants",
-        "tweak-panel",
-        "live-controls"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Wrap this landing page with a tweak panel — accent color, type scale, density, light/dark — persist to localStorage so the user can refresh without losing their choice.",
-      "license": "MIT",
-      "source": "open-design/design-templates/tweaks"
     },
     {
       "id": "ve-midnight-editorial",
@@ -2846,46 +2625,351 @@
       "source": "open-design/plugins/_official/examples/ve-terminal-mono"
     },
     {
-      "id": "web-prototype",
-      "title": "Web Prototype",
-      "description": "General-purpose desktop web prototype. Single self-contained HTML file built by copying the seed `assets/template.html` and pasting section layouts from `references/layouts.md`. Default for any landing / marketing / docs / SaaS page when...",
-      "scenario": "prototype",
-      "category": "design",
+      "id": "weekly-update",
+      "title": "Weekly Update",
+      "description": "OpenDesign's weekly metrics standup: this week's numbers, the one anomaly, and the single decision it forces. Built as a decision-grade data & finance deck for ops & growth team.",
+      "scenario": "deck",
+      "category": "data-finance",
+      "tags": [
+        "deck",
+        "operations",
+        "web",
+        "weekly-update",
+        "team-update-slides",
+        "weekly-status",
+        "weekly-review",
+        "board"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Create \\\"Run a Metrics Standup like a Data-Driven Ops Lead\\\" as a decision-grade Data, KPI & finance deck in this template's own visual system. Subject: OpenDesign's weekly metrics standup: this week's numbers, the one anomaly, and the single decision it forces. Audience: ops & growth team. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: does every chart have a decision above it.",
+      "license": "MIT",
+      "source": "open-design/design-templates/weekly-update"
+    },
+    {
+      "id": "resume-modern",
+      "title": "Resume Modern",
+      "description": "Modern minimal resume, single A4 page, ready for print or PDF export.",
+      "scenario": "document",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "personal",
+        "web",
+        "desktop",
+        "resume",
+        "cv"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Use the Modern Resume template to turn my content into a modern minimal single-page A4 resume ready for print or PDF export. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/resume-modern"
+    },
+    {
+      "id": "article-magazine",
+      "title": "Article Magazine",
+      "description": "Huashu / huashu-md-html-inspired magazine article layout for turning Markdown or notes into a polished long-form HTML essay.",
+      "scenario": "document",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "marketing",
+        "web",
+        "desktop",
+        "blog",
+        "essay",
+        "newsletter"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Use the Magazine Article template to turn my content into a Huashu / huashu-md-html-inspired long-form HTML essay. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/article-magazine"
+    },
+    {
+      "id": "blog-post",
+      "title": "Blog Post",
+      "description": "A long-form article / blog post — masthead, hero image placeholder, article body with figures and pull quotes, author byline, related posts. Use when the brief asks for \"blog\", \"article\", \"post\", \"essay\", or \"case study\".",
+      "scenario": "document",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "marketing",
+        "web",
+        "desktop",
+        "blog",
+        "blog-post",
+        "article",
+        "essay"
+      ],
+      "entry": "example.html",
+      "examplePrompt": null,
+      "license": "MIT",
+      "source": "open-design/design-templates/blog-post"
+    },
+    {
+      "id": "clinical-case-report",
+      "title": "Clinical Case Report",
+      "description": "Structured medical case presentation for clinical rounds, conferences, and documentation. Generates SOAP-format or narrative case reports with physiologically accurate vitals, labs, and evidence-based plans. Use when the brief mentions \"...",
+      "scenario": "document",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "healthcare",
+        "web",
+        "desktop",
+        "case-report",
+        "case-presentation",
+        "soap-note",
+        "clinical-case"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "58-year-old male with 2 hours of substernal chest pain radiating to the left arm, diaphoresis, and ST elevation in leads II, III, aVF. Generate a full emergency cardiology case presentation.",
+      "license": "MIT",
+      "source": "open-design/design-templates/clinical-case-report"
+    },
+    {
+      "id": "critique",
+      "title": "critique",
+      "description": "Run a 5-dimension expert design review on any HTML artifact in the project — Philosophy / Visual hierarchy / Detail / Functionality / Innovation, each scored 0–10. Outputs a single self-contained HTML report with a radar chart, evidence-...",
+      "scenario": "document",
+      "category": "prototype",
       "tags": [
         "prototype",
         "design",
         "web",
         "desktop",
-        "mockup",
-        "landing",
-        "single-page",
-        "marketing-page"
+        "critique",
+        "design-review",
+        "design-audit",
+        "5"
       ],
       "entry": "example.html",
-      "examplePrompt": null,
+      "examplePrompt": "Run a 5-dimension critique on the magazine-web-ppt deck I just generated — score philosophy / hierarchy / detail / function / innovation, give me Keep / Fix / Quick-wins.",
       "license": "MIT",
-      "source": "open-design/design-templates/web-prototype"
+      "source": "open-design/design-templates/critique"
     },
     {
-      "id": "webgl-aurora-veil",
-      "title": "WEBGL Aurora Veil",
-      "description": "A self-contained WebGL2 hero: layered aurora light curtains warped over a night sky scattered with stars; move the cursor to sway the veil.",
-      "scenario": "webgl",
-      "category": "hero",
+      "id": "data-report",
+      "title": "Data Report",
+      "description": "Turns CSV, Excel, or JSON data into a polished visual report page.",
+      "scenario": "document",
+      "category": "prototype",
       "tags": [
-        "hero",
-        "webgl",
-        "webgl2",
-        "shader",
-        "aurora",
-        "night",
-        "generative",
-        "powered-preview"
+        "prototype",
+        "finance",
+        "web",
+        "desktop",
+        "data",
+        "report",
+        "chart"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Use the Data Visualization Report template to turn my CSV, Excel, or JSON data into a polished visual report page. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/data-report"
+    },
+    {
+      "id": "digital-eguide",
+      "title": "Digital Eguide",
+      "description": "A two-spread digital e-guide preview — page 1 is a cover (display title, author, \"What's inside\" stats, table of contents teaser); page 2 is a spread (lesson body with pull-quote and a step list). Lifestyle / creator brand tone. Use when...",
+      "scenario": "document",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "marketing",
+        "web",
+        "desktop",
+        "e-guide",
+        "digital-guide",
+        "lead-magnet",
+        "lookbook"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Design 'The Creator's Style & Format Guide' — cover page and one inside spread, lifestyle creator brand.",
+      "license": "MIT",
+      "source": "open-design/design-templates/digital-eguide"
+    },
+    {
+      "id": "doc-kami-parchment",
+      "title": "Doc Kami Parchment",
+      "description": "Warm parchment canvas (#f5f4ed), monochrome ink-blue accent (#1B365D), one serif family, and editorial-grade typography.",
+      "scenario": "document",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "personal",
+        "web",
+        "desktop",
+        "kami",
+        "parchment",
+        "serif",
+        "editorial"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Use the Kami Parchment Document template to turn my content into a warm parchment document with monochrome ink-blue accents, one serif family, and editorial-grade typography. Preserve the template's visual signature, use real content and data, and avoid lorem ipsum or placeholder images.",
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/doc-kami-parchment"
+    },
+    {
+      "id": "docs-page",
+      "title": "Docs Page",
+      "description": "A documentation page — inline-start nav, scrollable article body, inline-end table of contents. Use when the brief mentions \"docs\", \"documentation\", \"guide\", \"API reference\", or \"tutorial\".",
+      "scenario": "document",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "engineering",
+        "web",
+        "desktop",
+        "docs",
+        "documentation",
+        "guide",
+        "tutorial"
       ],
       "entry": "example.html",
       "examplePrompt": null,
       "license": "MIT",
-      "source": "open-design/plugins/_official/examples/webgl-aurora-veil"
+      "source": "open-design/design-templates/docs-page"
+    },
+    {
+      "id": "eng-runbook",
+      "title": "Eng Runbook",
+      "description": "An engineering runbook — service overview, alerts table, dashboards links, common procedures with copy-pasteable commands, on-call rotation, and an incident-response checklist. Use when the brief mentions \"runbook\", \"ops doc\", \"on-call g...",
+      "scenario": "document",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "engineering",
+        "web",
+        "desktop",
+        "runbook",
+        "ops-doc",
+        "on-call",
+        "sre-doc"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Write a runbook for our auth service — alerts, dashboards, common procedures, on-call rotation.",
+      "license": "MIT",
+      "source": "open-design/design-templates/eng-runbook"
+    },
+    {
+      "id": "finance-report",
+      "title": "Finance Report",
+      "description": "Quarterly / monthly financial report — masthead with KPIs, revenue and burn charts, P&L summary table, top-line highlights, and an outlook paragraph. Use when the brief mentions \"financial report\", \"Q3 report\", \"MRR review\", \"P&L\", or \"财报\".",
+      "scenario": "document",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "finance",
+        "web",
+        "desktop",
+        "financial-report",
+        "finance-report",
+        "quarterly-report",
+        "p-l"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Build me a Q3 financial report for an early-stage SaaS — MRR, burn, gross margin, top accounts.",
+      "license": "MIT",
+      "source": "open-design/design-templates/finance-report"
+    },
+    {
+      "id": "hr-onboarding",
+      "title": "HR Onboarding",
+      "description": "A new-hire onboarding plan as a single page — first week schedule, buddy + manager intro, learning track, equipment checklist, and \"you're set when…\" outcomes. Use when the brief mentions \"onboarding\", \"new hire\", \"first week plan\", or \"...",
+      "scenario": "document",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "hr",
+        "web",
+        "desktop",
+        "onboarding",
+        "new-hire",
+        "first-week"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Build a 30-day onboarding plan for a new product designer joining a 40-person startup.",
+      "license": "MIT",
+      "source": "open-design/design-templates/hr-onboarding"
+    },
+    {
+      "id": "live-dashboard",
+      "title": "Live Dashboard",
+      "description": "Notion-style team dashboard rendered as a Live Artifact. A single-page, self-contained HTML dashboard with KPIs, a 7-day sparkline, a real-time activity feed and a linked-database task table — wired to Notion via the Composio connector c...",
+      "scenario": "live-artifact",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "operation",
+        "web",
+        "desktop",
+        "team-dashboard",
+        "notion-dashboard",
+        "live-dashboard",
+        "ops-dashboard"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Build me a Notion-style team dashboard for Acme Studio. KPIs: total tasks, done this week, active members, docs in review. Wire it to the Notion connector and let it refresh on demand.",
+      "license": "MIT",
+      "source": "open-design/design-templates/live-dashboard"
+    },
+    {
+      "id": "flowai-live-dashboard-template",
+      "title": "Flowai Live Dashboard Template",
+      "description": "Team-management dashboard skill in the FlowAI aesthetic — three tabs (Team Members, Team Details, Activity Log), KPI stat row, member table, role distribution bar chart, online presence and activity sparklines, and a top-contributors pan...",
+      "scenario": "live-artifact",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "operations",
+        "web",
+        "desktop",
+        "flowai-dashboard",
+        "team-dashboard",
+        "team-management-dashboard",
+        "interactive-admin-dashboard"
+      ],
+      "entry": "example.html",
+      "examplePrompt": "Create a FlowAI-style team management dashboard with Team Members, Team Details and Activity Log tabs, KPI cards, a member table with status badges, a role-distribution bar chart, an online-presence sparkline, top contributors, light/dark mode, and CSV export.",
+      "license": "MIT",
+      "source": "open-design/design-templates/flowai-live-dashboard-template"
+    },
+    {
+      "id": "live-artifact",
+      "title": "Live Artifact",
+      "description": "Create refreshable, auditable OpenDesign artifacts backed by connector or local data. Trigger when the user asks for live dashboards, refreshable reports, synced views, or reusable data-backed artifacts.",
+      "scenario": "live-artifact",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "live",
+        "web",
+        "live-artifact",
+        "live-dashboard",
+        "refreshable-dashboard",
+        "live-report",
+        "refreshable-report"
+      ],
+      "entry": "example.html",
+      "examplePrompt": null,
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/live-artifact"
+    },
+    {
+      "id": "otd-operations-brief",
+      "title": "OTD Operations Brief",
+      "description": "Data-backed live operations dashboard template driven by data.json with KPIs and refreshable sections.",
+      "scenario": "live-artifact",
+      "category": "operations",
+      "tags": [
+        "live-artifact",
+        "dashboard",
+        "operations"
+      ],
+      "entry": "index.html",
+      "examplePrompt": "Build an operations dashboard from data.json showing KPIs, regional metrics and alert status.",
+      "license": "Apache-2.0",
+      "source": "open-design/templates/live-artifacts/otd-operations-brief"
     },
     {
       "id": "webgl-caustic-pool",
@@ -2909,27 +2993,6 @@
       "source": "open-design/plugins/_official/examples/webgl-caustic-pool"
     },
     {
-      "id": "webgl-experience",
-      "title": "WEBGL Experience",
-      "description": "Build a full-screen, real-time WebGL/WebGL2 experience — animated shaders, 3D scenes, generative visuals, particle fields — that runs live on the GPU. Trigger when the user asks for a WebGL, shader, 3D, generative, GPU, or real-time visu...",
-      "scenario": "webgl",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "web",
-        "webgl",
-        "webgl2",
-        "shader",
-        "3d",
-        "generative",
-        "gpu"
-      ],
-      "entry": "example.html",
-      "examplePrompt": null,
-      "license": "MIT",
-      "source": "open-design/design-templates/webgl-experience"
-    },
-    {
       "id": "webgl-halftone-drift",
       "title": "WEBGL Halftone Drift",
       "description": "A self-contained WebGL2 hero: a flowing field screened through a rotated halftone dot grid into a duotone print aesthetic; move the cursor to bend the drift.",
@@ -2949,6 +3012,69 @@
       "examplePrompt": null,
       "license": "MIT",
       "source": "open-design/plugins/_official/examples/webgl-halftone-drift"
+    },
+    {
+      "id": "webgl-aurora-veil",
+      "title": "WEBGL Aurora Veil",
+      "description": "A self-contained WebGL2 hero: layered aurora light curtains warped over a night sky scattered with stars; move the cursor to sway the veil.",
+      "scenario": "webgl",
+      "category": "hero",
+      "tags": [
+        "hero",
+        "webgl",
+        "webgl2",
+        "shader",
+        "aurora",
+        "night",
+        "generative",
+        "powered-preview"
+      ],
+      "entry": "example.html",
+      "examplePrompt": null,
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/webgl-aurora-veil"
+    },
+    {
+      "id": "webgl-raymarched-hero",
+      "title": "WEBGL Raymarched Hero",
+      "description": "Build a raymarched 3D hero — soft-shadowed morphing metaballs with a fresnel rim light, orbiting slowly and sphere-traced per pixel in a fragment shader — rendered full-screen at 60fps as a single self-contained index.html.",
+      "scenario": "webgl",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "web",
+        "webgl",
+        "webgl2",
+        "shader",
+        "3d",
+        "raymarch",
+        "gpu"
+      ],
+      "entry": "example.html",
+      "examplePrompt": null,
+      "license": "MIT",
+      "source": "open-design/plugins/_official/examples/webgl-raymarched-hero"
+    },
+    {
+      "id": "webgl-experience",
+      "title": "WEBGL Experience",
+      "description": "Build a full-screen, real-time WebGL/WebGL2 experience — animated shaders, 3D scenes, generative visuals, particle fields — that runs live on the GPU. Trigger when the user asks for a WebGL, shader, 3D, generative, GPU, or real-time visu...",
+      "scenario": "webgl",
+      "category": "prototype",
+      "tags": [
+        "prototype",
+        "web",
+        "webgl",
+        "webgl2",
+        "shader",
+        "3d",
+        "generative",
+        "gpu"
+      ],
+      "entry": "example.html",
+      "examplePrompt": null,
+      "license": "MIT",
+      "source": "open-design/design-templates/webgl-experience"
     },
     {
       "id": "webgl-holographic-foil",
@@ -3056,27 +3182,6 @@
       "source": "open-design/plugins/_official/examples/webgl-particle-galaxy"
     },
     {
-      "id": "webgl-raymarched-hero",
-      "title": "WEBGL Raymarched Hero",
-      "description": "Build a raymarched 3D hero — soft-shadowed morphing metaballs with a fresnel rim light, orbiting slowly and sphere-traced per pixel in a fragment shader — rendered full-screen at 60fps as a single self-contained index.html.",
-      "scenario": "webgl",
-      "category": "prototype",
-      "tags": [
-        "prototype",
-        "web",
-        "webgl",
-        "webgl2",
-        "shader",
-        "3d",
-        "raymarch",
-        "gpu"
-      ],
-      "entry": "example.html",
-      "examplePrompt": null,
-      "license": "MIT",
-      "source": "open-design/plugins/_official/examples/webgl-raymarched-hero"
-    },
-    {
       "id": "webgl-voronoi-cells",
       "title": "WEBGL Voronoi Cells",
       "description": "A self-contained WebGL2 hero: a living Voronoi network with drifting feature points, palette-keyed cells and glowing boundaries; move the cursor to push the cells.",
@@ -3117,111 +3222,6 @@
       "examplePrompt": null,
       "license": "MIT",
       "source": "open-design/plugins/_official/examples/web-clone"
-    },
-    {
-      "id": "weekly-update",
-      "title": "Weekly Update",
-      "description": "OpenDesign's weekly metrics standup: this week's numbers, the one anomaly, and the single decision it forces. Built as a decision-grade data & finance deck for ops & growth team.",
-      "scenario": "deck",
-      "category": "data-finance",
-      "tags": [
-        "deck",
-        "operations",
-        "web",
-        "weekly-update",
-        "team-update-slides",
-        "weekly-status",
-        "weekly-review",
-        "board"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Create \\\"Run a Metrics Standup like a Data-Driven Ops Lead\\\" as a decision-grade Data, KPI & finance deck in this template's own visual system. Subject: OpenDesign's weekly metrics standup: this week's numbers, the one anomaly, and the single decision it forces. Audience: ops & growth team. First ask only for missing essentials: audience, decision target, source-of-truth materials, deadline, and must-keep numbers. Then produce the slide plan, written slides, visual direction, speaker-ready structure, and a critic pass against this rubric: does every chart have a decision above it.",
-      "license": "MIT",
-      "source": "open-design/design-templates/weekly-update"
-    },
-    {
-      "id": "wireframe-annotated",
-      "title": "Wireframe Annotated",
-      "description": "An annotated / redline lo-fi wireframe of a desktop landing page — greybox blocks inside a browser frame, numbered annotation pins (①–⑤), and a right-hand spec panel mapping each pin to a short engineering / UX note. Use when the brief a...",
-      "scenario": "prototype",
-      "category": "design",
-      "tags": [
-        "prototype",
-        "design",
-        "web",
-        "desktop",
-        "wireframe",
-        "annotated-wireframe",
-        "redline",
-        "wireframe-spec"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Draw an annotated redline wireframe for a desktop landing page — greybox nav, hero, logo strip, 3-up feature grid and footer, numbered pins ①–⑤ and a right-hand spec panel with one engineering note per pin.",
-      "license": "MIT",
-      "source": "open-design/design-templates/wireframe-annotated"
-    },
-    {
-      "id": "wireframe-greybox",
-      "title": "Wireframe Greybox",
-      "description": "A crisp greybox / blueprint lo-fi wireframe of a desktop SaaS dashboard — neutral grey blocks, image placeholders with a diagonal-cross X, lorem-bar text, a schematic chart panel, and monospace redline annotations on a 12-column grid. Us...",
-      "scenario": "prototype",
-      "category": "design",
-      "tags": [
-        "prototype",
-        "design",
-        "web",
-        "desktop",
-        "wireframe",
-        "greybox",
-        "blueprint-wireframe",
-        "lo-fi-dashboard"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Greybox a lo-fi blueprint wireframe for a desktop SaaS dashboard — app bar, sidebar nav, a 4-up KPI row, a schematic chart panel, and a list/table with image-placeholder thumbnails, all in neutral grey with monospace redline annotations.",
-      "license": "MIT",
-      "source": "open-design/design-templates/wireframe-greybox"
-    },
-    {
-      "id": "wireframe-sketch",
-      "title": "Wireframe Sketch",
-      "description": "A hand-drawn wireframe exploration — graph-paper background, marker / pencil tone, multiple tab labels for variants, sticky-note annotations, scribbled chart placeholders, hatched fills. Reads like a designer's whiteboard before any pixe...",
-      "scenario": "prototype",
-      "category": "design",
-      "tags": [
-        "prototype",
-        "design",
-        "web",
-        "desktop",
-        "wireframe",
-        "sketch-wireframe",
-        "lo-fi-mockup",
-        "hand-drawn"
-      ],
-      "entry": "example.html",
-      "examplePrompt": "Sketch a hand-drawn wireframe v0.1 for a portal — four tabbed variants on graph paper, marker headlines, sticky-note annotations, hatched chart placeholders.",
-      "license": "MIT",
-      "source": "open-design/design-templates/wireframe-sketch"
-    },
-    {
-      "id": "worker-visualizer",
-      "title": "Worker Visualizer",
-      "description": "Build a real-time visualizer whose heavy compute runs in a Web Worker — particle systems, physics, fractals, data/audio viz — optionally sharing memory via SharedArrayBuffer, rendered to canvas at 60fps. Trigger when the user asks for a...",
-      "scenario": "prototype",
-      "category": "web-worker",
-      "tags": [
-        "prototype",
-        "web",
-        "web-worker",
-        "worker",
-        "simulation",
-        "particles",
-        "sharedarraybuffer",
-        "offscreencanvas"
-      ],
-      "entry": "example.html",
-      "examplePrompt": null,
-      "license": "MIT",
-      "source": "open-design/design-templates/worker-visualizer"
     }
   ]
 }

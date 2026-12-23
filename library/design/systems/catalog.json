@@ -2,6 +2,20 @@
   "schemaVersion": 1,
   "systems": [
     {
+      "id": "apple",
+      "title": "Apple",
+      "description": "Bundled OpenDesign package for Apple, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Media & Consumer",
+      "swatches": [
+        "#f5f5f7",
+        "#0071e3",
+        "#fbfbfd",
+        "#0077ed",
+        "#0066cc",
+        "#ffffff"
+      ]
+    },
+    {
       "id": "agentic",
       "title": "Agentic",
       "description": "Bundled OpenDesign package for Agentic, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
@@ -13,6 +27,20 @@
         "#f8fafc",
         "#cbd5e1",
         "#8ea0b8"
+      ]
+    },
+    {
+      "id": "claude",
+      "title": "Claude (Anthropic)",
+      "description": "Bundled OpenDesign package for Claude (Anthropic), derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "AI & LLM",
+      "swatches": [
+        "#f5f4ed",
+        "#faf9f5",
+        "#c96442",
+        "#3898ec",
+        "#e8e6dc",
+        "#141413"
       ]
     },
     {
@@ -30,20 +58,6 @@
       ]
     },
     {
-      "id": "airtable",
-      "title": "Airtable",
-      "description": "Bundled OpenDesign package for Airtable, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Design & Creative",
-      "swatches": [
-        "#1b61c9",
-        "#254fad",
-        "#181d26",
-        "#000000",
-        "#333333",
-        "#f8fafc"
-      ]
-    },
-    {
       "id": "ant",
       "title": "Ant",
       "description": "Bundled OpenDesign package for Ant, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
@@ -58,45 +72,31 @@
       ]
     },
     {
-      "id": "apple",
-      "title": "Apple",
-      "description": "Bundled OpenDesign package for Apple, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Media & Consumer",
+      "id": "airtable",
+      "title": "Airtable",
+      "description": "Bundled OpenDesign package for Airtable, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Design & Creative",
       "swatches": [
-        "#f5f5f7",
-        "#0071e3",
-        "#fbfbfd",
-        "#0077ed",
-        "#0066cc",
-        "#ffffff"
+        "#1b61c9",
+        "#254fad",
+        "#181d26",
+        "#000000",
+        "#333333",
+        "#f8fafc"
       ]
     },
     {
-      "id": "application",
-      "title": "Application",
-      "description": "Bundled OpenDesign package for Application, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Professional & Corporate",
-      "swatches": [
-        "#f6f7f9",
-        "#ffffff",
-        "#eef4ff",
-        "#172033",
-        "#3b4658",
-        "#6b7689"
-      ]
-    },
-    {
-      "id": "arc",
-      "title": "Arc Browser",
-      "description": "Bundled OpenDesign package for Arc Browser, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "id": "linear-app",
+      "title": "Linear",
+      "description": "Bundled OpenDesign package for Linear, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
       "category": "Productivity & SaaS",
       "swatches": [
-        "#fdf3ec",
-        "#ffffff",
-        "#ff5f5f",
-        "#fff4ea",
-        "#1a1a1f",
-        "#54545a"
+        "#08090a",
+        "#5e6ad2",
+        "#7170ff",
+        "#191a1b",
+        "#f7f8f8",
+        "#d0d6e0"
       ]
     },
     {
@@ -114,10 +114,52 @@
       ]
     },
     {
+      "id": "application",
+      "title": "Application",
+      "description": "Bundled OpenDesign package for Application, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Professional & Corporate",
+      "swatches": [
+        "#f6f7f9",
+        "#ffffff",
+        "#eef4ff",
+        "#172033",
+        "#3b4658",
+        "#6b7689"
+      ]
+    },
+    {
+      "id": "shadcn",
+      "title": "Shadcn",
+      "description": "Bundled OpenDesign package for Shadcn, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Modern & Minimal",
+      "swatches": [
+        "#000000",
+        "#111827",
+        "#ffffff",
+        "#64748b",
+        "#e5e7eb",
+        "#1a1a1a"
+      ]
+    },
+    {
+      "id": "arc",
+      "title": "Arc Browser",
+      "description": "Bundled OpenDesign package for Arc Browser, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Productivity & SaaS",
+      "swatches": [
+        "#fdf3ec",
+        "#ffffff",
+        "#ff5f5f",
+        "#fff4ea",
+        "#1a1a1f",
+        "#54545a"
+      ]
+    },
+    {
       "id": "atelier-zero",
       "title": "Atelier Zero",
       "description": "Bundled OpenDesign package for Atelier Zero, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Editorial \u00b7 Studio",
+      "category": "Editorial · Studio",
       "swatches": [
         "#ffffff",
         "#f7f7f7",
@@ -125,6 +167,146 @@
         "#111111",
         "#3a3a3a",
         "#707070"
+      ]
+    },
+    {
+      "id": "bmw",
+      "title": "BMW",
+      "description": "Bundled OpenDesign package for BMW, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Automotive",
+      "swatches": [
+        "#ffffff",
+        "#1c69d4",
+        "#0653b6",
+        "#f5f5f5",
+        "#262626",
+        "#757575"
+      ]
+    },
+    {
+      "id": "kami",
+      "title": "kami (紙 / 纸)",
+      "description": "Bundled OpenDesign package for kami (紙 / 纸), derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Editorial & Print",
+      "swatches": [
+        "#ffffff",
+        "#f5f4ed",
+        "#faf9f5",
+        "#e8e6dc",
+        "#141413",
+        "#3d3d3a"
+      ]
+    },
+    {
+      "id": "material",
+      "title": "Material",
+      "description": "Bundled OpenDesign package for Material, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Professional & Corporate",
+      "swatches": [
+        "#f8fafd",
+        "#ffffff",
+        "#e8f0fe",
+        "#202124",
+        "#3c4043",
+        "#5f6368"
+      ]
+    },
+    {
+      "id": "x-ai",
+      "title": "xAI",
+      "description": "Bundled OpenDesign package for xAI, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "AI & LLM",
+      "swatches": [
+        "#1f2228",
+        "#000000",
+        "#ffffff",
+        "#16a34a",
+        "#eab308",
+        "#dc2626"
+      ]
+    },
+    {
+      "id": "default",
+      "title": "Neutral Modern",
+      "description": "Bundled OpenDesign package for Neutral Modern, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Starter",
+      "swatches": [
+        "#2F6FEB",
+        "#FAFAFA",
+        "#FFFFFF",
+        "#111111",
+        "#6b6b6b",
+        "#e5e5e5"
+      ]
+    },
+    {
+      "id": "github",
+      "title": "GitHub",
+      "description": "Bundled OpenDesign package for GitHub, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Developer Tools",
+      "swatches": [
+        "#ffffff",
+        "#f6f8fa",
+        "#d0d7de",
+        "#0969da",
+        "#1a7f37",
+        "#1f2328"
+      ]
+    },
+    {
+      "id": "dashboard",
+      "title": "Dashboard",
+      "description": "Bundled OpenDesign package for Dashboard, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Professional & Corporate",
+      "swatches": [
+        "#f4f7fb",
+        "#ffffff",
+        "#eef6ff",
+        "#111827",
+        "#334155",
+        "#64748b"
+      ]
+    },
+    {
+      "id": "vercel",
+      "title": "Vercel",
+      "description": "Bundled OpenDesign package for Vercel, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Developer Tools",
+      "swatches": [
+        "#0070f3",
+        "#171717",
+        "#000000",
+        "#4d4d4d",
+        "#666666",
+        "#808080"
+      ]
+    },
+    {
+      "id": "openai",
+      "title": "OpenAI",
+      "description": "Bundled OpenDesign package for OpenAI, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "AI & LLM",
+      "swatches": [
+        "#ffffff",
+        "#0d0d0d",
+        "#10a37f",
+        "#e5e5e5",
+        "#f5f5f5",
+        "#fafafa"
+      ]
+    },
+    {
+      "id": "duolingo",
+      "title": "Duolingo",
+      "description": "Bundled OpenDesign package for Duolingo, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Productivity & SaaS",
+      "swatches": [
+        "#58cc02",
+        "#ffffff",
+        "#1cb0f6",
+        "#f7f7f7",
+        "#3c3c3c",
+        "#777777"
       ]
     },
     {
@@ -142,6 +324,34 @@
       ]
     },
     {
+      "id": "glassmorphism",
+      "title": "Glassmorphism",
+      "description": "Bundled OpenDesign package for Glassmorphism, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Morphism & Effects",
+      "swatches": [
+        "#eef6ff",
+        "#102033",
+        "#34465f",
+        "#60708a",
+        "#4f8cff",
+        "#ffffff"
+      ]
+    },
+    {
+      "id": "canva",
+      "title": "Canva",
+      "description": "Bundled OpenDesign package for Canva, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
+      "category": "Design & Creative",
+      "swatches": [
+        "#ffffff",
+        "#7d2ae8",
+        "#0e1318",
+        "#3c4043",
+        "#5f6368",
+        "#9aa0a6"
+      ]
+    },
+    {
       "id": "binance",
       "title": "Binance.US",
       "description": "Bundled OpenDesign package for Binance.US, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
@@ -153,20 +363,6 @@
         "#1EAEDB",
         "#D0980B",
         "#32313A"
-      ]
-    },
-    {
-      "id": "bmw",
-      "title": "BMW",
-      "description": "Bundled OpenDesign package for BMW, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Automotive",
-      "swatches": [
-        "#ffffff",
-        "#1c69d4",
-        "#0653b6",
-        "#f5f5f5",
-        "#262626",
-        "#757575"
       ]
     },
     {
@@ -254,20 +450,6 @@
       ]
     },
     {
-      "id": "canva",
-      "title": "Canva",
-      "description": "Bundled OpenDesign package for Canva, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Design & Creative",
-      "swatches": [
-        "#ffffff",
-        "#7d2ae8",
-        "#0e1318",
-        "#3c4043",
-        "#5f6368",
-        "#9aa0a6"
-      ]
-    },
-    {
       "id": "cisco",
       "title": "Cisco",
       "description": "Bundled OpenDesign package for Cisco, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
@@ -279,20 +461,6 @@
         "#ffffff",
         "#e8ebf1",
         "#9e9ea2"
-      ]
-    },
-    {
-      "id": "claude",
-      "title": "Claude (Anthropic)",
-      "description": "Bundled OpenDesign package for Claude (Anthropic), derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "AI & LLM",
-      "swatches": [
-        "#f5f4ed",
-        "#faf9f5",
-        "#c96442",
-        "#3898ec",
-        "#e8e6dc",
-        "#141413"
       ]
     },
     {
@@ -487,34 +655,6 @@
       ]
     },
     {
-      "id": "dashboard",
-      "title": "Dashboard",
-      "description": "Bundled OpenDesign package for Dashboard, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Professional & Corporate",
-      "swatches": [
-        "#f4f7fb",
-        "#ffffff",
-        "#eef6ff",
-        "#111827",
-        "#334155",
-        "#64748b"
-      ]
-    },
-    {
-      "id": "default",
-      "title": "Neutral Modern",
-      "description": "Bundled OpenDesign package for Neutral Modern, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Starter",
-      "swatches": [
-        "#2F6FEB",
-        "#FAFAFA",
-        "#FFFFFF",
-        "#111111",
-        "#6b6b6b",
-        "#e5e5e5"
-      ]
-    },
-    {
       "id": "discord",
       "title": "Discord",
       "description": "Bundled OpenDesign package for Discord, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
@@ -568,20 +708,6 @@
         "#f8fafc",
         "#cbd5e1",
         "#94a3b8"
-      ]
-    },
-    {
-      "id": "duolingo",
-      "title": "Duolingo",
-      "description": "Bundled OpenDesign package for Duolingo, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Productivity & SaaS",
-      "swatches": [
-        "#58cc02",
-        "#ffffff",
-        "#1cb0f6",
-        "#f7f7f7",
-        "#3c3c3c",
-        "#777777"
       ]
     },
     {
@@ -780,34 +906,6 @@
       ]
     },
     {
-      "id": "github",
-      "title": "GitHub",
-      "description": "Bundled OpenDesign package for GitHub, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Developer Tools",
-      "swatches": [
-        "#ffffff",
-        "#f6f8fa",
-        "#d0d7de",
-        "#0969da",
-        "#1a7f37",
-        "#1f2328"
-      ]
-    },
-    {
-      "id": "glassmorphism",
-      "title": "Glassmorphism",
-      "description": "Bundled OpenDesign package for Glassmorphism, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Morphism & Effects",
-      "swatches": [
-        "#eef6ff",
-        "#102033",
-        "#34465f",
-        "#60708a",
-        "#4f8cff",
-        "#ffffff"
-      ]
-    },
-    {
       "id": "gradient",
       "title": "Gradient",
       "description": "Bundled OpenDesign package for Gradient, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
@@ -892,20 +990,6 @@
       ]
     },
     {
-      "id": "kami",
-      "title": "kami (\u7d19 / \u7eb8)",
-      "description": "Bundled OpenDesign package for kami (\u7d19 / \u7eb8), derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Editorial & Print",
-      "swatches": [
-        "#ffffff",
-        "#f5f4ed",
-        "#faf9f5",
-        "#e8e6dc",
-        "#141413",
-        "#3d3d3a"
-      ]
-    },
-    {
       "id": "kraken",
       "title": "Kraken",
       "description": "Bundled OpenDesign package for Kraken, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
@@ -945,20 +1029,6 @@
         "#1f2a24",
         "#435147",
         "#788276"
-      ]
-    },
-    {
-      "id": "linear-app",
-      "title": "Linear",
-      "description": "Bundled OpenDesign package for Linear, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Productivity & SaaS",
-      "swatches": [
-        "#08090a",
-        "#5e6ad2",
-        "#7170ff",
-        "#191a1b",
-        "#f7f8f8",
-        "#d0d6e0"
       ]
     },
     {
@@ -1029,20 +1099,6 @@
         "#141413",
         "#262627",
         "#696969"
-      ]
-    },
-    {
-      "id": "material",
-      "title": "Material",
-      "description": "Bundled OpenDesign package for Material, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Professional & Corporate",
-      "swatches": [
-        "#f8fafd",
-        "#ffffff",
-        "#e8f0fe",
-        "#202124",
-        "#3c4043",
-        "#5f6368"
       ]
     },
     {
@@ -1281,20 +1337,6 @@
         "#000000",
         "#262626",
         "#737373"
-      ]
-    },
-    {
-      "id": "openai",
-      "title": "OpenAI",
-      "description": "Bundled OpenDesign package for OpenAI, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "AI & LLM",
-      "swatches": [
-        "#ffffff",
-        "#0d0d0d",
-        "#10a37f",
-        "#e5e5e5",
-        "#f5f5f5",
-        "#fafafa"
       ]
     },
     {
@@ -1589,20 +1631,6 @@
         "#79628c",
         "#422082",
         "#c2ef4e"
-      ]
-    },
-    {
-      "id": "shadcn",
-      "title": "Shadcn",
-      "description": "Bundled OpenDesign package for Shadcn, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Modern & Minimal",
-      "swatches": [
-        "#000000",
-        "#111827",
-        "#ffffff",
-        "#64748b",
-        "#e5e7eb",
-        "#1a1a1a"
       ]
     },
     {
@@ -1914,20 +1942,6 @@
       ]
     },
     {
-      "id": "vercel",
-      "title": "Vercel",
-      "description": "Bundled OpenDesign package for Vercel, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "Developer Tools",
-      "swatches": [
-        "#0070f3",
-        "#171717",
-        "#000000",
-        "#4d4d4d",
-        "#666666",
-        "#808080"
-      ]
-    },
-    {
       "id": "vibrant",
       "title": "Vibrant",
       "description": "Bundled OpenDesign package for Vibrant, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
@@ -2079,20 +2093,6 @@
         "#0e0f0c",
         "#ffffff",
         "#e8ebe6"
-      ]
-    },
-    {
-      "id": "x-ai",
-      "title": "xAI",
-      "description": "Bundled OpenDesign package for xAI, derived from curated DESIGN.md, tokens.css, and components.html fixtures.",
-      "category": "AI & LLM",
-      "swatches": [
-        "#1f2228",
-        "#000000",
-        "#ffffff",
-        "#16a34a",
-        "#eab308",
-        "#dc2626"
       ]
     },
     {
