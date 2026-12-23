@@ -63,8 +63,8 @@ it('remembers the first guest login across a reload before the workspace is know
 
 it('does not transfer an unverified first login to the next account after reload', async () => {
   await seed('guest');
-  await claimLandingHomeHandoff('draft', 'tab', null, true);
+  expect(await claimLandingHomeHandoff('draft', 'tab', null, true)).toEqual({ status: 'unverified-guest' });
   const owner = { appUserId: 'later', workspaceId: 'workspace' };
-  expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toEqual({ status: 'unavailable' });
+  expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toEqual({ status: 'unverified-guest' });
   expect(await readLandingHomeHandoff('draft')).toMatchObject({ prompt: 'original' });
 });

@@ -13,6 +13,7 @@ import { landingSubmissionGuard, useLandingHomeHandoff } from './useLandingHomeH
 
 const mocks = vi.hoisted(() => ({
   cloud: true,
+  notice: vi.fn(),
   currentHref: 'https://open-design.ai/studio/agent?home_handoff=h-model-1&auto_send=1&prompt=fallback+prompt',
   replaceGameUrl: vi.fn((next: string) => {
     mocks.currentHref = new URL(next, 'https://open-design.ai').href;
@@ -87,6 +88,7 @@ function HandoffHarness({
   const onChatIdChange = useRef(() => {}).current;
   useLandingHomeHandoff({
     active: true,
+    onNotice: mocks.notice,
     agents: [],
     agentsLoaded,
     chatId: null,
@@ -443,6 +445,32 @@ describe('useLandingHomeHandoff', () => {
       expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
       if (scenario === 'silent') expect(mocks.readHostedAccountSummary.mock.calls.every(args => args[1] === false)).toBe(true);
     } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['text', 'files', 'other tab', 'reload', 'popup'])('explains a blocked guest transfer once for %s', async scenario => {
+    const id = 'h-model-1';
+    if (scenario !== 'other tab') safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
+    if (scenario === 'popup') vi.stubGlobal('opener', {});
+    try {
+      mocks.readLandingHomeHandoff.mockResolvedValue({ id, ownerKind: 'guest', prompt: 'private', rolloutAutoSend: true,
+        files: scenario === 'text' ? [] : [new File(['secret'], 'private.txt')] });
+      mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'later', activeWorkspace: { id: 'space' } });
+      if (scenario === 'text' || scenario === 'files') mocks.readHostedAccountSummary.mockRejectedValueOnce(new Error('offline'));
+      mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'unverified-guest' });
+      const controls = {} as HandoffHarnessControls;
+      await act(async () => { root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />); });
+      await flush();
+      await act(async () => { controls.setEpoch(2); });
+      await flush();
+      const otherTab = scenario === 'other tab' || scenario === 'popup';
+      expect(mocks.notice).toHaveBeenCalledExactlyOnceWith(otherTab ? 'Your prompt could not be transferred.'
+        : scenario === 'text' ? 'We could not verify your account. Return to the homepage in this tab and submit again.'
+        : 'We could not verify your account. Return to the homepage in this tab, add your attachments again and resubmit.');
+      expect(mocks.claimLandingHomeHandoff).toHaveBeenCalledTimes(otherTab ? 0 : 1);
+      expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
+      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it.each(['partial same', 'partial switch', 'failed same', 'failed switch', 'upload failure', 'cold login'])(

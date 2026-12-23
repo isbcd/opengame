@@ -113,6 +113,7 @@ type ClaimLandingHomeHandoffResult =
   | { status: 'missing' }
   | { status: 'expired' }
   | { status: 'unavailable' }
+  | { status: 'unverified-guest' }
   | { status: 'mismatch' }
   | { status: 'bound' }
   | { status: 'claimed-by-other' }
@@ -434,7 +435,7 @@ export async function claimLandingHomeHandoff(
         // claim must remain bound even after reload or a failed verification.
         if (raw.guestIdentityUncertain && !raw.processingOwner) {
           // No user was identifiable at first login. Later credentials cannot prove continuity.
-          outcome = { status: 'unavailable' };
+          outcome = { status: 'unverified-guest' };
           return;
         }
         if (raw.processingOwner && !owner) {
@@ -456,7 +457,8 @@ export async function claimLandingHomeHandoff(
               store.put({ ...raw, processingOwner, ...(guestIdentityUncertain ? { guestIdentityUncertain } : {}) });
             }
           }
-          outcome = { status: 'bound' };
+          outcome = parsed.ownerKind === 'guest' && !owner && !raw.processingOwner
+            ? { status: 'unverified-guest' } : { status: 'bound' };
           return;
         }
         if (raw.processingTabId) {

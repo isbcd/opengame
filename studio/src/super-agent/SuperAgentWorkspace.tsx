@@ -3598,7 +3598,7 @@ export function SuperAgentWorkspace({
   const handoffRuntime = availableRuntimes.find(runtime => runtime.id === handoffRuntimeId);
   const markHandoffModelPicked = useCallback(() => { userPickedEngineRef.current = true; }, []);
   useLandingHomeHandoff({
-    active, agents: handoffRuntime?.agents ?? (isCloudOnly ? [] : agents),
+    active, agents: handoffRuntime?.agents ?? (isCloudOnly ? [] : agents), onNotice: message => showToast(t(message), 'error', 'feedback'),
     agentsLoaded: handoffRuntimeId ? runtimesDir !== null : agentDir !== null,
     chatId, cloudAccountEpoch, cloudGuest, selection, routedChatIdRef, setSelection,
     markModelPicked: markHandoffModelPicked, onChatIdChange, applyPendingHandoff,

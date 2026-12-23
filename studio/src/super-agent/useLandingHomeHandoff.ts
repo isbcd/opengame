@@ -45,6 +45,7 @@ interface LandingHomeHandoffOptions {
   setSelection: Dispatch<SetStateAction<AgentSelection>>;
   markModelPicked: () => void;
   onExpired?: () => void;
+  onNotice?: (message: string) => void;
   onChatIdChange: (id: string | null, replace?: boolean, mode?: SuperAgentCreationModeId | null) => void;
   applyPendingHandoff: () => void;
 }
@@ -136,6 +137,7 @@ function useStudioLandingHomeHandoff({
   setSelection,
   markModelPicked,
   onExpired,
+  onNotice,
   onChatIdChange,
   applyPendingHandoff,
 }: LandingHomeHandoffOptions): void {
@@ -179,8 +181,8 @@ function useStudioLandingHomeHandoff({
 
   // Always read the latest readiness state inside async steps so mid-flight updates
   // to `agentsLoaded` or account identity are never dropped by stale closures.
-  const latestRef = useRef({ agents, agentsLoaded, selection, cloudAccountEpoch, onExpired, active, cloudGuest });
-  latestRef.current = { agents, agentsLoaded, selection, cloudAccountEpoch, onExpired, active, cloudGuest };
+  const latestRef = useRef({ agents, agentsLoaded, selection, cloudAccountEpoch, onExpired, onNotice, active, cloudGuest });
+  latestRef.current = { agents, agentsLoaded, selection, cloudAccountEpoch, onExpired, onNotice, active, cloudGuest };
 
   const dispatch = useCallback(async (queued: PendingModelDispatch) => {
     const { handoffId, owner, payload, urlHref, createdAt } = queued;
@@ -312,18 +314,23 @@ function useStudioLandingHomeHandoff({
             return;
           }
 
-          // 1b. Guest handoffs belong strictly to the originating tab: if opened in
-          // another tab, do nothing and leave the draft untouched for the original tab.
-          if (peeked.ownerKind === 'guest' && !isGuestHandoffAuthorizedInCurrentTab(peeked.id)) {
-            return;
-          }
+          const explainGuestFailure = () => {
+            if (!mounted.current || !latestRef.current.active || currentGameUrl().href !== url.href) return;
+            completed.current = homeHandoffId;
+            latestRef.current.onNotice?.(!isGuestHandoffAuthorizedInCurrentTab(peeked.id)
+              ? 'Your prompt could not be transferred.'
+              : peeked.files.length
+                ? 'We could not verify your account. Return to the homepage in this tab, add your attachments again and resubmit.'
+                : 'We could not verify your account. Return to the homepage in this tab and submit again.');
+          };
+          if (peeked.ownerKind === 'guest' && !isGuestHandoffAuthorizedInCurrentTab(peeked.id)) return explainGuestFailure();
 
           const verifyOwner = tracksCloudAccountEpoch && peeked.ownerKind !== 'unknown';
           const owner = verifyOwner ? await readHostedAccountIdentity() : null;
           if (!mounted.current || currentGameUrl().href !== url.href) return;
           if (owner === 'signed-out') { unavailable = true; return; }
           const prior = claimedRef.current?.id === homeHandoffId ? claimedRef.current : null;
-          if (prior?.guestIdentityUncertain && !prior.owner) return;
+          if (prior?.guestIdentityUncertain && !prior.owner) return explainGuestFailure();
           if ((prior?.owner && owner && conflictsWithLandingOwner(prior.owner, owner)) ||
               (owner && evaluateHandoffAccountMatch(peeked, owner.appUserId) === 'mismatch')) {
             await rejectStaleUpload();
@@ -343,6 +350,7 @@ function useStudioLandingHomeHandoff({
           if (waitingForModel && !verifyOwner) return;
           const bindOnly = incomplete || waitingForModel || accountEpochChanged();
           const claimed = await claimLandingHomeHandoff(homeHandoffId, tabId, owner, bindOnly);
+          if (claimed.status === 'unverified-guest') return explainGuestFailure();
           if (claimed.status === 'unavailable') { unavailable = true; return; }
           if (claimed.status === 'mismatch') {
             await rejectStaleUpload();
