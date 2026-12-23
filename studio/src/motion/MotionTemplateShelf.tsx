@@ -284,7 +284,7 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
     {visible.length > 0 && <span className="sr-only" aria-live="polite">{t('{count} templates', { count: visible.length })}</span>}
     {catalog && !matches.length && <p className="om-muted">{t('No matching templates.')}</p>}
     {hasMore && <div ref={sentinel} className="om-shelf-sentinel" aria-hidden="true" />}
-    {capped && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={event => {
+    {capped && <Button size="sm" variant="ghost" className="om-button h-auto om-home-more" onClick={event => {
       if (hasInlineQueryState) {
         reportCreativeClick(tracking.page, tracking.area, 'load_more', { studio: 'motion' });
         setExpanded(true);
@@ -298,10 +298,10 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
       <TemplateSearchRecovery visible expanded query={query} context={listContext()} reason="no_results"
         onOpenSkill={onOpenSkill} onExpand={recoveryActivity} onActivity={recoveryActivity} showToast={notify}
         searchAction={<>
-          {suggestion && <Button variant="ghost" className="om-button h-auto" onClick={() => applyFilters(suggestion.next)}>
+          {suggestion && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => applyFilters(suggestion.next)}>
             {t('Remove {condition} · Show {results}', { condition: t(suggestion.value), results: suggestion.count === 1 ? t('1 template') : t('{count} templates', { count: suggestion.count }) })}
           </Button>}
-          <Button variant="ghost" className="om-button h-auto" onClick={() => {
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => {
             reportRecoveryAction('clear_search', recoveryActivity());
             changeQuery('');
             controls.current?.querySelector('input')?.focus();
@@ -335,7 +335,7 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
       onDownload={item => downloadMotionGuide(item, notify)} />}
     <StudioToastViewport toasts={toasts} dismissToast={dismissToast} />
     {failed && <div className="om-discovery-empty" role="alert"><span>{t('Templates could not be loaded.')}</span>
-      <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>}
+      <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button></div>}
   </ExploreShelf>;
 }
 

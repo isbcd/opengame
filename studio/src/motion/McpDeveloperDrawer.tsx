@@ -319,7 +319,7 @@ export function McpDeveloperDrawer({
                 <ul>
                   {costs.map(text => <li key={text}>{t(text)}</li>)}
                 </ul>
-                <Button variant="ghost" className="om-button h-auto" onClick={onOpenProviders}>
+                <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onOpenProviders}>
                   <RemixIcon name="sparkling-line" size={16} />
                   {t(isHttp ? 'Model settings' : 'Manage providers')}
                 </Button>

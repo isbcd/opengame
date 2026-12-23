@@ -23,7 +23,7 @@ export function WorkspaceBack({ fallback, inline = false, onBack }: {
     fallback();
   };
   const button = (
-    <IconButton type="button" className="om-studio-back" size="lg" onClick={back}
+    <IconButton type="button" className="om-studio-back" size="sm" onClick={back}
       aria-label={t("Back")} title={t("Back")} icon={<RemixIcon name="arrow-left-line" size={16} />} />
   );
   return inline ? button : <div className="om-page-back-row">{button}</div>;

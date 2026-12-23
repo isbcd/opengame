@@ -146,7 +146,7 @@ export function McpHeroShowcaseStage({
               {currentText.prompt}
             </span>
             <Tooltip label={t(copied ? 'Copied' : 'Copy prompt')}>
-              <IconButton
+              <IconButton size="xs"
                 type="button"
                 className="om-mcp-stage-prompt-copy"
                 aria-label={t('Copy prompt')}

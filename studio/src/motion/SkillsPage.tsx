@@ -253,8 +253,8 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
         {studio ? <section className="om-specialty-intro" data-coming-soon={comingSoon || undefined}>
           <div><h1 className="om-title"><span className="om-studio-heading-icon" data-tone={studioIconTone(studio)}><RemixIcon name={studio.icon} size={24} /></span>{t(studio.title)}</h1><p className="om-muted">{t(studio.briefHint)}</p>
             {comingSoon ? <ComingSoonGuide compact /> : onCreate && <div className="om-specialty-actions">
-              <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => onCreate(mediaEditorDestination(studio.scenes[0]))}><RemixIcon name="add-line" size={16} />{t(studio.createLabel)}</Button>
-              {studio.id === 'marketing' && <Button variant="ghost" className="om-button h-auto" onClick={() => onCreate(mediaEditorDestination('text-to-video'))}>{t('Create an ad clip')}</Button>}
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => onCreate(mediaEditorDestination(studio.scenes[0]))}><RemixIcon name="add-line" size={16} />{t(studio.createLabel)}</Button>
+              {studio.id === 'marketing' && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => onCreate(mediaEditorDestination('text-to-video'))}>{t('Create an ad clip')}</Button>}
             </div>}
           </div>{featured?.cover?.poster && <Button variant="plain" className="om-specialty-feature" onClick={() => open(featured, 1)}>
             <img src={featured.cover.poster} alt="" /><span className="om-button om-media-caption">{t(featured.title)}<RemixIcon name="arrow-right-line" size={16} /></span>
@@ -264,7 +264,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
           <div className="om-skills-heading-actions">
             <SkillSubmissionLink />
             {onClose && <Tooltip label={t('Close')}>
-              <IconButton type="button" variant="ghost" className="om-button om-icon-button" onClick={onClose} aria-label={t('Close')} icon={<MotionIcon name="close" size={16} />} />
+              <IconButton size="xs" type="button" variant="ghost" className="om-button om-icon-button" onClick={onClose} aria-label={t('Close')} icon={<MotionIcon name="close" size={16} />} />
             </Tooltip>}
           </div>
           <p>{t('Pick a skill, fill in the brief and copy the instruction. Your Agent builds an editable project in OpenMotion.')}</p>
@@ -283,13 +283,13 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
         <div className="om-gallery-masonry om-skills-grid">
           {cards.map((skill, index) => <SkillCard key={skill.id} skill={skill} name={displayName(skill)} useWhen={t(skill.useWhen)} selected={skill.id === skillId} onSelect={() => open(skill, index + (featureInHero ? 2 : 1))} />)}
         </div>
-        {!visible.length && <div className="om-empty"><MotionIcon name="search" size={28} /><p>{t('No matching skills.')}</p><Button variant="ghost" className="om-button h-auto" onClick={() => { setQuery(''); setCategory(null); tracking.reportSkillFiltersCleared(); }}>{t('Clear filters')}</Button></div>}
+        {!visible.length && <div className="om-empty"><MotionIcon name="search" size={28} /><p>{t('No matching skills.')}</p><Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { setQuery(''); setCategory(null); tracking.reportSkillFiltersCleared(); }}>{t('Clear filters')}</Button></div>}
       </main>
     </div>}
     <Collapsible.Panel render={<aside />} className="om-skill-detail om-surface-divider om-detail-reveal" data-instant={instantDetail}
       inert={!selected} aria-hidden={!selected || undefined} aria-label={selected ? displayName(selected) : undefined}>
       <RetainedDetailContent>{selected ? <>
-      <header className="om-skill-detail-header"><h2 className="om-subtitle">{displayName(selected)}</h2><IconButton variant="ghost" ref={detailClose} className="motion-icon-button" aria-label={t('Close skill')} onClick={closeDetail} icon={<RemixIcon name="close-line" size={18} />} /></header>
+      <header className="om-skill-detail-header"><h2 className="om-subtitle">{displayName(selected)}</h2><IconButton size="xs" variant="ghost" ref={detailClose} className="motion-icon-button" aria-label={t('Close skill')} onClick={closeDetail} icon={<RemixIcon name="close-line" size={18} />} /></header>
       <SkillMedia key={selected.id} skill={selected} large />
       <div className="om-skill-summary">
         <p className="om-muted">{t(selected.useWhen)}</p>
@@ -298,7 +298,7 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
       <section className="om-skill-form" aria-label={t('Brief')}>
         <label><span className="om-subtitle">{t('Your brief')}</span><span className="om-field"><textarea ref={briefInput} rows={2} maxLength={500} value={parameters.subject} placeholder={t(selected.example)} onChange={event => updateBrief({ ...parameters, subject: event.target.value })} /></span></label>
         {studio && <fieldset><legend className="om-subtitle">{t('Reference asset')}</legend><div className="om-specialty-actions">
-          <Button variant="ghost" className="om-button h-auto" onClick={() => setPicking(true)}><RemixIcon name="folder-open-line" size={15} />{parameters.reference?.label ?? t('Choose an asset')}</Button>
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setPicking(true)}><RemixIcon name="folder-open-line" size={15} />{parameters.reference?.label ?? t('Choose an asset')}</Button>
           {parameters.reference && <IconButton variant="plain" className="om-nav-item" aria-label={t('Remove reference: {name}', { name: parameters.reference.label })} onClick={() => updateBrief({ ...parameters, reference: undefined })} icon={<RemixIcon name="close-line" size={15} />} />}
         </div></fieldset>}
         <details className="om-skill-options" onToggle={event => tracking.reportSkillDetailClick(selected, 'toggle_options', detailView.current, undefined, event.currentTarget.open)}>
@@ -325,9 +325,9 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
         {externalAgentSetup && copiedHandoff && <TemplateCopiedHandoffCard mode={cloudWeb ? 'cloud' : 'local'} kind="skill" onOpenConnections={chrome ? () => chrome.openConnections('home_composer') : undefined} onDismiss={() => setCopiedHandoff(false)} />}
         {studio && !comingSoon && onCreate && (recording
           ? <p className="om-muted">{t('Use the Agent brief to work with this recording. Clip generation accepts a still image as its first frame.')}</p>
-          : <Button variant="ghost" className="om-button h-auto" data-primary onClick={startShot}><RemixIcon name="film-line" size={16} />{t('Create a shot from this brief')}</Button>)}
+          : <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={startShot}><RemixIcon name="film-line" size={16} />{t('Create a shot from this brief')}</Button>)}
         <div className="om-skill-actions">
-          {chrome?.openInSuperAgent && <Button variant="ghost" className="om-button h-auto" onClick={() => {
+          {chrome?.openInSuperAgent && <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => {
             tracking.reportSkillDetailClick(selected, 'run_super_agent', detailView.current);
             const title = displayName(selected);
             const referenceAttachment: SuperAgentResourceAttachment | undefined = parameters.reference
@@ -363,13 +363,13 @@ export function SkillsPage({ skillId, onSkillChange, routeCategory, onCategoryCh
             ));
           }}><RemixIcon name="sparkling-line" size={16} />{t('Run in Super Agent')}</Button>}
           {externalAgentSetup && <>
-            <Button variant="ghost" className="om-button om-skill-copy-action h-auto" data-primary={!canCreateShot || undefined} onClick={() => void copy()}><RemixIcon name="file-copy-line" size={16} />{t('Copy for Agent')}</Button>
+            <Button size="sm" variant="ghost" className="om-button om-skill-copy-action h-auto" data-primary={!canCreateShot || undefined} onClick={() => void copy()}><RemixIcon name="file-copy-line" size={16} />{t('Copy for Agent')}</Button>
             <Popover open={commandOpen} onOpenChange={open => { setCommandOpen(open); setManualCopy(null); if (open) tracking.reportSkillDetailClick(selected, 'open_command', detailView.current); }} side="top" align="end" aria-label={t('Use in another AI Agent')} className="om-skill-shortcut"
-              trigger={<Button variant="ghost" className="om-button h-auto"><RemixIcon name="plug-line" size={16} />{t('Connect Agent')}</Button>}>
+              trigger={<Button size="sm" variant="ghost" className="om-button h-auto"><RemixIcon name="plug-line" size={16} />{t('Connect Agent')}</Button>}>
               <strong>{t('Use in another AI Agent')}</strong>
               <p className="om-muted">{t('Copy this command into a chat with Codex, Claude or another AI Agent to run this skill.')}</p>
               <pre ref={command} data-manual={manualCopy?.surface === 'command'} tabIndex={0}>{manualCopy?.surface === 'command' ? manualCopy.text : shortcut}</pre>
-              <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => void copy('command')}><RemixIcon name="file-copy-line" size={16} />{t('Copy command')}</Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => void copy('command')}><RemixIcon name="file-copy-line" size={16} />{t('Copy command')}</Button>
             </Popover>
           </>}
         </div>

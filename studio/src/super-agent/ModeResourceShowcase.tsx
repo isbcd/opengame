@@ -2349,7 +2349,7 @@ export function ModeResourceShowcase({
             </>}
           </TabsList>
           {onSurpriseMe && (
-            <Button
+            <Button size="sm"
               variant="ghost"
               type="button"
               className="om-sa-game-bar-surprise"
@@ -3021,7 +3021,7 @@ export function ModeResourceShowcase({
             <div className="om-sa-showcase-empty">
               <p className="om-muted">{t('No matching resources found')}</p>
               {designQuery && (
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button h-auto"
                   onClick={() => setDesignQuery('')}
@@ -3039,14 +3039,14 @@ export function ModeResourceShowcase({
           ) : activeResourceList?.state.status === 'error' ? (
             <div className="om-sa-showcase-empty">
               <p className="om-muted" role="status">{t('Could not load workspace resources')}</p>
-              <Button variant="ghost" type="button" className="om-button h-auto" onClick={activeResourceList.retry}>
+              <Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={activeResourceList.retry}>
                 {t('Retry')}
               </Button>
             </div>
           ) : !visibleResources.length ? (
             <div className="om-sa-showcase-empty">
               <p className="om-muted">{t('No matching resources found')}</p>
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 onClick={() => onOpenAllResources(activeFilter === 'asset' || activeFilter === 'brand-kit' ? activeFilter : mode.pickerCategory)}

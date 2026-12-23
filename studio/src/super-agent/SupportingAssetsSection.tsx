@@ -265,7 +265,7 @@ function HorizontalVisualRail({
       {railScrollState.canLeft && (
         <>
           <div className="om-sa-rail-fade om-sa-rail-fade--left" aria-hidden="true" />
-          <IconButton
+          <IconButton size="xs"
             variant="ghost"
             className="om-sa-rail-nav om-sa-rail-nav--prev"
             aria-label={t('Scroll left')}
@@ -279,7 +279,7 @@ function HorizontalVisualRail({
       {railScrollState.canRight && (
         <>
           <div className="om-sa-rail-fade om-sa-rail-fade--right" aria-hidden="true" />
-          <IconButton
+          <IconButton size="xs"
             variant="ghost"
             className="om-sa-rail-nav om-sa-rail-nav--next"
             aria-label={t('Scroll right')}
@@ -545,7 +545,7 @@ function VisualAssetCard({
       {(mediaDownloadUrl || (artifact.assetId && onOpenInAssets)) && (
         <div className="om-sa-visual-card-actions" role="group" aria-label={t('Artifact actions')}>
           {mediaDownloadUrl && (
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               className="om-sa-visual-action-btn"
               aria-label={t('Download')}
@@ -562,7 +562,7 @@ function VisualAssetCard({
             />
           )}
           {artifact.assetId && onOpenInAssets && (
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               className="om-sa-visual-action-btn"
               aria-label={t('Open in Assets')}
@@ -847,7 +847,7 @@ function AudioAssetRow({
       {!hideActions && (mediaDownloadUrl || (artifact.assetId && onOpenInAssets)) && (
         <div className="om-sa-audio-actions" role="group" aria-label={t('Artifact actions')}>
           {mediaDownloadUrl && (
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               className="om-sa-audio-icon-btn"
               aria-label={t('Download')}
@@ -864,7 +864,7 @@ function AudioAssetRow({
             />
           )}
           {artifact.assetId && onOpenInAssets && (
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               className="om-sa-audio-icon-btn"
               aria-label={t('Open in Assets')}
@@ -1065,7 +1065,7 @@ export function SupportingAssetLightbox({
             <div className="om-sa-lightbox-actions">
               {hasNav && (
                 <div className="om-sa-lightbox-nav" role="group" aria-label={t('Preview')}>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     className="om-sa-supporting-icon-btn"
                     aria-label={t('Previous')}
@@ -1076,7 +1076,7 @@ export function SupportingAssetLightbox({
                   <span className="om-sa-lightbox-counter">
                     {currentIdx + 1} / {siblings.length}
                   </span>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     className="om-sa-supporting-icon-btn"
                     aria-label={t('Next')}
@@ -1128,7 +1128,7 @@ export function SupportingAssetLightbox({
                 <RemixIcon name="external-link-line" size={13} />
                 <span>{t('Open in Viewer')}</span>
               </Button>
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 className="om-sa-supporting-icon-btn"
                 aria-label={t('Close preview')}

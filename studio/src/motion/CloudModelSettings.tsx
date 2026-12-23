@@ -94,11 +94,11 @@ export function CloudModelSettings({
             </div>
             <div className="om-settings-actions">
               {openAccount && (
-                <Button variant="ghost" className="om-button h-auto" onClick={openAccount}>
+                <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openAccount}>
                   {t('Manage account')}
                 </Button>
               )}
-              <Button variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void syncCatalog()}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy} onClick={() => void syncCatalog()}>
                 <RemixIcon name="refresh-line" size={15} />
                 {t(busy ? 'Working…' : 'Sync models')}
               </Button>
@@ -143,7 +143,7 @@ export function CloudModelSettings({
           </section>
 
           {onClose && (
-            <Button variant="ghost" className="om-button h-auto" onClick={onClose}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onClose}>
               {t('Back to editor')}
             </Button>
           )}
@@ -186,7 +186,7 @@ export function ModelSettingsSignInGuide({ openAccount }: { openAccount?: () => 
       <RemixIcon name="lock-line" size={32} />
       <h2 className="om-subtitle">{t('Sign in with OpenDesign to continue.')}</h2>
       <p className="om-muted">{t('Sign in with OpenDesign to access your cloud workspace, personal access tokens, and unified image, video, speech and music generation.')}</p>
-      <Button variant="ghost" className="om-button h-auto" data-primary onClick={startSignIn}>
+      <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={startSignIn}>
         <RemixIcon name="login-box-line" size={16} />
         {t('Sign in with OpenDesign')}
       </Button>
@@ -216,7 +216,7 @@ function GatewayStatusCard({
           {billing?.plan && <span className="om-badge">{billing.plan}</span>}
         </div>
         {openAccount && !provider.available && (
-          <Button variant="ghost" className="om-button h-auto" data-primary onClick={openAccount}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={openAccount}>
             {t('Check account & plan')}
           </Button>
         )}
@@ -281,7 +281,7 @@ function EmptyModelCatalogCard({
           <RemixIcon name="sparkling-line" size={16} />{t('Upgrade to Plus')}<RemixIcon name="external-link-line" size={15} />
         </a>
         {openAccount && (
-          <Button variant="ghost" className="om-button h-auto" onClick={openAccount}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openAccount}>
             {t('Check account & plan')}
           </Button>
         )}
@@ -321,7 +321,7 @@ function ModelRow({
       </div>
       <span className="om-badge om-model-kind-badge">{modelKindLabel(model.kind, t, locale)}</span>
       {canSetDefault && (
-        <Button
+        <Button size="sm"
           variant="ghost"
           className="om-button h-auto om-model-default-button"
           data-active={selected || undefined}

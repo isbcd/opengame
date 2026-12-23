@@ -490,7 +490,7 @@ export function McpConnectionPage({
                   ? 'ChatGPT Cloud requires a public HTTPS Streamable HTTP /mcp endpoint with OAuth 2.1 enabled. Use Codex, Claude Code, Cursor or DeepSeek Harness with this local HTTP endpoint, or deploy OpenMotion behind HTTPS.'
                   : 'ChatGPT cloud cannot connect to this local workspace. Choose a local Agent above.')}</p>
                 <pre className="om-code-block">{manual}</pre>
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button h-auto"
                   onClick={() => {
@@ -675,7 +675,7 @@ export function McpConnectionPage({
             <p className="om-muted">{t(matchedExample.description)}</p>
             <pre className="om-code-block">{capabilityPrompt(matchedExample)}</pre>
             <div className="om-control-row">
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 data-primary
@@ -684,7 +684,7 @@ export function McpConnectionPage({
                 <RemixIcon name="file-copy-line" size={15} aria-hidden="true" />
                 {t('Copy prompt')}
               </Button>
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 onClick={() => heading.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}

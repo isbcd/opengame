@@ -80,7 +80,7 @@ export function useSubscriptionOpener(onClick: (action: SubscriptionAction, attr
       onError(t("Couldn't open your browser. Try again."));
     }
   }
-  const button = (element: 'manage_subscription' | 'view_plans', primary = false, fallbackEntryId?: string, clickOptions?: SubscriptionClickOptions) => <Button variant="ghost" className="om-button h-auto" data-primary={primary || undefined} onClick={() => void openSubscription(element, undefined, fallbackEntryId, clickOptions)}>
+  const button = (element: 'manage_subscription' | 'view_plans', primary = false, fallbackEntryId?: string, clickOptions?: SubscriptionClickOptions) => <Button size="sm" variant="ghost" className="om-button h-auto" data-primary={primary || undefined} onClick={() => void openSubscription(element, undefined, fallbackEntryId, clickOptions)}>
     {element === 'view_plans' && <RemixIcon name="sparkling-line" size={16} />}{t(element === 'view_plans' ? 'Upgrade to Plus' : 'Manage subscription')}<RemixIcon name="external-link-line" size={15} /></Button>;
   const link = subscriptionUrl && <a className="om-button" data-primary href={subscriptionUrl} target="_blank" rel="noreferrer" onClick={() => { if (fallback.current) markCheckoutReturn(fallback.current); setSubscriptionUrl(undefined); }}>{t('Continue in browser')}<RemixIcon name="external-link-line" size={15} /></a>;
   return { button, link, openSubscription };

@@ -14,13 +14,13 @@ export function ExploreShelf<T extends string>({ title, categoriesLabel, categor
     <header className="om-discovery-heading">
       <h2>{t(title)}</h2>
       {(action && onOpen || extraAction) && <div className="om-control-row">
-        {action && onOpen && <Button type="button" variant="secondary" className="om-button" onClick={event => onOpen(event.currentTarget)}>{t(action)}<RemixIcon name="arrow-right-line" size={16} /></Button>}
+        {action && onOpen && <Button size="sm" type="button" variant="secondary" className="om-button" onClick={event => onOpen(event.currentTarget)}>{t(action)}<RemixIcon name="arrow-right-line" size={16} /></Button>}
         {extraAction}
       </div>}
     </header>
     <div className="om-shelf-toolbar">
       <CategoryStrip label={categoriesLabel} selection={selected} plainArrows={plainCategoryArrows}>
-        {categories.map(([value, name]) => <Button key={value} type="button" variant="secondary" className="om-button om-filter-pill" aria-label={t(name)} aria-pressed={selected === value}
+        {categories.map(([value, name]) => <Button size="sm" key={value} type="button" variant="secondary" className="om-button om-filter-pill" aria-label={t(name)} aria-pressed={selected === value}
           onClick={() => onCategory(value)}>{renderCategory?.(value) ?? t(name)}</Button>)}
       </CategoryStrip>
       {filters}

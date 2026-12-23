@@ -85,7 +85,7 @@ export function ManualImportResults({ batch, onReplace, onReload, onReveal, onRe
                     if (file) setSelected(previous => new Map(previous).set(item.id, file));
                     event.target.value = '';
                   }} />
-                <Button size="sm" variant="secondary" disabled={loading} onClick={() => inputs.current.get(item.id)?.click()}>{t('Choose replacement')}</Button>
+                <Button size="xs" variant="secondary" disabled={loading} onClick={() => inputs.current.get(item.id)?.click()}>{t('Choose replacement')}</Button>
                 {selected.get(item.id) && <p className="break-all text-text-2">{t('Selected: {name}', { name: selected.get(item.id)!.name })}</p>}
               </div>}
             </div>
@@ -98,10 +98,10 @@ export function ManualImportResults({ batch, onReplace, onReload, onReveal, onRe
     {unknown && <p className="mt-2 text-text-2">{t('Checking the list does not confirm which files belong to this upload. Unknown files will not be uploaded again.')}</p>}
     {failed.length > 0 && <p className="mt-2 text-text-2">{t('Choose a replacement for each failed file, then submit. Imported files are kept.')}</p>}
     <div className="mt-2 flex flex-wrap gap-1.5">
-      {replacements.length > 0 && <Button size="sm" variant="primary" loading={batch.busy} disabled={batch.listing === 'loading'} onClick={() => { void submitReplacements(); }}>{t('Import selected replacements')}</Button>}
-      {(unknown || batch.listing === 'failed') && <Button size="sm" loading={batch.listing === 'loading'} disabled={batch.busy} onClick={() => { void onReload(batch.id); }}>{t(unknown ? 'Check project assets' : 'Reload assets')}</Button>}
-      {onReveal && batch.paths.length > 0 && batch.listing === 'ready' && <Button size="sm" disabled={batch.busy} onClick={() => onReveal(batch.paths)}>{t('View imported assets')}</Button>}
-      {onRetryPending && !batch.busy && <Button size="sm" onClick={() => { void onRetryPending(); }}>{t('Retry import')}</Button>}
+      {replacements.length > 0 && <Button size="xs" variant="primary" loading={batch.busy} disabled={batch.listing === 'loading'} onClick={() => { void submitReplacements(); }}>{t('Import selected replacements')}</Button>}
+      {(unknown || batch.listing === 'failed') && <Button size="xs" loading={batch.listing === 'loading'} disabled={batch.busy} onClick={() => { void onReload(batch.id); }}>{t(unknown ? 'Check project assets' : 'Reload assets')}</Button>}
+      {onReveal && batch.paths.length > 0 && batch.listing === 'ready' && <Button size="xs" disabled={batch.busy} onClick={() => onReveal(batch.paths)}>{t('View imported assets')}</Button>}
+      {onRetryPending && !batch.busy && <Button size="xs" onClick={() => { void onRetryPending(); }}>{t('Retry import')}</Button>}
     </div>
   </section>;
 }

@@ -282,7 +282,7 @@ export function ModelEditor({ provider, model, onClose, save }: { provider: Prov
       {t('Model type')}
       <div className="om-settings-tags">
         {availableKinds.map(value => (
-          <Button variant="ghost" type="button" className="om-button h-auto" key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>
+          <Button size="sm" variant="ghost" type="button" className="om-button h-auto" key={value} aria-pressed={kind === value} onClick={() => setKind(value)}>
             <RemixIcon name={typeIcons[value]} size={14} />{modelKindLabel(value, t, locale)}
           </Button>
         ))}
@@ -310,6 +310,6 @@ export function ModelEditor({ provider, model, onClose, save }: { provider: Prov
         setDefaults(event.target.value);
       }} /></span><small id={`${defaultsId}-error`} className="om-field-error" role={defaultsInvalid ? 'alert' : undefined}>{defaultsInvalid ? t(parsedDefaults.error!, { field: parsedDefaults.field ?? '' }) : null}</small><small id={`${defaultsId}-help`} className="om-muted">{t('Use the provider’s parameter names. Per-request values override these defaults. Language model settings are saved for integrations; local Agents manage their own parameters.')}</small></label>
     </div>}
-    <div className="om-dialog-actions"><Button variant="ghost" className="om-button h-auto" type="button" disabled={busy} onClick={onClose}>{t('Cancel')}</Button><Button variant="ghost" className="om-button h-auto" data-primary disabled={busy}>{t(busy ? 'Saving…' : model ? 'Save model' : 'Add model')}</Button></div>
+    <div className="om-dialog-actions"><Button size="sm" variant="ghost" className="om-button h-auto" type="button" disabled={busy} onClick={onClose}>{t('Cancel')}</Button><Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={busy}>{t(busy ? 'Saving…' : model ? 'Save model' : 'Add model')}</Button></div>
   </form></SettingsDialog>;
 }

@@ -444,7 +444,7 @@ export function ResourcePickerPanel({
           <div className="om-empty om-sa-resource-empty">
             <RemixIcon name="error-warning-line" size={20} />
             <p>{t('Could not load workspace resources')}</p>
-            <Button variant="ghost" className="om-button h-auto" onClick={() => setRetryToken(value => value + 1)}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRetryToken(value => value + 1)}>
               {t('Retry')}
             </Button>
           </div>

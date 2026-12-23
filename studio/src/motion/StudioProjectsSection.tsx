@@ -363,7 +363,7 @@ export function DesignProjectsGrid({
     return (
       <div className="om-asset-empty">
         <p>{t('Could not load design projects')}</p>
-        <Button variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
+        <Button size="sm" variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
       </div>
     );
   }
@@ -374,7 +374,7 @@ export function DesignProjectsGrid({
         <RemixIcon name="layout-2-line" size={36} />
         <h2 className="om-subtitle">{query.trim() ? t('No matching design projects') : t('No design projects yet')}</h2>
         {!query.trim() && (
-          <Button variant="primary" onClick={openDesignStudioHome}>
+          <Button size="sm" variant="primary" onClick={openDesignStudioHome}>
             {t('Create in Design Studio')}
           </Button>
         )}
@@ -868,11 +868,11 @@ export function TrashedDesignProjectsSection({
               </div>
               {!readOnly && (
                 <div className="om-trashed-design-actions">
-                  <Button size="sm" variant="secondary" onClick={() => onRestore(project)}>
+                  <Button size="xs" variant="secondary" onClick={() => onRestore(project)}>
                     <RemixIcon name="arrow-go-back-line" size={14} />
                     {t('Restore')}
                   </Button>
-                  <Button size="sm" variant="danger" onClick={() => onDeletePermanently(project)}>
+                  <Button size="xs" variant="danger" onClick={() => onDeletePermanently(project)}>
                     <RemixIcon name="delete-bin-line" size={14} />
                     {t('Delete permanently')}
                   </Button>
@@ -1097,7 +1097,7 @@ export function MotionProjectsGrid({
     return (
       <div className="om-asset-empty">
         <p>{t('Could not load Motion projects')}</p>
-        <Button variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
+        <Button size="sm" variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
       </div>
     );
   }
@@ -1108,7 +1108,7 @@ export function MotionProjectsGrid({
         <RemixIcon name="film-line" size={36} />
         <h2 className="om-subtitle">{query.trim() || visibilityFilter !== 'all' ? t('No matching Motion projects') : t('No Motion projects yet')}</h2>
         {!query.trim() && visibilityFilter === 'all' && (
-          <Button variant="primary" onClick={navigateToMotionStudioHome}>
+          <Button size="sm" variant="primary" onClick={navigateToMotionStudioHome}>
             {t('Create in Motion Studio')}
           </Button>
         )}
@@ -1239,7 +1239,7 @@ export function TvProjectsGrid({
     return (
       <div className="om-asset-empty">
         <p>{isZh ? '加载 TV 项目失败' : 'Could not load TV projects'}</p>
-        <Button variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
+        <Button size="sm" variant="secondary" onClick={data.retry}>{t('Retry')}</Button>
       </div>
     );
   }
@@ -1254,7 +1254,7 @@ export function TvProjectsGrid({
             : (isZh ? '还没有 TV 项目' : 'No TV projects yet')}
         </h2>
         {!query.trim() && visibilityFilter === 'all' && (
-          <Button variant="primary" onClick={openTvStudioHome}>
+          <Button size="sm" variant="primary" onClick={openTvStudioHome}>
             {isZh ? '去 TV 工作室创作' : 'Create in TV Studio'}
           </Button>
         )}

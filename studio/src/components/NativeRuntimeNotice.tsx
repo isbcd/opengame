@@ -34,9 +34,9 @@ export function NativeRuntimeNotice({ status, onRetry, pendingImport }: { pendin
         {!status.ok && <span className="hidden shrink-0 text-text-4 sm:inline">{t('You can keep editing')}</span>}
       </div>
       <div className="flex shrink-0 items-center gap-1">
-        {pendingImport && runtime.capabilities.media && !status.runtimeUnavailable && <Button size="sm" variant="secondary" onClick={pendingImport.retry}>{t('Continue import')}</Button>}
-        {!status.ok && <Button size="sm" variant="ghost" onClick={onRetry}>{t('Retry')}</Button>}
-        <Popover align="end" aria-label={t('Video preparation')} className="w-72 max-w-[calc(100vw-16px)]" trigger={<Button size="sm" variant="ghost">{t('View progress')}</Button>}>
+        {pendingImport && runtime.capabilities.media && !status.runtimeUnavailable && <Button size="xs" variant="secondary" onClick={pendingImport.retry}>{t('Continue import')}</Button>}
+        {!status.ok && <Button size="xs" variant="ghost" onClick={onRetry}>{t('Retry')}</Button>}
+        <Popover align="end" aria-label={t('Video preparation')} className="w-72 max-w-[calc(100vw-16px)]" trigger={<Button size="xs" variant="ghost">{t('View progress')}</Button>}>
           <div className="mb-2 flex items-center justify-between gap-3 font-medium">
             <span>{t('Video preparation')}</span>
             <span className="text-text-4">{runtime.components.filter(component => component.stage === 'ready').length}/{runtime.components.length}</span>

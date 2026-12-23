@@ -21,7 +21,7 @@ export function ReviewPlayerControls({ projectId, disabled }: { projectId: strin
   const label = t('Comments');
   return <div className="motion-review-player flex shrink-0 items-center" data-review-player data-studio-keyboard-owner>
     <Menu modal={false} align="start" side="top" aria-label={label} tooltip={label}
-      trigger={<IconButton size="sm" aria-label={label} aria-pressed={Boolean(mode)} variant={mode ? 'primary' : 'ghost'}
+      trigger={<IconButton size="xs" className="size-ctl-sm" aria-label={label} aria-pressed={Boolean(mode)} variant={mode ? 'primary' : 'ghost'}
         icon={<RemixIcon name="chat-1-line" size={16} />}
         onKeyDown={event => {
           if (event.key === 'Escape' && mode && !busy && event.currentTarget.getAttribute('aria-expanded') !== 'true') {

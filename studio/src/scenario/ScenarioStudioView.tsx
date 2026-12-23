@@ -1190,7 +1190,7 @@ export function ScenarioStudioView({
               <div className="om-ads-toolbar-right">
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   type="button"
                   className="om-ads-sample-toggle-btn"
                   icon={<RemixIcon name="eye-off-line" size={13} />}
@@ -1264,7 +1264,7 @@ export function ScenarioStudioView({
               <div className="om-ads-empty-actions">
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   type="button"
                   icon={<RemixIcon name="upload-2-line" size={14} />}
                   onClick={() => fileInput.current?.click()}
@@ -1273,7 +1273,7 @@ export function ScenarioStudioView({
                 </Button>
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   type="button"
                   icon={<RemixIcon name="image-2-line" size={14} />}
                   onClick={() => setShowReferenceBoard(true)}
@@ -1386,7 +1386,7 @@ export function ScenarioStudioView({
                   {agentTask && onOpenAgentChat && (
                     <Button
                       variant={!hasRealOutputs && !agentWorking ? 'primary' : 'plain'}
-                      size="sm"
+                      size="xs"
                       type="button"
                       className={!hasRealOutputs && !agentWorking ? 'om-ads-sume-primary-cta' : 'om-ads-sume-ghost-cta'}
                       onClick={() => onOpenAgentChat(agentTask.chatId)}
@@ -1406,7 +1406,7 @@ export function ScenarioStudioView({
                   {run && hasRealOutputs && (
                     <Button
                       variant="primary"
-                      size="sm"
+                      size="xs"
                       type="button"
                       className="om-scenario-export-cta om-ads-sume-primary-cta"
                       loading={exportingBundle}
@@ -1524,7 +1524,7 @@ export function ScenarioStudioView({
                       {(exportState.status === 'ready' || exportState.status === 'expired') && onDownloadBundle && (
                         <Button
                           variant="secondary"
-                          size="sm"
+                          size="xs"
                           type="button"
                           onClick={() => void onDownloadBundle()}
                         >
@@ -1536,7 +1536,7 @@ export function ScenarioStudioView({
                       {exportState.status === 'error' && (
                         <Button
                           variant="secondary"
-                          size="sm"
+                          size="xs"
                           type="button"
                           onClick={() => void onExportBundle()}
                         >
@@ -1660,7 +1660,7 @@ export function ScenarioStudioView({
               {onOpenAgentChat && (
                 <Button
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   type="button"
                   onClick={() => onOpenAgentChat(agentTask.chatId)}
                 >
@@ -2391,7 +2391,7 @@ export function ScenarioStudioView({
                   {isDeliverablesShowcase && (
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       type="button"
                       className="om-ads-drawer-close"
                       aria-label={t('Close panel')}
@@ -2593,7 +2593,7 @@ export function ScenarioStudioView({
                         </div>
                         <Button
                           variant="secondary"
-                          size="sm"
+                          size="xs"
                           type="button"
                           className="om-ads-upload-entry-btn"
                           disabled={uploading}
@@ -2620,7 +2620,7 @@ export function ScenarioStudioView({
                         <div className="om-ads-paste-actions">
                           <Button
                             variant="secondary"
-                            size="sm"
+                            size="xs"
                             type="button"
                             disabled={!pastedStoreRaw.trim()}
                             onClick={() => {
@@ -3150,7 +3150,7 @@ export function ScenarioStudioView({
           <div className="om-showcase-lightbox-inner" onClick={event => event.stopPropagation()}>
             <header>
               <strong>{isZh ? '静态示例 · ' : 'Static sample · '}{lightboxCard.headline} · {lightboxCard.channelLabel}</strong>
-              <Button variant="ghost" size="sm" icon={<RemixIcon name="close-line" size={16} />} onClick={() => setLightboxCard(null)}>
+              <Button variant="ghost" size="xs" icon={<RemixIcon name="close-line" size={16} />} onClick={() => setLightboxCard(null)}>
                 {t('Close')}
               </Button>
             </header>
@@ -3159,7 +3159,7 @@ export function ScenarioStudioView({
               <p>{lightboxCard.subcopy}</p>
               <Button
                 variant="secondary"
-                size="sm"
+                size="xs"
                 icon={<RemixIcon name="file-copy-line" size={14} />}
                 onClick={() => {
                   const full = [lightboxCard.headline, lightboxCard.subcopy, lightboxCard.hashtags?.join(' ')].filter(Boolean).join('\n\n');

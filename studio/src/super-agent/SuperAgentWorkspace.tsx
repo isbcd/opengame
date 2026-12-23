@@ -5159,7 +5159,7 @@ export function SuperAgentWorkspace({
               <textarea className="om-sa-feedback-input" rows={8} aria-label={t('Code')} value={recovery.text} readOnly />
               <div className="om-sa-feedback-actions">
                 <Button variant="plain" onClick={closeDraft}>{t('Close')}</Button>
-                <Button variant="primary" onClick={() => { if (recovery.text) void handleCopyText(recovery.text); }}>{t('Copy code')}</Button>
+                <Button size="sm" variant="primary" onClick={() => { if (recovery.text) void handleCopyText(recovery.text); }}>{t('Copy code')}</Button>
               </div>
             </Dialog.Popup>
           </Dialog.Portal>
@@ -5388,7 +5388,7 @@ export function SuperAgentWorkspace({
                 >
                   {t('Cancel')}
                 </Button>
-                <Button
+                <Button size="sm"
                   variant="primary"
                   type="button"
                   disabled={!feedbackNote.trim() || feedbackSubmitting}

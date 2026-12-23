@@ -40,7 +40,7 @@ export function ExportDialog({ open, onOpenChange, triggerRef }: {
         className="hf-floating-motion flex max-h-[var(--available-height)] w-[min(380px,calc(100vw-24px))] flex-col overflow-hidden rounded-xl border border-border bg-surface text-text-1 shadow-menu outline-none h-[640px]">
         <div className="flex shrink-0 items-center justify-between px-3 py-2">
           <Popover.Title className="text-step-14 font-semibold">{t("Export")}</Popover.Title>
-          <Popover.Close render={<IconButton aria-label={t("Close")} icon={<RemixIcon name="close-line" size={16} />} />} />
+          <Popover.Close render={<IconButton size="xs" aria-label={t("Close")} icon={<RemixIcon name="close-line" size={16} />} />} />
         </div>
         <Tabs defaultValue="file" onValueChange={value => {
           trackV2ElementClicked({

@@ -679,7 +679,7 @@ export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active
         />
       ))}
     </div>
-    {catalog && matches.length > PAGE && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={() => {
+    {catalog && matches.length > PAGE && <Button size="sm" variant="ghost" className="om-button h-auto om-home-more" onClick={() => {
       send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' });
       trackV2ElementClicked({ page: 'explore', area: 'game_gallery', element: 'cta_secondary', option_value: 'view_all' }, { studio: 'game' });
       onOpenAll();

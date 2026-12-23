@@ -404,7 +404,7 @@ export function MediaPreviewLightbox({
             <div className="om-sa-lightbox-actions">
               {hasGalleryNav && (
                 <div className="om-sa-lightbox-control-group" role="group" aria-label={t('Preview')}>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     className="om-sa-supporting-icon-btn"
                     aria-label={t('Previous preview')}
@@ -415,7 +415,7 @@ export function MediaPreviewLightbox({
                   <span className="om-sa-lightbox-counter" aria-live="polite">
                     {safeIndex + 1}/{items.length}
                   </span>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     className="om-sa-supporting-icon-btn"
                     aria-label={t('Next preview')}
@@ -428,7 +428,7 @@ export function MediaPreviewLightbox({
 
               {isImage && !failed && (
                 <div className="om-sa-lightbox-control-group" role="group" aria-label={t('Zoom in')}>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     className="om-sa-supporting-icon-btn"
                     aria-label={t('Zoom out')}
@@ -447,7 +447,7 @@ export function MediaPreviewLightbox({
                   >
                     {Math.round(zoom * 100)}%
                   </Button>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     className="om-sa-supporting-icon-btn"
                     aria-label={t('Zoom in')}
@@ -504,7 +504,7 @@ export function MediaPreviewLightbox({
                 <span>{t('Open in Viewer')}</span>
               </Button>
 
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 className="om-sa-supporting-icon-btn"
                 aria-label={t('Close preview')}

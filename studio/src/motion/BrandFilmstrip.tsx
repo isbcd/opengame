@@ -72,7 +72,7 @@ export function BrandFilmstrip({ brand, items, selectedId, progress, playing, re
   return <section className={styles.filmstrip} aria-label={t('Brand filmstrip')}>
     <header className={styles.reelHeading}>
       <div><MotionIcon name="film" size={18} /><h2>{t('Work timeline')}</h2><span>{t('{count} works', { count: items.length })}</span></div>
-      <div className={styles.reelControls}><span>{t('Drag to browse · Select to watch')}</span><IconButton variant="ghost" className="om-button om-icon-button" aria-label={t('Browse earlier works')} disabled={edges.start} onClick={() => page(-1)} icon={<MotionIcon name="arrow-left" size={16} />} /><IconButton variant="ghost" className="om-button om-icon-button" aria-label={t('Browse later works')} disabled={edges.end} onClick={() => page(1)} icon={<MotionIcon name="arrow-right" size={16} />} /></div>
+      <div className={styles.reelControls}><span>{t('Drag to browse · Select to watch')}</span><IconButton size="xs" variant="ghost" className="om-button om-icon-button" aria-label={t('Browse earlier works')} disabled={edges.start} onClick={() => page(-1)} icon={<MotionIcon name="arrow-left" size={16} />} /><IconButton size="xs" variant="ghost" className="om-button om-icon-button" aria-label={t('Browse later works')} disabled={edges.end} onClick={() => page(1)} icon={<MotionIcon name="arrow-right" size={16} />} /></div>
     </header>
     <ol ref={rail} className={styles.reelRail} data-dragging={dragging || undefined} onScroll={measure}
       onDragStart={event => event.preventDefault()}

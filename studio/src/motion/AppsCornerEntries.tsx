@@ -151,7 +151,7 @@ export function HelpMenu({ inDrawer = false }: { inDrawer?: boolean }) {
             <span className="om-app-sidebar-item-label">{t('Help')}</span>
           </Button>
         ) : (
-          <IconButton
+          <IconButton size="xs"
             variant="ghost"
             type="button"
             className={styles.floatingHelpFab}

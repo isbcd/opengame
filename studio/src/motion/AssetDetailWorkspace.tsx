@@ -75,7 +75,7 @@ function AssetVersionAction({ label, icon, primary = false, onClick }: { label: 
     document.fonts?.addEventListener('loadingdone', measure);
     return () => { observer.disconnect(); document.fonts?.removeEventListener('loadingdone', measure); };
   }, [label]);
-  return <Tooltip label={label} disabled={!overflow} wrap withinDialog><Button variant="ghost" className="om-button h-auto" data-primary={primary || undefined} onClick={onClick}>{icon}<span className="om-asset-version-action-label" ref={text}>{label}</span></Button></Tooltip>;
+  return <Tooltip label={label} disabled={!overflow} wrap withinDialog><Button size="sm" variant="ghost" className="om-button h-auto" data-primary={primary || undefined} onClick={onClick}>{icon}<span className="om-asset-version-action-label" ref={text}>{label}</span></Button></Tooltip>;
 }
 
 function AssetVersionItem({
@@ -181,7 +181,7 @@ export function AssetDetailWorkspace({ asset, versionId, active, uploading, savi
           {!readOnly && !asset.trashedAt && ((asset.modality !== '3d' && onEdit) || onReference || onFirstFrame || onContinueFromLastFrame) && <div className="om-asset-version-actions">{asset.modality !== '3d' && onEdit && <AssetVersionAction label={editLabel ?? t('Edit as new version')} icon={<RemixIcon name="sparkling-line" size={16} />} primary onClick={onEdit} />}{onReference && <AssetVersionAction label={t('Use as reference')} icon={<RemixIcon name="add-line" size={16} />} onClick={onReference} />}{onFirstFrame && <AssetVersionAction label={t('Use as first frame')} icon={<RemixIcon name="film-line" size={16} />} onClick={onFirstFrame} />}{onContinueFromLastFrame && <AssetVersionAction label={t(continuingLastFrame ? 'Extracting last frame…' : 'Continue from last frame')} icon={<RemixIcon name={continuingLastFrame ? 'loader-4-line' : 'clapperboard-line'} size={16} />} onClick={onContinueFromLastFrame} />}</div>}
           <section className="om-asset-versions" aria-label={t('Version history')}><div className="om-asset-inspector-title"><h3 className="om-subtitle">{t('Version history')}</h3><span className="om-eyebrow">{asset.versions.length}</span></div>
             <div className="om-asset-version-list">{[...asset.versions].reverse().map((item, i) => <AssetVersionItem key={item.id} preview={<AssetPreview asset={asset} version={item} />} selected={item.id === version.id} onSelect={() => onVersion(item.id)} onDelete={!readOnly && onDeleteVersion && asset.versions.length >= 2 && !asset.trashedAt ? () => setConfirmDeleteVersionId(item.id) : undefined} deleteLabel={t('Delete version')}><strong>V{asset.versions.length - i}{item.id === asset.currentVersionId && <span className="om-badge">{t('Current')}</span>}</strong><small>{formatDate(item.createdAt, { dateStyle: 'medium', timeStyle: 'short' })}</small><small>{t(assetSourceLabel(item.source, item.mimeType))}{item.parentVersionId ? ` · ${t('Based on')} V${asset.versions.findIndex(v => v.id === item.parentVersionId) + 1}` : ''}</small></AssetVersionItem>)}</div>
-            {!readOnly && onUpdate && version.id !== asset.currentVersionId && <Button variant="ghost" className="om-button h-auto" disabled={saving} onClick={() => void update({ currentVersionId: version.id })}><RemixIcon name="history-line" size={15} />{t('Make current version')}</Button>}
+            {!readOnly && onUpdate && version.id !== asset.currentVersionId && <Button size="sm" variant="ghost" className="om-button h-auto" disabled={saving} onClick={() => void update({ currentVersionId: version.id })}><RemixIcon name="history-line" size={15} />{t('Make current version')}</Button>}
           </section>
           {!readOnly && (onUpload || onUpdate) && <div className="om-asset-inspector-footer">{!asset.trashedAt && onUpload && <Button variant="plain" className="om-nav-item" disabled={uploading} onClick={onUpload}><RemixIcon name="upload-2-line" size={15} />{t('Upload new version')}</Button>}{onUpdate && <Button variant="plain" className="om-nav-item" disabled={saving} onClick={() => void update({ trashed: !asset.trashedAt })}><RemixIcon name={asset.trashedAt ? 'history-line' : 'delete-bin-line'} size={15} />{t(asset.trashedAt ? 'Restore asset' : 'Move to trash')}</Button>}</div>}
         </aside>}
@@ -197,10 +197,10 @@ export function AssetDetailWorkspace({ asset, versionId, active, uploading, savi
             {t('Delete this version? This cannot be undone.')}
           </p>
           <div className="om-asset-action-dialog-foot">
-            <Button type="button" variant="ghost" disabled={deletingVersion} onClick={() => setConfirmDeleteVersionId(null)}>
+            <Button size="sm" type="button" variant="ghost" disabled={deletingVersion} onClick={() => setConfirmDeleteVersionId(null)}>
               {t('Cancel')}
             </Button>
-            <Button
+            <Button size="sm"
               type="button"
               variant="danger"
               loading={deletingVersion}

@@ -33,7 +33,7 @@ export function FirstExportUpsellBar({ studioId, className }: { studioId: 'game'
         <span className="om-muted">{t('Includes 20 concurrent tasks and hosted multimodal models.')}</span>
       </div>
       <div className="om-control-row">
-        <Button type="button" size="sm" variant="primary" onClick={() => openBalanceGate({
+        <Button type="button" size="xs" variant="primary" onClick={() => openBalanceGate({
           reason: 'plan_not_included', hookId: 'export_done_upsell', studioId, entryId,
         })}>
           <RemixIcon name="sparkling-line" size={13} />

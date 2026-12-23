@@ -454,7 +454,7 @@ export function AdsTemplateCollection({
           <span>{t('No matching templates.')}</span>
           <Button
             type="button"
-            size="sm"
+            size="xs"
             variant="secondary"
             onClick={() => {
               setQuery('');

@@ -3355,7 +3355,7 @@ export function ConversationStream({
           {onBack && <WorkspaceBack inline fallback={onBack} />}
           {!sidebarOpen && (
             <Tooltip label={t('Open sidebar')}>
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 className="motion-icon-button"
                 aria-label={t('Open sidebar')}
@@ -3498,17 +3498,17 @@ export function ConversationStream({
             )}
             <div className="om-sa-empty-state-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8 }}>
               {onBackHome && (loadFailureStatus === 403 || loadFailureStatus === 404) && (
-                <Button variant="primary" className="om-button h-auto" onClick={onBackHome}>
+                <Button size="sm" variant="primary" className="om-button h-auto" onClick={onBackHome}>
                   <RemixIcon name="arrow-left-line" size={15} />
                   <span>{t('Back to home')}</span>
                 </Button>
               )}
-              <Button variant="ghost" className="om-button h-auto" onClick={onRetryLoad}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onRetryLoad}>
                 <RemixIcon name="refresh-line" size={15} />
                 <span>{t('Retry')}</span>
               </Button>
               {onBackHome && loadFailureStatus !== 403 && loadFailureStatus !== 404 && (
-                <Button variant="ghost" className="om-button h-auto" onClick={onBackHome}>
+                <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onBackHome}>
                   <RemixIcon name="arrow-left-line" size={15} />
                   <span>{t('Back to home')}</span>
                 </Button>
@@ -3557,7 +3557,7 @@ export function ConversationStream({
                   {!viewerOpen && (
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       type="button"
                       onClick={() => onOpenArtifactId(activeMotionArtifact.id)}
                     >
@@ -3574,7 +3574,7 @@ export function ConversationStream({
                   {!viewerOpen && (
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       type="button"
                       onClick={() => onOpenArtifactId(activeDesignArtifact.id)}
                     >
@@ -3591,7 +3591,7 @@ export function ConversationStream({
                   {!viewerOpen && (
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="xs"
                       type="button"
                       onClick={() => onOpenArtifactId(activeTvArtifact.id)}
                     >
@@ -3977,7 +3977,7 @@ export function ConversationStream({
                   : 'Install and sign in to Codex or Claude Code to run Super Agent.',
               )}
             </span>
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
               onClick={
@@ -4404,7 +4404,7 @@ export function ConversationStream({
               {readOnlyDesignProject.canFork && readOnlyDesignProject.fork && (
                 <Button
                   type="button"
-                  size="sm"
+                  size="xs"
                   variant="secondary"
                   className="om-sa-readonly-design-fork-btn"
                   data-testid="om-sa-readonly-design-fork-cta"
