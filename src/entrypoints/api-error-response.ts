@@ -1,10 +1,9 @@
 import type { Context } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import type { AuthEnv } from '../auth/index.ts';
 import { isCloudError } from '../contracts/errors.ts';
 
-export function apiErrorResponse(error: Error, c: Context<AuthEnv>): Response | undefined {
+export function apiErrorResponse(error: unknown, c: Context): Response | undefined {
   if (isCloudError(error)) {
     return c.json(error.toJSON(), error.status as ContentfulStatusCode);
   }
