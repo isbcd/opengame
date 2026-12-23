@@ -67,6 +67,7 @@ import {
   compThumbnailKey,
   exportKey,
 } from '../infra/storage.ts';
+import { hydrateMissingProjectGsap } from '../services/project-gsap.ts';
 import { resolveBlobStorageKey } from '../services/project-files-service.ts';
 import type { BlobScope } from '../contracts/storage.ts';
 import type { QueueService } from '../infra/queues.ts';
@@ -75,7 +76,7 @@ import { mimeTypeForExportFormat } from '../services/export-service.ts';
 import {
   assertRenderSubprocessEnvClean,
   buildRenderSubprocessEnv,
-  prepareHydratedRenderProject,
+  injectStudioRenderParityIntoHydratedDir,
 } from './render-env.ts';
 import {
   processBakeCatalogFilmstripsJob,
@@ -736,14 +737,14 @@ export async function hydrateSnapshotFilesToDir(params: {
     hydratedCount = params.files.length;
   }
 
-  const parity = await prepareHydratedRenderProject(resolvedRoot, params.compositionPath, params.files);
+  await hydrateMissingProjectGsap(resolvedRoot, params.files);
+  const parity = await injectStudioRenderParityIntoHydratedDir(resolvedRoot, params.compositionPath);
 
   return {
     projectDir: resolvedRoot,
     fileCount: hydratedCount,
     skippedUnreferencedCount,
-    injectedManualEdits: parity.injectedManualEdits,
-    injectedStudioMotion: parity.injectedStudioMotion,
+    ...parity,
   };
 }
 

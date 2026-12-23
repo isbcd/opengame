@@ -1,4 +1,7 @@
 import { readFileSync } from 'node:fs';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { projectPath } from '../../shared/project-validation.ts';
 import { scanHtmlOpeningTags } from '@hyperframes/parsers';
 
 export const PROJECT_GSAP_PATH = 'assets/gsap.min.js';
@@ -37,4 +40,14 @@ export async function needsProjectGsap<T extends { readonly path: string }>(
     }
   }
   return false;
+}
+
+/** Only the disposable cloud render directory receives a physical fallback file. */
+export async function hydrateMissingProjectGsap(root: string, files: readonly { path: string }[]): Promise<void> {
+  const missing = await needsProjectGsap(files, file =>
+    readFile(path.join(root, projectPath(file.path, true)), 'utf8'));
+  if (!missing) return;
+  const target = path.join(root, PROJECT_GSAP_PATH);
+  await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+  await writeFile(target, bundledGsap(), { flag: 'wx', mode: 0o600 });
 }
