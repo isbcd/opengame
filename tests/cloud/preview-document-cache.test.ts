@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { buildProjectApiPath } from '../../studio/src/utils/projectRouting.ts';
 import { RuntimeEnv } from '../../shared/runtime-env.ts';
 import { PreviewBuildBusy, PreviewDocumentCache } from '../../src/studio/engine/preview-document-cache.ts';
 
@@ -159,7 +160,7 @@ it('returns 499 immediately for disconnected initiators and joiners while their 
       resolveAuth: () => ({ workspaceId: 'w', authMethod: 'session_cookie', role: 'owner', scopes: ['projects:read'] }),
       skipDeterministicFonts: true,
     } as unknown as Parameters<typeof createStudioPreviewRoutes>[0]);
-    const path = '/api/projects/probe/preview';
+    const path = buildProjectApiPath('probe', '/preview');
     const first = new AbortController();
     const later = new AbortController();
     const disconnected: number[] = [];
