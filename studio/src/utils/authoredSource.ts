@@ -1,5 +1,6 @@
 import type { PatchTarget } from "./sourcePatcher";
-import { ensureHfIds, isCompositionTemplate } from "@hyperframes/parsers/hf-ids";
+import { isCompositionTemplate } from "@hyperframes/parsers/hf-ids";
+import { ensureHfIds } from "../../../packages/edit-core/hf-ids.ts";
 import {
   PREVIEW_ONLY_ATTRS,
   STUDIO_PREVIEW_LAZY_ATTR,
