@@ -1,4 +1,5 @@
 import { apiPath } from '../../../shared/public-base.ts';
+import { PREVIEW_PREFETCH_BYTES, withPreviewSources } from '../engine/preview-sources.ts';
 import { CloudError } from '../../contracts/errors.ts';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
@@ -124,9 +125,6 @@ function previewErrorHtml(message: string): string {
 function documentSignature(revision: string, assetBase?: string): string {
   return assetBase ? `${revision}:${createHash('sha256').update(assetBase).digest('hex').slice(0, 16)}` : revision;
 }
-
-// The virtual project loads all text before the compiler can externalize scripts.
-const MAX_PREVIEW_TEXT_BYTES = 64 * 1024 * 1024;
 
 export const SNAPDOM_VENDOR_PATH = '/api/vendor/snapdom.js';
 export const BROWSER_EXPORT_VENDOR_PATH = '/api/vendor/browser-export.js';
@@ -269,7 +267,7 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
         return c.body(null, 304);
       }
       const doc = await cache.get(variant + project.revision, project.revision, async () => {
-        const virtual = await deps.files.loadVirtualProject(auth, projectId, undefined, MAX_PREVIEW_TEXT_BYTES);
+        const virtual = await deps.files.loadVirtualProject(auth, projectId, undefined, PREVIEW_PREFETCH_BYTES);
         // Use a stable, grant-free base for this project and build variant. Scene
         // fingerprints must not change when a different scene advances the revision.
         const templateBase = origin
@@ -290,9 +288,11 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
           fetchImpl: deps.fetchImpl,
           skipDeterministicFonts: deps.skipDeterministicFonts,
         };
-        const html = compPath === undefined
-          ? await bundlePreviewInMemory(virtual, options)
-          : await buildSubCompositionHtmlInMemory(virtual, compPath, options);
+        const html = await withPreviewSources(virtual,
+          file => deps.files.readTextBlob(auth.workspaceId, file.blobScope, file.sha256),
+          reader => compPath === undefined
+            ? bundlePreviewInMemory(reader, options)
+            : buildSubCompositionHtmlInMemory(reader, compPath, options));
         return html === null ? null : { html, templateBase, revision: virtual.revision, fontFallback };
       });
       if (!doc) {

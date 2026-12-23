@@ -1,4 +1,4 @@
-import { CloudError } from '../../contracts/errors.ts';
+import { MAX_PREVIEW_SOURCE_BYTES, previewSizeError } from './preview-sources.ts';
 import { withRootPathsRelative } from './preview-root-paths.ts';
 import { formatFileVersion } from '../etag.ts';
 import { standaloneHtmlSources } from './standalone-html-sources.ts';
@@ -334,15 +334,11 @@ function rebaseCssUrlsVirtual(css: string, cssFileDir: string): string {
 }
 
 // Count each mount and stylesheet import, even when they share one source blob.
-const MAX_INLINE_SOURCE_BYTES = 8 * 1024 * 1024;
-
 function previewInlineBudget() {
-  let remaining = MAX_INLINE_SOURCE_BYTES;
+  let remaining = MAX_PREVIEW_SOURCE_BYTES;
   return (text: string) => {
     remaining -= Buffer.byteLength(text);
-    if (remaining < 0) {
-      throw new CloudError('ASSET_TOO_LARGE', 'Combined inline preview sources exceed the 8 MiB limit.', { status: 413 });
-    }
+    if (remaining < 0) throw previewSizeError();
   };
 }
 
@@ -858,7 +854,7 @@ export async function bundlePreviewInMemory(
   // Large captures also need the asset route to stay within the inline budget.
   const cacheScripts = options.cacheProjectScripts || (options.capture && project.listFiles().reduce(
     (bytes, file) => bytes + (file.isText && /\.(?:js|cjs)$/i.test(file.path) ? file.sizeBytes : 0), 0,
-  ) > MAX_INLINE_SOURCE_BYTES / 2);
+  ) > 4 * 1024 * 1024);
   const document = parseHTMLContent(withRuntime);
   const canRebindTiming = Boolean(options.bridgeOrigin && !options.capture && entryFile === 'index.html' &&
     !Object.keys(options.variables ?? {}).length &&

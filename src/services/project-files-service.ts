@@ -737,7 +737,7 @@ export class ProjectFilesService {
     ctx: AuthContext,
     projectId: string,
     includeText?: (path: string) => boolean,
-    maxTextBytes = Infinity,
+    maxPrefetchBytes = Infinity,
   ): Promise<InMemoryVirtualProject> {
     const project = await loadProjectOrThrow(this.db, ctx.workspaceId, projectId, {
       allowTrashed: true,
@@ -746,11 +746,11 @@ export class ProjectFilesService {
     const files = await this.listFilesForProject(ctx, project.id);
 
     const textContents = new Map<string, string>();
-    const textFiles = files.filter((f) => f.isText && (!includeText || includeText(f.path)));
+    let textFiles = files.filter((f) => f.isText && (!includeText || includeText(f.path)));
 
-    // Check the same snapshot we will fetch, before starting any parallel blob reads.
-    if (textFiles.reduce((bytes, file) => bytes + file.sizeBytes, 0) > maxTextBytes) {
-      throw new CloudError('ASSET_TOO_LARGE', 'Project text exceeds the preview size limit.', { status: 413 });
+    // Opt-in callers can hydrate referenced files on demand using this snapshot's blob IDs.
+    if (textFiles.reduce((bytes, file) => bytes + file.sizeBytes, 0) > maxPrefetchBytes) {
+      textFiles = [];
     }
 
     // Deduplicate blob fetches when multiple paths share the same SHA-256.
