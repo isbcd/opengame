@@ -124,7 +124,7 @@ it('adds the same stored context to all same-origin cloud and motion API fetches
   const host = { fetch: fetcher } as unknown as Window;
   const uninstall = installTrackingContextFetch(host);
   try {
-    for (const path of ['template-catalog', 'super-agent/chats', 'games', 'integration/endpoints', 'settings/agents', 'agent-runtimes']) {
+    for (const path of ['catalog?next=/auth/session', 'projects/auth/files', 'template-catalog', 'super-agent/chats', 'games', 'integration/endpoints', 'settings/agents', 'agent-runtimes']) {
       await host.fetch('/cloud-api/' + path, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
       const init = fetcher.mock.calls.at(-1)![1]!;
       expect(new Headers(init.headers).get('x-tracking-context')).toBe(context);

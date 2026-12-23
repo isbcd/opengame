@@ -19,10 +19,32 @@ export function canShowAuthForm(doc: Document): boolean {
   return Boolean(doc.head.querySelector('meta[data-embedded-auth="1"], meta[data-hosted-popup-origin]'));
 }
 
-// Match the auth segment across public prefixes, absolute identity URLs and internal routes.
-export const AUTH_REQUEST = /\/auth(?=[/?#]|$)/i;
+// Lens and Tracert accept only strings or RegExp instances and call test() on raw URLs.
+class AuthRequestPattern extends RegExp {
+  override test(input: string): boolean {
+    if (!input) return false;
+    let path: string;
+    try {
+      const base = globalThis.document?.baseURI ?? globalThis.location?.href ?? 'https://example.invalid/';
+      path = new URL(input, base).pathname;
+    } catch {
+      // Keep malformed diagnostic URLs out of auth capture without inspecting their query.
+      path = input.split(/[?#]/, 1)[0];
+    }
+    const auth = path.search(this);
+    if (auth < 0) return false;
+    // Public gateway prefixes can vary. Within a known API namespace, only the
+    // auth group is private, not e.g. a project whose identifier is "auth".
+    const prefix = path.slice(0, auth);
+    return !/\/(?:api|motion-api|cloud-api)\//i.test(prefix) ||
+      /\/(?:api|motion-api|cloud-api)(?:\/v\d+)?$/i.test(prefix);
+  }
+}
+
+export const AUTH_REQUEST = new AuthRequestPattern(/\/auth(?:\/|$)/i);
 
 /**
+ * Sign-in, registration, verification and session clients must use fetch. This guard does not isolate XMLHttpRequest.
  * SDK fetch observers receive the original arguments and Response before their URL filters run.
  * Route auth directly through the previous layer (including Studio's public base translation).
  * Each synchronous SDK install owns its own layer, in either lazy initialization order.

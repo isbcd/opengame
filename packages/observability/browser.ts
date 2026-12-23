@@ -122,18 +122,25 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// Keep the i flag so Sentry uses this target directly instead of rebuilding it from source.
+class TraceTarget extends RegExp {
+  override test(url: string): boolean {
+    return !AUTH_REQUEST.test(url) && super.test(url);
+  }
+}
+
 function resolveTracePropagationTargets(
   config: BrowserObservabilityConfig,
 ): Array<string | RegExp> {
   if (config.tracePropagationTargets && config.tracePropagationTargets.length > 0) {
     // Sentry tests custom strings as substrings, against the full URL and,
     // for same-origin requests, the pathname. Exclude redirects in both forms.
-    return config.tracePropagationTargets.map(target => new RegExp(
-      `^(?!.*${AUTH_REQUEST.source})(?!(?:https?://[^/?#]+)?${storagePath}).*${escapeRegExp(target)}`, 'i',
+    return config.tracePropagationTargets.map(target => new TraceTarget(
+      `^(?!(?:https?://[^/?#]+)?${storagePath}).*${escapeRegExp(target)}`, 'i',
     ));
   }
   // A pathname target matches only same-origin requests in the browser SDK.
-  return [new RegExp(`^(?!.*${AUTH_REQUEST.source})(?!${storagePath})${apiPrefix}`, 'i')];
+  return [new TraceTarget(`^(?!${storagePath})${apiPrefix}`, 'i')];
 }
 
 function resolveBrowserAppName(): string {

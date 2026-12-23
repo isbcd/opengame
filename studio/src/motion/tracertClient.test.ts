@@ -620,6 +620,10 @@ describe('tracertClient adapter', () => {
         seenHeaders.set(url, new Headers(init?.headers));
         return new Response(JSON.stringify({ ok: true, accepted: 1 }), { status: 200 });
       });
+      for (const path of ['/api/catalog?next=/auth/session', '/api/projects/auth/files']) {
+        await wrappedFetch(path);
+        expect(seenHeaders.get(path)?.get('x-tracert-session-id'), path).toBeTruthy();
+      }
       await wrappedFetch('/api/projects');
       await wrappedFetch('/api/projects/p1/preview/index.html');
       await wrappedFetch('/api/assets/a1/versions/v1/file');

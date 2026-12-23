@@ -96,6 +96,7 @@ describe('@openmotion/observability/browser', () => {
     for (const path of [
       '/motion-api/projects', '/api/projects/p/waveform/assets/soundtrack.m4a',
       '/api/projects/p/file-source?path=assets/soundtrack.m4a', '/motion-api/preview/open',
+      '/api/catalog?next=/auth/session', '/api/projects/auth/files', '/motion-api/catalog#/auth/session',
       '/api/render/j/progress', '/motion-api/templates/t/clone',
     ]) expect(propagates(path), path).toBe(true);
     expect(propagates('https://services.example.test/health')).toBe(custom);
