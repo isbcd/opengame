@@ -115,7 +115,7 @@ function gameBookmark(pathname: string): { path: string; slug?: string; omit?: s
   if (!id.trim() || id === '.' || id === '..' || /[\\/%]|^[a-z]:/i.test(id)
     || Array.from(id).some(char => char.charCodeAt(0) < 32) || NON_SPA_FILE_EXTENSION.test(id)) return null;
   // An editor ID owns the destination, including on refresh where the mounted Game can restore a chat.
-  return { path: gameHome, slug: id, omit: path.includes('/editor/') ? ['scene', 'templates', 'chat'] : undefined };
+  return { path: gameHome, slug: id, omit: path.includes('/editor/') ? ['scene', 'templates', 'template', 'chat'] : undefined };
 }
 
 export function gameBookmarkRedirect(pathname: string, search: string, hash = ''): string | null {

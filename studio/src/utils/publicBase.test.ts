@@ -85,9 +85,11 @@ describe('with the public base element', () => {
     registerStudioRoutes(isSpaRoutePath);
   });
 
-  it.each(['scene=text-to-video', 'templates=1'])('opens the bookmarked game before redirecting a merged URL with %s', selector => {
-    const page = readWorkspacePage('?' + selector + '&game=old', '#x', '/studio/game/editor/p1');
-    expect(page).toMatchObject({ specialty: { id: 'game' }, gameId: 'p1', templates: false, studio: null });
+  it.each(['scene=text-to-video', 'templates=1', 'template=abc', 'templates=1&template=abc'])('opens the bookmarked game before redirecting a merged URL with %s', selector => {
+    const page = readWorkspacePage('?' + selector + '&game=old&templatePublicationId=release', '#x', '/studio/game/editor/p1');
+    expect(page).toMatchObject({
+      specialty: { id: 'game' }, gameId: 'p1', gamePublicationId: 'release', templates: false, template: null, studio: null,
+    });
   });
 
   it('keeps merged landing URLs stable across links, history and workspace reads', () => {

@@ -19,7 +19,7 @@ function enter(path, basePath = home) {
   return { ...entry, path: location.pathname + location.search + location.hash };
 }
 
-for (const selector of ["scene=text-to-video", "templates=1", "chat=other"]) {
+for (const selector of ["scene=text-to-video", "templates=1", "template=abc", "chat=other"]) {
   test("refresh keeps the editor bookmark on the requested game despite " + selector, () => {
     const { route } = legacyGameRedirect("/editor/p1", "?" + selector + "&game=old&templatePublicationId=release&tag=a&tag=b", "#clip");
     const url = new URL(home + route, "https://shell.example");
