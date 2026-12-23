@@ -64,4 +64,6 @@ it('hashes original scene and shared script bytes while keeping large bodies out
   assert.ok(shell.length < 4096);
   assert.ok(scripts.some(source => source.includes('motionPath:')));
   assert.ok(scripts.restore(shell) === addScenePartsManifest(original, [ignore]));
+  // The shell is tiny, but restoring repeated occurrences exceeds the output budget.
+  assert.throws(() => scripts.restore(shell.repeat(48)), { status: 413 });
 });

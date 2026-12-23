@@ -120,6 +120,33 @@ export function registerPreviewMemoryCases(createEnv: typeof createStudioTestEnv
     }
   }
 
+  it('rejects repeated mounted script output over the preview budget without caching the error', async () => {
+    const env = createEnv();
+    const { projectId } = await env.workspace.createProject(env.auth, {
+      initialFiles: [
+        { path: 'index.html', content: '<html><body><main data-composition-id="root">' + mounts(24) + '</main></body></html>' },
+        { path: 'clip.html', content: '<template><div data-composition-id="clip"></div><script>' + padding(8192) + 'window.frame=1;</script></template>' },
+      ],
+    });
+    const response = await env.studioApp.request(buildProjectApiPath(projectId, '/preview'));
+    assert.equal(response.status, 413);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.match(await response.text(), /192 MiB preview limit/);
+  });
+
+  it('keeps repeated inline scripts under budget when only discarded markup is large', async () => {
+    const env = createEnv();
+    const { projectId } = await env.workspace.createProject(env.auth, {
+      initialFiles: [
+        { path: 'index.html', content: '<html><body><main data-composition-id="root">' + mounts(24) + '</main></body></html>' },
+        { path: 'clip.html', content: '<!--' + 'X'.repeat(8 * 1024 * 1024) + '--><template><div data-composition-id="clip"></div><script>window.frame=1;</script></template>' },
+      ],
+    });
+    const response = await env.studioApp.request(buildProjectApiPath(projectId, '/preview'));
+    assert.equal(response.status, 200);
+    assert.equal((await response.text()).split('window.frame=1;').length - 1, 24);
+  });
+
   it('hydrates two hundred scripts in one batch of dependencies without rebuilding per file', async () => {
     const sources: Record<string, string> = { 'index.html': '<html><body>' };
     for (let i = 0; i < 200; i++) {

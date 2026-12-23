@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { addScenePartsManifest, injectTagsAtHeadStart, isJavaScriptType, parseHTMLContent } from '@hyperframes/core/compiler';
 import { repairCodeExtrudeMaterial } from '../../../shared/registry-material-compat.ts';
 import { MAX_PREVIEW_SCRIPT_PARSE_BYTES } from './preview-html-sources.ts';
+import { MAX_PREVIEW_SOURCE_BYTES, previewSizeError } from './preview-sources.ts';
 import { withRootPathsRelative } from './preview-root-paths.ts';
 
 // Use only letters already present in the script tag so the marker adds no
@@ -83,6 +84,17 @@ export function compactScriptBodies(document: Document, baseHref: string, apiPre
     some: (test: (source: string) => boolean) => [...bodies.values()].some(test),
     manifest: (html: string, ignore: string) => bodies.size
       ? withSceneHashes(html, ignore, hash) : addScenePartsManifest(html, [ignore]),
-    restore: (html: string) => bodies.size ? [...segments(html)].join('') : html,
+    restore(html: string) {
+      if (!bodies.size) return html;
+      // Count the actual merged output, including each occurrence of a body,
+      // before allocating the expanded document. Markers consume no budget.
+      const parts = [...segments(html)];
+      let bytes = 0;
+      for (const part of parts) {
+        bytes += Buffer.byteLength(part);
+        if (bytes > MAX_PREVIEW_SOURCE_BYTES) throw previewSizeError();
+      }
+      return parts.join('');
+    },
   };
 }

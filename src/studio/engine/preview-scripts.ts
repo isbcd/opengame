@@ -3,6 +3,7 @@ import { ensureExternalScriptTag, isJavaScriptType, parsesAsScript, type inlineS
 import { decodedUrlPath, encodeUrlPath } from '@hyperframes/parsers/asset-paths';
 import { resolveVirtualPath, type VirtualProjectReader } from '../virtual-project-store.ts';
 import { MAX_PREVIEW_SCRIPT_PARSE_BYTES } from './preview-html-sources.ts';
+import { MAX_PREVIEW_SOURCE_BYTES, previewSizeError } from './preview-sources.ts';
 import { isRelativeUrl } from './preview-root-paths.ts';
 
 // Preserve script scope and the compiler's fallback for invalid combinations. On large
@@ -102,6 +103,16 @@ export function collectSceneScripts(
       }
     }
     ensureExternalScriptTag(document, item.src, item);
+  }
+  // Only the emitted runs remain after extraction and deduplication. Even a
+  // successful merge must retain their trimmed contents. Reject an oversized
+  // expansion before allocating a joined string or sending it to the compiler.
+  let minimumBytes = 0;
+  for (const { chunks } of scriptRuns) {
+    for (const chunk of chunks) {
+      minimumBytes += Buffer.byteLength(chunk.trim());
+      if (minimumBytes > MAX_PREVIEW_SOURCE_BYTES) throw previewSizeError();
+    }
   }
   return scriptRuns;
 }
