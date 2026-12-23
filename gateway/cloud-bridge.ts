@@ -850,17 +850,22 @@ export async function createCloudBridge(
         return await superAgent.superAgentConversations(store).readChatUploadBytes(chatId, input.uploadId, input.maxBytes);
       } catch (err) {
         const status = typeof (err as { status?: unknown })?.status === 'number' ? ((err as { status: number }).status) : undefined;
+        const errCode = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : undefined;
         const message = err instanceof Error ? err.message : 'Failed to read chat upload.';
         if (status === 403) {
           throw new CloudError('FORBIDDEN', message, { status: 403, applied: false });
         }
-        if (status === 404 || message === 'UPLOAD_NOT_FOUND') {
+        if (status === 404 || errCode === 'UPLOAD_NOT_FOUND') {
           throw new CloudError('NOT_FOUND', message, { status: 404, applied: false });
         }
         if (status === 413) {
           throw new CloudError('INVALID_ARGUMENT', message, { status: 413, applied: false });
         }
-        throw new CloudError('STORAGE_ERROR', message, { status: 503, applied: false });
+        console.warn('[cloud-bridge] Failed to read chat upload from storage', {
+          uploadId: input.uploadId,
+          error: message,
+        });
+        throw new CloudError('STORAGE_ERROR', 'Failed to read chat upload from storage.', { status: 503, applied: false });
       }
     },
     async stopPilotSession(sessionKey) {

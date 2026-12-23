@@ -2481,6 +2481,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
             outputAssets: [{ id: 'gen-kf1', kind: 'image', relativePath: 'gen-kf1.png' }],
             takeHistory: [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }],
             activeTakeIndex: 0,
+            activeOrderSeq: 7,
             lastJobId: 'job-kf1',
             lastCostUsd: 0.04,
           },
@@ -2491,6 +2492,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
           data: {
             label: 'Will Become Video',
             status: 'completed',
+            activeOrderSeq: 4,
             outputAssets: [{ id: 'old-img', kind: 'image', relativePath: 'old-img.png' }],
           },
         },
@@ -2620,12 +2622,14 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
 
     const savedKf1 = savedNodes.find(n => n.id === 'n-kf-1')!;
     assert.equal((savedKf1.data.outputAssets as Array<{ id: string }>)[0]?.id, 'gen-kf1');
+    assert.equal(savedKf1.data.activeOrderSeq, 7, 'activeOrderSeq must survive full-graph rewrites to prevent stale-job overwrites');
     assert.equal(savedKf1.data.lastJobId, 'job-kf1');
     assert.equal(savedKf1.data.stale, true, 'priced node whose prompt changed must be marked stale while keeping paid takeHistory');
 
     const savedVideo = savedNodes.find(n => n.id === 'n-type-shift')!;
     assert.equal(savedVideo.type, 'video');
     assert.equal(savedVideo.data.outputAssets, undefined, 'type-changed node must not inherit mismatched modality outputAssets');
+    assert.equal(savedVideo.data.activeOrderSeq, undefined, 'type-changed node must not inherit previous activeOrderSeq');
     assert.equal(savedVideo.data.durationSec, 3, 'numeric-string float durationSec must round to integer 3');
   });
 });

@@ -1756,8 +1756,8 @@ export async function dispatchPilotTvTool(
         const produceNodeIds =
           quoteScope?.startsWith(TV_QUOTE_SUBSET_PREFIX)
             ? parseQuoteNodeScopeIds(quoteScope)
-            : !isRetake && nodeIds && nodeIds.length > 0
-              ? nodeIds
+            : !produceNodeId && !isRetake && filteredExecutionNodeIds && filteredExecutionNodeIds.length > 0
+              ? filteredExecutionNodeIds
               : undefined;
 
         const executed = await port.executeStageProduce(actor, {

@@ -79,6 +79,10 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
               { model: 'nano-banana-2', kind: 'image', display_name: 'Nano Banana 2', capabilities: { resolutions: ['1K', '2K'] } },
               { model: 'happywan', kind: 'video', display_name: 'HappyWan', capabilities: { resolutions: ['480p', '720p'], durations: [5, 10] } },
               { model: 'byteplus-tts-2', kind: 'audio_speech', display_name: 'BytePlus TTS 2' },
+              { model: 'hy-3d-3.6', kind: '3d', display_name: 'Hunyuan 3D 3.6' },
+              { model: 'future-mesh-gen', kind: 'mesh', display_name: 'Future Mesh Gen' },
+              { model: 'future-3d-ops', display_name: 'Future 3D Ops', operations: ['text_to_model', 'image_to_model'] },
+              { model: 'text-embedding-v4', kind: 'embedding', display_name: 'Embedding Model' },
             ],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
@@ -101,6 +105,7 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     assert.ok(catalog.some(m => m.id === 'opendesign:happywan' && m.modality === 'video'));
     assert.ok(catalog.some(m => m.id === 'opendesign:byteplus-tts-2' && m.modality === 'audio'));
     assert.ok(catalog.some(m => m.modality === 'text'));
+    assert.equal(catalog.some(m => /hy-3d|future-mesh|future-3d|embedding/i.test(m.id)), false, 'non-2D/3D/mesh/embedding AMR models must NOT leak into the image catalog');
 
     const vidCredits = await pm.estimate(actor, {
       model: 'opendesign:happywan',
@@ -1455,7 +1460,7 @@ describe('OPEND-8361 generation recovery', () => {
       }),
     } as unknown as Amr;
 
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= 5; attempt++) {
       await inspectDue(db, busyApi, services, true);
       assert.equal(job.status, 'queued', `attempt ${attempt} should requeue on server_busy`);
       assert.equal(orders.length, attempt + 1);
@@ -1463,12 +1468,12 @@ describe('OPEND-8361 generation recovery', () => {
       assert.equal(orders[attempt].status, 'queued');
       assert.notEqual(orders[attempt].idempotency_key, orders[attempt - 1].idempotency_key);
       assert.equal(enqueued.length, attempt);
-      assert.ok(enqueued[attempt - 1].delay >= 3000);
+      assert.ok(enqueued[attempt - 1].delay >= 4000);
       orders[attempt].status = 'running';
       orders[attempt].task_id = `amr-busy-${attempt + 1}`;
       job.status = 'running';
     }
-    assert.equal(released, 3);
+    assert.equal(released, 5);
 
     await inspectDue(db, busyApi, services, true);
     assert.equal(job.status, 'failed');

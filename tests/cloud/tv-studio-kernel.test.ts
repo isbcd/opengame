@@ -2039,6 +2039,9 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
 
     // 1. Unit checks for deterministic studio inference (never overrides explicit studio, ignores opendesign_project_write)
     assert.equal(inferPilotToolStudio('opendesign_studio_action', { action: 'canvas_author' }).studio, 'tv');
+    assert.equal(inferPilotToolStudio('opendesign_studio_action', { studio: '', action: 'canvas_author' }).studio, 'tv');
+    assert.equal(inferPilotToolStudio('opendesign_studio_action', { studio: null, action: 'canvas_author' }).studio, 'tv');
+    assert.equal(inferPilotToolStudio('opendesign_studio_action', { studio: '  ', action: 'bind_node_asset' }).studio, 'tv');
     assert.equal(inferPilotToolStudio('opendesign_studio_action', { action: 'canvas' }).studio, 'motion');
     assert.equal(inferPilotToolStudio('opendesign_studio_action', { action: 'capture_cover' }).studio, 'game');
     assert.equal(inferPilotToolStudio('opendesign_verify', { verifier: 'canvas_audit' }).studio, 'tv');
@@ -2046,18 +2049,34 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(inferPilotToolStudio('opendesign_verify', { verifier: 'validate' }).studio, 'game');
     assert.equal(inferPilotToolStudio('opendesign_studio_action', { studio: 'game', action: 'canvas_author' }).studio, 'game');
     assert.equal(inferPilotToolStudio('opendesign_project_write', { action: 'create' }).studio, undefined);
+    // OPEND-8630: Motion-only file tools default omitted/blank studio to "motion" while preserving explicit studio.
+    assert.equal(inferPilotToolStudio('opendesign_file_write', { action: 'write', projectId: 'm1' }).studio, 'motion');
+    assert.equal(inferPilotToolStudio('opendesign_file_write', { studio: '', action: 'write', projectId: 'm1' }).studio, 'motion');
+    assert.equal(inferPilotToolStudio('opendesign_file_read', { projectId: 'm1' }).studio, 'motion');
+    assert.equal(inferPilotToolStudio('opendesign_file_write', { studio: 'design', action: 'write', projectId: 'd1' }).studio, 'design');
 
-    // 2. Schema exposes studio as optional on opendesign_studio_action & opendesign_verify, plus subAction/storyId hints
+    // 2. Schema exposes studio as optional on opendesign_studio_action, opendesign_verify, opendesign_file_read & opendesign_file_write
     const studioActionTool = pilotTurnKernelTools.find(t => t.name === 'opendesign_studio_action')!;
     const verifyTool = pilotTurnKernelTools.find(t => t.name === 'opendesign_verify')!;
+    const fileReadTool = pilotTurnKernelTools.find(t => t.name === 'opendesign_file_read')!;
+    const fileWriteTool = pilotTurnKernelTools.find(t => t.name === 'opendesign_file_write')!;
     const studioActionRequired = Array.isArray(studioActionTool.inputSchema.required)
       ? (studioActionTool.inputSchema.required as string[])
       : [];
     const verifyRequired = Array.isArray(verifyTool.inputSchema.required)
       ? (verifyTool.inputSchema.required as string[])
       : [];
+    const fileReadRequired = Array.isArray(fileReadTool.inputSchema.required)
+      ? (fileReadTool.inputSchema.required as string[])
+      : [];
+    const fileWriteRequired = Array.isArray(fileWriteTool.inputSchema.required)
+      ? (fileWriteTool.inputSchema.required as string[])
+      : [];
     assert.ok(!studioActionRequired.includes('studio'));
     assert.ok(!verifyRequired.includes('studio'));
+    assert.ok(!fileReadRequired.includes('studio'));
+    assert.ok(!fileWriteRequired.includes('studio'));
+    assert.match(fileWriteTool.description, /projectId/);
     const paramProps = (studioActionTool.inputSchema.properties as Record<string, Record<string, unknown>>).params.properties as Record<string, unknown>;
     assert.ok('subAction' in paramProps);
     assert.ok('storyId' in paramProps);
@@ -2108,6 +2127,49 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
       { auth, supportsMcpAppsUi: false },
     );
     assert.notEqual(auditedWithoutStudio.isError, true, JSON.stringify(auditedWithoutStudio.structuredContent));
+
+    const authoredWithBlankStudioAndSnakeCase = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: '  ',
+        project_id: 'tv-proj-1',
+        action: 'canvas_author',
+        params: { graph: sampleCanvasGraph() },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(
+      authoredWithBlankStudioAndSnakeCase.isError,
+      true,
+      JSON.stringify(authoredWithBlankStudioAndSnakeCase.structuredContent),
+    );
+    assert.equal(mock.calls.authorCanvas, 2);
+
+    const missingProjectIdTvHint = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        action: 'canvas_author',
+        params: { graph: sampleCanvasGraph() },
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(missingProjectIdTvHint.isError, true);
+    const missingProjectIdMsg = (missingProjectIdTvHint.structuredContent?.error as { message?: string })?.message ?? '';
+    assert.match(missingProjectIdMsg, /studio:\s*"tv"/);
+    assert.doesNotMatch(missingProjectIdMsg, /search_game_props/);
+
+    const invalidTypeTvHint = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        action: 'canvas_author',
+        projectId: 12345,
+      },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(invalidTypeTvHint.isError, true);
+    const invalidTypeMsg = (invalidTypeTvHint.structuredContent?.error as { message?: string })?.message ?? '';
+    assert.match(invalidTypeMsg, /"studio":"tv"/);
+    assert.doesNotMatch(invalidTypeMsg, /search_game_props/);
 
     // 4. opendesign_catalog(studio="tv", kind="craft") returns valid TV kinds + read_skill hint
     const badCatalog = await dispatcher.dispatch(
@@ -2203,6 +2265,15 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
       nodeId: 'n-shot-1',
       graph: bigCanvasGraph as never,
     });
+    const expectedMultiSubsetFingerprint = computeTvQuoteFingerprint({
+      projectId: 'tv-proj-1',
+      canvasId: 'canvas-1',
+      expectedRevision: '5',
+      batchId: 'stage-keyframes',
+      nodeId: 'subset:n-shot-1,n-shot-2',
+      graph: bigCanvasGraph as never,
+    });
+    let lastProduceInput: { nodeId?: string; nodeIds?: string[] } | undefined;
 
     const customPort: PilotTvPort = {
       ...mock.port,
@@ -2248,6 +2319,21 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
       },
       getQuoteStatus: async (_actor, input) => {
         getQuoteStatusCalls += 1;
+        if (input.quoteId === 'q-confirmed-multi') {
+          return {
+            quoteId: input.quoteId,
+            inputFingerprint: expectedMultiSubsetFingerprint,
+            baselineCost: '100',
+            retakeCap: '20',
+            reservedCost: '0',
+            confirmed: true,
+            canvasId: 'canvas-1',
+            expectedRevision: '5',
+            batchId: 'stage-keyframes',
+            nodeIds: ['n-shot-1', 'n-shot-2'],
+            pricedNodeIds: ['n-shot-1', 'n-shot-2'],
+          };
+        }
         return {
           quoteId: input.quoteId,
           inputFingerprint: expectedSubsetFingerprint,
@@ -2264,6 +2350,7 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
       },
       executeStageProduce: async (_actor, input) => {
         executeProduceCalls += 1;
+        lastProduceInput = { nodeId: input.nodeId, nodeIds: input.nodeIds };
         return {
           executedRunId: 'run-8595',
           quoteId: input.quoteId,
@@ -2435,6 +2522,36 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     );
     assert.notEqual(paidSubsetRes.isError, true, JSON.stringify(paidSubsetRes.structuredContent));
     assert.equal(executeProduceCalls, 1);
+    assert.equal(lastProduceInput?.nodeId, 'n-shot-1');
+    assert.equal(
+      lastProduceInput?.nodeIds,
+      undefined,
+      'single-node mixed static-anchor submission must send only nodeId and never unfiltered nodeIds',
+    );
+
+    // 6b. Multi-node mixed static-anchor submission forwards only filtered priced nodeIds
+    const paidMultiSubsetRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        requestId: 'req-paid-multi-subset',
+        action: 'stage_produce',
+        params: {
+          dryRun: false,
+          quoteId: 'q-confirmed-multi',
+          expectedRevision: '5',
+          batchId: 'stage-keyframes',
+          nodeIds: ['n-prod-anchor', 'n-shot-1', 'n-shot-2'],
+        },
+      },
+      { auth: pilotAuth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(paidMultiSubsetRes.isError, true, JSON.stringify(paidMultiSubsetRes.structuredContent));
+    assert.equal(executeProduceCalls, 2);
+    assert.equal(lastProduceInput?.nodeId, undefined);
+    assert.deepEqual(lastProduceInput?.nodeIds, ['n-shot-1', 'n-shot-2']);
 
     // 7. Tri-modal static bound anchors (no prompt, no model, outputAssets bound) + string durationSec pass runTvCanvasAudit
     const auditReport = runTvCanvasAudit({

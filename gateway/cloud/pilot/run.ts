@@ -1465,6 +1465,8 @@ export async function runPilotTurn(
         ...(designScenario ? { designScenario } : {}),
         hasWritableDesignProject: designMounts.some(item => item.access === 'rw'),
         hasReadOnlyDesignProject: designMounts.some(item => item.access === 'ro'),
+        hasGameProject: Boolean(current.game) || current.projects.some(item => item.studio === 'game'),
+        hasPublishInstructions: Boolean(publishInstructions),
         activeDesignAccess: activeDesignRecord?.access,
         activeDesignProjectId: activeDesignRecord?.projectId,
         activeDesignTitle: activeDesignRecord ? context.activeTitle : undefined,

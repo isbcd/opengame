@@ -1101,8 +1101,8 @@ export class McpToolDispatcher {
 
     try {
       if (inputSchema) {
-        const normalizedArgs = normalizeToolArguments(name, inputSchema, rawArgs);
-        argsObj = pilotTurn ? inferPilotToolStudio(name, normalizedArgs) : normalizedArgs;
+        const normalized = normalizeToolArguments(name, inputSchema, rawArgs);
+        argsObj = pilotTurn ? inferPilotToolStudio(name, normalized) : normalized;
       }
       return await runWithMcpToolTimeout(
         name,
