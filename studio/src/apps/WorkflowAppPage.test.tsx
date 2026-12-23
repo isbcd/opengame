@@ -91,90 +91,173 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
   invalidateGatewayCache();
   vi.restoreAllMocks();
 });
 
-describe('WorkflowAppPage (V1 3-column Feed Drama Ad Workbench)', () => {
-  it('renders 3-column workbench, submits batch with USD estimate, and confirms turnaround', async () => {
-    const calls: Array<{ method: string; url: string }> = [];
-    const createdRun = makeSampleRun();
-    const resumedRun = makeSampleRun({ status: 'running', currentStep: 'shots' });
-    const appsRoot = workflowAppsApiPath();
-    const dramaRunsPath = workflowAppsApiPath('/drama-ad/runs');
-    const dramaBootstrapPath = workflowAppsApiPath('/drama-ad/bootstrap');
-    const confirmPath = workflowAppsApiPath('/drama-ad/runs/run_test_001/confirm');
+const dramaRunsPath = workflowAppsApiPath('/drama-ad/runs');
+const confirmPath = `${dramaRunsPath}/run_test_001/confirm`;
+const queue = () => container.querySelector('section[aria-label="24h Production Queue"]');
+const stage = () => container.querySelector('section[aria-label="Stage & Delivery"]');
 
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-        const url = String(input);
-        const method = (init?.method ?? 'GET').toUpperCase();
-        calls.push({ method, url });
+async function enterDialogue(editor: HTMLTextAreaElement, dialogue: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, dialogue);
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
 
-        if (url === appsRoot && method === 'GET') {
-          return Response.json({ apps: BUILTIN_WORKFLOW_APPS });
-        }
-        if (url === dramaBootstrapPath && method === 'GET') {
-          return Response.json({
-            bootstrap: {
-              workspaceId: 'ws-1',
-              userId: 'user-1',
-              role: 'owner',
-              concurrencyLimit: 3,
-              activeRuns: 0,
-              todayCompleted: 4,
-              modelPresets: DRAMA_AD_MODEL_PRESETS,
-            },
-          });
-        }
-        if (url.startsWith(`${dramaRunsPath}?`) && method === 'GET') {
-          return Response.json({ runs: [] });
-        }
-        if (url === dramaRunsPath && method === 'POST') {
-          return Response.json({ batchId: 'batch_test_01', runs: [createdRun] }, { status: 201 });
-        }
-        if (url === confirmPath && method === 'POST') {
-          return Response.json({ run: resumedRun }, { status: 200 });
-        }
-        return Response.json({ error: `Unexpected ${method} ${url}` }, { status: 404 });
-      }),
+function button(text: string, scope: Element = container) {
+  const match = Array.from(scope.querySelectorAll('button')).find((b) => b.textContent?.includes(text));
+  expect(match, text).toBeDefined();
+  return match!;
+}
+
+function withFinalVideo(run: WorkflowAppRunRecord): WorkflowAppRunRecord {
+  const url = workflowAssetContentPath(run.runId, 'final');
+  return {
+    ...run,
+    status: 'succeeded',
+    currentStep: 'completed',
+    state: {
+      ...run.state,
+      outputs: {
+        ...run.state.outputs,
+        final: { slot: 'final', label: 'Final Video', kind: 'video', mimeType: 'video/mp4', url },
+      },
+    },
+  };
+}
+
+async function renderWorkbench(initialRuns: WorkflowAppRunRecord[] = []) {
+  const server = { runs: initialRuns };
+  const requests = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+
+    if (url === workflowAppsApiPath() && method === 'GET') {
+      return Response.json({ apps: BUILTIN_WORKFLOW_APPS });
+    }
+    if (url === workflowAppsApiPath('/drama-ad/bootstrap') && method === 'GET') {
+      return Response.json({
+        bootstrap: {
+          workspaceId: 'ws-1',
+          userId: 'user-1',
+          role: 'owner',
+          concurrencyLimit: 3,
+          activeRuns: server.runs.filter((run) => run.status === 'running').length,
+          todayCompleted: 4,
+          modelPresets: DRAMA_AD_MODEL_PRESETS,
+        },
+      });
+    }
+    if (url.startsWith(`${dramaRunsPath}?`) && method === 'GET') {
+      return Response.json({ runs: server.runs });
+    }
+    if (url === dramaRunsPath && method === 'POST') {
+      const createdRun = makeSampleRun();
+      server.runs.unshift(createdRun);
+      return Response.json({ batchId: createdRun.batchId, runs: [createdRun] }, { status: 201 });
+    }
+    if (url === confirmPath && method === 'POST') {
+      const run = makeSampleRun({ status: 'running', currentStep: 'shots' });
+      server.runs = server.runs.map((r) => (r.runId === run.runId ? run : r));
+      return Response.json({ run });
+    }
+    return Response.json({ error: `Unexpected ${method} ${url}` }, { status: 404 });
+  });
+  vi.stubGlobal('fetch', requests);
+  await act(async () => {
+    root.render(
+      <I18nProvider>
+        <WorkflowAppPage slug="drama-ad" />
+      </I18nProvider>,
     );
+  });
+  return { requests, server };
+}
 
-    await act(async () => {
-      root.render(
-        <I18nProvider>
-          <WorkflowAppPage slug="drama-ad" />
-        </I18nProvider>,
-      );
-    });
+describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
+  it('starts with one blank script and keeps the queue and review closed until requested', async () => {
+    const { requests } = await renderWorkbench();
+    const intake = container.querySelector('section[aria-label="Script Intake"]')!;
+    const editor = intake.querySelector('textarea')!;
+    const submit = button('Generate turnarounds & queue');
+    expect(intake.querySelectorAll('[aria-label^="Select script "]')).toHaveLength(1);
+    expect(intake.textContent).not.toContain('4 samples');
+    expect(editor.value).toBe('');
+    expect(submit.disabled).toBe(true);
+    expect(button('24h Queue').getAttribute('aria-expanded')).toBe('false');
+    expect(queue()).toBeNull();
+    expect(stage()).toBeNull();
 
-    expect(container.textContent).toContain('Script Intake');
-    expect(container.textContent).toContain('24h Queue');
-    expect(container.textContent).toContain('$0.08');
+    const dialogue = 'Girl: Test\nAlien: Ready';
+    await enterDialogue(editor, dialogue);
+    expect(intake.textContent).toContain('$0.04');
+    expect(submit.disabled).toBe(false);
+    await act(async () => submit.click());
+    const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
+    expect(JSON.parse(String(request?.[1]?.body)).items).toMatchObject([{ script: dialogue }]);
+    expect(queue()).toBeNull();
+    expect(stage()).toBeNull();
 
-    const submitButton = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Generate turnarounds & queue'),
-    );
-    expect(submitButton).toBeTruthy();
+    await act(async () => button('24h Queue').click());
+    expect(button('24h Queue').getAttribute('aria-expanded')).toBe('true');
+    expect(queue()?.textContent).toContain('Approve all');
+    expect(stage()).toBeNull();
+    await act(async () => button('24h Queue').click());
+    expect(queue()).toBeNull();
+    expect(container.querySelector<HTMLTextAreaElement>('section[aria-label="Script Intake"] textarea')?.value).toBe(dialogue);
 
-    await act(async () => {
-      submitButton!.click();
-    });
+    await act(async () => button('24h Queue').click());
+    await act(async () => button('Alien & Crispy Yam Chips', queue()!).click());
+    expect(stage()?.textContent).toContain('Alien & Crispy Yam Chips');
+    await act(async () => button('Confirm turnaround & render 6 videos', stage()!).click());
+    expect(requests).toHaveBeenCalledWith(confirmPath, expect.objectContaining({ method: 'POST' }));
+  });
 
-    expect(calls.some((c) => c.method === 'POST' && c.url === dramaRunsPath)).toBe(true);
-    expect(container.textContent).toContain('Approve all');
+  it('keeps a manually opened task on cast review while planning finishes', async () => {
+    const queued = makeSampleRun({ status: 'queued', currentStep: 'plan' });
+    const { server } = await renderWorkbench([queued]);
+    await act(async () => button('24h Queue').click());
+    await act(async () => button(queued.title, queue()!).click());
+    server.runs = [makeSampleRun()];
+    await act(async () => queue()!.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click());
+    expect(stage()?.textContent).toContain('Confirm turnaround & render 6 videos');
+  });
 
-    const confirmButton = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Confirm turnaround & render 6 videos'),
-    );
-    expect(confirmButton).toBeTruthy();
+  it('opens the final video once for a newly completed personal run while the queue stays closed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+    const mine = makeSampleRun({ status: 'running', currentStep: 'shots' });
+    const teammate = { ...mine, runId: 'team', userId: 'user-2' };
+    const noVideo = { ...mine, runId: 'no-video' };
+    const history = withFinalVideo({ ...mine, runId: 'history' });
+    const { server, requests } = await renderWorkbench([history, teammate, noVideo, mine]);
+    const poll = async () => {
+      requests.mockClear();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2200); });
+      expect(requests).toHaveBeenCalledWith(expect.stringContaining(`${dramaRunsPath}?`), expect.anything());
+    };
+    expect(queue()).toBeNull();
+    expect(stage()).toBeNull();
 
-    await act(async () => {
-      confirmButton!.click();
-    });
+    server.runs = [history, withFinalVideo(teammate), { ...noVideo, status: 'succeeded' }, mine];
+    await poll();
+    expect(stage()).toBeNull();
 
-    expect(calls.some((c) => c.method === 'POST' && c.url === confirmPath)).toBe(true);
+    server.runs = [history, withFinalVideo(teammate), withFinalVideo(mine)];
+    await poll();
+    expect(queue()).toBeNull();
+    expect(stage()?.querySelector('video')?.getAttribute('src')).toBe(workflowAssetContentPath(mine.runId, 'final'));
+
+    await act(async () => stage()!.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+    expect(stage()).toBeNull();
+    await act(async () => button('24h Queue').click());
+    await act(async () => queue()!.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click());
+    expect(stage()).toBeNull();
   });
 
   it('reuses CreationModelPicker from live catalog and submits chosen imageModel & videoModel', async () => {
@@ -278,14 +361,11 @@ describe('WorkflowAppPage (V1 3-column Feed Drama Ad Workbench)', () => {
     expect(container.textContent).toContain('Seedream 5.0 Flash');
     expect(container.textContent).toContain('Magi 2');
 
-    const submitButton = Array.from(container.querySelectorAll('button')).find((b) =>
-      b.textContent?.includes('Generate turnarounds & queue'),
-    );
-    expect(submitButton).toBeTruthy();
-
-    await act(async () => {
-      submitButton!.click();
-    });
+    const editor = container.querySelector<HTMLTextAreaElement>('section[aria-label="Script Intake"] textarea')!;
+    await enterDialogue(editor, createdRun.input.script!);
+    const submitButton = button('Generate turnarounds & queue');
+    expect(submitButton.disabled).toBe(false);
+    await act(async () => submitButton.click());
 
     expect(postedBodies).toHaveLength(1);
     expect(postedBodies[0].imageModel).toBe('seedream-5.0-flash');

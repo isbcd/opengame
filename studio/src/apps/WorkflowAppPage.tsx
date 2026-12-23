@@ -12,7 +12,6 @@ import { activeSignupGrant } from '../../../shared/signup-grant';
 import {
   BUILTIN_WORKFLOW_APPS,
   DRAMA_AD_MODEL_PRESETS,
-  DRAMA_AD_SAMPLE_SCRIPTS,
   estimateDramaAdCost,
   findDramaAdModelPreset,
   isWorkflowAppRunTerminal,
@@ -22,12 +21,15 @@ import {
   type WorkflowAppRunMode,
   type WorkflowAppRunRecord,
 } from '../../../shared/workflow-apps';
+import { StudioToastViewport } from '../components/StudioToastViewport';
 import { Checkbox } from '../components/ui/Checkbox';
 import { FilterChip } from '../components/ui/FilterChip';
 import { Menu, MenuRadioGroup, MenuRadioItem } from '../components/ui/Menu';
 import { Select, type SelectOption } from '../components/ui/Select';
 import { Tab, Tabs, TabsList } from '../components/ui/Tabs';
 import { Tooltip } from '../components/ui/Tooltip';
+import { useToast } from '../hooks/useToast';
+import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
@@ -68,11 +70,9 @@ import './workflowApps.css';
 
 interface DraftScriptItem {
   readonly id: string;
-  readonly sampleId?: string;
   readonly title: string;
   readonly script: string;
   readonly selected: boolean;
-  readonly dirty?: boolean;
 }
 
 export interface WorkflowAppPageProps {
@@ -117,7 +117,8 @@ function estimateScriptMeta(script: string): { roles: string[]; turns: number; s
     const match = /^([^:\uff1a]{1,20})[:\uff1a]/.exec(line);
     if (match) roles.add(match[1].trim());
   }
-  const turns = Math.max(1, lines.length);
+  if (!lines.length) return { roles: [], turns: 0, sec: 0 };
+  const turns = lines.length;
   const sec = Math.max(30, Math.min(60, Math.round(turns * 6.5)));
   return { roles: [...roles].slice(0, 3), turns, sec };
 }
@@ -205,22 +206,15 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
   const [runs, setRuns] = useState<WorkflowAppRunRecord[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
+  const toast = useToast();
+  const { showToast } = toast;
+  const notify = (message: string) => showToast(message, 'info');
   const [submitting, setSubmitting] = useState(false);
 
-  // V1 3-column workbench state
-  const [drafts, setDrafts] = useState<DraftScriptItem[]>(() =>
-    DRAMA_AD_SAMPLE_SCRIPTS.slice(0, 2).map((item) => ({
-      id: item.id,
-      sampleId: item.id,
-      title: item.title,
-      script: item.script,
-      selected: true,
-      dirty: false,
-    })),
-  );
-  const [activeDraftId, setActiveDraftId] = useState<string>(DRAMA_AD_SAMPLE_SCRIPTS[0].id);
+  const [drafts, setDrafts] = useState<DraftScriptItem[]>([
+    { id: 'initial', title: '', script: '', selected: true },
+  ]);
+  const [activeDraftId, setActiveDraftId] = useState('initial');
   const [runMode, setRunMode] = useState<WorkflowAppRunMode>('confirm_turnaround');
   const [modelPresetId, setModelPresetId] = useState<string>(DRAMA_AD_MODEL_PRESETS[0].id);
   const [selectedImageModelId, setSelectedImageModelId] = useState<string | null>(null);
@@ -233,7 +227,11 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
   // Column 2 queue filters
   const [queueScope, setQueueScope] = useState<WorkflowAppQueueScope>('team');
   const [queueFilter, setQueueFilter] = useState<'all' | 'review' | 'running' | 'done' | 'error'>('all');
-  const [mobilePane, setMobilePane] = useState<'intake' | 'queue' | 'stage'>('stage');
+  const [queueOpen, setQueueOpen] = useState(false);
+  const [stageOpen, setStageOpen] = useState(false);
+  const queueButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingRunIds = useRef(new Set<string>());
+  const refreshVersion = useRef(0);
 
   // Column 3 stage controls
   const [stageTab, setStageTab] = useState<'delivery' | 'cast' | 'shots'>('delivery');
@@ -262,27 +260,9 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
     [apps, activeSlug],
   );
 
-  // Resolve localized title & body for untouched sample scripts so async locale hydration updates them cleanly.
-  const resolveDraftText = useCallback(
-    (item: DraftScriptItem): { title: string; script: string } => {
-      if (item.dirty || !item.sampleId) {
-        return { title: item.title, script: item.script };
-      }
-      const sample = DRAMA_AD_SAMPLE_SCRIPTS.find((s) => s.id === item.sampleId);
-      if (!sample) return { title: item.title, script: item.script };
-      return { title: t(sample.title), script: t(sample.script) };
-    },
-    [t],
-  );
-
   const activeDraft = useMemo(
     () => drafts.find((item) => item.id === activeDraftId) ?? drafts[0] ?? null,
     [drafts, activeDraftId],
-  );
-
-  const activeDraftResolved = useMemo(
-    () => (activeDraft ? resolveDraftText(activeDraft) : null),
-    [activeDraft, resolveDraftText],
   );
 
   const selectedRun = useMemo(
@@ -437,40 +417,44 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
         setAuthRequired(true);
         return;
       }
-      setErrorMessage(error instanceof Error ? error.message : String(error));
+      showToast(error instanceof Error ? error.message : String(error));
     }
-  }, []);
+  }, [showToast]);
 
   const refreshRuns = useCallback(async () => {
+    const version = ++refreshVersion.current;
     try {
       const [list, info] = await Promise.all([
         listWorkflowAppRuns(activeSlug, { limit: 100, scope: queueScope }),
         getWorkflowAppBootstrap(activeSlug).catch(() => {
-          // fail-open: bootstrap stats are optional during isolated component tests.
+          // fail-open: bootstrap counters are optional during periodic run polling.
           return null;
         }),
       ]);
+      if (version !== refreshVersion.current) return;
       setAuthRequired(false);
       setRuns(list);
       if (info) setBootstrap(info);
       setSelectedRunId((prev) => (prev && list.some((item) => item.runId === prev) ? prev : list[0]?.runId ?? null));
     } catch (error) {
+      if (version !== refreshVersion.current) return;
       if (isWorkflowAppAuthError(error)) {
         setAuthRequired(true);
         return;
       }
-      setErrorMessage(error instanceof Error ? error.message : String(error));
+      showToast(error instanceof Error ? error.message : String(error));
     }
-  }, [activeSlug, queueScope]);
+  }, [activeSlug, queueScope, showToast]);
 
   useEffect(() => {
     void refreshApps();
   }, [refreshApps]);
 
   useEffect(() => {
-    setErrorMessage(null);
-    setNoticeMessage(null);
     void refreshRuns();
+    return () => {
+      refreshVersion.current += 1;
+    };
   }, [refreshRuns]);
 
   useEffect(() => {
@@ -488,21 +472,73 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
     [runs],
   );
 
+  useVisibilityPolling(refreshRuns, {
+    enabled: hasActiveRun,
+    intervalMs: 2200,
+    immediate: false,
+    resetKey: refreshRuns,
+  });
+
+  const showRun = useCallback((run: WorkflowAppRunRecord) => {
+    setSelectedRunId(run.runId);
+    setViewingCastVersion(null);
+    setCastAdjustNote('');
+    setDeliverMode('final');
+    const reviewPending = run.mode === 'confirm_turnaround' && ['queued', 'plan', 'turnaround', 'confirm_turnaround'].includes(run.currentStep);
+    if (run.status === 'succeeded') setStageTab('delivery');
+    else if (run.status === 'awaiting_confirmation' || reviewPending || run.currentStep === 'turnaround') setStageTab('cast');
+    else if (run.status === 'running' && run.currentStep === 'shots') setStageTab('shots');
+    else setStageTab('delivery');
+    setStageOpen(true);
+  }, []);
+
   useEffect(() => {
-    if (!hasActiveRun) return;
-    const timer = window.setInterval(() => {
-      void refreshRuns();
-    }, 2200);
-    return () => window.clearInterval(timer);
-  }, [hasActiveRun, refreshRuns]);
+    pendingRunIds.current.clear();
+    setQueueOpen(false);
+    setStageOpen(false);
+  }, [activeSlug]);
+
+  // Only a transition from an observed personal job to a playable video opens
+  // the stage. Initial history, team activity and repeat polls stay silent.
+  useEffect(() => {
+    if (activeApp.uiMode !== 'drama_ad_workbench') return;
+    const pending = pendingRunIds.current;
+    const ready = runs.filter((run) => {
+      const final = run.state.outputs?.final;
+      return pending.has(run.runId) && run.status === 'succeeded' && final?.kind === 'video' && final.url;
+    });
+    for (const run of runs) {
+      if (isWorkflowAppRunTerminal(run.status)) pending.delete(run.runId);
+      else if (run.userId === bootstrap?.userId) pending.add(run.runId);
+    }
+    // Keep another open review or export attached to its original run.
+    const next = ready.find((run) => run.runId === selectedRunId) ?? ready[0];
+    if (!next) return;
+    if (exportModalOpen || cloneModalOpen || (stageOpen && selectedRunId !== next.runId)) {
+      showToast(`${next.title} · ${t('Completed')}`, 'info');
+      return;
+    }
+    showRun(next);
+  }, [
+    activeApp.uiMode, bootstrap?.userId, runs, selectedRunId, stageOpen,
+    showRun, showToast, t, exportModalOpen, cloneModalOpen,
+  ]);
+
+  // Ignore any older list response that was in flight when a mutation finished.
+  const applyRunChanges = (changes: WorkflowAppRunRecord[], mode: 'insert' | 'update' = 'update') => {
+    refreshVersion.current += 1;
+    const byId = new Map(changes.map((run) => [run.runId, run]));
+    if (mode === 'insert') {
+      for (const run of changes) pendingRunIds.current.add(run.runId);
+      setRuns((prev) => [...changes, ...prev.filter((run) => !byId.has(run.runId))]);
+    } else {
+      setRuns((prev) => prev.map((run) => byId.get(run.runId) ?? run));
+    }
+  };
 
   const selectedDrafts = useMemo(
-    () =>
-      drafts
-        .filter((d) => d.selected)
-        .map((d) => ({ ...d, ...resolveDraftText(d) }))
-        .filter((d) => d.script.trim().length > 0),
-    [drafts, resolveDraftText],
+    () => drafts.filter((d) => d.selected && d.script.trim()),
+    [drafts],
   );
 
   const liveEstimate = useMemo(
@@ -531,7 +567,6 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
 
   const handleFilesSelected = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    setErrorMessage(null);
     const parsed: DraftScriptItem[] = [];
     for (const file of Array.from(files)) {
       try {
@@ -541,16 +576,18 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
           title: result.title,
           script: result.script,
           selected: true,
-          dirty: true,
         });
       } catch (error) {
-        setErrorMessage(error instanceof Error ? error.message : String(error));
+        showToast(error instanceof Error ? error.message : String(error));
       }
     }
     if (parsed.length > 0) {
-      setDrafts((prev) => [...prev, ...parsed]);
+      setDrafts((prev) => [
+        ...prev.filter((draft) => draft.id !== 'initial' || draft.title || draft.script),
+        ...parsed,
+      ]);
       setActiveDraftId(parsed[0].id);
-      setNoticeMessage(t('Parsed {count} script file(s) locally.', { count: parsed.length }));
+      notify(t('Parsed {count} script file(s) locally.', { count: parsed.length }));
     }
   };
 
@@ -564,62 +601,47 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
     void handleFilesSelected(event.dataTransfer.files);
   };
 
-  const loadAllSamples = () => {
-    const next: DraftScriptItem[] = DRAMA_AD_SAMPLE_SCRIPTS.map((item) => ({
-      id: item.id,
-      sampleId: item.id,
-      title: item.title,
-      script: item.script,
-      selected: true,
-      dirty: false,
-    }));
-    setDrafts(next);
-    setActiveDraftId(next[0].id);
-    setNoticeMessage(t('Loaded 4 enterprise sample scripts.'));
-  };
+  const draftTitle = (draft: DraftScriptItem) =>
+    draft.title.trim() || t('Script {num}', { num: drafts.indexOf(draft) + 1 });
+
+  const draftCheckbox = (draft: DraftScriptItem) => (
+    <Checkbox
+      checked={draft.selected}
+      aria-label={t('Select script {title}', { title: draftTitle(draft) })}
+      onCheckedChange={(selected) => {
+        setDrafts((prev) => prev.map((item) => (item.id === draft.id ? { ...item, selected } : item)));
+      }}
+    />
+  );
 
   const addBlankDraft = () => {
     const next: DraftScriptItem = {
       id: `draft_${Date.now()}`,
-      title: t('Script {num}', { num: drafts.length + 1 }),
+      title: '',
       script: '',
       selected: true,
-      dirty: true,
     };
     setDrafts((prev) => [...prev, next]);
     setActiveDraftId(next.id);
   };
 
   const updateActiveDraft = (patch: Partial<Pick<DraftScriptItem, 'title' | 'script'>>) => {
-    if (!activeDraft || !activeDraftResolved) return;
-    setDrafts((prev) =>
-      prev.map((d) =>
-        d.id === activeDraft.id
-          ? {
-              ...d,
-              title: patch.title ?? activeDraftResolved.title,
-              script: patch.script ?? activeDraftResolved.script,
-              dirty: true,
-            }
-          : d,
-      ),
-    );
+    if (!activeDraft) return;
+    setDrafts((prev) => prev.map((d) => (d.id === activeDraft.id ? { ...d, ...patch } : d)));
   };
 
   const removeActiveDraft = () => {
     if (!activeDraft) return;
-    setDrafts((prev) => {
-      const next = prev.filter((d) => d.id !== activeDraft.id);
-      setActiveDraftId(next[0]?.id ?? '');
-      return next;
-    });
+    const next = drafts.filter((d) => d.id !== activeDraft.id);
+    setDrafts(next);
+    setActiveDraftId(next[0]?.id ?? '');
   };
 
   const triggerSignIn = useCallback((hookId: 'header_signin' | 'studio_generate' = 'header_signin') => {
     void startAccountLogin({ hookId, entryId: newTrackingId() }).catch((err) => {
-      setErrorMessage(err instanceof Error ? err.message : String(err));
+      showToast(err instanceof Error ? err.message : String(err));
     });
-  }, []);
+  }, [showToast]);
 
   const handleSubmitDramaBatch = async () => {
     if (authRequired) {
@@ -627,7 +649,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
       return;
     }
     if (selectedDrafts.length === 0) {
-      setErrorMessage(t('Select at least one script with dialogue content.'));
+      showToast(t('Select at least one script with dialogue content.'));
       return;
     }
     if (
@@ -647,8 +669,6 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
       return;
     }
     setSubmitting(true);
-    setErrorMessage(null);
-    setNoticeMessage(null);
     try {
       const resolvedPresetId = effectivePresetId;
       const imageModel = selectedImageModel?.modelId;
@@ -660,7 +680,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
         ...(videoModel ? { videoModel } : {}),
         adaptationNote: adaptationNote.trim() || undefined,
         items: selectedDrafts.map((d) => ({
-          title: d.title,
+          title: draftTitle(d),
           script: d.script,
           modelPresetId: resolvedPresetId,
           ...(imageModel ? { imageModel } : {}),
@@ -668,11 +688,9 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
           adaptationNote: adaptationNote.trim() || undefined,
         })),
       });
-      setRuns((prev) => [...res.runs, ...prev]);
-      setSelectedRunId(res.runs[0]?.runId ?? null);
-      setStageTab(runMode === 'confirm_turnaround' ? 'cast' : 'shots');
-      setMobilePane('queue');
-      setNoticeMessage(
+      applyRunChanges(res.runs, 'insert');
+      if (!stageOpen) setSelectedRunId(res.runs[0]?.runId ?? null);
+      notify(
         t('Queued {count} script(s) into 24h cloud production ({batchId}). Safe to close this page.', {
           count: res.runs.length,
           batchId: res.batchId,
@@ -684,7 +702,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
         triggerSignIn('studio_generate');
         return;
       }
-      setErrorMessage(error instanceof Error ? error.message : String(error));
+      showToast(error instanceof Error ? error.message : String(error));
     } finally {
       setSubmitting(false);
     }
@@ -692,85 +710,77 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
 
   const handleSubmitSchemaForm = async () => {
     setSubmitting(true);
-    setErrorMessage(null);
-    setNoticeMessage(null);
     try {
       const res = await submitWorkflowAppBatch(activeSlug, {
         mode: 'auto',
         items: [{ title: formTitle.trim() || activeApp.name, values: formValues }],
       });
-      setRuns((prev) => [...res.runs, ...prev]);
+      applyRunChanges(res.runs, 'insert');
       setSelectedRunId(res.runs[0]?.runId ?? null);
-      setNoticeMessage(t('Queued cloud run {runId}. Safe to close this page.', { runId: res.runs[0]?.runId ?? '' }));
+      notify(t('Queued cloud run {runId}. Safe to close this page.', { runId: res.runs[0]?.runId ?? '' }));
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : String(error));
+      showToast(error instanceof Error ? error.message : String(error));
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleConfirmRun = async (run: WorkflowAppRunRecord) => {
-    setErrorMessage(null);
     try {
       const updated = await confirmWorkflowAppRun(activeSlug, run.runId, castAdjustNote);
       setCastAdjustNote('');
-      setRuns((prev) => prev.map((r) => (r.runId === updated.runId ? updated : r)));
+      applyRunChanges([updated]);
       setStageTab('shots');
-      setNoticeMessage(t('Locked turnaround for "{title}". Rendering 6 vertical clips in cloud.', { title: updated.title }));
+      notify(t('Locked turnaround for "{title}". Rendering 6 vertical clips in cloud.', { title: updated.title }));
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : String(error));
+      showToast(error instanceof Error ? error.message : String(error));
     }
   };
 
   const handleBatchApprove = async () => {
-    setErrorMessage(null);
     try {
       const res = await approveWorkflowAppRunsBatch(activeSlug);
       if (res.approvedCount > 0) {
-        const map = new Map(res.runs.map((r) => [r.runId, r]));
-        setRuns((prev) => prev.map((r) => map.get(r.runId) ?? r));
-        setNoticeMessage(t('Approved {count} turnaround(s) and queued video generation.', { count: res.approvedCount }));
+        applyRunChanges(res.runs);
+        notify(t('Approved {count} turnaround(s) and queued video generation.', { count: res.approvedCount }));
       }
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : String(error));
+      showToast(error instanceof Error ? error.message : String(error));
     }
   };
 
   const handleRerollCast = async (run: WorkflowAppRunRecord) => {
-    setErrorMessage(null);
     try {
       const updated = await rerollWorkflowAppCast(activeSlug, run.runId, castAdjustNote);
       setViewingCastVersion(null);
-      setRuns((prev) => prev.map((r) => (r.runId === updated.runId ? updated : r)));
-      setNoticeMessage(
+      applyRunChanges([updated]);
+      notify(
         t('Regenerating 3:2 turnaround V{ver} for "{title}".', {
           ver: updated.state.turnaround?.version ?? 2,
           title: updated.title,
         }),
       );
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : String(error));
+      showToast(error instanceof Error ? error.message : String(error));
     }
   };
 
   const handleRerollShot = async (run: WorkflowAppRunRecord, shotIndex: number) => {
-    setErrorMessage(null);
     try {
       const updated = await rerollWorkflowAppShot(activeSlug, run.runId, shotIndex);
-      setRuns((prev) => prev.map((r) => (r.runId === updated.runId ? updated : r)));
-      setNoticeMessage(
+      applyRunChanges([updated]);
+      notify(
         t('Rerolling clip {idx} only (other clips preserved; auto re-stitch on completion).', {
           idx: String(shotIndex).padStart(2, '0'),
         }),
       );
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : String(error));
+      showToast(error instanceof Error ? error.message : String(error));
     }
   };
 
   const handleCloneVariants = async () => {
     if (!selectedRun) return;
-    setErrorMessage(null);
     try {
       const res = await cloneWorkflowAppVariants(activeSlug, selectedRun.runId, {
         count: cloneCount,
@@ -778,22 +788,22 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
         personas: clonePersonas.length > 0 ? clonePersonas : [...CLONE_PERSONA_POOL],
         mode: 'auto',
       });
-      setRuns((prev) => [...res.runs, ...prev]);
+      applyRunChanges(res.runs, 'insert');
       setSelectedRunId(res.runs[0]?.runId ?? null);
+      setStageOpen(false);
       setCloneModalOpen(false);
-      setNoticeMessage(t('Queued {count} cloned variant(s) with locked dialogue.', { count: res.runs.length }));
+      notify(t('Queued {count} cloned variant(s) with locked dialogue.', { count: res.runs.length }));
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : String(error));
+      showToast(error instanceof Error ? error.message : String(error));
     }
   };
 
   const handleCancelRun = async (run: WorkflowAppRunRecord) => {
-    setErrorMessage(null);
     try {
       const updated = await cancelWorkflowAppRun(activeSlug, run.runId);
-      setRuns((prev) => prev.map((r) => (r.runId === updated.runId ? updated : r)));
+      applyRunChanges([updated]);
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : String(error));
+      showToast(error instanceof Error ? error.message : String(error));
     }
   };
 
@@ -801,10 +811,10 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
     const url = `${window.location.origin}/apps/${encodeURIComponent(activeApp.slug)}`;
     try {
       await navigator.clipboard.writeText(url);
-      setNoticeMessage(t('Copied share link: {url}', { url }));
+      notify(t('Copied share link: {url}', { url }));
     } catch {
       // fail-open: clipboard API may be unavailable in non-HTTPS contexts.
-      setNoticeMessage(t('Share link: {url}', { url }));
+      notify(t('Share link: {url}', { url }));
     }
   };
 
@@ -814,8 +824,8 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
   );
 
   const activeDraftMeta = useMemo(
-    () => (activeDraftResolved ? estimateScriptMeta(activeDraftResolved.script) : { roles: [], turns: 0, sec: 0 }),
-    [activeDraftResolved],
+    () => (activeDraft ? estimateScriptMeta(activeDraft.script) : { roles: [], turns: 0, sec: 0 }),
+    [activeDraft],
   );
 
   const availableDownloadSlots = useMemo(() => {
@@ -884,6 +894,27 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
         </div>
 
         <div className="od-wa-topbar-right">
+          {activeApp.uiMode === 'drama_ad_workbench' && (
+            <Button
+              ref={queueButtonRef}
+              variant="ghost"
+              size="sm"
+              type="button"
+              className="od-wa-queue-toggle"
+              aria-expanded={queueOpen}
+              aria-controls={queueOpen ? 'od-wa-queue' : undefined}
+              icon={<RemixIcon name="stack-line" size={15} />}
+              onClick={() => setQueueOpen((open) => !open)}
+            >
+              {t('24h Queue')}
+              {queueCounts.review > 0 ? (
+                <span className="od-wa-tag od-wa-tag-review">{t('Pending')} {queueCounts.review}</span>
+              ) : queueCounts.running > 0 && (
+                <span className="od-wa-mono">{queueCounts.running}</span>
+              )}
+              <RemixIcon name={queueOpen ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} />
+            </Button>
+          )}
           <Tooltip label={t('Workspace concurrency & model USD pricing')} side="bottom">
             <Button
               variant="plain"
@@ -924,69 +955,18 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
           </Button>
         </div>
       )}
-      {errorMessage && (
-        <div className="od-wa-notice-strip od-wa-notice-err" role="alert">
-          <span className="od-wa-notice-text">
-            <RemixIcon name="alert-line" size={14} />
-            <span>{errorMessage}</span>
-          </span>
-          <IconButton
-            variant="ghost"
-            size="sm"
-            type="button"
-            aria-label={t('Close')}
-            icon={<RemixIcon name="close-line" size={14} />}
-            onClick={() => setErrorMessage(null)}
-          />
-        </div>
-      )}
-      {noticeMessage && (
-        <div className="od-wa-notice-strip od-wa-notice-ok" role="status">
-          <span className="od-wa-notice-text">
-            <RemixIcon name="checkbox-circle-line" size={14} />
-            <span>{noticeMessage}</span>
-          </span>
-          <IconButton
-            variant="ghost"
-            size="sm"
-            type="button"
-            aria-label={t('Close')}
-            icon={<RemixIcon name="close-line" size={14} />}
-            onClick={() => setNoticeMessage(null)}
-          />
-        </div>
-      )}
+      <StudioToastViewport {...toast} />
 
-      {/* V1 3-Column Feed Drama Ad Workbench */}
       {activeApp.uiMode === 'drama_ad_workbench' ? (
         <>
-          <div className="od-wa-mobile-bar">
-            <FilterChip active={mobilePane === 'intake'} onClick={() => setMobilePane('intake')}>
-              {t('1. Script Intake')}
-            </FilterChip>
-            <FilterChip active={mobilePane === 'queue'} onClick={() => setMobilePane('queue')}>
-              {t('2. 24h Queue')}
-            </FilterChip>
-            <FilterChip active={mobilePane === 'stage'} onClick={() => setMobilePane('stage')}>
-              {t('3. Stage & Export')}
-            </FilterChip>
-          </div>
-
-          <main className="od-wa-tri-grid">
-            {/* COL 1: SCRIPT INTAKE */}
-            <section
-              className={mobilePane === 'intake' ? 'od-wa-pane' : 'od-wa-pane od-wa-pane-mobile-hidden'}
-              aria-label={t('Script Intake')}
-            >
+          <main className="od-wa-workbench" data-queue={queueOpen} data-stage={stageOpen}>
+            <section className="od-wa-pane od-wa-intake" aria-label={t('Script Intake')}>
               <div className="od-wa-pane-head">
                 <span className="od-wa-pane-title">
                   <span className="od-wa-step-num od-wa-mono">1</span>
                   <span className="od-wa-pane-title-text">{t('Script Intake')}</span>
                 </span>
                 <div className="od-wa-head-actions">
-                  <Button variant="ghost" size="sm" type="button" onClick={loadAllSamples}>
-                    {t('4 samples')}
-                  </Button>
                   <Button
                     variant="ghost"
                     size="sm"
@@ -1020,46 +1000,39 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                   <span>{t('Drop DOCX / TXT · Auto-split batch')}</span>
                 </Button>
 
-                <div className="od-wa-draft-list">
-                  {drafts.map((item) => {
-                    const resolved = resolveDraftText(item);
-                    const meta = estimateScriptMeta(resolved.script);
-                    return (
-                      <div
-                        key={item.id}
-                        className={
-                          item.id === activeDraft?.id
-                            ? 'od-wa-draft-row od-wa-draft-row-active'
-                            : 'od-wa-draft-row'
-                        }
-                        onClick={() => setActiveDraftId(item.id)}
-                      >
-                        <span onClick={(e) => e.stopPropagation()}>
-                          <Checkbox
-                            checked={item.selected}
-                            aria-label={t('Select script {title}', { title: resolved.title })}
-                            onCheckedChange={(checked) => {
-                              setDrafts((prev) =>
-                                prev.map((d) => (d.id === item.id ? { ...d, selected: checked } : d)),
-                              );
-                            }}
-                          />
-                        </span>
-                        <span className="od-wa-draft-name">{resolved.title}</span>
-                        <span className="od-wa-draft-dur od-wa-mono">{`${meta.sec}s`}</span>
-                      </div>
-                    );
-                  })}
-                </div>
+                {drafts.length > 1 && (
+                  <div className="od-wa-draft-list">
+                    {drafts.map((item) => {
+                      const meta = estimateScriptMeta(item.script);
+                      return (
+                        <div key={item.id} className="od-wa-draft-row" data-active={item.id === activeDraft?.id}>
+                          {draftCheckbox(item)}
+                          <Button
+                            variant="plain"
+                            type="button"
+                            className="od-wa-draft-select"
+                            aria-pressed={item.id === activeDraft?.id}
+                            onClick={() => setActiveDraftId(item.id)}
+                          >
+                            <span className="od-wa-draft-name">{draftTitle(item)}</span>
+                            {meta.sec > 0 && <span className="od-wa-draft-dur od-wa-mono">{`${meta.sec}s`}</span>}
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
 
-                {activeDraft && activeDraftResolved && (
+                {activeDraft && (
                   <div className="od-wa-editor">
                     <div className="od-wa-editor-head">
+                      {drafts.length === 1 && draftCheckbox(activeDraft)}
                       <input
                         type="text"
                         className="od-wa-editor-title"
-                        value={activeDraftResolved.title}
+                        value={activeDraft.title}
                         onChange={(e) => updateActiveDraft({ title: e.target.value })}
+                        aria-label={t('Script title')}
                         placeholder={t('Script title')}
                       />
                       <Tooltip label={t('Remove')} side="left">
@@ -1075,85 +1048,117 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                     </div>
                     <textarea
                       className="od-wa-editor-body"
-                      value={activeDraftResolved.script}
+                      value={activeDraft.script}
                       onChange={(e) => updateActiveDraft({ script: e.target.value })}
+                      aria-label={t('Script Intake')}
                       placeholder={t('One line per dialogue turn: Character: Line...')}
                     />
-                    <div className="od-wa-editor-foot">
-                      <span>
-                        {activeDraftMeta.roles.length > 0
-                          ? t('Cast: {roles}', { roles: activeDraftMeta.roles.join(', ') })
-                          : t('Cast auto-detected')}
-                      </span>
-                      <span className="od-wa-mono">
-                        {t('{turns} lines · ~{sec}s', { turns: activeDraftMeta.turns, sec: activeDraftMeta.sec })}
-                      </span>
+                    {activeDraftMeta.turns > 0 && (
+                      <div className="od-wa-editor-foot">
+                        <span>
+                          {activeDraftMeta.roles.length > 0
+                            ? t('Cast: {roles}', { roles: activeDraftMeta.roles.join(', ') })
+                            : t('Cast auto-detected')}
+                        </span>
+                        <span className="od-wa-mono">
+                          {t('{turns} lines · ~{sec}s', { turns: activeDraftMeta.turns, sec: activeDraftMeta.sec })}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="od-wa-settings">
+                  <div className="od-wa-field-group">
+                    <div className="od-wa-field-lbl">
+                      <span>{t('Execution mode')}</span>
+                      <span className="od-wa-field-dim">{t('Zero dialogue alteration')}</span>
                     </div>
+                    <Tabs
+                      value={runMode}
+                      onValueChange={(next) => {
+                        if (next === 'confirm_turnaround' || next === 'auto') setRunMode(next);
+                      }}
+                    >
+                      <TabsList aria-label={t('Execution mode')} className="od-wa-tabs-list od-wa-tabs-full">
+                        <Tab value="confirm_turnaround" className="od-wa-tab">{t('Review cast first')}</Tab>
+                        <Tab value="auto" className="od-wa-tab">{t('Full auto 24h')}</Tab>
+                      </TabsList>
+                    </Tabs>
                   </div>
-                )}
 
-                <div className="od-wa-field-group">
-                  <div className="od-wa-field-lbl">
-                    <span>{t('Execution mode')}</span>
-                    <span className="od-wa-field-dim">{t('Zero dialogue alteration')}</span>
-                  </div>
-                  <Tabs
-                    value={runMode}
-                    onValueChange={(next) => {
-                      if (next === 'confirm_turnaround' || next === 'auto') setRunMode(next);
-                    }}
-                  >
-                    <TabsList aria-label={t('Execution mode')} className="od-wa-tabs-list od-wa-tabs-full">
-                      <Tab value="confirm_turnaround" className="od-wa-tab">{t('Review cast first')}</Tab>
-                      <Tab value="auto" className="od-wa-tab">{t('Full auto 24h')}</Tab>
-                    </TabsList>
-                  </Tabs>
-                </div>
+                  {pickerImageModels.length > 0 && (
+                    <div className="od-wa-field-group od-wa-model-picker">
+                      <CreationModelPicker
+                        models={pickerImageModels}
+                        providers={catalogProviders}
+                        selected={selectedImageModel}
+                        runnableModels={previewCatalogNeeded ? liveImageModels : undefined}
+                        signupOffer={activeGrant}
+                        account={account}
+                        appearance="boxed"
+                        hideProvider={unifiedCloudOnly}
+                        suppressCampaign
+                        accountPrompt={accountPrompt}
+                        modelHeading={
+                          <div className="od-wa-field-lbl">
+                            <span>{t('Turnaround image model')}</span>
+                          </div>
+                        }
+                        disabled={submitting}
+                        onChoose={(id) => setSelectedImageModelId(id)}
+                        onLockedModelClick={(model) => openLockedModelGate(model, 'image')}
+                        onManageProviders={modelProvidersEnabled ? chrome?.openModelSettings : undefined}
+                        onConfigureProvider={
+                          chrome?.openProviderSettings
+                            ? (providerId) => chrome.openProviderSettings?.(providerId)
+                            : undefined
+                        }
+                      />
+                    </div>
+                  )}
 
-                {pickerImageModels.length > 0 && (
                   <div className="od-wa-field-group od-wa-model-picker">
-                    <CreationModelPicker
-                      models={pickerImageModels}
-                      providers={catalogProviders}
-                      selected={selectedImageModel}
-                      runnableModels={previewCatalogNeeded ? liveImageModels : undefined}
-                      signupOffer={activeGrant}
-                      account={account}
-                      appearance="boxed"
-                      hideProvider={unifiedCloudOnly}
-                      suppressCampaign
-                      accountPrompt={accountPrompt}
-                      modelHeading={
-                        <div className="od-wa-field-lbl">
-                          <span>{t('Turnaround image model')}</span>
-                        </div>
-                      }
-                      disabled={submitting}
-                      onChoose={(id) => setSelectedImageModelId(id)}
-                      onLockedModelClick={(model) => openLockedModelGate(model, 'image')}
-                      onManageProviders={modelProvidersEnabled ? chrome?.openModelSettings : undefined}
-                      onConfigureProvider={
-                        chrome?.openProviderSettings
-                          ? (providerId) => chrome.openProviderSettings?.(providerId)
-                          : undefined
-                      }
-                    />
-                  </div>
-                )}
-
-                <div className="od-wa-field-group od-wa-model-picker">
-                  {pickerVideoModels.length > 0 ? (
-                    <CreationModelPicker
-                      models={pickerVideoModels}
-                      providers={catalogProviders}
-                      selected={selectedVideoModel}
-                      runnableModels={previewCatalogNeeded ? liveVideoModels : undefined}
-                      account={account}
-                      appearance="boxed"
-                      hideProvider={unifiedCloudOnly}
-                      suppressCampaign
-                      accountPrompt={accountPrompt}
-                      modelHeading={
+                    {pickerVideoModels.length > 0 ? (
+                      <CreationModelPicker
+                        models={pickerVideoModels}
+                        providers={catalogProviders}
+                        selected={selectedVideoModel}
+                        runnableModels={previewCatalogNeeded ? liveVideoModels : undefined}
+                        account={account}
+                        appearance="boxed"
+                        hideProvider={unifiedCloudOnly}
+                        suppressCampaign
+                        accountPrompt={accountPrompt}
+                        modelHeading={
+                          <div className="od-wa-field-lbl">
+                            <span>{t('Video model engine')}</span>
+                            <Button
+                              variant="plain"
+                              type="button"
+                              className="od-wa-link-accent"
+                              onClick={() => setPricingModalOpen(true)}
+                            >
+                              {t('Compare pricing')}
+                            </Button>
+                          </div>
+                        }
+                        disabled={submitting}
+                        onChoose={(id) => {
+                          setSelectedVideoModelId(id);
+                          const chosen = pickerVideoModels.find((m) => m.id === id);
+                          if (chosen) setModelPresetId(presetIdForVideoModel(chosen.modelId));
+                        }}
+                        onLockedModelClick={(model) => openLockedModelGate(model, 'video')}
+                        onManageProviders={modelProvidersEnabled ? chrome?.openModelSettings : undefined}
+                        onConfigureProvider={
+                          chrome?.openProviderSettings
+                            ? (providerId) => chrome.openProviderSettings?.(providerId)
+                            : undefined
+                        }
+                      />
+                    ) : (
+                      <>
                         <div className="od-wa-field-lbl">
                           <span>{t('Video model engine')}</span>
                           <Button
@@ -1165,42 +1170,15 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                             {t('Compare pricing')}
                           </Button>
                         </div>
-                      }
-                      disabled={submitting}
-                      onChoose={(id) => {
-                        setSelectedVideoModelId(id);
-                        const chosen = pickerVideoModels.find((m) => m.id === id);
-                        if (chosen) setModelPresetId(presetIdForVideoModel(chosen.modelId));
-                      }}
-                      onLockedModelClick={(model) => openLockedModelGate(model, 'video')}
-                      onManageProviders={modelProvidersEnabled ? chrome?.openModelSettings : undefined}
-                      onConfigureProvider={
-                        chrome?.openProviderSettings
-                          ? (providerId) => chrome.openProviderSettings?.(providerId)
-                          : undefined
-                      }
-                    />
-                  ) : (
-                    <>
-                      <div className="od-wa-field-lbl">
-                        <span>{t('Video model engine')}</span>
-                        <Button
-                          variant="plain"
-                          type="button"
-                          className="od-wa-link-accent"
-                          onClick={() => setPricingModalOpen(true)}
-                        >
-                          {t('Compare pricing')}
-                        </Button>
-                      </div>
-                      <Select
-                        label={t('Video model engine')}
-                        value={modelPresetId}
-                        options={modelSelectOptions}
-                        onCommit={setModelPresetId}
-                      />
-                    </>
-                  )}
+                        <Select
+                          label={t('Video model engine')}
+                          value={modelPresetId}
+                          options={modelSelectOptions}
+                          onCommit={setModelPresetId}
+                        />
+                      </>
+                    )}
+                  </div>
                 </div>
 
                 <div className="od-wa-note-box">
@@ -1271,13 +1249,9 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
               </div>
             </section>
 
-            {/* COL 2: 24H PRODUCTION QUEUE */}
-            <section
-              className={
-                mobilePane === 'queue'
-                  ? 'od-wa-pane od-wa-pane-queue'
-                  : 'od-wa-pane od-wa-pane-queue od-wa-pane-mobile-hidden'
-              }
+            {queueOpen && <section
+              id="od-wa-queue"
+              className="od-wa-pane od-wa-pane-queue"
               aria-label={t('24h Production Queue')}
             >
               <div className="od-wa-pane-head">
@@ -1388,13 +1362,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                               ? 'od-wa-q-card od-wa-q-card-active'
                               : 'od-wa-q-card'
                           }
-                          onClick={() => {
-                            setSelectedRunId(run.runId);
-                            setViewingCastVersion(null);
-                            if (run.status === 'awaiting_confirmation') setStageTab('cast');
-                            else if (run.status === 'succeeded') setStageTab('delivery');
-                            setMobilePane('stage');
-                          }}
+                          onClick={() => showRun(run)}
                         >
                           <div className="od-wa-q-thumb">
                             {run.state.turnaround?.url ? (
@@ -1438,15 +1406,12 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                   {t('Export for editors ({count})', { count: queueCounts.done })}
                 </Button>
               </div>
-            </section>
+            </section>}
 
-            {/* COL 3: HERO CINEMA & DELIVERY STAGE */}
-            <section
-              className={mobilePane === 'stage' ? 'od-wa-pane' : 'od-wa-pane od-wa-pane-mobile-hidden'}
-              aria-label={t('Stage & Delivery')}
-            >
+            {stageOpen && <section className="od-wa-pane od-wa-stage" aria-label={t('Stage & Delivery')}>
               <div className="od-wa-pane-head">
                 <div className="od-wa-pane-title">
+                  <span className="od-wa-step-num od-wa-mono">3</span>
                   <span className="od-wa-pane-title-text">
                     {selectedRun ? selectedRun.title : t('Hero Cinema Stage')}
                   </span>
@@ -1494,10 +1459,21 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                   >
                     {t('Export ZIP')}
                   </Button>
+                  <IconButton
+                    variant="ghost"
+                    size="sm"
+                    type="button"
+                    aria-label={t('Close')}
+                    icon={<RemixIcon name="close-line" size={16} />}
+                    onClick={() => {
+                      setStageOpen(false);
+                      window.requestAnimationFrame(() => queueButtonRef.current?.focus());
+                    }}
+                  />
                 </div>
               </div>
 
-              <div className="od-wa-stage-body">
+              <div className="od-wa-stage-body" key={`${selectedRun?.runId}-${stageTab}-${selectedRun?.status === 'succeeded'}`}>
                 {!selectedRun ? (
                   <div className="od-wa-cinema-card">
                     <div className="od-wa-cinema-viewport">
@@ -1856,7 +1832,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                   </>
                 )}
               </div>
-            </section>
+            </section>}
           </main>
         </>
       ) : (
