@@ -1,4 +1,4 @@
-import { terminalPath as path } from '../../shared/landing-flow.ts';
+import { apiUrl } from '../../shared/api-paths.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
@@ -10,6 +10,7 @@ import { WindowedRateLimiter } from '../../src/infra/request-rate-limit.ts';
 import { metricsRegistry } from '../../src/observability/metrics.ts';
 import { createMergedSiteTestApp, createMergedSiteTestRuntime } from './merged-site-harness.ts';
 
+const path = apiUrl('flows/terminal');
 const headers = { 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' };
 const body = { flow_id: 'landing-prompt-to-studio', operation_ref: 'AAAAAAAA-aaaa-4aaa-aaaa-aaaaaaaaaaaa',
   variant: 'new', reason: 'included', revision: '001', result: 'restored', reason_code: 'ok', auto_send: 'skipped' };

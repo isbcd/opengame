@@ -1,3 +1,4 @@
+import { apiUrl } from '../../shared/api-paths.ts';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Redis } from 'ioredis';
@@ -28,7 +29,7 @@ export function landingEvents(runtimeRoot: string, limiter: WindowedRateLimiter,
   redis?: Pick<Redis, 'set'>, log = createLogger({ bindings: { service: 'api' } })) {
   const routes = new Hono();
   routes.get(capabilitiesPath, () => serveStudioManifest(runtimeRoot));
-  routes.post(terminalPath, bodyLimit({ maxSize: 1024 }), async c => {
+  routes.post(apiUrl(terminalPath), bodyLimit({ maxSize: 1024 }), async c => {
     const headers = c.req.raw.headers;
     if (headers.get('sec-fetch-site') !== 'same-origin') return c.body(null, 403);
     const ip = resolveTrustedClientIp(headers, { trustProxyHops, fallback: 'local' });

@@ -1,7 +1,5 @@
-import { apiUrl } from './api-paths.ts';
-
 export const landingFlowId = 'landing-prompt-to-studio';
-export const terminalPath = apiUrl('flows/terminal');
+export const terminalPath = 'flows/terminal';
 export const operationPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const revisionPattern = /^\d{1,40}$/;
 const landingReasons = ['included', 'full', 'bucket'] as const;

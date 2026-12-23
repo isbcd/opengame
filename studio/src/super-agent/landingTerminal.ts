@@ -1,3 +1,4 @@
+import { apiUrl } from '../../../shared/api-paths';
 import { landingFlowId, landingRollout, operationPattern, outcomes, terminalPath, type AutoSend, type ReasonCode } from '../../../shared/landing-flow';
 import { getGameFetch } from '../gameHostBoundary/api';
 import { safeSessionStorage } from '../utils/safeStorage';
@@ -31,7 +32,7 @@ export function landingTerminal(id: string) {
     const body = JSON.stringify({ flow_id: landingFlowId, operation_ref: rollout?.operationRef ?? null,
       variant: rollout?.variant ?? null, reason: rollout?.reason ?? null, revision: rollout?.revision ?? null,
       result: outcomes[code], reason_code: code, auto_send: auto });
-    const send = async () => getGameFetch()?.(terminalPath, {
+    const send = async () => getGameFetch()?.(apiUrl(terminalPath), {
       method: 'POST', keepalive: true, credentials: 'omit', referrerPolicy: 'no-referrer',
       headers: { 'Content-Type': 'application/json', ...(!rollout && delivery && { 'X-Flow-Delivery': delivery }) }, body,
     });

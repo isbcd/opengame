@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { terminalPath } from '../../../shared/landing-flow';
+import { apiUrl } from '../../../shared/api-paths';
 import { act, useRef, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -202,7 +202,7 @@ describe('useLandingHomeHandoff', () => {
     expect(send).toHaveBeenCalledTimes(result ? 1 : 0);
     if (!result) return;
     const [path, options] = send.mock.calls[0];
-    expect(path).toBe(terminalPath);
+    expect(path).toBe(apiUrl('flows/terminal'));
     expect(options).toMatchObject({ method: 'POST', keepalive: true, credentials: 'omit', referrerPolicy: 'no-referrer' });
     const empty = scenario === 'missing' || scenario === 'read';
     expect(JSON.parse(options.body)).toEqual({ flow_id: rollout.flowId, operation_ref: empty ? null : rollout.operationRef,
