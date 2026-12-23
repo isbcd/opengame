@@ -6,13 +6,14 @@ import type { SuperAgentPilotFailure } from '../../../shared/super-agent';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary, type CloudAccountSummary } from '../motion/AccountSettings';
-import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount } from '../motion/accountOffer';
 import { quotaShare } from '../motion/BalanceEntry';
 import { newCampaignEntryId } from '../motion/campaignAttribution';
-import { evaluateEntitlementRefresh, readAccountPlan } from '../motion/entitlementAttribution';
+import { readAccountPlan } from '../motion/entitlementAttribution';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
 import {
+  buildCloudSubscriptionUrl,
   closeMonetizationGate,
+  getHostedSubscriptionAccount,
   notifyEntitlementStateChanged,
   resolveWorkspaceBillingNotice,
 } from '../motion/monetization/monetizationGateBus';
@@ -29,7 +30,7 @@ const FAST_POLL_ATTEMPTS = 36;
 const MAX_VISIBLE_POLL_ATTEMPTS = FAST_POLL_ATTEMPTS + 108;
 const RETURN_CHECK_DEBOUNCE_MS = 1500;
 
-type BalanceBaseline = {
+export type BalanceBaseline = {
   plan: string | undefined;
   balance: number | null;
   quota: number | null;
@@ -42,13 +43,23 @@ function parseBalanceNumber(balance: string | null | undefined): number | null {
   return Number.isFinite(num) ? num : null;
 }
 
-function hasBalanceRecovered(
+function captureBaselineFromSummary(summary: AccountSummary): BalanceBaseline {
+  return {
+    plan: readAccountPlan(summary),
+    balance: parseBalanceNumber(summary.balance),
+    quota: quotaShare(summary.quota),
+    captured: true,
+  };
+}
+
+export function hasBalanceRecovered(
   baseline: BalanceBaseline,
   updated: AccountSummary | null | undefined,
 ): boolean {
+  if (!baseline.captured) return false;
   if (!updated || updated.state !== 'signed-in' || updated.billingUnavailable) return false;
-  const { planChanged } = evaluateEntitlementRefresh(baseline.plan, updated);
-  if (planChanged) return true;
+  const nextPlan = readAccountPlan(updated);
+  if (baseline.plan && nextPlan && nextPlan !== baseline.plan) return true;
   const nextBalance = parseBalanceNumber(updated.balance);
   if (nextBalance !== null) {
     if (baseline.balance !== null && nextBalance > baseline.balance) return true;
@@ -168,16 +179,8 @@ export function PilotFailureCard({
   useEffect(() => {
     if (!topUp || readyToContinue || resumed) return;
     if (!account || account.state !== 'signed-in' || account.billingUnavailable) return;
-    const nextPlan = readAccountPlan(account);
-    const nextBalance = parseBalanceNumber(account.balance);
-    const nextQuota = quotaShare(account.quota);
-    if (!baselineRef.current.captured && !checkoutOpenedRef.current) {
-      baselineRef.current = {
-        plan: nextPlan,
-        balance: nextBalance,
-        quota: nextQuota,
-        captured: true,
-      };
+    if (!baselineRef.current.captured) {
+      baselineRef.current = captureBaselineFromSummary(account);
       return;
     }
     if (hasBalanceRecovered(baselineRef.current, account)) {
@@ -192,32 +195,25 @@ export function PilotFailureCard({
     void refresh(true).then(summary => {
       if (cancelled || !mountedRef.current || recoveredNotifiedRef.current) return;
       if (!summary || summary.state !== 'signed-in' || summary.billingUnavailable) return;
-      const nextPlan = readAccountPlan(summary);
-      const nextBalance = parseBalanceNumber(summary.balance);
-      const nextQuota = quotaShare(summary.quota);
-      if (!checkoutOpenedRef.current) {
-        baselineRef.current = {
-          plan: nextPlan,
-          balance: nextBalance,
-          quota: nextQuota,
-          captured: true,
-        };
+      const fresh = captureBaselineFromSummary(summary);
+      if (!baselineRef.current.captured || !checkoutOpenedRef.current) {
+        baselineRef.current = fresh;
         return;
       }
       const prev = baselineRef.current;
       baselineRef.current = {
-        plan: prev.plan ?? nextPlan,
+        plan: prev.plan ?? fresh.plan,
         balance:
           prev.balance === null
-            ? nextBalance
-            : nextBalance !== null
-              ? Math.min(prev.balance, nextBalance)
+            ? fresh.balance
+            : fresh.balance !== null
+              ? Math.min(prev.balance, fresh.balance)
               : prev.balance,
         quota:
           prev.quota === null
-            ? nextQuota
-            : nextQuota !== null
-              ? Math.min(prev.quota, nextQuota)
+            ? fresh.quota
+            : fresh.quota !== null
+              ? Math.min(prev.quota, fresh.quota)
               : prev.quota,
         captured: true,
       };
@@ -234,6 +230,12 @@ export function PilotFailureCard({
     try {
       const updated = await refresh(true);
       if (!mountedRef.current) return;
+      if (!baselineRef.current.captured) {
+        if (updated && updated.state === 'signed-in' && !updated.billingUnavailable) {
+          baselineRef.current = captureBaselineFromSummary(updated);
+        }
+        return;
+      }
       if (hasBalanceRecovered(baselineRef.current, updated)) {
         markRecovered();
       }
@@ -349,6 +351,18 @@ export function PilotFailureCard({
       },
       { studio: resolvedStudio },
     );
+    // Capture pre-checkout baseline if mount refresh hasn't settled or failed before click.
+    if (!baselineRef.current.captured) {
+      if (account && account.state === 'signed-in' && !account.billingUnavailable) {
+        baselineRef.current = captureBaselineFromSummary(account);
+      } else {
+        void refresh(true).then(summary => {
+          if (!mountedRef.current || baselineRef.current.captured) return;
+          if (!summary || summary.state !== 'signed-in' || summary.billingUnavailable) return;
+          baselineRef.current = captureBaselineFromSummary(summary);
+        }).catch(() => {});
+      }
+    }
     // Avoid stacking a second balance modal on top of this inline card.
     closeMonetizationGate();
     const targetHref = buildRechargeHref(clickedId, true);

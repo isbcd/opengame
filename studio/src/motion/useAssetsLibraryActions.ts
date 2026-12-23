@@ -10,12 +10,31 @@ import * as tracking from './pageTracking';
 type ToastAction = { key: string; label: string; onClick: () => void };
 export type BulkStudioProjectKind = 'design' | 'motion' | 'game' | 'tv';
 
+function isPermanentBulkProjectKind(kind: BulkStudioProjectKind): boolean {
+  return kind === 'game' || kind === 'tv';
+}
+
 function parseBulkProjectSelectionId(
   id: string,
 ): { kind: BulkStudioProjectKind; projectId: string } | null {
   const match = /^(design|motion|game|tv):(.+)$/.exec(id);
   if (!match) return null;
   return { kind: match[1] as BulkStudioProjectKind, projectId: match[2] };
+}
+
+export function summarizeBulkRemovalSelection(ids: readonly string[]): {
+  trashCount: number;
+  permanentCount: number;
+  totalCount: number;
+} {
+  let trashCount = 0;
+  let permanentCount = 0;
+  for (const id of ids) {
+    const parsed = parseBulkProjectSelectionId(id);
+    if (parsed && isPermanentBulkProjectKind(parsed.kind)) permanentCount++;
+    else trashCount++;
+  }
+  return { trashCount, permanentCount, totalCount: ids.length };
 }
 
 export function useAssetsLibraryActions({
@@ -121,7 +140,7 @@ export function useAssetsLibraryActions({
       return;
     }
     const validIds = new Set(effectiveSelectableIds);
-    setBulkSelectedIds(prev => prev.filter(id => validIds.has(id)));
+    setBulkSelectedIds(prev => (prev.every(id => validIds.has(id)) ? prev : prev.filter(id => validIds.has(id))));
     if (effectiveSelectableIds.length === 0) setBulkSelecting(false);
   }, [workspaceReadOnly, kind, gamesView, designView, motionView, tvView, effectiveSelectableIds]);
 
@@ -143,38 +162,70 @@ export function useAssetsLibraryActions({
     toggleBulkSelectId(asset.id);
   }, [toggleBulkSelectId]);
 
-  const runBulkTrashOrRestore = async (trashed: boolean) => {
+  const runBulkTrashOrRestore = async (
+    trashed: boolean,
+    options?: { allowPermanentProjectDelete?: boolean },
+  ) => {
     if (workspaceReadOnly || !bulkSelectedIds.length || bulkActionBusy) return;
     setBulkActionBusy(true);
-    let succeeded = 0;
+    let trashedCount = 0;
+    let permanentlyDeletedCount = 0;
+    let restoredCount = 0;
     let failed = 0;
     let touchedAssets = false;
+    const skippedPermanentIds: string[] = [];
     const touchedProjects = new Set<BulkStudioProjectKind>();
     try {
       for (const selectionId of bulkSelectedIds) {
         const parsedProject = trashed ? parseBulkProjectSelectionId(selectionId) : null;
+        if (parsedProject && isPermanentBulkProjectKind(parsedProject.kind) && !options?.allowPermanentProjectDelete) {
+          skippedPermanentIds.push(selectionId);
+          continue;
+        }
         try {
           if (parsedProject && onBulkRemoveProject) {
             await onBulkRemoveProject(parsedProject.kind, parsedProject.projectId);
             touchedProjects.add(parsedProject.kind);
-            succeeded++;
+            if (isPermanentBulkProjectKind(parsedProject.kind)) permanentlyDeletedCount++;
+            else trashedCount++;
           } else if (!parsedProject) {
             await assetRequest({ action: 'update', assetId: selectionId, changes: { trashed } });
             touchedAssets = true;
-            succeeded++;
+            if (trashed) trashedCount++;
+            else restoredCount++;
             if (selectedAssetRef.current?.id === selectionId) closePreview();
           }
         } catch {
           failed++;
         }
       }
-      setBulkSelectedIds([]);
-      if (failed === 0) setBulkSelecting(false);
-      if (succeeded > 0) {
+      setBulkSelectedIds(skippedPermanentIds);
+      if (failed === 0 && skippedPermanentIds.length === 0) setBulkSelecting(false);
+      if (trashed) {
+        if (trashedCount > 0 && permanentlyDeletedCount > 0) {
+          showToast(
+            t('Moved {trashed} items to trash and permanently deleted {deleted} projects', {
+              trashed: trashedCount,
+              deleted: permanentlyDeletedCount,
+            }),
+            failed > 0 ? 'error' : 'info',
+          );
+        } else if (permanentlyDeletedCount > 0) {
+          showToast(
+            t('Permanently deleted {count} projects', { count: permanentlyDeletedCount }),
+            failed > 0 ? 'error' : 'info',
+          );
+        } else if (trashedCount > 0) {
+          showToast(
+            t('Moved {count} assets to trash', { count: trashedCount }),
+            failed > 0 ? 'error' : 'info',
+          );
+        } else if (failed > 0) {
+          onError(t('Bulk action failed. Please try again.'));
+        }
+      } else if (restoredCount > 0) {
         showToast(
-          trashed
-            ? t('Moved {count} assets to trash', { count: succeeded })
-            : t('Restored {count} assets', { count: succeeded }),
+          t('Restored {count} assets', { count: restoredCount }),
           failed > 0 ? 'error' : 'info',
         );
       } else if (failed > 0) {

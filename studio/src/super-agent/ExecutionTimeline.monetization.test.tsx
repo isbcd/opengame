@@ -11,6 +11,7 @@ import { closeMonetizationGate, getMonetizationGateSnapshot, openBalanceGate } f
 import * as trackingV2 from '../motion/trackingV2';
 import { V2RouteContext } from '../router/V2RouteContext';
 import { ExecutionTimeline, GateActionCard } from './ExecutionTimeline';
+import { hasBalanceRecovered } from './PilotFailureCard';
 
 vi.mock('../motion/gatewayClient', () => ({ gatewayRequest: vi.fn(async () => ({ state: 'signed-out', consoleUrl: '' })) }));
 
@@ -421,5 +422,110 @@ describe('monetization gate card tracking and studio attribution', () => {
     });
     expect(onRetryTurn).toHaveBeenCalledTimes(1);
     expect(container!.querySelector('.om-sa-action-card-inline')?.textContent).toContain('Continuing your request…');
+  });
+
+  it('does not report top-up recovery before a pre-checkout baseline is captured when an existing balance is positive-but-insufficient', async () => {
+    expect(
+      hasBalanceRecovered(
+        { plan: undefined, balance: null, quota: null, captured: false },
+        { state: 'signed-in', plan: 'free', balance: '0.05', consoleUrl: 'https://open-design.ai' },
+      ),
+    ).toBe(false);
+    expect(
+      hasBalanceRecovered(
+        { plan: 'free', balance: 0.05, quota: null, captured: true },
+        { state: 'signed-in', plan: 'free', balance: '0.05', consoleUrl: 'https://open-design.ai' },
+      ),
+    ).toBe(false);
+    expect(
+      hasBalanceRecovered(
+        { plan: 'free', balance: 0.05, quota: null, captured: true },
+        { state: 'signed-in', plan: 'free', balance: '10.05', consoleUrl: 'https://open-design.ai' },
+      ),
+    ).toBe(true);
+
+    vi.spyOn(entitlementModalBus, 'useCloudWebMode').mockReturnValue(true);
+    let callCount = 0;
+    let liveBalance = '0.05';
+    const refreshMock = vi.fn(async () => {
+      callCount += 1;
+      // Initial mount baseline fetch and click-time baseline fetch both fail transiently.
+      if (callCount <= 2) throw new Error('network error');
+      return {
+        state: 'signed-in' as const,
+        plan: 'free',
+        balance: liveBalance,
+        consoleUrl: 'https://open-design.ai',
+      };
+    });
+    vi.spyOn(accountSettings, 'useAccountSummary').mockImplementation(() => ({
+      account: null,
+      loading: false,
+      refresh: refreshMock,
+    } as ReturnType<typeof accountSettings.useAccountSummary>));
+
+    const chat: SuperAgentChat = {
+      id: 'chat-pilot-baseline-guard',
+      title: 'Uncaptured baseline test',
+      engine: 'codex',
+      model: 'default',
+      reasoning: 'default',
+      permissionMode: 'on-request',
+      state: 'failed',
+      error: 'Not enough credits to continue.',
+      pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' },
+      createdAt: 100,
+      updatedAt: 200,
+      artifacts: [],
+      approvals: [],
+      messages: [{ id: 'u1', role: 'user', text: 'Build a game', createdAt: 100 }],
+    };
+
+    await render(
+      <ExecutionTimeline
+        chat={chat}
+        busy={false}
+        sending={false}
+        onContinue={vi.fn()}
+        onRetryTurn={vi.fn(async () => true)}
+        onOpenArtifactId={vi.fn()}
+        onPreviewAttachment={vi.fn()}
+        onCopyText={vi.fn()}
+        onApprove={vi.fn()}
+      />,
+    );
+
+    // Click Top up credits before any baseline was captured.
+    const topUpLink = container!.querySelector<HTMLAnchorElement>('a[data-primary]');
+    expect(topUpLink).not.toBeNull();
+    await act(async () => {
+      topUpLink!.click();
+    });
+
+    // Returning to the tab resolves the user's existing positive-but-insufficient $0.05 balance.
+    // Because no baseline was captured prior, this captures the $0.05 baseline and must NOT flip to recovered.
+    const baseNow = Date.now() + 10_000;
+    vi.spyOn(Date, 'now').mockReturnValue(baseNow);
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(container!.querySelector('[data-testid="pilot-failure-continue"]')).toBeNull();
+    expect(container!.textContent).not.toContain('Balance topped up');
+
+    // A second focus still at $0.05 stays in top-up state.
+    vi.spyOn(Date, 'now').mockReturnValue(baseNow + 5_000);
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(container!.querySelector('[data-testid="pilot-failure-continue"]')).toBeNull();
+
+    // After an actual top-up ($0.05 -> $10.05), returning flips the card to Balance topped up + Continue sending.
+    liveBalance = '10.05';
+    vi.spyOn(Date, 'now').mockReturnValue(baseNow + 10_000);
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(container!.querySelector('[data-testid="pilot-failure-continue"]')).not.toBeNull();
+    expect(container!.textContent).toContain('Balance topped up');
   });
 });

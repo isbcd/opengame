@@ -401,6 +401,7 @@ export function GameAssetsRow({
   currentUser,
   actions,
   selection,
+  onColumnsChange,
   onViewAll,
 }: {
   data: MyGames;
@@ -409,11 +410,15 @@ export function GameAssetsRow({
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<GameCard>;
   selection?: StudioProjectSelection;
+  onColumnsChange?: (columns: number) => void;
   onViewAll: () => void;
 }) {
   const { t } = useI18n();
   const row = useRef<HTMLDivElement>(null);
   const [columns, setColumns] = useState(estimateGameRowColumns);
+  useEffect(() => {
+    onColumnsChange?.(columns);
+  }, [columns, onColumnsChange]);
   const loadingSkeleton = data.games === null && !data.error && readCachedHasMyGames();
   const count = data.games?.length ?? 0;
   const visible = loadingSkeleton || count > 0;

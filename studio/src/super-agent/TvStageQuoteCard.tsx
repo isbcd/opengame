@@ -12,13 +12,14 @@ import type { AccountSummary } from '../../../shared/provider-directory';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary, type CloudAccountSummary } from '../motion/AccountSettings';
-import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount } from '../motion/accountOffer';
 import { quotaShare } from '../motion/BalanceEntry';
 import { formatBalance } from '../motion/balanceFormat';
 import { newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
 import {
+  buildCloudSubscriptionUrl,
   closeMonetizationGate,
+  getHostedSubscriptionAccount,
   notifyEntitlementStateChanged,
   resolveWorkspaceBillingNotice,
 } from '../motion/monetization/monetizationGateBus';

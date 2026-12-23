@@ -15995,12 +15995,12 @@ button.om-sa-stream-title:hover:not(:disabled) {
 }
 
 .om-sa-live-visual-error {
-  margin-top: 2px;
-  padding: 0 10px;
+  margin-top: var(--od-space-2);
+  padding: 0 var(--od-space-10);
   max-width: 100%;
-  font-size: 10px;
+  font-size: var(--od-text-xs);
   line-height: 1.35;
-  color: color-mix(in srgb, var(--motion-danger) 78%, var(--motion-muted));
+  color: var(--motion-danger);
   text-align: center;
   overflow: hidden;
   display: -webkit-box;
@@ -16079,13 +16079,13 @@ button.om-sa-stream-title:hover:not(:disabled) {
 .om-sa-live-audio-main--with-error {
   flex-direction: column;
   align-items: flex-start;
-  gap: 2px;
+  gap: var(--od-space-2);
 }
 
 .om-sa-live-audio-heading {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--od-space-6);
   width: 100%;
   min-width: 0;
 }
@@ -16093,9 +16093,9 @@ button.om-sa-stream-title:hover:not(:disabled) {
 .om-sa-live-audio-error {
   display: block;
   width: 100%;
-  font-size: 11px;
+  font-size: var(--od-text-xs);
   line-height: 1.35;
-  color: color-mix(in srgb, var(--motion-danger) 78%, var(--motion-muted));
+  color: var(--motion-danger);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
