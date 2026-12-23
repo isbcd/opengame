@@ -23,7 +23,7 @@ import { recordBrowserDiagnostic } from './diagnostics';
 import type { ActiveAgentTurn } from './useWorkspace';
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(async () => ({ assets: [], total: 0, nextOffset: null })) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
-vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }) }));
+vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }), getHostedAccountState: () => null }));
 vi.mock('./ExploreStudios', async () => {
   const { useWorkspaceChrome } = await import('./WorkspaceChromeContext');
   return { ExploreStudios: () => {
