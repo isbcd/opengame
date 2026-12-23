@@ -88,7 +88,9 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
   // The review endpoint only runs on explicit user action, never after stitching.
   const canReview = () => env.OPENTV_ADAPT_FILM_REVIEW === undefined || env.OPENTV_ADAPT_FILM_REVIEW === '1';
   const models = async (c: Context<CloudEnv>) => videoOptions((await call(c.get('actor'), 'models')).models);
-  app.get(path + '/models', async c => c.json({ models: await models(c) }));
+  app.get(path + '/models', async c => c.json({
+    models: (await models(c)).map(({ quoteCapabilities: _, ...option }) => option),
+  }));
   app.get(path, async c => {
     const { shots, rows, film, busy, projectId, script, doc, access } = await snapshot(db, c);
     const reviewEnabled = canReview() && c.get('actor').writable && access === 'writable';
@@ -231,7 +233,9 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
         latest.doc.runs[latest.script.runId].workflow!.videoModel = input.model;
         await save(tx, ws, latest.doc);
       }
-      await connection.save(ws, run, { steps, sessionHash: hash });
+      // Add display metadata only after computing the signed plan and run ID.
+      const { quoteCapabilities } = option;
+      await connection.save(ws, run, { steps: steps.map(step => ({ ...step, quoteCapabilities })), sessionHash: hash });
     });
     await advance(db, connection, ws, run);
     return c.json({ runId: run }, 202);

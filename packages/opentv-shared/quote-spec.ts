@@ -27,6 +27,9 @@ export function validQuoteOption(field: QuoteField, value: string): boolean {
 }
 
 export function quoteSpecMessage(field: QuoteField, options: string[]) {
+  if (field === 'references' && !options.length) {
+    return 'Reference media unavailable. Replace or remove it, then request a new quote.';
+  }
   const separator = field === 'audio' && options.every(v => v === 'On' || v === 'Off') ? ' / ' : ', ';
   const choices = options.length ? ' Available options include ' + options.join(separator) + '.' : '';
   return quoteFields[field] + ' unavailable.' + choices + ' Adjust the settings and request a new quote.';
@@ -35,6 +38,9 @@ export function quoteSpecMessage(field: QuoteField, options: string[]) {
 // Reconstruct only messages our worker could have written. Never interpolate
 // an arbitrary persisted message into a localized quote prompt.
 export function readQuoteSpec(message: string): { field: QuoteField; options: string[] } {
+  if (message === 'Reference media unavailable. Adjust the settings and request a new quote.') {
+    return { field: 'references', options: [] };
+  }
   const field = (Object.keys(quoteFields) as QuoteField[]).find(key => message.startsWith(quoteFields[key] + ' unavailable.'));
   if (field) {
     const list = / Available options include (.+)\. Adjust the settings/.exec(message)?.[1];

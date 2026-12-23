@@ -1190,7 +1190,8 @@ describe('OPEND-8361 generation recovery', () => {
   });
 
   for (const [modality, input, rejection, setting, options] of [
-    ['video', { resolution: '720p' }, 'supported resolutions: 480p, 1080p, 1080p, 9999p', 'Resolution', '480p, 1080p'],
+    ['video', { resolution: '720p' }, 'supported resolutions: 2160p', 'Resolution', ''],
+    ['video', { resolution: '720p' }, 'supported resolutions: 480p, 1440p, 1080p, 1080p, 9999p', 'Resolution', '480p, 1080p'],
     ['video', { resolution: '720p' }, '支持的清晰度：480p、1080p。', 'Resolution', '480p, 1080p'],
     ['video', { generate_audio: true }, 'generate_audio not supported', 'Audio', ''],
     ['video', { ratio: '16:9' }, 'invalid ratio; supported ratios: 1:1, 9:16', 'Aspect ratio', '1:1, 9:16'],
@@ -1213,12 +1214,16 @@ describe('OPEND-8361 generation recovery', () => {
     ['video', {}, 'supported generate_audio: on, off, true, false', 'Audio', 'On / Off'],
     ['video', {}, 'supported audio values: on/off', 'Audio', 'On / Off'],
     ['video', {}, '不支持的分辨率：480p', 'Resolution', ''],
+    ['video', {}, 'supported durations: 3s, 5s, 25s', 'Duration', '5s'],
     ['video', {}, '支持的比例：1:1、16:9', 'Aspect ratio', '1:1, 16:9'],
   ] as const) {
     it(`stops a confirmed ${modality} order after 400 for ${setting}: ${rejection.slice(0, 16)}`, async () => {
       const f = fixture(modality);
       const body = JSON.stringify({ model: 'test', ...input });
       f.plan.steps[0].body = body;
+      Object.assign(f.plan.steps[0], { quoteCapabilities: modality === 'image'
+        ? { outputProfiles: { generations: { profiles: [{ aspect_ratio: '1:1', resolution: '2K' }, { aspect_ratio: '1:1', resolution: '4K' }] } } }
+        : { resolutions: ['480p', '720p', '1080p'], aspectRatios: ['16:9', '1:1', '9:16'], durations: [5, 10, 15], audio: { values: ['on', 'off'] } } });
       Object.assign(f.order, { request_body_sha256: digest(body), quote_id: 'confirmed', execution_id: null });
       const keys: string[] = [];
       const api = {
@@ -1232,7 +1237,9 @@ describe('OPEND-8361 generation recovery', () => {
       assert.deepEqual(keys, ['key']);
       assert.equal(f.job.status, 'failed');
       assert.equal(f.job.errorCode, 'QUOTE_SPEC_UNAVAILABLE');
-      assert.equal(f.job.errorMessage, setting + ' unavailable.' + (options ? ' Available options include ' + options + '.' : '') + ' Adjust the settings and request a new quote.');
+      assert.equal(f.job.errorMessage, setting === 'Reference media'
+        ? 'Reference media unavailable. Replace or remove it, then request a new quote.'
+        : setting + ' unavailable.' + (options ? ' Available options include ' + options + '.' : '') + ' Adjust the settings and request a new quote.');
     });
   }
 
@@ -1241,6 +1248,10 @@ describe('OPEND-8361 generation recovery', () => {
     ['invalid_request', 'Input rejected by content moderation', true],
     ['', '参考素材未通过内容审核', true],
     ['invalid_request', 'Prompt too long'],
+    ['invalid_request', '参考图片中包含的文字过长'],
+    ['invalid_request', '音频模型已停用，请检查时长设置'],
+    ['invalid_request', '参考素材上传失败，请稍后再试'],
+    ['invalid_request', '当前账户余额不足，无法生成指定分辨率的视频'],
     ['invalid_request', 'unable to process 720p'],
     ['voice_not_found', 'Audio voice not found'],
     ['model_disabled', 'Audio model disabled'],

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { extractCloudModelCapabilities } from '../../pilot/model-capabilities.ts';
 import { Denied } from '../../pilot/access.ts';
 import type { Step } from '../../workers/gen/plan.ts';
 
@@ -57,7 +58,9 @@ export function videoOptions(raw: unknown) {
     const roles = imageRoles.safeParse(row).data?.input_schema.properties.images.items.properties.role.enum;
     const limit = typeof max === 'number' && Number.isSafeInteger(max) && max > 2 &&
       (!roles || roles.includes('reference')) ? Math.min(max, 8) : 0;
-    return [{ model, label: display_name || model, resolution, ratios: caps.ratios.values,
+    const quoteCapabilities = extractCloudModelCapabilities(row as Record<string, unknown>);
+    if (!quoteCapabilities.audio && caps.supports_audio_toggle) quoteCapabilities.audio = { values: ['on', 'off'] };
+    return [{ model, label: display_name || model, resolution, ratios: caps.ratios.values, quoteCapabilities,
       ...(limit > 0 && { castReferenceLimit: limit }),
       durations: caps.durations.values, audio: caps.supports_audio_toggle === true }];
   });

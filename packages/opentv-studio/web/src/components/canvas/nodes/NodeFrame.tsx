@@ -167,7 +167,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     ? membership[locale].tierFailure
     : mediaLimitMessage(data.errorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh);
   const rejectedInput = isError && (nodeType === 'video' || nodeType === 'image') &&
-    (data.errorCode === 'CONTENT_POLICY_VIOLATION' || isContentSafetyError(errorMessage ?? ''));
+    isContentSafetyError(errorMessage ?? '', data.errorCode);
   const hasOpenOrder = useAppStore(s => rejectedInput && nodeType === 'video' &&
     s.getActiveProject()?.videoOrders?.some(order => order.canvasId === s.activeCanvasId &&
       order.nodeId === id && (order.status === 'pending' || order.status === 'succeeded')));

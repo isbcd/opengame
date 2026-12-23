@@ -163,12 +163,13 @@ const ZH_EXACT_FALLBACKS: Array<[RegExp, string]> = [
 
 // Content moderation rejections, including input-image privacy checks
 // (e.g. `input_policy`, `InputImageSensitiveContentDetected.PrivacyInformation`).
-function displayPolicy(raw: string) {
+function displayPolicy(raw: string, code?: string) {
+  if (code?.toUpperCase() === 'CONTENT_POLICY_VIOLATION') return 'content_policy';
   return /^内容未通过审核|^提示词或参考图触发了安全审核/.test(raw) ? 'content_policy' : contentPolicyCategory(raw);
 }
 
-export function isContentSafetyError(raw: string): boolean {
-  return displayPolicy(raw) !== undefined;
+export function isContentSafetyError(raw: string, code?: string): boolean {
+  return displayPolicy(raw, code) !== undefined;
 }
 
 export function formatQuoteError(raw: string, locale: Locale, code?: string) {
@@ -189,7 +190,7 @@ export function formatUserError(
 
   const quote = formatQuoteError(raw, locale, opts?.errorCode);
   if (quote) return quote;
-  const policy = displayPolicy(raw) ?? (opts?.errorCode === 'CONTENT_POLICY_VIOLATION' ? 'content_policy' : undefined);
+  const policy = displayPolicy(raw, opts?.errorCode);
   if (policy === 'output_policy_rejected') return outputPolicyNotice[locale];
   if (policy) {
     return isZh

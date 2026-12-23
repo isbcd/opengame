@@ -1,6 +1,6 @@
 import { contentPolicyCategory } from '../../../../../../packages/opentv-shared/content-policy.ts';
 import { quoteSpecCode, quoteSpecMessage, validQuoteOption, type QuoteField } from '../../../../../../packages/opentv-shared/quote-spec.ts';
-import { parseAmrUnsupportedProfileError } from '../../pilot/model-capabilities.ts';
+import { parseAmrUnsupportedProfileError, type CloudModelCapabilities } from '../../pilot/model-capabilities.ts';
 import { isContentPolicyCode } from '../../metrics.ts';
 
 function rejectedField(detail: string): QuoteField | undefined {
@@ -26,7 +26,23 @@ function normalizeOption(field: QuoteField, value: string) {
   return value;
 }
 
-export function confirmedSpecFailure(rawCode: unknown, message: string) {
+function inCatalog(field: QuoteField, value: string, caps: CloudModelCapabilities | undefined, editing: boolean) {
+  if (!caps) return false;
+  const profiles = caps.outputProfiles?.[editing ? 'edits' : 'generations']?.profiles;
+  const matches = (size: string) => size.toLowerCase() === value.toLowerCase();
+  switch (field) {
+    case 'profile': return profiles?.some(p => matches(p.aspect_ratio + ' / ' + p.resolution));
+    case 'resolution': return caps.outputProfiles
+      ? profiles?.some(p => matches(p.resolution)) : caps.resolutions?.some(matches);
+    case 'ratio': return caps.outputProfiles
+      ? profiles?.some(p => p.aspect_ratio === value) : caps.aspectRatios?.includes(value);
+    case 'duration': return caps.durations?.includes(Number(value.slice(0, -1)));
+    case 'audio': return caps.audio?.values.includes(value.toLowerCase());
+    default: return false;
+  }
+}
+
+export function confirmedSpecFailure(rawCode: unknown, message: string, caps?: CloudModelCapabilities, editing = false) {
   const code = typeof rawCode === 'string' ? rawCode : '';
   if (isContentPolicyCode(code) || contentPolicyCategory(message)) {
     return { code: 'CONTENT_POLICY_VIOLATION', message: 'Content blocked by safety checks.' };
@@ -34,7 +50,7 @@ export function confirmedSpecFailure(rawCode: unknown, message: string) {
   // Prefer concrete service errors over incidental mentions of media settings.
   const detail = (code + ' ' + message).replaceAll('_', ' ');
   if (/insufficient (balance|credits?)|voice (?:id )?not found|model (?:is )?(?:disabled|unavailable|not found)/i.test(detail) ||
-      /(?:prompt|text) too long|余额不足|音色不存在|模型停用|文案过长/i.test(detail)) return;
+      /(?:prompt|text) too long|余额不足|音色不存在|模型(?:已)?停用|(?:文案|文字|提示词|文本)(?:内容)?(?:太长|过长)|上传失败/i.test(detail)) return;
 
   // Only accept an explicit supported list, never the rejected value or surrounding prose.
   const profiles = /\bsupported\s+\{\s*aspect_ratio\s*,\s*resolution\s*\}\s+profiles\s*:[^;\n]*/i.exec(message);
@@ -46,6 +62,6 @@ export function confirmedSpecFailure(rawCode: unknown, message: string) {
     : list
       ? list[2].replace(/\.$/, '').split(/[,，、/]/).map(value => normalizeOption(field, value.trim()))
       : [];
-  const options = [...new Set(values.filter(value => validQuoteOption(field, value)))].slice(0, 6);
+  const options = [...new Set(values.filter(value => validQuoteOption(field, value) && inCatalog(field, value, caps, editing)))].slice(0, 6);
   return { code: quoteSpecCode, message: quoteSpecMessage(field, options) };
 }

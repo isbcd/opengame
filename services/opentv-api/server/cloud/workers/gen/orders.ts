@@ -8,7 +8,7 @@ import {
   reconcileCloudVideoMediaInputs,
   type CloudVideoImageRole,
 } from '../../pilot/model-capabilities.ts';
-import { chatTimeoutMs, detectMediaMimeType, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
+import { chatTimeoutMs, detectMediaMimeType, digest, isImageEdit, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
 import { isContentPolicyCode, type CloudMonitor, type OpenTvTraceCarrier } from '../../metrics.ts';
 import { buildResolvedStitchPlan } from '../../routes/projects/stitch-plan.ts';
 import { resolveNodeOutputAssetId, writeNodeFailure, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
@@ -1112,6 +1112,7 @@ async function send(
   services?: Services,
   modality: AmrMediaModality = 'video',
   preserveQuote = false,
+  quoteCapabilities?: Step['quoteCapabilities'],
 ): Promise<number | SubmitOutcome | undefined> {
   await saveReceiptRef(services, order, order.idempotency_key, body);
   let response: Response;
@@ -1126,7 +1127,9 @@ async function send(
   // confirmed inputs or rotate the submission key after a pre-billing rejection.
   if (response.status === 400 && (order.quote_id || order.execution_id)) {
     const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
-    const failure = confirmedSpecFailure(rawCode, rawMessage) ?? upstreamFailure(response.status, rawCode, rawMessage);
+    const editing = modality === 'image' && isImageEdit(body);
+    const failure = confirmedSpecFailure(rawCode, rawMessage, quoteCapabilities, editing)
+      ?? upstreamFailure(response.status, rawCode, rawMessage);
     await finish(db, order, 'failed', null, services, { modality }, failure, 'submit');
     return { jobId: order.job_id, submitted: false, rejected: 'upstream_rejected' };
   }
@@ -1549,7 +1552,7 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
   }
 
   const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality,
-    hasQuotedPortraits(step));
+    hasQuotedPortraits(step), step.quoteCapabilities);
   return typeof delay === 'number' ? delay : undefined;
 }
 

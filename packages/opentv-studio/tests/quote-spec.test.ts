@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { quoteSpecCode, quoteSpecMessage } from '../../opentv-shared/quote-spec.ts';
 import { getTranslations } from '../web/src/i18n/index.ts';
 import { locales } from '../web/src/i18n/locale.ts';
-import { formatUserError } from '../web/src/utils/errorDisplay.ts';
+import { formatUserError, isContentSafetyError } from '../web/src/utils/errorDisplay.ts';
 
 test('renders the rejected setting and only verified choices in every supported locale', () => {
   const raw = quoteSpecMessage('resolution', ['480p', '1080p']);
@@ -11,7 +11,7 @@ test('renders the rejected setting and only verified choices in every supported 
   for (const locale of locales) {
     const render = getTranslations(locale).quoteSpec;
     const message = render(raw);
-    assert.match(message, /480p, 1080p/);
+    assert.match(message, locale === 'zh-CN' || locale === 'ja-JP' ? /480p、1080p/ : /480p, 1080p/);
     assert.equal(formatUserError(raw, locale, { errorCode: quoteSpecCode }), message);
     assert.equal(formatUserError(quoteSpecCode + ': ' + raw, locale), message);
     assert.notEqual(render(quoteSpecMessage('audio', [])), render(quoteSpecMessage('references', [])));
@@ -41,9 +41,29 @@ test('audio choices and durations use human-readable units, including older save
     assert.doesNotMatch(switches, /true|false/);
     assert.notEqual(switches, render(quoteSpecMessage('audio', [])));
     if (locale === 'zh-CN') {
-      assert.match(switches, /开 \/ 关/);
+      assert.match(switches, /开、关/);
       assert.match(render(quoteSpecMessage('duration', ['5s'])), /5 秒/);
     }
     if (locale === 'en-US') assert.match(switches, /On \/ Off/);
   }
+});
+
+test('localizes reference replacement guidance for both new and previously saved notices', () => {
+  const saved = 'Reference media unavailable. Adjust the settings and request a new quote.';
+  const message = quoteSpecMessage('references', []);
+  const seen = new Set<string>();
+  for (const locale of locales) {
+    const render = getTranslations(locale).quoteSpec;
+    assert.equal(render(saved), render(message));
+    if (locale === 'zh-CN') assert.equal(render(message), '当前参考素材不可用。请更换或移除后重新获取报价。');
+    if (locale === 'en-US') assert.equal(render(message), 'Reference media unavailable. Replace or remove it, then request a new quote.');
+    seen.add(render(message));
+  }
+  assert.equal(seen.size, 11);
+});
+
+test('lowercase asynchronous moderation codes keep the review message and edit action with a generic body', () => {
+  const errorCode = 'content_policy_violation';
+  assert.match(formatUserError('Request rejected', 'zh-CN', { errorCode }), /内容未通过审核/);
+  assert.equal(isContentSafetyError('Request rejected', errorCode), true);
 });
