@@ -289,6 +289,24 @@ test('post-login gates use the first loaded summary even when recovery overtakes
   }
 });
 
+test('openBalanceGate infers real studioId from active route instead of hardcoding game', async t => {
+  const { host, state } = await mount(t, signedIn());
+  const cases = [
+    ['/design/projects/p1', 'design'],
+    ['/motion/editor', 'motion'],
+    ['/agent/chat-1', 'super_agent'],
+    ['/studios/game/play', 'game'],
+  ];
+  for (const [routePath, expectedStudio] of cases) {
+    state.calls.length = 0;
+    host.basePath = '/';
+    host.route.current = () => new URL(routePath, 'https://app.invalid');
+    openBalanceGate({ reason: 'insufficient_balance' });
+    await settle();
+    assert.equal(state.calls[0]?.[1]?.attribution?.studioId, expectedStudio);
+  }
+});
+
 test('mounted Game E15 policy aligns tier ladder, 7-day cooldown, single-slot exclusion and dismissal', () => {
   for (const plan of ['free', 'free_monthly', 'go', 'go_monthly', 'go-annual']) {
     assert.equal(resolveGameExportUpsellTarget({ state: 'signed-in', plan }), 'plus');

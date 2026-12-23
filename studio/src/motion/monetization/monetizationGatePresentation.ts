@@ -4,6 +4,7 @@ import { quotaShare } from '../BalanceEntry';
 import { readAccountPlan } from '../entitlementAttribution';
 import { normalizePlanTier, type NormalizedPlanTier } from '../yearEndFlagships';
 import type { MonetizationGateKind, MonetizationGateRequest } from './monetizationGateBus';
+import { describePlanGate, type GatePresentation } from './planGatePresentation';
 
 const PLAN_TIER_RANK: Partial<Record<NormalizedPlanTier, number>> = {
   free: 0,
@@ -60,16 +61,6 @@ export function hasEntitlementImproved(
   }
 }
 
-export type GatePresentation = {
-  tone: 'accent' | 'warning' | 'danger';
-  icon: 'sparkling-line' | 'lock-line' | 'flashlight-line' | 'image-line' | 'stack-line';
-  badge: string;
-  title: string;
-  description: string;
-  perksTitle: string;
-  ctaLabel: string;
-};
-
 export function describeGatePresentation(
   gate: MonetizationGateRequest,
   t: Translate,
@@ -77,37 +68,7 @@ export function describeGatePresentation(
 ): GatePresentation {
   switch (gate.kind) {
     case 'plan':
-      if (gate.requiredPlan === 'max') {
-        return {
-          tone: 'accent',
-          icon: 'sparkling-line',
-          badge: t('Max or above'),
-          title: t('Upgrade to Max'),
-          description: t('Upgrade to Max to unlock 4K high-resolution image generation and higher plan limits.'),
-          perksTitle: t('Included with OpenDesign Max & above'),
-          ctaLabel: t('Upgrade plan'),
-        };
-      }
-      if (gate.requiredPlan === 'pro') {
-        return {
-          tone: 'accent',
-          icon: 'sparkling-line',
-          badge: t('Pro or above'),
-          title: t('Upgrade to Pro'),
-          description: t('Upgrade to Pro to unlock flagship image models like Seedream 5.5, higher resolutions, and larger quotas. Max and Ultra include them too.'),
-          perksTitle: t('Included with OpenDesign Pro & above'),
-          ctaLabel: t('Upgrade plan'),
-        };
-      }
-      return {
-        tone: 'accent',
-        icon: 'sparkling-line',
-        badge: t('Plus and above'),
-        title: t('Upgrade to Plus'),
-        description: t('Upgrade to Plus to generate 3D assets, game art, SFX, music, and video. Pro and Max include them too.'),
-        perksTitle: t('Included with OpenDesign Plus & above'),
-        ctaLabel: t('Upgrade plan'),
-      };
+      return describePlanGate(gate.requiredPlan, t);
     case 'balance': {
       const isPastDue = gate.reason === 'billing_past_due';
       return {

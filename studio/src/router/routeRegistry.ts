@@ -15,6 +15,7 @@ export type WorkspaceRouteId =
   | 'model-hub'
   | 'studio'
   | 'motion'
+  | 'short-drama'
   | 'cinema'
   | 'design'
   | 'scenarios'
@@ -185,6 +186,13 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
     matches: page => page.motion,
   },
   {
+    id: 'short-drama',
+    keepAlive: false,
+    standalone: true,
+    trackingPage: 'creative_studio',
+    matches: page => Boolean(page.shortDrama),
+  },
+  {
     id: 'cinema',
     keepAlive: false,
     standalone: true,
@@ -288,6 +296,7 @@ export function isWorkspacePageOpen(page: WorkspacePage, templatesPage: boolean)
     || page.superAgent
     || page.notFound
     || page.motion
+    || Boolean(page.shortDrama)
     || Boolean(page.cinemaLanding)
     || Boolean(page.designScene)
     || Boolean(page.modelOverview)

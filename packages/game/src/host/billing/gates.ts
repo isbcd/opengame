@@ -24,10 +24,27 @@ export function detectMonetizationGateFromError(error: unknown, context: Monetiz
   return { pageName: 'creative_studio', ...gate, ...fields, hookId: context.hookId ?? hooks[gate.kind] };
 }
 
+function inferStudioIdFromReturnTo(returnTo: string): string {
+  const pathname = returnTo.split(/[?#]/, 1)[0]?.toLowerCase() ?? '';
+  if (pathname.startsWith('/design') || pathname.startsWith('/studios/design')) return 'design';
+  if (
+    pathname.startsWith('/motion')
+    || pathname.startsWith('/cinema')
+    || pathname.startsWith('/studios/motion')
+    || pathname.startsWith('/studios/shorts')
+  ) {
+    return 'motion';
+  }
+  if (pathname.startsWith('/agent')) return 'super_agent';
+  if (pathname.startsWith('/game') || pathname.startsWith('/studios/game')) return 'game';
+  return 'super_agent';
+}
+
 function openGate(gate: MonetizationGateRequest) {
   const account = gameAccount();
+  const returnTo = currentReturnToPath();
   const {
-    studioId = 'game',
+    studioId = inferStudioIdFromReturnTo(returnTo),
     modality,
     hookId = hooks[gate.kind],
     entryId = crypto.randomUUID(),
@@ -45,7 +62,6 @@ function openGate(gate: MonetizationGateRequest) {
   const request = { hookId, entryId, attribution };
   const checkout = gateReason === 'insufficient_credits' || gate.reason === 'billing_past_due';
   const failed = account.failureHandler('billing');
-  const returnTo = currentReturnToPath();
   const resume = gate.onRecovered && (() => {
     if (currentReturnToPath() === returnTo) return gate.onRecovered?.();
   });

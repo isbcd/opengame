@@ -1542,5 +1542,6 @@
   "Downloading…": "다운로드 중…",
   "Preview kit": "키트 미리보기",
   "Full kit · {count} items": "전체 키트 · {count}개",
-  "Download ZIP": "ZIP 다운로드"
+  "Download ZIP": "ZIP 다운로드",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} 다운로드됨 ({included}개 포함, {failed}개 실패)"
 }

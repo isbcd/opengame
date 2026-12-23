@@ -1542,5 +1542,6 @@
   "Downloading…": "下载中…",
   "Preview kit": "预览核心产物",
   "Full kit · {count} items": "全套营销产物 · {count} 项",
-  "Download ZIP": "下载 ZIP"
+  "Download ZIP": "下载 ZIP",
+  "Downloaded {name} ({included} included, {failed} failed)": "已下载 {name}（已打包 {included} 项，{failed} 项失败）"
 }

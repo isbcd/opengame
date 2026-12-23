@@ -147,7 +147,9 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "升级 Ultra，解锁更高并发与大额创作额度",
     "Unlock 2K HD images, flagship models & priority queue": "解锁 2K 超清生图、旗舰模型与高速队列",
     "Unlock 4K ultra-HD images & larger quota": "解锁 4K 超清生图与更大额度",
-    "Unlock higher concurrency & heavy-duty quota": "解锁更高并发与大额创作额度"
+    "Unlock higher concurrency & heavy-duty quota": "解锁更高并发与大额创作额度",
+    "Your OpenDesign balance is too low to continue.": "你的 OpenDesign 余额不足，暂时无法继续。",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "当前可用余额不足以继续调用多模态工具。充值后将自动恢复。"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -297,7 +299,9 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Ultra にアップグレードして高並列実行と大容量制作枠を解放",
     "Unlock 2K HD images, flagship models & priority queue": "2K 高解像度生成・主力モデル・高速キューを解放",
     "Unlock 4K ultra-HD images & larger quota": "4K 超高解像度生成と大容量枠を解放",
-    "Unlock higher concurrency & heavy-duty quota": "高並列実行と大容量制作枠を解放"
+    "Unlock higher concurrency & heavy-duty quota": "高並列実行と大容量制作枠を解放",
+    "Your OpenDesign balance is too low to continue.": "OpenDesign の残高が不足しているため続行できません。",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "残高不足のためマルチモーダルツールの呼び出しを続行できません。チャージ後に自動的に再開します。"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -447,7 +451,9 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Ultra로 업그레이드하고 더 높은 동시 실행과 대용량 제작 한도를 해제하세요",
     "Unlock 2K HD images, flagship models & priority queue": "2K 고화질 이미지, 플래그십 모델 및 우선 대기열 해제",
     "Unlock 4K ultra-HD images & larger quota": "4K 초고화질 이미지 및 더 넉넉한 한도 해제",
-    "Unlock higher concurrency & heavy-duty quota": "더 높은 동시 실행 및 대용량 제작 한도 해제"
+    "Unlock higher concurrency & heavy-duty quota": "더 높은 동시 실행 및 대용량 제작 한도 해제",
+    "Your OpenDesign balance is too low to continue.": "OpenDesign 잔액이 부족해 계속할 수 없습니다.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "잔액이 부족하여 멀티모달 도구 호출을 계속할 수 없습니다. 충전 후 자동으로 재개됩니다."
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -597,7 +603,9 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Auf Ultra upgraden für höhere Parallelität und Hochlast-Kontingent",
     "Unlock 2K HD images, flagship models & priority queue": "2K-HD-Bilder, Flaggschiff-Modelle und Prioritäts-Warteschlange freischalten",
     "Unlock 4K ultra-HD images & larger quota": "4K-Ultra-HD-Bilder und größeres Kontingent freischalten",
-    "Unlock higher concurrency & heavy-duty quota": "Höhere Parallelität und Hochlast-Kontingent freischalten"
+    "Unlock higher concurrency & heavy-duty quota": "Höhere Parallelität und Hochlast-Kontingent freischalten",
+    "Your OpenDesign balance is too low to continue.": "Dein OpenDesign-Guthaben reicht zum Fortfahren nicht aus.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Dein verfügbares Guthaben reicht nicht aus, um multimodale Tools weiter aufzurufen. Nach der Aufladung wird automatisch fortgesetzt."
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -747,7 +755,9 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Passez à Ultra pour plus de tâches simultanées et un quota intensif",
     "Unlock 2K HD images, flagship models & priority queue": "Images 2K HD, modèles phares et file prioritaire",
     "Unlock 4K ultra-HD images & larger quota": "Images 4K ultra-HD et quota élargi",
-    "Unlock higher concurrency & heavy-duty quota": "Plus de tâches simultanées et quota intensif"
+    "Unlock higher concurrency & heavy-duty quota": "Plus de tâches simultanées et quota intensif",
+    "Your OpenDesign balance is too low to continue.": "Votre solde OpenDesign est trop bas pour continuer.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Votre solde disponible est insuffisant pour continuer à appeler les outils multimodaux. La reprise sera automatique après recharge."
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -897,7 +907,9 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Перейдите на Ultra: высокая параллельность и максимальная квота",
     "Unlock 2K HD images, flagship models & priority queue": "2K HD-изображения, флагманские модели и приоритетная очередь",
     "Unlock 4K ultra-HD images & larger quota": "4K Ultra-HD изображения и увеличенная квота",
-    "Unlock higher concurrency & heavy-duty quota": "Высокая параллельность и максимальная квота"
+    "Unlock higher concurrency & heavy-duty quota": "Высокая параллельность и максимальная квота",
+    "Your OpenDesign balance is too low to continue.": "Недостаточно средств на балансе OpenDesign для продолжения.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Недостаточно средств для продолжения вызова мультимодальных инструментов. Работа продолжится автоматически после пополнения."
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -1047,7 +1059,9 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Sube a Ultra para mayor concurrencia y cuota de alto volumen",
     "Unlock 2K HD images, flagship models & priority queue": "Desbloquea imágenes 2K HD, modelos insignia y cola prioritaria",
     "Unlock 4K ultra-HD images & larger quota": "Desbloquea imágenes 4K ultra-HD y mayor cuota",
-    "Unlock higher concurrency & heavy-duty quota": "Desbloquea mayor concurrencia y cuota de alto volumen"
+    "Unlock higher concurrency & heavy-duty quota": "Desbloquea mayor concurrencia y cuota de alto volumen",
+    "Your OpenDesign balance is too low to continue.": "Tu saldo de OpenDesign es demasiado bajo para continuar.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Tu saldo disponible no es suficiente para seguir usando herramientas multimodales. Se reanudará automáticamente tras recargar."
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -1197,7 +1211,9 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Faça upgrade para Ultra: maior concorrência e cota de alta capacidade",
     "Unlock 2K HD images, flagship models & priority queue": "Libere imagens 2K HD, modelos flagship e fila prioritária",
     "Unlock 4K ultra-HD images & larger quota": "Libere imagens 4K ultra-HD e cota maior",
-    "Unlock higher concurrency & heavy-duty quota": "Libere maior concorrência e cota de alta capacidade"
+    "Unlock higher concurrency & heavy-duty quota": "Libere maior concorrência e cota de alta capacidade",
+    "Your OpenDesign balance is too low to continue.": "Seu saldo do OpenDesign está muito baixo para continuar.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Seu saldo disponível é insuficiente para continuar chamando ferramentas multimodais. A execução será retomada automaticamente após a recarga."
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -1347,7 +1363,9 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Passa a Ultra per maggiore concorrenza e quota per carichi intensivi",
     "Unlock 2K HD images, flagship models & priority queue": "Sblocca immagini 2K HD, modelli di punta e coda prioritaria",
     "Unlock 4K ultra-HD images & larger quota": "Sblocca immagini 4K ultra-HD e quota più ampia",
-    "Unlock higher concurrency & heavy-duty quota": "Sblocca maggiore concorrenza e quota per carichi intensivi"
+    "Unlock higher concurrency & heavy-duty quota": "Sblocca maggiore concorrenza e quota per carichi intensivi",
+    "Your OpenDesign balance is too low to continue.": "Il tuo saldo OpenDesign è troppo basso per continuare.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Il saldo disponibile non è sufficiente per continuare a usare gli strumenti multimodali. Riprenderà automaticamente dopo la ricarica."
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1497,6 +1515,8 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Daha yüksek eşzamanlılık ve yoğun üretim kotası için Ultra’ya yükselt",
     "Unlock 2K HD images, flagship models & priority queue": "2K HD görseller, amiral gemisi modeller ve öncelikli kuyruk aç",
     "Unlock 4K ultra-HD images & larger quota": "4K ultra-HD görseller ve daha yüksek kota aç",
-    "Unlock higher concurrency & heavy-duty quota": "Daha yüksek eşzamanlılık ve yoğun üretim kotası aç"
+    "Unlock higher concurrency & heavy-duty quota": "Daha yüksek eşzamanlılık ve yoğun üretim kotası aç",
+    "Your OpenDesign balance is too low to continue.": "Devam etmek için OpenDesign bakiyeniz yetersiz.",
+    "Your available balance is too low to continue calling multimodal tools. It will resume automatically after top-up.": "Çok modlu araçları çağırmaya devam etmek için mevcut bakiyeniz yetersiz. Bakiye yükledikten sonra otomatik olarak devam eder."
   }
 }

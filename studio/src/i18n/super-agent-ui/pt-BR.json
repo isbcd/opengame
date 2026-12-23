@@ -1548,5 +1548,6 @@
   "Downloading…": "Baixando…",
   "Preview kit": "Visualizar kit",
   "Full kit · {count} items": "Kit completo · {count} itens",
-  "Download ZIP": "Baixar ZIP"
+  "Download ZIP": "Baixar ZIP",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} baixado ({included} incluídos, {failed} falharam)"
 }
