@@ -1,6 +1,7 @@
 import { chatHeaders, submissionConflict, type ChatSubmission } from '../../../shared/chat-submission';
 import { useI18n } from '../i18n/I18n';
-import { useRef } from 'react';
+import { useCallback, useRef } from 'react';
+import { useToast } from '../hooks/useToast';
 import { MediaNotice, mediaConflict, submitMediaBatch, type PendingBatch } from './mediaBatch';
 import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
 import { assetRequest } from './assetClient';
@@ -14,6 +15,18 @@ export function reportMediaError(report: (message: string, presentation?: 'feedb
   const failure = error as Error & { status: number; code?: string; current?: unknown };
   if (error instanceof MediaNotice || submissionConflict(failure.status, failure)) report(failure.message, 'feedback');
   else report(failure.message);
+}
+
+export function useMediaToast() {
+  const toast = useToast();
+  const conflictToast = useRef<number | undefined>(undefined);
+  const onError = useCallback((message: string, presentation?: 'feedback') => {
+    if (presentation && conflictToast.current !== undefined) toast.dismissToast(conflictToast.current);
+    const id = toast.showToast(message, 'error', presentation);
+    if (presentation) conflictToast.current = id;
+  }, [toast.showToast, toast.dismissToast]);
+  const onInfo = useCallback((message: string) => toast.showToast(message, 'info'), [toast.showToast]);
+  return { ...toast, onError, onInfo };
 }
 
 export function useMediaSubmission() {

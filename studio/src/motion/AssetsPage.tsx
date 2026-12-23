@@ -1,5 +1,5 @@
 import type { ChatSubmission } from '../../../shared/chat-submission';
-import { reportMediaError, useMediaSubmission } from './useMediaSubmission';
+import { reportMediaError, useMediaSubmission, useMediaToast } from './useMediaSubmission';
 import { useHubModelMatch } from './useHubModelMatch';
 import { hasUnseenJobOutput } from './unseenJobOutput';
 import { communityDraftSource } from './seedanceTracking';
@@ -18,7 +18,6 @@ import { resumableJob, type GenerationJob } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { RemixIcon } from '../icons/RemixIcons';
-import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { AssetBrowserContent, useAssetBrowser, AssetPicker, type AssetKind } from './AssetBrowser';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -83,7 +82,8 @@ const LazyStudioCommunityShowcase = lazy(() => Promise.all([
 export type LibraryAssetTab = AssetKind | 'games';
 
 export function AssetsPage({ active, hasProject = false, studio, routeId, routeVersion, onAssetRoute, backLabel, onBackToSource, requestedTab, onOpenBrandKit }: { routeId?: string | null; routeVersion?: string | null; onAssetRoute?: (id: string | null, version: string | null) => void; backLabel?: string; onBackToSource?: () => void; active: boolean; hasProject?: boolean; studio?: StudioCreation; requestedTab?: { kind: LibraryAssetTab; epoch: number } | null; onOpenBrandKit?: (kitId?: string | null) => void }) {
-  const { t } = useI18n(), toast = useToast();
+  const { t } = useI18n(), toast = useMediaToast();
+  const { onError, onInfo } = toast;
   const cloudWeb = useCloudWebMode();
   const knownCloudGuest = useIsKnownCloudGuest();
   const { account } = useAccountSummary({ eager: active && !studio });
@@ -309,13 +309,6 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const [extendingVideoId, setExtendingVideoId] = useState<string | null>(null);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const refresh = useCallback(() => setRevision(v => v + 1), []);
-  const conflictToast = useRef<number | undefined>(undefined);
-  const onError = useCallback((message: string, presentation?: 'feedback') => {
-    if (presentation && conflictToast.current !== undefined) toast.dismissToast(conflictToast.current);
-    const id = toast.showToast(message, 'error', presentation);
-    if (presentation) conflictToast.current = id;
-  }, [toast.showToast, toast.dismissToast]);
-  const onInfo = useCallback((message: string) => toast.showToast(message, 'info'), [toast.showToast]);
   const missingVersion = t('Asset version unavailable');
   const clearPreview = useCallback(() => {
     selectionRequest.current++; assetReadRequest.current++; selectedAsset.current = undefined;
