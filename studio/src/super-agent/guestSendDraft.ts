@@ -6,7 +6,7 @@ import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { motionSkills } from '../motion/skillCatalog';
 import type { ModeComposerOptions } from './ModeComposerControls';
-import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
+import type { MotionGallerySelection, SuperAgentCreationModeId } from './ModeResourceShowcase';
 
 export type GuestSendDraft = {
   text: string;
@@ -14,6 +14,7 @@ export type GuestSendDraft = {
   gameTemplate: GameCard | null;
   attachments?: SuperAgentResourceAttachment[];
   projectStarterId?: string;
+  motionGallery?: MotionGallerySelection;
   modeId?: SuperAgentCreationModeId | null;
   modeOptions?: ModeComposerOptions;
   appliedMoneyDefaultPortrait?: boolean;
@@ -44,7 +45,7 @@ export function useGuestDraftBackup(enabled: boolean, identity: string, draft: G
   }
   function save() {
     cancelPending();
-    if (!draft.text.trim() && !draft.attachments?.length && !draft.gameTemplate && !draft.projectStarterId && !cloneUrl) return;
+    if (!draft.text.trim() && !draft.attachments?.length && !draft.gameTemplate && !draft.projectStarterId && !draft.motionGallery && !cloneUrl) return;
     const cancel = saveGuestSendDraft(draft);
     pending.current = cancel;
     // Two retries can serialize identically within one millisecond.

@@ -74,7 +74,7 @@ const template = (id: string, title: string): GameCard => ({
 function render(
   promptText?: string,
   gameTemplate?: GameCard,
-  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | null },
+  overrides?: { runtimes?: AgentRuntimeInfo[]; selection?: AgentSelection; key?: number; mode?: 'game' | 'image' | 'motion' | null },
 ) {
   const id = seedId++;
   const onSend = vi.fn(async () => true);
@@ -260,6 +260,42 @@ it.each(['first', 'same', 'switch', 'new input'])('waits for this document to ve
     expect(takeGuestSendDraft()).toBeNull();
     expect(onSend).not.toHaveBeenCalled();
   } finally {
+    act(() => { setPrivateSwrIdentity(null); });
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it.each(['first', 'switch'])('restores a Motion gallery selection without text only for the original return (%s)', async scenario => {
+  const assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
+  const motionGallery = { id: 'gallery-project', title: 'Sample launch', posterUrl: '/sample.webp' };
+  const chip = () => container!.querySelector('.om-sa-template-chip')?.textContent;
+  setCachedCloudDisklessMode(true);
+  try {
+    // A cancelled first attempt returns the selection to the guest for a sidebar retry.
+    saveGuestSendDraft({ text: '', modeId: 'motion', motionGallery });
+    const guest = render(undefined, undefined, { mode: 'motion' });
+    await flush();
+    expect(chip()).toContain(motionGallery.title);
+    redirectWithGuestDraft('/auth/login');
+    const raw = readStorage('session', DRAFT_KEY)!;
+    expect(JSON.parse(raw)).toMatchObject({ text: '', modeId: 'motion', motionGallery });
+    expect(guest.onSend).not.toHaveBeenCalled();
+    await act(async () => root!.render(null));
+    if (scenario === 'switch') simulateRemoteScope(window, 'B:workspace');
+    writeStorage('session', DRAFT_KEY, raw);
+    claimGuestSendDraft();
+    cloudState.guest = false;
+    const signedIn = render(undefined, undefined, { mode: 'motion' });
+    await flush();
+    expect(chip()).toBeUndefined();
+    await act(async () => { setPrivateSwrIdentity({ userId: 'C', workspaceId: 'workspace' }); });
+    await flush();
+    if (scenario === 'switch') expect(chip()).toBeUndefined();
+    else expect(chip()).toContain(motionGallery.title);
+    expect(takeGuestSendDraft()).toBeNull();
+    expect(signedIn.onSend).not.toHaveBeenCalled();
+  } finally {
+    assign.mockRestore();
     act(() => { setPrivateSwrIdentity(null); });
     setCachedCloudDisklessMode(null);
   }
@@ -570,6 +606,32 @@ it('discards a redirect draft on a different route', async () => {
   }
 });
 
+
+it.each(['popup', 'redirect'])('keeps the Motion prompt after %s sign-in and waits for another Send', async flow => {
+  const requests: EntitlementModalRequest[] = [];
+  const unsubscribe = subscribeEntitlementModal(request => requests.push(request));
+  try {
+    const prompt = '让耳机缓缓旋转，柔光扫过金属外壳。';
+    const guest = render(prompt, undefined, { mode: 'motion', key: 1 });
+    await flush();
+    await act(async () => { sendButton()!.click(); });
+    expect(guest.onSend).not.toHaveBeenCalled();
+    expect(requests[0]).toMatchObject({ mode: 'guest', preferPopup: true });
+    if (flow === 'redirect') {
+      requests[0].onBeforeAuthRedirect?.();
+      expect(JSON.parse(readStorage('session', DRAFT_KEY)!)).toMatchObject({ text: prompt, modeId: 'motion' });
+    }
+
+    cloudState.guest = false;
+    const signedIn = render(undefined, undefined, { mode: 'motion', key: flow === 'redirect' ? 2 : 1 });
+    await flush();
+    expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe(prompt);
+    expect(readStorage('session', DRAFT_KEY)).toBeNull();
+    expect(signedIn.onSend).not.toHaveBeenCalled();
+  } finally {
+    unsubscribe();
+  }
+});
 
 it('opens media sign-in in place and preserves the template model if sign-in redirects', async () => {
   const modalRequests: EntitlementModalRequest[] = [];
