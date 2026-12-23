@@ -224,9 +224,29 @@ export function createCloudChannelBridgeMethods(deps: {
       if (input.chatId) {
         try {
           return await manager.start(input.chatId, turnInput, runtime);
-        } catch {
-          // fail-open: when a referenced chat was deleted or became non-resumable, start a fresh conversation.
-          return manager.createAndStart({ title: input.title }, turnInput, runtime);
+        } catch (error) {
+          // A running chat cannot accept a second start. Preserve its identity and
+          // let the caller report the active task instead of splitting the thread.
+          try {
+            const existing = await manager.get(input.chatId);
+            if (existing.state === 'running' || existing.state === 'waiting') return existing;
+          } catch {
+            // fail-open: an absent chat is the only case where creation is safe.
+            // The referenced chat is gone or inaccessible. Creation is safe only
+            // after this read confirms it cannot be recovered.
+          }
+          if (error instanceof CloudError && error.code === 'SESSION_NOT_FOUND') {
+            return manager.createAndStart({ title: input.title }, turnInput, runtime);
+          }
+          // Legacy managers expose absence as an untyped error. The successful
+          // get above handled active chats, so retain the historical recovery for
+          // genuinely missing chats while never replacing an active one.
+          try {
+            await manager.get(input.chatId);
+          } catch {
+            return manager.createAndStart({ title: input.title }, turnInput, runtime);
+          }
+          throw error;
         }
       }
       return manager.createAndStart({ title: input.title }, turnInput, runtime);
