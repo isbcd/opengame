@@ -2,7 +2,7 @@ import { motionApi } from '../useWorkspace';
 import { readV2ShareReferral } from '../trackingV2';
 import type { GameBrief, GameCreated, GameRemixOptions, GameTrailer } from '../../../../shared/game-contract';
 import { chatHeaders, type ChatSubmission } from '../../../../shared/chat-submission';
-export { useStudioSubmission as useGameSubmission } from '../useStudioSubmission';
+export { useStudioSubmission as useGameSubmission } from '../../hooks/useStudioSubmission';
 
 export async function gameCreateKey(submission: ChatSubmission | undefined, input: unknown) {
   const owner = submission?.initial ? await submission.initial : submission?.binding.owner;

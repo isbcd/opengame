@@ -1,5 +1,5 @@
 import type { ChatSubmission } from '../../../../shared/chat-submission';
-import { useStudioSubmission } from '../useStudioSubmission';
+import { useStudioSubmission } from '../../hooks/useStudioSubmission';
 import { AcceptedChatOutsideScope } from '../../utils/chatResponseScope';
 import { Button } from 'open-design-ui/button';
 import type { GenerationJob, Modality } from '../../../../shared/gateway';

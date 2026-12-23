@@ -5,7 +5,7 @@ import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/cha
 import { assetRequest } from './assetClient';
 import type { GenerationJob } from './gatewayClient';
 import { getPrivateCacheEpoch } from './swrCache';
-import { useStudioSubmission } from './useStudioSubmission';
+import { useStudioSubmission } from '../hooks/useStudioSubmission';
 
 // Only localized owner conflicts can bypass the generic diagnostic filter.
 export function reportMediaError(report: (message: string, presentation?: 'feedback') => void, error: unknown) {
