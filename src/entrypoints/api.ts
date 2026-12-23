@@ -364,6 +364,7 @@ import {
 } from '../infra/node-lens.ts';
 import { registerGameRequestContextBridge } from '../../gateway/cloud/shelf/request-context.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp, type RateLimitConsumer } from '../infra/request-rate-limit.ts';
+import { createTrackingBotPolicy } from '../tracking-bot-policy.ts';
 import { cspReportRoutes, STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
 import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
 import { amrSessionSyncFrameOrigin } from '../auth/amr-session-sync.ts';
@@ -4432,6 +4433,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       globalLimit: TRACKING_GLOBAL_LIMIT_PER_MIN,
     });
 
+  const inspectTrackingBots = createTrackingBotPolicy(config, deps.rateLimiter);
   app.get('/motion-api/tracking', (c) => {
     return c.json(cloudTracking.browserConfig());
   });
@@ -4535,6 +4537,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       'x-region-code': c.req.header('x-region-code'),
     };
     const forwardedHost = c.req.header('x-forwarded-host')?.split(',')[0]?.trim();
+    const doNotTrack = c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1';
     const acceptedCount = cloudTracking.acceptBrowserBatch(body, {
       accountId: optionalAuth ? (optionalAuth.appUserId ?? optionalAuth.userId) : null,
       externalWorkspaceId: optionalAuth?.externalWorkspaceId ?? null,
@@ -4547,7 +4550,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       headers: geoHeaders,
       traceId: c.req.header(V2_HEADER_NAMES.traceId) ?? c.req.header('x-request-id') ?? null,
       surface: 'cloud_web',
-      doNotTrack: c.req.header('dnt') === '1' || c.req.header('sec-gpc') === '1',
+      doNotTrack,
+      botSignals: doNotTrack ? undefined : await inspectTrackingBots(c.req.raw.headers, () => c.req.text()),
     });
     return c.json({ ok: true, accepted: acceptedCount > 0, acceptedCount }, 202);
   });

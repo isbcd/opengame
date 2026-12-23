@@ -13,6 +13,7 @@ import {
   type BrowserTrackingRuntimeConfig,
 } from '../shared/tracking-runtime-config.ts';
 import { stripServerOwnedClientFields, v2AttributionContext } from './tracking-client-fields.ts';
+import { botEntry, type BotEntry, type TrackingBotSignals } from './tracking-bot-policy.ts';
 import { APP_COMMIT as BUILD_APP_COMMIT } from '../shared/build-info.ts';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import {
@@ -144,6 +145,7 @@ export interface BrowserBatchContext {
   readonly email?: string | null;
   readonly deviceId?: string | null;
   readonly userAgent?: string | null;
+  readonly botSignals?: TrackingBotSignals;
   readonly origin?: string | null;
   readonly host?: string | null;
   readonly headers?: Record<string, string | string[] | undefined>;
@@ -778,6 +780,8 @@ export function createCloudTracking(
 
       const now = new Date();
       const uaInfo = parseClientUserAgent(context.userAgent);
+      const isBot = uaInfo.isBot || context.botSignals?.edgeBot === true;
+      let entry: BotEntry | null = null;
       const geo = context.headers ? extractCoarseGeoFromHeaders(context.headers) : { country: null, region: null };
       const accountId = sanitizeV2EntityId(context.accountId) ?? null;
       const workspaceId = accountId ? (sanitizeV2EntityId(context.externalWorkspaceId) ?? null) : null;
@@ -934,7 +938,7 @@ export function createCloudTracking(
             deviceId,
             email: context.email ?? null,
           }),
-          is_bot: uaInfo.isBot,
+          is_bot: isBot,
           ...v2AttributionContext(eventName, item.studio, item.work_type, privateProps),
           device_id: deviceId,
           visit_id: visitId,
@@ -959,9 +963,13 @@ export function createCloudTracking(
 
         if (enqueueValidated(record)) {
           accepted += 1;
+          if (context.botSignals?.sample && eventName === 'page_viewed') {
+            entry ??= botEntry(privateProps.page, privateProps.scene);
+          }
         }
       }
 
+      if (accepted && (entry || isBot)) void context.botSignals?.sample?.(entry, uaInfo.botMatch);
       return accepted;
     },
 
