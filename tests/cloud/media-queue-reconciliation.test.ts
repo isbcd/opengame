@@ -291,6 +291,7 @@ test('media dispatch after Redis promotion', { skip: !process.argv.includes('--d
         assert.equal((await scan(queues)).requeued, 1);
         assert.ok(await queue.getJob(good));
         assert.equal((await scan(peer)).unreadable, 1);
+        assert.equal((await scan(queues)).present, 1);
         assert.equal(await replica.get(queue.toKey(bad)), 'invalid hash value');
         assert.deepEqual(await snapshot(), before);
         await pool.query("update jobs set state='cancelled' where workspace_id in ($1,$2)", [first, second]);
