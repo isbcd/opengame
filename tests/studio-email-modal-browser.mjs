@@ -83,7 +83,7 @@ const { outputFiles } = await build({
   }],
 });
 
-async function run(browser, scenario, mobile) {
+async function run(browser, scenario, mobile, t) {
   const context = await browser.newContext({ hasTouch: mobile, isMobile: mobile && browser.browserType() !== firefox, viewport: mobile ? { width: 390, height: 844 } : { width: 820, height: 900 } });
   await context.addInitScript({ content: storage.outputFiles[0].text + '\nglobalThis.storageProbe = probe;' });
   await context.addInitScript(({ pattern, api }) => {
@@ -109,6 +109,7 @@ async function run(browser, scenario, mobile) {
   }, { pattern: privateValues.source, api });
   const interaction = {
     favorite: { action: 'game_favorite', favoriteValue: true },
+    'lost-password': { action: 'game_favorite', favoriteValue: true },
     'favorite-miss': { action: 'game_favorite', favoriteValue: true },
     like: { action: 'game_reaction', reactionValue: 1 },
     dislike: { action: 'game_reaction', reactionValue: -1 },
@@ -142,7 +143,6 @@ async function run(browser, scenario, mobile) {
         params.get('work_type') !== 'game' || params.get('hook_id') !== 'header_signin') errors.push('Missing sign-in attribution');
   }
   const uncertain = unknownResults.includes(scenario);
-  const sendStarted = Promise.withResolvers();
   let providerLoads = 0, exchanges = 0, applied = false;
   let session = ['lost-none', 'lost-complete'].includes(scenario) ? null : {
     appUserId: 'account-id', email: scenario === 'lost-mismatch' ? 'other@example.test' : email, sessionId: 'existing',
@@ -183,7 +183,7 @@ async function run(browser, scenario, mobile) {
           const landing = '/studio/auth/silent-complete' + (['silent-miss', 'favorite-miss'].includes(scenario) ? '?od_sso=miss' : '');
           return html(`<script>history.replaceState(null, '', ${JSON.stringify(landing)})</script>`);
         }
-        if (!disabled && url.searchParams.get('prompt') !== 'login') errors.push('Expected interactive recovery');
+        if (!disabled && scenario !== 'providers-hosted' && url.searchParams.get('prompt') !== 'login') errors.push('Expected interactive recovery');
         checkAttribution(url.searchParams);
         redirects++;
         return html('Hosted login');
@@ -228,7 +228,7 @@ async function run(browser, scenario, mobile) {
       const json = (data, status = 200) => route.fulfill({ headers, json: data, status });
       if (endpoint === 'v1/auth/providers') {
         providerLoads++;
-        if ((scenario === 'providers-offline' && providerLoads === 1) ||
+        if ((['providers-offline', 'providers-hosted'].includes(scenario) && providerLoads === 1) ||
             (scenario === 'providers-restart' && providerLoads === 2)) return route.abort('internetdisconnected');
         return json({ apiUrl: 'https://other.example.test', providers: scenario === 'email-only' ? ['email'] : ['email', 'google'], turnstile: { enabled: true, siteKey: 'test' } });
       }
@@ -265,7 +265,6 @@ async function run(browser, scenario, mobile) {
           if (scenario === 'lost-start' && !starts) { starts++; return route.abort(); }
           if (++starts > 1 && scenario === 'register' && body.flowId !== flowId) errors.push('Wrong resend');
           if (scenario === 'pending-send' && starts === 1) {
-            sendStarted.resolve();
             await new Promise(resolve => { release = resolve; });
           }
           return json(register ? { kind, stage: 'verify', email, flowId } : { kind: 'password' });
@@ -307,6 +306,17 @@ async function run(browser, scenario, mobile) {
       assert.deepEqual(await page.evaluate(() => window.violations), []);
     }
     await page.goto(studio + '/studio/agent');
+    if (scenario === 'providers-hosted') {
+      await page.getByRole('alert').waitFor();
+      assert.equal(redirects, 0);
+      await page.getByRole('button', { name: 'Go to sign-in page' }).click();
+      await page.waitForURL('**/auth/login?*');
+      assert.equal(redirects, 1);
+      assert.equal(providerLoads, 1);
+      assert.equal(posts.length, 0);
+      assert.deepEqual(errors, []);
+      return;
+    }
     if (!disabled) {
       const submit = page.locator('button[type=submit]');
       const password = page.locator('input[type=password]');
@@ -378,7 +388,7 @@ async function run(browser, scenario, mobile) {
       if (expires) {
         const otp = protectedDialog.locator('[autocomplete=one-time-code]');
         if (scenario === 'pending-send') {
-          await sendStarted.promise;
+          await t.waitFor(() => typeof release === 'function', { timeout: 12_000 });
           assert.equal(starts, 1);
           await page.clock.fastForward(4000);
         } else {
@@ -547,9 +557,9 @@ for (const engine of [chromium, firefox, webkit]) {
   test(engine.name(), async t => {
     const browser = await engine.launch();
     try {
-      for (const scenario of [...recoveryCases, 'beacon', 'password', 'home-brief', 'start-failed', 'email-only', 'dnt', 'favorite', 'favorite-miss', 'like', 'dislike', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
+      for (const scenario of [...recoveryCases, 'providers-hosted', 'beacon', 'password', 'home-brief', 'start-failed', 'email-only', 'dnt', 'favorite', 'favorite-miss', 'like', 'dislike', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
         'unavailable', 'silent-miss', 'wrong-email', 'mismatch', 'changed', 'redirect-password', 'redirect-code', ...Object.keys(badOrigins)]) {
-        await t.test(scenario, () => run(browser, scenario, ['register', 'wrong', 'limited'].includes(scenario)));
+        await t.test(scenario, child => run(browser, scenario, ['register', 'wrong', 'limited'].includes(scenario), child));
       }
     } finally {
       await browser.close();
