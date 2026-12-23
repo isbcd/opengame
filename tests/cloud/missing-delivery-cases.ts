@@ -253,8 +253,20 @@ export async function testMissingDeliveries(t: TestContext, handle: DbHandle, au
       const delayed = await scan(5);
       assert.equal(delayed.present, 1);
       assert.equal(delayed.missingIngest, 3);
+      await retry.remove();
+      assert.equal((await scan(6)).missingIngest, 3, 'a present retry resets confirmation');
+      assert.equal((await scan(7)).missingIngest, 4);
       assert.deepEqual(await Promise.all(ids.map(read)), before);
     } finally { await worker.close(); }
+
+    await pool.query(`insert into jobs(id,workspace_id,kind,state,stage,updated_at)
+      select id,$1,'media_ingest','queued','freeze_frame',now()-interval '11 minutes' from unnest($2::uuid[]) as id`,
+      [workspaceId, Array.from({ length: 47 }, () => randomUUID())]);
+    assert.equal((await scan(10)).missingIngest, 0);
+    assert.equal((await scan(11, peer)).missingIngest, 50);
+    assert.equal((await scan(12)).missingIngest, 0);
+    assert.equal((await scan(13, peer)).missingIngest, 1);
+    assert.equal(warnings.length, 4, 'shared cooldown applies to the next page and other workers');
   });
 
   await t.test('one bad hash cannot block later exports and uncertain Redis reads defer failure', async () => {
