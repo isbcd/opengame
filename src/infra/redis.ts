@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Redis, type RedisOptions } from 'ioredis';
-import { closeBusConnection, monitorPublisher } from './redis-publisher.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { RenderWorkerHealth } from '../contracts/events.ts';
 import { observeDependencyOp } from '../observability/metrics.ts';
 import { isSha256Hex, isUuid } from '../../shared/project-validation.ts';
+import { closeBusConnection, monitorPublisher } from './redis-publisher.ts';
 
 export const MAX_HOT_TEXT_CACHE_BYTES = 2 * 1024 * 1024;
 export const RENDER_WORKER_HEALTH_KEY = 'om:workers:render:health';
