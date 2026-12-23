@@ -4,6 +4,8 @@ import type { DbExecutor } from '../db/client.ts';
 import { queuedDeliveryWhere, renewDeliveryClaim, type RecoverableDelivery } from '../db/queued-delivery.ts';
 import { asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
+import { deterministicUuid } from '../services/shelf-asset-store.ts';
+import { uploadStagingKey } from '../infra/storage.ts';
 import { jobChannel } from '../infra/redis.ts';
 import type { MediaIngestDeps } from './media-ingest.ts';
 
@@ -26,7 +28,45 @@ export async function claimIngest(
 
 export function ownsIngest(job: Identity, token: string) {
   return and(eq(jobs.id, job.jobId), eq(jobs.workspaceId, job.workspaceId),
-    eq(jobs.claimToken, token), eq(jobs.state, 'running'), isNull(jobs.deletedAt));
+    eq(jobs.claimToken, token), eq(jobs.state, 'running'), isNull(jobs.deletedAt), isNull(jobs.terminalAt));
+}
+
+// Refresh before staging. In a transaction this also holds the row through publication,
+// so cancellation and the stale-claim sweep cannot pass the final ownership check.
+export async function checkIngestClaim(db: DbExecutor, job: Identity, token: string) {
+  const [owner] = await db.update(jobs).set(asUpdate(jobs, { updatedAt: new Date() }))
+    .where(ownsIngest(job, token)).returning({ id: jobs.id });
+  if (!owner) throw new Error('COMMAND_CANCELLED');
+}
+
+// Keep slow uploads outside the transaction. Only the short server-side copy publishes
+// a shared key. Stores without copy support publish from the claim's local buffer.
+export async function stageIngestObject(
+  deps: MediaIngestDeps, job: Identity, token: string,
+  body: Buffer | (() => import('node:stream').Readable), mime: string, bytes: number,
+) {
+  const { storage } = deps;
+  await checkIngestClaim(deps.db, job, token);
+  const key = uploadStagingKey(job.workspaceId, deterministicUuid(`ingest:${token}`));
+  const content = () => typeof body === 'function' ? body() : body;
+  const cleanup = async () => {
+    if (storage.copyObject) await storage.deleteObject(key).catch(() =>
+      deps.logger.warn('Could not remove ingest staging object', { jobId: job.jobId }));
+  };
+  if (storage.copyObject) {
+    try {
+      await storage.putObject(key, content(), mime, bytes);
+    } catch (error) {
+      await cleanup();
+      throw error;
+    }
+  }
+  return {
+    cleanup,
+    publish: (target: string) => storage.copyObject
+      ? storage.copyObject(key, target, mime)
+      : storage.putObject(target, content(), mime, bytes),
+  };
 }
 
 export async function completeIngest(db: DbExecutor, job: Identity, token: string, resultJson: Record<string, unknown>) {

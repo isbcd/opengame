@@ -290,6 +290,62 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       assert.equal((await read(id)).result_json.projectPath, 'assets/import.png');
     });
 
+    await t.test('losing a claim during staging publishes no library version or shared object', async () => {
+      const expire = async (id: string) => {
+        await pool.query("update jobs set updated_at=now()-interval '11 minutes' where id=$1", [id]);
+        assert.equal((await sweep()).failed, 1);
+        assert.equal((await read(id)).state, 'failed');
+      };
+      for (const name of ['upload_commit', 'url_fetch'] as const) {
+        const ticket = await assets.createUploadTicket(auth, {
+          purpose: 'library_asset', filename: 'staged.png', mimeType: 'image/png', sizeBytes: png.length,
+        });
+        await storage.putObject(ticket.s3StagingKey, png, 'image/png');
+        const { jobId } = name === 'upload_commit'
+          ? await assets.confirmUploadTicket(auth, ticket.uploadId, { expectedSha256: hash })
+          : await assets.importFromPublicUrl(auth, {
+            url: 'https://example.org/staged.png', name: 'staged.png', requestId: randomUUID(),
+          });
+        assert.ok(jobId);
+        const job = await fixture.old.mediaIngest.getJob(jobId);
+        assert.ok(job);
+        const shelf = new FakeLibraryFileStore();
+        shelf.seed('other', 'preserved', png);
+        const put = shelf.put.bind(shelf);
+        shelf.put = async input => {
+          const location = await put(input);
+          await expire(jobId);
+          return location;
+        };
+        await assert.rejects(processMediaIngestJob({ ...ingest, library: shelf }, name, job.data), /COMMAND_CANCELLED/);
+        assert.equal(shelf.files.size, 1);
+        assert.ok(shelf.files.has('other:preserved'));
+        assert.equal((await pool.query('select 1 from asset_versions where job_id=$1', [jobId])).rowCount, 0);
+        assert.equal((await read(jobId)).state, 'failed');
+      }
+      for (const name of ['loudness_normalize', 'freeze_frame', 'url_fetch'] as const) {
+        const source = { sha256: revision, blobScope: 'workspace' as const, timestampSec: 1, targetLufs: -16,
+          targetPath: 'assets/late.png', name: 'late.png', url: 'https://example.org/late.png' };
+        const id = await insert(name === 'url_fetch' ? 'queued' : name,
+          name === 'url_fetch' ? { ...source, kind: 'url' } : source, projectId);
+        const store = new InMemoryStorage();
+        await store.putObject(workspaceBlobKey(workspaceId, revision), html, 'text/html');
+        const before = new Map(store.objects);
+        const put = store.putObject.bind(store);
+        store.putObject = async (...args) => {
+          assert.match(args[0], /\/uploads\//);
+          await put(...args);
+          await expire(id);
+        };
+        store.copyObject = async () => assert.fail('lost owner published a shared file');
+        await assert.rejects(processMediaIngestJob({ ...ingest, storage: store }, name, {
+          ...source, jobId: id, workspaceId, projectId, targetProjectId: projectId, requestId: randomUUID(),
+        }), /COMMAND_CANCELLED/);
+        assert.deepEqual(store.objects, before);
+        assert.equal((await read(id)).state, 'failed');
+      }
+    });
+
     await t.test('a retryable Studio failure releases the claim and only the last failure publishes a terminal result', async () => {
       const id = await insert('loudness_normalize', { targetLufs: -16, blobScope: 'workspace', sha256: revision,
         targetPath: 'assets/quiet.wav' }, projectId);

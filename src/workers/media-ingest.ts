@@ -112,7 +112,7 @@ import {
 } from '../services/shelf-asset-store.ts';
 import { runMediaDecoder } from './media-decoder.ts';
 import { isInvalidMedia, isLibraryLimit, isPermanentArchiveFailure, rejectInvalidMedia, TerminalMediaJobError } from './media-job-failure.ts';
-import { claimIngest, completeIngest, failStudioIngest } from './media-ingest-claim.ts';
+import { checkIngestClaim, claimIngest, completeIngest, failStudioIngest, stageIngestObject } from './media-ingest-claim.ts';
 import { failMediaImport, isTransientStatus } from './media-import-failure.ts';
 export { TerminalMediaImportError } from './media-import-failure.ts';
 export const DEFAULT_MAX_REDIRECTS = 3;
@@ -926,7 +926,6 @@ async function sleepMs(ms: number): Promise<void> {
   });
 }
 async function retryOnBlobGcConflict<T>(
-  reuploadBlobs: () => Promise<void>,
   runTx: () => Promise<T>,
 ): Promise<T> {
   for (let attempt = 0; ; attempt += 1) {
@@ -935,7 +934,6 @@ async function retryOnBlobGcConflict<T>(
     } catch (error) {
       if (isCloudError(error) && error.code === 'BLOB_GC_IN_PROGRESS' && attempt < BLOB_GC_RETRY_MAX) {
         await sleepMs(BLOB_GC_RETRY_DELAY_MS * (attempt + 1));
-        await reuploadBlobs();
         continue;
       }
       throw error;
@@ -1185,6 +1183,7 @@ async function promoteFileToLibraryOrProject(
     blobMetadata = toBlobMetadata(probed, normalized.normalized ? { sdrNormalized: true } : {});
   }
 
+  if (params.claimToken) await checkIngestClaim(deps.db, params, params.claimToken);
   if (params.purpose === 'project_asset' && params.uploadId) {
     const refreshed = modality === 'font'
       ? (await settleLibraryCopyReservationLocked(deps.db, params.workspaceId, params.uploadId), true)
@@ -1202,36 +1201,15 @@ async function promoteFileToLibraryOrProject(
     licenseBlobKey = workspaceBlobKey(params.workspaceId, licenseSha256);
   }
 
-  // INVARIANT: Upload bytes to S3 CAS BEFORE opening PG transaction!
-  // Prefer zero-copy S3 server-side CopyObject from staging or streaming upload to avoid buffering large videos in RAM.
-  const uploadCasBlobs = async () => {
-    if (!fileWasModified && params.sourceStagingKey && deps.storage.copyObject) {
-      const existing = await deps.storage.headObject(blobKey);
-      if (!existing) {
-        await deps.storage.copyObject(params.sourceStagingKey, blobKey, mimeType);
-      }
-    } else if (deps.storage.putBlobIfAbsentStream) {
-      await deps.storage.putBlobIfAbsentStream(
-        blobKey,
-        () => createReadStream(params.filePath),
-        sizeBytes,
-        mimeType,
-      );
-    } else {
-      const bytes = await readFile(params.filePath);
-      await deps.storage.putBlobIfAbsent(blobKey, bytes, mimeType);
-    }
-    if (licenseBlobKey && params.licenseBuffer) {
-      await deps.storage.putBlobIfAbsent(licenseBlobKey, params.licenseBuffer, 'text/plain; charset=utf-8');
-    }
-  };
-  // Library files live in the workspace's Shelf library project (OPEND-6234); project files stay in the S3 CAS.
-  // The asset and version IDs are fixed before the write so a retried job writes the same Shelf file once.
+  // The Shelf path is private to one attempt until the transaction publishes the version.
+  // Abandoned attempts can remove their own path without touching a newer result.
   const toLibrary = params.purpose === 'library_asset';
   let libraryLocation: LibraryFileLocation | undefined;
   const libraryIdSeed = params.libraryIdSeed ?? params.jobId;
   const libraryAssetId = toLibrary ? params.targetAssetId ?? deterministicUuid(`${libraryIdSeed}:asset`) : undefined;
-  const libraryVersionId = toLibrary ? deterministicUuid(`${libraryIdSeed}:version`) : undefined;
+  const versionSeed = params.claimToken ?? libraryIdSeed;
+  const libraryVersionId = toLibrary ? deterministicUuid(`${versionSeed}:version`) : undefined;
+  let staged: Awaited<ReturnType<typeof stageIngestObject>> | undefined;
   if (toLibrary) {
     if (!probed) {
       throw new CloudError('INVALID_ARGUMENT', 'Library assets must be image, video, or audio media', {
@@ -1252,6 +1230,7 @@ async function promoteFileToLibraryOrProject(
       );
       if (!allowed) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota is full', { status: 413 });
     }
+    if (params.claimToken) await checkIngestClaim(deps.db, params, params.claimToken);
     libraryLocation = await commitLocalFileToLibrary({
       library,
       workspaceId: params.workspaceId,
@@ -1263,8 +1242,8 @@ async function promoteFileToLibraryOrProject(
       sizeBytes,
       contentType: mimeType,
     });
-  } else {
-    await uploadCasBlobs();
+  } else if (params.claimToken && (!params.sourceStagingKey || fileWasModified) && deps.storage.copyObject) {
+    staged = await stageIngestObject(deps, params, params.claimToken, () => createReadStream(params.filePath), mimeType, sizeBytes);
   }
 
   const requestHash = createHash('sha256')
@@ -1279,8 +1258,23 @@ async function promoteFileToLibraryOrProject(
     )
     .digest('hex');
 
-  const committed = await retryOnBlobGcConflict(toLibrary ? async () => {} : uploadCasBlobs, () =>
+  const committed = await retryOnBlobGcConflict(() =>
     deps.db.transaction(async (tx) => {
+      if (params.claimToken) await checkIngestClaim(tx, params, params.claimToken);
+      if (!toLibrary) {
+        if (deps.storage.copyObject && !(await deps.storage.headObject(blobKey))) {
+          if (staged) await staged.publish(blobKey);
+          else if (params.sourceStagingKey) await deps.storage.copyObject(params.sourceStagingKey, blobKey, mimeType);
+          else throw new Error('Missing staged project file');
+        } else if (!deps.storage.copyObject) {
+          if (deps.storage.putBlobIfAbsentStream) {
+            await deps.storage.putBlobIfAbsentStream(blobKey, () => createReadStream(params.filePath), sizeBytes, mimeType);
+          } else await deps.storage.putBlobIfAbsent(blobKey, await readFile(params.filePath), mimeType, '*');
+        }
+        if (licenseBlobKey && params.licenseBuffer) {
+          await deps.storage.putBlobIfAbsent(licenseBlobKey, params.licenseBuffer, 'text/plain; charset=utf-8', '*');
+        }
+      }
       const deltas: BlobRefDelta[] = [
         {
           sha256,
@@ -1733,9 +1727,9 @@ async function promoteFileToLibraryOrProject(
         resultPayload,
       };
     }),
-  ).catch(async (error: unknown) => {
-    // fail-open: remove a partially written Shelf object before propagating the database error.
-    if (toLibrary && libraryLocation && libraryVersionId && isCloudError(error) && error.code === 'LIBRARY_QUOTA_EXCEEDED') {
+  ).finally(staged?.cleanup).catch(async (error: unknown) => {
+    const lost = params.claimToken && error instanceof Error && error.message === 'COMMAND_CANCELLED';
+    if (libraryLocation && libraryVersionId && (lost || (isCloudError(error) && error.code === 'LIBRARY_QUOTA_EXCEEDED'))) {
       await requireLibrary(deps).remove(params.workspaceId, libraryLocation, libraryVersionId).catch(() => { /* fail-open: Shelf cleanup is best effort. */ });
     }
     throw error;
@@ -2876,15 +2870,17 @@ export async function handleLoudnessNormalizeJob(
       limitedBy: plan.limitedBy,
     };
     const jsonBuf = Buffer.from(JSON.stringify(summaryPayload), 'utf8');
-    await deps.storage.putObject(derivedKey, jsonBuf, 'application/json', jsonBuf.byteLength);
-
-    if (payload.blobScope === 'workspace') {
-      await updateWorkspaceBlobMetadata(deps.db, payload.workspaceId, payload.sha256, {
-        loudnessLufs: measured.integratedLufs,
-      });
-    }
-
-    await completeIngest(deps.db, payload, claimToken, summaryPayload);
+    const staged = await stageIngestObject(deps, payload, claimToken, jsonBuf, 'application/json', jsonBuf.byteLength);
+    await deps.db.transaction(async (tx) => {
+      await checkIngestClaim(tx, payload, claimToken);
+      await staged.publish(derivedKey);
+      if (payload.blobScope === 'workspace') {
+        await updateWorkspaceBlobMetadata(tx, payload.workspaceId, payload.sha256, {
+          loudnessLufs: measured.integratedLufs,
+        });
+      }
+      await completeIngest(tx, payload, claimToken, summaryPayload);
+    }).finally(staged.cleanup);
 
     await deps.eventBus
       .publish(jobChannel(payload.jobId), {
@@ -2965,14 +2961,7 @@ export async function handleFreezeFrameJob(
     const derivedKey = derivedAssetKey(payload.workspaceId, payload.sha256, derivedName);
     const metadata = toBlobMetadata(probed, normalized.normalized ? { sdrNormalized: true } : {});
 
-    // Upload bytes to S3 BEFORE opening PG transaction.
-    const uploadBlobs = async () => {
-      await Promise.all([
-        deps.storage.putBlobIfAbsent(blobKey, pngBytes, 'image/png'),
-        deps.storage.putObject(derivedKey, pngBytes, 'image/png', pngBytes.byteLength),
-      ]);
-    };
-    await uploadBlobs();
+    const staged = await stageIngestObject(deps, payload, claimToken, pngBytes, 'image/png', pngBytes.byteLength);
 
     const resultPayload = {
       path: safeTargetPath,
@@ -2983,8 +2972,11 @@ export async function handleFreezeFrameJob(
       derivedKey,
     };
 
-    await retryOnBlobGcConflict(uploadBlobs, () =>
+    await retryOnBlobGcConflict(() =>
       deps.db.transaction(async (tx) => {
+        await checkIngestClaim(tx, payload, claimToken);
+        await deps.storage.putBlobIfAbsent(blobKey, pngBytes, 'image/png', '*');
+        await staged.publish(derivedKey);
         // Lock parent project row FOR UPDATE before reading existing project_files to prevent
         // concurrent overwrite refcount double-decrements.
         const lockedProject = await tx
@@ -3057,7 +3049,7 @@ export async function handleFreezeFrameJob(
 
         await completeIngest(tx, payload, claimToken, resultPayload);
       }),
-    );
+    ).finally(staged.cleanup);
 
     await Promise.allSettled([
       deps.eventBus.publish(jobChannel(payload.jobId), {
