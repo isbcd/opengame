@@ -1,6 +1,5 @@
-import { useDrawingSubmission } from '../motion/game/useDrawingSubmission';
+import { drawingConflict, useDrawingSubmission } from '../motion/game/useDrawingSubmission';
 import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
-import { chatConflict } from '../utils/chatConflict';
 // The hero row of the remix panel: the look's own hero, two ready-made ones, an upload, and "draw one
 // with AI". Ready-made and uploaded heroes swap in at once without an account. Drawing uses the account's
 // image models (motion/game/heroDrawing.ts) and the same account rules as media generation: when sign-in
@@ -178,10 +177,14 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
     } catch (error) {
       if (stale()) return;
       if (error instanceof AcceptedChatOutsideScope) { recovery.current = null; return; }
-      if (current() && error instanceof HeroDrawError && (error.saved || error.unsavedJobId || error.runningJobId)) {
-        recovery.current = { prompt: sentence, error };
+      if (current() && error instanceof HeroDrawError) {
+        const prior = recovery.current?.error;
+        if (prior?.runningJobId && error.retrySafe) recovery.current = null;
+        else if (error.saved || error.unsavedJobId || (error.runningJobId && !prior?.unsavedJobId)) {
+          recovery.current = { prompt: sentence, error };
+        }
       }
-      const conflict = chatConflict(error, t, submission);
+      const conflict = drawingConflict(error, t, submission, Boolean(recovery.current));
       if (conflict) { showFailure({ message: conflict }); return; }
       if (!current()) return;
       const reason = error instanceof HeroDrawError ? error.reason : 'failed';

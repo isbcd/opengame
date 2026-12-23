@@ -115,24 +115,70 @@ for (const kind of ['hero', 'theme']) {
     }
   });
 
-  it.each(['retry_save', 'read'])(kind + ' pins %s recovery through a server-side account conflict', async action => {
+  it.each([
+    { outcome: 'confirmed failure', flags: { remoteTerminal: true, retryable: true, savePending: false }, next: 'generate' },
+    { outcome: 'unknown result', flags: { retryable: true }, next: 'status' },
+    { outcome: 'missing retry permission', flags: { remoteTerminal: true }, next: 'status' },
+    { outcome: 'unsaved picture', flags: { remoteTerminal: true, retryable: true, savePending: true }, next: 'retry_save' },
+    { outcome: 'produced picture', flags: { remoteTerminal: true, retryable: true, assets: [{ id: 'image' }] }, next: 'status' },
+    { outcome: 'saved picture', flags: { remoteTerminal: true, retryable: true, libraryAssets: [{ assetId: 'image', versionId: 'v1' }] }, next: 'status' },
+  ])(kind + ' recovers after interrupted polling and a $outcome only on another click', async ({ flags, next }) => {
+    bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as never);
+    const actions: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.endsWith('/file')) return new Response('image');
+      const { action, jobId } = JSON.parse(String(init.body)).arguments;
+      actions.push(jobId ? action + '/' + jobId : action);
+      if (actions.length === 1) return Response.json({ job: { id: 'one', state: 'running' } });
+      if (actions.length === 2) throw new TypeError('offline');
+      if (actions.length === 3) return Response.json({ job: { id: 'one', state: 'failed', ...flags } });
+      return success();
+    });
+    vi.useFakeTimers();
+    try {
+      await start();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+      expect(actions).toEqual(['generate', 'status/one']);
+      await click('generate');
+      expect(actions).toEqual(['generate', 'status/one', 'status/one']);
+      expect(change).not.toHaveBeenCalled();
+      await click('generate');
+      expect(actions).toEqual(['generate', 'status/one', 'status/one', next === 'generate' ? next : next + '/one']);
+      expect(change).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+      bindChatAccount(null);
+    }
+  });
+
+  it.each(['retry_save', 'read', 'status'])(kind + ' keeps %s bound through account and workspace conflicts', async action => {
     bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as never);
     const requests: string[] = [];
+    let workspace = false;
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
       const op = url.endsWith('/file') ? 'read' : JSON.parse(String(init.body)).arguments.action;
       requests.push(op + '/' + new Headers(init.headers).get('x-studio-draft-user-id'));
-      if (op === 'generate') return action === 'read' ? success() : Response.json({ job: { id: 'job', state: 'failed', savePending: true } });
+      if (op === 'generate') return action === 'read' ? success() : Response.json({
+        job: action === 'status' ? { id: 'job', state: 'running' } : { id: 'job', state: 'failed', savePending: true },
+      });
       if (requests.length === 2 && action === 'read') return new Response(null, { status: 503 });
+      if (workspace) return Response.json({ code: 'DRAFT_WORKSPACE_MISMATCH', current: { user: 'first', workspace: 'other' } }, { status: 409 });
       return Response.json({ code: 'DRAFT_OWNER_MISMATCH', current: { label: 'Second', user: 'second', workspace: 'shared' } }, { status: 409 });
     });
+    vi.useFakeTimers();
     try {
       await start();
-      await click('generate');
+      if (action === 'status') await act(async () => { await vi.advanceTimersByTimeAsync(1600); });
+      else await click('generate');
       expect(element('failed')?.textContent).toContain('Second');
+      expect(element('failed')?.textContent).toContain('Switch back to the original account');
+      expect(element('failed')?.textContent).not.toContain('charge');
+      workspace = true;
       await click('generate');
+      expect(element('failed')?.textContent).toContain('Switch back to the original workspace');
       expect(requests).toEqual(['generate/first', ...Array(action === 'read' ? 3 : 2).fill(action + '/first')]);
       expect(change).not.toHaveBeenCalled();
-    } finally { bindChatAccount(null); }
+    } finally { vi.useRealTimers(); bindChatAccount(null); }
   });
   it(kind + ' preserves the first confirmation while the model gate is pending', async () => {
     chatHydration({ change: 'same', stage: 'summary' });

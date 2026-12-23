@@ -198,6 +198,10 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
         }
         throw new HeroDrawError('failed', 'The earlier drawing of this picture was cancelled.');
       }
+      // Release only this failed job for the next click. This attempt remains a recovery, never a redraw.
+      if (running[part.asset] && !unsaved[part.asset] && error instanceof HeroDrawError && error.retrySafe) {
+        delete running[part.asset];
+      }
       keep(part.asset, error);
       // A provider failure on one picture is retried once (without the reference, which some providers reject)
       // before the theme is reported as unfinished, but only when the provider confirmed nothing was produced:

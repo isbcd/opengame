@@ -201,10 +201,10 @@ export async function resumePicture(jobId: string, options: DrawingOptions = {})
   const startedAt = Date.now();
   if (options.signal?.aborted) throw new HeroDrawError('cancelled');
   const current = await assetRequest<{ job: GenerationJob }>({ action: 'status', jobId }, options.submission);
-  return finishJob(current.job, startedAt, options);
+  return finishJob(current.job, startedAt, options, jobId);
 }
 
-async function finishJob(first: GenerationJob, startedAt: number, options: DrawingOptions): Promise<DrawnPicture> {
+async function finishJob(first: GenerationJob, startedAt: number, options: DrawingOptions, resumedId?: string): Promise<DrawnPicture> {
   const { signal, submission, current } = options;
   let job = first;
   while (job.state === 'queued' || job.state === 'running') {
@@ -233,7 +233,12 @@ async function finishJob(first: GenerationJob, startedAt: number, options: Drawi
   if (job.state === 'cancelled' && job.savePending) throw new HeroDrawError('failed', job.error, false, undefined, job.id);
   if (job.state === 'cancelled') throw new HeroDrawError('cancelled', undefined, false, undefined, undefined, undefined, undefined, job.updatedAt);
   if (job.state !== 'completed') {
-    throw new HeroDrawError('failed', job.error, Boolean(job.remoteTerminal && job.retryable !== false && !job.savePending), undefined, job.savePending ? job.id : undefined, undefined, job.errorCode);
+    // Only an explicit, output-free failure of the job we resumed can release a previous submission.
+    const retrySafe = job.state === 'failed' && job.remoteTerminal === true && !job.assets?.length && !job.libraryAssets?.length &&
+      job.attemptKind !== 'retry_save' && (resumedId === undefined
+        ? job.retryable !== false && !job.savePending
+        : job.id === resumedId && job.retryable === true && job.savePending === false);
+    throw new HeroDrawError('failed', job.error, retrySafe, undefined, job.savePending ? job.id : undefined, undefined, job.errorCode);
   }
   const saved = job.libraryAssets?.[0];
   if (!saved) throw new HeroDrawError('unreadable', undefined, false, undefined, undefined, job.id);

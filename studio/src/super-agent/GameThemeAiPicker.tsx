@@ -1,6 +1,5 @@
-import { useDrawingSubmission } from '../motion/game/useDrawingSubmission';
+import { drawingConflict, useDrawingSubmission } from '../motion/game/useDrawingSubmission';
 import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
-import { chatConflict } from '../utils/chatConflict';
 // "Draw a theme with AI" in the theme row of the remix panel. The player describes a theme in one sentence;
 // the account's image models draw every picture the template swaps for a theme (motion/game/themeDrawing.ts),
 // charged to the player's own account by the service. The account steps are the hero drawing's own
@@ -156,7 +155,9 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     } catch (error) {
       const cause = error instanceof ThemeDrawError ? error.cause : error;
       if (stale()) return;
-      const conflict = chatConflict(cause, t, submission);
+      const remaining = error instanceof ThemeDrawError ? error : partial;
+      const retained = [remaining.assets, remaining.saved, remaining.unsaved, remaining.running].some(items => Object.keys(items ?? {}).length);
+      const conflict = drawingConflict(cause, t, submission, retained);
       if (cause instanceof AcceptedChatOutsideScope || !isCurrent()) {
         partialRef.current = null;
         setProgress(null);
@@ -172,7 +173,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
         partial.running = error.running;
         if (!stale()) setProgress({ done: Object.keys(error.assets).length, total: parts.length, drawing: [] });
       }
-      if (![partial.assets, partial.saved, partial.unsaved, partial.running].some(items => Object.keys(items ?? {}).length)) partialRef.current = null;
+      if (!retained) partialRef.current = null;
       if (conflict) { setFailure({ message: conflict }); return; }
       const reason = cause instanceof HeroDrawError ? cause.reason : 'failed';
       const stopped = reason === 'cancelled' || controller.signal.aborted;
