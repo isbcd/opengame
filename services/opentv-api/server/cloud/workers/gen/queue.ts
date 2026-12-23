@@ -1,3 +1,4 @@
+import { publicFailureCode } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { adaptErrorCode, parseMediaFailure } from '../../adapt-errors.ts';
 import { Queue } from 'bullmq';
 import { Redis } from 'ioredis';
@@ -127,14 +128,17 @@ export const jobDiagnosticView = `SELECT j.job_id AS id, j.run_id AS "runId", r.
 // Legacy failures can have neither field. Use the same fallback on every read and event.
 export function jobResponse(job: JobView): JobView {
   // Diagnostics can include provider text even while an order is being reconciled.
-  if (job.status !== 'failed') return job.errorMessage == null ? job : { ...job, errorMessage: null };
+  if (job.status !== 'failed') {
+    const errorCode = job.errorCode == null ? job.errorCode : publicFailureCode(job.errorCode);
+    return job.errorMessage == null && job.errorCode === errorCode ? job : { ...job, errorCode, errorMessage: null };
+  }
   if (job.projectId === 'adapt-studio' && job.nodeId.startsWith('adapt_')) {
     const errorCode = adaptErrorCode(job.errorCode) ?? 'GENERATION_FAILED';
     const detail = job.nodeId === 'adapt_analyze' && job.errorMessage
       ? parseMediaFailure(errorCode + '|' + job.errorMessage).detail : undefined;
     return { ...job, errorCode, errorMessage: detail ?? null };
   }
-  return { ...job, errorCode: job.errorCode?.trim() || 'GENERATION_FAILED', errorMessage: null };
+  return { ...job, errorCode: publicFailureCode(job.errorCode), errorMessage: null };
 }
 
 function publishProgress(events: Pick<Redis, 'publish'>, ws: string, job: JobView) {
@@ -252,7 +256,8 @@ export async function advance(db: Pool, bus: Transport, ws: string, run: string,
     const first = jobs[0];
     const failedNodes = jobs
       .filter(j => j.status === 'failed')
-      .map(j => ({ nodeId: j.nodeId, jobId: j.id, errorCode: j.errorCode ?? 'GENERATION_FAILED', errorMessage: j.errorMessage ?? 'Generation failed.' }));
+      .map(jobResponse)
+      .map(({ nodeId, id, errorCode, errorMessage }) => ({ nodeId, jobId: id, errorCode, errorMessage }));
     await bus.client.publish(channel(ws) + 'proj:' + first.projectId, JSON.stringify({
       type: 'run:completed',
       projectId: first.projectId,

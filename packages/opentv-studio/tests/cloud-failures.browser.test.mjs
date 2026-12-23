@@ -40,7 +40,7 @@ before(async () => {
         Object.assign(window, { store, api, row, workflowJob, send, mount, getTranslations, remakeErrorMessage, pollCloudResult });
         createRoot(document.querySelector('#root')).render(
           <ReactFlowProvider><NodeFrame id="n" nodeType="image" selected={false}
-            data={{status:'completed',label:'Previous image'}}>
+            data={window.fixtureData ?? {status:'completed',label:'Previous image'}}>
             <img alt="Previous result" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs="/>
           </NodeFrame></ReactFlowProvider>);
       `,
@@ -54,11 +54,12 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-async function fixture(t) {
+async function fixture(t, data) {
   const page = await browser.newPage();
   t.after(() => page.close());
   await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
   await page.goto('http://localhost/');
+  if (data) await page.evaluate(value => { window.fixtureData = value; }, data);
   await page.addScriptTag({ type: 'module', content: script });
   await page.locator('img[alt="Previous result"]').waitFor({ state: 'attached' });
   return page;
@@ -83,6 +84,33 @@ for (const [locale, expected] of [['en-US', 'Generation failed. Please try again
     assert.deepEqual(await feedback(page), { messages: [expected], strip: expected });
   });
 }
+
+const staleNode = {
+  status: 'error', label: 'Previous image', errorCode: 'INPUT_POLICY_REJECTED',
+  errorMessage: 'private upstream trace 13579', lastJobId: 'j',
+};
+
+test('cold cloud canvas translates the graph code without showing diagnostics or guessing from text', async t => {
+  const page = await fixture(t, staleNode);
+  assert.equal(await page.getByTestId('node-edit-rejected-input').count(), 1);
+  assert.doesNotMatch(await page.content(), /private upstream trace/);
+  assert.equal((await feedback(page)).messages.length, 0);
+});
+
+test('a cloud retry hides the stale graph failure while queued, running and after success', async t => {
+  const page = await fixture(t, staleNode);
+  await page.evaluate(() => window.send({ errorCode: 'INPUT_POLICY_REJECTED' }));
+  assert.equal(await page.getByTestId('node-edit-rejected-input').count(), 1);
+  assert.equal((await feedback(page)).messages.length, 1);
+  for (const status of ['queued', 'running', 'succeeded']) {
+    await page.evaluate(status => window.send({
+      id: 'retry', runId: 'retry', status, runCreatedAt: new Date().toISOString(),
+    }), status);
+    assert.deepEqual(await feedback(page), { messages: [], strip: '' }, status);
+    assert.equal(await page.getByTestId('node-edit-rejected-input').count(), 0);
+    assert.doesNotMatch(await page.content(), /private upstream trace/);
+  }
+});
 
 test('defer a failure until its canvas is visible and clear the toast when leaving', async t => {
   const page = await fixture(t);

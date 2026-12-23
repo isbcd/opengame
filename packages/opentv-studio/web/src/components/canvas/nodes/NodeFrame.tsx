@@ -70,10 +70,20 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const safeData = (data && typeof data === 'object' ? data : {}) as CanvasNodeData;
   const outcome = useAppStore(s => s.cloudOutcomes.get(nodeKey(s.activeProjectId, s.activeCanvasId, id)));
   const locale = useAppStore((s) => s.locale);
-  const cloudError = outcome?.status === 'error' ? failureMessage(outcome, locale) : undefined;
-  data = cloudError && outcome
-    ? { ...safeData, status: 'error', errorCode: nodeActionCode(outcome), errorMessage: cloudError }
-    : safeData;
+  // The graph can lag a retry or arrive before the first job snapshot.
+  const cloud = isCloud();
+  const latest = outcome ?? safeData;
+  const failure = cloud && latest.status === 'error' ? latest : undefined;
+  const cloudError = failure && failureMessage(failure, locale);
+  data = safeData;
+  if (failure) {
+    data = { ...safeData, status: 'error', errorCode: nodeActionCode(failure), errorMessage: cloudError };
+  } else if (cloud && (safeData.status === 'error' || safeData.errorCode || safeData.errorMessage)) {
+    const status = outcome?.status;
+    data = { ...safeData, errorCode: undefined, errorMessage: undefined,
+      status: safeData.status !== 'error' ? safeData.status
+        : status === 'running' || status === 'queued' || status === 'completed' ? status : 'idle' };
+  }
   const displayLabel = displayNodeLabel(data);
   const errorNumber = useAppStore(s => s.workflowErrors?.numbers.get(id));
   const activeProjectId = useAppStore((s) => s.activeProjectId);
@@ -171,7 +181,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
     ? membership[locale].tierFailure
     : mediaLimitMessage(data.errorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh));
   const rejectedInput = isError && !data.errorCode && (nodeType === 'video' || nodeType === 'image') &&
-    (cloudError && outcome ? cloudErrorCode(outcome) === 'input_policy_rejected'
+    (failure ? cloudErrorCode(failure) === 'input_policy_rejected'
       : !!errorMessage && isContentSafetyError(errorMessage));
   const hasOpenOrder = useAppStore(s => rejectedInput && nodeType === 'video' &&
     s.getActiveProject()?.videoOrders?.some(order => order.canvasId === s.activeCanvasId &&

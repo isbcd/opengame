@@ -778,6 +778,7 @@ export const api = {
 
       const statusPath = `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch/${encodeURIComponent(submitted.jobId)}`;
       const finished = await pollCloudStitch(request, statusPath, initialJob, {
+        locale,
         signal: scope,
         reportJob,
       });

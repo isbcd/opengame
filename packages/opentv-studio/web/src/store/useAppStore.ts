@@ -129,6 +129,7 @@ import { clearUploadPreviewUrl } from '../utils/uploadPreviewCache';
 import { sanitizeUserErrorMessage } from '@shared/media-limit';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
 import type { WorkflowErrors, RunInputFocus } from './runPreflight';
+import type { CloudJob } from '../api/cloudJobs';
 import { cloudFailures, failureMessage, latestNodeJobs, nodeKey } from './cloudFailures';
 import { cloudEn, cloudZh } from '../i18n/cloud';
 import type { WorkflowActionContext } from './workflowActions';
@@ -201,7 +202,7 @@ export interface ToastItem {
   kind: 'info' | 'success' | 'warning' | 'error';
   message: string;
   billing?: LinkBilling;
-  canvasFailure?: boolean;
+  canvasFailure?: { key: string; id: string }[];
 }
 
 function parseLinkBilling(raw: unknown): LinkBilling | undefined {
@@ -803,7 +804,7 @@ export interface AppState extends ConfirmationState {
   pendingAgentMention: MentionItem | null;
   filePreview: { projectId: string; path: string; line?: number } | null;
   jobs: WorkflowJob[];
-  cloudOutcomes: Map<string, WorkflowJob>;
+  cloudOutcomes: Map<string, CloudJob>;
   mcpConfig: McpConfigResponse | null;
   templates: WorkflowTemplate[];
   usageAnalytics: UsageAnalyticsSummary | null;
@@ -1723,7 +1724,8 @@ function createAppStore(
       state.cloudOutcomes.get(nodeKey(job.projectId, job.canvasId, job.nodeId!))?.id === job.id);
     if (!current.length) return false;
     const copy = state.locale === 'zh-CN' ? cloudZh : cloudEn;
-    showToast(current.length > 1 ? copy.batchFailure : failureMessage(current[0], state.locale), 'error', undefined, true);
+    showToast(current.length > 1 ? copy.batchFailure : failureMessage(current[0], state.locale), 'error', undefined,
+      current.map(job => ({ key: nodeKey(job.projectId, job.canvasId, job.nodeId!), id: job.id })));
     return true;
   });
 
@@ -1739,7 +1741,12 @@ function createAppStore(
         changed = true;
       }
     }
-    if (changed) store.setState({ cloudOutcomes: outcomes });
+    if (!changed) return;
+    store.setState({ cloudOutcomes: outcomes });
+    // A batch notice remains relevant until every failed node has a newer job.
+    for (const toast of state.toasts) {
+      if (toast.canvasFailure?.every(({ key, id }) => outcomes.get(key)?.id !== id)) state.dismissToast(toast.id);
+    }
   }
 
   function applyJobList(jobs: WorkflowJob[]) {
@@ -1760,7 +1767,7 @@ function createAppStore(
   observeJobs(updateJob);
 
   const toastTimers = new Map<string, number>();
-  function showToast(displayMessage: string, kind: ToastItem['kind'], billing?: LinkBilling, canvasFailure = false) {
+  function showToast(displayMessage: string, kind: ToastItem['kind'], billing?: LinkBilling, canvasFailure?: ToastItem['canvasFailure']) {
     const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const previous = store.getState().toasts.find(t => !billing && !t.billing && t.kind === kind && t.message === displayMessage);
     if (previous) store.getState().dismissToast(previous.id);

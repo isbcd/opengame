@@ -30,7 +30,9 @@ export function latestNodeJobs(jobs: CloudJob[]) {
   return latest;
 }
 
-export function cloudErrorCode(job: CloudJob) {
+type FailureCode = Pick<CloudJob, 'errorCode'>;
+
+export function cloudErrorCode(job: FailureCode) {
   const code = typeof job.errorCode === 'string' ? job.errorCode.trim().toLowerCase() : undefined;
   if (!code) return;
   if (code === 'video_concurrency_limit_exceeded') return code;
@@ -44,7 +46,7 @@ export function cloudErrorCode(job: CloudJob) {
   }
 }
 
-export function nodeActionCode(job: CloudJob) {
+export function nodeActionCode(job: FailureCode) {
   const code = cloudErrorCode(job);
   switch (code) {
     case 'insufficient_balance':
@@ -53,7 +55,7 @@ export function nodeActionCode(job: CloudJob) {
   }
 }
 
-export function failureMessage(job: CloudJob, locale: Locale) {
+export function failureMessage(job: FailureCode, locale: Locale) {
   const zh = locale === 'zh-CN';
   const copy = zh ? cloudZh : cloudEn;
   const code = cloudErrorCode(job);

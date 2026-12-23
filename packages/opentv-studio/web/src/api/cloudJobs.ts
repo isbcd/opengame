@@ -1,6 +1,8 @@
 import type { AdaptSessionDetail, RemakeLibraryItem } from '../../../../../packages/opentv-shared/remake-types.ts';
 import type { JobStatus } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { AssetItem, WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
+import { cloudEn, cloudZh } from '../i18n/cloud.ts';
+import type { Locale } from '../i18n/locale.ts';
 import { ApiError, JobCancelledError } from './job-poll.ts';
 import type { CloudRequest } from './cloudCanvas.ts';
 
@@ -85,6 +87,7 @@ export async function pollCloudStitch(
   opts: {
     signal?: AbortSignal;
     reportJob?: (job: WorkflowJob, expired?: boolean) => void;
+    locale?: Locale;
     intervalMs?: number;
     timeoutMs?: number;
     maxTransientFailures?: number;
@@ -160,13 +163,16 @@ export async function pollCloudStitch(
       }
 
       const normalizedJob = normalizeCloudStitchJob(snap.job, fallback);
+      if (normalizedJob.status === 'error') {
+        normalizedJob.error = (opts.locale === 'zh-CN' ? cloudZh : cloudEn).stitchFailed;
+      }
       lastJob = normalizedJob;
       reportJob?.(normalizedJob);
       if (normalizedJob.status === 'completed') {
         return { job: normalizedJob, asset: snap.asset };
       }
       if (normalizedJob.status === 'error') {
-        throw new ApiError(normalizedJob.error || 'Cloud stitch job failed', 500, snap);
+        throw new ApiError(normalizedJob.error ?? cloudEn.stitchFailed, 500, { code: 'MEDIA_STITCH_FAILED' });
       }
       if (normalizedJob.status === 'cancelled') {
         throw new JobCancelledError(normalizedJob.error || 'Export cancelled');
