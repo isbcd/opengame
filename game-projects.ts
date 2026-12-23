@@ -3016,7 +3016,7 @@ export class GameProjects {
     const state = await jsonFile<Record<string, Viewer>>(path.join(this.root, '.state.json'), {});
     const trailer = await this.readTrailer(location.resolvedId);
     const shareStats = location.source === 'mine' ? await readCachedWebPublishShareStats(path.dirname(this.root), 'game', location.resolvedId) : undefined;
-    return { ...withViewer(card, state), ...(trailer ? { trailer } : {}), ...(shareStats ? { shareStats } : {}) };
+    return { ...withViewer(card, state), ...(playDetails ? { playDetails: true } : {}), ...(trailer ? { trailer } : {}), ...(shareStats ? { shareStats } : {}) };
   }
   async mechanicTemplateId(id: string): Promise<string | null> {
     const card = await this.locateCard(id).catch(error => {

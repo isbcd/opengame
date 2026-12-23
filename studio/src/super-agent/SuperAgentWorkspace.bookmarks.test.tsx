@@ -77,7 +77,7 @@ it.each(['unknown slug', 'missing publication', 'wrong publication', 'wrong game
 
 it('loads the latest publication when the same game loses its bookmark pin', async () => {
   const id = 'trial-lantern';
-  const { render, reads, details, frame } = gameBookmark(id, publication => Response.json(card(id, publication ?? latest)));
+  const { render, reads, details, frame } = gameBookmark(id, publication => Response.json({ ...card(id, publication ?? latest), playDetails: true }));
   await render(true, pin);
   await act(async () => { await vi.dynamicImportSettled(); });
   expect(frame()?.src).toContain(`templatePublicationId=${pin}`);
@@ -88,4 +88,17 @@ it('loads the latest publication when the same game loses its bookmark pin', asy
   expect(reads).toEqual([pin, null]);
   expect(details).toEqual(['play', 'play']);
   expect(frame()?.src).toContain(`templatePublicationId=${latest}`);
+});
+
+it.each([false, true])('avoids repeated lookups for a bundle without remix (confirmed: %s)', async confirmed => {
+  const id = 'trial-lantern';
+  const { render, reads } = gameBookmark(id, publication => Response.json({
+    ...card(id, publication ?? latest), remix: undefined, description: 'CMS', controls: 'Tap',
+    playDetails: confirmed || undefined,
+  }));
+  await render(true);
+  await act(async () => { await vi.dynamicImportSettled(); });
+  await render(false);
+  await render(true);
+  expect(reads).toEqual(confirmed ? [null] : [null, latest]);
 });
