@@ -356,6 +356,8 @@ export interface WorkflowAppRunInput {
   readonly script?: string;
   readonly adaptationNote?: string;
   readonly modelPresetId?: string;
+  readonly imageModel?: string;
+  readonly videoModel?: string;
   readonly clonedFromRunId?: string;
   readonly variantLabel?: string;
   readonly values?: Record<string, string>;
@@ -417,6 +419,8 @@ export interface CreateWorkflowAppInput {
 export interface CreateWorkflowAppBatchInput {
   readonly mode?: WorkflowAppRunMode;
   readonly modelPresetId?: string;
+  readonly imageModel?: string;
+  readonly videoModel?: string;
   readonly adaptationNote?: string;
   readonly items: readonly WorkflowAppRunInput[];
 }

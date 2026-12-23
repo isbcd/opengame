@@ -239,9 +239,19 @@ function parseCreateAppInput(raw: unknown): CreateWorkflowAppInput {
   };
 }
 
+function normalizeRequestedModelId(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const bare = trimmed.includes(':') ? trimmed.slice(trimmed.indexOf(':') + 1).trim() : trimmed;
+  return bare ? bare.slice(0, 120) : undefined;
+}
+
 function parseCreateBatchInput(raw: unknown): {
   mode: WorkflowAppRunMode;
   modelPresetId?: string;
+  imageModel?: string;
+  videoModel?: string;
   adaptationNote: string;
   items: WorkflowAppRunInput[];
 } {
@@ -255,6 +265,8 @@ function parseCreateBatchInput(raw: unknown): {
       : 'auto';
   const modelPresetId =
     typeof obj.modelPresetId === 'string' && obj.modelPresetId.trim() ? obj.modelPresetId.trim() : undefined;
+  const imageModel = normalizeRequestedModelId(obj.imageModel);
+  const videoModel = normalizeRequestedModelId(obj.videoModel);
   const adaptationNote =
     typeof obj.adaptationNote === 'string'
       ? obj.adaptationNote.trim().slice(0, WORKFLOW_APP_LIMITS.maxNoteChars)
@@ -307,6 +319,8 @@ function parseCreateBatchInput(raw: unknown): {
       typeof item.modelPresetId === 'string' && item.modelPresetId.trim()
         ? item.modelPresetId.trim()
         : modelPresetId;
+    const itemImageModel = normalizeRequestedModelId(item.imageModel) ?? imageModel;
+    const itemVideoModel = normalizeRequestedModelId(item.videoModel) ?? videoModel;
     const title =
       (typeof item.title === 'string' && item.title.trim()
         ? item.title.trim()
@@ -318,11 +332,13 @@ function parseCreateBatchInput(raw: unknown): {
       ...(rawScript ? { script: rawScript } : {}),
       ...(itemNote ? { adaptationNote: itemNote } : {}),
       ...(itemModelPreset ? { modelPresetId: itemModelPreset } : {}),
+      ...(itemImageModel ? { imageModel: itemImageModel } : {}),
+      ...(itemVideoModel ? { videoModel: itemVideoModel } : {}),
       ...(values ? { values } : {}),
     });
   }
 
-  return { mode, modelPresetId, adaptationNote, items };
+  return { mode, modelPresetId, imageModel, videoModel, adaptationNote, items };
 }
 
 /**
