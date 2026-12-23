@@ -427,6 +427,52 @@ export interface ExpectedSavePendingRetryMatch {
   readonly expectedSaveRetryToken?: string;
 }
 
+export interface PersistedSavePendingRetry {
+  readonly saveRetryCount: number;
+  readonly saveRetryCycle: number;
+  readonly saveRetryToken: string;
+}
+
+export function buildSavePendingRetryJobId(
+  jobId: string,
+  saveRetryCycle: number,
+  saveRetryCount: number,
+): string {
+  return `${jobId}__auto_save_retry__c${saveRetryCycle}__${saveRetryCount}`;
+}
+
+export function readPersistedSavePendingRetry(rawInputPayload: unknown): PersistedSavePendingRetry | null {
+  const raw =
+    rawInputPayload && typeof rawInputPayload === 'object' && !Array.isArray(rawInputPayload)
+      ? (rawInputPayload as Record<string, unknown>)
+      : {};
+  const saveRetryCount =
+    typeof raw.__savePendingRetryCount === 'number'
+    && Number.isInteger(raw.__savePendingRetryCount)
+    && raw.__savePendingRetryCount >= 1
+      ? raw.__savePendingRetryCount
+      : 0;
+  const saveRetryToken =
+    typeof raw.__savePendingRetryToken === 'string' && raw.__savePendingRetryToken.trim().length > 0
+      ? raw.__savePendingRetryToken.trim()
+      : '';
+  if (saveRetryCount < 1 || !saveRetryToken) return null;
+  const saveRetryCycle =
+    typeof raw.attemptNo === 'number' && Number.isInteger(raw.attemptNo) && raw.attemptNo >= 1
+      ? raw.attemptNo
+      : 1;
+  return { saveRetryCount, saveRetryCycle, saveRetryToken };
+}
+
+export function extractQueuedSavePendingRetry(
+  row: { state?: unknown; claimToken?: unknown; savePending?: unknown; remoteId?: unknown; inputPayload?: unknown } | undefined,
+): PersistedSavePendingRetry | undefined {
+  if (!row || row.state !== 'queued' || row.claimToken !== null || row.savePending !== true || !row.remoteId) {
+    return undefined;
+  }
+  return readPersistedSavePendingRetry(row.inputPayload) ?? undefined;
+}
+
 export function matchesExpectedSavePendingRetry(
   rawInputPayload: unknown,
   expected: ExpectedSavePendingRetryMatch,
@@ -490,6 +536,7 @@ export async function claimMediaJobWithRunningCap(params: {
   claimToken: string;
   runningCap: number;
   expectedSaveRetry?: ExpectedSavePendingRetryMatch;
+  rejectSavePendingQueued?: boolean;
   now?: Date;
 }): Promise<MediaClaimResult> {
   const now = params.now ?? new Date();
@@ -500,7 +547,12 @@ export async function claimMediaJobWithRunningCap(params: {
   const enforceRunningCap = params.name === 'generate_media' && params.runningCap > 0;
 
   const isEligibleQueuedRow = (row: typeof jobs.$inferSelect | undefined): row is typeof jobs.$inferSelect =>
-    Boolean(row && (row.state === undefined || row.state === 'queued') && row.remoteId == null);
+    Boolean(
+      row
+      && (row.state === undefined || row.state === 'queued')
+      && row.remoteId == null
+      && (!params.rejectSavePendingQueued || row.savePending !== true),
+    );
 
   const findQueuedFallback = async (tx: DbExecutor): Promise<MediaClaimResult> => {
     const rows = await tx
@@ -560,7 +612,9 @@ export async function claimMediaJobWithRunningCap(params: {
                 isNotNull(jobs.remoteId),
                 expectedSaveRetry ? buildSavePendingRetryMatchWhere(expectedSaveRetry) : undefined,
               )
-            : undefined,
+            : params.rejectSavePendingQueued
+              ? eq(jobs.savePending, false)
+              : undefined,
           enforceRunningCap
             ? sql`(${jobs.remoteId} IS NOT NULL OR (SELECT count(*) FROM ${jobs} AS og_running WHERE og_running.workspace_id = ${params.workspaceId} AND og_running.kind = 'media_generate' AND og_running.state = 'running' AND og_running.claim_token IS NOT NULL AND og_running.id <> ${params.jobId}) < ${params.runningCap})`
             : undefined,

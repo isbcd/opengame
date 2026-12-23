@@ -48,7 +48,7 @@ import { RedisCatalogFilmstripBakeState } from '../services/catalog-filmstrip-au
 import { startFeedbackSync } from './feedback-sync.ts';
 import { processBlobGcJob } from './blob-gc.ts';
 import {
-  createMediaDownloadSemaphore,
+  buildSavePendingRetryJobId, createMediaDownloadSemaphore,
   processMediaGenerateJob,
   RedisMediaQueueCoordinationStore,
   type GatewayCallContext,
@@ -409,7 +409,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
                       ...(saveRetryToken ? { saveRetryToken } : {}),
                     },
                     {
-                      jobId: `${retryJobId}__auto_save_retry__c${saveRetryCycle ?? 1}__${saveRetryCount}`,
+                      jobId: buildSavePendingRetryJobId(retryJobId, saveRetryCycle ?? 1, saveRetryCount),
                       delay: delayMs,
                     },
                   );

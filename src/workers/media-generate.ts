@@ -86,16 +86,22 @@ import {
   type MediaQueueCoordinationStore,
 } from './media-queue-coordination.ts';
 import {
+  buildSavePendingRetryJobId,
   buildSavePendingRetryMatchWhere,
   classifyBalanceCircuitTrigger,
   classifyPreSubmitBusyError,
   classifyRemoteTerminalBusyError,
   isExpiredCachedReferenceSubmitError,
-  matchesExpectedSavePendingRetry,
   resolveRunningCapPerWorkspace,
   type CloudBusyClassification,
   type ExpectedSavePendingRetryMatch,
 } from './media-queue-policy.ts';
+import {
+  attemptSavePendingRetryRequeue,
+  cleanupUncommittedShelfLocations,
+  ensurePersistedSavePendingRetryDelivery,
+} from './media-save-pending.ts';
+export { buildSavePendingRetryJobId };
 export { classifyMediaGenerationFailure } from './media-generate-failure.ts';
 export {
   CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS,
@@ -393,6 +399,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
   let pollFailureResultJson: Record<string, unknown> | null = null;
   let pollFailedNonRetryable = false;
   let pgCommitted = false;
+  let claimTokenLost = false;
   let placements: Array<{ assetId: string; versionId: string }> = [];
   const locations: LibraryFileLocation[] = [];
   let resolvedLibrary: LibraryFileStore | null = null;
@@ -579,40 +586,15 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     });
   };
   const cleanupUncommittedLibraryLocations = async (): Promise<void> => {
-    if (pgCommitted || locations.length === 0 || !resolvedLibrary) return;
-    const toClean = locations.splice(0, locations.length);
-    for (const [index, location] of toClean.entries()) {
-      const versionId = placements[index]?.versionId;
-      if (!versionId) continue;
-      // Fail-closed: only remove a partial Shelf file after verifying PG has no committed asset_version referencing it.
-      let hasCommittedRef = true;
-      try {
-        const refQuery = deps.db
-          .select({ id: assetVersions.id })
-          .from(assetVersions)
-          .where(
-            and(
-              eq(assetVersions.workspaceId, workspaceId),
-              or(
-                eq(assetVersions.id, versionId),
-                and(
-                  eq(assetVersions.shelfProjectId, location.projectId),
-                  eq(assetVersions.shelfPath, location.path),
-                ),
-              ),
-            ),
-          );
-        const rows = typeof refQuery?.limit === 'function' ? await refQuery.limit(1) : await refQuery;
-        hasCommittedRef = Array.isArray(rows)
-          && rows.some((row) => Boolean(row && typeof (row as { id?: unknown }).id === 'string' && ((row as { id: string }).id).length > 0));
-      } catch {
-        hasCommittedRef = true;
-      }
-      if (hasCommittedRef) continue;
-      await resolvedLibrary.remove(workspaceId, location, versionId).catch(() => {
-        // fail-open: partial Shelf file cleanup is best effort.
-      });
-    }
+    if (pgCommitted || claimTokenLost || locations.length === 0 || !resolvedLibrary) return;
+    await cleanupUncommittedShelfLocations({
+      db: deps.db,
+      library: resolvedLibrary,
+      workspaceId,
+      claimToken,
+      placements,
+      locations,
+    });
   };
   const expectedSaveRetry: ExpectedSavePendingRetryMatch | undefined = retrySave
     ? (() => {
@@ -646,9 +628,21 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       runningCap,
       staleClaimTimeoutMs,
       expectedSaveRetry,
+      rejectSavePendingQueued: Boolean(deps.scheduleSavePendingRetry),
       canDeferPollWakeup: Boolean(deps.delayJob) && !retrySave,
     });
     if (claimOutcome.kind === 'skipped') {
+      if (claimOutcome.pendingSaveRetry && deps.scheduleSavePendingRetry) {
+        await ensurePersistedSavePendingRetryDelivery({
+          scheduleSavePendingRetry: deps.scheduleSavePendingRetry,
+          logger: deps.logger,
+          jobId,
+          workspaceId,
+          pending: claimOutcome.pendingSaveRetry,
+          savePendingRetryDelays,
+          defaultDelayMs: DEFAULT_SAVE_PENDING_RETRY_DELAYS_MS[0],
+        });
+      }
       deps.logger.info('Skipping ineligible media-generate job', { jobId, workspaceId, name });
       // fail-open: skip handling must not fail because cleanup could not reach the ledger.
       if (claimOutcome.terminal === true) await settleGenerationReservation(deps.db, 'released').catch(() => {});
@@ -1395,6 +1389,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             sha256: item.sha256,
             sizeBytes: item.sizeBytes,
             contentType: item.probed.mimeType,
+            requestId: `og-library-put:${placements[index].versionId}:${claimToken}`,
           }),
         );
         preparedOutputs.push({ sha256: item.sha256, sizeBytes: item.sizeBytes, probed: item.probed });
@@ -1585,6 +1580,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     emitMediaResult('completed', committedResult.libraryAssets.length);
     return { jobId, state: 'completed', ...finalPayload };
   } catch (error) {
+    if (error instanceof ClaimTokenLostError) {
+      claimTokenLost = true;
+    }
     let persistedRejection: TerminalMediaJobError | undefined;
     if (claimedJob && !terminalHandled) {
       const isCancelled = abortController.signal.aborted || isMediaJobCancelledError(error);
@@ -1630,134 +1628,32 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
           && Boolean(deps.scheduleSavePendingRetry || deps.delayJob)
           && currentSaveRetryCount < savePendingRetryDelays.length;
 
-        if (canScheduleSavePendingRetry) {
-          const nextSaveRetryCount = currentSaveRetryCount + 1;
-          const retryCycle = parsedSpec?.attemptNo ?? 1;
-          const retryToken = claimToken;
-          const delayMs = savePendingRetryDelays[currentSaveRetryCount] ?? DEFAULT_SAVE_PENDING_RETRY_DELAYS_MS[0];
-          const nextAttemptAt = now.getTime() + delayMs;
-          const nextInputPayload: Record<string, unknown> = {
-            ...rawInputRecord,
-            attemptNo: retryCycle,
-            __savePendingRetryCount: nextSaveRetryCount,
-            __savePendingRetryToken: retryToken,
-          };
-          const expectedQueuedRetry: ExpectedSavePendingRetryMatch = {
-            expectedSaveRetryCount: nextSaveRetryCount,
-            expectedSaveRetryCycle: retryCycle,
-            expectedSaveRetryToken: retryToken,
-          };
-          let requeuedRow = false;
-          let cancelledRow = false;
-          try {
-            const updatedQueued = await deps.db
-              .update(jobs)
-              .set(
-                asUpdate(jobs, {
-                  state: 'queued',
-                  stage: 'saving',
-                  savePending: true,
-                  failureStage: null,
-                  errorCode: null,
-                  errorMessage: null,
-                  deadlineAt: null,
-                  workerId: null,
-                  claimToken: null,
-                  inputPayload: nextInputPayload,
-                  updatedAt: now,
-                }),
-              )
-              .where(
-                and(
-                  eq(jobs.id, jobId),
-                  eq(jobs.workspaceId, workspaceId),
-                  eq(jobs.claimToken, claimToken),
-                  eq(jobs.state, 'running'),
-                ),
-              )
-              .returning({ id: jobs.id });
-            if (updatedQueued.length > 0) {
-              requeuedRow = true;
-            } else {
-              const updatedCancelled = await deps.db
-                .update(jobs)
-                .set(
-                  asUpdate(jobs, {
-                    state: 'cancelled',
-                    stage: 'cancelled',
-                    savePending: false,
-                    workerId: null,
-                    claimToken: null,
-                    terminalAt: now,
-                    updatedAt: now,
-                  }),
-                )
-                .where(
-                  and(
-                    eq(jobs.id, jobId),
-                    eq(jobs.workspaceId, workspaceId),
-                    eq(jobs.claimToken, claimToken),
-                    eq(jobs.state, 'cancelling'),
-                  ),
-                )
-                .returning({ id: jobs.id });
-              if (updatedCancelled.length > 0) {
-                cancelledRow = true;
-              }
-            }
-          } catch (requeueDbErr) {
-            // Re-read DB to disambiguate a committed write whose reply was lost from a rolled-back write.
-            let verifiedCommitted = false;
-            try {
-              const verifyQuery = deps.db
-                .select({
-                  state: jobs.state,
-                  savePending: jobs.savePending,
-                  claimToken: jobs.claimToken,
-                  inputPayload: jobs.inputPayload,
-                })
-                .from(jobs)
-                .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId)));
-              const verifyRows = typeof verifyQuery?.limit === 'function' ? await verifyQuery.limit(1) : await verifyQuery;
-              const verified = Array.isArray(verifyRows)
-                ? (verifyRows[0] as
-                    | { state?: unknown; savePending?: unknown; claimToken?: unknown; inputPayload?: unknown }
-                    | undefined)
-                : undefined;
-              if (
-                verified
-                && verified.state === 'queued'
-                && verified.savePending === true
-                && verified.claimToken === null
-                && matchesExpectedSavePendingRetry(verified.inputPayload, expectedQueuedRetry)
-              ) {
-                verifiedCommitted = true;
-                requeuedRow = true;
-              }
-            } catch (verifyErr) {
-              deps.logger.warn('Failed to verify ambiguous savePending requeue write state', {
-                jobId,
-                attempt: nextSaveRetryCount,
-                error: verifyErr,
-              });
-            }
-            if (verifiedCommitted) {
-              deps.logger.warn('Confirmed ambiguous savePending requeue commit in DB; proceeding to enqueue retry', {
-                jobId,
-                attempt: nextSaveRetryCount,
-                cycle: retryCycle,
-                error: requeueDbErr,
-              });
-            } else {
-              deps.logger.warn('Failed to persist queued state for savePending retry; falling back to terminal failure', {
-                jobId,
-                attempt: nextSaveRetryCount,
-                error: requeueDbErr,
-              });
-            }
-          }
+        let failedScheduleExpectedRetry: ExpectedSavePendingRetryMatch | null = null;
+        let failedScheduleRestoredInputPayload: Record<string, unknown> | null = null;
 
-          if (cancelledRow) {
+        if (canScheduleSavePendingRetry) {
+          // Clean up any partial uncommitted Shelf uploads while this worker still holds `claimToken`,
+          // preventing any race where cleanup deletes a file uploaded by the next retry attempt.
+          await cleanupUncommittedLibraryLocations();
+
+          const requeueResult = await attemptSavePendingRetryRequeue({
+            db: deps.db,
+            logger: deps.logger,
+            workerId: deps.workerId,
+            jobId,
+            workspaceId,
+            claimToken,
+            now,
+            rawInputRecord,
+            currentSaveRetryCount,
+            retryCycle: parsedSpec?.attemptNo ?? 1,
+            savePendingRetryDelays,
+            defaultDelayMs: DEFAULT_SAVE_PENDING_RETRY_DELAYS_MS[0],
+            scheduleSavePendingRetry: deps.scheduleSavePendingRetry,
+            delayJob: deps.delayJob,
+            metricCtx: resolveMetricContext(),
+          });
+          if (requeueResult.kind === 'cancelled') {
             // fail-open: cancellation must not fail because cleanup could not reach the ledger.
             await settleGenerationReservation(deps.db, 'released').catch(() => {});
             await publishProgress('cancelled', 'cancelled', 0);
@@ -1765,107 +1661,38 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
             terminalHandled = true;
             return { jobId, state: 'cancelled' };
           }
-
-          if (requeuedRow) {
-            let scheduled = false;
-            try {
-              if (deps.scheduleSavePendingRetry) {
-                await deps.scheduleSavePendingRetry({
-                  jobId,
-                  workspaceId,
-                  saveRetryCount: nextSaveRetryCount,
-                  saveRetryCycle: retryCycle,
-                  saveRetryToken: retryToken,
-                  delayMs,
-                  claimToken,
-                });
-              } else if (deps.delayJob) {
-                await deps.delayJob(delayMs);
-              }
-              scheduled = true;
-            } catch (scheduleErr) {
-              // Scope rollback strictly to this exact queued recovery transition so we never clobber a newer claim/attempt.
-              const restoredInputPayload: Record<string, unknown> = {
-                ...rawInputRecord,
-                attemptNo: retryCycle,
-                __savePendingRetryCount: currentSaveRetryCount,
-              };
-              delete restoredInputPayload.__savePendingRetryToken;
-              try {
-                await deps.db
-                  .update(jobs)
-                  .set(
-                    asUpdate(jobs, {
-                      state: 'running',
-                      stage: 'saving',
-                      workerId: deps.workerId,
-                      claimToken,
-                      inputPayload: restoredInputPayload,
-                      updatedAt: new Date(),
-                    }),
-                  )
-                  .where(
-                    and(
-                      eq(jobs.id, jobId),
-                      eq(jobs.workspaceId, workspaceId),
-                      eq(jobs.state, 'queued'),
-                      isNull(jobs.claimToken),
-                      buildSavePendingRetryMatchWhere(expectedQueuedRetry),
-                    ),
-                  );
-              } catch (rollbackErr) {
-                deps.logger.warn('Failed to reclaim running state after savePending retry schedule failure', {
-                  jobId,
-                  error: rollbackErr,
-                });
-              }
-              deps.logger.warn('Failed to schedule delayed savePending retry; falling back to terminal failure', {
-                jobId,
-                attempt: nextSaveRetryCount,
-                delayMs,
-                error: scheduleErr,
-              });
-            }
-
-            if (scheduled) {
-              const metricCtx = resolveMetricContext();
-              if (currentSaveRetryCount >= 1) {
-                recordMediaSavePendingRetry({
-                  attempt: currentSaveRetryCount,
-                  outcome: 'failed',
-                  ...metricCtx,
-                });
-              }
-              recordMediaSavePendingRetry({
-                attempt: nextSaveRetryCount,
-                outcome: 'scheduled',
-                ...metricCtx,
-              });
-              deps.logger.warn('media_save_pending_retry_scheduled', {
-                jobId,
-                workspaceId,
-                attempt: nextSaveRetryCount,
-                maxRetries: savePendingRetryDelays.length,
-                delayMs,
-              });
-              await publishProgress('queued', 'saving', 92, { nextAttemptAt });
-              terminalHandled = true;
-              return {
-                jobId,
-                state: 'requeued',
-                stage: 'saving',
-                savePending: true,
-                saveRetryCount: nextSaveRetryCount,
-                delayMs,
-              };
-            }
+          if (requeueResult.kind === 'requeued') {
+            await publishProgress('queued', 'saving', 92, { nextAttemptAt: requeueResult.nextAttemptAt });
+            terminalHandled = true;
+            return {
+              jobId,
+              state: 'requeued',
+              stage: 'saving',
+              savePending: true,
+              saveRetryCount: requeueResult.nextSaveRetryCount,
+              delayMs: requeueResult.delayMs,
+            };
           }
+          failedScheduleExpectedRetry = requeueResult.failedScheduleExpectedRetry;
+          failedScheduleRestoredInputPayload = requeueResult.failedScheduleRestoredInputPayload;
         }
 
         const errorCode = generationFailureCode(error);
         const errorMessage = error instanceof Error ? error.message : 'Media generation failed';
         let finalizedState: 'failed' | 'cancelled' | null = null;
         try {
+          const terminalFailureCondition = claimedFromRunning
+            ? failedScheduleExpectedRetry
+              ? or(
+                  and(eq(jobs.claimToken, claimToken), eq(jobs.state, 'running')),
+                  and(
+                    eq(jobs.state, 'queued'),
+                    isNull(jobs.claimToken),
+                    buildSavePendingRetryMatchWhere(failedScheduleExpectedRetry),
+                  ),
+                )
+              : and(eq(jobs.claimToken, claimToken), eq(jobs.state, 'running'))
+            : eq(jobs.state, 'queued');
           const updatedFailed = await deps.db
             .update(jobs)
             .set(
@@ -1877,6 +1704,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
                 errorCode,
                 errorMessage,
                 ...(savePending ? {} : { workerId: null, claimToken: null }),
+                ...(failedScheduleRestoredInputPayload ? { inputPayload: failedScheduleRestoredInputPayload } : {}),
                 ...(pollFailureResultJson ? { resultJson: pollFailureResultJson } : {}),
                 terminalAt: now,
                 updatedAt: now,
@@ -1886,9 +1714,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
               and(
                 eq(jobs.id, jobId),
                 eq(jobs.workspaceId, workspaceId),
-                claimedFromRunning
-                  ? and(eq(jobs.claimToken, claimToken), eq(jobs.state, 'running'))
-                  : eq(jobs.state, 'queued'),
+                terminalFailureCondition,
               ),
             )
             .returning();

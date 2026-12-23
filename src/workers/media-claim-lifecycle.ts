@@ -21,9 +21,11 @@ import {
   defaultMaxBusyQueueWindowMs,
   defaultMaxBusyRequeues,
   defaultMaxServerBusyBudgetMs,
+  extractQueuedSavePendingRetry,
   matchesExpectedSavePendingRetry,
   type CloudBusyClassification,
   type ExpectedSavePendingRetryMatch,
+  type PersistedSavePendingRetry,
 } from './media-queue-policy.ts';
 
 export interface UploadedReferenceRecord {
@@ -228,7 +230,7 @@ export type ClaimMediaJobOutcome =
   | { kind: 'claimed'; row: typeof jobs.$inferSelect }
   | { kind: 'cap_exceeded'; row: typeof jobs.$inferSelect }
   | { kind: 'poll_cap_exceeded'; row: typeof jobs.$inferSelect }
-  | { kind: 'skipped'; terminal?: boolean }
+  | { kind: 'skipped'; terminal?: boolean; pendingSaveRetry?: PersistedSavePendingRetry }
   | { kind: 'crashed_pre_submit'; row: typeof jobs.$inferSelect; message: string };
 
 export async function claimOrTakeOverMediaJob(params: {
@@ -241,6 +243,7 @@ export async function claimOrTakeOverMediaJob(params: {
   runningCap: number;
   staleClaimTimeoutMs: number;
   expectedSaveRetry?: ExpectedSavePendingRetryMatch;
+  rejectSavePendingQueued?: boolean;
   canDeferPollWakeup?: boolean;
   now?: Date;
 }): Promise<ClaimMediaJobOutcome> {
@@ -252,39 +255,26 @@ export async function claimOrTakeOverMediaJob(params: {
     : undefined;
 
   const queuedClaim = await claimMediaJobWithRunningCap({
-    db,
-    jobId,
-    workspaceId,
-    name,
-    workerId,
-    claimToken,
-    runningCap,
-    expectedSaveRetry,
-    now,
+    db, jobId, workspaceId, name, workerId, claimToken, runningCap, expectedSaveRetry,
+    rejectSavePendingQueued: params.rejectSavePendingQueued, now,
   });
-  if (queuedClaim.kind === 'claimed') {
-    return { kind: 'claimed', row: queuedClaim.job };
-  }
-  if (queuedClaim.kind === 'cap_exceeded') {
-    return { kind: 'cap_exceeded', row: queuedClaim.job };
-  }
+  if (queuedClaim.kind === 'claimed') return { kind: 'claimed', row: queuedClaim.job };
+  if (queuedClaim.kind === 'cap_exceeded') return { kind: 'cap_exceeded', row: queuedClaim.job };
 
   let candidate: typeof jobs.$inferSelect | undefined;
   if (typeof db.select === 'function') {
-    const retryQuery = db
-      .select()
-      .from(jobs)
-      .where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId)));
+    const retryQuery = db.select().from(jobs).where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, workspaceId)));
     const retryRows = typeof retryQuery?.limit === 'function' ? await retryQuery.limit(1) : await retryQuery;
     candidate = Array.isArray(retryRows) ? (retryRows[0] as typeof jobs.$inferSelect | undefined) : undefined;
   }
 
-  if (
-    !candidate
-    || typeof candidate.id !== 'string'
-    || (candidate.state !== 'running' && candidate.state !== 'cancelling')
-  ) {
-    return { kind: 'skipped', terminal: candidate?.state === 'cancelled' || candidate?.state === 'failed' };
+  if (!candidate || typeof candidate.id !== 'string' || (candidate.state !== 'running' && candidate.state !== 'cancelling')) {
+    const pendingSaveRetry = extractQueuedSavePendingRetry(candidate);
+    return {
+      kind: 'skipped',
+      terminal: candidate?.state === 'cancelled' || candidate?.state === 'failed',
+      ...(pendingSaveRetry ? { pendingSaveRetry } : {}),
+    };
   }
 
   if (retrySave && (!candidate.savePending || !candidate.remoteId)) {
