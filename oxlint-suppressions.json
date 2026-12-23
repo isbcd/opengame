@@ -4291,7 +4291,7 @@
       "count": 5
     },
     "od/no-swallowed-catch": {
-      "count": 23
+      "count": 22
     },
     "unicorn/no-useless-fallback-in-spread": {
       "count": 1
@@ -10950,7 +10950,7 @@
       "count": 16
     },
     "od/no-swallowed-catch": {
-      "count": 16
+      "count": 14
     },
     "react-hooks/exhaustive-deps": {
       "count": 5
