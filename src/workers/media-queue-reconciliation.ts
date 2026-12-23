@@ -72,8 +72,9 @@ async function confirmMissing(queue: Queue, id: string) {
   if (!(client instanceof Redis) || client.status !== 'ready') throw new Error('Queue unavailable');
   const socket = client.stream;
   const key = queue.toKey(id);
-  const [state, exists, info] = await bounded(Promise.all([
-    queue.getJobState(id), client.exists(key, key + ':lock'), client.info('replication'),
+  const state = await bounded(queue.getJobState(id));
+  const [exists, info] = await bounded(Promise.all([
+    client.exists(key, key + ':lock'), client.info('replication'),
   ]));
   if (!socket || client.stream !== socket || client.status !== 'ready' || !/^role:master\r?$/m.test(info)) {
     throw new Error('Queue primary unavailable');
@@ -180,8 +181,12 @@ export async function reconcileMediaQueue(
       });
       if (typeof result === 'string') {
         counts[result]++;
-        if (result === 'missingIngest') {
-          logger.warn('Missing ingest delivery requires review', { workspaceId: row.workspaceId, jobId: row.id });
+        if (result === 'missingIngest' && queue.opts.connection instanceof Redis) {
+          // Count every observation, but share a one-hour log cooldown across instances.
+          const key = queue.toKey(`missing-warning-${row.id}`);
+          if (await bounded(queue.opts.connection.set(key, '1', 'EX', 3600, 'NX'))) {
+            logger.warn('Missing ingest delivery requires review', { workspaceId: row.workspaceId, jobId: row.id });
+          }
         }
       } else {
         counts.failed++;

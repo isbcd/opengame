@@ -187,11 +187,20 @@ export async function testMissingDeliveries(t: TestContext, handle: DbHandle, au
       ids.push(id);
     }
     const before = await Promise.all(ids.map(read));
-    const scan = () => reconcileMediaQueue(db, queues.mediaIngest, logger);
+    const warnings: unknown[] = [];
+    const scan = (service = queues) => reconcileMediaQueue(db, service.mediaIngest, {
+      ...logger, warn(message, fields) {
+        if (message === 'Missing ingest delivery requires review') warnings.push(fields);
+      },
+    });
     const result = await scan();
     assert.equal(result.scanned, 4);
     assert.equal(result.missingIngest, 4);
     assert.equal(result.failed + result.requeued, 0);
+    assert.equal((await scan(peer)).missingIngest, 4);
+    assert.equal(warnings.length, 4);
+    for (const id of ids.slice(0, 4)) assert.ok(warnings.some(item =>
+      JSON.stringify(item) === JSON.stringify({ workspaceId, jobId: id })));
     const retry = await queues.mediaIngest.add('url_fetch', {}, { jobId: ids[0], attempts: 3, backoff: 60_000 });
     const worker = new Worker(queues.mediaIngest.name, null, { connection: { url: promotedUrl }, autorun: false });
     try {
@@ -227,7 +236,9 @@ export async function testMissingDeliveries(t: TestContext, handle: DbHandle, au
     assert.ok(former instanceof Redis);
     await former.replicaof('replica', 6379);
     assert.equal((await former.role())[0], 'slave');
-    assert.equal((await reconcileMediaQueue(db, old.renderExport, logger)).failed, 0);
+    const onReplica = await reconcileMediaQueue(db, old.renderExport, logger);
+    assert.equal(onReplica.failed, 0);
+    assert.equal(onReplica.errors, 1);
     assert.deepEqual(await read(bad), before);
     assert.equal((await sweep()).failed, 1);
   });
