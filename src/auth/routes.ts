@@ -103,6 +103,7 @@ import {
   oneTapUserLogoutEpochCacheKey,
   parseCookies,
   readBrowserSessionToken,
+  resolveBrowserLogoutOwner,
   resolveBrowserSession,
   resolveTrackingAttestationSecret,
   revokeBrowserSession,
@@ -1209,12 +1210,10 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
     // A delayed console logout must not clear a different account's session or sign-in attempts.
     const expected = c.req.header('x-expected-app-user-id');
-    const resolveSession = (token: string) => resolveBrowserSession(deps.store, token, {
-      authMode: deps.config.AUTH_MODE, cache: deps.cache,
-    });
-    const checked = expected !== undefined && rawSession ? await resolveSession(rawSession) : null;
+    const resolveOwner = (token: string) => resolveBrowserLogoutOwner(deps.store, token, deps.cache);
+    const checked = expected !== undefined && rawSession ? await resolveOwner(rawSession) : null;
     if (expected !== undefined && !checked) return c.json({ ok: true, status: 'no_session' });
-    if (expected !== undefined && (!checked?.auth.appUserId || encodeURIComponent(checked.auth.appUserId) !== expected)) {
+    if (expected !== undefined && (!checked?.appUserId || encodeURIComponent(checked.appUserId) !== expected)) {
       return c.json({ ok: false, code: 'ACCOUNT_MISMATCH' }, 409);
     }
 
@@ -1223,7 +1222,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
     let cachedIdToken: string | null = null;
     if (rawSession) {
       const tokenHash = sha256Hex(rawSession);
-      const resolved = checked ?? await resolveSession(rawSession).catch(() => null);
+      const owner = checked ?? await resolveOwner(rawSession).catch(() => null);
       await deleteSessionProof(tokenHash);
       await revokeAmrSessionSyncQuota(deps.cache, tokenHash);
       await revokeBrowserSession(deps.store, { rawToken: rawSession }, deps.cache);
@@ -1240,8 +1239,8 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       cachedIdToken = endsIdpSession ? ((await deps.cache?.get(idTokenKey).catch(() => null)) ?? null) : null;
       await deps.cache?.del(idTokenKey).catch(() => {});
       await deps.cache?.del(endSessionKey).catch(() => {});
-      if (resolved?.auth.userId) {
-        await recordUserLogoutBarrier(resolved.auth.userId);
+      if (owner) {
+        await recordUserLogoutBarrier(owner.userId);
       }
     }
 

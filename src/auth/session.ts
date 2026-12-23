@@ -241,6 +241,10 @@ export interface ResolvedBrowserSession {
   expiresAt: Date;
 }
 
+function isBrowserSessionTokenLengthValid(token: string): boolean {
+  return Boolean(token) && token.length >= 24 && token.length <= 256;
+}
+
 /**
  * Resolve a browser `om_session` cookie authoritatively from PG `auth_sessions`
  * (with optional short-lived Redis lookup cache invalidated on revoke/switch).
@@ -255,21 +259,15 @@ export async function resolveBrowserSession(
     onMissingSelection?: (userId: string, workspaceId: string) => Promise<string | undefined>;
   },
 ): Promise<ResolvedBrowserSession | null> {
-  if (!rawToken || rawToken.length < 24 || rawToken.length > 256) return null;
+  if (!isBrowserSessionTokenLengthValid(rawToken)) return null;
   return await resolveBrowserSessionByTokenHash(store, sha256Hex(rawToken), options);
 }
 
-/** {@link resolveBrowserSession} by the token hash, for server-side checks of a session whose token they never hold. */
-export async function resolveBrowserSessionByTokenHash(
+async function readBrowserSessionMetadata(
   store: AuthStore,
   tokenHash: string,
-  options: {
-    authMode: AuthMode;
-    requestedWorkspaceId?: string | null;
-    cache?: AuthKeyValueCache;
-    onMissingSelection?: (userId: string, workspaceId: string) => Promise<string | undefined>;
-  },
-): Promise<ResolvedBrowserSession | null> {
+  options: { cache?: AuthKeyValueCache; forLogout?: boolean },
+): Promise<CachedSessionPayload | null> {
   const cacheKey = sessionCacheKey(tokenHash);
 
   // Enforce One Tap logout revocation even if /auth/logout completed after
@@ -303,7 +301,7 @@ export async function resolveBrowserSessionByTokenHash(
   }
 
   let sessionMeta: CachedSessionPayload | null = null;
-  if (options.cache) {
+  if (options.cache && !options.forLogout) {
     const cached = await options.cache.get(cacheKey);
     if (cached) {
       try {
@@ -336,7 +334,7 @@ export async function resolveBrowserSessionByTokenHash(
       csrfTokenHash: row.csrfTokenHash,
       expiresAtMs: row.expiresAt.getTime(),
     };
-    if (options.cache) {
+    if (options.cache && !options.forLogout) {
       const remainingSec = Math.floor((sessionMeta.expiresAtMs - Date.now()) / 1000);
       if (remainingSec > 0) {
         await options.cache.set(
@@ -346,9 +344,34 @@ export async function resolveBrowserSessionByTokenHash(
         );
       }
     }
-    void store.touchSession(row.id).catch(() => {});
+    if (!options.forLogout) void store.touchSession(row.id).catch(() => {});
   }
 
+  return sessionMeta;
+}
+
+/** Logout checks the active token owner even when its selected membership has been pruned. */
+export async function resolveBrowserLogoutOwner(store: AuthStore, rawToken: string, cache?: AuthKeyValueCache) {
+  if (!isBrowserSessionTokenLengthValid(rawToken)) return null;
+  const session = await readBrowserSessionMetadata(store, sha256Hex(rawToken), { cache, forLogout: true });
+  if (!session) return null;
+  const user = await store.findUserById(session.userId);
+  return user ? { userId: user.id, appUserId: user.appUserId } : null;
+}
+
+/** {@link resolveBrowserSession} by the token hash, for server-side checks of a session whose token they never hold. */
+export async function resolveBrowserSessionByTokenHash(
+  store: AuthStore,
+  tokenHash: string,
+  options: {
+    authMode: AuthMode;
+    requestedWorkspaceId?: string | null;
+    cache?: AuthKeyValueCache;
+    onMissingSelection?: (userId: string, workspaceId: string) => Promise<string | undefined>;
+  },
+): Promise<ResolvedBrowserSession | null> {
+  const sessionMeta = await readBrowserSessionMetadata(store, tokenHash, { cache: options.cache });
+  if (!sessionMeta) return null;
   let targetWorkspaceId = sessionMeta.workspaceId;
   if (options.requestedWorkspaceId) {
     if (!isUuid(options.requestedWorkspaceId)) {

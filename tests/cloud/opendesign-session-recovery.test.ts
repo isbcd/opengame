@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import { AmrIdentityClient, amrIdentityCacheKey, type AmrWorkspaceDirectoryEntry, type AmrWorkspaceSnapshot } from '../../src/auth/amr-identity.ts';
-import { SESSION_COOKIE_NAME, hasActiveBrowserSessionToken, sessionCacheKey } from '../../src/auth/session.ts';
+import { SESSION_COOKIE_NAME, hasActiveBrowserSessionToken, oneTapUserLogoutEpochCacheKey, sessionCacheKey } from '../../src/auth/session.ts';
 import { InMemoryAuthStore, sha256Hex, type AuthKeyValueCache } from '../../src/auth/store.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createInternalSessionRoutes } from '../../src/routes/internal-session.ts';
@@ -241,6 +241,48 @@ function browserApp(store: InMemoryAuthStore, cache: AuthKeyValueCache, amrIdent
     app.route(prefix, accountRoutes);
   }
   return app;
+}
+
+for (const owner of ['matching', 'different', 'revoked', 'unspecified'] as const) {
+  test(`OPEND-8359: logout after team pruning (owner check: ${owner})`, async () => {
+    const store = new InMemoryAuthStore();
+    const cache = createMemoryCache();
+    const state = teamMemberState();
+    const { client } = createMockAmrClient(state, cache);
+    const app = browserApp(store, cache, client);
+    const seeded = await seedDualWorkspaceUser(store, state, 'ws_team_1');
+    const cookie = seeded.cookie;
+    assert.equal(await hasActiveBrowserSessionToken(store, seeded.rawToken, { authMode: 'oidc', cache }), true);
+    assert.ok(await cache.get(sessionCacheKey(seeded.tokenHash)));
+    state.workspaces.delete('ws_team_1');
+    assert.equal(await store.pruneStaleAmrMemberships(seeded.userId, [state.defaultWorkspaceId]), 1);
+    if (owner === 'revoked') await store.revokeSessionByTokenHash(seeded.tokenHash);
+
+    const headers = new Headers({ cookie, Origin: oidcConfig().APP_PUBLIC_ORIGIN });
+    if (owner !== 'unspecified') {
+      headers.set('x-expected-app-user-id', encodeURIComponent(owner === 'different' ? 'app_other' : state.appUserId));
+    }
+    const logout = await app.request('/auth/logout', { method: 'POST', headers });
+    const active = await store.findActiveSessionByTokenHash(seeded.tokenHash);
+    const barrier = await cache.get(oneTapUserLogoutEpochCacheKey(seeded.userId));
+    if (owner === 'different' || owner === 'revoked') {
+      assert.equal(logout.status, owner === 'different' ? 409 : 200);
+      assert.deepEqual(await logout.json(), owner === 'different'
+        ? { ok: false, code: 'ACCOUNT_MISMATCH' }
+        : { ok: true, status: 'no_session' });
+      assert.equal(logout.headers.has('set-cookie'), false);
+      assert.equal(barrier, null);
+      assert.equal(active?.workspaceId, owner === 'different' ? seeded.session.workspaceId : undefined);
+      return;
+    }
+    assert.equal(logout.status, 200);
+    assert.deepEqual(await logout.json(), { ok: true });
+    assert.ok(logout.headers.get('set-cookie')?.includes(SESSION_COOKIE_NAME + '=; Path=/; Max-Age=0'));
+    assert.equal(active, null);
+    assert.ok(barrier);
+    assert.equal(await cache.get(sessionCacheKey(seeded.tokenHash)), null);
+    assert.equal((await app.request('/auth/me', { headers: { cookie } })).status, 401);
+  });
 }
 
 for (const [bootstrap, membership] of [
