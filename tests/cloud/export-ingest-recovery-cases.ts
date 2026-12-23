@@ -12,6 +12,8 @@ import { reserveLibraryCapacity } from '../../src/services/library-quota-ledger.
 import { processMediaIngestJob, type MediaIngestDeps } from '../../src/workers/media-ingest.ts';
 import { reconcileMediaQueue } from '../../src/workers/media-queue-reconciliation.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
+import { queuedDeliveryWhere, type RecoverableDelivery } from '../../src/db/queued-delivery.ts';
+import { jobs } from '../../src/db/schema/jobs.ts';
 import type { DbHandle } from '../../src/db/client.ts';
 import type { QueueService } from '../../src/infra/queues.ts';
 import { workspaceBlobKey } from '../../src/infra/storage.ts';
@@ -46,6 +48,8 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
   const read = async (id: string) => (await pool.query(
     'select xmin::text, state, result_json from jobs where id=$1', [id],
   )).rows[0];
+  const claimable = async (name: RecoverableDelivery, jobId: string, tenant = workspaceId) =>
+    (await db.select({ id: jobs.id }).from(jobs).where(queuedDeliveryWhere(name, { jobId, workspaceId: tenant }))).length === 1;
   const eventBus = { publish: async () => 1, subscribe: async () => async () => {}, publishRenderWorkerHealth: async () => {} };
   await t.test('a cleaned BullMQ completion cannot render or overwrite an export twice', async () => {
     let renders = 0;
@@ -80,6 +84,7 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       return result;
     };
     try {
+      assert.equal(await claimable('export_render', jobId), true);
       await fixture.old.enqueueRenderExport('export_render', payload);
       assert.equal(await queues.renderExport.getJob(jobId), undefined);
       const results = await Promise.all([queues, fixture.peer].map(q => reconcileMediaQueue(db, q.renderExport, logger)));
@@ -88,6 +93,7 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       await run();
       const completed = await read(jobId);
       assert.equal(completed.state, 'completed');
+      assert.equal(await claimable('export_render', jobId), false);
       const key = completed.result_json.s3Key;
       const original = await storage.getObjectBuffer(key);
       await queues.enqueueRenderExport('export_render', payload);
@@ -129,7 +135,10 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       values($1,$2,$3,'media_ingest','queued',$4,$5,$6,now()-interval '20 minutes')`, [id, workspaceId, project, stage, input, randomUUID()]);
     return id;
   };
-  const run = async (id: string, name: MediaIngestJobName) => {
+  const run = async (id: string, name: MediaIngestJobName & RecoverableDelivery) => {
+    assert.equal(await claimable(name, id), true);
+    assert.equal(await claimable(name, id, randomUUID()), false);
+    assert.equal(await claimable(name === 'url_fetch' ? 'upload_commit' : 'url_fetch', id), false);
     const results = await Promise.all([sweep(), sweep(fixture.peer), sweep()]);
     assert.equal(results.reduce((count, r) => count + r.requeued, 0), 1);
     assert.equal((await sweep()).present, 1);
@@ -145,6 +154,7 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
     await job.remove();
     const completed = await read(id);
     assert.equal(completed.state, 'completed');
+    assert.equal(await claimable(name, id), false);
     assert.equal((await execute()).skipped, true);
     assert.deepEqual(await read(id), completed);
     return job.data;
@@ -264,6 +274,10 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       assert.equal((await sweep()).failed, 1);
       assert.equal((await read(id)).state, 'failed');
       assert.equal(await queue.getJob(id), undefined);
+      const incomplete = await insert('queued', {});
+      assert.equal((await sweep()).failed, 1);
+      assert.equal((await read(incomplete)).state, 'failed');
+      assert.equal(await queue.getJob(incomplete), undefined);
       const archive = await insert('export_archive', { exportJobId: randomUUID() });
       assert.equal((await sweep()).scanned, 0);
       assert.equal((await read(archive)).state, 'queued');

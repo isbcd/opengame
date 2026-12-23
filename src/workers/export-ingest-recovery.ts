@@ -2,6 +2,7 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { isUuid } from '../../shared/project-validation.ts';
 import type { JobProgressEvent } from '../contracts/events.ts';
 import { exportRenderPayloadSchema, mediaIngestJobSchemas } from '../contracts/jobs.ts';
+import { asUpdate } from '../db/helpers.ts';
 import type { DbTransaction } from '../db/client.ts';
 import { uploadTickets } from '../db/schema/blobs-assets.ts';
 import { idempotencyReceipts, jobs } from '../db/schema/jobs.ts';
@@ -49,8 +50,7 @@ export function restoreDelivery(row: Row) {
 // Called only after two successful absence checks, inside the locked job transaction.
 export async function failMissingDelivery(tx: DbTransaction, row: Row): Promise<'skipped' | JobProgressEvent> {
   const name = row.kind === 'export_render' ? 'export_render' : ingestName(row);
-  if (!name) return 'skipped';
-  const message = {
+  const message = name && {
     export_render: 'Failed to enqueue render job',
     upload_commit: 'Failed to enqueue upload_commit job',
     url_fetch: 'Failed to enqueue url_fetch job',
@@ -58,13 +58,13 @@ export async function failMissingDelivery(tx: DbTransaction, row: Row): Promise<
     freeze_frame: 'Failed to enqueue freeze_frame job',
   }[name];
   const now = new Date();
-  await tx.update(jobs).set({
+  await tx.update(jobs).set(asUpdate(jobs, {
     state: 'failed', stage: 'failed', failureStage: 'enqueue', errorCode: 'QUEUE_ENQUEUE_FAILED',
     errorMessage: message, terminalAt: now, updatedAt: now,
-  }).where(and(eq(jobs.workspaceId, row.workspaceId), eq(jobs.id, row.id), eq(jobs.state, 'queued')));
+  })).where(and(eq(jobs.workspaceId, row.workspaceId), eq(jobs.id, row.id), eq(jobs.state, 'queued')));
   const uploadId = row.inputPayload.uploadId;
   if (name === 'upload_commit' && isUuid(uploadId)) {
-    const [failed] = await tx.update(uploadTickets).set({ state: 'failed', error: message, updatedAt: now }).where(and(
+    const [failed] = await tx.update(uploadTickets).set(asUpdate(uploadTickets, { state: 'failed', error: message, updatedAt: now })).where(and(
       eq(uploadTickets.workspaceId, row.workspaceId), eq(uploadTickets.id, uploadId),
       inArray(uploadTickets.state, ['uploaded', 'processing']),
       sql`coalesce(${uploadTickets.resultPayload}->>'jobId', ${row.id}) = ${row.id}`,

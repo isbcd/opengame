@@ -83,7 +83,8 @@ export async function reconcileMediaQueue(
     eq(jobs.kind, kind),
     ingest ? sql`(${jobs.stage} in ('loudness_normalize', 'freeze_frame') or
       (${jobs.stage} = 'queued' and (${jobs.inputPayload}->>'operation' in ('upload_commit', 'url_fetch')
-        or ${jobs.inputPayload}->>'kind' in ('upload_ticket', 'url'))))` : undefined,
+        or ${jobs.inputPayload}->>'kind' in ('upload_ticket', 'url')
+        or ${jobs.inputPayload} = '{}'::jsonb)))` : undefined,
     sql`${jobs.state} = 'queued'`,
     isNull(jobs.deletedAt),
     isNull(jobs.terminalAt),

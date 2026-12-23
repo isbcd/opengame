@@ -1831,7 +1831,7 @@ export async function handleUploadCommitJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['upload_commit'],
 ): Promise<Record<string, unknown>> {
-  const claimToken = await claimIngest(deps, payload, 'probing');
+  const claimToken = await claimIngest(deps, payload, 'upload_commit');
   if (!claimToken) return { skipped: true, jobId: payload.jobId };
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}-${claimToken}`);
   const stagingKey = uploadStagingKey(payload.workspaceId, payload.uploadId);
@@ -2110,7 +2110,7 @@ export async function handleUrlFetchJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['url_fetch'],
 ): Promise<Record<string, unknown>> {
-  const claimToken = await claimIngest(deps, payload, 'downloading');
+  const claimToken = await claimIngest(deps, payload, 'url_fetch');
   if (!claimToken) return { skipped: true, jobId: payload.jobId };
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}-${claimToken}`);
   const fetchToFile = deps.fetchPublicUrlToFile ?? safePublicHttpsFetchToFile;

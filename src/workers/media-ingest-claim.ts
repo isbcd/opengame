@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { DbExecutor } from '../db/client.ts';
+import { queuedDeliveryWhere, type RecoverableDelivery } from '../db/queued-delivery.ts';
 import { asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { jobChannel } from '../infra/redis.ts';
@@ -11,17 +12,15 @@ type Identity = { jobId: string; workspaceId: string };
 export async function claimIngest(
   deps: MediaIngestDeps,
   job: Identity,
-  stage: 'probing' | 'downloading' | 'freeze_frame' | 'loudness_normalize',
+  name: Exclude<RecoverableDelivery, 'export_render'>,
 ) {
   const now = new Date();
   const claimToken = randomUUID();
+  const stage = name === 'upload_commit' ? 'probing' : name === 'url_fetch' ? 'downloading' : name;
   const [claimed] = await deps.db.update(jobs).set(asUpdate(jobs, {
     state: 'running', stage, workerId: deps.workerId, claimToken, startedAt: now, updatedAt: now,
     progress: stage === 'probing' ? 20 : stage === 'downloading' ? 15 : 0,
-  })).where(and(
-    eq(jobs.id, job.jobId), eq(jobs.workspaceId, job.workspaceId), eq(jobs.kind, 'media_ingest'),
-    eq(jobs.state, 'queued'), isNull(jobs.deletedAt), isNull(jobs.terminalAt),
-  )).returning({ id: jobs.id });
+  })).where(queuedDeliveryWhere(name, job)).returning({ id: jobs.id });
   return claimed ? claimToken : null;
 }
 
@@ -53,7 +52,7 @@ export async function failStudioIngest(
     await deps.eventBus.publish(jobChannel(job.jobId), {
       jobId: job.jobId, workspaceId: job.workspaceId, kind: 'media_ingest', state: 'failed',
       stage: 'failed', progress: 0, errorCode: 'IMPORT_FAILED', ts: now.getTime(),
-    }).catch(() => {});
+    }).catch(() => deps.logger.warn('Could not publish failed ingest state', { jobId: job.jobId }));
   }
   throw error;
 }
