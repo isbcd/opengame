@@ -1,4 +1,5 @@
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { safeSessionStorage } from '../utils/safeStorage';
 import { motionApi, type ProjectCatalog, type WorkspaceStatus } from './useWorkspace';
 import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalog';
 import { formatLocalizedTemplateHandoff } from '../../../shared/template-prompts';
@@ -49,8 +50,8 @@ export function preparedTemplateProjects(): PreparedTemplateProject[] {
       && ['sessionId', 'templateId', 'requestId', 'title'].every(key => typeof item[key] === 'string')
       && (item.originalProjectId === undefined || typeof item.originalProjectId === 'string')).slice(-20);
     if (valid.length !== value.length) {
-      try { sessionStorage.setItem(resultKey, JSON.stringify(valid)); }
-      catch { /* Keep valid results available even when storage is read-only. */ }
+      try { safeSessionStorage()?.setItem(resultKey, JSON.stringify(valid)); }
+      catch { console.warn('Could not remove invalid prepared template records'); }
     }
     return valid;
   } catch { return []; }
