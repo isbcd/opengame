@@ -272,11 +272,12 @@ function normalizeOwnerKind(raw: unknown): LandingHandoffOwnerKind {
 }
 
 export function isRolloutAutoSendEnabled(rollout: unknown): boolean {
-  return Boolean(
-    rollout !== null &&
-    typeof rollout === 'object' &&
-    (rollout as { autoSend?: unknown }).autoSend === true,
-  );
+  if (!rollout || typeof rollout !== 'object' || Array.isArray(rollout)) return false;
+  const { flowId, variant, operationRef, reason, revision, autoSend } = rollout as Record<string, unknown>;
+  return autoSend === true && flowId === 'landing-prompt-to-studio' && variant === 'new' &&
+    typeof operationRef === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationRef) &&
+    (reason === 'included' || reason === 'full' || reason === 'bucket') &&
+    (revision === null || (typeof revision === 'string' && /^\d{1,40}$/.test(revision)));
 }
 
 function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHomeHandoff | null {

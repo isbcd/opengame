@@ -11,6 +11,7 @@ import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
 import {
   buildLandingHomeHandoffPayload,
   claimLandingHomeHandoff,
+  clearLandingHomeHandoffPointer,
   deleteLandingHomeHandoff,
   evaluateHandoffAccountMatch,
   getOrCreateLandingTabId,
@@ -18,7 +19,7 @@ import {
   peekLandingHomeHandoffId,
   readLandingHomeHandoff,
 } from './landingHomeHandoff';
-import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
+import { readSuperAgentPromptLink, SUPER_AGENT_PROMPT_PARAMS, withoutSuperAgentPromptLink } from './superAgentPromptLink';
 import { uploadSuperAgentFile } from './superAgentClient';
 
 interface LandingHomeHandoffOptions {
@@ -38,6 +39,7 @@ interface LandingHomeHandoffOptions {
 interface PendingModelDispatch {
   handoffId: string;
   targetModel: string;
+  expectedAccount: string | null;
   payload: SuperAgentHandoffPayload;
   urlHref: string;
 }
@@ -60,8 +62,7 @@ async function fetchHostedAppUserId(): Promise<string | null> {
   try {
     const account = await readHostedAccountSummary(false, true);
     return account.state === 'signed-in' ? (account.appUserId ?? null) : null;
-  } catch (error) {
-    console.warn('[useLandingHomeHandoff] failed to read hosted account summary', error);
+  } catch {
     return null;
   }
 }
@@ -97,6 +98,15 @@ export function useLandingHomeHandoff({
     pendingModelDispatchRef.current = null;
     void (async () => {
       try {
+        if (queued.expectedAccount) {
+          const current = await fetchHostedAppUserId();
+          if (!current || currentGameUrl().href !== queued.urlHref) return;
+          if (current !== queued.expectedAccount) {
+            await deleteLandingHomeHandoff(queued.handoffId);
+            replaceGameUrl(withoutSuperAgentPromptLink(queued.urlHref));
+            return;
+          }
+        }
         holdSuperAgentHandoff(queued.payload);
         await deleteLandingHomeHandoff(queued.handoffId);
         replaceGameUrl(withoutSuperAgentPromptLink(queued.urlHref));
@@ -114,7 +124,9 @@ export function useLandingHomeHandoff({
     if (!active || typeof window === 'undefined') return;
     if (pendingModelDispatchRef.current) return;
     const url = currentGameUrl();
-    const homeHandoffId = peekLandingHomeHandoffId(url.search);
+    const explicitId = url.searchParams.get('home_handoff');
+    const hasLink = SUPER_AGENT_PROMPT_PARAMS.some(key => url.searchParams.has(key)) || url.searchParams.has('remix');
+    const homeHandoffId = hasLink ? explicitId : peekLandingHomeHandoffId(url.search);
     if (homeHandoffId) {
       if (cloudGuest) return;
       if (consumingLandingHandoffRef.current === homeHandoffId) {
@@ -152,9 +164,12 @@ export function useLandingHomeHandoff({
             return;
           }
 
+          let expectedAccount: string | null = null;
           let accountMatch: ReturnType<typeof evaluateHandoffAccountMatch> = 'match';
           if (getCachedCloudDisklessMode()) {
             const currentAppUserId = await fetchHostedAppUserId();
+            if (!currentAppUserId) return;
+            expectedAccount = currentAppUserId;
             accountMatch = evaluateHandoffAccountMatch(peeked, currentAppUserId);
             if (accountMatch === 'pending') return;
             if (accountMatch === 'mismatch') {
@@ -179,7 +194,8 @@ export function useLandingHomeHandoff({
           }
 
           const { record } = claimed;
-          let canAutoSend = claimed.canAutoSend && record.rolloutAutoSend === true;
+          let canAutoSend = claimed.canAutoSend && record.rolloutAutoSend === true &&
+            getCachedCloudDisklessMode() && explicitId === record.id;
           if (accountMatch === 'unverified') {
             canAutoSend = false;
           }
@@ -209,18 +225,15 @@ export function useLandingHomeHandoff({
           }
 
           // Re-verify appUserId after async uploads: only delete the draft on confirmed mismatch;
-          // on transient account-read failure keep the draft and degrade to manual review.
-          if (getCachedCloudDisklessMode() && record.ownerKind === 'authenticated') {
+          // a transient failure keeps the claim so a later retry can only prefill.
+          if (expectedAccount) {
             const appUserIdAfter = await fetchHostedAppUserId();
-            const postUploadMatch = evaluateHandoffAccountMatch(record, appUserIdAfter);
-            if (postUploadMatch === 'mismatch') {
+            if (!appUserIdAfter || currentGameUrl().href !== url.href) return;
+            if (appUserIdAfter !== expectedAccount || evaluateHandoffAccountMatch(record, appUserIdAfter) === 'mismatch') {
               await deleteLandingHomeHandoff(homeHandoffId);
               replaceGameUrl(withoutSuperAgentPromptLink(url.href));
               completedOrSettled = true;
               return;
-            }
-            if (postUploadMatch !== 'match') {
-              canAutoSend = false;
             }
           }
 
@@ -232,6 +245,7 @@ export function useLandingHomeHandoff({
             pendingModelDispatchRef.current = {
               handoffId: homeHandoffId,
               targetModel: matchedModelId,
+              expectedAccount,
               payload,
               urlHref: url.href,
             };
@@ -258,6 +272,7 @@ export function useLandingHomeHandoff({
       })();
       return;
     }
+    if (hasLink && !explicitId) clearLandingHomeHandoffPointer();
     const link = readSuperAgentPromptLink(url.search);
     if (!link) return;
     replaceGameUrl(withoutSuperAgentPromptLink(url.href));
