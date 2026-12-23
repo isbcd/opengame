@@ -104,7 +104,7 @@ export function openTemplateTarget(search: string) {
 }
 
 // Preview, share and asset URLs belong to their services.
-function gameBookmark(pathname: string): { path: string; slug?: string } | null {
+function gameBookmark(pathname: string): { path: string; slug?: string; omit?: string[] } | null {
   if (!/^\/(?:studios\/)?game(?:\/|$)/.test(pathname)) return null;
   const path = normalizePathname(pathname);
   if (/^\/(?:studios\/)?game(?:\/app)?$/.test(path)) return { path: gameHome };
@@ -114,14 +114,15 @@ function gameBookmark(pathname: string): { path: string; slug?: string } | null 
   const id = decodeSegment(match[1]);
   if (!id.trim() || id === '.' || id === '..' || /[\\/%]|^[a-z]:/i.test(id)
     || Array.from(id).some(char => char.charCodeAt(0) < 32) || NON_SPA_FILE_EXTENSION.test(id)) return null;
-  return { path: gameHome, slug: id };
+  // An editor ID owns the destination, including on refresh where the mounted Game can restore a chat.
+  return { path: gameHome, slug: id, omit: path.includes('/editor/') ? ['scene', 'templates', 'chat'] : undefined };
 }
 
 export function gameBookmarkRedirect(pathname: string, search: string, hash = ''): string | null {
   const query = new URLSearchParams(search);
   const root = pathname === '/' && query.get('page') === 'game';
   if (root && findTechniqueStudio('game')?.scenes.some(id => id === query.get('scene'))) return null;
-  const bookmark = root ? { path: gameHome, slug: undefined } : gameBookmark(pathname);
+  const bookmark = gameBookmark(root ? gameHome : pathname);
   if (!bookmark) return null;
   const home = bookmark.path === gameHome;
   const game = bookmark.slug || query.get('game') || query.get('id');
@@ -130,6 +131,7 @@ export function gameBookmarkRedirect(pathname: string, search: string, hash = ''
   const fields = search.replace(/^\?/, '').split('&').filter(field => {
     if (!field) return false;
     const key = new URLSearchParams(field).keys().next().value;
+    if (key && bookmark.omit?.includes(key)) return false;
     return key !== 'page' && (!home || (key !== 'id' && key !== 'game'));
   });
   if (home && game) fields.push(new URLSearchParams({ game }).toString());
@@ -285,6 +287,7 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
   const query = new URLSearchParams(search);
   if (bookmark) {
     query.delete('page');
+    for (const key of bookmark.omit ?? []) query.delete(key);
     if (bookmark.slug) query.set('game', bookmark.slug);
   }
   // The dedicated editorial pathname owns its destination even when old query
