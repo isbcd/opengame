@@ -3,7 +3,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiUrl } from '../../../shared/api-paths';
-import type { PersonalAgentStateSnapshot } from '../../../shared/personal-agent';
+import {
+  DEFAULT_PERSONAL_AGENT_PERSONA,
+  type PersonalAgentStateSnapshot,
+} from '../../../shared/personal-agent';
 import { I18nProvider } from '../i18n/I18n';
 import { PersonalAgentPanel } from './PersonalAgentPanel';
 
@@ -370,5 +373,99 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     );
     expect(feedbackCall).toBeDefined();
     expect(feedbackCall!.body).toMatchObject({ feedback: 'up', locale: 'zh-CN' });
+  });
+
+  it('localizes recommended schedules, stock Odi persona, and platform labels in zh-CN while preserving custom persona', async () => {
+    const stockSnap = makeSnapshot();
+    stockSnap.profile.persona = DEFAULT_PERSONAL_AGENT_PERSONA;
+    stockSnap.schedules = [
+      {
+        id: 'sched_preset_1',
+        presetId: 'daily_creative_brief',
+        title: 'Daily creative digest',
+        description: 'Summarize active Work Agent progress, outputs, and pending approvals each morning.',
+        prompt: 'Summarize my active Work Agent sessions.',
+        kind: 'briefing',
+        cadence: 'daily',
+        scheduleLabel: 'Every day · 09:00',
+        status: 'active',
+        runCount: 0,
+        createdAt: '2026-04-01T10:00:00.000Z',
+        updatedAt: '2026-04-01T10:00:00.000Z',
+      },
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify(stockSnap), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <PersonalAgentPanel />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // Open Follow up (schedules) view -> check active preset schedule & suggested presets in zh-CN.
+    const moreViewsBtn =
+      container.querySelector<HTMLButtonElement>('header button[aria-haspopup="menu"]')
+      ?? Array.from(container.querySelectorAll<HTMLButtonElement>('header button')).at(-1);
+    await act(async () => {
+      moreViewsBtn!.click();
+    });
+    await flushMicrotasks();
+    const menuItems = Array.from(document.body.querySelectorAll<HTMLElement>('[role="menuitem"]'));
+    await act(async () => {
+      menuItems[2]!.click();
+    });
+    await flushMicrotasks();
+
+    // Active tab shows localized preset title & schedule label.
+    expect(container.textContent).toContain('每日创意简报');
+    expect(container.textContent).toContain('每天 · 09:00');
+    expect(container.textContent).not.toContain('Daily creative digest');
+    expect(container.textContent).not.toContain('Every day · 09:00');
+
+    // Switch to Suggested tab -> all 4 presets localized.
+    const suggestedTab = container.querySelector<HTMLButtonElement>('.om-pa-filter-pill');
+    await act(async () => {
+      suggestedTab!.click();
+    });
+    await flushMicrotasks();
+
+    expect(container.textContent).toContain('每日创意简报');
+    expect(container.textContent).toContain('每周创意灵感');
+    expect(container.textContent).toContain('未完成草稿跟进');
+    expect(container.textContent).toContain('审批与发布盯盘');
+    expect(container.textContent).toContain('每周一 · 10:00');
+    expect(container.textContent).toContain('每天 · 18:00');
+    expect(container.textContent).not.toContain('Weekly creative sparks');
+    expect(container.textContent).not.toContain('Unfinished draft follow-up');
+    expect(container.textContent).not.toContain('Approval & publish watch');
+    expect(container.textContent).not.toContain('Every Monday · 10:00');
+
+    // Open Customize drawer -> stock persona & Feishu / Lark label render in zh-CN.
+    const identityBtn = container.querySelector<HTMLButtonElement>('.om-pa-identity-btn');
+    await act(async () => {
+      identityBtn!.click();
+    });
+    await flushMicrotasks();
+    const drawerTabs = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-pa-drawer-tab'));
+    await act(async () => {
+      drawerTabs[3]!.click();
+    });
+    await flushMicrotasks();
+
+    const personaProse = container.querySelector('.om-pa-persona-prose')?.textContent ?? '';
+    expect(personaProse).toContain('我是 Odi');
+    expect(personaProse).toContain('飞书 / Lark');
+    expect(personaProse).not.toContain("I'm Odi, the Personal AI Creative Agent");
+    expect(container.textContent).toContain('飞书 / Lark');
+    expect(container.textContent).not.toContain('Feishu / Lark');
   });
 });

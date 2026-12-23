@@ -2,11 +2,12 @@ import { useMemo, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { CHANNEL_PLATFORM_CATALOG } from '../../../../shared/channels';
-import type {
-  ManagedSessionSummary,
-  PersonalAgentActivityItem,
-  PersonalAgentSessionAction,
-  PersonalAgentStateSnapshot,
+import {
+  RECOMMENDED_SCHEDULE_PRESETS,
+  type ManagedSessionSummary,
+  type PersonalAgentActivityItem,
+  type PersonalAgentSessionAction,
+  type PersonalAgentStateSnapshot,
 } from '../../../../shared/personal-agent';
 import {
   MenuItem,
@@ -27,6 +28,9 @@ import {
   type DrawerFileItem,
   type DrawerTab,
 } from './drawerHelpers';
+import { localizeScheduleLabel } from './personalAgentHelpers';
+
+const PRESET_TITLES = new Set(RECOMMENDED_SCHEDULE_PRESETS.map((preset) => preset.title));
 
 export type PersonalAgentDrawerActivityTabProps = {
   state: PersonalAgentStateSnapshot | null;
@@ -49,13 +53,13 @@ export function PersonalAgentDrawerActivityTab({
   onOpenFile,
   onChangeTab,
 }: PersonalAgentDrawerActivityTabProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [activitySearch, setActivitySearch] = useState('');
   const activityMenuHandle = useMemo(() => createMenuHandle<DrawerActivityMenuPayload>(), []);
 
   const channelNameByPlatform = useMemo(
-    () => new Map(CHANNEL_PLATFORM_CATALOG.map((spec) => [spec.id, spec.name])),
-    [],
+    () => new Map(CHANNEL_PLATFORM_CATALOG.map((spec) => [spec.id, t(spec.name)])),
+    [t],
   );
 
   const unifiedActivities = useMemo(() => {
@@ -113,13 +117,13 @@ export function PersonalAgentDrawerActivityTab({
   const groupedActivities = useMemo(() => {
     const groups: Array<{ label: string; items: PersonalAgentActivityItem[] }> = [];
     for (const item of filteredActivities) {
-      const label = formatDayHeading(item.updatedAt, t);
+      const label = formatDayHeading(item.updatedAt, t, locale);
       const last = groups.at(-1);
       if (last && last.label === label) last.items.push(item);
       else groups.push({ label, items: [item] });
     }
     return groups;
-  }, [filteredActivities, t]);
+  }, [filteredActivities, t, locale]);
 
   return (
     <div className="om-pa-drawer-body">
@@ -154,7 +158,17 @@ export function PersonalAgentDrawerActivityTab({
                   : session?.state === 'running'
                     ? 'in_progress'
                     : item.status;
-              const summaryText = cleanActivitySummary(item.summary || session?.previewText || '');
+              const rawSummary = item.summary || session?.previewText || '';
+              const localizedSummary = item.kind === 'schedule'
+                ? localizeScheduleLabel(rawSummary, t)
+                : rawSummary;
+              const summaryText = cleanActivitySummary(localizedSummary);
+              const displayTitle = item.kind === 'schedule' && item.title.startsWith('Scheduled: ')
+                ? (() => {
+                    const inner = item.title.slice('Scheduled: '.length);
+                    return t('Scheduled: {title}', { title: PRESET_TITLES.has(inner) ? t(inner) : inner });
+                  })()
+                : item.title;
               const sessionFiles = item.chatId ? (filesBySessionId.get(item.chatId) ?? []) : [];
               const originLabel = item.platform
                 ? (channelNameByPlatform.get(item.platform) ?? item.platform)
@@ -186,7 +200,7 @@ export function PersonalAgentDrawerActivityTab({
                   </span>
                   <span className="om-pa-activity-copy">
                     <span className="om-pa-activity-head">
-                      <span className="om-pa-activity-title">{item.title}</span>
+                      <span className="om-pa-activity-title">{displayTitle}</span>
                       {isFocused && (
                         <span className="om-pa-activity-current-tag">{t('Current task')}</span>
                       )}
@@ -202,7 +216,7 @@ export function PersonalAgentDrawerActivityTab({
                         {t(activityStatusLabel(effectiveStatus))}
                       </span>
                       <span className="om-pa-activity-sep" aria-hidden="true">·</span>
-                      <span className="om-pa-activity-time">{formatDividerTimestamp(item.updatedAt)}</span>
+                      <span className="om-pa-activity-time">{formatDividerTimestamp(item.updatedAt, locale)}</span>
                       {originLabel && (
                         <>
                           <span className="om-pa-activity-sep" aria-hidden="true">·</span>

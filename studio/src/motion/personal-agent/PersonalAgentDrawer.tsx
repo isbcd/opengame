@@ -7,6 +7,7 @@ import {
 } from '../../../../shared/channels';
 import {
   DEFAULT_PERSONAL_AGENT_PERSONA,
+  isStockPersonalAgentPersona,
   type PersonalAgentHistoryHit,
   type PersonalAgentMemoryScope,
   type PersonalAgentSessionAction,
@@ -26,6 +27,7 @@ import {
 import { PersonalAgentDrawerActivityTab } from './PersonalAgentDrawerActivityTab';
 import { PersonalAgentDrawerFilesTab } from './PersonalAgentDrawerFilesTab';
 import { PersonalAgentDrawerMemoryTab } from './PersonalAgentDrawerMemoryTab';
+import { DEFAULT_STOCK_PERSONA_TEMPLATE } from './personalAgentHelpers';
 
 export type { DrawerTab } from './drawerHelpers';
 
@@ -94,7 +96,10 @@ export function PersonalAgentDrawer({
 }: PersonalAgentDrawerProps) {
   const { t } = useI18n();
   const [editingPersona, setEditingPersona] = useState(false);
-  const personaText = state?.profile.persona || DEFAULT_PERSONAL_AGENT_PERSONA;
+  const rawPersona = state?.profile.persona || DEFAULT_PERSONAL_AGENT_PERSONA;
+  const personaText = isStockPersonalAgentPersona(rawPersona, displayName)
+    ? t(DEFAULT_STOCK_PERSONA_TEMPLATE, { name: displayName })
+    : rawPersona;
   const [personaDraft, setPersonaDraft] = useState(personaText);
   const [personaBusy, setPersonaBusy] = useState(false);
 
@@ -452,7 +457,7 @@ export function PersonalAgentDrawer({
                   >
                     <span className="om-pa-ch-row-lead">
                       <ChannelPlatformIcon platform={spec.id} size={18} badge />
-                      <span>{spec.name}</span>
+                      <span>{t(spec.name)}</span>
                     </span>
                     <span className="om-pa-ch-row-meta" data-connected={count > 0 ? 'true' : undefined}>
                       {count > 0 ? (

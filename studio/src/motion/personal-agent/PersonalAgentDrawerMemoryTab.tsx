@@ -35,7 +35,7 @@ export function PersonalAgentDrawerMemoryTab({
   onDeleteArchivedMessage,
   onJumpToMessage,
 }: PersonalAgentDrawerMemoryTabProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [manualMemOpen, setManualMemOpen] = useState(false);
   const [memScope, setMemScope] = useState<PersonalAgentMemoryScope>('user_profile');
   const [memKey, setMemKey] = useState('');
@@ -208,7 +208,7 @@ export function PersonalAgentDrawerMemoryTab({
                 options={[
                   { value: 'all', label: t('All sources') },
                   { value: 'web', label: t('Web studio') },
-                  { value: 'feishu', label: 'Feishu / Lark' },
+                  { value: 'feishu', label: t('Feishu / Lark') },
                   { value: 'discord', label: 'Discord' },
                   { value: 'slack', label: 'Slack' },
                 ]}
@@ -232,7 +232,7 @@ export function PersonalAgentDrawerMemoryTab({
                     onClick={() => onJumpToMessage?.(hit.messageId)}
                   >
                     <span className="om-pa-archive-hit-meta">
-                      {hit.origin} · {formatDividerTimestamp(hit.createdAt)}
+                      {hit.origin} · {formatDividerTimestamp(hit.createdAt, locale)}
                     </span>
                     <span className="om-pa-archive-hit-snippet">{hit.snippet}</span>
                   </Button>

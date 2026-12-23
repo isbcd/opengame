@@ -52,7 +52,7 @@ const stockPersonas = new Set([
   legacyPersonalAgentPersona(DEFAULT_PERSONAL_AGENT_NAME),
 ]);
 
-function isStockPersonalAgentPersona(persona: string | undefined, currentName?: string): boolean {
+export function isStockPersonalAgentPersona(persona: string | undefined, currentName?: string): boolean {
   const trimmed = typeof persona === 'string' ? persona.trim() : '';
   if (!trimmed || stockPersonas.has(trimmed)) return true;
   if (currentName) {

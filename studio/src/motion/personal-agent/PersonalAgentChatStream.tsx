@@ -87,7 +87,7 @@ export function PersonalAgentChatStream({
   onActionButton,
   onCopyLink,
 }: PersonalAgentChatStreamProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
 
   const pendingAlreadyPersisted = Boolean(
     sending
@@ -162,7 +162,7 @@ export function PersonalAgentChatStream({
               return (
                 <Fragment key={msg.id}>
                   {showTime && (
-                    <div className="om-pa-time-divider">{formatDividerTimestamp(msg.createdAt)}</div>
+                    <div className="om-pa-time-divider">{formatDividerTimestamp(msg.createdAt, locale)}</div>
                   )}
                   <PersonalAgentMessageBubble
                     msg={msg}
@@ -186,8 +186,8 @@ export function PersonalAgentChatStream({
                     onActionButton={onActionButton}
                     onNavigateInternal={navigateInternal}
                     onCopyLink={onCopyLink}
-                    formatHoverTime={formatMessageHoverTime}
-                    formatFullTime={formatMessageFullTime}
+                    formatHoverTime={(iso) => formatMessageHoverTime(iso, locale)}
+                    formatFullTime={(iso) => formatMessageFullTime(iso, locale)}
                   />
                 </Fragment>
               );

@@ -375,7 +375,7 @@ export function PersonalAgentDock({
                       >
                         <span className="om-pa-ch-row-lead">
                           <ChannelPlatformIcon platform={spec.id} size={18} badge />
-                          <span>{spec.name}</span>
+                          <span>{t(spec.name)}</span>
                         </span>
                         <span className="om-pa-ch-row-meta" data-connected={count > 0 ? 'true' : undefined}>
                           {count > 0 ? (

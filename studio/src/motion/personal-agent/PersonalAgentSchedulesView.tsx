@@ -13,6 +13,7 @@ import { Select } from '../../components/ui/Select';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
+import { localizeScheduleTask } from './personalAgentHelpers';
 
 type ScheduleFilterTab = 'suggested' | 'active' | 'paused' | 'completed';
 
@@ -34,11 +35,11 @@ function cadenceLabel(cadence: PersonalAgentScheduleCadence): string {
   return 'Daily';
 }
 
-function formatShortTime(iso: string | null | undefined): string {
+function formatShortTime(iso: string | null | undefined, locale?: string): string {
   if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
-  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return d.toLocaleString(locale, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
 export function PersonalAgentSchedulesView({
@@ -51,7 +52,7 @@ export function PersonalAgentSchedulesView({
   onDelete,
   onOpenChat,
 }: PersonalAgentSchedulesViewProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [internalCreateOpen, setInternalCreateOpen] = useState(false);
   const createOpen = controlledComposerOpen ?? internalCreateOpen;
   const setCreateOpen = (next: boolean) => {
@@ -247,11 +248,11 @@ export function PersonalAgentSchedulesView({
                   </span>
                   <div className="om-pa-sched-copy">
                     <div className="om-pa-sched-title-row">
-                      <span className="om-pa-sched-title">{preset.title}</span>
+                      <span className="om-pa-sched-title">{t(preset.title)}</span>
                       <span className="om-pa-sched-cadence">{t(cadenceLabel(preset.cadence))}</span>
                     </div>
-                    <p className="om-pa-sched-desc">{preset.description}</p>
-                    <span className="om-pa-sched-meta">{preset.scheduleLabel}</span>
+                    <p className="om-pa-sched-desc">{t(preset.description)}</p>
+                    <span className="om-pa-sched-meta">{t(preset.scheduleLabel)}</span>
                   </div>
                   <Tooltip label={added ? t('Already following') : t('Add to follow-ups')} description={added ? undefined : t('Add this routine to your active follow-ups')} side="top">
                     <Button
@@ -282,6 +283,7 @@ export function PersonalAgentSchedulesView({
           <div className="om-pa-sched-list">
             {visibleSchedules.map((item) => {
               const busy = busyId === item.id;
+              const localized = localizeScheduleTask(item, t);
               return (
                 <div key={item.id} className="om-pa-sched-card" data-status={item.status}>
                   <span className="om-pa-sched-icon">
@@ -289,17 +291,17 @@ export function PersonalAgentSchedulesView({
                   </span>
                   <div className="om-pa-sched-copy">
                     <div className="om-pa-sched-title-row">
-                      <span className="om-pa-sched-title">{item.title}</span>
+                      <span className="om-pa-sched-title">{localized.title}</span>
                       <span className="om-pa-sched-cadence">{t(cadenceLabel(item.cadence))}</span>
                     </div>
-                    <p className="om-pa-sched-desc">{item.lastResultSummary || item.description || item.prompt}</p>
+                    <p className="om-pa-sched-desc">{item.lastResultSummary || localized.description || item.prompt}</p>
                     <div className="om-pa-sched-meta">
-                      <span>{item.scheduleLabel}</span>
+                      <span>{localized.scheduleLabel}</span>
                       {item.nextRunAt && item.status === 'active' && (
-                        <span>· {t('Next run')}: {formatShortTime(item.nextRunAt)}</span>
+                        <span>· {t('Next run')}: {formatShortTime(item.nextRunAt, locale)}</span>
                       )}
                       {item.lastRunAt && (
-                        <span>· {t('Last run')}: {formatShortTime(item.lastRunAt)}</span>
+                        <span>· {t('Last run')}: {formatShortTime(item.lastRunAt, locale)}</span>
                       )}
                     </div>
                     <div className="om-pa-sched-actions">
