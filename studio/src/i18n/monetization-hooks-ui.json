@@ -149,7 +149,8 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "升级 Ultra，解锁更高并发与大额创作额度",
     "Unlock 2K HD images, flagship models & priority queue": "解锁 2K 超清生图、旗舰模型与高速队列",
     "Unlock 4K ultra-HD images & larger quota": "解锁 4K 超清生图与更大额度",
-    "Unlock higher concurrency & heavy-duty quota": "解锁更高并发与大额创作额度"
+    "Unlock higher concurrency & heavy-duty quota": "解锁更高并发与大额创作额度",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "配置已复制。升级 Plus 即可为外部 Agent 解锁云端生图、视频与音频生成额度。"
   },
   "ja": {
     "Billing needs attention": "お支払い状況の確認が必要です",
@@ -301,7 +302,8 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Ultra にアップグレードして高並列実行と大容量制作枠を解放",
     "Unlock 2K HD images, flagship models & priority queue": "2K 高解像度生成・主力モデル・高速キューを解放",
     "Unlock 4K ultra-HD images & larger quota": "4K 超高解像度生成と大容量枠を解放",
-    "Unlock higher concurrency & heavy-duty quota": "高並列実行と大容量制作枠を解放"
+    "Unlock higher concurrency & heavy-duty quota": "高並列実行と大容量制作枠を解放",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "設定をコピーしました。Plus にアップグレードすると、外部 Agent でクラウド画像・動画・音声生成が使えます。"
   },
   "ko": {
     "Billing needs attention": "결제 확인이 필요합니다",
@@ -453,7 +455,8 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Ultra로 업그레이드하고 더 높은 동시 실행과 대용량 제작 한도를 해제하세요",
     "Unlock 2K HD images, flagship models & priority queue": "2K 고화질 이미지, 플래그십 모델 및 우선 대기열 해제",
     "Unlock 4K ultra-HD images & larger quota": "4K 초고화질 이미지 및 더 넉넉한 한도 해제",
-    "Unlock higher concurrency & heavy-duty quota": "더 높은 동시 실행 및 대용량 제작 한도 해제"
+    "Unlock higher concurrency & heavy-duty quota": "더 높은 동시 실행 및 대용량 제작 한도 해제",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "설정이 복사되었습니다. Plus로 업그레이드하면 외부 Agent에서 클라우드 이미지·비디오·오디오 생성을 바로 쓸 수 있습니다."
   },
   "de": {
     "Billing needs attention": "Abrechnung prüfen",
@@ -605,7 +608,8 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Auf Ultra upgraden für höhere Parallelität und Hochlast-Kontingent",
     "Unlock 2K HD images, flagship models & priority queue": "2K-HD-Bilder, Flaggschiff-Modelle und Prioritäts-Warteschlange freischalten",
     "Unlock 4K ultra-HD images & larger quota": "4K-Ultra-HD-Bilder und größeres Kontingent freischalten",
-    "Unlock higher concurrency & heavy-duty quota": "Höhere Parallelität und Hochlast-Kontingent freischalten"
+    "Unlock higher concurrency & heavy-duty quota": "Höhere Parallelität und Hochlast-Kontingent freischalten",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Konfiguration kopiert. Upgraden Sie auf Plus, um Cloud-Bilder, Videos und Audio für Ihren externen Agent freizuschalten."
   },
   "fr": {
     "Billing needs attention": "Facturation à vérifier",
@@ -757,7 +761,8 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Passez à Ultra pour plus de tâches simultanées et un quota intensif",
     "Unlock 2K HD images, flagship models & priority queue": "Images 2K HD, modèles phares et file prioritaire",
     "Unlock 4K ultra-HD images & larger quota": "Images 4K ultra-HD et quota élargi",
-    "Unlock higher concurrency & heavy-duty quota": "Plus de tâches simultanées et quota intensif"
+    "Unlock higher concurrency & heavy-duty quota": "Plus de tâches simultanées et quota intensif",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuration copiée. Passez à Plus pour débloquer la génération cloud d’images, de vidéos et d’audio pour votre agent externe."
   },
   "ru": {
     "Billing needs attention": "Требуется проверка оплаты",
@@ -909,7 +914,8 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Перейдите на Ultra: высокая параллельность и максимальная квота",
     "Unlock 2K HD images, flagship models & priority queue": "2K HD-изображения, флагманские модели и приоритетная очередь",
     "Unlock 4K ultra-HD images & larger quota": "4K Ultra-HD изображения и увеличенная квота",
-    "Unlock higher concurrency & heavy-duty quota": "Высокая параллельность и максимальная квота"
+    "Unlock higher concurrency & heavy-duty quota": "Высокая параллельность и максимальная квота",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Конфигурация скопирована. Перейдите на Plus, чтобы открыть облачную генерацию изображений, видео и аудио для внешнего агента."
   },
   "es": {
     "Billing needs attention": "La facturación requiere atención",
@@ -1061,7 +1067,8 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Sube a Ultra para mayor concurrencia y cuota de alto volumen",
     "Unlock 2K HD images, flagship models & priority queue": "Desbloquea imágenes 2K HD, modelos insignia y cola prioritaria",
     "Unlock 4K ultra-HD images & larger quota": "Desbloquea imágenes 4K ultra-HD y mayor cuota",
-    "Unlock higher concurrency & heavy-duty quota": "Desbloquea mayor concurrencia y cuota de alto volumen"
+    "Unlock higher concurrency & heavy-duty quota": "Desbloquea mayor concurrencia y cuota de alto volumen",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuración copiada. Mejora a Plus para desbloquear generación en la nube de imágenes, video y audio para tu agente externo."
   },
   "pt-BR": {
     "Billing needs attention": "Cobrança precisa de atenção",
@@ -1213,7 +1220,8 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Faça upgrade para Ultra: maior concorrência e cota de alta capacidade",
     "Unlock 2K HD images, flagship models & priority queue": "Libere imagens 2K HD, modelos flagship e fila prioritária",
     "Unlock 4K ultra-HD images & larger quota": "Libere imagens 4K ultra-HD e cota maior",
-    "Unlock higher concurrency & heavy-duty quota": "Libere maior concorrência e cota de alta capacidade"
+    "Unlock higher concurrency & heavy-duty quota": "Libere maior concorrência e cota de alta capacidade",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configuração copiada. Faça upgrade para o Plus para liberar geração na nuvem de imagens, vídeo e áudio para seu agente externo."
   },
   "it": {
     "Billing needs attention": "Fatturazione da verificare",
@@ -1365,7 +1373,8 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Passa a Ultra per maggiore concorrenza e quota per carichi intensivi",
     "Unlock 2K HD images, flagship models & priority queue": "Sblocca immagini 2K HD, modelli di punta e coda prioritaria",
     "Unlock 4K ultra-HD images & larger quota": "Sblocca immagini 4K ultra-HD e quota più ampia",
-    "Unlock higher concurrency & heavy-duty quota": "Sblocca maggiore concorrenza e quota per carichi intensivi"
+    "Unlock higher concurrency & heavy-duty quota": "Sblocca maggiore concorrenza e quota per carichi intensivi",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Configurazione copiata. Passa a Plus per sbloccare la generazione cloud di immagini, video e audio per il tuo agente esterno."
   },
   "tr": {
     "Billing needs attention": "Faturalandırma kontrol edilmeli",
@@ -1517,6 +1526,7 @@
     "Upgrade to Ultra for higher concurrency & heavy-duty quota": "Daha yüksek eşzamanlılık ve yoğun üretim kotası için Ultra’ya yükselt",
     "Unlock 2K HD images, flagship models & priority queue": "2K HD görseller, amiral gemisi modeller ve öncelikli kuyruk aç",
     "Unlock 4K ultra-HD images & larger quota": "4K ultra-HD görseller ve daha yüksek kota aç",
-    "Unlock higher concurrency & heavy-duty quota": "Daha yüksek eşzamanlılık ve yoğun üretim kotası aç"
+    "Unlock higher concurrency & heavy-duty quota": "Daha yüksek eşzamanlılık ve yoğun üretim kotası aç",
+    "Config copied. Upgrade to Plus to unlock cloud image, video, and audio for your external Agent.": "Yapılandırma kopyalandı. Harici Agent’ınız için bulut görsel, video ve ses üretimini açmak üzere Plus’a yükseltin."
   }
 }
