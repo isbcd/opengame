@@ -9,7 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { PROJECT_ARCHIVE_LIMITS } from '../../shared/project-archive.ts';
 import { CloudError } from '../contracts/errors.ts';
-import { archiveSignal, uploadReservation } from './archive-budget.ts';
+import { archiveSignal } from './archive-budget.ts';
 
 export async function withArchiveDirectory<T>(work: (dir: string) => Promise<T>): Promise<T> {
   // The cloud data volume has more scratch space than the system temporary volume.
@@ -25,17 +25,8 @@ export async function withArchiveDirectory<T>(work: (dir: string) => Promise<T>)
 
 export type SpoolFile = { path: string; name: string; type: string; byteLength: number; sha256: string };
 
-class UploadLimitError extends CloudError {
-  override toJSON() {
-    return { error: this.message, maxBytes: PROJECT_ARCHIVE_LIMITS.bytes };
-  }
-}
-
-function tooLarge(assetUpload: boolean) {
-  const options = { status: 413, applied: false } as const;
-  return assetUpload
-    ? new UploadLimitError('INVALID_ARGUMENT', 'Upload exceeds 500 MB (500000000 bytes)', options)
-    : new CloudError('INVALID_ARGUMENT', 'Project archive exceeds 500 MB limit.', options);
+function tooLarge() {
+  return new CloudError('INVALID_ARGUMENT', 'Project archive exceeds 500 MB limit.', { status: 413, applied: false });
 }
 
 function invalidForm() {
@@ -48,12 +39,12 @@ function requestStream(request: Request, signal: AbortSignal) {
   return Readable.fromWeb(body, { signal });
 }
 
-export async function spoolUpload(request: Request, dir: string, assetLimit?: number, mode: 'parse' | 'raw' = 'parse') {
-  const maxBytes = assetLimit ?? PROJECT_ARCHIVE_LIMITS.bytes;
-  if (Number(request.headers.get('content-length')) > maxBytes) throw tooLarge(assetLimit !== undefined);
-  const reserved = uploadReservation(request, maxBytes);
+export async function spoolUpload(request: Request, dir: string, maxBytes: number = PROJECT_ARCHIVE_LIMITS.bytes) {
+  const length = request.headers.get('content-length');
+  const reserved = length && /^\d+$/.test(length) ? Number(length) : maxBytes;
+  if (reserved > maxBytes) throw tooLarge();
   const type = request.headers.get('content-type') ?? '';
-  const multipart = mode === 'parse' && /^multipart\/form-data\b/i.test(type);
+  const multipart = /^multipart\/form-data\b/i.test(type);
   const fields = new Map<string, string>();
   const files: SpoolFile[] = [];
   const signal = archiveSignal() ?? request.signal;
@@ -62,7 +53,7 @@ export async function spoolUpload(request: Request, dir: string, assetLimit?: nu
   const counter = new Transform({
     transform(chunk, _, done) {
       total += chunk.length;
-      done(total > reserved ? tooLarge(assetLimit !== undefined) : null, chunk);
+      done(total > reserved ? tooLarge() : null, chunk);
     },
   });
   async function save(input: Readable, name: string, mime: string) {
@@ -93,8 +84,8 @@ export async function spoolUpload(request: Request, dir: string, assetLimit?: nu
     source.destroy();
     throw invalidForm();
   }
-  const writes = new Set<Promise<void>>();
-  const active = new Set<Readable>();
+  let write: Promise<void> | undefined;
+  let active: Readable | undefined;
   let failure: Error | undefined;
   const fail = (error: Error) => {
     failure ??= error;
@@ -102,28 +93,24 @@ export async function spoolUpload(request: Request, dir: string, assetLimit?: nu
   };
   parser.on('field', (key, value, _, truncated) => {
     if (truncated) return fail(invalidForm());
-    if (['requestId', 'directory', 'path'].includes(key) && !fields.has(key)) fields.set(key, value);
+    if (key === 'requestId' && !fields.has(key)) fields.set(key, value);
   });
   parser.on('file', (key, stream, name, _, mime) => {
-    if (key !== 'file') {
+    if (key !== 'file' || write) {
       stream.on('error', fail).resume();
       return;
     }
-    active.add(stream);
-    const write = save(stream, name ?? '', mime).catch(fail).finally(() => {
-      active.delete(stream);
-      writes.delete(write);
-    });
-    writes.add(write);
+    active = stream;
+    write = save(stream, name ?? '', mime).catch(fail);
   });
   try {
     await pipeline(source, counter, parser, { signal });
   } catch (error) {
-    for (const stream of active) stream.destroy();
+    active?.destroy();
     signal.throwIfAborted();
     throw failure ?? (error instanceof CloudError ? error : invalidForm());
   } finally {
-    await Promise.all(writes);
+    await write;
   }
   if (failure) throw failure;
   return { files, fields, multipart };

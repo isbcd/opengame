@@ -1,7 +1,3 @@
-import { openAsBlob } from 'node:fs';
-import { readFile as readUpload } from 'node:fs/promises';
-import { archiveSignal, uploadReservation, withArchiveBudget } from '../../services/archive-budget.ts';
-import { spoolUpload, withArchiveDirectory } from '../../services/archive-spool.ts';
 import { ORDERED_TEXT_EDITS_HEADER } from '../../../shared/ordered-text-edits.ts';
 import { commitOrderedTextEdits } from '../../services/ordered-text-edits.ts';
 import { TEXT_PATCH_BASE_HEADER } from '../../../shared/text-patch.ts';
@@ -598,39 +594,23 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
     );
   });
 
-  // POST /api/projects/:id/upload — Stage multipart assets before committing them to S3 CAS.
+  // POST /api/projects/:id/upload — Multipart asset upload directly to S3 CAS (zero local disk).
   app.post(
     '/api/projects/:id/upload',
-    async (c, next) => {
-      const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
-      c.set('auth', auth);
-      const request = c.req.raw;
-      if (request.headers.has('content-length')) {
-        return withArchiveBudget(next, request.signal, uploadReservation(request, MAX_ASSET_BYTES));
-      }
-      // Measure chunked uploads on disk before charging for multipart parsing and file buffers.
-      return withArchiveDirectory(async dir => {
-        const { files: [body] } = await withArchiveBudget(
-          () => spoolUpload(request, dir, MAX_ASSET_BYTES, 'raw'), request.signal, 1024 * 1024);
-        c.req.raw = new Request(request, { body: await openAsBlob(body.path) });
-        return withArchiveBudget(next, request.signal, body.byteLength);
-      });
-    },
+    bodyLimit({
+      maxSize: MAX_ASSET_BYTES,
+      onError: (c) =>
+        c.json({ error: 'Upload exceeds 500 MB (500000000 bytes)', maxBytes: MAX_ASSET_BYTES }, 413),
+    }),
     async (c) => {
-      const auth = c.get('auth');
+      const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
       const projectId = c.req.param('id');
       await assertNoActiveAgentTurn(deps, auth, projectId);
       const writeToken = createWriteToken(c.req.header('x-hyperframes-write-token'));
 
-      const { files: uploadedFiles, fields: form, multipart } = await withArchiveDirectory(async dir => {
-        const upload = await spoolUpload(c.req.raw, dir, MAX_ASSET_BYTES);
-        const files = [];
-        for (const file of upload.files) {
-          files.push({ ...file, data: await readUpload(file.path, { signal: archiveSignal() }) });
-        }
-        return { ...upload, files };
-      });
-      if (!multipart || uploadedFiles.length === 0) {
+      const form = await c.req.formData();
+      const uploadedFiles = form.getAll('file').filter((entry): entry is File => entry instanceof File);
+      if (uploadedFiles.length === 0) {
         throw new CloudError('INVALID_ARGUMENT', 'Multipart form must include at least one "file" field.', {
           status: 400,
           applied: false,
@@ -669,7 +649,7 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
         const candidatePath = rawTarget || (cleanedDir ? `${cleanedDir}/${safeFileName}` : safeFileName);
         const safePath = normalizeSafeProjectPath(candidatePath, true);
 
-        let data: Buffer = uploadedFile.data;
+        let data: Buffer = Buffer.from(await uploadedFile.arrayBuffer());
         const mimeType = uploadedFile.type || getMimeType(safePath);
         if (mimeType === 'image/png' || safePath.toLowerCase().endsWith('.png')) {
           data = stripSdrPngColourTags(data);
@@ -695,7 +675,6 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
         });
       }
 
-      archiveSignal()?.throwIfAborted();
       const committed = await deps.files.commitChanges(auth, {
         projectId,
         ops,

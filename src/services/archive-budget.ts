@@ -7,7 +7,6 @@ type Waiter = { bytes: number; grant: () => void };
 export class ArchiveBudget {
   private available: number;
   private readonly waiters: Waiter[] = [];
-  private readonly running: number[] = [];
   private readonly timeout: number;
   private readonly activeTimeout: number;
 
@@ -18,17 +17,9 @@ export class ArchiveBudget {
   }
 
   private drain() {
-    while (this.waiters.length) {
-      const first = this.waiters[0];
-      // A later upload may use spare capacity only if the oldest waiter can
-      // still start when the largest current reservation is returned.
-      const spare = this.available + Math.max(0, ...this.running) - first.bytes;
-      const index = first.bytes <= this.available ? 0
-        : this.waiters.findIndex(waiter => waiter.bytes <= Math.min(this.available, spare));
-      if (index < 0) break;
-      const [next] = this.waiters.splice(index, 1);
+    while (this.waiters.length && this.waiters[0].bytes <= this.available) {
+      const next = this.waiters.shift()!;
       this.available -= next.bytes;
-      this.running.push(next.bytes);
       next.grant();
     }
   }
@@ -68,7 +59,6 @@ export class ArchiveBudget {
       throw error;
     } finally {
       clearTimeout(timer);
-      this.running.splice(this.running.indexOf(bytes), 1);
       this.available += bytes;
       this.drain();
     }
@@ -77,19 +67,13 @@ export class ArchiveBudget {
 
 // A small compressed body can expand to the full limit. Reserve that amount even
 // for unknown lengths and tool calls, leaving room for storage and lint buffers.
-const MiB = 1024 * 1024;
-const budget = new ArchiveBudget(PROJECT_ARCHIVE_LIMITS.bytes + 16 * MiB);
+const budget = new ArchiveBudget(PROJECT_ARCHIVE_LIMITS.bytes);
 const current = new AsyncLocalStorage<{ active: boolean; signal?: AbortSignal }>();
 
-export function uploadReservation(request: Request, limit: number) {
-  const value = request.headers.get('content-length');
-  return value && /^\d+$/.test(value) ? Math.min(limit, Number(value)) : limit;
-}
-
-export function withArchiveBudget<T>(work: () => Promise<T>, signal?: AbortSignal, bytes: number = PROJECT_ARCHIVE_LIMITS.bytes): Promise<T> {
+export function withArchiveBudget<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   // HTTP acquires before parsing. The same service is also called directly by tools.
   if (current.getStore()?.active) return work();
-  return budget.run(Math.max(MiB, bytes), signal, async active => {
+  return budget.run(PROJECT_ARCHIVE_LIMITS.bytes, signal, async active => {
     const lease = { active: true, signal: active };
     try {
       return await current.run(lease, work);

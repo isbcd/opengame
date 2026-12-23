@@ -162,29 +162,15 @@ it('infers the original title from a large project marker', async () => {
   assert.equal(service['inferStandaloneTitle'](new Map([['project.json', Buffer.from(marker)]]), 'test.zip'), 'Original');
 });
 
-it('admits a small upload while a full archive owns the large allocation and another waits', async () => {
-  const hold = Promise.withResolvers<void>();
-  const started = Promise.withResolvers<void>();
-  const owner = withArchiveBudget(async () => { started.resolve(); await hold.promise; });
-  await started.promise;
-  const queued = withArchiveBudget(async () => {});
-  try {
-    await withArchiveBudget(async () => {}, AbortSignal.timeout(200), 1024);
-  } finally {
-    hold.resolve();
-    await Promise.all([owner, queued]);
-  }
-});
-
 it('accepts padded export JSON and large multipart text within the upload allowance', async () => {
   const { readExportMetadata } = await import('../../src/services/archive-spool.ts');
   const pad = ' '.repeat(1024 * 1024 + 1);
   assert.deepEqual(await readExportMetadata(body(Buffer.from('{"all":true}' + pad))), { all: true });
   const form = new FormData();
-  form.set('directory', pad + 'assets');
+  form.set('requestId', pad + 'archive');
   await withArchiveDirectory(async dir => {
     const upload = await spoolUpload(new Request('http://localhost', { method: 'POST', body: form }), dir);
-    assert.equal(upload.fields.get('directory')?.trim(), 'assets');
+    assert.equal(upload.fields.get('requestId')?.trim(), 'archive');
   });
 });
 
@@ -195,44 +181,6 @@ it('cancels active transfers at the deadline and returns the reservation after c
   } as RequestInit)));
   await assert.rejects(stalled, { status: 503, retryable: true });
   await budget.run(10, undefined, async () => {});
-  await assertReleased();
-});
-
-async function studioUploadApp() {
-  const { createStudioFilesRoutes } = await import('../../src/studio/routes/files.ts');
-  const { handleStudioError } = await import('../../src/studio/context.ts');
-  const app = createStudioFilesRoutes({
-    resolveAuth: () => ({ role: 'editor', scopes: ['projects:write'], effectiveWriteAccess: 'writable' }),
-    files: { commitChanges: async () => ({ revision: '1' }) },
-  } as unknown as Parameters<typeof createStudioFilesRoutes>[0]);
-  app.onError((error, c) => handleStudioError(c, error));
-  return { app, url: 'http://localhost/api/projects/demo/upload' };
-}
-
-it('keeps the Studio upload limit response and admits small multipart transfers behind large work', async () => {
-  const { app, url } = await studioUploadApp();
-  const large = await app.request(url, { method: 'POST', headers: { 'Content-Length': '500000001' } });
-  assert.equal(large.status, 413);
-  assert.deepEqual(await large.json(), { error: 'Upload exceeds 500 MB (500000000 bytes)', maxBytes: 500000000 });
-  const form = new FormData();
-  form.append('file', new Blob(['data']), 'small.txt');
-  const raw = new Request(url, { method: 'POST', body: form });
-  const data = await raw.arrayBuffer();
-  raw.headers.set('content-length', String(data.byteLength));
-  const hold = Promise.withResolvers<void>();
-  const owner = withArchiveBudget(() => hold.promise);
-  try {
-    const response = await app.request(url, {
-      method: 'POST', headers: raw.headers, body: data, signal: AbortSignal.timeout(1000),
-    });
-    assert.equal(response.status, 201);
-    raw.headers.set('content-length', '1');
-    const mismatch = await app.request(url, { method: 'POST', headers: raw.headers, body: data });
-    assert.equal(mismatch.status, 413);
-  } finally {
-    hold.resolve();
-    await owner;
-  }
   await assertReleased();
 });
 
@@ -284,7 +232,7 @@ it('finishes the batch and replays its receipt after cancellation during the fir
   await assertReleased();
 });
 
-it('keeps enough capacity for a waiting archive when later uploads arrive', async () => {
+it('keeps enough capacity for a waiting archive when later requests arrive', async () => {
   const budget = new ArchiveBudget(516, 1000);
   const hold = Promise.withResolvers<void>();
   const order: string[] = [];
@@ -296,20 +244,37 @@ it('keeps enough capacity for a waiting archive when later uploads arrive', asyn
   assert.deepEqual(order, ['large', 'later']);
 });
 
-it('accepts a small upload without Content-Length while a full archive is active', async () => {
-  const { app, url } = await studioUploadApp();
-  const form = new FormData();
-  form.append('file', new Blob(['data']), 'small.txt');
+it('queues chunked imports before reading bodies or creating temporary files', async () => {
+  const { createArchivesRouter } = await import('../../src/routes/archives.ts');
+  const app = createArchivesRouter({
+    resolveAuth: () => ({ role: 'editor', scopes: ['projects:write'], effectiveWriteAccess: 'writable' }),
+    archives: { importProjects: async () => ({ imported: [], replayed: false }) },
+  } as unknown as Parameters<typeof createArchivesRouter>[0]);
+  const zip = buildProjectZip(new Map([['index.html', Buffer.from('test')]]));
   const hold = Promise.withResolvers<void>();
   const owner = withArchiveBudget(() => hold.promise);
+  let pulls = 0;
+  const pending = Array.from({ length: 12 }, (_, i) => {
+    const stream = new ReadableStream({
+      pull(controller) {
+        pulls++;
+        controller.enqueue(zip);
+        controller.close();
+      },
+    }, { highWaterMark: 0 });
+    return app.request('http://localhost/motion-api/project-archives/import?requestId=queued-' + i, {
+      method: 'POST', body: stream, duplex: 'half',
+    } as RequestInit);
+  });
   try {
-    const response = await app.request(url, {
-      method: 'POST', body: form, signal: AbortSignal.timeout(500),
-    });
-    assert.equal(response.status, 201);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(pulls, 0);
+    assert.deepEqual(await readdir(root), []);
   } finally {
     hold.resolve();
     await owner;
   }
+  for (const result of await Promise.all(pending)) assert.equal(result.status, 201);
+  assert.equal(pulls, 12);
   await assertReleased();
 });
