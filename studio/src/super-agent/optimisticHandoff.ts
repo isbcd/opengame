@@ -41,6 +41,7 @@ export type QueuedAutoSendHandoff = {
 };
 
 export type SuperAgentDraftSeed = {
+  restoreOnly?: boolean;
   submission?: SuperAgentHandoffPayload['submission'];
   id: number;
   text: string;

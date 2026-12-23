@@ -526,6 +526,7 @@ export function ConversationStream({
   counts: SuperAgentResourceCounts | null;
   attachments: SuperAgentResourceAttachment[];
   draftSeed?: {
+    restoreOnly?: boolean;
     submission?: ChatSubmission;
     id: number;
     text: string;
@@ -939,6 +940,7 @@ export function ConversationStream({
   useEffect(() => {
     if (!draftSeed || appliedDraftSeedRef.current === draftSeed.id) return;
     appliedDraftSeedRef.current = draftSeed.id;
+    if (draftSeed.restoreOnly && (composerRef.current?.getSnapshot().text || attachmentsRef.current.length)) return;
     draftSubmission.current = draftSeed.submission;
     invalidatePendingUploads();
     pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId } : null;

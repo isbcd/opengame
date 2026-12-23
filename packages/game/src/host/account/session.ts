@@ -163,7 +163,11 @@ export async function createGameAccount(host: AccountHost) {
     signal.throwIfAborted();
     const stamp = ++revision;
     const current = epoch;
-    const next = await readSession({ refresh: forceBilling });
+    let next = await readSession({ refresh: forceBilling });
+    // Retry a transient bridge failure before retiring the signed-in editor and its pending send.
+    if (next.state === 'unavailable' && account.state === 'signed-in' && stamp === revision) {
+      next = await readSession({ refresh: forceBilling });
+    }
     signal.throwIfAborted();
     if (stamp === revision) {
       const applying = apply(next, forceBilling);

@@ -2889,6 +2889,7 @@ function setUpPendingAutoSendHandoffCreate() {
     turns,
     render,
     title: () => container.querySelector('.om-sa-stream-title')?.textContent,
+    unmount: () => act(async () => root.render(null)),
     createStarted: () => createStarted,
     settleCreate: (value: Response) => settleCreate(value),
     failCreate: (reason?: unknown) => failCreate(reason ?? new Error('Super Agent service unavailable')),
