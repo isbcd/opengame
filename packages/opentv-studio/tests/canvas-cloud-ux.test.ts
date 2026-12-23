@@ -731,7 +731,7 @@ describe('Cloud generation dock', () => {
       }, canvas.projectId, { ...saved, batchId: 'preview' }, new AbortController().signal);
       assert.deepEqual(paths, ['/projects/proj-1/quote-confirmations']);
       assert.equal(card.baselineCost, total);
-      const draft = { ...canvas, nodes: [{ ...node, data: { ...node.data, prompt: 'edited' } }] };
+      const draft = { ...canvas, nodes: [{ ...node, data: { ...node.data, batchCount: 3 } }] };
       rememberCanvasBase(canvas, draft);
       assert.equal(savedDockQuote(draft, draft.nodes[0]), undefined);
     }

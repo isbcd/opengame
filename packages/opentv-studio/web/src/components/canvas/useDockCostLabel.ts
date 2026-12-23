@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
-import { buildMediaEstimateRequest, draftImageCount, isVideoConditionedEstimate } from '@shared/media-estimate';
+import { useEffect, useEffectEvent, useState } from 'react';
+import {
+  buildMediaEstimateRequest, draftImageCount, isVideoConditionedEstimate,
+  MAX_ESTIMATE_INPUT_IMAGES, MAX_ESTIMATE_INPUT_VIDEO_SECONDS,
+} from '@shared/media-estimate';
 import { computeEstimatedCostUsd, isLiteModelId, quoteModelGenerationCostUsd } from '@shared/model-presets';
 import { isLocalCodingAgentModel } from '@shared/local-agent-models';
 import { audioGenerationPrompt } from '@shared/node-validation';
 import type { CanvasDocument, CanvasNode, ModelDescriptor } from '@shared/types';
 import { api } from '@/api/client';
-import { cloudDockLabel, savedDockQuote } from '@/store/cloudQuotePlan';
+import { cloudDockLabel, dockPricingKey, savedDockQuote } from '@/store/cloudQuotePlan';
 import { cloudScope, isCloud } from '@/api/cloud';
 import { tvMembership } from '@/i18n/tvMembership';
 import { apiFetch } from '@/api/transport';
@@ -21,37 +24,22 @@ function buildCloudEstimatePayload(
   promptLength?: number,
 ): Record<string, unknown> | undefined {
   if (!model) return undefined;
-  const standard = buildMediaEstimateRequest(node, model, canvas, ratio, assets);
-  if (standard) {
-    return { ...standard, nodeType: node.type };
+  if (!isCloud()) {
+    const standard = buildMediaEstimateRequest(node, model, canvas, ratio, assets);
+    return standard && { ...standard, nodeType: node.type };
   }
-  if (!isCloud()) return undefined;
-  // In cloud mode, also quote image-to-image, default-resolution media, and audio nodes via
-  // POST /api/opentv/models/estimate so the Generate button displays live credits seamlessly.
-  const resolution =
-    node.data.resolution ??
-    model.capabilities?.defaultResolution ??
-    (node.type === 'image' ? '1K' : node.type === 'video' ? '720p' : undefined);
-  const aspectRatio = node.data.aspectRatio ?? ratio ?? '9:16';
-  if (node.type === 'image') {
-    const inputImages = draftImageCount(node, canvas);
+  if (node.type === 'image' || node.type === 'video') {
+    // Saved quotes price explicit node fields. Do not invent additional billable inputs
+    // from connections, but reject oversized drafts before sending an estimate.
+    const { inputImages, inputVideoSeconds, resolution, aspectRatio, mode, generateAudio } = node.data;
+    if (draftImageCount(node, canvas) > MAX_ESTIMATE_INPUT_IMAGES ||
+        (typeof inputImages === 'number' && inputImages > MAX_ESTIMATE_INPUT_IMAGES) ||
+        (typeof inputVideoSeconds === 'number' && inputVideoSeconds > MAX_ESTIMATE_INPUT_VIDEO_SECONDS)) return;
     return {
-      model: model.id,
-      nodeType: 'image',
-      ...(resolution ? { resolution } : {}),
-      aspectRatio,
-      ...(inputImages > 0 ? { inputImages } : {}),
-    };
-  }
-  if (node.type === 'video') {
-    const duration = node.data.durationSec ?? model.capabilities?.defaultDuration ?? 5;
-    return {
-      model: model.id,
-      nodeType: 'video',
-      ...(resolution ? { resolution } : {}),
-      aspectRatio,
-      duration,
-      ...(node.data.generateAudio !== undefined ? { generateAudio: node.data.generateAudio } : {}),
+      model: node.data.model || model.id, nodeType: node.type, resolution, aspectRatio, mode,
+      inputImages, ...(node.type === 'video' ? {
+        durationSec: node.data.durationSec ?? node.data.duration, generateAudio, inputVideoSeconds,
+      } : {}),
     };
   }
   if (node.type === 'audio') {
@@ -68,32 +56,60 @@ function buildCloudEstimatePayload(
   return undefined;
 }
 
+const previewLifetime = 30_000;
+type Preview = { until: number; credits: Promise<string> };
+const previews = new WeakMap<NonNullable<ReturnType<typeof cloudScope>>, Map<string, Preview>>();
+
 function useSavedDockTotal(canvas: CanvasDocument | undefined, node: CanvasNode) {
-  const saved = canvas && savedDockQuote(canvas, node);
+  const scope = cloudScope();
+  const account = useAppStore(state => state.accountStatus?.accountScope ?? state.accountStatus?.userId);
+  const pricing = canvas && dockPricingKey(canvas, node);
+  const saved = canvas && savedDockQuote(canvas, node, pricing);
   const project = canvas?.projectId;
-  const scope = cloudScope()?.id;
-  const { canvasId, expectedRevision, nodeId } = saved ?? {};
-  const key = saved && JSON.stringify([scope, project, canvasId, expectedRevision, nodeId]);
+  const key = saved && scope && JSON.stringify([scope.generation, scope.id, account, project, saved.canvasId, node.id, pricing]);
   const [total, setTotal] = useState<{ key: string; credits: string }>();
+  // Use the latest revision at request time, even if an unrelated save landed during debounce.
+  const request = useEffectEvent(() => {
+    if (!scope || !saved || !project || !key) return;
+    const cache = previews.get(scope) ?? new Map<string, Preview>();
+    previews.set(scope, cache);
+    const now = Date.now();
+    const existing = cache.get(key);
+    if (existing && existing.until > now) return existing;
+    for (const [id, entry] of cache) if (entry.until <= now) cache.delete(id);
+    if (cache.size >= 32) cache.delete(cache.keys().next().value!);
+    const credits = api.previewQuote(project, { ...saved, batchId: crypto.randomUUID() }, scope.controller.signal)
+      .then(card => card.baselineCost);
+    const entry = { until: now + previewLifetime, credits };
+    cache.set(key, entry);
+    void credits.catch(() => { if (cache.get(key) === entry) cache.delete(key); });
+    return entry;
+  });
   useEffect(() => {
     setTotal(undefined);
-    if (!key || !project || !canvasId || !expectedRevision || !nodeId) return;
-    const controller = new AbortController();
-    const timer = window.setTimeout(async () => {
+    if (!key) return;
+    const requestKey = key;
+    let active = true;
+    let timer = window.setTimeout(refresh, 150);
+    async function refresh() {
+      const entry = request();
+      if (!entry) return;
+      timer = window.setTimeout(() => {
+        setTotal(undefined);
+        void refresh();
+      }, entry.until - Date.now());
       try {
-        const card = await api.previewQuote(project, {
-          canvasId, expectedRevision, nodeId, batchId: crypto.randomUUID(),
-        }, controller.signal);
-        if (!controller.signal.aborted) setTotal({ key, credits: card.baselineCost });
+        const credits = await entry.credits;
+        if (active && entry.until > Date.now()) setTotal({ key: requestKey, credits });
       } catch {
-        // A stale revision or unavailable quote must not show a different catalog price.
+        if (active && entry.until > Date.now()) window.clearTimeout(timer);
       }
-    }, 150);
+    }
     return () => {
+      active = false;
       window.clearTimeout(timer);
-      controller.abort();
     };
-  }, [key, project, canvasId, expectedRevision, nodeId]);
+  }, [key]);
   return { saved: !!saved, credits: total?.key === key ? total?.credits : undefined };
 }
 
@@ -111,8 +127,9 @@ function useMediaEstimate(
   const assets = useAppStore(state => (projectId ? state.projectAssets[projectId] : undefined));
   const request = model && buildCloudEstimatePayload(node, model, canvas, ratio, assets, promptLength);
   const body = request && JSON.stringify(request);
+  const identity = isCloud() ? JSON.stringify([cloudScope()?.generation, projectId, canvas?.id, node.id]) : '';
   const [quote, setQuote] = useState<{
-    scope: string; body: string; costUsd: number; credits?: number; waived?: boolean; concurrency?: number; until?: number;
+    scope: string; identity: string; body: string; costUsd: number; credits?: number; waived?: boolean; concurrency?: number; until?: number;
   }>();
   const [nonce, retry] = useState(0);
   // Keep a matching quote during refresh, but never past its actual expiry,
@@ -130,7 +147,7 @@ function useMediaEstimate(
     return () => window.clearTimeout(timer);
   }, [quote?.until]);
   useEffect(() => {
-    setQuote(prev => prev?.scope === scope && prev?.body === body ? prev : undefined);
+    setQuote(prev => prev?.scope === scope && prev?.identity === identity && prev?.body === body ? prev : undefined);
     if (!scope || !body) return;
     const controller = new AbortController();
     let expiry: number | undefined;
@@ -155,7 +172,7 @@ function useMediaEstimate(
         if ((costUsd === 0 || waived === true) && validConcurrency !== null && (isCloud() || until > Date.now())) {
           const nextUntil = Number.isFinite(until) && until > Date.now() ? until : undefined;
           setQuote({
-            scope,
+            scope, identity,
             body,
             costUsd: 0,
             credits: 0,
@@ -171,7 +188,7 @@ function useMediaEstimate(
           }
           const nextUntil = Number.isFinite(until) ? until : undefined;
           setQuote({
-            scope,
+            scope, identity,
             body,
             costUsd,
             ...(parsedCredits !== undefined ? { credits: parsedCredits } : {}),
@@ -190,8 +207,8 @@ function useMediaEstimate(
       window.clearTimeout(expiry);
       controller.abort();
     };
-  }, [scope, body, nonce]);
-  return quote && quote.scope === scope && quote.body === body && (!quote.until || quote.until > Date.now()) ? quote : undefined;
+  }, [scope, identity, body, nonce]);
+  return quote && quote.scope === scope && quote.identity === identity && quote.body === body && (!quote.until || quote.until > Date.now()) ? quote : undefined;
 }
 
 interface DockQuote {

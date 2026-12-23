@@ -20,10 +20,41 @@ export function hasCloudPricedModel(node: Pick<CanvasNode, 'type' | 'data'>): bo
   return GENERATABLE_QUOTED_NODE_TYPES.has(node.type);
 }
 
-/** An edited snapshot keeps its previous revision until the save is acknowledged. */
-export function savedDockQuote(canvas: CanvasDocument, node: CanvasNode) {
-  if (!canvas.revision || canvasBase(canvas) !== canvas || !hasCloudPricedModel(node)) return;
-  if (!canvas.nodes.includes(node)) return;
+// Mirror the inputs consumed by prepareMediaEstimateSpec and resolveAudioEstimateTextForGraph.
+// Positions, signed URLs and unrelated nodes are not part of a node's quote.
+export function dockPricingKey(canvas: CanvasDocument, node: CanvasNode) {
+  const d = node.data;
+  const speech = node.type === 'audio';
+  const ownText = speech && [d.dialogueText, d.prompt, d.text].some(v => typeof v === 'string' && v.trim());
+  const refs = (assets: typeof d.inputAssets) => assets?.map(a => [a.id, a.kind, a.role, a.durationSec]);
+  const parents = new Map(canvas.nodes.map(n => [n.id, n]));
+  const inputs = canvas.edges.flatMap<unknown[]>(edge => {
+    if (edge.target !== node.id) return [];
+    const source = parents.get(edge.source);
+    if (!source) return [];
+    const data = source.data;
+    if (speech) {
+      if (ownText || !['text', 'script', 'director'].includes(source.type)) return [];
+      return [[source.id, source.type, data.outputText, data.prompt, data.scriptShots]];
+    }
+    if (!['image', 'stage3d', 'video', 'editor'].includes(source.type)) return [];
+    return [[source.id, source.type, edge.sourceHandle, edge.targetHandle,
+      refs(data.outputAssets), refs(data.inputAssets), data.durationSec]];
+  });
+  return JSON.stringify([
+    node.type, d.model, d.mode, d.resolution, d.aspectRatio, d.durationSec ?? d.duration,
+    d.generateAudio, d.batchCount, d.inputImages, d.inputVideoSeconds, refs(d.inputAssets),
+    speech && [d.dialogueText, d.prompt, d.text], inputs,
+  ]);
+}
+
+export function savedDockQuote(canvas: CanvasDocument, node: CanvasNode, key = dockPricingKey(canvas, node)) {
+  const base = canvasBase(canvas);
+  if (!canvas.revision || !base || !hasCloudPricedModel(node) || !canvas.nodes.includes(node)) return;
+  if (base !== canvas) {
+    const original = base.nodes.find(n => n.id === node.id);
+    if (!original || dockPricingKey(base, original) !== key) return;
+  }
   return { canvasId: canvas.id, expectedRevision: canvas.revision, nodeId: node.id };
 }
 
