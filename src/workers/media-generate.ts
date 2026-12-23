@@ -1069,9 +1069,12 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       });
     }
 
+    // Shelf keys both the path and the write receipt by version. A rejected claim may still
+    // be deleting its files when another claim commits, so only reuse IDs within that claim.
+    const versionSeed = deps.libraryQuotaHardBlockEnabled ? claimToken : jobId;
     const placements = outputs.map((_item, index) => ({
       assetId: index === 0 && spec.assetId ? spec.assetId : deterministicUuid(`${jobId}:asset:${index}`),
-      versionId: deterministicUuid(`${jobId}:version:${index}`),
+      versionId: deterministicUuid(`${versionSeed}:version:${index}`),
     }));
     const preparedOutputs: Array<{ sha256: string; sizeBytes: number; probed: ProbedMediaInfo }> = [];
     const locations: LibraryFileLocation[] = [];
@@ -1148,7 +1151,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     const removeOutputs = async () => {
       for (const [index, location] of locations.entries()) {
         await library.remove(workspaceId, location, placements[index].versionId).catch(() => {
-          deps.logger.warn('Failed to remove uncommitted generation output', { jobId, index });
+          if (deps.libraryQuotaHardBlockEnabled) deps.logger.warn('Failed to remove uncommitted generation output', { jobId, index });
         });
       }
     };
@@ -1282,7 +1285,7 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
 
       return { cancelled: false, libraryAssets };
     }).catch(async (error) => {
-      if (error instanceof CloudError && error.code === 'LIBRARY_QUOTA_EXCEEDED') await removeOutputs();
+      if (deps.libraryQuotaHardBlockEnabled && error instanceof CloudError && error.code === 'LIBRARY_QUOTA_EXCEEDED') await removeOutputs();
       throw error;
     });
 
