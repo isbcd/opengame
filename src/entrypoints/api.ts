@@ -6185,7 +6185,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const { server, listeners, close } = await listenApi(
     config, app.fetch, recordingApp?.fetch, logger, options.httpDrainTimeoutMs,
   ).catch(async error => {
-    await shutdown.shutdown('listen-failed');
+    if (recordingApp) await shutdown.shutdown('listen-failed');
     throw error;
   });
   registerHttpShutdown(

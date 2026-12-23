@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
-import { createServer, request } from 'node:http';
+import { spawn } from 'node:child_process';
+import { request } from 'node:http';
+import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -168,13 +170,49 @@ function send(port: number, path: string, method = 'POST', forwarded = true) {
 }
 
 async function reservePort() {
-  const socket = createServer();
+  const socket = createServer(peer => peer.destroy());
   socket.listen(0, '127.0.0.1');
   await once(socket, 'listening');
   const address = socket.address();
   assert.ok(address && typeof address === 'object');
   return { port: address.port, close: () => new Promise<void>(resolve => socket.close(() => resolve())) };
 }
+
+it('exits directly on a main port conflict without a private recording listener', async t => {
+  const occupied = await reservePort();
+  t.after(occupied.close);
+  const address = '127.0.0.1:' + occupied.port;
+  // Measure from the real bind failure, independently of cold startup and module loading.
+  const probe = `
+    import { tracingChannel } from 'node:diagnostics_channel';
+    tracingChannel('net.server.listen').error.subscribe(() => console.error('bind-failed-at', Date.now()));
+  `;
+  const child = spawn(process.execPath, [
+    '--import', 'data:text/javascript,' + encodeURIComponent(probe), 'src/entrypoints/api.ts',
+  ], {
+    cwd: runtimeRoot, timeout: 45_000,
+    env: {
+      NODE_ENV: 'test', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock', TMPDIR: process.env.TMPDIR,
+      BIND_HOST: '127.0.0.1', PORT: String(occupied.port), AWS_EC2_METADATA_DISABLED: 'true',
+      // Keep dependency connections local. The occupied socket immediately closes them.
+      DATABASE_URL: 'postgres://' + address + '/fixture', REDIS_URL: 'redis://' + address,
+    },
+  });
+  let logs = '';
+  for (const stream of [child.stdout, child.stderr]) {
+    stream.setEncoding('utf8').on('data', chunk => { logs += chunk; });
+  }
+  const [code, signal] = await once(child, 'close');
+  const exitedAt = Date.now();
+  assert.equal(signal, null);
+  assert.equal(code, 1);
+  assert.match(logs, /Fatal API server startup failure/);
+  assert.match(logs, /EADDRINUSE/);
+  assert.doesNotMatch(logs, /listen-failed|Graceful shutdown|Shutdown hook|Trailer recording listener started/);
+  const failure = /bind-failed-at (\d+)/.exec(logs);
+  assert.ok(failure);
+  assert.ok(exitedAt - Number(failure[1]) < 5_000, 'binding failure must exit without waiting for a drain');
+});
 
 it('requires a valid port and keeps the private listener off for legacy or absent configuration', () => {
   for (const value of ['', '0', '65536', 'abc', '123.4']) {

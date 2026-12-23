@@ -77,7 +77,7 @@ export async function listenApi(
     listeners.push(server);
     return { server, listeners, close };
   } catch (error) {
-    await close();
+    if (broker) await close();
     throw error;
   }
 }
