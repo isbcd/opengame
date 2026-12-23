@@ -509,7 +509,7 @@ export function ScenarioWorkspace({
       setNewDraftId((await startNewRun({ submission })).id);
       toast.showToast(t('Started a new draft'), 'info', 'feedback');
     } catch (err) {
-      if (!isScenarioConflictError(err)) {
+      if (!(err instanceof AcceptedChatOutsideScope) && !isScenarioConflictError(err)) {
         toast.showToast(
           err instanceof Error ? err.message : t('Could not start a new draft'),
           'error',

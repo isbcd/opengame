@@ -101,6 +101,14 @@ export type UseScenarioRunResult = ScenarioRunApi & {
   reload: () => void;
 };
 
+function ownerConflict(error: unknown) {
+  if (!(error instanceof Error)) return;
+  const failure = error as { status?: number; code?: string; current?: ChatOwner & { label: string } };
+  if (failure.current && submissionConflict(failure.status ?? 0, failure)) {
+    return { owner: failure.current, workspace: failure.code === 'DRAFT_WORKSPACE_MISMATCH' };
+  }
+}
+
 function stableArgsSignature(command: ScenarioCommand, args: Record<string, unknown>): string {
   const filtered: Record<string, unknown> = {};
   for (const key of Object.keys(args).sort()) {
@@ -170,12 +178,12 @@ export function useScenarioRun({
   const applyRun = useCallback((next: ScenarioRun | null, detectNewPool = false) => {
     const prev = runRef.current;
     if (next && intentRequestsRef.current.size) {
-      for (const [key, pending] of intentRequestsRef.current) {
-        const payload = pending.historyPayload;
+      for (const [key, request] of intentRequestsRef.current) {
+        const payload = request.historyPayload;
         if (payload?.runId !== next.id || typeof payload.stepId !== 'string') continue;
-        const receipt = next.steps[payload.stepId]?.iterations.find(item => item.requestId === pending.requestId);
+        const receipt = next.steps[payload.stepId]?.iterations.find(item => item.requestId === request.requestId);
         if (!receipt) continue;
-        if (isScenarioJobPending(receipt.job?.state)) pending.pending = true;
+        if (isScenarioJobPending(receipt.job?.state)) request.pending = true;
         else intentRequestsRef.current.delete(key);
       }
     }
@@ -221,6 +229,7 @@ export function useScenarioRun({
   // Reset per-scenario draft request state when switching scenarios.
   useEffect(() => {
     createRequestIdRef.current = makeScenarioRequestId('create');
+    blankDraftRetry.current = undefined;
     intentRequestsRef.current.clear();
     ensurePromiseRef.current = null;
   }, [scenarioId]);
@@ -253,13 +262,12 @@ export function useScenarioRun({
       return res.run;
     };
     newRunPromiseRef.current = create().catch((err: unknown) => {
-      const failure = err as { status?: number; code?: string; current?: ChatOwner & { label: string } };
-      const owner = failure?.current;
-      if (click && owner && err instanceof Error && submissionConflict(failure.status ?? 0, failure)) {
-        blankDraftRetry.current = { binding: click.binding, retry: owner };
-        err.message = failure.code === 'DRAFT_WORKSPACE_MISMATCH'
+      const conflict = ownerConflict(err);
+      if (click && conflict && err instanceof Error) {
+        blankDraftRetry.current = { binding: click.binding, retry: conflict.owner };
+        err.message = conflict.workspace
           ? tRef.current('Your workspace changed. Select New draft again.')
-          : tRef.current('You are signed in as {account}. Select New draft again.', { account: owner.label });
+          : tRef.current('You are signed in as {account}. Select New draft again.', { account: conflict.owner.label });
       }
       if (submission?.unconfirmed && err instanceof Error) err.message = tRef.current('Could not update account');
       throw err;
@@ -411,7 +419,7 @@ export function useScenarioRun({
   }, [applyRun]);
 
   const isRetryPending = useCallback((intent: string) =>
-    intentRequestsRef.current.get(`${runRef.current?.id}:${intent}`)?.pending === true, []);
+    busyCountsRef.current.has(intent) || intentRequestsRef.current.get(`${runRef.current?.id}:${intent}`)?.pending === true, []);
 
   const lastGeneration = useRef<{ key: string; submission?: ChatSubmission } | null>(null);
   const mutate = useCallback(
@@ -467,25 +475,22 @@ export function useScenarioRun({
         if (scope && !scope.current()) throw new AcceptedChatOutsideScope();
         if (submission?.binding.owner && runRef.current?.id === current.id) {
           draftOwner.current = { runId: current.id, owner: submission.binding.owner };
+          blankDraftRetry.current = undefined;
         }
-        if (result && typeof result === 'object' && 'run' in result) {
-          const nextRun = (result as { run?: ScenarioRun }).run;
-          if (nextRun && nextRun.id === current.id && nextRun.id === runRef.current?.id && nextRun.revision >= runRef.current.revision) {
-            applyRun(nextRun, true);
-          }
+        const nextRun = (result as { run?: ScenarioRun } | null)?.run;
+        if (nextRun && nextRun.id === current.id && nextRun.id === runRef.current?.id && nextRun.revision >= runRef.current.revision) {
+          applyRun(nextRun, true);
         }
-        if (!intentRequestsRef.current.get(key)?.pending) forget();
+        // A truncated success body leaves the job unknown until a refresh or an exact replay.
+        if (!history || (nextRun && !intentRequestsRef.current.get(key)?.pending)) forget();
         return result;
       } catch (err) {
-        const failure = err as { status?: number; code?: string; current?: ChatOwner & { label: string } };
-        const owner = failure?.current;
-        const conflict = owner && submissionConflict(failure.status ?? 0, failure);
-        // Keep the original payload only while the history request's outcome is unknown.
-        if (err instanceof AcceptedChatOutsideScope || conflict ||
-          (err instanceof ScenarioApiError && (err.code === 'INVALID_ARGUMENT' ||
-            (history && (err.applied === false || err.code === 'SCENARIO_CONFLICT'))))) forget();
-        if (submission && owner && err instanceof Error && conflict) {
-          const workspace = failure.code === 'DRAFT_WORKSPACE_MISMATCH';
+        const conflict = ownerConflict(err);
+        const rejected = err instanceof ScenarioApiError && (err.code === 'INVALID_ARGUMENT' ||
+          (history && (err.applied === false || err.code === 'SCENARIO_CONFLICT')));
+        if (err instanceof AcceptedChatOutsideScope || conflict || rejected) forget();
+        if (submission && conflict && err instanceof Error) {
+          const { workspace, owner } = conflict;
           if (current) {
             if (submission.binding.owner && current.id === runRef.current?.id) {
               draftOwner.current = { runId: current.id, owner: submission.binding.owner };

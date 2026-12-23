@@ -330,7 +330,8 @@ function observeFocus() {
   };
 }
 
-it.each([true, false])('reconciles lost history responses after focus (receipt visible: %s)', async confirmed => {
+it.each(['failed', 'missing', 'truncated'])('reconciles history responses after focus (%s)', async outcome => {
+  const confirmed = outcome === 'failed';
   publish('first');
   const shown = structuredClone(run);
   const iterations = shown.steps['product-images'].iterations;
@@ -342,6 +343,7 @@ it.each([true, false])('reconciles lost history responses after focus (receipt v
       requests.push(args);
       if (requests.length === 1) {
         shown.revision++;
+        if (outcome === 'truncated') return new Response('{"run":', { status: 200 });
         if (confirmed) iterations.push({ ...iterations[0], id: 'receipt', number: 3, requestId: args.requestId });
         throw new TypeError('Response lost');
       }
@@ -463,4 +465,16 @@ it.each(['user', 'workspace'] as const)('keeps unsaved brief edits and asks to s
   expect(document.body.textContent).toContain('to save your changes');
   expect(document.body.textContent).not.toContain('start a new draft');
   expect(field.value).toBe('Unsaved edit');
+});
+
+it('does not issue a second request while a history retry is in flight', async () => {
+  publish('first');
+  const result = Promise.withResolvers<Response>();
+  const generate = vi.fn(() => result.promise);
+  serve(vi.fn(), generate);
+  await openGeneration('history');
+  await retryHistory();
+  await retryHistory();
+  await act(async () => result.resolve(Response.json({ run })));
+  expect(generate).toHaveBeenCalledOnce();
 });
