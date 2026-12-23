@@ -934,11 +934,13 @@
 }
 
 .od-wa-q-bar {
-  height: 3px;
+  height: 4px;
+  width: 100%;
   border-radius: 99px;
-  background: var(--wa-inset);
+  background: color-mix(in srgb, var(--wa-strong) 14%, var(--wa-inset));
   margin-top: 6px;
   overflow: hidden;
+  position: relative;
 }
 
 .od-wa-q-bar-fill {
@@ -1239,7 +1241,12 @@
 
 @keyframes od-wa-indeterminate {
   0% { transform: translateX(-100%); }
-  100% { transform: translateX(260%); }
+  100% { transform: translateX(230%); }
+}
+
+@keyframes od-wa-bar-sheen {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
 }
 
 .od-wa-spin {
@@ -1247,18 +1254,20 @@
   flex-shrink: 0;
 }
 
-.od-wa-q-bar {
-  overflow: hidden;
-  position: relative;
-}
-
 .od-wa-q-bar-run {
-  background: linear-gradient(90deg, var(--wa-blue), color-mix(in srgb, var(--wa-accent) 75%, var(--wa-blue)));
+  background: linear-gradient(
+    90deg,
+    var(--wa-blue) 0%,
+    color-mix(in srgb, var(--wa-accent) 78%, var(--wa-blue)) 50%,
+    var(--wa-blue) 100%
+  );
+  background-size: 220% 100%;
+  animation: od-wa-bar-sheen 2.4s linear infinite;
 }
 
 .od-wa-bar-indeterminate {
-  width: 38%;
-  animation: od-wa-indeterminate 1.5s ease-in-out infinite;
+  width: 44%;
+  animation: od-wa-indeterminate 1.45s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 .od-wa-q-err {
@@ -1315,22 +1324,65 @@
   margin-top: 1px;
 }
 
+.od-wa-shots-progress .od-wa-q-bar {
+  height: 6px;
+  margin-top: 0;
+  background: color-mix(in srgb, var(--wa-strong) 16%, transparent);
+}
+
 .od-wa-shot-progress {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 6px 8px;
+  gap: 7px;
+  padding: 8px 10px;
   border-radius: 8px;
   background: var(--wa-inset);
   border: 1px solid var(--wa-border);
 }
 
+.od-wa-shot-progress .od-wa-q-bar {
+  height: 6px;
+  margin-top: 0;
+  background: color-mix(in srgb, var(--wa-strong) 16%, transparent);
+}
+
 .od-wa-shot-progress-row {
   display: flex;
   align-items: center;
-  gap: 5px;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--wa-text);
+}
+
+.od-wa-shot-progress-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.od-wa-shot-progress-pct {
   font-size: 11px;
-  color: var(--wa-muted);
+  font-weight: 600;
+  color: var(--wa-blue);
+  flex-shrink: 0;
+}
+
+.od-wa-stage-progress {
+  width: min(320px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.od-wa-stage-progress .od-wa-q-bar {
+  height: 6px;
+  margin-top: 0;
+  background: color-mix(in srgb, var(--wa-strong) 16%, transparent);
 }
 
 .od-wa-shot-head {

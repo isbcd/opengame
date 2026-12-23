@@ -283,6 +283,8 @@ function buildRerollShotState(
       versionId: undefined,
       url: undefined,
       status: 'pending' as const,
+      progress: undefined,
+      stage: undefined,
       error: undefined,
       versions: archived,
     };

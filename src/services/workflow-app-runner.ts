@@ -542,6 +542,8 @@ export function buildInitialWorkflowRunState(
 interface ParsedMediaJobResult {
   readonly jobId: string;
   readonly state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  readonly progress?: number;
+  readonly stage?: string;
   readonly assetId?: string;
   readonly versionId?: string;
   readonly error?: string;
@@ -561,6 +563,24 @@ function parseMediaJobPayload(raw: Record<string, unknown>): ParsedMediaJobResul
           : stateRaw === 'running'
             ? 'running'
             : 'queued';
+  const rawProgress =
+    typeof job.progress === 'number' && Number.isFinite(job.progress)
+      ? Math.max(0, Math.min(100, Math.round(job.progress)))
+      : undefined;
+  const rawStage =
+    typeof job.stage === 'string' && job.stage.trim()
+      ? job.stage.trim()
+      : typeof job.phase === 'string' && job.phase.trim()
+        ? job.phase.trim()
+        : undefined;
+  const progress =
+    state === 'completed' ? 100 : state === 'failed' || state === 'cancelled' ? 0 : rawProgress;
+  const stage =
+    state === 'completed'
+      ? 'completed'
+      : state === 'failed' || state === 'cancelled'
+        ? state
+        : rawStage;
   let assetId = typeof job.assetId === 'string' && job.assetId ? job.assetId : undefined;
   let versionId = typeof job.versionId === 'string' && job.versionId ? job.versionId : undefined;
   if ((!assetId || !versionId) && Array.isArray(job.libraryAssets) && job.libraryAssets.length > 0) {
@@ -574,7 +594,7 @@ function parseMediaJobPayload(raw: Record<string, unknown>): ParsedMediaJobResul
       : typeof job.errorMessage === 'string' && job.errorMessage
         ? job.errorMessage
         : undefined;
-  return { jobId, state, assetId, versionId, error };
+  return { jobId, state, progress, stage, assetId, versionId, error };
 }
 
 function upsertStep(
@@ -994,6 +1014,8 @@ export class WorkflowAppRunner {
               : submitted.state === 'failed' || submitted.state === 'cancelled'
                 ? 'failed'
                 : 'running',
+          progress: submitted.progress,
+          stage: submitted.stage,
           error: submitted.error,
         };
         state = {
@@ -1033,6 +1055,8 @@ export class WorkflowAppRunner {
               : polled.state === 'failed' || polled.state === 'cancelled'
                 ? 'failed'
                 : 'running',
+          progress: polled.progress ?? turnaround.progress,
+          stage: polled.stage ?? turnaround.stage,
           error: polled.error,
         };
         state = {
@@ -1107,7 +1131,7 @@ export class WorkflowAppRunner {
       const mergedVersions = existingVersions.some((v) => v.version === turnaroundVersion)
         ? existingVersions.map((v) => (v.version === turnaroundVersion ? currentVersionEntry : v))
         : [...existingVersions, currentVersionEntry];
-      const turnaroundDone = { ...turnaround, url, versions: mergedVersions };
+      const turnaroundDone = { ...turnaround, url, progress: 100, stage: 'completed', versions: mergedVersions };
       const outputs: Record<string, WorkflowAppArtifactRecord> = {
         ...state.outputs,
         turnaround: {
@@ -1288,6 +1312,18 @@ export class WorkflowAppRunner {
           versionId,
           url,
           status: shotStatus,
+          progress:
+            shotStatus === 'succeeded'
+              ? 100
+              : shotStatus === 'failed'
+                ? 0
+                : result.progress ?? shot.progress,
+          stage:
+            shotStatus === 'succeeded'
+              ? 'completed'
+              : shotStatus === 'failed'
+                ? 'failed'
+                : result.stage ?? shot.stage,
           error: result.error,
           versions: nextShotVersions,
         });

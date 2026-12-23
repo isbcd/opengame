@@ -122,19 +122,68 @@ function estimateScriptMeta(script: string): { roles: string[]; turns: number; s
   return { roles: [...roles].slice(0, 3), turns, sec };
 }
 
+function clampPercent(value: number | undefined): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  return Math.max(0, Math.min(100, Math.round(value)));
+}
+
+function shotsAggregatePercent(shots: NonNullable<WorkflowAppRunRecord['state']['shots']>): number {
+  if (shots.length === 0) return 0;
+  const total = shots.reduce((sum, shot) => {
+    if (shot.status === 'succeeded') return sum + 100;
+    if (shot.status === 'running') {
+      const p = clampPercent(shot.progress);
+      return sum + (p !== null && p > 0 ? Math.min(99, p) : 10);
+    }
+    return sum;
+  }, 0);
+  return Math.round(total / shots.length);
+}
+
 function runProgressPercent(run: WorkflowAppRunRecord): number {
   if (run.status === 'succeeded') return 100;
   if (run.status === 'queued') return 6;
   if (run.status === 'awaiting_confirmation') return 42;
-  if (run.currentStep === 'turnaround') return 28;
+  if (run.currentStep === 'turnaround') {
+    const p = clampPercent(run.state.turnaround?.progress);
+    return p !== null && p > 0 ? 14 + Math.round((p / 100) * 28) : 24;
+  }
   if (run.currentStep === 'shots') {
     const shots = run.state.shots ?? [];
-    if (shots.length === 0) return 50;
-    const done = shots.filter((s) => s.status === 'succeeded').length;
-    return 45 + Math.round((done / shots.length) * 43);
+    if (shots.length === 0) return 48;
+    const agg = shotsAggregatePercent(shots);
+    return 45 + Math.round((agg / 100) * 45);
   }
-  if (run.currentStep === 'stitch') return 92;
+  if (run.currentStep === 'stitch') return 94;
   return 18;
+}
+
+function mediaStageLabel(
+  stage: string | undefined,
+  modality: 'image' | 'video',
+  t: (key: string, params?: Record<string, string | number>) => string,
+): string {
+  switch (stage) {
+    case 'queued':
+    case 'queued_busy':
+      return t('Queued in cloud...');
+    case 'uploading':
+      return t('Uploading reference...');
+    case 'submitting':
+      return t('Submitting task...');
+    case 'submitted':
+      return t('Waiting for cloud GPU...');
+    case 'reconnecting':
+      return t('Reconnecting to cloud task...');
+    case 'generating':
+      return modality === 'image' ? t('Generating turnaround...') : t('Rendering video...');
+    case 'downloading':
+      return t('Downloading output...');
+    case 'saving':
+      return t('Saving to asset library...');
+    default:
+      return t('Rendering in cloud...');
+  }
 }
 
 function statusTagClass(status: WorkflowAppRunRecord['status']): string {
@@ -1381,7 +1430,9 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                       const doneShots = runShots.filter((s) => s.status === 'succeeded').length;
                       const stepProgressText =
                         run.currentStep === 'shots' && runShots.length > 0
-                          ? `${stepLabel(run.currentStep)} (${doneShots}/${runShots.length})`
+                          ? isRunActive
+                            ? `${stepLabel(run.currentStep)} (${doneShots}/${runShots.length}) · ${shotsAggregatePercent(runShots)}%`
+                            : `${stepLabel(run.currentStep)} (${doneShots}/${runShots.length})`
                           : isRunActive
                             ? `${stepLabel(run.currentStep)} · ${pct}%`
                             : stepLabel(run.currentStep);
@@ -1592,6 +1643,25 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                                     step: stepLabel(selectedRun.currentStep),
                                   })}
                             </div>
+                            {(selectedRun.status === 'running' || selectedRun.status === 'queued') && (
+                              <div className="od-wa-stage-progress">
+                                <div className="od-wa-shot-progress-row">
+                                  <span className="od-wa-shot-progress-label">
+                                    <RemixIcon name="loader-4-line" size={13} className="od-wa-spin" />
+                                    <span>{stepLabel(selectedRun.currentStep)}</span>
+                                  </span>
+                                  <span className="od-wa-shot-progress-pct od-wa-mono">
+                                    {`${runProgressPercent(selectedRun)}%`}
+                                  </span>
+                                </div>
+                                <div className="od-wa-q-bar">
+                                  <div
+                                    className="od-wa-q-bar-fill od-wa-q-bar-run"
+                                    style={{ width: `${Math.max(8, runProgressPercent(selectedRun))}%` }}
+                                  />
+                                </div>
+                              </div>
+                            )}
                             <div className="od-wa-head-actions">
                               {selectedRun.status === 'awaiting_confirmation' && (
                                 <Button
@@ -1719,10 +1789,36 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                           </div>
                         ) : (
                           <div className="od-wa-stage-empty">
-                            <RemixIcon name="loader-4-line" size={22} />
+                            <RemixIcon name="loader-4-line" size={22} className="od-wa-spin" />
                             <div className="od-wa-stage-empty-desc">
                               {t('Generating 3:2 character & product turnaround sheet...')}
                             </div>
+                            {(() => {
+                              const turnaroundPct = clampPercent(selectedRun.state.turnaround?.progress);
+                              const hasRealPct = turnaroundPct !== null && turnaroundPct > 0;
+                              return (
+                                <div className="od-wa-stage-progress">
+                                  <div className="od-wa-shot-progress-row">
+                                    <span className="od-wa-shot-progress-label">
+                                      <span>{mediaStageLabel(selectedRun.state.turnaround?.stage, 'image', t)}</span>
+                                    </span>
+                                    {hasRealPct && (
+                                      <span className="od-wa-shot-progress-pct od-wa-mono">{`${turnaroundPct}%`}</span>
+                                    )}
+                                  </div>
+                                  <div className="od-wa-q-bar">
+                                    {hasRealPct ? (
+                                      <div
+                                        className="od-wa-q-bar-fill od-wa-q-bar-run"
+                                        style={{ width: `${Math.max(8, Math.min(99, turnaroundPct))}%` }}
+                                      />
+                                    ) : (
+                                      <div className="od-wa-q-bar-fill od-wa-q-bar-run od-wa-bar-indeterminate" />
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })()}
                           </div>
                         )}
                       </div>
@@ -1821,7 +1917,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                       const doneCount = allShots.filter((s) => s.status === 'succeeded').length;
                       const busyCount = allShots.filter((s) => s.status === 'running' || s.status === 'pending').length;
                       const errCount = allShots.filter((s) => s.status === 'failed').length;
-                      const pct = allShots.length > 0 ? Math.round((doneCount / allShots.length) * 100) : 0;
+                      const pct = shotsAggregatePercent(allShots);
                       const showBanner = allShots.length > 0 && (busyCount > 0 || errCount > 0 || selectedRun.status === 'failed');
                       const firstFailedShot = allShots.find((s) => s.status === 'failed');
                       const switchedVideoModel =
@@ -1883,6 +1979,12 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                       {(selectedRun.state.shots ?? []).map((shot) => {
                         const isErr = shot.status === 'failed';
                         const isBusy = shot.status === 'running';
+                        const isPendingActive =
+                          shot.status === 'pending' &&
+                          (selectedRun.status === 'running' || selectedRun.status === 'queued') &&
+                          selectedRun.currentStep === 'shots';
+                        const shotPct = clampPercent(shot.progress);
+                        const hasRealShotPct = isBusy && shotPct !== null && shotPct > 0;
                         const shotError = shot.error || (isErr ? selectedRun.errorMessage : null);
                         return (
                           <div
@@ -1909,14 +2011,30 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                             </div>
                             {shot.camera && <div className="od-wa-shot-camera">{shot.camera}</div>}
                             <div className="od-wa-shot-line">{shot.dialogue}</div>
-                            {isBusy && (
+                            {(isBusy || isPendingActive) && (
                               <div className="od-wa-shot-progress">
                                 <div className="od-wa-shot-progress-row">
-                                  <RemixIcon name="loader-4-line" size={12} className="od-wa-spin" />
-                                  <span>{t('Rendering in cloud...')}</span>
+                                  <span className="od-wa-shot-progress-label">
+                                    <RemixIcon name="loader-4-line" size={12} className="od-wa-spin" />
+                                    <span>
+                                      {isPendingActive
+                                        ? t('Queued for submission...')
+                                        : mediaStageLabel(shot.stage, 'video', t)}
+                                    </span>
+                                  </span>
+                                  <span className="od-wa-shot-progress-pct od-wa-mono">
+                                    {hasRealShotPct ? `${Math.min(99, shotPct)}%` : t('Queued')}
+                                  </span>
                                 </div>
                                 <div className="od-wa-q-bar">
-                                  <div className="od-wa-q-bar-fill od-wa-q-bar-run od-wa-bar-indeterminate" />
+                                  {hasRealShotPct ? (
+                                    <div
+                                      className="od-wa-q-bar-fill od-wa-q-bar-run"
+                                      style={{ width: `${Math.max(8, Math.min(99, shotPct))}%` }}
+                                    />
+                                  ) : (
+                                    <div className="od-wa-q-bar-fill od-wa-q-bar-run od-wa-bar-indeterminate" />
+                                  )}
                                 </div>
                               </div>
                             )}
