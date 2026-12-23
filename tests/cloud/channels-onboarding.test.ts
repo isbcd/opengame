@@ -1184,6 +1184,43 @@ test('Service preserves ownerClaimCode on update/toggle, expires stale owner cod
   assert.deepEqual(store.channels.get(unboundCh.channel.id)!.config.collaboratorSenders, ['U_EARLY_COLLAB']);
   assert.equal((await service.get(owner, unboundCh.channel.id)).channel.ownerClaimCode, undefined);
 
+  // 5d. Bound owner redeeming a collaborator invite (or getting approved on a collaborator pairing request)
+  //     must preserve their non-collaborator owner status so the channel stays owned.
+  const ownerSelfInvite = await service.createCollaboratorInvite(owner, unboundCh.channel.id, 'Self Test');
+  const ownerRedeemInvite = await router.handleInbound(
+    store.channels.get(unboundCh.channel.id)!,
+    {
+      channelId: unboundCh.channel.id,
+      platform: 'slack',
+      eventId: 'ev-owner-redeem-collab-invite',
+      chatId: 'C_GROUP_SEC',
+      threadKey: 'C_GROUP_SEC',
+      senderId: 'U_OWNER_2',
+      chatType: 'group',
+      isMentioned: true,
+      text: `/join ${ownerSelfInvite.pairing.code}`,
+    },
+    { adapter: slackStubAdapter },
+  );
+  assert.equal(ownerRedeemInvite.handled, true);
+  assert.deepEqual(store.channels.get(unboundCh.channel.id)!.config.collaboratorSenders, ['U_EARLY_COLLAB']);
+  await service.update(owner, unboundCh.channel.id, { config: { accessPolicy: 'open' } });
+  const stillOwnedAfterToggle = await service.update(owner, unboundCh.channel.id, { config: { accessPolicy: 'pairing' } });
+  assert.equal(stillOwnedAfterToggle.channel.ownerClaimCode, undefined);
+
+  const ownerCollabPairing = await store.createPairing({
+    channelId: unboundCh.channel.id,
+    kind: 'pairing_request',
+    code: 'OWNCLB01',
+    externalSenderId: 'U_OWNER_2',
+    externalSenderName: 'Owner 2',
+    role: 'collaborator',
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  });
+  const ownerPairingDecided = await service.decidePairing(owner, unboundCh.channel.id, ownerCollabPairing.id, true);
+  assert.deepEqual(ownerPairingDecided.channel.config.collaboratorSenders, ['U_EARLY_COLLAB']);
+  assert.equal(ownerPairingDecided.channel.ownerClaimCode, undefined);
+
   // 6. Feishu registration Redis lock enforces token-checked unlock so a slow holder cannot release a newer lock.
   const fakeRedis = makeFakeRedis();
   const regStore = createRedisFeishuRegistrationStore(fakeRedis);

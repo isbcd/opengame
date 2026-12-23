@@ -19,6 +19,7 @@ import {
 import {
   CHANNEL_SLASH_COMMANDS,
   hasBoundChannelOwner,
+  isBoundChannelOwner,
   PERSONAL_AGENT_SESSION_ID,
   type ChannelAdapter,
   type ChannelDeployTargetKind,
@@ -113,8 +114,11 @@ export async function handleJoinOrClaimCommand(params: {
   const latestChannel = (await store.getByIdPublic(channel.id)) ?? channel;
   const nextAllowed = [...new Set([...latestChannel.config.allowedSenders, event.senderId])];
   const currentCollaborators = latestChannel.config.collaboratorSenders ?? [];
+  const isExistingOwner = isBoundChannelOwner(latestChannel.config, event.senderId);
   const nextCollaborators = pairing.kind === 'collaborator_invite'
-    ? [...new Set([...currentCollaborators, event.senderId])]
+    ? (isExistingOwner
+      ? latestChannel.config.collaboratorSenders
+      : [...new Set([...currentCollaborators, event.senderId])])
     : pairing.role === 'owner'
       ? currentCollaborators.filter((senderId) => senderId !== event.senderId)
       : latestChannel.config.collaboratorSenders;
