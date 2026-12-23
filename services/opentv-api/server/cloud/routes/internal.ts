@@ -76,6 +76,7 @@ import {
   assignDefaultDagPositions,
   ensureNodeLabel,
   normalizeAuthorGraph,
+  normalizeCanonicalNodeType,
   normalizeNodeDataFields,
   preprocessAuthorRequestBody,
 } from './internal-canvas-normalize.ts';
@@ -355,6 +356,88 @@ function scanValueForForbiddenOutputWrites(value: unknown, depth: number): strin
     }
   }
   return null;
+}
+
+const PRESERVED_SERVER_OUTPUT_KEYS = [
+  'outputAssets',
+  'outputText',
+  'takeHistory',
+  'takes',
+  'activeTakeIndex',
+  'activeTakeId',
+  'lastJobId',
+  'lastCostUsd',
+  'generatedAt',
+  'generationRunId',
+] as const;
+
+/**
+ * Carries forward server-owned bound/generated output slots (`outputAssets`, `takeHistory`, etc.)
+ * across whole-graph replacements (`input.graph` / `replace_graph`) when a node keeps the same
+ * `(id, canonicalType)`. Prevents full-graph rewrites from silently wiping bound uploaded photos
+ * or paid media history while callers remain blocked from forging output slots directly.
+ */
+function preserveServerNodeOutputs<
+  T extends { id: string; type?: string; position?: { x: number; y: number }; data: Record<string, unknown> },
+>(
+  prevNodes: readonly { id: string; type?: string; position?: { x: number; y: number }; data?: Record<string, unknown> }[] | undefined,
+  nextNodes: readonly T[],
+): T[] {
+  if (!Array.isArray(prevNodes) || prevNodes.length === 0) return [...nextNodes];
+  const prevById = new Map(prevNodes.map(n => [n.id, n]));
+  return nextNodes.map(nextNode => {
+    const prevNode = prevById.get(nextNode.id);
+    if (!prevNode) return nextNode;
+    const prevData = prevNode.data && typeof prevNode.data === 'object' ? prevNode.data : {};
+    const nextData = nextNode.data && typeof nextNode.data === 'object' ? nextNode.data : {};
+    const prevType = normalizeCanonicalNodeType(prevNode.type, prevData);
+    const nextType = normalizeCanonicalNodeType(nextNode.type, nextData);
+    if (prevType !== nextType) return nextNode;
+
+    const inheritedSlots: Record<string, unknown> = {};
+    for (const key of PRESERVED_SERVER_OUTPUT_KEYS) {
+      if (prevData[key] !== undefined && nextData[key] === undefined) {
+        inheritedSlots[key] = prevData[key];
+      }
+    }
+    const hasExistingOutput =
+      (Array.isArray(prevData.outputAssets) && prevData.outputAssets.length > 0)
+      || (typeof prevData.outputText === 'string' && prevData.outputText.length > 0);
+    if (Object.keys(inheritedSlots).length === 0 && !hasExistingOutput && (nextNode.position || !prevNode.position)) {
+      return nextNode;
+    }
+
+    const mergedData: Record<string, unknown> = {
+      ...inheritedSlots,
+      ...nextData,
+    };
+    if (hasExistingOutput) {
+      if (mergedData.status === undefined && typeof prevData.status === 'string') {
+        mergedData.status = prevData.status;
+      }
+      const hasNextModel = typeof mergedData.model === 'string' && mergedData.model.trim().length > 0;
+      const genInputsChanged =
+        hasNextModel
+        && (
+          String(prevData.prompt ?? '') !== String(mergedData.prompt ?? '')
+          || String(prevData.model ?? '') !== String(mergedData.model ?? '')
+          || String(prevData.mode ?? '') !== String(mergedData.mode ?? '')
+        );
+      if (genInputsChanged) {
+        mergedData.stale = true;
+      } else if (mergedData.stale === undefined && typeof prevData.stale === 'boolean') {
+        mergedData.stale = prevData.stale;
+        if (prevData.stale === true && prevData.staleReason !== undefined && mergedData.staleReason === undefined) {
+          mergedData.staleReason = prevData.staleReason;
+        }
+      }
+    }
+    return {
+      ...nextNode,
+      ...(!nextNode.position && prevNode.position ? { position: prevNode.position } : {}),
+      data: mergedData,
+    };
+  });
 }
 
 function hasForbiddenOutputWrites(data: Record<string, unknown> | undefined): string | null {
@@ -1081,7 +1164,10 @@ export function internalSuperAgentRoutes(
             ...(current.graph?.aspectRatio && !input.graph.aspectRatio ? { aspectRatio: current.graph.aspectRatio } : {}),
             ...input.graph,
             nodes: assignDefaultDagPositions(
-              input.graph.nodes.map(n => ensureNodeLabel(n)),
+              preserveServerNodeOutputs(
+                current.graph?.nodes,
+                input.graph.nodes.map(n => ensureNodeLabel(n)),
+              ),
               input.graph.edges,
             ),
             edges: [...input.graph.edges],
@@ -1112,7 +1198,10 @@ export function internalSuperAgentRoutes(
               ...(nextGraph.aspectRatio && !op.graph.aspectRatio ? { aspectRatio: nextGraph.aspectRatio } : {}),
               ...op.graph,
               nodes: assignDefaultDagPositions(
-                op.graph.nodes.map(n => ensureNodeLabel(n)),
+                preserveServerNodeOutputs(
+                  nextGraph.nodes,
+                  op.graph.nodes.map(n => ensureNodeLabel(n)),
+                ),
                 op.graph.edges,
               ),
               edges: [...op.graph.edges],
@@ -1134,7 +1223,14 @@ export function internalSuperAgentRoutes(
               };
             }
             if (nextGraph.nodes.some(n => n.id === op.node!.id)) {
-              return { status: 409 as const, body: { error: 'DUPLICATE_NODE', nodeId: op.node.id } };
+              return {
+                status: 409 as const,
+                body: {
+                  error: 'DUPLICATE_NODE',
+                  nodeId: op.node.id,
+                  message: `DUPLICATE_NODE: Node "${op.node.id}" already exists on canvas; use update_node to modify it instead of add_node.`,
+                },
+              };
             }
             const normalized = ensureNodeLabel(op.node);
             if (!normalized.position) {
@@ -1179,8 +1275,18 @@ export function internalSuperAgentRoutes(
           }
           case 'connect_nodes': {
             if (!op.edge) return { status: 400 as const, body: { error: 'INVALID_EDGE' } };
-            if (!nextGraph.nodes.some(n => n.id === op.edge!.source) || !nextGraph.nodes.some(n => n.id === op.edge!.target)) {
-              return { status: 404 as const, body: { error: 'NODE_NOT_FOUND' } };
+            const missingNodeIds = [op.edge.source, op.edge.target].filter(
+              endpointId => !nextGraph.nodes.some(n => n.id === endpointId),
+            );
+            if (missingNodeIds.length > 0) {
+              return {
+                status: 404 as const,
+                body: {
+                  error: 'NODE_NOT_FOUND',
+                  missingNodeIds,
+                  message: `NODE_NOT_FOUND: connect_nodes references missing node(s): ${missingNodeIds.join(', ')}.`,
+                },
+              };
             }
             nextGraph.edges.push(op.edge);
             break;
@@ -1198,9 +1304,44 @@ export function internalSuperAgentRoutes(
 
       nextGraph = normalizeAuthorGraph(nextGraph);
 
-      const ids = new Set(nextGraph.nodes.map(n => n.id));
-      if (ids.size !== nextGraph.nodes.length || nextGraph.edges.some(e => !ids.has(e.source) || !ids.has(e.target))) {
-        return { status: 400 as const, body: { error: 'INVALID_GRAPH' } };
+      const ids = new Set<string>();
+      const duplicateNodeIds: string[] = [];
+      for (const n of nextGraph.nodes) {
+        if (ids.has(n.id)) {
+          if (!duplicateNodeIds.includes(n.id)) duplicateNodeIds.push(n.id);
+        } else {
+          ids.add(n.id);
+        }
+      }
+      const danglingEdges = nextGraph.edges
+        .filter(e => !ids.has(e.source) || !ids.has(e.target))
+        .map(e => ({
+          ...(e.id ? { edgeId: e.id } : {}),
+          source: e.source,
+          target: e.target,
+          missingNodeIds: [e.source, e.target].filter(endpointId => !ids.has(endpointId)),
+        }));
+      if (duplicateNodeIds.length > 0 || danglingEdges.length > 0) {
+        const reasons: string[] = [];
+        if (duplicateNodeIds.length > 0) {
+          reasons.push(`duplicate node ID(s): ${duplicateNodeIds.join(', ')}`);
+        }
+        if (danglingEdges.length > 0) {
+          const summary = danglingEdges
+            .slice(0, 8)
+            .map(e => `${e.source}->${e.target} (missing ${e.missingNodeIds.join(', ')})`)
+            .join('; ');
+          reasons.push(`dangling edge(s): ${summary}`);
+        }
+        return {
+          status: 400 as const,
+          body: {
+            error: 'INVALID_GRAPH',
+            message: `INVALID_GRAPH: ${reasons.join(' | ')}.`,
+            ...(duplicateNodeIds.length > 0 ? { duplicateNodeIds } : {}),
+            ...(danglingEdges.length > 0 ? { danglingEdges } : {}),
+          },
+        };
       }
 
       if (shouldCheckCatalog) {

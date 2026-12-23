@@ -2446,4 +2446,186 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(body.graph.edges[0].source, 'n-tts-1');
     assert.equal(body.graph.edges[0].target, 'n-vid-1');
   });
+
+  it('OPEND-8595: preserves bound/generated server output slots across full-graph rewrites and surfaces concrete INVALID_GRAPH IDs', async () => {
+    const token = 'test-internal-service-token';
+    let revision = '1';
+    let persistedGraph: Record<string, unknown> = {
+      name: 'Product Spot',
+      aspectRatio: '9:16',
+      nodes: [
+        {
+          id: 'n-prod-anchor',
+          type: 'image',
+          position: { x: 100, y: 120 },
+          data: {
+            label: 'Uploaded Cream Jar',
+            status: 'completed',
+            stale: false,
+            outputAssets: [{ id: 'bound-f018', kind: 'image', relativePath: 'bound-f018.png', source: 'bound_workspace_asset' }],
+            takeHistory: [{ id: 'bind-1', outputAssets: [{ id: 'bound-f018' }] }],
+            activeTakeIndex: 0,
+          },
+        },
+        {
+          id: 'n-kf-1',
+          type: 'image',
+          position: { x: 540, y: 120 },
+          data: {
+            label: 'Shot 1 Keyframe',
+            mode: 'image-to-image',
+            model: 'nano-banana-3',
+            prompt: 'Original macro frost shot',
+            status: 'completed',
+            stale: false,
+            outputAssets: [{ id: 'gen-kf1', kind: 'image', relativePath: 'gen-kf1.png' }],
+            takeHistory: [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }],
+            activeTakeIndex: 0,
+            lastJobId: 'job-kf1',
+            lastCostUsd: 0.04,
+          },
+        },
+        {
+          id: 'n-type-shift',
+          type: 'image',
+          data: {
+            label: 'Will Become Video',
+            status: 'completed',
+            outputAssets: [{ id: 'old-img', kind: 'image', relativePath: 'old-img.png' }],
+          },
+        },
+      ],
+      edges: [{ id: 'e-1', source: 'n-prod-anchor', target: 'n-kf-1', targetHandle: 'ref_image' }],
+    };
+
+    const mockClient = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_canvases') && sql.includes('FOR UPDATE')) {
+          return {
+            rows: [{ canvas_id: 'c-1', graph: persistedGraph, node_positions: {}, revision }],
+            rowCount: 1,
+          };
+        }
+        if (sql.includes('UPDATE tv_canvases SET graph')) {
+          persistedGraph = JSON.parse(String(params[4]));
+          revision = String(Number(revision) + 1);
+          return { rows: [{ revision }], rowCount: 1 };
+        }
+        throw new Error(`Unexpected SQL: ${sql}`);
+      },
+      release() {},
+    };
+    const mockPool = {
+      query: mockClient.query,
+      async connect() {
+        return mockClient;
+      },
+    } as unknown as Pool;
+    const app = internalSuperAgentRoutes(mockPool, token);
+
+    // 1. Dangling edge + duplicate node ID returns actionable INVALID_GRAPH details
+    const badGraphRes = await app.request('/projects/p-1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-8595-bad',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p-1',
+        canvasId: 'c-1',
+        expectedRevision: '1',
+        graph: {
+          nodes: [
+            { id: 'n-a', type: 'image', data: { label: 'A', prompt: 'p' } },
+            { id: 'n-a', type: 'image', data: { label: 'A dup', prompt: 'p' } },
+          ],
+          edges: [{ source: 'n-a', target: 'n-ghost', targetHandle: null }],
+        },
+      }),
+    });
+    assert.equal(badGraphRes.status, 400);
+    const badBody = (await badGraphRes.json()) as {
+      error?: string;
+      message?: string;
+      duplicateNodeIds?: string[];
+      danglingEdges?: Array<{ source: string; target: string; missingNodeIds: string[] }>;
+    };
+    assert.equal(badBody.error, 'INVALID_GRAPH');
+    assert.deepEqual(badBody.duplicateNodeIds, ['n-a']);
+    assert.deepEqual(badBody.danglingEdges?.[0]?.missingNodeIds, ['n-ghost']);
+    assert.match(badBody.message ?? '', /n-ghost/);
+
+    // 2. Full-graph rewrite preserves static bound anchor outputAssets (stale: false),
+    //    preserves priced node outputAssets/takeHistory (marking stale: true when prompt changes),
+    //    and drops stale image outputAssets when n-type-shift changes canonical type image -> video.
+    const rewriteRes = await app.request('/projects/p-1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-8595-rewrite',
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        projectId: 'p-1',
+        canvasId: 'c-1',
+        expectedRevision: '1',
+        graph: {
+          aspectRatio: '9:16',
+          nodes: [
+            {
+              id: 'n-prod-anchor',
+              type: 'image',
+              data: { label: 'Uploaded Cream Jar (Renamed)', resolution: null },
+            },
+            {
+              id: 'n-kf-1',
+              type: 'image',
+              data: {
+                label: 'Shot 1 Keyframe',
+                mode: 'image-to-image',
+                model: 'nano-banana-3',
+                prompt: 'Updated macro frost shot with golden rim light',
+              },
+            },
+            {
+              id: 'n-type-shift',
+              type: 'video',
+              data: {
+                label: 'Now Video Shot',
+                mode: 'image-to-video',
+                model: 'happywan',
+                prompt: 'Camera push in',
+                durationSec: '2.6',
+              },
+            },
+          ],
+          edges: [
+            { source: 'n-prod-anchor', target: 'n-kf-1', targetHandle: 'ref_image' },
+            { source: 'n-kf-1', target: 'n-type-shift', targetHandle: 'first_frame' },
+          ],
+        },
+      }),
+    });
+    assert.equal(rewriteRes.status, 200);
+    const savedNodes = persistedGraph.nodes as Array<{ id: string; type: string; position?: { x: number; y: number }; data: Record<string, unknown> }>;
+    const savedAnchor = savedNodes.find(n => n.id === 'n-prod-anchor')!;
+    assert.equal((savedAnchor.data.outputAssets as Array<{ id: string }>)[0]?.id, 'bound-f018');
+    assert.equal(savedAnchor.data.status, 'completed');
+    assert.equal(savedAnchor.data.stale, false);
+    assert.equal('resolution' in savedAnchor.data, false);
+    assert.deepEqual(savedAnchor.position, { x: 100, y: 120 });
+
+    const savedKf1 = savedNodes.find(n => n.id === 'n-kf-1')!;
+    assert.equal((savedKf1.data.outputAssets as Array<{ id: string }>)[0]?.id, 'gen-kf1');
+    assert.equal(savedKf1.data.lastJobId, 'job-kf1');
+    assert.equal(savedKf1.data.stale, true, 'priced node whose prompt changed must be marked stale while keeping paid takeHistory');
+
+    const savedVideo = savedNodes.find(n => n.id === 'n-type-shift')!;
+    assert.equal(savedVideo.type, 'video');
+    assert.equal(savedVideo.data.outputAssets, undefined, 'type-changed node must not inherit mismatched modality outputAssets');
+    assert.equal(savedVideo.data.durationSec, 3, 'numeric-string float durationSec must round to integer 3');
+  });
 });

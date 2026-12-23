@@ -589,6 +589,17 @@ interface CloudBridge extends CloudBridgeRequestHandler {
     claims: PilotTurnClaims,
     call: Parameters<NonNullable<PilotGamesPort['indexGameAssets']>>[1],
   ): Promise<Record<string, unknown>>;
+  /** Reads raw bytes of an upload attached to the active Pilot conversation for TV node binding (OPEND-8595). */
+  readChatUploadBytes(
+    claims: PilotTurnClaims,
+    input: { uploadId: string; maxBytes?: number },
+  ): Promise<{
+    uploadId: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    bytes: Buffer;
+  }>;
   /** Stops picking up other servers' conversation turns and ends open event streams; requests are still served. */
   drain(): void;
   /** Refuses further conversation requests and hands running turns over. */
@@ -3707,6 +3718,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
               claims: PilotTurnClaims,
               call: Parameters<NonNullable<PilotGamesPort['indexGameAssets']>>[1],
             ) => (await loadCloudBridge(config, authStore)).indexGameAssets(claims, call),
+            readChatUploadBytes: async (
+              claims: PilotTurnClaims,
+              input: { uploadId: string; maxBytes?: number },
+            ) => (await loadCloudBridge(config, authStore)).readChatUploadBytes(claims, input),
           },
         }
       : {}) },

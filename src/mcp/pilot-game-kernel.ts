@@ -305,7 +305,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_studio_action',
-    'Run studio actions (studio auto-inferred from action if omitted). Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel), canvas (ratio/fit), work_round. TV: canvas_author (params.{expectedRevision?,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), bind_node_asset (nodeId+assetId|blobSha256; accepts library assetId), stage_produce (dryRun quote or quoteId; nodeId/nodeIds), adapt_drama, sculta_3d, interactive_story (params.subAction+story).',
+    'Run studio actions (studio auto-inferred from action if omitted). Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel), canvas (ratio/fit), work_round. TV: canvas_author (params.{expectedRevision?,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), bind_node_asset (nodeId+assetId|uploadId|blobSha256), stage_produce (dryRun quote or quoteId; nodeId/nodeIds), adapt_drama, sculta_3d, interactive_story (params.subAction+story).',
     ['canvasId', 'requestId', 'params'],
     {
       action: Object.keys(PILOT_STUDIO_ACTION_OWNER),
@@ -319,7 +319,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
         graph: {
           type: 'object',
           additionalProperties: true,
-          description: 'TV graph: {aspectRatio?,nodes:[{id,type,data:{label,prompt,model?}}],edges:[{source,target,targetHandle?:"first_frame"|"last_frame"|"ref_image"}]}',
+          description: 'TV graph (new empty canvas): {aspectRatio?,nodes:[{id,type,data:{label,prompt,mode?,model?,durationSec?,role?,voiceId?}}],edges:[{source,target,targetHandle?:"first_frame"|"last_frame"|"ref_image"}]}; omit data.model on static uploaded-asset nodes',
         },
         operations: {
           type: 'array',
@@ -333,6 +333,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
         nodeId: { type: 'string', minLength: 1, maxLength: 128 },
         nodeIds: { type: 'array', maxItems: 100, items: { type: 'string', minLength: 1, maxLength: 128 } },
         assetId: { type: 'string', minLength: 1, maxLength: 128 },
+        uploadId: { type: 'string', minLength: 1, maxLength: 128, description: 'Chat attachment uploadId for TV bind_node_asset' },
         blobSha256: { type: 'string', minLength: 1, maxLength: 128 },
         title: { type: 'string', maxLength: 200 },
         aspectRatio: { type: 'string', maxLength: 16 },

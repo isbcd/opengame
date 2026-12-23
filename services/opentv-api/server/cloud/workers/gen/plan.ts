@@ -113,13 +113,51 @@ export function followsFirstFrameRatio(_bareModel?: string): boolean {
   return true;
 }
 
+function coercePositivePlanDuration(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.max(1, Math.round(raw));
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.max(1, Math.round(parsed));
+      }
+    }
+  }
+  return undefined;
+}
+
+function sanitizePlanNodeData(rawData: Record<string, unknown>): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = { ...rawData };
+  for (const [key, val] of Object.entries(cleaned)) {
+    if (val === null) {
+      delete cleaned[key];
+    }
+  }
+  const durSec = coercePositivePlanDuration(cleaned.durationSec);
+  if (durSec !== undefined) {
+    cleaned.durationSec = durSec;
+  }
+  const dur = coercePositivePlanDuration(cleaned.duration);
+  if (dur !== undefined) {
+    cleaned.duration = dur;
+    if (cleaned.durationSec === undefined) {
+      cleaned.durationSec = dur;
+    }
+  }
+  return cleaned;
+}
+
 export function buildCloudVideoBody(
   bareModel: string,
   prompt: string,
-  data: Record<string, unknown>,
+  rawData: Record<string, unknown>,
   hasFrameInput: boolean,
   capabilities?: CloudModelCapabilities,
 ): Record<string, unknown> {
+  const data = sanitizePlanNodeData(rawData);
   const rawDuration =
     typeof data.durationSec === 'number' && Number.isFinite(data.durationSec)
       ? data.durationSec
@@ -399,10 +437,15 @@ export function planSteps(
     if (!target) uniqueSources.forEach(visit);
     pending.delete(id);
     visited.add(id);
-    const data = node.data as Record<string, unknown>;
+    const data = sanitizePlanNodeData(node.data as Record<string, unknown>);
     const rawKind = String(node.type ?? data.nodeType ?? '').trim().toLowerCase();
     const isTextLike = rawKind === 'text' || rawKind === 'script';
     const hasModel = typeof data.model === 'string' && data.model.trim().length > 0;
+    const isStaticBoundMediaAnchor =
+      !hasModel
+      && (rawKind === 'image' || rawKind === 'video' || rawKind === 'audio')
+      && Array.isArray(data.outputAssets)
+      && data.outputAssets.length > 0;
 
     // First-class cloud editor stitch step (0-credit FFmpeg stitch via tv-worker-media, OPEND-8355).
     if (rawKind === 'editor') {
@@ -444,8 +487,9 @@ export function planSteps(
       return;
     }
 
-    // Unpriced text/script/director/stage3d nodes in a whole-canvas batch act as prompt/structure sources only.
-    if (!target && !hasModel && (isTextLike || rawKind === 'director' || rawKind === 'stage3d')) {
+    // Unpriced text/script/director/stage3d nodes and already-bound static media anchors
+    // in a whole-canvas batch act as prompt/structure/reference sources only.
+    if (!target && !hasModel && (isTextLike || rawKind === 'director' || rawKind === 'stage3d' || isStaticBoundMediaAnchor)) {
       return;
     }
     if (isTextLike && !target && !uniqueSources.length && !hasModel) return;

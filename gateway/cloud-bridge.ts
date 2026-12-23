@@ -292,6 +292,17 @@ export type CloudBridge = {
     claims: PilotTurnClaims,
     call: CloudAssetIndexCall,
   ): Promise<Record<string, unknown>>;
+  /** Reads raw bytes of an upload attached to the active Pilot conversation for TV node binding (OPEND-8595). */
+  readChatUploadBytes(
+    claims: PilotTurnClaims,
+    input: { uploadId: string; maxBytes?: number },
+  ): Promise<{
+    uploadId: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    bytes: Buffer;
+  }>;
   /**
    * Starts shutting down while requests keep being served: stops picking up other servers' conversation turns and
    * ends open conversation event streams so the HTTP server can drain. Call it before the server closes, `close()` after.
@@ -818,6 +829,39 @@ export async function createCloudBridge(
     async indexGameAssets(claims, call) {
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
       return gameTools.indexGameAssets(claims, call);
+    },
+    async readChatUploadBytes(claims, input) {
+      if (closing) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'The server is shutting down', { status: 503, applied: false });
+      }
+      const chatId = typeof claims?.chatId === 'string' ? claims.chatId.trim() : '';
+      if (!chatId) {
+        throw new CloudError('FORBIDDEN', 'Chat upload binding requires an active Pilot conversation.', {
+          status: 403,
+          applied: false,
+        });
+      }
+      const owner = { workspaceId: claims.workspaceId, userId: claims.userId };
+      if (!isCloudDataOwner(owner)) {
+        throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace', { status: 400, applied: false });
+      }
+      const store = await storeFor(owner);
+      try {
+        return await superAgent.superAgentConversations(store).readChatUploadBytes(chatId, input.uploadId, input.maxBytes);
+      } catch (err) {
+        const status = typeof (err as { status?: unknown })?.status === 'number' ? ((err as { status: number }).status) : undefined;
+        const message = err instanceof Error ? err.message : 'Failed to read chat upload.';
+        if (status === 403) {
+          throw new CloudError('FORBIDDEN', message, { status: 403, applied: false });
+        }
+        if (status === 404 || message === 'UPLOAD_NOT_FOUND') {
+          throw new CloudError('NOT_FOUND', message, { status: 404, applied: false });
+        }
+        if (status === 413) {
+          throw new CloudError('INVALID_ARGUMENT', message, { status: 413, applied: false });
+        }
+        throw new CloudError('STORAGE_ERROR', message, { status: 503, applied: false });
+      }
     },
     async stopPilotSession(sessionKey) {
       await stopLocalPilotSession(sessionKey);
