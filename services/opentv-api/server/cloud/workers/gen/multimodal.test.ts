@@ -1519,6 +1519,29 @@ describe('OPEND-8361 generation recovery', () => {
       false,
     );
     assert.equal(magiAlwaysAudio.generate_audio, undefined, 'magi-2 must omit generate_audio: false');
+
+    const kling40I2v = buildCloudVideoBody(
+      'kling-4.0',
+      'slow dolly',
+      { aspectRatio: '16:9', durationSec: 4, resolution: '720p' },
+      true,
+    );
+    assert.equal(kling40I2v.ratio, undefined, 'any dynamic video model with first_frame omits explicit ratio without hardcoded allowlist');
+
+    const futureModelI2v = buildCloudVideoBody(
+      'future-brand-new-video-model-v9',
+      'slow dolly',
+      { aspectRatio: '9:16', durationSec: 5 },
+      true,
+    );
+    assert.equal(futureModelI2v.ratio, undefined, 'unseen future video models omit ratio when frame-anchored');
+    const futureModelT2v = buildCloudVideoBody(
+      'future-brand-new-video-model-v9',
+      'slow dolly',
+      { aspectRatio: '9:16', durationSec: 5 },
+      false,
+    );
+    assert.equal(futureModelT2v.ratio, '9:16', 'T2V preserves explicit aspectRatio when no frame is attached');
   });
 
   it('Layer 2 self-healing: retries pre-billing HTTP 400 unpublished output profile once with closest published image profile', async () => {

@@ -2184,6 +2184,26 @@ export function internalSuperAgentRoutes(
     throw new Denied(400, 'INVALID_ASPECT_RATIO');
   }
 
+  function pickInteractiveVariableId(rec: Record<string, unknown>): string | undefined {
+    const candidate = [
+      rec.variableId,
+      rec.variable_id,
+      rec.varId,
+      rec.var_id,
+      rec.variable,
+      rec.variableName,
+      rec.varName,
+      rec.key,
+      rec.var,
+      rec.name,
+      rec.target,
+      rec.field,
+      rec.flag,
+      rec.id,
+    ].find(v => typeof v === 'string' && v.trim().length > 0) as string | undefined;
+    return candidate?.trim();
+  }
+
   function normalizeInteractiveCondition(raw: unknown): unknown {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
     const cond = raw as Record<string, unknown>;
@@ -2191,7 +2211,7 @@ export function internalSuperAgentRoutes(
       ? cond.clauses
       : Array.isArray(cond.conditions)
         ? cond.conditions
-        : (cond.variableId ?? cond.variable ?? cond.key ?? cond.var)
+        : pickInteractiveVariableId(cond)
           ? [cond]
           : undefined;
     if (!rawClauses) return raw;
@@ -2203,22 +2223,51 @@ export function internalSuperAgentRoutes(
     const clauses = rawClauses.map(entry => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
       const c = entry as Record<string, unknown>;
-      const varId = [c.variableId, c.variable, c.key, c.var, c.id].find(
-        v => typeof v === 'string' && v.trim().length > 0,
-      ) as string | undefined;
+      const varId = pickInteractiveVariableId(c);
       const rawOp = typeof c.op === 'string' ? c.op.trim().toLowerCase()
         : typeof c.operator === 'string' ? c.operator.trim().toLowerCase() : '';
+      const mappedOp = rawOp ? (opAlias[rawOp] ?? rawOp) : (c.value !== undefined ? 'eq' : '');
       return {
         ...c,
-        ...(varId ? { variableId: varId.trim() } : {}),
-        ...(rawOp ? { op: opAlias[rawOp] ?? rawOp } : {}),
+        ...(varId ? { variableId: varId } : {}),
+        ...(mappedOp ? { op: mappedOp } : {}),
       };
     });
     const mode = cond.mode === 'any' || cond.mode === 'all' ? cond.mode : 'all';
     return { mode, clauses };
   }
 
+  function parseShorthandEffectValue(varId: string, rawVal: unknown): Record<string, unknown> {
+    if (typeof rawVal === 'string') {
+      const m = /^([+-])\s*(\d+(?:\.\d+)?)$/.exec(rawVal.trim());
+      if (m) {
+        return { variableId: varId, op: m[1] === '-' ? 'sub' : 'add', value: Number(m[2]) };
+      }
+      if (rawVal.trim().toLowerCase() === 'toggle') {
+        return { variableId: varId, op: 'toggle' };
+      }
+    }
+    return { variableId: varId, op: 'set', value: rawVal };
+  }
+
+  const EFFECT_META_KEYS = new Set([
+    'variableId', 'variable_id', 'varId', 'var_id', 'variable', 'variableName', 'varName',
+    'key', 'var', 'name', 'target', 'field', 'flag', 'id',
+    'op', 'operator', 'action', 'value', 'delta', 'amount', 'type',
+  ]);
+
   function normalizeInteractiveEffects(raw: unknown): unknown {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const mapObj = raw as Record<string, unknown>;
+      if (pickInteractiveVariableId(mapObj)) {
+        return normalizeInteractiveEffects([mapObj]);
+      }
+      const entries = Object.entries(mapObj).filter(([k]) => k.trim().length > 0 && !EFFECT_META_KEYS.has(k));
+      if (entries.length > 0) {
+        return entries.map(([k, v]) => parseShorthandEffectValue(k.trim(), v));
+      }
+      return raw;
+    }
     if (!Array.isArray(raw)) return raw;
     const opAlias: Record<string, string> = {
       '=': 'set', assign: 'set',
@@ -2229,17 +2278,33 @@ export function internalSuperAgentRoutes(
     return raw.map(entry => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
       const e = entry as Record<string, unknown>;
-      const varId = [e.variableId, e.variable, e.key, e.var, e.id].find(
-        v => typeof v === 'string' && v.trim().length > 0,
-      ) as string | undefined;
+      const varId = pickInteractiveVariableId(e);
+      if (!varId) {
+        const kv = Object.entries(e).filter(([k]) => k.trim().length > 0 && !EFFECT_META_KEYS.has(k));
+        if (kv.length === 1) {
+          return parseShorthandEffectValue(kv[0][0].trim(), kv[0][1]);
+        }
+      }
       const rawOp = typeof e.op === 'string' ? e.op.trim().toLowerCase()
         : typeof e.operator === 'string' ? e.operator.trim().toLowerCase()
           : typeof e.action === 'string' ? e.action.trim().toLowerCase() : '';
-      const mappedOp = opAlias[rawOp] ?? rawOp;
-      const val = e.value ?? e.delta ?? e.amount;
+      let mappedOp = opAlias[rawOp] ?? rawOp;
+      let val = e.value ?? e.delta ?? e.amount;
+      if (!mappedOp) {
+        if (e.delta !== undefined) {
+          if (typeof e.delta === 'number' && Number.isFinite(e.delta) && e.delta < 0) {
+            mappedOp = 'sub';
+            val = Math.abs(e.delta);
+          } else {
+            mappedOp = 'add';
+          }
+        } else if (val !== undefined) {
+          mappedOp = 'set';
+        }
+      }
       return {
         ...e,
-        ...(varId ? { variableId: varId.trim() } : {}),
+        ...(varId ? { variableId: varId } : {}),
         ...(mappedOp ? { op: mappedOp } : {}),
         ...(val !== undefined ? { value: val } : {}),
       };

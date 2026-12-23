@@ -97,19 +97,40 @@ const AUTHOR_OP_ALIASES: Record<string, string> = {
   edit_node: 'update_node',
   modify_node: 'update_node',
   set_node: 'update_node',
+  update_node_data: 'update_node',
+  patch_node_data: 'update_node',
+  set_node_data: 'update_node',
+  upsert_node: 'update_node',
+  replace_node: 'update_node',
   update: 'update_node',
   create_node: 'add_node',
   insert_node: 'add_node',
+  new_node: 'add_node',
   remove_node: 'delete_node',
   add_edge: 'connect_nodes',
   create_edge: 'connect_nodes',
+  insert_edge: 'connect_nodes',
   link_nodes: 'connect_nodes',
+  link: 'connect_nodes',
   connect: 'connect_nodes',
   remove_edge: 'disconnect_nodes',
   delete_edge: 'disconnect_nodes',
   unlink_nodes: 'disconnect_nodes',
+  unlink: 'disconnect_nodes',
   disconnect: 'disconnect_nodes',
+  set_graph: 'replace_graph',
+  update_graph: 'replace_graph',
+  put_graph: 'replace_graph',
+  save_graph: 'replace_graph',
 };
+
+function normalizeOpToken(raw: string): string {
+  return raw
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[\s-]+/g, '_')
+    .toLowerCase();
+}
 
 const FIRST_LAST_FRAME_MODES = new Set([
   'first-last-frame',
@@ -272,12 +293,12 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
   let rawOpName = '';
   if (hasExplicitOp) {
     opSourceKey = 'op';
-    rawOpName = (rawRec.op as string).trim().toLowerCase();
+    rawOpName = normalizeOpToken(rawRec.op as string);
   } else if (typeof rawRec.action === 'string' && rawRec.action.trim()) {
     opSourceKey = 'action';
-    rawOpName = rawRec.action.trim().toLowerCase();
+    rawOpName = normalizeOpToken(rawRec.action);
   } else if (typeof rawRec.type === 'string' && rawRec.type.trim()) {
-    const candidate = rawRec.type.trim().toLowerCase();
+    const candidate = normalizeOpToken(rawRec.type);
     if (CANONICAL_AUTHOR_OPS.has(candidate) || Object.hasOwn(AUTHOR_OP_ALIASES, candidate)) {
       opSourceKey = 'type';
       rawOpName = candidate;
@@ -299,7 +320,7 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
       : rawRec;
   const op = rec.op;
   if (op === 'replace_graph' && rec.graph) {
-    return { ...rec, graph: preprocessAuthorGraph(rec.graph) };
+    return { op: 'replace_graph', graph: preprocessAuthorGraph(rec.graph) };
   }
   if (op === 'add_node') {
     if (rec.node) {
@@ -342,17 +363,24 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
       if (rec[key] !== undefined && patch[key] === undefined) patch[key] = rec[key];
       if (nodeObj?.[key] !== undefined && patch[key] === undefined) patch[key] = nodeObj[key];
     }
-    if (nodeId && Object.keys(patch).length > 0) {
+    const position =
+      (nodeObj?.position && typeof nodeObj.position === 'object' && !Array.isArray(nodeObj.position)
+        ? nodeObj.position
+        : rec.position && typeof rec.position === 'object' && !Array.isArray(rec.position)
+          ? rec.position
+          : undefined);
+    if (nodeId && (Object.keys(patch).length > 0 || position)) {
       return {
         op: 'update_node',
         nodeId,
-        data: patch,
-        ...(nodeObj?.position ? { node: { id: nodeId, position: nodeObj.position, data: {} } } : {}),
+        ...(Object.keys(patch).length > 0 ? { data: patch } : {}),
+        ...(position ? { node: { id: nodeId, position, data: {} } } : {}),
       };
     }
   }
-  if (op === 'delete_node' && !rec.nodeId && typeof rec.id === 'string') {
-    return { op: 'delete_node', nodeId: rec.id };
+  if (op === 'delete_node') {
+    const targetId = [rec.nodeId, rec.id, rec.node_id].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+    if (targetId) return { op: 'delete_node', nodeId: targetId };
   }
   if (op === 'connect_nodes') {
     const rawEdge = rec.edge && typeof rec.edge === 'object' && !Array.isArray(rec.edge)
