@@ -72,6 +72,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const [direct, setDirect] = useState<ReturnType<typeof beginStudioLogin>>();
   const latest = useRef(props);
   latest.current = props;
+  const saveForRedirect = useRef<() => void>(() => {});
   const supportsFedCM = !hostedPopupApi && typeof window !== 'undefined' && 'IdentityCredential' in window;
   useLayoutEffect(() => {
     if (props.open && !dialog.current?.open) dialog.current?.showModal();
@@ -93,7 +94,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (hostedPopupApi) {
       const attempt = beginStudioLogin({
         returnTo, hookId: props.hookId, entryId: props.entryId,
-        beforeRedirect: () => { setRedirecting(true); preserveDraft(); },
+        beforeRedirect: () => { setRedirecting(true); saveForRedirect.current(); },
         cancel: () => latest.current.onClose(),
         disconnect: () => setRedirecting(false),
         complete: () => (latest.current.onCompleted ?? latest.current.onClose)(),
@@ -118,7 +119,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         void completeGoogleAttempt('cancel', googleChallenge.current);
       }
     };
-  }, [attemptVersion, props.open]);
+  }, [attemptVersion, props.open, props.hookId, props.entryId, returnTo]);
 
   const preserveDraft = (saveRedirectIntent = true) => {
     clearGuestStudioAutoSubmit();
@@ -127,6 +128,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     const draft = readAuthPendingDraft();
     if (draft?.autoResume) saveAuthPendingDraft({ ...draft, autoResume: false });
   };
+  saveForRedirect.current = preserveDraft;
   const close = () => {
     direct?.abort();
     closed.current = true;
