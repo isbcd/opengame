@@ -11,10 +11,10 @@ const WORKSPACE_SEARCH_I18N_NAMESPACES: readonly I18nNamespace[] = [
   'skills', 'scenario', 'design', 'game', 'assets', 'settings', 'super-agent', 'model-hub',
 ];
 
-const LazyWorkspaceSearch = preloadableLazyWithChunkReload(() =>
+const LazyWorkspaceSearch = preloadableLazyWithChunkReload(mode =>
   Promise.all([
     import('./WorkspaceSearch'),
-    ensureActiveLocaleNamespaces(WORKSPACE_SEARCH_I18N_NAMESPACES).catch(() => {}),
+    ensureActiveLocaleNamespaces(WORKSPACE_SEARCH_I18N_NAMESPACES, mode).catch(() => {}),
   ]).then(([module]) => ({ default: module.WorkspaceSearch })),
 );
 
@@ -60,18 +60,16 @@ export function WorkspaceSearchTrigger({ sidebar, ...props }: WorkspaceSearchPro
   const onOpen = sidebar?.onOpen;
 
   const preload = useCallback(() => {
-    void ensureActiveLocaleNamespaces(WORKSPACE_SEARCH_I18N_NAMESPACES).catch(() => {});
-    if (inline) return;
-    void LazyWorkspaceSearch.preload()
-      .then(() => setChunkReady(true))
-      .catch(() => {});
+    if (inline) void ensureActiveLocaleNamespaces(WORKSPACE_SEARCH_I18N_NAMESPACES, 'warm');
+    else void LazyWorkspaceSearch.preload(() => setChunkReady(true));
   }, [inline]);
 
   const activate = useCallback((method: 'pointer' | 'keyboard') => {
-    preload();
+    if (inline) void ensureActiveLocaleNamespaces(WORKSPACE_SEARCH_I18N_NAMESPACES).catch(() => {});
+    else preload();
     onOpen?.();
     setActivatedMethod(method);
-  }, [preload, onOpen]);
+  }, [inline, preload, onOpen]);
 
   const close = useCallback((restoreFocus = false) => {
     setActivatedMethod(null);

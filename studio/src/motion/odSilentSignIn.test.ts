@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { createElement, Suspense } from 'react';
+import { renderToString } from 'react-dom/server';
 import { bindVitePreloadErrorReload, preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
@@ -268,7 +270,7 @@ describe('merged host page fallback', () => {
     it('defers a lazy chunk failure until the abandoned handoff times out', async () => {
       await signedOutVisit();
       const component = preloadableLazyWithChunkReload(async () => { throw new Error('ChunkLoadError'); }, { reload });
-      void component.preload();
+      renderToString(createElement(Suspense, { fallback: null }, createElement(component)));
       await vi.advanceTimersByTimeAsync(250);
       expect(reload).not.toHaveBeenCalled();
       await vi.advanceTimersByTimeAsync(30000);

@@ -1,3 +1,4 @@
+import { warmModule } from '../utils/chunkLoadRecovery';
 import { reportSignInClick } from './pageTracking';
 import { buildLoginUrl } from './AccountSettings';
 import { type AuthRecoveryDetail } from './authRecoveryStore';
@@ -219,7 +220,7 @@ function MotionAppContent() {
       const origin = isolatedPreviewOrigin();
       if (origin) previewLease = preparePreviewLease(projectId, origin, controller.signal);
       preloadMotionProjectEditor();
-      void host?.preloadEditorHost?.().catch(() => {}); // The mounted host retries the import.
+      if (host?.preloadEditorHost) void warmModule(host.preloadEditorHost); // The mounted host retries the import.
     }
     return () => controller.abort();
   }, [route, attempt, libraryOnly, settingsPage, resolvingDynamicCreate]);

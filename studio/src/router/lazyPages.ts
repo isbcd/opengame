@@ -1,3 +1,4 @@
+import { warmModule } from '../utils/chunkLoadRecovery';
 import type { ComponentType } from 'react';
 import { ensureActiveLocaleNamespaces, type I18nNamespace } from '../i18n/messages';
 import { readWorkspacePage } from '../motion/workspacePageRouting';
@@ -87,42 +88,31 @@ export type LazyPageKey =
 const preloaders = new Map<LazyPageKey, () => Promise<unknown>>();
 const pageI18nNamespaces = new Map<LazyPageKey, readonly I18nNamespace[]>();
 
-function shouldSkipPrefetch(): boolean {
-  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
-  return Boolean(connection?.saveData);
-}
-
 function lazyPage<T extends ComponentType<any>>(
   key: LazyPageKey,
   importer: () => Promise<{ default: T }>,
   namespaces: readonly I18nNamespace[] = [],
 ) {
-  let pending: Promise<{ default: T }> | null = null;
+  const loadModule = cachedPageImport(importer);
   if (namespaces.length) pageI18nNamespaces.set(key, namespaces);
-  const load = () => {
-    // Load the active locale's route namespace in parallel with the route JS chunk
-    // so first paint of every lazy route is localized without waiting for an extra RTT.
-    const localePromise = namespaces.length
-      ? ensureActiveLocaleNamespaces(namespaces).catch(() => {})
-      : Promise.resolve();
-    if (!pending) {
-      pending = importer().catch(error => {
-        pending = null;
-        throw error;
-      });
-    }
-    return Promise.all([pending, localePromise]).then(([module]) => module);
-  };
-  preloaders.set(key, load);
-  return lazyWithChunkReload(load);
+  // Guard independent imports separately. A Promise.all rejection only identifies
+  // the first failed download, and locale failures are optional on render.
+  preloaders.set(key, () => warmModule(() => Promise.all([
+    loadModule(),
+    namespaces.length && ensureActiveLocaleNamespaces(namespaces, 'warm'),
+  ])));
+  return lazyWithChunkReload(async () => {
+    const [page] = await Promise.all([
+      loadModule(),
+      namespaces.length && ensureActiveLocaleNamespaces(namespaces).catch(() => {}),
+    ]);
+    return page;
+  });
 }
 
 /** Warm a single lazy page chunk on user navigation intent (hover / focus). */
 export function preloadWorkspacePage(key: LazyPageKey): void {
-  if (shouldSkipPrefetch()) return;
-  const load = preloaders.get(key);
-  if (!load) return;
-  void load().catch(() => {});
+  void preloaders.get(key)?.();
 }
 
 /**
@@ -194,8 +184,7 @@ export function resolveInitialI18nNamespaces(pathname: string, search: string, h
 export function preloadInitialRouteForLocation(pathname: string, search: string, hash = ''): void {
   const key = resolveInitialRoutePreloadKey(pathname, search, hash);
   if (!key) return;
-  const load = preloaders.get(key);
-  if (load) void load().catch(() => {});
+  preloadWorkspacePage(key);
 }
 
 /** Map a top-bar studio or navigation id to its lazy chunk(s) and warm them. */

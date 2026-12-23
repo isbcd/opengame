@@ -1,3 +1,4 @@
+import { warmModule } from '../utils/chunkLoadRecovery';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -132,9 +133,12 @@ function FlyoutReadyFocus({
 }
 
 function preloadSidebarFlyoutMenu(id: SidebarFlyoutId): void {
-  if (id === 'image') void loadImageMegaMenu().catch(() => {});
-  else if (id === 'video') void loadVideoMegaMenu().catch(() => {});
-  else if (id === 'audio') void loadAudioNavMenu().catch(() => {});
+  if (id === 'image') void warmModule(loadImageMegaMenu);
+  else if (id === 'video') void warmModule(loadVideoMegaMenu);
+  else if (id === 'audio') void warmModule(() => {
+    void ensureActiveLocaleNamespaces(['assets'], 'warm');
+    return loadAudioNavMenuModule();
+  });
 }
 
 /** Preload lazy sidebar flyout menus (used by tests alongside `preloadAllWorkspaceSurfaces`). */

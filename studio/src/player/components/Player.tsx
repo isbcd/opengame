@@ -1,3 +1,4 @@
+import { warmModule } from "../../utils/chunkLoadRecovery";
 import { PreviewCompositionLoading } from "./PreviewCompositionLoading";
 import { IsolatedPlayer } from "./IsolatedPlayer";
 import { isolatedPreviewOrigin } from "../lib/previewLease";
@@ -34,7 +35,7 @@ export function loadPlayerModule(): Promise<unknown> {
 }
 
 // The cloud preview runs its own player on the preview origin.
-if (typeof window !== "undefined" && !isolatedPreviewOrigin()) void loadPlayerModule().catch(() => {});
+if (typeof window !== "undefined" && !isolatedPreviewOrigin()) void warmModule(loadPlayerModule);
 
 if (typeof window !== "undefined") installAcceleratedCanvasTracker();
 
