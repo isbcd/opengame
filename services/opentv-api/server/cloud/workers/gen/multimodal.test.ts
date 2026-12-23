@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import type { Pool } from 'pg';
 import { media as createPilotMedia, normalizeCloudMediaModel } from '../../pilot/media.ts';
@@ -1146,12 +1147,53 @@ describe('OPEND-8361 generation recovery', () => {
       membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
     });
     return {
-      job, order, outputs, calls, bus, canvas,
+      job, order, outputs, calls, bus, canvas, db, plan, ticket,
       send: (reply: () => Response) => dispatch(db, api(reply), services, ticket),
       inspect: (reply: () => Response) => inspectDue(db, api(reply), services),
       advance: () => advance(db, bus, 'ws', 'run'),
     };
   }
+
+  it('submits a quoted cast as references only and never rebinds them as first frames', async () => {
+    const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    for (const scenario of ['ok', 'rejected', 'changed', 'missing-uploader'] as const) {
+      const f = fixture('video');
+      Object.assign(f.order, { project_id: 'p', canvas_id: 'c' });
+      const step = f.plan.steps[0];
+      step.staticAssets = [{ assetId: 'cast-x', role: 'reference', expectedSha256: hash }];
+      step.mode = 'reference-to-video';
+      step.maxInputImages = 3;
+      step.body = JSON.stringify({ model: 'fixed', ratio: '9:16', prompt: 'Move' });
+      f.order.request_body_sha256 = digest(step.body);
+      const db = { ...f.db, query: async (sql: string, params: unknown[]) => {
+        if (sql.includes('SELECT graph FROM tv_canvases')) return { rows: [{ graph: { nodes: [] } }] };
+        return f.db.query(sql, params);
+      } } as unknown as Pool;
+      const submitted: unknown[] = [];
+      const api = {
+        membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+        uploadMedia: scenario === 'missing-uploader' ? undefined : async () => 'uploaded-id',
+        submit: async (_actor: unknown, _key: string, body: string) => {
+          submitted.push(JSON.parse(body));
+          if (scenario === 'rejected') return Response.json({ error: { message: 'reference not supported' } }, { status: 400 });
+          return Response.json({ task_id: 'vwt_test', status: 'running' });
+        },
+      } as unknown as Amr;
+      const media = { readAsset: async (_db: Pool, ws: string, project: string, asset: string) => {
+        assert.deepEqual([ws, project, asset], ['ws', 'p', 'cast-x']);
+        return { bytes: scenario === 'changed' ? Uint8Array.from([...bytes, 1]) : bytes, contentType: 'image/png' };
+      } };
+      await dispatch(db, api, { bus: f.bus, media } as Services, f.ticket);
+      if (scenario === 'changed' || scenario === 'missing-uploader') {
+        assert.equal(f.job.status, 'failed');
+        assert.deepEqual(submitted, []);
+      } else {
+        assert.deepEqual(submitted, [{ ...JSON.parse(step.body), images: [{ asset_id: 'uploaded-id', role: 'reference' }] }]);
+        if (scenario === 'rejected') assert.equal(f.job.status, 'failed');
+      }
+    }
+  });
 
   it('joins text parts without serializing metadata, and fails on a missing or blank first choice', async () => {
     const parts = [{ type: 'text', text: 'One ' }, { type: 'reasoning', text: 'hidden' }, { type: 'text', text: 'two' }];

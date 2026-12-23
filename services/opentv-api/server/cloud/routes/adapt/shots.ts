@@ -14,7 +14,7 @@ export const productionScript = z.object({
   scenes: z.array(z.object({ id: z.string(), name: z.string().optional(), description: z.string().optional(),
     visualPrompt: z.string().optional() })).default([]),
   characters: z.array(z.object({ id: z.string(), name: z.string(), visualPrompt: z.string().optional(),
-    voiceStyle: z.string().optional() })).default([]),
+    voiceStyle: z.string().optional(), libraryItemId: z.string().optional() })).default([]),
   shots: z.array(shot).min(1).max(60),
 });
 const graph = z.object({
@@ -32,8 +32,13 @@ const profile = z.object({
     resolutions: z.object({ values: z.array(z.string()) }),
     ratios: z.object({ values: z.array(z.string()) }),
     supports_audio_toggle: z.boolean().optional(),
+    max_input_images: z.unknown().optional(),
   }),
 });
+const imageRoles = z.object({ input_schema: z.object({ properties: z.object({
+  images: z.object({ items: z.object({ properties: z.object({ role: z.object({ enum: z.array(z.string()) }) }) }) }),
+}) }) });
+
 export function videoOptions(raw: unknown) {
   return z.array(z.unknown()).parse(raw).flatMap(row => {
     const parsed = profile.safeParse(row);
@@ -41,7 +46,14 @@ export function videoOptions(raw: unknown) {
     const { model, display_name, capabilities: caps } = parsed.data;
     const resolution = ['720p', '1080p', '480p'].find(r => caps.resolutions.values.includes(r));
     if (!resolution) return [];
+    // A two-image limit may mean first/last frames only. Follow the canvas
+    // multi-reference boundary and honor explicit role restrictions.
+    const max = caps.max_input_images;
+    const roles = imageRoles.safeParse(row).data?.input_schema.properties.images.items.properties.role.enum;
+    const limit = typeof max === 'number' && Number.isSafeInteger(max) && max > 2 &&
+      (!roles || roles.includes('reference')) ? Math.min(max, 8) : 0;
     return [{ model, label: display_name || model, resolution, ratios: caps.ratios.values,
+      ...(limit > 0 && { castReferenceLimit: limit }),
       durations: caps.durations.values, audio: caps.supports_audio_toggle === true }];
   });
 }
@@ -64,11 +76,15 @@ export function orderedShots(script: z.infer<typeof productionScript>, input: un
     const asset = status === 'completed' ? outputAssets?.[0]?.id : undefined;
     if (status === 'completed' && !asset) throw new Denied(409, 'CANVAS_CHANGED');
     const scene = script.scenes.find(s => s.id === shot.sceneId);
-    const setting = scene && [scene.name, scene.visualPrompt || scene.description].filter(Boolean).join(' · ');
-    const cast = script.characters.filter(c => shot.characterIds.includes(c.id))
-      .map(c => [c.name, c.visualPrompt, c.voiceStyle].filter(Boolean).join(' · '));
-    return { id: node.id, asset, title: shot.title, dialogue: shot.dialogue, durationSec, aspectRatio,
-      prompt: [script.visualStyle, setting, ...cast, prompt, 'Keep the action moving through the cut. Speak only the scripted lines in their original language at a natural conversational pace. No added subtitles, captions, logos or watermarks.'].filter(Boolean).join('\n') };
+    const setting = scene && [...new Set([scene.name, scene.visualPrompt, scene.description].filter(Boolean))].join(' · ');
+    const actors = script.characters.filter(c => shot.characterIds.includes(c.id));
+    const cast = actors.map(c => [c.name, c.visualPrompt, c.voiceStyle].filter(Boolean).join(' · '));
+    const portraits = actors.flatMap(({ name, libraryItemId }) =>
+      libraryItemId && /^cast-[A-Za-z0-9_-]+$/.test(libraryItemId) && name.trim() &&
+      actors.filter(a => a.libraryItemId === libraryItemId).length === 1
+        ? [{ name, assetId: libraryItemId }] : []);
+    return { id: node.id, asset, title: shot.title, dialogue: shot.dialogue, durationSec, aspectRatio, portraits,
+      prompt: [script.visualStyle, setting, ...cast, prompt, 'Speak only the scripted lines in their original language at a natural conversational pace. No added subtitles, captions, logos or watermarks.'].filter(Boolean).join('\n') };
   });
 }
 export type Shot = ReturnType<typeof orderedShots>[number];
@@ -76,7 +92,7 @@ export type Shot = ReturnType<typeof orderedShots>[number];
 export const retakeTarget = z.strictObject({ nodeId: z.string().regex(/^shot-[1-9]\d?$/), asset: z.string().min(1).max(256) });
 
 export function planMissing(shots: Shot[], option: ReturnType<typeof videoOptions>[number], preview: boolean,
-  retake?: z.infer<typeof retakeTarget>): Step[] {
+  retake?: z.infer<typeof retakeTarget>, useCastReferences = false): Step[] {
   // A retake authorizes exactly one existing take. Never fall back to a missing
   // shot, or buy a replacement for a newer take the user has not seen.
   const pending = retake ? shots.filter(s => s.id === retake.nodeId && s.asset === retake.asset)
@@ -87,9 +103,20 @@ export function planMissing(shots: Shot[], option: ReturnType<typeof videoOption
     if (!option.ratios.includes(s.aspectRatio) || !option.durations.includes(s.durationSec)) {
       throw new Denied(409, 'UNSUPPORTED_PROFILE');
     }
-    return { nodeId: s.id, parents: i ? [pending[i - 1].id] : [], body: JSON.stringify({
-      model: option.model, resolution: option.resolution, ratio: s.aspectRatio, duration: s.durationSec,
-      prompt: s.prompt, ...(option.audio ? { generate_audio: true } : {}),
-    }) };
+    const portraits = useCastReferences ? s.portraits.slice(0, option.castReferenceLimit ?? 0) : [];
+    const prompt = portraits.length
+      ? ['人物定妆参考（只用于对应角色的脸、发型与服装，场景与动作按分镜）：' +
+        portraits.map((p, index) => '图' + (index + 1) + '为' + p.name).join('，'), s.prompt].join('\n')
+      : s.prompt;
+    return { nodeId: s.id, parents: i ? [pending[i - 1].id] : [],
+      ...(portraits.length > 0 && {
+        modality: 'video' as const, mode: 'reference-to-video', maxInputImages: option.castReferenceLimit,
+        staticAssets: portraits.map(({ assetId }) => ({ assetId, role: 'reference' as const })),
+      }),
+      body: JSON.stringify({
+        model: option.model, resolution: option.resolution, ratio: s.aspectRatio, duration: s.durationSec,
+        prompt, ...(option.audio ? { generate_audio: true } : {}),
+      }),
+    };
   });
 }
