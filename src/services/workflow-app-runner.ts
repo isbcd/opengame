@@ -774,7 +774,7 @@ export class WorkflowAppRunner {
 
     // Stage 1A: Script breakdown & cinematography plan (atomic LLM)
     if (!state.plan) {
-      const requestId = `${run.runId}:llm_plan`;
+      const requestId = `${run.runId}_llm_plan`;
       const plan = await this.llm.planDramaAd({
         title: run.title,
         script: run.input.script || run.title,
@@ -853,7 +853,7 @@ export class WorkflowAppRunner {
     // Stage 1B: Character Turnaround Sheet (atomic Image via `mediaJobs`, versioned for V1/V2 rerolls)
     if (!state.turnaround || state.turnaround.status !== 'succeeded') {
       const turnaroundVersion = state.turnaround?.version ?? 1;
-      const requestId = `${run.runId}:img_turnaround_v${turnaroundVersion}`;
+      const requestId = `${run.runId}_img_turnaround_v${turnaroundVersion}`;
       let turnaround = state.turnaround;
 
       if (!turnaround?.mediaJobId) {
@@ -865,6 +865,9 @@ export class WorkflowAppRunner {
           run.input.adaptationNote?.trim() ? ` Adaptation note: ${run.input.adaptationNote.trim()}.` : ''
         }${adjustSuffix}`;
 
+        const imageParams: Record<string, unknown> = cfg.imageModel.startsWith('seedream-')
+          ? { size: '2K' }
+          : { aspect_ratio: '3:2' };
         const submitted = parseMediaJobPayload(
           await this.mediaJobs.submitGeneration(actor, {
             modality: 'image',
@@ -873,7 +876,7 @@ export class WorkflowAppRunner {
             prompt,
             requestId,
             name: `${run.title} - Turnaround V${turnaroundVersion}`,
-            parameters: { aspect_ratio: '3:2' },
+            parameters: imageParams,
           }),
         );
 
@@ -1081,7 +1084,7 @@ export class WorkflowAppRunner {
           continue;
         }
         const shotVersion = shot.version || 1;
-        const requestId = `${run.runId}:vid_${shot.slot}_v${shotVersion}`;
+        const requestId = `${run.runId}_vid_${shot.slot}_v${shotVersion}`;
         let result: ParsedMediaJobResult;
         if (!shot.mediaJobId) {
           const supportsFixedRefRatio =
@@ -1359,7 +1362,7 @@ export class WorkflowAppRunner {
         continue;
       }
 
-      const requestId = `${run.runId}:step_${spec.id}`;
+      const requestId = `${run.runId}_step_${spec.id}`;
       const prompt = renderPromptTemplate(spec.promptTemplate, values) || run.title;
 
       if (spec.kind === 'image' || spec.kind === 'video') {
@@ -1387,14 +1390,23 @@ export class WorkflowAppRunner {
                 name: `${run.title} - ${spec.label}`,
                 parameters:
                   modality === 'image'
-                    ? spec.aspectRatio
-                      ? { aspect_ratio: spec.aspectRatio }
-                      : {}
+                    ? model.startsWith('seedream-')
+                      ? { size: '2K' }
+                      : spec.aspectRatio
+                        ? { aspect_ratio: spec.aspectRatio }
+                        : {}
                     : {
                         ...(spec.aspectRatio
                           ? { ratio: supportsFixedRefRatio ? spec.aspectRatio : 'adaptive' }
                           : {}),
-                        ...(spec.durationSec ? { duration: spec.durationSec } : {}),
+                        ...(spec.durationSec
+                          ? {
+                              duration:
+                                model === 'magi-2'
+                                  ? Math.max(4, Math.min(5, Math.round(spec.durationSec)))
+                                  : spec.durationSec,
+                            }
+                          : {}),
                       },
                 ...(refList.length > 0 ? { references: refList } : {}),
               }),
