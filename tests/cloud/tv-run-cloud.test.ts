@@ -4,7 +4,7 @@ import { it } from 'node:test';
 import { ApiError } from '../../packages/opentv-studio/web/src/api/job-poll.ts';
 import { cloudEn, cloudZh } from '../../packages/opentv-studio/web/src/i18n/cloud.ts';
 
-// Exercise the cloud branch of runNode without booting the desktop store or making requests.
+// Exercise the cloud branch of runWorkflow without booting the desktop store or making requests.
 const studio = new URL('../../packages/opentv-studio/web/src/', import.meta.url);
 const actions = new URL('store/workflowActions.ts', studio).href;
 const fixture = 'data:text/javascript,' + encodeURIComponent(`
@@ -13,7 +13,7 @@ const fixture = 'data:text/javascript,' + encodeURIComponent(`
   export { ApiError, JobCancelledError } from '${new URL('api/job-poll.ts', studio)}';
   export { api } from '${new URL('api/client.ts', studio)}';
   export const isCloud = () => true;
-  export let runInputTarget, findDownstreamNodeIds, getDirectorBranches, getStaleNodeIds, isWorkflowSource,
+  export let connectedSources, timelineSources, runInputTarget, findDownstreamNodeIds, getDirectorBranches, getStaleNodeIds, isWorkflowSource,
     mediaLimitMessage, selectTextModels, trackUiClick, canvasKey, linkBilling;
 `);
 const client = new URL('api/client.ts', studio).href;
@@ -37,7 +37,7 @@ const hooks = registerHooks({
     return next(specifier, context);
   },
 });
-const { runNode } = await import(actions);
+const { runWorkflow } = await import(actions);
 const { cloudProduction } = await import(client);
 hooks.deregister();
 
@@ -63,15 +63,19 @@ for (const [code, status, key] of [
       const toasts: string[][] = [];
       const state = {
         locale, jobs: [], requestConfirmation: async () => true,
-        getActiveCanvas: () => ({ projectId: 'p', id: 'c', nodes: [{ id: 'node', type: 'editor' }] }),
+        getActiveCanvas: () => ({ projectId: 'p', id: 'c', nodes: [{ id: 'node', type: 'video', data: { model: 'happywan' } }] }),
         pushToast: (...args: string[]) => toasts.push(args),
       };
       for (confirm of [false, true]) {
-        await runNode({
+        const refreshes: unknown[][] = [];
+        await runWorkflow({
+          refreshRemoteCanvas: (...args: unknown[]) => refreshes.push(args),
           store: { getState: () => state }, signal: new AbortController().signal,
           prepareCanvas: async () => 'revision', stillOnCanvas: () => true, hasUnsavedChanges: () => false,
-        }, 'node');
-        assert.deepEqual(toasts.splice(0), [[key === 'unpriced' ? copy.film.unpriced : copy[key], 'error']]);
+        }, {});
+        const changed = key === 'changed';
+        assert.deepEqual(refreshes, changed ? [['p', 'c', true]] : []);
+        assert.deepEqual(toasts.splice(0), [[key === 'unpriced' ? copy.film.unpriced : copy[key], changed ? 'warning' : 'error']]);
       }
     }
     assert.equal(transport.mock.callCount(), 6);

@@ -39,7 +39,10 @@ import { prepareMediaEstimateSpec, type CloudCatalogModelEntry } from '../pilot/
 import { NodePricingDenied, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
 import {
   buildQuoteDisplayMetadata,
+  classifyNodeOverlap,
   computeTransitiveParents,
+  findActiveCanvasJobNodeIds,
+  findAutoReadyEditorNodeIds,
   fingerprint,
   hasPricedModel,
   isNodeInQuoteScope,
@@ -49,7 +52,7 @@ import {
   signQuoteCard,
 } from '../pilot/quotes.ts';
 import { planSteps, type Step } from '../workers/gen/plan.ts';
-import { orderKey } from '../workers/gen/plan.ts';
+import { isRenderableEditorNode, orderKey } from '../workers/gen/plan.ts';
 import { channel, transport, type Transport } from '../workers/gen/queue.ts';
 import {
   draftSchema as adaptDraftSchema,
@@ -1490,9 +1493,13 @@ export function internalSuperAgentRoutes(
 
     const graph = (canvas.graph ?? { nodes: [], edges: [] }) as TvCanvasGraphDocument;
     const nodes = Array.isArray(graph.nodes) ? graph.nodes : [];
+    const activeJobNodeIds = await findActiveCanvasJobNodeIds(db, input.workspaceId, input.projectId, input.canvasId);
 
+    const hasExplicitSelection = input.nodeId !== undefined || input.nodeIds !== undefined;
     let effectiveNodeScope: string | undefined;
     let selected: typeof nodes;
+    let skippedActiveNodeIds: string[] = [];
+    let skippedCompletedNodeIds: string[] = [];
     try {
       const resolvedBatch = resolveQuoteBatchSelection(nodes, {
         nodeId: input.nodeId,
@@ -1500,6 +1507,27 @@ export function internalSuperAgentRoutes(
       });
       effectiveNodeScope = resolvedBatch.nodeScope;
       selected = resolvedBatch.selected;
+
+      // OPEND-8697: When quoting the full canvas (no explicit nodeId/nodeIds) while some nodes are
+      // already completed or in-flight, narrow to incremental unfinished nodes so a status check or
+      // next-stage quote never bills already-finished/running nodes twice.
+      if (!hasExplicitSelection && selected.length > 0) {
+        const initialOverlap = classifyNodeOverlap(nodes, new Set(selected.map(n => n.id)), activeJobNodeIds);
+        if (
+          initialOverlap.unfinishedNodeIds.length > 0
+          && (initialOverlap.activeNodeIds.length > 0 || initialOverlap.completedNodeIds.length > 0)
+        ) {
+          const narrowed = resolveQuoteBatchSelection(nodes, {
+            ...(initialOverlap.unfinishedNodeIds.length === 1
+              ? { nodeId: initialOverlap.unfinishedNodeIds[0] }
+              : { nodeIds: initialOverlap.unfinishedNodeIds }),
+          });
+          effectiveNodeScope = narrowed.nodeScope;
+          selected = narrowed.selected;
+          skippedActiveNodeIds = initialOverlap.activeNodeIds;
+          skippedCompletedNodeIds = initialOverlap.completedNodeIds;
+        }
+      }
     } catch (error) {
       if (error instanceof Denied && error.message === 'INVALID_BATCH') {
         const availableIds = nodes.map(
@@ -1608,6 +1636,16 @@ export function internalSuperAgentRoutes(
 
     const previewScopedIds = parseQuoteNodeScope(effectiveNodeScope);
     const displayMeta = buildQuoteDisplayMetadata(nodes, selected);
+    const selectedOverlap = classifyNodeOverlap(nodes, new Set(costs.keys()), activeJobNodeIds);
+    const allExplicitlyActive =
+      hasExplicitSelection
+      && selected.length > 0
+      && selectedOverlap.activeNodeIds.length === selected.length;
+    const allFullCanvasCovered =
+      !hasExplicitSelection
+      && selected.length > 0
+      && selectedOverlap.unfinishedNodeIds.length === 0;
+    const alreadyCovered = allFullCanvasCovered || allExplicitlyActive;
     const card: TvInternalQuoteCard = {
       quoteId: inputFingerprint + signature,
       inputFingerprint,
@@ -1623,6 +1661,11 @@ export function internalSuperAgentRoutes(
       pricedNodeIds: [...costs.keys()],
       totalCanvasNodeCount: displayMeta.totalCanvasNodeCount,
       ...(displayMeta.pricedNodeLabels ? { pricedNodeLabels: displayMeta.pricedNodeLabels } : {}),
+      ...(selectedOverlap.activeNodeIds.length > 0 ? { activeNodeIds: selectedOverlap.activeNodeIds } : {}),
+      ...(selectedOverlap.completedNodeIds.length > 0 ? { completedNodeIds: selectedOverlap.completedNodeIds } : {}),
+      ...(alreadyCovered ? { alreadyCovered: true } : {}),
+      ...(skippedActiveNodeIds.length > 0 ? { skippedActiveNodeIds } : {}),
+      ...(skippedCompletedNodeIds.length > 0 ? { skippedCompletedNodeIds } : {}),
     };
     return c.json(card);
   });
@@ -1832,7 +1875,7 @@ export function internalSuperAgentRoutes(
       };
 
       const buildStep = (node: TvCanvasGraphDocument['nodes'][number]): Step => {
-        if (needsMediaCatalog(node)) {
+        if (needsMediaCatalog(node) || String(node.type ?? node.data.nodeType).trim().toLowerCase() === 'editor') {
           const resolutions = isRetake ? Object.fromEntries(retakeResolutions) : quoteRow.video_resolutions;
           return planSteps(canvas.graph as Parameters<typeof planSteps>[0], node.id, productionCatalog, resolutions)[0];
         }
@@ -1976,7 +2019,24 @@ export function internalSuperAgentRoutes(
       const jobIds = existingJobs.rows.map(r => r.job_id);
       if (jobIds.length === 0) {
         const selectedNodes = selectQuotedNodes(graphNodes, fingerprintNodeScope);
-        if (selectedNodes.length > 0) {
+        const fullCanvasGraph = {
+          nodes: graphNodes as unknown as import('../../../../../packages/opentv-shared/types.ts').CanvasNode[],
+          edges: graphEdges as unknown as import('../../../../../packages/opentv-shared/types.ts').CanvasEdge[],
+        };
+        const renderableEditorIds = new Set(
+          fullCanvasGraph.nodes
+            .filter(n => isRenderableEditorNode(fullCanvasGraph, n))
+            .map(n => n.id),
+        );
+        const selectedIdSet = new Set(selectedNodes.map(n => n.id));
+        const extraEditorIds = !fingerprintNodeScope
+          ? [...renderableEditorIds].filter(id => !selectedIdSet.has(id))
+          : findAutoReadyEditorNodeIds(fullCanvasGraph, selectedIdSet, renderableEditorIds);
+        const extraEditorNodes = extraEditorIds
+          .map(id => graphNodes.find(n => n.id === id))
+          .filter((n): n is (typeof graphNodes)[number] => Boolean(n));
+        const executionNodes = [...selectedNodes, ...extraEditorNodes];
+        if (executionNodes.length > 0) {
           if (!productionCatalog && selectedNodes.some(needsMediaCatalog)) return { prepare: selectedNodes, graph: canvas.graph };
           const confirmedSessionHash = await resolveConfirmedSessionHash();
           await client.query(
@@ -1984,11 +2044,11 @@ export function internalSuperAgentRoutes(
              VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
             [input.workspaceId, input.projectId, input.canvasId, quoteRow.execution_id, input.expectedRevision],
           );
-          const selectedSet = new Set(selectedNodes.map(n => n.id));
+          const selectedSet = new Set(executionNodes.map(n => n.id));
           const parentsByNode = computeTransitiveParents(graphEdges, selectedSet);
           const steps: Step[] = [];
           const enqueueJobs: Array<{ id: string; nodeId: string }> = [];
-          for (const node of selectedNodes) {
+          for (const node of executionNodes) {
             const jobId = randomUUID();
             const orderSeq = String(++seq);
             const step = buildStep(node);

@@ -2730,7 +2730,7 @@ describe('SuperAgent paid media guardrails', () => {
     graph: TvCanvasGraphDocument,
     listCloudModels: () => Promise<CloudCatalogModelEntry[] | undefined>,
     pricingError?: Denied,
-    options: { replay?: boolean; capture?: string[]; priced?: string[]; tiers?: Record<string, string> } = {},
+    options: { replay?: boolean; capture?: string[]; priced?: string[]; tiers?: Record<string, string>; readyCount?: number } = {},
   ) {
     let calls = 0;
     let locked = false;
@@ -2792,7 +2792,7 @@ describe('SuperAgent paid media guardrails', () => {
       });
       const body = await res.json() as { code?: string; message?: string; jobIds?: string[]; baselineCost?: string };
       assert.equal(calls, 0);
-      if (res.status === 202 && options.capture) assert.deepEqual(published, body.jobIds);
+      if (res.status === 202 && options.capture) assert.deepEqual(published, body.jobIds?.slice(0, options.readyCount));
       return { status: res.status, ...body };
     };
   }
@@ -2827,6 +2827,17 @@ describe('SuperAgent paid media guardrails', () => {
       assert.equal(loads, 0);
     });
   }
+
+  it('stages an automatic editor as a free stitch step after its quoted video', async () => {
+    const capture: string[] = [];
+    const request = fixture({ nodes: [shot, { id: 'edit', type: 'editor', data: {} }],
+      edges: [{ id: 'e', source: 'shot', target: 'edit' }] }, catalog, undefined,
+      { capture, tiers: { shot: '1080p' }, readyCount: 1 });
+    assert.equal((await request('produce', production)).status, 202);
+    assert.equal(capture.length, 2);
+    assert.equal(JSON.parse(capture[0]).resolution, '1080p');
+    assert.partialDeepStrictEqual(JSON.parse(capture[1]), { kind: 'editor-stitch', videoNodeIds: ['shot'] });
+  });
 
   it('keeps the confirmed video tier for a retake after the catalog default changes', async () => {
     const capture: string[] = [];
