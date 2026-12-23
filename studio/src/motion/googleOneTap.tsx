@@ -58,6 +58,30 @@ function isDocumentHidden(): boolean {
   }
 }
 
+function waitForPickerReturn(signal: AbortSignal, expiresAt: number): Promise<void> {
+  return new Promise(resolve => {
+    const finish = () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onChange);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const onChange = () => { if (!isDocumentHidden()) finish(); };
+    const timer = window.setTimeout(finish, expiresAt - Date.now());
+    document.addEventListener('visibilitychange', onChange);
+    signal.addEventListener('abort', finish, { once: true });
+  });
+}
+
+async function confirmGuestSession(signal: AbortSignal): Promise<boolean> {
+  try {
+    const response = await fetch('/auth/session', { credentials: 'same-origin', cache: 'no-store', signal });
+    return response.ok && (await response.json())?.authenticated === false;
+  } catch {
+    return false;
+  }
+}
+
 export interface GooglePromptMomentNotification {
   isDisplayed?: () => boolean;
   isNotDisplayed?: () => boolean;
@@ -119,6 +143,7 @@ type StoredAttribution = {
 };
 
 let oneTapGeneration = 0;
+let completedSignIns = 0;
 let suppressedAfterLogoutInPage = false;
 const activeCancelHooks = new Set<() => void>();
 
@@ -668,11 +693,17 @@ export function useMotionGoogleOneTap({
   const pageAgeRef = useRef(pageAgeMs);
   pageAgeRef.current = pageAgeMs;
   const [retrySeq, setRetrySeq] = useState(0);
+  const onPickerHidden = useRef<(() => void) | null>(null);
   const [documentVisible, setDocumentVisible] = useState(() => !isDocumentHidden());
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onVisibilityChange = () => {
+      // GIS may open a separate account chooser. FedCM does not always report a display moment.
+      if (isDocumentHidden() && onPickerHidden.current) {
+        onPickerHidden.current();
+        return;
+      }
       setDocumentVisible(!isDocumentHidden());
     };
     document.addEventListener('visibilitychange', onVisibilityChange);
@@ -776,6 +807,11 @@ export function useMotionGoogleOneTap({
       }
       return;
     }
+    // A retry or a changed instance must not start a new prompt in the background.
+    if (isDocumentHidden()) {
+      setDocumentVisible(false);
+      return;
+    }
     onPromptSettledRef.current?.(false);
 
     const isExplicitRetry = retrySeq > 0 || Boolean(explicitButton);
@@ -827,12 +863,15 @@ export function useMotionGoogleOneTap({
     }
 
     const generationAtStart = oneTapGeneration;
+    const signInsAtStart = completedSignIns;
+    let pickerHidden = false;
     let disposed = false;
     let leavingPage = false;
     let timerId: number | null = null;
     const abortController = new AbortController();
 
     const cancelRun = () => {
+      onPickerHidden.current = null;
       disposed = true;
       if (timerId !== null) {
         window.clearTimeout(timerId);
@@ -847,8 +886,13 @@ export function useMotionGoogleOneTap({
     activeCancelHooks.add(cancelRun);
     window.addEventListener('pagehide', onPageHide);
 
-    const isStale = () => disposed || leavingPage || generationAtStart !== oneTapGeneration;
-    const settleWithoutSignIn = () => { if (!isStale()) onPromptSettledRef.current?.(true); };
+    const isStale = () => disposed || leavingPage || generationAtStart !== oneTapGeneration ||
+      signInsAtStart !== completedSignIns || accountRef.current?.state !== 'signed-out';
+    const settleWithoutSignIn = () => {
+      if (isStale()) return;
+      if (!explicitButton) onPickerHidden.current = null;
+      onPromptSettledRef.current?.(true);
+    };
     let credentialReceived = false;
     // Business pages prompt no earlier than `delayMs` after the page was entered (an explicit retry prompts at
     // once). The challenge and then the GIS script are fetched right away, so their round trips overlap that wait
@@ -957,6 +1001,7 @@ export function useMotionGoogleOneTap({
 
       if (isStale()) return;
 
+      if (isDocumentHidden()) return;
       const isDesktopViewport = window.innerWidth >= ONETAP_DESKTOP_MIN_WIDTH;
       const currentDeviceType: 'desktop' | 'mobile' = isDesktopViewport ? 'desktop' : 'mobile';
       if (isDesktopViewport) {
@@ -1011,7 +1056,7 @@ export function useMotionGoogleOneTap({
         cancel_on_tap_outside: false,
         ...(isDesktopViewport ? { prompt_parent_id: ONETAP_ANCHOR_ID } : {}),
         callback: (credentialResponse: GoogleCredentialResponse) => {
-          if (isStale()) return;
+          if (isStale() || credentialReceived) return;
           const idToken = credentialResponse?.credential?.trim();
           if (!idToken) { settleWithoutSignIn(); return; }
           credentialReceived = true;
@@ -1024,6 +1069,21 @@ export function useMotionGoogleOneTap({
           });
 
           void (async () => {
+            // The challenge remains single-use. Resume only in a visible, still signed-out
+            // document and never extend the original deadline while waiting for the picker.
+            if (pickerHidden || isDocumentHidden()) {
+              const expiresAt = Date.parse(challenge.expiresAt);
+              if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) return settleWithoutSignIn();
+              if (isDocumentHidden()) {
+                await waitForPickerReturn(abortController.signal, expiresAt);
+              }
+              const canResume = () => !isStale() && !isDocumentHidden() && Date.now() < expiresAt &&
+                (isExplicitRetry || !isOdSilentSignInOptedOut());
+              if (!canResume()) return settleWithoutSignIn();
+              // Another tab may have signed in while the original page was suspended.
+              const guest = await confirmGuestSession(createFetchSignal(abortController.signal, exchangeTimeoutMs));
+              if (!guest || !canResume()) return settleWithoutSignIn();
+            }
             const { attribution, referralCode, utmSource, utmMedium, utmCampaign, utmContent, utmTerm } =
               collectOneTapAttribution();
 
@@ -1093,6 +1153,7 @@ export function useMotionGoogleOneTap({
               error?: string;
             } | null;
 
+            if (isStale()) return;
             if (!exchangeRes.ok || !data?.authenticated) {
               const errorCode = normalizeLoginErrorCode(data?.code);
               void trackMotion('onetap_login_failed', {
@@ -1109,8 +1170,7 @@ export function useMotionGoogleOneTap({
               return;
             }
 
-            if (isStale()) return;
-
+            completedSignIns += 1;
             // The explicit modal owns server-backed session confirmation and draft restoration.
             // Avoid a competing global refresh or a growth navigation before that confirmation.
             if (explicitButton) {
@@ -1196,6 +1256,7 @@ export function useMotionGoogleOneTap({
 
       if (explicitButton) {
         if (gis.renderButton) {
+          onPickerHidden.current = () => { pickerHidden = true; };
           gis.renderButton(explicitButton, {
             type: 'standard', theme: 'outline', size: 'large', text: 'continue_with',
             width: Math.min(400, Math.max(200, explicitButton.clientWidth)),
@@ -1204,6 +1265,7 @@ export function useMotionGoogleOneTap({
         }
         return;
       }
+      onPickerHidden.current = () => { pickerHidden = true; };
       gis.prompt((notification: GooglePromptMomentNotification) => {
         if (isStale()) return;
         if (notification?.isDisplayed?.()) {
@@ -1239,6 +1301,7 @@ export function MotionGoogleOneTap(props: UseMotionGoogleOneTapOptions) {
 
 export function resetOneTapStateForTests(): void {
   oneTapGeneration = 0;
+  completedSignIns = 0;
   suppressedAfterLogoutInPage = false;
   for (const cancel of [...activeCancelHooks]) {
     try {

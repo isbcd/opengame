@@ -800,6 +800,10 @@ it('degrades silently on pre-display challenge failure, shows localized failure 
 
   // 3. Post-click ACCOUNT_BANNED -> displays banned copy (ERR-06)
   exchangeMode = 'banned';
+  // A second verification needs its own single-use challenge.
+  act(() => retryMotionOneTap());
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(challengeSeq).toBe(3);
   await act(async () => {
     capturedInit!.callback({ credential: 'jwt_banned', select_by: 'user' });
     await Promise.resolve();
