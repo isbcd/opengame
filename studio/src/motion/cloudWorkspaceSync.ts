@@ -2,7 +2,9 @@ import { blockWorkspaceWrites, confirmWorkspace, workspaceBlocked, WORKSPACE_TRA
 import { guardStoredDrafts, canChangeWorkspace, subscribeWorkspaceIdle, WORKSPACE_LOCK } from './workspaceEditGuard';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { browserRequest } from './diagnosticRequests';
-import { subscribePrivateAccountChanged } from './swrCache';
+import { isKnownCloudGuest } from '../utils/cloudRuntime';
+import { pendingGameLogout } from './odSilentSignIn';
+import { dispatchPrivateAccountChanged, subscribePrivateAccountChanged } from './swrCache';
 import { apiUrl } from '../../../shared/api-paths';
 import { HOST_WORKSPACE_PATH } from '../../../gateway/account-paths';
 import type { CloudAccountSummary, CloudSummaryApiResponse, CloudWorkspaceSummary } from './cloudAccountTypes';
@@ -64,6 +66,29 @@ function selectedWorkspace(session: StudioSession, selection: CloudSelection) {
   return uniqueWorkspace(session.workspaces, selection);
 }
 
+// The header, sidebar and settings share one listener and one notification channel.
+let workspaceSubscribers = 0;
+let stopWorkspaceSync: (() => void) | undefined;
+// Automatic switching requires the chat ownership boundary in this Studio build.
+const hasChatOwner = './chatOwner.ts' in import.meta.glob('./chatOwner*.ts');
+export function subscribeWorkspaceSync(read: () => CloudAccountSummary | null) {
+  if (!hasChatOwner) return;
+  workspaceSubscribers++;
+  stopWorkspaceSync ??= watchCloudWorkspace(() => {
+    const account = read();
+    if (account?.state !== 'signed-in' || account.authMode !== 'oidc' || account.authMethod !== 'session_cookie' ||
+        !account.userId || !account.appUserId || !account.activeWorkspace?.externalWorkspaceId ||
+        isKnownCloudGuest() || pendingGameLogout()) return null;
+    return account;
+  });
+  return () => {
+    if (--workspaceSubscribers === 0) {
+      stopWorkspaceSync?.();
+      stopWorkspaceSync = undefined;
+    }
+  };
+}
+
 export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
   const local = safeLocalStorage();
   if (location.protocol !== 'https:' || !navigator.locks || !local || !safeSessionStorage()) return () => {};
@@ -89,6 +114,7 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
 
   function resume() {
     pending = false;
+    preflight = false;
     confirmWorkspace();
     document.body.inert = false;
   }
@@ -108,8 +134,7 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
   async function reconcile(exclusive: boolean) {
     if (signal.aborted || (!pending && !workspaceBlocked())) return;
     const idle = canChangeWorkspace();
-    const owner = account();
-    if (!workspaceBlocked() && (!owner || !idle || !exclusive || signingOut)) return;
+    if (!workspaceBlocked() && (!account() || !idle || !exclusive || signingOut)) return;
     preflight = !workspaceBlocked();
     freeze();
     const start = revision;
@@ -122,13 +147,18 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
     const selection = await request<CloudSelection>(HOST_WORKSPACE_PATH, read);
     const target = selectedWorkspace(session, selection);
     if (!current() || !target) return;
+    const owner = account();
+    if (!owner) {
+      dispatchPrivateAccountChanged(false, true);
+      return;
+    }
     const previousWorkspaceId = session.activeWorkspaceId;
     const failure = JSON.stringify([session.user.id, previousWorkspaceId, target.id, selection.activeWorkspaceVersion]);
     const marker = storage.getItem(WORKSPACE_TRANSITION);
     // A failed switch may leave the old workspace active. Never retry the same
     // failed selection in a peer or on boot, or move its draft to the target.
     if (previousWorkspaceId !== target.id && !marker?.endsWith(':' + failure)) {
-      if (!exclusive || signingOut || !canChangeWorkspace() || !owner ||
+      if (!exclusive || signingOut || !canChangeWorkspace() ||
           owner.userId !== session.user.id || owner.appUserId !== session.user.appUserId) return;
       const { userId, appUserId, workspaceId, activeWorkspaceId, workspaceMemberId, workspaceType,
         memberStatus, role, lifecycleState } = selection;
@@ -159,10 +189,7 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
         !session.workspaces.some(w => w.id === previousWorkspaceId &&
           w.externalWorkspaceId === summary.activeWorkspace?.externalWorkspaceId)) return;
     const active = account();
-    if (!active) {
-      window.dispatchEvent(new Event('motion:account-changed'));
-      return;
-    }
+    if (!active) return;
     if (active.userId !== session.user.id || active.appUserId !== session.user.appUserId ||
         active.activeWorkspace?.id !== previousWorkspaceId ||
         active.activeWorkspace.externalWorkspaceId !== summary.activeWorkspace.externalWorkspaceId) return reload();
@@ -170,15 +197,17 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
   }
 
   function run() {
-    if (signal.aborted || navigating || running || (!pending && !workspaceBlocked())) return;
-    window.clearTimeout(retry);
+    if (signal.aborted || navigating || (!pending && !workspaceBlocked())) return;
+    // A peer can enter the write phase while this tab is queued for verification.
     if (workspaceBlocked()) freeze();
+    if (running) return;
+    window.clearTimeout(retry);
     const start = revision;
     running = true;
     // Serialize verification with writes, independently of draft locks. A tab
     // which acquired a draft during preflight can still verify the old owner.
     void navigator.locks.request(WORKSPACE_TRANSITION, { signal }, () =>
-      navigator.locks.request(WORKSPACE_LOCK, { signal, ifAvailable: true }, lock => reconcile(Boolean(lock))))
+      navigator.locks.request(WORKSPACE_LOCK, { ifAvailable: true }, lock => reconcile(Boolean(lock))))
       .catch(() => {
         if (!signal.aborted && !navigating) console.warn('Workspace refresh unavailable');
       })

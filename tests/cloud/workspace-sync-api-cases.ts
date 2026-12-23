@@ -1,4 +1,4 @@
-import { HOST_IDENTITY_PATH, PROJECT_LIST_PATH } from '../../gateway/account-paths.ts';
+import { HOST_IDENTITY_PATH } from '../../gateway/account-paths.ts';
 import { apiUrl } from '../../shared/api-paths.ts';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
@@ -108,7 +108,7 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
     assert.equal(context.externalWorkspaceId, 'team');
     assert.equal(context.amrWorkspaceMemberId, 'member-team');
     assert.equal((await post('projects', { title: 'Team project' })).status, 201);
-    const list = await app.request(PROJECT_LIST_PATH, { headers });
+    const list = await app.request(apiUrl('projects'), { headers });
     assert.equal(list.status, 200);
     const projects = (await list.json()).projects;
     assert.equal(projects.length, 1);

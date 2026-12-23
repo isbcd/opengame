@@ -1,7 +1,7 @@
 import { apiUrl } from '../../../shared/api-paths';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 
-// Each document keeps the generation it started with. A suspended tab must
+// Each document remembers its last verified generation. A suspended tab must
 // reject writes even before its queued storage event runs.
 export const WORKSPACE_TRANSITION = 'om:workspace-transition';
 function generation() {
@@ -12,11 +12,12 @@ let blocked = Boolean(safeSessionStorage()?.getItem(WORKSPACE_TRANSITION) || ver
 const listeners = new Set<() => void>();
 
 export function workspaceBlocked() {
-  return blocked || generation() !== verified;
+  const latest = generation();
+  return blocked || (latest !== null && latest !== verified);
 }
 
 export function blockWorkspaceWrites() {
-  if (blocked) return;
+  if (blocked && safeSessionStorage()?.getItem(WORKSPACE_TRANSITION)) return;
   blocked = true;
   safeSessionStorage()?.setItem(WORKSPACE_TRANSITION, 'pending');
   for (const notify of listeners) notify();

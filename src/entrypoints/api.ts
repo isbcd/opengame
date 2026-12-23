@@ -5121,8 +5121,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     }),
   );
   app.route(
-    '/motion-api/account',
-    createAccountRoutes({
+    '/motion-api/account', createAccountRoutes({
       amrIdentity,
       logger,
       config,

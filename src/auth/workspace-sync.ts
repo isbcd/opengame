@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { AMR_WORKSPACE_ROLES, type AuthContext } from '../contracts/auth.ts';
 import { amrIdentityCacheKey, type AmrIdentityClient } from './amr-identity.ts';
-import type { AuthKeyValueCache, AuthStore } from './store.ts';
+import type { AuthKeyValueCache, AuthStore, UserWorkspaceSummary } from './store.ts';
 
 const id = z.string().min(1).max(256).refine(value => value === value.trim());
 const selection = z.object({
@@ -45,4 +45,26 @@ export async function verifyWorkspaceSelection(
   if (!await matchesCurrent() || !await matchesCurrent()) return null;
   await cache?.del(amrIdentityCacheKey(input.userId, input.workspaceId));
   return member;
+}
+
+export function browserSessionSummary(auth: AuthContext, workspaces: UserWorkspaceSummary[]) {
+  return {
+    authenticated: true,
+    authMode: auth.authMode,
+    authMethod: auth.authMethod,
+    user: {
+      id: auth.userId,
+      appUserId: auth.appUserId ?? null,
+      email: auth.email ?? null,
+      displayName: auth.displayName ?? 'User',
+    },
+    // Only a verified browser membership can be compared with Cloud's current selection.
+    ...(auth.authMode === 'oidc' && auth.authMethod === 'session_cookie' && auth.amrWorkspaceMemberId
+      ? { authUserId: auth.authUserId, workspaceMemberId: auth.amrWorkspaceMemberId }
+      : {}),
+    activeWorkspaceId: auth.workspaceId,
+    role: auth.role,
+    scopes: [...auth.scopes],
+    workspaces,
+  };
 }

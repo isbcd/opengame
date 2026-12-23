@@ -1,3 +1,4 @@
+import { HOST_IDENTITY_PATH } from '../../gateway/account-paths.ts';
 import { randomUUID } from 'node:crypto';
 import {
   normalizeDesktopHandoffPlanTier,
@@ -295,12 +296,9 @@ export class AmrIdentityClient {
       }
     }
 
-    const url = new URL(`${this.apiUrl}/api/internal/identity/${encodeURIComponent(authUserId)}`);
-    if (options.currentSelection) {
-      url.searchParams.set('includeWorkspaces', 'false');
-    } else if (options.externalWorkspaceId) {
-      url.searchParams.set('workspaceId', options.externalWorkspaceId);
-    }
+    const url = new URL(`${this.apiUrl}${HOST_IDENTITY_PATH}/${encodeURIComponent(authUserId)}`);
+    if (options.currentSelection) url.searchParams.set('includeWorkspaces', 'false');
+    else if (options.externalWorkspaceId) url.searchParams.set('workspaceId', options.externalWorkspaceId);
 
     const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;

@@ -28,12 +28,10 @@ import sharp from 'sharp';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { isIntegrationInfo } from '../../shared/integration.ts';
 import {
-  InMemoryAuthCache,
-  InMemoryAuthStore,
+  InMemoryAuthCache, InMemoryAuthStore,
   OidcService,
   SESSION_COOKIE_NAME,
-  createBrowserSession,
-  createPat,
+  createBrowserSession, createPat,
   generatePkcePair,
 } from '../../src/auth/index.ts';
 import {
