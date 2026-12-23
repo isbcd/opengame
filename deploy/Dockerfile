@@ -18,6 +18,7 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY \
       sh /cloud-npm-ci.sh; \
     fi
 COPY . .
+ARG APP_COMMIT=
 RUN npm run build:studio
 
 # Runtime stage: production dependencies, system Chromium, FFmpeg and fonts.
