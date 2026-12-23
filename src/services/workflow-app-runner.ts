@@ -78,6 +78,11 @@ interface ProbedClipMeta {
   readonly height: number;
   readonly durationSec: number;
   readonly hasAudio: boolean;
+  readonly videoCodec?: string;
+  readonly pixFmt?: string;
+  readonly audioCodec?: string;
+  readonly audioSampleRate?: string;
+  readonly audioChannels?: number;
 }
 
 async function probeVideoClip(filePath: string): Promise<ProbedClipMeta | null> {
@@ -88,7 +93,16 @@ async function probeVideoClip(filePath: string): Promise<ProbedClipMeta | null> 
       { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 },
     );
     const parsed = JSON.parse(stdout) as {
-      streams?: Array<{ codec_type?: string; width?: number; height?: number; duration?: string }>;
+      streams?: Array<{
+        codec_type?: string;
+        codec_name?: string;
+        pix_fmt?: string;
+        width?: number;
+        height?: number;
+        duration?: string;
+        sample_rate?: string;
+        channels?: number;
+      }>;
       format?: { duration?: string };
     };
     const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
@@ -100,12 +114,40 @@ async function probeVideoClip(filePath: string): Promise<ProbedClipMeta | null> 
     const height = Math.max(2, Math.floor((Number.isFinite(rawH) && rawH > 0 ? rawH : 1280) / 2) * 2);
     const rawDur = Number(parsed.format?.duration ?? video.duration ?? 5);
     const durationSec = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 5;
-    const hasAudio = streams.some((s) => s.codec_type === 'audio');
-    return { width, height, durationSec, hasAudio };
+    const audio = streams.find((s) => s.codec_type === 'audio');
+    return {
+      width,
+      height,
+      durationSec,
+      hasAudio: Boolean(audio),
+      videoCodec: video.codec_name,
+      pixFmt: video.pix_fmt,
+      audioCodec: audio?.codec_name,
+      audioSampleRate: audio?.sample_rate,
+      audioChannels: audio?.channels,
+    };
   } catch {
     // fail-open: return null if ffprobe is unavailable or clip is synthetic test data.
     return null;
   }
+}
+
+function canStreamCopyConcat(probed: readonly ProbedClipMeta[]): boolean {
+  if (probed.length < 2) return false;
+  const first = probed[0];
+  if (!first?.videoCodec) return false;
+  return probed.every(
+    (m) =>
+      m.width === first.width &&
+      m.height === first.height &&
+      m.videoCodec === first.videoCodec &&
+      m.pixFmt === first.pixFmt &&
+      m.hasAudio === first.hasAudio &&
+      (!first.hasAudio ||
+        (m.audioCodec === first.audioCodec &&
+          m.audioSampleRate === first.audioSampleRate &&
+          m.audioChannels === first.audioChannels)),
+  );
 }
 
 async function hasCjkFontInstalled(): Promise<boolean> {
@@ -506,84 +548,119 @@ export function createFfmpegWorkflowAppStitcher(
               { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
             );
           } else {
-            // Normalize every clip's dimensions, pixel format, frame rate, and audio stream via filter_complex
-            // so heterogeneous AI-generated clips always concatenate into a full-duration, scrubbable MP4.
-            const targetW = probed[0]?.width ?? 720;
-            const targetH = probed[0]?.height ?? 1280;
-            const anyAudio = probed.some((m) => m.hasAudio);
-            const ffmpegArgs: string[] = ['-y'];
-            for (const clipPath of clipPaths) {
-              ffmpegArgs.push('-i', clipPath);
-            }
+            const expectedTotalSec = probed.reduce((sum, m) => sum + m.durationSec, 0);
+            let streamCopied = false;
 
-            const filterParts: string[] = [];
-            const concatRefs: string[] = [];
-            for (let i = 0; i < clipPaths.length; i += 1) {
-              const meta = probed[i];
-              filterParts.push(
-                `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=24,format=yuv420p[v${i}]`,
-              );
-              if (anyAudio) {
-                if (meta.hasAudio) {
-                  filterParts.push(
-                    `[${i}:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`,
-                  );
+            // Fast path (~1-2s, lossless): when all clips from the same video model share codec/dimensions/audio
+            // layout, use `-f concat -c copy` and verify full combined duration with ffprobe.
+            if (canStreamCopyConcat(probed)) {
+              const concatPath = path.join(tempDir, 'concat.txt');
+              const concatLines = clipPaths.map((clipPath) => `file '${clipPath.replace(/'/g, "'\\''")}'`);
+              await writeFile(concatPath, `${concatLines.join('\n')}\n`, 'utf8');
+              try {
+                await execFileAsync(
+                  ffmpegBin,
+                  ['-y', '-f', 'concat', '-safe', '0', '-i', concatPath, '-c', 'copy', '-movflags', '+faststart', cleanPath],
+                  { timeout: 30_000, maxBuffer: 16 * 1024 * 1024 },
+                );
+                const copiedMeta = await probeVideoClip(cleanPath);
+                if (copiedMeta && copiedMeta.durationSec >= expectedTotalSec * 0.85) {
+                  streamCopied = true;
                 } else {
-                  filterParts.push(`anullsrc=r=44100:cl=stereo:d=${meta.durationSec.toFixed(3)}[a${i}]`);
+                  logger?.warn('FFmpeg stream-copy concat duration mismatch; falling back to normalized re-encode', {
+                    runId,
+                    expectedTotalSec,
+                    actualDurationSec: copiedMeta?.durationSec ?? null,
+                  });
                 }
-                concatRefs.push(`[v${i}][a${i}]`);
-              } else {
-                concatRefs.push(`[v${i}]`);
+              } catch (copyErr) {
+                logger?.warn('FFmpeg stream-copy concat failed; falling back to normalized re-encode', {
+                  runId,
+                  error: copyErr instanceof Error ? copyErr.message : String(copyErr),
+                });
               }
             }
 
-            if (anyAudio) {
-              filterParts.push(`${concatRefs.join('')}concat=n=${clipPaths.length}:v=1:a=1[vout][aout]`);
-              ffmpegArgs.push(
-                '-filter_complex',
-                filterParts.join(';'),
-                '-map',
-                '[vout]',
-                '-map',
-                '[aout]',
-                '-c:v',
-                'libx264',
-                '-preset',
-                'veryfast',
-                '-crf',
-                '20',
-                '-pix_fmt',
-                'yuv420p',
-                '-c:a',
-                'aac',
-                '-b:a',
-                '128k',
-                '-movflags',
-                '+faststart',
-                cleanPath,
-              );
-            } else {
-              filterParts.push(`${concatRefs.join('')}concat=n=${clipPaths.length}:v=1:a=0[vout]`);
-              ffmpegArgs.push(
-                '-filter_complex',
-                filterParts.join(';'),
-                '-map',
-                '[vout]',
-                '-c:v',
-                'libx264',
-                '-preset',
-                'veryfast',
-                '-crf',
-                '20',
-                '-pix_fmt',
-                'yuv420p',
-                '-movflags',
-                '+faststart',
-                cleanPath,
-              );
-            }
+            if (!streamCopied) {
+              // Fallback: normalize every clip's dimensions, pixel format, frame rate, and audio stream via
+              // filter_complex so heterogeneous clips always concatenate into a full-duration, scrubbable MP4.
+              const targetW = probed[0]?.width ?? 720;
+              const targetH = probed[0]?.height ?? 1280;
+              const anyAudio = probed.some((m) => m.hasAudio);
+              const ffmpegArgs: string[] = ['-y'];
+              for (const clipPath of clipPaths) {
+                ffmpegArgs.push('-i', clipPath);
+              }
 
-            await execFileAsync(ffmpegBin, ffmpegArgs, { timeout: 180_000, maxBuffer: 16 * 1024 * 1024 });
+              const filterParts: string[] = [];
+              const concatRefs: string[] = [];
+              for (let i = 0; i < clipPaths.length; i += 1) {
+                const meta = probed[i];
+                filterParts.push(
+                  `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=24,format=yuv420p[v${i}]`,
+                );
+                if (anyAudio) {
+                  if (meta.hasAudio) {
+                    filterParts.push(
+                      `[${i}:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`,
+                    );
+                  } else {
+                    filterParts.push(`anullsrc=r=44100:cl=stereo:d=${meta.durationSec.toFixed(3)}[a${i}]`);
+                  }
+                  concatRefs.push(`[v${i}][a${i}]`);
+                } else {
+                  concatRefs.push(`[v${i}]`);
+                }
+              }
+
+              if (anyAudio) {
+                filterParts.push(`${concatRefs.join('')}concat=n=${clipPaths.length}:v=1:a=1[vout][aout]`);
+                ffmpegArgs.push(
+                  '-filter_complex',
+                  filterParts.join(';'),
+                  '-map',
+                  '[vout]',
+                  '-map',
+                  '[aout]',
+                  '-c:v',
+                  'libx264',
+                  '-preset',
+                  'veryfast',
+                  '-crf',
+                  '20',
+                  '-pix_fmt',
+                  'yuv420p',
+                  '-c:a',
+                  'aac',
+                  '-b:a',
+                  '128k',
+                  '-movflags',
+                  '+faststart',
+                  cleanPath,
+                );
+              } else {
+                filterParts.push(`${concatRefs.join('')}concat=n=${clipPaths.length}:v=1:a=0[vout]`);
+                ffmpegArgs.push(
+                  '-filter_complex',
+                  filterParts.join(';'),
+                  '-map',
+                  '[vout]',
+                  '-c:v',
+                  'libx264',
+                  '-preset',
+                  'veryfast',
+                  '-crf',
+                  '20',
+                  '-pix_fmt',
+                  'yuv420p',
+                  '-movflags',
+                  '+faststart',
+                  cleanPath,
+                );
+              }
+
+              await execFileAsync(ffmpegBin, ffmpegArgs, { timeout: 180_000, maxBuffer: 16 * 1024 * 1024 });
+            }
           }
 
           cleanBytesBuf = await readFile(cleanPath);
@@ -933,9 +1010,13 @@ export class WorkflowAppRunner {
   }
 
   private async runLoopTick(): Promise<void> {
-    const processed = await this.tickOnce();
-    if (!this.stopped) {
-      this.scheduleNext(processed ? this.pollIntervalMs : this.idleIntervalMs);
+    let processed = false;
+    try {
+      processed = await this.tickOnce();
+    } finally {
+      if (!this.stopped) {
+        this.scheduleNext(processed ? this.pollIntervalMs : this.idleIntervalMs);
+      }
     }
   }
 
