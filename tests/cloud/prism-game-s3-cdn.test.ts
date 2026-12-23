@@ -540,6 +540,7 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
     const gameProjectsModPath = '../../' + 'game-projects.ts';
     const { GameProjects } = await import(gameProjectsModPath) as {
       GameProjects: new (dir: string) => {
+        get(id: string, pin?: string, playDetails?: boolean): Promise<{ templatePublicationId?: string; remix?: { params?: Array<{ id: string }> } }>;
         files(id: string): Promise<Array<{ path: string; bytes: number }>>;
         read(id: string, rel: string): Promise<{ path: string; content: string }>;
         detail(id: string, opts?: { foldFiles?: boolean; includeAssetManifest?: boolean }): Promise<{ id: string; files: Array<{ path: string }> }>;
@@ -547,6 +548,10 @@ describe('Stateless Prism Game S3 CAS + CDN Delivery', () => {
       };
     };
     const gameProjects = new GameProjects(workspaceDir);
+    assert.equal((await gameProjects.get('sort-stack')).remix?.params?.[0]?.id, undefined);
+    const activeDetail = await gameProjects.get('sort-stack', undefined, true);
+    assert.equal(activeDetail.templatePublicationId, pubBId);
+    assert.equal(activeDetail.remix?.params?.[0]?.id, 'speed');
     const listedFiles = await gameProjects.files('sort-stack');
     assert.ok(listedFiles.some(f => f.path === 'game.js'));
     assert.ok(listedFiles.some(f => f.path === 'index.html'));
