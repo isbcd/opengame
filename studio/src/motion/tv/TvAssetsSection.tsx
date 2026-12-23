@@ -4,7 +4,6 @@ import { OPENTV_API_PREFIX, OPENTV_WORKSPACE_HEADER } from '../../../../packages
 import { rankSearchResults } from '../../../../shared/fuzzy-search';
 import { readValidTvWorkspaceId } from '../../../../shared/tv-studio-host';
 import { useI18n, type Translate } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { isKnownCloudGuest } from '../../utils/cloudRuntime';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../../utils/workspaceHistory';
 import { browserRequest } from '../diagnosticRequests';
@@ -25,7 +24,7 @@ import {
 import { getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from '../swrCache';
 import '../assets.css';
 import '../studioProjects.css';
-import { RiArrowRightSLine, RiGroupLine, RiLockLine, RiMovieLine, RiMusic2Line } from 'open-design-ui/icons';
+import { RiArrowRightSLine, RiFileTextLine, RiGroupLine, RiImageLine, RiLockLine, RiMovieLine, RiMusic2Line } from 'open-design-ui/icons';
 
 export interface TvProjectCard {
   id: string;
@@ -61,7 +60,7 @@ export interface MyTvWorkspace {
   retry: () => void;
 }
 
-type TvSubFilter = 'all' | 'projects' | 'image' | 'video' | 'audio';
+type TvSubFilter = 'all' | 'projects' | 'image' | 'video' | 'audio' | 'script';
 
 function openTvStudioHome() {
   const target = new URL('/studios/tv', location.href);
@@ -381,6 +380,13 @@ function TvProjectTile({
   );
 }
 
+function TvAssetIcon({ kind, size }: { kind: TvMediaAssetCard['kind']; size: number }) {
+  if (kind === 'script') return <RiFileTextLine size={size} />;
+  if (kind === 'audio') return <RiMusic2Line size={size} />;
+  if (kind === 'image') return <RiImageLine size={size} />;
+  return <RiMovieLine size={size} />;
+}
+
 function TvMediaAssetTile({
   asset,
   t,
@@ -404,10 +410,8 @@ function TvMediaAssetTile({
             <img src={src} alt={asset.name} className="om-asset-tv-thumb" loading="lazy" decoding="async" />
           ) : src && asset.kind === 'video' ? (
             <video src={src} className="om-asset-tv-thumb" muted playsInline preload="metadata" />
-          ) : asset.kind === 'audio' ? (
-            <RiMusic2Line size={30} />
           ) : (
-            <RiMovieLine size={30} />
+            <TvAssetIcon kind={asset.kind} size={30} />
           )}
         </span>
         <span className="om-asset-tile-caption">
@@ -525,7 +529,7 @@ export function TvAssetsGrid({
   }, [data.projects, visibilityFilter, query, sort, t]);
 
   const mediaAssets = useMemo(
-    () => (data.assets ?? []).filter(asset => asset.kind === 'image' || asset.kind === 'video' || asset.kind === 'audio'),
+    () => (data.assets ?? []).filter(asset => asset.kind === 'image' || asset.kind === 'video' || asset.kind === 'audio' || asset.kind === 'script'),
     [data.assets],
   );
 
@@ -537,7 +541,7 @@ export function TvAssetsGrid({
   const shownAssets = useMemo(() => {
     const base = mediaAssets.filter(asset => {
       if (visibilityFilter !== 'all' && !visibleProjectIds.has(asset.projectId)) return false;
-      if (subFilter === 'image' || subFilter === 'video' || subFilter === 'audio') {
+      if (subFilter !== 'all' && subFilter !== 'projects') {
         return asset.kind === subFilter;
       }
       return true;
@@ -577,6 +581,7 @@ export function TvAssetsGrid({
     image: mediaAssets.filter(a => a.kind === 'image').length,
     video: mediaAssets.filter(a => a.kind === 'video').length,
     audio: mediaAssets.filter(a => a.kind === 'audio').length,
+    script: mediaAssets.filter(a => a.kind === 'script').length,
   };
 
   const subTabs: Array<{ id: TvSubFilter; label: string; count?: number }> = [
@@ -585,6 +590,7 @@ export function TvAssetsGrid({
     { id: 'image', label: t('Images'), count: counts.image },
     { id: 'video', label: t('Videos'), count: counts.video },
     { id: 'audio', label: t('Audio'), count: counts.audio },
+    { id: 'script', label: t('TV script'), count: counts.script },
   ];
 
   const projectsHeading = t('TV projects');
@@ -722,10 +728,7 @@ export function TvAssetsGrid({
                           onClick={() => openTvProject(asset.projectId, asset.canvasId)}
                         >
                           <span className="om-asset-list-thumb om-media-surface">
-                            <RemixIcon
-                              name={asset.kind === 'image' ? 'image-line' : asset.kind === 'audio' ? 'music-2-line' : 'movie-line'}
-                              size={18}
-                            />
+                            <TvAssetIcon kind={asset.kind} size={18} />
                           </span>
                           <span className="om-asset-list-main">
                             <strong title={asset.name}>{asset.name}</strong>
