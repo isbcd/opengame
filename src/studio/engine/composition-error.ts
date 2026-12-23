@@ -50,11 +50,11 @@ class CompositionParser extends Parser {
           ((!parent || (parents.length === 1 && parent.tag === 'html')) && (tag === 'head' || tag === 'body'));
         const root = (!parent || parent.tag === 'template' ||
           (outer === 0 && (parent.tag === 'body' || parent.tag === 'html'))) && Object.hasOwn(attrs, 'data-composition-id');
-        const depth = outer + (shell || root || this.isVoidElement(tag) ? 0 : 1);
+        const src = attrs['data-composition-src']?.trim();
+        const depth = outer + (shell || root || src || this.isVoidElement(tag) ? 0 : 1);
         if (depth > remaining) reject();
         shape.depth = Math.max(shape.depth, depth);
         parents.push({ tag, depth });
-        const src = attrs['data-composition-src']?.trim();
         // A mounted root occupies the host slot. Carry its enclosing containers.
         if (src) shape.mounts.set(src, Math.max(outer, shape.mounts.get(src) ?? 0));
       },

@@ -19,6 +19,19 @@ export function registerArchiveOpenCases(fixture: typeof createApiFixture) {
     '<div data-start="0" data-duration="1">'.repeat(depth) + content + '</div>'.repeat(depth) + '</main>';
   const mount = (path: string) => '<div data-composition-src="' + path + '"></div>';
 
+  it('counts enclosing containers and linked content without charging the mount slot', () => {
+    const check = (childDepth: number) => checkCompositionDepth(new InMemoryVirtualProject({
+      projectId: 'mount-slot', projectName: 'Example', revision: '1', files: [],
+      textContents: {
+        'index.html': timed(MAX_COMPOSITION_DEPTH, mount('middle.html')),
+        'middle.html': timed(0, mount('child.html')),
+        'child.html': timed(childDepth, ''),
+      },
+    }), ['index.html']);
+    check(0);
+    assert.throws(() => check(1), { code: 'INVALID_ARGUMENT' });
+  });
+
   for (const order of [['b', 'a'], ['a', 'b']]) {
     for (const hops of [MAX_COMPOSITION_DEPTH, MAX_COMPOSITION_DEPTH + 1, 3_500]) {
       it('checks a shared cyclic mount path of ' + hops + ' hops in order ' + order.join(', '), async () => {
