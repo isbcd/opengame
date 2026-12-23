@@ -11,7 +11,7 @@ import { HAPPYWAN_TEMPLATE_ENTRIES } from '../motion/model-hubs/happywanCases';
 import nanoCatalog from '../motion/model-hubs/nano-banana-3/catalog.json';
 import { mediaEditorDestination } from '../motion/studioDestinations';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
-import { bundledGames, gameApi } from '../motion/game/gameCatalog';
+import { bundledGames, coverUrl, gameApi } from '../motion/game/gameCatalog';
 import { clearFeaturedGameCacheForTest, featuredGameIds, HomeTemplateGallery } from './HomeTemplateGallery';
 
 const catalog = Array.from({ length: 12 }, (_, i) => ({
@@ -281,7 +281,7 @@ test('game recommendations use the eight spotlight covers while the Game tab bro
   expect(covers.map(img => img.getAttribute('src'))).toEqual([
     'plants-vs-zombies', 'fire-water-duo', 'big-hero-squad', 'dream-kitchen-chef',
     'hoop-dunk-master', 'gold-miner', 'fruit-slash-frenzy', 'billiards-3d-pro',
-  ].map(id => '/motion-api/games/' + id + '/play/cover.webp'));
+  ].map(id => coverUrl({ id, cover: 'cover.webp' })));
   await click('[data-tab-id="game"]');
   expect(group('game').querySelectorAll('article')).toHaveLength(1);
   await click('.om-home-game-card button');
@@ -438,7 +438,7 @@ test('hydrates missing featured games via cloudCard when cloud builds prune bund
     expect(covers).toHaveLength(featuredGameIds.length);
     expect(covers.map(img => img.getAttribute('src'))).toEqual(
       featuredGameIds.map(id => (id === 'gold-miner'
-        ? '/motion-api/games/gold-miner/play/cover.webp'
+        ? coverUrl({ id: 'gold-miner', cover: 'cover.webp' })
         : `https://r.open-design.ai/files/${id}.webp`)),
     );
   } finally {

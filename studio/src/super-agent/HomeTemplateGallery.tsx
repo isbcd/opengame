@@ -78,7 +78,7 @@ function buildBundledFeaturedMap(games: readonly GameCard[]): Map<string, GameCa
   );
 }
 
-export function resolveFeaturedGames(
+function resolveFeaturedGames(
   cloudCards: ReadonlyMap<string, GameCard>,
   bundledById: ReadonlyMap<string, GameCard>,
 ): GameCard[] {
@@ -378,11 +378,12 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
 
   useEffect(() => {
     if (!enabled || !gamesEnabled || !cloud || browseGames) return;
-    const toFetch = missingFeaturedIds.filter(id => !attemptedFeaturedIdsRef.current.has(id));
+    const attemptedFeaturedIds = attemptedFeaturedIdsRef.current;
+    const toFetch = missingFeaturedIds.filter(id => !attemptedFeaturedIds.has(id));
     if (!toFetch.length) return;
     const controller = new AbortController();
     let settled = false;
-    for (const id of toFetch) attemptedFeaturedIdsRef.current.add(id);
+    for (const id of toFetch) attemptedFeaturedIds.add(id);
     setCloudFeaturedPending(true);
     void Promise.allSettled(
       toFetch.map(id => gameApi.cloudCard(id, controller.signal)),
@@ -403,7 +404,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
       controller.abort();
       if (!settled) {
         for (const id of toFetch) {
-          if (!cloudFeaturedCardCache.has(id)) attemptedFeaturedIdsRef.current.delete(id);
+          if (!cloudFeaturedCardCache.has(id)) attemptedFeaturedIds.delete(id);
         }
       }
     };
