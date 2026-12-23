@@ -1,7 +1,7 @@
 import type { ChannelPlatform } from '../../../shared/channels';
+import feishuLogo from '../../../packages/design-system/brand/community-feishu.svg';
 import channelsHubLogo from './channel-icons/channels-hub.svg';
 import discordLogo from './channel-icons/discord.svg';
-import feishuLogo from './channel-icons/feishu.svg';
 import slackLogo from './channel-icons/slack.svg';
 
 const PLATFORM_LOGOS: Record<ChannelPlatform, string> = {
