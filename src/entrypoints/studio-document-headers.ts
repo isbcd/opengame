@@ -14,6 +14,11 @@ export function hostedPopupOrigin(config: AppConfig, publicOrigin: string, url: 
     ? config.OPENDESIGN_API_URL : null;
 }
 
+export function hostedPopupMeta(config: AppConfig, popupOrigin: string | null): string {
+  return popupOrigin && config.OIDC_ISSUER
+    ? ` data-hosted-popup-origin="${popupOrigin}" data-hosted-popup-issuer="${new URL(config.OIDC_ISSUER).origin}"` : '';
+}
+
 export function studioDocumentPolicies(config: AppConfig, options: Parameters<typeof buildStudioDocumentSecurityHeaders>[0]) {
   const common = {
     ...options,
