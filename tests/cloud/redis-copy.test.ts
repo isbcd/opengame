@@ -46,6 +46,14 @@ it('round trips binary values, absolute expirations, stream history and pending 
     run('copy', from, to, 'hash field expiry or concurrent change');
     assert.equal(await target.dbsize(), 0);
     await source.del(expiring);
+    const [supportsExpiry] = await target.call('COMMAND', 'INFO', 'HPEXPIRE') as unknown[];
+    if (supportsExpiry) {
+      await target.hset(expiring, a, b);
+      await target.call('HPEXPIRE', expiring, 600_000, 'FIELDS', 1, a);
+      run('copy', to, from, 'hash field expiry or concurrent change');
+      assert.equal(await source.dbsize(), 0);
+      await target.del(expiring);
+    }
     await source.set(str, a, 'PXAT', deadline);
     await source.hset(hash, a, b, b, a);
     await source.rpush(list, b, a, b);

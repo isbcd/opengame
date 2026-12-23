@@ -5,6 +5,7 @@
 // After any failure discard the partial target and retry into a fresh empty database.
 // Memory scales with the key names and largest individual value. No server configuration,
 // ACLs, subscriptions, or consumer activity clocks are transferred.
+import { setTimeout as delay } from 'node:timers/promises';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -44,9 +45,13 @@ async function open(client) {
   if (client.options.db) await client.select(client.options.db);
   const info = await client.info('server');
   const valkey = /^valkey_version:(\d+\.\d+)\./m.exec(info);
-  if (valkey && ['8.1', '8.2'].includes(valkey[1])) return { client, fieldTtl: false };
-  requireCondition(!valkey && /^redis_version:7\.4\./m.test(info), 'unsupported engine version');
-  return { client, fieldTtl: true };
+  requireCondition(valkey ? ['8.1', '8.2'].includes(valkey[1]) : /^redis_version:7\.4\./m.test(info),
+    'unsupported engine version');
+  // Probe both directions. A provider may backport field expiration independently of its version.
+  const [readExpiry, setExpiry] = await client.call('COMMAND', 'INFO', 'HPEXPIRETIME', 'HPEXPIRE');
+  requireCondition(readExpiry || (valkey && readExpiry === null && setExpiry === null),
+    'cannot inspect hash field expiration');
+  return { client, fieldTtl: Boolean(readExpiry) };
 }
 
 async function keys({ client }) {
@@ -111,7 +116,15 @@ async function read(db, key) {
     case 'set': data = (await client.smembersBuffer(key)).sort(Buffer.compare); break;
     case 'zset': data = await client.zrangeBuffer(key, 0, -1, 'WITHSCORES'); break;
     case 'hash': data = await hashData(db, key); break;
-    case 'stream': data = streamData(await client.callBuffer('XINFO', 'STREAM', key, 'FULL', 'COUNT', 0)); break;
+    case 'stream':
+      try {
+        data = streamData(await client.callBuffer('XINFO', 'STREAM', key, 'FULL', 'COUNT', 0));
+      } catch (error) {
+        // Unlike collection reads, XINFO errors when a key expires after TYPE.
+        if (String(await client.exists(key)) === '0') return null;
+        throw error;
+      }
+      break;
     default: throw new Stop('unsupported key type');
   }
   const expires = String(await client.pexpiretime(key));
@@ -150,7 +163,21 @@ function writeStream(tx, key, data) {
   tx.xsetid(key, data.last, 'ENTRIESADDED', data.added, 'MAXDELETEDID', data.deleted);
 }
 
+async function waitForDeliveryClock(client, groups) {
+  let latest = 0;
+  for (const { pending } of groups) {
+    for (const [, , time] of pending) latest = Math.max(latest, Number(time));
+  }
+  if (!latest) return;
+  const [seconds, micros] = await client.time();
+  const ahead = latest - (Number(seconds) * 1000 + Math.floor(Number(micros) / 1000));
+  // Never shorten an idle period or discard a delivery timestamp to make verification pass.
+  requireCondition(ahead <= 1000, 'target clock behind pending delivery time');
+  if (ahead > 0) await delay(ahead + 1);
+}
+
 async function write({ client }, key, { type, data, expires }) {
+  if (type === 'stream') await waitForDeliveryClock(client, data.groups);
   await client.watch(key);
   requireCondition(String(await client.exists(key)) === '0', 'target changed during copy');
   const tx = client.multi();
