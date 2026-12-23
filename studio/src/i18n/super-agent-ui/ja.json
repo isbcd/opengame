@@ -1602,5 +1602,6 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "このステージの {count} ノードを確認しました（{credits} クレジット）。キャンバスの残りのノードはまだ開始されていません。結果に問題なければ下から続行してください。",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "このステージのみの推定コストは {credits} クレジットです（{count}/{total} ノード、最大 {retakeCapPercent}% のリテイク余裕を含む）。残りのノードは続行するまで待機します。",
   "Continue remaining nodes": "残りのノードを続行",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "現在の TV キャンバスステージを開始しました。進捗を確認し、このワークフローの未生成ノードの見積もりと生成を進めてください。"
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "現在の TV キャンバスステージを開始しました。進捗を確認し、このワークフローの未生成ノードの見積もりと生成を進めてください。",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} をダウンロードしました（{included} 件成功、{failed} 件失敗）"
 }

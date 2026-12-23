@@ -1602,5 +1602,6 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "Bu aşamadaki {count} düğüm onaylandı ({credits} kredi). Tuvaldeki kalan iş akışı düğümleri henüz başlamadı; memnun kaldığınızda aşağıdan devam edin.",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Yalnızca bu aşama için tahmini {credits} kredi ({count}/{total} düğüm; en fazla %{retakeCapPercent} yeniden çekim payı dahil). Kalan düğümler siz devam edene kadar bekler.",
   "Continue remaining nodes": "Kalan düğümlerle devam et",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Mevcut TV tuval aşaması başlatıldı. Lütfen ilerlemeyi kontrol edin ve bu iş akışındaki kalan tamamlanmamış düğümler için teklif/üretim başlatın."
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Mevcut TV tuval aşaması başlatıldı. Lütfen ilerlemeyi kontrol edin ve bu iş akışındaki kalan tamamlanmamış düğümler için teklif/üretim başlatın.",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} indirildi ({included} dahil, {failed} başarısız)"
 }

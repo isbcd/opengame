@@ -22,6 +22,9 @@ import {
 } from '../hooks/useVirtualGridRows';
 import { designClient } from './designClient';
 import { ScaledPreviewThumb } from './ScaledPreviewThumb';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { designScenarioToV2WorkType } from '../../../shared/cloud-tracking-bridge';
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import './design.css';
 
 const DESIGN_GRID_MIN_COL = 276;
@@ -418,6 +421,18 @@ export function DesignProjectList({
   };
 
   const handleExport = async (project: DesignProject, format: 'zip' | 'open-design') => {
+    const workId = sanitizeV2EntityId(project.id);
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: 'design',
+        area: 'design_studio',
+        element: 'export',
+        option_value: sanitizeSnakeEnum(format),
+        ...(workId ? { work_id: workId } : {}),
+      },
+      { studio: 'design', workType: designScenarioToV2WorkType(project.scenario) },
+    );
     try {
       const filename = await designClient.downloadExport(project.id, { format });
       showToast(t('Exported {filename}', { filename }), 'info', 'feedback');

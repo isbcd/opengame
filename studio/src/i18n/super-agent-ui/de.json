@@ -1608,5 +1608,6 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "{count} Knoten dieser Stufe bestätigt ({credits} Credits). Die übrigen Workflow-Knoten auf der Leinwand wurden noch nicht gestartet; fahre unten fort, sobald du zufrieden bist.",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Geschätzte {credits} Credits nur für diese Stufe ({count}/{total} Knoten; inkl. bis zu {retakeCapPercent}% Wiederholungspuffer). Die übrigen Knoten warten, bis du fortfährst.",
   "Continue remaining nodes": "Restliche Knoten fortsetzen",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Die aktuelle TV-Leinwandstufe wurde gestartet. Bitte prüfe den Fortschritt und erstelle ein Angebot bzw. generiere die verbleibenden unfertigen Knoten dieses Workflows."
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Die aktuelle TV-Leinwandstufe wurde gestartet. Bitte prüfe den Fortschritt und erstelle ein Angebot bzw. generiere die verbleibenden unfertigen Knoten dieses Workflows.",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} heruntergeladen ({included} enthalten, {failed} fehlgeschlagen)"
 }

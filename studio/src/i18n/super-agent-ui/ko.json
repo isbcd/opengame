@@ -1602,5 +1602,6 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "이 단계의 {count}개 노드를 확인했습니다({credits} 크레딧). 캔버스의 나머지 워크플로우 노드는 아직 시작되지 않았습니다. 결과가 만족스러우면 아래에서 계속하세요.",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "이 단계만 예상 {credits} 크레딧입니다({count}/{total}개 노드, 최대 {retakeCapPercent}% 재촬영 버퍼 포함). 나머지 노드는 계속하기 전까지 대기합니다.",
   "Continue remaining nodes": "나머지 노드 계속 생성",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "현재 TV 캔버스 단계가 시작되었습니다. 진행 상황을 확인하고 이 워크플로우의 남은 미생성 노드에 대해 견적 및 생성을 진행해 주세요."
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "현재 TV 캔버스 단계가 시작되었습니다. 진행 상황을 확인하고 이 워크플로우의 남은 미생성 노드에 대해 견적 및 생성을 진행해 주세요.",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} 다운로드됨 ({included}개 포함, {failed}개 실패)"
 }
