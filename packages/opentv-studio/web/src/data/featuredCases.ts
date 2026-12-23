@@ -7,6 +7,7 @@ import type {
   WorkflowTemplateLocalization,
 } from '@shared/types';
 import { resolveTemplateLocalization } from '@shared/prism-templates';
+import { sanitizeTemplateDisplayText } from '../components/home/templateHelpers';
 import { cyberChangan, neonRain } from '@/data/examplePreviews';
 import { featuredWallCopy } from '@/i18n/home-locales';
 import type { Locale } from '@/i18n/locale';
@@ -54,10 +55,10 @@ export function resolveFeaturedCaseCopy(item: FeaturedCanvasCase, locale: Locale
   const zh = locale === 'zh-CN';
   const loc = resolveTemplateLocalization(item.i18n, locale);
   return {
-    title: loc?.name?.trim() || (zh ? item.titleZh : item.titleEn),
-    subtitle: loc?.description?.trim() || (zh ? item.subtitleZh : item.subtitleEn),
-    badge: loc?.badge?.trim() || (zh ? item.badgeZh : item.badgeEn),
-    posterTag: loc?.posterTag?.trim() || (zh ? item.posterTagZh : item.posterTagEn),
+    title: sanitizeTemplateDisplayText(loc?.name) || sanitizeTemplateDisplayText(zh ? item.titleZh : item.titleEn),
+    subtitle: sanitizeTemplateDisplayText(loc?.description) || sanitizeTemplateDisplayText(zh ? item.subtitleZh : item.subtitleEn),
+    badge: sanitizeTemplateDisplayText(loc?.badge) || sanitizeTemplateDisplayText(zh ? item.badgeZh : item.badgeEn),
+    posterTag: sanitizeTemplateDisplayText(loc?.posterTag) || sanitizeTemplateDisplayText(zh ? item.posterTagZh : item.posterTagEn),
     tags: loc?.tags?.length ? loc.tags : item.tags,
     durationLabel: loc?.durationLabel?.trim() || item.durationLabel,
     episodesLabel: loc?.episodesLabel?.trim() || item.episodesLabel,

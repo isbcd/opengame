@@ -38,6 +38,7 @@ import {
 } from '../../../shared/design-project';
 import { gameGenreLabels, type GameGenre } from '../../../shared/game-contract';
 import { isPlayableAdArtifact, type SuperAgentArtifact } from '../../../shared/super-agent';
+import { isTvCanvasArtifact } from '../../../shared/tv-studio-host';
 import type { WebPublishTargetKind } from '../../../shared/web-publish';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -97,6 +98,23 @@ export type ArtifactCloudTarget = {
   embedUrl?: string;
   filePath?: string;
 };
+
+const TV_INTERACTIVE_PATH_RE = /^\/opentv-app\/projects\/[^/?#]+\/interactive(?:\/|$)/;
+
+function isTvInteractiveArtifact(artifact: SuperAgentArtifact): boolean {
+  if (artifact.kind !== 'web' || !artifact.url) return false;
+  if (TV_INTERACTIVE_PATH_RE.test(artifact.url)) return true;
+  try {
+    return TV_INTERACTIVE_PATH_RE.test(new URL(artifact.url).pathname);
+  } catch {
+    // fail-open: invalid URL strings cannot match TV interactive routes
+    return false;
+  }
+}
+
+function isTvStudioArtifact(artifact: SuperAgentArtifact): boolean {
+  return isTvCanvasArtifact(artifact) || isTvInteractiveArtifact(artifact);
+}
 
 export function artifactDeliverableMeta(artifact: SuperAgentArtifact): ArtifactDeliverableMeta {
   switch (artifact.kind) {
@@ -229,6 +247,15 @@ export function artifactDeliverableMeta(artifact: SuperAgentArtifact): ArtifactD
         primaryActionIcon: 'play-fill',
       };
     case 'web':
+      if (isTvStudioArtifact(artifact)) {
+        return {
+          icon: 'clapperboard-line',
+          tone: 'video',
+          typeLabel: 'Short Drama Studio',
+          primaryActionLabel: 'Open editor',
+          primaryActionIcon: 'clapperboard-line',
+        };
+      }
       return {
         icon: 'global-line',
         tone: 'coding',
@@ -279,6 +306,8 @@ const RAW_ARTIFACT_SUBTITLES = new Set([
   'game studio',
   'design studio',
   'motion studio',
+  'short drama studio',
+  'tv studio',
 ]);
 
 const MODEL_ROUTING_PREFIX_RE = /^(?:account|opendesign|cloud|fal|atlascloud|openai|google|bytedance|elevenlabs|minimax|kling|runway|luma|vidu|suno|codex|custom|script|service):/i;
@@ -316,23 +345,27 @@ export function formatArtifactSubDetail(rawSub: string, t: (key: string) => stri
 
 function formatArtifactCardSubtitle(artifact: SuperAgentArtifact, t: (key: string) => string): string {
   const meta = artifactDeliverableMeta(artifact);
+  const localizedType = t(meta.typeLabel);
   const rawSub = (artifact.subtitle ?? '').trim();
   const subDetail = artifact.animation || formatArtifactSubDetail(rawSub, t);
+  const effectiveSubDetail = subDetail && subDetail.toLowerCase() !== localizedType.toLowerCase()
+    ? subDetail
+    : '';
   const orientationTag = artifact.kind === 'game-project' && artifact.scenario === 'portrait'
     ? t('Portrait 9:16')
     : '';
   if (isPlayableAdArtifact(artifact)) {
     return orientationTag ? `${t('Ad-revenue game')} · ${orientationTag}` : t('Ad-revenue game');
   }
-  if (artifact.kind === 'game-project' && subDetail) {
-    return orientationTag ? `${subDetail} · ${orientationTag}` : subDetail;
+  if (artifact.kind === 'game-project' && effectiveSubDetail) {
+    return orientationTag ? `${effectiveSubDetail} · ${orientationTag}` : effectiveSubDetail;
   }
-  if (subDetail) {
+  if (effectiveSubDetail) {
     return orientationTag
-      ? `${t(meta.typeLabel)} · ${subDetail} · ${orientationTag}`
-      : `${t(meta.typeLabel)} · ${subDetail}`;
+      ? `${localizedType} · ${effectiveSubDetail} · ${orientationTag}`
+      : `${localizedType} · ${effectiveSubDetail}`;
   }
-  return orientationTag ? `${t(meta.typeLabel)} · ${orientationTag}` : t(meta.typeLabel);
+  return orientationTag ? `${localizedType} · ${orientationTag}` : localizedType;
 }
 
 function resolveMediaDownloadUrl(artifact: SuperAgentArtifact, cloud = false): string | undefined {
@@ -498,6 +531,12 @@ export function clearCachedCloudDesignPreviewUrlsForTest(): void {
   cachedCloudDesignPreviewUrls.clear();
 }
 
+function extractSignedPreviewBase(url?: string | null): string | null {
+  if (!url) return null;
+  const match = url.match(/^(.*\/~t\/[^/?#]+\/)/);
+  return match?.[1] ?? null;
+}
+
 function appendPreviewRev(baseUrl: string, revision?: string): string {
   const clean = baseUrl.split('#')[0] ?? baseUrl;
   if (!revision) return clean;
@@ -565,10 +604,27 @@ function useDesignArtifactPreviewUrl(
     const now = Date.now();
     const fromCache = resolveCloudPreviewFromCache(projectId, entry, revision, now);
     const fromArtifact = resolveCloudPreviewFromSignedUrl(artifact.url, revision, now);
-    if (fromCache && fromArtifact) {
-      return fromCache.expiresAt >= fromArtifact.expiresAt ? fromCache : fromArtifact;
+    if (fromCache) {
+      // Keep the already-loaded unexpired cached preview base until renewal is due so
+      // routine token rotation on `opendesign_present` or chat sync never resets the iframe.
+      if (fromCache.renewAt > now || !fromArtifact || fromCache.expiresAt >= fromArtifact.expiresAt) {
+        return fromCache;
+      }
     }
-    return fromCache ?? fromArtifact ?? null;
+    if (fromArtifact) {
+      const signedBase = extractSignedPreviewBase(artifact.url);
+      if (signedBase) {
+        cachedCloudDesignPreviewUrls.set(projectId, {
+          previewBase: signedBase,
+          entry,
+          receivedAt: now,
+          renewAfterMs: Math.max(fromArtifact.renewAt - now, CLOUD_DESIGN_PREVIEW_RETRY_MS),
+          lifetimeMs: Math.max(fromArtifact.expiresAt - now, CLOUD_DESIGN_PREVIEW_HARD_EXPIRY_MARGIN_MS + 1),
+        });
+      }
+      return fromArtifact;
+    }
+    return null;
   }, [enabled, projectId, cloud, artifact.url, entry, revision]);
 
   const [resolved, setResolved] = useState<ResolvedDesignPreview | null>(computeSync);
@@ -1168,7 +1224,9 @@ export function ArtifactDeliverableCard({
 
   const mediaDownloadUrl = resolveMediaDownloadUrl(artifact, cloud);
 
-  const isExternalWebUrl = artifact.kind === 'web' && Boolean(artifact.url && /^https?:\/\//i.test(artifact.url));
+  const isExternalWebUrl = artifact.kind === 'web'
+    && !isTvStudioArtifact(artifact)
+    && Boolean(artifact.url && /^https?:\/\//i.test(artifact.url));
 
   const coverVisual = (
     <span

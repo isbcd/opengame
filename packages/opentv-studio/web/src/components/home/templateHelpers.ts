@@ -65,6 +65,17 @@ export function filterVisibleCategories<T extends { id: string }>(
   );
 }
 
+const STRAY_TEMPLATE_TEXT_CHARS_RE = /[\uFFFC\uFEFF\u200B\u200C\u2060\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]+/g;
+
+/**
+ * Strips stray CMS object-replacement characters (`U+FFFC`), BOM/zero-width
+ * spacers, and invisible control characters from external template metadata.
+ */
+export function sanitizeTemplateDisplayText(raw: string | undefined | null): string {
+  if (typeof raw !== 'string') return '';
+  return raw.replace(STRAY_TEMPLATE_TEXT_CHARS_RE, '').replace(/\s+/g, ' ').trim();
+}
+
 export function normalizeCreationPrompt(raw: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
