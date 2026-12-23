@@ -46,6 +46,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
   if (!base) return () => {};
   const original = window.fetch;
   let owner: string | null | undefined;
+  let userId: string | undefined;
   let generation = 0;
   let sequence = 0;
   let confirmed = 0;
@@ -58,10 +59,13 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     const next = guest ? null : await identityOwner(response, data);
     if (next === undefined || notice !== generation || order < confirmed && next !== owner) throw cancelled();
     const changed = owner !== undefined && owner !== next;
+    // A workspace switch still rebinds SWR, but must not reset the same user's open project.
+    const leaving = changed && (!userId || guest || data.user?.id !== userId);
+    userId = guest ? undefined : data.user?.id;
     confirmed = Math.max(order, confirmed);
     owner = next;
     clearTimeout(retry);
-    publish({ revision: view.revision + Number(changed), masked: false, guest });
+    publish({ revision: view.revision + Number(leaving), masked: false, guest });
     onIdentity(guest ? null : data, changed);
   }
 
@@ -76,7 +80,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
       const guest = response.status === 401 && data?.errorCode === 'auth_required';
       if (!current.signal.aborted && (guest || response.ok)) await confirm(response, data, order, notice, guest);
     } catch {
-      // A failed check is not a logout. Only covered, visible pages keep trying.
+      if (notice !== generation) return;
     } finally {
       clearTimeout(timeout);
       if (controller === current) controller = undefined;
@@ -102,7 +106,6 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     if (url.origin !== location.origin || !/^\/(?:motion-api|cloud-api|api)\//.test(path)) return original.call(window, input, init);
     const order = ++sequence, notice = generation, revision = view.revision;
     const response = await original.call(window, input, init);
-    if (revision !== view.revision) throw cancelled();
     if (response.status === 401 && notice === generation && !controller && !view.masked && performance.now() - lastProbe > 800) check?.(false);
     if (!response.ok || response.redirected) return response;
     if (path === apiUrl('account/summary')) {
@@ -112,18 +115,23 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     }
     const label = response.headers.get('X-Studio-Owner');
     if (!label) return response;
-    // A different label is a reason to verify, never permission to adopt the new account.
-    if (owner !== undefined && label !== owner && notice === generation && !controller && !view.masked && retryRead) check?.(false);
-    while (revision === view.revision && (view.masked || controller && notice !== generation)) {
+    // A sibling can refresh the shared cache while identity verification is in flight.
+    // Compare with the verified result before discarding a matching list response.
+    while (view.masked || controller && (notice !== generation || label !== owner)) {
       if (view.masked) {
         await new Promise<void>(resolve => {
           const unsubscribe = subscribePrivateView(() => { unsubscribe(); resolve(); });
         });
       } else await pending;
     }
-    if (revision !== view.revision) throw cancelled();
     if (owner === undefined) owner = label;
-    if (owner === label) return response;
+    // A response may cross the current verification, never an entire A → B → A cycle.
+    if (label === owner && view.revision <= revision + 1) return response;
+    if (retryRead && notice === generation && order > confirmed) {
+      verifyPrivateSession();
+      await pending;
+    }
+    if (revision !== view.revision) throw cancelled();
     // First binding need not invalidate a mounted list. Repeat a read once, never a write.
     const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
     if (retryRead && owner && method.toUpperCase() === 'GET') return guarded(input, init, false);

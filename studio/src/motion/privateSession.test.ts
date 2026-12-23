@@ -170,3 +170,25 @@ it('rejects the conflicting response and resets lists only after the new owner i
   expect(readPrivateView().revision).toBe(1);
   expect(network).toHaveBeenCalledTimes(3);
 });
+
+it('keeps an asset list for the account being verified without replaying its POST', async () => {
+  const check = Promise.withResolvers<Response>();
+  network.mockResolvedValueOnce(me('one')).mockReturnValueOnce(check.promise).mockResolvedValueOnce(response('two'));
+  await studioApiFetch(summary);
+  verifyPrivateSession();
+  const list = studioApiFetch(apiUrl('phase1/call'), { method: 'POST' });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  check.resolve(me('two'));
+  expect((await list).headers.get('X-Studio-Owner')).toBe('two');
+  expect(network).toHaveBeenCalledTimes(3);
+});
+
+it('rebinds workspace data without resetting an open project for the same user', async () => {
+  network.mockResolvedValueOnce(me('one')).mockResolvedValueOnce(response('second-workspace', {
+    authenticated: true, user: { id: 'one' }, activeWorkspaceId: 'second',
+  }));
+  await studioApiFetch(summary);
+  await studioApiFetch(summary);
+  expect(verified).toHaveBeenLastCalledWith(expect.objectContaining({ activeWorkspaceId: 'second' }), true);
+  expect(readPrivateView().revision).toBe(0);
+});

@@ -235,6 +235,10 @@ function ProjectList({
   const { t } = useI18n();
   const toast = useToast();
   const showToast = toast.showToast;
+  const reportError = useCallback((error: unknown, fallback: string) => {
+    if (error instanceof Error && error.name === 'AbortError') return;
+    showToast(error instanceof Error ? error.message : fallback, 'error', 'feedback');
+  }, [showToast]);
   const [projects, setProjects] = useState<DesignProject[]>([]);
   const [editors, setEditors] = useState<DesignEditorApp[]>([]);
   const [loading, setLoading] = useState(true);
@@ -272,13 +276,12 @@ function ProjectList({
         loadedAt.current = Date.now();
       }
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
       if (request !== loadSeq.current) return;
       if (isDeferredP2Error(err)) {
         setDeferred(true);
         setProjects([]);
       } else if (!silent) {
-        showToast(err instanceof Error ? err.message : t('Could not load design projects'), 'error', 'feedback');
+        reportError(err, t('Could not load design projects'));
       }
     } finally {
       if (!silent) {
@@ -286,7 +289,7 @@ function ProjectList({
         if (userLoads.current === 0) setLoading(false);
       }
     }
-  }, [scenario, trashed, showToast, t]);
+  }, [scenario, trashed, reportError, t]);
 
   useEffect(() => { void load(); }, [load]);
   // Cloud thumbnails load from signed preview addresses that end after an hour; reload the list for new ones shortly
@@ -304,18 +307,19 @@ function ProjectList({
     designClient.detectEditors().then(res => { if (Array.isArray(res?.editors)) setEditors(res.editors.filter(e => e.available)); }).catch(() => {});
   }, []);
 
+  const currentView = readPrivateView();
   const handleCreate = async (scen: DesignScenarioId) => {
     setNewMenuOpen(false);
     try {
       const { project } = await designClient.createProject({ scenario: scen });
+      if (currentView !== readPrivateView()) return;
       if (onCreate) onCreate(project.id); else onOpen(project.id);
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
       if (isDeferredP2Error(err)) {
         setDeferred(true);
         showToast(t('Design Studio is coming in Phase 2.'), 'info', 'feedback');
       } else {
-        showToast(err instanceof Error ? err.message : t('Could not create project'), 'error', 'feedback');
+        reportError(err, t('Could not create project'));
       }
     }
   };
@@ -329,14 +333,13 @@ function ProjectList({
       const res = await designClient.importZipFile(file);
       showToast(t('Imported {count} design project(s)', { count: res.projects.length }), 'info', 'feedback');
       await load();
-      if (res.projects[0]) onOpen(res.projects[0].id);
+      if (currentView === readPrivateView() && res.projects[0]) onOpen(res.projects[0].id);
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
       if (isDeferredP2Error(err)) {
         setDeferred(true);
         showToast(t('Design Studio is coming in Phase 2.'), 'info', 'feedback');
       } else {
-        showToast(err instanceof Error ? err.message : t('Could not import ZIP'), 'error', 'feedback');
+        reportError(err, t('Could not import ZIP'));
       }
     } finally {
       setImporting(false);
@@ -354,10 +357,9 @@ function ProjectList({
       showToast(t('Project renamed'), 'info', 'feedback');
       await load();
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      showToast(err instanceof Error ? err.message : t('Could not rename project'), 'error', 'feedback');
+      reportError(err, t('Could not rename project'));
     }
-  }, [renaming, showToast, t, load]);
+  }, [renaming, reportError, showToast, t, load]);
 
   const handleRenameDraftChange = useCallback((draft: string) => {
     setRenaming(current => (current ? { ...current, draft } : current));
@@ -377,8 +379,7 @@ function ProjectList({
       showToast(t('Project duplicated'), 'info', 'feedback');
       await load();
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      showToast(err instanceof Error ? err.message : t('Could not duplicate project'), 'error', 'feedback');
+      reportError(err, t('Could not duplicate project'));
     }
   };
 
@@ -388,8 +389,7 @@ function ProjectList({
       showToast(t('Moved to Trash'), 'info', 'feedback');
       await load();
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      showToast(err instanceof Error ? err.message : t('Could not trash project'), 'error', 'feedback');
+      reportError(err, t('Could not trash project'));
     }
   };
 
@@ -400,11 +400,10 @@ function ProjectList({
         showToast(t('Project restored'), 'info', 'feedback');
         await load();
       } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-        showToast(err instanceof Error ? err.message : t('Could not restore project'), 'error', 'feedback');
+        reportError(err, t('Could not restore project'));
       }
     })();
-  }, [showToast, t, load]);
+  }, [reportError, showToast, t, load]);
 
   const handleDelete = useCallback((project: DesignProject) => {
     void (async () => {
@@ -413,11 +412,10 @@ function ProjectList({
         showToast(t('Project permanently deleted'), 'info', 'feedback');
         await load();
       } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-        showToast(err instanceof Error ? err.message : t('Could not delete project'), 'error', 'feedback');
+        reportError(err, t('Could not delete project'));
       }
     })();
-  }, [showToast, t, load]);
+  }, [reportError, showToast, t, load]);
 
   const handleExport = async (project: DesignProject, format: 'zip' | 'open-design') => {
     const workId = sanitizeV2EntityId(project.id);
@@ -436,8 +434,7 @@ function ProjectList({
       const filename = await designClient.downloadExport(project.id, { format });
       showToast(t('Exported {filename}', { filename }), 'info', 'feedback');
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      showToast(err instanceof Error ? err.message : t('Export failed'), 'error', 'feedback');
+      reportError(err, t('Export failed'));
     }
   };
 
@@ -446,8 +443,7 @@ function ProjectList({
       await designClient.openIn(project.id, editor.id);
       showToast(t('Opened in {app}', { app: editor.label }), 'info', 'feedback');
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      showToast(err instanceof Error ? err.message : t('Could not open editor'), 'error', 'feedback');
+      reportError(err, t('Could not open editor'));
     }
   };
 

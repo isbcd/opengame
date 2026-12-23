@@ -1,5 +1,5 @@
 import { readPrivateView, subscribePrivateView } from '../motion/privateSession';
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { DesignComment, DesignEditorApp, DesignProjectDetail, DesignVersion } from '../../../shared/design-project';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { isDeferredP2Error } from '../motion/p2Deferred';
@@ -66,20 +66,19 @@ export function useDesignProject(projectId: string): DesignProjectState {
       setComments(Array.isArray(comRes?.comments) ? comRes.comments : []);
       setError(null);
     } catch (err) {
+      if (readPrivateView().revision !== revision) return;
+      if (!silent) setProject(null);
       if (err instanceof Error && err.name === 'AbortError') return;
       const unavailable = isDeferredP2Error(err);
       setDeferred(unavailable);
       setError(unavailable ? null : err instanceof Error ? err.message : 'Failed to load design project');
     } finally {
-      if (!silent) setLoading(false);
+      if (!silent && readPrivateView().revision === revision) setLoading(false);
     }
   }, [projectId, applyProject, revision, guest]);
 
-  useEffect(() => {
-    setProject(null);
-    setVersions([]);
-    setComments([]);
-    if (guest) { setLoading(false); return; }
+  useLayoutEffect(() => {
+    if (guest) { setProject(null); setLoading(false); return; }
     void loadAll(false);
     designClient.detectEditors().then(res => setEditors(res.editors)).catch(() => setEditors([]));
   }, [loadAll, guest]);
