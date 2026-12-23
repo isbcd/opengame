@@ -1559,6 +1559,7 @@ function createCloudMediaJobsPort(deps: {
       ...(auth.amrWorkspaceLifecycleState
         ? { amrWorkspaceLifecycleState: auth.amrWorkspaceLifecycleState }
         : {}),
+      ...(context?.isSynthetic ? { isSynthetic: true } : {}),
     };
 
     let admission: Awaited<ReturnType<typeof admitWorkspaceMediaGeneration>>;
@@ -2714,6 +2715,7 @@ export function createMcpDomainPorts(deps: {
           return deps.mediaJobs.handleMediaAction(auth, args, {
             entrySurface: options.entrySurface,
             hostContext: options.hostContext,
+            ...(options.isSynthetic ? { isSynthetic: true } : {}),
           });
         }
 
@@ -2868,6 +2870,7 @@ export function createPhase1CallHandler(deps: Phase1CallHandlerDeps) {
       auth,
       supportsMcpAppsUi: false,
       skipMcpToolTracking: true,
+      ...(c.get('isSynthetic') ? { isSynthetic: true } : {}),
     });
 
     const firstContent = result.content?.[0];
@@ -3996,6 +3999,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     const endInFlight = beginHttpInFlight();
     const startNs = process.hrtime.bigint();
     const synthetic = isTrustedSynthetic(c);
+    c.set('isSynthetic', synthetic);
     try {
       await next();
     } finally {

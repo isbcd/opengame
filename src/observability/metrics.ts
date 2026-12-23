@@ -89,7 +89,6 @@ const MCP_TOOL_FAILURE_CODES = new Set<string>([
 ]);
 const OAUTH_REVOCATION_REASONS = new Set<string>(['refresh_reuse', 'explicit_revoke', 'other']);
 const MEDIA_ASSET_PERSIST_OUTCOMES = new Set<string>(['succeeded', 'retry_recovered', 'failed_exhausted']);
-const MEDIA_SAVE_PENDING_RETRY_ATTEMPTS = new Set<string>(['1', '2', '3']);
 const MEDIA_SAVE_PENDING_RETRY_OUTCOMES = new Set<string>(['scheduled', 'recovered', 'failed']);
 const MEDIA_PERSIST_SURFACES = new Set<string>(['cloud', 'desktop']);
 const MEDIA_PERSIST_FAILURE_CODES = new Set<string>(V2_GENERATION_FAILURE_CODES);
@@ -217,8 +216,30 @@ export type McpCallerSource = 'internal_pilot' | 'external_mcp';
 export type OAuthRevocationReason = 'refresh_reuse' | 'explicit_revoke' | 'other';
 export type MediaAssetPersistOutcome = 'succeeded' | 'retry_recovered' | 'failed_exhausted';
 export type MediaSavePendingRetryOutcome = 'scheduled' | 'recovered' | 'failed';
+export type MediaSavePendingRetryAttemptLabel = '1' | '2' | '3' | '4+';
 export type MediaPersistSurface = 'cloud' | 'desktop' | 'other';
 export type MediaPersistStabilityModule = 'multimodal' | 'other';
+
+export function normalizeMediaSavePendingRetryAttemptLabel(
+  attempt: number | string,
+): MediaSavePendingRetryAttemptLabel | null {
+  if (typeof attempt === 'number') {
+    if (!Number.isInteger(attempt) || attempt < 1) return null;
+    if (attempt === 1) return '1';
+    if (attempt === 2) return '2';
+    if (attempt === 3) return '3';
+    return '4+';
+  }
+  const trimmed = attempt.trim();
+  if (trimmed === '4+') return '4+';
+  if (!/^[1-9]\d*$/.test(trimmed)) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) return null;
+  if (parsed === 1) return '1';
+  if (parsed === 2) return '2';
+  if (parsed === 3) return '3';
+  return '4+';
+}
 
 export function resolveMcpCallerSource(auth: string | { readonly authMethod?: string } | undefined): McpCallerSource {
   const method = typeof auth === 'string' ? auth : auth?.authMethod;
@@ -840,8 +861,8 @@ export function recordMediaSavePendingRetry(params: {
   isSynthetic?: boolean;
 }): boolean {
   if (params.isSynthetic) return false;
-  const attempt = String(params.attempt).trim();
-  if (!MEDIA_SAVE_PENDING_RETRY_ATTEMPTS.has(attempt)) return false;
+  const attempt = normalizeMediaSavePendingRetryAttemptLabel(params.attempt);
+  if (!attempt) return false;
   if (!MEDIA_SAVE_PENDING_RETRY_OUTCOMES.has(params.outcome)) return false;
   mediaSavePendingRetriesTotal.inc({
     attempt,

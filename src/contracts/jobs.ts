@@ -291,10 +291,14 @@ export const resumeGenerationPayloadSchema = z.object({
   remoteId: z.string().min(1).max(200),
 });
 
+export const MAX_MEDIA_SAVE_PENDING_RETRIES = 10;
+
 export const retrySaveGenerationPayloadSchema = z.object({
   jobId: uuidSchema,
   workspaceId: uuidSchema,
-  saveRetryCount: z.number().int().min(0).max(10).optional(),
+  saveRetryCount: z.number().int().min(0).max(MAX_MEDIA_SAVE_PENDING_RETRIES).optional(),
+  saveRetryCycle: z.number().int().min(1).optional(),
+  saveRetryToken: uuidSchema.optional(),
 });
 
 /**

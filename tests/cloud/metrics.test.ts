@@ -1059,8 +1059,28 @@ describe('OPEND-8245 multimodal asset persistence & savePending retry metrics', 
         product: 'opendesign',
         surface: 'cloud',
       }),
-      false,
+      true,
     );
+    assert.equal(
+      recordMediaSavePendingRetry({
+        attempt: 10,
+        outcome: 'recovered',
+        product: 'opendesign',
+        surface: 'cloud',
+      }),
+      true,
+    );
+    for (const invalidAttempt of [0, -1, 1.5, 'bad-attempt', '']) {
+      assert.equal(
+        recordMediaSavePendingRetry({
+          attempt: invalidAttempt,
+          outcome: 'scheduled',
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        false,
+      );
+    }
 
     const rendered = await renderPrometheusMetrics();
     assert.ok(rendered.includes('opengame_media_asset_persist_total{'));
@@ -1110,6 +1130,24 @@ describe('OPEND-8245 multimodal asset persistence & savePending retry metrics', 
         outcome: 'scheduled',
         product: 'opentv',
         surface: 'desktop',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_retries_total', {
+        attempt: '4+',
+        outcome: 'scheduled',
+        product: 'opendesign',
+        surface: 'cloud',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_retries_total', {
+        attempt: '4+',
+        outcome: 'recovered',
+        product: 'opendesign',
+        surface: 'cloud',
       }),
       1,
     );
@@ -1196,11 +1234,20 @@ describe('OPEND-8245 multimodal asset persistence & savePending retry metrics', 
     );
   });
 
-  it('parses MEDIA_SAVE_PENDING_RETRY_DELAYS_MS config with default [2000, 10000, 30000]', () => {
+  it('parses MEDIA_SAVE_PENDING_RETRY_DELAYS_MS config with default [2000, 10000, 30000] and aligns max retries with bounded 4+ metric bucket', () => {
     const defaultCfg = parseConfig(baseEnv());
     assert.deepEqual(defaultCfg.MEDIA_SAVE_PENDING_RETRY_DELAYS_MS, [2_000, 10_000, 30_000]);
 
     const customCfg = parseConfig(baseEnv({ MEDIA_SAVE_PENDING_RETRY_DELAYS_MS: '500, 2500, 5000' }));
     assert.deepEqual(customCfg.MEDIA_SAVE_PENDING_RETRY_DELAYS_MS, [500, 2_500, 5_000]);
+
+    const tenDelaysCfg = parseConfig(
+      baseEnv({ MEDIA_SAVE_PENDING_RETRY_DELAYS_MS: '100,200,300,400,500,600,700,800,900,1000' }),
+    );
+    assert.equal(tenDelaysCfg.MEDIA_SAVE_PENDING_RETRY_DELAYS_MS.length, 10);
+
+    assert.throws(() =>
+      parseConfig(baseEnv({ MEDIA_SAVE_PENDING_RETRY_DELAYS_MS: '1,2,3,4,5,6,7,8,9,10,11' })),
+    );
   });
 });

@@ -13,6 +13,7 @@ import type { LibraryFileLocation } from '../services/shelf-asset-store.ts';
 import { parseLocation } from './media-location.ts';
 import type { MediaQueueCoordinationStore } from './media-queue-coordination.ts';
 import {
+  buildSavePendingRetryMatchWhere,
   claimMediaJobWithRunningCap,
   computeBusyRequeueDelayMs,
   computeConcurrencyRequeueDelayMs,
@@ -20,7 +21,9 @@ import {
   defaultMaxBusyQueueWindowMs,
   defaultMaxBusyRequeues,
   defaultMaxServerBusyBudgetMs,
+  matchesExpectedSavePendingRetry,
   type CloudBusyClassification,
+  type ExpectedSavePendingRetryMatch,
 } from './media-queue-policy.ts';
 
 export interface UploadedReferenceRecord {
@@ -78,6 +81,7 @@ export interface ParsedGenerationInput {
   uploadGeneration: number;
   attemptQueuedAtMs?: number;
   savePendingRetryCount: number;
+  savePendingRetryToken?: string;
   isSynthetic: boolean;
   surface?: string;
   cachedUploadedInputs: UploadedReferenceRecord[];
@@ -199,6 +203,7 @@ export function parseMediaGenerationInput(raw: Record<string, unknown>): ParsedG
     uploadGeneration: nonNegInt(raw.__uploadGeneration),
     attemptQueuedAtMs: posNum(raw.__attemptQueuedAtMs),
     savePendingRetryCount: nonNegInt(raw.__savePendingRetryCount),
+    savePendingRetryToken: trimmedStr(raw.__savePendingRetryToken),
     isSynthetic:
       raw.isSynthetic === true
       || raw.is_synthetic === true
@@ -235,12 +240,16 @@ export async function claimOrTakeOverMediaJob(params: {
   claimToken: string;
   runningCap: number;
   staleClaimTimeoutMs: number;
+  expectedSaveRetry?: ExpectedSavePendingRetryMatch;
   canDeferPollWakeup?: boolean;
   now?: Date;
 }): Promise<ClaimMediaJobOutcome> {
   const { db, jobId, workspaceId, name, workerId, claimToken, runningCap, staleClaimTimeoutMs } = params;
   const now = params.now ?? new Date();
   const retrySave = name === 'retry_save_generation';
+  const expectedSaveRetry: ExpectedSavePendingRetryMatch | undefined = retrySave
+    ? (params.expectedSaveRetry ?? { expectedSaveRetryCount: 0 })
+    : undefined;
 
   const queuedClaim = await claimMediaJobWithRunningCap({
     db,
@@ -250,6 +259,7 @@ export async function claimOrTakeOverMediaJob(params: {
     workerId,
     claimToken,
     runningCap,
+    expectedSaveRetry,
     now,
   });
   if (queuedClaim.kind === 'claimed') {
@@ -278,6 +288,9 @@ export async function claimOrTakeOverMediaJob(params: {
   }
 
   if (retrySave && (!candidate.savePending || !candidate.remoteId)) {
+    return { kind: 'skipped' };
+  }
+  if (retrySave && expectedSaveRetry && !matchesExpectedSavePendingRetry(candidate.inputPayload, expectedSaveRetry)) {
     return { kind: 'skipped' };
   }
 
@@ -392,6 +405,7 @@ export async function claimOrTakeOverMediaJob(params: {
           eq(jobs.workspaceId, workspaceId),
           eq(jobs.state, candidate.state),
           candidate.claimToken === null ? isNull(jobs.claimToken) : eq(jobs.claimToken, candidate.claimToken),
+          retrySave && expectedSaveRetry ? buildSavePendingRetryMatchWhere(expectedSaveRetry) : undefined,
         ),
       )
       .returning();

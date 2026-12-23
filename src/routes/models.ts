@@ -22,6 +22,7 @@ const VALID_DEFAULT_MODEL_REGEX = /^(?:opendesign:)?[a-zA-Z0-9][a-zA-Z0-9._/-]{0
 export interface MediaJobSubmissionContext {
   readonly entrySurface?: MediaGenerationEntrySurface;
   readonly hostContext?: HostContext;
+  readonly isSynthetic?: boolean;
 }
 
 export interface MediaJobPort {
@@ -336,6 +337,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
       const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
       const result = await deps.mediaJobs.submitGeneration(auth, body, {
         entrySurface: auth.entry === 'web' ? 'studio' : 'unknown',
+        ...(c.get('isSynthetic') ? { isSynthetic: true } : {}),
       });
       return c.json(result, 202);
     } catch (error) {

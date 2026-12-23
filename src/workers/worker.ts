@@ -395,14 +395,21 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
                   jobId: retryJobId,
                   workspaceId: retryWorkspaceId,
                   saveRetryCount,
+                  saveRetryCycle,
+                  saveRetryToken,
                   delayMs,
-                  claimToken: retryClaimToken,
                 }) => {
                   await queues.enqueueMediaGenerate(
                     'retry_save_generation',
-                    { jobId: retryJobId, workspaceId: retryWorkspaceId, saveRetryCount },
                     {
-                      jobId: `${retryJobId}__auto_save_retry__${retryClaimToken}__${saveRetryCount}`,
+                      jobId: retryJobId,
+                      workspaceId: retryWorkspaceId,
+                      saveRetryCount,
+                      ...(saveRetryCycle !== undefined ? { saveRetryCycle } : {}),
+                      ...(saveRetryToken ? { saveRetryToken } : {}),
+                    },
+                    {
+                      jobId: `${retryJobId}__auto_save_retry__c${saveRetryCycle ?? 1}__${saveRetryCount}`,
                       delay: delayMs,
                     },
                   );

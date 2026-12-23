@@ -383,7 +383,7 @@ export class McpStreamableHttpHandler {
     return state;
   }
 
-  async handle(request: Request, auth: AuthContext): Promise<Response> {
+  async handle(request: Request, auth: AuthContext, options?: { isSynthetic?: boolean }): Promise<Response> {
     const headerRejection = this.validateHeaders(request);
     if (headerRejection) return headerRejection;
 
@@ -413,7 +413,7 @@ export class McpStreamableHttpHandler {
     }
 
     if (parsedBody instanceof Response) return parsedBody;
-    if (method === 'POST') return this.handlePost(request, auth, parsedBody);
+    if (method === 'POST') return this.handlePost(request, auth, parsedBody, options);
     if (method === 'GET') return this.handleGet(request, auth);
     if (method === 'DELETE') return this.handleDelete(request, auth);
 
@@ -448,7 +448,12 @@ export class McpStreamableHttpHandler {
     }
   }
 
-  private async handlePost(request: Request, auth: AuthContext, parsedBody: unknown): Promise<Response> {
+  private async handlePost(
+    request: Request,
+    auth: AuthContext,
+    parsedBody: unknown,
+    options?: { isSynthetic?: boolean },
+  ): Promise<Response> {
     const shelfRevisions = readShelfRevisions(request, auth);
     if (shelfRevisions === null) {
       return jsonRpcErrorResponse(400, -32602, 'Invalid X-Shelf-Revision or X-Shelf-Revisions header');
@@ -518,6 +523,7 @@ export class McpStreamableHttpHandler {
       logger: this.deps.logger,
       templatePresentation,
       onBindSelection,
+      ...(options?.isSynthetic ? { isSynthetic: true } : {}),
       ...(shelfRevisions ? { shelfRevisions } : {}),
     });
 
@@ -700,7 +706,7 @@ export function createMcpHttpRoutes(deps: McpRoutesDeps): Hono<AuthEnv> {
 
   app.all('/mcp', bearerOnly, async (c) => {
     const auth = getAuthContext(c);
-    return handler.handle(c.req.raw, auth);
+    return handler.handle(c.req.raw, auth, { isSynthetic: Boolean(c.get('isSynthetic')) });
   });
 
   return app;
