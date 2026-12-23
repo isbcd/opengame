@@ -437,19 +437,17 @@ export function clampSuperAgentViewerWidth(
   desiredWidth: number,
   totalWidth: number,
   sidebarWidth: number,
+  minCenterWidth = MIN_CENTER_WIDTH,
 ): number {
   const desired = Math.round(desiredWidth);
   if (totalWidth <= 0) {
     return Math.max(MIN_VIEWER_WIDTH, Math.min(960, desired));
   }
   const available = Math.max(0, Math.floor(totalWidth - sidebarWidth - RESIZER_SIZE));
-  if (available <= MIN_CENTER_WIDTH + MIN_VIEWER_WIDTH) {
+  if (available <= minCenterWidth + MIN_VIEWER_WIDTH) {
     return Math.max(240, Math.floor(available * 0.55));
   }
-  const maxViewer = Math.max(
-    MIN_VIEWER_WIDTH,
-    Math.min(Math.floor(available * 0.72), available - MIN_CENTER_WIDTH),
-  );
+  const maxViewer = available - minCenterWidth;
   return Math.max(MIN_VIEWER_WIDTH, Math.min(maxViewer, desired));
 }
 
@@ -1302,7 +1300,9 @@ export function SuperAgentWorkspace({
   useEffect(() => {
     if (!effectiveViewerOpen) {
       setViewerLayout(null);
+      setViewerWidth(null);
     } else if (viewerLayout?.chatId !== viewerChatId) {
+      setViewerWidth(null);
       setViewerLayout({ chatId: viewerChatId, stage: prefersStage });
     }
   }, [effectiveViewerOpen, viewerChatId, viewerLayout, prefersStage]);
@@ -2182,7 +2182,6 @@ export function SuperAgentWorkspace({
 
     const mountOptimisticTvArtifact = (artifact?: Partial<SuperAgentArtifact>) => {
       if (!isTvCanvasArtifact(artifact)) return false;
-      setViewerWidth(prev => prev ?? 720);
       if (artifact?.id && artifact.url) {
         const now = Date.now();
         const previewArtifact: SuperAgentArtifact = {
@@ -2871,7 +2870,6 @@ export function SuperAgentWorkspace({
           handedOffDesignProjectRef.current = projectId;
           setOpenTabIds(prev => (prev.includes(linkedArtifactId) ? prev : [...prev, linkedArtifactId]));
           setActiveTabId(linkedArtifactId);
-          setViewerWidth(prev => prev ?? 720);
           setViewerOpen(true);
           onChatIdChange(linked.id, replace);
           return;
@@ -2927,7 +2925,6 @@ export function SuperAgentWorkspace({
       applyChatSnapshot(conversation, true);
       setOpenTabIds(prev => (prev.includes(artifactId) ? prev : [...prev, artifactId]));
       setActiveTabId(artifactId);
-      setViewerWidth(prev => prev ?? 720);
       setViewerOpen(true);
       setAttachments([{
         id: projectId,
@@ -2940,7 +2937,6 @@ export function SuperAgentWorkspace({
     } catch {
       // Fallback to local split preview when unauthenticated or chat creation is unavailable.
       const now = Date.now();
-      setViewerWidth(prev => prev ?? 720);
       openLocalPreviewArtifact({
         id: `design:${projectId}`,
         kind: 'design-project',
@@ -3011,7 +3007,6 @@ export function SuperAgentWorkspace({
     });
     if (requestedCanvasId) {
       const now = Date.now();
-      setViewerWidth(prev => prev ?? 720);
       openLocalPreviewArtifact({
         id: `tv:${projectId}:${requestedCanvasId}`,
         kind: 'web',
@@ -3059,7 +3054,6 @@ export function SuperAgentWorkspace({
           setOpenTabIds(prev => (prev.includes(expectedArtifactId) ? prev : [...prev, expectedArtifactId]));
           setActiveTabId(expectedArtifactId);
         }
-        setViewerWidth(prev => prev ?? 720);
         setViewerOpen(true);
         onChatIdChange(linked.id, replace);
         return;
@@ -3098,7 +3092,6 @@ export function SuperAgentWorkspace({
       applyChatSnapshot(conversation, true);
       setOpenTabIds(prev => (prev.includes(artifactId) ? prev : [...prev, artifactId]));
       setActiveTabId(artifactId);
-      setViewerWidth(prev => prev ?? 720);
       setViewerOpen(true);
       setAttachments([{
         id: projectId,
@@ -3113,7 +3106,6 @@ export function SuperAgentWorkspace({
       setFailedTvCanvasKey(targetKey);
       if (requestedCanvasId) {
         const now = Date.now();
-        setViewerWidth(prev => prev ?? 720);
         openLocalPreviewArtifact({
           id: `tv:${projectId}:${requestedCanvasId}`,
           kind: 'web',
@@ -4744,12 +4736,13 @@ export function SuperAgentWorkspace({
     return measured > 0 ? measured : 240;
   }, []);
 
-  const effectiveViewerWidth =
-    viewerExpanded || narrow || viewerWidth === null
-      ? null
-      : clampSuperAgentViewerWidth(viewerWidth, containerWidth, getDockedSidebarWidth());
+  const minCenterWidth = isStageViewerActive ? 320 : MIN_CENTER_WIDTH;
+  const sidebarWidth = getDockedSidebarWidth();
+  const maxViewerWidth = clampSuperAgentViewerWidth(Infinity, containerWidth, sidebarWidth, minCenterWidth);
+  const effectiveViewerWidth = viewerExpanded || narrow || (!containerWidth && viewerWidth === null)
+    ? null
+    : clampSuperAgentViewerWidth(viewerWidth ?? maxViewerWidth, containerWidth, sidebarWidth, minCenterWidth);
 
-  const maxViewerWidth = clampSuperAgentViewerWidth(10_000, containerWidth, getDockedSidebarWidth());
   const [activeDesignProjectAccess, setActiveDesignProjectAccess] = useState<ActiveDesignProjectAccess | null>(null);
   const activeViewerArtifact = viewerArtifacts.find(item => item.id === activeTabId);
   const readOnlyDesignProject = useMemo(() => {
@@ -4777,8 +4770,8 @@ export function SuperAgentWorkspace({
     const totalWidth = rootRef.current?.clientWidth ?? 0;
     const dockedSidebar = getDockedSidebarWidth();
     const delta = drag.startX - clientX;
-    setViewerWidth(clampSuperAgentViewerWidth(drag.startWidth + delta, totalWidth, dockedSidebar));
-  }, [getDockedSidebarWidth]);
+    setViewerWidth(clampSuperAgentViewerWidth(drag.startWidth + delta, totalWidth, dockedSidebar, minCenterWidth));
+  }, [getDockedSidebarWidth, minCenterWidth]);
 
   const stopResize = useCallback((pointerId?: number) => {
     const drag = dragStartRef.current;
@@ -5056,7 +5049,7 @@ export function SuperAgentWorkspace({
           aria-label={t('Resize Artifact Viewer')}
           aria-valuemin={MIN_VIEWER_WIDTH}
           aria-valuemax={maxViewerWidth}
-          aria-valuenow={effectiveViewerWidth ?? clampSuperAgentViewerWidth(560, containerWidth, getDockedSidebarWidth())}
+          aria-valuenow={effectiveViewerWidth ?? maxViewerWidth}
           className="om-sa-resizer"
           onPointerDown={event => {
             if (event.button !== 0 || !event.isPrimary) return;
@@ -5092,13 +5085,13 @@ export function SuperAgentWorkspace({
             const totalWidth = rootRef.current?.clientWidth ?? containerWidth;
             const dockedSidebar = getDockedSidebarWidth();
             const current = effectiveViewerWidth
-              ?? Math.round(rootRef.current?.querySelector<HTMLElement>('.om-sa-viewer-slot')?.getBoundingClientRect().width || clampSuperAgentViewerWidth(560, totalWidth, dockedSidebar));
+              ?? Math.round(rootRef.current?.querySelector<HTMLElement>('.om-sa-viewer-slot')?.getBoundingClientRect().width || clampSuperAgentViewerWidth(560, totalWidth, dockedSidebar, minCenterWidth));
             if (event.key === 'ArrowLeft') {
               event.preventDefault();
-              setViewerWidth(clampSuperAgentViewerWidth(current + 24, totalWidth, dockedSidebar));
+              setViewerWidth(clampSuperAgentViewerWidth(current + 24, totalWidth, dockedSidebar, minCenterWidth));
             } else if (event.key === 'ArrowRight') {
               event.preventDefault();
-              setViewerWidth(clampSuperAgentViewerWidth(current - 24, totalWidth, dockedSidebar));
+              setViewerWidth(clampSuperAgentViewerWidth(current - 24, totalWidth, dockedSidebar, minCenterWidth));
             }
           }}
         />
