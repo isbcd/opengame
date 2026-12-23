@@ -154,6 +154,8 @@ export const PlayerControls = memo(function PlayerControls({
   const assetReadinessPhase = usePlayerStore((s) => s.assetReadinessPhase);
   const assetFailed = usePlayerStore((s) => s.assetReadinessFailed);
   const assetRetrying = usePlayerStore((s) => s.assetReadinessRetrying);
+  const assetFailureSuppressed = usePlayerStore((s) => s.assetFailureSuppressed);
+  const assetFailureToastVisible = usePlayerStore((s) => s.assetFailureToastVisible);
   const previewLoadError = usePlayerStore((s) => s.previewLoadError);
   const playbackRate = usePlayerStore((s) => s.playbackRate);
   const audioMuted = usePlayerStore((s) => s.audioMuted);
@@ -177,7 +179,8 @@ export const PlayerControls = memo(function PlayerControls({
   const controlsDisabled = disabled || !timelineReady;
   const isBuffering =
     isPlaying && !previewLoadError && (mediaBuffering || assetReadinessPhase === "loading");
-  const showFailedPill = !previewLoadError && assetFailed.length > 0;
+  const showFailedPill =
+    !previewLoadError && !assetFailureSuppressed && !assetFailureToastVisible && assetFailed.length > 0;
   const failedTooltip = showFailedPill
     ? assetFailed.map((item) => item.label).join(", ")
     : "";
