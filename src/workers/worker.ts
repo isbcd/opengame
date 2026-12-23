@@ -427,8 +427,8 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
           const validated = validateBlobGcPayload(name, job.data);
           return processBlobGcJob(
             {
-              db,
-              storage,
+              db, storage,
+              mediaGenerate: queues.mediaGenerate,
               logger: logger.child({ queue: QUEUE_NAMES.blobGc, bullJobId: job.id, jobName: name }),
             },
             name,

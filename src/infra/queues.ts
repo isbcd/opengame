@@ -507,6 +507,10 @@ export class QueueService {
 
   async scheduleBlobGcRepeatable(graceSeconds: number = DEFAULT_BLOB_GC_GRACE_SECONDS): Promise<void> {
     await this.blobGc.upsertJobScheduler(
+      'reconcile-media-queue', { every: 60_000 },
+      { name: 'reconcile_media_queue', data: validateBlobGcPayload('reconcile_media_queue', {}), opts: { attempts: 1 } },
+    );
+    await this.blobGc.upsertJobScheduler(
       'text-revision-checkpoints', { every: 5_000 },
       { name: 'create_text_checkpoints', data: validateBlobGcPayload('create_text_checkpoints', {}) },
     );

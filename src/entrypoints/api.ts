@@ -1079,7 +1079,7 @@ function splitCloudModelIdentity(rawModel: string): { modelProvider: string; mod
   };
 }
 
-function createCloudMediaJobsPort(deps: {
+export function createCloudMediaJobsPort(deps: {
   consoleUrl: string;
   db: Database;
   gateway: PlatformModelGateway;
