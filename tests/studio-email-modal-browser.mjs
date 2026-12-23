@@ -17,11 +17,31 @@ const { outputFiles } = await build({
     resolveDir: process.cwd(), loader: 'tsx',
     contents: `
       import { createRoot } from 'react-dom/client';
+      import { autoChange, autoClick, autoSubmit } from '@powerformer/tracert/plugins';
       import { EntitlementPromoModal } from './studio/src/motion/EntitlementPromoModal';
       import { startAccountLogin } from './studio/src/motion/accountLogin';
       import { subscribeEntitlementModal } from './studio/src/motion/entitlementModalBus';
       import { getHostedAccountState } from './studio/src/motion/AccountSettings';
       import { setCachedCloudDisklessMode } from './studio/src/utils/cloudRuntime';
+      // Exercise the installed DOM plugins without sending any events to a collector.
+      let captures = 0;
+      const sink = {
+        getSpmA: () => '1', getPageContext: () => ({}), recordClickSpm() {},
+        capture() { captures++; return { status: 'accepted' }; },
+      };
+      for (const plugin of [autoClick(), autoSubmit(), autoChange()]) plugin.setup(sink);
+      const probe = document.createElement('form');
+      const field = document.createElement('input');
+      probe.addEventListener('submit', event => event.preventDefault());
+      probe.append(field);
+      document.body.append(probe);
+      field.click();
+      field.dispatchEvent(new Event('change', { bubbles: true }));
+      probe.requestSubmit();
+      probe.remove();
+      if (captures !== 3) throw Error('Capture probe not active');
+      sink.capture = () => { throw Error('Unexpected login capture'); };
+
       setCachedCloudDisklessMode(true);
       const root = createRoot(document.querySelector('main'));
       subscribeEntitlementModal(request => root.render(<EntitlementPromoModal {...request} open
@@ -182,7 +202,7 @@ async function run(browser, scenario, mobile) {
       const password = page.locator('input[type=password]');
       const address = page.locator('input[type=email]');
       await address.fill(email);
-      const protectedDialog = page.locator('dialog[data-tracert-ignore][data-clarity-mask="true"][data-sentry-block][data-sentry-mask]');
+      const protectedDialog = page.locator('dialog[data-studio-auth-private][data-tracert-ignore][data-clarity-mask="true"][data-sentry-block][data-sentry-mask]');
       assert.equal(await protectedDialog.locator('input[type=email]').count(), 1);
       await page.waitForFunction(() => !document.querySelector('button[type=submit]').disabled);
       await address.press('Enter');
