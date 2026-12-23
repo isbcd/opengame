@@ -1,4 +1,5 @@
-import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import { captureChatResponseScope } from '../utils/chatResponseScope';
+import { subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { ScenarioDefinition, ScenarioStepDefinition } from '../../../shared/scenarios';
@@ -868,9 +869,9 @@ export function ScenarioStudioView({
         return;
       }
       if (onRunInSuperAgent) {
-        const storageEpoch = getPrivateStorageEpoch();
+        const scope = captureChatResponseScope(submission);
         const started = await onRunInSuperAgent(latest.current.idea, submission);
-        if (started && isCurrentPrivateStorageEpoch(storageEpoch)) {
+        if (started && scope.current()) {
           reportAdsClick('ads_workbench', 'create_asset', { sceneId: scenario.id });
           const task: AgentTask = { chatId: started.chatId, runId: started.runId, state: 'running' };
           if (!runIdRef.current || !task.runId || runIdRef.current === task.runId) {

@@ -7,6 +7,7 @@
  * packages, and WeChat local-service actions (gateway/wechat-minigame.ts).
  */
 import { captureChatSubmission } from '../../motion/chatOwner';
+import { AcceptedChatOutsideScope } from '../../utils/chatResponseScope';
 import { chatConflict } from '../../utils/chatConflict';
 import { useSyncExternalStore } from 'react';
 import type { AccountSummary } from '../../../../shared/provider-directory';
@@ -880,9 +881,9 @@ export const gamePublishActions = {
         }
       } catch (error) {
         if (!isCurrent()) return;
+        if (error instanceof AcceptedChatOutsideScope) return update(artifactId, { package: undefined, status: WAITING });
         const conflict = chatConflict(error, say);
-        if (conflict) fallbackPatch.package = { ...fallbackPatch.package, state: 'failed', error: conflict };
-        update(artifactId, fallbackPatch);
+        update(artifactId, conflict ? { ...fallbackPatch, package: { ...fallbackPatch.package, state: 'failed', error: conflict } } : fallbackPatch);
       }
     };
 
@@ -1592,7 +1593,7 @@ export const gamePublishActions = {
         portStatusKey: undefined,
         portStatusVars: undefined,
         actionError: conflict,
-        portFailure: conflict ? undefined : diagnoseWechatPortFailure(sessions.get(artifactId)?.wechat?.status, {
+        portFailure: conflict || error instanceof AcceptedChatOutsideScope ? undefined : diagnoseWechatPortFailure(sessions.get(artifactId)?.wechat?.status, {
           errorMessage: error instanceof Error ? error.message : String(error),
         }),
       });

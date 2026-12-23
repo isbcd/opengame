@@ -2,7 +2,10 @@ import type { ChatSend, ChatQueueEdit, NewChat } from './chatSend';
 import type { ChatSubmission } from '../../../shared/chat-submission';
 import { useGameSubmission } from '../motion/game/useGameSubmission';
 import { captureChatSubmission } from '../motion/chatOwner';
+import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
 import { chatConflict } from '../utils/chatConflict';
+import { artifactKindFromContentType } from './artifactContentType';
+import { SessionActionsInViewer } from '../contexts/SessionActions';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
@@ -334,16 +337,6 @@ export function resolveInternalArtifactRoute(
     return Boolean(itemPath && itemPath === normalizedTargetPath);
   });
   return directMatch ? { kind: 'artifact', artifactId: directMatch.id } : null;
-}
-
-function artifactKindFromContentType(contentType: string | null): 'asset-3d' | 'asset-audio' | 'asset-video' | 'asset-image' | null {
-  if (!contentType) return null;
-  const mime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
-  if (mime === 'model/gltf-binary' || mime === 'model/gltf+json') return 'asset-3d';
-  if (mime.startsWith('audio/')) return 'asset-audio';
-  if (mime.startsWith('video/')) return 'asset-video';
-  if (mime.startsWith('image/')) return 'asset-image';
-  return null;
 }
 
 function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentIntent | undefined {
@@ -1949,7 +1942,7 @@ export function SuperAgentWorkspace({
           if (composerScopeRef.current.key === createScopeKey) setViewerOpen(true);
           return res.conversation;
         } catch (error) {
-          if ((error as { status?: number })?.status === 409) throw error;
+          if (error instanceof AcceptedChatOutsideScope || (error as { status?: number })?.status === 409) throw error;
         }
       }
       return activeChat;
@@ -2217,6 +2210,10 @@ export function SuperAgentWorkspace({
       if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
       return true;
     } catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) {
+        if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
+        return true;
+      }
       if ((!scopeStillOwned() || meta?.keepDraftAttachments) && (error as { current?: unknown })?.current) {
         restoreRejectedText(route, error, submission, text);
         return !scopeStillOwned();
@@ -2280,6 +2277,7 @@ export function SuperAgentWorkspace({
       }
       applyChatSnapshot(result.conversation, false);
     } catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) return;
       if (!showConflict(error)) showToast(error instanceof Error ? error.message : t('Approval failed'));
     } finally {
       endSending();
@@ -2308,6 +2306,7 @@ export function SuperAgentWorkspace({
       showToast(t('Queued message updated'), 'info', 'feedback');
       return true;
     } catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) return true;
       if (!showConflict(error, submission, patch.text)) showToast(error instanceof Error ? error.message : t('Could not update queued message'));
       return false;
     } finally {
@@ -2335,6 +2334,7 @@ export function SuperAgentWorkspace({
       const res = await sendSuperAgentQueuedMessageNow(activeChat.id, queueId, captureChatSubmission());
       applyChatSnapshot(res.conversation, false);
     } catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) return;
       if (!showConflict(error)) showToast(error instanceof Error ? error.message : t('Could not send queued message'));
     } finally {
       endSending();
@@ -3410,6 +3410,7 @@ export function SuperAgentWorkspace({
         if (!overrides) showToast(t('Remix - edit in the left input box'), 'info', 'feedback');
         return copy;
       } catch (error) {
+        if (error instanceof AcceptedChatOutsideScope) return null;
         if (firstPrompt && (error as { current?: unknown })?.current) restoreRejectedText(route, error, submission, firstPrompt, undefined, feedback);
         else if (!showConflict(error, submission, undefined, feedback)) showToast(error instanceof Error ? error.message : t('Could not remix template'), 'error', 'feedback');
         return null;
@@ -3773,6 +3774,7 @@ export function SuperAgentWorkspace({
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
         }
       } catch (error) {
+        if (error instanceof AcceptedChatOutsideScope) return;
         const rejectedCopy = (error as { current?: unknown })?.current && handoffAttachments.some(item => item.kind === 'game-project');
         if (!scopeStillOwned() || rejectedCopy) return restoreRejectedText(route, error, payload.submission, payload.prompt);
         const conflict = showConflict(error, payload.submission, payload.prompt);
@@ -4072,7 +4074,10 @@ export function SuperAgentWorkspace({
     </SectionErrorBoundary>
   );
 
+  // Stacked previews sit below the conversation. Keep account controls on the top row.
+  const actionsInViewer = viewerOpen && (viewerExpanded || !narrow);
   return (
+    <SessionActionsInViewer.Provider value={actionsInViewer}>
     <div
       ref={rootRef}
       className="om-super-agent"
@@ -4516,5 +4521,6 @@ export function SuperAgentWorkspace({
         </Dialog.Portal>
       </Dialog.Root>
     </div>
+    </SessionActionsInViewer.Provider>
   );
 }

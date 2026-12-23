@@ -38,6 +38,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
 import { chatConflict } from '../utils/chatConflict';
 import type { ChatSubmission } from '../../../shared/chat-submission';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
@@ -642,6 +643,7 @@ export function ScenarioWorkspace({
         chrome?.openInSuperAgent?.({ ...payload, submission });
         return null;
       } catch (error) {
+        if (error instanceof AcceptedChatOutsideScope) return null;
         toast.showToast(chatConflict(error, t) ?? (error instanceof Error && error.message ? t(error.message) : t('Could not start Super Agent')), 'error', 'feedback');
         return null;
       }

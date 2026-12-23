@@ -1484,7 +1484,7 @@ it('retains original option sources and only replaces a manually edited field on
   const edit = () => act(() => container!.querySelector<HTMLButtonElement>('.om-sa-queue-row [aria-label="Edit"]')!.click());
   edit();
   await clickSend();
-  expect(update).toHaveBeenLastCalledWith('q', expect.objectContaining({ contextTags: saved }), undefined);
+  expect(update).toHaveBeenLastCalledWith('q', expect.objectContaining({ contextTags: saved }));
   edit();
   act(() => container!.querySelector<HTMLButtonElement>('.om-sa-mode-param-trigger')!.click());
   const duration = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill')).find(button => button.textContent === '30s');
@@ -1492,5 +1492,5 @@ it('retains original option sources and only replaces a manually edited field on
   await clickSend();
   expect(update).toHaveBeenLastCalledWith('q', expect.objectContaining({ contextTags: [
     saved[0], saved[2], expect.objectContaining({ optionKey: 'motionDuration', source: 'explicit', label: '30s' }),
-  ] }), undefined);
+  ] }));
 });

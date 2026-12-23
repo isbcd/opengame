@@ -1,3 +1,5 @@
+import { resourceSearchHaystack, isResearchReportTemplate, isResearchBoardTemplate, isResearchDeckTemplate, isResearchTemplate } from './researchTemplates';
+import { stageFilterBar } from '../utils/stageFilterBar';
 import { ResourceShowcaseThumb } from './ResourceShowcaseThumb';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { embeddedEditors } from '../gameHostBoundary/editor';
@@ -448,27 +450,6 @@ const VIZ_SKILL_IDS = new Set([
   'data-report',
   'algorithmic-art',
 ]);
-
-function resourceSearchHaystack(item: SuperAgentResourceAttachment): string {
-  return [item.id, item.title, item.subtitle, ...(item.tags ?? [])].filter(Boolean).join(' ');
-}
-
-function isResearchReportTemplate(item: SuperAgentResourceAttachment): boolean {
-  return item.scenario === 'document';
-}
-
-function isResearchBoardTemplate(item: SuperAgentResourceAttachment): boolean {
-  return item.scenario === 'live-artifact' || /decision|matrix|orbit-|pm-spec|visualizer|codex|brief/i.test(item.id);
-}
-
-function isResearchDeckTemplate(item: SuperAgentResourceAttachment): boolean {
-  return item.scenario === 'deck'
-    && /report|graph|blueprint|swiss|editorial|academic|pitch|weekly|research/i.test(resourceSearchHaystack(item));
-}
-
-function isResearchTemplate(item: SuperAgentResourceAttachment): boolean {
-  return isResearchReportTemplate(item) || isResearchBoardTemplate(item) || isResearchDeckTemplate(item);
-}
 
 function researchFormatToFilter(format: ResearchDeliverableFormat): string {
   if (format === 'decision-room') return 'boards';
@@ -2495,7 +2476,7 @@ export function ModeResourceShowcase({
         {mode.id === 'game' && (
           <div ref={showcaseBarSentinelRef} className="om-sa-showcase-bar-sentinel" aria-hidden="true" />
         )}
-        <div className="om-sa-showcase-bar" data-stuck={mode.id === 'game' && showcaseBarStuck ? 'true' : undefined}>
+        <div ref={mode.id === 'game' ? stageFilterBar : undefined} className="om-sa-showcase-bar" data-stuck={mode.id === 'game' && showcaseBarStuck ? 'true' : undefined}>
           {(() => {
             const tablistClass = mode.id === 'game' ? 'om-sa-showcase-tabs om-game-category-tabs' : 'om-sa-showcase-tabs';
             const tabButtons = filters.map(({ id, label, count = workspaceCounts[id] }) => (

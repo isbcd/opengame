@@ -1,3 +1,4 @@
+import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
 import type { NewChat } from './chatSend';
 import { chatHeaders, type ChatSubmission } from '../../../shared/chat-submission';
 import type { BrowserScreenshotResult } from '../../../shared/browser';
@@ -199,6 +200,7 @@ export function prefetchSuperAgentWorkspace(): void {
 
 async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal?: AbortSignal, submission?: ChatSubmission): Promise<T> {
   const owner = synchronizeCacheOwner();
+  const scope = submission && owner !== 'local' ? captureChatResponseScope(submission) : undefined;
   const headers = submission ? await chatHeaders(submission) : {};
   const response = await gameFetch(`${SUPER_AGENT_API}${path}`, {
     method,
@@ -206,7 +208,10 @@ async function saRequest<T>(path: string, method = 'GET', body?: unknown, signal
     ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }),
   });
   const text = await response.text();
-  if (owner !== superAgentCacheOwner() && response.status !== 409) throw new DOMException('The active workspace changed.', 'AbortError');
+  if (owner !== superAgentCacheOwner() && response.status !== 409) {
+    if (!submission || !response.ok) throw new DOMException('The active workspace changed.', 'AbortError');
+    if (!getCachedCloudDisklessMode() || !scope?.hydrated()) throw new AcceptedChatOutsideScope();
+  }
   let data: any = {};
   try {
     data = text ? JSON.parse(text) : {};
