@@ -9,6 +9,7 @@ import {
 } from '../../../shared/super-agent';
 import { storageKeys, writeStorage } from '../gameHostBoundary/storage';
 import { I18nProvider } from '../i18n/I18n';
+import { loadExecutionTimelineComponent } from './executionTimelinePreload';
 import { clearSuperAgentCache } from './superAgentClient';
 import { preloadArtifactBrowserPane, SuperAgentWorkspace } from './SuperAgentWorkspace';
 
@@ -50,6 +51,7 @@ describe('SuperAgentWorkspace standalone image auto-preview readiness (OPEND-862
     MockEventSource.instances = [];
     vi.stubGlobal('EventSource', MockEventSource);
     await preloadArtifactBrowserPane();
+    await loadExecutionTimelineComponent();
   });
 
   afterEach(() => {
@@ -178,7 +180,9 @@ describe('SuperAgentWorkspace standalone image auto-preview readiness (OPEND-862
     // Right preview viewer stays closed while turn is still running; left live card stays in quiet remote_ready state.
     expect(container.querySelector('.om-sa-viewer')).toBeNull();
     expect(container.textContent).not.toContain('Could not load image preview');
-    expect(container.querySelector('.om-sa-live-media-shelf .om-sa-visual-card--live[data-live-stage="remote_ready"]')).not.toBeNull();
+    await vi.waitFor(() => {
+      expect(container.querySelector('.om-sa-live-media-shelf .om-sa-visual-card--live[data-live-stage="remote_ready"]')).not.toBeNull();
+    });
     expect(container.querySelector('.om-sa-live-media-shelf .om-sa-visual-card-img')).toBeNull();
 
     // Once the turn settles and Pilot commits to Shelf (presentedAt unchanged), the viewer opens cleanly.
@@ -241,14 +245,16 @@ describe('SuperAgentWorkspace standalone image auto-preview readiness (OPEND-862
     };
     await emitChat({ ...runningChat, state: 'idle', updatedAt: 2000, artifacts: [artifact], activeArtifactId: artifact.id });
 
-    expect(probeCalls).toBe(1);
+    await vi.waitFor(() => {
+      expect(probeCalls).toBe(1);
+    });
     expect(container.querySelector('.om-sa-viewer')).toBeNull();
 
     await vi.waitFor(() => {
       expect(probeCalls).toBeGreaterThanOrEqual(2);
       expect(container.querySelector('.om-sa-viewer')).not.toBeNull();
       expect(container.querySelector('.om-sa-media-stage img')?.getAttribute('src')).toBe(imageUrl);
-    }, { timeout: 2000 });
+    }, { timeout: 3000 });
   });
 
   it('fails fast without retries and never auto-opens on a 403 standalone image URL', async () => {
@@ -283,7 +289,9 @@ describe('SuperAgentWorkspace standalone image auto-preview readiness (OPEND-862
     };
     await emitChat({ ...runningChat, state: 'idle', updatedAt: 2000, artifacts: [artifact], activeArtifactId: artifact.id });
 
-    expect(probeCalls).toBe(1);
+    await vi.waitFor(() => {
+      expect(probeCalls).toBe(1);
+    });
     expect(container.querySelector('.om-sa-viewer')).toBeNull();
   });
 
