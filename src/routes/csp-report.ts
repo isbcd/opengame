@@ -6,6 +6,8 @@ import { resolveTrustedClientIp, type WindowedRateLimiter } from '../infra/reque
 
 export const STUDIO_CSP_REPORT_PATH = '/api/security/csp-report';
 
+export type CspReportEnv = { Variables: { expectedCspReportOnly?: boolean } };
+
 const MAX_BATCH = 20;
 const DIRECTIVES = new Set([
   'default-src', 'script-src', 'script-src-elem', 'script-src-attr', 'style-src', 'style-src-elem',
@@ -53,7 +55,7 @@ export function cspReportRoutes(options: {
   trustProxyHops: number;
   appOrigin: string;
 }) {
-  const router = new Hono();
+  const router = new Hono<CspReportEnv>();
   const limitReport = bodyLimit({
     maxSize: 32 * 1024,
     onError: (c) => {
@@ -108,7 +110,9 @@ export function cspReportRoutes(options: {
     }
 
     // Keep malformed requests on the normal budget. Process real violations first in mixed batches.
-    if (!expected || violations.length) {
+    if (expected > 0 && expected === reports.length) {
+      c.set('expectedCspReportOnly', true);
+    } else {
       if (!await options.limiter.allow('csp-report-requests', ip, { perKeyLimit: 120, globalLimit: 6000 })) return c.body(null, 429);
       if (invalidBatch) return c.body(null, 400);
       for (const violation of violations) {

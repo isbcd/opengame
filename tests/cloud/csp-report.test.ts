@@ -57,7 +57,7 @@ describe('Studio CSP reports', () => {
     assert.equal((await report({ 'csp-report': { huge: 'x'.repeat(40_000) } })).status, 413);
     for (let i = 0; i < 3; i++) assert.equal((await report(Array(20).fill(entry), 'application/reports+json')).status, 204);
     assert.equal((await report([entry], 'application/reports+json')).status, 429);
-    assert.equal(entries.length, 61);
+    assert.equal(entries.filter(entry => entry.msg === 'Studio CSP violation').length, 60);
   });
 });
 
@@ -188,9 +188,43 @@ it('keeps expected script reports out of both real violation budgets', async () 
   } };
   for (let i = 0; i < 120; i++) assert.equal((await report(expected)).status, 204);
   assert.equal((await report(expected)).status, 429);
-  assert.deepEqual(entries, []);
+  assert.equal(entries.length, 0);
   assert.equal((await report({ 'csp-report': {
     'effective-directive': 'script-src', 'blocked-uri': 'https://other.example.test',
   } })).status, 204);
   assert.equal(entries.length, 1);
+  const mixed = [
+    { type: 'csp-violation', body: { effectiveDirective: 'script-src', blockedURL: 'https://static.cloudflareinsights.com' } },
+    { type: 'csp-violation', body: { effectiveDirective: 'img-src', blockedURL: 'inline' } },
+  ];
+  assert.equal((await report(mixed, 'application/reports+json')).status, 429);
+  assert.equal(entries[1]?.directive, 'img-src');
+});
+
+it('counts only exact expected origins and directives, with a separate global cap', async () => {
+  const calls: string[] = [];
+  const limiter = new WindowedRateLimiter({ rateLimiter: {
+    async consume(key, limit) {
+      calls.push(key);
+      if (key === 'csp-report-cloudflare:global') {
+        assert.equal(limit, 6000);
+        return { allowed: false };
+      }
+      return { allowed: true };
+    },
+  } });
+  const { report, entries } = fixture(limiter);
+  const origin = 'https://static.cloudflareinsights.com';
+  const entry = (effectiveDirective: string, blockedURL: string) =>
+    ({ type: 'csp-violation', body: { effectiveDirective, blockedURL } });
+  assert.equal((await report([entry('script-src', origin)], 'application/reports+json')).status, 429);
+  assert.deepEqual(calls.map(key => key.split(':')[0]), ['csp-report-cloudflare', 'csp-report-cloudflare']);
+  const real = [
+    entry('script-src-elem', origin), entry('connect-src', origin), entry('script-src', origin + '.example.test'),
+    entry('script-src', origin + ':8443'), entry('script-src', 'http://static.cloudflareinsights.com'),
+    entry('script-src', 'https://private@static.cloudflareinsights.com'),
+  ];
+  assert.equal((await report(real, 'application/reports+json')).status, 204);
+  assert.equal(entries.length, real.length);
+  assert.doesNotMatch(JSON.stringify(entries), /private/);
 });
