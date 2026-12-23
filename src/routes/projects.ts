@@ -105,6 +105,16 @@ function handleError(c: Context, error: unknown): Response {
   );
 }
 
+export const PROJECTS_PATH = '/motion-api/projects';
+
+function parseProjectType(value: unknown) {
+  if (value == null) return undefined;
+  if (value === 'natural_language' || value === 'template' || value === 'reference_video' || value === 'legacy') {
+    return value;
+  }
+  throw new CloudError('INVALID_ARGUMENT', 'Unsupported projectType.', { status: 400, applied: false });
+}
+
 const READ_REQ = { scope: 'projects:read' } as const;
 const WRITE_REQ = { scope: 'projects:write', minRole: 'editor' } as const;
 
@@ -116,7 +126,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
   // Avoid HTTP disk caching and conditional 304 revalidation for private workspace JSON:
   // behind CDN compression/ETag weakening, a desynced browser cache entry (e.g. Firefox)
   // can trap reloads in repeated 304/empty-body responses.
-  app.get('/motion-api/projects', async (c) => {
+  app.get(PROJECTS_PATH, async (c) => {
     const auth = await requireAuth(c, deps, READ_REQ);
     c.header('Cache-Control', 'private, no-store');
     c.header('Vary', 'Cookie, Authorization');
@@ -124,7 +134,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
   });
 
   // POST /motion-api/projects — Create a new project in the workspace.
-  app.post('/motion-api/projects', async (c) => {
+  app.post(PROJECTS_PATH, async (c) => {
     const auth = await requireAuth(c, deps, WRITE_REQ);
     const body = (await c.req.json().catch(() => ({}))) as {
       title?: string;
@@ -142,17 +152,6 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
       sourceWorkId?: string;
     };
 
-    const projectType = body.projectType ?? undefined;
-    if (
-      projectType !== undefined &&
-      projectType !== 'natural_language' &&
-      projectType !== 'template' &&
-      projectType !== 'reference_video' &&
-      projectType !== 'legacy'
-    ) {
-      throw new CloudError('INVALID_ARGUMENT', 'Unsupported projectType.', { status: 400, applied: false });
-    }
-
     const result = await createOrCloneProject(
       {
         workspace: deps.workspace,
@@ -165,7 +164,7 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
         title: body.title,
         templateId: body.templateId,
         locale: body.locale,
-        projectType,
+        projectType: parseProjectType(body.projectType),
         requirements: body.requirements,
         namingLanguage: body.namingLanguage,
         sessionId: body.sessionId,

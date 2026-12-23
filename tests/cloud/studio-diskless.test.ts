@@ -1,4 +1,6 @@
+import { registerProjectCreationCases, type StudioTestOptions } from './studio-project-creation-cases.ts';
 import assert from 'node:assert/strict';
+import { registerStudioSaveCases } from './studio-save-cases.ts';
 import { McpToolDispatcher } from '../../src/mcp/tool-dispatcher.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { parseHTMLContent } from '@hyperframes/core/compiler';
@@ -564,13 +566,7 @@ class MockStorage implements StoragePort {
   async ensureBucketAndCors(): Promise<void> {}
 }
 
-function createStudioTestEnv(options?: {
-  catalog?: Parameters<typeof createProjectsRouter>[0]['catalog'];
-  renderProgressKeepaliveMs?: number;
-  programmatic?: boolean;
-  fontCatalog?: Parameters<typeof createDisklessStudioApp>[0]['fontCatalog'];
-  cloudTracking?: Parameters<typeof createDisklessStudioApp>[0]['cloudTracking'];
-}) {
+export function createStudioTestEnv(options?: StudioTestOptions) {
   const pgClient = new StudioTestPgClient();
   const db = drizzle({ client: pgClient as never, schema }) as unknown as Database;
   const storage = new MockStorage();
@@ -694,9 +690,7 @@ function createStudioTestEnv(options?: {
   };
 }
 
-// ---------------------------------------------------------------------------
 // Tests
-// ---------------------------------------------------------------------------
 
 describe('Zero Local ProjectDir Disk Writes Guard', () => {
   it('verifies no service or studio file writes to local filesystem or references HYPERFRAMES_HISTORY_ROOT', async () => {
@@ -963,89 +957,7 @@ describe('Pure In-Memory Hyperframes Engines (Bundle, Lint, Info, Timeline)', ()
 });
 
 describe('Diskless Studio HTTP Routes (ETag, HEAD direct, 302 headers, DOM & GSAP mutations, Render, Media)', () => {
-  it('rejects unsupported project types before creating a project', async () => {
-    const env = createStudioTestEnv();
-    for (const projectType of ['motion', '', 1, ['template'], {}]) {
-      const response = await env.projectsApp.request('/motion-api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projectType }),
-      });
-      assert.equal(response.status, 400);
-      const body = await response.json() as { code: string; applied: boolean; error: string };
-      assert.equal(body.code, 'INVALID_ARGUMENT');
-      assert.equal(body.applied, false);
-      assert.match(body.error, /projectType/);
-    }
-    assert.equal((await env.workspace.getCatalog(env.auth)).projects.length, 0);
-  });
-
-  it('preserves explicit project types and the default when omitted', async () => {
-    for (const projectType of ['natural_language', 'reference_video', 'legacy', undefined]) {
-      const env = createStudioTestEnv();
-      const response = await env.projectsApp.request('/motion-api/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ projectType }),
-      });
-      assert.equal(response.status, 201);
-      const { projectId } = await response.json() as { projectId: string };
-      const project = await env.workspace.getProject(env.auth, projectId);
-      assert.equal(project.projectType, projectType ?? 'natural_language');
-    }
-  });
-
-  it('defaults a null project type to natural_language', async () => {
-    const env = createStudioTestEnv();
-    const response = await env.projectsApp.request('/motion-api/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectType: null }),
-    });
-    assert.equal(response.status, 201);
-    const { projectId } = await response.json() as { projectId: string };
-    const project = await env.workspace.getProject(env.auth, projectId);
-    assert.equal(project.projectType, 'natural_language');
-  });
-
-  it('clones the requested template with a null project type', async () => {
-    const env = createStudioTestEnv({
-      catalog: {
-        async cloneTemplateToProject(auth, { templateId }) {
-          const project = await env.workspace.createProject(auth, { templateId });
-          return {
-            ...project,
-            replayed: undefined,
-            titleKey: null,
-            templateId,
-            projectType: 'template',
-            fileCount: 0,
-            files: [],
-          };
-        },
-      },
-    });
-    const response = await env.projectsApp.request('/motion-api/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectType: null, templateId: 'sample-template' }),
-    });
-    assert.equal(response.status, 201);
-    const { project } = await response.json() as { project: { templateId: string; projectType: string } };
-    assert.equal(project.templateId, 'sample-template');
-    assert.equal(project.projectType, 'template');
-  });
-
-  it('keeps the templateId requirement for template projects', async () => {
-    const env = createStudioTestEnv();
-    const response = await env.projectsApp.request('/motion-api/projects', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ projectType: 'template' }),
-    });
-    assert.equal(response.status, 400);
-    assert.match((await response.json() as { error: string }).error, /templateId/);
-  });
+  registerProjectCreationCases(createStudioTestEnv);
 
   it('acknowledges the project event stream after its subscriptions are ready', async () => {
     const env = createStudioTestEnv();
@@ -1362,6 +1274,7 @@ describe('Diskless Studio HTTP Routes (ETag, HEAD direct, 302 headers, DOM & GSA
     assert.equal(loads.mock.callCount(), 2);
   });
 
+  registerStudioSaveCases(createStudioTestEnv);
   it('accepts ordered web edits even without patch storage and keeps semantic execution behind programmatic entry points', async t => {
     const env = createStudioTestEnv();
     const {projectId} = await env.workspace.createProject(env.auth);
