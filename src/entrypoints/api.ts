@@ -37,7 +37,7 @@ import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
 import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
-import { signupGrantImageModel, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
+import { signupGrantImageModel, signupGrantUpgradeUrl, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
@@ -386,7 +386,7 @@ import {
 import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
-import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioDocumentPolicies, hostedPopupOrigin } from './studio-document-headers.ts';
+import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioDocumentPolicies, hostedPopupMeta, hostedPopupOrigin } from './studio-document-headers.ts';
 import { missingStudioBuildAssetResponse } from './studio-build-assets.ts';
 export { buildStudioDocumentSecurityHeaders };
 import {
@@ -1362,7 +1362,7 @@ function createCloudMediaJobsPort(deps: {
         if (auth.entry === 'mcp' && billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
           && (state === 'exhausted' || state === 'expired')) {
           throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
-            status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
+            status: 403, applied: false, details: { upgradeUrl: signupGrantUpgradeUrl(deps.consoleUrl) },
           });
         }
       }
@@ -2944,7 +2944,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       await workUsableMilestones
         .recordWorkCreated({
           workId: event.workId,
-          workType: event.workType,
+          workType: event.workType, workSubCategory: event.workSubCategory ?? null,
           studio: event.studio,
           authorAccountId: actor.accountId,
           workspaceId: actor.externalWorkspaceId,
@@ -2982,7 +2982,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const milestone = await workUsableMilestones
         .recordUsableReached({
           workId: event.workId,
-          workType: event.workType,
+          workType: event.workType, workSubCategory: event.workSubCategory ?? null,
           dedupKey: event.dedupKey,
           verification: event.verification,
           hasManualEdit: event.hasManualEdit,
@@ -3174,7 +3174,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
             turnId: event.turnId,
             chatId: event.chatId,
             workId: event.workId ?? null,
-            workType: event.workType,
+            workType: event.workType, ...(event.workSubCategory ? { workSubCategory: event.workSubCategory } : {}),
             studio: event.studio,
             turnIndex: event.turnIndex,
             occurredAt: now.toISOString(),
@@ -5916,9 +5916,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const { cookies: browserCookies, hasSession: hasValidBrowserSession, cloudAuthState } = page;
       const embeddedAuth = Boolean(embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity);
       const popupOrigin = notFoundRoute || previewHostRequests.has(c.req.raw) ? null : hostedPopupOrigin(config, publicOrigin, requestUrl);
-      const popupMeta = popupOrigin && config.OIDC_ISSUER
-        ? ` data-hosted-popup-origin="${popupOrigin}" data-hosted-popup-issuer="${new URL(config.OIDC_ISSUER).origin}"` : '';
-      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuth ? '1' : '0'}"${popupMeta}${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
+      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuth ? '1' : '0'}"${hostedPopupMeta(config, popupOrigin)}${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.
       const projectId = editorProjectIdFromPath(pathname) ?? requestUrl.searchParams.get('project');
