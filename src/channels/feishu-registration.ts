@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { format } from 'node:url';
 import {
   normalizeChannelConfig,
   type ChannelAccessPolicy,
@@ -26,8 +27,8 @@ import {
  * Never accept arbitrary registration hosts or client-supplied device codes.
  */
 export const FEISHU_REGISTRATION_ENDPOINTS: Readonly<Record<FeishuRegistrationDomain, string>> = {
-  feishu: 'https://accounts.feishu.cn/oauth/v1/app/registration',
-  lark: 'https://accounts.larksuite.com/oauth/v1/app/registration',
+  feishu: format({ protocol: 'https:', hostname: 'accounts.feishu.cn', pathname: '/oauth/v1/app/registration' }),
+  lark: format({ protocol: 'https:', hostname: 'accounts.larksuite.com', pathname: '/oauth/v1/app/registration' }),
 };
 
 const ALLOWED_VERIFICATION_HOSTS = new Set<string>([

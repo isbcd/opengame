@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { format } from 'node:url';
 import { Hono } from 'hono';
 import {
   buildDiscordBotInviteUrl,
@@ -260,7 +261,12 @@ test('Feishu/Lark 1-click registration enforces hardcoded hosts, hides device_co
         return Response.json({
           device_code: 'server-only-device-code-secret',
           user_code: 'ABCD-1234',
-          verification_uri_complete: 'https://open.feishu.cn/page/launcher?user_code=ABCD-1234',
+          verification_uri_complete: format({
+            protocol: 'https:',
+            hostname: 'open.feishu.cn',
+            pathname: '/page/launcher',
+            query: { user_code: 'ABCD-1234' },
+          }),
           expires_in: 600,
           interval: 5,
         });
@@ -328,7 +334,15 @@ test('Feishu/Lark 1-click registration enforces hardcoded hosts, hides device_co
   const begun = await servicePodA.beginFeishuRegistration(ownerA, { domain: 'feishu' });
   assert.ok(begun.registrationId);
   assert.equal(begun.domain, 'feishu');
-  assert.equal(begun.verificationUrl, 'https://open.feishu.cn/page/launcher?user_code=ABCD-1234');
+  assert.equal(
+    begun.verificationUrl,
+    format({
+      protocol: 'https:',
+      hostname: 'open.feishu.cn',
+      pathname: '/page/launcher',
+      query: { user_code: 'ABCD-1234' },
+    }),
+  );
   assert.equal(begun.userCode, 'ABCD-1234');
   assert.equal(JSON.stringify(begun).includes('server-only-device-code-secret'), false);
 
@@ -426,7 +440,12 @@ test('Feishu registration handles expired_token, access_denied, untrusted verifi
         device_code: 'dc-edge-1',
         verification_uri_complete: mode === 'untrusted_url'
           ? 'https://evil.example.test/phish'
-          : 'https://open.larksuite.com/page/launcher?user_code=EDGE-1',
+          : format({
+              protocol: 'https:',
+              hostname: 'open.larksuite.com',
+              pathname: '/page/launcher',
+              query: { user_code: 'EDGE-1' },
+            }),
         expires_in: 600,
         interval: 5,
       });
