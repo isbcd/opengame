@@ -18,16 +18,16 @@ import { isDeepStrictEqual } from 'node:util';
 import { pluginRoot } from '../hyperframes.ts';
 import { redactDiagnostic } from '../scripts/diagnostic-redaction.mjs';
 import { zip } from '../scripts/zip.mjs';
-import { DesignError, designProjectsFor, designScenarioToV2WorkType, hasPersistedDesignEntry, isAuthoredDesignProject } from '../design-projects.ts';
+import { DesignError, designProjectsFor, designScenarioToV2WorkSubCategory, designScenarioToV2WorkType, hasPersistedDesignEntry, isAuthoredDesignProject } from '../design-projects.ts';
 import { GameError, gameProjectsFor } from '../game-projects.ts';
 import type { Phase1Service } from '../phase1.ts';
 import { assetMediaUrl, assetReadToolResult, assetVersion, type AssetReadResult, type AssetVersion, type LibraryAsset } from '../shared/asset-library.ts';
 import {
-  buildVisualVerifyToolResult,
-  DEGRADED_VISUAL_VERIFICATION_INSTRUCTION,
-  extractDegradedVisualErrorFields,
-  isVisualVerifyTool,
+  buildVisualVerifyToolResult, DEGRADED_VISUAL_VERIFICATION_INSTRUCTION,
+  extractDegradedVisualErrorFields, isVisualVerifyTool,
 } from '../shared/visual-verification.ts';
+import { resolveSuperAgentFeedbackDesignScenario, resolveSuperAgentTurnDesignScenario, resolveSuperAgentTurnV2WorkSubCategory }
+  from './super-agent-design-scenario.ts';
 import { classifyAudioKind, isAudioKind } from '../shared/audio-kind.ts';
 import { webAddress } from '../shared/browser.ts';
 import { designRoutes, isDesignScenario } from '../shared/design-project.ts';
@@ -9064,7 +9064,7 @@ export class SuperAgentConversations {
             const revisionKey = detail.revision || detail.versionId || 'delivered';
             void Promise.resolve(bridge.hooks.onWorkUsableReached(deliveryActor, {
               workId: project.projectId,
-              workType: designScenarioToV2WorkType(detail.scenario),
+              workType: designScenarioToV2WorkType(detail.scenario), workSubCategory: designScenarioToV2WorkSubCategory(detail.scenario),
               studio: 'design',
               dedupKey: `design:${revisionKey}`.slice(0, 200),
               verification: 'preview_verified',
@@ -13328,12 +13328,7 @@ export class SuperAgentConversations {
           ? Math.max(0, Math.round(firstAssistant.createdAt - active.turnStartedAt))
           : undefined;
       const isWorkModified =
-        turnChangedFileCount > 0 ||
-        (active.mutatedGameIds?.size ?? 0) > 0 ||
-        (active.mutatedDesignIds?.size ?? 0) > 0 ||
-        (active.mutatedMotionIds?.size ?? 0) > 0 ||
-        (active.writtenGameCodeIds?.size ?? 0) > 0 ||
-        (active.wroteGameFilesIds?.size ?? 0) > 0;
+        turnChangedFileCount > 0 || (active.mutatedGameIds?.size ?? 0) > 0 || (active.mutatedDesignIds?.size ?? 0) > 0 || (active.mutatedMotionIds?.size ?? 0) > 0 || (active.writtenGameCodeIds?.size ?? 0) > 0 || (active.wroteGameFilesIds?.size ?? 0) > 0;
       const isWorkUsableBeforeTurn = Boolean(active.v2IsWorkUsableBeforeTurn);
       const isUsableAfterTurn = Boolean(
         gameReadyAfterTurn ||
@@ -13343,6 +13338,7 @@ export class SuperAgentConversations {
       );
 
       const userTurnMsg = active.chat.messages.find(m => m.id === active.turnUserMessageId);
+      const v2WorkSubCategory = await resolveSuperAgentTurnV2WorkSubCategory({ latestGameId, latestMotionId, touchedDesignIds: active.touchedDesignIds, artifacts: active.chat.artifacts, messages: active.chat.messages, turnUserMessageId: active.turnUserMessageId, safeIntent: rawIntent ?? safeIntent, lookupStoredProject: id => designProjectsFor(this.store.directory).get(id) });
       const assistantReplyText = capturedTurnMessages
         .filter(m => m.role === 'assistant' && m.text?.trim())
         .map(m => m.text!.trim())
@@ -13358,7 +13354,7 @@ export class SuperAgentConversations {
         turnId,
         chatId: active.chat.id,
         ...(workId ? { workId } : {}),
-        workType,
+        workType, ...(v2WorkSubCategory ? { workSubCategory: v2WorkSubCategory } : {}),
         studio,
         turnIndex,
         outcome: v2Outcome,
@@ -13392,7 +13388,7 @@ export class SuperAgentConversations {
         engine: safeEngine,
         ...(safeModelId ? { model_id: safeModelId } : {}),
         permission_mode: this.resolveEffectivePermissionMode(active) === 'auto' ? 'auto' : 'on-request',
-        intent: safeIntent,
+        intent: safeIntent, ...(await resolveSuperAgentTurnDesignScenario({ touchedDesignIds: active.touchedDesignIds, artifacts: active.chat.artifacts, messages: active.chat.messages, turnUserMessageId: active.turnUserMessageId, safeIntent, lookupStoredProject: id => designProjectsFor(this.store.directory).get(id) })),
         outcome: turnOutcome,
         duration_ms: Math.min(86_400_000, active.chat.lastTurnDurationMs ?? 0),
         tool_call_count: turnToolCallCount,
@@ -13816,7 +13812,7 @@ export class SuperAgentConversations {
             runtime_kind: superAgentRuntimeKind(chat?.runtimeId),
             engine: safeEngine,
             ...(safeModelId ? { model_id: safeModelId } : {}),
-            intent: safeIntent,
+            intent: safeIntent, ...resolveSuperAgentFeedbackDesignScenario({ rawTurnId: turnId, messages: chat?.messages, artifacts: chat?.artifacts, activeTurnUserMessageId: chatId ? this.active.get(chatId)?.turnUserMessageId : undefined, inferredScene, safeIntent }),
             feedback_scene: inferredScene,
             action: resolvedAction,
             rating: nextRating,

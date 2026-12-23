@@ -2,7 +2,7 @@ import type { CreativePage } from '../motion/exploreTracking';
 import type { SettingsSection, WorkspacePage } from '../motion/workspacePageRouting';
 import type { V2Page, V2PageScene, V2Studio, V2WorkType } from '../../../tracking/v2/enums.ts';
 import { normalizeStudio, normalizeWorkType, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
-
+import { designScenarioToV2WorkType } from '../../../shared/cloud-tracking-bridge.ts';
 export type WorkspaceRouteId =
   | 'templates'
   | 'not-found'
@@ -26,14 +26,12 @@ export type WorkspaceRouteId =
   | 'plugins'
   | 'assets'
   | 'editor';
-
 export type WorkspaceRouteMatchContext = {
   templatesPage: boolean;
   standaloneMcp: boolean;
   pathname?: string;
   redirecting?: boolean;
 };
-
 export interface WorkspaceRouteRedirectFlags {
   readonly modelProvidersEnabled: boolean;
   readonly localAgentsEnabled: boolean;
@@ -46,12 +44,10 @@ export interface WorkspaceRouteRedirectFlags {
   /** True when a dynamic `/create/:scene` path awaits catalog hydration before settling. */
   readonly pendingCreateSceneUnsettled?: boolean;
 }
-
 export type WorkspaceRouteRedirectTarget =
   | { readonly kind: 'settings'; readonly section: SettingsSection }
   | { readonly kind: 'explore' }
   | { readonly kind: 'pending' };
-
 /**
  * Pure cross-route feature-gate redirect resolver shared by `WorkspaceFrame` and
  * `resolveV2PageArrival()`. In-page query cleanup (such as `/sound?tab=sfx`) stays
@@ -85,7 +81,6 @@ export function resolveWorkspaceRouteRedirect(
   }
   return null;
 }
-
 export type WorkspaceRouteDefinition = {
   id: WorkspaceRouteId;
   /** Keep mounted once visited (hidden + inert while inactive) so edits/scroll persist. */
@@ -101,7 +96,6 @@ export type WorkspaceRouteDefinition = {
   trackingPage: CreativePage;
   matches: (page: WorkspacePage, context: WorkspaceRouteMatchContext) => boolean;
 };
-
 /**
  * Declarative workspace route table ordered by match precedence.
  * Phase 2 keeps existing query-driven URLs intact while decoupling route metadata
@@ -264,26 +258,21 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
     matches: () => true,
   },
 ];
-
 export function getRouteDefinition(id: WorkspaceRouteId): WorkspaceRouteDefinition {
   const found = workspaceRouteRegistry.find(route => route.id === id);
   if (!found) throw new Error(`Unknown workspace route id: ${id}`);
   return found;
 }
-
 export const KEEP_ALIVE_ROUTE_IDS: readonly WorkspaceRouteId[] = workspaceRouteRegistry
   .filter(route => route.keepAlive)
   .map(route => route.id);
-
 export function isKeepAliveRoute(id: WorkspaceRouteId): boolean {
   return getRouteDefinition(id).keepAlive;
 }
-
 export function shouldSuspendHiddenKeepAliveRoute(id: WorkspaceRouteId): boolean {
   const definition = getRouteDefinition(id);
   return definition.keepAlive && Boolean(definition.suspendWhenHidden);
 }
-
 export function resolveActiveWorkspaceRoute(
   page: WorkspacePage,
   context: WorkspaceRouteMatchContext,
@@ -505,8 +494,48 @@ export function resolveV2PageArrival(
           workType = 'game';
           break;
         case 'design':
-          scene = 'design';
-          workType = 'design';
+          switch (page.superAgentDesignModule) {
+            case 'image':
+              scene = 'image';
+              workType = 'design';
+              break;
+            case 'prototype':
+              scene = 'prototype';
+              workType = 'prototype';
+              break;
+            case 'mobile-app':
+              scene = 'mobile_app';
+              workType = 'prototype';
+              break;
+            case 'deck':
+              scene = 'deck';
+              workType = 'ppt';
+              break;
+            case 'document':
+              scene = 'document';
+              workType = 'design';
+              break;
+            case 'poster':
+              scene = 'poster';
+              workType = 'design';
+              break;
+            case 'web-clone':
+              scene = 'web_clone';
+              workType = 'website';
+              break;
+            case 'live-artifact':
+              scene = 'live_artifact';
+              workType = 'prototype';
+              break;
+            case 'webgl':
+              scene = 'webgl';
+              workType = 'prototype';
+              break;
+            default:
+              scene = 'design';
+              workType = designScenarioToV2WorkType(page.superAgentDesignModule);
+              break;
+          }
           break;
         case 'motion':
         case 'media':
@@ -655,9 +684,10 @@ export function resolveV2PageArrival(
         workType,
       };
     }
+    case 'short-drama':
     case 'cinema':
       return {
-        arrivalKey: 'studio:cinema',
+        arrivalKey: `studio:${route.id}`,
         page: 'studio',
         scene: 'video',
         studio: 'motion',
