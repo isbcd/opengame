@@ -31,7 +31,14 @@ function mountTrackingConfig(clarityProjectId?: string) {
   document.head.appendChild(template.content.firstElementChild!);
 }
 
+const originalFetch = window.fetch;
+const originalBeacon = navigator.sendBeacon;
+const { open, send } = XMLHttpRequest.prototype;
+
 afterEach(() => {
+  window.fetch = originalFetch;
+  if (originalBeacon) navigator.sendBeacon = originalBeacon;
+  Object.assign(XMLHttpRequest.prototype, { open, send });
   vi.useRealTimers();
   document.head.innerHTML = '';
   delete (window as unknown as Record<string, unknown>).clarity;
@@ -124,6 +131,23 @@ describe('Explore-only Microsoft Clarity controller (Plan A)', () => {
       expect(active.mock.calls).toEqual([['stop'], ['pause'], ['stop']]);
       expect(warn.mock.calls).toEqual([['[Clarity] stop failed'], ['[Clarity] pause failed'], ['[Clarity] stop failed']]);
     } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('does not inject the recorder when upload protection cannot be installed', () => {
+    const controller = explore();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const descriptor = Object.getOwnPropertyDescriptor(window, 'fetch')!;
+    try {
+      Object.defineProperty(window, 'fetch', { configurable: true, writable: false, value: originalFetch });
+      controller.sync(true);
+      vi.advanceTimersByTime(2000);
+      expect(document.querySelector('script[data-openmotion-clarity]')).toBeNull();
+      expect(controller.getState()).toEqual({ started: false, scheduled: false, stopped: true });
+      expect(warn.mock.calls).toEqual([['[Clarity] upload protection unavailable']]);
+    } finally {
+      Object.defineProperty(window, 'fetch', descriptor);
       warn.mockRestore();
     }
   });

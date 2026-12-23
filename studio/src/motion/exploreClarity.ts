@@ -1,4 +1,6 @@
 import { useEffect } from 'react';
+import { canShowAuthForm } from '../../../packages/observability/auth-privacy';
+import { prepareClarityTransport } from './clarityTransport';
 import { studioPathname } from '../utils/publicBase';
 import {
   parseClarityProjectId,
@@ -13,7 +15,7 @@ export interface ExploreClarityMeta {
 }
 
 export interface ExploreClarityEnv {
-  readonly window: Window & {
+  readonly window: Window & Pick<typeof window, 'XMLHttpRequest'> & {
     clarity?: ClarityFn;
     __OPENMOTION_DESKTOP__?: unknown;
     doNotTrack?: string | null;
@@ -100,6 +102,7 @@ export function createExploreClarityController(
   let started = false;
   let stopped = false;
   let hasEnteredExplore = false;
+  let lockUploads: (() => void) | null = null;
   let signInStopped: boolean | undefined;
   let bootstrap: ClarityFn | undefined;
   let tag: HTMLScriptElement | undefined;
@@ -151,10 +154,16 @@ export function createExploreClarityController(
     meta?: ExploreClarityMeta,
   ) => {
     if (started || stopped) return;
-    started = true;
-
     const win = env.window;
     const doc = env.document;
+    if (canShowAuthForm(doc)) {
+      lockUploads = prepareClarityTransport(win);
+      if (!lockUploads) {
+        stopped = true;
+        return;
+      }
+    }
+    started = true;
 
     if (typeof win.clarity !== 'function') {
       const queueFn: ClarityFn = function (...args: unknown[]) {
@@ -266,15 +275,23 @@ export function createExploreClarityController(
       const win = resolveEnv()?.window;
       if (!started) return true;
       if (!win) return false;
+      // A late capability change must also protect a previously loaded tag.
+      lockUploads ??= prepareClarityTransport(win);
       if (bootstrap && win.clarity === bootstrap) {
+        lockUploads?.();
         // Removing a script cannot cancel execution once the browser has fetched it.
         // Discard queued calls and any late startup commands from the tag.
         tag?.remove();
         Object.defineProperty(bootstrap, 'q', { get: () => [], set: () => {} });
-        signInStopped = true;
-        return true;
+        signInStopped = Boolean(lockUploads);
+        return signInStopped;
       }
-      signInStopped = stopRecorder(win, true);
+      // Allow the synchronous pre-dialog flush, then seal every later upload.
+      try {
+        signInStopped = stopRecorder(win, true) && Boolean(lockUploads);
+      } finally {
+        lockUploads?.();
+      }
       // Clarity also registers a persistent page-cache restore listener.
       win.addEventListener('pageshow', event => {
         if (event.persisted && !stopRecorder(win, true)) signInStopped = false;
