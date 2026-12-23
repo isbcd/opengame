@@ -1,13 +1,13 @@
 // The hosted frame loads the app without the Next layout.
-import 'open-design-ui-tabs/styles.css';
+import 'open-design-ui/styles.css';
 import { Minimize, RefreshCw } from '../../shims/lucide-icons';
-import { Button } from 'open-design-ui-tabs/button';
+import { Button } from 'open-design-ui/button';
 import {
   RiArrowLeftLine, RiCameraLine, RiCodeLine, RiComputerLine, RiDownloadLine, RiEyeLine,
   RiFileCodeLine, RiFileTextLine, RiHistoryLine, RiImageLine, RiLayoutGridLine, RiPencilLine,
   RiShareForwardLine, RiSidebarFoldLine, RiSidebarUnfoldLine, RiSmartphoneLine, RiTabletLine,
-} from 'open-design-ui-tabs/icons';
-import { Tabs, TabsList, TabsTrigger } from 'open-design-ui-tabs/tabs';
+} from 'open-design-ui/icons';
+import { Tabs, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { useEffect, useId, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PresenceBar } from '../../collab/PresenceBar';
 import { CloudProjectActions } from '../../collab/CloudProjectActions';

@@ -1,5 +1,5 @@
 import { Brush, Check, ChevronDown, Search, X } from '../../shims/lucide-icons';
-import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui-tabs/popover';
+import { Popover, PopoverContent, PopoverTrigger } from 'open-design-ui/popover';
 import { useMemo, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n';
 import type { DesignSystemSummary } from '../../providers/design-cloud-client';

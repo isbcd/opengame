@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { Button } from 'open-design-ui-tabs/button';
-import { RiCloseLine, RiFileCopyLine, RiLink, RiMoreLine, RiRefreshLine, RiUpload2Line } from 'open-design-ui-tabs/icons';
+import { Button } from 'open-design-ui/button';
+import { RiCloseLine, RiFileCopyLine, RiLink, RiMoreLine, RiRefreshLine, RiUpload2Line } from 'open-design-ui/icons';
 import { cloudLabels } from '../../collab/cloud-labels';
 import { cloudProjectAccess, type CloudProjectContext } from '../../collab/cloud-project';
 import { useI18n } from '../../i18n';

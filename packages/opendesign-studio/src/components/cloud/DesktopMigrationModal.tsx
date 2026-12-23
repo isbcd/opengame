@@ -1,6 +1,6 @@
 import { Input } from '../../shims/components';
 import { X } from '../../shims/lucide-icons';
-import { Button } from 'open-design-ui-tabs';
+import { Button } from 'open-design-ui';
 import { useEffect, useRef, useState } from 'react';
 import { workspaceLabel } from './workspace-label';
 import { useI18n } from '../../i18n';

@@ -1,4 +1,4 @@
-import { RiDownload2Line, RiFilePdfLine, RiFilePptLine, RiGlobalLine, RiPrinterLine } from 'open-design-ui-tabs/icons';
+import { RiDownload2Line, RiFilePdfLine, RiFilePptLine, RiGlobalLine, RiPrinterLine } from 'open-design-ui/icons';
 import { useI18n } from '../../i18n';
 import type { CloudExportFormat, CloudExportItem } from '../FileViewer';
 import { CloudToolbarMenu, useCloudToolbar, type CloudToolbarMenuProps } from './CloudToolbarButton';

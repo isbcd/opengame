@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button as StudioButton } from 'open-design-ui-tabs/button';
+import { Button as StudioButton } from 'open-design-ui/button';
 import { cloudProjectAccess, type CloudProjectContext } from '../collab/cloud-project';
 import { readCloudCommentAnchorMeta, type CloudCommentBatchSendHandler } from '../comments/cloud-comment-handoff';
 import { CloudCommentStream } from '../comments/CloudCommentStream';

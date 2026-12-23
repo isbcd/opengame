@@ -1,7 +1,7 @@
 import { Dialog, DialogDescription, DialogFooter, DialogTitle, Input, Select } from '../../shims/components';
 import type { WorkspaceDirectoryItem, WorkspaceType } from '../../shims/contracts';
 import { ArrowRightLeft, Copy, Ellipsis, Pencil, Trash2 } from '../../shims/lucide-icons';
-import { Button, Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui-tabs';
+import { Button, Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useI18n } from '../../i18n';
 import type { DesignCloudClient, DesignProjectSummary } from '../../providers/design-cloud-client';

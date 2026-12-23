@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { CloudToolbarButton } from './cloud/CloudToolbarButton';
-import { RiGitForkLine } from 'open-design-ui-tabs/icons';
+import { RiGitForkLine } from 'open-design-ui/icons';
 import { cloudLabels } from '../collab/cloud-labels';
 import { useI18n } from '../i18n';
 import type { DesignCloudClient, DesignProjectDetail } from '../providers/design-cloud-client';

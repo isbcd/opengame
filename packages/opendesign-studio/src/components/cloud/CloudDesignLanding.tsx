@@ -1,5 +1,5 @@
 import { ArrowUp, Brush, ChevronDown, ChevronLeft, ChevronRight, Plus, Search, Sparkles, X } from '../../shims/lucide-icons';
-import { Button, Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui-tabs';
+import { Button, Dropdown, DropdownContent, DropdownItem, DropdownTrigger } from 'open-design-ui';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../../i18n';
 import { workbenchHost } from '../../platform/hosted-runtime';
