@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import { DelayedError, type Worker, type Job } from 'bullmq';
 import { RedisWorker } from '../infra/redis-worker.ts';
+import { dedicatedRenderTmp, measureRenderDelivery, runWithRenderScratch, RENDER_DELAYED } from './render-scratch.ts';
 import { VERSION } from '../../shared/version.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import { createCloudTracking, type CloudTrackingHandle } from '../cloud-tracking.ts';
@@ -537,7 +538,8 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
   const { config, db, storage, eventBus, queues, logger, lens, workerId, cloudTracking, workUsableMilestones, shutdown } = deps;
   const concurrency = config.RENDER_CONCURRENCY;
 
-  const swept = await sweepStaleRenderTempDirs(os.tmpdir(), logger);
+  const exclusive = Boolean(config.KUBERNETES_SERVICE_HOST) && await dedicatedRenderTmp(config.WORKER_ROLE, os.tmpdir(), logger);
+  const swept = await sweepStaleRenderTempDirs(os.tmpdir(), logger, exclusive);
   if (swept > 0) {
     logger.info('Swept stale ephemeral render temp directories', { count: swept });
   }
@@ -557,52 +559,45 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
     : undefined;
   let activeJobs = 0;
 
-  const CATALOG_BAKE_YIELDED = Symbol('catalog-bake-yielded');
   const renderWorker = new RedisWorker(
     QUEUE_NAMES.renderExport,
     async (job: Job, token?: string) => {
       const execute = () =>
-        runWithBullMqJobDuration(QUEUE_NAMES.renderExport, async () => {
+        measureRenderDelivery(async () => {
           const name = job.name as RenderExportJobName;
           activeJobs += 1;
           heartbeat.setActiveJobs(activeJobs);
           void heartbeat.pulse().catch(() => {});
           try {
-            if (name === 'game_trailer_scoped') {
-              return await consumeScopedTrailer(validateRenderExportPayload(name, job.data), job.id, token, config.TRAILER_BROKER_ORIGIN);
-            }
-            const validated = validateRenderExportPayload(name, job.data);
-            const result = await processRenderExportQueueJob(
-              {
-                db,
-                storage,
-                queues,
-                eventBus,
-                logger: logger.child({ queue: QUEUE_NAMES.renderExport, bullJobId: job.id, jobName: name }),
-                workerId,
-                cloudTracking,
-                workUsableMilestones,
-                concurrency,
-                captureWorkers: config.RENDER_CAPTURE_WORKERS,
-                bakeState,
-                shouldYieldCatalogBake,
-              },
-              name,
-              validated,
-            );
-            if (name === 'bake_catalog_filmstrips' && isYieldedCatalogBakeResult(result) && token) {
-              await job.moveToDelayed(Date.now() + CATALOG_BAKE_YIELD_DELAY_MS, token);
-              return CATALOG_BAKE_YIELDED;
-            }
+            return await runWithRenderScratch(job, token, activeJobs, logger, async (tmpBaseDir) => {
+              if (name === 'game_trailer_scoped') {
+                return await consumeScopedTrailer(validateRenderExportPayload(name, job.data), job.id, token, config.TRAILER_BROKER_ORIGIN, { tmpDir: tmpBaseDir });
+              }
+              const validated = validateRenderExportPayload(name, job.data);
+              const result = await processRenderExportQueueJob(
+                {
+                  db, storage, queues, eventBus,
+                  logger: logger.child({ queue: QUEUE_NAMES.renderExport, bullJobId: job.id, jobName: name }),
+                  workerId, cloudTracking, workUsableMilestones, concurrency, tmpBaseDir,
+                  captureWorkers: config.RENDER_CAPTURE_WORKERS,
+                  bakeState,
+                  shouldYieldCatalogBake,
+                },
+                name,
+                validated,
+              );
+              if (name === 'bake_catalog_filmstrips' && isYieldedCatalogBakeResult(result) && token) {
+                await job.moveToDelayed(Date.now() + CATALOG_BAKE_YIELD_DELAY_MS, token);
+                return RENDER_DELAYED;
+              }
               return result;
-            } finally {
-              activeJobs = Math.max(0, activeJobs - 1);
-              heartbeat.setActiveJobs(activeJobs);
-              void heartbeat.pulse().catch(() => {});
-            }
-          },
-          { isYieldResult: (res) => res === CATALOG_BAKE_YIELDED },
-        );
+            }, Boolean(config.KUBERNETES_SERVICE_HOST));
+          } finally {
+            activeJobs = Math.max(0, activeJobs - 1);
+            heartbeat.setActiveJobs(activeJobs);
+            void heartbeat.pulse().catch(() => {});
+          }
+        });
       const outcome = !lens
         ? await execute()
         : await lens.withCarrier(extractTraceCarrier(job.data).carrier, execute, {
@@ -615,7 +610,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
               ...(job.id ? { 'messaging.message.id': String(job.id) } : {}),
             },
           });
-      if (outcome === CATALOG_BAKE_YIELDED) {
+      if (outcome === RENDER_DELAYED) {
         // Throw BullMQ's cooperative yield signal outside `withCarrier` so it is not recorded as an error span.
         throw new DelayedError();
       }
