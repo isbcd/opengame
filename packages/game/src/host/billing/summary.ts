@@ -4,10 +4,10 @@ import { planMediaEntitlement } from '../../../../../shared/account-plan.ts';
 
 export type BillingHost = Pick<GameHost, 'billing' | 'signal'> & { billingEnabled?: boolean };
 export type GameUpgradeAttribution = UpgradeAttribution & {
-  requiredPlan?: 'go' | 'plus' | 'pro' | 'max';
+  requiredPlan?: 'go' | 'plus' | 'pro' | 'max' | 'ultra';
 };
 export type GameUpgradeRequest = Omit<UpgradeRequest, 'attribution'> & {
-  requiredPlan?: 'go' | 'plus' | 'pro' | 'max';
+  requiredPlan?: 'go' | 'plus' | 'pro' | 'max' | 'ultra';
   attribution?: GameUpgradeAttribution;
 };
 export type GameCheckoutRequest = Omit<CheckoutRequest, 'attribution'> & {

@@ -41,7 +41,7 @@ import {
   hasEntitlementImproved,
   parseBalanceNumber,
 } from './monetizationGatePresentation';
-import { describePlanGate, resolvePlanGateTier } from './planGatePresentation';
+import { resolvePlanGateTier } from './planGatePresentation';
 import './monetizationGate.css';
 
 const POLL_INTERVAL_MS = 5000;
@@ -293,7 +293,6 @@ export function MonetizationGateModal() {
   const isPlanNotIncluded = gate.kind === 'plan' || (gate.kind === 'balance' && gate.reason === 'plan_not_included');
   const chatModel = gate.hookId === 'model_picker_upgrade' && gate.modality === 'all' && isPlanNotIncluded;
   const requiresGoPlan = chatModel && gate.requiredPlan === 'go';
-  const requiresMaxPlan = (isPlanNotIncluded || gate.kind === 'resolution') && gate.requiredPlan === 'max';
   const isBalance = gate.kind === 'balance';
   const isResolution = gate.kind === 'resolution';
   const isPastDue = gate.kind === 'balance' && gate.reason === 'billing_past_due';
@@ -326,11 +325,10 @@ export function MonetizationGateModal() {
     ? gate.requiredPlan
     : undefined;
   const resolvedRecommendedPlan = gate.recommendedPlan
-    ?? explicitTargetTier
-    ?? (gate.kind === 'resolution'
-      ? (requiresMaxPlan ? 'max' : 'pro')
-      : isPlanNotIncluded && !requiresGoPlan && !isPaidAccount
-        ? 'plus'
+    ?? (isResolution
+      ? (gate.requiredPlan === 'max' ? 'max' : 'pro')
+      : isPlanNotIncluded && !requiresGoPlan
+        ? (explicitTargetTier ?? (!isPaidAccount ? 'plus' : undefined))
         : undefined);
   const useHostedRechargeHandoff = Boolean(isMediaTopUp && cloudWeb && !isDesktopApp() && hostedAccount?.authMode !== 'dev');
   const pricingHref = isMediaTopUp
@@ -369,9 +367,12 @@ export function MonetizationGateModal() {
   const balanceText = account?.state === 'signed-in' && account.balance != null ? formatBalance(account.balance) : null;
   const quotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
   const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue && !isMediaQuota;
-  const presentation = isPlanNotIncluded
-    ? describePlanGate(effectivePlanTier, t)
-    : describeGatePresentation(gate, t, t('OpenGame Credits'));
+  const presentation = describeGatePresentation(
+    isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate,
+    t,
+    t('OpenGame Credits'),
+    effectivePlanTier,
+  );
   const title = chatModel ? t('Upgrade plan for this model') : isMediaQuota ? t('Plan quota') : presentation.title;
   let description: string | undefined = chatModel ? undefined : presentation.description;
   if (isMediaQuota) {
@@ -532,7 +533,7 @@ export function MonetizationGateModal() {
       : isBalance && !isPlanNotIncluded
         ? { label: t('Credits required'), tone: 'warn' as const }
         : isResolution
-          ? { label: requiresMaxPlan ? t('Max or above') : t('Pro or above'), tone: 'neutral' as const }
+          ? { label: gate.requiredPlan === 'max' ? t('Max or above') : t('Pro or above'), tone: 'neutral' as const }
           : isPlanNotIncluded
             ? { label: presentation.badge, tone: 'neutral' as const }
             : { label: t('Parallel Builds'), tone: 'neutral' as const };
@@ -547,7 +548,7 @@ export function MonetizationGateModal() {
       kvRows.push({ label: t('Required plan'), value: presentation.requiredPlanLabel });
     }
   } else if (isResolution) {
-    kvRows.push({ label: t('Required plan'), value: headerTag.label });
+    kvRows.push({ label: t('Required plan'), value: gate.requiredPlan === 'max' ? t('Max or above') : t('Pro or above') });
   } else if (!isBalance && gate.activeCount != null && gate.limitCount != null) {
     kvRows.push({ label: t('Active tasks'), value: `${gate.activeCount} / ${gate.limitCount}`, tone: 'warn' });
   } else if (isBalance) {

@@ -383,7 +383,7 @@ function publicCampaignPricingUrl(
   const campaignId = context?.campaignId ?? YEAR_END_CAMPAIGN;
   const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
   const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
-  const normalizedInterval = context?.billingCycle ?? normalizeCampaignBillingInterval(context?.billingInterval);
+  const normalizedInterval = normalizeCampaignBillingInterval(context?.billingInterval ?? context?.billingCycle);
   const url = new URL(pricingTargetPath(locale) + '/', siteOrigin());
   const customPlacementId = context?.placementId?.trim();
   const safePlacementId = customPlacementId && /^[a-z0-9_-]{1,128}$/i.test(customPlacementId)

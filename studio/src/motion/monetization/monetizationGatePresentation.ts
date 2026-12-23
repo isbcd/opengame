@@ -4,7 +4,7 @@ import { quotaShare } from '../BalanceEntry';
 import { readAccountPlan } from '../entitlementAttribution';
 import { normalizePlanTier, type NormalizedPlanTier } from '../yearEndFlagships';
 import type { MonetizationGateKind, MonetizationGateRequest } from './monetizationGateBus';
-import { describePlanGate, type GatePresentation } from './planGatePresentation';
+import { describePlanGate, type GatePresentation, type PlanGateTier } from './planGatePresentation';
 
 const PLAN_TIER_RANK: Partial<Record<NormalizedPlanTier, number>> = {
   free: 0,
@@ -65,10 +65,11 @@ export function describeGatePresentation(
   gate: MonetizationGateRequest,
   t: Translate,
   creditsBadgeLabel: string,
+  planTier?: PlanGateTier,
 ): GatePresentation {
   switch (gate.kind) {
     case 'plan':
-      return describePlanGate(gate.requiredPlan, t);
+      return describePlanGate(planTier, t);
     case 'balance': {
       const isPastDue = gate.reason === 'billing_past_due';
       return {
