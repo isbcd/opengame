@@ -3723,14 +3723,12 @@ export function SuperAgentWorkspace({
     const verify = landingSubmissionGuard(payload);
     if (!existingChatId && !agentStatus.ready) {
       setPendingAutoSends(current => current.filter(entry => entry.id !== pendingAutoSend.id));
-      const prefill = () => {
-        if (!verify) setAttachments(handoffAttachments);
-        setDraftSeed(buildHandoffDraftSeed(pendingAutoSend.id, payload));
-      };
+      const prefill = () => setDraftSeed(buildHandoffDraftSeed(pendingAutoSend.id, payload));
       if (verify) {
         void verify(true).then(ok => { if (ok && composerScopeRef.current.key === pendingAutoSend.scopeKey) prefill(); });
         return;
       }
+      setAttachments(handoffAttachments);
       prefill();
       if (payload.initialArtifact) {
         const intent = modeChatIntent(payload.mode);
@@ -3746,7 +3744,6 @@ export function SuperAgentWorkspace({
       }
       return;
     }
-
     setPendingAutoSends(current => current.map(entry => (entry.id === pendingAutoSend.id ? { ...entry, inFlight: true } : entry)));
     void (async () => {
       beginSending();

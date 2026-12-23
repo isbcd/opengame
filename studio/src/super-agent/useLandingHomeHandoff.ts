@@ -179,7 +179,7 @@ function useStudioLandingHomeHandoff({
     };
   }, []);
 
-  const unlock = useCallback((id: string, unavailable: boolean) => {
+  const unlock = useCallback((id: string, unavailable: boolean, writeFailed = false) => {
     if (consumingLandingHandoffRef.current !== id) return;
     consumingLandingHandoffRef.current = null;
     if (!unavailable || !mounted.current) return;
@@ -188,7 +188,7 @@ function useStudioLandingHomeHandoff({
       setRetryTick(tick => tick + 1);
     } else if (retry.current?.id !== id) {
       retry.current = { id, timer: window.setTimeout(() => setRetryTick(tick => tick + 1), 1000) };
-    } else terminal(id).report('read_failed');
+    } else terminal(id).report(writeFailed ? 'save_failed' : 'read_failed');
   }, [terminal]);
 
   // Always read the latest readiness state inside async steps so mid-flight updates
@@ -335,6 +335,7 @@ function useStudioLandingHomeHandoff({
       const tabId = getOrCreateLandingTabId();
       const event = terminal(homeHandoffId);
       let unavailable = false;
+      let writeFailed = false;
       const attemptAccountEpoch = latestRef.current.cloudAccountEpoch;
       const tracksCloudAccountEpoch = getCachedCloudDisklessMode();
       const accountEpochChanged = () => (
@@ -365,7 +366,8 @@ function useStudioLandingHomeHandoff({
         try {
           // 1. Peek without claiming so we can verify account ownership (by appUserId)
           // and wait for model catalog before acquiring the cross-tab processing lock.
-          const peeked = await readLandingHomeHandoff(homeHandoffId, event.observe);
+          const peeked = await readLandingHomeHandoff(homeHandoffId, (rollout, holder) =>
+            event.observe(holder && holder !== tabId ? undefined : rollout));
           if (peeked === 'unavailable') { unavailable = true; return; }
           if (!peeked || peeked === 'expired') {
             await fallback(peeked === 'expired');
@@ -410,7 +412,7 @@ function useStudioLandingHomeHandoff({
           const claimed = await claimLandingHomeHandoff(homeHandoffId, tabId, owner, bindOnly);
           if (claimed.status === 'unverified-guest') return explainGuestFailure();
           if (claimed.status === 'unavailable') {
-            event.report('save_failed');
+            writeFailed = claimed.writeFailed === true;
             unavailable = true;
             return;
           }
@@ -434,7 +436,7 @@ function useStudioLandingHomeHandoff({
           const { record } = claimed;
           if (!mounted.current || currentGameUrl().href !== url.href) return;
           const reload = (performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
-          let canAutoSend = !reload && claimed.canAutoSend && !attempt.claimed && !attempt.guestIdentityUncertain && record.rolloutAutoSend === true &&
+          let canAutoSend = !reload && !event.settled && claimed.canAutoSend && !attempt.claimed && !attempt.guestIdentityUncertain && record.rolloutAutoSend === true &&
             tracksCloudAccountEpoch && Boolean(tabId && owner) && explicitId === record.id && record.ownerKind !== 'unknown';
           attempt.claimed = true;
           if (accountEpochChanged()) { unavailable = true; return; }
@@ -499,7 +501,7 @@ function useStudioLandingHomeHandoff({
         } catch {
           event.report('unknown');
         } finally {
-          if (!pendingModelDispatchRef.current) unlock(homeHandoffId, unavailable);
+          if (!pendingModelDispatchRef.current) unlock(homeHandoffId, unavailable, writeFailed);
         }
       })();
       return;

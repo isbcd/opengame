@@ -8,6 +8,7 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { safeSessionStorage } from '../utils/safeStorage';
 import type { AgentSelection } from './ConversationStream';
 import { LANDING_HOME_HANDOFF_POINTER_KEY } from './landingHomeHandoff';
+import { LandingHarness, flush, type HandoffHarnessControls } from './landingHandoff.testHarness';
 import { landingCommit, type LandingEntry } from './optimisticHandoff';
 import { landingSubmissionGuard, useLandingHomeHandoff } from './useLandingHomeHandoff';
 
@@ -54,60 +55,8 @@ vi.mock('./landingHomeHandoff', async (importOriginal) => {
   };
 });
 
-async function flush(ticks = 8) {
-  for (let i = 0; i < ticks; i++) {
-    await act(async () => {
-      await Promise.resolve();
-    });
-  }
-}
-
-interface HandoffHarnessControls {
-  onSent?: (id: string) => Promise<void>;
-  onEdit?: (draft: import('./useLandingDraft').LandingEditor) => void;
-  setEpoch: (epoch: number) => void;
-  setAgentsLoaded: (loaded: boolean) => void;
-}
-
-function HandoffHarness({
-  controls,
-  applyPendingHandoff,
-  initialAgentsLoaded = true,
-}: {
-  controls: HandoffHarnessControls;
-  applyPendingHandoff: () => void;
-  initialAgentsLoaded?: boolean;
-}) {
-  const [epoch, setEpoch] = useState(1);
-  const [agentsLoaded, setAgentsLoaded] = useState(initialAgentsLoaded);
-  controls.setEpoch = setEpoch;
-  controls.setAgentsLoaded = setAgentsLoaded;
-  const [selection, setSelection] = useState<AgentSelection>({
-    engine: 'pilot',
-    model: 'default',
-    reasoning: 'default',
-  });
-  const routedChatIdRef = useRef<string | null>(null);
-  const markModelPicked = useRef(() => {}).current;
-  const onChatIdChange = useRef(() => {}).current;
-  const landing = useLandingHomeHandoff({
-    active: true,
-    onNotice: mocks.notice,
-    agents: [],
-    agentsLoaded,
-    chatId: null,
-    cloudGuest: false,
-    cloudAccountEpoch: epoch,
-    selection,
-    routedChatIdRef,
-    setSelection,
-    markModelPicked,
-    onChatIdChange,
-    applyPendingHandoff,
-  });
-  controls.onSent = landing?.finish;
-  controls.onEdit = landing?.onEditor;
-  return null;
+function HandoffHarness(props: Omit<Parameters<typeof LandingHarness>[0], 'onNotice'>) {
+  return <LandingHarness {...props} onNotice={mocks.notice} />;
 }
 
 describe('useLandingHomeHandoff', () => {
@@ -210,8 +159,8 @@ describe('useLandingHomeHandoff', () => {
   it.each([
     ['editor', 'restored', 'ok'], ['missing', 'failed', 'not_found'], ['expired', 'expired', 'expired'],
     ['owner', 'failed', 'owner_mismatch'], ['conflict', 'conflict', 'kept_existing'], ['storage', 'failed', 'save_failed'],
-    ['claim', 'failed', 'save_failed'], ['read', 'failed', 'read_failed'], ['guest', 'failed', 'read_failed'],
-    ['upload', 'failed', 'unknown'], ['other', '', ''], ['legacy', '', ''],
+    ['claim read', 'failed', 'read_failed'], ['claim', 'failed', 'save_failed'], ['read', 'failed', 'read_failed'], ['guest', 'failed', 'read_failed'],
+    ['upload', 'failed', 'unknown'], ['other', '', ''], ['other owner', '', ''], ['legacy', '', ''],
   ])('reports the terminal state once without personal data for %s', async (scenario, result, reason_code) => {
     const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', send);
@@ -226,13 +175,13 @@ describe('useLandingHomeHandoff', () => {
     mocks.readLandingHomeHandoff.mockImplementation(async (_, observe) => {
       if (scenario === 'missing') return null;
       if (scenario === 'read') return 'unavailable';
-      observe?.(scenario === 'legacy' ? undefined : rollout);
+      observe?.(scenario === 'legacy' ? undefined : rollout, scenario === 'other owner' ? 'another-tab' : undefined);
       return scenario === 'expired' ? 'expired' : record;
     });
     mocks.readHostedAccountSummary.mockResolvedValue(scenario === 'guest' ? { state: 'unavailable' } :
-      { state: 'signed-in', appUserId: scenario === 'owner' ? 'other' : 'private-account', activeWorkspace: { id: 'private-space' } });
-    mocks.claimLandingHomeHandoff.mockResolvedValue({ record, canAutoSend: false,
-      status: scenario === 'other' ? 'claimed-by-other' : scenario === 'claim' ? 'unavailable' :
+      { state: 'signed-in', appUserId: scenario.endsWith('owner') ? 'other' : 'private-account', activeWorkspace: { id: 'private-space' } });
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ record, canAutoSend: false, writeFailed: scenario === 'claim',
+      status: scenario === 'other' ? 'claimed-by-other' : scenario.startsWith('claim') ? 'unavailable' :
         scenario === 'guest' ? 'unverified-guest' : 'claimed' });
     mocks.uploadSuperAgentFile.mockRejectedValue(new Error('offline'));
     if (scenario === 'storage') vi.stubGlobal('sessionStorage', null);

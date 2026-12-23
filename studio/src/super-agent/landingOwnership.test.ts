@@ -45,7 +45,7 @@ it('retains the draft when the claim transaction aborts', async () => {
     this.transaction.abort();
     return request;
   });
-  expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toEqual({ status: 'unavailable' });
+  expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toEqual({ status: 'unavailable', writeFailed: true });
   expect(await readLandingHomeHandoff('draft')).toMatchObject({ prompt: 'original' });
   expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toMatchObject({ status: 'claimed' });
 });

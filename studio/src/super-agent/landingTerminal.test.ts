@@ -1,16 +1,18 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { safeSessionStorage } from '../utils/safeStorage';
 import { landingTerminal } from './landingTerminal';
 
 const rollout = { flowId: 'landing-prompt-to-studio', variant: 'new', reason: 'full',
   revision: '14', operationRef: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', autoSend: true };
 const send = vi.fn();
 beforeEach(() => {
-  sessionStorage.clear();
+  safeSessionStorage()?.clear();
   vi.stubGlobal('fetch', send.mockReset().mockResolvedValue(new Response(null, { status: 204 })));
 });
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -21,10 +23,14 @@ it.each(['sent', 'failed', 'unknown', 'skipped', 'timeout', 'hide'] as const)('w
   terminal.expectEditor();
   if (status === 'skipped') terminal.edited();
   else {
+    const listen = vi.spyOn(window, 'addEventListener');
     const finish = terminal.sending();
     vi.advanceTimersByTime(29_999);
     expect(send).not.toHaveBeenCalled();
-    if (status === 'hide') window.dispatchEvent(new Event('pagehide'));
+    if (status === 'hide') {
+      const hide = listen.mock.calls.find(([name]) => name === 'pagehide')![1] as EventListener;
+      hide(new Event('pagehide'));
+    }
     else if (status === 'timeout') vi.advanceTimersByTime(1);
     else finish(status);
     finish('sent');
@@ -46,7 +52,7 @@ it('reuses an anonymous delivery identifier after lost responses without sending
   expect(deliveries[0]).toMatch(/^[a-f0-9-]{36}$/);
   expect(new Set(deliveries).size).toBe(1);
   expect(JSON.stringify(send.mock.calls)).not.toContain('private-draft');
-  await vi.waitFor(() => expect(sessionStorage.getItem('om:studio:landing-terminal:private-draft')).toBe('done'));
+  await vi.waitFor(() => expect(safeSessionStorage()?.getItem('om:studio:landing-terminal:private-draft')).toBe('done'));
   landingTerminal('private-draft').report('not_found');
   expect(send).toHaveBeenCalledTimes(3);
 });

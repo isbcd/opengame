@@ -1,4 +1,4 @@
-import { landingFlowId, landingRollout, outcomes, terminalPath, type AutoSend, type ReasonCode } from '../../../shared/landing-flow';
+import { landingFlowId, landingRollout, operationPattern, outcomes, terminalPath, type AutoSend, type ReasonCode } from '../../../shared/landing-flow';
 import { getGameFetch } from '../gameHostBoundary/api';
 import { safeSessionStorage } from '../utils/safeStorage';
 
@@ -18,27 +18,28 @@ export function landingTerminal(id: string) {
     // retain an independent delivery key across reloads of the same tab.
     const key = 'om:studio:landing-terminal:' + id;
     const storage = safeSessionStorage();
-    let delivery = crypto.randomUUID() as string;
+    let delivery: string | undefined = globalThis.crypto?.randomUUID?.();
     try {
       const existing = storage?.getItem(key);
       if (existing === 'done') return;
-      if (existing) delivery = existing;
-      else storage?.setItem(key, delivery);
+      if (existing && operationPattern.test(existing)) delivery = existing;
+      else if (delivery) storage?.setItem(key, delivery);
     } catch {
       // fail-open: Redis still deduplicates known operations without tab storage.
     }
+    if (!rollout && !delivery) return;
     const body = JSON.stringify({ flow_id: landingFlowId, operation_ref: rollout?.operationRef ?? null,
       variant: rollout?.variant ?? null, reason: rollout?.reason ?? null, revision: rollout?.revision ?? null,
       result: outcomes[code], reason_code: code, auto_send: auto });
     const send = async () => getGameFetch()?.(terminalPath, {
       method: 'POST', keepalive: true, credentials: 'omit', referrerPolicy: 'no-referrer',
-      headers: { 'Content-Type': 'application/json', ...(!rollout && { 'X-Flow-Delivery': delivery }) }, body,
+      headers: { 'Content-Type': 'application/json', ...(!rollout && delivery && { 'X-Flow-Delivery': delivery }) }, body,
     });
     void (async () => {
       // fail-open: retry once with the same delivery key on transport failure.
       let response = await send().catch(() => null);
       if (!response || response.status >= 500) response = await send();
-      if (response?.ok) storage?.setItem(key, 'done');
+      if (response?.status === 204) storage?.setItem(key, 'done');
     })().catch(() => console.warn('Landing outcome delivery could not be confirmed.'));
   }
   function sending() {
@@ -53,6 +54,7 @@ export function landingTerminal(id: string) {
     return finish;
   }
   return { observe, report, sending,
+    get settled() { return settled; },
     expectEditor() { waiting = true; },
     edited() { if (waiting) report('ok'); },
   };

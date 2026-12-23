@@ -3,11 +3,11 @@ import { bodyLimit } from 'hono/body-limit';
 import type { Redis } from 'ioredis';
 import { Counter } from 'prom-client';
 import { z } from 'zod';
-import { landingFlowId, landingReasons, operationPattern, outcomes, revisionPattern, terminalPath } from '../../shared/landing-flow.ts';
+import { landingFlowId, landingRollout, operationPattern, outcomes, terminalPath } from '../../shared/landing-flow.ts';
 import { createLogger } from '../infra/logger.ts';
 import { resolveTrustedClientIp, type WindowedRateLimiter } from '../infra/request-rate-limit.ts';
 import { metricsRegistry } from '../observability/metrics.ts';
-import { readStudioManifest } from './flow-capabilities.ts';
+import { capabilitiesPath, readStudioManifest, serveStudioManifest } from './flow-capabilities.ts';
 
 const terminalCount = new Counter({
   name: 'studio_flow_terminal_total', help: 'Landing operations by final outcome.',
@@ -15,17 +15,19 @@ const terminalCount = new Counter({
 });
 const terminal = z.object({
   flow_id: z.literal(landingFlowId), operation_ref: z.string().regex(operationPattern).nullable(),
-  variant: z.literal('new').nullable(), reason: z.enum(landingReasons).nullable(), revision: z.string().regex(revisionPattern).nullable(),
+  variant: z.literal('new').nullable(), reason: z.string().max(8).nullable(), revision: z.string().max(40).nullable(),
   result: z.enum(['restored', 'expired', 'conflict', 'failed']),
   reason_code: z.enum(['ok', 'expired', 'kept_existing', 'not_found', 'owner_mismatch', 'read_failed', 'save_failed', 'unknown']),
   auto_send: z.enum(['sent', 'failed', 'skipped', 'unknown']),
 }).strict().refine(row => outcomes[row.reason_code] === row.result && (row.result === 'restored' || row.auto_send === 'skipped') &&
-  (row.operation_ref ? row.variant && row.reason && row.revision :
-    !row.variant && !row.reason && !row.revision && ['not_found', 'read_failed'].includes(row.reason_code)));
+  (row.operation_ref ? landingRollout({ flowId: row.flow_id, operationRef: row.operation_ref,
+    variant: row.variant, reason: row.reason, revision: row.revision }) :
+    row.variant === null && row.reason === null && row.revision === null && ['not_found', 'read_failed'].includes(row.reason_code)));
 
 export function landingEvents(runtimeRoot: string, limiter: WindowedRateLimiter, trustProxyHops: number,
   redis?: Pick<Redis, 'set'>, log = createLogger({ bindings: { service: 'api' } })) {
   const routes = new Hono();
+  routes.get(capabilitiesPath, () => serveStudioManifest(runtimeRoot));
   routes.post(terminalPath, bodyLimit({ maxSize: 1024 }), async c => {
     const headers = c.req.raw.headers;
     if (headers.get('sec-fetch-site') !== 'same-origin') return c.body(null, 403);

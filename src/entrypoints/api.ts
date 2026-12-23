@@ -1,5 +1,4 @@
 import { landingEvents } from './landing-events.ts';
-import { capabilitiesPath, serveStudioManifest } from './flow-capabilities.ts';
 import { healthPaths } from '../../gateway/health-paths.ts';
 import { accountPaths, modelPaths, phaseOneCallPath } from '../../gateway/account-paths.ts';
 import {
@@ -4187,7 +4186,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/api/health', respondHealth);
   app.get('/motion-api/health', respondHealth);
   app.route('/', landingEvents(runtimeRoot, requestRateLimiter, config.TRUST_PROXY_HOPS, deps.landingEventsRedis));
-  app.get(capabilitiesPath, () => serveStudioManifest(runtimeRoot));
 
   // Cutover handoff and legacy route compatibility.
   app.use('*', async (c, next) => {
@@ -6143,10 +6141,9 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     db: dbHandle.db,
     gameReplayStore,
     starsCache: redisStarsCache(redisCache, operation => logger.warn('GitHub stars cache unavailable', { operation })),
-    chatTickets: redisCmd, landingEventsRedis: redisCmd,
-    storage,
-    queues,
-    eventBus,
+    chatTickets: redisCmd,
+    landingEventsRedis: redisCmd,
+    storage, queues, eventBus,
     hotTextCache,
     catalogFilmstripBakeState,
     rateLimiter,

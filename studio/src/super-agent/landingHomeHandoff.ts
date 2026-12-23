@@ -117,7 +117,7 @@ type HandoffAccountMatch = 'match' | 'mismatch' | 'pending';
 type ClaimLandingHomeHandoffResult =
   | { status: 'missing' }
   | { status: 'expired' }
-  | { status: 'unavailable' }
+  | { status: 'unavailable'; writeFailed?: boolean }
   | { status: 'unverified-guest' }
   | { status: 'mismatch' }
   | { status: 'bound' }
@@ -357,7 +357,7 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
  * Peeks a landing handoff record without claiming or deleting it (used to verify
  * account ownership before acquiring the cross-tab processing lock).
  */
-export async function readLandingHomeHandoff(id: string, observe?: (rollout: unknown) => void): Promise<ConsumedLandingHomeHandoff | null | 'unavailable' | 'expired'> {
+export async function readLandingHomeHandoff(id: string, observe?: (rollout: unknown, processingTabId?: string) => void): Promise<ConsumedLandingHomeHandoff | null | 'unavailable' | 'expired'> {
   const trimmedId = id.trim();
   if (!trimmedId) return null;
   const db = await openHandoffDb();
@@ -379,7 +379,7 @@ export async function readLandingHomeHandoff(id: string, observe?: (rollout: unk
     }
   });
   if (!record || record === 'unavailable') return record;
-  observe?.(record.rollout);
+  observe?.(record.rollout, record.processingTabId);
   if (isHandoffExpired(record.createdAt)) {
     await deleteLandingHomeHandoff(trimmedId);
     return 'expired';
@@ -410,6 +410,8 @@ export async function claimLandingHomeHandoff(
     try {
       const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readwrite');
       const store = tx.objectStore(LANDING_HOME_HANDOFF_STORE);
+      let writing = false;
+      const put = (value: LandingHomeHandoffRecord) => { writing = true; store.put(value); };
       const getReq = store.get(trimmedId);
       getReq.onsuccess = () => {
         const raw = (getReq.result as LandingHomeHandoffRecord | undefined) ?? null;
@@ -454,7 +456,7 @@ export async function claimLandingHomeHandoff(
             const guestIdentityUncertain = parsed.ownerKind === 'guest' && !owner?.workspaceId;
             const processingOwner = raw.processingOwner?.workspaceId ? raw.processingOwner : owner ?? raw.processingOwner;
             if (guestIdentityUncertain || processingOwner !== raw.processingOwner) {
-              store.put({ ...raw, processingOwner, ...(guestIdentityUncertain ? { guestIdentityUncertain } : {}) });
+              put({ ...raw, processingOwner, ...(guestIdentityUncertain ? { guestIdentityUncertain } : {}) });
             }
           }
           outcome = parsed.ownerKind === 'guest' && !owner && !raw.processingOwner
@@ -468,13 +470,13 @@ export async function claimLandingHomeHandoff(
               outcome = { status: 'unavailable' };
               return;
             }
-            store.put({ ...raw, processingOwner: owner });
+            put({ ...raw, processingOwner: owner });
           }
           const uploads = owner && raw.processingOwner && Array.isArray(raw.processingUploads) ? raw.processingUploads : undefined;
           outcome = { status: 'claimed', record: parsed, canAutoSend: false, uploads };
           return;
         }
-        store.put({
+        put({
           ...raw,
           ...(owner ? { processingOwner: owner } : {}),
           // A tab without persistent credentials can bind the owner but cannot own an exclusive lock.
@@ -483,8 +485,7 @@ export async function claimLandingHomeHandoff(
         outcome = { status: 'claimed', record: parsed, canAutoSend: Boolean(tabId) && !raw.manualOnly && !raw.guestIdentityUncertain };
       };
       tx.oncomplete = () => { closeDbQuietly(db); resolve(outcome); };
-      tx.onerror = () => { closeDbQuietly(db); resolve({ status: 'unavailable' }); };
-      tx.onabort = () => { closeDbQuietly(db); resolve({ status: 'unavailable' }); };
+      tx.onerror = tx.onabort = () => { closeDbQuietly(db); resolve({ status: 'unavailable', writeFailed: writing }); };
     } catch {
       closeDbQuietly(db);
       resolve({ status: 'unavailable' });
