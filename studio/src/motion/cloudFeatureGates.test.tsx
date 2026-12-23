@@ -139,6 +139,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   act(() => root.unmount());
   container.remove();
   setCloudFeatureOverridesForTest(null);
@@ -240,12 +241,14 @@ describe('Cloud Phase 1 feature gates', () => {
   });
 
   it('keeps hosted OpenGame creation available alongside external media MCP setup', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-09T12:00:00+08:00'));
     vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
     setCloudFeatureOverridesForTest({ gameStudio: true, localAgents: true });
     await mountApp('/explore');
 
     await act(() => vi.dynamicImportSettled());
-    expect(container.querySelector('textarea[aria-label="Create anything"], [data-arcade-hero="yearend-purple"] input[type="text"]')).not.toBeNull();
+    expect(container.querySelector('textarea[aria-label="Create anything"]')).not.toBeNull();
     expect(container.querySelector('.om-home-topnav')!.textContent).toContain('MCP');
     expect(container.querySelector('.om-capability-index')!.textContent).not.toContain('Connect Agent');
     expect(container.textContent).not.toContain('Connect OpenDesign MCP');

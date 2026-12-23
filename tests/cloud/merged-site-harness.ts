@@ -38,10 +38,12 @@ export const MERGED_SITE_BASE_ENV: Readonly<Record<string, string>> = {
 
 /** Deterministic OIDC start so login Set-Cookie and Location can be compared byte for byte. */
 const fixedOidc = {
-  async startLogin(returnTo: string, options: { callbackUrl?: string } = {}) {
+  async prepareSilentSession() {},
+  async startLogin(returnTo: string, options: { callbackUrl?: string; prompt?: string | null } = {}) {
+    const prompt = options.prompt === 'none' ? '&prompt=none' : '';
     const callback = options.callbackUrl ? `&redirect_uri=${encodeURIComponent(options.callbackUrl)}` : '';
     return {
-      authorizationUrl: `https://idp.example.test/oauth/authorize?state=fixed-state&return=${encodeURIComponent(returnTo)}${callback}`,
+      authorizationUrl: `https://idp.example.test/oauth/authorize?state=fixed-state&return=${encodeURIComponent(returnTo)}${callback}${prompt}`,
       txCookieValue: 'fixed-transaction',
       state: 'fixed-state',
     };
@@ -152,7 +154,12 @@ export function withoutServerProductLibraryMeta(actual: CapturedResponse, base: 
   if (body) {
     assert.equal(body.split(SERVER_PRODUCT_LIBRARY_META).length, 2, name);
     assert.ok(body.indexOf(SERVER_PRODUCT_LIBRARY_META) < body.indexOf('</head>'), name);
-    if (headers.etag) assert.equal(headers.etag, `"sha256:${createHash('sha256').update(body).digest('hex')}"`, name);
+    if (headers.etag) {
+      const digest = createHash('sha256').update(body).digest('hex');
+      assert.match(headers.etag, new RegExp(`^"sha256:${digest}:[a-zA-Z0-9_-]{43}"$`), name);
+      const sameOrigin = headers['reporting-endpoints'] === base.headers['reporting-endpoints'];
+      assert.equal(headers.etag.split(':')[2] === base.headers.etag.split(':')[2], sameOrigin, name);
+    }
     body = body.replace(SERVER_PRODUCT_LIBRARY_META, '');
   }
   if (base.headers.etag !== undefined) {

@@ -3,6 +3,8 @@ import { takeWorkspaceRetry } from '../utils/chatConflict';
 import { subscribeAccountChanged } from '../gameHostBoundary/account';
 import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
 import { captureChatSubmission } from '../motion/chatOwner';
+import { SuspenseMountSignal } from './SuspenseMountSignal';
+import { SessionActions } from '../contexts/SessionActions';
 import { ComposerAttachmentChip } from './ComposerAttachmentChip';
 import { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, keepLatestDesignTemplate, gameStarterOptions, canPreScaffoldForEngine } from './composerCreation';
 export { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, canPreScaffoldForEngine } from './composerCreation';
@@ -129,14 +131,6 @@ import { buildOptimisticDisplayChat, type SuperAgentPendingSubmission, type Supe
 const LazyExecutionTimeline = preloadableLazyWithChunkReload(loadExecutionTimelineComponent);
 const LazyApprovalCard = preloadableLazyWithChunkReload(loadApprovalCardComponent);
 
-function SuspenseMountSignal({ onMount }: { onMount: () => void }) {
-  const onMountRef = useRef(onMount);
-  onMountRef.current = onMount;
-  useEffect(() => {
-    onMountRef.current();
-  }, []);
-  return null;
-}
 import {
   ResourceThumbImage,
   resourceIcon,
@@ -590,7 +584,7 @@ export function ConversationStream({
   const isGameHeader = headerPresentation.intent === 'game';
   const isMotionHeader = activeMode?.id === 'motion' || (headerPresentation.intent === 'video' && !headerPresentation.isGeneratedVideo);
   const setSidebarTriggerHost = useOptionalWorkspaceChrome()?.setSidebarTriggerHost;
-  const sidebarTriggerHost = active && isMotionHeader && setSidebarTriggerHost && (
+  const sidebarTriggerHost = active && (routedChatId || chat || isMotionHeader) && setSidebarTriggerHost && (
     <span ref={setSidebarTriggerHost} className="om-sa-sidebar-trigger-host" />
   );
   const headerIntentIcon = !isGameHeader && (
@@ -3291,7 +3285,7 @@ export function ConversationStream({
           })()}
         </div>
 
-        {!(hasCreationLanding && isHomeComposer) && (
+        {(routedChatId || !(hasCreationLanding && isHomeComposer)) && (
           <div className="om-sa-stream-head-actions">
             <Tooltip label={artifactCount > 0 ? `${t('Artifact Viewer')} (${artifactCount})` : t('Artifact Viewer')}>
               <IconButton
@@ -3303,6 +3297,7 @@ export function ConversationStream({
                 icon={<RemixIcon name="layout-column-line" size={16} />}
               />
             </Tooltip>
+            <SessionActions />
           </div>
         )}
       </header>}
