@@ -12,6 +12,22 @@ import {
 } from '../../../shared/workflow-apps';
 import { studioApiFetch } from '../utils/studioApiFetch';
 
+export class WorkflowAppHttpError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'WorkflowAppHttpError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export function isWorkflowAppAuthError(error: unknown): boolean {
+  return error instanceof WorkflowAppHttpError && (error.status === 401 || error.code === 'UNAUTHORIZED');
+}
+
 async function requestJson<T>(suffix = '', init: RequestInit = {}): Promise<T> {
   const response = await studioApiFetch(workflowAppsApiPath(suffix), {
     ...init,
@@ -23,14 +39,16 @@ async function requestJson<T>(suffix = '', init: RequestInit = {}): Promise<T> {
   });
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
+    let code: string | undefined;
     try {
-      const payload = (await response.json()) as { error?: string; message?: string };
+      const payload = (await response.json()) as { code?: string; error?: string; message?: string };
+      if (typeof payload.code === 'string' && payload.code) code = payload.code;
       if (typeof payload.error === 'string' && payload.error) message = payload.error;
       else if (typeof payload.message === 'string' && payload.message) message = payload.message;
     } catch {
       // fail-open: fall back to HTTP status when error payload is non-JSON.
     }
-    throw new Error(message);
+    throw new WorkflowAppHttpError(message, response.status, code);
   }
   return (await response.json()) as T;
 }

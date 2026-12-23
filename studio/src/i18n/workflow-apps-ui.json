@@ -14,6 +14,8 @@
     "Publish App": "发布应用",
     "Back": "返回",
     "Close": "关闭",
+    "Sign in to OpenDesign to submit 24h cloud jobs and view your team queue.": "请先登录 OpenDesign 账号，即可提交 24h 服务端任务并查看团队排产队列。",
+    "Sign in now": "立即登录",
     "1. Script Intake": "① 投喂脚本",
     "2. 24h Queue": "② 24h 队列",
     "3. Stage & Export": "③ 审片交付",

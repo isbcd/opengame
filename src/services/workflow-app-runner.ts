@@ -1061,9 +1061,11 @@ export class WorkflowAppRunner {
     const allShotsDone = existingShots.length > 0 && existingShots.every((s) => s.status === 'succeeded');
 
     if (!allShotsDone) {
+      const refRole: 'reference' | 'first_frame' =
+        cfg.videoModel === 'doubao-seedance-2-6-261215' ? 'reference' : 'first_frame';
       const turnaroundRef =
         state.turnaround.assetId && state.turnaround.versionId
-          ? [{ assetId: state.turnaround.assetId, versionId: state.turnaround.versionId, role: 'reference' }]
+          ? [{ assetId: state.turnaround.assetId, versionId: state.turnaround.versionId, role: refRole }]
           : [];
       const feedbackNote = state.turnaround.feedback?.trim()
         ? ` User adjustment: ${state.turnaround.feedback.trim()}.`
@@ -1086,6 +1088,10 @@ export class WorkflowAppRunner {
             cfg.videoModel === 'doubao-seedance-2-6-261215' ||
             cfg.videoModel === 'magi-2' ||
             turnaroundRef.length === 0;
+          const clampedDuration =
+            cfg.videoModel === 'magi-2'
+              ? Math.max(4, Math.min(5, Math.round(shot.durationSec || 5)))
+              : Math.max(4, Math.min(12, Math.round(shot.durationSec || 8)));
           result = parseMediaJobPayload(
             await this.mediaJobs.submitGeneration(actor, {
               modality: 'video',
@@ -1096,7 +1102,7 @@ export class WorkflowAppRunner {
               name: `${run.title} - ${shot.label} v${shotVersion}`,
               parameters: {
                 ratio: supportsFixedRefRatio ? cfg.aspectRatio : 'adaptive',
-                duration: shot.durationSec,
+                duration: clampedDuration,
               },
               ...(turnaroundRef.length > 0 ? { references: turnaroundRef } : {}),
             }),

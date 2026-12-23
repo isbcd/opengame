@@ -23,12 +23,15 @@ import { Tab, Tabs, TabsList } from '../components/ui/Tabs';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { startAccountLogin } from '../motion/accountLogin';
+import { newTrackingId } from '../motion/reporting';
 import {
   approveWorkflowAppRunsBatch,
   cancelWorkflowAppRun,
   cloneWorkflowAppVariants,
   confirmWorkflowAppRun,
   getWorkflowAppBootstrap,
+  isWorkflowAppAuthError,
   listWorkflowAppRuns,
   listWorkflowApps,
   parseScriptFileLocally,
@@ -127,6 +130,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
   const [bootstrap, setBootstrap] = useState<WorkflowAppBootstrapInfo | null>(null);
   const [runs, setRuns] = useState<WorkflowAppRunRecord[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [noticeMessage, setNoticeMessage] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -268,8 +272,13 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
   const refreshApps = useCallback(async () => {
     try {
       const list = await listWorkflowApps();
+      setAuthRequired(false);
       if (list.length > 0) setApps(list);
     } catch (error) {
+      if (isWorkflowAppAuthError(error)) {
+        setAuthRequired(true);
+        return;
+      }
       setErrorMessage(error instanceof Error ? error.message : String(error));
     }
   }, []);
@@ -283,10 +292,15 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
           return null;
         }),
       ]);
+      setAuthRequired(false);
       setRuns(list);
       if (info) setBootstrap(info);
       setSelectedRunId((prev) => (prev && list.some((item) => item.runId === prev) ? prev : list[0]?.runId ?? null));
     } catch (error) {
+      if (isWorkflowAppAuthError(error)) {
+        setAuthRequired(true);
+        return;
+      }
       setErrorMessage(error instanceof Error ? error.message : String(error));
     }
   }, [activeSlug, queueScope]);
@@ -443,7 +457,17 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
     });
   };
 
+  const triggerSignIn = useCallback((hookId: 'header_signin' | 'studio_generate' = 'header_signin') => {
+    void startAccountLogin({ hookId, entryId: newTrackingId() }).catch((err) => {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+    });
+  }, []);
+
   const handleSubmitDramaBatch = async () => {
+    if (authRequired) {
+      triggerSignIn('studio_generate');
+      return;
+    }
     if (selectedDrafts.length === 0) {
       setErrorMessage(t('Select at least one script with dialogue content.'));
       return;
@@ -474,6 +498,11 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
         }),
       );
     } catch (error) {
+      if (isWorkflowAppAuthError(error)) {
+        setAuthRequired(true);
+        triggerSignIn('studio_generate');
+        return;
+      }
       setErrorMessage(error instanceof Error ? error.message : String(error));
     } finally {
       setSubmitting(false);
@@ -713,6 +742,17 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
         </div>
       </header>
 
+      {authRequired && (
+        <div className="od-wa-notice-strip od-wa-notice-auth" role="status">
+          <span className="od-wa-notice-text">
+            <RemixIcon name="user-line" size={14} />
+            <span>{t('Sign in to OpenDesign to submit 24h cloud jobs and view your team queue.')}</span>
+          </span>
+          <Button variant="primary" size="sm" type="button" onClick={() => triggerSignIn('header_signin')}>
+            {t('Sign in now')}
+          </Button>
+        </div>
+      )}
       {errorMessage && (
         <div className="od-wa-notice-strip od-wa-notice-err" role="alert">
           <span className="od-wa-notice-text">
