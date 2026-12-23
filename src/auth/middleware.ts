@@ -37,6 +37,13 @@ import {
 } from './session.ts';
 import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore, type SessionWorkspace } from './store.ts';
 
+export const expiredSessionResponse = {
+  code: 'UNAUTHORIZED',
+  errorCode: 'auth_required',
+  sessionExpired: true,
+  error: 'Session expired or revoked',
+} as const;
+
 export type AuthEnv = {
   Variables: {
     auth: AuthContext;
@@ -385,15 +392,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
           cache: deps.cache,
         });
         if (!resolved) {
-          return c.json(
-            {
-              code: 'UNAUTHORIZED',
-              errorCode: 'auth_required',
-              sessionExpired: true,
-              error: 'Session expired or revoked',
-            },
-            401,
-          );
+          return c.json(expiredSessionResponse, 401);
         }
         if (isMutatingMethod(c.req.method) && !verifyCsrfOrigin(c.req.raw, deps.config.APP_PUBLIC_ORIGIN)) {
           return c.json(
