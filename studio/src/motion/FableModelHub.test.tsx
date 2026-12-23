@@ -269,6 +269,14 @@ it('renders native GameMasonry tiles with preview ids, routes Play to native gam
     );
   });
 
+  const hub = container.querySelector<HTMLElement>('.om-fable-hub-page')!;
+  expect(hub.hasAttribute('data-scrolled')).toBe(false);
+  for (const top of [180, 0]) {
+    hub.scrollTop = top;
+    hub.dispatchEvent(new Event('scroll'));
+    expect(hub.hasAttribute('data-scrolled')).toBe(top > 0);
+  }
+
   // 1. Page view & GameMasonry tiles with data-game-preview-id for hover video playback
   expect(sent.some(r => r.event === 'page_view' && r.properties.hub_id === FABLE_5_2_HUB_ID)).toBe(true);
   const tiles = container.querySelectorAll<HTMLElement>('.om-fable-game-tile');

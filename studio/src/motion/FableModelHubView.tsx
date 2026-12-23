@@ -383,11 +383,11 @@ export function FableModelHubView({
   return (
     <main
       className="om-explore om-model-hub-page om-fable-hub-page"
+      onScroll={({ currentTarget }) => currentTarget.toggleAttribute('data-scrolled', currentTarget.scrollTop > 0)}
       onKeyDown={event => {
-        if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-          event.preventDefault();
-          searchRef.current?.focus();
-        }
+        if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+        event.preventDefault();
+        searchRef.current?.focus();
       }}
     >
       <div className="om-gallery-sticky-header">

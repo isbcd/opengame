@@ -698,8 +698,8 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   );
   const newsSource = useRef<WorkspaceSource | null>(null);
   const showingCommunity = gamesEnabled && isExploreHome && pathname.replace(/\/$/, '') === HOME_COMMUNITY_PATH;
-  const workspaceCommunity = showingCommunity && new URLSearchParams(window.location.search).get('entry') === 'workspace';
-  const inspirationHref = () => workspacePageHref(location.href, { explore: true, workspaceRail: true, community: null, medium: null });
+  const workspaceRail = new URLSearchParams(location.search).get('entry') === 'workspace';
+  const inspirationHref = () => workspacePageHref(location.href, { explore: true, workspaceRail, community: null, medium: null });
   const openNews = () => {
     const index = workspaceHistoryIndex();
     newsSource.current = index === null ? null : { href: location.href, index };
@@ -710,12 +710,12 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   const backToInspiration = () => {
     const source = newsSource.current;
     if (source && workspaceHistoryIndex() === source.index + 1
-      && new URL(source.href).searchParams.get('entry') === 'workspace'
+      && (new URL(source.href).searchParams.get('entry') === 'workspace') === workspaceRail
       && restoreWorkspaceSource(source)) return;
     writeWorkspaceHistory(inspirationHref(), true);
   };
   const headerHost = useContext(MediaTabsHost);
-  const backButton = workspaceCommunity && (
+  const backButton = (
     <Button type="button" variant="plain" className="om-community-back" onClick={backToInspiration}>
       <RemixIcon name="arrow-left-line" size={16} />
       {t('Back to {studio}', { studio: t('Explore inspiration') })}
@@ -723,7 +723,7 @@ function ExploreStudiosView({ pathname, ...props }: ExploreProps & { pathname: s
   );
   const feed = showingCommunity && (
     <main className="om-explore" data-home-community>
-      {props.active && headerHost ? createPortal(backButton, headerHost) : backButton}
+      {workspaceRail && props.active && headerHost ? createPortal(backButton, headerHost) : backButton}
       <SectionErrorBoundary resetKey={locale}><Suspense fallback={null}><HomeCommunity footer={footer} onOpenGame={id => openGame(id)} onOpenAgent={() => props.onBuildGameInSuperAgent ? props.onBuildGameInSuperAgent() : openGame()} /></Suspense></SectionErrorBoundary>
     </main>
   );

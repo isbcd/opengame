@@ -31,6 +31,25 @@ export function registerWorkspaceHeaderCases(getFixture: () => HeaderFixture) {
     expect(container.querySelector('.om-home-topnav')).toBeNull();
   });
 
+  it('keeps standalone Explore navigation when opening all News and returning', async () => {
+    const { container, mount, waitForMount } = getFixture();
+    history.replaceState(null, '', '/explore');
+    await mount();
+    const viewAll = () => container.querySelector<HTMLButtonElement>('.om-home-news .om-home-link');
+    await waitForMount(viewAll, 'News link');
+    await act(async () => viewAll()!.click());
+    await waitForMount(() => container.querySelector('.om-home-community'), 'community feed');
+    expect(location.pathname + location.search).toBe('/explore/community');
+    expect(container.querySelector('.om-home-topnav')).not.toBeNull();
+    expect(container.querySelector('.om-app-sidebar')).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>('[data-home-community] .om-community-back')!.click());
+    await waitForMount(() => location.pathname === '/explore', 'standalone Explore');
+    expect(location.search).toBe('');
+    expect(container.querySelector('.om-home-topnav')).not.toBeNull();
+    expect(container.querySelector('.om-app-sidebar')).toBeNull();
+    expect(viewAll()?.closest('main')?.hidden).toBe(false);
+  });
+
   function observeRail() {
     const observers = new Map<Element, (ratio: number) => void>();
     vi.stubGlobal('IntersectionObserver', class {
