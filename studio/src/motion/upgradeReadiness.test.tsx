@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../i18n/I18n';
+import { safeLocalStorage } from '../utils/safeStorage';
+import { dispatchPrivateAccountChanged } from './swrCache';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { resetAccountSummaryCacheForTest } from './AccountSettings';
 import { BlackFridayTopBanner, resetBlackFridayImpression } from './BlackFridayTopBanner';
@@ -16,6 +18,12 @@ import { trackMotion } from './tracking';
 
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const storage = safeLocalStorage()!;
+
+function simulateBrowserEvent(target: EventTarget, event: StorageEvent) {
+  target.dispatchEvent(event);
+}
 
 let root: Root;
 let host: HTMLDivElement;
@@ -31,7 +39,7 @@ const views = () => vi.mocked(trackMotion).mock.calls.filter(([event]) => event 
 const currentPlan = () => document.querySelector('.om-mg-kv strong')?.textContent;
 const refresh = async () => {
   response = Promise.withResolvers<Response>();
-  await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+  await act(async () => { dispatchPrivateAccountChanged(false); });
 };
 const resolve = async (value: Response) => {
   await act(async () => { response.resolve(value); });
@@ -47,7 +55,7 @@ function expectBound(user: string, workspace: string) {
 
 beforeEach(async () => {
   await loadReportingTransport();
-  localStorage.clear();
+  storage.clear();
   setCachedCloudDisklessMode(true);
   resetAccountSummaryCacheForTest();
   resetBlackFridayImpression();
@@ -131,8 +139,8 @@ it.each([['two', 'first'], ['one', 'second']])('drops all prior links immediatel
   expectBound('one', 'first');
   response = Promise.withResolvers<Response>();
   await act(async () => {
-    localStorage.setItem(PRIVATE_SCOPE_STORAGE_KEY, user + ':' + workspace);
-    window.dispatchEvent(new StorageEvent('storage', { key: PRIVATE_SCOPE_STORAGE_KEY }));
+    storage.setItem(PRIVATE_SCOPE_STORAGE_KEY, user + ':' + workspace);
+    simulateBrowserEvent(window, new StorageEvent('storage', { key: PRIVATE_SCOPE_STORAGE_KEY, storageArea: storage }));
   });
   expect(links()).toHaveLength(0);
   expect(currentPlan()).toBe('—');
