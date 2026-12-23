@@ -3,7 +3,7 @@
     "feishu": {
       "title": "飞书 / Lark 机器人接入指南",
       "summary": "通过云端 WebSocket 长连接接入飞书自建应用，无需公网 IP 或 Webhook 回调地址。支持 Web 控制台图文步骤与 lark-cli 命令行两种方式。",
-      "pitfallCallout": "必看避坑顺序：先添加「机器人」能力（否则连接测试会报 app do not have bot）并开通权限、发布 1.0.0 版本；再回到本页「测试连接 → 保存配置」，让云端 worker-channels 先建立长连接；最后才去飞书开启「使用长连接接收事件」并发布 1.0.1 版本。",
+      "pitfallCallout": "必看避坑顺序：先添加「机器人」能力（否则连接测试会报 app do not have bot）并开通权限、发布 1.0.0 版本；再回到本页「测试连接 → 保存配置」，让 OpenDesign 云端服务先建立长连接；最后才去飞书开启「使用长连接接收事件」并发布 1.0.1 版本。",
       "modes": [
         {
           "id": "console",
@@ -51,7 +51,7 @@
             {
               "stepNumber": 4,
               "title": "发布首个版本，再回到本页测试并保存",
-              "description": "进入「版本管理与发布」，创建并发布 1.0.0 版本（确保可用范围包含测试成员）。然后回到本页填写 App ID / App Secret，点击「测试连接 → 保存配置」，让云端 worker-channels 先连上飞书 WS 长连接。",
+              "description": "进入「版本管理与发布」，创建并发布 1.0.0 版本（确保可用范围包含测试成员）。然后回到本页填写 App ID / App Secret，点击「测试连接 → 保存配置」，让 OpenDesign 云端服务先连上飞书长连接。",
               "note": "只有云端长连接在线后，飞书控制台下一步保存「使用长连接接收事件」才会握手成功。",
               "imageUrl": "https://r.open-design.ai/files/082d880cbd1a3aa7ce0de2e4909c57c73d11d12f68e48c3998319f51e4d7a5e7",
               "imageAlt": "飞书开放平台版本管理与发布页面截图",
@@ -120,7 +120,7 @@
               "stepNumber": 4,
               "title": "启用长连接事件、发布 1.0.1 并检查状态",
               "description": "在飞书「事件与回调」开启长连接并添加 im.message.receive_v1 与 card.action.trigger，发布 1.0.1 版本后运行状态检查。",
-              "note": "重要警告：切勿与云端 worker-channels 同时运行 lark-cli event consume，否则会抢占同一应用的 WS 长连接导致消息丢包或分流！",
+              "note": "重要警告：切勿与 OpenDesign 云端服务同时运行 lark-cli event consume，否则会抢占同一应用的 WS 长连接导致消息丢包或分流！",
               "commands": [
                 {
                   "label": "检查事件订阅状态（只读）",
@@ -134,7 +134,7 @@
     },
     "slack": {
       "title": "Slack 机器人接入指南",
-      "summary": "通过云端 Socket Mode 长连接接入 Slack App，无需公网 IP 或 Events API Webhook。推荐使用 App Manifest JSON 一键导入全部权限与事件订阅。",
+      "summary": "通过云端 Socket Mode 长连接接入 Slack App，无需公网 IP 或 Events API Webhook。推荐点击上方一键创建按钮自动预填 App Manifest，或手动粘贴 JSON 导入权限与事件订阅。",
       "pitfallCallout": "必看避坑清单：必须同时填写两种令牌——App-Level Token（xapp- 开头，需勾选 connections:write 权限）与 Bot User OAuth Token（xoxb- 开头）；并确认 App Home → Messages Tab 已开启且允许用户发送消息，否则私聊会被 Slack 拦截。",
       "modes": [
         {
@@ -146,7 +146,7 @@
             {
               "stepNumber": 1,
               "title": "创建新应用并选择粘贴 Manifest",
-              "description": "打开 Slack App Dashboard，点击「Create New App」，选择「From a manifest」（粘贴 Manifest JSON）以自动配置全部权限与事件。",
+              "description": "推荐直接点击本页上方「一键创建 Slack 应用（预填 Manifest）」按钮直接创建；也可打开 Slack App Dashboard，点击「Create New App」并选择「From a manifest」。",
               "imageUrl": "https://r.open-design.ai/files/13dba9eba751923729aabfaabcb0ac42f62a3bb475fc8d5e5c49ca87ee3ae6e6",
               "imageAlt": "Slack 创建应用并选择粘贴 Manifest 截图",
               "checklist": [
@@ -248,8 +248,8 @@
     },
     "discord": {
       "title": "Discord 机器人接入指南",
-      "summary": "通过云端 Discord Gateway 长连接接入你的 Bot，无需公网 IP 或 Webhook 回调地址。只需 4 步在 Discord Developer Portal 创建应用、开启必要 Intent、生成 Bot Token 并邀请入服完成配对。",
-      "pitfallCallout": "必看避坑清单：必须在 Bot → Privileged Gateway Intents 中开启「Message Content Intent」并保存，否则 Discord Gateway 会以 4014 Disallowed Intents 关闭连接或返回空消息内容。此外，发起私聊（DM）配对前，你必须与该机器人至少同在一个 Discord 服务器（Guild）中。",
+      "summary": "通过云端 Discord Gateway 长连接接入你的 Bot，无需公网 IP 或 Webhook 回调地址。只需创建应用、复制 Bot Token，测试或保存后即可使用本页生成的一键邀请链接将机器人加入服务器。",
+      "pitfallCallout": "提示：默认开启「群聊需 @Bot」时无需开启任何特权 Intent 即可在私聊与群聊 @ 场景正常使用。仅当你关闭「群聊需 @Bot」以读取群内全部消息时，才需在 Bot → Privileged Gateway Intents 中开启「Message Content Intent」（否则 Discord 会返回 4014 Disallowed Intents）。此外，发起私聊（DM）前，你必须与机器人至少同在一个 Discord 服务器中。",
       "modes": [
         {
           "id": "console",
@@ -271,9 +271,9 @@
             },
             {
               "stepNumber": 2,
-              "title": "开启 Privileged Gateway Intent（Message Content Intent）并保存",
-              "description": "进入左侧「Bot」页面，向下滚动到「Privileged Gateway Intents」区域，开启「Message Content Intent」并点击页面底部的「Save Changes」保存。",
-              "note": "未开启 Message Content Intent 时，Gateway 会以 4014 Disallowed Intents 断开连接或收不到消息正文。",
+              "title": "（可选）如需读取群内未 @ 消息，开启 Message Content Intent",
+              "description": "默认 @Bot 模式下可跳过此步。如果你希望在高级设置中关闭「群聊需 @Bot」，请进入左侧「Bot」页面，开启「Message Content Intent」并点击「Save Changes」。",
+              "note": "仅在关闭「群聊需 @Bot」时必需；若关闭 @Bot 限制但未开启此项，Gateway 会返回 4014 Disallowed Intents。",
               "imageUrl": "https://r.open-design.ai/files/94d9e9ed0032c931627938d77dec1ba263279378a71a11db152e1150602fb7cc",
               "imageAlt": "Discord Bot 页面开启 Message Content Intent 并保存截图",
               "checklist": [
@@ -295,8 +295,8 @@
             },
             {
               "stepNumber": 4,
-              "title": "通过 OAuth2 邀请机器人入服并私聊 /claim 配对",
-              "description": "进入「OAuth2 → URL Generator」，勾选 bot scope，并在 Bot Permissions 中勾选消息收发、附件、Embed 与读取历史权限（Send Messages、Attach Files、Embed Links、Read Message History）。打开生成的邀请链接将机器人加入服务器，然后私聊机器人发送 /claim 完成配对。",
+              "title": "一键邀请机器人入服并发送配对码",
+              "description": "在本页点击「测试连接」或保存渠道后，将自动生成一键邀请链接，点击即可将机器人加入你的服务器；也可以手动在「OAuth2 → URL Generator」中勾选 bot 与消息权限。入服后直接向机器人私聊发送保存后卡片上显示的配对码即可完成绑定。",
               "note": "Discord 要求你与机器人至少共享一个服务器，才允许向机器人发送私聊（DM）。",
               "imageUrl": "https://r.open-design.ai/files/8182770ade0f4043796902267f6fa4dd65bb50a03883ec94af1eb67f2148440f",
               "imageAlt": "Discord OAuth2 URL Generator 勾选权限并邀请入服截图",
@@ -315,7 +315,7 @@
     "feishu": {
       "title": "Feishu / Lark Bot Setup Guide",
       "summary": "Connect your Feishu or Lark self-built app via cloud WebSocket long connection—no public IP or webhook URL required. Choose between the visual Web Console steps or lark-cli.",
-      "pitfallCallout": "Critical handshake order: first enable the Bot capability (otherwise connection tests fail with \"app do not have bot\"), import permissions, and publish version 1.0.0. Next, return here and click Test connection -> Save so cloud worker-channels opens the WebSocket first. Only then enable Long Connection under Events & Callbacks and publish version 1.0.1.",
+      "pitfallCallout": "Critical handshake order: first enable the Bot capability (otherwise connection tests fail with \"app do not have bot\"), import permissions, and publish version 1.0.0. Next, return here and click Test connection -> Save so the OpenDesign cloud service opens the WebSocket first. Only then enable Long Connection under Events & Callbacks and publish version 1.0.1.",
       "modes": [
         {
           "id": "console",
@@ -363,7 +363,7 @@
             {
               "stepNumber": 4,
               "title": "Publish version 1.0.0, then Test & Save here",
-              "description": "Open Version Management & Release, create and publish version 1.0.0 with test users included in availability. Then return here, paste App ID & App Secret, and click Test connection -> Save so cloud worker-channels connects over WebSocket first.",
+              "description": "Open Version Management & Release, create and publish version 1.0.0 with test users included in availability. Then return here, paste App ID & App Secret, and click Test connection -> Save so the OpenDesign cloud service connects over WebSocket first.",
               "note": "Feishu validates that at least one long-connection client is online before letting you save Long Connection mode in the next step.",
               "imageUrl": "https://r.open-design.ai/files/082d880cbd1a3aa7ce0de2e4909c57c73d11d12f68e48c3998319f51e4d7a5e7",
               "imageAlt": "Feishu developer console version management and release screenshot",
@@ -432,7 +432,7 @@
               "stepNumber": 4,
               "title": "Enable Long Connection events, publish 1.0.1, and check status",
               "description": "Turn on Long Connection under Events & Callbacks, subscribe to im.message.receive_v1 and card.action.trigger, publish version 1.0.1, then verify event status.",
-              "note": "Warning: Do NOT run lark-cli event consume concurrently with cloud worker-channels, or both clients will compete for the same WebSocket connection and drop messages.",
+              "note": "Warning: Do NOT run lark-cli event consume concurrently with the OpenDesign cloud service, or both clients will compete for the same WebSocket connection and drop messages.",
               "commands": [
                 {
                   "label": "Check event status (read-only)",
@@ -446,7 +446,7 @@
     },
     "slack": {
       "title": "Slack Bot Setup Guide",
-      "summary": "Connect your Slack app via cloud Socket Mode—no public IP or Events API webhook URL required. Use the App Manifest JSON to configure all required scopes, events, and DM settings in one paste.",
+      "summary": "Connect your Slack app via cloud Socket Mode—no public IP or Events API webhook URL required. Use the 1-click Create Slack App link above to prefill the manifest automatically, or copy the JSON below.",
       "pitfallCallout": "Critical token checklist: you need both tokens—an App-Level Token (xapp-) with the connections:write scope and a Bot User OAuth Token (xoxb-). Also make sure App Home -> Messages Tab is enabled with user messaging allowed, otherwise Slack blocks DMs to the bot.",
       "modes": [
         {
@@ -458,7 +458,7 @@
             {
               "stepNumber": 1,
               "title": "Create a new app from a manifest",
-              "description": "Open the Slack App Dashboard, click Create New App, and choose From a manifest to pre-configure scopes and event subscriptions.",
+              "description": "Click the 1-click Create Slack App (prefilled manifest) button above to create your app immediately, or open the Slack App Dashboard and choose From a manifest.",
               "imageUrl": "https://r.open-design.ai/files/13dba9eba751923729aabfaabcb0ac42f62a3bb475fc8d5e5c49ca87ee3ae6e6",
               "imageAlt": "Slack create new app from manifest screenshot",
               "checklist": [
@@ -560,8 +560,8 @@
     },
     "discord": {
       "title": "Discord Bot Setup Guide",
-      "summary": "Connect your Discord bot via cloud Discord Gateway—no public IP or webhook callback URL required. Follow 4 steps in the Discord Developer Portal to create the app, enable the required intent, copy the Bot Token, invite the bot, and pair via DM.",
-      "pitfallCallout": "Critical checklist: you MUST turn ON \"Message Content Intent\" under Bot -> Privileged Gateway Intents and save changes, otherwise Discord Gateway closes with 4014 Disallowed Intents or delivers empty message content. Also, you must share at least one Discord server (guild) with the bot before you can send it DMs.",
+      "summary": "Connect your Discord bot via cloud Discord Gateway—no public IP or webhook callback URL required. Create an app, paste the Bot Token, and use the auto-generated 1-click invite link to add the bot to your server.",
+      "pitfallCallout": "Good to know: with \"Require @Bot mention in groups\" enabled (the default), DMs and @mentions work without privileged intents. Only enable \"Message Content Intent\" under Bot -> Privileged Gateway Intents if you turn off group @mentions (otherwise Discord Gateway closes with 4014 Disallowed Intents). You must also share at least one server with the bot before sending it DMs.",
       "modes": [
         {
           "id": "console",
@@ -583,9 +583,9 @@
             },
             {
               "stepNumber": 2,
-              "title": "Enable Message Content Intent and save",
-              "description": "Open the Bot tab in the left sidebar, scroll to Privileged Gateway Intents, toggle Message Content Intent ON, and click Save Changes.",
-              "note": "Without Message Content Intent, the Gateway closes with 4014 Disallowed Intents or delivers empty message content.",
+              "title": "(Optional) Enable Message Content Intent only if disabling @mentions",
+              "description": "You can skip this step in default @Bot mode. Only if you turn OFF \"Require @Bot mention in groups\" in Advanced settings, open the Bot tab, toggle Message Content Intent ON, and click Save Changes.",
+              "note": "Only required when reading unmentioned guild messages; without it in that mode, Discord Gateway closes with 4014 Disallowed Intents.",
               "imageUrl": "https://r.open-design.ai/files/94d9e9ed0032c931627938d77dec1ba263279378a71a11db152e1150602fb7cc",
               "imageAlt": "Discord Bot page enable Message Content Intent and save screenshot",
               "checklist": [
@@ -607,8 +607,8 @@
             },
             {
               "stepNumber": 4,
-              "title": "Invite via OAuth2 URL Generator and DM /claim to pair",
-              "description": "Open OAuth2 -> URL Generator, select the bot scope, and grant text, attachment, embed, and history permissions (Send Messages, Attach Files, Embed Links, Read Message History). Open the generated URL to invite the bot to a server, then DM the bot /claim to pair.",
+              "title": "Invite via the 1-click link and paste your pairing code in DM",
+              "description": "After clicking Test connection or saving on this page, use the auto-generated 1-click Invite button to add the bot to your server (or configure OAuth2 -> URL Generator manually). Then DM the bot the one-time code shown on your saved channel card.",
               "note": "Discord requires you to share at least one server with the bot before sending it direct messages.",
               "imageUrl": "https://r.open-design.ai/files/8182770ade0f4043796902267f6fa4dd65bb50a03883ec94af1eb67f2148440f",
               "imageAlt": "Discord OAuth2 URL Generator bot scope and permissions invite screenshot",

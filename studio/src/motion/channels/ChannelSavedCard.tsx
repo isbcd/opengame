@@ -6,6 +6,7 @@ import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
 import { Toggle } from '../settingsPrimitives';
 import { ChannelErrorAlert } from './ChannelErrorAlert';
 import {
+  buildDiscordBotInviteUrl,
   CLOUD_PLATFORM_BY_ID,
   statusLabel,
   statusTone,
@@ -69,6 +70,13 @@ export function ChannelSavedCard({
   const tone = statusTone(channel);
   const displayChannelName = channel.name === spec.name ? t(spec.name) : channel.name;
   const fieldLabelByKey = new Map<string, string>(spec.fields.map((field) => [field.key, field.label]));
+  const botMeta = channel.botIdentity?.botName || channel.botIdentity?.botUsername
+    ? `${channel.botIdentity.botName || channel.botIdentity.botUsername}${channel.botIdentity.teamName ? ` · ${channel.botIdentity.teamName}` : ''}`
+    : (displayChannelName !== t(spec.name) ? t(spec.name) : null);
+  const discordInviteUrl = channel.platform === 'discord'
+    ? buildDiscordBotInviteUrl(channel.botIdentity?.botId)
+    : null;
+  const ownerClaimCode = channel.ownerClaimCode?.code ?? null;
 
   return (
     <article className="om-channel-saved-card" data-platform={channel.platform}>
@@ -82,13 +90,8 @@ export function ChannelSavedCard({
                 <span className="om-channel-status-dot" aria-hidden="true" />
                 <span>{t(statusLabel(tone))}</span>
               </span>
-              <span className="om-channel-transport-pill">{t(spec.transportLabel)}</span>
             </div>
-            <p className="om-channel-saved-meta">
-              {channel.botIdentity?.botName || channel.botIdentity?.botUsername
-                ? `${channel.botIdentity.botName || channel.botIdentity.botUsername}${channel.botIdentity.teamName ? ` · ${channel.botIdentity.teamName}` : ''}`
-                : t(spec.transportLabel)}
-            </p>
+            {botMeta && <p className="om-channel-saved-meta">{botMeta}</p>}
           </div>
         </div>
 
@@ -101,6 +104,30 @@ export function ChannelSavedCard({
           />
         </div>
       </div>
+
+      {ownerClaimCode && (
+        <div className="om-channel-owner-claim" role="status">
+          <div className="om-channel-owner-claim-copy">
+            <RemixIcon name="shield-check-line" size={15} className="om-channel-owner-claim-icon" />
+            <div>
+              <strong>{t('One-time pairing code')}</strong>
+              <p>{t('Send this code to your bot in DM to link your account automatically (valid for 24h).')}</p>
+            </div>
+          </div>
+          <div className="om-channel-owner-claim-actions">
+            <code className="om-channel-owner-claim-code">{ownerClaimCode}</code>
+            <Button
+              variant="plain"
+              type="button"
+              className="om-channels-tonal-btn"
+              onClick={() => void onCopyText(ownerClaimCode, t('Pairing code copied'))}
+            >
+              <RemixIcon name="file-copy-line" size={13} />
+              <span>{t('Copy pairing code')}</span>
+            </Button>
+          </div>
+        </div>
+      )}
 
       <div className="om-channel-credentials-summary">
         <span className="om-channel-meta-label">{t('Configured credentials')}</span>
@@ -125,9 +152,11 @@ export function ChannelSavedCard({
 
       <div className="om-channel-binding-summary">
         <span>
-          <RemixIcon name="user-follow-line" size={13} />
+          <RemixIcon name="user-3-line" size={13} />
           {channel.config.accessPolicy === 'pairing'
-            ? t('DM: first message requires /claim pairing approval')
+            ? (channel.config.allowedSenders.length > 0
+                ? t('DM: paired ({count})', { count: channel.config.allowedSenders.length })
+                : t('DM: send pairing code to bind'))
             : channel.config.accessPolicy === 'allowlist'
               ? t('DM: allowlist only')
               : t('DM: open to any user')}
@@ -135,7 +164,7 @@ export function ChannelSavedCard({
         <span>
           <RemixIcon name="group-line" size={13} />
           {channel.config.groupRequireMention
-            ? t('Group: mention @Bot to bind workspace & charge quota')
+            ? t('Group: mention @Bot to respond')
             : t('Group: responds in bound workspace')}
         </span>
       </div>
@@ -152,6 +181,17 @@ export function ChannelSavedCard({
       )}
 
       <div className="om-channel-saved-actions">
+        {discordInviteUrl && (
+          <a
+            href={discordInviteUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="om-channels-tonal-btn om-channel-link-btn"
+          >
+            <RemixIcon name="external-link-line" size={13} />
+            <span>{t('Invite to server')}</span>
+          </a>
+        )}
         <Button
           variant="plain"
           type="button"
@@ -159,7 +199,7 @@ export function ChannelSavedCard({
           disabled={busy}
           onClick={() => void onTestSaved(channel)}
         >
-          <RemixIcon name="wifi-line" size={13} />
+          <RemixIcon name="plug-line" size={13} />
           <span>{t('Test connection')}</span>
         </Button>
         <Button
@@ -226,7 +266,7 @@ export function ChannelSavedCard({
             <div>
               <strong>{t('DM pairing requests & collaborator invites')}</strong>
               <p>
-                {t('Ask collaborators to send /claim <code> in DM, or approve incoming requests below.')}
+                {t('Share a code for teammates to paste in DM, or approve incoming requests below.')}
               </p>
             </div>
             <Button
@@ -236,7 +276,7 @@ export function ChannelSavedCard({
               disabled={creatingInvite}
               onClick={() => void onCreateInvite(channel.id)}
             >
-              <RemixIcon name="key-2-line" size={13} />
+              <RemixIcon name="link" size={13} />
               <span>{t('Create invite code')}</span>
             </Button>
           </div>
@@ -267,6 +307,8 @@ export function ChannelSavedCard({
             <div className="om-channel-pairings-list">
               {pairings.map((pairing) => {
                 const deciding = decidingPairingId === pairing.id;
+                const canDecide = pairing.status === 'pending' && Boolean(pairing.externalSenderId);
+                const canCopyCode = pairing.status === 'pending' && !pairing.externalSenderId;
                 return (
                   <div key={pairing.id} className="om-channel-pairing-row" data-status={pairing.status}>
                     <div className="om-channel-pairing-copy">
@@ -282,7 +324,7 @@ export function ChannelSavedCard({
                         </span>
                       </div>
                     </div>
-                    {pairing.status === 'pending' && (
+                    {canDecide && (
                       <div className="om-channel-pairing-actions">
                         <Button
                           variant="plain"
@@ -291,7 +333,7 @@ export function ChannelSavedCard({
                           disabled={deciding}
                           onClick={() => void onDecidePairing(channel.id, pairing.id, true)}
                         >
-                          {t('Approve')}
+                          {t('Approve', undefined, 'channel pairing')}
                         </Button>
                         <Button
                           variant="plain"
@@ -302,6 +344,19 @@ export function ChannelSavedCard({
                           onClick={() => void onDecidePairing(channel.id, pairing.id, false)}
                         >
                           {t('Reject')}
+                        </Button>
+                      </div>
+                    )}
+                    {canCopyCode && (
+                      <div className="om-channel-pairing-actions">
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-channels-tonal-btn"
+                          onClick={() => void onCopyText(pairing.code, t('Pairing code copied'))}
+                        >
+                          <RemixIcon name="file-copy-line" size={13} />
+                          <span>{t('Copy pairing code')}</span>
                         </Button>
                       </div>
                     )}

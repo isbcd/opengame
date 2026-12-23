@@ -123,11 +123,30 @@ export function ChannelSetupGuide({
 
   if (!guide || !activeMode) {
     return (
-      <ol className="om-channel-steps">
-        {fallbackSteps.map((step) => (
-          <li key={step}>{t(step)}</li>
-        ))}
-      </ol>
+      <div className="om-channel-guide" data-platform={platform}>
+        <div className="om-channel-guide-header">
+          <Button
+            variant="plain"
+            type="button"
+            className="om-channel-guide-toggle"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((prev) => !prev)}
+          >
+            <RemixIcon name={expanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={15} />
+            <span className="om-channel-guide-title">{t('Setup guide')}</span>
+          </Button>
+          <span className="om-channel-guide-toggle-hint">
+            {expanded ? t('Hide guide') : t('Show guide')}
+          </span>
+        </div>
+        {expanded && (
+          <ol className="om-channel-steps">
+            {fallbackSteps.map((step) => (
+              <li key={step}>{t(step)}</li>
+            ))}
+          </ol>
+        )}
+      </div>
     );
   }
 
@@ -143,7 +162,6 @@ export function ChannelSetupGuide({
         >
           <RemixIcon name={expanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={15} />
           <span className="om-channel-guide-title">{guide.title}</span>
-          <span className="om-channel-guide-badge">{t('Prism CMS')}</span>
         </Button>
         <span className="om-channel-guide-toggle-hint">
           {expanded ? t('Hide guide') : t('Show guide')}

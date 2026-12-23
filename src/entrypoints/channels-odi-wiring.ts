@@ -18,6 +18,7 @@ import {
 } from '../channels/cloud-runtime-helpers.ts';
 import { createTurnJobConsumerHandler } from '../channels/cloud-turn-job-bridge.ts';
 import { ChannelCredentialCipher, type ChannelCipherConfig } from '../channels/crypto.ts';
+import { createRedisFeishuRegistrationStore } from '../channels/feishu-registration.ts';
 import { createChannelRouter, type ChannelRouterDeps } from '../channels/router.ts';
 import { createChannelRoutes } from '../channels/routes.ts';
 import { createChannelService, type ChannelService } from '../channels/service.ts';
@@ -262,10 +263,14 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
   };
 
   // Persistent WS gateways run exclusively in standalone `worker-channels` replicas.
+  const feishuRegistrationStore = deps.channelRedis
+    ? createRedisFeishuRegistrationStore(deps.channelRedis as unknown as ChannelRedisLike)
+    : undefined;
   const channelService = createChannelService({
     store: channelStore,
     coordinator: channelCoordinator,
     router: channelRouter,
+    ...(feishuRegistrationStore ? { feishuRegistrationStore } : {}),
     publicOrigin: input.appOrigin,
     fetchImpl: channelFetch,
     cloudMode: true,

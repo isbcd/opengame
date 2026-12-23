@@ -77,6 +77,34 @@ export function parseSlashCommand(text: string): ParsedCommand | null {
   };
 }
 
+export type UnpairedDmClaimCandidate =
+  | { kind: 'explicit'; parsed: ParsedCommand }
+  | { kind: 'bare_code'; code: string };
+
+/**
+ * Parses non-slash pairing/invite claims sent by an unpaired user in DM
+ * (avoids Slack's `/` slash-command client interception).
+ * Strictly intended for unpaired DM senders so normal paired chats are unaffected.
+ */
+export function parseUnpairedDmClaimCommand(text: string): UnpairedDmClaimCandidate | null {
+  const trimmed = text.trim();
+  if (!trimmed || trimmed.startsWith('/')) return null;
+  const explicitMatch = /^(claim|join)\s+([A-Za-z0-9_-]{4,32})$/i.exec(trimmed);
+  if (explicitMatch) {
+    return {
+      kind: 'explicit',
+      parsed: {
+        command: explicitMatch[1]!.toLowerCase(),
+        args: explicitMatch[2]!.trim().toUpperCase(),
+      },
+    };
+  }
+  if (/^[A-Za-z0-9]{8}$/.test(trimmed)) {
+    return { kind: 'bare_code', code: trimmed.toUpperCase() };
+  }
+  return null;
+}
+
 export function ownerOf(channel: DecryptedChannel): ChannelOwner {
   return { workspaceId: channel.workspaceId, ownerId: channel.ownerId };
 }

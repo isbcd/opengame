@@ -465,6 +465,25 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
     }
   };
 
+  const handleFeishuQuickConnected = useCallback(
+    (created: ChannelSummary, autoBoundOwner: boolean) => {
+      setChannels((prev) => [created, ...prev.filter((item) => item.id !== created.id)]);
+      setFormOpen(false);
+      setFormError(null);
+      setFormErrorMeta(null);
+      setTestResult(null);
+      setTestErrorMeta(null);
+      toast.showToast(
+        autoBoundOwner
+          ? t('Feishu connected and linked to your account')
+          : t('Channel saved'),
+        'info',
+      );
+      void loadChannels({ silent: true });
+    },
+    [loadChannels, t, toast],
+  );
+
   const handleCopyText = async (text: string, feedback: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -500,7 +519,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
           <div className="om-channels-header-copy">
             <h1 className="om-title">{t('Channels')}</h1>
             <p className="om-muted">
-              {t('Connect Feishu, Discord, or Slack bots over cloud long connections — no public webhook URL required.')}
+              {t('Connect Feishu, Discord, or Slack to chat with Odi directly from your messaging app.')}
             </p>
           </div>
         </div>
@@ -518,20 +537,6 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
         </div>
       </header>
 
-      <section className="om-channels-guide-banner" aria-label={t('Pairing & workspace binding')}>
-        <div className="om-channels-guide-item">
-          <span className="om-channels-guide-icon" aria-hidden="true">
-            <RemixIcon name="shield-check-line" size={15} />
-          </span>
-          <div className="om-channels-guide-copy">
-            <strong>{t('First DM pairing (/claim)')}</strong>
-            <p>
-              {t('Approve the first DM pairing code with /claim. In group chats, mention @Bot to bind the workspace and charge its quota.')}
-            </p>
-          </div>
-        </div>
-      </section>
-
       <section className="om-channels-section" aria-label={t('Add channel')}>
         <div className="om-channels-section-head">
           <h2 className="om-subtitle">{t('Supported cloud channels')}</h2>
@@ -545,7 +550,6 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
                   <ChannelPlatformIcon platform={spec.id} size={20} badge badgeSize={36} />
                   <div className="om-channel-catalog-title">
                     <h3>{t(spec.name)}</h3>
-                    <span className="om-channel-transport-pill">{t(spec.transportLabel)}</span>
                   </div>
                 </div>
                 <p className="om-channel-catalog-desc">{t(spec.summary)}</p>
@@ -591,13 +595,14 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
           onSave={handleSave}
           onTestDraft={handleTestDraft}
           onCopyText={handleCopyText}
+          onFeishuQuickConnected={handleFeishuQuickConnected}
         />
       )}
 
       <section className="om-channels-section" aria-label={t('Connected channels')}>
         <div className="om-channels-section-head">
           <h2 className="om-subtitle">{t('Connected channels')}</h2>
-          {channels.length > 0 && <span className="om-channel-count-meta">{channels.length}</span>}
+          {channels.length > 0 && <span className="om-channels-section-count">{channels.length}</span>}
         </div>
 
         {loading && channels.length === 0 ? (

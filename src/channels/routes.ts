@@ -1,7 +1,14 @@
 import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { isUuid } from '../../shared/project-validation.ts';
-import { CHANNEL_PLATFORMS, type ChannelCreateInput, type ChannelPlatform, type ChannelSimulateInput, type ChannelUpdateInput } from '../../shared/channels.ts';
+import {
+  CHANNEL_PLATFORMS,
+  type ChannelCreateInput,
+  type ChannelPlatform,
+  type ChannelSimulateInput,
+  type ChannelUpdateInput,
+  type FeishuRegistrationBeginInput,
+} from '../../shared/channels.ts';
 import { loadPrismChannelSetupGuide } from '../../shared/prism-channel-guides.ts';
 import { hasMinRole, hasScope } from '../contracts/auth.ts';
 import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
@@ -110,6 +117,18 @@ export function createChannelRoutes(deps: ChannelRoutesDeps): Hono<AuthEnv> {
     const owner = requireChannelWrite(c);
     const body = (await readJsonObject(c)) as unknown as ChannelCreateInput;
     return c.json(await deps.service!.testDraft(owner, body));
+  });
+
+  authed.post('/feishu/registration/begin', async (c) => {
+    const owner = requireChannelWrite(c);
+    const body = (await readJsonObject(c)) as unknown as FeishuRegistrationBeginInput;
+    return c.json(await deps.service!.beginFeishuRegistration(owner, body), 201);
+  });
+
+  authed.post('/feishu/registration/:registrationId/poll', async (c) => {
+    const owner = requireChannelWrite(c);
+    const registrationId = assertUuidParam(c.req.param('registrationId'), 'registrationId');
+    return c.json(await deps.service!.pollFeishuRegistration(owner, registrationId));
   });
 
 
