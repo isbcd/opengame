@@ -1,23 +1,29 @@
 export type ChatOwner = { user: string; workspace: string };
-type Binding = { owner?: ChatOwner; resolve?: () => Promise<ChatOwner | undefined> };
+type Binding = { owner?: ChatOwner };
 
 export type ChatSubmission = {
   binding: Binding;
+  initial?: Promise<ChatOwner | undefined>;
   /** Offered only by a conflict shown to the user. Automatic continuations keep the original binding. */
   retry?: ChatOwner;
 };
 
 /** One binding per verified session scope. Cold starts and guests acquire their first owner exactly once. */
-export function createChatOwners(resolve?: Binding['resolve']) {
-  let binding: Binding = { resolve };
+export function createChatOwners(resolve?: () => Promise<ChatOwner | undefined>) {
+  let binding: Binding = {};
   return {
-    capture: (): ChatSubmission => ({ binding }),
+    capture(): ChatSubmission {
+      // Start a cold read at the user action, before waiting for an upload, save or queue.
+      if (binding.owner || !resolve) return { binding };
+      // The click's own response can arrive after a newer account has already been published.
+      return { binding, initial: resolve().then(owner => owner, () => undefined) };
+    },
     update(user?: string, workspace?: string) {
       if (!user || !workspace) {
-        if (binding.owner) binding = { resolve };
+        if (binding.owner) binding = {};
         return;
       }
-      if (binding.owner) binding = { resolve };
+      if (binding.owner) binding = {};
       binding.owner = { user, workspace };
     },
   };
@@ -29,11 +35,12 @@ export function manualSubmission(original: ChatSubmission | undefined) {
 
 export async function chatHeaders(submission?: ChatSubmission): Promise<Record<string, string>> {
   if (!submission) return {};
-  const { binding } = submission;
-  if (!binding.owner && binding.resolve) {
-    const owner = await binding.resolve();
-    binding.owner ??= owner;
+  if (submission.initial) {
+    const owner = await submission.initial;
+    if (owner) submission.binding = { owner };
+    submission.initial = undefined;
   }
+  const { binding } = submission;
   if (!binding.owner) throw new Error('Could not update account');
   return {
     'x-studio-draft-state': 'owned',

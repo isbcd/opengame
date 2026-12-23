@@ -2215,9 +2215,9 @@ export function SuperAgentWorkspace({
       if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
       return true;
     } catch (error) {
-      if (!scopeStillOwned() && (error as { current?: unknown })?.current) {
+      if ((!scopeStillOwned() || meta?.keepDraftAttachments) && (error as { current?: unknown })?.current) {
         restoreRejectedText(route, error, submission, text);
-        return true;
+        return !scopeStillOwned();
       }
       if (error instanceof Error && 'code' in error && error.code === 'MODEL_UNAVAILABLE') refreshRuntimes();
       const activeRunning = conversations.filter(item => item.state === 'running').length;
@@ -3219,6 +3219,7 @@ export function SuperAgentWorkspace({
 
   // A ready-made edit request about one game: that game is attached whatever the draft currently holds.
   const handleSendGamePrompt = async (artifact: SuperAgentArtifact, prompt: string) => {
+    const submission = captureChatSubmission();
     const id = artifact.projectId || artifact.id.replace(/^game:/, '').split('@')[0];
     const game = playedGamesRef.current.get(id) ?? null;
     const att = game ? toGameResourceAttachment(game, localizedGameTitle(game, locale)) : artifactToResourceAttachment(artifact);
@@ -3238,7 +3239,8 @@ export function SuperAgentWorkspace({
       }
     }
     return handleSend(prompt, {
-      ...(att ? { overrideAttachments: [att], keepDraftAttachments: true } : {}),
+      submission, keepDraftAttachments: true,
+      ...(att ? { overrideAttachments: [att] } : {}),
       followUpBehavior: 'queue',
       interactionTrack: 'direct',
       supportsChoiceCard: false,
@@ -3340,6 +3342,7 @@ export function SuperAgentWorkspace({
   const handleUseGameInAgent = useCallback(async (artifact: SuperAgentArtifact, publicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string, previewGame?: GameCard) => {
     if (isMultiplayerGameArtifact(artifact) || remixingTrial.current) return;
     const submission = firstPrompt ? captureChatSubmission() : undefined;
+    const { route } = composerScopeRef.current;
     const gameId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length).split('@')[0] : '');
     if (gameId && isExternalEmbedRemixBlocked(gameId)) return;
     let game: GameCard | null = previewGame
@@ -3405,7 +3408,8 @@ export function SuperAgentWorkspace({
         if (!overrides) showToast(t('Remix - edit in the left input box'), 'info', 'feedback');
         return copy;
       } catch (error) {
-        showToast(error instanceof Error ? error.message : t('Could not remix template'), 'error', 'feedback');
+        if (firstPrompt && (error as { current?: unknown })?.current) restoreRejectedText(route, error, submission, firstPrompt);
+        else showToast(error instanceof Error ? error.message : t('Could not remix template'), 'error', 'feedback');
         return null;
       } finally {
         remixingTrial.current = false;
@@ -3435,7 +3439,7 @@ export function SuperAgentWorkspace({
         : [...prev, att].slice(0, 30),
     );
     showToast(t('Attached "{title}" to prompt', { title: att.title }), 'info', 'feedback');
-  }, [handleRemixGame, applyChatSnapshot, locale, onChatIdChange, permissionMode, selection.engine, selection.model, selection.runtimeId, showToast, t]);
+  }, [handleRemixGame, applyChatSnapshot, locale, onChatIdChange, permissionMode, restoreRejectedText, selection.engine, selection.model, selection.runtimeId, showToast, t]);
 
   const externalMirrorGame = useMemo(() => {
     if (cloud || chatId || !requestedMineGame || requestedMineGame.source !== 'mine') return null;

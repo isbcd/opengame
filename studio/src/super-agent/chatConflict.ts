@@ -8,11 +8,11 @@ const storageKey = 'om:sa-workspace-retry';
 
 // Restore text only, never a command, an attachment or an automatic retry.
 export function takeWorkspaceRetry() {
-  const owner = captureChatSubmission()?.binding.owner;
-  if (!owner) return;
   try {
     const raw = readStorage('session', storageKey);
     if (!raw) return;
+    const owner = captureChatSubmission()?.binding.owner;
+    if (!owner) return;
     const saved = JSON.parse(raw);
     if (!matchesAuthReturnPath(saved.route)) return;
     writeStorage('session', storageKey, null);

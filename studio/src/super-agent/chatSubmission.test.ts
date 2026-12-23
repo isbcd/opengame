@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { chatHeaders, manualSubmission } from '../../../shared/chat-submission';
 import { bindChatAccount, captureChatSubmission } from '../motion/chatOwner';
-import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { consumeSuperAgentHandoff, queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { createSuperAgentChat, enqueueSuperAgentMessage, startSuperAgentTurn } from './superAgentClient';
 
@@ -13,6 +13,7 @@ beforeEach(() => setCachedCloudDisklessMode(true));
 afterEach(() => {
   vi.unstubAllGlobals();
   bindChatAccount(null);
+  setCloudAuthHint(null);
   setCachedCloudDisklessMode(null);
 });
 
@@ -38,6 +39,7 @@ it.each([['second', 'shared'], ['first', 'other']])('pins Home through a queued 
 });
 
 it('binds the first guest login once and requires an explicit send to accept another account', async () => {
+  setCloudAuthHint('guest');
   const draft = captureChatSubmission()!;
   bind('first', 'shared');
   bind('second', 'shared');
@@ -55,4 +57,18 @@ it('retries a cold account read without repeating the write', async () => {
   await startSuperAgentTurn('chat', turn, captureChatSubmission());
   expect(fetch).toHaveBeenCalledTimes(3);
   expect(new Headers(fetch.mock.calls[2][1].headers).get('x-studio-draft-user-id')).toBe('first');
+});
+
+it('starts cold account hydration on click before a delayed send is dispatched', async () => {
+  const { resetAccountSummaryCacheForTest } = await import('../motion/AccountSettings');
+  resetAccountSummaryCacheForTest();
+  const response = Promise.withResolvers<Response>();
+  const read = vi.fn().mockReturnValue(response.promise);
+  vi.stubGlobal('fetch', read);
+  const draft = captureChatSubmission();
+  await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+  bind('second', 'shared');
+  response.resolve(Response.json({ authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'shared' } }));
+  expect((await chatHeaders(draft))['x-studio-draft-user-id']).toBe('first');
+  expect((await chatHeaders(captureChatSubmission()))['x-studio-draft-user-id']).toBe('second');
 });
