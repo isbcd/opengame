@@ -1489,7 +1489,7 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
 
   order.requestedDurationSec = requestedDuration(step);
   const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality,
-    hasQuotedPortraits(step));
+    hasQuotedPortraits(step) || Boolean(step.quotedImageResolution));
   return typeof delay === 'number' ? delay : undefined;
 }
 

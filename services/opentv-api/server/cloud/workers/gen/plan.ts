@@ -61,6 +61,7 @@ export interface Step {
   modality?: StepModality;
   mode?: string;
   maxInputImages?: number;
+  quotedImageResolution?: string;
   batchCount?: number;
   mediaInputs?: StepMediaInput[];
   staticAssets?: StepStaticAsset[];
@@ -641,7 +642,13 @@ export function planSteps(
           ? 0
           : catalogEntry?.capabilities?.maxInputImages;
       const hasInputImage = (mediaInputs.length > 0 || staticAssets.length > 0) && maxInputImages !== 0;
-      const output = resolveCloudImageOutput(requestedAspectRatio, requestedResolution, catalogEntry?.capabilities, hasInputImage);
+      const quotedImageResolution = quotedResolutions?.[id];
+      const output = resolveCloudImageOutput(
+        requestedAspectRatio, quotedImageResolution ?? requestedResolution, catalogEntry?.capabilities, hasInputImage,
+      );
+      if (quotedImageResolution && output.resolution.toUpperCase() !== quotedImageResolution.toUpperCase()) {
+        throw new Denied(400, 'INVALID_RESOLUTION', 'The confirmed image resolution is no longer available.');
+      }
       const body = JSON.stringify({
         model: bareModel,
         prompt: joinedPrompt,
@@ -652,6 +659,7 @@ export function planSteps(
         parents,
         body,
         modality: 'image',
+        ...(quotedImageResolution ? { quotedImageResolution } : {}),
         ...(maxInputImages !== undefined ? { maxInputImages } : {}),
         ...batchMeta,
         ...mediaMeta,

@@ -28,9 +28,9 @@ export async function estimateInputs(
   const body = JSON.parse(step.body);
   if (nodeType === 'video') {
     data.resolution = body.resolution;
-  } else if (typeof data.resolution === 'string' &&
-    data.resolution.trim().toUpperCase() !== body.output.resolution?.toUpperCase()) {
-    throw new Denied(400, 'INVALID_RESOLUTION', 'Choose a supported image resolution.');
+  } else {
+    data.resolution = body.output.resolution;
+    data.aspectRatio = body.output.aspect_ratio;
   }
   const nodes = new Map(graph.nodes.map(n => [n.id, n.data]));
   const { assets, missing } = mediaReferences(step, nodes, planned);
@@ -104,6 +104,10 @@ export async function requirePaidCatalog(load: CatalogLoader) {
   return models;
 }
 
+export function needsMediaCatalog(node: TvCanvasGraphNode) {
+  return ['video', 'image', 'audio'].includes(String(node.type ?? node.data.nodeType).trim().toLowerCase());
+}
+
 // Resolve every node before grouping prices so identical specs share a lookup but retain their own tier.
 export async function quoteInputs(
   selected: TvCanvasGraphNode[],
@@ -113,15 +117,16 @@ export async function quoteInputs(
 ) {
   validateQuoteGraph(graph);
   const planned = new Set(selected.map(node => node.id));
-  const needsCatalog = selected.some(node => ['video', 'image', 'audio'].includes(
-    String(node.type ?? node.data.nodeType).trim().toLowerCase()));
+  const needsCatalog = selected.some(needsMediaCatalog);
   const catalog = needsCatalog ? await requirePaidCatalog(loadCatalog) : undefined;
   const items = await Promise.all(selected.map(async node => {
     const data: Record<string, unknown> = await estimateInputs(node, graph, planned, catalog);
     if (typeof data.model === 'string') {
       const mapped = resolveKnownLegacyTemplateModelSlug(data.model, catalog);
       if (mapped) data.model = `opendesign:${mapped}`;
-      if (data.nodeType === 'video' && typeof data.resolution === 'string') resolutions.set(node.id, data.resolution);
+      if ((data.nodeType === 'video' || data.nodeType === 'image') && typeof data.resolution === 'string') {
+        resolutions.set(node.id, data.resolution);
+      }
     }
     return { ...node, data };
   }));

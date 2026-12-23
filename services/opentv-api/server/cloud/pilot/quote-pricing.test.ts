@@ -7,6 +7,7 @@ import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud
 import type { CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import type { Amr } from '../auth/amr.ts';
 import type { CloudEnv } from '../auth/session.ts';
+import { quoteInputs } from './estimate-inputs.ts';
 import { planSteps } from '../workers/gen/plan.ts';
 import { advance, type JobView, type Transport } from '../workers/gen/queue.ts';
 import {
@@ -345,7 +346,7 @@ describe('OPEND-8400: Multi-take batchCount (1-4) pricing, job expansion & DAG f
           id: 'img-1',
           type: 'image',
           position: { x: 0, y: 0 },
-          data: { label: 'Hero', model: 'opendesign:nano-banana-3', prompt: 'Hero shot', batchCount: 3 },
+          data: { label: 'Hero', model: 'opendesign:nano-banana-3', prompt: 'Hero shot', resolution: '1K', batchCount: 3 },
         },
         {
           id: 'vid-1',
@@ -446,12 +447,15 @@ describe('OPEND-8400: Multi-take batchCount (1-4) pricing, job expansion & DAG f
 
     // A historical alias prefers Kling 4.0, but only 4.5 Preview is in this workspace.
     const videoQuotes: unknown[] = [];
+    const imageQuotes: unknown[] = [];
     const fakeFetch: typeof fetch = async (_u, init) => {
       if (!init?.body) return Response.json({ models: [
+        { model: 'nano-banana-3', kind: 'image', capabilities: { resolutions: ['2K'] } },
         { model: 'kling-4.5-preview', kind: 'video', capabilities: { resolutions: ['1080p', '480p'] } },
       ] });
       const b = JSON.parse(String(init?.body ?? '{}')) as { model?: string };
       if (b.model === 'kling-4.5-preview') videoQuotes.push(b);
+      else imageQuotes.push(b);
       return new Response(JSON.stringify({ exact: true, range: false, credits: b.model === 'kling-4.5-preview' ? 25 : 10 }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -489,6 +493,11 @@ describe('OPEND-8400: Multi-take batchCount (1-4) pricing, job expansion & DAG f
       },
     );
     assert.equal(confirmRes.status, 200);
+    assert.equal(imageQuotes.length, 2);
+    for (const quote of imageQuotes) assert.partialDeepStrictEqual(quote, { size: '2K', resolution: '2K' });
+    const image = (await bus.load('ws-1', 'run-1'))?.steps.find(step => step.nodeId === 'img-1');
+    assert.equal(JSON.parse(image!.body).output.resolution, '2K');
+    assert.equal(image!.quotedImageResolution, '2K');
     assert.equal(videoQuotes.length, 2);
     for (const quote of videoQuotes) {
       assert.partialDeepStrictEqual(quote, { resolution: '480p', input_images: 1 });
@@ -660,4 +669,37 @@ it('excludes 480p from both Seedance 2.6 variants even when published as the def
     assert.throws(() => planSteps({ nodes: [{ id: 'v', type: 'video', data } as never] }, 'v', [entry]), /INVALID_RESOLUTION/);
     assert.equal(calls, 0);
   }
+});
+
+describe('Image quote tiers', () => {
+  for (const [resolution, edits] of [['1K', false], ['720p', false], ['', false], ['   ', false], ['1K', true]] as const) {
+    it(`adapts ${JSON.stringify(resolution)} to the published ${edits ? 'edit' : 'generation'} tier before pricing`, async () => {
+      const node = { id: 'image', type: 'image', data: {
+        model: 'nano-banana-3', prompt: 'scene', resolution, ...(edits ? { referenceImages: ['still'] } : {}),
+      } };
+      const graph = { nodes: [node], edges: [] };
+      const profile = (tier: string) => ({ profiles: [{ aspect_ratio: '1:1', resolution: tier }] });
+      const entry = { ...LIVE_CATALOG[0], capabilities: { outputProfiles: {
+        generations: profile(edits ? '1K' : '2K'), edits: profile('2K'),
+      } } };
+      const tiers = new Map<string, string>();
+      const { items } = await quoteInputs([node], graph, tiers, async () => [entry]);
+      const spec = prepareMediaEstimateSpec(items[0].data, {}, entry);
+      assert.partialDeepStrictEqual(spec.amrBody, {
+        operation: edits ? 'edits' : 'generations', size: '2K', resolution: '2K', ratio: '1:1',
+      });
+      assert.equal(tiers.get(node.id), '2K');
+      const [step] = planSteps(graph as never, node.id, [entry], Object.fromEntries(tiers));
+      assert.deepEqual(JSON.parse(step.body).output, { aspect_ratio: '1:1', resolution: '2K' });
+    });
+  }
+
+  it('pins the confirmed image tier across catalog changes and rejects a delisted tier', () => {
+    const graph = { nodes: [{ id: 'image', type: 'image', data: { model: 'nano-banana-3', resolution: '1K' } }] };
+    const plan = (resolutions: string[]) => planSteps(graph as never, 'image', [
+      { ...LIVE_CATALOG[0], capabilities: { resolutions } },
+    ], { image: '2K' });
+    assert.equal(JSON.parse(plan(['1K', '2K'])[0].body).output.resolution, '2K');
+    assert.throws(() => plan(['1K']), /INVALID_RESOLUTION/);
+  });
 });

@@ -1,4 +1,4 @@
-import { catalogForNode, quoteInputs, requirePaidCatalog, validateQuoteGraph } from '../pilot/estimate-inputs.ts';
+import { catalogForNode, needsMediaCatalog, quoteInputs, requirePaidCatalog, validateQuoteGraph } from '../pilot/estimate-inputs.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
@@ -1528,7 +1528,7 @@ export function internalSuperAgentRoutes(
     let baseline: bigint;
     try {
       const actor = { workspaceId: input.workspaceId, memberId: input.memberId, role };
-      const catalog = await paidCatalog(actor);
+      const catalog = selected.some(needsMediaCatalog) ? await paidCatalog(actor) : undefined;
       const { items } = await quoteInputs(selected, graph, resolutions, async () => catalog);
       const pricing = await priceNodesWithDedup(items, {
         getCacheKey: (node) => {
@@ -1698,52 +1698,10 @@ export function internalSuperAgentRoutes(
       return c.json({ error: 'INVALID_RETAKE', code: 'INVALID_RETAKE' }, 400);
     }
 
-    // Resolve historical model aliases before locking the canvas, using the same catalog as retake pricing.
     const productionActor = { workspaceId: input.workspaceId, memberId: input.memberId, role: input.role ?? 'editor' };
-    let productionCatalog: readonly CloudCatalogModelEntry[];
-    try {
-      productionCatalog = await paidCatalog(productionActor);
-    } catch (error) {
-      const mapped = mapRouteError(error);
-      if (mapped) return c.json(mapped.body, mapped.status);
-      throw error;
-    }
-    // Compute server-side retake cost OUTSIDE PostgreSQL row locks so pricing network calls never hold locks.
-    let preSnapshotGraphText: string | undefined;
+    let productionCatalog: readonly CloudCatalogModelEntry[] | undefined;
     const retakeResolutions = new Map<string, string>();
     let serverRetakeCost: bigint | undefined;
-    if (isRetake) {
-      const { rows: [preCanvas] } = await db.query<{
-        graph: TvCanvasGraphDocument;
-        graph_text?: string;
-        revision: string;
-      }>(
-        `SELECT graph, graph::text AS graph_text, revision::text FROM tv_canvases
-         WHERE workspace_id = $1 AND project_id = $2 AND canvas_id = $3`,
-        [input.workspaceId, input.projectId, input.canvasId],
-      );
-      if (!preCanvas) return c.json({ error: 'CANVAS_NOT_FOUND' }, 404);
-      if (String(preCanvas.revision) !== input.expectedRevision) {
-        return c.json({ error: 'REVISION_CONFLICT', currentRevision: String(preCanvas.revision) }, 409);
-      }
-      preSnapshotGraphText = preCanvas.graph_text;
-      const preNodes = Array.isArray(preCanvas.graph?.nodes) ? preCanvas.graph.nodes : [];
-      const targetNode = preNodes.find(n => n.id === input.targetNodeId && Boolean(n.data?.model));
-      if (!targetNode) {
-        return c.json({ error: 'INVALID_RETAKE', code: 'INVALID_RETAKE' }, 400);
-      }
-      try {
-        const { items } = await quoteInputs([targetNode], preCanvas.graph, retakeResolutions, async () => productionCatalog);
-        serverRetakeCost = await estimateCredits(items[0], productionActor, catalogForNode(items[0], productionCatalog));
-        if (serverRetakeCost < 0n) {
-          throw new Denied(409, 'EXACT_PRICE_REQUIRED');
-        }
-      } catch (error) {
-        const mapped = mapRouteError(error);
-        if (mapped) return c.json(mapped.body, mapped.status);
-        throw error;
-      }
-    }
 
     type DispatchPlan = {
       runId: string;
@@ -1753,7 +1711,7 @@ export function internalSuperAgentRoutes(
     };
     const dispatchRef: { current: DispatchPlan | null } = { current: null };
 
-    const outcome = await transaction(db, async client => {
+    const stage = () => transaction(db, async client => {
       const txAccess = await checkInternalProjectAccess(client, scope, input.projectId, 'write');
       if (!txAccess.ok) return { status: txAccess.status, body: txAccess.body };
       const { rows: [canvas] } = await client.query<{
@@ -1766,10 +1724,7 @@ export function internalSuperAgentRoutes(
         [input.workspaceId, input.projectId, input.canvasId],
       );
       if (!canvas) return { status: 404 as const, body: { error: 'CANVAS_NOT_FOUND' } };
-      if (
-        canvas.revision !== input.expectedRevision
-        || (preSnapshotGraphText !== undefined && canvas.graph_text !== undefined && canvas.graph_text !== preSnapshotGraphText)
-      ) {
+      if (canvas.revision !== input.expectedRevision) {
         return { status: 409 as const, body: { error: 'REVISION_CONFLICT', currentRevision: canvas.revision } };
       }
 
@@ -1876,8 +1831,7 @@ export function internalSuperAgentRoutes(
       };
 
       const buildStep = (node: TvCanvasGraphDocument['nodes'][number]): Step => {
-        const kind = String(node.type ?? node.data.nodeType ?? '').trim().toLowerCase();
-        if (kind === 'video' || kind === 'image') {
+        if (needsMediaCatalog(node)) {
           const resolutions = isRetake ? Object.fromEntries(retakeResolutions) : quoteRow.video_resolutions;
           return planSteps(canvas.graph as Parameters<typeof planSteps>[0], node.id, productionCatalog, resolutions)[0];
         }
@@ -1915,38 +1869,44 @@ export function internalSuperAgentRoutes(
           }
         }
 
-        const latestSeqRow = await client.query<{ seq: string }>(
-          `SELECT COALESCE(max(o.order_seq), 0)::text AS seq FROM tv_video_orders o
-           JOIN tv_jobs j USING (workspace_id, job_id) JOIN tv_dag_runs r USING (workspace_id, run_id)
-           WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.canvas_id = $3`,
-          [input.workspaceId, input.projectId, input.canvasId],
-        );
-        let seq = BigInt(latestSeqRow.rows[0]?.seq ?? '0');
-
-        const retakeCost = serverRetakeCost!;
+        const targetNode = graphNodes.find(n => n.id === targetNodeId && hasPricedModel(n));
+        if (!targetNode) return { status: 400 as const, body: { error: 'INVALID_RETAKE', code: 'INVALID_RETAKE' } };
         const runId = createHash('sha256')
           .update(JSON.stringify(['retake', input.quoteId, input.requestId]))
           .digest('hex');
-        const created = await client.query(
-          `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
-           VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
-          [input.workspaceId, input.projectId, input.canvasId, runId, input.expectedRevision],
+        const prior = await client.query<{ job_id: string }>(
+          `SELECT job_id FROM tv_jobs WHERE workspace_id = $1 AND run_id = $2 AND node_id = $3`,
+          [input.workspaceId, runId, targetNodeId],
         );
-        const jobIds: string[] = [];
-        if (created.rowCount) {
+        const jobIds = prior.rows.map(row => row.job_id);
+        if (!jobIds.length) {
+          if (serverRetakeCost === undefined) return { prepare: [targetNode], graph: canvas.graph };
+          const latestSeqRow = await client.query<{ seq: string }>(
+            `SELECT COALESCE(max(o.order_seq), 0)::text AS seq FROM tv_video_orders o
+             JOIN tv_jobs j USING (workspace_id, job_id) JOIN tv_dag_runs r USING (workspace_id, run_id)
+             WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.canvas_id = $3`,
+            [input.workspaceId, input.projectId, input.canvasId],
+          );
+          let seq = BigInt(latestSeqRow.rows[0]?.seq ?? '0');
+
+          const created = await client.query(
+            `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
+             VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING`,
+            [input.workspaceId, input.projectId, input.canvasId, runId, input.expectedRevision],
+          );
+          if (!created.rowCount) throw new Denied(409, 'REQUEST_ID_CONFLICT');
           const confirmedSessionHash = await resolveConfirmedSessionHash();
           const reserved = await client.query(
             `UPDATE tv_quote_confirmations SET reserved_cost = reserved_cost + $5
              WHERE workspace_id = $1 AND project_id = $2 AND quote_id = $3 AND member_id = $4
                AND revoked_at IS NULL AND expires_at > clock_timestamp()
                AND $5::bigint >= 0 AND ($5::bigint = 0 OR $5 <= baseline_cost / 5 - reserved_cost)`,
-            [input.workspaceId, input.projectId, dbQuoteId, input.memberId, String(retakeCost)],
+            [input.workspaceId, input.projectId, dbQuoteId, input.memberId, String(serverRetakeCost)],
           );
           if (!reserved.rowCount) {
             throw new Denied(409, 'RETAKE_BUDGET_EXCEEDED');
           }
           const jobId = randomUUID();
-          const targetNode = graphNodes.find(n => n.id === targetNodeId)!;
           const step = buildStep(targetNode);
           const orderSeq = String(++seq);
           await client.query(
@@ -1978,15 +1938,6 @@ export function internalSuperAgentRoutes(
             steps: [step],
             enqueueJobs: [{ id: jobId, nodeId: targetNodeId }],
           };
-        } else {
-          const prior = await client.query<{ job_id: string }>(
-            `SELECT job_id FROM tv_jobs WHERE workspace_id = $1 AND run_id = $2 AND node_id = $3`,
-            [input.workspaceId, runId, targetNodeId],
-          );
-          if (!prior.rowCount) {
-            throw new Denied(409, 'REQUEST_ID_CONFLICT');
-          }
-          for (const row of prior.rows) jobIds.push(row.job_id);
         }
         const response: TvInternalProduceResponse = {
           executedRunId: runId,
@@ -2025,6 +1976,7 @@ export function internalSuperAgentRoutes(
       if (jobIds.length === 0) {
         const selectedNodes = selectQuotedNodes(graphNodes, fingerprintNodeScope);
         if (selectedNodes.length > 0) {
+          if (!productionCatalog && selectedNodes.some(needsMediaCatalog)) return { prepare: selectedNodes, graph: canvas.graph };
           const confirmedSessionHash = await resolveConfirmedSessionHash();
           await client.query(
             `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
@@ -2080,9 +2032,11 @@ export function internalSuperAgentRoutes(
             typeof r.node_id === 'string' && r.node_id.length > 0 && r.has_order === false,
         );
         if (undispatched.length > 0) {
-          const confirmedSessionHash = await resolveConfirmedSessionHash();
           const nodeById = new Map(graphNodes.map(n => [n.id, n]));
           const selectedSet = new Set(undispatched.map(r => r.node_id));
+          const pending = graphNodes.filter(n => selectedSet.has(n.id));
+          if (!productionCatalog && pending.some(needsMediaCatalog)) return { prepare: pending, graph: canvas.graph };
+          const confirmedSessionHash = await resolveConfirmedSessionHash();
           const parentsByNode = computeTransitiveParents(graphEdges, selectedSet);
           const steps: Step[] = [];
           const enqueueJobs: Array<{ id: string; nodeId: string }> = [];
@@ -2130,7 +2084,27 @@ export function internalSuperAgentRoutes(
         jobIds,
       };
       return { status: 202 as const, body: response };
-    }).catch(error => {
+    });
+
+    // Only new media orders need a catalog. Release locks before network I/O, then
+    // recheck access, the quote fingerprint and existing orders in the write transaction.
+    const prepareAndStage = async () => {
+      const first = await stage();
+      if (!first.prepare) return first;
+      if (first.prepare.some(needsMediaCatalog)) productionCatalog = await paidCatalog(productionActor);
+      if (isRetake) {
+        const { items } = await quoteInputs(first.prepare, first.graph, retakeResolutions, async () => productionCatalog);
+        const node = items[0];
+        serverRetakeCost = !['text', 'script'].includes(String(node.data.nodeType))
+          ? await estimateCredits(node, productionActor, catalogForNode(node, productionCatalog))
+          : 0n;
+        if (serverRetakeCost < 0n) throw new Denied(409, 'EXACT_PRICE_REQUIRED');
+      }
+      const result = await stage();
+      if (result.prepare) throw new Denied(409, 'REVISION_CONFLICT');
+      return result;
+    };
+    const outcome = await prepareAndStage().catch(error => {
       const mapped = mapRouteError(error);
       if (mapped) return mapped;
       throw error;

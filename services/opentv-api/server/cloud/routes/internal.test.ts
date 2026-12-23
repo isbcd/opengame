@@ -16,6 +16,7 @@ import {
 import { Denied } from '../pilot/access.ts';
 import { media as pilotMedia, resolveCloudTextModels, type CloudCatalogModelEntry } from '../pilot/media.ts';
 import { pilot as openTvPilotRouter } from '../pilot/index.ts';
+import { canvasNode } from './interactive/canvas.ts';
 import { storySchema } from './interactive/schema.ts';
 import type { Transport } from '../workers/gen/queue.ts';
 import { dispatch as dispatchVideoOrder } from '../workers/gen/orders.ts';
@@ -2722,21 +2723,57 @@ describe('SuperAgent paid media guardrails', () => {
     graph: TvCanvasGraphDocument,
     listCloudModels: () => Promise<CloudCatalogModelEntry[] | undefined>,
     pricingError?: Denied,
+    options: { replay?: boolean; capture?: string[]; priced?: string[] } = {},
   ) {
     let calls = 0;
-    const db = {
-      async query(sql: string) {
-        if (sql.includes('FROM tv_projects')) return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }] };
-        if (sql.includes('FROM tv_canvases')) return { rows: [{ graph, revision: '1' }] };
-        throw new Error('Unexpected write');
-      },
-      async connect() { calls++; throw new Error('Unexpected dispatch transaction'); },
-    } as unknown as Pool;
+    let locked = false;
+    const published: string[] = [];
+    const graphText = JSON.stringify(graph);
+    const query = async (sql: string, params: unknown[] = []) => {
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) {
+        locked = sql === 'BEGIN';
+        return { rows: [] };
+      }
+      if (sql.includes('FROM tv_projects')) return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }] };
+      if (sql.includes('FROM tv_canvases')) return { rows: [{ graph, graph_text: graphText, revision: '1' }] };
+      if (sql.includes('FROM tv_quote_confirmations')) return { rowCount: 1, rows: [{
+        input_fingerprint: pilotQuoteFingerprint('p1', input, graphText), execution_id: 'run', session_sha256: 'session',
+      }] };
+      if (sql.includes('SELECT COALESCE(max')) return { rows: [{ seq: '0' }] };
+      if (sql.includes('j.job_id = ANY')) {
+        return { rows: (params[1] as string[]).map(id => ({
+          id, runId: 'run', projectId: 'p1', canvasId: 'c1', nodeId: 'shot', status: 'queued',
+        })) };
+      }
+      if (sql.includes('FROM tv_jobs')) return options.replay
+        ? { rows: [{ job_id: 'prior', node_id: 'shot', has_order: true }], rowCount: 1 }
+        : { rows: [], rowCount: 0 };
+      if (options.capture) {
+        if (sql.includes('FROM tv_auth_sessions')) return { rows: [{ session_sha256: 'session' }] };
+        if (sql.startsWith('INSERT INTO') || sql.startsWith('UPDATE tv_quote_confirmations')) return { rows: [], rowCount: 1 };
+      }
+      calls++;
+      throw new Error('Unexpected write or dispatch');
+    };
+    const db = { query, async connect() { return { query, release() {} }; } } as unknown as Pool;
     const app = internalSuperAgentRoutes(db, token, {
-      listCloudModels,
-      estimateNodeCredits: async () => {
+      listCloudModels: async () => {
+        assert.equal(locked, false);
+        return listCloudModels();
+      },
+      bus: {
+        async save(_ws: string, _run: string, plan: { steps: { body: string }[] }) {
+          if (!options.capture) calls++;
+          options.capture?.push(...plan.steps.map(step => step.body));
+        },
+        async enqueue() { if (!options.capture) calls++; },
+        client: { async publish(_channel: string, event: string) { published.push(JSON.parse(event).jobId); } },
+      } as unknown as Transport,
+      estimateNodeCredits: async node => {
+        assert.equal(locked, false);
         if (pricingError) throw pricingError;
-        calls++;
+        if (options.priced) options.priced.push(String(node.data.model));
+        else calls++;
         return 10n;
       },
     });
@@ -2745,11 +2782,56 @@ describe('SuperAgent paid media guardrails', () => {
         method: 'POST', headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
         body: JSON.stringify({ ...input, ...extra }),
       });
-      const body = await res.json() as { code?: string; message?: string };
+      const body = await res.json() as { code?: string; message?: string; jobIds?: string[]; baselineCost?: string };
       assert.equal(calls, 0);
+      if (res.status === 202 && options.capture) assert.deepEqual(published, body.jobIds);
       return { status: res.status, ...body };
     };
   }
+
+  const production = { requestId: 'r1', quoteId: 'a'.repeat(64) };
+
+  it('leaves new interactive image resolution to the catalog', () => {
+    const story = createBlankStory({ projectId: 'p1' });
+    assert.equal('resolution' in canvasNode(story, story.nodes[0], 'image').data, false);
+  });
+
+  for (const type of ['text', 'script']) {
+    it(`previews and produces free ${type} nodes without loading media models`, async () => {
+      let loads = 0;
+      const capture: string[] = [];
+      const request = fixture({ nodes: [{ id: 'shot', type, data: { model: 'gemini-3.8-flash', prompt: 'rain' } }], edges: [] },
+        async () => { loads++; return undefined; }, undefined, { capture });
+      assert.equal((await request('quotes/preview')).baselineCost, '0');
+      assert.equal((await request('produce', production)).status, 202);
+      assert.equal(capture.length, 1);
+      assert.equal(loads, 0);
+    });
+  }
+
+  for (const retake of [false, true]) {
+    it(`replays an ordered ${retake ? 'retake' : 'batch'} without catalog, pricing, writes or enqueue`, async () => {
+      let loads = 0;
+      const request = fixture({ nodes: [shot], edges: [] }, async () => { loads++; return undefined; }, undefined, { replay: true });
+      const result = await request('produce', { ...production, ...(retake ? { stage: 'retake', targetNodeId: 'shot' } : {}) });
+      assert.equal(result.status, 202);
+      assert.deepEqual(result.jobIds, ['prior']);
+      assert.equal(loads, 0);
+    });
+  }
+
+  it('dispatches the same mapped template speech model as preview with its catalog voice', async () => {
+    const capture: string[] = [];
+    const priced: string[] = [];
+    const request = fixture({ nodes: [{ id: 'shot', type: 'audio',
+      data: { model: 'google/gemini-2.5-flash-tts', prompt: 'rain' } }], edges: [] },
+      async () => [{ ...(await catalog())[0], id: 'opendesign:byteplus-tts-2', modality: 'audio',
+        audioSubKind: 'tts', voices: ['live-voice'], defaultVoice: 'live-voice' }], undefined, { capture, priced });
+    assert.equal((await request('quotes/preview')).baselineCost, '10');
+    assert.deepEqual(priced, ['opendesign:byteplus-tts-2']);
+    assert.equal((await request('produce', production)).status, 202);
+    assert.partialDeepStrictEqual(JSON.parse(capture[0]), { model: 'byteplus-tts-2', voice: 'live-voice' });
+  });
 
   for (const path of ['quotes/preview', 'produce']) {
     for (const failure of ['missing', 'empty', 'text-only', 'thrown']) {
@@ -2767,7 +2849,7 @@ describe('SuperAgent paid media guardrails', () => {
     }
   }
 
-  it('preserves pricing errors on preview and retake without opening a dispatch transaction', async () => {
+  it('preserves pricing errors on preview and retake without writing jobs or orders', async () => {
     for (const [status, code] of [[409, 'MODEL_UNPRICED'], [402, 'INSUFFICIENT_BALANCE']] as const) {
       const request = fixture({ nodes: [shot], edges: [] }, catalog, new Denied(status, code, 'Pricing detail'));
       for (const result of [await request('quotes/preview'), await request('produce', {

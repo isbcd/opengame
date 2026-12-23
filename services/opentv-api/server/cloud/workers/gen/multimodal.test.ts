@@ -1612,7 +1612,7 @@ describe('OPEND-8361 generation recovery', () => {
     assert.equal(futureModelT2v.ratio, '9:16', 'T2V preserves explicit aspectRatio when no frame is attached');
   });
 
-  it('Layer 2 self-healing: retries pre-billing HTTP 400 unpublished output profile once with closest published image profile', async () => {
+  async function submitUnpublishedProfile(quoted: boolean) {
     const f = fixture('image');
     const stepBody = JSON.stringify({
       model: 'seedream-5.0',
@@ -1622,7 +1622,7 @@ describe('OPEND-8361 generation recovery', () => {
     f.order.request_body_sha256 = digest(stepBody);
     f.bus.load = async () => ({
       sessionHash: 'hash',
-      steps: [{ nodeId: 'node', body: stepBody, parents: [], modality: 'image' }],
+      steps: [{ nodeId: 'node', body: stepBody, parents: [], modality: 'image', ...(quoted ? { quotedImageResolution: '1K' } : {}) }],
     });
     const submitted: Array<{ key: string | null; body: Record<string, unknown> }> = [];
     const customApi = {
@@ -1687,12 +1687,24 @@ describe('OPEND-8361 generation recovery', () => {
       },
       { workspaceId: 'ws', jobId: 'job' },
     );
+    return { submitted, savedBlobs, job: f.job };
+  }
+
+  it('does not resubmit a confirmed image at a different tier on an unpublished profile error', async () => {
+    const { submitted, savedBlobs, job } = await submitUnpublishedProfile(true);
+    assert.equal(submitted.length, 1);
+    assert.equal(savedBlobs.length, 0);
+    assert.equal(job.status, 'failed');
+  });
+
+  it('Layer 2 self-healing: retries pre-billing HTTP 400 unpublished output profile once with closest published image profile', async () => {
+    const { submitted, savedBlobs, job } = await submitUnpublishedProfile(false);
     assert.equal(submitted.length, 2, 'must retry once pre-billing with adapted profile');
     assert.deepEqual(submitted[0].body.output, { aspect_ratio: '9:16', resolution: '1K' });
     assert.deepEqual(submitted[1].body.output, { aspect_ratio: '9:16', resolution: '2K' });
     assert.notEqual(submitted[1].key, submitted[0].key, 'must rotate idempotency key on adapted resubmit');
     assert.equal(savedBlobs.length, 1);
-    assert.equal(f.job.status, 'succeeded');
+    assert.equal(job.status, 'succeeded');
   });
 
   it('recovers task_id from HTTP 409 request_state_unknown, tracks submitted body SHA for receipts, and exits 404 video_submission_not_found cleanly', async () => {

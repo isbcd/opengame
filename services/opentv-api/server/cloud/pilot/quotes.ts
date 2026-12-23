@@ -129,12 +129,13 @@ export function planQuotedSteps(
   graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
   quotedNodeIds: ReadonlySet<string>,
   catalog: readonly CloudCatalogModelEntry[] = [],
+  quotedResolutions?: Record<string, string>,
 ): Step[] {
   validateQuoteGraph(graph);
   const stepById = new Map<string, Step>();
   for (const node of graph.nodes) {
     if (!quotedNodeIds.has(node.id)) continue;
-    const [step] = planSteps(graph, node.id, catalog);
+    const [step] = planSteps(graph, node.id, catalog, quotedResolutions);
     if (!step) throw new InvalidGraph();
     stepById.set(node.id, step);
   }
@@ -614,10 +615,8 @@ export function quotes(
       // Resolve dynamic catalog metadata (image output profiles, video capabilities, speech voices)
       // once per confirmation or retake, before taking any database locks.
       const catalog = quoteCatalog ?? [];
-      for (const node of parsedGraph.nodes) {
-        const resolution = resolutions.get(node.id);
-        if (resolution) node.data.resolution = resolution;
-      }
+      // The existing JSONB column stores the priced tier for both image and video nodes.
+      const quotedResolutions = Object.fromEntries(resolutions);
       const dispatchRef: { current: { runId: string; steps: Step[] } | null } = { current: null };
       const result = await transaction(db, async (client) => {
         // No network calls under row locks. Recheck the snapshot and project write access after pricing.
@@ -648,7 +647,7 @@ export function quotes(
               [...scope, cost],
             );
             if (!reserved.rowCount) throw new Denied(409, 'RETAKE_BUDGET_EXCEEDED');
-            const retakeSteps = planSteps(parsedGraph, order.targetNodeId, catalog);
+            const retakeSteps = planSteps(parsedGraph, order.targetNodeId, catalog, quotedResolutions);
             if (await stageOrders(client, actor, project, input, quote, runId, retakeSteps)) {
               dispatchRef.current = { runId, steps: retakeSteps };
             }
@@ -665,7 +664,7 @@ export function quotes(
           `INSERT INTO tv_quote_confirmations
           (workspace_id,quote_id,project_id,member_id,baseline_cost,expires_at,batch_id,input_fingerprint,execution_id,auth_user_id,node_id,session_sha256,video_resolutions)
           VALUES ($1,$2,$3,$4,$5,clock_timestamp()+interval '1 hour',$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`,
-          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, nodeScope ?? null, sessionHash, Object.fromEntries(resolutions)],
+          [...scope, card.baselineCost, input.batchId, card.inputFingerprint, card.inputFingerprint, session.rows[0].auth_user_id, nodeScope ?? null, sessionHash, quotedResolutions],
         );
         const confirmed = await client.query(
           `SELECT 1 FROM tv_quote_confirmations WHERE workspace_id=$1
@@ -689,7 +688,7 @@ export function quotes(
           throw new Denied(409, 'BATCH_ALREADY_CONFIRMED');
         }
         if (inserted.rowCount && getBus) {
-          const quotedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog);
+          const quotedSteps = planQuotedSteps(parsedGraph, new Set(executionNodeIds), catalog, quotedResolutions);
           if (quotedSteps.length > 0 && await stageOrders(client, actor, project, input, quote, card.inputFingerprint, quotedSteps)) {
             dispatchRef.current = { runId: card.inputFingerprint, steps: quotedSteps };
           }
