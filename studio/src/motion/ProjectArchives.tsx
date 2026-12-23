@@ -1,6 +1,6 @@
 import { IconButton } from 'open-design-ui/icon-button';
 import * as tracking from './pageTracking';
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Menu, MenuItem } from '../components/ui/Menu';
@@ -24,8 +24,13 @@ import type { ProjectLocation, ProjectManagementInput } from '../../../shared/pr
 type Workspace = ReturnType<typeof useWorkspace>;
 type ExportResult = { archiveId: string; downloadUrl: string; filename: string; projects: { projectId: string }[] };
 type LifecycleAction = 'trash' | 'restore' | 'delete';
-type ProjectTarget = { projectId: string; title: string };
+type ProjectTarget = { projectId: string; title: string; trashedAt?: number };
 type LifecycleRequest = ProjectTarget & { requestId: string };
+
+function matchesTrashEntry(times: ReadonlyMap<string, number | undefined>, { projectId, trashedAt }: ProjectTarget) {
+  return trashedAt !== undefined && times.get(projectId) === trashedAt;
+}
+
 type RenameDraft = { projectId: string; title: string; expectedTitle: string; returnFocus: HTMLElement | null };
 const manage = <T,>(input: ProjectManagementInput) => motionApi<T>('/phase1/call', { method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ name: 'openmotion_manage_project', arguments: input }) });
@@ -58,8 +63,23 @@ export function useProjectArchives(
   const [opened, setOpened] = useState(false);
   const [query, setQuery] = useState('');
   const [tab, setTab] = useState<'projects' | 'trash'>('projects');
-  const [selection, setSelection] = useState<Set<string>>(() => new Set());
+  const [selection, setSelection] = useState<Map<string, number | undefined>>(() => new Map());
   const [deleteDraft, setDeleteDraft] = useState<{ projects: ProjectTarget[]; returnFocus?: HTMLElement | null } | null>(null);
+  const trashTimes = useMemo(
+    () => new Map(workspace.trashedProjects.map(item => [item.id, item.trashedAt])),
+    [workspace.trashedProjects],
+  );
+  // A restore and a second move to Trash reuse the project ID, even if we miss the intervening catalog.
+  const currentTrash = useRef(trashTimes);
+  useLayoutEffect(() => {
+    currentTrash.current = trashTimes;
+    setDeleteDraft(draft => draft && !draft.projects.every(item => matchesTrashEntry(trashTimes, item)) ? null : draft);
+    setSelection(previous => {
+      const retained = [...previous].filter(([id, stamp]) => stamp === undefined || trashTimes.get(id) === stamp);
+      return retained.length === previous.size ? previous : new Map(retained);
+    });
+  }, [trashTimes]);
+  const isCurrentEntry = (item: ProjectTarget) => matchesTrashEntry(currentTrash.current, item);
   const returnFocus = useRef<HTMLElement | null>(null);
   // Bind callbacks to the originating account and workspace, including delayed saves and retries.
   const storageEpoch = getPrivateStorageEpoch();
@@ -73,7 +93,7 @@ export function useProjectArchives(
     setDeleteDraft(null);
     setRenameDraft(null);
     setName('');
-    setSelection(new Set());
+    setSelection(new Map());
     setQuery('');
     toast.clearToasts();
     acting.current = false;
@@ -81,7 +101,7 @@ export function useProjectArchives(
   }));
   const showManager = () => {
     returnFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setTab('projects'); setSelection(new Set()); setOpened(true); onManagerOpen();
+    setTab('projects'); setSelection(new Map()); setOpened(true); onManagerOpen();
     tracking.reportProjectsPageView(Boolean(workspace.status?.projectId));
   };
   const chooseImport = () => input.current?.click();
@@ -185,7 +205,7 @@ export function useProjectArchives(
   }
   async function projectAction(action: 'duplicate' | 'info' | 'reveal' | LifecycleAction, projectId: string, title: string, trigger?: HTMLElement | null) {
     if (!isCurrentScope() || acting.current || disabled) return;
-    const targets = [{ projectId, title }];
+    const targets = [{ projectId, title, trashedAt: trashTimes.get(projectId) }];
     if (action === 'delete') { setDeleteDraft({ projects: targets, returnFocus: trigger }); return; }
     if (action === 'trash' || action === 'restore') return runLifecycle(action, targets);
     await performProjectAction(action, projectId, title);
@@ -199,16 +219,19 @@ export function useProjectArchives(
   };
   async function applyLifecycle(action: LifecycleAction, requests: LifecycleRequest[]) {
     if (!isCurrentScope() || acting.current || disabled || !requests.length) return;
+    if (action !== 'trash' && !requests.every(isCurrentEntry)) return;
     acting.current = true; setBusy(action);
     const completed = new Set<string>(), failed: LifecycleRequest[] = [];
     let fallback: string | undefined, failure: string | undefined;
     const current = workspace.status?.projectId;
     try {
       await waitForSaves();
+      if (action !== 'trash' && !requests.every(isCurrentEntry)) return;
       // Move the displayed project last so the fallback cannot be another selected row.
       const ordered = action === 'trash' ? [...requests].sort((a, b) => Number(a.projectId === current) - Number(b.projectId === current)) : requests;
       for (const request of ordered) {
         if (!isCurrentScope()) return;
+        if (action !== 'trash' && !isCurrentEntry(request)) continue;
         try {
           const result = await manage<{ activeProjectId: string }>({ action, projectId: request.projectId, requestId: request.requestId });
           completed.add(request.projectId);
@@ -228,7 +251,7 @@ export function useProjectArchives(
     workspace.retryConnection();
     tracking.reportProjectManage(action, failed.length === 0 ? 'success' : completed.size ? 'partial' : 'failure', requests.length, failed.length);
     if (completed.size) {
-      setSelection(previous => new Set([...previous].filter(id => !completed.has(id))));
+      setSelection(previous => new Map([...previous].filter(([id]) => !completed.has(id))));
       if (!failed.length) toast.showToast(t(requests.length > 1 ? 'Projects updated: {count}' : action === 'trash' ? 'Project moved to trash' : action === 'restore' ? 'Project restored' : 'Project permanently deleted', { count: completed.size }), 'info', 'feedback');
     }
     if (failed.length) {
@@ -269,12 +292,12 @@ export function useProjectArchives(
   const catalog = tab === 'trash' ? workspace.trashedProjects : workspace.projects;
   const filter = query.trim();
   const visible = rankSearchResults(catalog, filter, project => ({ id: project.id, title: project.title })).map(r => r.item);
-  const selected = catalog.filter(project => selection.has(project.id)).map(({ id, title }) => ({ projectId: id, title }));
+  const selected = catalog.filter(project => selection.has(project.id)).map(({ id, title }) => ({ projectId: id, title, trashedAt: selection.get(id) }));
   const visibleSelected = visible.filter(project => selection.has(project.id)).length;
   const allVisibleSelected = visible.length > 0 && visibleSelected === visible.length;
   const toggleSelection = (ids: string[], checked: boolean) => setSelection(previous => {
-    const next = new Set(previous);
-    for (const id of ids) { if (checked) next.add(id); else next.delete(id); }
+    const next = new Map(previous);
+    for (const id of ids) { if (checked) next.set(id, tab === 'trash' ? trashTimes.get(id) : undefined); else next.delete(id); }
     return next;
   });
   const loading = !workspace.status && !workspace.error && !workspace.projects.length;
@@ -284,7 +307,7 @@ export function useProjectArchives(
     }} />
     <StudioToastViewport {...toast} />
     {opened && <SettingsDialog title={t('All projects')} className="om-project-manager-dialog" onClose={() => setOpened(false)} returnFocus={returnFocus.current}>
-      <Tabs value={tab} onValueChange={value => { tracking.reportProjectsClick('manager_tab', { manager_tab: value === 'trash' ? 'trash' : 'projects' }); setTab(value as typeof tab); setSelection(new Set()); setQuery(''); }} className="om-project-manager">
+      <Tabs value={tab} onValueChange={value => { tracking.reportProjectsClick('manager_tab', { manager_tab: value === 'trash' ? 'trash' : 'projects' }); setTab(value as typeof tab); setSelection(new Map()); setQuery(''); }} className="om-project-manager">
         <div className="om-project-manager-toolbar">
           <TabsList aria-label={t('All projects')}><Tab value="projects">{t('Projects')}</Tab><Tab value="trash">{t('Trash')}</Tab></TabsList>
           {tab === 'projects' && <div className="om-settings-actions">
@@ -303,7 +326,7 @@ export function useProjectArchives(
             <div className="om-settings-actions">
               <Checkbox aria-label={t('Select visible projects')} checked={allVisibleSelected} mixed={visibleSelected > 0 && !allVisibleSelected} disabled={locked || !visible.length} onCheckedChange={checked => toggleSelection(visible.map(project => project.id), checked)} />
               <span className="om-muted" aria-live="polite">{t('{count} selected', { count: selected.length })}</span>
-              {selected.length > 0 && <Button variant="ghost" size="sm" disabled={locked} onClick={() => setSelection(new Set())}>{t('Clear project selection')}</Button>}
+              {selected.length > 0 && <Button variant="ghost" size="sm" disabled={locked} onClick={() => setSelection(new Map())}>{t('Clear project selection')}</Button>}
             </div>
             <div className="om-settings-actions">
               {tab === 'projects' ? <>

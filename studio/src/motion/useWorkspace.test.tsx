@@ -6,6 +6,7 @@ import { beforeEach, afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { observeStudioSavedAt } from '../utils/studioSaveState';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { useWorkspace } from './useWorkspace';
+import { useProjectArchives } from './ProjectArchives';
 import { notifyProjectActivity } from './workspaceRefresh';
 import { I18nProvider, useI18n } from '../i18n/I18n';
 import { languages, translate } from '../i18n/messages';
@@ -897,4 +898,51 @@ it('preserves existing projects when a rename PATCH response omits the catalog p
   expect(ok).toBe(true);
   expect(Array.isArray(workspace.projects)).toBe(true);
   expect(workspace.projects.map(project => project.id)).toEqual([first]);
+});
+
+it.each([true, false])('retires a stale deletion when a project is trashed again (observed restore: %s)', async observedRestore => {
+  let stamp = 10;
+  const live = { id: first, title: 'Live' };
+  const calls: unknown[] = [];
+  fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/phase1/call')) {
+      calls.push(JSON.parse(String(init?.body)).arguments);
+      return Response.json({ activeProjectId: first });
+    }
+    const item = { id: second, title: stamp === 10 ? 'Original' : 'Revised' };
+    return Response.json(url.endsWith('/projects') ? {
+      activeId: first, projects: stamp ? [live] : [live, item],
+      trashedProjects: stamp ? [{ ...item, trashedAt: stamp }] : [],
+    } : status);
+  });
+  let show!: () => void;
+  function Manager() {
+    workspace = useWorkspace(async () => {});
+    const archives = useProjectArchives(workspace, async () => {}, false, () => {});
+    show = archives.showManager;
+    return archives.manager;
+  }
+  await act(async () => root.render(<I18nProvider initialLocale="en"><Manager /></I18nProvider>));
+  await act(async () => show());
+  const click = async (selector: string, text?: string) => act(async () => {
+    [...document.querySelectorAll<HTMLElement>(selector)].filter(el => !text || el.textContent === text).at(-1)!.click();
+  });
+  await click('[role=tab]', 'Trash');
+  await click('[aria-label="Select Original"]');
+  await click('button', 'Delete permanently');
+  expect(document.body.textContent).toContain('This permanently deletes “Original”');
+  for (stamp of observedRestore ? [0, 20] : [20]) {
+    await act(async () => workspace.retryConnection());
+    expect(workspace.trashedProjects).toHaveLength(stamp ? 1 : 0);
+    expect(document.body.textContent).not.toContain('This permanently deletes');
+  }
+  expect(workspace.trashedProjects[0].title).toBe('Revised');
+  expect(document.querySelector('[aria-label="Select Revised"]')?.getAttribute('aria-checked')).toBe('false');
+  await click('button', 'Delete permanently');
+  expect(calls).toEqual([]);
+  await click('[aria-label="Select Revised"]');
+  await click('button', 'Delete permanently');
+  expect(document.body.textContent).toContain('This permanently deletes “Revised”');
+  await click('button', 'Delete permanently');
+  expect(calls).toEqual([{ action: 'delete', projectId: second, requestId: expect.any(String) }]);
 });

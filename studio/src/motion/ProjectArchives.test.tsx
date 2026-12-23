@@ -324,3 +324,56 @@ it('rejects a stale confirmation before the storage event reaches this tab', asy
   await act(async () => deleteConfirmation().click());
   expect(motionApi).not.toHaveBeenCalled();
 });
+
+async function replaceTrashEntry() {
+  workspace.trashedProjects = [{ id: 'a', title: 'Revised', trashedAt: 3 }, workspace.trashedProjects[1]];
+  await act(async () => root.render(<I18nProvider initialLocale="en"><Harness /></I18nProvider>));
+}
+
+it('dismisses a batch confirmation but keeps unchanged trash entries selected', async () => {
+  await openSelectedTrash();
+  await act(async () => choice('Select Draft B').click());
+  await act(async () => button('Delete permanently').click());
+  const confirm = deleteConfirmation();
+  await replaceTrashEntry();
+  expect(confirm.isConnected).toBe(false);
+  expect(choice('Select Revised').getAttribute('aria-checked')).toBe('false');
+  expect(choice('Select Draft B').getAttribute('aria-checked')).toBe('true');
+  await act(async () => confirm.click());
+  expect(motionApi).not.toHaveBeenCalled();
+});
+
+it('rejects a retry for a replaced trash entry', async () => {
+  await openSelectedTrash();
+  vi.mocked(motionApi).mockRejectedValueOnce(new Error('Offline'));
+  await act(async () => button('Delete permanently').click());
+  await act(async () => deleteConfirmation().click());
+  expect(motionApi).toHaveBeenCalledOnce();
+  await replaceTrashEntry();
+  await act(async () => button('Retry').click());
+  expect(motionApi).toHaveBeenCalledOnce();
+});
+
+it('checks the trash entry again after pending saves finish', async () => {
+  await openSelectedTrash();
+  let finish!: () => void;
+  save.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  await act(async () => button('Delete permanently').click());
+  await act(async () => deleteConfirmation().click());
+  await replaceTrashEntry();
+  await act(async () => finish());
+  expect(motionApi).not.toHaveBeenCalled();
+});
+
+it('keeps a row confirmation and its retry valid across an unchanged catalog refresh', async () => {
+  await openSelectedTrash();
+  await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="Actions for Draft B"]')!.click());
+  await act(async () => menuItem('Delete permanently').click());
+  await replaceTrashEntry();
+  expect(document.body.textContent).toContain('This permanently deletes “Draft B”');
+  vi.mocked(motionApi).mockRejectedValueOnce(new Error('Offline')).mockResolvedValueOnce({});
+  await act(async () => deleteConfirmation().click());
+  await act(async () => button('Retry').click());
+  expect(argumentsAt(0)).toEqual({ action: 'delete', projectId: 'b', requestId: expect.any(String) });
+  expect(argumentsAt(1)).toEqual(argumentsAt(0));
+});
