@@ -32,18 +32,24 @@ export function resolveNodeOutputAssetId(nodeData: Record<string, unknown> | und
     for (const item of list) {
       if (!item || typeof item !== 'object') continue;
       const rec = item as Record<string, unknown>;
-      const rawId = typeof rec.id === 'string' && rec.id.trim()
-        ? rec.id.trim()
-        : typeof rec.relativePath === 'string' && rec.relativePath.trim()
-          ? rec.relativePath.trim()
-          : typeof rec.name === 'string' && rec.name.trim()
-            ? rec.name.trim()
-            : '';
+      const rawId = typeof rec.relativePath === 'string' && rec.relativePath.trim() && rec.relativePath.includes('/')
+        ? rec.relativePath.trim().replace(/\\/g, '/')
+        : typeof rec.id === 'string' && rec.id.trim()
+          ? rec.id.trim().replace(/\\/g, '/')
+          : typeof rec.relativePath === 'string' && rec.relativePath.trim()
+            ? rec.relativePath.trim().replace(/\\/g, '/')
+            : typeof rec.name === 'string' && rec.name.trim()
+              ? rec.name.trim().replace(/\\/g, '/')
+              : '';
       if (!rawId) continue;
       const base = rawId.split('/').pop() ?? rawId;
       const extMatch = /\.([a-z0-9]+)$/i.exec(base);
       const ext = extMatch?.[1]?.toLowerCase() ?? '';
-      const assetId = base.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
+      // Preserve directory-prefixed relative paths (e.g. "assets/hero.png") stored in tv_project_assets;
+      // strip file extension for bare UUID generated asset IDs.
+      const assetId = rawId.includes('/')
+        ? rawId
+        : base.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
       if (!assetId) continue;
       const kind = typeof rec.kind === 'string' ? rec.kind.toLowerCase() : undefined;
       const contentType = ext === 'jpg' || ext === 'jpeg' ? 'image/jpeg'
@@ -74,6 +80,8 @@ export function resolveNodeOutputAssetId(nodeData: Record<string, unknown> | und
     const fromTake = pickFromAssets(take?.outputAssets);
     if (fromTake) return fromTake;
   }
+  const fromInput = pickFromAssets(nodeData.inputAssets);
+  if (fromInput) return fromInput;
   return null;
 }
 
@@ -165,14 +173,18 @@ export function media(env: NodeJS.ProcessEnv, store: Storage, request = fetch, e
       return { sha, size: bytes.byteLength };
     },
     async readAsset(db, workspaceId, projectId, assetId) {
-      const normalized = assetId.replace(/\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i, '');
+      const extRe = /\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i;
+      const normalized = assetId.replace(extRe, '');
+      const leaf = assetId.split('/').pop() ?? assetId;
+      const leafNormalized = leaf.replace(extRe, '');
+      const candidates = [...new Set([assetId, normalized, leaf, leafNormalized].filter(Boolean))];
       const { rows } = await db.query<{ s3_key: string | null; blob_sha256: string | null; remote_cdn_url: string | null }>(
         `SELECT b.s3_key, a.blob_sha256, a.remote_cdn_url
          FROM tv_project_assets a
          LEFT JOIN tv_workspace_blobs b ON b.workspace_id = a.workspace_id AND b.sha256 = a.blob_sha256
-         WHERE a.workspace_id = $1 AND a.project_id = $2 AND (a.asset_id = $3 OR a.asset_id = $4)
+         WHERE a.workspace_id = $1 AND a.project_id = $2 AND a.asset_id = ANY($3::text[])
          LIMIT 1`,
-        [workspaceId, projectId, assetId, normalized],
+        [workspaceId, projectId, candidates],
       );
       if (!rows.length) return null;
       const row = rows[0];
