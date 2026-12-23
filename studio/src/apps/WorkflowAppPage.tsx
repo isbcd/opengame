@@ -425,7 +425,10 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
     try {
       const [list, info] = await Promise.all([
         listWorkflowAppRuns(activeSlug, { limit: 100, scope: queueScope }),
-        getWorkflowAppBootstrap(activeSlug).catch(() => null),
+        getWorkflowAppBootstrap(activeSlug).catch(() => {
+          // fail-open: bootstrap counters are optional during periodic run polling.
+          return null;
+        }),
       ]);
       if (version !== refreshVersion.current) return;
       setAuthRequired(false);
