@@ -5,6 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import type { SuperAgentArtifact, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { GameCard } from '../../../shared/game-contract';
 import { I18nProvider } from '../i18n/I18n';
+import { setPrivateSwrIdentity } from '../motion/swrCache';
+import { dispatchCloudSignOutAccountChanged, setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { gameApi } from '../motion/game/gameCatalog';
 import * as gameTracking from '../motion/game/gameTracking';
 import { ArtifactBrowserPane, NEW_VIEWER_TAB_ID } from './ArtifactBrowserPane';
@@ -630,6 +632,299 @@ describe('ArtifactBrowserPane cloud quick-open games', () => {
       );
     } finally {
       await act(async () => root.unmount());
+    }
+  });
+});
+
+describe('cloud game preview error fallback and narrow mobile viewport scaling (OPEND-6589, OPEND-6660)', () => {
+  it('automatically reauthorizes a pending public trial after account hydration', async () => {
+    setCachedCloudDisklessMode(true);
+    setCloudAuthHint('authenticated');
+    setPrivateSwrIdentity(null);
+    const pane = ownedGamePane('ready');
+    pane.game.source = 'template';
+    pane.game.templatePublicationId = 'fixture-publication';
+    pane.artifact.url = pane.game.playUrl + '?templatePublicationId=fixture-publication';
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(pane.game);
+    let finishFirstGrant!: (value: Response) => void;
+    let requests = 0;
+    const previewResponse = (label: string) => Response.json({
+      url: '/motion-api/games/owned-runner/play/~t/om_gpt_fixture_' + label + '.sig/index.html',
+      expiresAt: new Date(Date.now() + 120_000).toISOString(),
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      if (!String(input).includes('/preview-url')) return Response.json({});
+      if (++requests === 1) return new Promise<Response>(resolve => { finishFirstGrant = resolve; });
+      return previewResponse('second');
+    });
+    try {
+      await pane.render();
+      expect(requests).toBe(1);
+      await act(async () => {
+        setPrivateSwrIdentity({ userId: 'fixture', workspaceId: 'workspace' });
+        finishFirstGrant(previewResponse('first'));
+      });
+      expect(requests).toBe(2);
+      expect(pane.frame()?.src).toContain('fixture_second');
+      expect(pane.container.textContent).not.toContain('Could not load game files');
+      const loadedFrame = pane.frame();
+      await act(async () => window.dispatchEvent(new Event('motion:account-changed')));
+      expect(pane.frame()).toBe(loadedFrame);
+      expect(requests).toBe(2);
+    } finally {
+      await act(async () => pane.root.unmount());
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('retires a standalone private game frame before the new account grant resolves', async () => {
+    setCachedCloudDisklessMode(true);
+    setCloudAuthHint('authenticated');
+    setPrivateSwrIdentity({ userId: 'fixture-a', workspaceId: 'workspace' });
+    const pane = ownedGamePane('ready');
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(pane.game);
+    let finishNewGrant!: (value: Response) => void;
+    let requests = 0;
+    const previewResponse = (label: string) => Response.json({
+      url: '/motion-api/games/owned-runner/play/~t/om_gpt_fixture_' + label + '.sig/index.html',
+      expiresAt: new Date(Date.now() + 120_000).toISOString(),
+    });
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input), location.href);
+      if (!url.pathname.endsWith('/preview-url')) return Response.json({});
+      if (++requests === 1) return previewResponse('first');
+      return new Promise<Response>(resolve => { finishNewGrant = resolve; });
+    });
+    try {
+      await pane.render();
+      expect(pane.frame()?.src).toContain('fixture_first');
+      await act(async () => {
+        setPrivateSwrIdentity({ userId: 'fixture-b', workspaceId: 'workspace' });
+      });
+      expect(pane.frame()?.src ?? '').not.toContain('fixture_first');
+      await act(async () => { finishNewGrant(previewResponse('second')); });
+      expect(pane.frame()?.src).toContain('fixture_second');
+      await act(async () => {
+        setPrivateSwrIdentity(null);
+        dispatchCloudSignOutAccountChanged();
+      });
+      expect(pane.frame()?.src ?? '').not.toContain('fixture_second');
+    } finally {
+      await act(async () => pane.root.unmount());
+      setPrivateSwrIdentity(null);
+      setCachedCloudDisklessMode(null);
+    }
+  });
+
+  it('shows a retryable error state instead of falling back to an unauthenticated main-origin URL when preview-url fails (OPEND-6589)', async () => {
+    const pane = ownedGamePane('ready');
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(pane.game);
+    let failPreview = true;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input), location.href);
+      if (url.pathname.endsWith('/preview-url')) {
+        if (failPreview) {
+          return new Response(JSON.stringify({ error: 'Game not found' }), {
+            status: 404,
+            headers: { 'content-type': 'application/json' },
+          });
+        }
+        return Response.json({
+          url: '/motion-api/games/owned-runner/play/~t/om_gpt_recovered.sig/index.html',
+          expiresAt: new Date(Date.now() + 10 * 60_000).toISOString(),
+        });
+      }
+      return Response.json({});
+    });
+
+    try {
+      await pane.render();
+      expect(pane.frame()).toBeNull();
+      const alert = pane.container.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain('Could not load game files');
+      const retryBtn = [...pane.container.querySelectorAll<HTMLButtonElement>('button')].find(
+        btn => btn.textContent?.trim() === 'Retry',
+      );
+      expect(retryBtn).toBeTruthy();
+
+      failPreview = false;
+      await act(async () => {
+        retryBtn!.click();
+        await vi.advanceTimersByTimeAsync(50);
+      });
+      expect(pane.frame()?.src).toContain('/play/~t/om_gpt_recovered.sig/index.html');
+    } finally {
+      await act(async () => pane.root.unmount());
+    }
+  });
+
+  it('proportionally scales mobile 390x844 preset inside a narrow 350x278 split pane instead of squishing the iframe (OPEND-6660)', async () => {
+    const settings = window.happyDOM.settings;
+    const loadFrames = settings.enableIframePageLoading;
+    settings.enableIframePageLoading = false;
+    onTestFinished(() => { settings.enableIframePageLoading = loadFrames; });
+
+    let resizeCallback: ResizeObserverCallback | null = null;
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) { resizeCallback = cb; }
+      observe() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver);
+
+    const game: GameCard = {
+      id: 'stardust-tap', source: 'mine', title: 'Stardust Tap', genre: 'casual', description: '',
+      style: null, setting: null, multiplayer: false, maxPlayers: 1, status: 'ready', cover: null,
+      playUrl: '/motion-api/games/stardust-tap/play/index.html', controls: '', remixOf: null,
+      plays: 0, likes: 0, dislikes: 0, reaction: 0, favorite: false, orientation: 'portrait',
+      createdAt: '2026-12-01', updatedAt: '2026-12-02', deliveredShelfRevision: 'rev-1',
+    };
+    const artifact: SuperAgentArtifact = {
+      id: `game:${game.id}`, projectId: game.id, kind: 'game-project', url: game.playUrl,
+      title: game.title, revision: game.updatedAt, createdAt: 1, updatedAt: 2,
+    };
+    const pane = renderNewTabPane({ activeTabId: artifact.id, artifacts: [artifact] });
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(game);
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      const url = new URL(String(input), location.href);
+      if (url.pathname.endsWith('/preview-url')) {
+        return Response.json({ url: '/signed/rev-1/index.html', revision: 'rev-1' });
+      }
+      return Response.json({});
+    });
+
+    try {
+      await pane.render({ chatId: null, studioMode: 'game', openedGame: game });
+      const stage = pane.container.querySelector<HTMLElement>('.om-sa-iframe-stage')!;
+      expect(stage.getAttribute('data-viewport')).toBe('mobile');
+      const initialIframe = pane.container.querySelector<HTMLIFrameElement>('iframe[title="Stardust Tap"]')!;
+      expect(initialIframe).toBeTruthy();
+      Object.defineProperty(stage, 'clientWidth', { configurable: true, value: 350 });
+      Object.defineProperty(stage, 'clientHeight', { configurable: true, value: 278 });
+
+      await act(async () => {
+        resizeCallback?.([], {} as ResizeObserver);
+      });
+
+      const frame = pane.container.querySelector<HTMLElement>('.om-sa-iframe-frame')!;
+      expect(frame.getAttribute('data-scaled')).toBe('true');
+      expect(pane.container.querySelector<HTMLIFrameElement>('iframe[title="Stardust Tap"]')).toBe(initialIframe);
+      const scaledWidth = parseFloat(frame.style.width);
+      const scaledHeight = parseFloat(frame.style.height);
+      expect(scaledWidth).toBeLessThanOrEqual(350);
+      expect(scaledHeight).toBeLessThanOrEqual(278);
+      // Preserves portrait 390:844 ratio (~0.462) rather than clamping into a 350x278 landscape box.
+      expect(scaledWidth / scaledHeight).toBeCloseTo(390 / 844, 1);
+
+      const scaleBox = pane.container.querySelector<HTMLElement>('.om-sa-iframe-scale-box')!;
+      expect(scaleBox).toBeTruthy();
+      expect(scaleBox.style.width).toBe('390px');
+      expect(scaleBox.style.height).toBe('844px');
+      expect(scaleBox.style.transform).toMatch(/^scale\(0\.\d+\)$/);
+    } finally {
+      vi.unstubAllGlobals();
+      await act(async () => pane.root.unmount());
+    }
+  });
+
+  it('settles isolated preview lease errors as failure(network_error/upstream), recovers on Retry, and emits zero events for private guest previews (OPEND-6953)', async () => {
+    const { buildBrowserTrackingRuntimeConfig } = await import('../../../shared/tracking-runtime-config.ts');
+    const { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } = await import('../motion/trackingV2');
+    type Packet = { event_name: string; studio: string; work_type: string; trace_id?: string; properties: Record<string, unknown> };
+    const packets: Packet[] = [];
+    const workLoads = () => packets.filter(packet => packet.event_name === 'work_load_finished');
+
+    Object.defineProperty(navigator, 'doNotTrack', { configurable: true, value: '0' });
+    configureTrackingV2(buildBrowserTrackingRuntimeConfig({
+      protocol: 'v2', env: 'test', surface: 'cloud_web', appVersion: '2.0.0', appCommit: '1234567',
+      posthogEnabled: true, allowlistEnabled: true,
+    }));
+
+    // 1. Failed /preview-url lease settles as failure(network_error/upstream), and Retry recovers with a fresh load_id.
+    const pane = ownedGamePane('ready', 'rev-lease');
+    vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(pane.game);
+    let failLease = true;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init?: RequestInit) => {
+      const url = new URL(String(input), location.href);
+      if (url.pathname.endsWith('/motion-api/tracking')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { events?: Packet[] };
+        if (Array.isArray(body.events)) packets.push(...body.events);
+        return Response.json({ ok: true });
+      }
+      if (url.pathname.endsWith('/preview-url')) {
+        if (failLease) return Response.json({ error: 'Preview lease failed' }, { status: 503 });
+        return Response.json({ url: '/signed/rev-lease/index.html', revision: 'rev-lease' });
+      }
+      return Response.json({});
+    });
+
+    try {
+      await pane.render();
+      await flushTrackingV2();
+      expect(workLoads()).toHaveLength(1);
+      expect(workLoads()[0]).toMatchObject({
+        studio: 'game',
+        work_type: 'game',
+        properties: {
+          work_id: 'owned-runner',
+          load_scene: 'studio_preview',
+          is_owner_view: true,
+          outcome: 'failure',
+          failure_code: 'network_error',
+          failure_category: 'upstream',
+        },
+      });
+      const failedLoadId = workLoads()[0]!.properties.load_id;
+
+      failLease = false;
+      const retryBtn = [...pane.container.querySelectorAll<HTMLButtonElement>('button')].find(
+        btn => btn.textContent?.trim() === 'Retry',
+      )!;
+      await act(async () => {
+        retryBtn.click();
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      const recoveredFrame = pane.frame()!;
+      expect(recoveredFrame).toBeTruthy();
+      act(() => { recoveredFrame.dispatchEvent(new Event('load')); });
+      await act(async () => { vi.advanceTimersByTime(0); });
+      await act(async () => pane.root.unmount());
+      await flushTrackingV2();
+
+      expect(workLoads()).toHaveLength(2);
+      expect(workLoads()[1]!.properties).toMatchObject({
+        work_id: 'owned-runner',
+        load_scene: 'studio_preview',
+        is_owner_view: true,
+        outcome: 'success',
+      });
+      expect(workLoads()[1]!.properties.load_id).not.toBe(failedLoadId);
+
+      // 2. Cloud guest blocked from private preview must emit zero work_load_finished events (no spurious cancelled on unmount).
+      packets.length = 0;
+      setCachedCloudDisklessMode(true);
+      setCloudAuthHint('guest');
+      const guestPane = ownedGamePane('ready', 'rev-private');
+      vi.spyOn(gameApi, 'cloudCard').mockResolvedValue(guestPane.game);
+      vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init?: RequestInit) => {
+        const url = new URL(String(input), location.href);
+        if (url.pathname.endsWith('/motion-api/tracking')) {
+          const body = JSON.parse(String(init?.body ?? '{}')) as { events?: Packet[] };
+          if (Array.isArray(body.events)) packets.push(...body.events);
+          return Response.json({ ok: true });
+        }
+        return Response.json({});
+      });
+      await guestPane.render();
+      await act(async () => guestPane.root.unmount());
+      await flushTrackingV2();
+      expect(workLoads()).toHaveLength(0);
+    } finally {
+      setCloudAuthHint(null);
+      setCachedCloudDisklessMode(null);
+      resetTrackingV2ForTests();
+      sessionStorage.clear();
     }
   });
 });

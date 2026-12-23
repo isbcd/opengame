@@ -1,10 +1,9 @@
+import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
+  useCallback, useEffect, useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -20,6 +19,7 @@ import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { ModelAssetPreview } from '../motion/ModelAssetPreview';
+import { ConcurrencyQueueUpgradeBar } from '../motion/monetization/ConcurrencyQueueUpgradeBar';
 import { useModelThumbnail } from '../motion/modelThumbnail';
 import { deterministicWaveform, resampleWaveform } from '../motion/soundPresets';
 import {
@@ -30,6 +30,13 @@ import {
 } from './ArtifactDeliverableCard';
 import { ParticleMatrixAudioCanvas, ParticleMatrixVisualCanvas } from './MediaLoadingParticles';
 import { formatAudioClock, useInlineAudioPlayer } from './MediaPreviewLightbox';
+import {
+  formatLiveMediaStageLabel,
+  isRemoteReadyLiveJob,
+  resolveFrozenRemoteElapsedMs,
+} from './liveMediaPresentation';
+import './liveMedia.css';
+export { formatLiveMediaStageLabel };
 
 export type SupportingModalityFilter = 'all' | 'image' | '3d' | 'video' | 'audio';
 
@@ -105,73 +112,6 @@ function useLiveMediaElapsedMs(startedAt: number | undefined, active: boolean): 
   }, [active, startedAt]);
   if (!active || !startedAt) return 0;
   return Math.max(0, now - startedAt);
-}
-
-export function formatLiveMediaStageLabel(
-  t: TranslateFn,
-  job: SuperAgentLiveMediaJob,
-  includeProgress = true,
-): string {
-  if (job.state === 'completed') return t('Ready');
-  if (job.state === 'failed') {
-    return job.superseded ? t('Switched approach') : t('Generation failed');
-  }
-  const stage = job.stage || (job.state === 'queued' ? 'queued' : 'generating');
-  let base: string;
-  switch (stage) {
-    case 'uploading':
-      base = t('Uploading reference…');
-      break;
-    case 'submitting':
-      base = job.modality === '3d' ? t('Starting 3D model…') : t('Starting generation…');
-      break;
-    case 'queued_busy':
-      base = t('Service busy · retrying automatically…');
-      break;
-    case 'queued':
-      base = t('Queued…');
-      break;
-    case 'base':
-      base = t('Building 3D mesh…');
-      break;
-    case 'rig':
-      base = t('Rigging skeleton…');
-      break;
-    case 'retarget':
-      base = t('Retargeting animations…');
-      break;
-    case 'postprocess':
-      base = t('Optimizing 3D textures…');
-      break;
-    case 'world':
-      base = t('Building 3D scene…');
-      break;
-    case 'downloading':
-      base = job.modality === '3d' ? t('Downloading 3D model…') : t('Downloading asset…');
-      break;
-    case 'saving':
-      base = t('Saving asset…');
-      break;
-    case 'reconnecting':
-      base = t('Reconnecting…');
-      break;
-    default:
-      if (job.modality === '3d') base = t('Generating 3D model…');
-      else if (job.modality === 'video') base = t('Generating video…');
-      else if (job.modality === 'audio') {
-        if (job.capabilityId === 'music') base = t('Generating music…');
-        else if (job.capabilityId === 'sound-effects') base = t('Generating sound effect…');
-        else if (job.capabilityId === 'speech') base = t('Generating voiceover…');
-        else base = t('Generating audio…');
-      } else {
-        base = t('Generating image…');
-      }
-      break;
-  }
-  if (includeProgress && typeof job.progress === 'number' && job.progress > 0 && job.progress < 100) {
-    return `${base} ${job.progress}%`;
-  }
-  return base;
 }
 
 function formatCompactFileSize(bytes?: number): string {
@@ -431,17 +371,15 @@ function VisualAssetCard({
     modelDetail,
   ].filter(Boolean).join(' · ');
 
-  const fallback3dPoster = is3d && !modelThumbLoading && !modelThumbUrl && !thumbFailed
-    ? artifact.previewUrl
-    : undefined;
+  const rawPosterSrc = isImage
+    ? artifact.url
+    : (is3d && !modelThumbLoading && !modelThumbUrl ? artifact.previewUrl : undefined);
 
-  const posterSrc = isImage
-    ? (!thumbFailed ? artifact.url : undefined)
-    : fallback3dPoster;
+  const posterSrc = !thumbFailed ? rawPosterSrc : undefined;
 
   useLayoutEffect(() => {
-    const srcChanged = prevPosterRef.current !== posterSrc;
-    prevPosterRef.current = posterSrc;
+    const srcChanged = prevPosterRef.current !== rawPosterSrc;
+    prevPosterRef.current = rawPosterSrc;
     if (srcChanged) {
       setThumbFailed(false);
     }
@@ -454,7 +392,7 @@ function VisualAssetCard({
     } else if (srcChanged) {
       setImgLoaded(false);
     }
-  }, [artifact.height, artifact.id, artifact.width, isImage, onMeasureDim, posterSrc]);
+  }, [artifact.height, artifact.id, artifact.width, isImage, onMeasureDim, posterSrc, rawPosterSrc]);
 
   const handleDownload = async () => {
     if (!mediaDownloadUrl || downloadBusy) return;
@@ -637,9 +575,11 @@ function LiveVisualJobCard({
   mediaHeight: number;
 }) {
   const { t } = useI18n();
-  const isActive = job.state === 'queued' || job.state === 'running';
-  const liveElapsedMs = useLiveMediaElapsedMs(job.startedAt, isActive);
-  const hasRealProgress = isActive && typeof job.progress === 'number' && job.progress > 0 && job.progress < 100;
+  const isRemoteReady = isRemoteReadyLiveJob(job);
+  const isActiveLoading = (job.state === 'queued' || job.state === 'running') && !isRemoteReady;
+  const liveElapsedMs = useLiveMediaElapsedMs(job.startedAt, isActiveLoading);
+  const frozenElapsedMs = isRemoteReady ? resolveFrozenRemoteElapsedMs(job) : undefined;
+  const hasRealProgress = isActiveLoading && typeof job.progress === 'number' && job.progress > 0 && job.progress < 100;
   const stageText = formatLiveMediaStageLabel(t, job, false);
   const visualModality: 'image' | '3d' | 'video' =
     job.modality === '3d' ? '3d' : job.modality === 'video' ? 'video' : 'image';
@@ -652,30 +592,55 @@ function LiveVisualJobCard({
       className="om-sa-visual-card om-sa-visual-card--live"
       data-kind={visualModality === '3d' ? 'asset-3d' : visualModality === 'video' ? 'asset-video' : 'asset-image'}
       data-live-state={job.state}
-      data-loading-scheme={isActive ? 'particles' : undefined}
+      data-live-stage={job.stage || undefined}
+      data-loading-scheme={isActiveLoading ? 'particles' : undefined}
       data-superseded={job.superseded || undefined}
       style={{ width: `${cardWidth}px` }}
     >
       <div
         className="om-sa-visual-card-media"
         data-live-state={job.state}
+        data-live-stage={job.stage || undefined}
         style={{ height: `${mediaHeight}px` }}
       >
-        {isActive ? (
+        {isActiveLoading ? (
           <>
             <ParticleMatrixVisualCanvas />
             <span className="om-sa-particles-stage-shimmer">
-              <span className="om-sa-live-visual-stage-text">{stageText}</span>
+              <span className="om-sa-live-visual-stage-text" title={stageText}>{stageText}</span>
             </span>
           </>
         ) : (
-          <div className="om-sa-live-visual-stage" data-modality={visualModality} data-live-state={job.state}>
+          <div
+            className="om-sa-live-visual-stage"
+            data-modality={visualModality}
+            data-live-state={job.state}
+            data-live-stage={job.stage || undefined}
+          >
             {visualModality === '3d' && <span className="om-sa-visual-3d-grid" aria-hidden="true" />}
-            <span className="om-sa-live-visual-emblem" data-live-state={job.state} aria-hidden="true">
-              <RemixIcon name={job.state === 'failed' ? 'error-warning-line' : badge.icon} size={22} />
+            <span
+              className="om-sa-live-visual-emblem"
+              data-live-state={job.state}
+              data-live-stage={job.stage || undefined}
+              aria-hidden="true"
+            >
+              <RemixIcon
+                name={
+                  job.state === 'failed'
+                    ? 'error-warning-line'
+                    : isRemoteReady
+                      ? 'checkbox-circle-line'
+                      : badge.icon
+                }
+                size={22}
+              />
             </span>
-            <span className="om-sa-live-visual-stage-row" data-live-state={job.state}>
-              <span className="om-sa-live-visual-stage-text">{stageText}</span>
+            <span
+              className="om-sa-live-visual-stage-row"
+              data-live-state={job.state}
+              data-live-stage={job.stage || undefined}
+            >
+              <span className="om-sa-live-visual-stage-text" title={stageText}>{stageText}</span>
             </span>
           </div>
         )}
@@ -685,13 +650,17 @@ function LiveVisualJobCard({
           <span>{badge.label}</span>
         </span>
 
-        {isActive && (
+        {isActiveLoading ? (
           <span
             className={hasRealProgress ? 'om-sa-live-visual-metric om-sa-live-media-percent' : 'om-sa-live-visual-metric om-sa-live-media-timer'}
           >
             {hasRealProgress ? `${job.progress}%` : formatLiveMediaElapsed(liveElapsedMs)}
           </span>
-        )}
+        ) : frozenElapsedMs !== undefined ? (
+          <span className="om-sa-live-visual-metric om-sa-live-media-timer">
+            {formatLiveMediaElapsed(frozenElapsedMs)}
+          </span>
+        ) : null}
 
         {hasRealProgress && (
           <span className="om-sa-live-media-progress" aria-hidden="true">
@@ -902,9 +871,11 @@ function AudioAssetRow({
 
 function LiveAudioJobRow({ job }: { job: SuperAgentLiveMediaJob }) {
   const { t } = useI18n();
-  const isActive = job.state === 'queued' || job.state === 'running';
-  const liveElapsedMs = useLiveMediaElapsedMs(job.startedAt, isActive);
-  const hasRealProgress = isActive && typeof job.progress === 'number' && job.progress > 0 && job.progress < 100;
+  const isRemoteReady = isRemoteReadyLiveJob(job);
+  const isActiveLoading = (job.state === 'queued' || job.state === 'running') && !isRemoteReady;
+  const liveElapsedMs = useLiveMediaElapsedMs(job.startedAt, isActiveLoading);
+  const frozenElapsedMs = isRemoteReady ? resolveFrozenRemoteElapsedMs(job) : undefined;
+  const hasRealProgress = isActiveLoading && typeof job.progress === 'number' && job.progress > 0 && job.progress < 100;
   const stageText = formatLiveMediaStageLabel(t, job, false);
   const kindKey = audioKindLabelKey(inferAudioKindFromCapability(job.capabilityId));
 
@@ -913,16 +884,28 @@ function LiveAudioJobRow({ job }: { job: SuperAgentLiveMediaJob }) {
       className="om-sa-audio-row om-sa-audio-row--live"
       data-kind="asset-audio"
       data-live-state={job.state}
-      data-loading-scheme={isActive ? 'particles' : undefined}
+      data-live-stage={job.stage || undefined}
+      data-loading-scheme={isActiveLoading ? 'particles' : undefined}
       data-superseded={job.superseded || undefined}
     >
-      {isActive && <ParticleMatrixAudioCanvas />}
+      {isActiveLoading && <ParticleMatrixAudioCanvas />}
 
-      <span className="om-sa-live-audio-icon" data-live-state={job.state} aria-hidden="true">
+      <span
+        className="om-sa-live-audio-icon"
+        data-live-state={job.state}
+        data-live-stage={job.stage || undefined}
+        aria-hidden="true"
+      >
         <RemixIcon
-          name={isActive ? 'loader-4-line' : 'error-warning-line'}
+          name={
+            isActiveLoading
+              ? 'loader-4-line'
+              : isRemoteReady
+                ? 'checkbox-circle-line'
+                : 'error-warning-line'
+          }
           size={13}
-          className={isActive ? 'om-sa-spin' : undefined}
+          className={isActiveLoading ? 'om-sa-spin' : undefined}
         />
       </span>
 
@@ -931,15 +914,24 @@ function LiveAudioJobRow({ job }: { job: SuperAgentLiveMediaJob }) {
         {kindKey && <span className="om-sa-audio-kind">{t(kindKey)}</span>}
       </div>
 
-      <span className="om-sa-live-audio-stage" data-live-state={job.state}>
+      <span
+        className="om-sa-live-audio-stage"
+        data-live-state={job.state}
+        data-live-stage={job.stage || undefined}
+        title={stageText}
+      >
         {stageText}
       </span>
 
-      {isActive && (
+      {isActiveLoading ? (
         <span className={hasRealProgress ? 'om-sa-live-media-percent' : 'om-sa-live-media-timer'}>
           {hasRealProgress ? `${job.progress}%` : formatLiveMediaElapsed(liveElapsedMs)}
         </span>
-      )}
+      ) : frozenElapsedMs !== undefined ? (
+        <span className="om-sa-live-media-timer">
+          {formatLiveMediaElapsed(frozenElapsedMs)}
+        </span>
+      ) : null}
 
       {hasRealProgress && (
         <span className="om-sa-live-media-progress om-sa-live-media-progress--thin" aria-hidden="true">
@@ -975,6 +967,7 @@ export function SupportingAssetLightbox({
   onOpenInAssets,
 }: SupportingAssetLightboxProps) {
   const { t } = useI18n();
+  const portalContainer = useStudioPortalContainer();
   const [downloadBusy, setDownloadBusy] = useState(false);
 
   const currentIdx = artifact ? siblings.findIndex(item => item.id === artifact.id) : -1;
@@ -1058,7 +1051,7 @@ export function SupportingAssetLightbox({
 
   return (
     <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
-      <Dialog.Portal>
+      <Dialog.Portal container={portalContainer}>
         <Dialog.Backdrop forceRender className="om-sa-lightbox-backdrop" />
         <Dialog.Popup
           data-feedback-modal
@@ -1498,10 +1491,11 @@ export function SupportingAssetsSection({
 }
 
 function liveJobPriorityRank(job: SuperAgentLiveMediaJob): number {
+  if (isRemoteReadyLiveJob(job)) return 1;
   if (job.state === 'running' || job.state === 'queued') return 0;
-  if (job.state === 'failed' && !job.superseded) return 1;
-  if (job.state === 'completed') return 2;
-  return 3; // superseded failure at the trailing edge
+  if (job.state === 'failed' && !job.superseded) return 2;
+  if (job.state === 'completed') return 3;
+  return 4; // superseded failure at the trailing edge
 }
 
 function orderLiveJobsActiveFirst(jobs: readonly SuperAgentLiveMediaJob[]): SuperAgentLiveMediaJob[] {
@@ -1509,8 +1503,8 @@ function orderLiveJobsActiveFirst(jobs: readonly SuperAgentLiveMediaJob[]): Supe
     .map((job, idx) => ({ job, idx, rank: liveJobPriorityRank(job) }))
     .sort((a, b) => {
       if (a.rank !== b.rank) return a.rank - b.rank;
-      if (a.rank === 2) {
-        // Completed assets: newest right next to active cards, older assets flow smoothly rightward.
+      if (a.rank === 3) {
+        // Completed assets: newest right next to active/ready cards, older assets flow smoothly rightward.
         const aTime = a.job.finishedAt ?? a.job.updatedAt ?? a.job.startedAt;
         const bTime = b.job.finishedAt ?? b.job.updatedAt ?? b.job.startedAt;
         if (bTime !== aTime) return bTime - aTime;
@@ -1566,6 +1560,7 @@ function resolveArtifactForLiveJob(
 export type LiveMediaShelfProps = {
   jobs: readonly SuperAgentLiveMediaJob[];
   artifacts: readonly SuperAgentArtifact[];
+  studioId?: string;
   onOpenArtifactId: (artifactId: string) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
@@ -1580,6 +1575,7 @@ export type LiveMediaShelfProps = {
 export function LiveMediaShelf({
   jobs,
   artifacts,
+  studioId,
   onOpenArtifactId,
   onNotify,
   onOpenInAssets,
@@ -1627,7 +1623,7 @@ export function LiveMediaShelf({
 
   const activeVisualIdsKey = useMemo(
     () => orderedVisualJobs
-      .filter(job => job.state === 'running' || job.state === 'queued')
+      .filter(job => (job.state === 'running' || job.state === 'queued') && !isRemoteReadyLiveJob(job))
       .map(job => job.id)
       .join(','),
     [orderedVisualJobs],
@@ -1671,7 +1667,7 @@ export function LiveMediaShelf({
   }, [completedVisualArtifacts, lightboxAsset]);
 
   const layoutKey = useMemo(
-    () => `${activeFilter}:${orderedVisualJobs.map(j => `${j.id}:${j.state}`).join('|')}:${Object.keys(measuredDims).length}`,
+    () => `${activeFilter}:${orderedVisualJobs.map(j => `${j.id}:${j.state}:${j.stage ?? ''}`).join('|')}:${Object.keys(measuredDims).length}`,
     [activeFilter, measuredDims, orderedVisualJobs],
   );
 
@@ -1683,6 +1679,8 @@ export function LiveMediaShelf({
       role="region"
       aria-label={t('Live media generation')}
     >
+      <ConcurrencyQueueUpgradeBar jobs={jobs} pageName="creative_studio" studioId={studioId} />
+
       {showFilterBar && (
         <ModalityFilterBar activeFilter={activeFilter} tabs={filterTabs} onSelect={setActiveFilter} />
       )}

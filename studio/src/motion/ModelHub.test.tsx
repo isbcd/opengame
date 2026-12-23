@@ -2,8 +2,14 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { SignupGrant } from '../../../shared/signup-grant';
 
-const account = vi.hoisted(() => ({ state: 'signed-out' as string | null }));
+const account = vi.hoisted(() => ({
+  state: 'signed-out' as string | null,
+  plan: undefined as string | undefined,
+  signupGrant: undefined as SignupGrant | null | undefined,
+  error: false,
+}));
 const defaultCatalog = vi.hoisted(() => ({
   models: [] as Array<Record<string, unknown>>,
   status: { providers: [{ id: 'gemini', label: 'Gemini', available: false }] as Array<Record<string, unknown>>, routes: {} as Record<string, string>, agents: [], capabilities: [] },
@@ -12,7 +18,10 @@ const catalogState = vi.hoisted(() => ({
   catalog: defaultCatalog as typeof defaultCatalog | undefined,
   failed: false,
 }));
-vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: account.state === null ? null : { state: account.state }, error: false }) }));
+vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({
+  account: account.state === null ? null : { state: account.state, plan: account.plan, signupGrant: account.signupGrant },
+  error: account.error, refresh: vi.fn(),
+}) }));
 vi.mock('./useMediaCatalog', () => ({ useMediaCatalog: () => ({ catalog: catalogState.catalog, failed: catalogState.failed, retry: () => {} }) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 import { loadReportingTransport } from './reporting';
@@ -25,6 +34,7 @@ import { creationModels } from './creationModels';
 import { mediaEditorDestination } from './creativeStudios';
 import { gptImageStory, storyModels } from './exploreModelStories';
 import { I18nProvider } from '../i18n/I18n';
+import { ensureLocaleNamespaces } from '../i18n/messages';
 import modelHubUi from '../i18n/model-hub-ui.json';
 
 declare const __MODEL_HUB_PREVIEW_URLS__: Record<string, string>;
@@ -40,6 +50,9 @@ afterEach(() => {
   container?.remove();
   vi.useRealTimers();
   account.state = 'signed-out';
+  account.plan = undefined;
+  account.signupGrant = undefined;
+  account.error = false;
   catalogState.catalog = defaultCatalog;
   catalogState.failed = false;
 });
@@ -194,19 +207,38 @@ it('falls back from videoHd to video and then poster when non-X lightbox streams
   }
 });
 
+it('provides self-contained text prompts for every Seedance 2.6 remix', () => {
+  const cases = findModelHub('seedance-2-6')!.cases!;
+  const wrappers = /seedance\s*2\.[05]\b|^prompt\s*[:：\n]|[⬇👇⤵]/iu;
+  const missingInputs = /@|(?:image|video)\s*#?\d+\b|image reference \d|(?:start(?:ing)?|initial|reference|uploaded|supplied|provided)[ -]+(?:images?|frames?)\b|参考图|参考帧|首帧/i;
+  const thirdPartyMarks = /\bhiggs(?:field|\s+soup)?\b|happy\s*wan|\b(?:libtv|tapnow|oiioii)\b/i;
+  for (const { id, prompt } of cases) {
+    expect(prompt?.trim(), id).toBeTruthy();
+    expect(prompt, id).not.toMatch(wrappers);
+    expect(prompt, id).not.toMatch(missingInputs);
+    expect(prompt, id).not.toMatch(thirdPartyMarks);
+  }
+});
+
 it('serves all curated Seedance and GPT Image showcase media exclusively from first-party assets', () => {
   const locked = __MODEL_HUB_PREVIEW_URLS__;
   const firstPartyCdn = /^https:\/\/releases\.open-design\.ai\/open-motion\/media\/sha256\/[a-f0-9]{64}\.(webp|mp4)$/;
   const seedance = findModelHub('seedance-2-5')!;
   const gptImage = findModelHub('gpt-image-2-6')!;
+  const studioCdn = /^https:\/\/releases\.open-design\.ai\/open-game\/media\/sha256\/[a-f0-9]{64}\.(webp|mp4)$/;
+  const seedance26 = findModelHub('seedance-2-6')!;
   expect(seedance.cases).toHaveLength(70);
+  expect(seedance26.cases).toHaveLength(106);
+  expect(new Set(seedance26.cases!.map(item => item.video)).size).toBe(106);
+  expect(seedance26.cases!.some(item => item.id === 'sd26-hfl-567')).toBe(false);
   expect(gptImage.cases).toHaveLength(35);
 
-  for (const item of seedance.cases!) {
+  for (const item of [...seedance.cases!, ...seedance26.cases!]) {
     expect(item.poster).toBe(locked[`hub-${item.id}.webp`]);
     expect(item.video).toBe(locked[`hub-${item.id}.mp4`]);
-    expect(item.poster, `${item.id} poster`).toMatch(firstPartyCdn);
-    expect(item.video, `${item.id} video`).toMatch(firstPartyCdn);
+    const cdn = item.id.startsWith('sd26-') ? studioCdn : firstPartyCdn;
+    expect(item.poster, `${item.id} poster`).toMatch(cdn);
+    expect(item.video, `${item.id} video`).toMatch(cdn);
     expect(item.videoHd, `${item.id} videoHd`).toBeUndefined();
   }
   for (const item of gptImage.cases!) {
@@ -504,12 +536,56 @@ it('carries and preselects the hub model on remix and hero CTA only when returne
   expect(guestCinemaResolved.preferred?.id).toBe('opendesign:doubao-seedance-2-5-260628');
 });
 
-it('renders Nano Banana 3 and Happywan showcase hubs first with lightbox remix handoff and empty-state fallback', async () => {
-  const { modelHubs } = await import('./modelHubs');
-  expect(modelHubs[0].id).toBe('nano-banana-3');
-  expect(modelHubs[1].id).toBe('happywan');
+it('localizes the Nano Banana 3 workbench and template controls in German', async () => {
+  await ensureLocaleNamespaces('de', ['model-hub', 'game']);
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="de">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
 
-  for (const hubId of ['nano-banana-3', 'happywan'] as const) {
+  expect(container.querySelector('.om-nb3-core-title')?.textContent).toBe('Kernfunktionen');
+  expect(container.querySelector<HTMLInputElement>('input[type="search"]')?.placeholder).toBe('Bildvorlagen suchen …');
+  expect(container.querySelector('.om-nb3-more-btn')?.textContent).toBe('Mehr laden (noch 243)');
+  const tabs = [...container.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+  expect(tabs.some(button => button.textContent === 'Architektur')).toBe(true);
+  const inpaint = tabs.find(button => button.textContent === 'Lokale Bildkorrektur');
+  expect(inpaint).toBeDefined();
+  await act(async () => inpaint!.click());
+  expect(container.querySelector('.om-nb3-slider-meta > span')?.textContent).toBe('Vergleichen');
+  expect(container.querySelector('[aria-label="Vergleichsregler für die lokale Bildkorrektur"]')).not.toBeNull();
+
+  const upscale = tabs.find(button => button.textContent === '8K-Hochskalierung');
+  expect(upscale).toBeDefined();
+  await act(async () => upscale!.click());
+  expect(container.querySelector('.om-nb3-slider-meta > span')?.textContent).toBe('Zoom');
+  expect(container.querySelector('[aria-label="Zoomstufe beim Hochskalieren"]')).not.toBeNull();
+});
+
+it('leads with Seedance 2.6 and renders Nano Banana 3 and Happywan hubs with remix handoff and empty-state fallback', async () => {
+  const { modelHubs } = await import('./modelHubs');
+  expect(modelHubs.slice(0, 3).map(hub => hub.id)).toEqual(['seedance-2-6', 'nano-banana-3', 'happywan']);
+
+  // Nano Banana 3 uses the dedicated interactive NanoBananaModelHubView.
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="zh-CN">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={vi.fn()} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
+  expect(container.querySelector('h1')?.textContent).toContain('Nano Banana 3');
+  expect(container.querySelector('.om-nb3-hero-banner')).toBeNull();
+  expect(container.textContent).not.toMatch(/注册即赠送|100 Free Generations/i);
+  expect(container.querySelector('.om-nb3-core')).not.toBeNull();
+  act(() => root!.unmount());
+  root = undefined;
+  container.remove();
+
+  // Happywan uses the showcase masonry hub with lightbox duration remix handoff and empty-state fallback.
+  for (const hubId of ['happywan'] as const) {
     const hub = findModelHub(hubId)!;
     expect(hub.cases!.length).toBeGreaterThan(0);
     container = document.createElement('div'); document.body.append(container);
@@ -531,8 +607,15 @@ it('renders Nano Banana 3 and Happywan showcase hubs first with lightbox remix h
     await act(async () => cards[0].querySelector<HTMLButtonElement>('.om-hub-showcase-open')!.click());
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
     expect(dialog).not.toBeNull();
-    const promptBox = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+    const promptField = dialog.querySelector<HTMLElement>('.om-hub-lightbox-prompt-field')!;
+    expect(promptField).not.toBeNull();
+    const promptBox = promptField.querySelector<HTMLTextAreaElement>('textarea.om-hub-lightbox-prompt')!;
+    expect(promptBox).not.toBeNull();
     expect(promptBox.value.length).toBeGreaterThan(0);
+    await act(async () => {
+      promptField.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(promptBox);
     if (hubId === 'happywan') {
       const expectedDuration = Math.round(hub.cases![0].durationSec ?? 5);
       expect(dialog.querySelector('.om-hub-lightbox-chips')?.textContent).toContain(`${expectedDuration} 秒`);
@@ -583,7 +666,7 @@ it('renders Nano Banana 3 and Happywan showcase hubs first with lightbox remix h
 it('keeps the BF pill impression entry_id aligned with the first click when account status resolves afterwards', async () => {
   await loadReportingTransport();
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.parse('2026-11-25T12:00:00+08:00'));
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in' })));
   vi.mocked(trackMotion).mockClear();
   const prevState = account.state;
@@ -640,4 +723,174 @@ it('keeps the BF pill impression entry_id aligned with the first click when acco
     vi.unstubAllGlobals();
     vi.useRealTimers();
   }
+});
+
+it('prefers Lite for a Free hub draft, never substitutes another model, and prefers flagship for paid accounts', async () => {
+  const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
+  const { isModelRunnableOnProvider } = await import('../../../shared/gateway');
+  const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
+  const lite = { ...preview, source: 'live' as const };
+  const flagship = { ...lite, id: 'opendesign:nano-banana-3', modelId: 'nano-banana-3', label: 'Nano Banana 3' };
+  const other = { ...lite, id: 'opendesign:other', modelId: 'other', label: 'Another model' };
+  const destination = mediaEditorDestination('text-to-image');
+  const free: import('../../../shared/gateway').ProviderState = {
+    id: 'opendesign', label: 'OpenDesign', enabled: true, configured: true, available: true,
+    credentialSource: 'environment' as const, verification: 'verified' as const, reason: '',
+    plan: 'free', mediaEntitlement: 'not-included' as const, signupGrantState: 'active' as const,
+    signupGrantExpiresAt: new Date(Date.now() + 3600_000).toISOString(), entitledModelIds: [lite.id],
+  };
+  const resolve = (models: typeof lite[], provider = free) => creationModels({
+    mode: 'opendesign', models, status: { routes: { image: other.id }, providers: [provider], agents: [], capabilities: [] },
+  }, 'image', null, destination, 0, 'hub:nano-banana-3');
+  expect(resolve([flagship, other, lite]).selected?.id).toBe(lite.id);
+  expect(resolve([flagship, other]).selected).toBeUndefined();
+  expect(isModelRunnableOnProvider(preview, [free])).toBe(false);
+  expect(isModelRunnableOnProvider(lite, [{ ...free, plan: undefined, mediaEntitlement: 'unknown', signupGrantState: undefined, entitledModelIds: undefined }])).toBe(false);
+  expect(isModelRunnableOnProvider(flagship, [free])).toBe(false);
+  expect(isModelRunnableOnProvider(lite, [{ ...free, signupGrantExpiresAt: '2020-01-01T00:00:00Z' }])).toBe(false);
+  expect(resolve([flagship, lite], { ...free, plan: undefined, mediaEntitlement: 'unknown',
+    signupGrantState: 'unknown', entitledModelIds: [flagship.id] }).selected?.id).toBe(lite.id);
+  expect(resolve([lite, flagship], { ...free, plan: 'plus', mediaEntitlement: 'included' }).selected?.id).toBe(flagship.id);
+});
+
+it.each(['missing', 'failed', 'none', 'active'] as const)('shows signup gift copy only for a known signed-in account gift (%s)', async state => {
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  setCachedCloudDisklessMode(true);
+  try {
+    account.state = 'signed-in';
+    account.plan = 'free';
+    account.error = state === 'failed';
+    account.signupGrant = state === 'none' ? null : state === 'missing' ? undefined : {
+      status: 'active', remainingUsd: '0.08', expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+      allowedModels: ['nano-banana-3-lite'],
+    };
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(<I18nProvider initialLocale="en">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+    </I18nProvider>));
+    expect(container.textContent).not.toContain('Signup gift status is unavailable.');
+    expect(container.textContent).not.toContain('Standard Free signup gift:');
+    expect(container.textContent?.includes('Shared signup gift remaining:')).toBe(state === 'active');
+    expect(container.textContent?.includes('No active signup gift remains.')).toBe(state === 'none');
+  } finally {
+    setCachedCloudDisklessMode(false);
+  }
+});
+
+it('hands a hosted guest NB3 template to the login-return composer without pinning a public preview', async () => {
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  setCachedCloudDisklessMode(true);
+  try {
+    account.state = 'signed-out';
+    const { buildOpenDesignPreviewModels } = await import('../../../shared/opendesign-preview-catalog');
+    const preview = buildOpenDesignPreviewModels().find(candidate => candidate.modelId === 'nano-banana-3-lite')!;
+    catalogState.catalog = { ...defaultCatalog, models: [preview] };
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    const onScene = vi.fn();
+    await act(async () => root!.render(<I18nProvider initialLocale="en">
+      <ModelHub id="nano-banana-3" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onScene} onSettings={() => {}} />
+    </I18nProvider>));
+    expect(container.textContent).toContain('Nano Banana 3 Lite generates 1K images');
+    expect(container.textContent).toContain('shared with other eligible models');
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-showcase-open')!.click());
+    const prompt = document.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!.value;
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-hub-lightbox-cta')!.click());
+    const [destination, draft] = onScene.mock.calls[0];
+    expect(destination.model).toBeNull();
+    expect(draft).toMatchObject({ preferredModel: 'hub:nano-banana-3', prompt, references: [] });
+    expect(draft.model).toBeUndefined();
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('hides the Model Hub Year-End discount pill and skips its impression for Ultra subscribers', async () => {
+  await loadReportingTransport();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
+  vi.mocked(trackMotion).mockClear();
+  const prevState = account.state;
+  const prevPlan = account.plan;
+  try {
+    account.state = 'signed-in';
+    account.plan = 'ultra';
+    container = document.createElement('div'); document.body.append(container);
+    root = createRoot(container);
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="en">
+        <ModelHub id="seedance-2-5" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onSettings={() => {}} />
+      </I18nProvider>,
+    ));
+    expect(container.querySelector('.om-hub-promo-pill')).toBeNull();
+    const impressions = vi.mocked(trackMotion).mock.calls.filter(([event, properties]) =>
+      event === 'surface_view' && (properties as { hook_id?: string }).hook_id === 'model_hub_bf_pill',
+    );
+    expect(impressions).toHaveLength(0);
+  } finally {
+    account.state = prevState;
+    account.plan = prevPlan;
+    vi.useRealTimers();
+  }
+});
+
+it('preserves Seedance 2.6 preview selection when remixing from Model Hub in standalone signed-out mode', async () => {
+  const standaloneSignedOutCatalog = {
+    models: [
+      { id: 'atlascloud:seedance-2.0', provider: 'atlascloud', modelId: 'seedance-2.0', label: 'Seedance 2.0', modality: 'video', mode: 'text-to-video', source: 'builtin' },
+      { id: 'fal:wan-2.2', provider: 'fal', modelId: 'wan-2.2', label: 'Wan 2.2', modality: 'video', mode: 'text-to-video', source: 'builtin' },
+    ],
+    status: {
+      providers: [
+        { id: 'account', label: 'OpenDesign', configured: false, available: false },
+        { id: 'opendesign', label: 'OpenDesign Cloud', configured: false, available: false },
+        { id: 'atlascloud', label: 'Atlas Cloud', configured: false, available: false },
+        { id: 'fal', label: 'fal.ai', configured: false, available: false },
+      ],
+      routes: {},
+      agents: [],
+      capabilities: [],
+    },
+  };
+  catalogState.catalog = standaloneSignedOutCatalog;
+  const onScene = vi.fn();
+  container = document.createElement('div'); document.body.append(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <ModelHub id="seedance-2-6" onExplore={() => {}} onProvider={() => {}} onModel={() => {}} onUse={() => {}} onScene={onScene} onSettings={() => {}} />
+    </I18nProvider>,
+  ));
+
+  // 1. Clicking Remix this preserves hub:seedance-2-6 and resolves to Seedance 2.6 preview (not Seedance 2.5).
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-showcase-cta')!.click());
+  const [remixDest, remixDraft] = onScene.mock.calls[0];
+  expect(remixDest.model).toBeNull();
+  expect(remixDraft.preferredModel).toBe('hub:seedance-2-6');
+  const remixResolved = creationModels(
+    standaloneSignedOutCatalog as Parameters<typeof creationModels>[0],
+    'video',
+    remixDest.model,
+    remixDest,
+    0,
+    remixDraft.preferredModel,
+  );
+  expect(remixResolved.preferred?.id).toBe('account:doubao-seedance-2-6-261215');
+
+  // 2. Clicking the primary hub CTA also preserves hub:seedance-2-6 instead of falling back to Seedance 2.5.
+  onScene.mockClear();
+  await act(async () => container.querySelector<HTMLButtonElement>('.om-hub-editorial-cta')!.click());
+  const [heroDest, heroDraft] = onScene.mock.calls[0];
+  expect(heroDest.model).toBeNull();
+  expect(heroDraft.preferredModel).toBe('hub:seedance-2-6');
+  const heroResolved = creationModels(
+    standaloneSignedOutCatalog as Parameters<typeof creationModels>[0],
+    'video',
+    heroDest.model,
+    heroDest,
+    0,
+    heroDraft.preferredModel,
+  );
+  expect(heroResolved.preferred?.id).toBe('account:doubao-seedance-2-6-261215');
 });

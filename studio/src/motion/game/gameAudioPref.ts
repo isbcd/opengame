@@ -1,4 +1,5 @@
 import { buildGameAudioBridgeScript } from '../../../../shared/preview-bridge';
+import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
 
 const AUDIO_PREF_KEY = 'om.game-feed.audio.v1';
 
@@ -19,8 +20,7 @@ export function clampVolume(value: number): number {
 
 export function readGameAudioPref(): GameAudioPref {
   try {
-    if (typeof localStorage === 'undefined') return DEFAULT_GAME_AUDIO_PREF;
-    const raw = localStorage.getItem(AUDIO_PREF_KEY);
+    const raw = readStorage('local', AUDIO_PREF_KEY);
     if (!raw) return DEFAULT_GAME_AUDIO_PREF;
     const parsed = JSON.parse(raw) as Partial<GameAudioPref> | null;
     if (!parsed || typeof parsed !== 'object') return DEFAULT_GAME_AUDIO_PREF;
@@ -38,8 +38,8 @@ export function readGameAudioPref(): GameAudioPref {
 
 export function writeGameAudioPref(pref: GameAudioPref): void {
   try {
-    if (typeof localStorage === 'undefined') return;
-    localStorage.setItem(
+    writeStorage(
+      'local',
       AUDIO_PREF_KEY,
       JSON.stringify({
         muted: Boolean(pref.muted),
@@ -51,16 +51,45 @@ export function writeGameAudioPref(pref: GameAudioPref): void {
   }
 }
 
+function resolveAudioPostTargetOrigin(
+  frame: HTMLIFrameElement | null,
+  explicitTargetOrigin?: string | null,
+): string {
+  if (explicitTargetOrigin && explicitTargetOrigin !== 'null') {
+    return explicitTargetOrigin;
+  }
+  if (!frame) return '*';
+  const sandboxAttr = frame.getAttribute('sandbox');
+  if (sandboxAttr !== null && !/\ballow-same-origin\b/i.test(sandboxAttr)) {
+    // Opaque sandboxed iframes without allow-same-origin have origin 'null' and require '*'.
+    return '*';
+  }
+  const rawSrc = frame.getAttribute('src') || frame.src;
+  if (rawSrc) {
+    try {
+      const parsed = new URL(rawSrc, typeof window !== 'undefined' ? window.location.href : undefined);
+      if ((parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.origin !== 'null') {
+        return parsed.origin;
+      }
+    } catch {
+      /* ignore unparseable src */
+    }
+  }
+  return '*';
+}
+
 export function postGameAudioState(
   frame: HTMLIFrameElement | null,
   pref: GameAudioPref,
+  explicitTargetOrigin?: string | null,
 ): void {
   const win = frame?.contentWindow;
   if (!win) return;
   const muted = Boolean(pref.muted) || pref.volume <= 0;
   const volume = clampVolume(pref.volume);
+  const targetOrigin = resolveAudioPostTargetOrigin(frame, explicitTargetOrigin);
   try {
-    win.postMessage({ type: 'vela:game-audio', muted, volume }, '*');
+    win.postMessage({ type: 'vela:game-audio', muted, volume }, targetOrigin);
   } catch {
     /* Cross-origin or unloading frames may reject postMessage. */
   }

@@ -1,20 +1,28 @@
+import { gameTestConfig, type GameTestConfig } from './game-test-config.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
 import { prismPublicOrigin } from '../../shared/prism-publication.ts';
 import { RuntimeEnv } from '../../shared/runtime-env.ts';
 import { shelfAddress } from '../../gateway/cloud/shelf/client.ts';
+import { assertCloudInternalSdks } from '../../gateway/cloud/internal-sdk.ts';
 import { resolveNodeProductId } from '../../shared/product-identity.ts';
 import {
   DEFAULT_TRACES_SAMPLE_RATE,
   parseSentryDsn,
 } from '../../packages/observability/config.ts';
 import {
+  CREATOR_TRACERT_SPM_A,
+  isClarityDisabledValue,
+  parseClarityProjectId,
   parseTracertEndpoint,
   parseTracertSpmA,
 } from '../../shared/tracking-runtime-config.ts';
-import { resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
+import { parseProdHostList, resolveTrackingEnvironmentGate } from '../../tracking/v2/ingest-helpers.ts';
 import { cloudTrackingLockReason } from '../cloud-tracking.ts';
+import { normalizeTemplateFrameAncestors } from './game-play-csp.ts';
+import { normalizeStrictHttpsCspOrigin } from './studio-csp.ts';
+import { mergedSiteEnvSchema, validateMergedSiteConfig } from './merged-site.ts';
 
 const booleanEnv = z.preprocess((value) => {
   if (typeof value === 'boolean') return value;
@@ -38,6 +46,9 @@ const optionalUrl = z.preprocess((value) => {
   }
   return value;
 }, z.string().url().optional());
+
+const templateFrameAncestors = z.string().trim().transform(raw =>
+  normalizeTemplateFrameAncestors(raw ? raw.split(',') : []));
 
 const renderCaptureWorkersEnv = z.preprocess((value) => {
   if (typeof value === 'string') {
@@ -66,18 +77,36 @@ const rawConfigSchema = z.object({
   APP_DEPLOYMENT_MODE: z.enum(['local', 'hybrid', 'cloud']).default('local'),
   APP_PUBLIC_ORIGIN: z.string().url().default('http://127.0.0.1:4173'),
   PREVIEW_PUBLIC_ORIGIN: optionalUrl,
+  GAME_MODEL_PREVIEW_ORIGIN: optionalUrl,
+  GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS: templateFrameAncestors.optional(),
   WEB_PUBLISH_PUBLIC_ORIGIN: optionalUrl,
   APP_GAME_PREVIEW_ORIGIN: optionalUrl,
   // Optional comma/whitespace-separated extra HTTPS origins appended to Studio CSP `frame-src`.
   STUDIO_CSP_EXTRA_FRAME_ORIGINS: optionalNonEmptyString,
+  STUDIO_CSP_ENFORCE: booleanEnv.optional(),
+  AMR_EMBEDDED_AUTH_ENABLED: booleanEnv.default(false),
+  // Runtime kill switch for the post-sign-in AMR browser session sync (`/auth/amr-session/sync`).
+  AMR_SESSION_SYNC_ENABLED: booleanEnv.default(true),
+  AMR_EMBEDDED_AUTH_ORIGIN: optionalUrl,
+  AMR_EMBEDDED_AUTH_CLIENT_ID: optionalNonEmptyString,
+  AMR_EMBEDDED_AUTH_CLIENT_SECRET: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   PRISM_CONTENT_ENV: z.preprocess(value => value === '' ? undefined : value, z.enum(['dev', 'prod']).optional()),
   PRISM_PUBLIC_ORIGIN: optionalUrl,
+  PRISM_CATALOG_READINESS_TIMEOUT_MS: z.preprocess(
+    value => typeof value === 'string' && value.trim() === '' ? undefined : value,
+    z.coerce.number().int().min(0).max(30_000).optional(),
+  ),
   CATALOG_FILMSTRIP_AUTO_BAKE: booleanEnv.default(true),
   PREVIEW_TOKEN_TTL_SEC: z.coerce.number().int().positive().default(900),
   PORT: z.coerce.number().int().min(1).max(65535).default(4173),
   BIND_HOST: z.string().min(1).default('0.0.0.0'),
   WORKER_METRICS_PORT: z.coerce.number().int().min(0).max(65535).default(9090),
   METRICS_AUTH_TOKEN: optionalNonEmptyString,
+  // Optional outbound feedback delivery. Supply only to media workers.
+  FEISHU_APP_ID: optionalNonEmptyString,
+  FEISHU_APP_SECRET: optionalNonEmptyString,
+  FEISHU_FEEDBACK_APP_TOKEN: optionalNonEmptyString,
+  FEISHU_FEEDBACK_TABLE_ID: optionalNonEmptyString,
   NODE_ENV: z.preprocess(
     (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
     z.enum(['development', 'test', 'production']).default('development'),
@@ -152,11 +181,28 @@ const rawConfigSchema = z.object({
   PILOT_OAUTH_CLIENT_SECRET: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   // Hard limit of one Pilot turn in minutes; the turn is stopped (keeping saved files) when it elapses (OPEND-6261).
   PILOT_TURN_TIMEOUT_MINUTES: z.coerce.number().int().min(1).max(24 * 60).default(DEFAULT_PILOT_TURN_TIMEOUT_MINUTES),
+  // Workspace library storage quota (OPEND-8106). Hard blocking is opt-in; the default is observe-only (usage API,
+  // warning levels) so public quota commitments and enforcement can be switched on per environment.
+  // Enable only after the historical backfill finishes and a full audit reports no differences.
+  LIBRARY_QUOTA_HARD_BLOCK_ENABLED: booleanEnv.default(false),
+  // JSON object of plan name -> GiB, merged over the defaults (Free=1, Plus=5, Pro=20, Max=100, Enterprise=500).
+  LIBRARY_QUOTA_TIERS_GIB_JSON: optionalNonEmptyString,
+  LIBRARY_QUOTA_WORKSPACE_OVERRIDES_GIB_JSON: optionalNonEmptyString,
+  LIBRARY_QUOTA_WARNING_RATIO: z.coerce.number().min(0).max(1).default(0.8),
+  LIBRARY_QUOTA_CRITICAL_RATIO: z.coerce.number().min(0).max(1).default(0.95),
+  // What to do when the plan cannot be resolved because billing is unavailable.
+  LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY: z.enum(['fail_open', 'fail_closed']).default('fail_open'),
+  LIBRARY_QUOTA_RESERVATION_TTL_SEC: z.coerce.number().int().min(60).max(86_400).default(1_800),
+  // Capacity assumed to be needed by one generation before its real size is known.
+  LIBRARY_QUOTA_GENERATION_ESTIMATE_IMAGE_MIB: z.coerce.number().min(0).default(10),
+  LIBRARY_QUOTA_GENERATION_ESTIMATE_VIDEO_MIB: z.coerce.number().min(0).default(200),
+  LIBRARY_QUOTA_GENERATION_ESTIMATE_AUDIO_MIB: z.coerce.number().min(0).default(20),
   OPENDESIGN_API_URL: z.string().url().default('https://amr-api.open-design.ai'),
   OPENDESIGN_LINK_URL: z.string().url().default('https://amr-link.open-design.ai'),
   // OpenDesign web console that account/plan links open; non-production environments point at their own console.
   OPENDESIGN_CONSOLE_URL: z.string().url().default('https://open-design.ai/cloud'),
   OPENDESIGN_PRICING_URL: optionalUrl,
+  OPENDESIGN_BILLING_RETURN_ENABLED: booleanEnv.default(false),
   OPENDESIGN_ONE_TAP_INTERNAL_URL: optionalUrl,
   OPENDESIGN_ONE_TAP_INTERNAL_TOKEN: optionalNonEmptyString,
   OPENDESIGN_INTERNAL_API_TOKEN: optionalNonEmptyString,
@@ -169,12 +215,27 @@ const rawConfigSchema = z.object({
   APP_DATA_DIR: optionalNonEmptyString,
   PAT_AUTH_ENABLED: booleanEnv.default(false),
   APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: booleanEnv.default(false),
+  // Hand Game routes to the shell.
+  APP_GAME_SHELL_ENABLED: booleanEnv.default(false),
+  // OpenGame defaults to the Game shell setting unless the Motion mount is configured separately.
+  APP_MOTION_LANE_ENABLED: booleanEnv.optional(),
   APP_GAME_ARCHIVE_IMPORT_ENABLED: booleanEnv.default(false),
+  // Serving under another host's path prefix; every switch stays off while APP_MERGED_SITE_ORIGIN is unset.
+  ...mergedSiteEnvSchema,
+  APP_MERGED_SITE_PASSTHROUGH: booleanEnv.default(false),
   ALLOW_DOH_FAKEIP_FALLBACK: booleanEnv.default(false),
 
   // Worker tuning, history coalescing & GC
   MEDIA_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(20),
+  MEDIA_INGEST_CONCURRENCY: z.coerce.number().int().min(1).max(100).optional(),
+  MEDIA_GENERATE_CONCURRENCY: z.coerce.number().int().min(1).max(200).optional(),
+  APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(1000).default(100),
+  APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: z.coerce.number().int().min(1).max(100).default(12),
+  APP_MEDIA_BUSY_QUEUE_WINDOW_MS: z.coerce.number().int().min(1000).max(24 * 60 * 60_000).default(75 * 60_000),
+  KUBERNETES_SERVICE_HOST: z.string().optional(),
   RENDER_CONCURRENCY: z.coerce.number().int().min(1).max(4).default(1),
+  TRAILER_RECORDING_MODE: z.enum(['legacy', 'drain', 'scoped']).optional(),
+  TRAILER_BROKER_ORIGIN: optionalNonEmptyString,
   RENDER_CAPTURE_WORKERS: renderCaptureWorkersEnv.default('auto'),
   BLOB_GC_GRACE_SECONDS: z.coerce.number().int().min(0).default(604_800),
   HISTORY_COALESCE_WINDOW_MS: z.coerce.number().int().min(0).default(4000),
@@ -185,9 +246,17 @@ const rawConfigSchema = z.object({
   SENTRY_RELEASE: optionalNonEmptyString,
   SENTRY_TRACES_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(DEFAULT_TRACES_SAMPLE_RATE),
 
+  // Backend OTLP/HTTP trace export -> Tempo (e.g. http://otel-collector-opentelemetry-collector.refly-observability.svc:4318/v1/traces; empty = disabled)
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: optionalUrl,
+  OTEL_TRACES_SAMPLE_RATE: z.preprocess(
+    (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+    z.coerce.number().min(0).max(1).default(1),
+  ),
+
   // Cloud web analytics (Tracert spmA injected into Studio HTML at runtime; empty = disabled)
   APP_TRACERT_SPM_A: optionalNonEmptyString,
   APP_TRACERT_ENDPOINT: optionalNonEmptyString,
+  PUBLIC_CLARITY_PROJECT_ID: optionalNonEmptyString,
 
   // OpenDesign Tracking v2 governance & environment leak gates
   APP_TRACKING_ENV: optionalNonEmptyString,
@@ -197,6 +266,8 @@ const rawConfigSchema = z.object({
   APP_TRACKING_INTERNAL_ACCOUNTS: optionalNonEmptyString,
   APP_TRACKING_INTERNAL_DEVICES: optionalNonEmptyString,
   APP_TRACKING_INTERNAL_EMAIL_DOMAINS: optionalNonEmptyString,
+  APP_TRACKING_PILOT_FIRST_FULL_DAY: optionalNonEmptyString.pipe(z.iso.date().optional()),
+  APP_TRACKING_PILOT_REPORT_TOKEN: optionalNonEmptyString.pipe(z.string().min(32).optional()),
   APP_COMMIT: optionalNonEmptyString,
   APP_TRACKING_PROD_API_KEY: optionalNonEmptyString,
   APP_TRACKING_NONPROD_API_KEY: optionalNonEmptyString,
@@ -210,7 +281,12 @@ const rawConfigSchema = z.object({
   ),
 });
 
+export function maintenanceDatabaseUrl(env = new RuntimeEnv().source): string {
+  return rawConfigSchema.shape.DATABASE_URL.parse(env.DATABASE_URL);
+}
+
 export type AppConfig = z.infer<typeof rawConfigSchema> & {
+  readonly gameTestVerifier?: GameTestConfig;
   readonly objectStorageConfigured?: boolean;
   /** Shelf, where cloud games and their media are kept, is configured; it enables the cloud game routes. */
   readonly gameShelfConfigured?: boolean;
@@ -253,6 +329,10 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   }
 
   const config = parsed.data;
+  if (config.APP_TRACKING_PILOT_REPORT_TOKEN &&
+    [config.OPENGAME_INTERNAL_API_TOKEN, config.OPENDESIGN_INTERNAL_API_TOKEN].includes(config.APP_TRACKING_PILOT_REPORT_TOKEN)) {
+    throw new Error('INVALID_CONFIG: APP_TRACKING_PILOT_REPORT_TOKEN must be a dedicated credential.');
+  }
   if (config.OPENGAME_INTERNAL_API_TOKEN) {
     config.AMR_API_INTERNAL_URL ??= config.OPENDESIGN_API_URL;
     const url = new URL(config.AMR_API_INTERNAL_URL);
@@ -271,6 +351,18 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const normalizedTrackingEnv = (config.APP_TRACKING_ENV ?? '').trim().toLowerCase();
   const rawNodeEnv = (env.NODE_ENV ?? '').trim().toLowerCase();
   const isExplicitNonProdNodeEnv = rawNodeEnv === 'development' || rawNodeEnv === 'test';
+  // Test deployments exercise the enforcing policy before production opts in.
+  config.STUDIO_CSP_ENFORCE ??= config.APP_DEPLOYMENT_MODE === 'cloud' && normalizedTrackingEnv === 'test' && config.NODE_ENV !== 'test';
+  if (config.STUDIO_CSP_ENFORCE && !hasIsolatedStudioContentOrigins(config)) {
+    throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE requires HTTPS app, preview and publication origins on separate app/content hostnames.');
+  }
+  if (config.AMR_EMBEDDED_AUTH_ENABLED && (
+    !config.STUDIO_CSP_ENFORCE || !hasIsolatedStudioContentOrigins(config) ||
+    !normalizeStrictHttpsCspOrigin(config.AMR_EMBEDDED_AUTH_ORIGIN) ||
+    !config.AMR_EMBEDDED_AUTH_CLIENT_ID || !config.AMR_EMBEDDED_AUTH_CLIENT_SECRET ||
+    config.AUTH_MODE !== 'oidc' || !config.OPENGAME_INTERNAL_API_TOKEN ||
+    !(config.OPENDESIGN_INTERNAL_API_TOKEN || config.OPENDESIGN_S2S_API_KEY) || config.TRUST_PROXY_HOPS <= 0
+  )) throw new Error('INVALID_CONFIG: AMR_EMBEDDED_AUTH_ENABLED requires approved HTTPS isolation, enforcing CSP, enrolled AMR and Pilot service credentials, and trusted ingress.');
   const isProductionCloud =
     config.APP_DEPLOYMENT_MODE === 'cloud' &&
     (
@@ -278,6 +370,8 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       normalizedTrackingEnv === 'prod' ||
       (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
     );
+  const gameTestVerifier = gameTestConfig(env, config, isProductionCloud);
+  config.APP_MERGED_SITE_ORIGIN = validateMergedSiteConfig(config, isProductionCloud);
   if (isProductionCloud) {
     if (config.ALLOW_INSECURE_DEV_AUTH === true) {
       throw new Error('INVALID_CONFIG: ALLOW_INSECURE_DEV_AUTH cannot be enabled in production cloud mode.');
@@ -307,6 +401,18 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       throw new Error(
         'INVALID_CONFIG: PILOT_OAUTH_CLIENT_SECRET is required in production cloud mode when PILOT_URLS is configured.',
       );
+    }
+    if (config.WORKER_ROLE === 'api') {
+      if (!config.PREVIEW_PUBLIC_ORIGIN) {
+        throw new Error(
+          'INVALID_CONFIG: PREVIEW_PUBLIC_ORIGIN must be configured in production cloud mode to isolate previews from the app origin.',
+        );
+      }
+      if (new URL(config.PREVIEW_PUBLIC_ORIGIN).origin === new URL(config.APP_PUBLIC_ORIGIN).origin) {
+        throw new Error(
+          'INVALID_CONFIG: PREVIEW_PUBLIC_ORIGIN must be strictly cross-origin from APP_PUBLIC_ORIGIN in production cloud mode.',
+        );
+      }
     }
   }
 
@@ -360,20 +466,34 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     );
   }
 
+  if (
+    config.PUBLIC_CLARITY_PROJECT_ID &&
+    !isClarityDisabledValue(config.PUBLIC_CLARITY_PROJECT_ID) &&
+    parseClarityProjectId(config.PUBLIC_CLARITY_PROJECT_ID) === null
+  ) {
+    throw new Error(
+      'INVALID_CONFIG: PUBLIC_CLARITY_PROJECT_ID must be 6-32 ASCII alphanumeric characters (or "off" to disable).',
+    );
+  }
+
   // Tracking v2 Gate 1 & Gate 2: strict 3-state env, container fail-fast, key isolation.
   const runtimeVars = new RuntimeEnv(env);
   const trackingFlag = (runtimeVars.get('trackingEnabled') ?? '').toLowerCase();
   const posthogToken = runtimeVars.get('posthogToken') || runtimeVars.get('posthogKey') || '';
   const trackingLockedOff = cloudTrackingLockReason(env) !== null;
+  const posthogRequested =
+    !trackingLockedOff && (trackingFlag === '1' || trackingFlag === 'true') && Boolean(posthogToken);
+  const explicitClarityConfigured = Boolean(parseClarityProjectId(config.PUBLIC_CLARITY_PROJECT_ID));
   const hasTrackingSink =
     !trackingLockedOff &&
-    (Boolean(config.APP_TRACERT_SPM_A) ||
-      ((trackingFlag === '1' || trackingFlag === 'true') && Boolean(posthogToken)));
+    (Boolean(config.APP_TRACERT_SPM_A) || explicitClarityConfigured || posthogRequested);
   const envGate = resolveTrackingEnvironmentGate({
     rawTrackingEnv: config.APP_TRACKING_ENV ?? runtimeVars.raw('trackingEnv'),
     nodeEnv: config.NODE_ENV,
+    publicOrigin: runtimeVars.raw('publicOrigin'),
+    prodHostAllowlist: parseProdHostList(config.APP_TRACKING_PROD_HOSTS),
     hasAnySinkConfigured: hasTrackingSink,
-    activeApiKey: posthogToken || undefined,
+    activeApiKey: posthogRequested ? posthogToken : undefined,
     prodApiKey: config.APP_TRACKING_PROD_API_KEY,
     nonProdApiKey: config.APP_TRACKING_NONPROD_API_KEY,
   });
@@ -388,6 +508,17 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
         'INVALID_CONFIG: GAME_RUNTIME_TRACERT_SPM_A must be a positive safe integer.',
       );
     }
+    // Player-runtime events (opengame-sdk) must stay on their own Tracert site. Reusing the creator
+    // site mixes player and creator traffic so neither can be counted by site.
+    const creatorSites = new Set<string>([String(CREATOR_TRACERT_SPM_A)]);
+    const configuredCreatorSite = config.APP_TRACERT_SPM_A ? parseTracertSpmA(config.APP_TRACERT_SPM_A) : null;
+    if (configuredCreatorSite !== null) creatorSites.add(String(configuredCreatorSite));
+    if (creatorSites.has(String(parsedGameSpmA))) {
+      throw new Error(
+        'INVALID_CONFIG: GAME_RUNTIME_TRACERT_SPM_A must differ from the creator Tracert site '
+          + `(APP_TRACERT_SPM_A or the built-in creator site ${CREATOR_TRACERT_SPM_A}).`,
+      );
+    }
   }
 
   if (config.GAME_RUNTIME_TRACERT_ENDPOINT) {
@@ -399,10 +530,40 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     }
   }
 
+  const gameShelfConfigured = Boolean(shelfAddress(env));
+  assertCloudInternalSdks({
+    cloud: config.APP_DEPLOYMENT_MODE === 'cloud',
+    required: isProductionCloud || gameShelfConfigured || Boolean(config.PILOT_URLS?.split(',').some(entry => entry.trim())),
+  });
+
   return Object.freeze({
     ...config,
+    ...(gameTestVerifier && { gameTestVerifier }),
     objectStorageConfigured: Boolean(env.S3_BUCKET || config.S3_ENDPOINT || config.S3_ACCESS_KEY_ID),
-    gameShelfConfigured: Boolean(shelfAddress(env)),
+    gameShelfConfigured,
+  });
+}
+
+export function gamePlayOrigins(config: AppConfig) {
+  return {
+    appOrigin: config.APP_PUBLIC_ORIGIN,
+    previewOrigin: config.PREVIEW_PUBLIC_ORIGIN,
+    publicTemplateExtraFrameAncestors: config.GAME_PUBLIC_TEMPLATE_EXTRA_FRAME_ANCESTORS,
+  };
+}
+
+/** A credential-bearing app must not share its cookie hostname with executable user content. */
+export function hasIsolatedStudioContentOrigins(config: Pick<AppConfig,
+  'APP_PUBLIC_ORIGIN' | 'PREVIEW_PUBLIC_ORIGIN' | 'WEB_PUBLISH_PUBLIC_ORIGIN' | 'APP_GAME_PREVIEW_ORIGIN'
+>): boolean {
+  const app = normalizeStrictHttpsCspOrigin(config.APP_PUBLIC_ORIGIN);
+  const preview = normalizeStrictHttpsCspOrigin(config.PREVIEW_PUBLIC_ORIGIN);
+  if (!app || !preview) return false;
+  const hostname = new URL(app).hostname;
+  const contentOrigins = [preview, config.WEB_PUBLISH_PUBLIC_ORIGIN, config.APP_GAME_PREVIEW_ORIGIN].filter((origin): origin is string => Boolean(origin));
+  return contentOrigins.every(raw => {
+    const origin = normalizeStrictHttpsCspOrigin(raw);
+    return origin !== null && new URL(origin).hostname !== hostname;
   });
 }
 

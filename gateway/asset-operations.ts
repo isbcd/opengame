@@ -25,7 +25,7 @@ import { isStaticImageOrGlbFilename } from './asset-probe.ts';
 
 export const WAIT_ALL_DEFAULT_MS = 120_000;
 export const WAIT_ALL_MAX_MS = 180_000;
-export const WAIT_ALL_MAX_JOB_IDS = 20;
+export const WAIT_ALL_MAX_JOB_IDS = 100;
 const WAIT_ALL_POLL_INTERVAL_MS = 1_000;
 
 export type WaitAllMode = 'all' | 'any';
@@ -46,7 +46,7 @@ export type CompactWaitJob = {
   error?: string;
   errorCode?: string;
   retryable?: boolean;
-  queueReason?: 'server_busy';
+  queueReason?: 'concurrency_limit' | 'server_busy';
   retryAfterSeconds?: number;
   hint?: string;
 };

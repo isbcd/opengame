@@ -39,7 +39,10 @@ import { useLivePreviewIframe } from "../../player/store/previewIframeStore";
 import { GifLoopInput, isInvalidGifLoop } from "./GifLoopInput";
 import { trackStudioEvent } from "../../utils/studioTelemetry";
 import { clickMethod, trackStudioClick } from "../../motion/editorTracking";
+import { trackV2ElementClicked } from "../../motion/trackingV2";
+import { sanitizeSnakeEnum, sanitizeV2EntityId } from "../../../../tracking/v2/contract.ts";
 import { useStudioShellContextOptional } from "../../contexts/StudioContext";
+import { useMotionBridgeGenerating } from "../../motion/superAgentMotionBridge";
 
 export interface CompositionDimensions {
   width: number;
@@ -89,6 +92,8 @@ export interface RenderQueueProps {
   ffmpeg: FfmpegStatus | null;
   ffmpegChecking: boolean;
   onRecheckFfmpeg: () => void;
+  /** Closes the surrounding Export dialog when a row takes the user to another page. */
+  onClose?: () => void;
 }
 
 // Orientation is derived from the composition's authored aspect ratio,
@@ -225,6 +230,7 @@ function FormatExportButton({
   const { t } = useI18n();
   const persisted = getPersistedRenderSettings();
   const mvp = useMvpEditor();
+  const agentGenerating = useMotionBridgeGenerating();
   const projectId = useStudioShellContextOptional()?.projectId;
   const previewIframe = useLivePreviewIframe();
   const [format, setFormat] = useState<"mp4" | "webm" | "mov" | "gif">(persisted.format);
@@ -265,7 +271,7 @@ function FormatExportButton({
   // setups that are perfectly fine. Holding the narrowed value rather than a
   // boolean keeps the notice from re-testing what this line already decided.
   const missingFfmpeg = !usingBrowserExport && ffmpeg && !ffmpeg.ok ? ffmpeg : null;
-  const exportBlocked = emptyComposition || isRenderExportBlocked(isRendering, missingFfmpeg !== null, invalidGifLoop);
+  const exportBlocked = agentGenerating || emptyComposition || isRenderExportBlocked(isRendering, missingFfmpeg !== null, invalidGifLoop);
 
   // MOV (ProRes) is a fixed-quality codec — quality selector has no effect.
   const showQuality = format !== "mov";
@@ -381,12 +387,29 @@ function FormatExportButton({
         data-testid="renders-export"
         loading={isRendering}
         disabled={exportBlocked}
-        title={missingFfmpeg ? t("Install FFmpeg to export. See the note above.") : undefined}
+        title={
+          agentGenerating
+            ? t("Generating video — export unlocks once the first version is ready")
+            : missingFfmpeg
+              ? t("Install FFmpeg to export. See the note above.")
+              : undefined
+        }
         onClick={(event) => {
           // loading already disables the button; this guard also stops a
           // double-click in the same frame from enqueueing two renders.
           if (exportBlocked) return;
           trackStudioClick("export_panel", "start_export", projectId, clickMethod(event));
+          trackV2ElementClicked(
+            {
+              page: 'studio',
+              scene: 'video',
+              area: 'render_queue',
+              element: 'export_start',
+              work_id: sanitizeV2EntityId(projectId),
+              option_value: sanitizeSnakeEnum(format),
+            },
+            { studio: 'motion', workType: 'motion' },
+          );
           const outputResolution = resolveResolution(effectiveResolution, compositionDimensions);
           trackStudioEvent("render_start", { format, quality, resolution: outputResolution, fps });
           void startConfiguredRender(onStartRender, {
@@ -432,6 +455,7 @@ export const RenderQueue = memo(function RenderQueue({
   ffmpeg,
   ffmpegChecking,
   onRecheckFfmpeg,
+  onClose,
 }: RenderQueueProps) {
   const { t } = useI18n();
   const listRef = useRef<HTMLDivElement>(null);
@@ -508,6 +532,7 @@ export const RenderQueue = memo(function RenderQueue({
                 onCancel={() => onCancel?.(job.id)}
                 onRecheck={onRecheck ? () => onRecheck(job.id) : undefined}
                 checking={checking}
+                onClose={onClose}
               />
             ))}
           </div>

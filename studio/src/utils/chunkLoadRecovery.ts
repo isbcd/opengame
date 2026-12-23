@@ -4,9 +4,44 @@ const CHUNK_ERROR_PATTERN =
 const RELOAD_STORAGE_KEY = 'openmotion.chunk-reload';
 const RELOAD_COOLDOWN_MS = 15_000;
 
+// WebKit cancels pending imports while the old document can still interrupt navigation.
+let handoff: { release: () => void; retry?: () => void; startup?: () => void } | undefined;
+
+export function beginLegacyHandoff(): () => void {
+  if (handoff) return handoff.release;
+  const onShow = (event: PageTransitionEvent) => {
+    if (event.persisted) release();
+  };
+  const release = () => {
+    if (handoff?.release !== release) return;
+    window.clearTimeout(timer);
+    window.removeEventListener('pageshow', onShow);
+    const pending = handoff;
+    handoff = undefined;
+    pending.retry?.();
+    pending.startup?.();
+  };
+  const timer = window.setTimeout(release, 30000);
+  window.addEventListener('pageshow', onShow);
+  handoff = { release };
+  return release;
+}
+
+export function afterLegacyHandoff(onFailure: () => void): void {
+  if (handoff) handoff.startup = onFailure;
+  else onFailure();
+}
+
 export function isChunkLoadError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error ?? '');
-  return CHUNK_ERROR_PATTERN.test(message);
+  const seen = new Set<unknown>();
+  let current: unknown = error;
+  while (current !== undefined && current !== null && !seen.has(current)) {
+    seen.add(current);
+    const message = current instanceof Error ? current.message : String(current);
+    if (CHUNK_ERROR_PATTERN.test(message)) return true;
+    current = current instanceof Error ? (current as Error & { cause?: unknown }).cause : undefined;
+  }
+  return false;
 }
 
 export type ReloadDeps = {
@@ -19,10 +54,10 @@ export type ReloadDeps = {
 /**
  * Triggers a single full-page reload when a lazily loaded JS/CSS chunk goes stale
  * after Studio is rebuilt or upgraded while a tab is still open.
- * Returns true if a reload was initiated; false if one was already attempted
+ * Returns true if a reload was initiated or deferred; false if one was already attempted
  * recently for the same URL (preventing reload loops when offline).
  */
-export function attemptChunkReload(deps: ReloadDeps = {}): boolean {
+export function attemptChunkReload(deps: ReloadDeps = {}, onReloadInitiated?: () => void): boolean {
   if (typeof window === 'undefined' && !deps.reload) return false;
   const href = deps.href ?? window.location.href;
   const now = (deps.now ?? Date.now)();
@@ -35,32 +70,38 @@ export function attemptChunkReload(deps: ReloadDeps = {}): boolean {
     try {
       storage = window.sessionStorage;
     } catch {
-      storage = null;
-    }
-  }
-
-  if (storage) {
-    try {
-      const raw = storage.getItem(RELOAD_STORAGE_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as { href?: unknown; at?: unknown };
-        if (
-          parsed.href === href &&
-          typeof parsed.at === 'number' &&
-          now - parsed.at >= 0 &&
-          now - parsed.at < RELOAD_COOLDOWN_MS
-        ) {
-          return false;
-        }
-      }
-      storage.setItem(RELOAD_STORAGE_KEY, JSON.stringify({ href, at: now }));
-    } catch {
-      // If sessionStorage is blocked, avoid an unguarded infinite reload loop.
+      // A failed storage getter cannot guarantee a bounded reload.
       return false;
     }
   }
 
+  if (!storage) return false;
+  try {
+    const raw = storage.getItem(RELOAD_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { href?: unknown; at?: unknown };
+      if (
+        parsed.href === href &&
+        typeof parsed.at === 'number' &&
+        now - parsed.at >= 0 &&
+        now - parsed.at < RELOAD_COOLDOWN_MS
+      ) {
+        return false;
+      }
+    }
+    // Preserve the cooldown for the destination. Only retry if this document survives.
+    if (handoff) {
+      handoff.retry ??= () => attemptChunkReload(deps, onReloadInitiated);
+      return true;
+    }
+    storage.setItem(RELOAD_STORAGE_KEY, JSON.stringify({ href, at: now }));
+  } catch {
+    // If sessionStorage is blocked, avoid an unguarded infinite reload loop.
+    return false;
+  }
+
   reload();
+  onReloadInitiated?.();
   return true;
 }
 
@@ -85,16 +126,18 @@ export async function warmModule(load: () => Promise<unknown>): Promise<void> {
 export function bindVitePreloadErrorReload(
   target: Pick<Window, 'addEventListener' | 'removeEventListener'> = window,
   deps?: ReloadDeps,
+  onReloadInitiated?: () => void,
 ): () => void {
+  const reload = () => attemptChunkReload(deps, onReloadInitiated);
   const onPreloadError = (event: Event) => {
     const error = (event as Event & { payload?: Error }).payload;
     if (warming && error && typeof error === "object") {
       // Vite emits this before rejecting import(). Let the caller identify the
       // actual rejection, even if another, required import failed concurrently.
-      setTimeout(() => { if (!warmFailures.has(error)) attemptChunkReload(deps); }, 0);
+      setTimeout(() => { if (!warmFailures.has(error)) reload(); }, 0);
       return;
     }
-    if (attemptChunkReload(deps)) {
+    if (reload()) {
       event.preventDefault();
     }
   };

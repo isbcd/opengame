@@ -1,11 +1,12 @@
 import { readGameAdsManifest } from '../../shared/game-sdk/schema.ts';
 import { injectGameAdsMockHtml } from '../../shared/game-sdk/preview-mock-script.ts';
+import { EDGE_NO_STORE_HEADERS } from '../../shared/http-header.ts';
 import { createHash } from 'node:crypto';
 import { access, lstat, readdir, readFile, realpath } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { AuthContext } from '../contracts/auth.ts';
+import { hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import {
   DEFAULT_GAME_PREVIEW_TOKEN_TTL_SEC,
@@ -19,9 +20,16 @@ import {
 } from '../../shared/cocos-preview.ts';
 import { compareGameCatalogOrder, isListedGameTemplate, type GameCard, type GameCatalogIssue } from '../../shared/game-contract.ts';
 import { gameCardUrls, templateGalleryCard } from '../../shared/game-gallery.ts';
-import { GAME_CDN_ORIGINS, gameScriptAndStylePolicy } from '../../shared/game-preview-policy.ts';
+import { buildGamePlayCsp, normalizeTemplateFrameAncestors } from '../infra/game-play-csp.ts';
 import { HostedGameTemplates } from '../../shared/hosted-game-templates.ts';
 import { activePrismGameIds, cloudPrismGameCacheDir, getPrismGameRelease, unpreparedPrismCard, withPinnedPrismGame } from '../../shared/prism-game-templates.ts';
+import {
+  activeCloudPrismGameIds,
+  getCloudPrismGameCard,
+  getCloudPrismGameRelease,
+  isPrismGameObjectStoreEnabled,
+  readCloudPrismGameFile,
+} from '../../shared/prism-game-cloud-store.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { singleByteRange } from '../infra/byte-range.ts';
 import {
@@ -49,10 +57,16 @@ export { injectCocosChunkGuardHtml };
 const DEFAULT_TEMPLATES_ROOT = fileURLToPath(new URL('../../templates/games/', import.meta.url));
 const DEFAULT_HOSTED_TEMPLATE_CACHE_DIR = path.join(tmpdir(), 'openmotion-game-template-cache');
 const VALID_GAME_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,159}$/;
+const PUBLIC_TEMPLATE_ASSET_CACHE_CONTROL = 'public, max-age=3600, s-maxage=86400, stale-while-revalidate=604800';
+const PUBLIC_TEMPLATE_ASSET_TTL_MS = 5 * 60_000;
+const MAX_PUBLIC_TEMPLATE_ASSET_ENTRY_BYTES = 512 * 1024;
+const MAX_PUBLIC_TEMPLATE_ASSET_CACHE_BYTES = 16 * 1024 * 1024;
 
 export interface ResolvedGameTemplateRoot {
   readonly dir: string;
   readonly fromPrism: boolean;
+  readonly cloudObjectStore?: boolean;
+  readonly prismEnv?: string;
   readonly publicationId?: string;
   readonly gameIds?: ReadonlySet<string>;
   readonly cards?: ReadonlyMap<string, GameCard>;
@@ -91,6 +105,31 @@ export function createGameTemplateRootResolver(options?: {
   const prismCacheDir = cloudPrismGameCacheDir(options?.prismCacheDir);
 
   return async selection => {
+    if (prismEnv && isPrismGameObjectStoreEnabled()) {
+      if (selection) {
+        const card = await getCloudPrismGameCard(prismEnv, selection.gameId, selection.publicationId, false);
+        if (!card) throw new CloudError('NOT_FOUND', 'Template publication is unavailable', { status: 404, applied: false });
+        return { dir: '', fromPrism: true, cloudObjectStore: true, prismEnv, publicationId: selection.publicationId };
+      }
+      try {
+        const release = await getCloudPrismGameRelease(prismEnv);
+        const gameIds = await activeCloudPrismGameIds(prismEnv, release);
+        const issues = release.issues.length ? [{ id: 'templates', message: 'Some published game templates are unavailable.' }] : undefined;
+        return {
+          dir: '',
+          fromPrism: true,
+          cloudObjectStore: true,
+          prismEnv,
+          publicationId: release.publicationId,
+          gameIds,
+          cards: release.cards,
+          inspectPin: (id, pin) => getCloudPrismGameCard(prismEnv, id, pin, false),
+          issues,
+        };
+      } catch {
+        return { dir: '', fromPrism: true, cloudObjectStore: true, prismEnv, gameIds: new Set(), issues: [{ id: 'templates', message: 'The published game catalog is unavailable.' }] };
+      }
+    }
     if (selection) {
       const dir = prismEnv && await withPinnedPrismGame(
         prismEnv, prismCacheDir, selection.gameId, selection.publicationId, async gameDir => path.dirname(gameDir), false, true,
@@ -352,8 +391,23 @@ export class BuiltinTemplateGameSource implements GamePlayContentSource {
         root = undefined;
       }
     }
+    if (playDetails) {
+      const effectiveRoot = root ?? await this.resolveTemplatesRoot(publicationId ? { gameId, publicationId } : undefined);
+      if (effectiveRoot.cloudObjectStore && effectiveRoot.prismEnv) {
+        return (await getCloudPrismGameCard(
+          effectiveRoot.prismEnv,
+          gameId,
+          publicationId ?? effectiveRoot.publicationId,
+          true,
+        )) ?? null;
+      }
+      root = effectiveRoot;
+    }
     if (root?.cards && (!publicationId || publicationId === root.publicationId)) {
       return root.gameIds?.has(gameId) ? root.cards.get(gameId) ?? null : null;
+    }
+    if (root?.cloudObjectStore && root.prismEnv) {
+      return (await getCloudPrismGameCard(root.prismEnv, gameId, publicationId ?? root.publicationId, playDetails)) ?? null;
     }
     const record = await this.readTemplateMeta(gameId, publicationId, publicationId && publicationId !== root?.publicationId ? undefined : root);
     if (!record) return null;
@@ -416,7 +470,28 @@ export class BuiltinTemplateGameSource implements GamePlayContentSource {
   }
 
   async readFile(gameId: string, relativePath: string, options?: { templatePublicationId?: string }): Promise<GamePlayResolvedFile | null> {
-    const meta = await this.readTemplateMeta(gameId, options?.templatePublicationId);
+    if (!VALID_GAME_ID_RE.test(gameId) || !isListedGameTemplate(gameId.toLowerCase())) return null;
+    const activeRoot = await this.resolveTemplatesRoot(
+      options?.templatePublicationId ? { gameId, publicationId: options.templatePublicationId } : undefined,
+    );
+    if (activeRoot.cloudObjectStore && activeRoot.prismEnv) {
+      const file = await readCloudPrismGameFile(
+        activeRoot.prismEnv,
+        gameId,
+        options?.templatePublicationId ?? activeRoot.publicationId,
+        relativePath,
+      );
+      if (!file || isGitLfsPointer(file.data)) return null;
+      return {
+        path: file.path,
+        data: file.data,
+        mime: file.mime,
+        etag: file.etag,
+        revision: file.revision,
+      };
+    }
+
+    const meta = await this.readTemplateMeta(gameId, options?.templatePublicationId, activeRoot);
     if (!meta) return null;
 
     const revision = meta.publicationId ?? sanitizeRevisionToken(meta.updatedAt ?? 'builtin-v1');
@@ -497,7 +572,22 @@ export class BuiltinTemplateGameSource implements GamePlayContentSource {
   }
 
   async loadStatus(gameId: string): Promise<GameLoadStatusSnapshot | null> {
-    const meta = await this.readTemplateMeta(gameId);
+    if (!VALID_GAME_ID_RE.test(gameId) || !isListedGameTemplate(gameId.toLowerCase())) return null;
+    const activeRoot = await this.resolveTemplatesRoot();
+    if (activeRoot.cloudObjectStore && activeRoot.prismEnv) {
+      const card = await getCloudPrismGameCard(activeRoot.prismEnv, gameId, undefined, false);
+      if (!card) return null;
+      return {
+        id: gameId,
+        phase: 'cached',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        bytesPerSec: 0,
+        attempt: 0,
+        cached: true,
+      };
+    }
+    const meta = await this.readTemplateMeta(gameId, undefined, activeRoot);
     if (!meta) return null;
     if (this.hosted && !meta.fromPrism) {
       return this.hosted.getStatus(gameId);
@@ -515,7 +605,10 @@ export class BuiltinTemplateGameSource implements GamePlayContentSource {
   }
 
   async resetLoad(gameId: string): Promise<boolean> {
-    const meta = await this.readTemplateMeta(gameId);
+    if (!VALID_GAME_ID_RE.test(gameId) || !isListedGameTemplate(gameId.toLowerCase())) return false;
+    const activeRoot = await this.resolveTemplatesRoot();
+    if (activeRoot.cloudObjectStore) return false;
+    const meta = await this.readTemplateMeta(gameId, undefined, activeRoot);
     if (!meta) return false;
     if (this.hosted && !meta.fromPrism) {
       return this.hosted.resetDownload(gameId);
@@ -547,6 +640,8 @@ export interface GamePreviewUrlResult {
 export interface ServeGamePlayFileInput {
   readonly gameId: string;
   readonly templatePublicationId?: string;
+  readonly pathRevisionPinned?: boolean;
+  readonly previewTokenInUrl?: boolean;
   readonly relativePath: string;
   readonly isolatedPreview: boolean;
   readonly auth: AuthContext | null;
@@ -573,6 +668,7 @@ export interface GamePlayServiceOptions {
   readonly sources: readonly GamePlayContentSource[];
   readonly tokenSecret: string;
   readonly appOrigin: string;
+  readonly publicTemplateExtraFrameAncestors?: readonly string[];
   readonly previewOrigin?: string | null;
   readonly projects?: GameProjectReadPort;
   readonly shares?: GameShareSnapshotPort;
@@ -590,12 +686,16 @@ export class GamePlayService {
   private readonly sources = new Map<GamePlayKind, GamePlayContentSource>();
   private readonly tokenSecret: string;
   private readonly appOrigin: string;
-  private readonly previewOrigin: string | null;
+  private readonly publicTemplateFrameAncestors: string;
+  readonly previewOrigin: string | null;
   private readonly projects?: GameProjectReadPort;
   private readonly shares?: GameShareSnapshotPort;
   private readonly draftPolicy: GameDraftVisibilityPolicy;
   private readonly tokenTtlSec: number;
   private readonly nowMs: () => number;
+  private readonly publicTemplateAssetCache = new Map<string, { file: GamePlayResolvedFile; expiresAt: number }>();
+  private publicTemplateAssetCacheBytes = 0;
+  private readonly publicTemplateAssetInflight = new Map<string, Promise<GamePlayResolvedFile | null>>();
 
   constructor(options: GamePlayServiceOptions) {
     for (const source of options.sources) {
@@ -603,6 +703,8 @@ export class GamePlayService {
     }
     this.tokenSecret = options.tokenSecret;
     this.appOrigin = new URL(options.appOrigin).origin;
+    const extra = normalizeTemplateFrameAncestors(options.publicTemplateExtraFrameAncestors ?? []);
+    this.publicTemplateFrameAncestors = [...new Set([this.appOrigin, ...extra])].join(' ');
     this.previewOrigin = options.previewOrigin ? new URL(options.previewOrigin).origin : null;
     this.projects = options.projects;
     this.shares = options.shares;
@@ -613,6 +715,10 @@ export class GamePlayService {
 
   get hasIsolatedPreviewOrigin(): boolean {
     return Boolean(this.previewOrigin && this.previewOrigin !== this.appOrigin);
+  }
+
+  getAppOrigin(): string {
+    return this.appOrigin;
   }
 
   verifyPreviewToken(token: string | null | undefined, expectedGameId?: string): GamePreviewTokenPayload | null {
@@ -638,6 +744,7 @@ export class GamePlayService {
 
     let sawUnauthorizedDraft = false;
     let sawForbiddenDraft = false;
+    let sawInsufficientScopeDraft = false;
     let sawRevokedShare = false;
 
     for (const kind of order) {
@@ -669,6 +776,10 @@ export class GamePlayService {
 
         if (!options.auth) {
           sawUnauthorizedDraft = true;
+          continue;
+        }
+        if (!hasScope(options.auth, 'projects:read')) {
+          sawInsufficientScopeDraft = true;
           continue;
         }
 
@@ -752,6 +863,13 @@ export class GamePlayService {
         applied: false,
       });
     }
+    if (sawInsufficientScopeDraft) {
+      throw new CloudError('INSUFFICIENT_SCOPE', "Missing required scope 'projects:read'", {
+        status: 403,
+        applied: false,
+        details: { requiredScope: 'projects:read' },
+      });
+    }
     if (sawUnauthorizedDraft) {
       throw new CloudError('UNAUTHORIZED', 'Sign in to preview this private game draft', {
         status: 401,
@@ -771,6 +889,22 @@ export class GamePlayService {
       throw new CloudError('NOT_FOUND', 'Template publication is unavailable', { status: 404, applied: false });
     }
     return { source, entry };
+  }
+
+  async resolveAuthorizedPlayKind(input: {
+    gameId: string;
+    auth: AuthContext | null;
+    revision?: string;
+    previewToken?: GamePreviewTokenPayload | null;
+  }): Promise<GamePlayKind> {
+    const gameId = normalizeGameId(input.gameId);
+    const { entry } = await this.resolveAuthorizedEntry(gameId, {
+      auth: input.auth,
+      preferredKind: input.previewToken?.kind,
+      revision: input.previewToken?.rev ?? input.revision,
+      previewToken: input.previewToken,
+    });
+    return entry.kind;
   }
 
   async resolvePreviewUrl(input: {
@@ -831,10 +965,15 @@ export class GamePlayService {
   async servePlayFile(input: ServeGamePlayFileInput): Promise<ServedGamePlayResponse> {
     const gameId = normalizeGameId(input.gameId);
     const normalizedPath = normalizeGamePlayAssetPath(input.relativePath);
+    // Trailer media belongs to the authenticated Cloud Bridge, never to a playable bundle or preview token.
+    if (/^trailer\//i.test(normalizedPath)) {
+      throw new CloudError('NOT_FOUND', 'Game file not found', { status: 404, applied: false });
+    }
     const isEntry = normalizedPath === 'index.html';
     const studioEntry = isEntry && Boolean(input.query.gameStartup);
 
-    if (input.isolatedPreview && !input.previewToken) {
+    const isPinnedPublicTemplateRequest = Boolean(input.templatePublicationId);
+    if (input.isolatedPreview && !input.previewToken && !isPinnedPublicTemplateRequest) {
       throw new CloudError(
         'UNAUTHORIZED',
         'Valid game preview token is required on the isolated preview origin',
@@ -872,13 +1011,29 @@ export class GamePlayService {
         Location: location.href, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer',
       } };
     }
+    const isPublicTemplateAsset =
+      resolved.entry.kind === 'template'
+      && !isEntry
+      && !input.previewToken
+      && !input.isolatedPreview;
+    const isPinnedPublicTemplateAsset =
+      resolved.entry.kind === 'template'
+      && !isEntry
+      && Boolean(input.templatePublicationId)
+      && !input.previewToken;
+    const isHotCacheableTemplateAsset = isPublicTemplateAsset || isPinnedPublicTemplateAsset;
+    const readRevision = input.templatePublicationId || resolved.entry.kind === 'share' || isPublicTemplateAsset
+      ? resolved.entry.revision
+      : (input.previewToken?.rev ?? input.query.rev ?? (resolved.entry.kind === 'template' ? resolved.entry.revision : undefined));
+    const publicAssetCacheKey = isHotCacheableTemplateAsset
+      ? `${gameId}\0${input.templatePublicationId ?? resolved.entry.templatePublicationId ?? ''}\0${readRevision ?? ''}\0${normalizedPath}`
+      : null;
+
     let file: GamePlayResolvedFile | null;
     try {
-      file = await resolved.source.readFile(gameId, normalizedPath, {
+      const readUncached = () => resolved.source.readFile(gameId, normalizedPath, {
         // Pinned templates and shares always read their resolved snapshot revision.
-        revision: input.templatePublicationId || resolved.entry.kind === 'share'
-          ? resolved.entry.revision
-          : (input.previewToken?.rev ?? input.query.rev ?? (resolved.entry.kind === 'template' ? resolved.entry.revision : undefined)),
+        revision: readRevision,
         templatePublicationId: input.templatePublicationId ?? resolved.entry.templatePublicationId,
         ...(resolved.entry.kind === 'project' && resolved.entry.workspaceId && resolved.entry.ownerUserId
           ? { previewOwner: { workspaceId: resolved.entry.workspaceId, userId: resolved.entry.ownerUserId } } : {}),
@@ -886,6 +1041,59 @@ export class GamePlayService {
         tokenOwner: input.previewToken && resolved.entry.workspaceId && resolved.entry.ownerUserId
           ? { workspaceId: resolved.entry.workspaceId, userId: resolved.entry.ownerUserId } : undefined,
       });
+
+      if (publicAssetCacheKey) {
+        const now = this.nowMs();
+        const cached = this.publicTemplateAssetCache.get(publicAssetCacheKey);
+        if (cached && cached.expiresAt > now) {
+          this.publicTemplateAssetCache.delete(publicAssetCacheKey);
+          this.publicTemplateAssetCache.set(publicAssetCacheKey, cached);
+          file = cached.file;
+        } else {
+          if (cached) {
+            this.publicTemplateAssetCache.delete(publicAssetCacheKey);
+            this.publicTemplateAssetCacheBytes = Math.max(0, this.publicTemplateAssetCacheBytes - cached.file.data.byteLength);
+          }
+          let pending = this.publicTemplateAssetInflight.get(publicAssetCacheKey);
+          if (!pending) {
+            pending = readUncached().then((loaded) => {
+              if (loaded && loaded.data.byteLength <= MAX_PUBLIC_TEMPLATE_ASSET_ENTRY_BYTES) {
+                const existing = this.publicTemplateAssetCache.get(publicAssetCacheKey);
+                if (existing) {
+                  this.publicTemplateAssetCache.delete(publicAssetCacheKey);
+                  this.publicTemplateAssetCacheBytes = Math.max(0, this.publicTemplateAssetCacheBytes - existing.file.data.byteLength);
+                }
+                while (
+                  this.publicTemplateAssetCacheBytes + loaded.data.byteLength > MAX_PUBLIC_TEMPLATE_ASSET_CACHE_BYTES
+                  && this.publicTemplateAssetCache.size > 0
+                ) {
+                  const oldestKey = this.publicTemplateAssetCache.keys().next().value;
+                  if (oldestKey === undefined) break;
+                  const oldest = this.publicTemplateAssetCache.get(oldestKey);
+                  this.publicTemplateAssetCache.delete(oldestKey);
+                  if (oldest) {
+                    this.publicTemplateAssetCacheBytes = Math.max(0, this.publicTemplateAssetCacheBytes - oldest.file.data.byteLength);
+                  }
+                }
+                this.publicTemplateAssetCache.set(publicAssetCacheKey, {
+                  file: loaded,
+                  expiresAt: this.nowMs() + PUBLIC_TEMPLATE_ASSET_TTL_MS,
+                });
+                this.publicTemplateAssetCacheBytes += loaded.data.byteLength;
+              }
+              return loaded;
+            }).finally(() => {
+              if (this.publicTemplateAssetInflight.get(publicAssetCacheKey) === pending) {
+                this.publicTemplateAssetInflight.delete(publicAssetCacheKey);
+              }
+            });
+            this.publicTemplateAssetInflight.set(publicAssetCacheKey, pending);
+          }
+          file = await pending;
+        }
+      } else {
+        file = await readUncached();
+      }
     } catch (error) {
       if (studioEntry) {
         return buildStartupFailureResponse(this.appOrigin);
@@ -934,33 +1142,58 @@ export class GamePlayService {
       }
     }
 
-    const encodedId = encodeURIComponent(gameId);
-    // Derive CSP play origin strictly from trusted configured origins (never raw X-Forwarded-* headers).
-    const trustedPlayOrigin =
-      input.isolatedPreview && this.previewOrigin ? this.previewOrigin : this.appOrigin;
-    const playOrigins = `${trustedPlayOrigin}/api/games/${encodedId}/play/ ${trustedPlayOrigin}/motion-api/games/${encodedId}/play/ ${trustedPlayOrigin}/cloud-api/games/${encodedId}/play/`;
     const executable = /^(?:text\/html|image\/svg\+xml)/.test(file.mime);
-    const sandbox = input.isolatedPreview ? ' allow-same-origin' : '';
-    const csp = [
-      `sandbox allow-scripts allow-forms allow-pointer-lock allow-popups allow-modals${sandbox}`,
-      `default-src 'self' data: blob: ${playOrigins}`,
-      `connect-src 'self' blob: data: ${playOrigins} ${GAME_CDN_ORIGINS}`,
-      gameScriptAndStylePolicy(playOrigins, isEntry),
-      `img-src 'self' data: blob: ${playOrigins}`,
-      `media-src 'self' data: blob: ${playOrigins}`,
-      `font-src 'self' data: blob: ${playOrigins}`,
-      `form-action 'none'`,
-      `worker-src 'none'`,
-      `object-src 'none'`,
-      `base-uri 'none'`,
-      `frame-ancestors 'self' ${this.appOrigin}`,
-    ].join('; ');
+    // The signed preview redirects to a tokenless, publication-pinned document.
+    const isPublicTemplatePreview = input.isolatedPreview && !input.previewToken && isEntry
+      && file.mime.startsWith('text/html') && resolved.entry.kind === 'template'
+      && isPinnedPublicTemplateRequest && resolved.entry.templatePublicationId === input.templatePublicationId;
+    const csp = buildGamePlayCsp({
+      gameId, isEntry, isolatedPreview: input.isolatedPreview,
+      playOrigin: input.isolatedPreview && this.previewOrigin ? this.previewOrigin : this.appOrigin,
+      frameAncestors: isPublicTemplatePreview ? this.publicTemplateFrameAncestors : this.appOrigin,
+    });
 
-    const cacheControl = isEntry || resolved.entry.kind === 'project' ? 'no-store' : 'private, max-age=300';
+    // Public, tokenless, publication-pinned non-HTML template subresources are content-immutable
+    // and safe to cache at the CDN edge. Unpinned non-isolated public template assets keep PR #1001's
+    // short-TTL edge caching; HTML entries, SVG documents, private projects, revocable shares, and
+    // tokenized URLs remain strictly non-edge-cacheable.
+    const isCdnCacheablePinnedTemplateAsset =
+      isPinnedPublicTemplateAsset &&
+      !executable;
+    const isEdgeCacheableTemplateAsset = isCdnCacheablePinnedTemplateAsset || (isPublicTemplateAsset && !executable);
+    // Revision-pinned non-HTML, non-executable private project subresources are content-immutable
+    // only when the URL itself pins that revision and agrees with any preview token:
+    // 1. URL-embedded preview token (`/~t/<token>/...` or `?gpt=<token>`), binding revision and auth
+    //    into the URL cache key; or
+    // 2. Session-authenticated `/.revision/<rev>/...` without a preview token, which emits
+    //    `Vary: Cookie, Authorization` to prevent cross-session cache reuse.
+    // Header-only preview tokens on unversioned URLs stay strictly `no-store`.
+    const hasMatchingUrlPreviewToken =
+      Boolean(input.previewToken?.rev && input.previewTokenInUrl) &&
+      (!input.pathRevisionPinned || input.query.rev === input.previewToken?.rev);
+    const isSessionPinnedProjectAsset = Boolean(input.pathRevisionPinned) && !input.previewToken;
+    const isRevisionPinnedProjectAsset =
+      !isEntry &&
+      !executable &&
+      resolved.entry.kind === 'project' &&
+      (hasMatchingUrlPreviewToken || isSessionPinnedProjectAsset);
+    const cacheControl = isCdnCacheablePinnedTemplateAsset
+      ? 'public, max-age=86400, s-maxage=604800, immutable'
+      : isPublicTemplateAsset && !executable
+        ? PUBLIC_TEMPLATE_ASSET_CACHE_CONTROL
+        : isRevisionPinnedProjectAsset
+          ? 'private, max-age=3600, immutable'
+          : isEntry || resolved.entry.kind === 'project'
+            ? 'no-store'
+            : 'private, max-age=300';
     const baseHeaders: Record<string, string> = {
       'Content-Type': file.mime,
       // Keep edge-injected analytics scripts out of sandboxed game documents.
       'Cache-Control': file.mime.startsWith('text/html') ? `${cacheControl}, no-transform` : cacheControl,
+      // Private drafts, revocable shares, HTML entries, executable SVGs, and tokenized URLs must never
+      // be cached at shared CDN edges. Public catalog template assets are safe to edge-cache.
+      ...(isEdgeCacheableTemplateAsset ? {} : EDGE_NO_STORE_HEADERS),
+      ...(isRevisionPinnedProjectAsset && isSessionPinnedProjectAsset ? { Vary: 'Cookie, Authorization' } : {}),
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Origin-Agent-Cluster': '?1',
@@ -1042,13 +1275,14 @@ export class GamePlayService {
   }
 }
 
-function buildStartupFailureResponse(appOrigin: string): ServedGamePlayResponse {
+export function buildStartupFailureResponse(appOrigin: string, status = 503): ServedGamePlayResponse {
+  const safeAppOrigin = JSON.stringify(appOrigin).replace(/</g, '\\u003c');
   const body = Buffer.from(
-    `<script>parent.postMessage({type:'opengame:startup',state:'failed'}, '*')</script>`,
+    `<script>parent.postMessage({type:'opengame:startup',state:'failed'}, ${safeAppOrigin})</script>`,
     'utf8',
   );
   return {
-    status: 503,
+    status,
     body,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
@@ -1057,7 +1291,7 @@ function buildStartupFailureResponse(appOrigin: string): ServedGamePlayResponse 
       'X-Content-Type-Options': 'nosniff',
       'Referrer-Policy': 'no-referrer',
       'Origin-Agent-Cluster': '?1',
-      'Content-Security-Policy': `default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts; frame-ancestors 'self' ${appOrigin}`,
+      'Content-Security-Policy': `default-src 'none'; script-src 'unsafe-inline'; sandbox allow-scripts; frame-ancestors ${appOrigin}`,
     },
   };
 }

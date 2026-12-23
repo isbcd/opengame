@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, createWriteStream, readFileSync } from 'node:fs';
-import { access, mkdir, open, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { access, mkdir, open, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
+import { createRenderRoot, isRenderScratchDir, removeScratch } from './render-scratch.ts';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -21,6 +22,7 @@ import { validateExportExpectation } from '../../shared/export-spec.ts';
 import {
   pluginRoot,
   resolveTemplateDefaultFps,
+  ISOLATED_STDERR_MAX_CHARS,
   runHyperframesIsolated,
   snapshotExportExpectationIsolated,
   type CommandResult,
@@ -59,6 +61,7 @@ import { jobs } from '../db/schema/jobs.ts';
 import { projectFiles, projectVersionFiles } from '../db/schema/project-files.ts';
 import { workRounds } from '../db/schema/projects.ts';
 import type { Logger } from '../infra/logger.ts';
+import { processGameTrailerRecordJob, type RecordGameTrailerFn } from './game-trailer-record.ts';
 import { cancelChannel, jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import {
   compThumbnailKey,
@@ -66,6 +69,8 @@ import {
 } from '../infra/storage.ts';
 import { resolveBlobStorageKey } from '../services/project-files-service.ts';
 import type { BlobScope } from '../contracts/storage.ts';
+import type { QueueService } from '../infra/queues.ts';
+import { requestExportArchive } from '../services/export-archive.ts';
 import { mimeTypeForExportFormat } from '../services/export-service.ts';
 import {
   assertRenderSubprocessEnvClean,
@@ -215,6 +220,8 @@ export function selectReferencedMediaCandidates(
 export interface RenderExportDeps {
   readonly db: Database;
   readonly storage: StoragePort;
+  /** Queues the asset library save of each completed export (OPEND-6767); without it, exports are not saved. */
+  readonly queues?: Pick<QueueService, 'enqueueMediaIngest'>;
   readonly eventBus: Pick<RedisEventBus, 'publish' | 'subscribe' | 'publishRenderWorkerHealth'>;
   readonly logger: Logger;
   readonly workerId: string;
@@ -229,6 +236,7 @@ export interface RenderExportDeps {
   readonly shouldYieldCatalogBake?: BakeCatalogFilmstripsDeps['shouldYield'];
   readonly fetchImpl?: typeof fetch;
   readonly renderCatalogCompositionsFn?: BakeCatalogFilmstripsDeps['renderCompositionsFn'];
+  readonly recordGameTrailerFn?: RecordGameTrailerFn;
   readonly runRenderCommand?: (
     runtimeRoot: string,
     projectDir: string,
@@ -275,6 +283,225 @@ async function checkBinaryExecutable(binaryPath: string | undefined): Promise<bo
     }
   }
   return true;
+}
+
+/** The machine-readable failure line hyperframes writes to stdout when a render fails. */
+export interface RenderFailureDiagnostic {
+  code?: string;
+  /** `audioFailures[].owner` as reported; a missing or non-string owner is kept as `unknown`. */
+  audioOwners: string[];
+}
+
+const HF_DIAGNOSTIC_PREFIX = '@hf-diagnostic ';
+
+/**
+ * Reads the last `@hf-diagnostic` line from hyperframes stdout. hyperframes emits it on failure
+ * when stdout is not a TTY and the render is not `--quiet`, which is how the export worker runs it.
+ */
+export function parseRenderDiagnostic(stdout: string): RenderFailureDiagnostic | undefined {
+  const lines = stdout.split('\n');
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const line = lines[index]!.trim();
+    if (!line.startsWith(HF_DIAGNOSTIC_PREFIX)) continue;
+    let record: unknown;
+    try {
+      record = JSON.parse(line.slice(HF_DIAGNOSTIC_PREFIX.length));
+    } catch {
+      return undefined;
+    }
+    if (!record || typeof record !== 'object') return undefined;
+    const { code, audioFailures } = record as { code?: unknown; audioFailures?: unknown };
+    const audioOwners = Array.isArray(audioFailures)
+      ? audioFailures.map((failure) => {
+          const owner = (failure as { owner?: unknown } | null)?.owner;
+          return typeof owner === 'string' && owner ? owner : 'unknown';
+        })
+      : [];
+    return { ...(typeof code === 'string' && code ? { code } : {}), audioOwners };
+  }
+  return undefined;
+}
+
+/**
+ * Maps a failed export to the v2 `export_finished` failure dimensions.
+ *
+ * Every non-zero hyperframes exit is stored as the generic `EXPORT_RENDER_FAILED` code, so the
+ * worker code alone cannot tell a broken worker from a composition the renderer refused. For that
+ * code the hyperframes failure diagnostic decides: content the renderer reports as the author's
+ * problem is `product`, a host file the composition tried to copy in is `policy`, and everything
+ * else, including any cause hyperframes attributes to the system, stays `infra`.
+ */
+export function classifyExportFailure(
+  rawStage?: string,
+  rawCode?: string,
+  render?: { diagnostic?: RenderFailureDiagnostic; message?: string; rootDirs?: string[] },
+): {
+  failureStage: V2ExportFailureStage;
+  failureCode: V2ExportFailureCode;
+  failureCategory: V2FailureCategory;
+} {
+  const stage = (rawStage ?? '').toLowerCase();
+  const code = (rawCode ?? '').toUpperCase();
+  const mappedStage: V2ExportFailureStage =
+    stage === 'uploading' || stage === 'upload'
+      ? 'upload'
+      : stage === 'package'
+        ? 'package'
+        : stage === 'hydrating' || stage === 'enqueue' || stage === 'validation'
+          ? 'validation'
+          : 'render';
+
+  if (code.includes('TIMEOUT')) {
+    return { failureStage: mappedStage, failureCode: 'timeout', failureCategory: 'infra' };
+  }
+  if (code.includes('BALANCE') || code.includes('CREDIT')) {
+    return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
+  }
+  if (code.includes('ENTITLEMENT')) {
+    return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
+  }
+  if (code.includes('UPLOAD')) {
+    return { failureStage: 'upload', failureCode: 'upload_failed', failureCategory: 'infra' };
+  }
+  if (code.includes('FFMPEG')) {
+    return { failureStage: 'render', failureCode: 'ffmpeg_failed', failureCategory: 'infra' };
+  }
+  if (code.includes('BROWSER') || code.includes('CRASH')) {
+    return { failureStage: 'render', failureCode: 'browser_crashed', failureCategory: 'infra' };
+  }
+  if (code.includes('MISSING') || code.includes('HYDRAT')) {
+    return { failureStage: 'validation', failureCode: 'missing_assets', failureCategory: 'product' };
+  }
+  if (code.includes('INVALID') || code.includes('VERIF')) {
+    return { failureStage: 'render', failureCode: 'render_failed', failureCategory: 'product' };
+  }
+  if (code === 'EXPORT_RENDER_FAILED' && render) {
+    const classified = classifyRenderFailure(render.diagnostic, render.message ?? '', render.rootDirs);
+    if (classified) return { failureStage: 'render', ...classified };
+  }
+  return {
+    failureStage: mappedStage,
+    failureCode: mappedStage === 'upload' ? 'upload_failed' : 'render_failed',
+    failureCategory: 'infra',
+  };
+}
+
+// hyperframes diagnostic codes for compositions it refused to capture (uppercased warning codes
+// and capture kinds).
+const AUTHORING_DIAGNOSTIC_CODES = new Set([
+  'SUB_TIMELINE_SCRIPT_FAILURE',
+  'SCRIPT_FAILURE',
+  'SCRIPT_ERROR_ISOLATED',
+  'PAGE_ERROR',
+  'CAPTURE_AUTHORING',
+  'COMPOSITION_ZERO_DURATION',
+]);
+// hyperframes diagnostic codes for media the composition supplied but that cannot be used.
+const UNUSABLE_MEDIA_DIAGNOSTIC_CODES = new Set([
+  'VIDEO_MISSING',
+  'NOT_MEDIA_PAYLOAD',
+  'ASSET_MEDIA_TYPE_MISMATCH',
+  'INVALID_VIDEO_METADATA',
+]);
+// Video source failure kinds caused by the source itself; other kinds (`internal`,
+// `ffmpeg_unavailable`, `ffmpeg_timeout`, `download_transient`, ...) are worker or network faults.
+const AUTHOR_VIDEO_SOURCE_KINDS = new Set(['source_rejected', 'invalid_media', 'source_missing', 'download_not_found']);
+// The error line patterns below match only the first line of the error box body. Its fixed prefix
+// comes from hyperframes, and the copy pattern is anchored with quote-free paths, so a file name can
+// only make a match fail (staying infra), never select another category.
+const VIDEO_SOURCE_SUMMARY_REGEX = /^Video extraction failed for \d+ source\(s\) \[VIDEO_SOURCE_UNRENDERABLE;\s*([^\]]*)\]/;
+const FILE_ERROR_CODES = new Set(['EACCES', 'EPERM', 'ENOENT', 'EISDIR', 'ENOTDIR']);
+const COPY_FILE_ERROR_REGEX = /^([A-Z]+): [^,']*, copyfile '([^']*)' -> '([^']*)'$/;
+const COMPOSITION_UNRENDERABLE_REGEX = /^\d+ composition files? referenced by data-composition-src cannot be rendered:/;
+// ffprobe rejecting a media file the composition referenced. hyperframes redacts the source path
+// out of this line, and the whole line must be one of these ffmpeg messages.
+const FFPROBE_FAILURE_REGEX =
+  /^\[FFmpeg\] ffprobe exit with code \d+: (?:\[[^\]]*\]:? )?(?:(moov atom not found|Invalid data found when processing input)|(Permission denied)|(Protocol '[a-z0-9_]+' not on whitelist '[a-z0-9_,]+'!))$/;
+// SGR color codes hyperframes wraps around the error box text.
+const ANSI_SGR_REGEX = /\x1b\[[\d;]*m/g;
+const RENDER_ROOT_MARKER = '/om-render-';
+// The title line of the hyperframes error box, optionally wrapped in ANSI color codes.
+const RENDER_FAILED_TITLE_REGEX = /^(?:\x1b\[[\d;]*m)*\u2717(?:\x1b\[[\d;]*m)*\s+(?:\x1b\[[\d;]*m)*Render failed/gm;
+
+/**
+ * Whether a path reported by hyperframes lies inside the job's render root. With the root known
+ * (as created and as its resolved real path), the normalized path must be one of them or below it;
+ * without it, only the render-root name marker can be checked.
+ */
+function insideRenderRoot(filePath: string, rootDirs: readonly string[] | undefined): boolean {
+  if (!rootDirs?.length) return filePath.includes(RENDER_ROOT_MARKER);
+  return rootDirs.some((rootDir) => {
+    const root = path.resolve(rootDir);
+    const resolved = path.resolve(root, filePath);
+    return resolved === root || resolved.startsWith(root + path.sep);
+  });
+}
+
+function classifyRenderFailure(
+  diagnostic: RenderFailureDiagnostic | undefined,
+  message: string,
+  rootDirs?: readonly string[],
+): { failureCode: V2ExportFailureCode; failureCategory: V2FailureCategory } | null {
+  // Only the final error block is the failure; earlier stderr is progress and warning logs. The
+  // block's title line starts the line, while its body, file names and browser logs never do.
+  let fatalStart = -1;
+  for (const match of message.matchAll(RENDER_FAILED_TITLE_REGEX)) fatalStart = match.index;
+  // The first non-empty line after the title starts the error message.
+  const errorLine =
+    fatalStart < 0
+      ? ''
+      : (message
+          .slice(fatalStart)
+          .split('\n')
+          .slice(1)
+          .map((line) => line.replace(ANSI_SGR_REGEX, '').trim())
+          .find(Boolean) ?? '');
+  const code = diagnostic?.code?.toUpperCase();
+
+  if (code && AUTHORING_DIAGNOSTIC_CODES.has(code)) {
+    return { failureCode: 'invalid_project', failureCategory: 'product' };
+  }
+  if (code && UNUSABLE_MEDIA_DIAGNOSTIC_CODES.has(code)) {
+    return { failureCode: 'missing_assets', failureCategory: 'product' };
+  }
+  if (code === 'VIDEO_SOURCE_UNRENDERABLE' || code === 'VIDEO_EXTRACTION_FAILED') {
+    const kinds = (VIDEO_SOURCE_SUMMARY_REGEX.exec(errorLine)?.[1] ?? '')
+      .split(',')
+      .map((entry) => entry.split('=')[0]!.trim())
+      .filter(Boolean);
+    return kinds.length > 0 && kinds.every((kind) => AUTHOR_VIDEO_SOURCE_KINDS.has(kind))
+      ? { failureCode: 'missing_assets', failureCategory: 'product' }
+      : null;
+  }
+  if (code === 'AUDIO_PROCESSING_FAILED') {
+    const owners = diagnostic?.audioOwners ?? [];
+    return owners.length > 0 && owners.every((owner) => owner === 'user')
+      ? { failureCode: 'missing_assets', failureCategory: 'product' }
+      : null;
+  }
+  if (code && FILE_ERROR_CODES.has(code)) {
+    // A copy from outside the render root into it is hyperframes pulling in a file the
+    // composition referenced; a failure on the worker's own paths stays infrastructure.
+    const copy = COPY_FILE_ERROR_REGEX.exec(errorLine);
+    if (!copy || copy[1] !== code || insideRenderRoot(copy[2]!, rootDirs) || !insideRenderRoot(copy[3]!, rootDirs)) {
+      return null;
+    }
+    return code === 'EACCES' || code === 'EPERM'
+      ? { failureCode: 'invalid_project', failureCategory: 'policy' }
+      : { failureCode: 'invalid_project', failureCategory: 'product' };
+  }
+  if (code === undefined || code === 'RENDER_FAILED') {
+    if (COMPOSITION_UNRENDERABLE_REGEX.test(errorLine)) {
+      return { failureCode: 'invalid_project', failureCategory: 'product' };
+    }
+    const probe = FFPROBE_FAILURE_REGEX.exec(errorLine);
+    // A file ffprobe cannot demux is almost always corrupt or mislabeled author media (rarely a
+    // container our ffmpeg build lacks); a denied read or a protocol outside ffmpeg's whitelist is a
+    // file or URL the sandbox refused to open.
+    if (probe?.[1]) return { failureCode: 'missing_assets', failureCategory: 'product' };
+    if (probe?.[2] || probe?.[3]) return { failureCode: 'invalid_project', failureCategory: 'policy' };
+  }
+  return null;
 }
 
 /**
@@ -349,22 +576,24 @@ export function startRenderHealthHeartbeat(options: {
   };
 }
 
-/** Remove stale ephemeral `/tmp/om-render-*`, `/tmp/om-thumb-*`, and `/tmp/om-filmstrip-*` folders left by hard OOM kills. */
-export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?: Logger): Promise<number> {
+const TRAILER_TEMP_PREFIXES = ['opengame-revision-', 'openmotion-game-chrome-'];
+const SHARED_TEMP_MAX_AGE_MS = 60 * 60_000;
+
+/** Sweep before starting the consumer. Shared local directories may still belong to other processes. */
+export async function sweepStaleRenderTempDirs(tmpBaseDir = os.tmpdir(), logger?: Logger, exclusive = false): Promise<number> {
   let removed = 0;
   try {
     const entries = await readdir(tmpBaseDir, { withFileTypes: true });
     for (const entry of entries) {
       if (!entry.isDirectory()) continue;
-      if (
-        !entry.name.startsWith('om-render-') &&
-        !entry.name.startsWith('om-thumb-') &&
-        !entry.name.startsWith('om-filmstrip-')
-      ) {
-        continue;
+      const shared = isRenderScratchDir(entry.name) || TRAILER_TEMP_PREFIXES.some(prefix => entry.name.startsWith(prefix)) ||
+        /^(?:openmotion-trailer-frames|trailer-cover)-[a-zA-Z0-9]{6}$/.test(entry.name);
+      if (!shared && !/^om-(?:render|thumb|filmstrip)-/.test(entry.name)) continue;
+      if (!exclusive && shared) {
+        const modified = await stat(path.join(tmpBaseDir, entry.name)).then((info) => info.mtimeMs).catch(() => Date.now());
+        if (Date.now() - modified < SHARED_TEMP_MAX_AGE_MS) continue;
       }
-      await rm(path.join(tmpBaseDir, entry.name), { recursive: true, force: true }).catch(() => {});
-      removed += 1;
+      if (await removeScratch(path.join(tmpBaseDir, entry.name), logger)) removed += 1;
     }
   } catch (error) {
     logger?.warn('Failed to sweep stale render temp dirs', { tmpBaseDir, error });
@@ -1011,12 +1240,12 @@ async function verifyContainerHeader(filePath: string, format: string): Promise<
  * Execute an `export_render` job on `worker-render` (`attempts: 1`):
  * 1. Acquire fencing `claim_token` on `jobs` (`state = 'queued' -> 'running'`).
  * 2. Subscribe to `om:cancel:{jobId}` for immediate subprocess tree termination.
- * 3. Hydrate frozen `project_version_files` into `/tmp/om-render-<jobId>` + inject Studio parity scripts.
+ * 3. Hydrate frozen `project_version_files` into `om-render-<random>` + inject Studio parity scripts.
  * 4. Spawn `hyperframes render` with strictly stripped allowlist env (`buildRenderSubprocessEnv`).
  * 5. Run `verify-export` technical validation on MP4 outputs.
  * 6. Upload MP4 + `render.log` to `exportKey(wid, jobId, name)`, update PG `jobs` checking `claim_token`
  *    (or delete uploaded MP4 and finalize `cancelled` if cancelled mid-flight), publish `om:job:{jobId}`.
- * 7. UNCONDITIONALLY wipe `/tmp/om-render-<jobId>` in `finally`!
+ * 7. UNCONDITIONALLY wipe `om-render-<random>` in `finally`!
  */
 export async function processExportRenderJob(
   deps: RenderExportDeps,
@@ -1025,18 +1254,13 @@ export async function processExportRenderJob(
   const { jobId, workspaceId, projectId, versionId, format } = payload;
   const compositionPath = payload.compositionPath ?? 'index.html';
   const runtimeRoot = deps.runtimeRoot ?? pluginRoot;
-  const renderRootDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-render-${jobId}`);
-  const projectDir = path.join(renderRootDir, 'project');
-  const ephemeralHomeDir = path.join(renderRootDir, 'home');
-  const ephemeralTmpDir = path.join(renderRootDir, 'tmp');
-  const outputDir = path.join(renderRootDir, 'out');
+  let cleanupDir: string | undefined;
   const safeOutputName =
     path
       .basename(payload.outputName)
       .replace(/[^a-zA-Z0-9._-]/g, '_')
       .replace(/\.{2,}/g, '.')
       .replace(/^\.+|\.+$/g, '') || `export.${format}`;
-  const outputFilePath = path.join(outputDir, safeOutputName);
 
   const claimToken = randomUUID();
   const abortController = new AbortController();
@@ -1049,59 +1273,12 @@ export async function processExportRenderJob(
   let actorUserId: string | undefined = payload.userId;
   let exportRoute: 'mcp' | 'studio' = payload.exportRoute ?? 'studio';
   let telemetryEmitted = false;
+  // The hyperframes failure diagnostic and bounded raw output of a failed render, kept untruncated
+  // for telemetry classification; the persisted error message keeps only its tail.
+  let renderFailure: { diagnostic?: RenderFailureDiagnostic; message: string; rootDirs: string[] } | undefined;
   const milestoneService =
     deps.workUsableMilestones ??
     new WorkUsableMilestoneService(typeof deps.db?.transaction === 'function' ? deps.db : null);
-
-  const classifyExportFailure = (
-    rawStage?: string,
-    rawCode?: string,
-  ): {
-    failureStage: V2ExportFailureStage;
-    failureCode: V2ExportFailureCode;
-    failureCategory: V2FailureCategory;
-  } => {
-    const stage = (rawStage ?? '').toLowerCase();
-    const code = (rawCode ?? '').toUpperCase();
-    const mappedStage: V2ExportFailureStage =
-      stage === 'uploading' || stage === 'upload'
-        ? 'upload'
-        : stage === 'package'
-          ? 'package'
-          : stage === 'hydrating' || stage === 'enqueue' || stage === 'validation'
-            ? 'validation'
-            : 'render';
-
-    if (code.includes('TIMEOUT')) {
-      return { failureStage: mappedStage, failureCode: 'timeout', failureCategory: 'infra' };
-    }
-    if (code.includes('BALANCE') || code.includes('CREDIT')) {
-      return { failureStage: mappedStage, failureCode: 'insufficient_balance', failureCategory: 'user' };
-    }
-    if (code.includes('ENTITLEMENT')) {
-      return { failureStage: mappedStage, failureCode: 'entitlement_required', failureCategory: 'user' };
-    }
-    if (code.includes('UPLOAD')) {
-      return { failureStage: 'upload', failureCode: 'upload_failed', failureCategory: 'infra' };
-    }
-    if (code.includes('FFMPEG')) {
-      return { failureStage: 'render', failureCode: 'ffmpeg_failed', failureCategory: 'infra' };
-    }
-    if (code.includes('BROWSER') || code.includes('CRASH')) {
-      return { failureStage: 'render', failureCode: 'browser_crashed', failureCategory: 'infra' };
-    }
-    if (code.includes('MISSING') || code.includes('HYDRAT')) {
-      return { failureStage: 'validation', failureCode: 'missing_assets', failureCategory: 'product' };
-    }
-    if (code.includes('INVALID') || code.includes('VERIF')) {
-      return { failureStage: 'render', failureCode: 'render_failed', failureCategory: 'product' };
-    }
-    return {
-      failureStage: mappedStage,
-      failureCode: mappedStage === 'upload' ? 'upload_failed' : 'render_failed',
-      failureCategory: 'infra',
-    };
-  };
 
   const emitExportTerminalTelemetry = async (params: {
     jobState: 'completed' | 'failed' | 'cancelled';
@@ -1110,6 +1287,7 @@ export async function processExportRenderJob(
     technicalCheck: 'passed' | 'failed' | 'unknown';
     failureStage?: string;
     errorCode?: string;
+    renderFailure?: { diagnostic?: RenderFailureDiagnostic; message: string; rootDirs: string[] };
   }): Promise<void> => {
     if (telemetryEmitted || !deps.cloudTracking?.isEnabled()) return;
     telemetryEmitted = true;
@@ -1171,7 +1349,7 @@ export async function processExportRenderJob(
           : 'failure';
     const failInfo =
       outcome === 'failure'
-        ? classifyExportFailure(params.failureStage, params.errorCode)
+        ? classifyExportFailure(params.failureStage, params.errorCode, params.renderFailure)
         : undefined;
 
     const actor = {
@@ -1337,7 +1515,14 @@ export async function processExportRenderJob(
 
     await publishProgress('running', 'hydrating', 5);
 
-    // 3. Hydrate frozen project_version_files into ephemeral /tmp/om-render-<jobId>.
+    // 3. Allocate only after claiming so failures use the normal terminal path.
+    const renderRootDir = await createRenderRoot(deps.tmpBaseDir ?? os.tmpdir(), 'render');
+    cleanupDir = renderRootDir;
+    const projectDir = path.join(renderRootDir, 'project');
+    const ephemeralHomeDir = path.join(renderRootDir, 'home');
+    const ephemeralTmpDir = path.join(renderRootDir, 'tmp');
+    const outputDir = path.join(renderRootDir, 'out');
+    const outputFilePath = path.join(outputDir, safeOutputName);
     await Promise.all([
       mkdir(projectDir, { recursive: true, mode: 0o700 }),
       mkdir(ephemeralHomeDir, { recursive: true, mode: 0o700 }),
@@ -1391,6 +1576,7 @@ export async function processExportRenderJob(
     const renderEnv = buildRenderSubprocessEnv({
       ephemeralHomeDir,
       ephemeralTmpDir,
+      fontCacheDir: path.join(ephemeralHomeDir, 'fonts'),
       sourceEnv: deps.sourceEnv,
     });
     assertRenderSubprocessEnvClean(renderEnv);
@@ -1530,6 +1716,12 @@ export async function processExportRenderJob(
     await deps.storage.putObject(logKey, logBytes, 'text/plain; charset=utf-8', logBytes.byteLength).catch(() => {});
 
     if (renderResult.code !== 0) {
+      renderFailure = {
+        diagnostic: parseRenderDiagnostic(renderResult.stdout),
+        message: (renderResult.stderr || renderResult.stdout).slice(-ISOLATED_STDERR_MAX_CHARS),
+        // hyperframes may print paths under the resolved root (e.g. a symlinked tmp directory).
+        rootDirs: [renderRootDir, await realpath(renderRootDir).catch(() => renderRootDir)],
+      };
       throw new Error(
         `Hyperframes render exited with code ${renderResult.code}: ${(renderResult.stderr || renderResult.stdout).slice(-1800)}`,
       );
@@ -1654,7 +1846,20 @@ export async function processExportRenderJob(
       return { jobId, state: 'cancelled' };
     }
 
-    await publishProgress('completed', 'completed', 100, { resultJson });
+    // The video is also saved to the asset library by the media worker unless the caller explicitly skips it
+    // (for example, internal game trailer renders). A failed enqueue leaves the export complete with archive=null so
+    // the Studio UI can still offer a manual save button without rendering again.
+    let initialArchive: unknown = null;
+    if (deps.queues && !payload.skipArchive) {
+      initialArchive = await requestExportArchive({ db: deps.db, queues: deps.queues }, { workspaceId, exportJobId: jobId })
+        .catch((error: unknown) => {
+          deps.logger.warn('Failed to request saving the export to the asset library', { jobId, workspaceId, error });
+          return null;
+        });
+    }
+
+    const completedPayload = { ...resultJson, archive: initialArchive };
+    await publishProgress('completed', 'completed', 100, { resultJson: completedPayload });
     await emitExportTerminalTelemetry({
       jobState: 'completed',
       terminalAt: finishNow,
@@ -1732,6 +1937,7 @@ export async function processExportRenderJob(
           technicalCheck: failureStage === 'verification' ? 'failed' : 'unknown',
           failureStage,
           errorCode: failureCode,
+          renderFailure,
         });
       }
     }
@@ -1740,8 +1946,7 @@ export async function processExportRenderJob(
     if (unsubscribeCancel) {
       await unsubscribeCancel().catch(() => {});
     }
-    // CRITICAL INVARIANT: ALWAYS wipe ephemeral /tmp/om-render-<jobId> on success, failure, or cancellation!
-    await rm(renderRootDir, { recursive: true, force: true }).catch(() => {});
+    if (cleanupDir) await rm(cleanupDir, { recursive: true, force: true }).catch(() => {});
   }
 }
 
@@ -1799,7 +2004,7 @@ async function defaultRenderCompositionThumbnail(params: {
 
 /**
  * Execute a `render_thumbnail` job on `worker-render`:
- * Hydrates snapshot into ephemeral `/tmp/om-thumb-<uuid>`, injects Studio parity scripts,
+ * Hydrates snapshot into ephemeral `om-thumb-<random>`, injects Studio parity scripts,
  * renders PNG via strictly stripped env, uploads to `compThumbnailKey(wid, projectId, cacheKey)`,
  * and ALWAYS wipes `/tmp` in `finally`.
  */
@@ -1807,7 +2012,7 @@ export async function processRenderThumbnailJob(
   deps: RenderExportDeps,
   payload: RenderExportPayloadMap['render_thumbnail'],
 ): Promise<{ key: string; bytes: number }> {
-  const thumbRootDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-thumb-${randomUUID()}`);
+  const thumbRootDir = await createRenderRoot(deps.tmpBaseDir ?? os.tmpdir(), 'thumb');
   const projectDir = path.join(thumbRootDir, 'project');
   const ephemeralHomeDir = path.join(thumbRootDir, 'home');
   const ephemeralTmpDir = path.join(thumbRootDir, 'tmp');
@@ -1874,6 +2079,7 @@ export async function processRenderThumbnailJob(
     const renderEnv = buildRenderSubprocessEnv({
       ephemeralHomeDir,
       ephemeralTmpDir,
+      fontCacheDir: path.join(ephemeralHomeDir, 'fonts'),
       sourceEnv: deps.sourceEnv,
     });
     assertRenderSubprocessEnvClean(renderEnv);
@@ -1906,7 +2112,6 @@ export async function processRenderThumbnailJob(
     await deps.storage.putObject(destKey, pngBytes, 'image/png', pngBytes.byteLength);
     return { key: destKey, bytes: pngBytes.byteLength };
   } finally {
-    // CRITICAL INVARIANT: ALWAYS wipe ephemeral /tmp/om-thumb-* directory!
     await rm(thumbRootDir, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -1937,6 +2142,9 @@ export async function processRenderExportQueueJob<K extends RenderExportJobName>
       },
       payload as RenderExportPayloadMap['bake_catalog_filmstrips'],
     );
+  }
+  if (name === 'game_trailer_record') {
+    return processGameTrailerRecordJob(deps, payload as RenderExportPayloadMap['game_trailer_record']);
   }
   throw new Error(`Unknown render-export job: ${String(name)}`);
 }

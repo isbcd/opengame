@@ -28,13 +28,17 @@ import {
   normalizeHttpRouteLabel,
   normalizeMcpToolLabel,
   observePilotRequest,
+  bullMqJobWaitSeconds,
+  normalizeBullMqQueueLabel,
   recordMcpToolCall,
+  recordSuperAgentTurn,
   renderPrometheusMetrics,
   resetMetricsForTests,
   runWithBullMqJobDuration,
   trackPilotSseStream,
   type BullMqQueueCollectorTarget,
 } from '../../src/observability/metrics.ts';
+import { observeBullMqJobWait } from '../../src/observability/bullmq-job-wait.ts';
 import { InMemoryMcpSessionStore } from '../../src/mcp/http-transport.ts';
 import { startWorkerMetricsServer } from '../../src/workers/worker.ts';
 import { QUEUE_NAMES } from '../../src/contracts/jobs.ts';
@@ -87,6 +91,28 @@ async function getMetricValue(
   return match?.value;
 }
 
+function priorityFixture(jobs: { priority: number; timestamp: number }[]) {
+  const scores = jobs.map(({ priority }, index) => priority * 2 ** 32 + index + 1);
+  const bounds: number[] = [];
+  const reads: string[] = [];
+  const client = Promise.resolve({
+    defineCommand() {},
+    async runCommand(_name: string, [, min, stride, limit]: [string, number, number, number]) {
+      bounds.push(min);
+      const index = scores.findIndex((score) => score >= min);
+      if (index < 0) return [];
+      const next = (jobs[index].priority + 1) * stride;
+      const ids = scores.flatMap((score, i) => score >= min && score < next ? [String(i)] : []);
+      return [next, [...ids.slice(0, limit), ...ids.slice(-limit)]];
+    },
+    async hget(key: string) {
+      reads.push(key);
+      return String(jobs[Number(key)].timestamp);
+    },
+  });
+  return { client, toKey: (key: string) => key, bounds, reads };
+}
+
 describe('OPEND-6492 Prometheus observability metrics', () => {
   const tempDirs: string[] = [];
 
@@ -96,6 +122,24 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
 
   after(async () => {
     await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  it('exposes a zero baseline and bounds all Super Agent turn labels even for unexpected codes', async () => {
+    const name = 'opengame_super_agent_turns_total';
+    const before = await renderPrometheusMetrics();
+    assert.ok(before.includes(`${name}{studio="game",outcome="timeout",reason="timeout"} 0\n`));
+    const marker = 'synthetic-private-marker';
+    const text = `Cookie: ${marker}\n/private/${'x'.repeat(50_000)}`;
+    for (const value of [text, 'constructor', '__proto__']) recordSuperAgentTurn(value, value);
+    for (const studio of ['game', 'design', 'motion', 'super_agent']) recordSuperAgentTurn(studio, 'COMPLETED');
+    const after = await renderPrometheusMetrics();
+    assert.ok(!after.includes(marker));
+    const series = (body: string) => body.split('\n').filter(line => line.startsWith(name + '{'));
+    assert.equal(series(after).length, series(before).length);
+    assert.ok(after.includes(`${name}{studio="none",outcome="failed",reason="other"} 3\n`));
+    for (const studio of ['game', 'design', 'motion', 'super_agent']) {
+      assert.ok(after.includes(`${name}{studio="${studio}",outcome="completed",reason="none"} 1\n`));
+    }
   });
 
   it('validates WORKER_METRICS_PORT config defaulting to 9090 and allowing 0 to disable', () => {
@@ -501,11 +545,12 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     const fakeQueue: BullMqQueueCollectorTarget = {
       name: QUEUE_NAMES.mediaIngest,
       async getJobCounts() {
-        return { waiting: 3, active: 2, delayed: 1, failed: 4 };
+        return { waiting: 3, active: 2, delayed: 1, failed: 4, prioritized: 2 };
       },
       async getWaiting() {
         return [{ timestamp: nowMs - 15_000 }];
       },
+      ...priorityFixture([{ priority: 1, timestamp: nowMs - 20_000 }]),
     };
     const stallingQueue: BullMqQueueCollectorTarget = {
       name: QUEUE_NAMES.blobGc,
@@ -577,6 +622,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="active"} 2'));
       assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="delayed"} 1'));
       assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="failed"} 4'));
+      assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="prioritized"} 2'));
       assert.ok(metricsText.includes('opengame_bullmq_oldest_waiting_seconds{queue="media-ingest"}'));
       assert.ok(metricsText.includes('opengame_bullmq_jobs_completed_total{queue="media-ingest"} 1'));
       assert.ok(metricsText.includes('opengame_bullmq_jobs_failed_total{queue="media-ingest"} 1'));
@@ -591,6 +637,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
           name: QUEUE_NAMES.mediaGenerate,
           getJobCounts: async () => ({ waiting: 1, active: 0, delayed: 0, failed: 0 }),
           getWaiting: async () => [{ timestamp: 1_000_000 }],
+          ...priorityFixture([{ priority: 1, timestamp: 999_000 }]),
         },
         {
           name: QUEUE_NAMES.blobGc,
@@ -600,11 +647,132 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       ], { nowMs: 1_042_000, timeoutMs: 20 });
       assert.equal(
         await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'media-generate' }),
-        42,
+        43,
       );
     } finally {
       await handle.close();
     }
+  });
+
+  it('finds an older priority 10 job behind 17 priority 1 jobs', async () => {
+    const jobs = [
+      ...Array.from({ length: 17 }, () => ({ priority: 1, timestamp: 990_000 })),
+      { priority: 10, timestamp: 900_000 },
+    ];
+    const fixture = priorityFixture(jobs);
+    await collectBullMqQueueMetrics([{
+      name: QUEUE_NAMES.renderExport,
+      getJobCounts: async () => ({ prioritized: jobs.length }),
+      getWaiting: async () => [],
+      ...fixture,
+    }], { nowMs: 1_000_000 });
+    assert.deepEqual(fixture.bounds, [0, 2 * 2 ** 32, 11 * 2 ** 32]);
+    assert.equal(
+      await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'render-export' }),
+      100,
+    );
+  });
+
+  it('includes older retries behind newer jobs within a priority and bounds timestamp reads', async () => {
+    for (const size of [2, 32, 1000]) {
+      const jobs = Array.from({ length: size }, (_, i) => ({
+        priority: 5,
+        timestamp: i === size - 1 ? 900_000 : 990_000,
+      }));
+      const fixture = priorityFixture(jobs);
+      await collectBullMqQueueMetrics([{
+        name: QUEUE_NAMES.renderExport,
+        getJobCounts: async () => ({ prioritized: jobs.length }),
+        getWaiting: async () => [],
+        ...fixture,
+      }], { nowMs: 1_000_000 });
+      assert.equal(fixture.reads.length, Math.min(size, 32));
+      assert.equal(
+        await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'render-export' }),
+        100,
+      );
+    }
+  });
+
+  it('records a per-queue BullMQ job wait histogram from enqueue (+delay) to first worker claim', async () => {
+    const enqueuedAt = 1_700_000_000_000;
+    const recordBullMqJobWait = (queue: string, job: Parameters<typeof observeBullMqJobWait>[2]) =>
+      observeBullMqJobWait(bullMqJobWaitSeconds, normalizeBullMqQueueLabel(queue), job);
+    // Immediate job claimed 1.5s after enqueue.
+    assert.equal(
+      recordBullMqJobWait(QUEUE_NAMES.mediaGenerate, {
+        timestamp: enqueuedAt,
+        delay: 0,
+        processedOn: enqueuedAt + 1_500,
+        attemptsStarted: 1,
+        attemptsMade: 0,
+      }),
+      1.5,
+    );
+    // Promoted delayed job: BullMQ zeroes job.delay, so opts.delay is subtracted (wait 4s, not 64s).
+    assert.equal(
+      recordBullMqJobWait(QUEUE_NAMES.blobGc, {
+        timestamp: enqueuedAt,
+        delay: 0,
+        opts: { delay: 60_000 },
+        processedOn: enqueuedAt + 64_000,
+        attemptsStarted: 1,
+      }),
+      4,
+    );
+    // Saturated render queue: 8 minutes of waiting lands below the 450s+ buckets.
+    assert.equal(
+      recordBullMqJobWait(QUEUE_NAMES.renderExport, {
+        timestamp: enqueuedAt,
+        processedOn: enqueuedAt + 480_000,
+        attemptsStarted: 1,
+      }),
+      480,
+    );
+    // Producer clock ahead of the worker clamps to zero rather than going negative.
+    assert.equal(
+      recordBullMqJobWait(QUEUE_NAMES.mediaIngest, {
+        timestamp: enqueuedAt + 2_000,
+        processedOn: enqueuedAt,
+        attemptsStarted: 1,
+      }),
+      0,
+    );
+    // Retries, stalled re-claims and cooperative yields are excluded.
+    assert.equal(
+      recordBullMqJobWait(QUEUE_NAMES.mediaIngest, {
+        timestamp: enqueuedAt,
+        processedOn: enqueuedAt + 30_000,
+        attemptsStarted: 2,
+        attemptsMade: 1,
+      }),
+      null,
+    );
+    assert.equal(
+      recordBullMqJobWait(QUEUE_NAMES.mediaIngest, { timestamp: enqueuedAt, processedOn: enqueuedAt + 1, attemptsMade: 1 }),
+      null,
+    );
+    assert.equal(recordBullMqJobWait(QUEUE_NAMES.mediaIngest, {}), null);
+    // Unknown queue names collapse to a bounded label; processedOn falls back to the supplied clock.
+    // Workers record the wait from BullMQ's `active` event; unknown queue names collapse to a bounded label.
+    const emitter = new EventEmitter();
+    instrumentBullMqWorker('job-id-123', emitter as unknown as Parameters<typeof instrumentBullMqWorker>[1]);
+    emitter.emit('active', { timestamp: Date.now() - 250, processedOn: Date.now(), attemptsStarted: 1 });
+
+    const text = await renderPrometheusMetrics();
+    assert.match(text, /# TYPE opengame_bullmq_job_wait_seconds histogram/);
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_bucket{le="1",queue="media-generate"} 0'));
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_bucket{le="2.5",queue="media-generate"} 1'));
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_bucket{le="5",queue="blob-gc"} 1'));
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_bucket{le="300",queue="render-export"} 0'));
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_bucket{le="600",queue="render-export"} 1'));
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_count{queue="media-ingest"} 1'));
+    assert.ok(text.includes('opengame_bullmq_job_wait_seconds_count{queue="unknown"} 1'));
+    const labelSets = new Set(
+      [...text.matchAll(/^opengame_bullmq_job_wait_seconds_count\{([^}]*)\}/gm)].map((match) => match[1]),
+    );
+    for (const labels of labelSets) assert.match(labels, /^queue="[a-z-]+"$/);
+    assert.equal(labelSets.size, 5);
   });
 
   it('records PG, Redis, and S3 dependency operation counts and durations without double-counting', async () => {
@@ -729,6 +897,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     await storage.putObject('catalog/blobs/' + sha, Buffer.from('abc'), 'text/plain', 3);
     s3Mode = '404';
     assert.equal(await storage.headObject('catalog/blobs/' + sha), null);
+    assert.equal(await storage.getObjectStreamIfExists('catalog/blobs/' + sha), null);
     s3Mode = '412';
     assert.deepEqual(await storage.putBlobIfAbsent('catalog/blobs/' + sha, Buffer.from('abc'), 'text/plain', '*'), {
       uploaded: false,
@@ -744,6 +913,22 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     assert.equal(
       await getMetricValue('opengame_dependency_operations_total', { dep: 's3', op: 'head_object', outcome: 'ok' }),
       1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_dependency_operations_total', {
+        dep: 's3',
+        op: 'get_object_stream',
+        outcome: 'ok',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_dependency_operations_total', {
+        dep: 's3',
+        op: 'get_object_stream',
+        outcome: 'error',
+      }),
+      undefined,
     );
     assert.equal(
       await getMetricValue('opengame_dependency_operations_total', {

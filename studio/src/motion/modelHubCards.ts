@@ -2,14 +2,15 @@ import seedanceHeroPoster from './model-hubs/seedance-2-5/hero.webp?no-inline';
 import gptImageHeroPoster from './model-hubs/gpt-image-2-6/hero.webp?no-inline';
 import nanoBanana3HeroPoster from './model-hubs/nano-banana-3/hero.webp?no-inline';
 import happywanHeroPoster from './model-hubs/happywan/hero.jpg?no-inline';
-import castleValleyPoster from './game/community/omw-castle-valley.jpg';
+import seedance26HeroPoster from './model-hubs/seedance-2-6/hero.webp?no-inline';
+import castleValleyPoster from './game/community/omw-castle-valley.webp';
 import { gemini4Spotlight } from './gemini4Spotlight';
 import type { ModelHubRouteId } from './modelHubRoutes';
 
 export interface ModelHubCardMeta {
   readonly id: ModelHubRouteId;
-  /** Optional hub surface kind; `'game'` renders the playable game collection & remix showcase, `'showcase'` renders the masonry template gallery. */
-  readonly kind?: 'game' | 'showcase';
+  /** Identifies the layout for game collections, masonry galleries, and the dedicated Nano Banana 3 hub. */
+  readonly kind?: 'game' | 'showcase' | 'nano-banana-3';
   readonly title: string;
   /** Full name of the newest release, shown on the Explore banner. */
   readonly latestModel: string;
@@ -24,8 +25,16 @@ export interface ModelHubCardMeta {
  */
 export const modelHubCards: readonly ModelHubCardMeta[] = [
   {
-    id: 'nano-banana-3',
+    id: 'seedance-2-6',
     kind: 'showcase',
+    title: 'Seedance 2.6',
+    latestModel: 'Seedance 2.6',
+    vendor: 'ByteDance',
+    poster: seedance26HeroPoster,
+  },
+  {
+    id: 'nano-banana-3',
+    kind: 'nano-banana-3',
     title: 'Nano Banana 3',
     latestModel: 'Nano Banana 3',
     vendor: 'Google DeepMind',
@@ -34,8 +43,8 @@ export const modelHubCards: readonly ModelHubCardMeta[] = [
   {
     id: 'happywan',
     kind: 'showcase',
-    title: 'Happywan',
-    latestModel: 'Happywan',
+    title: 'HappyWan',
+    latestModel: 'HappyWan',
     vendor: 'Alibaba',
     poster: happywanHeroPoster,
   },

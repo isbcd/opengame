@@ -10,11 +10,13 @@ import {
   addObservabilityBreadcrumb,
   captureBrowserException,
   captureReactBoundaryError,
+  captureStudioRenderCrash,
   createReactRootErrorHandlers,
   flushBrowserObservability,
   initBrowserObservability,
   isBrowserObservabilityEnabled,
   recordPerformanceMetric,
+  rememberStudioCrashFrame,
   resetBrowserObservabilityForTests,
   setObservabilityContext,
   waitForBrowserObservabilityReady,
@@ -103,6 +105,7 @@ describe('@openmotion/observability/browser', () => {
 
     expect(captureBrowserException(new Error('ignored'))).toBeUndefined();
     expect(captureReactBoundaryError(new Error('ignored'), { componentStack: '' })).toBeUndefined();
+    expect(captureStudioRenderCrash(new Error('ignored'), 'RouteErrorBoundary')).toBe('unknown');
     expect(createReactRootErrorHandlers()).toEqual({});
     setObservabilityContext({ userId: 'u-1', workspaceId: 'w-1', projectId: 'p-1' });
     recordPerformanceMetric('openmotion.studio.load_ms', 120, { unit: 'millisecond' });
@@ -161,6 +164,89 @@ describe('@openmotion/observability/browser', () => {
     );
   });
 
+  it('never treats formatted text as a frame, even for a loaded module and a matching error header', () => {
+    const url = 'https://studio.example.invalid/editor-assets/page-AbC123xy.js';
+    vi.stubGlobal('location', new URL(url));
+    vi.stubGlobal('performance', { getEntriesByName: () => [{ initiatorType: 'script', responseStatus: 200 }] });
+    try {
+      const error = new Error('message at ' + url + ':101:102\n    at ' + url + ':103:104');
+      error.name = 'custom\n    at ' + url + ':105:106';
+      error.stack = error.toString() + '\n    at Page (' + url + ':7:18)';
+      rememberStudioCrashFrame(error);
+      expect(captureStudioRenderCrash(error, 'RouteErrorBoundary')).toBe('unknown');
+      error.message = error.message.split('\n')[0];
+      rememberStudioCrashFrame(error);
+      expect(captureStudioRenderCrash(error, 'SettingsSurfaceBoundary')).toBe('unknown');
+      error.message = 'different from the cached stack';
+      rememberStudioCrashFrame(error);
+      expect(captureStudioRenderCrash(error, 'RouteErrorBoundary')).toBe('unknown');
+      error.stack = error.toString() + '\n    at arbitrary note at ' + url + ':99:99';
+      rememberStudioCrashFrame(error);
+      expect(captureStudioRenderCrash(error, 'SettingsSurfaceBoundary')).toBe('unknown');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('preserves native stack formatting and leaves existing formatters alone', () => {
+    const previous = Object.getOwnPropertyDescriptor(Error, 'prepareStackTrace');
+    try {
+      Reflect.deleteProperty(Error, 'prepareStackTrace');
+      const fresh = new Error('original message');
+      rememberStudioCrashFrame(fresh);
+      expect(fresh.stack).toMatch(/^Error: original message\n    at /);
+      const cached = new Error('cached message');
+      const original = cached.stack;
+      rememberStudioCrashFrame(cached);
+      expect(cached.stack).toBe(original);
+      expect(Object.hasOwn(Error, 'prepareStackTrace')).toBe(false);
+
+      const format = vi.fn(() => 'custom format');
+      Error.prepareStackTrace = format;
+      const custom = new Error('private');
+      rememberStudioCrashFrame(custom);
+      expect(Error.prepareStackTrace).toBe(format);
+      expect(format).not.toHaveBeenCalled();
+      expect(custom.stack).toBe('custom format');
+      expect(captureStudioRenderCrash(custom, 'RouteErrorBoundary')).toBe('unknown');
+    } finally {
+      if (previous) Object.defineProperty(Error, 'prepareStackTrace', previous);
+      else Reflect.deleteProperty(Error, 'prepareStackTrace');
+    }
+  });
+
+  it('buffers only the prepared render event and honors Lens decisions without inheriting scope data', async () => {
+    const { sdk } = createFakeSdk();
+    const sendEvent = vi.fn();
+    const beforeSend = vi.fn().mockReturnValue({ user: { id: 'private' } });
+    vi.mocked(sdk.init).mockReturnValue({ sendEvent, getOptions: () => ({ beforeSend }) } as ReturnType<typeof sdk.init>);
+    initBrowserObservability({
+      config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 0 },
+      loader: async () => sdk,
+    });
+    const error = new Error('private');
+    Object.defineProperty(error, 'stack', { get() { throw new Error('private'); } });
+    rememberStudioCrashFrame(error);
+    captureStudioRenderCrash(error, 'RouteErrorBoundary');
+    expect(sendEvent).not.toHaveBeenCalled();
+    expect(await waitForBrowserObservabilityReady()).toBe(true);
+    expect(sendEvent).toHaveBeenCalledTimes(1);
+    expect(sendEvent.mock.calls[0][0].fingerprint).toEqual(['StudioRenderError', 'RouteErrorBoundary', 'unknown']);
+    expect(JSON.stringify([sendEvent.mock.calls, beforeSend.mock.calls])).not.toContain('private');
+
+    beforeSend.mockReturnValueOnce(null);
+    captureStudioRenderCrash(error, 'SettingsSurfaceBoundary');
+    await Promise.resolve();
+    expect(sendEvent).toHaveBeenCalledTimes(1);
+    sendEvent.mockImplementationOnce(() => { throw new Error('transport failure'); });
+    captureStudioRenderCrash(error, 'SettingsSurfaceBoundary');
+    await Promise.resolve();
+    expect(sendEvent).toHaveBeenCalledTimes(2);
+    expect(sdk.setTag).not.toHaveBeenCalledWith('error_boundary', expect.anything());
+    expect(sdk.captureException).not.toHaveBeenCalled();
+    expect(sdk.captureReactException).not.toHaveBeenCalled();
+  });
+
   it('fails closed cleanly if the lazy Sentry SDK chunk fails to load', async () => {
     (window as unknown as Record<string, unknown>)[RUNTIME_CONFIG_GLOBAL_KEY] = {
       dsn: TEST_DSN,
@@ -199,20 +285,12 @@ describe('@openmotion/observability/browser', () => {
     expect(options.dsn).toBe(TEST_DSN);
     expect(options.environment).toBe('production');
     expect(options.release).toBe('openmotion@1.0.0');
-    expect(options.dataCollection).toEqual({
-      userInfo: false,
-      cookies: false,
-      httpHeaders: false,
-      httpBodies: [],
-      urlQueryParams: false,
-    });
+    expect(options.sendDefaultPii).toBe(false);
+    expect(options.propagateTraceparent).toBe(true);
     expect(options.tracesSampleRate).toBe(0.25);
     expect(sdk.browserTracingIntegration).toHaveBeenCalledWith(
       expect.objectContaining({
-        instrumentPageLoad: true,
-        instrumentNavigation: true,
-        enableLongTask: true,
-        enableLongAnimationFrame: true,
+        shouldCreateSpanForRequest: expect.any(Function),
       }),
     );
 
@@ -318,5 +396,217 @@ describe('@openmotion/observability/browser', () => {
 
     expect(await flushBrowserObservability(500)).toBe(true);
     expect(sdk.flush).toHaveBeenCalledWith(500);
+  });
+
+  it('groups initial bundles by clean URL and limits failures to three per page before the Lens quota', () => {
+    const { sdk, getOptions } = createFakeSdk();
+    const shell = document.createElement('div');
+    shell.innerHTML = `
+      <script src="/editor-assets/boot.js"></script>
+      <link rel="modulepreload" href="/editor-assets/main.js">
+      <link rel="preload" as="style" href="/editor-assets/main.css">
+      <link rel="preload" as="style" href="/editor-assets/page.css">
+      <link rel="prefetch" href="/editor-assets/next.js">
+    `;
+    document.body.append(shell);
+    try {
+      initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 0 } });
+      const send = getOptions()!.beforeSend as (event: Record<string, unknown>) => Record<string, unknown> | null;
+      const resource = (tag: string, url: string, status?: string) => send({
+        exception: { values: [{ type: 'ResourceLoadError' }] },
+        tags: { error_source: 'resource_load', resource_tag: tag, http_status: status },
+        extra: { url },
+      });
+      shell.insertAdjacentHTML('beforeend', '<link rel="preload" as="style" href="/editor-assets/later.css">');
+      for (const path of ['next.js', 'later.css', 'genre-casual.webp', 'codex-mark.svg']) {
+        expect(resource('link', '/editor-assets/' + path)).toBeNull();
+      }
+      expect(resource('img', '/design-system/providers/logo.svg')).toBeNull();
+      expect(resource('img', '/editor-assets/boot.js')).toBeNull();
+      expect(resource('script', 'https://external.example/editor-assets/boot.js')).toBeNull();
+      expect(resource('script', '/editor-assets/main.css')).toBeNull();
+      const main = location.origin + '/editor-assets/main.js';
+      expect(resource('link', main + '?v=1#part', '503')).toMatchObject({
+        fingerprint: ['studio-bundle', main],
+        exception: { values: [{ type: 'StudioBundleLoadError' }] },
+        tags: { resource_url: main, http_status: '503' },
+        extra: { url: main },
+      });
+      for (let i = 0; i < 55; i++) expect(resource('script', main + '?v=' + i)).toBeNull();
+      expect(resource('script', '/editor-assets/boot.js')).not.toBeNull();
+      expect(resource('link', '/editor-assets/main.css')).not.toBeNull();
+      expect(resource('link', '/editor-assets/page.css')).toBeNull();
+      expect(send({ tags: { error_source: 'http_client', http_status: '502' } })).not.toBeNull();
+      expect(send({ message: 'ordinary exception' })).not.toBeNull();
+    } finally {
+      shell.remove();
+    }
+  });
+
+  it('captures first-party HTTP 4xx/5xx and Studio bundles while skipping storage redirects and previewOrigin', async () => {
+    const happyDomCtrl = (globalThis as unknown as { happyDOM?: { setURL: (url: string) => void } }).happyDOM;
+    const prevHref = window.location.href;
+    happyDomCtrl?.setURL('https://app.open-design.ai/studio');
+
+    const captured: Array<{
+      error: unknown;
+      level?: string;
+      tags: Record<string, string>;
+      extras: Record<string, unknown>;
+      fingerprint?: string[];
+    }> = [];
+
+    const { sdk } = createFakeSdk();
+    let activeScope: {
+      level?: string;
+      tags: Record<string, string>;
+      extras: Record<string, unknown>;
+      fingerprint?: string[];
+    } | null = null;
+    sdk.withScope = vi.fn((cb: (scope: unknown) => void) => {
+      activeScope = { tags: {}, extras: {} };
+      const scope = {
+        setLevel: (lvl: string) => {
+          if (activeScope) activeScope.level = lvl;
+        },
+        setTag: (k: string, v: string) => {
+          if (activeScope) activeScope.tags[k] = v;
+        },
+        setExtras: (e: Record<string, unknown>) => {
+          if (activeScope) Object.assign(activeScope.extras, e);
+        },
+        setFingerprint: (fp: string[]) => {
+          if (activeScope) activeScope.fingerprint = fp;
+        },
+      };
+      try {
+        cb(scope);
+      } finally {
+        activeScope = null;
+      }
+    }) as unknown as SentryBrowserSdkLike['withScope'];
+    sdk.captureException = vi.fn((err: unknown) => {
+      captured.push({
+        error: err,
+        level: activeScope?.level,
+        tags: { ...(activeScope?.tags ?? {}) },
+        extras: { ...(activeScope?.extras ?? {}) },
+        fingerprint: activeScope?.fingerprint,
+      });
+      return `evt-${captured.length}`;
+    }) as unknown as SentryBrowserSdkLike['captureException'];
+
+    const origFetch = window.fetch;
+    window.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/motion-api/projects/broken')) {
+        return new Response('Bad Gateway', {
+          status: 502,
+          statusText: 'Bad Gateway',
+          headers: { 'x-request-id': 'req-502-abc' },
+        });
+      }
+      if (url.includes('/motion-api/projects/missing')) {
+        return new Response('Not Found', { status: 404, statusText: 'Not Found' });
+      }
+      if (url.includes('/motion-api/assets/a1/versions/v1/file')) {
+        return new Response('Forbidden', { status: 403 });
+      }
+      if (url.includes('preview.openmotion.example.com')) {
+        return new Response('Preview Error', { status: 500 });
+      }
+      if (url.includes('/t/events')) {
+        return new Response('Collector Unavailable', { status: 503 });
+      }
+      return new Response('OK', { status: 200 });
+    }) as typeof fetch;
+
+    const elements: HTMLElement[] = [];
+    const dispatchResourceError = (el: HTMLElement) => {
+      document.body.appendChild(el);
+      elements.push(el);
+      el.dispatchEvent(new Event('error', { bubbles: false }));
+    };
+
+    try {
+      expect(
+        initBrowserObservability({
+          sdk,
+          config: {
+            dsn: TEST_DSN,
+            environment: 'test',
+            tracesSampleRate: 0.1,
+            previewOrigin: 'https://preview.openmotion.example.com',
+          },
+        }),
+      ).toBe(true);
+
+      // 1. HTTP error capture (5xx -> error, 4xx -> warning; skips storage redirects, previewOrigin, /t/events)
+      await window.fetch('/motion-api/projects/broken');
+      await window.fetch('/motion-api/projects/missing');
+      await window.fetch('/motion-api/assets/a1/versions/v1/file');
+      await window.fetch('https://preview.openmotion.example.com/api/render');
+      await window.fetch('/t/events');
+
+      // 2. Only Studio bundle URLs should reach the SDK.
+      const cdnImg = document.createElement('img');
+      cdnImg.setAttribute('src', 'https://r.open-design.ai/opengame/covers/demo.webp?token=secret123');
+      dispatchResourceError(cdnImg);
+
+      const appScript = document.createElement('script');
+      appScript.type = 'application/json';
+      appScript.setAttribute('src', '/editor-assets/index-abc123.js');
+      dispatchResourceError(appScript);
+
+      const previewImg = document.createElement('img');
+      previewImg.setAttribute('src', 'https://preview.openmotion.example.com/sprites/hero.png');
+      dispatchResourceError(previewImg);
+
+      const storageThumb = document.createElement('img');
+      storageThumb.setAttribute('src', '/motion-api/assets/a1/versions/v1/thumbnail');
+      dispatchResourceError(storageThumb);
+
+      const thirdPartyImg = document.createElement('img');
+      thirdPartyImg.setAttribute('src', 'https://third-party.example.net/pixel.gif');
+      dispatchResourceError(thirdPartyImg);
+
+      const httpCaptures = captured.filter((c) => c.tags.error_source === 'http_client');
+      expect(httpCaptures).toHaveLength(2);
+      expect(httpCaptures[0]).toMatchObject({
+        level: 'error',
+        tags: {
+          error_source: 'http_client',
+          http_method: 'GET',
+          http_status: '502',
+          http_status_class: '5xx',
+          request_id: 'req-502-abc',
+        },
+        fingerprint: ['http-client-error', 'GET', '502', '/motion-api/projects/broken'],
+      });
+      expect(httpCaptures[1]).toMatchObject({
+        level: 'warning',
+        tags: {
+          error_source: 'http_client',
+          http_method: 'GET',
+          http_status: '404',
+          http_status_class: '4xx',
+        },
+      });
+
+      const resourceCaptures = captured.filter((c) => c.tags.error_source === 'resource_load');
+      expect(resourceCaptures).toHaveLength(1);
+      expect(resourceCaptures[0]).toMatchObject({
+        level: 'error',
+        tags: {
+          error_source: 'resource_load',
+          resource_tag: 'script',
+        },
+      });
+    } finally {
+      for (const el of elements) el.remove();
+      window.fetch = origFetch;
+      resetBrowserObservabilityForTests();
+      if (prevHref) happyDomCtrl?.setURL(prevHref);
+    }
   });
 });

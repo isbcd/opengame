@@ -4,7 +4,7 @@ Cross-domain rules for multimodal generation boundaries, capability discovery, a
 
 ## Generation boundary
 
-OpenMotion includes built-in AIGC generation for images, video, speech and music. Explicit AIGC requests or missing visual/audio roles that native HTML/SVG/CSS cannot faithfully provide must enter [media](../SKILL.md) to inspect the OpenDesign account, OpenDesign Cloud and configured providers; do not fake required imagery, footage, narration or music with native code. Pure native motion graphics without an explicit generation request or new speech/music stay outside media setup, login and billing prompts: do not call, suggest or ask about generation in that case. Preserve user-supplied and approved media, follow the source rules below for factual retrieval, and obtain missing spend consent before generation when not already managed by Studio/host generation consent settings.
+OpenDesign includes built-in AIGC generation for images, video, audio, and 3D. Explicit AIGC requests or missing visual/audio roles that native HTML/SVG/CSS cannot faithfully provide must enter [media](../SKILL.md) to inspect live available capabilities and configured providers; do not fake required imagery, footage, narration or music with native code. Pure native motion graphics without an explicit generation request or new speech/music stay outside media setup, login and billing prompts: do not call, suggest or ask about generation in that case. Preserve user-supplied and approved media, follow the source rules below for factual retrieval, and obtain missing spend consent before generation when not already managed by Studio/host generation consent settings.
 
 ### Generation timing ladder
 
@@ -22,9 +22,9 @@ Do not upgrade a pure motion-graphics shot to generated video just to look riche
 
 Choose the material source from its content role before selecting tools. Real events and identifiable subjects need corresponding original material; original scenes and supporting expression may use generation or native graphics. For a League of Legends champion's award-ceremony photo, search official or original published photos. Image generation is not a matching capability for retrieving that real event.
 
-For each required operation, inspect OpenMotion's actual available capabilities (capability discovery when exposed, alongside multimodal media generation). Whenever a live atomic capability in the Unified Capability Center matches the operation (such as `remove-background`, `relight`, `character`, `camera-control`, `multi-shot`, `native-audio`, `speech`, `music` or `asr-transcribe`), invoke it by `capabilityId` through multimodal generation rather than simulating background removal or relighting with ad-hoc generic image prompts. Prefer OpenMotion when it can meet that operation's content and output requirements. When it lacks a suitable available capability, use an appropriate external search, browsing, stock-media or generation tool, including tools from other production platforms such as ChatCut. This fallback does not require the user to name the platform; retain existing authorization and explicit source/tool preferences. Retrieval and generation are different operations, as are finding an existing soundtrack and composing a new one.
+For each required operation, inspect OpenDesign's actual available capabilities through live capability discovery alongside multimodal generation. Whenever a live atomic capability in the Unified Capability Center matches the operation (such as `remove-background`, `relight`, `character`, `camera-control`, `multi-shot`, `native-audio`, `speech`, `music` or `asr-transcribe`), invoke it by `capabilityId` through multimodal generation rather than simulating background removal or relighting with ad-hoc generic image prompts. Prefer OpenDesign when it can meet that operation's content and output requirements. When the active workspace lacks a suitable available capability, use an appropriate external search, browsing, stock-media, or generation tool available in the session. This fallback does not require the user to name the external tool; retain existing authorization and explicit source/tool preferences. Retrieval and generation are different operations, as are finding an existing soundtrack and composing a new one.
 
-Use external tools for the operation that needs them and identify their contribution. Continue supported project authoring, editing, preview and export in OpenMotion; sourcing one asset does not move the whole workflow to another platform. OpenMotion's configured BYOK generation remains available through the supporting [media Skill](../SKILL.md) when generation is the appropriate source.
+Use external tools for the operation that needs them and identify their contribution. Continue supported project authoring, editing, preview and export in OpenDesign; sourcing one asset does not move the whole workflow to another platform. OpenDesign's available generation providers remain usable through the supporting [media Skill](../SKILL.md) when generation is the appropriate source.
 
 If available tools cannot supply the material, report the specific gap and continue independent work within scope. Use a suitable alternative when it preserves the request; keep original and generated material distinct and report missing media accurately.
 
@@ -55,7 +55,7 @@ For newly assigned names, use this order:
 
 Supply a BCP 47 language tag, such as `zh-CN` or `en`, when creating the project. For an existing project without a saved language, set it with the guarded project-edit operation before assigning names. Change a saved language only on explicit user instruction; a single-asset exception does not change it. Later conversation or interface language changes do not change the project's naming language or translate existing names.
 
-Keep established brand, product and font spellings. Write added descriptions in the selected language: `Dia 参考视频－原声` in Chinese, `Dia reference – original audio` in English. Preserve meaningful existing names in any language unless translation is requested. For standalone assets outside a project, use the explicit naming instruction, otherwise the current request's language, then the interface language.
+Keep established brand, product and font spellings. Write added descriptions in the selected language (for example, `Dia reference – original audio` in English, or the natural equivalent in the target language). Preserve meaningful existing names in any language unless translation is requested. For standalone assets outside a project, use the explicit naming instruction, otherwise the current request's language, then the interface language.
 
 ### 3. Write a recognizable name
 
@@ -64,12 +64,12 @@ Keep established brand, product and font spellings. Write added descriptions in 
 - Keep meaningful dates, version numbers, segment ranges and other distinguishing details.
 - For a derived asset, use **source name – segment or transformation**, such as `Founder interview – 00:12–00:20` or `Product photo – transparent background`.
 - For an unnamed font, use its parsed family and distinguishing weight/style, such as `Inter 700` or `EB Garamond Italic`. Do not infer the family from a UUID.
-- If content cannot be identified confidently, use the localized media type and a short sequence, such as `音频 1` or `Audio 1`. Do not infer narration, music or a subject from the extension alone.
+- If content cannot be identified confidently, use the localized media type and a short sequence, such as `Audio 1` (or its equivalent in the target language). Do not infer narration, music or a subject from the extension alone.
 
 ### 4. Save and confirm
 
 - Read the project's `namingLanguage`, `assets` and `assetNames` through motion project inspection before organizing existing material.
-- Pass the chosen name through `items[].name` in asset import, or `name` in multimodal asset generation when generating or importing library material. Importing a pinned library version preserves its saved library name by default.
+- Pass the chosen display name when importing or generating library material. Importing a pinned library version preserves its saved library name by default.
 - To rename or repair an existing project asset, use motion project editing with `assetNames: [{path, name}]`, the current revision/version guards and a stable request ID. Use `files: []` for a metadata-only change. Do not reimport, regenerate or render merely to change a name.
 - Confirm the saved name in the operation result or a project read. The project read model supplies `assetNames` for consistent captions, search and preview. Known media extensions are omitted from captions; original names, paths and IDs remain available as metadata.
 - The project display layer distinguishes duplicate captions with `(2)`, `(3)`, etc. Do not scan the entire workspace or add UUID suffixes to deduplicate names. Workspace-library names remain independent of project captions.
@@ -87,3 +87,21 @@ Apply this pipeline whenever the same product, person or recurring setting spans
 3. **Verify every first frame as action-ready before I2V**: inspect each prepared still before submitting video generation — confirm subject identity and key details match the anchor, aspect ratio matches the film canvas (omitting `ratio` or using `"adaptive"` where I2V follows the first frame), the subject starts in the **beginning pose** of the requested action rather than an already-finished state, and every moving part has clear space inside the frame.
 4. **Reuse one visual style anchor and plan cut bridges**: carry one concise lighting, color-temperature, lens and texture description across all shots, changing only framing, pose and action per shot. Connect shots intentionally with continuation frames, motion cuts, clean hard cuts or native transitions.
 5. **Cross-check frames side-by-side before delivery**: inspect the anchor still alongside each clip's start, mid and end frames to confirm shape, details, palette and cut continuity before polishing or exporting.
+
+## Replacing existing shots
+
+Apply this when a template adaptation, recreation, or edit generates media to replace shots that already exist in the source film:
+
+1. **Replace only clearly matching shots**: Check each shot against the user's replacement scope. Shots that only partly fit (for example a product, tag, or packaging close-up showing only hands or sleeves when the request replaces people) stay outside the replacement scope—keep the original shot and update old brand names, logos, or text in place with native cover, crop, or overlay layers, following the spend and authorization rules in [Media Generation](../SKILL.md).
+2. **Derive prompts from the original shot**: Inspect the original shot's frames first and preserve its setting, background, lighting, shot size, camera angle, subject count/placement, action, camera movement, and duration—changing only what the user asked to change. Compare the generated result against the original shot on those dimensions before adopting it.
+
+## Mixed-media recreation boundaries
+
+When a reference video combines motion graphics with live-action footage, product photography, portraits, narration, or music:
+
+- **Faithfully rebuildable**: Native editable typography, UI, charts, logos, captions, and graphic transitions layered above generated or supplied visual plates and aligned sound, preserving the reference's story, framing, holds, and hard cuts.
+- **Approximate replacement only (state plainly, never overclaim)**:
+  - **Identifiable real people and synced lip performance**: Generation routes do not clone a specific real person's likeness or voice, or produce frame-accurate lip-sync. Use a matching-vibe generated performer or user-supplied footage, and disclose when new narration plays over a speaking person whose mouth will not match.
+  - **Unprovided physical product details or complex multi-object physics**: Without supplied or official photos, generated pixels cannot guarantee exact logos, ports, or inscriptions—prefer supplied imagery first or disclose the approximation.
+  - **Narration mixed inseparably with background music**: Do not claim clean vocal removal when stems cannot be split; offer keeping the original mix, muting to build new narration plus music, or waiting for separate audio.
+  - **Predominantly live-action footage with minimal editable structure**: State directly that Motion projects excel at mixed motion graphics, editable overlays/captions, and targeted generated shots rather than regenerating an entire live-action film shot-for-shot.

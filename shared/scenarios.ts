@@ -1,5 +1,6 @@
 import type { StudioScene } from './studio-catalog.ts';
 import type { DesignScenarioId } from './design-project.ts';
+import { aspectOptions, commerceExtraBriefFields, commonSourceBriefFields, durationOptions } from './scenario-brief-extras.ts';
 
 export const scenarioCategories = [
   { id: 'topic', label: 'Topics', icon: 'sparkling-line' },
@@ -124,18 +125,6 @@ const languageOptions = [
   { id: 'zh-CN', label: 'Simplified Chinese' },
 ] as const;
 
-const durationOptions = [
-  { id: '15', label: '15s' },
-  { id: '30', label: '30s' },
-  { id: '60', label: '60s' },
-] as const;
-
-const aspectOptions = [
-  { id: '16:9', label: '16:9 Landscape' },
-  { id: '9:16', label: '9:16 Vertical' },
-  { id: '1:1', label: '1:1 Square' },
-] as const;
-
 const codeStyleOptions = [
   { id: 'art-animation', label: 'Art animation' },
   { id: 'product-film', label: 'Product film' },
@@ -151,6 +140,7 @@ const commonBriefFields: readonly ScenarioBriefField[] = [
   { id: 'audience', label: 'Audience', kind: 'text', placeholder: 'Who is this for?', maxLength: 200 },
   { id: 'tone', label: 'Copy tone', kind: 'select', options: toneOptions },
   { id: 'language', label: 'Copy language', kind: 'select', options: languageOptions },
+  ...commonSourceBriefFields,
   { id: 'brandName', label: 'Brand name', kind: 'text', placeholder: 'Optional brand or studio name', maxLength: 120 },
 ];
 
@@ -463,8 +453,8 @@ export const scenarioDefinitions = [
       { id: 'productName', label: 'Product name', kind: 'text', required: true, placeholder: 'Name of the product or project', maxLength: 120 },
       { id: 'valueProps', label: 'Key value props', kind: 'list', placeholder: 'Add up to 5 concrete benefits', maxLength: 240 },
       { id: 'cta', label: 'Primary call to action', kind: 'text', placeholder: 'Start free trial', maxLength: 80 },
+      { id: 'aspect', label: 'Aspect ratio', kind: 'select', options: aspectOptions },
       { id: 'visualStyle', label: 'Visual style', kind: 'text', placeholder: 'Warm daylight photography, crisp editorial grid', maxLength: 300 },
-      { id: 'pageUrl', label: 'Destination URL', kind: 'url', placeholder: 'https://example.com', maxLength: 500 },
     ],
     steps: [
       {
@@ -618,29 +608,30 @@ export const scenarioDefinitions = [
   {
     id: 'black-friday',
     category: 'campaign',
-    title: 'Black Friday Promo Kit',
-    subtitle: 'Product photos, conversion sale page, 30s promo video, and social posts',
-    description: 'Produce studio product shots, embed them into a Black Friday sale page, build a 30-second promo film, and draft countdown posts.',
+    title: 'E-commerce Promo Kit',
+    subtitle: 'Product images, detail pages, model-length clips and social drafts from confirmed facts',
+    description: 'Supply product facts manually. Create local starter pages and social drafts; media generation requires a supported model and sufficient balance. Assemble longer videos in Motion.',
     badge: 'Hot',
     icon: 'flashlight-line',
-    links: ['black-friday-collection', 'design-studio', 'motion-studio', 'template-library', 'skills'],
+    links: ['design-studio', 'motion-studio', 'template-library', 'skills'],
     briefFields: [
       ...commonBriefFields,
+      ...commerceExtraBriefFields(aspectOptions),
       { id: 'productName', label: 'Product name', kind: 'text', required: true, placeholder: 'Holiday Weekender Tote', maxLength: 120 },
       { id: 'productDescription', label: 'Product details', kind: 'textarea', placeholder: 'Materials, standout features and why shoppers buy it', maxLength: 1200 },
       { id: 'originalPrice', label: 'Original price', kind: 'price', placeholder: '$129', maxLength: 40 },
       { id: 'salePrice', label: 'Sale price', kind: 'price', placeholder: '$79', maxLength: 40 },
       { id: 'discountPercent', label: 'Discount', kind: 'text', placeholder: '40% OFF', maxLength: 40 },
-      { id: 'promoCode', label: 'Promo code', kind: 'text', placeholder: 'BF40', maxLength: 40 },
-      { id: 'saleWindow', label: 'Sale window', kind: 'text', placeholder: 'Nov 27 – Dec 1', maxLength: 120 },
-      { id: 'cta', label: 'Call to action', kind: 'text', placeholder: 'Shop the Black Friday offer', maxLength: 80 },
+      { id: 'promoCode', label: 'Promo code', kind: 'text', placeholder: 'SAVE40', maxLength: 40 },
+      { id: 'saleWindow', label: 'Sale window', kind: 'text', placeholder: 'Fri – Mon', maxLength: 120 },
+      { id: 'cta', label: 'Call to action', kind: 'text', placeholder: 'Shop the limited offer', maxLength: 80 },
     ],
     steps: [
       {
         id: 'brief',
         type: 'brief',
         title: 'Brief',
-        hint: 'Set your product details, Black Friday pricing, promo code and campaign dates.',
+        hint: 'Set your product details, sale pricing, promo code and campaign dates.',
         icon: 'file-text-line',
         accepts: [],
         produces: ['text'],
@@ -681,7 +672,7 @@ export const scenarioDefinitions = [
           },
         ],
         scenes: ['text-to-image', 'image-edit', 'remove-background', 'relight'],
-        promptTemplate: 'Commercial product photo of {productName}: {productDescription}, bold Black Friday campaign lighting',
+        promptTemplate: 'Commercial product photo of {productName}: {productDescription}, {idea}',
       },
       {
         id: 'detail-page',
@@ -712,8 +703,8 @@ export const scenarioDefinitions = [
       {
         id: 'sales-film',
         type: 'video',
-        title: '30s sales film',
-        hint: 'Create a 30-second product promo video or pick a Black Friday style.',
+        title: 'Product video',
+        hint: 'Generate a model-length product clip or assemble a longer video in Motion.',
         icon: 'clapperboard-line',
         accepts: ['image', 'audio'],
         produces: ['video', 'motion'],
@@ -740,7 +731,7 @@ export const scenarioDefinitions = [
           },
         ],
         scenes: ['image-to-video', 'video-multi-shot'],
-        promptTemplate: '30s Black Friday sales film for {productName}: {salePrice}, code {promoCode}, {saleWindow}',
+        promptTemplate: 'Product video for {productName}: {productDescription}, {idea}',
         motion: {
           templateSource: 'black-friday',
           skills: ['openmotion-sale-countdown', 'openmotion-sale-promo', 'openmotion-sale-carousel'],
@@ -751,7 +742,7 @@ export const scenarioDefinitions = [
         id: 'social',
         type: 'social-pack',
         title: 'Social posts',
-        hint: 'Draft sale announcements with pricing, promo codes and countdown dates for every channel.',
+        hint: 'Create local social drafts using supplied facts only. Review copy, links and offers before publishing.',
         icon: 'chat-1-line',
         accepts: ['image', 'video', 'page'],
         produces: ['text'],
@@ -942,8 +933,9 @@ const LEGACY_SCENARIO_TITLE_PREFIXES: readonly [RegExp, string][] = [
   [/^Gemini 4 Neon\b(?=\s*[·•-]\s*\d{4}-\d{2}-\d{2}|$)/i, 'Interactive Code Animation'],
   [/^Design Studio full chain\b/i, 'Landing Page & Launch Kit'],
   [/^Design Studio\b(?=\s*[·•-]\s*\d{4}-\d{2}-\d{2}|$)/i, 'Landing Page & Launch Kit'],
-  [/^Black Friday e-commerce\b/i, 'Black Friday Promo Kit'],
-  [/^Black Friday Sale\b(?=\s*[·•-]\s*\d{4}-\d{2}-\d{2}|$)/i, 'Black Friday Promo Kit'],
+  [/^Black Friday e-commerce\b/i, 'E-commerce Promo Kit'],
+  [/^Black Friday Sale\b(?=\s*[·•-]\s*\d{4}-\d{2}-\d{2}|$)/i, 'E-commerce Promo Kit'],
+  [/^Black Friday Promo Kit\b(?=\s*[·•-]\s*\d{4}-\d{2}-\d{2}|$)/i, 'E-commerce Promo Kit'],
   [/^AI Influencer\b(?=\s*[·•-]\s*\d{4}-\d{2}-\d{2}|$)/i, 'Virtual Creator Episode'],
 ];
 

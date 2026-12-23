@@ -1,3 +1,5 @@
+import { CLOUD_API_PREFIX } from '../../../shared/api-paths.ts';
+import { gameExportReport, type GameExportStorage } from '../../services/game-export-download.ts';
 import { randomUUID } from 'node:crypto';
 import type { PublishApprovals } from '../../../shared/publish-approval.ts';
 import { isCloudPublishBrowserActor, requireCloudPublishApproval } from '../../services/publish-approval.ts';
@@ -10,25 +12,219 @@ import type { CloudTrackingHandle } from '../../cloud-tracking.ts';
 import {
   TRACKING_V2_PRODUCT,
   TRACKING_V2_SCHEMA_VERSION,
+  type V2Caller,
   type V2ExportFormat,
+  type V2WorkType,
 } from '../../../tracking/v2/enums.ts';
+import { normalizeClientApp } from '../../../tracking/v2/contract.ts';
 import type { AuthEnv } from '../../auth/middleware.ts';
-import type { AuthContext } from '../../contracts/auth.ts';
+import { resolveAuthClientAppRaw, type AuthContext } from '../../contracts/auth.ts';
 import { CloudError } from '../../contracts/errors.ts';
 import { WindowedRateLimiter, resolveTrustedClientIp } from '../../infra/request-rate-limit.ts';
 import { gameMimeForPath, normalizeGamePlayAssetPath } from '../../services/game-play-service.ts';
-import { getMimeType } from '../../studio/etag.ts';
+import { fileContentVersion, getMimeType } from '../../studio/etag.ts';
+import type { DesignWebPublishService } from '../../services/design-web-publish.ts';
 import type { MotionWebPublishService } from '../../services/motion-web-publish.ts';
 import type { GameWebPublishService } from '../../services/game-web-publish.ts';
 import { auditGameRevision, channelExportOptions, exportGameChannel, resolveReleaseRevision } from '../../services/game-release-tools.ts';
 import { GAME_CDN_ORIGINS } from '../../../shared/game-preview-policy.ts';
+import { NO_STORE_HEADERS } from '../../../shared/http-header.ts';
 
 /** Prevent browsers and Cloudflare edge caches from storing revocable frozen share assets or errors. */
-const SHARE_NO_STORE_HEADERS = {
-  'Cache-Control': 'no-store',
-  'CDN-Cache-Control': 'no-store',
-  'Cloudflare-CDN-Cache-Control': 'no-store',
+const SHARE_NO_STORE_HEADERS = NO_STORE_HEADERS;
+
+/**
+ * Bounded public/edge caching for immutable frozen game shares (OPEND-6387).
+ * Allows Cloudflare edge cache hits under burst traffic while capping the
+ * post-revocation edge TTL window to 60 seconds (plus SWR).
+ * Includes `no-transform` so Cloudflare skips Email Obfuscation / HTML
+ * rewrites that otherwise strip the origin's strong `ETag` on `text/html`.
+ */
+export const GAME_SHARE_CACHE_HEADERS = {
+  'Cache-Control': 'public, max-age=30, stale-while-revalidate=60, no-transform',
+  'CDN-Cache-Control': 'public, max-age=60, stale-while-revalidate=120',
+  'Cloudflare-CDN-Cache-Control': 'public, max-age=60, stale-while-revalidate=120',
 } as const;
+
+function ifNoneMatchMatches(header: string | undefined, etag: string): boolean {
+  if (!header) return false;
+  const trimmed = header.trim();
+  if (trimmed === '*') return true;
+  const normalizedTarget = etag.startsWith('W/') ? etag.slice(2) : etag;
+  for (const candidate of trimmed.split(',')) {
+    const token = candidate.trim();
+    if (!token) continue;
+    const normalizedCandidate = token.startsWith('W/') ? token.slice(2) : token;
+    if (normalizedCandidate === normalizedTarget) return true;
+  }
+  return false;
+}
+
+function parseQualityHeader(header: string): Array<{ value: string; q: number; index: number }> {
+  return header
+    .split(',')
+    .map((entry, index) => {
+      const [rawValue, ...params] = entry.split(';').map(part => part.trim()).filter(Boolean);
+      const value = (rawValue ?? '').toLowerCase();
+      let q = 1;
+      for (const param of params) {
+        const match = /^q\s*=\s*([0-9]+(?:\.[0-9]+)?|\.[0-9]+)$/i.exec(param);
+        if (match) {
+          const parsed = Number(match[1]);
+          if (Number.isFinite(parsed)) q = Math.max(0, Math.min(1, parsed));
+          break;
+        }
+      }
+      return { value, q, index };
+    })
+    .filter(item => item.value.length > 0)
+    .sort((a, b) => (b.q - a.q) || (a.index - b.index));
+}
+
+function wantsUnavailableShareHtml(accept: string | undefined, secFetchDest: string | undefined): boolean {
+  if (secFetchDest === 'document') return true;
+  if (!accept || !accept.trim()) return true;
+  const ranges = parseQualityHeader(accept);
+  if (!ranges.length) return true;
+  const bestFor = (target: 'text/html' | 'application/xhtml+xml' | 'application/json') => {
+    const [targetType] = target.split('/');
+    let matched: { q: number; specificity: number; index: number } | undefined;
+    for (const range of ranges) {
+      let specificity = -1;
+      if (range.value === target) specificity = 2;
+      else if (range.value === `${targetType}/*`) specificity = 1;
+      else if (range.value === '*/*') specificity = 0;
+      if (specificity < 0) continue;
+      if (
+        !matched
+        || specificity > matched.specificity
+        || (specificity === matched.specificity && (range.q > matched.q || (range.q === matched.q && range.index < matched.index)))
+      ) {
+        matched = { q: range.q, specificity, index: range.index };
+      }
+    }
+    return matched?.q ?? 0;
+  };
+  const explicitXhtmlQ = ranges.find(range => range.value === 'application/xhtml+xml')?.q ?? 0;
+  const htmlQ = Math.max(bestFor('text/html'), explicitXhtmlQ);
+  const jsonQ = bestFor('application/json');
+  if (htmlQ <= 0 && jsonQ <= 0) return false;
+  return htmlQ >= jsonQ;
+}
+
+function prefersChineseLanguage(acceptLanguage: string | undefined): boolean {
+  if (!acceptLanguage || !acceptLanguage.trim()) return false;
+  for (const item of parseQualityHeader(acceptLanguage)) {
+    if (item.q <= 0) continue;
+    const primary = item.value.split('-')[0];
+    if (primary === 'zh') return true;
+    if (primary === 'en') return false;
+  }
+  return false;
+}
+
+function buildUnavailableShareHtml(kind: 'game' | 'motion' | 'design', acceptLanguage: string | undefined): string {
+  const isZh = prefersChineseLanguage(acceptLanguage);
+  const lang = isZh ? 'zh-CN' : 'en';
+  const title = kind === 'game'
+    ? (isZh ? '游戏链接不可用' : 'Game Link Unavailable')
+    : (isZh ? '分享链接不可用' : 'Share Link Unavailable');
+  const heading = kind === 'game'
+    ? (isZh ? '游戏链接不可用' : 'This game link is unavailable')
+    : (isZh ? '分享链接不可用' : 'This share link is unavailable');
+  const description = kind === 'game'
+    ? (isZh
+      ? '该游戏的公开分享已被关闭，或此链接已失效。如需继续试玩，请联系作者获取新的分享链接。'
+      : 'This shared game link has been turned off or is no longer available. Ask the creator for an updated link to play.')
+    : (isZh
+      ? '该作品的公开分享已被关闭，或此链接已失效。'
+      : 'This shared link has been turned off or is no longer available.');
+  return `<!doctype html>
+<html lang="${lang}">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>${title}</title>
+  <style>
+    :root { color-scheme: dark light; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: #0d0f14;
+      color: #f4f6fb;
+    }
+    @media (prefers-color-scheme: light) {
+      body { background: #f5f6f8; color: #14171f; }
+      .card { background: #ffffff; border-color: rgba(20, 23, 31, 0.1); box-shadow: 0 12px 36px rgba(20, 23, 31, 0.08); }
+      .desc { color: #525b6c; }
+      .badge { background: rgba(20, 23, 31, 0.06); color: #525b6c; }
+    }
+    .card {
+      width: min(440px, 100%);
+      padding: 32px 28px;
+      border-radius: 18px;
+      background: #161922;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.35);
+      text-align: center;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      margin-bottom: 18px;
+      background: rgba(255, 255, 255, 0.07);
+      color: #9aa4b8;
+      font-size: 22px;
+      font-weight: 600;
+    }
+    h1 {
+      margin: 0 0 10px;
+      font-size: 20px;
+      line-height: 1.35;
+      font-weight: 600;
+    }
+    .desc {
+      margin: 0;
+      font-size: 14px;
+      line-height: 1.65;
+      color: #a3adbf;
+    }
+  </style>
+</head>
+<body>
+  <main class="card" role="main">
+    <div class="badge" aria-hidden="true">!</div>
+    <h1>${heading}</h1>
+    <p class="desc">${description}</p>
+  </main>
+</body>
+</html>`;
+}
+
+function unavailableShareResponse(kind: 'game' | 'motion' | 'design', acceptLanguage: string | undefined): Response {
+  return new Response(buildUnavailableShareHtml(kind, acceptLanguage), {
+    status: 404,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Content-Security-Policy': "sandbox; default-src 'none'; style-src 'unsafe-inline'",
+      ...SHARE_NO_STORE_HEADERS,
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Origin-Agent-Cluster': '?1',
+      Vary: 'Accept, Accept-Language',
+    },
+  });
+}
 
 export const gameRequestContext: MiddlewareHandler<AuthEnv> = (c, next) =>
   withGameRequestHeaders(c.req.raw.headers, next);
@@ -73,17 +269,29 @@ function publicationRouter() {
   return router;
 }
 
+export function mapGameChannelExportFormat(rawFormat: string | null | undefined): V2ExportFormat {
+  const normalized = (rawFormat ?? 'zip').trim().toLowerCase();
+  if (normalized === 'wechat' || normalized === 'wechat_minigame') return 'wechat_package';
+  if (normalized === 'douyin' || normalized === 'douyin_minigame') return 'douyin_minigame';
+  if (normalized === 'taptap') return 'taptap';
+  if (normalized === 'playgama') return 'playgama';
+  if (normalized === 'openpaas') return 'openpaas';
+  if (normalized === 'playable_ad' || normalized.includes('playable')) return 'playable_ad';
+  if (normalized === 'zip') return 'source_zip';
+  return 'html_bundle';
+}
+
 export function gameFileRoutes(
   service: GameWebPublishService,
   auth?: MiddlewareHandler<AuthEnv>,
-  options?: { cloudTracking?: CloudTrackingHandle },
+  options?: { cloudTracking?: CloudTrackingHandle; exportStorage?: GameExportStorage },
 ) {
   const router = publicationRouter();
   if (auth) router.use('/:id/files', auth).use('/:id/export', auth).use('/:id/compliance-audit', auth).use('/:id/playtests/:file', auth);
   router.get('/:id/files', async c => {
     const game = await service.project(getAuthContext(c), c.req.param('id'));
-    const files = await service.files.list(game, c.req.query('revision'));
-    return c.json({ files }, 200, { 'Cache-Control': 'no-store' });
+    const { files, revision } = await service.files.listWithRevision(game, c.req.query('revision'));
+    return c.json(revision ? { files, revision } : { files }, 200, { 'Cache-Control': 'no-store' });
   });
   router.get('/:id/playtests/:file', async c => {
     const game = await service.project(getAuthContext(c), c.req.param('id'));
@@ -106,24 +314,24 @@ export function gameFileRoutes(
     const startedMs = Date.now();
     const exportId = randomUUID();
     const rawFormat = url.searchParams.get('format') ?? 'zip';
-    const v2Format: V2ExportFormat =
-      rawFormat === 'wechat' || rawFormat === 'wechat_minigame'
-        ? 'wechat_package'
-        : rawFormat === 'playable_ad' || rawFormat.includes('playable')
-          ? 'playable_ad'
-          : rawFormat === 'zip'
-            ? 'source_zip'
-            : 'html_bundle';
+    const v2Format = mapGameChannelExportFormat(rawFormat);
+    const caller: V2Caller =
+      actor.authMethod === 'pilot_turn'
+        ? 'own_agent'
+        : actor.authMethod === 'oauth_bearer' || actor.entry === 'mcp'
+          ? 'external_client'
+          : 'user';
+    const clientApp =
+      caller === 'external_client'
+        ? normalizeClientApp(resolveAuthClientAppRaw(actor)).clientApp
+        : undefined;
     const isReportOnly = url.searchParams.get('report') === '1';
+    const signedReport = isReportOnly && url.pathname.startsWith(CLOUD_API_PREFIX + '/');
     const emitGameExport = (
       outcome: 'success' | 'failure',
-      failure?: {
-        stage: 'validation' | 'package';
-        code: 'invalid_project' | 'package_failed';
-        category: 'user' | 'infra';
-      },
+      failure?: { stage: 'validation' | 'package'; code: 'invalid_project' | 'package_failed'; category: 'user' | 'infra' },
     ) => {
-      if (isReportOnly) return;
+      if (isReportOnly && !signedReport) return;
       options?.cloudTracking?.trackExportFinished(
         {
           accountId: actor.appUserId ?? actor.userId,
@@ -132,7 +340,7 @@ export function gameFileRoutes(
           email: actor.email ?? null,
           studio: 'game',
           workType: 'game',
-          surface: 'cloud_web',
+          surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
           traceId: exportId,
         },
         {
@@ -140,7 +348,8 @@ export function gameFileRoutes(
           attempt_no: 1,
           work_id: game.id,
           format: v2Format,
-          caller: 'user',
+          caller,
+          ...(clientApp ? { client_app: clientApp } : {}),
           outcome,
           ...(outcome === 'failure'
             ? {
@@ -154,6 +363,11 @@ export function gameFileRoutes(
       );
     };
     try {
+      if (signedReport) {
+        const report = await gameExportReport(options?.exportStorage, service.files, actor, game, url, c.req.raw.signal);
+        emitGameExport(report.passed ? 'success' : 'failure');
+        return c.json(report, 200, { 'Cache-Control': 'private, no-store' });
+      }
       if (url.searchParams.has('format') && url.searchParams.get('format') !== 'zip') {
         const optionsExport = channelExportOptions(url.searchParams, game.title || game.id);
         const { data, ...report } = await exportGameChannel(service.files, actor, game, c.req.query('revision'), optionsExport);
@@ -172,10 +386,28 @@ export function gameFileRoutes(
       }
       const mode = url.searchParams.get('bundle') ?? 'default';
       if (mode !== 'default' && mode !== 'es2017') throw new CloudError('INVALID_ARGUMENT', 'Unsupported bundle mode.');
-      const data = await service.files.export(actor, game, c.req.query('revision'), mode);
+      if (typeof service.files.exportWithMeta !== 'function') {
+        const data = await service.files.export(actor, game, c.req.query('revision'), mode);
+        emitGameExport('success');
+        return new Response(new Uint8Array(data), { headers: {
+          'Content-Type': 'application/zip', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+          'Content-Disposition': 'attachment; filename="' + encodeURIComponent(game.id) + '.zip"',
+        } });
+      }
+      const { data, etag } = await service.files.exportWithMeta(actor, game, c.req.query('revision'), mode);
+      const cacheHeaders = {
+        'Cache-Control': 'private, max-age=30, must-revalidate',
+        'ETag': etag,
+        'Vary': 'Authorization, Cookie',
+      };
+      if (ifNoneMatchMatches(c.req.header('if-none-match'), etag)) {
+        emitGameExport('success');
+        return new Response(null, { status: 304, headers: cacheHeaders });
+      }
       emitGameExport('success');
-      return new Response(data, { headers: {
-        'Content-Type': 'application/zip', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+      return new Response(new Uint8Array(data), { headers: {
+        ...cacheHeaders,
+        'Content-Type': 'application/zip', 'X-Content-Type-Options': 'nosniff',
         'Content-Disposition': 'attachment; filename="' + encodeURIComponent(game.id) + '.zip"',
       } });
     } catch (error) {
@@ -191,8 +423,8 @@ export function gameFileRoutes(
 }
 
 export function webPublicationRoutes(
-  service: GameWebPublishService | MotionWebPublishService, auth: MiddlewareHandler<AuthEnv>,
-  gate?: { approvals: PublishApprovals; origin: string; kind: 'motion' | 'game' },
+  service: GameWebPublishService | MotionWebPublishService | DesignWebPublishService, auth: MiddlewareHandler<AuthEnv>,
+  gate?: { approvals: PublishApprovals; origin: string; kind: 'motion' | 'game' | 'design' },
 ) {
   const router = publicationRouter();
   router.use('/:id', gameRequestContext, auth);
@@ -261,13 +493,14 @@ function escapeInlineJson(value: unknown): string {
 function buildShareTrackingSnippet(params: {
   slug: string;
   workId: string;
-  kind: 'game' | 'motion';
+  kind: 'game' | 'motion' | 'design';
+  workType?: V2WorkType;
   appOrigin: string;
   trackUrl: string;
 }): string {
   const cfg = escapeInlineJson(params);
   // Deterministic script (no server-side random tokens) so frozen share HTML bytes stay stable across requests.
-  return `<script data-od-tracking-v2="1">(function(){try{if(navigator&&(navigator.doNotTrack==="1"||navigator.globalPrivacyControl===true))return;var C=${cfg};var uuid=function(){try{if(crypto&&crypto.randomUUID)return crypto.randomUUID();}catch(_){}return"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,function(ch){var r=Math.random()*16|0;return(ch==="x"?r:(r&3|8)).toString(16);});};var devId=uuid(),visId=uuid(),loadId=uuid(),t0=Date.now(),settled=false;var refKind=function(){var r=document.referrer||"";if(!r)return"direct";var l=r.toLowerCase();if(l.indexOf("open-design.ai")>=0)return"internal";if(l.indexOf("weixin")>=0||l.indexOf("wechat")>=0)return"wechat";if(l.indexOf("twitter.com")>=0||l.indexOf("x.com")>=0||l.indexOf("t.co")>=0)return"x";if(l.indexOf("discord")>=0)return"discord";if(l.indexOf("reddit.com")>=0)return"reddit";if(l.indexOf("google.")>=0||l.indexOf("bing.")>=0||l.indexOf("baidu.")>=0)return"search";return"other";};var qs=new URLSearchParams(location.search||"");var utm={};["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){var v=qs.get(k);if(v)utm[k]=v.slice(0,128);});var locale=(navigator&&navigator.language)?String(navigator.language).slice(0,32):undefined;var tz;try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone;}catch(_){}var utcOff=-new Date().getTimezoneOffset();var send=function(name,props,traceId){var pkt={event_id:uuid(),event_name:name,schema_version:${TRACKING_V2_SCHEMA_VERSION},occurred_at:new Date().toISOString(),emitter:"client",product:"${TRACKING_V2_PRODUCT}",surface:"cloud_web",studio:C.kind,work_type:C.kind,device_id:devId,visit_id:visId,properties:props};if(traceId)pkt.trace_id=traceId;if(locale)pkt.locale=locale;if(tz)pkt.timezone=tz;if(typeof utcOff==="number"&&isFinite(utcOff))pkt.utc_offset_minutes=utcOff;try{fetch(C.trackUrl,{method:"POST",credentials:"omit",keepalive:true,headers:{"content-type":"application/json"},body:JSON.stringify({device_id:devId,events:[pkt]})}).catch(function(){});}catch(_){}};var pv=Object.assign({page:"share",share_id:C.slug,work_id:C.workId,is_owner_view:false,referrer_kind:refKind(),load_ms:typeof performance!=="undefined"?Math.max(0,Math.round(performance.now())):0},utm);send("page_viewed",pv);var finishLoad=function(outcome,code,cat){if(settled)return;settled=true;var p={load_id:loadId,work_id:C.workId,load_scene:"share_page",share_id:C.slug,is_owner_view:false,outcome:outcome,duration_ms:Math.max(0,Date.now()-t0)};if(code)p.failure_code=code;if(cat)p.failure_category=cat;send("work_load_finished",p,loadId);};if(document.readyState==="complete"){finishLoad("success");}else{window.addEventListener("load",function(){finishLoad("success");},{once:true});}window.addEventListener("error",function(){finishLoad("failure","runtime_error","product");},{once:true});window.addEventListener("pagehide",function(){finishLoad("cancelled");},{once:true});document.addEventListener("click",function(ev){var el=ev.target&&ev.target.closest?ev.target.closest("[data-od-share-cta],a[href]"):null;if(!el)return;var href=el.getAttribute("href")||"";var isCta=el.hasAttribute("data-od-share-cta")||href.indexOf(C.appOrigin)===0;if(!isCta)return;try{if(href){var u=new URL(href,C.appOrigin);u.searchParams.set("od_ref_share",C.slug);u.searchParams.set("od_ref_work",C.workId);el.setAttribute("href",u.toString());}}catch(_){}send("element_clicked",{page:"share",area:"share_page",element:"make_one_like_this",share_id:C.slug,work_id:C.workId,hook_id:"share_remix",entry_id:uuid()});},true);}catch(_){}})();</script>`;
+  return `<script data-od-tracking-v2="1">(function(){try{if(navigator&&(navigator.doNotTrack==="1"||navigator.globalPrivacyControl===true))return;var C=${cfg};var uuid=function(){try{if(crypto&&crypto.randomUUID)return crypto.randomUUID();}catch(_){}return"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,function(ch){var r=Math.random()*16|0;return(ch==="x"?r:(r&3|8)).toString(16);});};var devId=uuid(),visId=uuid(),loadId=uuid(),t0=Date.now(),settled=false;var refKind=function(){var r=document.referrer||"";if(!r)return"direct";var l=r.toLowerCase();if(l.indexOf("open-design.ai")>=0)return"internal";if(l.indexOf("weixin")>=0||l.indexOf("wechat")>=0)return"wechat";if(l.indexOf("twitter.com")>=0||l.indexOf("x.com")>=0||l.indexOf("t.co")>=0)return"x";if(l.indexOf("discord")>=0)return"discord";if(l.indexOf("reddit.com")>=0)return"reddit";if(l.indexOf("google.")>=0||l.indexOf("bing.")>=0||l.indexOf("baidu.")>=0)return"search";return"other";};var qs=new URLSearchParams(location.search||"");var utm={};["utm_source","utm_medium","utm_campaign","utm_content","utm_term"].forEach(function(k){var v=qs.get(k);if(v)utm[k]=v.slice(0,128);});var locale=(navigator&&navigator.language)?String(navigator.language).slice(0,32):undefined;var tz;try{tz=Intl.DateTimeFormat().resolvedOptions().timeZone;}catch(_){}var utcOff=-new Date().getTimezoneOffset();var send=function(name,props,traceId){var pkt={event_id:uuid(),event_name:name,schema_version:${TRACKING_V2_SCHEMA_VERSION},occurred_at:new Date().toISOString(),emitter:"client",product:"${TRACKING_V2_PRODUCT}",surface:"cloud_web",studio:C.kind,work_type:C.workType||C.kind,device_id:devId,visit_id:visId,properties:props};if(traceId)pkt.trace_id=traceId;if(locale)pkt.locale=locale;if(tz)pkt.timezone=tz;if(typeof utcOff==="number"&&isFinite(utcOff))pkt.utc_offset_minutes=utcOff;try{fetch(C.trackUrl,{method:"POST",credentials:"omit",keepalive:true,headers:{"content-type":"application/json"},body:JSON.stringify({device_id:devId,events:[pkt]})}).catch(function(){});}catch(_){}};var pv=Object.assign({page:"share",share_id:C.slug,work_id:C.workId,is_owner_view:false,referrer_kind:refKind(),load_ms:typeof performance!=="undefined"?Math.max(0,Math.round(performance.now())):0},utm);send("page_viewed",pv);var finishLoad=function(outcome,code,cat){if(settled)return;settled=true;var p={load_id:loadId,work_id:C.workId,load_scene:"share_page",share_id:C.slug,is_owner_view:false,outcome:outcome,duration_ms:Math.max(0,Date.now()-t0)};if(code)p.failure_code=code;if(cat)p.failure_category=cat;send("work_load_finished",p,loadId);};if(document.readyState==="complete"){finishLoad("success");}else{window.addEventListener("load",function(){finishLoad("success");},{once:true});}window.addEventListener("error",function(){finishLoad("failure","runtime_error","product");},{once:true});window.addEventListener("pagehide",function(){finishLoad("cancelled");},{once:true});document.addEventListener("click",function(ev){var el=ev.target&&ev.target.closest?ev.target.closest("[data-od-share-cta],a[href]"):null;if(!el)return;var href=el.getAttribute("href")||"";var isCta=el.hasAttribute("data-od-share-cta")||href.indexOf(C.appOrigin)===0;if(!isCta)return;try{if(href){var u=new URL(href,C.appOrigin);u.searchParams.set("od_ref_share",C.slug);u.searchParams.set("od_ref_work",C.workId);el.setAttribute("href",u.toString());}}catch(_){}send("element_clicked",{page:"share",area:"share_page",element:"make_one_like_this",share_id:C.slug,work_id:C.workId,hook_id:"share_remix",entry_id:uuid()});},true);}catch(_){}})();</script>`;
 }
 
 function injectShareTrackingIntoHtml(html: Buffer, snippet: string): Buffer {
@@ -338,8 +571,15 @@ async function readBoundedRequestBody(req: Request, maxBytes: number): Promise<U
  * 1. Sandboxed shares send `Origin: null`, which Tracert Collector rejects with `403 ORIGIN_NOT_ALLOWED`.
  *    Relaying server-to-server omits `Origin: null` and cookies cleanly.
  * 2. Keeps requests on the share host (`/t/events`, no `analytics` keyword) to avoid AdBlocker drops.
- * 3. Strictly validates `schema_version === 1`, `spmA === expectedSpmA`, `1..100` batch entries, and `<= 48 KiB`
+ * 3. Strictly validates `schema_version === 1`, `spmA === expectedSpmA`, optional top-level `scope_id`
+ *    (non-empty string, <= 128 chars, no control chars), `1..100` batch entries, and `<= 48 KiB`
  *    so the route cannot be abused as an open proxy.
+ *
+ * Note on `scope_id` trust model:
+ * Just like direct browser ingestion to Tracert Collector v1 (where `spmA: 5` is a public write-only
+ * site ID), `scope_id` is client-asserted and validated for syntax/bounds only — the relay runs on the
+ * hot unauthenticated beacon path before session/DB resolution and intentionally does not perform a
+ * per-beacon publication ownership lookup.
  */
 export function tracertRelayRoutes(options: {
   spmA: number;
@@ -409,6 +649,19 @@ export function tracertRelayRoutes(options: {
         headers: { ...headers, 'Content-Type': 'application/json' },
       });
     }
+    if (record.scope_id !== undefined) {
+      if (
+        typeof record.scope_id !== 'string'
+        || record.scope_id.trim().length === 0
+        || record.scope_id.length > 128
+        || /[\u0000-\u001f\u007f]/.test(record.scope_id)
+      ) {
+        return new Response(JSON.stringify({ code: 'INVALID_SCOPE_ID' }), {
+          status: 400,
+          headers: { ...headers, 'Content-Type': 'application/json' },
+        });
+      }
+    }
     if (record.batch.length === 0 || record.batch.length > MAX_RELAY_BATCH_EVENTS) {
       return new Response(JSON.stringify({ code: 'INVALID_BATCH_SIZE' }), {
         status: 400,
@@ -431,11 +684,18 @@ export function tracertRelayRoutes(options: {
       }
     }
 
+    const forwardPayload: Record<string, unknown> = {
+      schema_version: 1,
+      spmA: record.spmA,
+      ...(typeof record.scope_id === 'string' ? { scope_id: record.scope_id } : {}),
+      batch: record.batch,
+    };
+
     try {
       const upstreamRes = await fetchImpl(upstream, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
+        body: JSON.stringify(forwardPayload),
         signal: AbortSignal.timeout(RELAY_UPSTREAM_TIMEOUT_MS),
       });
       await upstreamRes.body?.cancel().catch(() => undefined);
@@ -463,11 +723,13 @@ export function tracertRelayRoutes(options: {
 
 /** Mounted before session resolution. Shared documents have an opaque origin even on localhost. */
 export function publicPreviewRoutes(
-  kind: 'game' | 'motion',
+  kind: 'game' | 'motion' | 'design',
   service: {
     origin: string;
     readShare(slug: string, name: string): Promise<Buffer>;
-    getShareTrackingMeta?(slug: string): Promise<{ workId: string; ownerId: string } | null>;
+    readShareWithEtag?(slug: string, name: string): Promise<{ data: Buffer; etag?: string }>;
+    resolveShareEntryPath?(slug: string): Promise<string>;
+    getShareTrackingMeta?(slug: string): Promise<{ workId: string; ownerId: string; entryPath?: string; workType?: V2WorkType } | null>;
   },
   appOrigin: string,
   options?: {
@@ -580,7 +842,7 @@ export function publicPreviewRoutes(
         schema_version: TRACKING_V2_SCHEMA_VERSION,
         surface: 'cloud_web',
         studio: kind,
-        work_type: kind,
+        work_type: meta.workType ?? kind,
         properties: rawProps,
       });
     }
@@ -618,24 +880,73 @@ export function publicPreviewRoutes(
     );
   });
 
+  router.get('/:slug', async c => {
+    const slug = c.req.param('slug');
+    let entryPath = 'index.html';
+    try {
+      if (typeof service.resolveShareEntryPath === 'function') {
+        entryPath = await service.resolveShareEntryPath(slug);
+      }
+      await service.readShare(slug, entryPath);
+    } catch (error) {
+      if (
+        error instanceof CloudError
+        && error.code === 'NOT_FOUND'
+        && wantsUnavailableShareHtml(c.req.header('accept'), c.req.header('sec-fetch-dest'))
+      ) {
+        return unavailableShareResponse(kind, c.req.header('accept-language'));
+      }
+      throw error;
+    }
+    const encodedEntry = entryPath.split('/').map(encodeURIComponent).join('/');
+    return c.redirect(`/share/${kind}/${encodeURIComponent(slug)}/${encodedEntry}`, 302);
+  });
+
   router.get('/:slug/*', async c => {
     const slug = c.req.param('slug');
     const prefix = '/share/' + kind + '/' + slug + '/';
     let relative: string;
     try { relative = decodeURIComponent(new URL(c.req.url).pathname.slice(prefix.length)); }
     catch { throw new CloudError('INVALID_PATH', 'Invalid game asset path.'); }
-    if (kind === 'motion' && relative && relative.split('/').some(part =>
-      !part || part.startsWith('.') || /[\\:\x00-\x1f]/.test(part),
-    )) throw new CloudError('INVALID_PATH', 'Invalid Motion preview path.');
-    const name = kind === 'motion' ? relative || 'index.html' : normalizeGamePlayAssetPath(relative);
-    let data = await service.readShare(slug, name);
+    const snapshotKind = kind === 'motion' || kind === 'design';
+    if (snapshotKind && relative && relative.split('/').some(part =>
+      !part || part === '.' || part === '..' || part.startsWith('.') || /[\\:\x00-\x1f]/.test(part),
+    )) throw new CloudError('INVALID_PATH', `Invalid ${kind === 'design' ? 'Design' : 'Motion'} preview path.`);
+    const name = snapshotKind ? relative || 'index.html' : normalizeGamePlayAssetPath(relative);
+    let data: Buffer;
+    let precomputedEtag: string | undefined;
+    try {
+      if (typeof service.readShareWithEtag === 'function') {
+        const result = await service.readShareWithEtag(slug, name);
+        data = result.data;
+        precomputedEtag = result.etag;
+      } else {
+        data = await service.readShare(slug, name);
+      }
+    } catch (error) {
+      if (
+        (name === 'index.html' || (kind === 'design' && /\.html?$/i.test(name)))
+        && error instanceof CloudError
+        && error.code === 'NOT_FOUND'
+        && wantsUnavailableShareHtml(c.req.header('accept'), c.req.header('sec-fetch-dest'))
+      ) {
+        return unavailableShareResponse(kind, c.req.header('accept-language'));
+      }
+      throw error;
+    }
     const assets = service.origin + prefix;
-    if (name === 'index.html' && options?.cloudTracking?.isEnabled() && typeof service.getShareTrackingMeta === 'function') {
-      let meta: { workId: string; ownerId: string } | null = null;
+    let trackingDegraded = false;
+    const eligibleForTracking =
+      (kind === 'design' ? /\.html?$/i.test(name) : name === 'index.html')
+      && options?.cloudTracking?.isEnabled()
+      && typeof service.getShareTrackingMeta === 'function';
+    if (eligibleForTracking) {
+      type TrackingMeta = { workId: string; ownerId: string; entryPath?: string; workType?: V2WorkType };
+      let meta: TrackingMeta | null = null;
       try {
-        meta = await new Promise<{ workId: string; ownerId: string } | null>((resolve) => {
+        meta = await new Promise<TrackingMeta | null>((resolve) => {
           let settled = false;
-          const finish = (value: { workId: string; ownerId: string } | null) => {
+          const finish = (value: TrackingMeta | null) => {
             if (settled) return;
             settled = true;
             clearTimeout(timer);
@@ -652,32 +963,67 @@ export function publicPreviewRoutes(
         meta = null;
       }
       if (meta) {
-        data = injectShareTrackingIntoHtml(
-          data,
-          buildShareTrackingSnippet({
-            slug,
-            workId: meta.workId,
-            kind,
-            appOrigin,
-            trackUrl: `${assets}__od_track`,
-          }),
-        );
+        if (name === (meta.entryPath ?? 'index.html')) {
+          data = injectShareTrackingIntoHtml(
+            data,
+            buildShareTrackingSnippet({
+              slug,
+              workId: meta.workId,
+              kind,
+              ...(meta.workType ? { workType: meta.workType } : {}),
+              appOrigin,
+              trackUrl: `${assets}__od_track`,
+            }),
+          );
+          precomputedEtag = undefined;
+        }
+      } else {
+        trackingDegraded = true;
       }
     }
     const scopedScripts = kind === 'motion' ? assets : assets + ' ' + GAME_CDN_ORIGINS;
     const analyticsConnect = kind === 'game' && analyticsEndpoint ? ` ${analyticsEndpoint}` : '';
-    const csp = [
-      kind === 'motion' ? 'sandbox allow-scripts' : 'sandbox allow-scripts allow-pointer-lock', "default-src 'none'",
-      `script-src 'unsafe-inline' 'unsafe-eval' ${scopedScripts}`,
-      `style-src 'unsafe-inline' ${assets}`, `img-src data: blob: ${assets}`, `media-src blob: data: ${assets}`,
-      `font-src data: ${assets}`, `connect-src blob: data: ${scopedScripts}${analyticsConnect}`,
-      ...(kind === 'motion' ? ['frame-src about: blob:', `worker-src blob: ${assets}`] : []),
-      "base-uri 'none'", "form-action 'none'", `frame-ancestors 'self' ${appOrigin}`,
-    ].join('; ');
+    const csp = kind === 'design'
+      ? [
+          'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads',
+          "default-src 'none'",
+          `script-src 'unsafe-inline' 'unsafe-eval' blob: data: https: ${assets}`,
+          `style-src 'unsafe-inline' blob: data: https: ${assets}`,
+          `img-src data: blob: https: ${assets}`,
+          `media-src blob: data: https: ${assets}`,
+          `font-src data: blob: https: ${assets}`,
+          `connect-src blob: data: https: ${assets}`,
+          'frame-src about: blob: data:',
+          `worker-src blob: ${assets}`,
+          "base-uri 'none'",
+          `frame-ancestors 'self' ${appOrigin}`,
+        ].join('; ')
+      : [
+          kind === 'motion' ? 'sandbox allow-scripts' : 'sandbox allow-scripts allow-pointer-lock', "default-src 'none'",
+          `script-src 'unsafe-inline' 'unsafe-eval' ${scopedScripts}`,
+          `style-src 'unsafe-inline' ${assets}`, `img-src data: blob: ${assets}`, `media-src blob: data: ${assets}`,
+          `font-src data: ${assets}`, `connect-src blob: data: ${scopedScripts}${analyticsConnect}`,
+          ...(kind === 'motion' ? ['frame-src about: blob:', `worker-src blob: ${assets}`] : []),
+          "base-uri 'none'", "form-action 'none'", `frame-ancestors 'self' ${appOrigin}`,
+        ].join('; ');
+    const cacheableGameShare = kind === 'game' && !trackingDegraded;
+    const cacheHeaders = cacheableGameShare ? GAME_SHARE_CACHE_HEADERS : SHARE_NO_STORE_HEADERS;
+    const etag = cacheableGameShare ? (precomputedEtag ?? fileContentVersion(data)) : null;
+    const baseHeaders: Record<string, string> = {
+      'Content-Security-Policy': csp,
+      ...cacheHeaders,
+      ...(etag ? { ETag: etag } : {}),
+      'Access-Control-Allow-Origin': '*',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+      'Origin-Agent-Cluster': '?1',
+    };
+    if (etag && ifNoneMatchMatches(c.req.header('if-none-match'), etag)) {
+      return new Response(null, { status: 304, headers: baseHeaders });
+    }
     return new Response(new Uint8Array(data), { headers: {
-      'Content-Type': kind === 'motion' ? getMimeType(name) : gameMimeForPath(name), 'Content-Security-Policy': csp, ...SHARE_NO_STORE_HEADERS,
-      'Access-Control-Allow-Origin': '*', 'X-Content-Type-Options': 'nosniff',
-      'Referrer-Policy': 'no-referrer', 'Origin-Agent-Cluster': '?1',
+      'Content-Type': snapshotKind ? getMimeType(name) : gameMimeForPath(name),
+      ...baseHeaders,
     } });
   });
   router.all('*', c => c.notFound());

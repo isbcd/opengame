@@ -17,7 +17,6 @@ vi.mock('./entitlementAttribution', async importOriginal => {
 import { Magi2LaunchModal } from './Magi2LaunchModal';
 import { isMagi2ModalRouteSuppressed } from './magi2LaunchModalSuppression';
 import { trackMotion } from './tracking';
-import { isWorkspacePageOpen } from '../router/routeRegistry';
 import { readWorkspacePage } from './workspacePageRouting';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -41,7 +40,7 @@ function renderAt(pathname: string, search = '') {
   act(() => {
     root.render(
       <I18nProvider initialLocale="zh-CN">
-        <Magi2LaunchModal trackingPage="creative_studio" suppressed={isMagi2ModalRouteSuppressed(page, !isWorkspacePageOpen(page, false))} />
+        <Magi2LaunchModal trackingPage="creative_studio" suppressed={isMagi2ModalRouteSuppressed(page)} />
       </I18nProvider>,
     );
   });
@@ -50,7 +49,7 @@ function renderAt(pathname: string, search = '') {
 
 beforeEach(() => {
   vi.useFakeTimers();
-  vi.setSystemTime(new Date('2026-11-27T12:00:00+08:00'));
+  vi.setSystemTime(new Date('2026-12-15T12:00:00+08:00'));
   vi.mocked(trackMotion).mockClear();
   clearCookies();
   window.sessionStorage.clear();
@@ -70,10 +69,9 @@ afterEach(() => {
 });
 
 describe('isMagi2ModalRouteSuppressed', () => {
-  // Mirrors WorkspaceFrame: the editor route is the one with no workspace page open, library overlay or not.
   const suppressedAt = (pathname: string, search = '') => {
     const page = readWorkspacePage(search, '', pathname);
-    return isMagi2ModalRouteSuppressed(page, !isWorkspacePageOpen(page, false));
+    return isMagi2ModalRouteSuppressed(page);
   };
 
   it('suppresses every Settings surface', () => {
@@ -94,50 +92,45 @@ describe('isMagi2ModalRouteSuppressed', () => {
     expect(suppressedAt('/', '?page=design&designProject=project-1')).toBe(true);
   });
 
-  it('allows home, Explore and landing pages', () => {
+  it('allows Create home only, excluding Explore, studio modes and overlays', () => {
     expect(suppressedAt('/')).toBe(false);
+    expect(suppressedAt('/agent')).toBe(false);
     expect(suppressedAt('/', '?page=agent')).toBe(false);
-    expect(suppressedAt('/', '?page=explore')).toBe(false);
-    expect(suppressedAt('/', '?page=game')).toBe(false);
+    expect(suppressedAt('/explore')).toBe(true);
+    expect(suppressedAt('/', '?page=explore')).toBe(true);
+    expect(suppressedAt('/', '?page=game')).toBe(true);
+    expect(suppressedAt('/agent', '?mode=motion')).toBe(true);
+    expect(suppressedAt('/agent', '?mode=design')).toBe(true);
+    expect(suppressedAt('/agent', '?templates=1')).toBe(true);
+    expect(suppressedAt('/agent', '?template=some-template')).toBe(true);
   });
 });
 
-describe('Magi2LaunchModal on a first visit that lands on Settings', () => {
-  it('does not open on /settings/providers and does not spend the first-visit exposure', () => {
+describe('Magi2LaunchModal route suppression lifecycle', () => {
+  it('stays closed on /settings/providers without writing cookies, then opens on home and suppresses after close', () => {
     renderAt('/settings/providers');
-
     expect(modal()).toBeNull();
     expect(seenCookie()).toBe(false);
     expect(window.sessionStorage.getItem(MAGI2_MODAL_DISMISSED_STORAGE_NAME)).toBeNull();
     expect(vi.mocked(trackMotion)).not.toHaveBeenCalledWith('surface_view', expect.anything());
-  });
 
-  it('opens once after the user leaves Settings for home', () => {
-    renderAt('/settings/providers');
+    renderAt('/explore');
     expect(modal()).toBeNull();
+    expect(seenCookie()).toBe(false);
 
-    renderAt('/');
-    expect(modal()).toBeTruthy();
+    renderAt('/agent');
+    expect(modal()).not.toBeNull();
+    expect(vi.mocked(trackMotion)).toHaveBeenCalledWith(
+      'surface_view',
+      expect.objectContaining({ area: 'campaign_modal', element: 'modal', hook_id: 'yearend_modal' }),
+    );
+    const cta = document.querySelector<HTMLAnchorElement>('[data-testid="magi2-launch-modal-cta"]')!;
+    expect(new URL(cta.href).searchParams.get('od_placement_id')).toBe('gui__studio__super_agent__all');
+    const closeBtn = document.querySelector<HTMLButtonElement>('[data-testid="magi2-launch-modal-close"]')!;
+    act(() => closeBtn.click());
     expect(seenCookie()).toBe(true);
-    expect(vi.mocked(trackMotion).mock.calls.filter(([event]) => event === 'surface_view')).toHaveLength(1);
-  });
-
-  it('stays closed after it was dismissed, on home and after a reload', () => {
-    renderAt('/settings/providers');
-    renderAt('/');
-    const close = document.querySelector<HTMLButtonElement>('[data-testid="magi2-launch-modal-close"]')!;
-    act(() => close.click());
-    act(() => vi.advanceTimersByTime(320));
-    expect(modal()).toBeNull();
-
-    renderAt('/settings/providers');
-    renderAt('/');
-    expect(modal()).toBeNull();
-
-    // A fresh mount (page reload) reads the fatigue marker and stays closed.
-    act(() => root.unmount());
-    root = createRoot(host);
-    renderAt('/');
+    renderAt('/explore');
+    renderAt('/agent');
     expect(modal()).toBeNull();
   });
 });

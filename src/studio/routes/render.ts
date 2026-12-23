@@ -30,6 +30,7 @@ import {
   getMimeType,
 } from '../etag.ts';
 import { assertValidUuid, loadProjectOrThrow } from '../../services/project-files-service.ts';
+import { loadExportArchives, type ExportArchiveStatus } from '../../services/export-archive.ts';
 
 type RenderFormat = 'mp4' | 'mov' | 'webm' | 'gif';
 
@@ -75,8 +76,8 @@ function resolveRenderWorkerActive(
 ): boolean | undefined {
   if (isTerminalState(row.state)) return false;
   // Queued exports have not been claimed by a specific worker yet; keep them in
-  // their pending/waiting state instead of downgrading to `unknown` while the
-  // active-export slot is still held.
+  // their pending/waiting state instead of downgrading to `unknown` while they
+  // wait for a render worker.
   if (row.state === 'queued') return undefined;
   if (aliveWorkers === null) return undefined;
   if (row.workerId) {
@@ -108,7 +109,9 @@ function readResultFilename(
 function formatRenderAttempt(
   row: typeof jobs.$inferSelect,
   aliveWorkers: readonly RenderWorkerHealth[] | null = null,
+  archives?: ReadonlyMap<string, ExportArchiveStatus>,
 ): Record<string, unknown> {
+  const archive = archives?.get(row.id);
   const input = (row.inputPayload ?? {}) as Record<string, unknown>;
   const result = (row.resultJson ?? {}) as Record<string, unknown>;
   const filename = readResultFilename(result, input, row.id);
@@ -141,6 +144,8 @@ function formatRenderAttempt(
     ...(input.settings ? { settings: input.settings } : {}),
     ...(sizeBytes !== undefined ? { bytes: sizeBytes, sizeBytes } : {}),
     ...(typeof result.sha256 === 'string' ? { sha256: result.sha256 } : {}),
+    // Completed cloud exports always carry `archive`; null means the video was never saved to the library.
+    ...(row.state === 'completed' && archives ? { archive: archive ?? null } : {}),
   };
 }
 
@@ -218,8 +223,8 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
       });
     }
 
-    // Idempotent replay when caller retries the same requestId.
-    if (requestId) {
+    // A retry of the same requestId answers with the original task instead of creating another.
+    const replayExisting = async (key: string) => {
       const existing = await deps.db
         .select()
         .from(jobs)
@@ -227,23 +232,26 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
           and(
             eq(jobs.workspaceId, auth.workspaceId),
             eq(jobs.kind, 'export_render'),
-            eq(jobs.idempotencyKey, requestId),
+            eq(jobs.idempotencyKey, key),
           ),
         );
-      if (existing[0]) {
-        const aliveWorkers =
-          existing[0].state === 'running' || existing[0].state === 'cancelling'
-            ? await readAliveRenderWorkers(deps)
-            : null;
-        const formatted = formatRenderAttempt(existing[0], aliveWorkers);
-        return c.json({
-          ...formatted,
-          replayed: true,
-        });
-      }
+      if (!existing[0]) return null;
+      const aliveWorkers =
+        existing[0].state === 'running' || existing[0].state === 'cancelling'
+          ? await readAliveRenderWorkers(deps)
+          : null;
+      return c.json({
+        ...formatRenderAttempt(existing[0], aliveWorkers),
+        replayed: true,
+      });
+    };
+    if (requestId) {
+      const replayed = await replayExisting(requestId);
+      if (replayed) return replayed;
     }
 
-    // Enforce single active export per project (also backed by DB unique partial index uq_jobs_active_export_per_project).
+    // Each explicit export is its own task, so active exports never refuse a new one (OPEND-6731).
+    // Submission still reconciles this project's exports whose render worker is gone.
     const activeRows = await deps.db
       .select()
       .from(jobs)
@@ -258,16 +266,12 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
     if (activeRows.length > 0) {
       const aliveWorkers = await readAliveRenderWorkers(deps);
       const nowMs = Date.now();
-      const remainingActive: Array<typeof jobs.$inferSelect> = [];
       for (const activeRow of activeRows) {
         const orphanedWorker =
           (activeRow.state === 'running' || activeRow.state === 'cancelling') &&
           resolveRenderWorkerActive(activeRow, aliveWorkers) === false &&
           nowMs - activeRow.updatedAt.getTime() >= STALE_ORPHAN_RENDER_MS;
-        if (!orphanedWorker) {
-          remainingActive.push(activeRow);
-          continue;
-        }
+        if (!orphanedWorker) continue;
         const terminalAt = new Date();
         const nextTerminalState: JobState = activeRow.state === 'cancelling' ? 'cancelled' : 'failed';
         const errorCode = nextTerminalState === 'failed' ? 'EXPORT_WORKER_LOST' : undefined;
@@ -315,17 +319,6 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
             } satisfies JobProgressEvent)
             .catch(() => {});
         }
-      }
-      if (remainingActive.length > 0) {
-        return c.json(
-          {
-            code: 'EXPORT_BUSY',
-            applied: false,
-            error: 'An export is already in progress. Check the original task.',
-            activeJobId: remainingActive[0].id,
-          },
-          409,
-        );
       }
     }
 
@@ -415,19 +408,13 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
         }),
       );
     } catch (error) {
-      // Handle unique partial index race (`23505` on uq_jobs_active_export_per_project),
-      // whether thrown directly by `pg` or wrapped as `error.cause` by Drizzle.
+      // A concurrent retry of the same requestId lost the insert race (`23505` on
+      // uq_jobs_workspace_idempotency), whether thrown by `pg` or wrapped as `error.cause` by Drizzle.
       const errObj = error as { code?: string; cause?: { code?: string } } | null;
       const pgCode = errObj?.code ?? errObj?.cause?.code;
-      if (pgCode === '23505') {
-        return c.json(
-          {
-            code: 'EXPORT_BUSY',
-            applied: false,
-            error: 'An export is already in progress. Check the original task.',
-          },
-          409,
-        );
+      if (pgCode === '23505' && requestId) {
+        const replayed = await replayExisting(requestId);
+        if (replayed) return replayed;
       }
       throw error;
     }
@@ -541,7 +528,12 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
       ? await readAliveRenderWorkers(deps)
       : null;
 
-    return c.json({ renders: rows.map((row) => formatRenderAttempt(row, aliveWorkers)) });
+    const archives = await loadExportArchives(
+      deps.db,
+      auth.workspaceId,
+      rows.filter((row) => row.state === 'completed').map((row) => row.id),
+    );
+    return c.json({ renders: rows.map((row) => formatRenderAttempt(row, aliveWorkers, archives)) });
   });
 
   // GET /api/render/:jobId/progress — SSE progress stream backed by PG replay + Redis `om:job:{jobId}`.
@@ -569,10 +561,15 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
         : null;
     const initialWorkerActive = resolveRenderWorkerActive(job, aliveWorkers);
 
+    const initialArchives =
+      job.state === 'completed'
+        ? await loadExportArchives(deps.db, auth.workspaceId, [job.id])
+        : undefined;
+
     return streamSSE(c, async (stream) => {
       await stream.writeSSE({
         event: 'progress',
-        data: JSON.stringify(formatRenderAttempt(job, aliveWorkers)),
+        data: JSON.stringify(formatRenderAttempt(job, aliveWorkers, initialArchives)),
       });
 
       if (isTerminalState(job.state) || !deps.eventBus || initialWorkerActive === false) {
@@ -622,6 +619,7 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
           ...(sizeBytes !== undefined ? { bytes: sizeBytes, sizeBytes } : {}),
           ...(durationMs !== undefined ? { durationMs } : {}),
           ...(typeof result.sha256 === 'string' ? { sha256: result.sha256 } : {}),
+          ...(evt.state === 'completed' && 'archive' in result ? { archive: result.archive ?? null } : {}),
         };
         const writePromise = stream.writeSSE({ event: 'progress', data: JSON.stringify(mapped) }).catch(() => {});
         if (evt.state && isTerminalState(evt.state)) {
@@ -659,9 +657,13 @@ export function createStudioRenderRoutes(deps: DisklessStudioDeps): Hono<{ Varia
           return true;
         }
         if (isTerminalState(latestJob.state)) {
+          const latestArchives =
+            latestJob.state === 'completed'
+              ? await loadExportArchives(deps.db, auth.workspaceId, [latestJob.id])
+              : undefined;
           await stream.writeSSE({
             event: 'progress',
-            data: JSON.stringify(formatRenderAttempt(latestJob, null)),
+            data: JSON.stringify(formatRenderAttempt(latestJob, null, latestArchives)),
           });
           finishStream();
           return true;

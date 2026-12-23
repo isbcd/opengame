@@ -5,7 +5,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
-import { activeAccountOffer, buildSubscriptionUrl, MULTIMODAL_CAPABILITIES } from './accountOffer';
+import { activeAccountOffer, buildModelSubscriptionUrl, MULTIMODAL_CAPABILITIES } from './accountOffer';
 import { gatewayRequest, type CloudApiError } from './gatewayClient';
 import * as tracking from './pageTracking';
 import { notifyProvidersChanged, useProviderDirectory, type CloudProviderDirectory } from './useProviderDirectory';
@@ -17,6 +17,7 @@ import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
+import { publicUrl } from '../utils/publicBase';
 
 export function CloudModelSettings({
   onClose,
@@ -80,14 +81,14 @@ export function CloudModelSettings({
   }
 
   return (
-    <section className="om-settings-page" aria-label={t('Model gateway')}>
+    <section className="om-settings-page" aria-label={t('Model settings')}>
       {signedOut ? <ModelSettingsSignInGuide openAccount={openAccount} /> : directory.error ? <SettingsError retry={directory.refresh} /> : !data || !provider ? <SettingsLoading /> : (
         <>
           <header className="om-settings-row">
             <div className="om-provider-heading">
               <ProviderAvatar name={provider.label} provider={provider} />
               <div>
-                <h1 className="om-title">{t('OpenDesign Model Gateway')}</h1>
+                <h1 className="om-title">{t('OpenDesign Cloud Models')}</h1>
                 <span className="om-muted">{t('Unified platform media generation · No BYOK API keys required')}</span>
               </div>
             </div>
@@ -107,7 +108,7 @@ export function CloudModelSettings({
           {isMockGateway && (
             <section className="om-card om-card-stack" role="status" data-mock-gateway="true">
               <div className="om-settings-row">
-                <h2 className="om-subtitle">{t('Local Mock Model Gateway')}</h2>
+                <h2 className="om-subtitle">{t('Local Mock Models')}</h2>
                 <span className="om-badge" data-active="true">MODEL_GATEWAY_MODE=mock</span>
               </div>
               <p className="om-muted">
@@ -177,12 +178,12 @@ export function ModelSettingsSignInGuide({ openAccount }: { openAccount?: () => 
       openAccount();
       return;
     }
-    const loginUrl = buildLoginUrl();
+    const loginUrl = buildLoginUrl(undefined, tracking.reportSignInClick('settings_signin', 'provider_list'));
     if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl });
       return;
     }
-    window.location.assign(loginUrl);
+    window.location.assign(publicUrl(loginUrl));
   };
   return (
     <div className="om-empty om-asset-empty" data-guest-auth-guide="true">
@@ -239,12 +240,11 @@ function EmptyModelCatalogCard({
   openAccount?: () => void;
 }) {
   const { t } = useI18n();
+  const cloudWeb = useCloudWebMode();
   const offer = activeAccountOffer();
   const openUpgrade = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.detail === 0 && event.button === 0) {
-      event.currentTarget.href = buildSubscriptionUrl(consoleUrl, 'openmotion_manage_subscription', {
-        persistAuthContext: true,
-      });
+      event.currentTarget.href = buildModelSubscriptionUrl(consoleUrl, cloudWeb, true);
     }
     tracking.reportSettingsClick('provider_detail', 'view_plans');
   };
@@ -273,13 +273,11 @@ function EmptyModelCatalogCard({
         <a
           className="om-button"
           data-primary
-          href={buildSubscriptionUrl(consoleUrl, 'openmotion_manage_subscription')}
+          href={buildModelSubscriptionUrl(consoleUrl, cloudWeb)}
           target="_blank"
           rel="noreferrer"
           onPointerDown={event => {
-            event.currentTarget.href = buildSubscriptionUrl(consoleUrl, 'openmotion_manage_subscription', {
-              persistAuthContext: true,
-            });
+            event.currentTarget.href = buildModelSubscriptionUrl(consoleUrl, cloudWeb, true);
           }}
           onClick={openUpgrade}
           onAuxClick={event => { if (event.button === 1) openUpgrade(event); }}

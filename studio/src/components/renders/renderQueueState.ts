@@ -13,9 +13,44 @@ export function blocksProjectWork(job: Pick<RenderJob, "status" | "workerActive"
   return job.status === "rendering" || job.status === "cancelling";
 }
 
+/**
+ * Whether an active job stops another export from starting. Cloud exports are
+ * independent server tasks that queue on the render workers, so only an in-tab
+ * browser render blocks a new one there; local hosts render one export at a time.
+ */
+export function blocksNewExport(
+  job: Pick<RenderJob, "status" | "workerActive" | "browserLocal">,
+  parallelServerExports: boolean,
+): boolean {
+  return blocksProjectWork(job) && (!parallelServerExports || job.browserLocal === true);
+}
+
 export function readRenderStatus(value: unknown): RenderJob["status"] | undefined {
   return ["rendering", "cancelling", "unknown", "complete", "failed", "cancelled"].includes(String(value))
     ? value as RenderJob["status"] : undefined;
+}
+
+/** The asset library save of a cloud export, as `/api/projects/:id/renders` and `/motion-api/exports` report it. */
+export interface RenderArchive {
+  state: "queued" | "running" | "completed" | "failed";
+  assetId?: string;
+  versionId?: string;
+  errorCode?: string;
+  updatedAt: number;
+}
+
+export function readRenderArchive(value: unknown): RenderArchive | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  const state = record.state;
+  if (state !== "queued" && state !== "running" && state !== "completed" && state !== "failed") return undefined;
+  return {
+    state,
+    ...(typeof record.assetId === "string" ? { assetId: record.assetId } : {}),
+    ...(typeof record.versionId === "string" ? { versionId: record.versionId } : {}),
+    ...(typeof record.errorCode === "string" ? { errorCode: record.errorCode } : {}),
+    updatedAt: typeof record.updatedAt === "number" ? record.updatedAt : Date.now(),
+  };
 }
 
 export function serverRenderJobs(value: unknown): RenderJob[] {
@@ -39,6 +74,8 @@ export function serverRenderJobs(value: unknown): RenderJob[] {
       lastCheckedAt: typeof record.lastCheckedAt === "number" ? record.lastCheckedAt : undefined,
       fileAvailable: typeof record.fileAvailable === "boolean" ? record.fileAvailable : undefined,
       settings: record.settings && typeof record.settings === "object" ? record.settings : undefined,
+      // `archive: null` from the server means checked and never saved; an absent key means not reported.
+      ...(record.archive === null ? { archive: null } : readRenderArchive(record.archive) ? { archive: readRenderArchive(record.archive) } : {}),
     }];
   });
 }
@@ -55,4 +92,14 @@ export function mergeRenderJobs(previous: RenderJob[], incoming: RenderJob[]): R
     return { ...old, ...job };
   });
   return [...remaining, ...merged];
+}
+
+export function mergeRenderHistory(previous: RenderJob[], incoming: RenderJob[], silent: boolean): RenderJob[] {
+  // Archive polling may discover a result, but must not restart a paused progress subscription.
+  const paused = new Set(previous.filter(job => job.progressPaused).map(job => job.id));
+  if (!paused.size) return mergeRenderJobs(previous, incoming);
+  const refreshed = incoming
+    .filter(job => !silent || !paused.has(job.id) || !isPendingRender(job))
+    .map(job => paused.has(job.id) ? { ...job, progressPaused: false, requestNotFound: false } : job);
+  return mergeRenderJobs(previous, refreshed);
 }

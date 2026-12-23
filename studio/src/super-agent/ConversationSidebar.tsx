@@ -1,13 +1,14 @@
+import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { describeExternalMcpOrigin } from '../../../shared/external-mcp-origin';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
-import {
-  superAgentIntentMeta,
-  type SuperAgentChatSummary,
-  type SuperAgentExternalTaskSummary,
+import { superAgentIntentMeta } from '../../../shared/super-agent-shell';
+import type {
+  SuperAgentChatSummary,
+  SuperAgentExternalTaskSummary,
 } from '../../../shared/super-agent';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -15,6 +16,8 @@ import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { ExternalMcpBadge } from './ExternalMcpBadge';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { sanitizeV2EntityId } from '../../../tracking/v2/contract';
 
 export const TASK_STATUS_LABELS = {
   running: 'Working…',
@@ -163,6 +166,7 @@ export function ConversationSidebar({
   onOpenAgentSettings: () => void;
 }) {
   const { t } = useI18n();
+  const portalContainer = useStudioPortalContainer();
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -325,7 +329,17 @@ export function ConversationSidebar({
             aria-current={isActive ? 'page' : undefined}
             onPointerEnter={() => onPrefetch?.(item.id)}
             onFocus={() => onPrefetch?.(item.id)}
-            onClick={() => onSelect(item.id)}
+            onClick={() => {
+              const workId = sanitizeV2EntityId(item.id);
+              trackV2ElementClicked({
+                page: 'chat',
+                area: 'sidebar',
+                element: 'nav_item',
+                ...(workId ? { work_id: workId } : {}),
+                option_value: 'select_chat',
+              }, { studio: 'super_agent' });
+              onSelect(item.id);
+            }}
           >
             <ConversationRowContent item={item} resultRead={taskResultRead(item)} />
           </Button>
@@ -384,7 +398,10 @@ export function ConversationSidebar({
             type="button"
             className="om-sa-sidebar-brand"
             aria-label={`${t('Super Agent')} · ${t('Back to home')}`}
-            onClick={onCreate}
+            onClick={() => {
+              trackV2ElementClicked({ page: 'chat', area: 'sidebar', element: 'create', option_value: 'brand_home' }, { studio: 'super_agent' });
+              onCreate();
+            }}
           >
             <span className="om-creation-icon om-sa-brand-badge" data-tone="agent" aria-hidden="true">
               <RemixIcon name="sparkling-fill" size={14} />
@@ -422,7 +439,10 @@ export function ConversationSidebar({
           variant="plain"
           type="button"
           className="om-sa-new-chat-btn"
-          onClick={onCreate}
+          onClick={() => {
+            trackV2ElementClicked({ page: 'chat', area: 'sidebar', element: 'create', option_value: 'new_task' }, { studio: 'super_agent' });
+            onCreate();
+          }}
         >
           <span className="om-sa-chat-icon-wrap" aria-hidden="true">
             <RemixIcon name="edit-line" size={14} />
@@ -456,7 +476,7 @@ export function ConversationSidebar({
             </div>
           ) : !conversations.length && !externalTasks.length ? (
             <p className="om-sa-chat-empty">
-              {t('Start a new conversation to create sites, games, films, or media.')}
+              {t('Your creative tasks will appear here.')}
             </p>
           ) : (
             recentEntries.map(entry => (entry.kind === 'chat' ? renderRow(entry.chat) : renderExternalRow(entry.task)))
@@ -465,7 +485,7 @@ export function ConversationSidebar({
       </div>
 
       <Dialog.Root open={searchOpen} onOpenChange={setSearchOpen}>
-        <Dialog.Portal>
+        <Dialog.Portal container={portalContainer}>
           <Dialog.Backdrop className="om-sa-dialog-backdrop" />
           <Dialog.Popup
             data-feedback-modal

@@ -6,16 +6,21 @@ import { MotionEditorFrame, MotionStudioHost } from './MotionStudioHost';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 import { translate } from '../i18n/I18n';
+import { observeStudioSavedAt } from '../utils/studioSaveState';
 import englishReadme from '../../../README.md?raw';
 import chineseReadme from '../../../README.zh-CN.md?raw';
 import discordLogo from './community-discord.svg';
-import { OPENGAME_GITHUB_REPOSITORY } from './githubRepository';
+import feishuLogo from '../../../packages/design-system/brand/community-feishu.svg';
+import { OPENDESIGN_GITHUB_REPOSITORY } from './githubRepository';
 import { StudioHeader } from '../components/StudioHeader';
 import { useMotionHistoryOperation } from './MotionHistoryState';
 import { trackMotion } from './tracking';
 import { AssetImportMenu } from './AssetLibraryImport';
 import { readFileSync } from 'node:fs';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
+import { WorkspaceFrame } from './WorkspaceFrame';
+import { recordBrowserDiagnostic } from './diagnostics';
+import type { ActiveAgentTurn } from './useWorkspace';
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(async () => ({ assets: [], total: 0, nextOffset: null })) }));
 vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }) }));
@@ -34,12 +39,14 @@ beforeAll(() => Promise.all([preloadAllWorkspacePages(), import('./HomeTopNav')]
 
 const state = vi.hoisted(() => ({
   connectionError: '',
+  workspaceError: '',
+  clearWorkspaceError: vi.fn(),
   workspaceBusy: false,
   renderQueue: { isRendering: false, ffmpegMissing: false, jobs: [] as unknown[] },
   writeBlockedReason: null as string | null,
   open: vi.fn(), export: vi.fn(), setTab: vi.fn(), setCollapsed: vi.fn(),
   undo: vi.fn(), redo: vi.fn(), create: vi.fn(), home: vi.fn(), rename: vi.fn(),
-  showToast: vi.fn(), status: { projectId: 'demo', historyRestoreError: null as { requestId: string; message: string } | null },
+  showToast: vi.fn(), status: { projectId: 'demo', activeAgentTurn: null as ActiveAgentTurn | null, historyRestoreError: null as { requestId: string; message: string } | null },
 }));
 vi.mock('./githubRepository', async importOriginal => ({ ...await importOriginal<typeof import('./githubRepository')>(), readRepositoryStars: vi.fn(async () => 9796) }));
 vi.mock('../contexts/StudioContext', () => ({ useStudioShellContext: () => ({
@@ -58,7 +65,7 @@ vi.mock('../utils/studioTelemetry', () => ({ trackStudioEvent: vi.fn() }));
 vi.mock('./MotionHistoryPanel', () => ({ MotionHistoryPanel: () => <div>History versions</div> }));
 vi.mock('./useWorkspace', () => ({ useWorkspace: () => ({
   status: state.status, projects: [{ id: 'demo', title: 'Demo' }, { id: 'second', title: 'Second' }],
-  busy: state.workspaceBusy, connectionError: state.connectionError, error: state.connectionError, errorSource: 'connection', clearError: vi.fn(), open: state.open, openSession: state.open, startSession: state.create, create: state.create, home: state.home, rename: state.rename,
+  busy: state.workspaceBusy, connectionError: state.connectionError, error: state.workspaceError || state.connectionError, errorSource: state.workspaceError ? 'operation' : 'connection', clearError: state.clearWorkspaceError, open: state.open, openSession: state.open, startSession: state.create, create: state.create, home: state.home, rename: state.rename,
 }) }));
 vi.mock('./ConnectionDialog', () => ({ ConnectionDialog: ({ open, section, busy, onOpen }: { open: boolean; section: string; busy: boolean; onOpen: (id: string) => void }) =>
   open ? <div role="dialog" aria-label="MCP connections" data-section={section}>
@@ -79,11 +86,12 @@ beforeEach(() => {
   // These shell assertions use Chinese labels independently of the browser's preferred language.
   localStorage.setItem('motion.studio.locale', 'zh-CN');
   state.connectionError = '';
+  state.workspaceError = '';
   state.workspaceBusy = false;
   state.renderQueue.isRendering = false;
   state.renderQueue.jobs = [];
   state.writeBlockedReason = null;
-  state.status = { projectId: 'demo', historyRestoreError: null };
+  state.status = { projectId: 'demo', activeAgentTurn: null, historyRestoreError: null };
   setCachedCloudDisklessMode(null);
   document.head.querySelectorAll('meta[name="openmotion-runtime"]').forEach(el => el.remove());
   container = document.createElement('div');
@@ -131,7 +139,7 @@ const button = (text: string) => [...container.querySelectorAll('button')].find(
 
 it('shows a restore failure once in its own project through the shared toast', () => {
   const message = 'VERSION_NOT_RESTORABLE: Historical files are missing, unreadable or corrupt: assets/music.wav';
-  state.status = { projectId: 'second', historyRestoreError: { requestId: 'failed-restore', message } };
+  state.status = { ...state.status, projectId: 'second', historyRestoreError: { requestId: 'failed-restore', message } };
   render();
   expect(state.showToast).not.toHaveBeenCalled();
   state.status = { ...state.status, projectId: 'demo' };
@@ -143,6 +151,14 @@ it('shows a restore failure once in its own project through the shared toast', (
   state.status = { projectId: 'demo', historyRestoreError: { requestId: 'failed-restore', message } };
   render();
   expect(state.showToast).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the last save time out of the visible header while announcing it to screen readers', () => {
+  render();
+  const status = container.querySelector('.motion-header-leading [role="status"]')!;
+  act(() => observeStudioSavedAt('demo', new Date(2026, 11, 14, 22, 12, 55).getTime()));
+  expect(status.textContent).toBe('自动保存');
+  expect(status.getAttribute('aria-label')).toContain('22:12:55');
 });
 
 it('keeps project switching, templates, history actions and native export in the MVP', async () => {
@@ -161,7 +177,7 @@ it('keeps project switching, templates, history actions and native export in the
   expect(header.querySelector('[aria-label="模板库"]')).toBeNull();
   expect(container.querySelector('.om-app-rail [aria-label="模板库"]')).toBeNull();
   expect(header.querySelector('.motion-header-project input')).not.toBeNull();
-  expect(header.querySelector('.motion-header-leading [role="status"]')?.textContent).toBe('自动保存已开启');
+  expect(header.querySelector('.motion-header-leading [role="status"]')?.textContent).toBe('自动保存');
   expect(container.querySelector('.motion-workspace-topbar')).toBeNull();
   for (const text of ['预览', '布局', '历史', '连接 Agent', '新建会话', '首页']) expect(button(text)).toBeUndefined();
   expect(container.querySelector('.motion-save-state')).toBeNull();
@@ -189,8 +205,10 @@ it('keeps project switching, templates, history actions and native export in the
   expect(state.open).toHaveBeenCalledWith('projects', 'second');
   expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ page_name: 'studio', area: 'workspace', element: 'open_project' }));
   await act(async () => container.querySelector<HTMLButtonElement>(`[aria-label="${translate('zh-CN', 'Open sidebar')}"]`)!.click());
+  expect(document.querySelector('.om-app-brand')?.getAttribute('aria-label')).toBe('OpenDesign (Beta)');
   expect(document.querySelector('.om-app-brand [role=img]')?.getAttribute('aria-label')).toBe('OpenDesign');
   expect(document.querySelector('.om-app-brand .motion-brand-lockup--responsive')).not.toBeNull();
+  expect(document.querySelector('.om-app-brand .om-beta-badge')?.textContent).toBe('Beta');
   await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.om-app-sidebar button')].find(el => el.textContent?.trim() === translate('zh-CN', 'Explore'))!.click());
   await act(async () => button('Browse templates').click());
   expect(container.querySelectorAll('[role="dialog"]')).toHaveLength(1);
@@ -287,37 +305,25 @@ it('shows the workspace without a separate rail on direct editor links', async (
   history.replaceState(null, '', '/?embed=1#project/demo');
   localStorage.setItem('motion.workspace.navigation.v1', 'collapsed');
   render();
-  await waitForMount(() => container.querySelector('.om-home-topnav button[aria-label="账户菜单"]'), 'home top bar account menu');
+  await waitForMount(() => container.querySelector('.om-app-sidebar button[aria-label="账户菜单"]'), 'workspace sidebar account menu');
   expect(container.querySelector('.om-app-sidebar-toggle')).toBeNull();
   expect(container.querySelector('.om-app-rail')).toBeNull();
+  expect(container.querySelector('.om-home-topnav')).toBeNull();
   expect(container.querySelector('.om-project-navigation')?.hasAttribute('inert')).toBe(true);
-  expect(container.querySelector('.om-home-topnav button[aria-label="账户菜单"]')).not.toBeNull();
+  expect(container.querySelector('.om-app-sidebar button[aria-label="账户菜单"]')).not.toBeNull();
+  expect(container.querySelector('.om-app-sidebar .om-app-sidebar-links')).not.toBeNull();
 });
 
-it.each([false, true])('restores the workspace from the Super Agent editor toolbar (automatic open: %s)', automaticallyOpened => {
+it.each([1440, 600])('leaves project navigation to the Super Agent host at %ipx', width => {
   const parent = vi.spyOn(window, 'parent', 'get').mockReturnValue({ postMessage: vi.fn() } as unknown as Window);
   try {
-    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
-    const projectList = automaticallyOpened ? '&projectList=collapsed' : '';
-    history.replaceState(null, '', `/?embed=1&hostChrome=1&superAgent=1&saBridge=fixture${projectList}#project/demo`);
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: width });
+    history.replaceState(null, '', '/?embed=1&hostChrome=1&superAgent=1&saBridge=fixture#project/demo');
     render();
-
-    const sidebar = container.querySelector<HTMLElement>('#om-project-navigation')!;
-    const toolbarToggle = container.querySelector<HTMLElement>('.motion-project-navigation-trigger')!;
-    const close = sidebar.querySelector<HTMLButtonElement>('[aria-label="关闭项目列表"]')!;
-    expect(sidebar.hasAttribute('inert')).toBe(true);
-    expect(toolbarToggle.hidden).toBe(false);
-    const reopen = toolbarToggle.querySelector<HTMLButtonElement>('[aria-label="打开项目列表"]')!;
-    expect(reopen.getAttribute('aria-controls')).toBe(sidebar.id);
-    expect(reopen.getAttribute('aria-expanded')).toBe('false');
-
-    act(() => reopen.click());
-    expect(sidebar.hasAttribute('inert')).toBe(false);
-    expect(toolbarToggle.hidden).toBe(true);
-
-    act(() => close.click());
-    expect(sidebar.hasAttribute('inert')).toBe(true);
-    expect(toolbarToggle.hidden).toBe(false);
+    expect(container.querySelector('.motion-studio-header')).not.toBeNull();
+    expect(container.querySelector('.motion-project-navigation-trigger')).toBeNull();
+    act(() => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', altKey: true })); });
+    expect(document.querySelector('#om-project-navigation')).toBeNull();
   } finally {
     parent.mockRestore();
   }
@@ -380,14 +386,19 @@ it.each([[1440, '探索'], [800, '探索'], [1440, '返回'], [800, '返回']] a
   expect(container.querySelector('[data-testid="settings-center"]')).not.toBeNull();
   expect(container.querySelector('.om-app-rail')).toBeNull();
   if (label !== '返回' && width >= 1024) {
-    await waitForMount(() => container.querySelector('.om-home-topnav'), 'home top bar');
+    await waitForMount(() => container.querySelector('.om-app-sidebar-back-explore'), 'workspace sidebar Explore button');
   }
   await act(async () => {
     if (label === '返回') {
       button(label).click();
       await new Promise(resolve => setTimeout(resolve, 0));
+    } else if (width >= 1024) {
+      container.querySelector<HTMLButtonElement>('.om-app-sidebar-back-explore')!.click();
     } else {
-      [...container.querySelectorAll<HTMLButtonElement>('.om-home-topnav button, .om-app-sidebar button')].find(el => el.textContent?.trim() === label)!.click();
+      const openBtn = container.querySelector<HTMLButtonElement>('[aria-label="打开侧边栏"]');
+      openBtn?.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      [...document.querySelectorAll<HTMLButtonElement>('.om-home-topnav button, .om-app-sidebar button')].find(el => el.textContent?.trim() === label || el.getAttribute('aria-label') === label)!.click();
     }
   });
   expect(container.querySelector('[data-testid="settings-center"]')).toBeNull();
@@ -572,9 +583,46 @@ it('saves empty project names as Untitled while Escape cancels edits', async () 
   expect(container.querySelector('[aria-label="项目名称"]')).toBe(input);
 });
 
-it('dismissing a write-blocking notice does not enable project creation', () => {
+it.each([
+  ['editing', '', 'Super Agent is updating this project. Editing is locked until the run finishes.', 'Super Agent 正在更新当前项目，运行结束前暂时无法编辑。'],
+  ['renaming', 'Super Agent is updating this project. Wait for the run to finish before renaming.', '', 'Super Agent 正在更新当前项目，请等待本轮运行结束后再重命名。'],
+])('shows a localized status without error diagnostics when Super Agent locks %s', (_operation, workspaceError, editorMessage, localizedMessage) => {
+  const waitForSaves = async () => {};
+  const renderAgentEditor = (message = editorMessage) => act(() => root.render(
+    <MotionStudioHost>
+      <WorkspaceFrame projectId="demo" waitForSaves={waitForSaves} message={message}>
+        <div>Editor</div>
+      </WorkspaceFrame>
+    </MotionStudioHost>,
+  ));
+  state.status = { ...state.status, activeAgentTurn: { chatId: 'chat-1', state: 'running' } };
+  state.workspaceError = workspaceError;
+  renderAgentEditor();
+  const workspace = container.querySelector('.motion-workspace-content')!;
+  const notice = workspace.querySelector('.motion-agent-lock-notice')!;
+  expect(notice.querySelector('[role="status"]')?.textContent).toBe(localizedMessage);
+  expect(workspace.querySelector('[role="alert"], .motion-error-notice, pre')).toBeNull();
+  expect([...notice.querySelectorAll('button')].map(button => button.getAttribute('aria-label')))
+    .toEqual([translate('zh-CN', 'Dismiss notice')]);
+  expect(vi.mocked(recordBrowserDiagnostic).mock.calls.some(([kind]) => kind === 'operation_error')).toBe(false);
+
+  if (workspaceError) {
+    act(() => notice.querySelector('button')!.click());
+    expect(state.clearWorkspaceError).toHaveBeenCalledOnce();
+  } else {
+    state.status = { ...state.status, activeAgentTurn: null };
+    renderAgentEditor('');
+  }
+  expect(workspace.querySelector('.motion-agent-lock-notice')).toBeNull();
+});
+
+it('keeps error details and the write guard for real write-blocking errors', () => {
   state.writeBlockedReason = 'Auto-save is paused. Check your connection.';
+  localStorage.setItem('motion.studio.locale', 'en');
   render();
+  const error = container.querySelector('.motion-error-notice')!;
+  expect(error.querySelector('[role="alert"]')).not.toBeNull();
+  expect(error.querySelector('button[aria-label="Error details"]')).not.toBeNull();
   const close = container.querySelector<HTMLButtonElement>('.motion-error-notice-close')!;
   expect(close).not.toBeNull();
   act(() => close.click());
@@ -584,26 +632,25 @@ it('dismissing a write-blocking notice does not enable project creation', () => 
 });
 
 
-it.each(['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const)('keeps localized community and repository links in the application header (%s)', locale => {
+it.each(['zh-CN', 'en', 'ja', 'ko', 'de', 'fr', 'ru', 'es', 'pt-BR', 'it', 'tr'] as const)('keeps localized community and repository links in the application sidebar (%s)', locale => {
+  Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
   localStorage.setItem('motion.studio.locale', locale);
   render();
   const link = container.querySelector<HTMLAnchorElement>('.motion-community-link')!;
   const readme = locale === 'zh-CN' ? chineseReadme : englishReadme;
-  const channel = 'Discord';
+  const channel = locale === 'zh-CN' ? '飞书群' : 'Discord';
   expect(readme).toContain(`href="${link.href}"`);
   expect(link.target).toBe('_blank');
   expect(link.rel).toContain('noopener');
-  expect(container.querySelector<HTMLAnchorElement>(`a[href="${OPENGAME_GITHUB_REPOSITORY}"]`)?.target).toBe('_blank');
-  expect(link.querySelector('img')?.getAttribute('src')).toBe(discordLogo);
+  expect(container.querySelector<HTMLAnchorElement>(`a[href="${OPENDESIGN_GITHUB_REPOSITORY}"]`)?.target).toBe('_blank');
+  expect(link.querySelector('img')?.getAttribute('src')).toBe(locale === 'zh-CN' ? feishuLogo : discordLogo);
   expect(link.getAttribute('aria-label')).toContain(channel);
   expect(link.getAttribute('aria-label')).toContain('OpenMotion');
-  const appChrome = container.querySelector('.om-app-collapsed-bar, .om-app-sidebar');
+  const appChrome = container.querySelector('.om-app-sidebar');
   expect(appChrome?.contains(link)).toBe(true);
-  expect(appChrome?.contains(container.querySelector(`a[href="${OPENGAME_GITHUB_REPOSITORY}"]`))).toBe(true);
+  expect(appChrome?.contains(container.querySelector(`a[href="${OPENDESIGN_GITHUB_REPOSITORY}"]`))).toBe(true);
   expect(appChrome?.querySelector(`button[aria-label="${translate(locale, 'Select model')}"]`)).toBeNull();
   expect(container.querySelector('.motion-studio-header')?.contains(link)).toBe(false);
-  const exportButton = container.querySelector('[data-testid="header-export"]')!;
-  expect(link.compareDocumentPosition(exportButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
 
@@ -703,15 +750,11 @@ it('renders non-overlapping desktop window controls while the app sidebar is exp
   } as unknown as typeof window.__OPENMOTION_DESKTOP__;
   try {
     render();
-    await waitForMount(() => container.querySelector('.om-home-topnav [role="group"][aria-label="窗口控制"]'), 'desktop window controls');
+    await waitForMount(() => container.querySelector('.om-app-floating-window-controls [role="group"][aria-label="窗口控制"]'), 'desktop window controls');
     expect(container.querySelector('aside.om-app-sidebar')).not.toBeNull();
+    expect(container.querySelector('.om-home-topnav')).toBeNull();
     expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
-    const topNav = container.querySelector<HTMLElement>('.om-home-topnav')!;
-    const shellBody = container.querySelector<HTMLElement>('.om-app-shell-body')!;
-    expect(topNav).not.toBeNull();
-    expect(topNav.parentElement).toBe(shellBody.parentElement);
-    expect(Boolean(topNav.compareDocumentPosition(shellBody) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    const controls = topNav.querySelector('[role="group"][aria-label="窗口控制"]');
+    const controls = container.querySelector('.om-app-floating-window-controls [role="group"][aria-label="窗口控制"]');
     expect(controls).not.toBeNull();
     act(() => controls!.querySelector<HTMLButtonElement>('[aria-label="最小化窗口"]')!.click());
     act(() => controls!.querySelector<HTMLButtonElement>('[aria-label="最大化窗口"]')!.click());
@@ -752,18 +795,13 @@ it('reserves a non-overlapping titlebar strip on Windows desktop while the app s
   try {
     render();
     await waitForMount(
-      () => container.querySelector('.om-home-topnav') && !container.querySelector('.om-home-topnav [role="group"][aria-label="窗口控制"]'),
-      'Windows desktop top bar',
+      () => container.querySelector('aside.om-app-sidebar .om-app-sidebar-head') && !container.querySelector('[role="group"][aria-label="窗口控制"]'),
+      'Windows desktop workspace sidebar',
     );
     expect(container.querySelector('aside.om-app-sidebar')).not.toBeNull();
+    expect(container.querySelector('.om-home-topnav')).toBeNull();
     expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
-    const topNav = container.querySelector<HTMLElement>('.om-home-topnav')!;
-    const shellBody = container.querySelector<HTMLElement>('.om-app-shell-body')!;
-    expect(topNav).not.toBeNull();
-    expect(topNav.parentElement).toBe(shellBody.parentElement);
-    expect(Boolean(topNav.compareDocumentPosition(shellBody) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-    expect(getComputedStyle(topNav).flexShrink).toBe('0');
-    expect(topNav.querySelector('[role="group"][aria-label="窗口控制"]')).toBeNull();
+    expect(container.querySelector('[role="group"][aria-label="窗口控制"]')).toBeNull();
   } finally {
     window.__OPENMOTION_DESKTOP__ = prevDesktop;
   }

@@ -6,7 +6,14 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildPilotInstructions } from '../gateway/cloud/pilot/instructions.ts';
-import { validatePrismSchema } from '../scripts/check-skills-v2.ts';
+import {
+  checkInlineReferencePaths,
+  checkMarkdownAnchors,
+  checkMarkdownBackticks,
+  FORBIDDEN_SKILL_PATTERNS,
+  slugifyMarkdownHeading,
+  validatePrismSchema,
+} from '../scripts/check-skills-v2.ts';
 import {
   buildSkillInstructions,
   buildSkillPackage,
@@ -96,6 +103,20 @@ test('front matter name must match the Skill directory', async t => {
   assert.equal(frontMatterValue('---\nname: \'quoted\'\n---\n', 'name'), 'quoted');
 });
 
+test('the packaged prototype entry covers imagery even when no specialist guide is loaded', async () => {
+  const { skills: [prototype] } = await buildSkillPackage(undefined, ['prototype']);
+  const entry = prototype.files.find(file => file.path === 'prototype/SKILL.md')!.content;
+  for (const file of prototype.files) {
+    assert.doesNotMatch(file.content, /Core imagery(?:-by-type)? rule/i, file.path);
+  }
+  const sourcing = entry.split('**Author real interactive craftsmanship')[0]!;
+  assert.match(sourcing, /original artwork[\s\S]*check (?:live|available) image capabilities/i);
+  assert.match(sourcing, /automatic generation[\s\S]*submit/i);
+  assert.match(sourcing, /real subjects[\s\S]*authentic/i);
+  assert.match(sourcing, /SVG[\s\S]*icons/i);
+  assert.match(sourcing, /code-only/i);
+});
+
 test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions and --publish needs a version', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'cloud-skills-out-'));
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -114,6 +135,59 @@ test('dry run writes the 8 skills-v2 package with generalized L1+L2 instructions
   );
   assert.deepEqual(skillPackage.skills.map(skill => skill.name), [...CLOUD_SKILLS]);
   assert.deepEqual(skillPackage.instructions, buildSkillInstructions(buildPilotInstructions()));
+
+  const prototype = skillPackage.skills.find(skill => skill.name === 'prototype')!;
+  const review = prototype.files.find(file => file.path === 'prototype/SKILL.md')!.content;
+  assert.match(skillPackage.instructions!.content, /Prototypes only.*viewport, section or edit does not reset the cap/);
+  assert.match(review, /at most three JPEGs.*across all viewports combined/);
+  assert.match(review, /full review.*artwork.*visible at each target size/i);
+  assert.match(skillPackage.instructions!.content, /Prototypes only.*800 px wide and 2000 px tall/);
+  assert.match(review, /final JPEG dimensions.*800 px wide and 2000 px tall.*rescale or split/i);
+  assert.doesNotMatch(skillPackage.instructions!.content + review, /prototype-checks:v1/);
+  const prototypeHost = skillPackage.instructions!.content.split('\n').find(line => line.includes('**Prototypes only**'))!;
+  assert.match(prototypeHost, /one full review.*one targeted confirmation/i);
+  const browserHost = skillPackage.instructions!.content.split('\n').find(line => line.includes('**Sandbox browser checks**'))!;
+  assert.match(browserHost, /`prototype_verify`.*already loaded.*local HTTP.*chromium/i);
+  assert.match(browserHost, /standalone.*only if.*absent.*top-level.*`unsupported: true`.*no check ran/i);
+  assert.match(browserHost, /same scope and remaining.*budgets.*across paths/i);
+  assert.match(prototypeHost, /exit status/i);
+  assert.match(browserHost, /other deliverables.*3 diagnostic JPEGs.*per check/i);
+  assert.match(prototypeHost, /3 JPEGs.*full review.*1.*confirmation/i);
+  // Browser routing belongs to the host. The portable skill describes the evidence contract.
+  assert.match(browserHost, /preview.*debug.*review/i);
+  assert.match(browserHost, /standalone.*nonzero/i);
+  assert.match(review, /all.*IDs.*viewports/i);
+  assert.match(review, /unresolved|unverified/i);
+  assert.match(review, /expected.*state/i);
+  assert.match(review, /same.*project/i);
+  for (const file of prototype.files) {
+    assert.doesNotMatch(file.content, /prototype_verify|allowedChecks/, file.path);
+  }
+  // References load after the entry Skill and must respect the selected browser path.
+  for (const file of prototype.files.filter(f => f.path.startsWith('prototype/references/'))) {
+    assert.doesNotMatch(file.content, /serve\s+the\s+(?:mounted|updated)\s+\w+\s+over\s+local\s+HTTP/i, file.path);
+  }
+  assert.match(review, /before.*full review.*main journeys/i);
+  assert.match(review, /independent flows.*fresh browser context.*dependent actions/i);
+  assert.match(review, /visible and enabled.*expected visible result/i);
+  assert.match(review, /missing.*skipped.*unverified/i);
+  assert.match(review, /one repair batch.*targeted confirmation/i);
+  assert.match(review, /shared styles.*navigation.*breakpoints/i);
+  assert.match(review, /single full review/i);
+  assert.match(review, /stop.*unverified/i);
+  assert.doesNotMatch(review, /broaden checks|fix and retry the affected check/i);
+
+  assert.doesNotMatch(skillPackage.instructions!.content, /runSelfTests|selfTestReport/);
+  for (const name of ['game', 'video', 'media', 'poster']) {
+    const skill = skillPackage.skills.find(item => item.name === name)!;
+    const entry = skill.files.find(file => file.path === `${name}/SKILL.md`)!.content;
+    if (name === 'game') {
+      assert.match(entry, /window\.__omGame\.runSelfTests\(\)/);
+      assert.match(entry, /params\.selfTestReport/);
+    } else {
+      assert.doesNotMatch(entry, /runSelfTests|selfTestReport/);
+    }
+  }
 
   for (const skill of skillPackage.skills) {
     for (const file of skill.files) {
@@ -212,4 +286,184 @@ test('publish resumes an editing version with the same number and refuses a rele
 test('publish reports a failed dev delivery', async () => {
   const prism = fakePrism({ schemas: [{ id: 'schema-1', state: 'published', schema_json: SKILL_PACKAGE_SCHEMA }], delivery: ['failed'] });
   await assert.rejects(publishSkillPackage(SAMPLE, { resourceId: RESOURCE, version: '1.0.0', run: prism.run, pollMs: 1 }), /failed to deliver/);
+});
+
+test('checkMarkdownBackticks validates CommonMark inline spans and fenced code blocks', () => {
+  const validDoc = [
+    '# Heading',
+    'Single `code` and nested `` `code` `` and triple ```raw``` spans.',
+    'Escaped backtick \\` in prose, plus escaped backslash before code \\\\`ok`.',
+    'Code span holding a single backslash: `\\`.',
+    'Prose fence tag reference: ONE fenced ```opendesign-choice-card JSON block (`{ id }`).',
+    '```js',
+    'const template = `unclosed inside fenced block ${x};',
+    '```',
+    '~~~txt',
+    'another `unbalanced` line with orphan ` inside tilde fence',
+    '~~~',
+  ].join('\n');
+  assert.deepEqual(checkMarkdownBackticks(validDoc), []);
+
+  const orphanSingle = checkMarkdownBackticks('Run verification(studio="game")` now.');
+  assert.equal(orphanSingle.length, 1);
+  assert.match(orphanSingle[0], /line 1: unbalanced inline backtick/);
+
+  const unclosedDouble = checkMarkdownBackticks('Broken `` `code` span');
+  assert.equal(unclosedDouble.length, 1);
+  assert.match(unclosedDouble[0], /line 1: unbalanced inline backtick/);
+
+  const danglingTriple = checkMarkdownBackticks('Stray ``` without fence tag');
+  assert.equal(danglingTriple.length, 1);
+  assert.match(danglingTriple[0], /line 1: unbalanced inline backtick/);
+
+  const unclosedFence = checkMarkdownBackticks('Intro\n```json\n{"a": 1}\n');
+  assert.equal(unclosedFence.length, 1);
+  assert.match(unclosedFence[0], /line 2: unclosed fenced code block/);
+
+  const unclosedTildeFence = checkMarkdownBackticks('~~~md\nhello');
+  assert.equal(unclosedTildeFence.length, 1);
+  assert.match(unclosedTildeFence[0], /line 1: unclosed fenced code block/);
+});
+
+test('checkInlineReferencePaths catches missing backticked reference files outside fences', () => {
+  const skillFileSet = new Set(['SKILL.md', 'references/valid.md']);
+  const content = [
+    'Read `references/valid.md` and `references/valid.md#section` first.',
+    '```md',
+    'Ignored inside fence: `references/does-not-exist.md`',
+    '```',
+    'Broken path: `references/game-lookup.md`.',
+  ].join('\n');
+  const errs = checkInlineReferencePaths(content, skillFileSet);
+  assert.equal(errs.length, 1);
+  assert.match(errs[0], /line 5: broken inline reference path `references\/game-lookup\.md`/);
+});
+
+test('checkMarkdownAnchors validates same-file and cross-file heading fragments with GitHub slugification', () => {
+  assert.equal(
+    slugifyMarkdownHeading('Audio-Visual Anchors: Use When Sound Carries a Role'),
+    'audio-visual-anchors-use-when-sound-carries-a-role',
+  );
+  assert.equal(slugifyMarkdownHeading('Foo & Bar (`baz`)'), 'foo--bar-baz');
+  assert.equal(
+    slugifyMarkdownHeading('Client Hook Contract (`window.__omGame`)'),
+    'client-hook-contract-window__omgame',
+  );
+  assert.equal(
+    slugifyMarkdownHeading('**Bold** and __under__ with `` `__code__` ``'),
+    'bold-and-under-with-__code__',
+  );
+
+  const validFiles = new Map<string, string>([
+    [
+      'media/references/materials.md',
+      [
+        '# Shared materials',
+        '## Generation boundary',
+        '### Generation timing ladder',
+        '## Overview',
+        '## Overview',
+      ].join('\n'),
+    ],
+    [
+      'video/references/workflow.md',
+      [
+        '# Workflow',
+        '## Audio-Visual Anchors: Use When Sound Carries a Role',
+        '### Client Hook Contract (`window.__omGame`)',
+        'See [self](#audio-visual-anchors-use-when-sound-carries-a-role).',
+        'See [hook](#client-hook-contract-window__omgame).',
+        'See [boundary](../../media/references/materials.md#generation-boundary).',
+        'See [ladder](../../media/references/materials.md#generation-timing-ladder).',
+        'See [dup](../../media/references/materials.md#overview-1).',
+        'Inline code `[ignored](#missing)` and external [docs](https://example.com#missing) are skipped.',
+        '```md',
+        '[ignored-in-fence](#missing)',
+        '```',
+      ].join('\n'),
+    ],
+  ]);
+  assert.deepEqual(checkMarkdownAnchors(validFiles), []);
+
+  const brokenFiles = new Map<string, string>([
+    ['media/references/materials.md', '## Generation boundary\n'],
+    [
+      'video/references/workflow.md',
+      [
+        '# Workflow',
+        '### Client Hook Contract (`window.__omGame`)',
+        'Bad self [link](#non-existent).',
+        'Bad stripped-underscore [link](#client-hook-contract-windowomgame).',
+        'Bad cross [link](../../media/references/materials.md#removed-heading).',
+      ].join('\n'),
+    ],
+  ]);
+  const errs = checkMarkdownAnchors(brokenFiles);
+  assert.equal(errs.length, 3);
+  assert.match(errs[0], /video\/references\/workflow\.md \(line 3\): broken anchor -> #non-existent/);
+  assert.match(errs[1], /video\/references\/workflow\.md \(line 4\): broken anchor -> #client-hook-contract-windowomgame/);
+  assert.match(errs[2], /video\/references\/workflow\.md \(line 5\): broken anchor -> \.\.\/\.\.\/media\/references\/materials\.md#removed-heading/);
+});
+
+test('FORBIDDEN_SKILL_PATTERNS catches cloud-incompatible leaks with zero false positives on safe text', () => {
+  const matchLabels = (text: string): string[] =>
+    FORBIDDEN_SKILL_PATTERNS.filter(({ regex }) => {
+      regex.lastIndex = 0;
+      return regex.test(text);
+    }).map(({ label }) => label);
+
+  const forbiddenSamples: ReadonlyArray<[string, string]> = [
+    ['Use openmotion_* or opendesign_* tools', 'legacy openmotion_* tool'],
+    ['Use opendesign_* tools', 'hardcoded opendesign_* tool'],
+    ['Read openmotion-director and openmotion-template-to-video and openmotion-recreate', 'legacy skill name'],
+    ['Route via (api|motion-api) host', 'host API route leak'],
+    ['Fetch <host-served-asset-url> or <host-served-path> or <runtimeRoot>', 'broken replacement placeholder'],
+    ['Use <absolute-path-to-store-images> or <hyperframesCli>', 'broken replacement placeholder'],
+    ['Call "OpenMotion MCP tools" or {"tool": "x"} or media use discovery', 'garbled tool-replacement literal'],
+    ['Avoid the local preview host, the local preview host loop', 'garbled tool-replacement literal'],
+    ['Run project verification(studio="game", verifier="validate")', 'broken pseudo-tool-call artifact'],
+    ['Restore via game status update("ready")', 'broken pseudo-tool-call artifact'],
+    ['Call preview opening({target: "templates"})', 'broken pseudo-tool-call artifact'],
+    ['Call game wechat(id, action)', 'broken pseudo-tool-call artifact'],
+    ['Saved in ~/.config/opendesign-wechat/ or ~/.cache/fonts', 'local home dotfile/cache path'],
+    ['Read OD_NODE_BIN, OD_BIN, or openmotion-install.json', 'local runtime env var or install manifest'],
+    ['Run scripts/prepare-font.ts or scripts/audit-original-remake.mjs or hyperframes.mjs', 'local repo/runtime script path'],
+    ['Use codex:image-generation or tools live-artifacts or MCP resources/read', 'host-specific/desktop tool or MCP protocol leak'],
+    ['Pass action="open_in" or action: "inspect" or action: "transcript"', 'disabled cloud action or desktop-only parameter'],
+    ['Pass sourcePath or caption_add', 'disabled cloud action or desktop-only parameter'],
+    ['Inside a read-only sandbox or `read-only` sandboxes', 'read-only sandbox contradiction'],
+    ['Emit <question-form> blocks', 'deprecated host form tag'],
+    ['Platforms such as ChatCut or templates/game-kits/ or templates/games/', 'competitor or repo-internal asset/code leak'],
+    ['See apps/daemon/src/, shared/game-contract, packages/opengame-sdk, buildPlatformPackage, buildChannelExportPackage, markDeliverable', 'competitor or repo-internal asset/code leak'],
+    ['Call write_files or OpenMotion MCP or project file writing', 'stale cloud-incompatible MCP/tool token'],
+    ['Use preview annotation management or design file editing or section="start"', 'stale cloud-incompatible MCP/tool token'],
+    ['Check the the duplicate word', 'stale cloud-incompatible MCP/tool token'],
+  ];
+
+  for (const [sample, expectedLabel] of forbiddenSamples) {
+    const labels = matchLabels(sample);
+    assert.ok(
+      labels.includes(expectedLabel),
+      `Expected "${sample}" to trigger "${expectedLabel}", got: [${labels.join(', ')}]`,
+    );
+  }
+
+  const safeSamples = [
+    "window.parent.postMessage({ type: 'openmotion:cta', url }, '*');",
+    '> Written for OpenMotion; see ../PROVENANCE.md for MIT attribution.',
+    'Run taptap-cli version or upload via miniprogram-ci in Desktop Studio.',
+    'Download <exportUrl>, check <filesUrl>, and preview at <playUrl> on <origin> for <slug> (<gameId>).',
+    'Identify exact target channel(s) and compute log(n+1) before building.',
+    'function track(id) { return run(id); } const out = await build(id);',
+    'References are mounted read-only at /workspace/refs/<projectId>/.',
+    'Bundle scripts/game.js inside the mounted project directory.',
+  ];
+
+  for (const safe of safeSamples) {
+    assert.deepEqual(
+      matchLabels(safe),
+      [],
+      `Expected safe sample to produce zero forbidden matches: "${safe}"`,
+    );
+  }
 });

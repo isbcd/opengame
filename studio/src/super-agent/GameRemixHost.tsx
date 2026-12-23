@@ -1,8 +1,9 @@
 // Decides whether a game in the viewer gets the remix panel, and plays remix-aware games with the
 // player's look, numbers and hero picture applied. A template that declares no looks, and any game
 // that is not a remix copy, render unchanged.
-import { getCachedCloudDisklessMode, getCloudAuthHint, useCloudAccountEpoch } from '../utils/cloudRuntime';
-import { getPrivateSwrIdentity } from '../motion/swrCache';
+import { getCachedCloudDisklessMode, getCloudAuthHint, useCloudAccountEpoch, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
+import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
+import { getPrivateCacheEpoch, getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
 import { resolveGameCloudTarget } from './gamePublish/gamePublishEntry';
 import { GameStageOverrideContext } from '../motion/game/gameStageOverride';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
@@ -10,13 +11,14 @@ import { Button } from 'open-design-ui/button';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { getMotionSignedIn } from '../motion/trackingContext';
-import { gameApi, isIsolatedGameFrame, resolveGameFrameUrl } from '../motion/game/gameCatalog';
+import { gameApi, isIsolatedGameFrame, resolveGameFrameUrl } from '../motion/game/gameCatalogRuntime';
 import {
   allParams, baseSkinId, buildRemixCustomization, defaultSelection, flushPendingRemixSaves, hasPendingRemixSaves,
   getRemixState, hydrateGameCopyFromServer, isOriginalSelection, lookFor, persistGameCopy, playQuery, readRemixSpec, remixEditRevision,
-  remixSaveAttempt, remixTemplateFor, setAiThemeThumb, setPendingMakeMine, setSkinSelection, updateGameCopy,
+  remixSaveAttempt, setAiThemeThumb, setPendingMakeMine, setSkinSelection, updateGameCopy,
   useRemixState, type GameRemixEvent, type GameSkinSelection, type GameSkinTemplate,
 } from '../motion/game/gameSkins';
+import { remixTemplateFor } from '../motion/game/gameSkinTemplates';
 import { REMIX_HOST_QUERY_PARAM } from '../../../shared/game-remix-inject';
 import { partFit } from '../motion/game/themeDrawing';
 import { reportGameRemixClick, reportGameRemixResult, reportGameRemixShown } from '../motion/game/gameTracking';
@@ -55,10 +57,14 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, s
   const remix = useRemixState();
   const [retry, setRetry] = useState(0);
   // A drawn theme plays on the original look's files with its pictures swapped in live, so it never reloads the game.
-  const loadKey = `${gameId}|${baseSkinId(template, selection.skinId)}|${revision}|${selectedRevision}|${template.templatePublicationId}|${reloadKey}|${retry}`;
+  const accountEpoch = usePrivateCacheEpoch();
+  const privatePreviewEpoch = gameId === template.id ? 0 : accountEpoch;
+  const cloudGuest = useIsKnownCloudGuest();
+  const privatePreviewBlocked = gameId !== template.id && cloudGuest;
+  const loadKey = `${privatePreviewEpoch}|${gameId}|${baseSkinId(template, selection.skinId)}|${revision}|${selectedRevision}|${template.templatePublicationId}|${reloadKey}|${retry}`;
   const path = useMemo(() => {
     const query = playQuery(template, selection);
-    return `/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?${query ? `${query}&` : ''}${getCachedCloudDisklessMode() ? 'updatedAt' : 'rev'}=${encodeURIComponent(revision || String(reloadKey))}&r=${reloadKey}.${retry}&omViewportGuard=1&audioBridge=1&${REMIX_HOST_QUERY_PARAM}=1`;
+    return gameResourceUrl(`/motion-api/games/${encodeURIComponent(gameId)}/play/index.html?${query ? `${query}&` : ''}${getCachedCloudDisklessMode() ? 'updatedAt' : 'rev'}=${encodeURIComponent(revision || String(reloadKey))}&r=${reloadKey}.${retry}&omViewportGuard=1&audioBridge=1&${REMIX_HOST_QUERY_PARAM}=1`);
     // Numbers changed after load are posted to the running game instead of reloading it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadKey]);
@@ -66,6 +72,7 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, s
   const loadedAtRef = useRef(0);
 
   useEffect(() => {
+    if (privatePreviewBlocked) return;
     let live = true;
     loadedAtRef.current = performance.now();
     const options = {
@@ -77,12 +84,19 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, s
     };
     const resolved = getCachedCloudDisklessMode() || template.templatePublicationId
       ? resolveGameFrameUrl(gameId, path, options)
-      : fetch(path).then(res => res.ok ? resolveGameFrameUrl(gameId, path) : Promise.reject(new Error(String(res.status))));
+      : gameFetch(path).then(res => res.ok ? resolveGameFrameUrl(gameId, path) : Promise.reject(new Error(String(res.status))));
     resolved
       .then(url => { if (live) setFrame({ key: loadKey, url }); })
-      .catch(() => { if (live) setFrame({ key: loadKey, url: null, failed: true }); });
+      .catch(error => {
+        if (!live) return;
+        if (gameId === template.id && error?.name === 'AbortError' && accountEpoch !== getPrivateCacheEpoch()) {
+          setRetry(value => value + 1);
+          return;
+        }
+        setFrame({ key: loadKey, url: null, failed: true });
+      });
     return () => { live = false; };
-  }, [gameId, loadKey, path, retry, revision, selectedRevision, template.id, template.templatePublicationId]);
+  }, [gameId, loadKey, path, retry, revision, selectedRevision, template.id, template.templatePublicationId, privatePreviewBlocked]);
 
   const post = useCallback((message: Record<string, unknown>) => {
     try { iframeRef.current?.contentWindow?.postMessage(message, '*'); } catch { /* frame is gone */ }
@@ -190,7 +204,7 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, s
       </div>
     );
   }
-  if (frame.key !== loadKey || !frame.url) {
+  if (privatePreviewBlocked || frame.key !== loadKey || !frame.url) {
     return <div className="om-remix-frame-state" aria-busy="true"><RemixIcon name="loader-4-line" size={22} /></div>;
   }
   return (
@@ -262,7 +276,8 @@ export function GameRemixHost({
     setLoaded(null);
     if (!ownedShelfId) return;
     let active = true;
-    const isCurrent = () => active && scope === getPrivateSwrIdentity() && getCloudAuthHint() !== 'guest';
+    const storageEpoch = getPrivateStorageEpoch();
+    const isCurrent = () => active && isCurrentPrivateStorageEpoch(storageEpoch) && scope === getPrivateSwrIdentity() && getCloudAuthHint() !== 'guest';
     const open = async () => {
       if (hasPendingRemixSaves(gameId)) await flushPendingRemixSaves(gameId).catch(() => undefined);
       if (!isCurrent()) return;

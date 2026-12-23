@@ -10,13 +10,15 @@ export const CLOUD_P1_FEATURES = {
   localAgents: false,
   modelProviders: false,
   gameStudio: false,
-  workflows: false,
+  workflows: true,
+  openAds: true,
   designStudio: false,
   asr: false,
   brandKit: false,
   reviewComments: false,
-  customVoiceId: false,
-  soundEffects: false,
+  customVoiceId: true,
+  soundEffects: true,
+  sharePlayStats: false,
 } as const;
 
 export type CloudFeatureKey = keyof typeof CLOUD_P1_FEATURES;

@@ -9,11 +9,14 @@
  *            (defined by Vite from the Node resolver) -> 'openmotion'
  */
 import { RuntimeEnv } from './runtime-env.ts';
+declare const __OD_MOUNTED_PRODUCT__: ProductId | undefined;
 declare const __OM_BUILD_PRODUCT__: string | undefined;
 
 export type ProductId = 'openmotion' | 'opengame';
 
-const VALID_PRODUCTS = new Set<string>(['openmotion', 'opengame']);
+// Shared by both products for preferences written before product-specific storage.
+export const LEGACY_STORAGE_NAMESPACE = 'openmotion' as const;
+const VALID_PRODUCTS = new Set<string>([LEGACY_STORAGE_NAMESPACE, 'opengame']);
 
 export function parseProductId(value: unknown): ProductId | undefined {
   if (typeof value !== 'string') return undefined;
@@ -160,6 +163,7 @@ export function resolveNodeProductId(options: {
 let cachedNodeProductId: ProductId | undefined;
 
 export function currentProductId(): ProductId {
+  if (typeof __OD_MOUNTED_PRODUCT__ !== 'undefined') return __OD_MOUNTED_PRODUCT__;
   if (typeof window !== 'undefined') {
     const injected = parseProductId((globalThis as { __OM_SOURCE_PRODUCT__?: unknown }).__OM_SOURCE_PRODUCT__);
     if (injected) return injected;
@@ -189,6 +193,7 @@ export type MonetizationShortlinkInput = {
   touchpoint?: string | null;
   studioId?: string | null;
   modality?: string | null;
+  placementId?: string | null;
 };
 
 export type DecodedMonetizationShortlink = {
@@ -358,9 +363,13 @@ export function directAttributedBillingUrl(
   url.searchParams.set('od_entry_id', attributedEntryIdFor(product, normalizedEntryId));
   url.searchParams.set('od_entry_source', sanitizeSegment(input.touchpoint, 'unknown', 64));
   url.searchParams.set('od_entry_at', nowIso);
+  const customPlacementId = input.placementId?.trim();
+  const safePlacementId = customPlacementId && /^[a-z0-9_-]{1,128}$/i.test(customPlacementId)
+    ? customPlacementId.toLowerCase()
+    : undefined;
   url.searchParams.set(
     'od_placement_id',
-    buildPlacementId(input.channel, input.host, input.studioId, input.modality),
+    safePlacementId ?? buildPlacementId(input.channel, input.host, input.studioId, input.modality),
   );
   return url.toString();
 }

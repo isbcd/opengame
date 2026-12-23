@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildBrowserTrackingRuntimeConfig } from '../../../../shared/tracking-runtime-config';
+import { gamesByDate } from './gameCatalogValidation';
 import {
   clearGamePreviewOriginCache,
   gameApi,
+  gameRemixIntent,
   getCachedGameFrameUrl,
   invalidateGamePreviewOriginCache,
   isIsolatedGameFrame,
@@ -203,7 +205,7 @@ describe('gameCatalog cloud isolated preview origin & revision cache', () => {
     ).toBeNull();
   });
 
-  it('prevents stale in-flight fetches from poisoning cache across account switch or invalidation and matches feed prefetch keys', async () => {
+  it.each(['project', undefined] as const)('retires in-flight preview authorization for kind %s across account switches', async kind => {
     setPreviewOriginMeta('https://preview.opengame.test');
     let resolveFirst!: (res: Response) => void;
     let call = 0;
@@ -229,12 +231,12 @@ describe('gameCatalog cloud isolated preview origin & revision cache', () => {
     // Account A request is in flight when account changes -> stale response must NOT populate Account B cache.
     const inflightA = resolveGameFrameUrl('snake', '/motion-api/games/snake/play/index.html?rev=r1', {
       rev: 'r1',
-      kind: 'project',
+      kind,
     });
     window.dispatchEvent(new Event('motion:account-changed'));
     const freshB = await resolveGameFrameUrl('snake', '/motion-api/games/snake/play/index.html?rev=r1', {
       rev: 'r1',
-      kind: 'project',
+      kind,
     });
     expect(freshB).toContain('om_gpt_fresh_2.sig');
 
@@ -247,9 +249,9 @@ describe('gameCatalog cloud isolated preview origin & revision cache', () => {
         { status: 200, headers: { 'content-type': 'application/json' } },
       ),
     );
-    await inflightA;
+    await expect(inflightA).rejects.toMatchObject({ name: 'AbortError' });
     expect(
-      getCachedGameFrameUrl('snake', '/motion-api/games/snake/play/index.html?rev=r1', 'r1', 'project'),
+      getCachedGameFrameUrl('snake', '/motion-api/games/snake/play/index.html?rev=r1', 'r1', kind),
     ).toContain('om_gpt_fresh_2.sig');
 
     // Feed prefetch with templatePublicationId hits getCachedGameFrameUrl even when rawUrl carries a cache-busting rev param.
@@ -262,4 +264,96 @@ describe('gameCatalog cloud isolated preview origin & revision cache', () => {
     expect(cachedFeed).toContain('om_gpt_fresh_3.sig');
     expect(fetchMock).toHaveBeenCalledTimes(3);
   });
+
+  it('resolves templatePublicationId from the cloud card before remixing an unpinned template and pins it across retries', async () => {
+    setCachedCloudDisklessMode(true);
+    const pubId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
+    const calls: { url: string; method: string; body?: Record<string, unknown> }[] = [];
+    let remixAttempt = 0;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
+      calls.push({ url, method, body });
+      if (method === 'GET' && url.endsWith('/cloud-api/games/apex-drift-3d/card')) {
+        return Response.json({ id: 'apex-drift-3d', source: 'template', templatePublicationId: pubId });
+      }
+      if (method === 'POST' && url.endsWith('/cloud-api/games/apex-drift-3d/remix')) {
+        remixAttempt += 1;
+        if (remixAttempt === 1) {
+          return Response.json({ error: 'Temporary failure' }, { status: 503 });
+        }
+        return Response.json({ game: { id: 'copy-1', source: 'mine' }, agentInstruction: 'Edit copy-1' });
+      }
+      return Response.json({}, { status: 404 });
+    }));
+
+    const intent = gameRemixIntent({ id: 'apex-drift-3d', source: 'template' });
+    await expect(intent.copy({ genre: 'racing' })).rejects.toThrow('Temporary failure');
+    const created = await intent.copy({ genre: 'racing' });
+
+    expect(created.game.id).toBe('copy-1');
+    expect(calls.filter(call => call.method === 'GET')).toHaveLength(1);
+    const remixCalls = calls.filter(call => call.method === 'POST');
+    expect(remixCalls).toHaveLength(2);
+    expect(remixCalls[0].body).toMatchObject({ genre: 'racing', templatePublicationId: pubId });
+    expect(typeof remixCalls[0].body?.requestId).toBe('string');
+    expect(remixCalls[1].body).toEqual(remixCalls[0].body);
+  });
+
+  it('keeps the unpinned remix path when a successful cloud lookup has no publication', async () => {
+    setCachedCloudDisklessMode(true);
+    const card = { id: 'unpublished', source: 'template' } as const;
+    const options = { requestId: 'og-first:unpublished' };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json(card))
+      .mockResolvedValueOnce(Response.json({ game: { id: 'copy' } }));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await gameRemixIntent(card).copy(options);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[0][0]).toBe('/cloud-api/games/unpublished/card');
+    expect(fetchMock.mock.calls[1][0]).toBe('/cloud-api/games/unpublished/remix');
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body)).toEqual(options);
+  });
+
+  it('skips cloud card resolution for already-pinned templates, owned games, and local mode', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(`${init?.method ?? 'GET'} ${String(input)}`);
+      return Response.json({ game: { id: 'copy-2', source: 'mine' }, agentInstruction: 'Edit copy-2' });
+    }));
+
+    setCachedCloudDisklessMode(true);
+    await gameRemixIntent({ id: 'apex-drift-3d', source: 'template', templatePublicationId: '11111111-1111-4111-8111-111111111111' }).copy();
+    await gameRemixIntent({ id: 'my-game-1', source: 'mine' }).copy();
+
+    setCachedCloudDisklessMode(false);
+    await gameRemixIntent({ id: 'apex-drift-3d', source: 'template' }).copy();
+
+    expect(calls.some(entry => entry.includes('/card'))).toBe(false);
+    expect(calls.filter(entry => entry.includes('/remix'))).toHaveLength(3);
+  });
+});
+
+it('normalizes invalid ISO dates independently on complete catalog cards', async () => {
+  const card = {
+    id: 'race', source: 'community', title: 'Race', description: 'Race', controls: 'Tap',
+    genre: 'racing', status: 'published', playUrl: '/play/race',
+  };
+  const valid = '2024-02-29T23:30:00.000-05:00';
+  const games = [
+    { ...card, createdAt: 'not-a-date', updatedAt: 'invalid-date' },
+    { ...card, id: 'leap', createdAt: valid, updatedAt: '2025-02-29' },
+    { ...card, id: 'numeric', createdAt: '123', updatedAt: '2026-12-01' },
+    { ...card, id: 'time', createdAt: '2026-12-01T25:00:00Z', updatedAt: valid },
+  ];
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games })));
+  const catalog = await gameApi.catalog();
+  expect(catalog.games.map(game => [game.createdAt, game.updatedAt])).toEqual([
+    ['', ''], [valid, ''], ['', '2026-12-01'], ['', valid],
+  ]);
+  expect(gamesByDate(catalog.games, 'createdAt').map(game => game.id)).toEqual(['leap', 'race', 'numeric', 'time']);
+  expect(gamesByDate(catalog.games, 'updatedAt').map(game => game.id)).toEqual(['numeric', 'time', 'race', 'leap']);
 });

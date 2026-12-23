@@ -1,6 +1,8 @@
 import { CURATED_RANK_MAP, FEED_BATCH_SIZE, indexGameFeedPool, isGameFeedEligible, seedXoshiro128ss, selectRandomGameFeed, type GameFeedPoolIndex } from '../../../../shared/game-trial-selection';
 export { computeGameQualityScore, indexGameFeedPool, isGameFeedEligible, seedXoshiro128ss, selectRandomGameFeed, type GameFeedIndexedItem, type GameFeedPoolIndex, type SelectRandomGameFeedOptions, type SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
 import { useCloudDisklessMode } from '../../utils/cloudRuntime';
+import { createVisitorFeedSeed } from './visitorFeedSeed';
+export { createVisitorFeedSeed } from './visitorFeedSeed';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GameCard } from '../../../../shared/game-contract';
 import {
@@ -9,53 +11,20 @@ import {
   warmExternalGameOrigins,
 } from './externalPlayableGames';
 import {
-  bundledGames,
   communityGames,
   coverUrl,
   formatPlays,
   gameApi,
   isTopEarningGame,
+  loadBundledGames,
   prefetchPublicTrialFrame,
-} from './gameCatalog';
+} from './gameCatalogRuntime';
+import { initialLocalFeedTemplates } from './starterBundledGames';
 import { readAllStoredGameReactions } from './gameReactions';
 import { isDeferredP2Error } from '../p2Deferred';
 
 const PREFETCH_THRESHOLD = 6;
-const FEED_SEED_SESSION_KEY = 'om.game-feed.seed.v1';
-
 export type FeedTransitionDirection = 'up' | 'down' | null;
-
-export function createVisitorFeedSeed(): string {
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      const existing = sessionStorage.getItem(FEED_SEED_SESSION_KEY)?.trim();
-      if (existing) return existing;
-    }
-  } catch {
-    /* sessionStorage may be unavailable. */
-  }
-  let generated = '';
-  try {
-    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
-      const bytes = new Uint8Array(16);
-      crypto.getRandomValues(bytes);
-      generated = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
-    }
-  } catch {
-    /* Fall back to Math.random below. */
-  }
-  if (!generated) {
-    generated = `${Date.now().toString(16)}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`;
-  }
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.setItem(FEED_SEED_SESSION_KEY, generated);
-    }
-  } catch {
-    /* Ignore quota/sandbox failures. */
-  }
-  return generated;
-}
 
 export function buildRoundFeedSeed(
   visitorSeed: string,
@@ -68,7 +37,7 @@ export function buildRoundFeedSeed(
 /** Merge live service catalog with bundled templates, community games, and verified external H5 embeds. */
 export function mergeCatalogIntoPool(
   liveGames: readonly GameCard[] | null | undefined,
-  fallbackBundled: readonly GameCard[] = bundledGames,
+  fallbackBundled: readonly GameCard[] = [],
   community: readonly GameCard[] = [...communityGames, ...getExternalPlayableGamesSnapshot()],
 ): GameCard[] {
   const byId = new Map<string, GameCard>();
@@ -148,6 +117,16 @@ export interface GameFeedController {
   updateGameRecord: (updated: GameCard) => void;
 }
 
+export function useGameFeedPreload(preloadViewer: () => Promise<unknown>, preparePool: GameFeedController['preparePool']) {
+  return useCallback((target?: 'surprise') => {
+    void preloadViewer().catch(() => {
+      // fail-open: opening the viewer retries a failed speculative chunk load.
+    });
+    // A specific card only needs its own entry. Surprise me also needs the random queue.
+    if (target === 'surprise') void preparePool();
+  }, [preloadViewer, preparePool]);
+}
+
 export function useGameFeedController({
   enabled,
   currentGameId,
@@ -157,7 +136,7 @@ export function useGameFeedController({
 }): GameFeedController {
   const cloud = useCloudDisklessMode();
   const [poolGames, setPoolGames] = useState<GameCard[]>(() =>
-    cloud ? [] : mergeCatalogIntoPool(null, bundledGames, [...communityGames, ...getExternalPlayableGamesSnapshot()]),
+    cloud ? [] : mergeCatalogIntoPool(null, initialLocalFeedTemplates, []),
   );
   const poolIndex = useMemo(() => indexGameFeedPool(poolGames), [poolGames]);
   const poolIndexRef = useRef(poolIndex);
@@ -302,10 +281,17 @@ export function useGameFeedController({
     }
     if (hydration.current) return hydration.current;
     const request = generation.current;
-    hydration.current = Promise.allSettled([gameApi.catalog(), fetchExternalPlayableCatalog()]).then(([catalog]) => {
+    hydration.current = Promise.allSettled([
+      gameApi.catalog(),
+      fetchExternalPlayableCatalog(),
+      loadBundledGames(),
+    ]).then(([catalog, , bundledResult]) => {
       if (request !== generation.current) return;
       const games = catalog.status === 'fulfilled' && Array.isArray(catalog.value?.games) ? catalog.value.games : null;
-      const merged = mergeCatalogIntoPool(games, bundledGames, [...communityGames, ...getExternalPlayableGamesSnapshot()]);
+      const bundled = bundledResult.status === 'fulfilled' && bundledResult.value.length > 0
+        ? bundledResult.value
+        : initialLocalFeedTemplates;
+      const merged = mergeCatalogIntoPool(games, bundled, [...communityGames, ...getExternalPlayableGamesSnapshot()]);
       poolIndexRef.current = indexGameFeedPool(merged);
       setPoolGames(merged);
       const byId = new Map(merged.map(g => [g.id, g]));

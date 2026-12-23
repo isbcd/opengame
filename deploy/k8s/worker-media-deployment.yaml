@@ -52,6 +52,30 @@ spec:
           env:
             - name: WORKER_ROLE
               value: "media"
+            - name: FEISHU_APP_ID
+              valueFrom:
+                secretKeyRef:
+                  name: openmotion-secrets
+                  key: FEISHU_APP_ID
+                  optional: true
+            - name: FEISHU_APP_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: openmotion-secrets
+                  key: FEISHU_APP_SECRET
+                  optional: true
+            - name: FEISHU_FEEDBACK_APP_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openmotion-secrets
+                  key: FEISHU_FEEDBACK_APP_TOKEN
+                  optional: true
+            - name: FEISHU_FEEDBACK_TABLE_ID
+              valueFrom:
+                secretKeyRef:
+                  name: openmotion-secrets
+                  key: FEISHU_FEEDBACK_TABLE_ID
+                  optional: true
             - name: NODE_ENV
               valueFrom:
                 configMapKeyRef:
@@ -79,13 +103,37 @@ spec:
                   name: openmotion-config
                   key: WORKER_METRICS_PORT
                   optional: true
+            - name: SENTRY_ENVIRONMENT
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: SENTRY_ENVIRONMENT
+                  optional: true
+            - name: SENTRY_RELEASE
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: SENTRY_RELEASE
+                  optional: true
+            - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+                  optional: true
+            - name: OTEL_TRACES_SAMPLE_RATE
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: OTEL_TRACES_SAMPLE_RATE
+                  optional: true
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
                   name: openmotion-secrets
                   key: DATABASE_URL
             - name: PG_POOL_MAX
-              value: "10"
+              value: "25"
             - name: REDIS_URL
               valueFrom:
                 secretKeyRef:

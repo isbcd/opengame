@@ -26,7 +26,6 @@ import { McpHeroAmbientCanvas } from './McpHeroAmbientCanvas';
 import { McpHeroShowcaseStage } from './McpHeroShowcaseStage';
 import { McpHostedGameFaq, McpHostedGameSteps } from './McpHostedGameGuide';
 import { McpManualConfiguration } from './McpManualConfiguration';
-import { McpSiteFooter } from './McpSiteFooter';
 import { McpTemplateShowcase } from './McpTemplateShowcase';
 import { McpTiltCard } from './McpTiltCard';
 import { mcpCapabilities, mcpScenarios, platformExportExample, searchRecoveryExample } from './mcpCapabilities';
@@ -34,7 +33,10 @@ import { cloudMcpBenefits, cloudMcpCapabilities, cloudMcpFaq } from './mcpCloudG
 import { mcpClients as clients, supportsConnection, supportsLocalConnection, type McpClient } from './mcpClients';
 import { readMcpGalleryPosition } from './mcpGallery';
 import { mcpAdvantagePillars, mcpQuickFaq, type McpCaseTarget } from './mcpShowcaseData';
+import { SiteFooter, type SiteFooterNavigation } from './SiteFooter';
 import * as tracking from './pageTracking';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { SettingsError, SettingsLoading } from './settingsPrimitives';
 import { localizedSkillPrompt, motionSkills, skillShotPrompt, studioSkillDefaults } from './skillCatalog';
 import { useIntegrationInfo } from './useIntegrationInfo';
@@ -90,6 +92,7 @@ export function McpConnectionPage({
   projectId,
   breadcrumb,
   inSettings = false,
+  footerNav,
 }: {
   openLibrary: WorkspaceChrome['openLibrary'];
   openProviders: (provider?: string) => void;
@@ -101,12 +104,14 @@ export function McpConnectionPage({
   projectId?: string;
   breadcrumb?: ReactNode;
   inSettings?: boolean;
+  footerNav?: SiteFooterNavigation;
 }) {
   const { t, locale } = useI18n();
   const toast = useToast();
   const community = useCommunityLink();
-  const { info, failed, retry } = useIntegrationInfo();
+  const { info, setupHelpUrl, failed, retry } = useIntegrationInfo();
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const httpTransport = isStreamableHttpTransport(info?.transport) ? info.transport : null;
   const cloudWeb = useCloudWebMode();
   const hostedGame = cloudWeb && (info ? info.name === 'OpenGame' : currentProductId() === 'opengame');
@@ -223,11 +228,11 @@ export function McpConnectionPage({
 
   const supported = supportsConnection(client, info);
   const language = locale === 'zh-CN' ? 'zh-CN' : 'en';
-  const prompt = setupPrompt(info, client.host, language, t).replace('MCP / CLI', agent);
-  const taskSetupPrompt = setupPrompt(info, client.host, language, t, { waitForBrief: false }).replace('MCP / CLI', agent);
+  const prompt = setupPrompt(info, client.host, language, t, { setupHelpUrl }).replace('MCP / CLI', agent);
+  const taskSetupPrompt = setupPrompt(info, client.host, language, t, { waitForBrief: false, setupHelpUrl }).replace('MCP / CLI', agent);
   const examplePrompt = supported
     ? taskSetupPrompt
-    : setupPrompt(info, 'mcp', language, t, { waitForBrief: false }).replace('MCP / CLI', t('your Agent'));
+    : setupPrompt(info, 'mcp', language, t, { waitForBrief: false, setupHelpUrl }).replace('MCP / CLI', t('your Agent'));
   const manual = info
     ? desktop
       ? claudeDesktopManualConnection(info, language)
@@ -287,7 +292,7 @@ export function McpConnectionPage({
       instruction = `${examplePrompt}\n\n${scenarioAgentPrompt(findScenario('black-friday')!, { locale, integration: info })}`;
     } else if (item.id === 'scenario-workflows' || item.id === 'scenario-agent-writeback') {
       instruction = `${examplePrompt}\n\n${t(item.prompt)}`;
-    } else if (item.id === 'anime-opening') {
+    } else if (item.id === 'anime-opening' || item.id === 'signup-credit') {
       instruction = [examplePrompt, t(item.prompt)].join('\n\n');
     } else if (item.id === 'search-recovery') {
       instruction = `${examplePrompt}\n\n${searchRecoveryExample(t)}`;
@@ -333,6 +338,16 @@ export function McpConnectionPage({
       return;
     }
     if (cursorDeeplink) {
+      trackV2ElementClicked(
+        {
+          page: 'settings',
+          scene: 'mcp',
+          area: 'mcp_connect',
+          element: 'cursor_deeplink',
+          option_value: sanitizeSnakeEnum(clientKey),
+        },
+        { studio: 'none', workType: 'none' },
+      );
       const link = document.createElement('a');
       link.href = cursorDeeplink;
       link.style.display = 'none';
@@ -448,7 +463,7 @@ export function McpConnectionPage({
                   <span className="om-mcp-h1-logo om-mcp-h1-od" aria-hidden="true">
                     <img src={designSystemAsset(brand.loadingMark)} alt="" />
                   </span>
-                  <span>{hostedGame ? 'OpenGame' : 'OpenDesign'}</span>
+                  <span>OpenDesign</span>
                 </span>
                 {heroLine2After.trim() ? <span>{heroLine2After.trim()}</span> : null}
               </span>
@@ -580,7 +595,19 @@ export function McpConnectionPage({
                             <Button
                               variant="plain"
                               className="om-mcp-manual-link"
-                              onClick={() => changeRoute({ settings: 'account', assets: false, skills: false, templates: false })}
+                              onClick={() => {
+                                trackV2ElementClicked(
+                                  {
+                                    page: 'settings',
+                                    scene: 'mcp',
+                                    area: 'mcp_connect',
+                                    element: 'manage_api_tokens',
+                                    nav_target: 'account',
+                                  },
+                                  { studio: 'none', workType: 'none' },
+                                );
+                                changeRoute({ settings: 'account', assets: false, skills: false, templates: false });
+                              }}
                             >
                               {t('Manage API tokens (PAT)')}
                             </Button>
@@ -769,15 +796,23 @@ export function McpConnectionPage({
       </div>}
 
       {!inSettings && !hostedGame && (
-        <McpSiteFooter
-          community={community}
-          onScrollTo={scrollTo}
-          onOpenSkill={skillId => openSkill('mcp_footer', skillId)}
+        <SiteFooter
+          active={false}
+          onNavigate={footerNav?.onNavigate}
+          onChooseStudio={footerNav?.onChooseStudio}
+          onModelHub={footerNav?.onModelHub}
+          onOpenAgent={footerNav?.onOpenAgent}
+          onBrandKit={footerNav?.onBrandKit}
+          onMcp={() => scrollTo('mcp-title')}
+          onStartScenario={footerNav?.onStartScenario}
+          onOpenScenarioHub={footerNav?.onOpenScenarioHub}
           onOpenLibrary={openLibrary('mcp_footer')}
-          onOpenProviders={openProviders('mcp_footer')}
-          onCommunityClick={() => click('mcp_footer', 'community')}
-          onDocClick={doc => docLink('mcp_footer', doc)()}
-          onReportIssue={() => click('mcp_footer', 'report_issue')}
+          onOpenProviders={modelProvidersEnabled ? openProviders('mcp_footer') : undefined}
+          onTrack={(element, target) => {
+            if (element === 'template_library' || element === 'open_providers' || element === 'open_mcp') return;
+            const sectionId = target?.studio ?? target?.scene ?? target?.navTarget;
+            click('mcp_footer', element, sectionId ? { section_id: sectionId } : {});
+          }}
         />
       )}
 

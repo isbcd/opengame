@@ -5,27 +5,34 @@
  * committed to one library project per workspace at `<assetId>/<versionId>/<filename>`; files found in a game stay
  * in the game's project and files uploaded in a conversation stay in the attachments project. PostgreSQL keeps only
  * the index: each version records the project, path, revision and etag of its file, and reads are pinned to that
- * revision so a game changing the file later never changes a library version.
+ * revision so a game changing the file later never changes a library version. When Shelf has pruned that revision,
+ * the latest one is read as long as the file there still has the recorded etag (OPEND-6655).
  *
  * Versions written before the move have no Shelf location; their bytes are still read from the S3 blob store until
  * they are moved. Moving is lazy: reading such a version's file queues a `library_move` job, and attaching one to an
  * Agent turn moves it on the spot (`moveVersionToShelf`). The migration script moves the rest in bulk when needed.
  */
 import { createHash } from 'node:crypto';
-import { createWriteStream } from 'node:fs';
+import { createReadStream, createWriteStream } from 'node:fs';
 import { once } from 'node:events';
+import { Readable } from 'node:stream';
 import { finished } from 'node:stream/promises';
 import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
-import { loadShelfSdk } from '../../gateway/cloud/shelf/client.ts';
+import { loadShelfSdk, readRecordedShelfFile } from '../../gateway/cloud/shelf/client.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas } from '../db/cas.ts';
 import type { Database } from '../db/client.ts';
 import { asUpdate } from '../db/helpers.ts';
-import { workspaces } from '../db/schema/auth.ts';
 import { assetVersions } from '../db/schema/blobs-assets.ts';
 import { workspaceBlobKey } from '../infra/storage.ts';
 import { and, eq, isNull } from 'drizzle-orm';
+import {
+  commitWithShardRollover,
+  resolveOrCreateLibraryProject,
+  type ShelfErrorInfo,
+  workspaceOwnsLibraryProject,
+} from './shelf-library-shards.ts';
 
 /** Shelf reads are made in pieces of this size, so a large video never sits whole in memory. */
 export const LIBRARY_READ_CHUNK_BYTES = 8 * 1024 * 1024;
@@ -35,6 +42,18 @@ export type LibraryFileLocation = { projectId: string; path: string; revision: s
 
 /** Inclusive byte range, already checked against the file size. */
 export type LibraryByteRange = { start: number; end: number };
+
+/** Input for committing a local file on disk to Shelf via CAS streaming (`uploadBlob` + `wirePuts`). */
+export interface LibraryFilePutFileInput {
+  workspaceId: string;
+  assetId: string;
+  versionId: string;
+  filename: string;
+  filePath: string;
+  sha256: string;
+  sizeBytes: number;
+  contentType: string;
+}
 
 export interface LibraryFileStore {
   /** Commits a generated or uploaded file to the workspace's library project. Retrying the same version writes once. */
@@ -46,6 +65,11 @@ export interface LibraryFileStore {
     body: Uint8Array;
     contentType: string;
   }): Promise<LibraryFileLocation>;
+  /**
+   * Streams a file on disk into Shelf CAS (`headBlob` + `uploadBlob`) and commits it by `blobSha256`, avoiding
+   * buffering large files (such as rendered MP4 exports) whole in memory.
+   */
+  putFile?(input: LibraryFilePutFileInput): Promise<LibraryFileLocation>;
   /** The file's bytes in order, in pieces of at most `LIBRARY_READ_CHUNK_BYTES`; only `range` when given. */
   read(location: LibraryFileLocation, range?: LibraryByteRange): AsyncIterable<Uint8Array>;
   /** Removes a file from the workspace's library project. Files of games and attachments are never removed. */
@@ -91,12 +115,24 @@ export function locationColumns(location: LibraryFileLocation) {
   };
 }
 
-function shelfErrorCode(error: unknown): string | undefined {
+function defaultIsShelfError(error: unknown): boolean {
   try {
-    return error instanceof loadShelfSdk().ShelfError ? error.code : undefined;
+    return error instanceof loadShelfSdk().ShelfError;
   } catch {
-    return undefined;
+    return false;
   }
+}
+
+function readShelfErrorInfo(
+  error: unknown,
+  isShelfError: (err: unknown) => boolean = defaultIsShelfError,
+): ShelfErrorInfo {
+  if (!isShelfError(error) || !error || typeof error !== 'object') return {};
+  const record = error as { code?: unknown; quota?: { reason?: unknown } };
+  return {
+    code: typeof record.code === 'string' ? record.code : undefined,
+    quotaReason: typeof record.quota?.reason === 'string' ? record.quota.reason : undefined,
+  };
 }
 
 /** A version whose file Shelf no longer has (deleted from the game, or the revision is gone). */
@@ -107,9 +143,24 @@ export function libraryFileGone(): CloudError {
   });
 }
 
-function libraryShelfFailure(error: unknown): Error {
+/**
+ * Shelf refused the write because it exceeds one of its limits (OPEND-6960). Retrying the same write is rejected the
+ * same way until the limit changes, so this is not reported as Shelf being temporarily unavailable.
+ */
+export function libraryStorageLimit(cause?: unknown, quotaReason?: string): CloudError {
+  return new CloudError('LIBRARY_STORAGE_LIMIT', 'The file exceeds the asset library storage limit', {
+    status: 413,
+    applied: false,
+    details: { reason: 'shelf_limit', ...(quotaReason ? { quotaReason } : {}) },
+    cause,
+  });
+}
+
+function libraryShelfFailure(error: unknown, isShelfError: (err: unknown) => boolean = defaultIsShelfError): Error {
   if (error instanceof CloudError) return error;
-  if (shelfErrorCode(error) === 'not_found') return libraryFileGone();
+  const info = readShelfErrorInfo(error, isShelfError);
+  if (info.code === 'not_found') return libraryFileGone();
+  if (info.code === 'too_large') return libraryStorageLimit(error, info.quotaReason);
   return new CloudError('STORAGE_ERROR', 'Library files are temporarily unavailable', { status: 503, cause: error });
 }
 
@@ -232,11 +283,13 @@ export async function moveVersionToShelf(
 export class ShelfLibraryFileStore implements LibraryFileStore {
   private readonly db: Database;
   private readonly client: () => ShelfClient | null;
+  private readonly isShelfError: (error: unknown) => boolean;
   private readonly projects = new Map<string, string>();
 
-  constructor(options: { db: Database; client: () => ShelfClient | null }) {
+  constructor(options: { db: Database; client: () => ShelfClient | null; isShelfError?: (error: unknown) => boolean }) {
     this.db = options.db;
     this.client = options.client;
+    this.isShelfError = options.isShelfError ?? defaultIsShelfError;
   }
 
   private shelf(): ShelfClient {
@@ -245,85 +298,123 @@ export class ShelfLibraryFileStore implements LibraryFileStore {
     return client;
   }
 
-  /** The workspace's library project, created and recorded on first use. */
+  private errorInfo(error: unknown): ShelfErrorInfo {
+    return readShelfErrorInfo(error, this.isShelfError);
+  }
+
+  private toFailure(error: unknown): Error {
+    return libraryShelfFailure(error, this.isShelfError);
+  }
+
+  /** The workspace's active library project, created and recorded on first use. */
   async libraryProject(workspaceId: string): Promise<string> {
     const cached = this.projects.get(workspaceId);
     if (cached) return cached;
-    const [row] = await this.db
-      .select({ projectId: workspaces.libraryShelfProjectId })
-      .from(workspaces)
-      .where(eq(workspaces.id, workspaceId))
-      .limit(1);
-    if (!row) throw new CloudError('WORKSPACE_FORBIDDEN', 'Workspace not found', { status: 403 });
-    let projectId = row.projectId;
-    if (!projectId) {
-      const created = await this.shelf().createProject({ requestId: libraryProjectRequestId(workspaceId), title: 'OpenGame library' });
-      projectId = created.projectId;
-      // A concurrent first write creates the same project (same request ID), so whichever records first wins.
-      await this.db
-        .update(workspaces)
-        .set(asUpdate(workspaces, { libraryShelfProjectId: projectId }))
-        .where(and(eq(workspaces.id, workspaceId), isNull(workspaces.libraryShelfProjectId)));
-    }
+    const projectId = await resolveOrCreateLibraryProject({ db: this.db, shelf: this.shelf(), workspaceId });
     this.projects.set(workspaceId, projectId);
     return projectId;
   }
 
+  private async commitPut(
+    input: { workspaceId: string; assetId: string; versionId: string; filename: string },
+    fallbackSize: number,
+    buildCommitFields: (path: string) => Pick<Parameters<ShelfClient['commit']>[0], 'puts' | 'wirePuts'>,
+  ): Promise<LibraryFileLocation> {
+    const shelf = this.shelf();
+    const path = libraryFilePath(input.assetId, input.versionId, input.filename);
+    return commitWithShardRollover({
+      db: this.db,
+      shelf,
+      workspaceId: input.workspaceId,
+      cache: this.projects,
+      getActiveProjectId: () => this.libraryProject(input.workspaceId),
+      getShelfErrorInfo: err => this.errorInfo(err),
+      toCloudFailure: err => this.toFailure(err),
+      commitFn: async (projectId) => {
+        const result = await shelf.commit({
+          projectId,
+          requestId: `og-library-put:${input.versionId}`,
+          ...buildCommitFields(path),
+        });
+        const file = result.files.find(entry => entry.path === path);
+        return {
+          projectId,
+          path,
+          revision: result.revision,
+          ...(file?.etag ? { etag: file.etag } : {}),
+          size: file?.size ?? fallbackSize,
+        };
+      },
+    });
+  }
+
   async put(input: Parameters<LibraryFileStore['put']>[0]): Promise<LibraryFileLocation> {
+    return this.commitPut(input, input.body.byteLength, path => ({
+      puts: [{ path, body: input.body, contentType: input.contentType }],
+    }));
+  }
+
+  async putFile(input: LibraryFilePutFileInput): Promise<LibraryFileLocation> {
+    const shelf = this.shelf();
     try {
-      const projectId = await this.libraryProject(input.workspaceId);
-      const path = libraryFilePath(input.assetId, input.versionId, input.filename);
-      // TODO(shelf): commit a blob uploaded with `uploadBlob()` by `blobSha256` once the SDK exposes it, so large
-      // files stream instead of being held whole in memory.
-      const result = await this.shelf().commit({
-        projectId,
-        requestId: `og-library-put:${input.versionId}`,
-        puts: [{ path, body: input.body, contentType: input.contentType }],
-      });
-      const file = result.files.find(entry => entry.path === path);
-      return {
-        projectId,
-        path,
-        revision: result.revision,
-        ...(file?.etag ? { etag: file.etag } : {}),
-        size: file?.size ?? input.body.byteLength,
-      };
+      const exists = await shelf.headBlob({ sha256: input.sha256 });
+      if (!exists) {
+        const nodeStream = createReadStream(input.filePath);
+        try {
+          await shelf.uploadBlob({
+            sha256: input.sha256,
+            body: Readable.toWeb(nodeStream) as ReadableStream<Uint8Array>,
+            contentType: input.contentType,
+          });
+        } finally {
+          if (!nodeStream.destroyed) nodeStream.destroy();
+        }
+      }
     } catch (error) {
-      throw libraryShelfFailure(error);
+      throw this.toFailure(error);
     }
+    return this.commitPut(input, input.sizeBytes, path => ({
+      wirePuts: [{ path, blobSha256: input.sha256, contentType: input.contentType }],
+    }));
   }
 
   async *read(location: LibraryFileLocation, range?: LibraryByteRange): AsyncIterable<Uint8Array> {
     const client = this.shelf();
     const start = range?.start ?? 0;
     const end = range?.end ?? location.size - 1;
+    // The revision the pieces are read at: the recorded one, or the latest one when Shelf pruned it (OPEND-6655).
+    let revision = location.revision;
     for (let offset = start; offset <= end; offset += LIBRARY_READ_CHUNK_BYTES) {
       const last = Math.min(end, offset + LIBRARY_READ_CHUNK_BYTES - 1);
       let result;
       try {
-        result = await client.read({
-          projectId: location.projectId,
-          path: location.path,
-          revision: location.revision,
-          range: `bytes=${offset}-${last}`,
-        });
+        result = await readRecordedShelfFile(
+          client,
+          { projectId: location.projectId, path: location.path, revision, etag: location.etag },
+          `bytes=${offset}-${last}`,
+        );
       } catch (error) {
-        throw libraryShelfFailure(error);
+        throw this.toFailure(error);
       }
       if (result.status !== 'ok') throw libraryFileGone();
       if (location.etag && result.etag && result.etag !== location.etag) throw libraryFileGone();
+      revision = result.revision;
       yield result.body;
     }
   }
 
   async remove(workspaceId: string, location: Pick<LibraryFileLocation, 'projectId' | 'path'>, versionId: string): Promise<void> {
-    const projectId = await this.libraryProject(workspaceId);
-    if (location.projectId !== projectId) return;
+    const owned = await workspaceOwnsLibraryProject(this.db, workspaceId, location.projectId);
+    if (!owned) return;
     try {
-      await this.shelf().commit({ projectId, requestId: `og-library-delete:${versionId}`, deletes: [location.path] });
+      await this.shelf().commit({
+        projectId: location.projectId,
+        requestId: `og-library-delete:${versionId}`,
+        deletes: [location.path],
+      });
     } catch (error) {
-      if (shelfErrorCode(error) === 'not_found') return;
-      throw libraryShelfFailure(error);
+      if (this.errorInfo(error).code === 'not_found') return;
+      throw this.toFailure(error);
     }
   }
 }

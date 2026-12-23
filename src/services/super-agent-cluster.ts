@@ -27,6 +27,8 @@ export interface SuperAgentClusterRedisHash {
 export interface SuperAgentClusterEventBus {
   publish(channel: string, payload: unknown): Promise<number>;
   subscribe(channel: string, listener: EventBusListener): Promise<() => Promise<void>>;
+  /** Called when subscriptions are live again after a disconnect; messages published meanwhile were lost. */
+  onReconnect?(listener: () => void): () => void;
 }
 
 interface ControlWireRequest {
@@ -81,7 +83,13 @@ function isControlRequest(value: unknown): value is ControlWireRequest {
     && typeof req.senderId === 'string'
     && typeof req.chatId === 'string'
     && cmd
-    && (cmd.kind === 'stop' || cmd.kind === 'approve' || cmd.kind === 'remove' || cmd.kind === 'sync-snapshot'),
+    && (
+      cmd.kind === 'stop'
+      || cmd.kind === 'approve'
+      || (cmd.kind === 'switch-model' && typeof cmd.model === 'string' && cmd.model.trim().length > 0)
+      || cmd.kind === 'remove'
+      || cmd.kind === 'sync-snapshot'
+    ),
   );
 }
 
@@ -229,6 +237,10 @@ export function createRedisSuperAgentCluster(options: {
           });
         },
 
+        onStreamReconnect(listener) {
+          return eventBus.onReconnect?.(listener) ?? (() => {});
+        },
+
         async requestStreamSync(chatId: string): Promise<void> {
           if (closed) return;
           const wire: ControlWireRequest = {
@@ -343,6 +355,7 @@ export function createRedisSuperAgentCluster(options: {
 export function createMemorySuperAgentClusterHub() {
   const hashes = new Map<string, Map<string, string>>();
   const channels = new Map<string, Set<EventBusListener>>();
+  const reconnectListeners = new Set<() => void>();
 
   const redis: SuperAgentClusterRedisHash = {
     async hset(key, field, value) {
@@ -411,11 +424,21 @@ export function createMemorySuperAgentClusterHub() {
         if (!current.size) channels.delete(channel);
       };
     },
+    onReconnect(listener) {
+      reconnectListeners.add(listener);
+      return () => {
+        reconnectListeners.delete(listener);
+      };
+    },
   };
 
   return {
     redis,
     eventBus,
+    /** Tests: the shared Pub/Sub connection came back after a disconnect. */
+    reconnect() {
+      for (const listener of [...reconnectListeners]) listener();
+    },
     replica(instanceId: string): SuperAgentCluster {
       return createRedisSuperAgentCluster({ redis, eventBus, instanceId });
     },

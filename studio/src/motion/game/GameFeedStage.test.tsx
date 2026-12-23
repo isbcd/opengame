@@ -81,7 +81,7 @@ describe('GameFeedStage', () => {
         <I18nProvider initialLocale="en">
           <GameFeedStage
             game={sampleGame()}
-            totalPoolCount={291}
+            libraryCount={291}
             transitionDirection={null}
             iframeRef={iframeRef}
             canRemix
@@ -143,7 +143,7 @@ describe('GameFeedStage', () => {
         <I18nProvider initialLocale="en">
           <GameFeedStage
             game={sampleGame()}
-            totalPoolCount={291}
+            libraryCount={291}
             transitionDirection="down"
             iframeRef={iframeRef}
             canRemix
@@ -203,6 +203,7 @@ describe('GameFeedStage', () => {
     expect(infoRegion).not.toBeNull();
     expect(infoRegion!.textContent).toContain('Swipe left or right');
     expect(infoRegion!.textContent).toContain('291 games in library');
+    expect(infoRegion!.textContent).not.toContain('Copy pending approval');
     expect(infoRegion!.querySelector('[data-game-news]')?.textContent).toContain('Earnings news');
     expect(infoRegion!.querySelector('.om-gf-info-pill-count')?.textContent).toBe(incrementedLabel);
 
@@ -257,7 +258,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={g}
-              totalPoolCount={291}
+              libraryCount={291}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix={false}
@@ -305,7 +306,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ orientation: 'landscape', reaction: 0, likes: 0 })}
-              totalPoolCount={295}
+              libraryCount={295}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -339,7 +340,7 @@ describe('GameFeedStage', () => {
       });
       expect(carousel?.getAttribute('data-tone')).toBe('github');
       const ghLink = carousel?.querySelector<HTMLAnchorElement>('a.om-gf-nudge-slide');
-      expect(ghLink?.getAttribute('href')).toBe('https://github.com/nexu-io/opengame');
+      expect(ghLink?.getAttribute('href')).toBe('https://github.com/nexu-io/open-design');
       expect(ghLink?.textContent).toContain('Star us on GitHub');
 
       // Clicking Like dot switches back and clicking Like slide likes + collapses to GitHub only
@@ -391,7 +392,9 @@ describe('GameFeedStage', () => {
     }
   });
 
-  it('activates embedded WebView fallback fullscreen when native requestFullscreen rejects and exits on Escape or button', async () => {
+  it('activates embedded WebView fallback fullscreen when native requestFullscreen rejects and exits on Escape or button', async ({ onTestFinished }) => {
+    vi.useFakeTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
     const iframeRef = createRef<HTMLIFrameElement>();
 
     await act(async () => {
@@ -399,7 +402,7 @@ describe('GameFeedStage', () => {
         <I18nProvider initialLocale="en">
           <GameFeedStage
             game={sampleGame()}
-            totalPoolCount={295}
+            libraryCount={295}
             transitionDirection={null}
             iframeRef={iframeRef}
             canRemix
@@ -417,17 +420,17 @@ describe('GameFeedStage', () => {
     const viewportEl = container.querySelector<HTMLElement>('.om-gf-viewport')!;
     viewportEl.requestFullscreen = vi.fn(() => Promise.reject(new Error('Disallowed in embedded webview')));
 
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click();
-      await Promise.resolve();
-    });
-    const fsItem = [...document.querySelectorAll<HTMLElement>('.om-gf-more-menu [role="menuitem"]')]
-      .find(item => item.textContent?.includes('Full screen'))!;
-    await act(async () => {
-      fsItem.click();
-      await Promise.resolve();
-    });
+    async function enterFullscreen() {
+      await act(async () => {
+        container.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click();
+      });
+      const item = [...document.querySelectorAll<HTMLElement>('.om-gf-more-menu [role="menuitem"]')]
+        .find(item => item.textContent?.includes('Full screen'));
+      expect(item).toBeDefined();
+      await act(async () => { item!.click(); });
+    }
 
+    await enterFullscreen();
     expect(container.querySelector('[data-game-feed-stage]')?.getAttribute('data-fullscreen')).toBe('true');
     expect(container.querySelector('.om-gf-container')?.getAttribute('data-fallback-fullscreen')).toBe('true');
     const exitBtn = container.querySelector<HTMLButtonElement>('.om-gf-fs-exit');
@@ -439,17 +442,10 @@ describe('GameFeedStage', () => {
     expect(container.querySelector('[data-game-feed-stage]')?.getAttribute('data-fullscreen')).toBeNull();
     expect(container.querySelector('.om-gf-container')?.getAttribute('data-fallback-fullscreen')).toBeNull();
 
-    // Re-enter via rejected requestFullscreen and exit via Exit button click
-    await act(async () => {
-      container.querySelector<HTMLButtonElement>('button[aria-label="More actions"]')!.click();
-      await Promise.resolve();
-    });
-    const fsItem2 = [...document.querySelectorAll<HTMLElement>('.om-gf-more-menu [role="menuitem"]')]
-      .find(item => item.textContent?.includes('Full screen'))!;
-    await act(async () => {
-      fsItem2.click();
-      await Promise.resolve();
-    });
+    // A rejected request must not re-enter fullscreen when its 120 ms timeout expires.
+    act(() => { vi.advanceTimersByTime(150); });
+    expect(container.querySelector('[data-game-feed-stage]')?.getAttribute('data-fullscreen')).toBeNull();
+    await enterFullscreen();
     expect(container.querySelector('.om-gf-container')?.getAttribute('data-fallback-fullscreen')).toBe('true');
 
     await act(async () => {
@@ -469,7 +465,7 @@ describe('GameFeedStage', () => {
           <GameFeedStage
             game={sampleGame()}
             canGoPrevious={false}
-            totalPoolCount={291}
+            libraryCount={291}
             transitionDirection={null}
             iframeRef={iframeRef}
             canRemix
@@ -511,7 +507,7 @@ describe('GameFeedStage', () => {
         <I18nProvider initialLocale="en">
           <GameFeedStage
             game={sampleGame()}
-            totalPoolCount={291}
+            libraryCount={291}
             transitionDirection={null}
             iframeRef={iframeRef}
             canRemix
@@ -541,7 +537,7 @@ describe('GameFeedStage', () => {
         <I18nProvider initialLocale="en">
           <GameFeedStage
             game={sampleGame({ id: 'local-arcade', source: 'template', external: undefined })}
-            totalPoolCount={291}
+            libraryCount={291}
             transitionDirection={null}
             iframeRef={iframeRef}
             canRemix
@@ -584,7 +580,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ id: 'apex-drift-3d', source: 'template', external: undefined })}
-              totalPoolCount={291}
+              libraryCount={291}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -636,7 +632,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ id: 'feed-first', source: 'template', external: undefined })}
-              totalPoolCount={120}
+              libraryCount={120}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -660,7 +656,7 @@ describe('GameFeedStage', () => {
       const carousel = container.querySelector<HTMLElement>('.om-gf-nudge-carousel');
       expect(carousel).not.toBeNull();
       const dots = [...carousel!.querySelectorAll<HTMLButtonElement>('.om-gf-nudge-dot')];
-      expect(dots.length).toBeGreaterThanOrEqual(4);
+      expect(dots.length).toBeGreaterThanOrEqual(3);
 
       // Select Remix conversion slide -> label + clicking invokes onRemix
       const remixDot = dots.find(dot => dot.getAttribute('aria-label') === '1-Click Remix & Sign In')!;
@@ -676,26 +672,8 @@ describe('GameFeedStage', () => {
       });
       expect(onRemix).toHaveBeenCalledTimes(1);
 
-      // Select Black Friday countdown slide -> carries canonical campaignAttribution params & live HH:MM:SS badge
-      const bfDot = dots.find(dot => dot.getAttribute('aria-label') === 'Black Friday 50% Off')!;
-      expect(bfDot).toBeTruthy();
-      await act(async () => {
-        bfDot.click();
-      });
-      expect(carousel?.getAttribute('data-nudge-id')).toBe('black-friday');
-      expect(carousel?.getAttribute('data-tone')).toBe('campaign');
-      const bfLink = carousel!.querySelector<HTMLAnchorElement>('a.om-gf-nudge-slide')!;
-      expect(bfLink).toBeTruthy();
-      expect(bfLink.querySelector('.om-gf-nudge-badge')?.textContent).toMatch(/^\d{2}:\d{2}:\d{2}$/);
-      const parsed = new URL(bfLink.href);
-      expect(parsed.origin + parsed.pathname).toBe('https://open-design.ai/pricing/');
-      expect(parsed.searchParams.get('od_origin')).toBe(currentProductId());
-      expect(parsed.searchParams.get('od_entry_source')).toBe('bf_banner');
-      expect(parsed.searchParams.get('od_placement_id')).toBe('gui__studio__game__all');
-      expect(parsed.searchParams.get('od_campaign_id')).toBe('black_friday_2026');
-      const entryParam = parsed.searchParams.get('od_entry_id')!;
-      const rawUuid = currentProductId() === 'opengame' ? entryParam.slice('opengame-'.length) : entryParam;
-      expect(entryParam).toBe(attributedEntryId(rawUuid));
+      // Retired Black Friday nudge slide is no longer shown
+      expect(dots.find(dot => dot.getAttribute('aria-label') === 'Black Friday 50% Off')).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }
@@ -714,7 +692,7 @@ describe('GameFeedStage', () => {
             <I18nProvider initialLocale="en">
               <GameFeedStage
                 game={sampleGame({ id, source: 'template', external: undefined })}
-                totalPoolCount={120}
+                libraryCount={120}
                 transitionDirection={null}
                 iframeRef={iframeRef}
                 canRemix
@@ -761,7 +739,7 @@ describe('GameFeedStage', () => {
     const iframeRef = createRef<HTMLIFrameElement>();
     try {
       await act(async () => root.render(<I18nProvider initialLocale="en">
-        <GameFeedStage game={sampleGame()} totalPoolCount={2} transitionDirection={null} iframeRef={iframeRef}
+        <GameFeedStage game={sampleGame()} libraryCount={2} transitionDirection={null} iframeRef={iframeRef}
           canRemix={canRemix} isSignedIn={false} onNext={() => {}} onPrevious={() => {}} onReplay={() => {}}
           onRemix={onRemix} onSignIn={onSignIn}>
           <iframe ref={iframeRef} title="Feed Runner" src="about:blank" />
@@ -802,7 +780,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ id: 'feed-signed-in', source: 'template', external: undefined })}
-              totalPoolCount={120}
+              libraryCount={120}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -833,7 +811,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ id: 'owned-game', source: 'mine', external: undefined })}
-              totalPoolCount={120}
+              libraryCount={120}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix={false}
@@ -862,7 +840,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ id: 'community-game', source: 'community' })}
-              totalPoolCount={120}
+              libraryCount={120}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix={false}
@@ -899,7 +877,6 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={targetGame}
-              totalPoolCount={12}
               transitionDirection={null}
               iframeRef={iframeRef}
               onNext={() => {}}
@@ -915,6 +892,7 @@ describe('GameFeedStage', () => {
 
       expect(new URLSearchParams(window.location.search).has('info')).toBe(false);
       expect(container.querySelector('.om-gf-info-card')).toBeTruthy();
+      expect(container.querySelector('.om-gf-info-card')?.textContent).not.toContain('games in library');
 
       // Unmount and remount the same game; Game info must remain closed now that ?info=news was consumed.
       await act(async () => {
@@ -926,7 +904,6 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={targetGame}
-              totalPoolCount={12}
               transitionDirection={null}
               iframeRef={iframeRef}
               onNext={() => {}}
@@ -1018,7 +995,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame()}
-              totalPoolCount={291}
+              libraryCount={291}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -1061,8 +1038,7 @@ describe('GameFeedStage', () => {
       expect(document.body.textContent).toContain('Could not save reaction. Please try again.');
       expect(readGameAudioPref()).toEqual({ muted: true, volume: 0.35 });
 
-      // When a reaction returns 401 (which clears activePrivateScope in motionApi), rollback must
-      // still clear the user's scoped localStorage entry and show the sign-in toast.
+      // A 401 retires the former private scope; show sign-in without reviving its reaction.
       vi.stubGlobal(
         'fetch',
         vi.fn(async () =>
@@ -1078,11 +1054,9 @@ describe('GameFeedStage', () => {
         await Promise.resolve();
         await Promise.resolve();
       });
-      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Liked"]')?.getAttribute('aria-pressed')).toBe('true');
+      expect(container.querySelector<HTMLButtonElement>('button[aria-label="Like"]')?.getAttribute('aria-pressed')).toBe('false');
       expect(document.body.textContent).toContain('Sign in to save your reaction.');
-      expect(JSON.parse(localStorage.getItem('om.game-feed.reactions.v2:user-a:ws-a') ?? '{}')).toEqual({
-        'feed-game-1': 'like',
-      });
+      expect(localStorage.getItem('om.game-feed.reactions.v2:user-a:ws-a')).toBeNull();
     } finally {
       setCachedCloudDisklessMode(null);
       setMotionSignedIn(undefined);
@@ -1114,7 +1088,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ reaction: 1, favorite: true })}
-              totalPoolCount={291}
+              libraryCount={291}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -1182,7 +1156,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ reaction: 1 })}
-              totalPoolCount={291}
+              libraryCount={291}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -1262,7 +1236,7 @@ describe('GameFeedStage', () => {
           <I18nProvider initialLocale="en">
             <GameFeedStage
               game={sampleGame({ reaction: 1 })}
-              totalPoolCount={291}
+              libraryCount={291}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix
@@ -1290,10 +1264,8 @@ describe('GameFeedStage', () => {
       });
       expect(container.querySelector('button[aria-label="Liked"]')).toBeNull();
       expect(container.querySelector('button[aria-label="Like"]')?.getAttribute('aria-pressed')).toBe('false');
-      // The former account keeps its own scoped entry; it is simply never read again without that identity.
-      expect(JSON.parse(localStorage.getItem('om.game-feed.reactions.v2:user-a:ws-a') ?? '{}')).toEqual({
-        'feed-game-1': 'like',
-      });
+      // Confirmed account boundaries retire the former account's persisted cache as well.
+      expect(localStorage.getItem('om.game-feed.reactions.v2:user-a:ws-a')).toBeNull();
     } finally {
       setCachedCloudDisklessMode(null);
       setPrivateSwrIdentity(null);
@@ -1344,7 +1316,7 @@ describe('GameFeedStage', () => {
             <I18nProvider initialLocale="en">
               <GameFeedStage
                 game={sampleGame({ source: 'template', likes: 12, reaction: 0, ...overrides })}
-                totalPoolCount={10}
+                libraryCount={10}
                 transitionDirection={null}
                 iframeRef={iframeRef}
                 canRemix
@@ -1443,7 +1415,7 @@ describe('GameFeedStage', () => {
             <I18nProvider initialLocale="en">
               <GameFeedStage
                 game={sampleGame({ source: 'template', likes: 12, reaction: 0, ...overrides })}
-                totalPoolCount={10}
+                libraryCount={10}
                 transitionDirection={null}
                 iframeRef={iframeRef}
                 canRemix
@@ -1535,7 +1507,7 @@ describe('resolveViewerReaction', () => {
           <GameStageOverrideContext.Provider value={withReskin ? { stage: null, reskin: { open: reskinOpen, onToggle } } : null}>
             <GameFeedStage
               game={sampleGame()}
-              totalPoolCount={4}
+              libraryCount={4}
               transitionDirection={null}
               iframeRef={iframeRef}
               canRemix

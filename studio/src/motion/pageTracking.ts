@@ -5,14 +5,15 @@ import { slug } from '../../../tracking/core.ts';
 import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { providerSetupEntries, type ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { EntitlementHookId } from '../../../tracking/events.ts';
+import type { YearEndFields } from './yearEndTracking';
 import type { BrandKit } from '../../../shared/brand-kit';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import type { CopyMethod } from '../utils/clipboard';
 import type { MotionSkill, SkillParameters } from './skillCatalog';
 import type { SearchItemKind, SearchScope } from './workspaceSearchTypes';
 import { embeddedView, newTrackingId, optionId, searchKeyword, send, slugField, type Fields, modelFields } from './reporting';
-import { trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } from './trackingV2';
-import type { V2SearchScope } from '../../../tracking/v2/enums.ts';
+import { getV2ActivePageContext, trackV2ElementClicked, trackV2ElementViewed, trackV2SearchFinished } from './trackingV2';
+import type { V2HookId, V2Area, V2Page, V2SearchScope } from '../../../tracking/v2/enums.ts';
 
 function mapCommandPaletteScopeToV2(scope: SearchScope): V2SearchScope {
   switch (scope) {
@@ -28,13 +29,24 @@ function mapCommandPaletteScopeToV2(scope: SearchScope): V2SearchScope {
 }
 
 export { newTrackingId };
+
+/** Call only from an explicit click that has no existing impression or click attribution. */
+export function reportSignInClick(hookId: V2HookId | EntitlementHookId, area: V2Area) {
+  const entryId = newTrackingId();
+  const page = getV2ActivePageContext()?.page;
+  if (page) trackV2ElementClicked({
+    page, area, element: 'sign_in', hook_id: normalizeHookId(hookId), entry_id: entryId,
+  });
+  return { hookId, entryId };
+}
+
 type Click = Fields<'ui_click'>;
 /** The page view carries the same shell context as the studio page view, so the funnels segment alike. */
 const shell = (hasProject: boolean) => ({ view_id: newTrackingId(), embedded: embeddedView(), has_project: hasProject });
 
 // ---------- Skills ----------
 const skills = { page_name: 'skills' } as const;
-const motion = { studio: 'motion', workType: 'motion' } as const;
+const skillsV2Context = { studio: 'none', workType: 'none' } as const;
 const CATEGORY = { 'Talking-head & editing': 'talking_head', 'Product promos': 'product_promos', Explainers: 'explainers', 'Product ads': 'product_ads', 'Brand & covers': 'brand_covers', 'Motion techniques': 'motion_techniques' } as const;
 export const skillCategoryId = (category: MotionSkill['category']) => CATEGORY[category];
 /** A catalogue id is sent only when it is a bounded slug; anything else is left out, never rewritten. */
@@ -45,7 +57,7 @@ export function reportSkillsPageView(hasProject: boolean) {
 }
 /** `category` null is the「All」button. */
 export function reportSkillCategory(category: MotionSkill['category'] | null, resultCount: number) {
-  trackV2ElementClicked({ page: 'library', area: 'skills_library', element: 'category_select', option_value: category ? skillCategoryId(category) : 'all' }, motion);
+  trackV2ElementClicked({ page: 'explore', scene: 'skills', area: 'skills_library', element: 'category_select', option_value: category ? skillCategoryId(category) : 'all' }, skillsV2Context);
   send('ui_click', { ...skills, area: 'skill_discovery', element: 'category_select', selected: category !== null,
     ...(category ? { skill_category: skillCategoryId(category) } : {}), result_count: resultCount });
 }
@@ -67,11 +79,11 @@ export function reportSkillSearch(searchId: string, query: string, resultCount: 
   });
 }
 export function reportSkillCardOpened(skill: MotionSkill, position: number, searchId: string | undefined, placement?: 'black_friday') {
-  trackV2ElementClicked({ page: 'library', area: 'skills_library', element: 'open_detail', option_value: sanitizeSnakeEnum(skill.id), position }, motion);
+  trackV2ElementClicked({ page: 'explore', scene: 'skills', area: 'skills_library', element: 'open_detail', option_value: sanitizeSnakeEnum(skill.id), position }, skillsV2Context);
   send('ui_click', { ...skills, area: 'skill_card', element: 'open_detail', ...skillFields(skill), position, ...(placement ? { placement } : {}), ...(searchId ? { search_id: searchId } : {}) });
 }
 export function reportSkillDetailShown(skill: MotionSkill, detailViewId: string) {
-  trackV2ElementViewed({ page: 'library', area: 'template_detail', element: 'detail' }, { ...motion, viewKey: sanitizeSnakeEnum(skill.id) });
+  trackV2ElementViewed({ page: 'explore', scene: 'skills', area: 'template_detail', element: 'detail' }, { ...skillsV2Context, viewKey: sanitizeSnakeEnum(skill.id) });
   send('surface_view', { ...skills, area: 'skill_detail', element: 'detail', ...skillFields(skill), detail_view_id: detailViewId });
 }
 export function reportSkillDetailClick(skill: MotionSkill, element: Extract<Click['element'], 'copy_instruction' | 'open_command' | 'view_source' | 'close_detail' | 'toggle_options' | 'toggle_instruction' | 'run_super_agent'>,
@@ -79,13 +91,13 @@ export function reportSkillDetailClick(skill: MotionSkill, element: Extract<Clic
   send('ui_click', { ...skills, area: 'skill_detail', element, ...skillFields(skill), ...(detailViewId ? { detail_view_id: detailViewId } : {}),
     ...(copyAttemptId ? { copy_attempt_id: copyAttemptId } : {}), ...(expanded === undefined ? {} : { expanded }) });
   if (element !== 'copy_instruction' || !copyAttemptId) {
-    trackV2ElementClicked({ page: 'library', area: 'skills_library', element, option_value: sanitizeSnakeEnum(skill.id) }, motion);
+    trackV2ElementClicked({ page: 'explore', scene: 'skills', area: 'skills_library', element, option_value: sanitizeSnakeEnum(skill.id) }, skillsV2Context);
   }
 }
 type CopyOutcome = 'clipboard_written' | 'manual_fallback_shown';
 export function reportSkillCommandCopyClicked(skill: MotionSkill, detailViewId: string | undefined, copyAttemptId: string, outcome?: CopyOutcome) {
   if (outcome) {
-    trackV2ElementClicked({ page: 'library', area: 'skills_library', element: 'copy_command', option_value: outcome }, motion);
+    trackV2ElementClicked({ page: 'explore', scene: 'skills', area: 'skills_library', element: 'copy_command', option_value: outcome }, skillsV2Context);
     return;
   }
   send('ui_click', { ...skills, area: 'skill_command', element: 'copy_command', ...skillFields(skill), copy_attempt_id: copyAttemptId,
@@ -95,7 +107,7 @@ export function reportSkillCommandCopyClicked(skill: MotionSkill, detailViewId: 
 export function reportSkillCopyResult(skill: MotionSkill, surface: 'instruction' | 'command', status: CopyOutcome,
   copyAttemptId: string, parameters: SkillParameters, detailViewId: string | undefined, copyMethod?: CopyMethod) {
   if (surface === 'command') reportSkillCommandCopyClicked(skill, detailViewId, copyAttemptId, status);
-  else trackV2ElementClicked({ page: 'library', area: 'skills_library', element: 'copy_instruction', option_value: status }, motion);
+  else trackV2ElementClicked({ page: 'explore', scene: 'skills', area: 'skills_library', element: 'copy_instruction', option_value: status }, skillsV2Context);
   if (!slug.test(skill.id)) return;
   send('skill_instruction_copy_result', { ...skills, skill_id: skill.id, skill_category: skillCategoryId(skill.category), copy_surface: surface, copy_status: status,
     ...(copyMethod ? { copy_method: copyMethod } : {}), copy_attempt_id: copyAttemptId, duration_seconds: parameters.duration, aspect_ratio: parameters.aspect,
@@ -208,15 +220,58 @@ export const modalityField = (value: unknown) => typeof value === 'string' && MO
 export function reportAssetsPageView(hasProject: boolean) {
   send('page_view', { ...assetsPage, ...shell(hasProject) });
 }
+function mapAssetsClickElementToV2(element: Click['element']): string {
+  switch (element) {
+    case 'cancel_task':
+      return 'cancel_task';
+    case 'retry_save':
+    case 'resume_task':
+      return 'retry_task';
+    case 'create_asset':
+      return 'create';
+    case 'use_as_reference':
+    case 'add_reference':
+      return 'use_as_reference';
+    case 'open_asset':
+    case 'edit_version':
+      return 'open_detail';
+    case 'close_detail':
+      return 'close_detail';
+    case 'kind_filter':
+    case 'trash_view':
+    case 'mode_switch':
+      return 'filter';
+    case 'switch_version':
+      return 'switch_version';
+    case 'upload':
+      return 'upload_asset';
+    case 'download_asset':
+      return 'download_export';
+    case 'select_task':
+      return 'select_task';
+    default:
+      return 'open';
+  }
+}
+
 export function reportAssetsClick(area: AssetClickArea, element: Click['element'],
   fields: Pick<Click, 'asset_kind' | 'task_mode' | 'position' | 'expanded'> & { modality?: unknown } = {}) {
   const { modality, ...rest } = fields;
+  const safeModality = modalityField(modality).modality;
+  trackV2ElementClicked({
+    page: 'home',
+    scene: 'my_works',
+    area: 'assets_library',
+    element: mapAssetsClickElementToV2(element),
+    position: rest.position,
+    option_value: sanitizeSnakeEnum(rest.asset_kind ?? rest.task_mode ?? safeModality),
+  });
   send('ui_click', { ...assetsPage, area, element, ...rest, ...modalityField(modality) });
 }
 /** `studio` is the Design, Cinema or Sound Studio form the generation was submitted from, as catalogue ids. */
 export function reportAssetGenerationSubmit(modality: unknown, outcome: 'success' | 'failure', referenceCount: number, newVersion: boolean,
   studio?: { studio: string; scene: string; model?: string; capabilityId?: string },
-  source?: { hubId?: string; templateId?: string; promptEdited?: boolean }) {
+  source?: { hubId?: string; templateId?: string; promptEdited?: boolean; remixSource?: Fields<'asset_generation_submit_result'>['remix_source'] }) {
   const field = modalityField(modality);
   if (!field.modality) return;
   const rawCap = typeof studio?.capabilityId === 'string' ? studio.capabilityId.trim() : '';
@@ -224,6 +279,7 @@ export function reportAssetGenerationSubmit(modality: unknown, outcome: 'success
   send('asset_generation_submit_result', { ...(studio ? { page_name: 'creative_studio' as const, ...slugField('studio_id', studio.studio), ...slugField('scene_id', studio.scene),
     ...modelFields(studio.model), ...capabilityField } : assetsPage), modality: field.modality, outcome, reference_count: referenceCount, new_version: newVersion,
     ...slugField('hub_id', source?.hubId), ...slugField('template_id', source?.templateId),
+    ...(source?.remixSource ? { remix_source: source.remixSource } : {}),
     ...(typeof source?.promptEdited === 'boolean' ? { prompt_edited: source.promptEdited } : {}) });
 }
 /** Which change an asset write made: only the kind of change, never the new name. */
@@ -235,7 +291,17 @@ export function assetUpdateAction(changes: Record<string, unknown>): Fields<'ass
   return 'other';
 }
 export function reportAssetUpdate(changes: Record<string, unknown>, outcome: 'success' | 'failure', modality: unknown) {
-  send('asset_update_result', { ...assetsPage, action: assetUpdateAction(changes), outcome, ...modalityField(modality) });
+  const action = assetUpdateAction(changes);
+  if (action !== 'switch_version') {
+    trackV2ElementClicked({
+      page: 'home',
+      scene: 'my_works',
+      area: 'assets_library',
+      element: 'open',
+      option_value: sanitizeSnakeEnum(action),
+    });
+  }
+  send('asset_update_result', { ...assetsPage, action, outcome, ...modalityField(modality) });
 }
 
 // ---------- Settings ----------
@@ -269,11 +335,13 @@ export function reportSettingsPageView(section: SettingsSectionField, hasProject
 }
 export function reportSettingsClick(area: SettingsClickArea, element: Click['element'],
   fields: Pick<Click, 'settings_section' | 'expanded' | 'position' | 'hook_id' | 'entry_id' | 'studio_id' | 'modality' | 'game_id' | 'template_id'> & { provider?: { id: string; custom?: boolean; protocol?: string }; agent?: string } = {},
-  options?: { v2Only?: boolean },
+  options?: { v2Only?: boolean; v2Page?: V2Page; v2Area?: V2Area },
 ) {
   const { provider, agent, ...rest } = fields;
+  const v2Page: V2Page = options?.v2Page ?? (area === 'account' ? 'account' : 'settings');
+  const v2Area: V2Area = options?.v2Area ?? area;
   trackV2ElementClicked({
-    page: 'settings', area, element, position: rest.position,
+    page: v2Page, area: v2Area, element, position: rest.position,
     option_value: sanitizeSnakeEnum(rest.settings_section ?? (provider?.custom ? 'custom' : provider?.id) ?? agent),
     hook_id: normalizeHookId(rest.hook_id), entry_id: sanitizeV2EntityId(rest.entry_id),
     work_id: sanitizeV2EntityId(rest.game_id), template_id: sanitizeV2EntityId(rest.template_id),
@@ -283,24 +351,61 @@ export function reportSettingsClick(area: SettingsClickArea, element: Click['ele
   send('ui_click', { ...settingsPage, area, element, ...rest, ...(entry ? { entry_from: entry } : {}), ...(provider ? providerFields(provider) : {}), ...slugField('agent_id', agent) });
 }
 export function reportEntitlementGateView(page: NonNullable<Fields<'surface_view'>['page_name']>, hookId: EntitlementHookId,
-  extra: Pick<Fields<'surface_view'>, 'publish_target' | 'studio_id' | 'modality' | 'entry_id' | 'campaign_id' | 'game_id'> = {}) {
+  extra: Pick<Fields<'surface_view'>, 'publish_target' | 'studio_id' | 'modality' | 'entry_id' | 'campaign_id' | 'game_id'> & Partial<YearEndFields> = {}) {
   send('surface_view', { page_name: page, area: 'entitlement_gate', element: 'gate_card', hook_id: hookId, ...extra });
 }
 export function reportEntitlementModalView(page: NonNullable<Fields<'surface_view'>['page_name']>, hookId: EntitlementHookId,
-  extra: Pick<Fields<'surface_view'>, 'studio_id' | 'modality' | 'entry_id' | 'campaign_id' | 'game_id'> = {}) {
+  extra: Pick<Fields<'surface_view'>, 'studio_id' | 'modality' | 'entry_id' | 'campaign_id' | 'game_id'> & Partial<YearEndFields> = {}) {
   send('surface_view', { page_name: page, area: 'entitlement_modal', element: 'modal', hook_id: hookId, ...extra });
 }
 export function reportEntitlementModalClick(page: NonNullable<Fields<'ui_click'>['page_name']>,
   element: Extract<Click['element'], 'open_pricing' | 'close_modal' | 'check_balance' | 'start_sign_in' | 'cancel_sign_in' | 'open_browser_signin'>,
   hookId: EntitlementHookId,
-  extra: Pick<Click, 'entry_id' | 'studio_id' | 'modality' | 'campaign_id' | 'game_id' | 'publish_target' | 'destination'> = {}) {
+  extra: Pick<Click, 'entry_id' | 'studio_id' | 'modality' | 'campaign_id' | 'game_id' | 'publish_target' | 'destination'> & Partial<YearEndFields> = {}) {
   send('ui_click', { page_name: page, area: 'entitlement_modal', element, hook_id: hookId, ...extra });
 }
 export function reportEntitlementGateClick(page: NonNullable<Fields<'ui_click'>['page_name']>,
   element: Extract<Click['element'], 'open_pricing' | 'start_sign_in' | 'view_running_tasks' | 'view_billing'>,
   hookId: EntitlementHookId,
-  extra: Pick<Click, 'entry_id' | 'studio_id' | 'modality' | 'campaign_id' | 'publish_target' | 'destination'> = {}) {
+  extra: Pick<Click, 'entry_id' | 'studio_id' | 'modality' | 'campaign_id' | 'publish_target' | 'destination'> & Partial<YearEndFields> = {}) {
   send('ui_click', { page_name: page, area: 'entitlement_gate', element, hook_id: hookId, ...extra });
+}
+/** v2 element for each v1 gate-card click; top-ups report `recharge` instead of `upgrade`. */
+/**
+ * Dictionary elements for Agent gate card actions. "View running tasks" is the concurrency card's secondary action;
+ * the dictionary has no element of its own for it, so it reports `cta_secondary` with an `option_value`.
+ */
+const V2_GATE_CLICK_ELEMENTS = {
+  start_sign_in: { element: 'sign_in' },
+  open_pricing: { element: 'upgrade' },
+  view_running_tasks: { element: 'cta_secondary', option_value: 'view_running_tasks' },
+  view_billing: { element: 'manage_subscription' },
+} as const;
+/**
+ * v2 exposure of an Agent conversation gate card (sign-in / upgrade / top-up / concurrency / billing). Once per entry.
+ * Same page / area as the Execution timeline cards (`chat` / `entitlement_gate`); page `chat` keeps the cards apart
+ * from the entitlement gate modal (page `studio`) they open with the same entry.
+ */
+export function reportAgentGateViewV2(
+  hookId: EntitlementHookId,
+  entryId: string | undefined,
+  studio?: NonNullable<Parameters<typeof trackV2ElementViewed>[1]>['studio'],
+) {
+  trackV2ElementViewed({
+    page: 'chat', area: 'entitlement_gate', element: 'gate',
+    hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
+  }, { studio: studio ?? 'game', viewKey: entryId });
+}
+/** v2 click on an Agent conversation gate card; pairs with reportEntitlementGateClick (v1) in the same handler. */
+export function reportAgentGateClickV2(element: keyof typeof V2_GATE_CLICK_ELEMENTS, hookId: EntitlementHookId,
+  entryId: string | undefined, options: { recharge?: boolean; studio?: NonNullable<Parameters<typeof trackV2ElementClicked>[1]>['studio'] } = {}) {
+  const v2Element = element === 'open_pricing' && options.recharge ? { element: 'recharge' as const } : V2_GATE_CLICK_ELEMENTS[element];
+  trackV2ElementClicked({
+    page: 'chat', area: 'entitlement_gate', ...v2Element,
+    // Only an upgrade opens Pricing; a top-up (recharge) does not navigate there, as in the gate modal.
+    ...(v2Element.element === 'upgrade' ? { nav_target: 'pricing' } : {}),
+    hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
+  }, { studio: options.studio ?? 'game' });
 }
 export function reportEntitlementRefresh(page: NonNullable<Fields<'entitlement_refresh_result'>['page_name']>,
   hookId: EntitlementHookId, entryId: string | undefined, outcome: 'success' | 'failure', planChanged: boolean,
@@ -338,6 +443,15 @@ export function reportProjectManage(action: Fields<'project_manage_result'>['act
 /** Library uploads reuse the studio import result with library entry points; file names never leave the browser. */
 export function reportLibraryImport(entry: 'library_button' | 'library_drop' | 'library_new_version' | 'other', requested: number, added: number) {
   const failed = Math.max(0, requested - added);
+  if (entry !== 'library_button') {
+    trackV2ElementClicked({
+      page: 'home',
+      scene: 'my_works',
+      area: 'assets_library',
+      element: 'upload_asset',
+      option_value: sanitizeSnakeEnum(entry),
+    });
+  }
   send('studio_asset_import_result', { entry_point: entry, outcome: added === 0 ? 'failure' : failed ? 'partial' : 'success',
     requested_count: requested, added_count: added, failed_count: failed });
 }
@@ -365,15 +479,26 @@ const PALETTE_KIND_MAP: Record<SearchItemKind, PaletteItemKindField> = {
   community: 'community',
 };
 
+function activePaletteV2Context() {
+  const active = getV2ActivePageContext();
+  return {
+    page: active?.page ?? ('studio' as const),
+    ...(active?.scene ? { scene: active.scene } : {}),
+    ctx: active ? { studio: active.studio, workType: active.workType } : undefined,
+  };
+}
+
 export function reportCommandPaletteOpened(method: 'pointer' | 'keyboard') {
-  trackV2ElementViewed({ page: 'studio', area: 'command_palette', element: 'palette' });
-  trackV2ElementClicked({ page: 'studio', area: 'command_palette', element: 'open_palette', option_value: method });
+  const { page, scene, ctx } = activePaletteV2Context();
+  trackV2ElementViewed({ page, ...(scene ? { scene } : {}), area: 'command_palette', element: 'palette' }, ctx);
+  trackV2ElementClicked({ page, ...(scene ? { scene } : {}), area: 'command_palette', element: 'open_palette', option_value: method }, ctx);
   send('ui_click', { ...palettePage, element: 'open_palette', interaction_method: method });
   send('surface_view', { ...palettePage, element: 'palette' });
 }
 export function reportCommandPaletteSearch(searchId: string, query: string, resultCount: number, scope: SearchScope) {
   const keyword = searchKeyword(query);
   if (!keyword) return;
+  const { ctx } = activePaletteV2Context();
   send('command_palette_search_result', { ...palettePage, search_id: searchId, search_keyword: keyword, query_length: query.trim().length, result_count: resultCount, search_scope: scope, outcome: 'success' });
   trackV2SearchFinished({
     search_id: searchId,
@@ -381,9 +506,17 @@ export function reportCommandPaletteSearch(searchId: string, query: string, resu
     query_text: query,
     result_count: resultCount,
     duration_ms: 0,
-  });
+  }, ctx);
 }
 export function reportCommandPaletteScope(scope: SearchScope, resultCount: number) {
+  const { page, scene, ctx } = activePaletteV2Context();
+  trackV2ElementClicked({
+    page,
+    ...(scene ? { scene } : {}),
+    area: 'command_palette',
+    element: 'filter',
+    option_value: sanitizeSnakeEnum(scope),
+  }, ctx);
   send('ui_click', { ...palettePage, element: 'scope_tab', search_scope: scope, result_count: resultCount });
 }
 export function reportCommandPaletteSelect(
@@ -394,6 +527,7 @@ export function reportCommandPaletteSelect(
   action: PaletteActionField = 'open',
   method?: 'pointer' | 'keyboard',
 ) {
+  const { page, scene, ctx } = activePaletteV2Context();
   const normalizedId = item.id.startsWith('catalog:') ? item.id.slice('catalog:'.length) : item.id;
   const linkedEntity = item.kind === 'motion-template'
     ? slugField('template_id', normalizedId)
@@ -403,11 +537,11 @@ export function reportCommandPaletteSelect(
         ? slugField('catalog_id', normalizedId)
         : {};
   trackV2ElementClicked({
-    page: 'studio', area: 'command_palette', element: 'select_result', position,
+    page, ...(scene ? { scene } : {}), area: 'command_palette', element: 'select_result', position,
     option_value: `${PALETTE_KIND_MAP[item.kind]}_${action}`,
     ...(item.kind === 'motion-template' || item.kind === 'design-template' ? { template_id: sanitizeV2EntityId(normalizedId) } : {}),
     ...(item.kind.endsWith('-project') ? { work_id: sanitizeV2EntityId(normalizedId) } : {}),
-  });
+  }, ctx);
   send('ui_click', {
     ...palettePage,
     element: 'select_result',
@@ -422,9 +556,25 @@ export function reportCommandPaletteSelect(
   });
 }
 export function reportCommandPaletteTopic(searchId: string | undefined) {
+  const { page, scene, ctx } = activePaletteV2Context();
+  trackV2ElementClicked({
+    page,
+    ...(scene ? { scene } : {}),
+    area: 'command_palette',
+    element: 'starter_prompt',
+    option_value: 'popular_topic',
+  }, ctx);
   send('ui_click', { ...palettePage, element: 'popular_topic', ...(searchId ? { search_id: searchId } : {}) });
 }
 export function reportCommandPaletteAskAgent(searchId: string | undefined) {
+  const { page, scene, ctx } = activePaletteV2Context();
+  trackV2ElementClicked({
+    page,
+    ...(scene ? { scene } : {}),
+    area: 'command_palette',
+    element: 'use_in_chat',
+    option_value: 'ask_super_agent',
+  }, ctx);
   send('ui_click', { ...palettePage, element: 'ask_super_agent', ...(searchId ? { search_id: searchId } : {}) });
 }
 

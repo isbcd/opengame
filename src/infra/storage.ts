@@ -1,5 +1,6 @@
 import type { Database } from '../db/client.ts';
 import { TextRevisionStorage } from './text-revisions.ts';
+import { uploadLifecycleRules } from './upload-lifecycle.ts';
 import { singleByteRange } from './byte-range.ts';
 import { Readable } from 'node:stream';
 import {
@@ -21,6 +22,7 @@ import {
   S3Client,
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
+import { gameExportDownload } from '../../shared/game-export-download.ts';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { CloudError } from '../contracts/errors.ts';
 import { observeDependencyOp } from '../observability/metrics.ts';
@@ -48,11 +50,17 @@ export const IMMUTABLE_PRIVATE_CACHE_CONTROL = 'private, max-age=31536000, immut
 const CATALOG_CAS_KEY_REGEX = /^catalog\/blobs\/[a-f0-9]{64}$/;
 const CATALOG_FILMSTRIP_KEY_REGEX =
   /^catalog\/filmstrips\/v[1-9]\d*\/[a-f0-9]{64}\/[a-f0-9]{64}\/strip\.jpg$/;
+const CATALOG_GAME_BUNDLE_MANIFEST_KEY_REGEX =
+  /^catalog\/game-bundles\/v[1-9]\d*\/[a-f0-9]{64}\/manifest\.json$/;
 const WORKSPACE_IMMUTABLE_CAS_KEY_REGEX =
   /^workspaces\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/(?:blobs\/[a-f0-9]{64}|(?:thumbnails|derived)\/[a-f0-9]{64}\/[^/]+)$/;
 
 export function isCatalogCasKey(key: string): boolean {
-  return CATALOG_CAS_KEY_REGEX.test(key) || CATALOG_FILMSTRIP_KEY_REGEX.test(key);
+  return (
+    CATALOG_CAS_KEY_REGEX.test(key) ||
+    CATALOG_FILMSTRIP_KEY_REGEX.test(key) ||
+    CATALOG_GAME_BUNDLE_MANIFEST_KEY_REGEX.test(key)
+  );
 }
 
 /**
@@ -132,6 +140,17 @@ export function catalogBlobKey(sha256: string): string {
   return `catalog/blobs/${sha256}`;
 }
 
+export function catalogGameBundleManifestKey(sourceSha256: string, version = 1): string {
+  assertSha256(sourceSha256);
+  if (!Number.isInteger(version) || version < 1) {
+    throw new CloudError('INVALID_PATH', 'Game bundle schema version must be a positive integer', {
+      status: 400,
+      applied: false,
+    });
+  }
+  return `catalog/game-bundles/v${version}/${sourceSha256}/manifest.json`;
+}
+
 export function catalogCompFilmstripKey(
   fileSha256: string,
   depsSha256: string,
@@ -164,7 +183,8 @@ export function thumbnailKey(workspaceId: string, sha256: string, spec: string):
   assertUuid(workspaceId, 'workspaceId');
   assertSha256(sha256);
   assertSafeSegment(spec, 'thumbnail spec', SAFE_SPEC_REGEX);
-  return `workspaces/${workspaceId}/thumbnails/${sha256}/${spec}.jpg`;
+  const ext = spec.endsWith('_webp') ? 'webp' : 'jpg';
+  return `workspaces/${workspaceId}/thumbnails/${sha256}/${spec}.${ext}`;
 }
 
 export function derivedAssetKey(workspaceId: string, sha256: string, name: string): string {
@@ -205,6 +225,13 @@ export function exportKey(workspaceId: string, jobId: string, name: string): str
   return `workspaces/${workspaceId}/exports/${jobId}/${name}`;
 }
 
+/** Where a game trailer run keeps the game revision it records and the clips it recorded (OPEND-6533). */
+export function gameTrailerStagingPrefix(workspaceId: string, runId: string): string {
+  assertUuid(workspaceId, 'workspaceId');
+  assertUuid(runId, 'runId');
+  return `workspaces/${workspaceId}/trailers/${runId}/`;
+}
+
 export function archiveKey(workspaceId: string, archiveId: string): string {
   assertUuid(workspaceId, 'workspaceId');
   assertUuid(archiveId, 'archiveId');
@@ -221,6 +248,16 @@ export function blobThumbnailsPrefix(workspaceId: string, sha256: string): strin
   assertUuid(workspaceId, 'workspaceId');
   assertSha256(sha256);
   return `workspaces/${workspaceId}/thumbnails/${sha256}/`;
+}
+
+/** Folder of the previews `extract_asset_read` stores for one version's bytes (inside the derived prefix). */
+export function assetReadPreviewPrefix(workspaceId: string, sha256: string): string {
+  return `${blobDerivedPrefix(workspaceId, sha256)}read/`;
+}
+
+export function assetReadPreviewKey(workspaceId: string, sha256: string, name: string): string {
+  assertSafeSegment(name, 'asset read preview name');
+  return `${assetReadPreviewPrefix(workspaceId, sha256)}${name}`;
 }
 
 export function blobDerivedPrefix(workspaceId: string, sha256: string): string {
@@ -313,8 +350,6 @@ export interface StoragePresignGetOptions extends PresignGetOptions {
   cacheWindowSec?: number;
   /** Explicitly mark the target key as immutable (auto-detected for CAS keys when omitted). */
   immutable?: boolean;
-  /** Override `ResponseCacheControl` sent by S3 on GET responses. */
-  responseCacheControl?: string;
   /** Optional epoch millisecond clock override for deterministic tests. */
   nowMs?: number;
 }
@@ -538,6 +573,42 @@ export class StorageService implements StoragePort {
     });
   }
 
+  async getObjectStreamIfExists(key: string, range?: string): Promise<ObjectStreamResult | null> {
+    const address = revisionAddress(key);
+    if (address) {
+      try {
+        return await this.getObjectStream(key, range);
+      } catch (error) {
+        if (error instanceof CloudError && error.status === 404) return null;
+        throw error;
+      }
+    }
+    return observeDependencyOp('s3', 'get_object_stream', async () => {
+      try {
+        const response = await this.internalClient.send(
+          new GetObjectCommand({
+            Bucket: this.bucket,
+            Key: key,
+            ...(range ? { Range: range } : {}),
+          }),
+        );
+        if (!response.Body) {
+          throw new CloudError('STORAGE_ERROR', `Empty S3 stream body for ${key}`, { status: 502 });
+        }
+        return {
+          stream: response.Body as Readable,
+          contentLength: response.ContentLength,
+          contentType: response.ContentType,
+          etag: response.ETag,
+          contentRange: response.ContentRange,
+        };
+      } catch (error) {
+        if (isNotFoundS3Error(error)) return null;
+        throw error;
+      }
+    });
+  }
+
   async headObject(key: string): Promise<HeadObjectResult | null> {
     const address = revisionAddress(key);
     if (address) return this.revisionStore().head(...address);
@@ -660,12 +731,7 @@ export class StorageService implements StoragePort {
     const address = revisionAddress(key);
     if (address) key = workspaceBlobKey(address[0], await this.ensureTextCheckpoint(...address));
     const immutable = options.immutable ?? isImmutableCasKey(key);
-    const rawWindowSec =
-      options.cacheWindowSec !== undefined
-        ? options.cacheWindowSec
-        : immutable
-          ? this.defaultPresignCacheWindowSec
-          : 0;
+    const rawWindowSec = options.cacheWindowSec ?? (immutable ? this.defaultPresignCacheWindowSec : 0);
     const windowSec = Math.max(0, Math.floor(rawWindowSec));
     const requestedExpiresIn = options.expiresInSec ?? this.defaultPresignGetTtlSec;
     const useAlignedWindow = windowSec > 0 && (immutable || options.cacheWindowSec !== undefined);
@@ -688,12 +754,17 @@ export class StorageService implements StoragePort {
     const command = new GetObjectCommand({
       Bucket: this.bucket,
       Key: key,
-      ...(options.responseContentDisposition
-        ? { ResponseContentDisposition: options.responseContentDisposition }
-        : {}),
+      ResponseContentDisposition: options.responseContentDisposition,
       ...(options.responseContentType ? { ResponseContentType: options.responseContentType } : {}),
       ...(responseCacheControl ? { ResponseCacheControl: responseCacheControl } : {}),
     });
+    const proof = options.gameExportProof;
+    if (proof) {
+      command.middlewareStack.add(next => async args => {
+        (args.request as { headers: Record<string, string> }).headers[gameExportDownload.header] = proof;
+        return next(args);
+      }, { step: 'build', name: 'gameExportProof' });
+    }
     return getSignedUrl(this.signerClient, command, {
       expiresIn,
       ...(signingDate ? { signingDate } : {}),
@@ -813,20 +884,10 @@ export class StorageService implements StoragePort {
   }
 
   private async putBucketLifecycle(abortIncompleteMultipartDays: number): Promise<void> {
-    const days = Math.max(1, Math.floor(abortIncompleteMultipartDays));
     await this.internalClient.send(
       new PutBucketLifecycleConfigurationCommand({
         Bucket: this.bucket,
-        LifecycleConfiguration: {
-          Rules: [
-            {
-              ID: 'abort-incomplete-multipart-uploads',
-              Status: 'Enabled',
-              Filter: { Prefix: '' },
-              AbortIncompleteMultipartUpload: { DaysAfterInitiation: days },
-            },
-          ],
-        },
+        LifecycleConfiguration: { Rules: uploadLifecycleRules(abortIncompleteMultipartDays) },
       }),
     );
   }
@@ -875,7 +936,7 @@ export class StorageService implements StoragePort {
         }),
       );
 
-      // Best-effort lifecycle rule for incomplete multipart uploads (supported by AWS S3, RustFS, MinIO, R2, OSS).
+      // Best-effort cleanup for incomplete multipart uploads and abandoned chat staging (supported by AWS S3, RustFS, MinIO, R2, OSS).
       await this.putBucketLifecycle(1).catch(() => {});
     });
   }

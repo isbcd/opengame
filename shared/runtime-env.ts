@@ -77,10 +77,17 @@ export const ENV = {
   // Optional service-to-service storage for cloud Remix projects.
   shelfUrl: 'APP_SHELF_URL',
   shelfServiceToken: 'APP_SHELF_SERVICE_TOKEN',
+  shelfClientTimeoutMs: 'APP_SHELF_CLIENT_TIMEOUT_MS',
+
+  // Media worker queue & concurrency caps (OPEND-7848)
+  mediaQueuedCap: 'APP_MEDIA_QUEUED_CAP_PER_WORKSPACE',
+  mediaRunningCap: 'APP_MEDIA_RUNNING_CAP_PER_WORKSPACE',
+  mediaBusyQueueWindowMs: 'APP_MEDIA_BUSY_QUEUE_WINDOW_MS',
 
   // Hand-off between the product's own processes
   mcpUrl: 'APP_MCP_URL',
   mcpToken: 'APP_MCP_TOKEN',
+  mcpRelayTimeoutMs: 'APP_MCP_RELAY_TIMEOUT_MS',
   bridgeServer: 'APP_BRIDGE_SERVER',
   bridgeToken: 'APP_BRIDGE_TOKEN',
   bridgeRunId: 'APP_BRIDGE_RUN_ID',
@@ -143,6 +150,10 @@ export const ENV = {
   devBackendProxy: 'APP_DEV_BACKEND_PROXY',
   devVitePort: 'APP_DEV_VITE_PORT',
   devStudioBackend: 'APP_DEV_STUDIO_BACKEND',
+  devLocalBackend: 'APP_DEV_LOCAL_BACKEND',
+  remoteStudioOrigin: 'APP_REMOTE_STUDIO_ORIGIN',
+  remoteStudioCookie: 'APP_REMOTE_STUDIO_COOKIE',
+  remoteStudioToken: 'APP_REMOTE_STUDIO_TOKEN',
 } as const satisfies Record<string, string>;
 
 export type EnvKey = keyof typeof ENV;
@@ -254,5 +265,29 @@ export class RuntimeEnv {
   }
 }
 
+/**
+ * The data directory name used by source installations before the `APP_` rename. Agent host registrations
+ * written by those installations may still pass it, so local installations keep honouring it.
+ */
+export const LEGACY_DATA_DIR_NAME = 'MOTION_DATA_DIR';
+
+/**
+ * Local-only compatibility for installations that set the legacy data directory variable: when the
+ * deployment is not cloud, the current variable is unset and the legacy one holds a path, the current
+ * variable takes that path so projects stay where they were. The current variable always wins, and cloud
+ * deployments never read the legacy name. Returns whether the source was changed.
+ */
+export function adoptLegacyDataDir(source: EnvSource): boolean {
+  const vars = new RuntimeEnv(source);
+  const legacy = source[LEGACY_DATA_DIR_NAME]?.trim();
+  if (!legacy || vars.isSet('dataDir') || vars.deploymentMode() === 'cloud') return false;
+  vars.set('dataDir', legacy);
+  return true;
+}
+
 /** The environment of this process. */
 export const runtimeEnv = new RuntimeEnv();
+
+// Applied once to this process before any module reads the data directory; child processes inherit it.
+// Without a process (browser bundles) the source is a fresh empty object and nothing changes.
+adoptLegacyDataDir(runtimeEnv.source);

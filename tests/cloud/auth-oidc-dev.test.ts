@@ -169,6 +169,11 @@ describe('AUTH_MODE=oidc Authorization Code + PKCE, Browser Sessions, CSRF & JWK
     let nonce = '';
     let status = 'inactive';
     let responseStatus = 200;
+    const reasons: string[] = [];
+    t.mock.method(process.stderr, 'write', (line: string) => {
+      if (line.includes('oidc_client_failure')) reasons.push(JSON.parse(line).reason);
+      return true;
+    });
 
     const resolve = t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
       assert.equal(url.href, 'https://amr.example.test/api/internal/opengame/resolve-identity');
@@ -199,19 +204,27 @@ describe('AUTH_MODE=oidc Authorization Code + PKCE, Browser Sessions, CSRF & JWK
     }, cache);
     const app = new Hono<AuthEnv>();
     app.route('/', createAuthRoutes({ config, store, cache, oidc }));
-    const login = async () => {
-      const redirect = await app.request('/auth/login');
+    const login = async (accept?: string) => {
+      const redirect = await app.request('/auth/login?returnTo=/studio');
       const authorize = new URL(redirect.headers.get('location')!);
       nonce = authorize.searchParams.get('nonce')!;
       const tx = extractCookieValue(redirect.headers.getSetCookie(), 'om_oidc_tx')!;
       return app.request(`/auth/callback?code=dummy&state=${authorize.searchParams.get('state')}`, {
-        headers: { Cookie: `om_oidc_tx=${encodeURIComponent(tx)}` },
+        headers: { Cookie: `om_oidc_tx=${encodeURIComponent(tx)}`, ...(accept ? { Accept: accept } : {}) },
       });
     };
 
     const denied = await login();
     assert.equal(denied.status, 403);
     assert.equal(extractCookieValue(denied.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+    // A browser whose account AMR rejects is sent back to the identity provider's sign-in page, keeping its destination
+    // (OPEND-6602).
+    const deniedPage = await login('text/html');
+    assert.equal(deniedPage.status, 403);
+    assert.match(deniedPage.headers.get('content-type') ?? '', /^text\/html/);
+    assert.equal(extractCookieValue(deniedPage.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+    assert.ok(deniedPage.headers.getSetCookie().some((cookie) => cookie.startsWith('om_oidc_tx=;') && cookie.includes('Max-Age=0')));
+    assert.match(await deniedPage.text(), /href="\/auth\/login\?prompt=login&amp;returnTo=%2Fstudio&amp;hook_id=other_hook&amp;entry_id=[a-f0-9-]{36}"/);
     responseStatus = 404;
     const missing = await login();
     assert.equal(missing.status, 403);
@@ -220,12 +233,13 @@ describe('AUTH_MODE=oidc Authorization Code + PKCE, Browser Sessions, CSRF & JWK
     const unavailable = await login();
     assert.equal(unavailable.status, 503);
     assert.equal(extractCookieValue(unavailable.headers.getSetCookie(), SESSION_COOKIE_NAME), null);
+    assert.deepEqual(reasons, Array(4).fill('identity_failed'));
 
     responseStatus = 200;
     status = 'active';
     const accepted = await login();
     assert.equal(accepted.status, 302, await accepted.clone().text());
-    assert.equal(resolve.mock.callCount(), 4);
+    assert.equal(resolve.mock.callCount(), 5);
     const session = extractCookieValue(accepted.headers.getSetCookie(), SESSION_COOKIE_NAME);
     assert.ok(session);
     const key = amrPilotSessionCacheKey(sha256Hex(session));
@@ -722,11 +736,23 @@ describe('OAuth 2.1 Proxy & Delegated Modes (RFC 9728, RFC 8414, DCR, PKCE S256,
       resource: 'https://motion.example.test/mcp',
     });
 
+    const guest = await app.request(`/oauth/authorize?${authQuery}`);
+    const login = new URL(guest.headers.get('location')!, config.APP_PUBLIC_ORIGIN);
+    assert.equal(login.searchParams.get('hook_id'), 'cli_login');
+    assert.match(login.searchParams.get('entry_id')!, /^[a-f0-9-]{36}$/);
+    assert.equal(login.searchParams.get('returnTo'), `/oauth/authorize?${authQuery}`);
+
     const consentRes = await app.request(`/oauth/authorize?${authQuery.toString()}`, {
       headers: { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` },
     });
     assert.equal(consentRes.status, 200);
     const consentHtml = await consentRes.text();
+    const switchHref = consentHtml.match(/class="ui-text-link switch-link" href="([^"]+)"/)?.[1];
+    assert.ok(switchHref);
+    const switchLogin = new URL(switchHref.replaceAll('&amp;', '&'), config.APP_PUBLIC_ORIGIN);
+    assert.equal(switchLogin.searchParams.get('switch'), '1');
+    assert.equal(switchLogin.searchParams.get('hook_id'), 'cli_login');
+    assert.notEqual(switchLogin.searchParams.get('entry_id'), login.searchParams.get('entry_id'));
     const consentTokenMatch = /name="consent_token" value="([^"]+)"/.exec(consentHtml);
     assert.ok(consentTokenMatch);
 
@@ -1443,7 +1469,7 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
       assert.equal(touchesInteractiveCookies(cb.headers.getSetCookie()), false);
     }
 
-    // 8. A tampered cookie cannot redirect off-origin: returnTo is revalidated when read.
+    // 8. A tampered cookie cannot select the return destination, even on the same origin.
     {
       const attempt = await startSilent('/explore');
       const forged = encodeURIComponent(JSON.stringify({ tx: 'forged', returnTo: 'https://evil.example.net/' }));
@@ -1452,7 +1478,7 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
         { headers: { Cookie: `${attempt.cookieName}=${forged}` } },
       );
       assert.equal(cb.status, 302);
-      assert.equal(cb.headers.get('location'), '/?od_sso=miss');
+      assert.equal(cb.headers.get('location'), '/auth/silent-complete?od_sso=miss');
     }
   });
 
@@ -1937,6 +1963,7 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
         .sign(hsSecretBytes);
 
     let failTokenExchangeStatus: number | null = null;
+    let throwTokenExchange = false;
     let currentNonce = '';
     const store = new InMemoryAuthStore();
     const cache = new InMemoryAuthCache();
@@ -1967,6 +1994,7 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
             );
           }
           if (target === 'https://idp.example.test/token') {
+            if (throwTokenExchange) throw new TypeError('fetch failed');
             if (failTokenExchangeStatus !== null) {
               return new Response('token error', { status: failTokenExchangeStatus });
             }
@@ -2113,5 +2141,70 @@ describe('AUTH_MODE=oidc HS256 ID Token Interop (OpenDesign / Vela Better Auth) 
     const forgedSilentCb = await app.request('/auth/callback?code=bad&state=s.forged_without_cookie');
     assert.equal(forgedSilentCb.status, 302);
     assert.equal(forgedSilentCb.headers.get('location'), '/auth/silent-complete?od_sso=miss');
+
+    // 8. Expired or already-used interactive sign-in (OPEND-6602): a browser gets a sign-in page, API clients keep JSON
+    const staleLogin = await app.request(`/auth/login?switch=1&returnTo=/studio`);
+    const staleState = new URL(staleLogin.headers.get('location')!).searchParams.get('state')!;
+    const staleCookies = staleLogin.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+    await cache.del(`om:oidc:tx:${staleState}`);
+    const staleCbUrl = `/auth/callback?code=stale&state=${encodeURIComponent(staleState)}&iss=${encodeURIComponent(config.OIDC_ISSUER!)}`;
+    const staleBrowserCb = await app.request(staleCbUrl, {
+      headers: { Cookie: staleCookies, Accept: 'text/html,application/xhtml+xml,*/*;q=0.8' },
+    });
+    assert.equal(staleBrowserCb.status, 401);
+    assert.match(staleBrowserCb.headers.get('content-type') ?? '', /^text\/html/);
+    assert.equal(staleBrowserCb.headers.get('cache-control'), 'no-store');
+    assert.match(staleBrowserCb.headers.get('content-security-policy') ?? '', /default-src 'none'/);
+    const staleHtml = await staleBrowserCb.text();
+    assert.match(staleHtml, /Sign-in did not finish/);
+    assert.match(staleHtml, /href="\/auth\/login\?returnTo=%2F&amp;tracking=off"/);
+    assert.match(staleHtml, /href="\/"/);
+    assert.doesNotMatch(staleHtml, /OIDC login session expired/);
+    const staleApiCb = await app.request(staleCbUrl, {
+      headers: { Cookie: staleCookies, Accept: 'application/json' },
+    });
+    assert.equal(staleApiCb.status, 401);
+    assert.equal((await staleApiCb.json() as { error: string }).error, 'OIDC login session expired or invalid state');
+
+    const browserAccept = 'text/html,application/xhtml+xml,*/*;q=0.8';
+    const startInteractive = async () => {
+      const res = await app.request('/auth/login?returnTo=/studio');
+      const authorize = new URL(res.headers.get('location')!);
+      currentNonce = authorize.searchParams.get('nonce')!;
+      return {
+        url: `/auth/callback?code=c&state=${encodeURIComponent(authorize.searchParams.get('state')!)}&iss=${encodeURIComponent(config.OIDC_ISSUER!)}`,
+        cookies: res.headers.getSetCookie().map((c) => c.split(';')[0]).join('; '),
+      };
+    };
+
+    // 9. A repeated callback after sign-in already succeeded continues into the app instead of a failure page
+    const done = await startInteractive();
+    const doneCb = await app.request(done.url, { headers: { Cookie: done.cookies, Accept: browserAccept } });
+    assert.equal(doneCb.status, 302);
+    const doneSession = extractCookieValue(doneCb.headers.getSetCookie(), SESSION_COOKIE_NAME);
+    assert.ok(doneSession);
+    const replayCb = await app.request(done.url, {
+      headers: { Cookie: `${done.cookies}; ${SESSION_COOKIE_NAME}=${doneSession}`, Accept: browserAccept },
+    });
+    assert.equal(replayCb.status, 302);
+    assert.equal(replayCb.headers.get('location'), '/');
+
+    // 10. A verified attempt the token endpoint rejects returns to the identity provider's sign-in page, keeping the
+    // destination
+    const rejected = await startInteractive();
+    failTokenExchangeStatus = 400;
+    const rejectedCb = await app.request(rejected.url, { headers: { Cookie: rejected.cookies, Accept: browserAccept } });
+    failTokenExchangeStatus = null;
+    assert.equal(rejectedCb.status, 401);
+    assert.match(await rejectedCb.text(), /href="\/auth\/login\?prompt=login&amp;returnTo=%2Fstudio&amp;hook_id=other_hook&amp;entry_id=[a-f0-9-]{36}"/);
+
+    // 11. An unexpected failure (here the token request itself throws) asks to try again instead of a raw error body
+    const thrown = await startInteractive();
+    throwTokenExchange = true;
+    const thrownCb = await app.request(thrown.url, { headers: { Cookie: thrown.cookies, Accept: browserAccept } });
+    throwTokenExchange = false;
+    assert.equal(thrownCb.status, 500);
+    assert.match(thrownCb.headers.get('content-type') ?? '', /^text\/html/);
+    assert.match(await thrownCb.text(), /Try again/);
   });
 });

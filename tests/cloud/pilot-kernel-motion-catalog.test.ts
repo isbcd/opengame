@@ -6,7 +6,7 @@ import type { AuthContext } from '../../src/contracts/auth.ts';
 import { PAT_SCOPES } from '../../src/contracts/auth.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { McpToolDispatcher } from '../../src/mcp/tool-dispatcher.ts';
-import { PILOT_TURN_TOOL_NAMES, pilotTurnTools } from '../../src/mcp/pilot-turn-tools.ts';
+import { PILOT_RESERVED_MEDIA_TOOL_NAMES, PILOT_TURN_TOOL_NAMES, pilotTurnTools } from '../../src/mcp/pilot-turn-tools.ts';
 import { designCatalog } from '../../shared/design-catalog.ts';
 import { evaluateKernelGates } from '../../shared/opendesign-kernel-tools.ts';
 import { KERNEL_GATE_LIMITS } from '../../shared/registries/types.ts';
@@ -65,10 +65,11 @@ function makePatAuth(overrides: Partial<AuthContext> = {}): AuthContext {
 describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () => {
   it('exposes strictly opendesign_* Kernel v2 tools on Pilot turns and passes all byte/description budgets', () => {
     const tools = pilotTurnTools();
-    assert.equal(tools.length, 8);
+    assert.equal(tools.length, 11);
     for (const tool of tools) {
       assert.match(tool.name, /^opendesign_/);
       assert.equal(PILOT_TURN_TOOL_NAMES.has(tool.name), true);
+      assert.equal(PILOT_RESERVED_MEDIA_TOOL_NAMES.has(tool.name), false, `${tool.name} collides with Pilot built-in media tools`);
       const bytes = Buffer.byteLength(JSON.stringify(tool), 'utf8');
       assert.ok(
         bytes <= KERNEL_GATE_LIMITS.maxSingleToolBytes,
@@ -76,18 +77,20 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
       );
     }
 
-    // Zero overlapping Pilot media/job/sandbox-file or host-present tools leak into Pilot turns.
+    // Zero overlapping Pilot built-in media/job tools or local-only automation leak into Pilot turns.
     for (const forbidden of [
       'opendesign_discover',
       'opendesign_capability_run',
       'opendesign_job_read',
       'opendesign_job_write',
-      'opendesign_asset_read',
-      'opendesign_asset_write',
-      'opendesign_present',
       'opendesign_automation',
     ]) {
       assert.equal(PILOT_TURN_TOOL_NAMES.has(forbidden), false, `${forbidden} must not be exposed on Pilot turns`);
+    }
+
+    // Newly completed cloud-safe workspace Kernel v2 tools are exposed cleanly.
+    for (const required of ['opendesign_present', 'opendesign_asset_read', 'opendesign_asset_write']) {
+      assert.equal(PILOT_TURN_TOOL_NAMES.has(required), true, `${required} must be exposed on Pilot turns`);
     }
 
     // opendesign_file_read and opendesign_file_write are cropped strictly to server-DB Motion projects.
@@ -122,7 +125,22 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
     assert.equal(singleScenario.scenario.id, 'deck');
     assert.ok(singleScenario.scenario.guide.length > 50);
 
+    const posterScenario = await callCatalog({ studio: 'design', kind: 'scenarios', action: 'get', id: 'poster' });
+    assert.equal(posterScenario.scenario.id, 'poster');
+    assert.ok(posterScenario.scenario.guide.length > 200);
+
+    const documentScenario = await callCatalog({ studio: 'design', kind: 'scenarios', action: 'get', id: 'document' });
+    assert.equal(documentScenario.scenario.id, 'document');
+    assert.ok(documentScenario.scenario.guide.length > 200);
+
+    const slidesAliasScenario = await callCatalog({ studio: 'design', kind: 'scenarios', action: 'get', id: 'slides' });
+    assert.equal(slidesAliasScenario.scenario.id, 'deck');
+
     // 2. Design starter templates discovery + get (without leaking server filesystem dir)
+    const posterTemplates = await callCatalog({ studio: 'design', kind: 'templates', action: 'list', scenario: 'poster', limit: 10 });
+    assert.ok(posterTemplates.items.length >= 1, 'expected poster starter templates in design catalog');
+    const slidesAliasTemplates = await callCatalog({ studio: 'design', kind: 'templates', action: 'list', scenario: 'slides', limit: 3 });
+    assert.ok(slidesAliasTemplates.items.length > 0 && slidesAliasTemplates.items.every((t: any) => t.scenario === 'deck'));
     const templates = await callCatalog({ studio: 'design', kind: 'templates', action: 'list', scenario: 'prototype', limit: 3 });
     assert.ok(templates.items.length > 0 && templates.items.length <= 3);
     assert.ok(templates.total >= templates.items.length);
@@ -130,7 +148,29 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
     const templateDetail = await callCatalog({ studio: 'design', kind: 'templates', action: 'get', id: templateId });
     assert.equal(templateDetail.template.id, templateId);
     assert.equal('dir' in templateDetail.template, false, 'server OS path dir must never leak in cloud catalog responses');
-    assert.ok(typeof templateDetail.entryContent === 'string' && templateDetail.entryContent.length > 20);
+    assert.equal('entryContent' in templateDetail, false, 'templates get must omit raw entryContent by default');
+    assert.equal(templateDetail.entry, templateDetail.template.entry);
+    assert.ok(Array.isArray(templateDetail.files) && templateDetail.files.length > 0);
+    assert.ok(templateDetail.files.some((f: any) => f.path === templateDetail.entry && typeof f.size === 'number' && f.size > 0));
+    assert.match(String(templateDetail.hint), /templateId=/);
+
+    const templateEntryRef = await callCatalog({
+      studio: 'design',
+      kind: 'templates',
+      action: 'get',
+      id: templateId,
+      referencePath: templateDetail.entry,
+    });
+    assert.equal('entryContent' in templateEntryRef, false);
+    assert.equal(templateEntryRef.referencePath, templateDetail.entry);
+    assert.ok(typeof templateEntryRef.referenceContent === 'string' && templateEntryRef.referenceContent.length > 20);
+    const badTemplateRef = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'templates', action: 'get', id: templateId, referencePath: '../catalog.json' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(badTemplateRef.isError, true);
+    assert.equal((badTemplateRef.structuredContent as any).error.status, 404);
 
     // 3. Curated vertical design skills/styles discovery, pagination, Chinese title search, and referencePath read
     const allSkills = localCatalog.skills();
@@ -173,14 +213,93 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
     // 4. Design systems & craft references
     const systems = await callCatalog({ kind: 'design_systems', action: 'list', limit: 5 });
     assert.ok(systems.systems.length > 0);
-    const sysDetail = await callCatalog({ kind: 'design_systems', action: 'get', id: systems.systems[0].id });
-    assert.equal(sysDetail.system.id, systems.systems[0].id);
-    assert.ok(typeof sysDetail.system.designMd === 'string' && sysDetail.system.designMd.length > 50);
+    const firstSystemId = systems.systems[0].id as string;
+    const sysDetail = await callCatalog({ kind: 'design_systems', action: 'get', id: firstSystemId });
+    assert.equal(sysDetail.system.id, firstSystemId);
+    assert.equal('tokensCss' in sysDetail.system, false, 'design_systems get must omit raw tokensCss by default');
+    assert.equal('designMd' in sysDetail.system, false, 'design_systems get must omit full designMd by default');
+    assert.deepEqual(sysDetail.system.files, ['DESIGN.md', 'tokens.css']);
+    assert.ok(typeof sysDetail.system.guideExcerpt === 'string' && sysDetail.system.guideExcerpt.length > 40 && sysDetail.system.guideExcerpt.length <= 1400);
+    assert.ok(sysDetail.system.tokenSummary && sysDetail.system.tokenSummary.totalTokens > 0);
+    assert.match(String(sysDetail.system.installHint), new RegExp(`design-system:${firstSystemId}`));
+
+    const sysTokensRef = await callCatalog({
+      kind: 'design_systems',
+      action: 'get',
+      id: firstSystemId,
+      referencePath: 'tokens.css',
+    });
+    assert.equal(sysTokensRef.referencePath, 'tokens.css');
+    assert.equal(sysTokensRef.content, localCatalog.system(firstSystemId)!.tokensCss);
+    assert.equal('tokensCss' in sysTokensRef.system, false);
+
+    const sysGuideRef = await callCatalog({
+      kind: 'design_systems',
+      action: 'get',
+      id: firstSystemId,
+      referencePath: 'DESIGN.md',
+    });
+    assert.equal(sysGuideRef.referencePath, 'DESIGN.md');
+    assert.equal(sysGuideRef.content, localCatalog.system(firstSystemId)!.designMd);
+
+    const badSysRef = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { kind: 'design_systems', action: 'get', id: firstSystemId, referencePath: '../catalog.json' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.equal(badSysRef.isError, true);
+    assert.equal((badSysRef.structuredContent as any).error.status, 404);
 
     const craftList = await callCatalog({ kind: 'craft', action: 'list' });
     assert.ok(craftList.craft.length > 0);
     const craftDoc = await callCatalog({ kind: 'craft', action: 'get', id: craftList.craft[0].id });
     assert.ok(typeof craftDoc.content === 'string' && craftDoc.content.length > 20);
+
+    // 5. Built-in 3D prop catalog search via opendesign_catalog(kind="models_3d") works statelessly offline
+    const props3d = await callCatalog({ studio: 'game', kind: 'models_3d', action: 'search', query: 'drift', limit: 10 });
+    assert.equal(props3d.studio, 'game');
+    assert.equal(props3d.kind, 'models_3d');
+    assert.ok(
+      Array.isArray(props3d.models) && props3d.models.some((item: any) => item.id === 'opengame-kits:vehicles/drift_coupe'),
+      `Expected built-in opengame-kits drift_coupe in models_3d search: ${JSON.stringify(props3d)}`,
+    );
+  });
+
+  it('serves the game skill and its references only on request when no Prism package is bound', async () => {
+    const dispatcher = new McpToolDispatcher(makeStatelessCloudConfig(), {});
+    const ctx = { auth: makePilotAuth(), supportsMcpAppsUi: false };
+    const catalog = (args: Record<string, unknown>) =>
+      dispatcher.dispatch('opendesign_catalog', { studio: 'game', kind: 'skills', ...args }, ctx);
+    const list = await catalog({ action: 'list' });
+    assert.notEqual(list.isError, true);
+    assert.doesNotMatch(JSON.stringify(list.structuredContent), /runSelfTests/);
+    for (const file of ['SKILL.md', 'references/game-remix-customize.md']) {
+      const reference = file === 'SKILL.md' ? {} : { referencePath: file };
+      const result = await catalog({ action: 'get', id: 'game', ...reference });
+      assert.notEqual(result.isError, true);
+      assert.equal(result.structuredContent?.content,
+        readFileSync(new URL(`../../skills-v2/game/${file}`, import.meta.url), 'utf8'));
+    }
+    for (const name of ['OneHandInput', 'SafeAudioKit', 'PlayableShell']) {
+      const referencePath = `kits/${name}.js`;
+      const result = await catalog({ action: 'get', id: 'game', referencePath });
+      assert.notEqual(result.isError, true);
+      const body = result.structuredContent as Record<string, any>;
+      assert.equal(body.content, undefined, `Catalog must not dump raw JS source for ${referencePath}`);
+      assert.equal(body.runtimeKit?.files?.[0], referencePath);
+      assert.match(String(body.installHint ?? ''), /acquire_catalog/);
+      assert.ok(JSON.stringify(body).length < 1500, `Expected compact kit metadata for ${referencePath}`);
+    }
+    const kitList = await catalog({ action: 'get', id: 'game', referencePath: 'kits' });
+    assert.notEqual(kitList.isError, true);
+    assert.deepEqual(
+      ((kitList.structuredContent as any)?.runtimeKits ?? []).map((k: any) => k.id),
+      ['one-hand-input', 'safe-audio', 'playable-shell', 'three-3d', 'characters-cc0'],
+    );
+    for (const referencePath of ['../media/SKILL.md', 'references/missing.md', 'kits/unknown.js']) {
+      const result = await catalog({ action: 'get', id: 'game', referencePath });
+      assert.equal(result.isError, true);
+    }
   });
 
   it('serves real read-only Design Catalog entries to external MCP callers via legacy openmotion_design_catalog', async () => {
@@ -193,7 +312,11 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
 
     const scenarios = await callLegacy({ action: 'list_scenarios' });
     assert.equal(scenarios.isError, undefined);
-    assert.equal((scenarios.structuredContent as any).scenarios.length, 7);
+    const scenarioList = (scenarios.structuredContent as any).scenarios as Array<{ id: string; guide: string }>;
+    assert.equal(scenarioList.length, 8);
+    for (const s of scenarioList) {
+      assert.doesNotMatch(s.guide, /\.od-frames\//, `scenario guide "${s.id}" must not reference unstaged .od-frames/ files`);
+    }
 
     const templates = await callLegacy({ action: 'list_templates', scenario: 'deck', limit: 5 });
     assert.equal(templates.isError, undefined);
@@ -202,8 +325,16 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
 
     const tplDetail = await callLegacy({ action: 'get_template', id: templateItems[0].id });
     assert.equal(tplDetail.isError, undefined);
-    assert.equal('dir' in (tplDetail.structuredContent as any).template, false);
-    assert.ok(typeof (tplDetail.structuredContent as any).entryContent === 'string');
+    const tplPayload = tplDetail.structuredContent as any;
+    assert.equal('dir' in tplPayload.template, false);
+    assert.equal('entryContent' in tplPayload, false, 'legacy get_template must omit raw entryContent by default');
+    assert.ok(Array.isArray(tplPayload.files) && tplPayload.files.length > 0);
+    assert.match(tplPayload.hint, /openmotion_design_project/);
+    assert.doesNotMatch(tplPayload.hint, /opendesign_/);
+
+    const tplRef = await callLegacy({ action: 'get_template', id: templateItems[0].id, referencePath: tplPayload.entry });
+    assert.equal(tplRef.isError, undefined);
+    assert.ok(typeof (tplRef.structuredContent as any).referenceContent === 'string' && (tplRef.structuredContent as any).referenceContent.length > 20);
 
     const skills = await callLegacy({ action: 'list_skills', limit: 5 });
     assert.equal(skills.isError, undefined);
@@ -222,7 +353,17 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
 
     const systemDetail = await callLegacy({ action: 'get_design_system', id: systemItems[0].id });
     assert.equal(systemDetail.isError, undefined);
-    assert.ok((systemDetail.structuredContent as any).system.designMd.length > 20);
+    const legacySysPayload = systemDetail.structuredContent as any;
+    assert.equal('tokensCss' in legacySysPayload.system, false, 'legacy get_design_system must omit raw tokensCss by default');
+    assert.equal('designMd' in legacySysPayload.system, false, 'legacy get_design_system must omit full designMd by default');
+    assert.ok(typeof legacySysPayload.system.guideExcerpt === 'string' && legacySysPayload.system.guideExcerpt.length > 20);
+    assert.match(legacySysPayload.system.installHint, /openmotion_design_project\(action="apply_design_system"/);
+    assert.doesNotMatch(legacySysPayload.system.installHint, /opendesign_/);
+
+    const legacySysTokens = await callLegacy({ action: 'get_design_system', id: systemItems[0].id, referencePath: 'tokens.css' });
+    assert.equal(legacySysTokens.isError, undefined);
+    assert.equal((legacySysTokens.structuredContent as any).referencePath, 'tokens.css');
+    assert.ok(typeof (legacySysTokens.structuredContent as any).content === 'string' && (legacySysTokens.structuredContent as any).content.includes('--'));
 
     const missing = await callLegacy({ action: 'get_skill', id: 'nonexistent-design-style-999' });
     assert.equal(missing.isError, true);
@@ -284,5 +425,90 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
       assert.equal(res.isError, undefined, `${tool} should succeed for viewer: ${JSON.stringify(res.structuredContent)}`);
     }
     assert.deepEqual(calls, ['getProject', 'listVersions', 'getProject', 'getProject', 'openPreview:open']);
+  });
+
+  it('normalizes opendesign_catalog aliases and nested params while rejecting conflicts and dual aliases (OPEND-7937)', async () => {
+    const config = makeStatelessCloudConfig('opengame');
+    const dispatcher = new McpToolDispatcher(config, {});
+    const auth = makePilotAuth();
+    const localCatalog = designCatalog();
+    const firstSystemId = localCatalog.systems()[0].id;
+    const firstCraftId = localCatalog.craft()[0].id;
+
+    // 1. Extended ID aliases (designSystemId, scenarioId, craftId) & query aliases (search, keyword) & params unwrap
+    const dsByAlias = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'design_systems', action: 'get', designSystemId: firstSystemId },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(dsByAlias.isError, true, JSON.stringify(dsByAlias.structuredContent));
+    assert.equal((dsByAlias.structuredContent as any).system.id, firstSystemId);
+
+    const scenarioByAlias = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'scenarios', action: 'get', scenarioId: 'deck' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(scenarioByAlias.isError, true, JSON.stringify(scenarioByAlias.structuredContent));
+    assert.equal((scenarioByAlias.structuredContent as any).scenario.id, 'deck');
+
+    const craftByAlias = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'craft', action: 'get', craftId: firstCraftId },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(craftByAlias.isError, true, JSON.stringify(craftByAlias.structuredContent));
+    assert.equal((craftByAlias.structuredContent as any).id, firstCraftId);
+
+    const searchByParams = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'templates', action: 'list', params: { scenario: 'poster', limit: 2 } },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(searchByParams.isError, true, JSON.stringify(searchByParams.structuredContent));
+    assert.ok((searchByParams.structuredContent as any).items.length >= 1);
+
+    const searchByKeyword = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'scenarios', action: 'search', keyword: 'deck' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(searchByKeyword.isError, true, JSON.stringify(searchByKeyword.structuredContent));
+    assert.ok((searchByKeyword.structuredContent as any).scenarios.some((s: any) => s.id === 'deck'));
+
+    const templatesByScenarioId = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'templates', action: 'list', scenarioId: 'deck', limit: 5 },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(templatesByScenarioId.isError, true, JSON.stringify(templatesByScenarioId.structuredContent));
+    const deckItems = (templatesByScenarioId.structuredContent as any).items as Array<{ scenario?: string }>;
+    assert.ok(deckItems.length > 0 && deckItems.every(item => item.scenario === 'deck'));
+
+    const searchByScenarioIdAlias = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'templates', action: 'search', scenarioId: 'slides', limit: 5 },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(searchByScenarioIdAlias.isError, true, JSON.stringify(searchByScenarioIdAlias.structuredContent));
+    const slidesItems = (searchByScenarioIdAlias.structuredContent as any).items as Array<{ scenario?: string }>;
+    assert.ok(slidesItems.length > 0 && slidesItems.every(item => item.scenario === 'deck'));
+
+    // 2. Reject top-level vs params conflict, unknown params keys, dual aliases, and unused action-specific aliases
+    for (const badCatalogArgs of [
+      { studio: 'design', kind: 'scenarios', action: 'get', id: 'deck', params: { id: 'poster' } },
+      { studio: 'design', kind: 'scenarios', action: 'get', id: 'deck', scenarioId: 'poster' },
+      { studio: 'design', kind: 'skills', action: 'get', skillId: 'a', templateId: 'b' },
+      { studio: 'design', kind: 'scenarios', action: 'search', q: 'deck', search: 'poster' },
+      { studio: 'design', kind: 'scenarios', action: 'list', params: { unknownKey: 'bad' } },
+      { studio: 'design', kind: 'templates', action: 'list', templateId: 'some-template' },
+      { studio: 'design', kind: 'templates', action: 'list', scenario: 'poster', scenarioId: 'deck' },
+      { studio: 'design', kind: 'design_systems', action: 'list', scenarioId: 'deck' },
+      { studio: 'design', kind: 'scenarios', action: 'get', id: 'deck', q: 'deck' },
+    ]) {
+      const res = await dispatcher.dispatch('opendesign_catalog', badCatalogArgs, { auth, supportsMcpAppsUi: false });
+      assert.equal(res.isError, true, `Expected error for ${JSON.stringify(badCatalogArgs)}`);
+      assert.equal((res.structuredContent as any).error.status, 400);
+    }
   });
 });

@@ -126,6 +126,14 @@ function isGameBrowserActionArraySchema(propSchema: any): boolean {
   return Boolean(Array.isArray(props?.type?.enum) && props.type.enum.includes('screenshot'));
 }
 
+const GAME_META_I18N_EXAMPLE = 'Use a BCP-47 locale map like {"zh-CN":{"title":"...","description":"...","controls":"..."}} (do not use a "default" key).';
+
+function isGameMetaI18nSchema(propSchema: any): boolean {
+  if (!propSchema || typeof propSchema !== 'object' || propSchema.type !== 'object') return false;
+  const entryProps = propSchema.additionalProperties?.properties;
+  return Boolean(entryProps && Object.hasOwn(entryProps, 'title') && Object.hasOwn(entryProps, 'description') && Object.hasOwn(entryProps, 'controls'));
+}
+
 function isGameBrowserScriptsSchema(propSchema: any, parentObj?: Record<string, unknown>): boolean {
   if (!propSchema || typeof propSchema !== 'object') return false;
   if (parentObj?.studio === 'game' && parentObj?.verifier === 'playtest') return true;
@@ -241,17 +249,22 @@ function describeExpectedPattern(pattern: string): string {
   return `must match ${pattern}`;
 }
 
-export function validateInput(schema: any, value: any, field = 'arguments', knownField = 'arguments', definitions = schema.$defs): void {
+// Keep telemetry fields schema-based by default. Bridges can opt into concrete paths for caller feedback.
+export function validateInput(
+  schema: any, value: any, field = 'arguments', knownField = 'arguments', definitions = schema.$defs,
+  pathMode: 'schema' | 'input' = 'schema',
+): void {
   if (schema.$ref) {
     const key = String(schema.$ref).slice('#/$defs/'.length);
     if (!String(schema.$ref).startsWith('#/$defs/') || !definitions || !Object.hasOwn(definitions, key)) throw new Error('Unknown tool schema reference');
-    return validateInput(definitions[key], value, field, knownField, definitions);
+    return validateInput(definitions[key], value, field, knownField, definitions, pathMode);
   }
   const childField = (key: string) => knownField === 'arguments' ? key : knownField === 'unknown_field' ? knownField : knownField + '.' + key;
+  const extraField = (key: string) => pathMode === 'input' ? childField(key) : 'unknown_field';
   if (schema.anyOf && !schema.anyOf.some((variant: Record<string, unknown>) => {
     try {
       validateInput(variant.properties || variant.required ? { type: 'object', additionalProperties: true, ...variant } : variant,
-        value, field, knownField, definitions);
+        value, field, knownField, definitions, pathMode);
       return true;
     } catch (error) {
       if (!(error instanceof ToolInputError)) throw error;
@@ -266,7 +279,7 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
       if (discriminator && variant.properties[discriminator].enum[0] !== value?.[discriminator]) {
         return new ToolInputError(field, childField(discriminator), 'invalid_enum');
       }
-      try { validateInput(variant, value, field, knownField, definitions); return undefined; }
+      try { validateInput(variant, value, field, knownField, definitions, pathMode); return undefined; }
       catch (error) { if (error instanceof ToolInputError) return error; throw error; }
     });
     const valid = failures.filter(error => !error).length;
@@ -294,7 +307,7 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
   if (Array.isArray(schema.type)) {
     const actual = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
     if (!schema.type.includes(actual)) throw new ToolInputError(field, knownField, 'invalid_type');
-    return validateInput({ ...schema, type: actual }, value, field, knownField, definitions);
+    return validateInput({ ...schema, type: actual }, value, field, knownField, definitions, pathMode);
   }
   if (schema.const !== undefined && schema.const !== value) throw new ToolInputError(field, knownField, 'invalid_enum');
   if (schema.enum && !schema.enum.includes(value)) {
@@ -318,20 +331,25 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
         const propSchema = schema.properties[key];
         const isPlaytestActionProp = (key === 'scripts' && isGameBrowserScriptsSchema(propSchema, value))
           || (key === 'actions' && isGameBrowserActionArraySchema(propSchema));
+        const isGameI18nProp = key === 'i18n' && isGameMetaI18nSchema(propSchema);
         try {
-          validateInput(propSchema, child, field + '.' + key, childField(key), definitions);
+          validateInput(propSchema, child, field + '.' + key, childField(key), definitions, pathMode);
         } catch (error) {
           if (isPlaytestActionProp && error instanceof ToolInputError && !error.message.includes(PLAYTEST_VALID_ACTION_EXAMPLE)) {
             const baseMsg = error.message.replace(/^INVALID_ARGUMENT:\s*/, '');
             throw new ToolInputError(`${baseMsg}. ${PLAYTEST_VALID_ACTION_EXAMPLE}`, error.invalid_field, error.validation_rule);
           }
+          if (isGameI18nProp && error instanceof ToolInputError && !error.message.includes(GAME_META_I18N_EXAMPLE)) {
+            const baseMsg = error.message.replace(/^INVALID_ARGUMENT:\s*/, '');
+            throw new ToolInputError(`${baseMsg}. ${GAME_META_I18N_EXAMPLE}`, error.invalid_field, error.validation_rule);
+          }
           throw error;
         }
       } else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
-        validateInput(schema.additionalProperties, child, field + '.' + key, 'unknown_field', definitions);
+        validateInput(schema.additionalProperties, child, field + '.' + key, extraField(key), definitions, pathMode);
       } else if (schema.additionalProperties !== true) {
         const hint = allowedKeys.length && allowedKeys.length <= 14 ? `; allowed keys: ${allowedKeys.join(', ')}` : '';
-        throw new ToolInputError('unknown ' + field + '.' + key + hint, 'unknown_field', 'unknown_field');
+        throw new ToolInputError('unknown ' + field + '.' + key + hint, extraField(key), 'unknown_field');
       }
     }
   } else if (schema.type === 'array') {
@@ -340,7 +358,10 @@ export function validateInput(schema: any, value: any, field = 'arguments', know
       throw new ToolInputError(`${field} length must be ${schema.minItems ?? 0}..${schema.maxItems ?? 'unlimited'}`, knownField, 'out_of_range');
     }
     if (schema.uniqueItems && new Set(value.map(item => JSON.stringify(item))).size !== value.length) throw new ToolInputError(field, knownField, 'invalid_combination');
-    value.forEach((item, i) => validateInput(schema.prefixItems?.[i] ?? schema.items, item, field + '[' + i + ']', knownField === 'unknown_field' ? knownField : knownField + '[]', definitions));
+    value.forEach((item, i) => {
+      const itemField = pathMode === 'input' ? knownField + '[' + i + ']' : knownField === 'unknown_field' ? knownField : knownField + '[]';
+      validateInput(schema.prefixItems?.[i] ?? schema.items, item, field + '[' + i + ']', itemField, definitions, pathMode);
+    });
   } else if (schema.type === 'string') {
     if (typeof value !== 'string') throw new ToolInputError(field + ' must be a string', knownField, 'invalid_type');
     if (value.length < (schema.minLength ?? 0) || value.length > (schema.maxLength ?? Infinity)) {

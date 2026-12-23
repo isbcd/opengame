@@ -34,6 +34,11 @@ export interface ChatStore {
   /** Every conversation of this person. */
   list(): Promise<VersionedChat[]>;
   /**
+   * Lightweight conversation list for sidebar summaries (OPEND-6708): may omit heavy `tool` and `reasoning`
+   * message payloads that `summarizeSuperAgentChat` does not need. Falls back to `list()` when omitted.
+   */
+  listForSummary?(): Promise<VersionedChat[]>;
+  /**
    * Saves the conversation and returns its new version. `version` is the version it was read or last saved at,
    * null for a new conversation; when it was saved by someone else since, nothing is saved and
    * `CHAT_SAVE_CONFLICT` is thrown. `chat` has every message the conversation had at `version` that it keeps: a
@@ -87,6 +92,8 @@ export interface UploadStore {
   claimChat(uploadId: string, chatId: string): Promise<UploadChatClaim>;
   /** Removes the bind a claim made to `chatId`, when the upload still names it, so a failed turn frees the file. */
   releaseChat(uploadId: string, chatId: string): Promise<void>;
+  /** Lists uploads bound to `chatId` (case-insensitively), newest first, so `+` / `@` can find them across devices. */
+  listByChat?(chatId: string): Promise<StoredUpload[]>;
 }
 
 /** Where one person's conversations, preferences and uploads are kept. */

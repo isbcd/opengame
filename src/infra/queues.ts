@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { Queue, QueueEvents, type JobsOptions } from 'bullmq';
+import { Queue, QueueEvents, type Job, type JobsOptions } from 'bullmq';
 import type { Redis } from 'ioredis';
 import {
   DEFAULT_BLOB_GC_GRACE_SECONDS,
@@ -18,6 +18,7 @@ import {
   type RenderExportJobName,
   type RenderExportPayloadMap,
 } from '../contracts/jobs.ts';
+import type { LensSerializedContext } from '@powerformer/lens/node';
 import { createRedisClient } from './redis.ts';
 
 export const QUEUE_DEFAULT_JOB_OPTIONS: Readonly<Record<QueueName, JobsOptions>> = {
@@ -47,32 +48,73 @@ export const QUEUE_DEFAULT_JOB_OPTIONS: Readonly<Record<QueueName, JobsOptions>>
   },
 };
 
+export const TRACE_CARRIER_FIELD = '_trace' as const;
+
+export type QueueTraceCarrier = LensSerializedContext | Readonly<Record<string, unknown>>;
+
+/**
+ * Strips the reserved `_trace` correlation envelope from a BullMQ job payload before strict
+ * Zod validation, returning both the extracted carrier and the clean business payload.
+ */
+export function extractTraceCarrier(raw: unknown): {
+  carrier: QueueTraceCarrier | null;
+  payload: unknown;
+} {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { carrier: null, payload: raw };
+  }
+  const record = raw as Record<string, unknown>;
+  if (!(TRACE_CARRIER_FIELD in record)) {
+    return { carrier: null, payload: raw };
+  }
+  const { [TRACE_CARRIER_FIELD]: rawCarrier, ...rest } = record;
+  const carrier =
+    rawCarrier && typeof rawCarrier === 'object' && !Array.isArray(rawCarrier)
+      ? (rawCarrier as QueueTraceCarrier)
+      : null;
+  return { carrier, payload: rest };
+}
+
+/**
+ * Attaches a non-empty Lens correlation carrier to a validated job payload under `_trace`
+ * without mutating the caller's object.
+ */
+export function attachTraceCarrier<T extends Record<string, unknown>>(
+  payload: T,
+  carrier: QueueTraceCarrier | null | undefined,
+): T {
+  if (!carrier || Object.keys(carrier).length === 0) {
+    return payload;
+  }
+  return { ...payload, [TRACE_CARRIER_FIELD]: carrier };
+}
+
 export function validateMediaIngestPayload<K extends MediaIngestJobName>(
   name: K,
   payload: unknown,
 ): MediaIngestPayloadMap[K] {
-  return mediaIngestJobSchemas[name].parse(payload) as MediaIngestPayloadMap[K];
+  return mediaIngestJobSchemas[name].parse(extractTraceCarrier(payload).payload) as MediaIngestPayloadMap[K];
 }
 
 export function validateMediaGeneratePayload<K extends MediaGenerateJobName>(
   name: K,
   payload: unknown,
 ): MediaGeneratePayloadMap[K] {
-  return mediaGenerateJobSchemas[name].parse(payload) as MediaGeneratePayloadMap[K];
+  return mediaGenerateJobSchemas[name].parse(extractTraceCarrier(payload).payload) as MediaGeneratePayloadMap[K];
 }
 
 export function validateRenderExportPayload<K extends RenderExportJobName>(
   name: K,
   payload: unknown,
 ): RenderExportPayloadMap[K] {
-  return renderExportJobSchemas[name].parse(payload) as RenderExportPayloadMap[K];
+  return renderExportJobSchemas[name].parse(extractTraceCarrier(payload).payload) as RenderExportPayloadMap[K];
 }
 
 export function validateBlobGcPayload<K extends BlobGcJobName>(
   name: K,
   payload: unknown,
 ): BlobGcPayloadMap[K] {
-  return blobGcJobSchemas[name].parse(payload) as BlobGcPayloadMap[K];
+  return blobGcJobSchemas[name].parse(extractTraceCarrier(payload).payload) as BlobGcPayloadMap[K];
 }
 
 export function buildRenderThumbnailJobId(
@@ -82,6 +124,12 @@ export function buildRenderThumbnailJobId(
 ): string {
   // BullMQ v5 rejects custom jobIds containing ':'.
   return `thumb__${workspaceId}__${projectId}__${cacheKey}`;
+}
+
+/** One record job per trailer run, so a repeated enqueue of the same run is deduplicated (OPEND-6533). */
+export function gameTrailerRecordJobId(runId: string): string {
+  // BullMQ v5 rejects custom jobIds containing ':'.
+  return `trailer__${runId}`;
 }
 
 export function buildCatalogFilmstripJobId(
@@ -145,6 +193,29 @@ export function buildLibraryMoveJobId(workspaceId: string, versionId: string): s
   return `libmove__${workspaceId}__${versionId}`;
 }
 
+export function buildLibraryCopyJobId(workspaceId: string, sourceId: string): string {
+  return `libcopy__${workspaceId}__${sourceId}`;
+}
+
+/**
+ * Retries of a `library_copy` job (OPEND-6773): about an hour in all, so a Shelf restart or rollout does not keep a
+ * committed project upload out of the library. Nothing else queues the copy again once it fails.
+ */
+export const LIBRARY_COPY_JOB_OPTIONS = {
+  attempts: 8,
+  backoff: { type: 'exponential', delay: 30_000 },
+} as const satisfies JobsOptions;
+
+/**
+ * Retries of an `export_archive` job: about an hour in all (30s -> 32m exponential backoff), so transient storage or
+ * Shelf hiccups heal automatically without exposing retry actions to Agents. Permanent failures throw
+ * `UnrecoverableError` to stop immediately.
+ */
+export const EXPORT_ARCHIVE_JOB_OPTIONS = {
+  attempts: 8,
+  backoff: { type: 'exponential', delay: 30_000 },
+} as const satisfies JobsOptions;
+
 export function buildVideoSpriteJobId(workspaceId: string, sha256: string): string {
   return `sprite__${workspaceId}__${sha256}`;
 }
@@ -153,16 +224,42 @@ export function buildWaveformPeaksJobId(workspaceId: string, sha256: string): st
   return `waveform__${workspaceId}__${sha256}`;
 }
 
+/**
+ * One `extract_asset_read` job per pinned version and selection: a repeated read attaches to the job still
+ * running, or reuses the previews of the one that finished, instead of decoding the same frames again.
+ */
+export function buildAssetReadJobId(workspaceId: string, versionId: string, selection: unknown): string {
+  const key = createHash('sha256').update(JSON.stringify(selection)).digest('hex').slice(0, 16);
+  return `read__${workspaceId}__${versionId}__${key}`;
+}
+
+/** One `export_archive` job per export: a retry after a failure, or after a lost reply, runs the same save again. */
+export function buildExportArchiveJobId(archiveJobId: string): string {
+  return `exportarchive__${archiveJobId}`;
+}
+
+/** One background S3 pre-unpack job per Prism game publication across all API replicas. */
+export function buildPrismGameSyncJobId(environment: string, publicationId: string): string {
+  return `prismsync__${environment}__${publicationId}`;
+}
+
 const DERIVED_DEDUPE_JOB_PREFIXES = ['probe__', 'imgthumb__', 'sprite__', 'waveform__', 'proxy__'] as const;
 
 function isDerivedDedupeJobId(jobId: string | undefined): boolean {
   return Boolean(jobId && DERIVED_DEDUPE_JOB_PREFIXES.some((prefix) => jobId.startsWith(prefix)));
 }
 
+/** Retained states that a re-enqueue clears; a finished asset read or Prism sync keeps its result. */
+function staleRetainedStates(jobId: string | undefined): string[] {
+  if (isDerivedDedupeJobId(jobId) || jobId?.startsWith('exportarchive__')) return ['completed', 'failed'];
+  return jobId?.startsWith('read__') || jobId?.startsWith('prismsync__') ? ['failed'] : [];
+}
+
 function defaultMediaIngestPriority(name: MediaIngestJobName): number {
   switch (name) {
     case 'upload_commit':
     case 'url_fetch':
+    case 'export_archive':
       return 1;
     case 'media_probe':
       return 2;
@@ -177,13 +274,24 @@ function defaultMediaIngestPriority(name: MediaIngestJobName): number {
     case 'loudness_normalize':
       return 5;
     case 'shelf_index':
+    case 'index_chat_outputs':
       return 6;
+    case 'library_copy':
+      return 7;
     case 'library_move':
       return 8;
     case 'generate_preview_proxy':
+    case 'sync_prism_game_bundles':
       return 10;
   }
 }
+
+export interface QueueServiceOptions {
+  /** Optional provider returning a Lens correlation carrier attached to every enqueued job under `_trace`. */
+  readonly getTraceCarrier?: () => QueueTraceCarrier | null | undefined;
+}
+
+const MAX_MEDIA_INGEST_WAITERS = 256;
 
 export class QueueService {
   readonly mediaIngest: Queue;
@@ -192,9 +300,12 @@ export class QueueService {
   readonly blobGc: Queue;
   private readonly redisUrl: string;
   private readonly connection: Redis;
+  private readonly getTraceCarrier?: () => QueueTraceCarrier | null | undefined;
+  private mediaIngestEvents?: { events: QueueEvents; close: () => Promise<void> };
 
-  constructor(redisUrl: string) {
+  constructor(redisUrl: string, options: QueueServiceOptions = {}) {
     this.redisUrl = redisUrl;
+    this.getTraceCarrier = options.getTraceCarrier;
     this.connection = createRedisClient(redisUrl, 'bullmq');
 
     this.mediaIngest = new Queue(QUEUE_NAMES.mediaIngest, {
@@ -222,57 +333,74 @@ export class QueueService {
   ) {
     const validated = validateMediaIngestPayload(name, payload);
     const defaultJobId =
-      name === 'generate_preview_proxy'
-        ? buildPreviewProxyJobId(
-            validated.workspaceId,
-            (validated as MediaIngestPayloadMap['generate_preview_proxy']).sha256,
-          )
+      name === 'sync_prism_game_bundles'
+        ? (() => {
+            const sync = validated as MediaIngestPayloadMap['sync_prism_game_bundles'];
+            return buildPrismGameSyncJobId(sync.environment, sync.publicationId);
+          })()
+        : name === 'generate_preview_proxy'
+        ? (() => {
+            const proxy = validated as MediaIngestPayloadMap['generate_preview_proxy'];
+            return buildPreviewProxyJobId(proxy.workspaceId, proxy.sha256);
+          })()
         : name === 'media_probe'
-          ? buildMediaProbeJobId(
-              validated.workspaceId,
-              (validated as MediaIngestPayloadMap['media_probe']).sha256,
-            )
+          ? (() => {
+              const probe = validated as MediaIngestPayloadMap['media_probe'];
+              return buildMediaProbeJobId(probe.workspaceId, probe.sha256);
+            })()
           : name === 'image_thumbnail'
-            ? buildImageThumbnailJobId(
-                validated.workspaceId,
-                (validated as MediaIngestPayloadMap['image_thumbnail']).sha256,
-                (validated as MediaIngestPayloadMap['image_thumbnail']).spec,
-              )
+            ? (() => {
+                const thumb = validated as MediaIngestPayloadMap['image_thumbnail'];
+                return buildImageThumbnailJobId(thumb.workspaceId, thumb.sha256, thumb.spec);
+              })()
             : name === 'generate_video_sprite'
-              ? buildVideoSpriteJobId(
-                  validated.workspaceId,
-                  (validated as MediaIngestPayloadMap['generate_video_sprite']).sha256,
-                )
+              ? (() => {
+                  const sprite = validated as MediaIngestPayloadMap['generate_video_sprite'];
+                  return buildVideoSpriteJobId(sprite.workspaceId, sprite.sha256);
+                })()
               : name === 'extract_waveform_peaks'
-                ? buildWaveformPeaksJobId(
-                    validated.workspaceId,
-                    (validated as MediaIngestPayloadMap['extract_waveform_peaks']).sha256,
-                  )
+                ? (() => {
+                    const wave = validated as MediaIngestPayloadMap['extract_waveform_peaks'];
+                    return buildWaveformPeaksJobId(wave.workspaceId, wave.sha256);
+                  })()
                 : name === 'shelf_index'
                   ? (() => {
                       const index = validated as MediaIngestPayloadMap['shelf_index'];
                       return buildShelfIndexJobId(index.workspaceId, index.projectId, index.path, index.etag, index.revision);
                     })()
                 : name === 'library_move'
-                  ? buildLibraryMoveJobId(validated.workspaceId, (validated as MediaIngestPayloadMap['library_move']).versionId)
+                  ? (() => {
+                      const move = validated as MediaIngestPayloadMap['library_move'];
+                      return buildLibraryMoveJobId(move.workspaceId, move.versionId);
+                    })()
+                : name === 'export_archive'
+                  ? buildExportArchiveJobId((validated as MediaIngestPayloadMap['export_archive']).jobId)
+                : name === 'library_copy'
+                  ? (() => {
+                      const copy = validated as MediaIngestPayloadMap['library_copy'];
+                      return buildLibraryCopyJobId(copy.workspaceId, copy.sourceId);
+                    })()
                 : 'jobId' in validated && typeof validated.jobId === 'string'
                   ? validated.jobId
                   : undefined;
     const jobId = options?.jobId ?? defaultJobId;
     // BullMQ silently ignores add() when a terminal job with the same custom jobId is still retained.
-    // Clear terminal derived jobs on explicit re-enqueue while keeping active/waiting jobs deduplicated.
-    if (jobId && isDerivedDedupeJobId(jobId)) {
+    // Clear stale terminal jobs on explicit re-enqueue while keeping active/waiting jobs deduplicated.
+    const staleStates = staleRetainedStates(jobId);
+    if (jobId && staleStates.length) {
       const existing = await this.mediaIngest.getJob(jobId).catch(() => undefined);
       if (existing) {
         const state = await existing.getState().catch(() => null);
-        if (state === 'completed' || state === 'failed') {
+        if (state && staleStates.includes(state)) {
           await existing.remove().catch(() => {});
         }
       }
     }
     const defaultPriority = defaultMediaIngestPriority(name);
-    return this.mediaIngest.add(name, validated, {
+    return this.mediaIngest.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
       priority: defaultPriority,
+      ...(name === 'library_copy' ? LIBRARY_COPY_JOB_OPTIONS : {}),
+      ...(name === 'export_archive' ? EXPORT_ARCHIVE_JOB_OPTIONS : {}),
       ...options,
       ...(jobId ? { jobId } : {}),
     });
@@ -297,7 +425,8 @@ export class QueueService {
         }
       }
     }
-    return this.mediaGenerate.add(name, validated, {
+    return this.mediaGenerate.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
+      ...(name === 'retry_save_generation' || name === 'resume_generation' ? { priority: 0 } : {}),
       ...options,
       jobId,
       attempts: 1,
@@ -319,15 +448,17 @@ export class QueueService {
               (validated as RenderExportPayloadMap['render_thumbnail']).projectId,
               (validated as RenderExportPayloadMap['render_thumbnail']).cacheKey,
             )
-          : buildCatalogFilmstripJobId(
-              (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).formatVersion,
-              (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).templateBakeHash,
-            );
+          : (name === 'game_trailer_record' || name === 'game_trailer_scoped')
+            ? gameTrailerRecordJobId((validated as RenderExportPayloadMap['game_trailer_record']).runId)
+            : buildCatalogFilmstripJobId(
+                (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).formatVersion,
+                (validated as RenderExportPayloadMap['bake_catalog_filmstrips']).templateBakeHash,
+              );
     // Give export renders highest priority (1), user thumbnails (5), and background catalog
     // filmstrip pre-baking lowest priority (10) so queued user work is always dequeued ahead
     // of waiting bakes (active multi-scene bakes also cooperatively yield between compositions).
     const defaultPriority =
-      name === 'export_render' ? 1 : name === 'render_thumbnail' ? 5 : 10;
+      name === 'export_render' ? 1 : name === 'render_thumbnail' || (name === 'game_trailer_record' || name === 'game_trailer_scoped') ? 5 : 10;
     const jobId = options?.jobId ?? defaultJobId;
     // Allow explicit re-enqueue after a completed/failed catalog filmstrip job expires cooldown,
     // while preserving active/waiting deduplication.
@@ -340,7 +471,7 @@ export class QueueService {
         }
       }
     }
-    return this.renderExport.add(name, validated, {
+    return this.renderExport.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), {
       priority: defaultPriority,
       ...options,
       jobId,
@@ -354,7 +485,7 @@ export class QueueService {
     options?: JobsOptions,
   ) {
     const validated = validateBlobGcPayload(name, payload);
-    return this.blobGc.add(name, validated, options);
+    return this.blobGc.add(name, attachTraceCarrier(validated, this.getTraceCarrier?.()), options);
   }
 
   async scheduleBlobGcRepeatable(graceSeconds: number = DEFAULT_BLOB_GC_GRACE_SECONDS): Promise<void> {
@@ -400,7 +531,61 @@ export class QueueService {
     };
   }
 
+  /**
+   * Waits for a media-ingest job this process just queued and returns its result. One QueueEvents
+   * subscription is shared by every waiter; `ttlMs` bounds the wait and removes its listeners.
+   */
+  async waitForMediaIngestJob<T>(job: Job, ttlMs: number): Promise<T> {
+    if (!this.mediaIngestEvents) {
+      this.mediaIngestEvents = this.createQueueEvents(QUEUE_NAMES.mediaIngest);
+      // Every concurrent waiter adds listeners to the queue and the shared subscription.
+      this.mediaIngest.setMaxListeners(Math.max(this.mediaIngest.getMaxListeners(), MAX_MEDIA_INGEST_WAITERS));
+      this.mediaIngestEvents.events.setMaxListeners(Math.max(this.mediaIngestEvents.events.getMaxListeners(), MAX_MEDIA_INGEST_WAITERS));
+    }
+    await this.mediaIngestEvents.events.waitUntilReady();
+    return (await job.waitUntilFinished(this.mediaIngestEvents.events, ttlMs)) as T;
+  }
+
+  async shelfIndexPayload(jobId: string): Promise<MediaIngestPayloadMap['shelf_index'] | undefined> {
+    const job = await this.mediaIngest.getJob(jobId);
+    if (job?.name !== 'shelf_index') return undefined;
+    const parsed = mediaIngestJobSchemas.shelf_index.safeParse(extractTraceCarrier(job.data).payload);
+    return parsed.success ? parsed.data : undefined;
+  }
+
+  /** Inspect a retained index job without waiting, clearing it, or exposing worker errors. */
+  async shelfIndexState(jobId: string): Promise<
+    | 'pending' | 'worker_failed' | 'not_media' | 'deleted' | 'version_unavailable' | undefined
+    | { assetId: string; versionId: string }
+  > {
+    const job = await this.mediaIngest.getJob(jobId);
+    if (!job || job.name !== 'shelf_index') return undefined;
+    const state = await job.getState();
+    if (state === 'failed') return 'worker_failed';
+    const result = job.returnvalue;
+    if (state !== 'completed' || !result) return 'pending';
+    if (result.status === 'skipped') {
+      const reason = result.reason;
+      if (reason === 'superseded' || reason === 'same_content') return 'version_unavailable';
+      if (reason === 'not_media' || reason === 'deleted') return reason;
+    }
+    // Expose only the version written or reused at this path. Availability still requires a library lookup.
+    if ((result.status === 'indexed' || (result.status === 'skipped' && result.reason === 'unchanged'))
+      && typeof result.assetId === 'string' && typeof result.versionId === 'string') {
+      return { assetId: result.assetId, versionId: result.versionId };
+    }
+    return 'pending';
+  }
+
+  /** Removes a finished media-ingest job so the next enqueue with its jobId runs again. */
+  async removeFinishedMediaIngestJob(jobId: string): Promise<void> {
+    const job = await this.mediaIngest.getJob(jobId);
+    const state = await job?.getState();
+    if (state === 'completed' || state === 'failed') await job!.remove();
+  }
+
   async close(): Promise<void> {
+    await this.mediaIngestEvents?.close().catch(() => {});
     await Promise.allSettled([
       this.mediaIngest.close(),
       this.mediaGenerate.close(),

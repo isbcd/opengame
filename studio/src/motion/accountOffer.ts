@@ -1,3 +1,5 @@
+import { appendStudioReturnPage } from './billingReturn';
+import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { attributedEntryId, buildPlacementId, currentProductId } from '../../../shared/product-identity';
 import { isDesktopApp } from '../utils/platformHost';
 import { appendV2CheckoutParams } from './trackingV2';
@@ -29,6 +31,12 @@ export const ACCOUNT_OFFER: AccountOffer | null = {
 
 export const DEFAULT_CONSOLE_URL = 'https://open-design.ai';
 
+function subscriptionHandoff(baseOrigin: string): URL {
+  const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+  appendStudioReturnPage(handoff.searchParams);
+  return handoff;
+}
+
 export function buildSubscriptionUrl(
   consoleUrl?: string | null,
   entrySource = 'openmotion_manage_subscription',
@@ -37,6 +45,7 @@ export function buildSubscriptionUrl(
     targetPath?: string;
     requireAuth?: boolean;
     expectedAppUserId?: string | null;
+    expectedExternalWorkspaceId?: string | null;
     persistAuthContext?: boolean;
   },
 ): string {
@@ -48,6 +57,7 @@ export function buildSubscriptionUrl(
     od_entry_id: entryId,
     od_entry_at: new Date().toISOString(),
   });
+  appendLandingAttribution(params);
   appendV2CheckoutParams(params, {
     hookId: entrySource,
     entryId,
@@ -58,7 +68,7 @@ export function buildSubscriptionUrl(
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
         : DEFAULT_CONSOLE_URL;
-    const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+    const handoff = subscriptionHandoff(baseOrigin);
     if (options.targetPath) {
       handoff.searchParams.set('targetPath', options.targetPath);
     }
@@ -66,6 +76,9 @@ export function buildSubscriptionUrl(
       handoff.searchParams.set('requireAuth', '1');
       if (options.expectedAppUserId) {
         handoff.searchParams.set('expectedAppUserId', options.expectedAppUserId);
+      }
+      if (options.expectedExternalWorkspaceId) {
+        handoff.searchParams.set('expectedExternalWorkspaceId', options.expectedExternalWorkspaceId);
       }
     }
     for (const [key, value] of params.entries()) {
@@ -83,6 +96,7 @@ export interface HostedSubscriptionAccount {
   authMode?: 'oidc' | 'dev';
   appUserId?: string | null;
   consoleUrl?: string | null;
+  activeWorkspace?: { externalWorkspaceId?: string | null } | null;
 }
 
 let hostedSubscriptionAccount: HostedSubscriptionAccount | null = null;
@@ -93,6 +107,20 @@ export function setHostedSubscriptionAccount(account: HostedSubscriptionAccount 
 
 export function getHostedSubscriptionAccount(): HostedSubscriptionAccount | null {
   return hostedSubscriptionAccount;
+}
+
+/** Model-catalog upgrade links share the hosted billing handoff, rather than opening an unbound console tab. */
+export function buildModelSubscriptionUrl(consoleUrl: string | undefined, cloudWeb: boolean, persistAuthContext = false): string {
+  const account = getHostedSubscriptionAccount();
+  const handoff = cloudWeb && !isDesktopApp() && account?.authMode !== 'dev';
+  return buildSubscriptionUrl(consoleUrl, 'openmotion_manage_subscription', {
+    useUpgradeHandoff: handoff,
+    requireAuth: handoff,
+    targetPath: '/dashboard',
+    expectedAppUserId: account?.state === 'signed-in' ? account.appUserId : undefined,
+    expectedExternalWorkspaceId: account?.state === 'signed-in' ? account.activeWorkspace?.externalWorkspaceId : undefined,
+    persistAuthContext,
+  });
 }
 
 /**
@@ -107,23 +135,38 @@ export function getHostedSubscriptionAccount(): HostedSubscriptionAccount | null
 export function buildCloudSubscriptionUrl(
   attribution: Pick<EntryAttribution, 'hookId' | 'entryId' | 'studioId' | 'modality' | 'gameId' | 'templateId'>,
   account: HostedSubscriptionAccount | null = hostedSubscriptionAccount,
-  options?: { requireAuth?: boolean; persistAuthContext?: boolean },
+  options?: {
+    requireAuth?: boolean;
+    loginForGuest?: boolean;
+    persistAuthContext?: boolean;
+    billing?: 'plan' | 'recharge';
+    recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
+    billingCycle?: 'monthly' | 'yearly';
+    placementId?: string;
+  },
 ): string {
+  const customPlacementId = options?.placementId?.trim();
+  const safePlacementId = customPlacementId && /^[a-z0-9_-]{1,128}$/i.test(customPlacementId)
+    ? customPlacementId.toLowerCase()
+    : undefined;
   const params = new URLSearchParams({
-    billing: 'plan',
+    billing: options?.billing ?? 'plan',
     od_origin: currentProductId(),
     od_entry_source: attribution.hookId,
     od_entry_id: attributedEntryId(attribution.entryId),
     od_entry_at: new Date().toISOString(),
-    od_placement_id: buildPlacementId(
+    od_placement_id: safePlacementId ?? buildPlacementId(
       'gui',
       'studio',
       attribution.studioId ?? 'settings',
       attribution.modality ?? 'all',
     ),
+    ...(options?.recommendedPlan ? { plan: options.recommendedPlan, plan_id: options.recommendedPlan } : {}),
+    ...(options?.billingCycle ? { interval: options.billingCycle, billing_interval: options.billingCycle, billing_cycle: options.billingCycle } : {}),
     ...(attribution.gameId ? { game_id: attribution.gameId } : {}),
     ...(attribution.templateId ? { template_id: attribution.templateId } : {}),
   });
+  appendLandingAttribution(params);
   appendV2CheckoutParams(params, {
     hookId: attribution.hookId,
     entryId: attribution.entryId,
@@ -137,7 +180,7 @@ export function buildCloudSubscriptionUrl(
       typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
         : DEFAULT_CONSOLE_URL;
-    const handoff = new URL('/auth/upgrade-handoff', baseOrigin);
+    const handoff = subscriptionHandoff(baseOrigin);
     handoff.searchParams.set('targetPath', '/dashboard');
     const freshSignIn = account?.state !== 'signed-in' && isOdSilentSignInOptedOut();
     if (options?.requireAuth || account?.state === 'signed-in' || freshSignIn) {
@@ -145,14 +188,17 @@ export function buildCloudSubscriptionUrl(
       if (account?.appUserId && !freshSignIn) {
         handoff.searchParams.set('expectedAppUserId', account.appUserId);
       }
+      if (account?.state === 'signed-in' && account.activeWorkspace?.externalWorkspaceId) {
+        handoff.searchParams.set('expectedExternalWorkspaceId', account.activeWorkspace.externalWorkspaceId);
+      }
     }
     for (const [key, value] of params.entries()) {
       handoff.searchParams.set(key, value);
     }
-    // A guest who explicitly signed out must authenticate before the subscription handoff.
-    if (freshSignIn) {
-      handoff.searchParams.set('prompt', 'login');
-      return new URL(buildLoginUrl(handoff.pathname + handoff.search), baseOrigin).href;
+    // Guests must authenticate before a workspace-bound recharge/subscription handoff instead of hitting 401.
+    if (freshSignIn || (account?.state !== 'signed-in' && options?.loginForGuest)) {
+      if (freshSignIn) handoff.searchParams.set('prompt', 'login');
+      return new URL(buildLoginUrl(handoff.pathname + handoff.search, attribution), baseOrigin).href;
     }
     return handoff.href;
   }

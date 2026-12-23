@@ -17,11 +17,14 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true 
     sh /cloud-npm-ci.sh
 
 COPY . .
-# Keep card defaults available to the API without adding them to the Studio bundle.
-RUN mkdir -p /app/card-defaults && for card in templates/games/*/game.json; do \
-      mkdir -p "/app/card-defaults/$(dirname "$card")" && mv "$card" "/app/card-defaults/$card"; \
+# Package all API defaults, but leave only static starter imports in Studio's game.json glob.
+RUN set -eu; mkdir -p /app/card-defaults; \
+    cp --parents templates/games/*/game.json /app/card-defaults/; \
+    for card in templates/games/*/game.json; do \
+      grep -Fq "/$card" studio/src/motion/game/starterBundledGames.ts || rm "$card"; \
     done
 ARG APP_PRODUCT
+ARG VITE_ROUTER_ORIGIN
 ARG STUDIO_SOURCEMAP=false
 ARG SENTRY_DEBUG_IDS=
 RUN STUDIO_SOURCEMAP="${STUDIO_SOURCEMAP}" \
@@ -87,14 +90,17 @@ RUN --mount=type=secret,id=npm_registry,env=OPENGAME_NPM_REGISTRY,required=true 
 # Application source, migrations, skills, design-system, and runtime helpers.
 COPY src/ ./src/
 COPY shared/ ./shared/
+COPY studio/src/motion/game/community-feed-locales/ ./studio/src/motion/game/community-feed-locales/
 COPY studio/src/motion/game/game-market-trends.json ./studio/src/motion/game/game-market-trends.json
 # Skills page cards: library Skill titles and the technique of cards without a SKILL.md (OPEND-6350).
 COPY studio/src/motion/skillCatalog.ts ./studio/src/motion/skillCatalog.ts
 COPY gateway/ ./gateway/
 COPY tracking/ ./tracking/
 COPY skills/ ./skills/
+COPY skills-v2/ ./skills-v2/
 COPY library/components/registry/ ./library/components/registry/
 COPY library/design/ ./library/design/
+COPY library/brand-kits/ ./library/brand-kits/
 COPY library/skills/ ./library/skills/
 COPY docs/transcripts.md docs/cloud-install.md ./docs/
 COPY packages/design-system/ ./packages/design-system/
@@ -145,7 +151,7 @@ COPY library/templates/catalog/motion-a28f0e5d-aa8b-45a7-87f9-9afcac65a09b/sourc
      library/templates/catalog/motion-a28f0e5d-aa8b-45a7-87f9-9afcac65a09b/source/preview.html \
      library/templates/catalog/motion-a28f0e5d-aa8b-45a7-87f9-9afcac65a09b/source/manifest.json \
      ./library/templates/catalog/motion-a28f0e5d-aa8b-45a7-87f9-9afcac65a09b/source/
-COPY scripts/verify-export.ts scripts/init-s3.ts scripts/migrate-library-to-shelf.ts scripts/lint-project.mjs scripts/zip.mjs ./scripts/
+COPY scripts/verify-export.ts scripts/init-s3.ts scripts/migrate-library-to-shelf.ts scripts/reconcile-library-quota.ts scripts/lint-project.mjs scripts/zip.mjs ./scripts/
 COPY hyperframes.ts server.ts template-library.ts LICENSE ./
 # Conversations and games: the api process runs server.ts through gateway/cloud-bridge.ts
 # (OPEND-5989), so its import closure ships too. Official game templates are delivered by Prism.
@@ -163,6 +169,7 @@ COPY templates/game-downloads.json ./templates/game-downloads.json
 COPY docs/readme/opendesign-symbol.svg docs/readme/opendesign-symbol-dark.svg ./docs/readme/
 
 # Built frontend (strictly stripped of `.map` files), MCP Apps card bundle, and compiled tracking/observability artifacts.
+COPY --from=deps-build /app/packages/game/locale-assets/ ./packages/game/locale-assets/
 COPY --from=deps-build /app/studio-prod-build ./studio/build
 COPY --from=deps-build /app/web/inline-video.html ./web/inline-video.html
 COPY --from=deps-build /app/mcp-ui/template-recommendations/build ./mcp-ui/template-recommendations/build
@@ -170,12 +177,27 @@ COPY --from=deps-build /app/tracking/dist ./tracking/dist
 COPY --from=deps-build /app/packages/observability/dist ./packages/observability/dist
 
 ARG APP_PRODUCT
+ARG APP_COMMIT=
 ENV APP_PRODUCT=${APP_PRODUCT}
+# Bake build commit metadata into shared/build-info.json so K8s deployments with empty
+# APP_COMMIT ConfigMap entries still emit the real 7-char release commit in Tracking v2.
+RUN if [ -n "${APP_COMMIT}" ]; then \
+      node -e "const c = (process.argv[1] || '').trim().toLowerCase(); if (/^[0-9a-f]{7,40}$/.test(c)) require('node:fs').writeFileSync('shared/build-info.json', JSON.stringify({ commit: c.slice(0, 7) }) + '\n');" "${APP_COMMIT}"; \
+    fi
 
 # -----------------------------------------------------------------------------
 # Target 1: api — stateless, diskless HTTP/SSE/MCP server (NO Chromium/FFmpeg)
 # -----------------------------------------------------------------------------
 FROM prod-base AS api
+# The managed public endpoint is restricted to first-party cloud origins.
+# Self-hosters can provide their own build or runtime DSN. Empty disables the image endpoint.
+ARG OPENGAME_SENTRY_DSN=managed
+ARG MANAGED_WEB_DSN=https://fbf1a6b5b39198cdf97edb229e50d43e@o4507205453414400.ingest.us.sentry.io/4512643265396736
+ARG OPENGAME_SENTRY_ENVIRONMENT=
+RUN --mount=type=bind,target=/source \
+    if [ "$APP_PRODUCT" = opengame ]; then \
+      node /source/deploy/build-web-sentry.mjs "$OPENGAME_SENTRY_DSN" "$OPENGAME_SENTRY_ENVIRONMENT" "$APP_COMMIT" "$MANAGED_WEB_DSN"; \
+    fi
 COPY --chown=node:node template-library/ ./template-library/
 COPY --from=fonts-catalog --chown=node:node /app/fonts /app/fonts
 
@@ -192,6 +214,11 @@ RUN node --experimental-strip-types --input-type=module -e " \
   await import('./src/entrypoints/api.ts'); \
   await import('./gateway/cloud-bridge.ts'); \
   await import('./server.ts'); \
+  const { GameRuntime } = await import('./gateway/game-vm-runtime.ts'); \
+  new GameRuntime('export const meta={minPlayers:1,maxPlayers:1,tickRate:20};export function setup(){return{};}export function validateAction(){return true;}export function applyAction(s){return s;}export function isGameOver(){return{over:false};}export function viewFor(s){return s;}', 'docker-smoke').dispose(); \
+  const { buildSkillPackage, CLOUD_SKILLS } = await import('./shared/pilot-skill-bundle.ts'); \
+  const skillPkg = await buildSkillPackage(); \
+  if (skillPkg.skills.length !== CLOUD_SKILLS.length || !skillPkg.instructions?.content) throw new Error('Bundled Pilot skills incomplete'); \
   await import('./scripts/init-s3.ts'); \
   await import('./src/db/migrate.ts'); \
   const { readMigrationFiles } = await import('drizzle-orm/migrator'); \

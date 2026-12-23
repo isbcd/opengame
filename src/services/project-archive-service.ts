@@ -473,21 +473,69 @@ export class ProjectArchiveService {
       const projectBuffers = new Map<string, Buffer>();
       let projectBytes = 0;
 
-      for (const row of fileRows) {
-        totalFiles++;
-        if (totalFiles > PROJECT_ARCHIVE_LIMITS.files) {
-          throw new CloudError(
-            'INVALID_ARGUMENT',
-            `Archive exceeds maximum ${PROJECT_ARCHIVE_LIMITS.files} files.`,
-            { status: 413, applied: false },
-          );
-        }
-        const buf = await this.files.readBinaryBlob(
-          ctx.workspaceId,
-          row.blobScope,
-          row.sha256,
-          PROJECT_ARCHIVE_LIMITS.bytes,
+      if (totalFiles + fileRows.length > PROJECT_ARCHIVE_LIMITS.files) {
+        throw new CloudError(
+          'INVALID_ARGUMENT',
+          `Archive exceeds maximum ${PROJECT_ARCHIVE_LIMITS.files} files.`,
+          { status: 413, applied: false },
         );
+      }
+      totalFiles += fileRows.length;
+
+      // Fail fast on declared manifest sizes before allocating concurrent blob buffers.
+      const declaredProjectBytes = fileRows.reduce((sum, row) => sum + Math.max(0, row.sizeBytes ?? 0), 0);
+      if (totalBytes + declaredProjectBytes > PROJECT_ARCHIVE_LIMITS.bytes) {
+        throw new CloudError(
+          'INVALID_ARGUMENT',
+          `Archive exceeds maximum ${PROJECT_ARCHIVE_LIMITS.bytes} bytes.`,
+          { status: 413, applied: false },
+        );
+      }
+
+      // Read project blobs with bounded concurrency (OPEND-6710) while enforcing a shared
+      // early-abort byte budget so oversized blobs stop immediately instead of filling RAM.
+      const blobBuffers = new Array<Buffer>(fileRows.length);
+      let nextFileIdx = 0;
+      let runningBytes = totalBytes;
+      let aborted = false;
+      const readWorkers = Math.min(8, fileRows.length);
+      await Promise.all(Array.from({ length: readWorkers }, async () => {
+        while (!aborted) {
+          const idx = nextFileIdx++;
+          if (idx >= fileRows.length) return;
+          const row = fileRows[idx];
+          const remainingBudget = PROJECT_ARCHIVE_LIMITS.bytes - runningBytes;
+          if (remainingBudget <= 0) {
+            aborted = true;
+            throw new CloudError(
+              'INVALID_ARGUMENT',
+              `Archive exceeds maximum ${PROJECT_ARCHIVE_LIMITS.bytes} bytes.`,
+              { status: 413, applied: false },
+            );
+          }
+          const buf = await this.files.readBinaryBlob(
+            ctx.workspaceId,
+            row.blobScope,
+            row.sha256,
+            remainingBudget,
+          );
+          if (aborted) return;
+          runningBytes += buf.byteLength;
+          if (runningBytes > PROJECT_ARCHIVE_LIMITS.bytes) {
+            aborted = true;
+            throw new CloudError(
+              'INVALID_ARGUMENT',
+              `Archive exceeds maximum ${PROJECT_ARCHIVE_LIMITS.bytes} bytes.`,
+              { status: 413, applied: false },
+            );
+          }
+          blobBuffers[idx] = buf;
+        }
+      }));
+
+      for (let idx = 0; idx < fileRows.length; idx++) {
+        const row = fileRows[idx];
+        const buf = blobBuffers[idx];
         totalBytes += buf.byteLength;
         projectBytes += buf.byteLength;
         if (totalBytes > PROJECT_ARCHIVE_LIMITS.bytes) {
@@ -987,6 +1035,17 @@ export class ProjectArchiveService {
     if (!(await this.canReadArchive(ctx, archiveId))) return null;
     const s3Key = assertTenantScopedKey(ctx.workspaceId, archiveKey(ctx.workspaceId, archiveId));
     return this.storage.headObject(s3Key);
+  }
+
+  /** Read a tenant-scoped project archive ZIP buffer directly for internal bundle assembly. */
+  async readArchiveBytes(ctx: AuthContext, archiveId: string): Promise<Buffer> {
+    assertValidUuid(ctx.workspaceId, 'workspaceId');
+    assertValidUuid(archiveId, 'archiveId');
+    if (!(await this.canReadArchive(ctx, archiveId))) {
+      throw new CloudError('NOT_FOUND', `Project archive '${archiveId}' not found`, { status: 404, applied: false });
+    }
+    const s3Key = assertTenantScopedKey(ctx.workspaceId, archiveKey(ctx.workspaceId, archiveId));
+    return this.storage.getObjectBuffer(s3Key);
   }
 
   /** Generate a short-lived tenant-scoped Presigned GET URL for downloading a ZIP archive. */

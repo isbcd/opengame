@@ -13,8 +13,10 @@ import { readServerError } from "./serverError";
 import { ffmpegInstallMessage, useFfmpegStatus } from "./useFfmpegStatus";
 import { requestStudioFeedback, type FeedbackContext } from "../feedback/feedbackTrigger";
 import { studioApiFetch, studioProjectUrl } from "../../utils/studioApiFetch";
-import { blocksProjectWork, isPendingRender, mergeRenderJobs, readRenderStatus, serverRenderJobs } from "./renderQueueState";
+import { blocksNewExport, blocksProjectWork, isPendingRender, mergeRenderHistory, mergeRenderJobs, readRenderStatus, serverRenderJobs, type RenderArchive } from "./renderQueueState";
+import { useCloudDisklessMode } from "../../utils/cloudRuntime";
 import { useRenderProgress } from "./useRenderProgress";
+import { RENDER_ARCHIVE_UPDATED_EVENT } from "./RenderArchiveStatus";
 import { beginStudioIo } from "../../telemetry/ioRecovery";
 import { usePlayerStore } from "../../player/store/playerStore";
 import { usePreviewIframeStore } from "../../player/store/previewIframeStore";
@@ -37,6 +39,7 @@ export interface RenderJob {
   localBlobUrl?: string;
   workerActive?: boolean;
   requestNotFound?: boolean;
+  progressPaused?: boolean;
   status: "rendering" | "cancelling" | "unknown" | "complete" | "failed" | "cancelled";
   progress: number;
   stage?: string;
@@ -47,6 +50,8 @@ export interface RenderJob {
   lastCheckedAt?: number;
   fileAvailable?: boolean;
   settings?: Record<string, unknown>;
+  /** Cloud only: whether the finished video was saved to Assets; null when the server reports it was never saved. */
+  archive?: RenderArchive | null;
 }
 
 // The CLI consumes this same source through @hyperframes/core's re-export.
@@ -141,13 +146,19 @@ export function useRenderQueue(
   }, [projectId]);
   const jobsRef = useRef(jobs);
   jobsRef.current = jobs;
+  // Cloud exports queue as independent server tasks, so an active one never stops another (OPEND-6731).
+  const parallelServerExports = useCloudDisklessMode();
+  const parallelServerExportsRef = useRef(parallelServerExports);
+  parallelServerExportsRef.current = parallelServerExports;
   const closeActiveEventSource = useRenderProgress(projectId, jobs, setJobs);
   const browserExportsRef = useRef(new Map<string, AbortController>());
   const blobUrlsRef = useRef(new Set<string>());
   const startingRef = useRef<string | null>(null);
   const [startingProject, setStartingProject] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
+  const [archivePollEpoch, setArchivePollEpoch] = useState(0);
   const historyRequest = useRef(0);
+  const visibleChecksRef = useRef(0);
   const rechecking = useRef(false);
   // History fetch failure — distinguished from "no renders yet" so the panel
   // never shows a false empty state.
@@ -203,6 +214,7 @@ export function useRenderQueue(
     trackedExports.current.clear();
     setLoadError(null);
     setActionError(null);
+    visibleChecksRef.current = 0;
     setChecking(false);
   }, [projectId]);
 
@@ -213,10 +225,14 @@ export function useRenderQueue(
     blobUrlsRef.current.clear();
   }, []);
 
-  const loadRenders = useCallback(async () => {
+  const loadRenders = useCallback(async (opts?: { silent?: boolean }) => {
     if (!projectId) return;
+    const silent = opts?.silent === true;
     const request = ++historyRequest.current;
-    setChecking(true);
+    if (!silent) {
+      visibleChecksRef.current += 1;
+      setChecking(true);
+    }
     try {
       const res = await studioApiFetch(buildProjectApiPath(projectId, `/renders`));
       if (currentProject.current !== projectId || request !== historyRequest.current) return;
@@ -230,20 +246,82 @@ export function useRenderQueue(
         const settings = job.requestId && requestSettings.current.get(job.requestId);
         if (settings) sessionJobs.current.set(job.id, settings);
       }
-      setJobs(previous => mergeRenderJobs(previous, incoming));
-      setLoadError(null);
-      setActionError(null);
+      setJobs(previous => mergeRenderHistory(previous, incoming, silent));
+      if (!silent) {
+        setLoadError(null);
+        setActionError(null);
+      }
       return incoming;
     } catch (error) {
-      if (currentProject.current === projectId && request === historyRequest.current) {
+      if (!silent && currentProject.current === projectId && request === historyRequest.current) {
         setLoadError(error instanceof Error ? error.message : "Couldn't load render history. Is the studio server running?");
       }
     } finally {
-      if (currentProject.current === projectId && request === historyRequest.current) setChecking(false);
+      if (!silent) {
+        visibleChecksRef.current = Math.max(0, visibleChecksRef.current - 1);
+        if (visibleChecksRef.current === 0 && currentProject.current === projectId) setChecking(false);
+      }
     }
   }, [projectId, setJobs]);
 
   useEffect(() => { void loadRenders(); }, [loadRenders]);
+
+  // Listen for manual retry/save triggers from RenderArchiveStatus so the row transitions to queued immediately
+  // and restarts the single list-level merged refresh timer below (even if an earlier poll hit its limit).
+  useEffect(() => {
+    if (!parallelServerExports || !projectId || typeof window === "undefined") return;
+    const onArchiveUpdated = (event: Event) => {
+      const detail = (event as CustomEvent<{ jobId?: string; archive?: RenderArchive }>).detail;
+      if (!detail?.jobId || !detail.archive) return;
+      setJobs(previous => previous.map(job =>
+        (job.nativeJobId === detail.jobId || job.id === detail.jobId) ? { ...job, archive: detail.archive } : job
+      ));
+      setArchivePollEpoch(epoch => epoch + 1);
+    };
+    window.addEventListener(RENDER_ARCHIVE_UPDATED_EVENT, onArchiveUpdated);
+    return () => window.removeEventListener(RENDER_ARCHIVE_UPDATED_EVENT, onArchiveUpdated);
+  }, [parallelServerExports, projectId, setJobs]);
+
+  // Single merged refresh timer for all completed cloud exports with pending archive saves, replacing per-row polling.
+  const pendingArchiveKey = parallelServerExports
+    ? jobs
+        .filter(job =>
+          !job.browserLocal
+          && job.status === "complete"
+          && (job.archive === undefined || job.archive?.state === "queued" || job.archive?.state === "running")
+        )
+        .map(job => job.id)
+        .sort()
+        .join(",")
+    : "";
+  useEffect(() => {
+    if (!pendingArchiveKey || !projectId) return;
+    let cancelled = false;
+    let attempts = 0;
+    const ARCHIVE_POLL_MS = 4_000;
+    const ARCHIVE_POLL_LIMIT = 1_050; // ~70 minutes, matching the ~63m backend retry window + margin
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      if (cancelled) return;
+      if (typeof document === "undefined" || !document.hidden) {
+        attempts += 1;
+        await loadRenders({ silent: true });
+      }
+      if (!cancelled && attempts < ARCHIVE_POLL_LIMIT) {
+        timer = setTimeout(() => void tick(), ARCHIVE_POLL_MS);
+      }
+    };
+    const onVisibility = () => {
+      if (!cancelled && typeof document !== "undefined" && !document.hidden) void loadRenders({ silent: true });
+    };
+    timer = setTimeout(() => void tick(), ARCHIVE_POLL_MS);
+    if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [pendingArchiveKey, archivePollEpoch, projectId, loadRenders]);
 
   const recheckRender = useCallback(async (jobId?: string) => {
     if (!projectId || rechecking.current) return;
@@ -329,7 +407,8 @@ export function useRenderQueue(
         return;
       }
 
-      if (startingRef.current === projectId || jobsRef.current.some(blocksProjectWork)) {
+      const blocksExport = (job: RenderJob) => blocksNewExport(job, parallelServerExportsRef.current);
+      if (startingRef.current === projectId || jobsRef.current.some(blocksExport)) {
         requestResult("rejected", "REQUEST_REJECTED");
         setActionError("An export is already in progress. Check the original task.");
         return;
@@ -338,9 +417,10 @@ export function useRenderQueue(
       setStartingProject(projectId);
       setActionError(null);
       try {
-      // A separate export is a new explicit action, never a replay. Recheck
-      // the service before proceeding past an unresolved but inactive record.
-      if (jobsRef.current.some(job => job.status === "unknown")) {
+      // A separate export is a new explicit action, never a replay. A host that
+      // renders one export at a time is rechecked before proceeding past an
+      // unresolved but inactive record; cloud exports never wait on another.
+      if (!parallelServerExportsRef.current && jobsRef.current.some(job => job.status === "unknown")) {
         const confirmed = await loadRenders();
         if (currentProject.current !== projectId) return;
         if (!confirmed) {
@@ -348,7 +428,7 @@ export function useRenderQueue(
           setActionError("Couldn't check the original export. Check the connection before starting another export.");
           return;
         }
-        if (confirmed.some(blocksProjectWork)) {
+        if (confirmed.some(blocksExport)) {
           requestResult("rejected", "REQUEST_REJECTED");
           setActionError("An export is already in progress. Check the original task.");
           return;
@@ -773,10 +853,13 @@ export function useRenderQueue(
   }, [jobs, projectId]);
 
   const isRendering = Boolean(projectId && (startingProject === projectId || jobs.some(blocksProjectWork)));
+  const exportBusy = Boolean(projectId && (startingProject === projectId
+    || jobs.some(job => blocksNewExport(job, parallelServerExports))));
   return useMemo(
     () => ({
       jobs,
       isRendering,
+      exportBusy,
       checking,
       loadError,
       actionError,
@@ -798,6 +881,7 @@ export function useRenderQueue(
     [
       jobs,
       isRendering,
+      exportBusy,
       checking,
       loadError,
       actionError,

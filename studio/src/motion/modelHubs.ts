@@ -4,8 +4,8 @@ import { findMediaStudio } from '../../../shared/studio-catalog';
 import { studioDestination, type StudioDestination } from './creativeStudios';
 import { modelHubCardById } from './modelHubCards';
 import { buildGptImageShowcaseCases, buildSeedanceShowcaseCases } from './model-hubs/curatedCases';
-import { buildNanoBanana3ShowcaseCases } from './model-hubs/nanoBanana3Cases';
 import { buildHappywanShowcaseCases } from './model-hubs/happywanCases';
+import { buildSeedance26ShowcaseCases } from './model-hubs/seedance26Cases';
 import { MODEL_HUB_LATEST_MODELS, MODEL_HUB_MATCHERS } from './modelHubMeta';
 import { FABLE_5_2_HUB_ID } from './model-hubs/fableCollection';
 
@@ -37,8 +37,8 @@ export interface HubShowcaseCase {
  */
 export interface ModelHub {
   id: string;
-  /** Optional hub surface kind; `'game'` renders the playable game collection & remix showcase, `'showcase'` renders the masonry template gallery. */
-  kind?: 'game' | 'showcase';
+  /** Optional hub surface kind; `'game'` renders the playable game collection & remix showcase, `'showcase'` renders the masonry template gallery, `'nano-banana-3'` renders the dedicated Nano Banana 3 showcase. */
+  kind?: 'game' | 'showcase' | 'nano-banana-3';
   title: string;
   /** Full name of the model people can use today, shown wherever access is explained. */
   modelName: string;
@@ -80,10 +80,25 @@ const designTextToImage = studioDestination(design, 'text-to-image');
 
 export const modelHubs: ModelHub[] = [
   {
+    ...modelHubCardById['seedance-2-6'],
+    modelName: 'Seedance 2.6',
+    latestModel: MODEL_HUB_LATEST_MODELS['seedance-2-6'],
+    eyebrow: 'Template Collection',
+    summary: 'Choose a template and remix its prompt with Seedance 2.6.',
+    provider: 'opendesign',
+    modelPattern: MODEL_HUB_MATCHERS['seedance-2-6'].modelPattern,
+    companionPattern: /seedance|seedream|kling|veo|wan/i,
+    primaryDestination: cinemaTextToVideo,
+    primaryCta: 'Start Creating',
+    casesHeading: '1-Click Cinema Templates',
+    cases: buildSeedance26ShowcaseCases(cinemaTextToVideo),
+    videos: [],
+  },
+  {
     ...modelHubCardById['nano-banana-3'],
     modelName: 'Nano Banana 3',
     latestModel: MODEL_HUB_LATEST_MODELS['nano-banana-3'],
-    eyebrow: 'New model',
+    eyebrow: 'Shared Open Design Wallet',
 
     summary: 'Up to 8K photorealistic image generation, layered editing & up to 14 reference images.',
 
@@ -92,15 +107,13 @@ export const modelHubs: ModelHub[] = [
     companionPattern: /nano-banana|gpt[\s._/-]*image|seedream|imagen|flux/i,
     primaryDestination: designTextToImage,
     primaryCta: 'Create Image',
+    promoBadge: 'Shared Open Design Wallet',
 
-    casesHeading: 'Featured Image Recipes',
-
-    cases: buildNanoBanana3ShowcaseCases(designTextToImage),
     videos: [],
   },
   {
     ...modelHubCardById['happywan'],
-    modelName: 'Happywan',
+    modelName: 'HappyWan',
     latestModel: MODEL_HUB_LATEST_MODELS['happywan'],
     eyebrow: 'New model',
 
@@ -112,6 +125,8 @@ export const modelHubs: ModelHub[] = [
     primaryDestination: cinemaTextToVideo,
     primaryCta: 'Start Creating',
 
+    promoBadge: 'Up to 60% Off',
+
     casesHeading: '1-Click Cinema Templates',
 
     cases: buildHappywanShowcaseCases(cinemaTextToVideo),
@@ -121,7 +136,7 @@ export const modelHubs: ModelHub[] = [
     ...modelHubCardById['seedance-2-5'],
     modelName: 'Seedance 2.5',
     latestModel: MODEL_HUB_LATEST_MODELS['seedance-2-5'],
-    eyebrow: 'Black Friday 50% Off',
+    eyebrow: 'Template Collection',
 
     summary: 'Multi-shot cinema video generation · Unlock with Plus or above.',
 
@@ -131,7 +146,7 @@ export const modelHubs: ModelHub[] = [
     primaryDestination: cinemaTextToVideo,
     primaryCta: 'Start Creating',
 
-    promoBadge: 'Black Friday 50% Off',
+    promoBadge: 'Up to 60% Off',
 
     casesHeading: '1-Click Cinema Templates',
 
@@ -140,11 +155,11 @@ export const modelHubs: ModelHub[] = [
   },
   {
     ...modelHubCardById['gpt-image-2-6'],
-    modelName: 'GPT Image 2.0',
+    modelName: 'GPT Image 2.6',
     latestModel: MODEL_HUB_LATEST_MODELS['gpt-image-2-6'],
-    eyebrow: 'Black Friday Unlimited',
+    eyebrow: 'Template Collection',
 
-    summary: 'Annual Pro & Max 7-day unlimited · Includes Nano Banana 2, Seedream 5.0 & 5.5 (API supported on first 3).',
+    summary: '35 curated image recipes · 1-click remix',
 
     provider: 'opendesign',
     modelPattern: MODEL_HUB_MATCHERS['gpt-image-2-6'].modelPattern,
@@ -152,8 +167,8 @@ export const modelHubs: ModelHub[] = [
     primaryDestination: designTextToImage,
     primaryCta: 'Create Image',
 
-    promoModels: ['GPT Image 2.0', 'Nano Banana 2', 'Seedream 5.0', 'Seedream 5.5'],
-    promoBadge: '7 Days Unlimited',
+    promoModels: ['GPT Image 2.6', 'Nano Banana 3', 'Seedream 5.5'],
+    promoBadge: 'Up to 60% Off',
 
     casesHeading: 'Featured Image Recipes',
 

@@ -20,6 +20,8 @@ import {
 import type {
   V2ClientEventName,
   V2HookId,
+  V2Page,
+  V2PageScene,
   V2ReferrerKind,
   V2Studio,
   V2WorkType,
@@ -141,12 +143,23 @@ interface VisitScopedUtm {
   utmTerm?: string;
 }
 
+export interface V2ActivePageContext {
+  readonly page: V2Page;
+  readonly scene?: V2PageScene;
+  readonly studio: V2Studio;
+  readonly workType: V2WorkType;
+}
+
 let memoryDeviceId: string | null = null;
 let memoryVisit: { id: string; lastActiveMs: number; day: string } | null = null;
 let memoryVisitUtm: VisitScopedUtm | null = null;
 let lastPageArrivalKey: string | null = null;
+let activePage: V2Page | undefined;
+let activePageScene: V2PageScene | undefined;
+let activeStudio: V2Studio | undefined;
+let activeWorkType: V2WorkType | undefined;
 let flushInFlight: Promise<V2FlushStatus> | null = null;
-let flushAbortController: AbortController | null = null;
+let activeRequest: { controller: AbortController; guestHome: boolean } | null = null;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let queueGeneration = 0;
 let documentHydrationAttempted = false;
@@ -175,8 +188,21 @@ function hasIdentitySensitiveEntityProps(properties: Record<string, unknown>): b
   );
 }
 
+/**
+ * Pre-hydration entity filtering applies to non-`page_viewed` events so cached UI actions
+ * (`element_clicked`, `element_viewed`, `work_load_finished`) cannot be retroactively stamped
+ * onto a newly hydrated account, while live-URL `page_viewed` arrivals (emitted solely by
+ * `WorkspaceFrame.tsx` from the browser URL) still queue and defer flush until identity resolves.
+ */
+function isIdentitySensitivePreHydrationEvent(
+  eventName: V2ClientEventName,
+  properties: Record<string, unknown>,
+): boolean {
+  return eventName !== 'page_viewed' && hasIdentitySensitiveEntityProps(properties);
+}
+
 const queue: V2ClientPacket[] = [];
-const seenViewsByVisit = new Map<string, Set<string>>();
+const seenViewsByVisit = new Map<string, Map<string, string | null>>();
 const activationListeners = new Set<() => void>();
 
 export function onTrackingV2Activated(listener: () => void): () => void {
@@ -637,13 +663,17 @@ export function appendV2AuthHandoffParams(
 ): void {
   params.set('surface', 'cloud_web');
   const suppressed = Boolean(options?.suppressDeviceId) || isBrowserDnt() || userOptedOut;
-  const deviceId =
-    sanitizeV2Uuid(options?.deviceId) ??
-    (!suppressed && typeof window !== 'undefined' ? getOrCreateV2DeviceId() : undefined);
+  if (suppressed) {
+    // The same-origin login route would otherwise recover a stale device cookie.
+    params.set('tracking', 'off');
+    return;
+  }
+  const deviceId = sanitizeV2Uuid(options?.deviceId) ??
+    (typeof window !== 'undefined' ? getOrCreateV2DeviceId() : undefined);
   if (deviceId) params.set('device_id', deviceId);
 
   const hookId = normalizeHookId(options?.hookId);
-  const entryId = sanitizeV2EntityId(options?.entryId);
+  const entryId = hookId ? sanitizeV2EntityId(options?.entryId) ?? generateRandomUuid() : undefined;
   if (hookId) params.set('hook_id', hookId);
   if (entryId) params.set('entry_id', entryId);
 
@@ -668,16 +698,14 @@ export function appendV2AuthHandoffParams(
   const testRunId = resolveActiveTestRunId();
   if (testRunId) params.set('test_run_id', testRunId);
 
-  if (!suppressed) {
-    writeV2AuthContext({
-      device_id: deviceId,
-      studio,
-      work_type: workType,
-      hook_id: hookId,
-      entry_id: entryId,
-      test_run_id: testRunId,
-    });
-  }
+  writeV2AuthContext({
+    device_id: deviceId,
+    studio,
+    work_type: workType,
+    hook_id: hookId,
+    entry_id: entryId,
+    test_run_id: testRunId,
+  });
 }
 
 export function appendV2CheckoutParams(
@@ -787,8 +815,7 @@ export function configureTrackingV2(
   sinkEnabled = protocolActive && config.enabled && !userOptedOut;
   if (options?.endpoint) endpointUrl = options.endpoint;
   if (!sinkEnabled) {
-    clearFlushTimer();
-    queue.length = 0;
+    clearTrackingV2Queue();
   } else if (!wasActive && !isBrowserDnt()) {
     notifyTrackingV2Activated();
   }
@@ -799,8 +826,7 @@ export function setTrackingV2Enabled(enabled: boolean): void {
   userOptedOut = !enabled;
   if (!enabled) {
     sinkEnabled = false;
-    clearFlushTimer();
-    queue.length = 0;
+    clearTrackingV2Queue();
   } else if (protocolActive && runtimeConfigState?.enabled) {
     sinkEnabled = true;
     if (!wasActive && !isBrowserDnt()) {
@@ -850,7 +876,11 @@ function enqueueV2Event(
   },
 ): V2TrackStatus {
   if (!isTrackingV2Active()) return 'disabled';
-  if (identityPending && !currentSessionIdentity.known && hasIdentitySensitiveEntityProps(properties)) {
+  if (
+    identityPending &&
+    !currentSessionIdentity.known &&
+    isIdentitySensitivePreHydrationEvent(eventName, properties)
+  ) {
     return 'disabled';
   }
   if (queue.length >= MAX_QUEUE_SIZE) return 'full';
@@ -874,7 +904,7 @@ function enqueueV2Event(
     app_commit: sanitizeAppCommit(runtimeConfigState?.appCommit),
     ...(testRunId ? { test_run_id: testRunId } : {}),
     ...(traceId ? { trace_id: traceId } : {}),
-    studio: normalizeStudio(options?.ctx?.studio),
+    studio: options?.ctx?.studio || !activePage || !activeStudio || (properties.page !== undefined && properties.page !== activePage) ? normalizeStudio(options?.ctx?.studio) : activeStudio,
     work_type: normalizeWorkType(options?.ctx?.workType),
     device_id: deviceId,
     visit_id: visitId,
@@ -888,19 +918,77 @@ function enqueueV2Event(
     queuedSessionIdentity = { ...currentSessionIdentity };
   }
   queue.push(packet);
-  if (identityPending) {
-    return 'queued';
-  }
-  if (queue.length >= FLUSH_BATCH_SIZE) {
-    clearFlushTimer();
+  if (!identityPending) scheduleFlush(isGuestHomeArrival(packet));
+  return 'queued';
+}
+
+function isGuestHomeArrival(packet: V2ClientPacket): boolean {
+  const { page, scene } = packet.properties;
+  return queuedSessionIdentity?.known === true && !queuedSessionIdentity.signedIn && packet.event_name === 'page_viewed' &&
+    !hasIdentitySensitiveEntityProps(packet.properties) && ((page === 'home' && scene === 'composer') || (page === 'explore' && scene === 'gallery'));
+}
+
+function scheduleFlush(immediate: boolean): void {
+  if (immediate) {
+    // A transient failure on a quiet landing page would otherwise wait for the next interaction.
+    const generation = queueGeneration;
+    void flushTrackingV2().then(status => {
+      if (status === 'retry' && generation === queueGeneration && !identityPending &&
+          queue.some(isGuestHomeArrival) && isTrackingV2Active()) {
+        scheduleDelayedFlush();
+      }
+    });
+  } else if (queue.length >= FLUSH_BATCH_SIZE) {
     void flushTrackingV2();
-  } else if (flushTimer === null && typeof setTimeout === 'function') {
+  } else {
+    scheduleDelayedFlush();
+  }
+}
+
+function scheduleDelayedFlush(): void {
+  if (flushTimer === null && typeof setTimeout === 'function') {
     flushTimer = setTimeout(() => {
       flushTimer = null;
       void flushTrackingV2();
     }, FLUSH_DEBOUNCE_MS);
   }
-  return 'queued';
+}
+
+/**
+ * Synchronizes the active route context synchronously (e.g. from `WorkspaceFrame`'s
+ * `useLayoutEffect`) without mutating `lastPageArrivalKey` or emitting `page_viewed`.
+ */
+export function syncV2ActivePageContext(ctx: V2ActivePageContext | null): void {
+  if (!ctx) {
+    activePage = undefined;
+    activePageScene = undefined;
+    activeStudio = undefined;
+    activeWorkType = undefined;
+    return;
+  }
+  activePage = ctx.page;
+  activePageScene = ctx.scene;
+  activeStudio = normalizeStudio(ctx.studio);
+  activeWorkType = normalizeWorkType(ctx.workType);
+}
+
+/** Returns the currently synced active v2 route context, or `null` when unavailable/suppressed. */
+export function getV2ActivePageContext(): V2ActivePageContext | null {
+  if (!activePage) return null;
+  return {
+    page: activePage,
+    ...(activePageScene ? { scene: activePageScene } : {}),
+    studio: activeStudio ?? 'none',
+    workType: activeWorkType ?? 'none',
+  };
+}
+
+export function clearV2ActivePageContext(): void {
+  lastPageArrivalKey = null;
+  activePage = undefined;
+  activePageScene = undefined;
+  activeStudio = undefined;
+  activeWorkType = undefined;
 }
 
 export function trackV2PageViewed(
@@ -908,9 +996,12 @@ export function trackV2PageViewed(
   ctx?: V2ClientEventContext & { arrivalKey?: string },
 ): V2TrackStatus {
   if (!isTrackingV2Active()) return 'disabled';
-  if (ctx?.arrivalKey) {
-    if (lastPageArrivalKey === ctx.arrivalKey) return 'duplicate';
-    lastPageArrivalKey = ctx.arrivalKey;
+  activePage = props.page;
+  activePageScene = props.scene;
+  activeStudio = normalizeStudio(ctx?.studio);
+  activeWorkType = normalizeWorkType(ctx?.workType);
+  if (ctx?.arrivalKey && lastPageArrivalKey === ctx.arrivalKey) {
+    return 'duplicate';
   }
   const clean: Record<string, unknown> = { page: props.page };
   if (props.scene) clean.scene = props.scene;
@@ -933,37 +1024,56 @@ export function trackV2PageViewed(
   if (typeof props.load_ms === 'number' && Number.isFinite(props.load_ms) && props.load_ms >= 0) {
     clean.load_ms = Math.min(86_400_000, Math.round(props.load_ms));
   }
-  return enqueueV2Event('page_viewed', clean, { ctx });
+  const status = enqueueV2Event('page_viewed', clean, { ctx });
+  if (status === 'queued' && ctx?.arrivalKey) {
+    lastPageArrivalKey = ctx.arrivalKey;
+  }
+  return status;
 }
 
-export function trackV2ElementViewed(
+function recordV2ElementViewed(
   props: V2ElementViewedProps,
   ctx?: V2ClientEventContext & { viewKey?: string },
-): V2TrackStatus {
-  if (!isTrackingV2Active()) return 'disabled';
+): { status: V2TrackStatus; entryId: string | undefined } {
+  if (!isTrackingV2Active()) {
+    return { status: 'disabled', entryId: sanitizeV2EntityId(props.entry_id) };
+  }
   const visitId = getV2VisitId();
   const validWorkId = sanitizeV2EntityId(props.work_id);
   const validTemplateId = sanitizeV2EntityId(props.template_id);
   const validShareId = sanitizeV2EntityId(props.share_id);
+  const resolvedScene = props.scene ?? (props.page === activePage ? activePageScene : undefined);
+  const normalizedViewKey = ctx?.viewKey ? sanitizeSnakeEnum(ctx.viewKey.replaceAll(':', '_')) : undefined;
   const dedupKey = [
     props.page,
+    resolvedScene ?? '',
     props.area,
     props.element,
     props.hook_id ?? '',
     validWorkId ?? '',
     validTemplateId ?? '',
     validShareId ?? '',
-    sanitizeSnakeEnum(ctx?.viewKey) ?? '',
+    normalizedViewKey ?? '',
   ].join('|');
   let seen = seenViewsByVisit.get(visitId);
   if (!seen) {
-    seen = new Set<string>();
+    seen = new Map<string, string | null>();
     seenViewsByVisit.set(visitId, seen);
   }
-  if (seen.has(dedupKey)) return 'duplicate';
+  if (seen.has(dedupKey)) {
+    return {
+      status: 'duplicate',
+      entryId: seen.get(dedupKey) ?? sanitizeV2EntityId(props.entry_id),
+    };
+  }
+
+  const resolvedEntryId = props.hook_id
+    ? (sanitizeV2EntityId(props.entry_id) ?? generateRandomUuid())
+    : sanitizeV2EntityId(props.entry_id);
 
   const clean: Record<string, unknown> = {
     page: props.page,
+    ...(resolvedScene ? { scene: resolvedScene } : {}),
     area: props.area,
     element: props.element,
   };
@@ -973,18 +1083,33 @@ export function trackV2ElementViewed(
   if (validWorkId) clean.work_id = validWorkId;
   if (validTemplateId) clean.template_id = validTemplateId;
   if (validShareId) clean.share_id = validShareId;
-  if (props.hook_id) {
-    clean.hook_id = props.hook_id;
-    clean.entry_id = sanitizeV2EntityId(props.entry_id) ?? generateRandomUuid();
-  } else if (props.entry_id) {
-    clean.entry_id = sanitizeV2EntityId(props.entry_id);
-  }
+  if (props.hook_id) clean.hook_id = props.hook_id;
+  if (resolvedEntryId) clean.entry_id = resolvedEntryId;
 
   const status = enqueueV2Event('element_viewed', clean, { ctx });
   if (status === 'queued') {
-    seen.add(dedupKey);
+    seen.set(dedupKey, resolvedEntryId ?? null);
   }
-  return status;
+  return { status, entryId: resolvedEntryId };
+}
+
+export function trackV2ElementViewed(
+  props: V2ElementViewedProps,
+  ctx?: V2ClientEventContext & { viewKey?: string },
+): V2TrackStatus {
+  return recordV2ElementViewed(props, ctx).status;
+}
+
+/**
+ * Emits a per-visit deduplicated `element_viewed` event and returns the `entry_id`
+ * associated with the emitted impression (reusing the previously emitted `entry_id`
+ * when the view is deduplicated within the same visit).
+ */
+export function trackV2ElementViewedWithEntryId(
+  props: V2ElementViewedProps,
+  ctx?: V2ClientEventContext & { viewKey?: string },
+): { status: V2TrackStatus; entryId: string | undefined } {
+  return recordV2ElementViewed(props, ctx);
 }
 
 export function trackV2ElementClicked(
@@ -992,8 +1117,10 @@ export function trackV2ElementClicked(
   ctx?: V2ClientEventContext,
 ): V2TrackStatus {
   if (!isTrackingV2Active()) return 'disabled';
+  const resolvedScene = props.scene ?? (props.page === activePage ? activePageScene : undefined);
   const clean: Record<string, unknown> = {
     page: props.page,
+    ...(resolvedScene ? { scene: resolvedScene } : {}),
     area: props.area,
     element: props.element,
   };
@@ -1116,23 +1243,18 @@ export async function submitV2Feedback(payload: {
 }
 
 async function flushOnce(): Promise<V2FlushStatus> {
-  clearFlushTimer();
-  if (!isTrackingV2Active()) return 'disabled';
-  if (identityPending) return 'empty';
-  if (queue.length === 0) return 'empty';
-  if (typeof fetch !== 'function') return 'drop';
-
   const generation = queueGeneration;
   let lastStatus: V2FlushStatus = 'empty';
   while (queue.length > 0 && isTrackingV2Active() && !identityPending && generation === queueGeneration) {
-    const batch = queue.slice(0, FLUSH_BATCH_SIZE);
+    // Send only the public arrival ahead of unrelated queued actions. Its identity guard
+    // stays attached even if a login completes before this request returns.
+    const homeIndex = queue.findIndex(isGuestHomeArrival);
+    const offset = Math.max(0, homeIndex);
+    const batch = homeIndex >= 0 ? [queue[homeIndex]!] : queue.slice(0, FLUSH_BATCH_SIZE);
     const batchIdentity = queuedSessionIdentity;
-    if (identityPending && batchIdentity && !batchIdentity.known) {
-      return 'empty';
-    }
     const deviceId = getOrCreateV2DeviceId();
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    flushAbortController = controller;
+    activeRequest = controller ? { controller, guestHome: homeIndex >= 0 } : null;
     const requestPayload: Record<string, unknown> = {
       device_id: deviceId,
       events: batch,
@@ -1163,12 +1285,14 @@ async function flushOnce(): Promise<V2FlushStatus> {
         return 'drop';
       }
       if (response.ok) {
-        queue.splice(0, batch.length);
+        queue.splice(offset, batch.length);
         if (queue.length === 0) {
           queuedSessionIdentity = null;
         }
         try {
-          const body = (await response.clone().json()) as { enabled?: unknown } | null;
+          const body = (await response.clone().json()) as {
+            enabled?: boolean; accepted?: boolean; acceptedCount?: number;
+          } | null;
           if (generation !== queueGeneration) {
             return 'drop';
           }
@@ -1178,16 +1302,21 @@ async function flushOnce(): Promise<V2FlushStatus> {
             queuedSessionIdentity = null;
             return 'disabled';
           }
+          // The collector returns HTTP 202 even when it rejects a stale identity.
+          if (body?.accepted === false || body?.acceptedCount === 0) {
+            lastStatus = 'drop';
+            continue;
+          }
         } catch {
           // Non-JSON or empty 200 receipt is still accepted.
         }
-        lastStatus = 'accepted';
+        if (lastStatus !== 'drop') lastStatus = 'accepted';
         continue;
       }
       if (response.status >= 500 || response.status === 429) {
         return 'retry';
       }
-      queue.splice(0, batch.length);
+      queue.splice(offset, batch.length);
       if (queue.length === 0) {
         queuedSessionIdentity = null;
       }
@@ -1198,8 +1327,8 @@ async function flushOnce(): Promise<V2FlushStatus> {
       }
       return 'retry';
     } finally {
-      if (flushAbortController === controller) {
-        flushAbortController = null;
+      if (activeRequest?.controller === controller) {
+        activeRequest = null;
       }
     }
   }
@@ -1228,6 +1357,7 @@ export function setTrackingV2SessionIdentity(identity: {
   readonly accountId?: string | null;
   readonly workspaceId?: string | null;
 }): void {
+  const resumeQueue = identityPending || !queuedSessionIdentity?.known;
   identityPending = false;
   const accountId =
     identity.signedIn && typeof identity.accountId === 'string' && identity.accountId.trim()
@@ -1244,10 +1374,11 @@ export function setTrackingV2SessionIdentity(identity: {
     workspaceId,
   };
   if (queuedSessionIdentity !== null && !queuedSessionIdentity.known) {
-    // Never retroactively stamp pre-hydration entity-scoped events (`work_id`/`export_id`/`turn_id`)
-    // onto whichever account or workspace auth hydration resolves to.
+    // Never retroactively stamp pre-hydration entity-scoped non-page_viewed events
+    // (`work_id`/`export_id`/`turn_id`) onto whichever account or workspace auth hydration resolves to.
     for (let i = queue.length - 1; i >= 0; i -= 1) {
-      if (hasIdentitySensitiveEntityProps(queue[i]!.properties)) {
+      const packet = queue[i]!;
+      if (isIdentitySensitivePreHydrationEvent(packet.event_name, packet.properties)) {
         queue.splice(i, 1);
       }
     }
@@ -1255,36 +1386,37 @@ export function setTrackingV2SessionIdentity(identity: {
       queuedSessionIdentity = null;
     } else {
       queuedSessionIdentity = { ...currentSessionIdentity };
-      if (flushTimer === null && typeof setTimeout === 'function' && isTrackingV2Active()) {
-        flushTimer = setTimeout(() => {
-          flushTimer = null;
-          void flushTrackingV2();
-        }, FLUSH_DEBOUNCE_MS);
-      }
     }
   }
+  // The route can mount before account hydration. Do not wait another 1.5s after it resolves.
+  if (resumeQueue && queue.length && isTrackingV2Active()) scheduleFlush(queue.some(isGuestHomeArrival));
 }
 
 /**
- * Drops queued v2 events and aborts any in-flight flush without rotating `od_device_id`.
- * Used on identity transitions (sign-in, sign-out, account switch) so queued events from
- * a prior session cannot be sent under a different account's session cookie.
+ * Drop queued events without rotating `od_device_id`. Never replay a guest event as a user.
  */
-export function clearTrackingV2Queue(): void {
+export function clearTrackingV2Queue(options?: { guestSignIn: boolean }): void {
   queueGeneration += 1;
   clearFlushTimer();
-  flushAbortController?.abort();
-  flushAbortController = null;
+  if (!options?.guestSignIn || !activeRequest?.guestHome) activeRequest?.controller.abort();
+  activeRequest = null;
+  flushInFlight = null;
   queue.length = 0;
   queuedSessionIdentity = null;
 }
 
 export async function flushTrackingV2(): Promise<V2FlushStatus> {
   if (flushInFlight) return flushInFlight;
-  flushInFlight = flushOnce().finally(() => {
-    flushInFlight = null;
+  // A no-op must not block an immediate send when identity resolves in this same tick.
+  clearFlushTimer();
+  if (!isTrackingV2Active()) return 'disabled';
+  if (identityPending || !queue.length) return 'empty';
+  if (typeof fetch !== 'function') return 'drop';
+  const flight = flushOnce().finally(() => {
+    if (flushInFlight === flight) flushInFlight = null;
   });
-  return flushInFlight;
+  flushInFlight = flight;
+  return flight;
 }
 
 export function resetTrackingV2ForTests(): void {
@@ -1299,6 +1431,10 @@ export function resetTrackingV2ForTests(): void {
   memoryVisit = null;
   memoryVisitUtm = null;
   lastPageArrivalKey = null;
+  activePage = undefined;
+  activePageScene = undefined;
+  activeStudio = undefined;
+  activeWorkType = undefined;
   flushInFlight = null;
   queueGeneration = 0;
   currentSessionIdentity = {

@@ -15,12 +15,13 @@
  * platforms and playable ad networks sit directly above the fold, while leaving a subtle
  * recovery toggle in the Publish panel in case a user is misclassified.
  */
+import { isSimplifiedChineseLocale } from '../../../../shared/game-publish-locale';
 import { ENABLED_PUBLISH_PLATFORMS, gamePublishPlatform, type GamePublishPlatformId } from './platforms';
 
 export type PublishMarket = 'cn' | 'global';
 
 export interface PublishAudienceEnv {
-  /** Whether `locale` came from an explicit user/browser preference rather than `readLocale()`'s `'zh-CN'` fallback. */
+  /** Whether `locale` came from an explicit user/browser preference rather than the deployment default. */
   localeExplicit?: boolean;
   ipCountry?: string | null;
   timeZone?: string | null;
@@ -59,11 +60,6 @@ function normalizeCountryCode(raw: unknown): string | null {
 export function readWindowIpCountry(): string | null {
   const host = globalThis as { __OM_IP_COUNTRY__?: unknown };
   return normalizeCountryCode(host.__OM_IP_COUNTRY__);
-}
-
-function isSimplifiedChineseLocale(locale: string): boolean {
-  const normalized = locale.trim().replaceAll('_', '-').toLowerCase();
-  return normalized === 'zh' || normalized === 'zh-cn' || normalized === 'zh-hans' || normalized.startsWith('zh-hans-cn');
 }
 
 function extractBcp47Region(tag: string): string | null {

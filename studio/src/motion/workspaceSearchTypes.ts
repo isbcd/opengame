@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import { featuredTemplateIds, isEditableTemplate, isShortFormTemplate, type GalleryTemplate } from '../../../shared/catalog';
 import { findDesignScenario } from '../../../shared/design-project';
+import { parseLocalizedModelHubPath } from '../../../shared/localized-model-hub';
 import { extractHighlightTerms } from '../../../shared/fuzzy-search';
 import type { Model, Modality } from '../../../shared/gateway';
 import type { ScenarioDefinition } from '../../../shared/scenarios';
@@ -9,6 +10,7 @@ import type { CreativeStudio, ExploreCommunity, StudioScene } from '../../../sha
 import type { SuperAgentChatSummary, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import type { Translate } from '../i18n/messages';
 import { escapeRegex } from '../utils/regex';
+import { studioPathname } from '../utils/publicBase';
 import type { MotionSkill } from './skillCatalog';
 
 export type SearchScope = 'all' | 'actions' | 'chats' | 'templates' | 'studios' | 'files' | 'tools';
@@ -158,6 +160,7 @@ export function defaultScopeForLocation(
   search = '',
   hasStudioDestination = false,
 ): SearchScope {
+  pathname = studioPathname(pathname);
   const path = pathname.toLowerCase();
   const params = new URLSearchParams(search);
   if (path.startsWith('/templates') || params.get('templates') === '1' || params.has('template')) {
@@ -169,6 +172,7 @@ export function defaultScopeForLocation(
     || path.startsWith('/scenarios')
     || path.startsWith('/models')
     || path.startsWith('/model-hub')
+    || parseLocalizedModelHubPath(pathname) !== null
     || params.get('page') === 'skills'
     || params.get('page') === 'model-hub'
   ) {

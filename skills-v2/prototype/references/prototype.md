@@ -1,8 +1,8 @@
-# OpenMotion Design — Prototype Task Profile v3.1.9
+# OpenDesign — Prototype Task Profile v3.1.9
 
 > Rollout: active
 
-Task routing, clarification, Build, and the ship-on-write boundary follow the
+Task routing, clarification, Build, and delivery verification follow the
 general orchestration Skill. Use profile fields and delivery requirements as design guidance in the
 readable plan; do not serialize them into a machine contract.
 
@@ -24,9 +24,7 @@ references, and required output format. Put the resolved palette, type scale,
 spacing, component language, icon family, interaction states, and motion rules
 in the shared Design Spec.
 
-Never silently omit a missing field: decide per the general orchestration
-Skill whether to enter the clarification stage, or convert the gap into an
-explicit assumption with its risk disclosed in prose. When fidelity is
+Fill unspecified minor profile fields with tasteful defaults and note adjustable choices at delivery; pause for clarification only when L1's bounded clarification rules apply. When fidelity is
 wireframe or low-fi, content and interaction-state requirements downgrade to
 structural sketches and the visual-direction rules below do not apply; when
 fidelity is unspecified, default to high fidelity.
@@ -52,8 +50,7 @@ While composing source, keep DOM lookup cardinality explicit: `querySelector`
 returns one element or null; `querySelectorAll` returns a collection. Do not
 iterate a single-element lookup or mix the return types of selector helpers.
 An initialization error must not leave seeded content and controls unbound.
-When toggling `hidden`, preserve the native hidden-state rule shipped in
-`layout.css`, including its `until-found` exception. Component flex/grid display
+When toggling `hidden`, preserve the native hidden-state rule (`[hidden]:not([hidden="until-found" i]) { display: none !important; }`), including its `until-found` exception. Component flex/grid display
 rules must not reveal hidden dialogs, validation messages, or empty states.
 Keep native dialogs without `open` invisible even when their component class
 uses flex or grid; opening and closing must preserve the native dialog state.
@@ -69,12 +66,12 @@ ancestor or bind after insertion. An initialization-time lookup cannot bind a
 detail or cart action that does not exist yet. Reopening a view must retain a
 working handler without accumulating duplicate actions.
 
-Writing the primary HTML deliverable to disk IS the delivery: no opening, no
-previewing, no walkthroughs, no second pass of any kind after the write. Meet
-the quality floor below in one pass, while writing the source. Report
-completed when the required deliverables exist and match the contract;
-disclose any residual quality risks in the prose summary — they do not change
-the outcome.
+Meet the quality floor below while authoring the source, then use the Skill's
+browser review to verify it in headless Chromium across target
+viewports before delivery (checking layout/overflow, real interactive flows,
+console/page errors, broken images, and visual screenshots). Present the
+verified artifact to the user, and disclose any unrun checks or residual risks
+honestly in the delivery summary.
 
 ## Build Requirements
 
@@ -192,71 +189,35 @@ record them in the Design Spec:
 - Fixed headers, bottom bars, and floating controls reserve matching padding
   for the content they cover.
 
-### Handheld device shell
+### Handheld mobile layout
 
 When the target device is a phone — the brief names iPhone / iOS, Android, or
-a mobile / 手机 app without naming a platform — the prototype ships inside the
-bundled handset shell, never a hand-drawn approximation of one. Open Design
-stages the shells at `.od-frames/` in the project directory and, when it
-resolved the platform, names the selected shell in the `device-frame` context
-fact and quotes its source in `device-frame-shell`.
+a mobile app without naming a platform — author a clean mobile-first responsive
+prototype sized for `390×844` with explicit safe-area spacing (`padding-top` /
+`padding-bottom`) and full-viewport narrow-screen behavior rather than
+hand-drawing a fake phone frame:
 
-| Brief names | Shell |
-|---|---|
-| iPhone, iOS, SwiftUI, UIKit, App Store | `.od-frames/iphone.html` |
-| Android, Material, Pixel, Galaxy, HarmonyOS, APK | `.od-frames/android.html` |
-| A phone / mobile app with no platform named | `.od-frames/neutral.html` |
-| Web app, landing page, responsive site, desktop app, tablet | no shell — the page is the product |
-
-- Use the selected shell's markup and CSS as the document skeleton and put
-  the product inside the `APP CONTENT START` / `APP CONTENT END` slot; the
-  app mounts in `.phone-content` and nowhere else.
-- Keep the shell's `--phone-*` declarations in a separate `:root` block from
-  product tokens. Preserve the bundled `var(--phone-*, fallback)` values in
-  the shell CSS: replacing product tokens must never collapse the handset's
-  width, height, bezel, or safe areas. Do not depend on the preview host to
-  supply these values.
-- Start a new handheld output by copying the entire selected shell file to the
-  requested HTML entry, then replace its APP CONTENT slot and add scoped product
-  styles and behavior. Do not reconstruct the shell from memory or copy only
-  its body: its head styles, safe-area variables, system chrome, and responsive
-  fallback are required together. Keep them intact when adding layout.css.
-- One handset persists across the whole prototype. Screen navigation and hash
-  routes swap the content inside the screen; a new handset per route appears
-  only when the user asks for a side-by-side board.
-- Keep the shell's hardware and system chrome intact: metallic bezel, outer
-  radius deeper than the screen radius, side keys, the platform's camera
-  treatment, SVG status glyphs with a clock, and the home indicator as the
-  last visible system element. A `border: 1px solid` + `border-radius: 24px`
-  card is not a phone.
-- The app scrolls inside `.phone-content` while the handset stays fixed, and
-  content honors `--phone-safe-top` / `--phone-safe-bottom` so nothing sits
-  under the status bar or the home indicator.
-- The shell is presentation, not a design system: it sets no typography,
-  palette, spacing, components, or navigation for the app. Never put an
-  Android app in the iPhone shell or the reverse.
-- Sheets, dialogs, toasts, and scrims mount inside the shell's screen, often
-  outside the app's own wrapper, so the product's design tokens live on
-  `:root` — never on an inner wrapper where an overlay cannot inherit them.
-- Keep the shell's narrow-viewport fallback (below 480px the handset chrome
-  collapses and the screen fills the viewport) so the artifact still meets
-  the 375px rule above.
+- Keep the product directly responsive at `390×844` and `375px` with zero
+  horizontal scroll; for web apps, landing pages, responsive sites, desktop
+  apps, and tablets, build the full page directly as the product with no
+  handset wrapper.
+- Honor top status/header clearance and bottom home-indicator/tab-bar clearance
+  via explicit safe-area padding so interactive controls and content never sit
+  underneath fixed chrome.
+- Match platform conventions when the brief names iOS or Android (never mix iOS
+  chrome on an Android brief or the reverse), and never add presenter-only
+  viewport toggles or fake bezel controls as app UI.
+- Keep product design tokens on `:root` — never only on an inner wrapper — so
+  sheets, dialogs, toasts, and scrims mounted at the document level inherit
+  them cleanly.
 
 ### Variable-length text and stacked information
 
-Open Design stages `.od-frames/layout.css` beside the handset shells and
-quotes it in the `layout-primitives` context fact. It is structure only —
-display, flex/grid, overflow, wrapping, ratio, and opt-in icon geometry — and
-sets no palette, type, spacing scale, or component look. Put the whole block
-into the document's own `<style>` as its first rule set (`@layer od-layout`
-must come first so the product's ordinary layout CSS wins). Its native hidden
-and closed-dialog rules deliberately take precedence over component display
-declarations; keep those rules intact along with the
-`OD-LAYOUT-PRIMITIVES v1` marker comments, and compose the shapes below from it
-instead of re-deriving them per card, row, tile, or chip.
+Define lightweight layout structure utilities directly in `<style>` honoring
+the native hidden/closed-dialog and text-budget rules below.
 
 Preserve `[hidden]:not([hidden="until-found" i]) { display: none !important; }`
-from the bundled block. Use `hidden` for inactive screens, empty states,
+in your base styles. Use `hidden` for inactive screens, empty states,
 dialogs, and scrims; remove it only when showing that element. Component
 `display: flex/grid` must not make a hidden element visible. For exit
 animations, animate with a state class before setting `hidden`; do not override
@@ -266,8 +227,8 @@ Two kinds of text, two treatments:
 
 - Authored copy — headings, taglines, chip labels, button labels, tile and
   section titles — is written to a length budget and never truncated or
-  clamped: chip ≤ 4 汉字; tile name ≤ 5 汉字 at ≥ 14px; tagline over media 1–2
-  lines of ≤ 12 汉字; button label one line. When copy does not fit, shorten
+  clamped: chip ≤ 4 CJK chars (~8 Latin chars); tile name ≤ 5 CJK chars (~10 Latin chars) at ≥ 14px; tagline over media 1–2
+  lines of ≤ 12 CJK chars (~24 Latin chars); button label one line. When copy does not fit, shorten
   the copy or change the container; a slogan with an ellipsis is not a design.
 - Data text — names, addresses, descriptions, reviews, anything from the
   user's data — may truncate (`.od-truncate`) in lists, chips, and rails, or
@@ -281,9 +242,9 @@ Two kinds of text, two treatments:
 |---|---|---|
 | Numeral + caption | stat strip, hero stats | `.od-stat` — numeral above, caption below, each its own block |
 | Label + helper text | settings row, form row | `.od-row > .od-field.od-fill + control.od-fixed`; helper is a block under the label, ≤ 2 lines |
-| Weekday + day + availability | date rail cell | `.od-cell` — three blocks; sold-out dims the whole cell and keeps its text (约满 / 余 2) |
-| Commerce / service card | list row, 2–3 column tile | `.od-tile > .od-media + body`: name ≤ 5 汉字 one line; selling points as ≤ 3 tag chips, not a 2-line description; price `¥98起` (起 smaller, attached) in `.od-nowrap`, on the name line or lower-right — never wrapped. Media: bare `.od-media` keeps the photo's full frame (product shots, covers, artwork); only a deliberately uniform tile crop sets `--od-ratio` **and** adds `.od-media-cover` together |
-| Chip rail | filter bar | `.od-rail` — the next chip peeks at the edge; chips ≤ 4 汉字; anything longer is a list row |
+| Weekday + day + availability | date rail cell | `.od-cell` — three blocks; sold-out dims the whole cell and keeps its text (e.g., Full / 2 left) |
+| Commerce / service card | list row, 2–3 column tile | `.od-tile > .od-media + body`: name ≤ 5 CJK chars (~10 Latin chars) one line; selling points as ≤ 3 tag chips, not a 2-line description; price like `$98+` (suffix smaller, attached) in `.od-nowrap`, on the name line or lower-right — never wrapped. Media: bare `.od-media` keeps the photo's full frame (product shots, covers, artwork); only a deliberately uniform tile crop sets `--od-ratio` **and** adds `.od-media-cover` together |
+| Chip rail | filter bar | `.od-rail` — the next chip peeks at the edge; chips ≤ 4 CJK chars (~8 Latin chars); anything longer is a list row |
 | Screen chrome | top bar / content / bottom bar | `.od-screen > header + .od-scroll + footer` — bars take their own space, the middle scrolls, no height constant reused as padding; a translucent overlay bar is an explicit choice with `backdrop-filter` and the hero as first child |
 | Centring placeholder in a bar | top bar | `.od-spacer` sized like the opposite control — never an empty button |
 | Rarely needed explanation (fees, terms) | beside a label or price | a ≥ 44px ⓘ control that opens a sheet on tap (hover only under `@media (hover: hover)`); selling points and guarantees are chips or a guarantee row, not hidden detail |
@@ -291,9 +252,9 @@ Two kinds of text, two treatments:
 Everywhere: one piece of information is one block-level line — sibling
 `<span>`s never carry two pieces, inside a `<button>` included; `width`,
 `height`, `min-height` go only on elements already declared block or flex; a
-number and its unit, a price and 起, a date and its weekday sit in
+number and its unit, a price and its suffix (`+` / `from`), a date and its weekday sit in
 `.od-nowrap`; short CJK labels use `.od-keep` with `<wbr>` at the phrase
-boundary (精油洗护`<wbr>`SPA) so a break never lands inside a word;
+boundary (e.g., `Essential<wbr>SPA`) so a break never lands inside a word;
 pointer-only styles live under `@media (hover: hover)`. An `<img>` keeps its
 `width`/`height` attributes for layout stability and `.od-media` sizes it —
 never a CSS height on the image. A card, tile, or row built on `<a>` sets its
@@ -313,7 +274,7 @@ Treat functional inline SVGs as one component contract before writing markup:
 - Every producer for UI glyphs — an `icon()` helper or direct inline markup —
   emits `<svg class="od-icon" ...>`; never emit a bare `<svg>` that relies on
   `viewBox` alone for layout geometry.
-- Copy the staged `.od-icon` primitive into the artifact. Its default size is
+- Include the `.od-icon` utility rule directly in `<style>`. Its default size is
   `1em`; set `--od-icon-size` on the icon or a semantic modifier when another
   size is needed. The icon owns this geometry — never scatter sizing across
   parent selectors such as `.menu-item svg` or `.card-meta svg`.
@@ -388,20 +349,18 @@ abstractions solely to follow this guidance.
 - Match localized images to their visible subjects: do not relabel an unrelated image as the requested place or object. If an exact image is unavailable, use a clearly disclosed neutral placeholder rather than a misleading photograph. User-approved placeholders still distinguish the kinds of objects shown.
 - Never fabricate brand facts, feature promises, or business data the user
   has not provided or confirmed.
-- **Imagery:** follow the Core imagery-by-type rule for every image in the
-  interface, localized into the project.
 - **Demo content defaults to real referents:** sample data in a prototype
   defaults to real, well-known entities with their real fetched images — a
   bookshelf shows real books with real covers; a music app shows real albums
   with real art. Fictional stand-ins are the exception: use them only when
   the user asks for fictional content or licensing forbids real assets, and
   disclose the substitution in the delivery notes. Do not de-realize demo
-  content to avoid the fetch. How generic categories such as dishes are
-  sourced is decided by the Core imagery rule, not by this default.
+  content to avoid the fetch. For generic categories such as dishes, follow
+  the imagery guidance in the prototype Skill entry.
 
 ### Quality floor
 
-Meet the following in one pass, while writing the source:
+Meet the following before presenting the prototype (and verify in headless Chromium):
 
 - Font references resolve; layout carries no overflow or clipping risk;
   alignment structure is complete.
@@ -413,11 +372,10 @@ Meet the following in one pass, while writing the source:
   at its producer, takes size from `--od-icon-size`, and never depends on a
   parent-context or global `svg` sizing rule; content SVGs stay outside this
   primitive.
-- Layout mechanics hold through the staged primitives: every stacked-text
-  box, truncation, chip rail, and screen bar is composed from the
-  `layout-primitives` classes per the text treatment table above; sibling
-  content regions never overlap, flow content stays in normal flow, and
-  nothing reuses a chrome height constant as content padding.
+- Layout mechanics hold cleanly: every stacked-text box, truncation, chip rail,
+  and screen bar follows the text treatment table above using clean layout
+  utilities; sibling content regions never overlap, flow content stays in normal
+  flow, and nothing reuses a chrome height constant as content padding.
 - Every step of the core flow is genuinely implemented; buttons, navigation,
   and key controls are bound to real behavior, not decoration.
 - Responsive breakpoints cover 375px and wide screens; no horizontal
@@ -444,12 +402,12 @@ Spec are frozen. Do not split one interaction loop across Children.
 
 Apply these requirements only to this output. Reuse the complete same-version Skill already in context; read it when absent. Companion deliverables follow their own Skills. Keep the requested output scope and ordinary prose plan; no machine contract is required.
 
-For handheld prototypes, use the appropriate existing shell in .od-frames/ (iphone.html, android.html, neutral.html) and read .od-frames/layout.css for layout primitives. Preserve existing artifacts and user-edited shells.
+For handheld prototypes, author self-contained mobile-first markup sized for `390×844` honoring the safe-area, `[hidden]`, and `.od-icon` contracts while preserving existing artifacts.
 
-## OpenMotion MCP delivery workflow
+## Cloud workspace delivery workflow
 
-1. Discover templates, skills, design systems and craft references with design catalog lookup.
-2. Create or fetch the project with design project management (`action="create"` or `"get"`).
-3. Write complete files with design file editing (`action="write"`, passing `expectedRevision` and a concise `summary`). Every write creates an immutable version snapshot.
-4. When revising from user annotations, call preview annotation management (`action="list"`), apply scoped edits, then mark addressed comments `resolved` with preview annotation management (`action="update"`).
-5. Call design project management (`action="open"`) so the user can review the rendered HTML in Design Studio.
+1. When starting from a named style, template, or design system, query the read-only design catalog for compact metadata and summaries first—do not copy raw template HTML or `tokens.css` bytes through chat context.
+2. Create a new design project (`scenario="prototype"`) only when starting fresh; pass attached template or design system IDs so the server writes starter files (`DESIGN.md` + `tokens.css`) directly into the mounted project. When applying or switching a catalog design system on an existing project, install `design-system:<id>` server-side directly onto that project (writing `DESIGN.md`, `tokens.css`, and linking `./tokens.css` without clobbering existing HTML) instead of copy-pasting raw CSS. For follow-up edits, modify the existing mounted project in place rather than creating a duplicate.
+3. Author and edit `index.html` and local `./assets/` directly inside the active mounted project directory (`/workspace/projects/<projectId>/`), keeping relative asset paths portable and never mutating read-only reference mounts.
+4. When revising from turn-attached preview annotations, apply scoped edits to the targeted elements or flows while preserving unrelated sections, design tokens, and state logic.
+5. During the Skill's browser review, verify layout, interactive flows, and console cleanliness across target viewports in headless Chromium, then present the artifact to the user.

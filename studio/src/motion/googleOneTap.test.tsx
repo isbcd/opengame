@@ -1294,3 +1294,101 @@ it('Round 4 Fix 3: One Tap never mints od_device_id or forwards v2 touch cookies
   await runCase('disabled');
   await runCase('gpc');
 });
+
+it.each(['free', 'go'])('keeps a %s account on its authoring page after One Tap', async tier => {
+  let config: GoogleAccountsIdInitializeConfig | undefined;
+  const refreshAccount = vi.fn(async () => {});
+  const navigateToPricing = vi.fn();
+  window.google = { accounts: { id: {
+    initialize: value => { config = value; },
+    prompt: vi.fn(), cancel: vi.fn(), disableAutoSelect: vi.fn(),
+  } } };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/auth/one-tap/challenge'
+    ? Response.json({ challengeId: 'fixture', nonce: 'fixture-nonce', clientId: 'fixture-client' })
+    : Response.json({ authenticated: true, user: { appUserId: 'fixture-user' }, activeWorkspaceId: 'fixture-workspace', planTier: tier })));
+  mountOneTap({ stayOnPage: true, refreshAccount, navigateToPricing });
+  await act(async () => { await vi.advanceTimersByTimeAsync(MOTION_ONETAP_DELAY_MS); });
+  expect(config).toBeDefined();
+  await act(async () => {
+    config!.callback({ credential: 'fixture-google-credential', select_by: 'user' });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(refreshAccount).toHaveBeenCalledTimes(1);
+  expect(navigateToPricing).not.toHaveBeenCalled();
+  expect(tracked.find(event => event.event === 'onetap_login_success')?.properties).toMatchObject({ plan_tier: tier, post_login_action: 'in_place' });
+});
+
+it('uses the official GIS button in the explicit modal and delegates session confirmation to the modal', async () => {
+  let config: GoogleAccountsIdInitializeConfig | undefined;
+  const prompt = vi.fn();
+  const renderButton = vi.fn();
+  const onSuccess = vi.fn(async () => {});
+  const refreshAccount = vi.fn(async () => {});
+  const navigateToPricing = vi.fn();
+  const button = document.createElement('div');
+  document.body.append(button);
+  window.google = { accounts: { id: {
+    initialize: value => { config = value; }, renderButton, prompt, cancel: vi.fn(),
+  } } };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/auth/one-tap/challenge'
+    ? Response.json({ challengeId: 'fixture', nonce: 'fixture-nonce', clientId: 'fixture-client' })
+    : Response.json({ authenticated: true, user: { appUserId: 'fixture-user' }, activeWorkspaceId: 'fixture-workspace', planTier: 'free' })));
+  mountOneTap({ explicitButton: button, stayOnPage: true, onSuccess, refreshAccount, navigateToPricing });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(config?.use_fedcm_for_button).toBe(true);
+  expect(renderButton).toHaveBeenCalledWith(button, expect.objectContaining({ type: 'standard', text: 'continue_with' }));
+  expect(prompt).not.toHaveBeenCalled();
+  await act(async () => {
+    config!.callback({ credential: 'fixture-google-credential' });
+    await vi.advanceTimersByTimeAsync(0);
+  });
+  expect(onSuccess).toHaveBeenCalledTimes(1);
+  expect(refreshAccount).not.toHaveBeenCalled();
+  expect(navigateToPricing).not.toHaveBeenCalled();
+  button.remove();
+});
+
+it.each(['dismiss', 'eligible-success'] as const)('settles the registration bonus after One Tap %s', async outcome => {
+  let config: GoogleAccountsIdInitializeConfig | undefined;
+  let moment: ((notification: GooglePromptMomentNotification) => void) | undefined;
+  window.google = { accounts: { id: {
+    initialize: value => { config = value; },
+    prompt: listener => { moment = listener; },
+    cancel: vi.fn(),
+  } } };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/auth/one-tap/challenge') return Response.json({ challengeId: 'signup', nonce: 'signup-nonce', clientId: 'client' });
+    if (url === '/auth/one-tap') return Response.json({ authenticated: true, user: { appUserId: 'signup-user' }, planTier: 'free' });
+    throw new Error('Unexpected One Tap fixture request');
+  }));
+  const onPromptSettled = vi.fn();
+  const navigateToPricing = vi.fn();
+  const refreshAccount = vi.fn(async () => ({
+    state: 'signed-in' as const, consoleUrl: 'https://open-design.ai', signupGrantUsage: {
+      enabled: true, status: 'active' as const, balanceUsd: '0.1', expiresAt: null, defaultImageModelId: null, models: [],
+    },
+  }));
+  mountOneTap({ onPromptSettled, navigateToPricing, refreshAccount, pageAgeMs: () => MOTION_ONETAP_DELAY_MS + 1 });
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  expect(moment).toBeTypeOf('function');
+  expect(onPromptSettled.mock.calls).toEqual([[false]]);
+  if (outcome === 'dismiss') {
+    act(() => moment?.({ isDismissedMoment: () => true }));
+    expect(onPromptSettled.mock.calls).toEqual([[false]]);
+    act(() => moment?.({ isSkippedMoment: () => true }));
+    expect(onPromptSettled.mock.calls).toEqual([[false], [true]]);
+    expect(refreshAccount).not.toHaveBeenCalled();
+  } else {
+    act(() => moment?.({ isDismissedMoment: () => true, getDismissedReason: () => 'credential_returned' }));
+    expect(onPromptSettled.mock.calls).toEqual([[false]]);
+    await act(async () => {
+      config?.callback({ credential: 'fixture-token' });
+      moment?.({ isSkippedMoment: () => true });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(onPromptSettled).not.toHaveBeenCalledWith(true);
+    expect(refreshAccount).toHaveBeenCalledTimes(1);
+    expect(navigateToPricing).not.toHaveBeenCalled();
+    expect(tracked.at(-1)?.properties.post_login_action).toBe('in_place');
+  }
+});

@@ -8,6 +8,7 @@
  */
 
 import type { ExternalMcpOrigin } from './external-mcp-origin.ts';
+import type { GameRuntimeKitId } from './game-runtime-kit.ts';
 import type { GameAdsManifest } from '../packages/opengame-sdk/src/modules/ads/types.ts';
 
 export const gameGenres = ['shooter', 'platformer', 'story', 'casual', 'racing', 'horror', 'strategy'] as const;
@@ -135,6 +136,8 @@ export type GameBrief = {
   orientation?: 'landscape' | 'portrait';
   /** Portrait only: build a playable ad (instant play, hand tutorial, short levels, end card with a call to action) instead of a regular game. */
   playableAd?: boolean;
+  /** Optional explicit server-side runtime kits to copy into the new project (e.g. `['three-3d']`, `['one-hand-input', 'safe-audio']`). */
+  runtimeKits?: GameRuntimeKitId[];
   /** The first-send request ID: creating again with the same ID and brief returns the same game. */
   requestId?: string;
 };
@@ -225,15 +228,39 @@ export type GameTrailer = {
   status: GameTrailerStatus;
   /** 0–1 overall progress, when known. */
   progress?: number;
-  /** Served MP4 of the finished trailer (game-relative URL under /api/games/:id/play/). */
+  /** Playback URL of the finished MP4. Cloud playback requires the owner's credentials. */
   videoUrl?: string;
   /** Raw gameplay clips recorded for the trailer. */
   clips?: string[];
+  /** How many gameplay clips are recorded so far; set from the start of the run and after each finished clip. */
+  recordedClips?: number;
+  /** How many gameplay clips the recording plans (`GAME_TRAILER_CLIPS`); recording may end with fewer. */
+  totalClips?: number;
+  /**
+   * While the trailer is running, when its current step began (ISO time). During recording each clip is a step, so
+   * this is when the clip now being recorded began.
+   */
+  stepStartedAt?: string;
   /** The OpenMotion video project, so the user can keep editing the trailer in the Motion editor. */
   projectId?: string;
   error?: string;
   updatedAt: string;
 };
+
+/** How many gameplay clips a trailer recording plans (the clip loop of `recordGameClips` in game-projects.ts). */
+export const GAME_TRAILER_CLIPS = 3;
+
+/**
+ * Overall progress once `recorded` of `total` clips are recorded. Recording spans 0–0.4 and composing starts at 0.4,
+ * so three clips report 0.1, 0.2 and 0.3, leaving the last slice for uploading the recording.
+ */
+export function gameTrailerRecordingProgress(recorded: number, total: number = GAME_TRAILER_CLIPS): number {
+  const done = Math.max(0, Math.min(recorded, total));
+  return total > 0 ? Math.round((0.4 * done / (total + 1)) * 100) / 100 : 0;
+}
+
+/** What deleting a game reports about the trailer run it cancelled: the step the run was on. */
+export type CancelledGameTrailer = { status: 'cancelled'; stage: 'recording' | 'composing' | 'rendering' };
 
 /** A game folder the catalog could not read (an interrupted create or a malformed game.json); the other games still load. */
 export type GameCatalogIssue = { id: string; message: string };
@@ -344,6 +371,8 @@ export type GameRemixOptions = {
 
   /** Start from a clean editable starter scaffold instead of copying a compiled bundle's 900+ engine files. */
   cleanScaffold?: boolean;
+  /** Optional explicit runtime kits to copy when `cleanScaffold` is enabled. */
+  runtimeKits?: GameRuntimeKitId[];
 };
 
 /** True when a game is a complete, playable built-in local template eligible for zero-rebuild remix delivery. */
@@ -384,6 +413,7 @@ export function hasOriginalRemakeIntent(
 export type GameComplianceStatus = 'clean' | 'needs-compliance' | 'template-risk';
 
 export type GameComplianceAuditSummary = {
+  revision?: string;
   status: GameComplianceStatus;
   passed: boolean;
   checksPassed: number;

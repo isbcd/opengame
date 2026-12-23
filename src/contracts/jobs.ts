@@ -145,6 +145,20 @@ export const extractAssetReadPayloadSchema = z.object({
   duration: z.number().min(0.1).max(15).optional(),
 });
 
+/** What `extract_asset_read` returns: preview locations in object storage, never the media bytes themselves. */
+export type ExtractAssetReadJobResult = {
+  previews: Array<{
+    key: string;
+    mimeType: string;
+    bytes: number;
+    width?: number;
+    height?: number;
+    timestamp?: number;
+    start?: number;
+    duration?: number;
+  }>;
+};
+
 export const inlineVideoPreviewPayloadSchema = z.object({
   jobId: uuidSchema,
   workspaceId: uuidSchema,
@@ -175,7 +189,7 @@ export const shelfIndexPayloadSchema = z.object({
   path: z.string().min(1).max(1024),
   etag: z.string().min(1).max(256),
   size: z.number().int().nonnegative(),
-  source: z.enum(['game', 'upload']),
+  source: z.enum(['game', 'upload', 'generated']),
   gameId: z.string().min(1).max(128).optional(),
   gameTitle: z.string().min(1).max(200).optional(),
 });
@@ -187,6 +201,42 @@ export const shelfIndexPayloadSchema = z.object({
 export const libraryMovePayloadSchema = z.object({
   workspaceId: uuidSchema,
   versionId: uuidSchema,
+});
+
+/**
+ * Save a finished cloud export to the workspace asset library (OPEND-6767). `jobId` is the `media_ingest` job that
+ * records the save; its ID and the saved asset version derive from the export job, so a retry saves once.
+ */
+export const exportArchivePayloadSchema = z.object({
+  jobId: uuidSchema,
+  workspaceId: uuidSchema,
+  exportJobId: uuidSchema,
+});
+
+/**
+ * Copy media a project upload committed into the workspace library (OPEND-6773), so other projects can reuse it.
+ * `sourceId` is the upload job or instant-commit ticket that committed the project file; it keys the copy's IDs.
+ */
+export const LIBRARY_COPY_NAME_MAX = 200;
+
+/** A library copy's asset name: at most `LIBRARY_COPY_NAME_MAX` UTF-16 units, never ending in half a surrogate pair. */
+export function libraryCopyName(name: string): string {
+  let clipped = name.slice(0, LIBRARY_COPY_NAME_MAX);
+  if (/[\uD800-\uDBFF]$/.test(clipped)) clipped = clipped.slice(0, -1);
+  return clipped || 'media';
+}
+
+export const libraryCopyPayloadSchema = z.object({
+  workspaceId: uuidSchema,
+  sha256: sha256Schema,
+  sourceId: uuidSchema,
+  name: z.string().min(1).max(LIBRARY_COPY_NAME_MAX),
+});
+
+export const syncPrismGameBundlesPayloadSchema = z.object({
+  environment: z.enum(['dev', 'prod']),
+  publicationId: uuidSchema,
+  mainUrl: z.string().url().optional(),
 });
 
 export const mediaIngestJobSchemas = {
@@ -202,7 +252,11 @@ export const mediaIngestJobSchemas = {
   inline_video_preview: inlineVideoPreviewPayloadSchema,
   generate_preview_proxy: generatePreviewProxyPayloadSchema,
   shelf_index: shelfIndexPayloadSchema,
+  index_chat_outputs: z.object({ workspaceId: uuidSchema, projectId: z.string().min(1).max(128) }),
   library_move: libraryMovePayloadSchema,
+  export_archive: exportArchivePayloadSchema,
+  library_copy: libraryCopyPayloadSchema,
+  sync_prism_game_bundles: syncPrismGameBundlesPayloadSchema,
 } as const;
 
 export type MediaIngestJobName = keyof typeof mediaIngestJobSchemas;
@@ -229,6 +283,17 @@ export const retrySaveGenerationPayloadSchema = z.object({
   jobId: uuidSchema,
   workspaceId: uuidSchema,
 });
+
+/**
+ * Reads the requestId of the retry_save call that started a media job's current save.
+ * The API writes it when a retry starts and the worker keeps it when that save completes,
+ * so both sides must read it the same way.
+ */
+export function readRetrySaveRequestId(resultJson: unknown): string | null {
+  if (!resultJson || typeof resultJson !== 'object' || Array.isArray(resultJson)) return null;
+  const value = (resultJson as Record<string, unknown>).retrySaveRequestId;
+  return typeof value === 'string' && value.length > 0 ? value : null;
+}
 
 export const mediaGenerateJobSchemas = {
   generate_media: generateMediaPayloadSchema,
@@ -266,6 +331,7 @@ export const exportRenderPayloadSchema = z.object({
   traceId: z.string().min(1).max(128).optional(),
   workId: uuidSchema.optional(),
   exportRoute: z.enum(['mcp', 'studio']).optional(),
+  skipArchive: z.boolean().optional(),
   telemetryOptOut: z.boolean().optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   expected: z
@@ -307,10 +373,23 @@ export const bakeCatalogFilmstripsPayloadSchema = z.object({
   files: z.array(catalogFilmstripFileSchema).min(1).max(512),
 });
 
+/**
+ * Records a game trailer's gameplay clips on `worker-render` (OPEND-6533). The api has put the game revision under
+ * `gameTrailerStagingPrefix(workspaceId, runId)`; the worker reads only that, never Shelf or the person's credentials.
+ */
+export const gameTrailerRecordPayloadSchema = z.object({
+  workspaceId: uuidSchema,
+  runId: uuidSchema,
+  gameId: z.string().min(1).max(128),
+  mode: z.enum(['default', 'playable_fail_close']).default('default'),
+});
+
 export const renderExportJobSchemas = {
   export_render: exportRenderPayloadSchema,
   render_thumbnail: renderThumbnailPayloadSchema,
   bake_catalog_filmstrips: bakeCatalogFilmstripsPayloadSchema,
+  game_trailer_record: gameTrailerRecordPayloadSchema,
+  game_trailer_scoped: z.object({ workspaceId: uuidSchema, runId: uuidSchema, dispatchId: uuidSchema }).strict(),
 } as const;
 
 export type RenderExportJobName = keyof typeof renderExportJobSchemas;

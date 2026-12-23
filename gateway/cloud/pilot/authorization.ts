@@ -1,11 +1,6 @@
 import type { PilotClient } from '@powerformer-internal/pilot-sdk';
-import {
-  AmrPilotAuthError,
-  type AmrPilotAuthClient,
-  type AmrPilotGrant,
-  type AmrPilotIdentity,
-  type AmrPilotSession,
-} from '../../../src/auth/amr-pilot-auth.ts';
+import type { AmrPilotAuthClient, AmrPilotGrant, AmrPilotIdentity, AmrPilotSession } from '../../../src/auth/amr-pilot-auth.ts';
+import { AmrPilotAuthError } from '../../../src/auth/amr-pilot-auth-error.ts';
 import { createPilotClient, pilotAddresses } from './client.ts';
 import { CloudTurnError } from './models.ts';
 

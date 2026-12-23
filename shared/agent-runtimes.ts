@@ -26,6 +26,13 @@ export type AgentRuntimeKind = 'local-direct' | 'local-bridge' | 'remote-service
 export type AgentRuntimeStatus = 'online' | 'offline' | 'degraded' | 'disabled';
 export type RemoteServiceAuthType = 'none' | 'bearer' | 'api-key';
 
+export type AgentPreviewModel = {
+  provider: string;
+  id: string;
+  label: string;
+  minPlan: 'go' | 'plus' | 'pro';
+};
+
 export type AgentRuntimeInfo = {
   id: string;
   kind: AgentRuntimeKind;
@@ -45,7 +52,7 @@ export type AgentRuntimeInfo = {
   lastSeenAt?: string;
   createdAt?: string;
   error?: string;
-  agents: LocalAgent[];
+  agents: (LocalAgent & { previewModels?: AgentPreviewModel[] })[];
   runnableAgentIds: string[];
 };
 
@@ -152,6 +159,8 @@ export type AgentRunEvent =
       output?: unknown;
       summary?: string;
       blockedEscalation?: boolean;
+      /** The tool was denied by a policy, rather than failing during execution. */
+      policyBlocked?: boolean;
       category?: SuperAgentToolCategory;
       title?: string;
       command?: string;
@@ -161,7 +170,7 @@ export type AgentRunEvent =
       durationMs?: number;
     }
   | { type: 'artifact.upsert'; artifact: Partial<SuperAgentArtifact> }
-  | { type: 'turn.completed' }
+  | { type: 'turn.completed'; modelDurationMs?: number }
   | { type: 'turn.failed'; error: string };
 
 export type AgentToolCallRequest = {

@@ -11,10 +11,11 @@ import { StudioLandingHero } from './StudioLandingHero';
 import './skills.css';
 import './sceneDiscovery.css';
 import '../../../packages/design-system/studio/discovery.css';
+import { publicUrl } from '../utils/publicBase';
 
 /** Sound Studio home with its banner and audio template grid. */
 export function AudioStudioLanding({ destination, active, onPrompt, onCreate }: {
-  destination: StudioDestination; active: boolean; onPrompt: (prompt: string, tab: SoundLiveTabId) => void; onCreate: () => void;
+  destination: StudioDestination; active: boolean; onPrompt: (prompt: string, tab: SoundLiveTabId, modelId?: string) => void; onCreate: () => void;
 }) {
   const { t } = useI18n();
   const soundEffectsEnabled = useCloudFeatureEnabled('soundEffects');
@@ -31,7 +32,7 @@ export function AudioStudioLanding({ destination, active, onPrompt, onCreate }: 
   const togglePlayback = (source?: string) => {
     const element = audio.current;
     if (!element || !source) return;
-    if (element.getAttribute('src') !== source) element.src = source;
+    if (element.getAttribute('src') !== publicUrl(source)) element.src = source;
     else if (!element.paused) { element.pause(); return; }
     void element.play().catch(() => {});
   };
@@ -74,7 +75,7 @@ export function AudioStudioLanding({ destination, active, onPrompt, onCreate }: 
             </div>
             <div className="om-audio-card-prompt">
               <p className="om-muted"><span>{t('Audio prompt')}</span>{t(item.prompt)}</p>
-              <Button variant="ghost" className="om-button h-auto" onClick={() => onPrompt(t(item.prompt), item.kind === 'Sound effect' ? 'sfx' : item.scene.id === 'speech' ? 'speech' : 'music')}><RemixIcon name="add-line" size={15} />{t('Use prompt')}</Button>
+              <Button variant="ghost" className="om-button h-auto" onClick={() => onPrompt(t(item.prompt), item.kind === 'Sound effect' ? 'sfx' : item.scene.id === 'speech' ? 'speech' : 'music', item.modelId)}><RemixIcon name="add-line" size={15} />{t('Use prompt')}</Button>
             </div>
           </article>;
         })}

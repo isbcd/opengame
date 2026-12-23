@@ -4,7 +4,8 @@
 // - Explicit template remixes still pre-scaffold (built-in Game templates even when signed out;
 //   external Game, Design, and Motion templates gated on engineReadyForScaffold).
 // - Failed external Game template sends clean up the draft and suppress game_create_result.
-import { act } from 'react';
+import { act, useState } from 'react';
+import { $getRoot, getNearestEditorFromDOMNode } from 'lexical';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { GameCard } from '../../../shared/game-contract';
@@ -13,6 +14,8 @@ import type { SuperAgentChat, SuperAgentDesignModuleId, SuperAgentResourceAttach
 import { designClient } from '../design/designClient';
 import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTestUtils';
 import { I18nProvider } from '../i18n/I18n';
+import * as gameCatalog from '../motion/game/gameCatalog';
+import * as gameCatalogRuntime from '../motion/game/gameCatalogRuntime';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { canPreScaffoldForEngine, ConversationStream, isExplicitNoCreateAdvisoryPrompt } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeComposerControls';
@@ -68,29 +71,55 @@ it('canPreScaffoldForEngine allows ready/unknown engines and blocks offline, uni
 
 let nextDraftSeedId = 1;
 
+// Reflect the workspace's attachment updates while Send is in flight, including draft restoration.
+function WithAttachments(props: React.ComponentProps<typeof ConversationStream>) {
+  const [attachments, setAttachments] = useState(props.attachments);
+  return <ConversationStream {...props} attachments={attachments} onAttachmentsChange={next => {
+    setAttachments(next);
+    props.onAttachmentsChange(next);
+  }} />;
+}
+
 function renderForSubmit(options: {
   agents: LocalAgent[];
   engine: string;
   onSendResult: boolean;
   chat?: SuperAgentChat;
-  requestedMode?: SuperAgentCreationModeId;
+  requestedMode?: SuperAgentCreationModeId | null;
+  requestedModeExplicit?: boolean;
+  onUpdateQueued?: React.ComponentProps<typeof ConversationStream>['onUpdateQueued'];
   requestedDesignModule?: SuperAgentDesignModuleId;
   attachments?: SuperAgentResourceAttachment[];
   promptText?: string;
+  draftSeed?: {
+    text: string;
+    mode?: SuperAgentCreationModeId;
+    hiddenInstructions?: string;
+    motionOptions?: { aspect?: '16:9' | '9:16' | '1:1' | '4:5'; duration?: '5s' | '10s' | '15s' | '20s' | '30s' };
+  };
   gameTemplateSeed?: { id: number; game: GameCard };
 }) {
   const sends: { text: string; meta?: Record<string, unknown> }[] = [];
   const errors: string[] = [];
   const draftSeedId = nextDraftSeedId++;
+  const resolvedDraftSeed = options.draftSeed
+    ? { id: draftSeedId, ...options.draftSeed }
+    : options.promptText !== undefined
+      ? { id: draftSeedId, text: options.promptText }
+      : undefined;
+  const onError = vi.fn((msg: string) => { errors.push(msg); });
+  const onAttachmentsChange = vi.fn();
   act(() => {
     root!.render(
       <I18nProvider initialLocale="en">
-        <ConversationStream
+        <WithAttachments
           key={draftSeedId}
           active
           chat={options.chat ?? null}
-          requestedMode={options.requestedMode ?? 'game'}
+          requestedMode={options.requestedMode === undefined ? 'game' : options.requestedMode}
           requestedDesignModule={options.requestedDesignModule ?? null}
+          requestedModeExplicit={options.requestedModeExplicit}
+          onUpdateQueued={options.onUpdateQueued}
           loading={false}
           loadFailed={false}
           sending={false}
@@ -98,7 +127,7 @@ function renderForSubmit(options: {
           viewerOpen={false}
           counts={null}
           attachments={options.attachments ?? []}
-          {...(options.promptText !== undefined ? { draftSeed: { id: draftSeedId, text: options.promptText } } : {})}
+          {...(resolvedDraftSeed ? { draftSeed: resolvedDraftSeed } : {})}
           {...(options.gameTemplateSeed ? { gameTemplateSeed: options.gameTemplateSeed } : {})}
           agents={options.agents}
           selection={{ engine: options.engine, model: 'default', reasoning: 'default' }}
@@ -115,19 +144,19 @@ function renderForSubmit(options: {
           }}
           onStop={vi.fn()}
           onApprove={vi.fn()}
-          onAttachmentsChange={vi.fn()}
+          onAttachmentsChange={onAttachmentsChange}
           onOpenArtifactId={vi.fn()}
           onOpenFilePath={vi.fn()}
           onOpenWebUrl={vi.fn()}
           onCopyText={vi.fn()}
           onOpenAgentSettings={vi.fn()}
           onOpenMcp={vi.fn()}
-          onError={(msg: string) => { errors.push(msg); }}
+          onError={onError}
         />
       </I18nProvider>,
     );
   });
-  return { sends, errors };
+  return { sends, errors, onError, onAttachmentsChange };
 }
 
 async function clickSend() {
@@ -139,6 +168,297 @@ async function clickSend() {
   await flush();
   await flush();
 }
+
+it('replaces a Design template at the attachment limit without dropping any files', async () => {
+  const replacement = { kind: 'design-template', id: 'new', title: 'New design', scenario: 'prototype' } as const;
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ items: [replacement], counts: {} })));
+  const files = Array.from({ length: 29 }, (_, i) => ({ kind: 'file' as const, id: String(i), title: i + '.png' }));
+  const { onAttachmentsChange } = renderForSubmit({
+    requestedMode: 'design',
+    requestedDesignModule: 'prototype',
+    agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+    engine: 'codex',
+    onSendResult: true,
+    attachments: [{ ...replacement, id: 'old', title: 'Old design' }, ...files],
+  });
+  await flush();
+  const card = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card')]
+    .find(button => button.textContent?.includes('New design'))!;
+  await act(async () => card.click());
+  expect(onAttachmentsChange).toHaveBeenLastCalledWith([...files, replacement]);
+});
+
+const launchTemplateId = 'motion-46f34492-8ba1-4ba5-ac6e-4b4a13c80373';
+
+function renderHome(promptText?: string, onSendResult = true) {
+  return renderForSubmit({
+    requestedMode: null,
+    agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+    engine: 'codex',
+    onSendResult,
+    promptText,
+    attachments: [{ id: 'logo', kind: 'file', title: 'logo.png' }],
+  });
+}
+
+async function pickHomeCard(label: string) {
+  const cards = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-prompt-starter-card')];
+  const card = cards.find(item => item.textContent?.includes(label));
+  expect(card).toBeTruthy();
+  await act(async () => { card!.click(); });
+  await flush();
+  expect(container!.querySelector('.om-sa-home')).toBeTruthy();
+  expect(container!.querySelectorAll('.om-sa-prompt-starter-card')).toHaveLength(4);
+  expect(container!.querySelector('.om-sa-composer-top-bar, .om-sa-active-mode-pill')).toBeNull();
+}
+
+it('preserves manual text and files, clearing the home remix when another example is picked', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  const { sends } = renderHome('Keep my original draft.');
+  await flush();
+  const editor = container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+  const lines = () => [...editor.querySelectorAll('p')].map(p => p.textContent);
+  const tray = () => [...container!.querySelectorAll('.om-sa-composer-chips .om-sa-attachment-chip')].map(chip => chip.textContent);
+  const inlineTemplate = () => container!.querySelector('.om-sa-prompt-row > .om-sa-template-chip');
+  const row = container!.querySelector('.om-sa-prompt-starters')!;
+  expect(row.querySelector('.om-sa-prompt-starter-go, .om-sa-starter-guide-hand')).toBeNull();
+  for (const [label, part, icon] of [
+    ['Apex Drift 3D game', '3D drift racer', 'gamepad-line'],
+    ['Apex Drift 3D game', '3D drift racer', 'gamepad-line'],
+    ['Product launch film', 'Aesthetics', 'film-line'],
+    ['Interactive brand site', 'Velar', 'layout-line'],
+    ['Product detail page', 'Aura Pro', null],
+    ['Product detail page', 'Aura Pro', null],
+  ] as const) {
+    await pickHomeCard(label);
+    expect(lines()).toEqual(['Keep my original draft.', expect.stringContaining(part)]);
+    expect(document.activeElement === editor || editor.contains(document.activeElement)).toBe(true);
+    expect(row.querySelector('[aria-pressed], [data-active], .om-sa-prompt-starter-go')).toBeNull();
+    expect(tray()).toEqual(['logo.png']);
+    const chip = inlineTemplate();
+    if (icon) {
+      expect(chip?.textContent).toBe(label);
+      expect(chip?.querySelector('.om-sa-chip-main svg')?.getAttribute('data-remix-icon')).toBe(icon);
+      expect(chip?.querySelector('img')).toBeNull();
+      expect(chip?.querySelector('.om-sa-chip-remove')).toBeTruthy();
+    } else {
+      expect(chip).toBeNull();
+    }
+    expect(sends).toHaveLength(0);
+  }
+  await pickHomeCard('Apex Drift 3D game');
+  const random = [...container!.querySelectorAll<HTMLButtonElement>('.om-sa-inspire-btn')]
+    .find(item => item.textContent?.includes('Random inspiration'))!;
+  await act(async () => { random.click(); });
+  await flush();
+  expect(editor.textContent).not.toContain('3D drift racer');
+  expect(inlineTemplate()).toBeNull();
+  expect(tray()).toEqual(['logo.png']);
+  await clickSend();
+  expect(sends[0].text).toMatch(/^Keep my original draft\.\n\S/);
+  expect(sends[0].meta?.mode).toBeUndefined();
+  expect(sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ id: 'logo' })]);
+});
+
+it('keeps all 30 user attachments when a home prompt is picked', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  const { sends, onError } = renderForSubmit({
+    requestedMode: null,
+    agents: [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }],
+    engine: 'codex',
+    onSendResult: true,
+    attachments: Array.from({ length: 30 }, (_, i) => ({ id: String(i), kind: 'file', title: i + '.png' })),
+  });
+  await flush();
+  await pickHomeCard('Product launch film');
+  expect(container!.querySelectorAll('.om-sa-composer-chips .om-sa-attachment-chip')).toHaveLength(30);
+  await clickSend();
+  expect(onError).not.toHaveBeenCalled();
+  expect(sends[0].meta?.overrideAttachments).toHaveLength(30);
+  expect(sends[0].meta?.hiddenInstructions).toContain(launchTemplateId);
+});
+
+it.each([
+  { label: 'Product launch film', mode: 'motion', template: { kind: 'motion-template', id: launchTemplateId, title: 'Aesthetics' } },
+  { label: 'Interactive brand site', mode: 'design', template: { kind: 'design-template', id: 'velar-luxury-real-estate', title: 'Velar Luxury Real Estate', scenario: 'prototype' } },
+])('sends $label in the cloud and restores the removable chip on failure', async ({ label, mode, template }) => {
+  setCachedCloudDisklessMode(true);
+  const requests: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    requests.push(String(input));
+    return Response.json({ items: [] });
+  }));
+  try {
+    const { sends } = renderHome('Use my logo.', false);
+    await flush();
+    await pickHomeCard(label);
+    await pickHomeCard(label);
+    const chip = () => container!.querySelector('.om-sa-prompt-row > .om-sa-template-chip');
+    const editor = () => container!.querySelector('.om-sa-composer-editor')!.textContent;
+    const text = editor();
+    expect(chip()?.textContent).toBe(label);
+    expect(sends).toEqual([]);
+    await clickSend();
+    expect(sends[0].meta).toMatchObject({
+      mode,
+      interactionTrack: 'direct',
+      overrideAttachments: [{ id: 'logo' }, template],
+    });
+    expect(sends[0].meta?.hiddenInstructions).toContain(`templateId="${template.id}"`);
+    if (mode === 'design') expect(sends[0].meta?.hiddenInstructions).toContain('scenario="prototype"');
+    expect(sends[0].meta?.hiddenInstructions).not.toContain('15s');
+    expect(sends[0].meta?.initialArtifact).toBeUndefined();
+    expect(requests).not.toContain('/motion-api/projects');
+    expect(requests).not.toContain('/motion-api/design/projects');
+    expect(editor()).toBe(text);
+    expect(chip()?.textContent).toBe(label);
+    expect(container!.querySelectorAll('.om-sa-attachment-chip')).toHaveLength(2);
+    await act(async () => { chip()!.querySelector<HTMLButtonElement>('.om-sa-chip-remove')!.click(); });
+    expect(chip()).toBeNull();
+    expect(editor()).toBe(text);
+    await clickSend();
+    expect(sends[1].meta?.mode).toBeUndefined();
+    expect(sends[1].meta?.overrideAttachments).toEqual([expect.objectContaining({ id: 'logo' })]);
+    expect(sends[1].meta?.hiddenInstructions ?? '').not.toContain(template.id);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it.each([true, false])('copies the home racing template only on Send and restores it on failure (cloud=%s)', async cloud => {
+  const template = gameCatalog.bundledGames.find(game => game.id === 'apex-drift-3d')!;
+  const publicationId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
+  const requests: Record<string, unknown>[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if ((!init?.method || init.method === 'GET') && url.includes('/games/apex-drift-3d/card')) {
+      return Response.json({ ...template, templatePublicationId: publicationId });
+    }
+    if (init?.method === 'POST' && url.includes('/games/apex-drift-3d/remix')) {
+      requests.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      return Response.json({
+        game: { ...template, id: 'racing-copy', source: 'mine', remixOf: template.id, status: 'ready' },
+        agentInstruction: 'Edit racing-copy',
+      });
+    }
+    return Response.json({ games: [] });
+  }));
+  setCachedCloudDisklessMode(cloud);
+  try {
+    const { sends } = renderHome('Use a winter track.', false);
+    await flush();
+    await pickHomeCard('Apex Drift 3D game');
+    const chip = () => container!.querySelector('.om-sa-game-remix-chip');
+    const editor = () => container!.querySelector('.om-sa-composer-editor')?.textContent;
+    const text = editor();
+    expect(chip()?.textContent).toBe('Apex Drift 3D game');
+    expect(requests).toEqual([]);
+    expect(sends).toEqual([]);
+    await clickSend();
+    expect(requests).toEqual([expect.objectContaining({
+      genre: 'racing',
+      orientation: 'portrait',
+      ...(cloud ? { templatePublicationId: publicationId, requestId: expect.any(String) } : {}),
+    })]);
+    if (!cloud) expect(requests[0].templatePublicationId).toBeUndefined();
+    expect(sends[0].text).toMatch(/^Use a winter track\.\nBuild a portrait 3D drift racer/);
+    expect(sends[0].meta).toMatchObject({
+      mode: 'game',
+      initialArtifact: { kind: 'game-project', projectId: 'racing-copy' },
+      overrideAttachments: [{ id: 'logo' }, { kind: 'game-project', id: 'racing-copy' }],
+      contextTags: expect.arrayContaining([expect.objectContaining({
+        optionKey: 'gameTemplate', source: 'explicit', label: 'Apex Drift 3D game',
+      })]),
+    });
+    expect(sends[0].meta?.hiddenInstructions).toContain('Use a winter track.');
+    expect(editor()).toBe(text);
+    expect(chip()?.textContent).toBe('Apex Drift 3D game');
+    await act(async () => { chip()!.querySelector<HTMLButtonElement>('.om-sa-chip-remove')!.click(); });
+    expect(chip()).toBeNull();
+    expect(editor()).toBe(text);
+    await clickSend();
+    expect(requests).toHaveLength(1);
+    expect(sends[1].meta?.mode).toBeUndefined();
+    expect(sends[1].meta?.overrideAttachments).toEqual([expect.objectContaining({ id: 'logo' })]);
+  } finally {
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('keeps the edited racing draft and retries the cloud lookup before making a single pinned copy', async () => {
+  const template = gameCatalog.bundledGames.find(game => game.id === 'apex-drift-3d')!;
+  const publicationId = 'ebefbc63-f55e-4d9f-95b7-202570c11aef';
+  const firstSend = vi.spyOn(gameCatalogRuntime, 'firstSendRequestId');
+  const copies: Record<string, unknown>[] = [];
+  let lookups = 0;
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith('/cloud-api/games/apex-drift-3d/card')) {
+      if (++lookups === 1) return Response.json({ error: 'Card unavailable' }, { status: 503 });
+      return Response.json({ ...template, templatePublicationId: publicationId });
+    }
+    if (init?.method === 'POST' && url.endsWith('/cloud-api/games/apex-drift-3d/remix')) {
+      copies.push(JSON.parse(String(init.body)));
+      return Response.json({
+        game: { ...template, id: 'racing-copy', source: 'mine', status: 'ready' },
+        agentInstruction: 'Edit racing-copy',
+      });
+    }
+    return Response.json({ games: [] });
+  }));
+  setCachedCloudDisklessMode(true);
+  try {
+    const { sends, errors } = renderHome();
+    await flush();
+    await pickHomeCard('Apex Drift 3D game');
+    const editor = () => container!.querySelector<HTMLElement>('.om-sa-composer-editor')!;
+    const edit = ' Add a winter track.';
+    await act(async () => {
+      getNearestEditorFromDOMNode(editor())!.update(() => { $getRoot().selectEnd().insertText(edit); });
+    });
+    const draft = editor().textContent;
+    expect(draft).toContain(edit);
+
+    await clickSend();
+    expect(copies).toHaveLength(0);
+    expect(sends).toHaveLength(0);
+    expect(errors[0]).toContain('Card unavailable');
+    expect(editor().textContent).toBe(draft);
+    expect(container!.querySelector('.om-sa-game-remix-chip')?.textContent).toBe('Apex Drift 3D game');
+    const requestId = firstSend.mock.results[0].value;
+    expect(requestId).toMatch(/^og-first:/);
+
+    await clickSend();
+    expect(lookups).toBe(2);
+    expect(copies).toEqual([expect.objectContaining({ requestId, templatePublicationId: publicationId })]);
+    expect(sends).toHaveLength(1);
+    expect(sends[0].text).toContain(edit);
+    expect(sends[0].meta?.requestId).toBe(requestId);
+  } finally {
+    firstSend.mockRestore();
+    setCachedCloudDisklessMode(null);
+  }
+});
+
+it('keeps the product detail prompt editable after a failed Send without implicitly creating a project', async () => {
+  const fetchMock = vi.fn(async () => Response.json({ games: [] }));
+  vi.stubGlobal('fetch', fetchMock);
+  const { sends } = renderHome(undefined, false);
+  await flush();
+  await pickHomeCard('Product launch film');
+  await pickHomeCard('Product detail page');
+  const text = container!.querySelector('.om-sa-composer-editor')?.textContent;
+  expect(text).toBeTruthy();
+  expect(container!.querySelector('.om-sa-game-remix-chip')).toBeNull();
+  expect(sends).toEqual([]);
+  await clickSend();
+  expect(fetchMock).not.toHaveBeenCalledWith(expect.stringContaining('/remix'), expect.anything());
+  expect(sends[0].text).toBe(text);
+  expect(sends[0].meta?.mode).toBeUndefined();
+  expect(sends[0].meta?.overrideAttachments).toEqual([expect.objectContaining({ id: 'logo' })]);
+  expect(container!.querySelector('.om-sa-prompt-starter-card[data-active]')).toBeNull();
+  expect(container!.querySelector('.om-sa-composer-editor')?.textContent).toBe(text);
+});
 
 const externalCommunityTemplate: GameCard = {
   id: 'community-orb-dash',
@@ -219,6 +539,7 @@ it('stages the selected remix in an existing chat and sends its template with th
   await clickSend();
   expect(sends).toHaveLength(1);
   expect(sends[0].meta?.mode).toBe('game');
+  expect(sends[0].text).toBe('Make a game based on Orb Dash.');
   expect(sends[0].meta?.hiddenInstructions).toContain('Template: Orb Dash');
 });
 
@@ -248,7 +569,7 @@ it('skips external template gameApi.create and game_create_result when the selec
 
   expect(sends).toHaveLength(1);
   expect(sends[0].text).toContain('Orb Dash');
-  expect(fetchCalls.some(call => call.method === 'POST' && /\/cloud-api\/games\/?$/.test(call.url))).toBe(false);
+  expect(fetchCalls.some(call => call.method === 'POST' && /\/(cloud|motion)-api\/games\/?$/.test(call.url))).toBe(false);
   expect(trackedEvents.filter(e => e.event === 'game_create_result')).toHaveLength(0);
 });
 
@@ -477,6 +798,41 @@ it('does NOT pre-scaffold blank Design or Motion projects on Turn 1, and guards 
     expect(motionCreates).toHaveLength(1);
     expect(motionCreates[0].templateId).toBe('kinetic-launch');
     expect(motionReady.sends[0].meta?.initialArtifact).toMatchObject({ kind: 'motion-project', projectId: 'mproj-tpl-1' });
+
+    // The launch starter replaces the game binding and seeds a Motion project only on Send.
+    const motionHome = renderHome('Use my logo.\nKeep it blue.\n');
+    await flush();
+    await pickHomeCard('Apex Drift 3D game');
+    await pickHomeCard('Product launch film');
+    expect(motionHome.sends).toHaveLength(0);
+    expect(motionCreates).toHaveLength(1);
+    await clickSend();
+    expect(motionCreates).toHaveLength(2);
+    expect(motionCreates[1].templateId).toBe(launchTemplateId);
+    expect(motionHome.sends[0].text).toMatch(/^Use my logo\.\nKeep it blue\.\n.*Aesthetics/);
+    expect(motionHome.sends[0].meta).toMatchObject({
+      mode: 'motion',
+      initialArtifact: { kind: 'motion-project', projectId: 'mproj-tpl-1' },
+      overrideAttachments: [{ id: 'logo' }, { kind: 'motion-template', id: launchTemplateId }, { kind: 'motion-project' }],
+    });
+
+    const designHome = renderHome('Preserve the original layout.');
+    await flush();
+    await pickHomeCard('Product launch film');
+    await pickHomeCard('Interactive brand site');
+    expect(createDesignSpy).toHaveBeenCalledTimes(1);
+    await clickSend();
+    expect(motionCreates).toHaveLength(2);
+    expect(createDesignSpy).toHaveBeenCalledTimes(2);
+    expect(createDesignSpy).toHaveBeenLastCalledWith(expect.objectContaining({
+      scenario: 'prototype', templateId: 'velar-luxury-real-estate',
+    }));
+    expect(designHome.sends[0].text).toMatch(/^Preserve the original layout\.\nBuild an interactive brand site/);
+    expect(designHome.sends[0].meta).toMatchObject({
+      mode: 'design',
+      initialArtifact: { kind: 'design-project', projectId: 'dproj-tpl-1' },
+      overrideAttachments: [{ id: 'logo' }, { kind: 'design-template', id: 'velar-luxury-real-estate' }, { kind: 'design-project' }],
+    });
   } finally {
     createDesignSpy.mockRestore();
   }
@@ -739,4 +1095,280 @@ it('in the cloud, never pre-creates a game draft or template copy on explicit ad
   } finally {
     setCachedCloudDisklessMode(null);
   }
+});
+
+it('seeds motion composer aspect ratio and 5s duration from a Skill handoff and submits them in contextTags and hiddenInstructions (OPEND-6566)', async () => {
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const skillAttachment: SuperAgentResourceAttachment = {
+    id: 'openmotion-ad-script',
+    kind: 'skill',
+    title: 'Product ad script',
+  };
+  const refAttachment: SuperAgentResourceAttachment = {
+    id: 'asset-star',
+    assetId: 'asset-star',
+    versionId: 'ver-pinned-2',
+    kind: 'asset',
+    modality: 'image',
+    title: 'Blue Star · V2',
+  };
+  const { sends } = renderForSubmit({
+    agents,
+    engine: 'codex',
+    onSendResult: true,
+    requestedMode: null,
+    attachments: [skillAttachment, refAttachment],
+    draftSeed: {
+      text: 'Use the "Product ad script" skill to create a project.',
+      mode: 'motion',
+      motionOptions: { aspect: '9:16', duration: '5s' },
+      hiddenInstructions: 'Selected brief options: aspect="9:16", duration="5s".\nPinned reference asset: assetId="asset-star", versionId="ver-pinned-2".',
+    },
+  });
+
+  const motionTrigger = container?.querySelector<HTMLButtonElement>('.om-sa-mode-param-trigger');
+  expect(motionTrigger?.textContent).toContain('9:16');
+  expect(motionTrigger?.textContent).toContain('5s');
+
+  await clickSend();
+  expect(sends).toHaveLength(1);
+  const meta = sends[0].meta as {
+    contextTags?: Array<{ kind: string; label: string }>;
+    hiddenInstructions?: string;
+  };
+  const tagLabels = (meta.contextTags ?? []).map(tag => tag.label);
+  expect(tagLabels).toContain('9:16');
+  expect(tagLabels).toContain('5s');
+  expect(meta.hiddenInstructions).toContain('aspect="9:16"');
+  expect(meta.hiddenInstructions).toContain('duration="5s"');
+  expect(meta.hiddenInstructions).toContain('asset-star');
+  expect(meta.hiddenInstructions).toContain('ver-pinned-2');
+});
+
+function deferredResponse() {
+  let resolve!: (value: Response) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<Response>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function scaffoldedGame(gameId: string, title: string) {
+  return {
+    id: gameId,
+    title,
+    description: title,
+    genre: 'racing',
+    style: null,
+    setting: null,
+    multiplayer: false,
+    maxPlayers: 1,
+    orientation: 'landscape',
+    playableAd: false,
+    status: 'draft',
+    cover: null,
+    playUrl: `/api/games/${gameId}/play/index.html`,
+    plays: 0,
+    likes: 0,
+    dislikes: 0,
+    reaction: 0,
+    favorite: false,
+    source: 'mine',
+    remixOf: null,
+    controls: '',
+    createdAt: '2026-12-03T00:00:00.000Z',
+    updatedAt: '2026-12-03T00:00:00.000Z',
+  };
+}
+
+it('unlocks the new composer scope when it switches away from a pending game scaffold, and a late settlement cannot clear the newer scaffold (OPEND-6676)', async () => {
+  const firstCreate = deferredResponse();
+  const secondCreate = deferredResponse();
+  const createCalls: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    const method = (init?.method ?? 'GET').toUpperCase();
+    if (method === 'POST' && /\/cloud-api\/games\/?$/.test(url)) {
+      createCalls.push(url);
+      return createCalls.length === 1 ? firstCreate.promise : secondCreate.promise;
+    }
+    if (url.includes('/cloud-api/games')) {
+      return new Response(JSON.stringify({ games: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return new Response(JSON.stringify({}), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }));
+
+  const sends: { text: string; meta?: Record<string, unknown> }[] = [];
+  let switchScope!: () => void;
+
+  function Harness() {
+    const [scopeKey, setScopeKey] = useState(0);
+    const [draftSeed, setDraftSeed] = useState<{ id: number; text: string }>({ id: 1, text: 'Remix Orb Dash in neon space' });
+    const [gameTemplateSeed, setGameTemplateSeed] = useState<{ id: number; game: GameCard }>({ id: 10, game: externalCommunityTemplate });
+    switchScope = () => {
+      setScopeKey(key => key + 1);
+      setDraftSeed({ id: 2, text: 'Make a second neon remix' });
+      setGameTemplateSeed({ id: 11, game: externalCommunityTemplate });
+    };
+    return (
+      <I18nProvider initialLocale="en">
+        <ConversationStream
+          active
+          chat={null}
+          composerScopeKey={scopeKey}
+          requestedMode="game"
+          loading={false}
+          loadFailed={false}
+          sending={false}
+          sidebarOpen={false}
+          viewerOpen={false}
+          counts={null}
+          attachments={[]}
+          draftSeed={draftSeed}
+          gameTemplateSeed={gameTemplateSeed}
+          agents={[{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }]}
+          selection={{ engine: 'codex', model: 'default', reasoning: 'default' }}
+          permissionMode="auto"
+          onRetryLoad={vi.fn()}
+          onOpenSidebar={vi.fn()}
+          onToggleViewer={vi.fn()}
+          onRenameChat={vi.fn()}
+          onChangeSelection={vi.fn()}
+          onChangePermissionMode={vi.fn()}
+          onSend={async (text, meta) => {
+            sends.push({ text, meta: meta as Record<string, unknown> });
+            return true;
+          }}
+          onStop={vi.fn()}
+          onApprove={vi.fn()}
+          onAttachmentsChange={vi.fn()}
+          onOpenArtifactId={vi.fn()}
+          onOpenFilePath={vi.fn()}
+          onOpenWebUrl={vi.fn()}
+          onCopyText={vi.fn()}
+          onOpenAgentSettings={vi.fn()}
+          onOpenMcp={vi.fn()}
+          onError={vi.fn()}
+        />
+      </I18nProvider>
+    );
+  }
+
+  act(() => { root!.render(<Harness />); });
+  await flush();
+
+  const sendBtn = () => container!.querySelector<HTMLButtonElement>('.om-sa-send-btn')!;
+  expect(sendBtn().hasAttribute('data-sending')).toBe(false);
+
+  // First scope starts a scaffold (`copy`/`create`) that stays pending.
+  await clickSend();
+  expect(createCalls).toHaveLength(1);
+  expect(sendBtn().hasAttribute('data-sending')).toBe(true);
+
+  // Switching tasks while it is pending must release the locked sending state immediately.
+  await act(async () => { switchScope(); });
+  await flush();
+  expect(sendBtn().hasAttribute('data-sending')).toBe(false);
+  expect(sendBtn().disabled).toBe(false);
+
+  // The new scope starts its own scaffold, which is also pending.
+  await clickSend();
+  expect(createCalls).toHaveLength(2);
+  expect(sendBtn().hasAttribute('data-sending')).toBe(true);
+
+  // Settling the abandoned first scaffold must not unlock the newer scope's scaffold.
+  await act(async () => {
+    firstCreate.resolve(Response.json({
+      game: scaffoldedGame('stale-scaffold-001', 'Stale scaffold'),
+      agentInstruction: 'Build stale scaffold',
+    }, { status: 201 }));
+  });
+  await flush();
+  await flush();
+  expect(sendBtn().hasAttribute('data-sending')).toBe(true);
+  expect(sends).toHaveLength(0);
+
+  // Only the newer scaffold settles the send.
+  await act(async () => {
+    secondCreate.resolve(Response.json({
+      game: scaffoldedGame('fresh-scaffold-002', 'Fresh scaffold'),
+      agentInstruction: 'Build fresh scaffold',
+    }, { status: 201 }));
+  });
+  await flush();
+  await flush();
+  expect(sendBtn().hasAttribute('data-sending')).toBe(false);
+  expect(sends).toHaveLength(1);
+  expect(sends[0].text).toContain('Make a second neon remix');
+});
+
+it('distinguishes confirming the displayed duration from leaving it untouched when sending the same motion brief', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [] })));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const query = 'Make a 10-second opening animation.';
+  for (const confirmDuration of [false, true]) {
+    const { sends } = renderForSubmit({ agents, engine: 'codex', requestedMode: 'motion', promptText: query, onSendResult: true });
+    if (confirmDuration) {
+      act(() => container!.querySelector<HTMLButtonElement>('.om-sa-mode-param-trigger')!.click());
+      const duration = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill'))
+        .find(button => button.textContent === '15s');
+      expect(duration?.getAttribute('aria-pressed')).toBe('true');
+      act(() => duration!.click());
+    }
+    await clickSend();
+    expect(sends[0].text).toBe(query);
+    expect(sends[0].meta?.contextTags).toEqual(expect.arrayContaining([
+      expect.objectContaining({ optionKey: 'motionDuration', source: confirmDuration ? 'explicit' : 'default', label: '15s' }),
+      expect.objectContaining({ optionKey: 'motionFps', source: 'default', label: '30fps' }),
+    ]));
+  }
+});
+
+it('sends a chosen game genre independently of the query, default orientation and business model', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [] })));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const query = 'Make a kitten stacking puzzle.';
+  const { sends } = renderForSubmit({ agents, engine: 'codex', requestedMode: 'game', requestedModeExplicit: true, promptText: query, onSendResult: true });
+  act(() => container!.querySelector<HTMLButtonElement>('.om-sa-game-genre-card[data-genre="shooter"]')!.click());
+  await clickSend();
+  expect(sends[0].text).toBe(query);
+  expect(sends[0].meta?.contextTags).toEqual(expect.arrayContaining([
+    expect.objectContaining({ kind: 'mode', source: 'explicit' }),
+    expect.objectContaining({ optionKey: 'gameGenre', source: 'explicit' }),
+    expect.objectContaining({ optionKey: 'gameOrientation', source: 'default' }),
+    expect.objectContaining({ optionKey: 'gamePlayableAd', source: 'default' }),
+  ]));
+});
+
+it('retains original option sources and only replaces a manually edited field on a queued turn', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ games: [], items: [] })));
+  const agents: LocalAgent[] = [{ id: 'codex', label: 'Codex', icon: 'codex', installed: true, auth: 'signed-in', models: [] }];
+  const saved = [
+    { kind: 'mode' as const, label: 'Motion', source: 'explicit' as const, optionKey: 'mode' },
+    { kind: 'param' as const, label: '20s', source: 'explicit' as const, optionKey: 'motionDuration' },
+    { kind: 'param' as const, label: '9:16', source: 'default' as const, optionKey: 'motionAspect' },
+  ];
+  const update = vi.fn(async () => true);
+  renderForSubmit({
+    agents, engine: 'codex', onSendResult: true, requestedMode: null, onUpdateQueued: update,
+    chat: {
+      id: 'queue', title: 'Queued turn', engine: 'codex', permissionMode: 'auto', state: 'idle',
+      createdAt: 1, updatedAt: 1, artifacts: [], approvals: [], messages: [],
+      queuedMessages: [{ id: 'q', requestId: 'q', text: 'Animate this.', mode: 'motion', createdAt: 1, updatedAt: 1, contextTags: saved }],
+    },
+  });
+  const edit = () => act(() => container!.querySelector<HTMLButtonElement>('.om-sa-queue-row [aria-label="Edit"]')!.click());
+  edit();
+  await clickSend();
+  expect(update).toHaveBeenLastCalledWith('q', expect.objectContaining({ contextTags: saved }));
+  edit();
+  act(() => container!.querySelector<HTMLButtonElement>('.om-sa-mode-param-trigger')!.click());
+  const duration = Array.from(document.querySelectorAll<HTMLButtonElement>('.om-sa-popover-pill')).find(button => button.textContent === '30s');
+  act(() => duration!.click());
+  await clickSend();
+  expect(update).toHaveBeenLastCalledWith('q', expect.objectContaining({ contextTags: [
+    saved[0], saved[2], expect.objectContaining({ optionKey: 'motionDuration', source: 'explicit', label: '30s' }),
+  ] }));
 });

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { buildLoginUrl } from './accountLogin';
+import { buildLoginUrl, isSignupGrantLanding } from './accountLogin';
 import { optOutOfOdSilentSignIn, resetOdSilentSignInAfterSignIn } from './odSilentSignIn';
 
 const environment = vi.hoisted(() => ({ desktop: false }));
@@ -57,4 +57,42 @@ it('does not change the separate desktop login flow', () => {
   optOutOfOdSilentSignIn();
   const login = new URL(buildLoginUrl('/', { deviceId: 'device' }), window.location.origin);
   expect(login.searchParams.has('prompt')).toBe(false);
+});
+
+it.each([
+  ['/agent', true],
+  ['/agent/?utm_source=launch', true],
+  ['/explore', true],
+  ['/agent/chat-id', false],
+  ['/agent?mode=motion', false],
+  ['/create/text-to-image', false],
+  ['/explore/community', false],
+] as const)('shows the signup offer only on landing pages (%s)', (path, expected) => {
+  expect(isSignupGrantLanding(new URL(path, 'https://studio.example.test'))).toBe(expected);
+});
+
+it('pairs known login hooks before navigation and drops unpaired or suppressed attribution', () => {
+  const login = (hookId?: string, entryId?: string) =>
+    new URL(buildLoginUrl('/', { hookId, entryId }), window.location.origin).searchParams;
+  for (const [source, hook] of [
+    ['header_signin', 'header_signin'], ['bf_banner', 'campaign_cta'], ['template_use', 'onboarding_signin'],
+    ['explore_grant_float_card', 'onboarding_signin'], ['studio_generate', 'onboarding_signin'],
+    ['settings_signin', 'settings_signin'], ['mcp_oauth', 'cli_login'],
+  ] as const) {
+    const params = login(source);
+    expect(params.get('hook_id')).toBe(hook);
+    expect(params.get('entry_id')).toMatch(/^[a-f0-9-]{36}$/);
+    expect(login(source, 'clicked').get('entry_id')).toBe('clicked');
+  }
+  for (const params of [login(), login('unknown', 'orphan'), login('constructor', 'orphan')]) {
+    expect(params.has('hook_id')).toBe(false);
+    expect(params.has('entry_id')).toBe(false);
+  }
+  vi.stubGlobal('navigator', { globalPrivacyControl: true });
+  try {
+    const suppressed = login('settings_signin', 'clicked');
+    for (const key of ['hook_id', 'entry_id', 'device_id']) expect(suppressed.has(key)).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

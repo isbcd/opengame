@@ -300,7 +300,9 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
       'openmotion_media_use', 'openmotion_assets_use', projects, create, files, write, present,
     ]);
     assert.equal(listed.find((tool: { name: string }) => tool.name === 'openmotion_media_use')?.annotations.readOnlyHint, true);
-    assert.equal(listed.find((tool: { name: string }) => tool.name === 'openmotion_assets_use')?.annotations.destructiveHint, true);
+    const assetsTool = listed.find((tool: { name: string }) => tool.name === 'openmotion_assets_use');
+    assert.equal(assetsTool?.annotations.destructiveHint, true);
+    assert.match(assetsTool.description, /job\.errorCode.*error\.stopBatch=true.*insufficient_balance/);
     for (const name of [write, present]) {
       assert.equal(listed.find((tool: { name: string }) => tool.name === name)?.annotations.destructiveHint, true);
     }
@@ -366,9 +368,16 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
       }
     }
     const pilot: AuthContext = { ...auth, authMethod: 'pilot_turn', pilotTurn: { chatId: 'chat', turnId: 'turn' } };
-    const pilotNames = (await rpc('tools/list', {}, pilot)).tools.map((tool: { name: string }) => tool.name);
+    const pilotTools = (await rpc('tools/list', {}, pilot)).tools as Array<{ name: string; inputSchema: { properties?: Record<string, { enum?: string[] }> } }>;
+    const pilotNames = pilotTools.map(tool => tool.name);
     assert.ok(pilotNames.includes('opendesign_verify'));
-    assert.ok(!pilotNames.includes(present));
+    assert.ok(pilotNames.includes(present));
+    assert.deepEqual(
+      pilotTools.find(tool => tool.name === present)?.inputSchema.properties?.target?.enum,
+      ['artifact', 'workspace_surface'],
+    );
+    assert.ok(!pilotNames.includes('openmotion_media_use'));
+    assert.ok(!pilotNames.includes('opendesign_capability_run'));
     for (const [name, args] of [[projects, list], [create, createArgs], [files, read], [write, edit], [present, publish]] as const) {
       assert.equal((await invoke(name, args, pilot)).isError, true);
     }
@@ -884,20 +893,6 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
           },
         },
       },
-      {
-        name: 'openmotion_assets_use',
-        arguments: {
-          action: 'scenario',
-          scenario: { command: 'catalog' },
-        },
-      },
-      {
-        name: 'openmotion_assets',
-        arguments: {
-          action: 'scenario',
-          scenario: { command: 'list' },
-        },
-      },
     ];
 
     for (const [idx, call] of p2Calls.entries()) {
@@ -915,6 +910,25 @@ describe('Streamable HTTP /mcp Multi-Replica Sessions, 23 Tools, Security & 10 M
       assert.equal(body.result.structuredContent.error.status, 501);
       assert.equal(body.result.structuredContent.error.applied, false);
     }
+
+    // Scenario workflows (`openmotion_assets_use` action=scenario) are no longer deferred P2;
+    // on a minimal dispatcher without `ports.assets`, it reaches the asset port check (SERVICE_UNAVAILABLE).
+    const scenarioRes = await rpcPost(
+      app,
+      {
+        jsonrpc: '2.0',
+        id: 199,
+        method: 'tools/call',
+        params: { name: 'openmotion_assets_use', arguments: { action: 'scenario', scenario: { command: 'catalog' } } },
+      },
+      { Authorization: `Bearer ${pat.token}` },
+    );
+    assert.equal(scenarioRes.status, 200);
+    const scenarioBody = (await scenarioRes.json()) as {
+      result: { isError: boolean; structuredContent: { error: { code: string; status: number } } };
+    };
+    assert.equal(scenarioBody.result.isError, true);
+    assert.equal(scenarioBody.result.structuredContent.error.code, 'SERVICE_UNAVAILABLE');
 
     // Read-only openmotion_design_catalog works in P1!
     const catalogRes = await rpcPost(
@@ -1280,3 +1294,24 @@ describe('3-Way Cloud openmotion_import_assets & Streamable HTTP Config Contract
 
 // Keep McpStreamableHttpHandler directly exercised to ensure clean export surface.
 void McpStreamableHttpHandler;
+
+it('reports the scoped NB3 Lite signup gift in MCP inspect without exposing the gift balance', async () => {
+  const { buildOpenDesignPreviewModels } = await import('../../shared/opendesign-preview-catalog.ts');
+  const gateway = new MockModelGateway();
+  const lite = { ...buildOpenDesignPreviewModels().find(model => model.modelId === 'nano-banana-3-lite')!, source: 'live' as const };
+  gateway.listMediaModels = async () => [lite];
+  gateway.getBillingSummary = async () => ({
+    plan: 'free', mediaEntitlement: 'not-included', balanceUsd: '4.25', hasBalance: true,
+    signupGrant: { status: 'active', remainingUsd: '0.0937', expiresAt: new Date(Date.now() + 3600_000).toISOString(), allowedModels: [lite.modelId] },
+  });
+  const dispatcher = new McpToolDispatcher(makeMcpConfig(), { gateway });
+  const auth: AuthContext = { userId: randomUUID(), workspaceId: randomUUID(), role: 'owner', scopes: [...PAT_SCOPES], authMode: 'oidc', authMethod: 'pat' };
+  const response = await dispatcher.dispatch('openmotion_media_use', { action: 'inspect' }, { auth, supportsMcpAppsUi: false });
+  const status = response.structuredContent as unknown as import('../../shared/gateway.ts').GatewayStatus;
+  assert.equal(status.providers[0]?.mediaEntitlement, 'not-included');
+  assert.equal(status.providers[0]?.signupGrantState, 'active');
+  assert.equal(status.providers[0]?.signupGrantCoversLite, true);
+  assert.deepEqual(status.providers[0]?.entitledModelIds, [lite.id]);
+  assert.ok(!JSON.stringify(response).includes('0.0937'));
+  assert.ok(!JSON.stringify(response).includes('4.25'));
+});

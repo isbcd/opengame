@@ -1,8 +1,12 @@
+import type { PublicBase } from '../../shared/public-base.ts';
 import type { Context } from 'hono';
 import {
+  ROLE_RANK,
+  assertWorkspaceWritable,
   hasMinRole,
   requireProgrammaticEdit,
   hasScope,
+  isWriteScope,
   type AuthContext,
   type PatScope,
   type WorkspaceRole,
@@ -18,6 +22,8 @@ import type {
 import type { CloudTrackingHandle } from '../cloud-tracking.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { Database } from '../db/client.ts';
+import type { ActiveProjectAgentTurn } from '../services/agent-turns.ts';
+import { assertNoActiveMotionAgentTurn } from './agent-turn-lock.ts';
 import type { AssetNamesService } from '../services/asset-names-service.ts';
 import type { EventBusPort, HotTextCachePort, ProjectFilesService } from '../services/project-files-service.ts';
 import type { VersionHistoryService } from '../services/version-history-service.ts';
@@ -49,7 +55,9 @@ export interface StudioQueuesPort {
 
 export interface StudioVariables {
   auth: AuthContext;
+  previewStudioOrigin?: string;
   previewAssetBase?: string;
+  mergedSiteBase?: PublicBase;
 }
 
 export interface DisklessStudioDeps {
@@ -63,6 +71,7 @@ export interface DisklessStudioDeps {
   readonly history: VersionHistoryService;
   readonly assetNames: AssetNamesService;
   readonly workRounds?: WorkRoundsService;
+  readonly resolveActiveAgentTurn?: (auth: AuthContext, projectId: string) => Promise<ActiveProjectAgentTurn | null>;
   readonly cloudTracking?: CloudTrackingHandle;
   readonly workUsableMilestones?: WorkUsableMilestoneService;
   readonly fontCatalog?: ContainerFontCatalog;
@@ -98,6 +107,12 @@ export function assertAuthAccess(
   auth: AuthContext,
   requirements: { scope: PatScope; minRole?: WorkspaceRole },
 ): void {
+  const requiresWrite =
+    isWriteScope(requirements.scope) ||
+    (requirements.minRole !== undefined && ROLE_RANK[requirements.minRole] >= ROLE_RANK.editor);
+  if (requiresWrite) {
+    assertWorkspaceWritable(auth);
+  }
   if (requirements.minRole && !hasMinRole(auth, requirements.minRole)) {
     throw new CloudError(
       'FORBIDDEN',
@@ -118,10 +133,26 @@ export function assertAuthAccess(
   }
 }
 
+/**
+ * Reject browser Studio writes while Super Agent holds an active turn on the project.
+ * The lookup fails closed: an unverifiable lock state returns a retryable 503 instead of
+ * silently allowing an overwrite during a database timeout or migration mismatch.
+ */
+export async function assertNoActiveAgentTurn(
+  deps: DisklessStudioDeps,
+  auth: AuthContext,
+  projectId: string,
+): Promise<void> {
+  if (auth.authMethod === 'pilot_turn' || !deps.resolveActiveAgentTurn) return;
+  await assertNoActiveMotionAgentTurn((targetProjectId) => deps.resolveActiveAgentTurn!(auth, targetProjectId), projectId);
+}
+
 /** Legacy semantic HTTP routes remain available to authenticated API integrations. */
 export async function getSemanticEditAuth(c: Context<{ Variables: StudioVariables }>, deps: DisklessStudioDeps) {
   const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
   requireProgrammaticEdit(auth);
+  const projectId = c.req.param('id');
+  if (projectId) await assertNoActiveAgentTurn(deps, auth, projectId);
   return auth;
 }
 

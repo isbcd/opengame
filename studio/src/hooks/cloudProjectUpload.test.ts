@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { setPrivateSwrIdentity } from "../motion/swrCache";
+import { apiUrl } from "../../../shared/api-paths";
 import { MAX_ASSET_BYTES } from "../../../shared/asset-limits";
 import {
   buildProjectUploadTargetPath,
@@ -150,6 +152,55 @@ describe("cloudProjectUpload", () => {
     expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/upload?"))).toBe(false);
   });
 
+  it("ODSM-038 interrupts a partial PUT and confirms only the manual re-upload of qa38.png", async () => {
+    const file = new File(["pngbytes"], "qa38.png", { type: "image/png" });
+    const targetPath = "assets/qa38.png";
+    const transfers: Transfer[] = [];
+    class Transfer {
+      upload = { onprogress: (_event: Partial<ProgressEvent>) => {} };
+      onload = () => {};
+      onerror = () => {};
+      status = 200;
+      url = "";
+      open(_method: string, url: string) { this.url = url; }
+      setRequestHeader() {}
+      getResponseHeader() { return null; }
+      send(body: File) {
+        expect(body).toBe(file);
+        transfers.push(this);
+        this.upload.onprogress({ lengthComputable: true, loaded: file.size / 2, total: file.size });
+      }
+    }
+    vi.stubGlobal("XMLHttpRequest", Transfer);
+    let tickets = 0;
+    const confirms: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.endsWith("/uploads/tickets")) {
+        const uploadId = "up-" + ++tickets;
+        return Response.json({ uploadId, uploadUrl: "https://storage.test/" + uploadId, method: "PUT" });
+      }
+      confirms.push(url);
+      return Response.json({ state: "committed", result: { projectPath: targetPath } });
+    });
+    const progress = vi.fn();
+    const upload = () => uploadCloudProjectFile({ projectId: "proj-38", file, targetPath, onProgress: progress });
+    const first = upload();
+    await vi.waitFor(() => expect(transfers).toHaveLength(1));
+    expect(progress).toHaveBeenLastCalledWith({ phase: "uploading", progress: 50 });
+    transfers[0].onerror();
+    await expect(first).resolves.toMatchObject({ status: "failed" });
+    expect(confirms).toEqual([]);
+    expect(tickets).toBe(1);
+
+    const retry = upload();
+    await vi.waitFor(() => expect(transfers).toHaveLength(2));
+    expect(transfers.map(t => t.url)).toEqual(["https://storage.test/up-1", "https://storage.test/up-2"]);
+    expect(confirms).toEqual([]);
+    transfers[1].onload();
+    await expect(retry).resolves.toMatchObject({ status: "imported", path: targetPath });
+    expect(confirms).toEqual([apiUrl("assets/uploads/up-2/confirm")]);
+  });
+
   it("short-circuits with 0 bytes uploaded when same-workspace CAS instant commit hits", async () => {
     const progressUpdates: Array<{ phase: string; progress: number }> = [];
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
@@ -194,7 +245,7 @@ describe("cloudProjectUpload", () => {
 
     // Seed an active interrupted multipart session where part 1 was already uploaded to S3!
     window.localStorage.setItem(
-      `om:multipart:v1:proj-1:huge-clip.mp4:${largeFile.size}:1700000000000`,
+      `om:multipart:v1:proj-1:assets/huge-clip.mp4:huge-clip.mp4:${largeFile.size}:1700000000000`,
       JSON.stringify({
         uploadId: "up-mp-resume",
         targetPath: "assets/huge-clip.mp4",
@@ -263,8 +314,79 @@ describe("cloudProjectUpload", () => {
     expect(result.resumed).toBe(true);
     expect(uploadedPartNumbers.sort()).toEqual([2, 3]);
     expect(
-      window.localStorage.getItem(`om:multipart:v1:proj-1:huge-clip.mp4:${largeFile.size}:1700000000000`),
+      window.localStorage.getItem(`om:multipart:v1:proj-1:assets/huge-clip.mp4:huge-clip.mp4:${largeFile.size}:1700000000000`),
     ).toBeNull();
+  });
+
+  it("isolates multipart resume storage keys across different target directories (OPEND-6676)", async () => {
+    window.localStorage.clear();
+    const payload = new Uint8Array(1024 * 3);
+    payload.fill(0x33);
+    const largeFile = new File([payload], "clip.mp4", { type: "video/mp4", lastModified: 1700000000000 });
+
+    window.localStorage.setItem(
+      `om:multipart:v1:proj-1:assets/dir-a/clip.mp4:clip.mp4:${largeFile.size}:1700000000000`,
+      JSON.stringify({
+        uploadId: "up-dir-a",
+        targetPath: "assets/dir-a/clip.mp4",
+        partSize: 1024,
+        totalParts: 3,
+        expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      }),
+    );
+
+    const requestedUrls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        requestedUrls.push(url);
+        if (url === "/motion-api/assets/uploads/tickets") {
+          return Response.json(
+            {
+              instantCommitted: true,
+              projectPath: "assets/dir-b/clip.mp4",
+              sha256: "d".repeat(64),
+            },
+            { status: 201 },
+          );
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+
+    const result = await uploadCloudProjectFile({
+      projectId: "proj-1",
+      file: largeFile,
+      targetPath: "assets/dir-b/clip.mp4",
+      multipartThresholdBytes: 2048,
+    });
+
+    expect(result.status).toBe("imported");
+    expect(result.path).toBe("assets/dir-b/clip.mp4");
+    expect(requestedUrls).toEqual(["/motion-api/assets/uploads/tickets"]);
+    expect(
+      window.localStorage.getItem(`om:multipart:v1:proj-1:assets/dir-a/clip.mp4:clip.mp4:${largeFile.size}:1700000000000`),
+    ).not.toBeNull();
+  });
+
+  it("does not recreate a multipart resume entry from a ticket issued before an account switch", async () => {
+    setPrivateSwrIdentity({ userId: "first", workspaceId: "first-workspace" });
+    const file = new File([new Uint8Array(4096)], "private.mp4", { type: "video/mp4" });
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+        if (url === "/motion-api/assets/uploads/tickets") {
+          setPrivateSwrIdentity({ userId: "second", workspaceId: "second-workspace" });
+          return Response.json({ uploadId: "old-upload", mode: "multipart", partSize: 2048, totalParts: 2 }, { status: 201 });
+        }
+        return Response.json({ error: "Not found" }, { status: 404 });
+      }));
+      await uploadCloudProjectFile({ projectId: "old-project", targetPath: "assets/private.mp4", file, multipartThresholdBytes: 2048 });
+      expect(setItem.mock.calls.some(([key]) => key.startsWith("om:multipart:v1:old-project:"))).toBe(false);
+    } finally {
+      setItem.mockRestore();
+      setPrivateSwrIdentity(null);
+    }
   });
 
   it("recovers via idempotent /confirm polling if media-job SSE disconnects", async () => {

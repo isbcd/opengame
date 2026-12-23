@@ -434,17 +434,17 @@ test('buildDesktopMenuTemplate wires Check Updates, Export Logs, Report Issue, a
     assert.ok(findLabel('Check for Updates'), `Missing updates menu on ${platform}`);
     assert.ok(findLabel('Export Diagnostic Logs'), `Missing export logs menu on ${platform}`);
     assert.ok(findLabel('Report an Issue'), `Missing report issue menu on ${platform}`);
-    assert.equal(findLabel('Feishu'), undefined, `Unexpected Feishu community menu on ${platform}`);
+    assert.ok(findLabel('Feishu'), `Missing Feishu community menu on ${platform}`);
     assert.ok(findLabel('Discord'), `Missing Discord community menu on ${platform}`);
 
     findLabel('Check for Updates')?.click?.({}, undefined, {});
     findLabel('Export Diagnostic Logs')?.click?.({}, undefined, {});
-    findLabel('Discord')?.click?.({}, undefined, {});
+    findLabel('Feishu')?.click?.({}, undefined, {});
     findLabel('Report an Issue')?.click?.({}, undefined, {});
     findLabel('Documentation')?.click?.({}, undefined, {});
     findLabel("What's New")?.click?.({}, undefined, {});
 
-    assert.deepEqual(actions, ['check-updates', 'export-logs', 'join-community-discord']);
+    assert.deepEqual(actions, ['check-updates', 'export-logs', 'join-community-feishu']);
     assert.deepEqual(urls, [REPORT_ISSUE_URL, DOCS_URL, RELEASES_URL]);
   }
 
@@ -768,7 +768,9 @@ function resolveLocalModule(repoRoot, fromRelPath, specifier) {
 }
 
 function collectTransitiveLocalImports(repoRoot, entrypoints) {
-  const importRe = /(?:import|export)\s+(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]|import\(\s*['"](\.[^'"]+)['"]\s*\)/g;
+  // Type stripping erases declaration-level `import type` / `export type`, so those need not be staged.
+  // Inline `import { type A } from` still loads its module and is followed.
+  const importRe = /(?:import|export)\s+(?!type[\s{])(?:[^'"]*?\s+from\s+)?['"](\.[^'"]+)['"]|import\(\s*['"](\.[^'"]+)['"]\s*\)/g;
   const visited = new Set();
   const queue = [...entrypoints];
   while (queue.length > 0) {

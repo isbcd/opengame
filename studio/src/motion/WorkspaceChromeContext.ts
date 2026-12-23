@@ -6,12 +6,15 @@ import type { GalleryTemplate } from '../../../shared/catalog';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import type { ProviderSetupEntry } from '../../../shared/workspace-url';
 import type { McpEntry } from './pageTracking';
+import type { EntitlementHookId } from '../../../shared/entitlement-hooks';
 
 export type GuestSignInIntent = {
-  action: 'use_template' | 'create_project' | 'create_game' | 'open_editor';
+  action: 'use_template' | 'create_project' | 'create_brief' | 'create_game' | 'open_editor';
   templateId?: string;
   instruction?: string;
   idempotencyKey?: string;
+  /** The button that started sign-in. Without one, templates report `template_use`, creation `studio_generate`. */
+  hookId?: EntitlementHookId;
 };
 
 export type WorkspaceSurfaceKey =
@@ -44,6 +47,8 @@ export type WorkspaceChrome = {
   openSubscriptionSettings?: () => void;
   openHome: () => void;
   openAssets: () => void;
+  /** Opens one asset (and optionally one version) in Assets. */
+  openAsset?: (assetId: string, assetVersion: string | null) => void;
   openInSuperAgent?: (payload: SuperAgentHandoffPayload) => void;
   /** Opens one existing Super Agent conversation. */
   openSuperAgentChat?: (chatId: string) => void;
@@ -56,6 +61,7 @@ export type WorkspaceChrome = {
   navigationCollapsed: boolean;
   projectNavigation?: ReactNode;
   settingsOpen?: boolean;
+  setSidebarTriggerHost?: (element: HTMLSpanElement | null) => void;
   setSourceUpdateAnchor?: (element: HTMLElement | null) => void;
   registerEditor: (guard: EditorGuard | null) => void;
   beforeViewChange: () => Promise<void>;

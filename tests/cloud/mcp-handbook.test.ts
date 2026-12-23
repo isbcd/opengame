@@ -6,7 +6,10 @@ import { clipMoveExample, projectEditExample } from '../../shared/clip-move-guid
 import { validateInput } from '../../shared/phase1-tools.ts';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { agentGuide, buildCloudIntegrationInfo } from '../../shared/integration.ts';
+import { providerSettingsPreview } from '../../shared/workspace-url.ts';
+import { assetLibraryTool } from '../../shared/cloud-asset-tools.ts';
 import { externalGameTools } from '../../shared/external-game-mcp.ts';
+import { renderCloudInstallGuide } from '../../src/services/cloud-onboarding.ts';
 import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import { cloudMcpCapabilities, cloudMcpClientComparison, cloudMcpFaq } from '../../studio/src/motion/mcpCloudGuide.ts';
 import { NON_ENGLISH_LOCALES } from '../../studio/src/i18n/manifest.ts';
@@ -54,6 +57,24 @@ test('hosted OpenGame handbook matches discovery and demonstrates a guarded save
   const locales = JSON.parse(readFileSync(new URL('../../studio/src/i18n/mcp-migration-ui.json', import.meta.url), 'utf8'));
   for (const locale of NON_ENGLISH_LOCALES) {
     for (const tool of externalGameTools) assert.ok(locales[locale][tool.description]?.trim(), `${locale}: ${tool.name}`);
+  }
+});
+
+test('hosted media clients see the same batch stop rules during installation and discovery', async () => {
+  const publicOrigin = 'https://game.example.test';
+  const install = await renderCloudInstallGuide({ product: 'opengame', publicOrigin, runtimeRoot: '.' });
+  const discovery = buildCloudIntegrationInfo({ product: 'opengame', publicOrigin, version: '1', authMode: 'oidc', tools: [] });
+  const assets = discovery.tools.find(tool => tool.name === 'openmotion_assets_use')!;
+  for (const guide of [install, assets.description, agentGuide(discovery, 'claude')]) {
+    assert.match(guide, /stable requestId/);
+    assert.match(guide, /(?:action=)?status (?:with|using) the original jobId/);
+    assert.match(guide, /job\.state and job\.errorCode/);
+    assert.match(guide, /error\.stopBatch=true or insufficient_balance/);
+    assert.match(guide, /Do not retry automatically/);
+    assert.match(guide, /check available credits/);
+    assert.match(guide, /Only after the user confirms.*new requestId/);
+    assert.match(guide, /Reusing the original requestId returns the failed job/);
+    assert.doesNotMatch(guide, /Do not retry with a new requestId/);
   }
 });
 
@@ -137,7 +158,7 @@ test('Streamable HTTP client comparison and final-video recovery are localized a
   }
 });
 
-test('media example uses unified OpenDesign Model Gateway and preserves setup continuation across languages', () => {
+test('media example uses OpenDesign Cloud models and preserves setup continuation across languages', () => {
   const media = cloudMcpCapabilities.find(capability => capability.id === 'media')!;
   const assets = cloudMcpCapabilities.find(capability => capability.id === 'assets')!;
   const translations = loadMcpUiTranslations();
@@ -145,7 +166,8 @@ test('media example uses unified OpenDesign Model Gateway and preserves setup co
   assert.match(media.prompt, /Plus or above/);
   assert.match(media.prompt, /mediaEntitlement/);
   assert.match(media.prompt, /OpenDesign Cloud/);
-  assert.match(media.prompt, /OpenDesign Model Gateway/);
+  assert.match(media.prompt, /Model settings/);
+  assert.doesNotMatch(media.prompt, /Model Gateway|Model gateway/i);
   assert.doesNotMatch(media.prompt, /BYOK API key/);
   assert.match(media.prompt, /target=providers/);
   assert.match(media.prompt, /inspect again/);
@@ -154,5 +176,36 @@ test('media example uses unified OpenDesign Model Gateway and preserves setup co
   for (const [locale, values] of Object.entries(translations) as [string, Record<string, string>][]) {
     assert.ok(values[media.prompt]?.trim(), locale);
     assert.ok(values[assets.description]?.trim(), locale);
+    assert.ok(values[media.title]?.trim(), `${locale}: missing title "${media.title}"`);
   }
+  const staleGatewayPhrasing = /model\s*gateway|模型网关|モデルゲートウェイ|모델\s*게이트웨이|modell-gateway|passerelle de modèles|passerelle opendesign|шлюз(?:у)? моделей|pasarela (?:de modelos|opendesign|unificada)|gateway (?:de modelos|modelli|opendesign|unificado)|model ağ geçidi/i;
+  const cloudCopyKeys = [
+    ...cloudMcpCapabilities.flatMap(cap => [cap.title, cap.description, cap.prompt]),
+    ...cloudMcpFaq.flatMap(([q, a]) => [q, a]),
+    'Choose a task and copy its example into your connected Agent. Projects and assets stay in your cloud workspace; media generation uses OpenDesign Cloud models.',
+    'Media generation uses OpenDesign Cloud models and depends on workspace plan entitlement and available balance. Local development supports MODEL_GATEWAY_MODE=mock without external billing.',
+    'Cloud media generation sends only the requested prompt and pinned reference assets to OpenDesign Cloud. Revoke any Personal Access Token anytime under Account settings.',
+  ];
+  for (const [locale, values] of Object.entries(translations) as [string, Record<string, string>][]) {
+    for (const key of cloudCopyKeys) {
+      const translated = values[key];
+      if (!translated) continue;
+      const withoutEnvFlag = translated.replace(/MODEL_GATEWAY_MODE=mock/g, '');
+      assert.doesNotMatch(withoutEnvFlag, staleGatewayPhrasing, `${locale}: stale gateway phrasing in "${key.slice(0, 60)}"`);
+    }
+  }
+  const cloudGuide = agentGuide(buildCloudIntegrationInfo({
+    publicOrigin: 'https://motion.example.com',
+    version: '1.0.0',
+    workspaceId: 'ws-1',
+    authMode: 'oidc',
+    tools: [{ name: 'openmotion_get_project', description: 'Read a workspace project.' }],
+  }), 'codex');
+  assert.doesNotMatch(cloudGuide, staleGatewayPhrasing);
+  const gatedPreview = providerSettingsPreview('https://motion.example.com', {
+    entry: 'agent_media_handbook',
+    modelProvidersEnabled: false,
+  });
+  assert.doesNotMatch(gatedPreview.previewHandoff.instructions, staleGatewayPhrasing);
+  assert.doesNotMatch(assetLibraryTool.description, staleGatewayPhrasing);
 });

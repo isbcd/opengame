@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile, utimes } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -179,11 +179,22 @@ function createFakeRenderDb(snapshotFiles: unknown[], onUpdate?: (values: Record
       const chain: Record<string, unknown> = {
         from: () => chain,
         where: () => chain,
+        limit: () => chain,
         then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) =>
           Promise.resolve(snapshotFiles).then(ok, err),
       };
       return chain;
     },
+    insert: () => ({
+      values: () => {
+        const chain: Record<string, unknown> = {
+          onConflictDoNothing: () => chain,
+          returning: () => chain,
+          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => Promise.resolve([]).then(ok, err),
+        };
+        return chain;
+      },
+    }),
     update: (table: unknown) => ({
       set(values: Record<string, unknown>) {
         const run = () => {
@@ -424,9 +435,18 @@ describe('worker-render Security Boundary: buildRenderSubprocessEnv & Isolated S
       // Stale om-filmstrip-* directories left by OOM kills are swept on worker startup.
       const staleFilmstripDir = path.join(tmpBase, 'om-filmstrip-stale-oom');
       await mkdir(staleFilmstripDir, { recursive: true });
+      // So are the game copies and browser profiles of trailer recordings (OPEND-6533).
+      // Those names are shared with the api and the desktop, so only ones an hour old go.
+      const staleTrailerDirs = ['opengame-revision-stale', 'openmotion-game-chrome-stale', 'openmotion-trailer-frames-Abc123', 'trailer-cover-Abc123', 'om-worker-render-stale'].map(name => path.join(tmpBase, name));
+      const activeTrailerDir = path.join(tmpBase, 'opengame-revision-active');
+      const hourAgo = new Date(Date.now() - 61 * 60_000);
+      for (const dir of staleTrailerDirs) { await mkdir(dir, { recursive: true }); await utimes(dir, hourAgo, hourAgo); }
+      await mkdir(activeTrailerDir, { recursive: true });
       const sweptCount = await sweepStaleRenderTempDirs(tmpBase, SILENT_LOGGER);
-      assert.equal(sweptCount, 1);
+      assert.equal(sweptCount, staleTrailerDirs.length + 1);
       await assert.rejects(() => access(staleFilmstripDir));
+      for (const dir of staleTrailerDirs) await assert.rejects(() => access(dir));
+      await access(activeTrailerDir);
     } finally {
       await rm(tmpBase, { recursive: true, force: true });
     }
@@ -781,10 +801,17 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
         return [{ id: JID_OK }];
       });
 
+      const archiveRequests: Array<{ name: string; payload: Record<string, unknown> }> = [];
       const okRes = await processExportRenderJob(
         {
           db: dbOk,
           storage,
+          queues: {
+            enqueueMediaIngest: async (name: string, payload: Record<string, unknown>) => {
+              archiveRequests.push({ name, payload });
+              return {} as never;
+            },
+          } as never,
           eventBus,
           logger: SILENT_LOGGER,
           workerId: 'render-test-1',
@@ -843,6 +870,8 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
       );
 
       assert.equal(okRes.state, 'completed');
+      // The completed export is queued for saving to the asset library (OPEND-6767).
+      assert.deepEqual(archiveRequests.map((request) => [request.name, request.payload.exportJobId]), [['export_archive', JID_OK]]);
       assert.ok(storage.objects.has(exportKey(WID_A, JID_OK, 'final-cut.mp4')));
       assert.ok(storage.objects.has(exportKey(WID_A, JID_OK, 'render.log')));
       assert.ok(statusUpdates.some((u) => u.stage === 'Capturing frame 150/300 (2 workers)' && u.progress === 50));
@@ -871,8 +900,7 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
         0,
         'back-to-back @hf-progress line in same phase should be throttled after bar line',
       );
-      // /tmp/om-render-<jobId> MUST be completely removed!
-      await assert.rejects(() => access(path.join(tmpBase, `om-render-${JID_OK}`)));
+      assert.deepEqual(await readdir(tmpBase), []);
 
       // 2. Failure path (render throws): marks failed, uploads NO MP4, and STILL wipes /tmp!
       const failUpdates: Array<Record<string, unknown>> = [];
@@ -905,7 +933,7 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
       );
       assert.equal(storage.objects.has(exportKey(WID_A, JID_FAIL, 'broken.mp4')), false);
       assert.ok(failUpdates.some((u) => u.state === 'failed' && u.errorCode === 'EXPORT_RENDER_FAILED'));
-      await assert.rejects(() => access(path.join(tmpBase, `om-render-${JID_FAIL}`)));
+      assert.deepEqual(await readdir(tmpBase), []);
 
       // 3. Cancellation path (om:cancel:{jobId} aborts active render & wipes /tmp).
       const cancelUpdates: Array<Record<string, unknown>> = [];
@@ -948,7 +976,7 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
         ),
       );
       assert.ok(cancelUpdates.some((u) => u.state === 'cancelled'));
-      await assert.rejects(() => access(path.join(tmpBase, `om-render-${JID_CANCEL}`)));
+      assert.deepEqual(await readdir(tmpBase), []);
 
       // 4. render_thumbnail uploads PNG to compThumbnailKey and wipes /tmp.
       const fakePng = Buffer.from('89504e470d0a1a0a0000000d', 'hex');
@@ -981,6 +1009,7 @@ describe('worker-render: End-to-End Export Lifecycle, Failure & Cancel /tmp Clea
       );
       assert.equal(thumbRes.key, compThumbnailKey(WID_A, PID_A, 'main-0s'));
       assert.ok(storage.objects.has(thumbRes.key));
+      assert.deepEqual(await readdir(tmpBase), []);
 
       // 5. Render worker Redis health heartbeat publishes RenderWorkerHealth cleanly.
       const hb = startRenderHealthHeartbeat({
@@ -1464,7 +1493,7 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
         hydratedDayHtml.indexOf('studioManualEditsRenderRuntime') > 0 &&
           hydratedDayHtml.indexOf('studioManualEditsRenderRuntime') < hydratedDayHtml.lastIndexOf('</template>'),
       );
-      await assert.rejects(() => access(path.join(tmpBase, `om-render-${JID_OK}`)));
+      assert.deepEqual(await readdir(tmpBase), []);
     } finally {
       await rm(tmpBase, { recursive: true, force: true });
     }
@@ -1655,7 +1684,18 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
               workerId: 'render-test-optout',
               tmpBaseDir: tmpBase,
               cloudTracking: mockCloudTracking as never,
-              runRenderCommand: async () => ({ code: 1, stdout: '', stderr: 'render boom' }),
+              runRenderCommand: async () => ({
+                code: 1,
+                stdout:
+                  '@hf-diagnostic {"version":1,"operation":"render","code":"VIDEO_SOURCE_UNRENDERABLE"}\n',
+                // The error box is longer than the persisted error message tail, so its title and
+                // summary line fall outside that tail.
+                stderr:
+                  '[WARN] [Browser:REQUESTFAILED] GET http://example.test/lib.js error=net::ERR_FAILED\n\n' +
+                  '\u2717  Render failed\n\n' +
+                  '   Video extraction failed for 1 source(s) [VIDEO_SOURCE_UNRENDERABLE; invalid_media=1] (clip.mp4)\n' +
+                  Array.from({ length: 60 }, (_, index) => `   ffprobe: clip.mp4 frame ${index}: invalid data found when processing input\n`).join(''),
+              }),
             },
             {
               jobId: JID_FAIL,
@@ -1677,9 +1717,10 @@ describe('Sub-scene (<template>) Export Expectation, Parity Injection & Settings
       );
       assert.equal(recorded[0].actor.accountId, 'amr_user_fail');
       assert.equal(recorded[0].props.outcome, 'failure');
-      assert.ok(recorded[0].props.failure_stage);
-      assert.ok(recorded[0].props.failure_code);
-      assert.ok(recorded[0].props.failure_category);
+      // The hyperframes failure diagnostic, not the generic worker code, decides the category.
+      assert.equal(recorded[0].props.failure_stage, 'render');
+      assert.equal(recorded[0].props.failure_code, 'missing_assets');
+      assert.equal(recorded[0].props.failure_category, 'product');
 
       // 3. Normal non-opted-out render emits export_finished + work_usable_reached with has_manual_edit boolean.
       recorded.length = 0;

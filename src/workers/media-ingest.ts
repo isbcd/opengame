@@ -18,14 +18,26 @@ import {
 import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import sharp, { type OverlayOptions } from 'sharp';
 import { resolveBrandAddresses } from '../../gateway/brand-network.ts';
-import { execute, pluginRoot } from '../../hyperframes.ts';
+import { NonPublicAddressError } from '../../gateway/public-address-error.ts';
+import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
+import { indexChatOutputs } from '../../gateway/cloud/shelf/outputs.ts';
+import { type CommandResult, execute, pluginRoot } from '../../hyperframes.ts';
 import { verificationBinaries } from '../../scripts/verify-export.ts';
 import { MAX_ASSET_BYTES } from '../../shared/asset-limits.ts';
-import type { AssetReadResult } from '../../shared/asset-library.ts';
 import { computeProjectRevision, isTextProjectPath, isUuid, projectPath } from '../../shared/project-validation.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
+import { commitLocalFileToLibrary } from '../services/shelf-library-shards.ts';
+import { exportArchiveGeneration } from '../services/export-archive.ts';
+import { createStoragePrismGameObjectStore } from '../services/prism-game-s3-store.ts';
+import { enforceLibraryQuotaAtCommit, hasLibraryCopyReservation, lockWorkspaceLibraryQuota, refreshLibraryCopyReservation, refreshLibraryCopyReservationLocked, resolveWorkerLibraryQuotaLimit, settleLibraryCopyReservation, settleLibraryCopyReservationLocked, type LibraryQuotaGuard } from '../services/library-quota-ledger.ts';
+import { syncPrismGameTemplatesToS3, type SyncPrismGameS3Deps } from '../services/prism-game-s3-sync.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
-import type { MediaIngestJobName, MediaIngestPayloadMap } from '../contracts/jobs.ts';
+import {
+  libraryCopyName,
+  type ExtractAssetReadJobResult,
+  type MediaIngestJobName,
+  type MediaIngestPayloadMap,
+} from '../contracts/jobs.ts';
 import type {
   BlobMetadata,
   StoragePort,
@@ -67,6 +79,7 @@ import {
 } from '../infra/queues.ts';
 import { jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import {
+  assetReadPreviewKey,
   assertTenantScopedKey,
   catalogBlobKey,
   derivedAssetKey,
@@ -75,9 +88,18 @@ import {
   workspaceBlobKey,
 } from '../infra/storage.ts';
 import {
+  AssetLibraryService,
   isHardenedPublicIp,
+  lockChatOutputs,
   validatePublicImportUrl,
 } from '../services/asset-library-service.ts';
+import {
+  renderImageThumbnailBuffer,
+  thumbnailContentTypeForSpec,
+  thumbnailFormatForSpec,
+  type ThumbnailFormat,
+} from '../services/image-thumbnail.ts';
+import { DEFAULT_GALLERY_THUMBNAIL_SPEC } from '../../shared/asset-library.ts';
 import {
   deterministicUuid,
   locationColumns,
@@ -88,7 +110,10 @@ import {
   type LibraryFileLocation,
   type LibraryFileStore,
 } from '../services/shelf-asset-store.ts';
-
+import { runMediaDecoder } from './media-decoder.ts';
+import { isInvalidMedia, isLibraryLimit, isPermanentArchiveFailure, rejectInvalidMedia, TerminalMediaJobError } from './media-job-failure.ts';
+import { failMediaImport, isTransientStatus } from './media-import-failure.ts';
+export { TerminalMediaImportError } from './media-import-failure.ts';
 export const DEFAULT_MAX_REDIRECTS = 3;
 export const DEFAULT_FETCH_IDLE_TIMEOUT_MS = 60_000;
 export const DEFAULT_FETCH_TOTAL_TIMEOUT_MS = 300_000;
@@ -104,7 +129,7 @@ const BLOB_GC_RETRY_MAX = 5;
 const BLOB_GC_RETRY_DELAY_MS = 150;
 const ASSET_READ_MAX_PREVIEW_BYTES = 4 * 1024 * 1024;
 const ASSET_READ_MAX_TOTAL_BYTES = 8 * 1024 * 1024;
-
+const ASSET_READ_MAX_EDGE = 1024;
 function parsePositiveIntEnv(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name];
   if (!raw) return fallback;
@@ -112,16 +137,13 @@ function parsePositiveIntEnv(name: string, fallback: number, min: number, max: n
   if (!Number.isFinite(parsed)) return fallback;
   return Math.max(min, Math.min(max, parsed));
 }
-
 export class AsyncSemaphore {
   readonly limit: number;
   private active = 0;
   private readonly queue: Array<() => void> = [];
-
   constructor(limit: number) {
     this.limit = limit;
   }
-
   async run<T>(fn: () => Promise<T>): Promise<T> {
     if (this.active >= this.limit) {
       await new Promise<void>((resolve) => this.queue.push(resolve));
@@ -136,14 +158,12 @@ export class AsyncSemaphore {
     }
   }
 }
-
 const lightFfmpegSemaphore = new AsyncSemaphore(
   parsePositiveIntEnv('MEDIA_LIGHT_FFMPEG_CONCURRENCY', 3, 1, 16),
 );
 const proxyFfmpegSemaphore = new AsyncSemaphore(
   parsePositiveIntEnv('MEDIA_PROXY_CONCURRENCY', 2, 1, 8),
 );
-
 async function computeFileSha256(filePath: string): Promise<string> {
   const hash = createHash('sha256');
   for await (const chunk of createReadStream(filePath)) {
@@ -151,7 +171,6 @@ async function computeFileSha256(filePath: string): Promise<string> {
   }
   return hash.digest('hex');
 }
-
 export function computeSpriteTileDimensions(
   width?: number,
   height?: number,
@@ -167,7 +186,6 @@ export function computeSpriteTileDimensions(
     frameHeight: Math.min(SPRITE_MAX_TILE_HEIGHT, rawH),
   };
 }
-
 export function computeSpriteSamplingPlan(durationSec: number): { targetFrames: number; intervalSec: number } {
   const safeDuration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : 1;
   let targetFrames: number;
@@ -181,7 +199,6 @@ export function computeSpriteSamplingPlan(durationSec: number): { targetFrames: 
   const intervalSec = Math.max(0.25, safeDuration / targetFrames);
   return { targetFrames, intervalSec };
 }
-
 async function publishMediaDerivedReady(
   deps: Pick<MediaIngestDeps, 'db' | 'eventBus' | 'logger'>,
   params: {
@@ -196,7 +213,6 @@ async function publishMediaDerivedReady(
   if (params.projectId && isUuid(params.projectId)) {
     byProject.set(params.projectId, []);
   }
-
   try {
     const rows = await deps.db
       .select({
@@ -205,7 +221,6 @@ async function publishMediaDerivedReady(
       })
       .from(projectFiles)
       .where(and(eq(projectFiles.workspaceId, params.workspaceId), eq(projectFiles.sha256, params.sha256)));
-
     if (Array.isArray(rows)) {
       for (const row of rows) {
         if (!row || typeof row.projectId !== 'string' || !isUuid(row.projectId)) continue;
@@ -219,9 +234,7 @@ async function publishMediaDerivedReady(
   } catch {
     // Lightweight mock databases in unit tests may not model project_files lookups.
   }
-
   if (byProject.size === 0) return;
-
   const ts = Date.now();
   await Promise.allSettled(
     [...byProject.entries()].map(([projectId, paths]) => {
@@ -239,7 +252,6 @@ async function publishMediaDerivedReady(
     }),
   );
 }
-
 async function enqueueDerivedMediaJobs(
   deps: Pick<MediaIngestDeps, 'queues' | 'logger'>,
   params: {
@@ -250,11 +262,26 @@ async function enqueueDerivedMediaJobs(
     sizeBytes: number;
     probed: ProbedMediaInfo;
     projectId?: string;
+    /** A project upload whose media is also copied into the workspace library (OPEND-6773). */
+    libraryCopy?: { sourceId: string; name: string };
   },
 ): Promise<void> {
   if (!deps.queues) return;
   const queues = deps.queues;
   const tasks: Array<{ name: MediaIngestJobName; run: () => Promise<unknown> }> = [];
+  const libraryCopy = params.libraryCopy;
+  if (libraryCopy && isLibraryModality(params.probed.modality)) {
+    tasks.push({
+      name: 'library_copy',
+      run: () =>
+        queues.enqueueMediaIngest('library_copy', {
+          workspaceId: params.workspaceId,
+          sha256: params.sha256,
+          sourceId: libraryCopy.sourceId,
+          name: libraryCopy.name,
+        }),
+    });
+  }
   if (params.probed.modality === 'audio' || (params.probed.modality === 'video' && params.probed.hasAudio !== false)) {
     tasks.push({
       name: 'extract_waveform_peaks',
@@ -272,7 +299,6 @@ async function enqueueDerivedMediaJobs(
         ),
     });
   }
-
   if (params.blobScope === 'workspace') {
     const proxyTarget = classifyPreviewProxyTarget({
       mimeType: params.mimeType,
@@ -301,9 +327,7 @@ async function enqueueDerivedMediaJobs(
       });
     }
   }
-
   if (tasks.length === 0) return;
-
   const results = await Promise.allSettled(tasks.map((t) => t.run()));
   results.forEach((res, idx) => {
     if (res.status === 'rejected') {
@@ -317,16 +341,13 @@ async function enqueueDerivedMediaJobs(
     }
   });
 }
-
 export type PreviewProxyTrackKind = 'video' | 'image' | 'audio';
-
 export interface PreviewProxyTarget {
   track: PreviewProxyTrackKind;
   derivedName: string;
   mimeType: string;
   codec: string;
 }
-
 const PROXY_ELIGIBLE_RASTER_IMAGE_MIMES = new Set([
   'image/png',
   'image/jpeg',
@@ -335,14 +356,12 @@ const PROXY_ELIGIBLE_RASTER_IMAGE_MIMES = new Set([
   'image/bmp',
   'image/avif',
 ]);
-
 const PROXY_ELIGIBLE_AUDIO_MIMES = new Set([
   'audio/wav',
   'audio/x-wav',
   'audio/wave',
   'audio/flac',
 ]);
-
 /**
  * Determine whether an ingested workspace media blob should have a lightweight preview proxy
  * generated in `workspaces/{wid}/derived/{sha256}/proxy.{mp4,webp,m4a}`.
@@ -371,7 +390,6 @@ export function classifyPreviewProxyTarget(input: {
   }
   return null;
 }
-
 export interface ProbedMediaInfo {
   modality: AssetModality;
   mimeType: string;
@@ -390,7 +408,6 @@ export interface ProbedMediaInfo {
   channels?: number;
   bitrate?: number;
 }
-
 export interface SafeFetchOptions {
   maxBytes?: number;
   maxRedirects?: number;
@@ -401,15 +418,14 @@ export interface SafeFetchOptions {
   onProgress?: (downloadedBytes: number, totalBytes?: number) => void;
   resolveDns?: (hostname: string, signal: AbortSignal) => Promise<Array<{ address: string; family: number }>>;
 }
-
 export interface SafeFetchResult {
   finalUrl: string;
   bytes: number;
   sha256: string;
   contentType?: string;
 }
-
 export interface MediaIngestDeps {
+  readonly prismPublicationIndex?: SyncPrismGameS3Deps['publicationIndex'];
   readonly db: Database;
   readonly storage: StoragePort;
   readonly eventBus: Pick<RedisEventBus, 'publish'>;
@@ -418,7 +434,12 @@ export interface MediaIngestDeps {
   readonly queues?: Pick<QueueService, 'enqueueMediaIngest'>;
   /** Library files in Shelf (OPEND-6234); required for library uploads, thumbnails of them and `shelf_index`. */
   readonly library?: LibraryFileStore | null;
+  readonly shelf?: Pick<ShelfClient, 'getLockState' | 'list' | 'stat'> | null;
   readonly allowDohFakeIpFallback?: boolean;
+  /** False while BullMQ still has retries left for this job; transient failures keep the job queued instead of failed. */
+  readonly isFinalAttempt?: boolean;
+  readonly libraryQuotaReservationTtlSec?: number; readonly libraryQuotaHardBlockEnabled?: boolean; readonly libraryQuotaLimitBytes?: number; readonly libraryQuotaFailOpen?: boolean;
+  readonly libraryQuota?: LibraryQuotaGuard;
   readonly tmpBaseDir?: string;
   readonly probeMedia?: (filePath: string) => Promise<ProbedMediaInfo>;
   readonly fetchPublicUrlToFile?: (
@@ -429,7 +450,7 @@ export interface MediaIngestDeps {
   readonly generateThumbnailBuffer?: (
     filePath: string,
     media: ProbedMediaInfo,
-    options: { width: number; height?: number; timestampSec?: number },
+    options: { width: number; height?: number; timestampSec?: number; format?: ThumbnailFormat },
   ) => Promise<Buffer | null>;
   readonly runFfmpegCommand?: (
     binary: 'ffmpeg' | 'ffprobe',
@@ -437,14 +458,13 @@ export interface MediaIngestDeps {
     cwd: string,
     timeoutMs?: number,
     signal?: AbortSignal,
-  ) => Promise<{ code: number; stdout: string; stderr: string }>;
+  ) => Promise<CommandResult>;
   readonly applyBlobDeltas?: (
     tx: DbExecutor,
     workspaceId: string,
     deltas: readonly BlobRefDelta[],
   ) => Promise<void>;
 }
-
 function parseFrameRate(raw: unknown): number | undefined {
   if (typeof raw !== 'string' || !raw.trim()) return undefined;
   const parts = raw.split('/').map(Number);
@@ -454,7 +474,6 @@ function parseFrameRate(raw: unknown): number | undefined {
   const value = Number(raw);
   return Number.isFinite(value) && value > 0 ? value : undefined;
 }
-
 function toBlobMetadata(media: ProbedMediaInfo, extra: Partial<BlobMetadata> = {}): BlobMetadata {
   return {
     modality: media.modality,
@@ -474,14 +493,13 @@ function toBlobMetadata(media: ProbedMediaInfo, extra: Partial<BlobMetadata> = {
     ...extra,
   };
 }
-
 async function defaultRunFfmpegCommand(
   binary: 'ffmpeg' | 'ffprobe',
   args: string[],
   cwd: string,
   timeoutMs = 60_000,
   signal?: AbortSignal,
-): Promise<{ code: number; stdout: string; stderr: string }> {
+): Promise<CommandResult> {
   const bins = verificationBinaries();
   return execute(binary === 'ffmpeg' ? bins.ffmpeg : bins.ffprobe, args, cwd, timeoutMs, {}, signal);
 }
@@ -500,17 +518,12 @@ export async function probeMediaFile(
       status: 400,
     });
   }
-
-  const probe = await runCmd(
+  const probe = await runMediaDecoder(
+    runCmd,
     'ffprobe',
     ['-v', 'error', '-show_streams', '-show_format', '-of', 'json', filePath],
     path.dirname(filePath),
-    60_000,
   );
-  if (probe.code !== 0) {
-    throw new CloudError('INVALID_ARGUMENT', 'File is not readable image, video, or audio media', { status: 400 });
-  }
-
   const parsed = JSON.parse(probe.stdout) as {
     streams?: Array<Record<string, unknown>>;
     format?: {
@@ -529,7 +542,6 @@ export async function probeMediaFile(
   if (!primary) {
     throw new CloudError('INVALID_ARGUMENT', 'Unsupported media type (no video or audio streams)', { status: 400 });
   }
-
   const formatName = String(parsed.format?.format_name ?? '');
   const majorBrand = String(parsed.format?.tags?.major_brand ?? '').trim();
   const isAvif = formatName.includes('mov') && /^avi[fs]$/.test(majorBrand);
@@ -542,7 +554,6 @@ export async function probeMediaFile(
   };
   const primaryCodec = String(primary.codec_name ?? '');
   const imageMatch = isAvif || /image2|_pipe|^gif$/.test(formatName) ? imageCodecs[primaryCodec] : undefined;
-
   const audioFormats: Record<string, [string, string]> = {
     wav: ['audio/wav', 'wav'],
     mp3: ['audio/mpeg', 'mp3'],
@@ -564,16 +575,15 @@ export async function probeMediaFile(
                 ? ['audio/webm', 'webm']
                 : undefined)
           : undefined);
-
   const rawWidth = Number(primary.width ?? 0);
   const rawHeight = Number(primary.height ?? 0);
   if (!resolvedKind || (primary.codec_type === 'video' && !(rawWidth > 0 && rawHeight > 0))) {
     throw new CloudError('INVALID_ARGUMENT', 'Unsupported media format or dimensions', { status: 400 });
   }
-
   // Verify at least 1 frame/packet decodes cleanly (guards against spoofed headers).
   const streamIndex = Number(primary.index ?? 0);
-  const decodeCheck = await runCmd(
+  await runMediaDecoder(
+    runCmd,
     'ffmpeg',
     [
       '-v',
@@ -592,12 +602,7 @@ export async function probeMediaFile(
       '-',
     ],
     path.dirname(filePath),
-    60_000,
   );
-  if (decodeCheck.code !== 0) {
-    throw new CloudError('INVALID_ARGUMENT', 'Media file failed decode validation', { status: 400 });
-  }
-
   const sideData = Array.isArray(primary.side_data_list)
     ? (primary.side_data_list as Array<Record<string, unknown>>)
     : [];
@@ -608,7 +613,6 @@ export async function probeMediaFile(
   const bitrateNum = Number(parsed.format?.bit_rate ?? primary.bit_rate ?? NaN);
   const sampleRateNum = Number(audioStream?.sample_rate ?? NaN);
   const channelsNum = Number(audioStream?.channels ?? NaN);
-
   return {
     modality,
     mimeType: resolvedKind[0],
@@ -632,7 +636,6 @@ export async function probeMediaFile(
     ...(Number.isFinite(bitrateNum) && bitrateNum > 0 ? { bitrate: bitrateNum } : {}),
   };
 }
-
 /**
  * Normalize SDR PNG colour tags (`cICP`/`gAMA`/`cHRM`) via Hyperframes' pure `stripSdrPngColourTags`
  * so Chromium preview and FFmpeg capture render identical sRGB colours (#9 §6.5).
@@ -647,7 +650,6 @@ export async function normalizeSdrPngFileIfApplicable(
     const sha256 = knownSha256 ?? (await computeFileSha256(filePath));
     return { normalized: false, sizeBytes: fileInfo.size, sha256 };
   }
-
   const bytes = await readFile(filePath);
   const stripped = stripSdrPngColourTags(bytes);
   if (stripped) {
@@ -658,21 +660,19 @@ export async function normalizeSdrPngFileIfApplicable(
   const sha256 = knownSha256 ?? createHash('sha256').update(bytes).digest('hex');
   return { normalized: false, sizeBytes: bytes.byteLength, sha256 };
 }
-
 /**
- * Generate a JPEG thumbnail buffer using `sharp` (directly for images, or via 1-frame `ffmpeg`
+ * Generate a JPEG or WebP thumbnail buffer using `sharp` (directly for images, or via 1-frame `ffmpeg`
  * extract + `sharp` resize for videos).
  */
 export async function defaultGenerateThumbnailBuffer(
   filePath: string,
   media: ProbedMediaInfo,
-  options: { width: number; height?: number; timestampSec?: number },
+  options: { width: number; height?: number; timestampSec?: number; format?: ThumbnailFormat },
   runCmd: NonNullable<MediaIngestDeps['runFfmpegCommand']> = defaultRunFfmpegCommand,
 ): Promise<Buffer | null> {
   if (media.modality === 'audio') return null;
   let sourceImagePath = filePath;
   let tempFramePath: string | null = null;
-
   try {
     if (media.modality === 'video') {
       tempFramePath = path.join(path.dirname(filePath), `thumb-frame-${randomUUID()}.png`);
@@ -686,24 +686,17 @@ export async function defaultGenerateThumbnailBuffer(
       if (extracted.code !== 0) return null;
       sourceImagePath = tempFramePath;
     }
-
-    return await sharp(sourceImagePath)
-      .rotate()
-      .resize({
-        width: options.width,
-        ...(options.height ? { height: options.height } : {}),
-        fit: 'inside',
-        withoutEnlargement: true,
-      })
-      .jpeg({ quality: 82, mozjpeg: true })
-      .toBuffer();
+    return await renderImageThumbnailBuffer(sourceImagePath, {
+      width: options.width,
+      height: options.height,
+      format: options.format,
+    });
   } finally {
     if (tempFramePath) {
       await rm(tempFramePath, { force: true }).catch(() => {});
     }
   }
 }
-
 async function resolvePublicAddressesStrict(
   hostname: string,
   signal: AbortSignal,
@@ -714,17 +707,16 @@ async function resolvePublicAddressesStrict(
     try {
       addresses = await resolveBrandAddresses(hostname, signal);
     } catch (error) {
-      throw new CloudError(
-        'SSRF_BLOCKED',
-        error instanceof Error ? error.message : 'Host resolved to a non-public address',
-        { status: 400 },
-      );
+      signal.throwIfAborted();
+      if (error instanceof NonPublicAddressError) {
+        throw new CloudError('SSRF_BLOCKED', error.message, { status: 400, cause: error });
+      }
+      throw error;
     }
   } else {
     addresses = await lookup(hostname, { all: true });
     signal.throwIfAborted();
   }
-
   if (addresses.length === 0 || addresses.some((entry) => !isHardenedPublicIp(entry.address))) {
     throw new CloudError('SSRF_BLOCKED', `Host "${hostname}" resolved to a private or non-public address`, {
       status: 400,
@@ -732,7 +724,6 @@ async function resolvePublicAddressesStrict(
   }
   return addresses;
 }
-
 /**
  * SSRF-hardened DNS-pinned streaming HTTPS download to an ephemeral file:
  * - Validates initial URL and EVERY redirect hop via `validatePublicImportUrl`.
@@ -750,13 +741,11 @@ export async function safePublicHttpsFetchToFile(
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_FETCH_IDLE_TIMEOUT_MS;
   const totalTimeoutMs = options.totalTimeoutMs ?? DEFAULT_FETCH_TOTAL_TIMEOUT_MS;
   const allowDoh = options.allowDohFakeIpFallback ?? false;
-
   const totalController = new AbortController();
   const totalTimer = setTimeout(() => {
-    totalController.abort(new CloudError('INVALID_ARGUMENT', 'Public URL download timed out', { status: 408 }));
+    totalController.abort(new CloudError('SERVICE_UNAVAILABLE', 'Public URL download timed out', { status: 408 }));
   }, totalTimeoutMs);
   totalTimer.unref();
-
   const onParentAbort = () => totalController.abort(options.signal?.reason);
   if (options.signal) {
     if (options.signal.aborted) {
@@ -765,14 +754,11 @@ export async function safePublicHttpsFetchToFile(
     }
     options.signal.addEventListener('abort', onParentAbort, { once: true });
   }
-
   const resolveDns =
     options.resolveDns ??
     ((hostname: string, signal: AbortSignal) => resolvePublicAddressesStrict(hostname, signal, allowDoh));
-
   try {
     let currentUrl = validatePublicImportUrl(rawUrl);
-
     for (let redirectCount = 0; ; redirectCount += 1) {
       const parsed = new URL(currentUrl);
       const hostname = parsed.hostname.replace(/^\[|\]$/g, '').replace(/\.+$/, '').toLowerCase();
@@ -780,7 +766,6 @@ export async function safePublicHttpsFetchToFile(
       if (addresses.length === 0 || addresses.some((entry) => !isHardenedPublicIp(entry.address))) {
         throw new CloudError('SSRF_BLOCKED', 'DNS resolution returned a non-public IP address', { status: 400 });
       }
-
       const hopOutcome = await new Promise<
         | { kind: 'redirect'; location: string }
         | { kind: 'done'; bytes: number; sha256: string; contentType?: string }
@@ -817,20 +802,18 @@ export async function safePublicHttpsFetchToFile(
               }
               return;
             }
-
             if (status !== 200) {
               res.resume();
-              reject(new CloudError('INVALID_ARGUMENT', `Public URL download failed with HTTP ${status}`, { status: 400 }));
+              const code = isTransientStatus(status) ? 'SERVICE_UNAVAILABLE' : 'INVALID_ARGUMENT';
+              reject(new CloudError(code, `Public URL download failed with HTTP ${status}`, { status }));
               return;
             }
-
             const declaredLen = Number(res.headers['content-length'] ?? 0);
             if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
               res.destroy();
               reject(new CloudError('INVALID_ARGUMENT', `Remote asset exceeds maximum size of ${maxBytes} bytes`, { status: 413 }));
               return;
             }
-
             const digest = createHash('sha256');
             let receivedBytes = 0;
             let lastProgressTs = 0;
@@ -857,7 +840,6 @@ export async function safePublicHttpsFetchToFile(
                 callback(null, chunk);
               },
             });
-
             const out = createWriteStream(destPath, { mode: 0o600 });
             pipeline(res, limiter, out)
               .then(() => {
@@ -875,13 +857,11 @@ export async function safePublicHttpsFetchToFile(
               .catch(reject);
           },
         );
-
         req.setTimeout(idleTimeoutMs, () => {
-          req.destroy(new CloudError('INVALID_ARGUMENT', 'Remote download idle timeout', { status: 408 }));
+          req.destroy(new CloudError('SERVICE_UNAVAILABLE', 'Remote download idle timeout', { status: 408 }));
         });
         req.on('error', reject);
       });
-
       if (hopOutcome.kind === 'redirect') {
         currentUrl = validatePublicImportUrl(hopOutcome.location);
         continue;
@@ -893,12 +873,15 @@ export async function safePublicHttpsFetchToFile(
         contentType: hopOutcome.contentType,
       };
     }
+  } catch (error) {
+    // Node can surface an AbortError instead of the timeout that caused the abort.
+    totalController.signal.throwIfAborted();
+    throw error;
   } finally {
     clearTimeout(totalTimer);
     options.signal?.removeEventListener('abort', onParentAbort);
   }
 }
-
 function requireLibrary(deps: Pick<MediaIngestDeps, 'library'>): LibraryFileStore {
   if (!deps.library) {
     throw new CloudError('SERVICE_UNAVAILABLE', 'Library files need Shelf, which is not configured for this worker', {
@@ -907,7 +890,6 @@ function requireLibrary(deps: Pick<MediaIngestDeps, 'library'>): LibraryFileStor
   }
   return deps.library;
 }
-
 async function streamS3ObjectToFile(
   storage: StoragePort,
   s3Key: string,
@@ -936,14 +918,12 @@ async function streamS3ObjectToFile(
   await pipeline(stream, limiter, createWriteStream(destPath, { mode: 0o600 }));
   return { bytes, sha256: digest.digest('hex') };
 }
-
 async function sleepMs(ms: number): Promise<void> {
   await new Promise<void>((resolve) => {
     const timer = setTimeout(resolve, ms);
     timer.unref();
   });
 }
-
 async function retryOnBlobGcConflict<T>(
   reuploadBlobs: () => Promise<void>,
   runTx: () => Promise<T>,
@@ -961,7 +941,6 @@ async function retryOnBlobGcConflict<T>(
     }
   }
 }
-
 const FONT_EXTENSIONS: ReadonlySet<string> = new Set(['.woff2', '.woff', '.ttf', '.otf', '.ttc']);
 
 export interface DetectedFontInfo {
@@ -1006,6 +985,105 @@ export async function detectFontBinary(filePath: string, targetPath?: string): P
   return null;
 }
 
+/** The library takes image, video and audio; fonts and other project files stay in their project. */
+function isLibraryModality(modality: AssetModality): boolean {
+  return modality === 'image' || modality === 'video' || modality === 'audio';
+}
+
+/** The library version of this content a user picks in another project: an asset's current one, not in the trash. */
+async function findLibraryCopy(
+  executor: Pick<Database, 'select'>,
+  workspaceId: string,
+  sha256: string,
+): Promise<{ assetId: string; versionId: string } | undefined> {
+  const [row] = await executor
+    .select({ assetId: assetVersions.assetId, versionId: assetVersions.id })
+    .from(assetVersions)
+    .innerJoin(assets, eq(assets.currentVersionId, assetVersions.id))
+    .where(and(eq(assetVersions.workspaceId, workspaceId), eq(assetVersions.sha256, sha256), eq(assets.trashed, false)))
+    .limit(1);
+  return row;
+}
+
+/** Records a library file as an upload version, creating its asset when it is new, and makes it current. */
+async function insertLibraryVersion(
+  tx: DbExecutor,
+  input: {
+    workspaceId: string;
+    assetId: string;
+    versionId: string;
+    createAsset: boolean;
+    name: string;
+    probed: ProbedMediaInfo;
+    location: LibraryFileLocation;
+    sha256: string;
+    sizeBytes: number;
+    parentVersionId: string | null;
+    jobId: string | null;
+    requestId: string | null;
+    requestHash: string | null;
+    now: Date;
+    /** A rendered export records its source project and frozen project version (OPEND-6767). */
+    renderSource?: { projectId: string; projectVersionId: string };
+  },
+): Promise<void> {
+  if (input.createAsset) {
+    await tx.insert(assets).values(
+      asInsert(assets, {
+        id: input.assetId,
+        workspaceId: input.workspaceId,
+        name: input.name,
+        modality: input.probed.modality,
+        trashed: false,
+        trashedAt: null,
+        createdAt: input.now,
+        updatedAt: input.now,
+      }),
+    );
+  }
+  await tx.insert(assetVersions).values(
+    asInsert(assetVersions, {
+      id: input.versionId,
+      workspaceId: input.workspaceId,
+      assetId: input.assetId,
+      source: input.renderSource ? 'render' : 'upload',
+      ...(input.renderSource
+        ? {
+            sourceProjectId: input.renderSource.projectId,
+            sourceProjectVersionId: input.renderSource.projectVersionId,
+          }
+        : {}),
+      filename: `media.${input.probed.extension}`,
+      ...locationColumns(input.location),
+      displayName: input.name,
+      sha256: input.sha256,
+      sizeBytes: input.sizeBytes,
+      mimeType: input.probed.mimeType,
+      width: input.probed.width ?? null,
+      height: input.probed.height ?? null,
+      durationSec: input.probed.durationSec ?? null,
+      references: [],
+      parentVersionId: input.parentVersionId,
+      jobId: input.jobId,
+      requestId: input.requestId,
+      requestHash: input.requestHash,
+      createdAt: input.now,
+    }),
+  );
+  await tx
+    .update(assets)
+    .set(asUpdate(assets, { currentVersionId: input.versionId, updatedAt: input.now }))
+    .where(and(eq(assets.id, input.assetId), eq(assets.workspaceId, input.workspaceId)));
+}
+
+function importProjectPath(raw: string): string {
+  try {
+    return projectPath(raw);
+  } catch (cause) {
+    throw new CloudError('INVALID_PATH', cause instanceof Error ? cause.message : 'Invalid target path', { cause });
+  }
+}
+
 async function promoteFileToLibraryOrProject(
   deps: MediaIngestDeps,
   params: {
@@ -1026,6 +1104,12 @@ async function promoteFileToLibraryOrProject(
     sourceSha256?: string;
     sourceStagingKey?: string;
     ingestSource?: 'mcp_upload' | 'mcp_url' | 'web_upload';
+    /** A library save of a cloud export: the version is a `render` version of this project version. */
+    renderSource?: { projectId: string; projectVersionId: string };
+    /** Seeds the library asset and version IDs instead of the job ID, for a job that saves more than once. */
+    libraryIdSeed?: string;
+    enforceLibraryQuotaAtCommit?: boolean;
+    commitQuotaLimitBytes?: number | null;
   },
 ): Promise<{
   assetId?: string;
@@ -1099,8 +1183,15 @@ async function promoteFileToLibraryOrProject(
     blobMetadata = toBlobMetadata(probed, normalized.normalized ? { sdrNormalized: true } : {});
   }
 
+  if (params.purpose === 'project_asset' && params.uploadId) {
+    const refreshed = modality === 'font'
+      ? (await settleLibraryCopyReservationLocked(deps.db, params.workspaceId, params.uploadId), true)
+      : await refreshLibraryCopyReservationLocked(deps.db, params.workspaceId, params.uploadId, sizeBytes, deps.libraryQuotaReservationTtlSec, deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaFailOpen);
+    if (!refreshed && deps.libraryQuotaHardBlockEnabled) {
+      throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 });
+    }
+  }
   const blobKey = workspaceBlobKey(params.workspaceId, sha256);
-
   // Optional companion font license blob (e.g. uploaded alongside font/project asset).
   let licenseSha256: string | null = null;
   let licenseBlobKey: string | null = null;
@@ -1136,20 +1227,38 @@ async function promoteFileToLibraryOrProject(
   // The asset and version IDs are fixed before the write so a retried job writes the same Shelf file once.
   const toLibrary = params.purpose === 'library_asset';
   let libraryLocation: LibraryFileLocation | undefined;
-  const libraryAssetId = toLibrary ? params.targetAssetId ?? deterministicUuid(`${params.jobId}:asset`) : undefined;
-  const libraryVersionId = toLibrary ? deterministicUuid(`${params.jobId}:version`) : undefined;
+  const libraryIdSeed = params.libraryIdSeed ?? params.jobId;
+  const libraryAssetId = toLibrary ? params.targetAssetId ?? deterministicUuid(`${libraryIdSeed}:asset`) : undefined;
+  const libraryVersionId = toLibrary ? deterministicUuid(`${libraryIdSeed}:version`) : undefined;
   if (toLibrary) {
     if (!probed) {
       throw new CloudError('INVALID_ARGUMENT', 'Library assets must be image, video, or audio media', {
         status: 400,
       });
     }
-    libraryLocation = await requireLibrary(deps).put({
+    const library = requireLibrary(deps);
+    if (params.enforceLibraryQuotaAtCommit && deps.libraryQuotaHardBlockEnabled) {
+      const allowed = await refreshLibraryCopyReservationLocked(
+        deps.db,
+        params.workspaceId,
+        params.jobId,
+        sizeBytes,
+        deps.libraryQuotaReservationTtlSec,
+        params.commitQuotaLimitBytes ?? deps.libraryQuotaLimitBytes,
+        true,
+        deps.libraryQuotaFailOpen,
+      );
+      if (!allowed) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota is full', { status: 413 });
+    }
+    libraryLocation = await commitLocalFileToLibrary({
+      library,
       workspaceId: params.workspaceId,
       assetId: libraryAssetId!,
       versionId: libraryVersionId!,
       filename: `media.${probed.extension}`,
-      body: await readFile(params.filePath),
+      filePath: params.filePath,
+      sha256,
+      sizeBytes,
       contentType: mimeType,
     });
   } else {
@@ -1211,7 +1320,7 @@ async function promoteFileToLibraryOrProject(
           throw new CloudError('PROJECT_TRASHED', 'Target project is in trash', { status: 400 });
         }
 
-        committedProjectPath = projectPath(params.targetPath);
+        committedProjectPath = importProjectPath(params.targetPath);
         const existingFiles = await tx
           .select()
           .from(projectFiles)
@@ -1229,7 +1338,7 @@ async function promoteFileToLibraryOrProject(
 
         let licenseTargetPath: string | null = null;
         if (licenseSha256 && params.licenseBuffer && params.licenseFilename) {
-          licenseTargetPath = projectPath(
+          licenseTargetPath = importProjectPath(
             path.posix.join(path.posix.dirname(committedProjectPath), params.licenseFilename),
           );
           committedLicensePath = licenseTargetPath;
@@ -1489,6 +1598,7 @@ async function promoteFileToLibraryOrProject(
         committedProjectRevision = nextRevision;
         committedProjectVersionId = projectVersionId;
         committedProjectVersionNumber = nextVersionNumber;
+
       } else {
         // Library asset creation or new version append; the file is already in Shelf, so no CAS reference.
         if (!probed || !libraryLocation || !libraryAssetId || !libraryVersionId) {
@@ -1496,6 +1606,8 @@ async function promoteFileToLibraryOrProject(
             status: 400,
           });
         }
+
+        if (params.enforceLibraryQuotaAtCommit === true) await enforceLibraryQuotaAtCommit(tx, params.workspaceId, params.jobId, sizeBytes, deps.libraryQuotaReservationTtlSec, params.commitQuotaLimitBytes ?? deps.libraryQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaFailOpen);
 
         let assetId = params.targetAssetId;
         if (assetId) {
@@ -1531,55 +1643,28 @@ async function promoteFileToLibraryOrProject(
               });
             }
           }
-        } else {
-          assetId = libraryAssetId;
-          await tx.insert(assets).values(
-            asInsert(assets, {
-              id: assetId,
-              workspaceId: params.workspaceId,
-              name: params.name,
-              modality: probed.modality,
-              trashed: false,
-              trashedAt: null,
-              createdAt: now,
-              updatedAt: now,
-            }),
-          );
         }
 
-        const versionId = libraryVersionId;
-        const filename = `media.${probed.extension}`;
-        await tx.insert(assetVersions).values(
-          asInsert(assetVersions, {
-            id: versionId,
-            workspaceId: params.workspaceId,
-            assetId,
-            source: 'upload',
-            filename,
-            ...locationColumns(libraryLocation),
-            displayName: params.name,
-            sha256,
-            sizeBytes,
-            mimeType: probed.mimeType,
-            width: probed.width ?? null,
-            height: probed.height ?? null,
-            durationSec: probed.durationSec ?? null,
-            references: [],
-            parentVersionId: params.parentVersionId ?? null,
-            jobId: params.jobId,
-            requestId: params.requestId ?? null,
-            requestHash,
-            createdAt: now,
-          }),
-        );
+        await insertLibraryVersion(tx, {
+          workspaceId: params.workspaceId,
+          assetId: assetId ?? libraryAssetId,
+          versionId: libraryVersionId,
+          createAsset: !assetId,
+          name: params.name,
+          probed,
+          location: libraryLocation,
+          sha256,
+          sizeBytes,
+          parentVersionId: params.parentVersionId ?? null,
+          jobId: params.jobId,
+          requestId: params.requestId ?? null,
+          requestHash,
+          now,
+          ...(params.renderSource ? { renderSource: params.renderSource } : {}),
+        });
 
-        await tx
-          .update(assets)
-          .set(asUpdate(assets, { currentVersionId: versionId, updatedAt: now }))
-          .where(and(eq(assets.id, assetId), eq(assets.workspaceId, params.workspaceId)));
-
-        createdAssetId = assetId;
-        createdVersionId = versionId;
+        createdAssetId = assetId ?? libraryAssetId;
+        createdVersionId = libraryVersionId;
       }
 
       const resultPayload = {
@@ -1642,7 +1727,13 @@ async function promoteFileToLibraryOrProject(
         resultPayload,
       };
     }),
-  );
+  ).catch(async (error: unknown) => {
+    // fail-open: remove a partially written Shelf object before propagating the database error.
+    if (toLibrary && libraryLocation && libraryVersionId && isCloudError(error) && error.code === 'LIBRARY_QUOTA_EXCEEDED') {
+      await requireLibrary(deps).remove(params.workspaceId, libraryLocation, libraryVersionId).catch(() => { /* fail-open: Shelf cleanup is best effort. */ });
+    }
+    throw error;
+  });
 
   const readyEvent: JobProgressEvent = {
     jobId: params.jobId,
@@ -1703,6 +1794,14 @@ async function promoteFileToLibraryOrProject(
       sizeBytes,
       probed,
       projectId: params.targetProjectId,
+      ...(params.purpose === 'project_asset' && committed.projectPath
+        ? {
+            libraryCopy: {
+              sourceId: params.uploadId ?? params.jobId,
+              name: libraryCopyName(params.name || path.posix.basename(committed.projectPath)),
+            },
+          }
+        : {}),
     });
   }
 
@@ -1846,59 +1945,160 @@ export async function handleUploadCommitJob(
 
     return promoted;
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Upload commit failed';
-    const errorCode = isCloudError(error) ? error.code : 'UPLOAD_COMMIT_FAILED';
+    return await failMediaImport(deps, payload, error);
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * Save a finished cloud export to the asset library (OPEND-6767): read the rendered file from the export's S3 key and
+ * commit it as a `render` version of the frozen project version it was rendered from. The asset and version IDs derive
+ * from the archive job, which derives from the export job, so a retry or a repeated request saves one version.
+ */
+export async function handleExportArchiveJob(
+  deps: MediaIngestDeps,
+  payload: MediaIngestPayloadMap['export_archive'],
+): Promise<Record<string, unknown>> {
+  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}`);
+  try {
+    const [archiveJob] = await deps.db
+      .select({ state: jobs.state, resultJson: jobs.resultJson, inputPayload: jobs.inputPayload })
+      .from(jobs)
+      .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId)))
+      .limit(1);
+    if (!archiveJob) {
+      throw new CloudError('NOT_FOUND', `Export archive job ${payload.jobId} not found`, { status: 404 });
+    }
+    if (archiveJob.state === 'completed' && archiveJob.resultJson) return archiveJob.resultJson;
+    const generation = exportArchiveGeneration(archiveJob.inputPayload);
+
+    const [exportJob] = await deps.db
+      .select({
+        projectId: jobs.projectId,
+        versionId: jobs.versionId,
+        state: jobs.state,
+        resultJson: jobs.resultJson,
+        deletedAt: jobs.deletedAt,
+      })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.id, payload.exportJobId),
+          eq(jobs.workspaceId, payload.workspaceId),
+          eq(jobs.kind, 'export_render'),
+        ),
+      )
+      .limit(1);
+    const result = (exportJob?.resultJson ?? {}) as Record<string, unknown>;
+    const s3Key = typeof result.s3Key === 'string' ? result.s3Key : null;
+    if (!exportJob || exportJob.deletedAt || exportJob.state !== 'completed' || !s3Key) {
+      throw new CloudError('EXPORT_NOT_FOUND', 'Only a completed export can be saved to the library', { status: 404 });
+    }
+    if (!exportJob.projectId || !exportJob.versionId) {
+      throw new CloudError('EXPORT_NOT_FOUND', 'The export no longer records its project version', { status: 404 });
+    }
+    if (typeof result.bytes === 'number' && result.bytes > MAX_ASSET_BYTES) {
+      throw new CloudError('ASSET_TOO_LARGE', `The video exceeds the ${MAX_ASSET_BYTES}-byte asset library limit`, {
+        status: 413,
+      });
+    }
+    assertTenantScopedKey(payload.workspaceId, s3Key);
+
     const now = new Date();
-    await Promise.allSettled([
-      deps.db
-        .update(uploadTickets)
-        .set(asUpdate(uploadTickets, { state: 'failed', error: message, updatedAt: now }))
-        .where(and(eq(uploadTickets.id, payload.uploadId), eq(uploadTickets.workspaceId, payload.workspaceId))),
-      deps.db
-        .update(jobs)
-        .set(
-          asUpdate(jobs, {
-            state: 'failed',
-            stage: 'failed',
-            failureStage: 'upload_commit',
-            errorCode,
-            errorMessage: message,
-            terminalAt: now,
-            updatedAt: now,
-          }),
-        )
-        .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId))),
-      deps.eventBus.publish(jobChannel(payload.jobId), {
-        jobId: payload.jobId,
-        workspaceId: payload.workspaceId,
-        projectId: payload.targetProjectId ?? null,
-        kind: 'media_ingest',
-        state: 'failed',
-        stage: 'failed',
-        progress: 0,
-        errorCode,
-        errorMessage: message,
-        ts: Date.now(),
-      } satisfies JobProgressEvent),
-      ...(payload.targetProjectId
-        ? [
-            deps.eventBus.publish(projectChannel(payload.workspaceId, payload.targetProjectId), {
-              type: 'media-ingest-status',
-              workspaceId: payload.workspaceId,
-              projectId: payload.targetProjectId,
-              ticketId: payload.uploadId,
-              jobId: payload.jobId,
-              filename: payload.name,
-              ...(payload.targetPath ? { targetPath: payload.targetPath } : {}),
-              source: 'web_upload',
-              state: 'failed',
-              stage: 'failed',
-              error: message,
-              ts: Date.now(),
-            } satisfies ProjectEvent),
-          ]
-        : []),
-    ]);
+    await deps.db
+      .update(jobs)
+      .set(
+        asUpdate(jobs, {
+          state: 'running',
+          stage: 'export_archive',
+          progress: 20,
+          workerId: deps.workerId,
+          startedAt: now,
+          updatedAt: now,
+        }),
+      )
+      .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId)));
+
+    await mkdir(workDir, { recursive: true, mode: 0o700 });
+    const filePath = path.join(workDir, 'export.bin');
+    const streamed = await streamS3ObjectToFile(deps.storage, s3Key, filePath, MAX_ASSET_BYTES).catch((error: unknown) => {
+      // The streamed check is the limit that holds when the export records no size or an understated one; record it
+      // under the same code as the pre-check so Studio does not offer a retry for a permanent failure.
+      if (isCloudError(error) && error.status === 413) {
+        throw new CloudError('ASSET_TOO_LARGE', `The video exceeds the ${MAX_ASSET_BYTES}-byte asset library limit`, {
+          status: 413,
+          cause: error,
+        });
+      }
+      throw error;
+    });
+    if (typeof result.sha256 === 'string' && result.sha256 !== streamed.sha256) {
+      throw new CloudError('STORAGE_ERROR', 'The exported file does not match its recorded SHA-256');
+    }
+
+    const outputName = typeof result.outputName === 'string' ? result.outputName : 'export';
+    const name = (path.parse(outputName).name || outputName).slice(0, 200);
+    const commitQuotaLimitBytes = deps.libraryQuotaLimitBytes ?? (deps.libraryQuotaHardBlockEnabled
+      ? await resolveWorkerLibraryQuotaLimit(deps.db, deps.libraryQuota, payload.workspaceId)
+      : null);
+    return await promoteFileToLibraryOrProject(deps, {
+      jobId: payload.jobId,
+      workspaceId: payload.workspaceId,
+      filePath,
+      name,
+      purpose: 'library_asset',
+      enforceLibraryQuotaAtCommit: true,
+      commitQuotaLimitBytes,
+      sourceSha256: streamed.sha256,
+      renderSource: { projectId: exportJob.projectId, projectVersionId: exportJob.versionId },
+      // A save after the earlier saved version was deleted writes a new asset and version.
+      ...(generation > 0 ? { libraryIdSeed: `${payload.jobId}:${generation}` } : {}),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Saving the export to the library failed';
+    const errorCode = isCloudError(error) ? error.code : 'EXPORT_ARCHIVE_FAILED';
+    // A Shelf storage limit rejects every queue retry the same way (OPEND-6960); the user saves again from the export
+    // once the limit changes, and that save reuses the same asset and version IDs.
+    const isPermanent = isPermanentArchiveFailure(error);
+    const willRetry = !isPermanent && deps.isFinalAttempt === false;
+    const now = new Date();
+    await deps.db
+      .update(jobs)
+      .set(
+        asUpdate(
+          jobs,
+          willRetry
+            ? {
+                // Keep the job queued while BullMQ backs off so Studio keeps showing "Saving to Assets…" and polling.
+                state: 'queued',
+                stage: 'export_archive',
+                errorCode,
+                errorMessage: message,
+                updatedAt: now,
+              }
+            : {
+                state: 'failed',
+                stage: 'failed',
+                failureStage: 'export_archive',
+                errorCode,
+                errorMessage: message,
+                terminalAt: now,
+                updatedAt: now,
+              },
+        ),
+      )
+      .where(
+        and(
+          eq(jobs.id, payload.jobId),
+          eq(jobs.workspaceId, payload.workspaceId),
+          sql`${jobs.state} <> 'completed'`,
+        ),
+      );
+    // Permanent failures cannot succeed on a queue retry; stop BullMQ from burning the ~1h retry window.
+    if (isPermanent) {
+      throw new TerminalMediaJobError(message, error, errorCode !== 'NOT_FOUND');
+    }
     throw error;
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
@@ -1913,6 +2113,7 @@ export async function handleUrlFetchJob(
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}`);
   const claimToken = randomUUID();
   const fetchToFile = deps.fetchPublicUrlToFile ?? safePublicHttpsFetchToFile;
+  let downloading = false;
 
   try {
     await mkdir(workDir, { recursive: true, mode: 0o700 });
@@ -1935,6 +2136,7 @@ export async function handleUrlFetchJob(
       .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId)));
 
     const fetchedPath = path.join(workDir, 'fetched.bin');
+    downloading = true;
     const fetched = await fetchToFile(validatedUrl, fetchedPath, {
       maxBytes: MAX_ASSET_BYTES,
       maxRedirects: DEFAULT_MAX_REDIRECTS,
@@ -1966,6 +2168,7 @@ export async function handleUrlFetchJob(
         : undefined,
     });
 
+    downloading = false;
     if (payload.expectedSha256 && fetched.sha256 !== payload.expectedSha256) {
       throw new CloudError('INVALID_ARGUMENT', 'Downloaded object SHA-256 does not match expectedSha256', {
         status: 400,
@@ -1973,12 +2176,16 @@ export async function handleUrlFetchJob(
     }
 
     const isProjectAsset = Boolean(payload.targetProjectId && payload.targetPath);
+    const commitQuotaLimitBytes = !isProjectAsset && deps.libraryQuotaHardBlockEnabled
+      ? deps.libraryQuotaLimitBytes ?? await resolveWorkerLibraryQuotaLimit(deps.db, deps.libraryQuota, payload.workspaceId)
+      : null;
     return await promoteFileToLibraryOrProject(deps, {
       jobId: payload.jobId,
       workspaceId: payload.workspaceId,
       filePath: fetchedPath,
       name: payload.name,
       purpose: isProjectAsset ? 'project_asset' : 'library_asset',
+      ...(isProjectAsset ? {} : { enforceLibraryQuotaAtCommit: true, commitQuotaLimitBytes }),
       targetAssetId: payload.targetAssetId,
       targetProjectId: payload.targetProjectId,
       targetPath: isProjectAsset ? payload.targetPath : undefined,
@@ -1989,55 +2196,7 @@ export async function handleUrlFetchJob(
       ingestSource: 'mcp_url',
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'URL import failed';
-    const errorCode = isCloudError(error) ? error.code : 'URL_FETCH_FAILED';
-    const now = new Date();
-    await Promise.allSettled([
-      deps.db
-        .update(jobs)
-        .set(
-          asUpdate(jobs, {
-            state: 'failed',
-            stage: 'failed',
-            failureStage: 'url_fetch',
-            errorCode,
-            errorMessage: message,
-            terminalAt: now,
-            updatedAt: now,
-          }),
-        )
-        .where(and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId))),
-      deps.eventBus.publish(jobChannel(payload.jobId), {
-        jobId: payload.jobId,
-        workspaceId: payload.workspaceId,
-        projectId: payload.targetProjectId ?? null,
-        kind: 'media_ingest',
-        state: 'failed',
-        stage: 'failed',
-        progress: 0,
-        errorCode,
-        errorMessage: message,
-        ts: Date.now(),
-      } satisfies JobProgressEvent),
-      ...(payload.targetProjectId
-        ? [
-            deps.eventBus.publish(projectChannel(payload.workspaceId, payload.targetProjectId), {
-              type: 'media-ingest-status',
-              workspaceId: payload.workspaceId,
-              projectId: payload.targetProjectId,
-              jobId: payload.jobId,
-              filename: payload.name,
-              ...(payload.targetPath ? { targetPath: payload.targetPath } : {}),
-              source: 'mcp_url',
-              state: 'failed',
-              stage: 'failed',
-              error: message,
-              ts: Date.now(),
-            } satisfies ProjectEvent),
-          ]
-        : []),
-    ]);
-    throw error;
+    return await failMediaImport(deps, payload, error, downloading);
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -2085,7 +2244,7 @@ export async function handleMediaProbeJob(
       };
     }
 
-    const probed = await probe(localFile);
+    const probed = await probe(localFile).catch(rejectInvalidMedia);
     const metadata = toBlobMetadata(probed);
     if (payload.blobScope === 'workspace') {
       await updateWorkspaceBlobMetadata(deps.db, payload.workspaceId, payload.sha256, metadata);
@@ -2122,7 +2281,7 @@ export async function handleImageThumbnailJob(
   const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
   const thumbFn =
     deps.generateThumbnailBuffer ??
-    ((file: string, media: ProbedMediaInfo, opts: { width: number; height?: number; timestampSec?: number }) =>
+    ((file: string, media: ProbedMediaInfo, opts: { width: number; height?: number; timestampSec?: number; format?: ThumbnailFormat }) =>
       defaultGenerateThumbnailBuffer(file, media, opts, runCmd));
 
   try {
@@ -2135,18 +2294,25 @@ export async function handleImageThumbnailJob(
       await streamS3ObjectToFile(deps.storage, sourceKey, localFile, MAX_ASSET_BYTES);
     }
 
-    const media = await probe(localFile);
+    const media = await probe(localFile).catch(rejectInvalidMedia);
+    const format = thumbnailFormatForSpec(payload.spec);
+    const contentType = thumbnailContentTypeForSpec(payload.spec);
     const buffer = await thumbFn(localFile, media, {
       width: payload.width,
       height: payload.height,
       timestampSec: payload.timestampSec,
+      format,
+    }).catch((error: unknown) => {
+      // A video thumbnail uses a worker-generated frame, not the original input.
+      if (media.modality === 'image') rejectInvalidMedia(error);
+      throw error;
     });
     if (!buffer || buffer.byteLength === 0) {
       throw new CloudError('INVALID_ARGUMENT', 'Could not generate thumbnail for this media asset', { status: 400 });
     }
 
     const destKey = thumbnailKey(payload.workspaceId, payload.sha256, payload.spec);
-    await deps.storage.putObject(destKey, buffer, 'image/jpeg', buffer.byteLength);
+    await deps.storage.putObject(destKey, buffer, contentType, buffer.byteLength);
     if (payload.blobScope === 'workspace' && payload.spec === 'w320') {
       await updateWorkspaceBlobMetadata(deps.db, payload.workspaceId, payload.sha256, {
         thumbnailReady: true,
@@ -2949,11 +3115,15 @@ export async function handleFreezeFrameJob(
   }
 }
 
-/** Offloaded MCP job: `extract_asset_read` — bounded PNG/WAV previews matching `gateway/asset-read.ts`. */
+/**
+ * Offloaded MCP job: `extract_asset_read` — bounded PNG/WAV previews matching `gateway/asset-read.ts`.
+ * The api has no FFmpeg, so it queues this job and waits. Previews go to derived storage keyed by the pinned
+ * version's bytes; the job returns only their keys so megabytes of media never pass through Redis.
+ */
 export async function handleExtractAssetReadJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['extract_asset_read'],
-): Promise<AssetReadResult> {
+): Promise<ExtractAssetReadJobResult> {
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-read-${payload.jobId}`);
   const runCmd = deps.runFfmpegCommand ?? defaultRunFfmpegCommand;
   const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
@@ -2962,7 +3132,6 @@ export async function handleExtractAssetReadJob(
     await mkdir(workDir, { recursive: true, mode: 0o700 });
     const rows = await deps.db
       .select({
-        assetId: assets.id,
         modality: assets.modality,
         version: assetVersions,
       })
@@ -2993,33 +3162,14 @@ export async function handleExtractAssetReadJob(
       throw new CloudError('STORAGE_ERROR', 'Pinned asset blob digest mismatch', { status: 500 });
     }
 
+    const isAudio = modality === 'audio';
     const times = modality === 'video' ? payload.timestamps ?? [0] : [0];
     const audioStart = payload.start ?? 0;
     const audioDuration = payload.duration ?? 10;
-    const result: AssetReadResult = {
-      assetId: payload.assetId,
-      versionId: payload.versionId,
-      modality,
-      version: {
-        id: version.id,
-        createdAt: version.createdAt.getTime(),
-        source: version.source,
-        filename: version.filename,
-        mimeType: version.mimeType,
-        bytes: Number(version.sizeBytes),
-        sha256: version.sha256,
-        references: Array.isArray(version.references) ? version.references : [],
-        ...(version.width ? { width: version.width } : {}),
-        ...(version.height ? { height: version.height } : {}),
-        ...(version.durationSec ? { duration: version.durationSec } : {}),
-      },
-      previews: [],
-      content: [],
-    };
+    const previews: ExtractAssetReadJobResult['previews'] = [];
 
     let totalBytes = 0;
     for (const [index, timestamp] of times.entries()) {
-      const isAudio = modality === 'audio';
       const outPath = path.join(workDir, `${index}.${isAudio ? 'wav' : 'png'}`);
       const args = [
         '-v',
@@ -3037,7 +3187,7 @@ export async function handleExtractAssetReadJob(
               '-frames:v',
               '1',
               '-vf',
-              "scale=w='min(1024,iw)':h='min(1024,ih)':force_original_aspect_ratio=decrease",
+              `scale=w='min(${ASSET_READ_MAX_EDGE},iw)':h='min(${ASSET_READ_MAX_EDGE},ih)':force_original_aspect_ratio=decrease`,
             ]),
         '-fs',
         String(ASSET_READ_MAX_PREVIEW_BYTES),
@@ -3048,35 +3198,41 @@ export async function handleExtractAssetReadJob(
       if (cmd.code !== 0) {
         throw new CloudError('INVALID_ARGUMENT', 'Asset preview could not be decoded', { status: 400 });
       }
-      const outStat = await stat(outPath);
+      // FFmpeg exits cleanly without output when the requested time is past the last frame or sample.
+      const outStat = await stat(outPath).catch(() => null);
+      if (!outStat) {
+        throw new CloudError('INVALID_ARGUMENT', 'Asset preview has nothing to decode at the requested time', { status: 400 });
+      }
       totalBytes += outStat.size;
       if (outStat.size <= 0 || outStat.size > ASSET_READ_MAX_PREVIEW_BYTES || totalBytes > ASSET_READ_MAX_TOTAL_BYTES) {
         throw new CloudError('INVALID_ARGUMENT', 'Asset read preview exceeds byte cap', { status: 413 });
       }
       const previewMedia = await probe(outPath);
-      const data = (await readFile(outPath)).toString('base64');
-      result.previews.push({
+      const bytes = await readFile(outPath);
+      const previewKey = createHash('sha256')
+        .update(JSON.stringify(isAudio
+          ? { kind: 'audio', start: audioStart, duration: audioDuration }
+          : { kind: modality, maxEdge: ASSET_READ_MAX_EDGE, ...(modality === 'video' ? { timestamp } : {}) }))
+        .digest('hex')
+        .slice(0, 16);
+      const key = assetReadPreviewKey(payload.workspaceId, version.sha256, `${previewKey}.${isAudio ? 'wav' : 'png'}`);
+      await deps.storage.putObject(key, bytes, previewMedia.mimeType, bytes.byteLength);
+      previews.push({
+        key,
         mimeType: previewMedia.mimeType,
-        bytes: outStat.size,
+        bytes: bytes.byteLength,
         ...(isAudio
           ? { start: audioStart, duration: previewMedia.durationSec }
           : { width: previewMedia.width, height: previewMedia.height }),
         ...(modality === 'video' ? { timestamp } : {}),
       });
-      result.content.push(
-        {
-          type: 'text',
-          text: `${payload.assetId}/${payload.versionId}: ${isAudio ? `audio from ${audioStart}s` : modality === 'video' ? `video frame at ${timestamp}s` : 'image preview'}`,
-        },
-        {
-          type: isAudio ? 'audio' : 'image',
-          mimeType: previewMedia.mimeType,
-          data,
-        },
-      );
     }
 
-    return result;
+    return { previews };
+  } catch (error) {
+    // BullMQ keeps only the message as failedReason; the api maps its leading code (asset-read-previews.ts).
+    if (isCloudError(error)) throw new Error(`${error.code}: ${error.message}`);
+    throw error;
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -3479,9 +3635,20 @@ export async function handleGeneratePreviewProxyJob(
   }
 }
 
+/** The cancelled event precedes the commit. Retry on the shared queue while Shelf still
+ * exposes the previous snapshot behind the writer's lock, without holding a worker slot. */
+async function indexCancelledOutputs(deps: MediaIngestDeps, payload: MediaIngestPayloadMap['index_chat_outputs']) {
+  const { shelf, queues, db, storage } = deps;
+  if (!shelf || !queues) throw new Error('Conversation output indexing requires Shelf and the media queue');
+  const { workspaceId, projectId } = payload;
+  if ((await shelf.getLockState({ projectId })).locked) throw new Error('Conversation outputs are still mounted for writing');
+  const assets = new AssetLibraryService({ db, storage, queues });
+  await indexChatOutputs(shelf, projectId, input => assets.indexShelfFiles({ workspaceId, ...input }));
+}
+
 export type ShelfIndexResult =
   | { status: 'indexed'; assetId: string; versionId: string }
-  | { status: 'skipped'; reason: 'unchanged' | 'deleted' | 'not_media' | 'same_content'; assetId?: string; versionId?: string };
+  | { status: 'skipped'; reason: 'unchanged' | 'deleted' | 'not_media' | 'same_content' | 'superseded'; assetId?: string; versionId?: string };
 
 /**
  * `shelf_index` (OPEND-6234): put a game's media file (or a conversation upload) into the library without copying it.
@@ -3505,12 +3672,16 @@ export async function handleShelfIndexJob(
     eq(assetVersions.shelfProjectId, payload.projectId),
     eq(assetVersions.shelfPath, payload.path),
   );
-  const [latest] = await deps.db
-    .select({ id: assetVersions.id, assetId: assetVersions.assetId, shelfEtag: assetVersions.shelfEtag })
-    .from(assetVersions)
-    .where(atPath)
-    .orderBy(desc(assetVersions.createdAt))
-    .limit(1);
+  const latestAtPath = async (executor: Pick<Database, 'select'>) => {
+    const [row] = await executor
+      .select({ id: assetVersions.id, assetId: assetVersions.assetId, shelfEtag: assetVersions.shelfEtag })
+      .from(assetVersions)
+      .where(atPath)
+      .orderBy(desc(assetVersions.createdAt))
+      .limit(1);
+    return row;
+  };
+  const latest = await latestAtPath(deps.db);
   if (latest?.shelfEtag === payload.etag) {
     return { status: 'skipped', reason: 'unchanged', assetId: latest.assetId, versionId: latest.id };
   }
@@ -3536,7 +3707,7 @@ export async function handleShelfIndexJob(
   const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
   const thumbFn =
     deps.generateThumbnailBuffer ??
-    ((file: string, media: ProbedMediaInfo, opts: { width: number }) =>
+    ((file: string, media: ProbedMediaInfo, opts: { width: number; format?: ThumbnailFormat }) =>
       defaultGenerateThumbnailBuffer(file, media, opts, runCmd));
   try {
     await mkdir(workDir, { recursive: true, mode: 0o700 });
@@ -3569,6 +3740,15 @@ export async function handleShelfIndexJob(
         const thumb = await thumbFn(localFile, probed, { width: 320 }).catch(() => null);
         if (thumb && thumb.byteLength > 0) await deps.storage.putObject(thumbKey, thumb, 'image/jpeg', thumb.byteLength);
       }
+      if (probed.modality === 'image' && probed.mimeType.toLowerCase() !== 'image/svg+xml') {
+        const galleryThumbKey = thumbnailKey(payload.workspaceId, sha256, DEFAULT_GALLERY_THUMBNAIL_SPEC);
+        if (!(await deps.storage.headObject(galleryThumbKey))) {
+          const galleryThumb = await thumbFn(localFile, probed, { width: 640, format: 'webp' }).catch(() => null);
+          if (galleryThumb && galleryThumb.byteLength > 0) {
+            await deps.storage.putObject(galleryThumbKey, galleryThumb, 'image/webp', galleryThumb.byteLength);
+          }
+        }
+      }
     }
 
     const filename = path.posix.basename(payload.path);
@@ -3577,7 +3757,15 @@ export async function handleShelfIndexJob(
     // Keyed by the revision too: a file reverted to content indexed earlier becomes a new current version.
     const versionId = deterministicUuid(`shelf-version:${payload.workspaceId}:${payload.projectId}:${payload.path}:${payload.etag}:${payload.revision}`);
     const now = new Date();
-    const inserted = await deps.db.transaction(async (tx) => {
+    const skipped = await deps.db.transaction(async (tx) => {
+      if (payload.source === 'generated') {
+        if (!deps.shelf) throw new Error('Generated output indexing requires Shelf');
+        // The scan and this final metadata check must agree on the order of commits.
+        // Keep downloads, probes and thumbnails outside the lock.
+        await lockChatOutputs(tx, payload.workspaceId, payload.projectId);
+        const current = await deps.shelf.stat({ projectId: payload.projectId, path: payload.path });
+        if (current?.etag !== payload.etag) return 'superseded' as const;
+      }
       const [existingAsset] = await tx
         .select({ id: assets.id })
         .from(assets)
@@ -3586,7 +3774,11 @@ export async function handleShelfIndexJob(
         .limit(1);
       // A delete committed while this job read, probed and thumbnailed the file (it locks the same asset row and
       // records its tombstone in the same transaction), so check again before inserting.
-      if (await deletedByUser(tx)) return false;
+      if (await deletedByUser(tx)) return 'deleted' as const;
+      // A different job may have committed during probing. Retry with its new parent version.
+      if (payload.source === 'generated' && existingAsset && (await latestAtPath(tx))?.id !== latest?.id) {
+        throw new Error('Conversation output changed while indexing');
+      }
       if (!existingAsset) {
         await tx.insert(assets).values(
           asInsert(assets, {
@@ -3627,9 +3819,9 @@ export async function handleShelfIndexJob(
         .update(assets)
         .set(asUpdate(assets, { currentVersionId: versionId, updatedAt: now }))
         .where(and(eq(assets.id, assetId), eq(assets.workspaceId, payload.workspaceId)));
-      return true;
+      return null;
     });
-    if (!inserted) return { status: 'skipped', reason: 'deleted' };
+    if (skipped) return { status: 'skipped', reason: skipped };
     return { status: 'indexed', assetId, versionId };
   } finally {
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
@@ -3658,6 +3850,178 @@ export async function handleLibraryMoveJob(
   return { status: result.status };
 }
 
+export type LibraryCopyResult =
+  | { status: 'copied' | 'reused'; assetId: string; versionId: string }
+  | { status: 'skipped'; reason: 'no_library' | 'not_media' };
+
+/**
+ * `library_copy` (OPEND-6773): copy media a project upload committed into the workspace library, so other projects
+ * can reuse it. Queued after the project commit, so the upload never waits for or fails on Shelf; the queue retries a
+ * failed copy. Content the library already has is reused, and uploads of the same content add one asset between them.
+ */
+export async function handleLibraryCopyJob(
+  deps: MediaIngestDeps,
+  payload: MediaIngestPayloadMap['library_copy'],
+): Promise<LibraryCopyResult> {
+  const library = deps.library;
+  if (!library) {
+    deps.logger.warn('Project upload not copied to the library: Shelf is not configured for this worker', {
+      workspaceId: payload.workspaceId,
+      sourceId: payload.sourceId,
+    });
+    await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released'); return { status: 'skipped', reason: 'no_library' };
+  }
+  const existing = await findLibraryCopy(deps.db, payload.workspaceId, payload.sha256);
+  if (existing) { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'reused', ...existing }; }
+
+  const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-libcopy-${randomUUID()}`);
+  let copyQuotaLimitBytes = deps.libraryQuotaLimitBytes;
+  if (deps.libraryQuotaHardBlockEnabled && copyQuotaLimitBytes === undefined && deps.libraryQuota) {
+    const hasHold = await hasLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId);
+    if (!hasHold) copyQuotaLimitBytes = await resolveWorkerLibraryQuotaLimit(deps.db, deps.libraryQuota, payload.workspaceId) ?? undefined;
+  }
+  const runCmd = deps.runFfmpegCommand ?? defaultRunFfmpegCommand;
+  const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
+  try {
+    await mkdir(workDir, { recursive: true, mode: 0o700 });
+    const localFile = path.join(workDir, 'source.bin');
+    const streamed = await streamS3ObjectToFile(
+      deps.storage,
+      workspaceBlobKey(payload.workspaceId, payload.sha256),
+      localFile,
+      MAX_ASSET_BYTES,
+    );
+    if (streamed.sha256 !== payload.sha256) {
+      throw new CloudError('STORAGE_ERROR', 'The S3 blob of this project file does not match its SHA-256', { status: 500 });
+    }
+    let probed: ProbedMediaInfo;
+    try {
+      probed = await probe(localFile);
+    } catch (error) {
+      if (!isInvalidMedia(error)) throw error;
+      await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released');
+      return { status: 'skipped', reason: 'not_media' };
+    }
+    if (!isLibraryModality(probed.modality)) { await settleLibraryCopyReservation(deps.db, payload.workspaceId, payload.sourceId, 'released'); return { status: 'skipped', reason: 'not_media' }; }
+    const assetId = deterministicUuid(`library-copy:${payload.sourceId}:asset`);
+    const versionId = deterministicUuid(`library-copy:${payload.sourceId}:version`);
+    if (deps.libraryQuotaHardBlockEnabled) {
+      const allowed = await refreshLibraryCopyReservationLocked(
+        deps.db,
+        payload.workspaceId,
+        payload.sourceId,
+        streamed.bytes,
+        deps.libraryQuotaReservationTtlSec,
+        copyQuotaLimitBytes,
+        true,
+        deps.libraryQuotaFailOpen,
+      );
+      if (!allowed) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota is full', { status: 413 });
+    }
+    const location = library.putFile
+      ? await library.putFile({
+          workspaceId: payload.workspaceId,
+          assetId,
+          versionId,
+          filename: `media.${probed.extension}`,
+          filePath: localFile,
+          sha256: payload.sha256,
+          sizeBytes: streamed.bytes,
+          contentType: probed.mimeType,
+        })
+      : await library.put({
+          workspaceId: payload.workspaceId,
+          assetId,
+          versionId,
+          filename: `media.${probed.extension}`,
+          body: await readFile(localFile),
+          contentType: probed.mimeType,
+        });
+    // A failed transaction keeps the file: the retry writes the same version and records it. Removing it first would
+    // let Shelf replay the original write for the retry's identical request, recording a file no longer current.
+    const outcome = await deps.db.transaction(async (tx) => {
+      await lockWorkspaceLibraryQuota(tx, payload.workspaceId);
+      const refreshed = await refreshLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, streamed.bytes, deps.libraryQuotaReservationTtlSec, copyQuotaLimitBytes, deps.libraryQuotaHardBlockEnabled, deps.libraryQuotaFailOpen); if (!refreshed && deps.libraryQuotaHardBlockEnabled) throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota reservation is no longer available', { status: 413 });
+      const same = await findLibraryCopy(tx, payload.workspaceId, payload.sha256);
+      if (same) { await settleLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'reused' as const, ...same }; }
+      await insertLibraryVersion(tx, {
+        workspaceId: payload.workspaceId,
+        assetId,
+        versionId,
+        createAsset: true,
+        name: payload.name,
+        probed,
+        location,
+        sha256: payload.sha256,
+        sizeBytes: streamed.bytes,
+        parentVersionId: null,
+        jobId: null,
+        requestId: null,
+        requestHash: null,
+        now: new Date(),
+      });
+      await settleLibraryCopyReservation(tx, payload.workspaceId, payload.sourceId, 'committed'); return { status: 'copied' as const, assetId, versionId };
+    }).catch(async (error: unknown) => {
+      // fail-open: cleanup is best effort while preserving the original quota or database error.
+      if (isCloudError(error) && error.code === 'LIBRARY_QUOTA_EXCEEDED') {
+        await library.remove(payload.workspaceId, location, versionId).catch(() => { /* fail-open: Shelf cleanup is best effort. */ });
+      }
+      throw error;
+    });
+    // Another upload of the same content recorded its copy first; a retry of this job finds its own.
+    if (outcome.versionId !== versionId) {
+      await library.remove(payload.workspaceId, location, versionId).catch((error: unknown) => {
+        deps.logger.warn('Unrecorded library copy left in Shelf', {
+          workspaceId: payload.workspaceId,
+          versionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+    }
+    return outcome;
+  } catch (error) {
+    if (!isLibraryLimit(error)) throw error;
+    await settleLibraryCopyReservationLocked(deps.db, payload.workspaceId, payload.sourceId);
+    throw new TerminalMediaJobError(error.message, error, true);
+  } finally {
+    await rm(workDir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+export async function handleSyncPrismGameBundlesJob(
+  deps: MediaIngestDeps,
+  payload: MediaIngestPayloadMap['sync_prism_game_bundles'],
+) {
+  const store = createStoragePrismGameObjectStore(deps.storage);
+  const summary = await syncPrismGameTemplatesToS3(
+    { store, logger: deps.logger, publicationIndex: deps.prismPublicationIndex },
+    {
+      environment: payload.environment,
+      publicationId: payload.publicationId,
+      mainUrl: payload.mainUrl,
+      concurrency: 4,
+    },
+  );
+  deps.logger.info('Completed Prism game S3 bundle pre-unpack', {
+    environment: summary.environment,
+    publicationId: summary.publicationId,
+    totalGames: summary.totalGames,
+    alreadyInS3: summary.alreadyInS3,
+    unpacked: summary.unpacked,
+    skippedLegacy: summary.skippedLegacy,
+    filesUploaded: summary.filesUploaded,
+    filesReused: summary.filesReused,
+    failureCount: summary.failures.length,
+  });
+  if (summary.failures.length > 0) {
+    throw new Error(
+      `Prism game S3 sync failed for ${summary.failures.length}/${summary.totalGames} games ` +
+      `(first: ${summary.failures[0]!.gameId}: ${summary.failures[0]!.message})`,
+    );
+  }
+  return summary;
+}
+
 export async function processMediaIngestJob<K extends MediaIngestJobName>(
   deps: MediaIngestDeps,
   name: K,
@@ -3674,8 +4038,14 @@ export async function processMediaIngestJob<K extends MediaIngestJobName>(
       return handleImageThumbnailJob(deps, payload as MediaIngestPayloadMap['image_thumbnail']);
     case 'shelf_index':
       return handleShelfIndexJob(deps, payload as MediaIngestPayloadMap['shelf_index']);
+    case 'index_chat_outputs':
+      return indexCancelledOutputs(deps, payload as MediaIngestPayloadMap['index_chat_outputs']);
     case 'library_move':
       return handleLibraryMoveJob(deps, payload as MediaIngestPayloadMap['library_move']);
+    case 'export_archive':
+      return handleExportArchiveJob(deps, payload as MediaIngestPayloadMap['export_archive']);
+    case 'library_copy':
+      return handleLibraryCopyJob(deps, payload as MediaIngestPayloadMap['library_copy']);
     case 'generate_video_sprite':
       return handleGenerateVideoSpriteJob(deps, payload as MediaIngestPayloadMap['generate_video_sprite']);
     case 'extract_waveform_peaks':
@@ -3690,6 +4060,8 @@ export async function processMediaIngestJob<K extends MediaIngestJobName>(
       return handleInlineVideoPreviewJob(deps, payload as MediaIngestPayloadMap['inline_video_preview']);
     case 'generate_preview_proxy':
       return handleGeneratePreviewProxyJob(deps, payload as MediaIngestPayloadMap['generate_preview_proxy']);
+    case 'sync_prism_game_bundles':
+      return handleSyncPrismGameBundlesJob(deps, payload as MediaIngestPayloadMap['sync_prism_game_bundles']);
   }
 }
 

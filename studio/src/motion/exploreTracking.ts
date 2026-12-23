@@ -5,9 +5,11 @@ import type { GameCard } from '../../../shared/game-contract';
 import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import type { V2Page } from '../../../tracking/v2/enums.ts';
 import type { StudioDestination } from './creativeStudios';
+import type { YearEndFields } from './yearEndTracking';
 import { gameFields } from './game/gameTracking';
 import { embeddedView, modelFields, newTrackingId, optionId, send, slugField, type Fields } from './reporting';
 import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import { studioPathname } from '../utils/publicBase';
 
 type Click = Fields<'ui_click'>;
 export type CreativePage = NonNullable<Click['page_name']>;
@@ -48,8 +50,9 @@ function creativePageV2(page: CreativePage): V2Page {
     case 'brand_kit':
       return 'settings';
     case 'skills':
+      return 'explore';
     case 'assets':
-      return 'library';
+      return 'home';
     case 'model_hub':
     case 'model_overview':
       return 'explore';
@@ -95,9 +98,9 @@ export function reportCreativeClick(
  */
 function pageNavLayout(page: string, community: string | null | undefined, medium: string | null | undefined): NonNullable<Click['nav_layout']> {
   if (typeof window === 'undefined' || window.innerWidth < 768) return NAV_LAYOUT;
-  const path = window.location.pathname.replace(/\/$/, '');
+  const path = studioPathname().replace(/\/$/, '');
   if (page === 'explore' && !community && (!medium || medium === 'all')) return 'top';
-  if (path.startsWith('/create/') || path.startsWith('/mcp-setup') || path.startsWith('/skills') || path === '/explore/community') return 'top';
+  if (path.startsWith('/create/') || path.startsWith('/mcp-setup') || path.startsWith('/skills') || path.startsWith('/plugins') || path === '/explore/community') return 'top';
   return NAV_LAYOUT;
 }
 
@@ -129,26 +132,38 @@ type HubArea = Extract<Click['area'], `hub_${string}`>;
 export function reportHubClick(hub: string, area: HubArea, element: Click['element'],
   fields: {
     video?: string; template?: string; position?: number; model?: string; signedIn?: boolean; filter?: string;
+    remixSource?: Click['remix_source'];
     action?: Click['template_action']; hookId?: Click['hook_id']; entryId?: string;
     campaignId?: Click['campaign_id']; promptEdited?: boolean; copyStatus?: Click['copy_status'];
     collection?: string; game?: GameCard | null; destination?: Click['destination'];
     interactionMethod?: Click['interaction_method'];
+    /** Year-End touchpoint fields (yearEndTracking.ts); they carry their own campaign_id. v1 only. */
+    yearEnd?: YearEndFields;
   } = {}) {
-  const { video, template, position, model, signedIn, filter, action, hookId, entryId, campaignId, promptEdited, copyStatus, interactionMethod, collection, game, destination } = fields;
+  const { video, template, position, model, signedIn, filter, action, hookId, entryId, campaignId, promptEdited, copyStatus, interactionMethod, collection, game, destination, yearEnd } = fields;
   const filterId = filter === undefined ? {} : optionId(filter);
   const { model_id: modelId } = modelFields(model);
   trackV2ElementClicked({
-    page: 'explore', area, element,
+    // The v2 dictionary names a campaign claim `cta_primary`, as on the campaign banner.
+    page: 'explore', area, element: element === 'claim_offer' ? 'cta_primary' : element,
     position,
-    option_value: sanitizeSnakeEnum(filter ?? action ?? copyStatus ?? modelId?.replace(/\//g, '-') ?? video ?? collection ?? hub),
+    option_value: sanitizeSnakeEnum(fields.remixSource ?? filter ?? action ?? copyStatus ?? modelId?.replace(/\//g, '-') ?? video ?? collection ?? hub),
     template_id: sanitizeV2EntityId(template), work_id: sanitizeV2EntityId(game?.id),
     hook_id: normalizeHookId(hookId), entry_id: sanitizeV2EntityId(entryId),
   });
   send('ui_click', { page_name: 'model_hub', area, element, ...slugField('hub_id', hub), ...slugField('hub_video_id', video), ...slugField('collection_id', collection), ...(game ? gameFields(game) : {}), ...(destination ? { destination } : {}), ...slugField('template_id', template), ...modelFields(model),
     ...(position === undefined ? {} : { position }), ...(signedIn === undefined ? {} : { signed_in: signedIn }), ...filterId, ...(action ? { template_action: action } : {}),
     ...(hookId ? { hook_id: hookId } : {}), ...(entryId ? { entry_id: entryId } : {}), ...(campaignId ? { campaign_id: campaignId } : {}),
+    ...(fields.remixSource ? { remix_source: fields.remixSource } : {}),
     ...(promptEdited === undefined ? {} : { prompt_edited: promptEdited }), ...(copyStatus ? { copy_status: copyStatus } : {}),
-    ...(interactionMethod ? { interaction_method: interactionMethod } : {}) });
+    ...(interactionMethod ? { interaction_method: interactionMethod } : {}), ...yearEnd });
+}
+/** The model hub's campaign pill was shown (v2). Its v1 surface_view stays in ModelHub; clicks go through reportHubClick. */
+export function reportHubPromoPillViewV2(hub: string, entryId: string) {
+  trackV2ElementViewed({
+    page: 'explore', area: 'hub_header', element: 'banner',
+    hook_id: normalizeHookId('model_hub_bf_pill'), entry_id: sanitizeV2EntityId(entryId),
+  }, { viewKey: sanitizeSnakeEnum(`${hub}_${entryId}`) });
 }
 export function reportHubCardImpression(hub: string, template: string, position: number, signedIn: boolean, filter?: string) {
   const filterId = filter === undefined ? {} : optionId(filter);

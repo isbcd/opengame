@@ -4,6 +4,8 @@ import {
   createReactRootErrorHandlers,
   initBrowserObservability,
 } from "@openmotion/observability/browser";
+import { consumeBillingReturn } from './motion/billingReturn';
+import { clearUpgradeIntent } from './motion/upgradeIntent';
 import { MotionApp } from "./motion/MotionApp";
 import { ShowThemeToggle } from "./components/ThemeToggle";
 import { trackStudioEvent } from "./utils/studioTelemetry";
@@ -14,6 +16,7 @@ import {
 } from "./utils/rejectionTelemetry";
 import { prefetchPreviewForHash } from "./utils/previewPrefetch";
 // Core Studio shell styles; route-specific surface sheets load lazily with their chunks.
+import "../../packages/design-system/fonts.css";
 import "./styles/studio.css";
 import "./motion/theme.css";
 import "./motion/workspace.css";
@@ -29,8 +32,11 @@ import { bootstrapStudioPairingFromHash } from './utils/localConnectBridge';
 import { warmCloudDisklessMode } from './utils/cloudRuntime';
 import { lazyWithChunkReload } from './utils/chunkReload';
 import { setActiveLocale } from './i18n/messages';
+import { parseLocalizedModelHubPath } from '../../shared/localized-model-hub';
 import { ensureLocaleNamespaces, isLocaleLoaded, readLocale } from './i18n/I18n';
+import { studioPathname } from './utils/publicBase';
 
+consumeBillingReturn(clearUpgradeIntent);
 warmCloudDisklessMode();
 
 initBrowserObservability();
@@ -145,11 +151,11 @@ window.addEventListener("unhandledrejection", (event) => {
 });
 
 function mountStudio() {
-  preloadInitialRouteForLocation(location.pathname, location.search, location.hash);
+  preloadInitialRouteForLocation(studioPathname(), location.search, location.hash);
   createRoot(document.getElementById("root")!, createReactRootErrorHandlers()).render(
     <StrictMode>
       <ShowThemeToggle.Provider value>
-        <MotionAppShell>
+        <MotionAppShell initialRouteLocale={initialModelHubLocale}>
           <StudioRouterProvider>
             <MotionApp />
           </StudioRouterProvider>
@@ -169,12 +175,13 @@ function mountStudio() {
   });
 }
 
-const initialLocale = readLocale();
+const initialModelHubLocale = parseLocalizedModelHubPath(studioPathname())?.locale;
+const initialLocale = initialModelHubLocale ?? readLocale();
 setActiveLocale(initialLocale);
-const initialNamespaces = resolveInitialI18nNamespaces(location.pathname, location.search, location.hash);
+const initialNamespaces = resolveInitialI18nNamespaces(studioPathname(), location.search, location.hash);
 // Start downloading the active route chunk in parallel with initial locale namespaces
 // so the first route paints without serializing behind locale hydration.
-preloadInitialRouteForLocation(location.pathname, location.search, location.hash);
+preloadInitialRouteForLocation(studioPathname(), location.search, location.hash);
 if (isLocaleLoaded(initialLocale, initialNamespaces)) {
   mountStudio();
 } else {

@@ -1,23 +1,40 @@
 import { useCloudWebMode } from './entitlementModalBus';
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { Button } from 'open-design-ui/button';
 import { isDesktopApp, openBillingAndRefreshOnFocus } from '../utils/platformHost';
 import { useI18n } from '../i18n/I18n';
-import flameArtUrl from './bf-dusk-flame.jpg';
 import styles from './BlackFridayTopBanner.module.css';
-import { BLACK_FRIDAY_CAMPAIGN, COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, readBlackFridayCountdown } from './campaignAttribution';
+import { useAccountSummary } from './AccountSettings';
+import { COUNTDOWN_CYCLE_SECONDS, blackFridayActive, campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, readBlackFridayCountdown } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import type { CreativePage } from './exploreTracking';
 import { trackMotion } from './tracking';
-import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
+import {
+  isTrackingV2Active,
+  isTrackingV2Protocol,
+  onTrackingV2Activated,
+  trackV2ElementClicked,
+  trackV2ElementViewedWithEntryId,
+} from './trackingV2';
+import { yearEndFields } from './yearEndTracking';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
+import { useV2RouteContext } from '../router/V2RouteContext';
 import { routeUpgradeClick, type UpgradeDestination } from './upgradeRouting';
+import { isUltraPlanTier } from './yearEndFlagships';
+import {
+  filterActivePlacementItems,
+  mergeAttributedPlacementHref,
+  resolveOverrideContent,
+  resolvePlacementCta,
+  resolvePlacementSpm,
+  useGlobalPlacementsState,
+} from './globalPlacementsClient';
+import { PlacementShadowHtml } from './PlacementShadowHtml';
 
 export { COUNTDOWN_CYCLE_SECONDS, readBlackFridayCountdown };
 
-/** The "New: Happywan" line joins the banner copy from 2026-12-08 00:10 Beijing time, after the model launches. */
+/** Legacy Happywan rollout timestamp export preserved for compatibility. */
 export const HAPPYWAN_BANNER_STARTS_AT = Date.parse('2026-12-08T00:10:00+08:00');
-const HAPPYWAN_MODEL_NAME = 'Happywan';
 export const happywanBannerActive = (now = Date.now()) => now >= HAPPYWAN_BANNER_STARTS_AT;
 
 // One impression per page load: the banner remounts when the workspace frame does, which is not a new view.
@@ -32,10 +49,43 @@ export function resetBlackFridayImpression() { impressionReported = false; }
 export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onClose: () => void; onExpire?: () => void; trackingPage: CreativePage }) {
   const cloudWeb = useCloudWebMode();
   const { locale, t } = useI18n();
+  const { account } = useAccountSummary();
+  const isUltra = account?.state === 'signed-in' && !account.billingUnavailable && isUltraPlanTier(account.plan);
   const [time, setTime] = useState(() => readBlackFridayCountdown());
   const bannerRef = useRef<HTMLElement>(null);
+  const { content: placements, status: cmsStatus } = useGlobalPlacementsState(locale);
+  const startedColdRef = useRef(cmsStatus === 'loading');
+  const cmsNotices = filterActivePlacementItems(placements?.topNotices?.items, 'opengame');
+  const cmsPending = cmsStatus === 'loading';
+  // Hide during initial cold fetch and when CMS explicitly returns 0 active notices;
+  // fall back to native campaign rendering if Prism is unreachable (`error`).
+  const cmsEmpty = cmsStatus === 'ready' && cmsNotices.length === 0;
+  const cmsHidden = cmsPending || cmsEmpty;
+  const [slideIndex, setSlideIndex] = useState(0);
+  const [rotationPaused, setRotationPaused] = useState(false);
+  const activeCmsNotice = cmsNotices.length > 0 ? cmsNotices[slideIndex % cmsNotices.length] : null;
+  const rotationMs = Math.max(1000, placements?.topNotices?.rotationMs ?? 5000);
 
   useEffect(() => {
+    if (cmsEmpty) {
+      onExpire?.();
+    }
+  }, [cmsEmpty, onExpire]);
+
+  useEffect(() => {
+    if (cmsHidden || cmsNotices.length < 2 || rotationPaused) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) {
+        setSlideIndex((idx) => (idx + 1) % cmsNotices.length);
+      }
+    }, rotationMs);
+    return () => window.clearInterval(timer);
+  }, [cmsHidden, cmsNotices.length, rotationMs, rotationPaused]);
+
+  // Publish the banner's rendered height on its host container so first-screen layouts below it
+  // can subtract it instead of overflowing the viewport. Removed again when the banner unmounts or CMS hides it.
+  useEffect(() => {
+    if (isUltra || cmsHidden) return;
     const banner = bannerRef.current;
     const stage = banner?.parentElement;
     if (!banner || !stage) return;
@@ -47,25 +97,58 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       observer?.disconnect();
       stage.style.removeProperty(CAMPAIGN_BANNER_HEIGHT_VAR);
     };
-  }, []);
+  }, [isUltra, cmsHidden]);
 
-  // The link's entry id is reported with the click and replaced afterwards, so each click is its own Pricing entry.
-  const [entryId, setEntryId] = useState(newCampaignEntryId);
+  // The link's entry id is reported with the click and replaced afterwards under v1 so each click is its own Pricing entry.
+  const [entryId, setEntryId] = useState<string>(newCampaignEntryId);
+  const entryIdRef = useRef(entryId);
+  entryIdRef.current = entryId;
+  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
+  const routeCtxRef = useRef(routeCtx);
+  routeCtxRef.current = routeCtx;
+  const v2ImpressionReportedRef = useRef(false);
+  // Touchpoint 03: the exposure may fire before the account is read (plan `unknown`); clicks carry the plan.
+  const yearEnd = yearEndFields('ye_03', { account, campaign: true });
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'bf_banner');
   useEffect(() => {
-    if (impressionReported) return;
+    if (isUltra || cmsHidden || impressionReported) return;
     impressionReported = true;
-    void trackMotion('surface_view', { page_name: trackingPage, area: 'campaign_banner', element: 'banner', campaign_id: BLACK_FRIDAY_CAMPAIGN, hook_id: 'bf_banner' });
-    trackV2ElementViewed({
-      page: mapCreativePageToV2Page(trackingPage),
-      area: 'campaign_banner',
-      element: 'banner',
-      hook_id: 'campaign_cta',
-      entry_id: entryId,
-    });
-  }, [trackingPage, entryId]);
+    void trackMotion('surface_view', { page_name: trackingPage, area: 'campaign_banner', element: 'banner', ...yearEnd, hook_id: 'bf_banner', entry_id: entryIdRef.current });
+  }, [isUltra, cmsHidden, trackingPage]);
+
+  // Decouple v2 banner exposure from v1 `impressionReported` so pre-activation mounts and
+  // redirecting routes never permanently drop the banner `element_viewed`, and duplicate
+  // remounts adopt the previously emitted `entry_id`.
+  useEffect(() => {
+    if (isUltra || cmsHidden || routeCtx.suppressed || v2ImpressionReportedRef.current) return;
+    const emitV2View = () => {
+      const currentRoute = routeCtxRef.current;
+      if (v2ImpressionReportedRef.current || currentRoute.suppressed || !isTrackingV2Active()) return;
+      const result = trackV2ElementViewedWithEntryId({
+        page: currentRoute.page,
+        ...(currentRoute.scene ? { scene: currentRoute.scene } : {}),
+        area: 'campaign_banner',
+        element: 'banner',
+        hook_id: 'campaign_cta',
+        entry_id: entryIdRef.current,
+      });
+      if (result.status === 'queued' || result.status === 'duplicate') {
+        v2ImpressionReportedRef.current = true;
+        if (result.status === 'duplicate' && result.entryId && result.entryId !== entryIdRef.current) {
+          entryIdRef.current = result.entryId;
+          setEntryId(result.entryId);
+        }
+      }
+    };
+    if (isTrackingV2Active()) {
+      emitV2View();
+      return;
+    }
+    return onTrackingV2Activated(emitV2View);
+  }, [isUltra, cmsHidden, routeCtx.suppressed, routeCtx.page, routeCtx.scene]);
 
   useEffect(() => {
+    if (isUltra || cmsHidden) return;
     let timer: number | undefined;
     const stopTimer = () => {
       if (timer !== undefined) {
@@ -96,99 +179,195 @@ export function BlackFridayTopBanner({ onClose, onExpire, trackingPage }: { onCl
       stopTimer();
       document.removeEventListener('visibilitychange', tick);
     };
-  }, [onExpire]);
+  }, [isUltra, cmsHidden, onExpire]);
 
-  const pricingHref = campaignPricingUrl(locale, productCampaignSource('bf_banner'), entryId, { studioId: 'header', modality: 'all' });
+  if (isUltra || cmsHidden) return null;
+
+  const cmsSpm = resolvePlacementSpm(activeCmsNotice?.tracking);
+  const spmC = cmsSpm.spmC || 'top_notice';
+  const spmFull = cmsSpm.fullSpm || 'top_notice.year_end_2026';
+  const cmsCta = resolvePlacementCta(activeCmsNotice?.cta, 'opengame');
+  const cmsOverride = resolveOverrideContent(activeCmsNotice?.overrideContent, 'opengame');
+
+  // Hosted web builds open Pricing through this deployment's upgrade handoff (bound to the account and workspace).
+  const bannerHref = (id: string, persistAuthContext?: boolean) => {
+    const basePricing = campaignPricingUrl(locale, productCampaignSource('bf_banner'), id, { studioId: 'header', modality: 'all', account, ...(persistAuthContext ? { persistAuthContext } : {}) });
+    if (!cmsCta?.href) return basePricing;
+    return mergeAttributedPlacementHref(cmsCta.href, {
+      defaultQuery: cmsCta.defaultQuery,
+      fallbackAttributedUrl: basePricing,
+    });
+  };
+  const pricingHref = bannerHref(entryId);
+  const countdownText = `${time.hours}:${time.minutes}:${time.seconds}`;
   const method = (event: MouseEvent) => event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
   function claimOffer(event: MouseEvent<HTMLAnchorElement>) {
-    const clickedEntryId = entryId;
+    const clickedEntryId = entryIdRef.current;
     markCheckoutReturn(clickedEntryId);
     const interactionMethod = method(event);
     trackV2ElementClicked({
-      page: mapCreativePageToV2Page(trackingPage),
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
       area: 'campaign_banner',
       element: 'cta_primary',
       hook_id: 'campaign_cta',
       entry_id: clickedEntryId,
     });
-    // Stamp the click time on the address the browser is about to open, then replace the id for the next click.
-    event.currentTarget.href = campaignPricingUrl(locale, productCampaignSource('bf_banner'), clickedEntryId, {
-      studioId: 'header',
-      modality: 'all',
-      persistAuthContext: true,
-    });
-    const report = (destination: UpgradeDestination) => void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'claim_offer', campaign_id: BLACK_FRIDAY_CAMPAIGN, hook_id: 'bf_banner', entry_id: clickedEntryId, destination, interaction_method: interactionMethod });
+    // Stamp the click time on the address the browser is about to open, then replace the id for the next click under v1.
+    event.currentTarget.href = bannerHref(clickedEntryId, true);
+    const report = (destination: UpgradeDestination) => void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'claim_offer', ...yearEnd, hook_id: 'bf_banner', entry_id: clickedEntryId, destination, interaction_method: interactionMethod });
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, productCampaignSource('bf_banner'), clickedEntryId, { context: { studioId: 'header', modality: 'all' }, report });
-    window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    // Preserve the emitted impression's entry_id under v2 so subsequent dismiss or repeat clicks never orphan.
+    if (!isTrackingV2Protocol()) {
+      window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
+    }
     if (!event.defaultPrevented && isDesktopApp() && (event.button === 0 || event.button === 1)) {
       event.preventDefault();
       void openBillingAndRefreshOnFocus(event.currentTarget.href);
     }
   }
-  function close(event: MouseEvent) {
-    void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'close_banner', campaign_id: BLACK_FRIDAY_CAMPAIGN, hook_id: 'bf_banner', interaction_method: method(event) });
+  function trackShadowLinkClick() {
+    const clickedEntryId = entryIdRef.current;
+    markCheckoutReturn(clickedEntryId);
     trackV2ElementClicked({
-      page: mapCreativePageToV2Page(trackingPage),
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+      area: 'campaign_banner',
+      element: 'cta_primary',
+      hook_id: 'campaign_cta',
+      entry_id: clickedEntryId,
+    });
+    void trackMotion('ui_click', {
+      page_name: trackingPage,
+      area: 'campaign_banner',
+      element: 'claim_offer',
+      ...yearEnd,
+      hook_id: 'bf_banner',
+      entry_id: clickedEntryId,
+      destination: 'landing_pricing',
+      interaction_method: 'pointer',
+    });
+  }
+  function closeBanner(interactionMethod: 'keyboard' | 'pointer') {
+    void trackMotion('ui_click', { page_name: trackingPage, area: 'campaign_banner', element: 'close_banner', ...yearEnd, hook_id: 'bf_banner', interaction_method: interactionMethod });
+    trackV2ElementClicked({
+      page: routeCtx.page,
+      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
       area: 'campaign_banner',
       element: 'dismiss',
       option_value: 'close_button',
       hook_id: 'campaign_cta',
-      entry_id: entryId,
+      entry_id: entryIdRef.current,
     });
     onClose();
   }
-  const bannerStyle = {
-    '--bf-flame-art': `url("${flameArtUrl}")`,
-  } as CSSProperties;
+  function close(event: MouseEvent) {
+    closeBanner(method(event));
+  }
 
   const copy = {
-    aria: t('Black Friday campaign banner'),
-    timerLabel: t('Ends in'),
-    offerBefore: t('Black Friday lowest of the year! '),
-    offerHighlight: t('Unlimited Magi-2, Seedream 5.5, DeepSeek v4.1 Flash & more'),
-    offerNew: t(' · New: Happywan'),
-    offerAfter: t(' · Up to 50% off'),
-    bfCta: t('Claim offer'),
-    closeLabel: t('Close campaign banner'),
+    aria: activeCmsNotice?.ariaLabel || t('Year-End campaign banner'),
+    timerLabel: activeCmsNotice?.countdown?.label || t('Ends in'),
+    offerBefore: t('Year-End Sale up to 60% off! '),
+    offerHighlight: t('10 flagships incl. Nano3, Magi-2 & HappyWan — up to 365d unlimited'),
+    offerAfter: '',
+    bfCta: cmsCta?.label || t('Claim now'),
+    closeLabel: activeCmsNotice?.closeLabel || t('Close campaign banner'),
   };
+  const showCountdown = activeCmsNotice ? activeCmsNotice.countdown?.enabled !== false : true;
+  const dismissible = activeCmsNotice?.dismissible !== false;
+  const ctaTargetProps = cmsCta?.openInNewTab ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps();
 
   return (
-    <aside ref={bannerRef} className={styles.banner} aria-label={copy.aria} style={bannerStyle}>
-      <div className={styles.content}>
-        <div className={styles.countdown} role="timer" aria-live="off">
-          <span className={styles.timerLabel}>{copy.timerLabel}</span>
-          <time className={styles.timer} dateTime={time.datetime}>
-            <span className={styles.timerSeg}>{time.hours}</span>
-            <span className={styles.timerSep} aria-hidden="true">:</span>
-            <span className={styles.timerSeg}>{time.minutes}</span>
-            <span className={styles.timerSep} aria-hidden="true">:</span>
-            <span className={styles.timerSeg}>{time.seconds}</span>
-          </time>
+    <aside
+      ref={bannerRef}
+      className={startedColdRef.current ? `${styles.banner} ${styles.bannerColdReveal}` : styles.banner}
+      data-bf-top-banner="true"
+      data-tracert-expo=""
+      data-tracert-spm-c={spmC}
+      aria-label={copy.aria}
+      style={
+        activeCmsNotice?.theme?.preset === 'custom'
+          ? {
+              ...(activeCmsNotice.theme.backgroundColor ? { background: activeCmsNotice.theme.backgroundColor } : {}),
+              ...(activeCmsNotice.theme.textColor ? { color: activeCmsNotice.theme.textColor } : {}),
+            }
+          : undefined
+      }
+      onMouseEnter={() => setRotationPaused(true)}
+      onMouseLeave={() => setRotationPaused(false)}
+      onFocus={() => setRotationPaused(true)}
+      onBlur={() => setRotationPaused(false)}
+    >
+      {cmsOverride ? (
+        <PlacementShadowHtml
+          html={cmsOverride.html}
+          links={cmsOverride.links}
+          tracking={activeCmsNotice?.tracking}
+          fallbackAttributedUrl={pricingHref}
+          countdownText={countdownText}
+          onLinkClick={trackShadowLinkClick}
+          onClose={() => closeBanner('pointer')}
+        />
+      ) : (
+        <div className={styles.content}>
+          {showCountdown && (
+            <div className={styles.countdown} role="timer" aria-live="off">
+              <span className={styles.timerLabel}>{copy.timerLabel}</span>
+              <time className={styles.timer} dateTime={time.datetime}>
+                <span className={styles.timerSeg}>{time.hours}</span>
+                <span className={styles.timerSep} aria-hidden="true">:</span>
+                <span className={styles.timerSeg}>{time.minutes}</span>
+                <span className={styles.timerSep} aria-hidden="true">:</span>
+                <span className={styles.timerSeg}>{time.seconds}</span>
+              </time>
+            </div>
+          )}
+          {activeCmsNotice?.contentHtml ? (
+            <PlacementShadowHtml
+              className={styles.offer}
+              html={activeCmsNotice.contentHtml}
+              tracking={activeCmsNotice.tracking}
+              fallbackAttributedUrl={pricingHref}
+              countdownText={countdownText}
+              extraCss=":host{display:inline-flex;align-items:center;max-width:100%;}"
+              onLinkClick={trackShadowLinkClick}
+            />
+          ) : (
+            <p className={styles.offer}>
+              {copy.offerBefore}
+              <b>{copy.offerHighlight}</b>
+              {copy.offerAfter}
+            </p>
+          )}
+          <a
+            className={styles.cta}
+            href={pricingHref}
+            data-tracert-spm={spmFull}
+            {...ctaTargetProps}
+            onClick={claimOffer}
+            onAuxClick={event => { if (event.button === 1) claimOffer(event); }}
+          >
+            {copy.bfCta}
+          </a>
         </div>
-        <p className={styles.offer}>
-          {copy.offerBefore}
-          <b>{copy.offerHighlight}</b>
-          {happywanBannerActive() && <HappywanLine text={copy.offerNew} />}
-          {copy.offerAfter}
-        </p>
-        <a className={styles.cta} href={pricingHref} {...pricingLinkTargetProps()} onClick={claimOffer} onAuxClick={event => { if (event.button === 1) claimOffer(event); }}>
-          {copy.bfCta}
-        </a>
-      </div>
+      )}
 
-      <Button variant="plain" className={styles.close} type="button" aria-label={copy.closeLabel} onClick={close}>
-        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-          <path d="m5 5 10 10M15 5 5 15" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-        </svg>
-      </Button>
+      {dismissible && (
+        <Button
+          variant="plain"
+          className={styles.close}
+          type="button"
+          data-tracert-spm={`${spmC}.close`}
+          aria-label={copy.closeLabel}
+          onClick={close}
+        >
+          <svg width="18" height="18" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="m5 5 10 10M15 5 5 15" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+          </svg>
+        </Button>
+      )}
     </aside>
   );
-}
-
-/** Shows the translated "New: Happywan" line with the model name in the banner's orange highlight. */
-function HappywanLine({ text }: { text: string }) {
-  const at = text.indexOf(HAPPYWAN_MODEL_NAME);
-  if (at < 0) return <>{text}</>;
-  return <>{text.slice(0, at)}<b>{HAPPYWAN_MODEL_NAME}</b>{text.slice(at + HAPPYWAN_MODEL_NAME.length)}</>;
 }

@@ -1,3 +1,9 @@
+import { projectSessionRequest, verifyProjectSessionSwitch } from './session-recovery-api-cases.ts';
+import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
+import { registerMergedPreviewOriginCases } from './merged-preview-origin-cases.ts';
+import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
+import { connectMcp, registerSignupGrantCases } from './signup-grant-api-cases.ts';
+import { registerSeedance26VideoCases } from './seedance26-api-cases.ts';
 import { CLIENT_CAPABILITIES_META_KEY, CLIENT_INFO_META_KEY, PROTOCOL_VERSION_META_KEY } from '@modelcontextprotocol/server';
 import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
 import { readProjectZip } from '../../shared/project-zip.ts';
@@ -50,25 +56,34 @@ import type {
 } from '../../src/contracts/storage.ts';
 import type { Database } from '../../src/db/client.ts';
 import * as schema from '../../src/db/schema/index.ts';
-import {
-  createApiApp,
-  resolveApiCorsAllowedOrigins,
-  type ApiEventBusPort,
-  type ApiQueuesPort,
-  type CreateApiAppDeps,
-} from '../../src/entrypoints/api.ts';
+import { createApiApp, resolveApiCorsAllowedOrigins, type ApiEventBusPort, type ApiQueuesPort, type CreateApiAppDeps } from '../../src/entrypoints/api.ts';
 import { parseConfig, type AppConfig } from '../../src/infra/config.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { selectionChannel } from '../../src/infra/redis.ts';
 import { compThumbnailKey, derivedAssetKey, exportKey, projectCompFilmstripKey, thumbnailKey, workspaceBlobKey } from '../../src/infra/storage.ts';
 import { InMemoryMcpSessionStore } from '../../src/mcp/index.ts';
-import { MockModelGateway } from '../../src/services/mock-model-adapter.ts';
+import { modelsGeneratePath } from '../../gateway/account-paths.ts';
+import { generateDeterministicPng, MockModelGateway } from '../../src/services/mock-model-adapter.ts';
+import { OpenDesignModelGateway } from '../../src/services/opendesign-adapter.ts';
 import { ProjectArchiveService } from '../../src/services/project-archive-service.ts';
 import type { WelcomeBootstrapService } from '../../src/services/welcome-bootstrap.ts';
 import type { GamePlayContentSource } from '../../src/services/game-ports.ts';
 import { embedFilmstripComment, FILMSTRIP_HEADER_RENDER_KEY, FILMSTRIP_HEADER_SHA256 } from '../../src/studio/engine/composition-filmstrip-sprite.ts';
 import { processMediaGenerateJob } from '../../src/workers/media-generate.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
+import {
+  type Row,
+  colName,
+  evalJoinedW,
+  evalSc,
+  evalW,
+  findKw,
+  fmtRows,
+  qualifiedCol,
+  sortVal,
+  splitTop,
+  splitTuples,
+} from './api-test-pg-where.ts';
 
 const REPO_ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const SILENT_LOGGER = createLogger({ level: 'error' });
@@ -77,7 +92,6 @@ const SILENT_LOGGER = createLogger({ level: 'error' });
 // Deterministic In-Memory Drizzle PG + S3 + Redis + BullMQ Test Harness
 // ---------------------------------------------------------------------------
 
-type Row = Record<string, unknown>;
 const UUID_TABLES = new Set([
   'workspaces',
   'sessions',
@@ -122,6 +136,9 @@ class ApiTestPgClient {
       'upload_tickets',
       'jobs',
       'idempotency_receipts',
+      'agent_chat_projects',
+      'design_projects',
+      'games',
     ]) {
       this.tables.set(table, []);
     }
@@ -157,7 +174,9 @@ class ApiTestPgClient {
       this.sessionLocks.delete(String(params[0]));
       return { rows: [{}] };
     }
-    if (upper === 'SELECT PG_ADVISORY_XACT_LOCK(HASHTEXTEXTENDED($1, 0))') return { rows: [[]] };
+    if (upper.startsWith('SELECT PG_ADVISORY_XACT_LOCK(')) {
+      return { rows: [rowMode === 'array' ? [null] : { pg_advisory_xact_lock: '' }] };
+    }
     if (upper === 'SELECT 1') {
       return { rows: [rowMode === 'array' ? [1] : { '?column?': 1 }] };
     }
@@ -281,7 +300,8 @@ class ApiTestPgClient {
       return { rows: out };
     }
 
-    let matched = this.rows(table).filter((r) => (where ? evalW(r, where, params) : true));
+    const rowsFn = (t: string) => this.rows(t);
+    let matched = this.rows(table).filter((r) => (where ? evalW(r, where, params, rowsFn) : true));
     if (/^COALESCE\s*\(\s*MAX\s*\(/i.test(selectList)) {
       const col = /MAX\s*\(\s*"([^"]+)"\s*\)/i.exec(selectList)![1];
       const maxVal = matched.reduce((acc, r) => Math.max(acc, Number(r[col] ?? 0)), 0);
@@ -353,7 +373,7 @@ class ApiTestPgClient {
         const existing = rows.find((r) => target.every((k) => r[k] === row[k]));
         if (existing) {
           if (doNothing) continue;
-          if (whereC && !evalW(existing, whereC, params)) continue;
+          if (whereC && !evalW(existing, whereC, params, (t) => this.rows(t))) continue;
           applySet(existing, setC, params);
           out.push(existing);
           continue;
@@ -376,7 +396,7 @@ class ApiTestPgClient {
     const wIdx = findKw(body, 'where');
     const setC = wIdx >= 0 ? body.slice(0, wIdx).trim() : body;
     const whereC = wIdx >= 0 ? body.slice(wIdx + 5).trim() : '';
-    const matched = this.rows(table).filter((r) => (whereC ? evalW(r, whereC, params) : true));
+    const matched = this.rows(table).filter((r) => (whereC ? evalW(r, whereC, params, (t) => this.rows(t)) : true));
     for (const r of matched) applySet(r, setC, params);
     return { rows: retCols ? fmtRows(matched, retCols, rowMode) : [] };
   }
@@ -392,7 +412,7 @@ class ApiTestPgClient {
     const kept: Row[] = [];
     const removed: Row[] = [];
     for (const r of this.rows(table)) {
-      if (!whereC || evalW(r, whereC, params)) removed.push(r);
+      if (!whereC || evalW(r, whereC, params, (t) => this.rows(t))) removed.push(r);
       else kept.push(r);
     }
     this.tables.set(table, kept);
@@ -400,111 +420,6 @@ class ApiTestPgClient {
   }
 }
 
-function colName(expr: string): string {
-  const m = [...expr.trim().replace(/\s+as\s+"[^"]+"$/i, '').matchAll(/"([^"]+)"/g)];
-  return m.length > 0 ? m[m.length - 1][1] : expr.trim();
-}
-function qualifiedCol(expr: string): { table?: string; col: string } {
-  const trimmed = expr.trim().replace(/\s+as\s+"[^"]+"$/i, '').trim();
-  const m = [...trimmed.matchAll(/"([^"]+)"/g)];
-  if (m.length >= 2) return { table: m[m.length - 2][1], col: m[m.length - 1][1] };
-  return { col: m.length === 1 ? m[0][1] : trimmed };
-}
-function evalJoinedOperand(rowMap: Map<string, Row | null>, expr: string, params: unknown[]): unknown {
-  const t = expr.trim();
-  const qm = /^"([^"]+)"\."([^"]+)"$/.exec(t);
-  if (qm) return rowMap.get(qm[1])?.[qm[2]] ?? null;
-  return evalSc(t, params);
-}
-function evalJoinedW(rowMap: Map<string, Row | null>, raw: string, params: unknown[]): boolean {
-  const terms = splitAnd(stripP(raw));
-  if (terms.length > 1) return terms.every((t) => evalJoinedW(rowMap, t, params));
-  const term = stripP(terms[0]);
-  let m: RegExpExecArray | null;
-  if ((m = /^([\s\S]+?)\s+is\s+null$/i.exec(term))) return evalJoinedOperand(rowMap, m[1], params) == null;
-  if ((m = /^([\s\S]+?)\s+is\s+not\s+null$/i.exec(term))) return evalJoinedOperand(rowMap, m[1], params) != null;
-  if ((m = /^([\s\S]+?)\s+in\s*\(([\s\S]+)\)$/i.exec(term))) {
-    const lv = evalJoinedOperand(rowMap, m[1], params);
-    return lv != null && splitTop(m[2], ',').map((v) => evalJoinedOperand(rowMap, v, params)).includes(lv);
-  }
-  if ((m = /^([\s\S]+?)\s*=\s*([\s\S]+)$/.exec(term))) {
-    const lv = evalJoinedOperand(rowMap, m[1], params);
-    const rv = evalJoinedOperand(rowMap, m[2], params);
-    return lv !== null && rv !== null && lv === rv;
-  }
-  throw new Error(`Unsupported joined WHERE: ${term}`);
-}
-function splitTop(input: string, sep: string): string[] {
-  const out: string[] = [];
-  let d = 0, sq = false, dq = false, st = 0;
-  for (let i = 0; i < input.length; i++) {
-    const c = input[i];
-    if (c === "'" && !dq) sq = !sq;
-    else if (c === '"' && !sq) dq = !dq;
-    else if (!sq && !dq) {
-      if (c === '(') d++;
-      else if (c === ')') d--;
-      else if (d === 0 && input.slice(i, i + sep.length) === sep) {
-        out.push(input.slice(st, i));
-        st = i + sep.length;
-        i += sep.length - 1;
-      }
-    }
-  }
-  out.push(input.slice(st));
-  return out;
-}
-function splitTuples(input: string): string[] {
-  const out: string[] = [];
-  let d = 0, sq = false, dq = false, st = -1;
-  for (let i = 0; i < input.length; i++) {
-    const c = input[i];
-    if (c === "'" && !dq) sq = !sq;
-    else if (c === '"' && !sq) dq = !dq;
-    else if (!sq && !dq) {
-      if (c === '(') { if (d === 0) st = i + 1; d++; }
-      else if (c === ')') { d--; if (d === 0 && st >= 0) { out.push(input.slice(st, i)); st = -1; } }
-    }
-  }
-  return out;
-}
-function findKw(input: string, kw: string): number {
-  const lo = input.toLowerCase();
-  let d = 0, sq = false, dq = false;
-  for (let i = 0; i < input.length; i++) {
-    const c = input[i];
-    if (c === "'" && !dq) sq = !sq;
-    else if (c === '"' && !sq) dq = !dq;
-    else if (!sq && !dq) {
-      if (c === '(') d++;
-      else if (c === ')') d--;
-      else if (
-        d === 0 &&
-        lo.slice(i, i + kw.length) === kw &&
-        (i === 0 || /\s/.test(input[i - 1])) &&
-        (i + kw.length === input.length || /\s/.test(input[i + kw.length]))
-      ) return i;
-    }
-  }
-  return -1;
-}
-function evalSc(expr: string, params: unknown[]): unknown {
-  const t = expr.trim();
-  if (/^\$\d+$/.test(t)) {
-    const v = params[Number(t.slice(1)) - 1];
-    if (typeof v === 'string' && (v.startsWith('{') || v.startsWith('['))) {
-      try { return JSON.parse(v); } catch { return v; }
-    }
-    return v;
-  }
-  if (/^null$/i.test(t)) return null;
-  if (/^true$/i.test(t)) return true;
-  if (/^false$/i.test(t)) return false;
-  if (/^now\(\)$/i.test(t)) return new Date().toISOString();
-  if (/^'([^']*)'$/.test(t)) return t.slice(1, -1);
-  if (/^-?\d+(?:\.\d+)?$/.test(t)) return Number(t);
-  return t;
-}
 function evalInsVal(table: string, col: string, expr: string, params: unknown[]): unknown {
   if (/^default$/i.test(expr)) {
     if (col === 'id' && UUID_TABLES.has(table)) return randomUUID();
@@ -521,67 +436,6 @@ function evalInsVal(table: string, col: string, expr: string, params: unknown[])
     return null;
   }
   return evalSc(expr, params);
-}
-function stripP(s: string): string {
-  let out = s.trim();
-  while (out.startsWith('(') && out.endsWith(')')) {
-    let d = 0, ok = true;
-    for (let i = 0; i < out.length - 1; i++) {
-      if (out[i] === '(') d++;
-      else if (out[i] === ')') d--;
-      if (d === 0) { ok = false; break; }
-    }
-    if (!ok) break;
-    out = out.slice(1, -1).trim();
-  }
-  return out;
-}
-function splitAnd(expr: string): string[] {
-  const parts: string[] = [];
-  let d = 0, sq = false, dq = false, st = 0;
-  const lo = expr.toLowerCase();
-  for (let i = 0; i < expr.length; i++) {
-    const c = expr[i];
-    if (c === "'" && !dq) sq = !sq;
-    else if (c === '"' && !sq) dq = !dq;
-    else if (!sq && !dq) {
-      if (c === '(') d++;
-      else if (c === ')') d--;
-      else if (
-        d === 0 &&
-        lo.slice(i, i + 3) === 'and' &&
-        i > 0 && /\s/.test(expr[i - 1]) &&
-        i + 3 < expr.length && /\s/.test(expr[i + 3])
-      ) {
-        parts.push(expr.slice(st, i).trim());
-        st = i + 3;
-        i += 2;
-      }
-    }
-  }
-  parts.push(expr.slice(st).trim());
-  return parts;
-}
-function evalW(row: Row, raw: string, params: unknown[]): boolean {
-  const terms = splitAnd(stripP(raw));
-  if (terms.length > 1) return terms.every((t) => evalW(row, t, params));
-  const term = stripP(terms[0]);
-  let m: RegExpExecArray | null;
-  if ((m = /^([\s\S]+?)\s+is\s+null$/i.exec(term))) return row[colName(m[1])] == null;
-  if ((m = /^([\s\S]+?)\s+is\s+not\s+null$/i.exec(term))) return row[colName(m[1])] != null;
-  if ((m = /^([\s\S]+?)\s+in\s*\(([\s\S]+)\)$/i.exec(term))) {
-    return splitTop(m[2], ',').map((v) => evalSc(v, params)).includes(row[colName(m[1])]);
-  }
-  if ((m = /^coalesce\((?:"jobs"\.)?"result_json"->>'outputName',\s*(?:"jobs"\.)?"input_payload"->>'outputName'\)\s*=\s*(\$\d+)$/i.exec(term))) {
-    const result = row.result_json as { outputName?: string } | undefined;
-    const input = row.input_payload as { outputName?: string } | undefined;
-    return (result?.outputName ?? input?.outputName) === evalSc(m[1], params);
-  }
-  if ((m = /^([\s\S]+?)\s*>=\s*([\s\S]+)$/.exec(term))) return sortVal(row[colName(m[1])]) >= sortVal(evalSc(m[2], params));
-  if ((m = /^([\s\S]+?)\s*>\s*([\s\S]+)$/.exec(term))) return sortVal(row[colName(m[1])]) > sortVal(evalSc(m[2], params));
-  if ((m = /^([\s\S]+?)\s*<\s*([\s\S]+)$/.exec(term))) return sortVal(row[colName(m[1])]) < sortVal(evalSc(m[2], params));
-  if ((m = /^([\s\S]+?)\s*=\s*([\s\S]+)$/.exec(term))) return row[colName(m[1])] === evalSc(m[2], params);
-  throw new Error(`Unsupported WHERE: ${term}`);
 }
 function applySet(row: Row, setC: string, params: unknown[]): void {
   for (const a of splitTop(setC, ',')) {
@@ -603,19 +457,6 @@ function applySet(row: Row, setC: string, params: unknown[]): void {
       row[col] = evalSc(rhs, params);
     }
   }
-}
-function sortVal(v: unknown): string | number {
-  if (typeof v === 'number') return v;
-  if (v instanceof Date) return v.getTime();
-  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(v)) return Date.parse(v);
-  return String(v ?? '');
-}
-function fmtRows(rows: readonly Row[], cols: readonly string[], rowMode?: string): unknown[] {
-  return rows.map((r) =>
-    rowMode === 'array'
-      ? cols.map((c) => r[c] ?? null)
-      : Object.fromEntries(cols.map((c) => [c, r[c] ?? null])),
-  );
 }
 
 class InMemoryStorage implements StoragePort {
@@ -744,8 +585,9 @@ class InMemoryEventBus implements ApiEventBusPort {
   }
 }
 
-function createFakeQueues(): { queues: ApiQueuesPort; enqueued: Array<{ queue: string; payload: unknown }> } {
+function createFakeQueues(storage?: StoragePort): { queues: ApiQueuesPort; enqueued: Array<{ queue: string; payload: unknown }> } {
   const enqueued: Array<{ queue: string; payload: unknown }> = [];
+  const reads = new Map<string, Record<string, unknown>>();
   const fakeQueue = {
     async getJob() {
       return null;
@@ -753,9 +595,11 @@ function createFakeQueues(): { queues: ApiQueuesPort; enqueued: Array<{ queue: s
   };
   const queues = {
     renderExport: fakeQueue as unknown as ApiQueuesPort['renderExport'],
-    async enqueueMediaIngest(payload: unknown) {
+    async enqueueMediaIngest(payload: unknown, data?: Record<string, unknown>, options?: { jobId?: string }) {
       enqueued.push({ queue: 'media-ingest', payload });
-      return { id: randomUUID() } as never;
+      const id = options?.jobId ?? randomUUID();
+      if (payload === 'extract_asset_read' && data) reads.set(id, data);
+      return { id } as never;
     },
     async enqueueMediaGenerate(_name: string, payload: unknown) {
       enqueued.push({ queue: 'media-generate', payload });
@@ -765,6 +609,18 @@ function createFakeQueues(): { queues: ApiQueuesPort; enqueued: Array<{ queue: s
       enqueued.push({ queue: 'render-export', payload });
       return { id: randomUUID() } as never;
     },
+    // Stands in for worker-media: stores one preview per queued asset read and returns its key.
+    async waitForMediaIngestJob(job: { id: string }) {
+      const read = reads.get(job.id);
+      if (!read || !storage) return { previews: [] };
+      const audio = read.start !== undefined;
+      const mimeType = audio ? 'audio/wav' : 'image/png';
+      const key = `workspaces/${read.workspaceId}/derived/fake/read-${job.id}.${audio ? 'wav' : 'png'}`;
+      const bytes = Buffer.from(`preview-of-${read.versionId}`);
+      await storage.putObject(key, bytes, mimeType);
+      return { previews: [{ key, mimeType, bytes: bytes.byteLength, ...(audio ? { start: read.start, duration: read.duration } : { width: 1, height: 1 }) }] };
+    },
+    async removeFinishedMediaIngestJob() {},
   } as unknown as ApiQueuesPort;
   return { queues, enqueued };
 }
@@ -789,7 +645,7 @@ function makeConfig(overrides: Record<string, string | undefined> = {}): AppConf
   });
 }
 
-function createApiFixture(overrides: {
+export function createApiFixture(overrides: {
   config?: Record<string, string | undefined>;
   deps?: Partial<CreateApiAppDeps>;
 } = {}) {
@@ -798,7 +654,7 @@ function createApiFixture(overrides: {
   const db = drizzle({ client: pgClient as never, schema }) as unknown as Database;
   const storage = new InMemoryStorage();
   const eventBus = new InMemoryEventBus();
-  const { queues, enqueued } = createFakeQueues();
+  const { queues, enqueued } = createFakeQueues(storage);
   const authStore = new InMemoryAuthStore();
   const authCache = new InMemoryAuthCache();
   const gateway = new MockModelGateway();
@@ -829,7 +685,7 @@ function createApiFixture(overrides: {
     },
   } as unknown as WelcomeBootstrapService;
 
-  const { app, services } = createApiApp({
+  const { app, services, cloudTracking } = createApiApp({
     config,
     db,
     storage,
@@ -843,12 +699,15 @@ function createApiFixture(overrides: {
     logger: SILENT_LOGGER,
     runtimeRoot: REPO_ROOT,
     library,
+    // This in-memory PostgreSQL fake does not model the `agent_turns` join behind the Motion soft lock.
+    resolveActiveAgentTurn: async () => null,
     ...overrides.deps,
   });
 
   return {
     app,
     services,
+    cloudTracking,
     library,
     db,
     queues,
@@ -867,37 +726,24 @@ function createApiFixture(overrides: {
   };
 }
 
-describe('Cloud read ownership', () => {
-  async function connectMcp(app: ReturnType<typeof createApiFixture>['app'], headers: Record<string, string>) {
-    let id = 0;
-    let sessionId: string | null = null;
-    const request = (method: string, params: Record<string, unknown>) => app.request('/mcp', {
-      method: 'POST',
-      headers: {
-        ...headers,
-        'Content-Type': 'application/json',
-        Accept: 'application/json, text/event-stream',
-        ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}),
-      },
-      body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
-    });
-    const initialized = await request('initialize', {
-      protocolVersion: '2025-06-18',
-      capabilities: {},
-      clientInfo: { name: 'read-ownership-test', version: '1.0.0' },
-    });
-    assert.equal(initialized.status, 200);
-    sessionId = initialized.headers.get('mcp-session-id');
-    assert.ok(sessionId);
-    return async (name: string, args: Record<string, unknown>) => {
-      const response = await request('tools/call', { name, arguments: args });
-      assert.equal(response.status, 200, name);
-      const payload = await response.json();
-      assert.ok(payload.result, name);
-      return payload.result;
-    };
-  }
+it('returns an uncacheable 413 for oversized user feedback without an unhandled API error', async () => {
+  const lines: string[] = [];
+  const logger = createLogger({ sink: (_, line) => lines.push(line) });
+  const { app } = createApiFixture({ deps: { logger } });
+  const response = await app.request('/motion-api/user-feedback', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ message: 'x'.repeat(16 * 1024) }),
+  });
+  assert.equal(response.status, 413);
+  assert.equal(response.headers.get('Cache-Control'), 'no-store');
+  assert.deepEqual(await response.json(), { code: 'PAYLOAD_TOO_LARGE' });
+  assert.ok(!lines.some(line => JSON.parse(line).msg === 'Unhandled API error'));
+});
 
+registerSignupGrantCases(createApiFixture, SILENT_LOGGER, 'opengame');
+
+describe('Cloud read ownership', () => {
   it('isolates project reads across OpenGame workspaces', async (t) => {
     const { app, authStore, config, eventBus, gateway, library, pgClient, services, storage } = createApiFixture({
       config: { AUTH_MODE: 'oidc', APP_PRODUCT: 'opengame' },
@@ -1545,18 +1391,14 @@ describe('Cloud read ownership', () => {
       assert.equal(foreign.status, 404);
     });
 
+    const fixture = { app, authStore, config };
+    const request = projectSessionRequest(fixture);
     const writeSelection = async (owner: typeof a, method: string, pathname: string, elementIds: string[]) => {
       const session = await createBrowserSession(authStore, owner.auth);
-      return app.request(new URL(pathname, config.APP_PUBLIC_ORIGIN), {
-        method,
-        headers: {
-          Cookie: `${SESSION_COOKIE_NAME}=${session.token}`,
-          Origin: config.APP_PUBLIC_ORIGIN,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ elementIds }),
-      });
+      return request(session, pathname, method, elementIds);
     };
+
+    await verifyProjectSessionSwitch(t, fixture, createOwner);
 
     await t.test('GET /api/projects/:id/selection rejects a project in another workspace', async () => {
       const pathname = `/api/projects/${b.project.projectId}/selection`;
@@ -1744,6 +1586,91 @@ describe('Cloud read ownership', () => {
 // ---------------------------------------------------------------------------
 
 describe('Cloud media generation and library save', () => {
+  async function videoFixture(t: import('node:test').TestContext, modelId = 'dual') {
+    const fixture = createApiFixture();
+    const { app, config: { DEV_WORKSPACE_ID: workspaceId }, pgClient, library, gateway } = fixture;
+    const models = await gateway.listMediaModels({ workspaceId });
+    const single = models.find(m => m.modality === 'video')!;
+    const dual = { ...single, id: `opendesign:${modelId}`, modelId, maxInputImages: 2 };
+    t.mock.method(gateway, 'listMediaModels', async () => [...models, dual]);
+    function pin(filename: string) {
+      const assetId = randomUUID(), versionId = randomUUID(), bytes = generateDeterministicPng(filename);
+      const shelf = library.seed('frames', filename, bytes, 'image/png');
+      pgClient.seed('assets', { id: assetId, workspace_id: workspaceId, modality: 'image', current_version_id: randomUUID(), trashed: false });
+      pgClient.seed('asset_versions', {
+        id: versionId, asset_id: assetId, workspace_id: workspaceId, filename, mime_type: 'image/png',
+        sha256: createHash('sha256').update(bytes).digest('hex'), size_bytes: bytes.length,
+        shelf_project_id: shelf.projectId, shelf_path: shelf.path, shelf_revision: shelf.revision, shelf_etag: shelf.etag,
+      });
+      return { bytes, ref: { assetId, versionId } };
+    }
+    const call = (references: unknown[], overrides: Record<string, unknown> = {}) => app.request('/motion-api/phase1/call', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'openmotion_assets_use', channel: 'gui', arguments: {
+        action: 'generate', modality: 'video', model: dual.id, capabilityId: 'image-to-video',
+        requestId: randomUUID(), prompt: 'Move across the sky', references, ...overrides,
+      } }),
+    });
+    return { ...fixture, workspaceId, call, start: pin('start.png'), end: pin('end.png') };
+  }
+
+  registerSeedance26VideoCases(videoFixture);
+
+  for (const roles of [[undefined], ['first_frame'], ['first_frame', 'last_frame'], ['reference'], ['reference', 'reference']]) {
+    it(`OPEND-6828 passes pinned ${roles.join(' + ') || 'legacy'} video inputs through the cloud worker once`, async (t) => {
+      const { call, start, end, workspaceId, gateway, db, pgClient, storage, library, eventBus, enqueued } = await videoFixture(t);
+      const upload = t.mock.method(gateway, 'uploadReference');
+      const submit = t.mock.method(gateway, 'submitTask');
+      const pins = [start, end].slice(0, roles.length);
+      const references = pins.map(({ ref }, i) => ({ ...ref, ...(roles[i] ? { role: roles[i] } : {}) }));
+      const requestId = randomUUID();
+      const response = await call(references, { requestId });
+      const body = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(body));
+      assert.equal(body.job.state, 'queued');
+      const payload = { jobId: body.job.id, workspaceId };
+      assert.equal((await (await call(references, { requestId })).json()).job.id, payload.jobId);
+      if (roles[0] === 'first_frame') {
+        const changed = pins.map(({ ref }) => ({ ...ref, role: 'reference' }));
+        assert.equal((await call(changed, { requestId })).status, 409);
+      }
+      assert.deepEqual(enqueued.filter(entry => entry.queue === 'media-generate'), [{ queue: 'media-generate', payload }]);
+      const input = pgClient.rows('jobs')[0].input_payload as { references: Array<Record<string, unknown>> };
+      assert.deepEqual(input.references.map(({ assetId, versionId, role }) => ({ assetId, versionId, ...(role ? { role } : {}) })), references);
+      const result = await processMediaGenerateJob({
+        db, storage, library, eventBus, gateway, logger: SILENT_LOGGER, workerId: 'video-test',
+        generateThumbnailBuffer: async () => null,
+      }, 'generate_media', payload);
+      assert.equal(result.state, 'completed');
+      assert.deepEqual(pgClient.rows('asset_versions').find(row => row.job_id === payload.jobId)?.references, references);
+      assert.deepEqual(upload.mock.calls.map(c => c.arguments[1].bytes), pins.map(p => p.bytes));
+      assert.equal(submit.mock.callCount(), 1);
+      const uploaded = await Promise.all(upload.mock.calls.map(c => c.result!));
+      assert.deepEqual(submit.mock.calls[0].arguments[1].inputs,
+        uploaded.map((item, i) => ({ ...item, ...(roles[i] ? { role: roles[i] } : {}) })));
+    });
+  }
+
+  it('OPEND-6828 rejects invalid roles, unsupported end frames and mixed inputs before queueing', async (t) => {
+    const { call, start, end, pgClient, enqueued } = await videoFixture(t);
+    const first = { ...start.ref, role: 'first_frame' };
+    const last = { ...end.ref, role: 'last_frame' };
+    for (const refs of [
+      [{ ...first, role: 'middle' }], [{ ...first, extra: true }], [{ ...first, assetId: 'bad' }],
+      [{ ...first, versionId: 'bad' }], [{ assetId: first.assetId, role: 'first_frame' }],
+      [last], [first, first], [last, first], [first, { ...end.ref, role: 'reference' }], [first, end.ref],
+    ]) {
+      assert.equal((await call(refs)).status, 400, JSON.stringify(refs));
+    }
+    assert.equal((await call([first, last], { model: 'opendesign:mock-video-1' })).status, 400);
+    assert.equal((await call([first], { model: 'opendesign:missing' })).status, 400);
+    assert.equal((await call([first], { modality: 'image', capabilityId: 'image-edit' })).status, 400);
+    assert.equal((await call([first], { action: 'jobs' })).status, 400);
+    assert.equal((await call([first], { parameters: { images: ['old-input'] } })).status, 400);
+    assert.equal(pgClient.rows('jobs').length, 0);
+    assert.equal(enqueued.length, 0);
+  });
+
   for (const failFirstSave of [false, true]) {
     it(failFirstSave ? 'OPEND-5749 retries a failed CAS save without resubmitting or duplicating assets' : 'commits one asset for one successful model submission', async (t) => {
       const { app, db, queues, gateway, config, pgClient, storage, library, eventBus } = createApiFixture();
@@ -2213,6 +2140,80 @@ describe('Cloud media generation and library save', () => {
     assert.equal(recovered.failureStage, undefined);
   });
 
+  it('OPEND-6614 replays a retry_save request while it saves and after it completes without a 409', async (t) => {
+    const { app, db, gateway, config, storage, library, eventBus, queues, pgClient } = createApiFixture();
+    const enqueue = t.mock.method(queues, 'enqueueMediaGenerate');
+    const realPut = library.put.bind(library);
+    let releaseSave!: () => void;
+    const saveGate = new Promise<void>((resolve) => { releaseSave = resolve; });
+    let markSaving!: () => void;
+    const saving = new Promise<void>((resolve) => { markSaving = resolve; });
+    let putCalls = 0;
+    t.mock.method(library, 'put', async (...args: Parameters<typeof realPut>) => {
+      putCalls += 1;
+      if (putCalls === 1) throw new Error('Shelf unreachable');
+      markSaving();
+      await saveGate;
+      return realPut(...args);
+    });
+    const worker = {
+      db, storage, library, eventBus, gateway, logger: SILENT_LOGGER, workerId: 'media-test',
+      generateThumbnailBuffer: async () => null,
+    };
+    const retrySave = (requestId: string) => app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'openmotion_assets_use', arguments: { action: 'retry_save', jobId, requestId } }),
+    });
+
+    const submitted = await app.request('/motion-api/models/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        modality: 'image', model: 'opendesign:mock-image-1', prompt: 'Copper kite',
+        requestId: 'generate-replay-retry-save',
+      }),
+    });
+    assert.equal(submitted.status, 202);
+    const { job: { id: jobId } } = (await submitted.json()) as { job: { id: string } };
+    const payload = { jobId, workspaceId: config.DEV_WORKSPACE_ID };
+    await assert.rejects(processMediaGenerateJob(worker, 'generate_media', payload), /Shelf unreachable/);
+
+    const first = await retrySave('retry-after-response-loss');
+    assert.equal(first.status, 200, await first.clone().text());
+    assert.equal(enqueue.mock.callCount(), 2);
+
+    // In flight: the worker has claimed the retry and is writing to Shelf.
+    const running = processMediaGenerateJob(worker, 'retry_save_generation', payload);
+    await saving;
+    const inFlightReplay = await retrySave('retry-after-response-loss');
+    assert.equal(inFlightReplay.status, 200, await inFlightReplay.clone().text());
+    const { job: inFlightJob } = (await inFlightReplay.json()) as { job: { id: string; state: string; savePending: boolean } };
+    assert.equal(inFlightJob.id, jobId);
+    assert.equal(inFlightJob.state, 'running');
+    assert.equal(inFlightJob.savePending, true);
+    assert.equal(enqueue.mock.callCount(), 2, 'an in-flight replay must not enqueue another save');
+    // A different request for the same job is still a conflict.
+    assert.equal((await retrySave('retry-someone-else')).status, 409);
+
+    releaseSave();
+    assert.equal((await running).state, 'completed');
+
+    // Completed: the replay returns the saved result instead of a conflict.
+    const completedReplay = await retrySave('retry-after-response-loss');
+    assert.equal(completedReplay.status, 200, await completedReplay.clone().text());
+    const { job: completedJob } = (await completedReplay.json()) as {
+      job: { state: string; savePending: boolean; libraryAssets: Array<{ assetId: string; versionId: string }> };
+    };
+    assert.equal(completedJob.state, 'completed');
+    assert.equal(completedJob.savePending, false);
+    assert.equal(completedJob.libraryAssets.length, 1);
+    assert.deepEqual(pgClient.rows('assets').map((asset) => asset.id), [completedJob.libraryAssets[0].assetId]);
+    assert.deepEqual(pgClient.rows('asset_versions').map((version) => version.id), [completedJob.libraryAssets[0].versionId]);
+    assert.equal(enqueue.mock.callCount(), 2, 'a completed replay must not enqueue another save');
+    assert.equal((await retrySave('retry-someone-else')).status, 409);
+  });
+
   it('OPEND-6234 accepts a page capabilityId and applies the shared capability checks', async (t) => {
     const { app, queues, pgClient } = createApiFixture();
     t.mock.method(queues, 'enqueueMediaGenerate', async () => undefined);
@@ -2240,6 +2241,125 @@ describe('Cloud media generation and library save', () => {
       assert.match(body.message ?? '', /^CAPABILITY_[A-Z_]+:/);
     }
     assert.equal(pgClient.rows('jobs').filter((row) => row.kind === 'media_generate').length, 1);
+  });
+
+  it('OPEND-7004 rejects unknown model and invalid seedream-5.0 / elevenlabs-music-v2 parameters pre-flight with 400 without queueing', async (t) => {
+    const { app, queues, pgClient } = createApiFixture();
+    let enqueued = 0;
+    t.mock.method(queues, 'enqueueMediaGenerate', async () => {
+      enqueued += 1;
+    });
+    const call = (args: Record<string, unknown>) => app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'openmotion_assets_use', arguments: args }),
+    });
+
+    const cases: Array<{ args: Record<string, unknown>; expected: RegExp }> = [
+      {
+        args: { action: 'generate', requestId: 'preflight-unknown-1', model: 'unknown', modality: 'image', prompt: 'Hero sprite' },
+        expected: /valid model ID|unknown/i,
+      },
+      {
+        args: {
+          action: 'generate',
+          requestId: 'preflight-seedream-1',
+          model: 'opendesign:seedream-5.0',
+          modality: 'image',
+          prompt: 'Hero sprite',
+          parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        },
+        expected: /does not support aspect_ratio, resolution/i,
+      },
+      {
+        args: {
+          action: 'generate',
+          requestId: 'preflight-music-1',
+          model: 'opendesign:elevenlabs-music-v2',
+          modality: 'audio',
+          mode: 'text-to-audio',
+          prompt: 'Upbeat arcade loop',
+          parameters: { duration_seconds: 15 },
+        },
+        expected: /duration_seconds/i,
+      },
+      {
+        args: {
+          action: 'generate',
+          requestId: 'preflight-music-2',
+          model: 'opendesign:elevenlabs-music-v2',
+          modality: 'audio',
+          mode: 'text-to-audio',
+          prompt: 'Upbeat arcade loop',
+          parameters: { music_length_ms: 1000 },
+        },
+        expected: /between 3000 and 300000/i,
+      },
+    ];
+
+    for (const item of cases) {
+      const res = await call(item.args);
+      assert.equal(res.status, 400, `Expected 400 for ${JSON.stringify(item.args)}`);
+      const body = (await res.json()) as { code?: string; message?: string; applied?: unknown };
+      assert.equal(body.code, 'INVALID_ARGUMENT');
+      assert.equal(body.applied, false);
+      assert.match(body.message ?? '', item.expected);
+    }
+
+    assert.equal(enqueued, 0);
+    assert.equal(pgClient.rows('jobs').filter((row) => row.kind === 'media_generate').length, 0);
+
+    // When catalog lookup is temporarily unavailable, profile-dependent image requests like lone
+    // aspect_ratio must not be falsely rejected as 400 against a profile-less synthetic model.
+    const outageFixture = createApiFixture();
+    let outageEnqueued = 0;
+    t.mock.method(outageFixture.gateway, 'listMediaModels', async () => {
+      throw new Error('catalog temporarily unavailable');
+    });
+    t.mock.method(outageFixture.queues, 'enqueueMediaGenerate', async () => {
+      outageEnqueued += 1;
+    });
+    const outageRes = await outageFixture.app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'openmotion_assets_use',
+        arguments: {
+          action: 'generate',
+          requestId: 'preflight-catalog-outage-1',
+          model: 'opendesign:nano-banana-3',
+          modality: 'image',
+          prompt: 'Wide scenic horizon',
+          parameters: { aspect_ratio: '16:9' },
+        },
+      }),
+    });
+    assert.equal(outageRes.status, 200, await outageRes.clone().text());
+    assert.equal(outageEnqueued, 1);
+
+    // Static fixed-shape checks (e.g. seedream-5.0) must STILL reject invalid parameters with 400
+    // even when catalog lookup is unavailable.
+    const outageFixedInvalidRes = await outageFixture.app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: 'openmotion_assets_use',
+        arguments: {
+          action: 'generate',
+          requestId: 'preflight-catalog-outage-fixed-invalid-1',
+          model: 'opendesign:seedream-5.0',
+          modality: 'image',
+          prompt: 'Hero sprite',
+          parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        },
+      }),
+    });
+    assert.equal(outageFixedInvalidRes.status, 400);
+    const outageFixedBody = (await outageFixedInvalidRes.json()) as { code?: string; message?: string; applied?: unknown };
+    assert.equal(outageFixedBody.code, 'INVALID_ARGUMENT');
+    assert.equal(outageFixedBody.applied, false);
+    assert.match(outageFixedBody.message ?? '', /does not support aspect_ratio, resolution/i);
+    assert.equal(outageEnqueued, 1);
   });
 
   it('returns 400 INVALID_ARGUMENT with applied=false when openmotion_media_use retry_save omits requestId', async () => {
@@ -2338,6 +2458,110 @@ describe('Cloud media generation and library save', () => {
     });
     assert.equal(retry2.status, 200);
   });
+
+  registerMediaQueue100ApiCases(createApiFixture, SILENT_LOGGER);
+
+  it('derives text-to-speech from matched catalog audio_speech model when mode is omitted and modelId is opaque (OPEND-7848)', async (t) => {
+    const { app, gateway, pgClient } = createApiFixture();
+    t.mock.method(gateway, 'listMediaModels', async () => [
+      {
+        id: 'opendesign:acme/narrator-v2',
+        provider: 'opendesign',
+        modelId: 'acme/narrator-v2',
+        label: 'Acme Narrator',
+        modality: 'audio',
+        mode: 'text-to-speech',
+        audioKind: 'speech',
+        source: 'live',
+      },
+      {
+        id: 'opendesign:acme/voice-music-box',
+        provider: 'opendesign',
+        modelId: 'acme/voice-music-box',
+        label: 'Voice Music Box',
+        modality: 'audio',
+        mode: 'text-to-audio',
+        audioKind: 'music',
+        source: 'live',
+      },
+    ]);
+
+    const speechRes = await app.request(modelsGeneratePath, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        modality: 'audio',
+        model: 'opendesign:acme/narrator-v2',
+        prompt: 'Welcome to the stage.',
+        parameters: { voice: 'voice_narrator_1' },
+        requestId: 'opaque-speech-omitted-mode-1',
+      }),
+    });
+    assert.equal(speechRes.status, 202, await speechRes.clone().text());
+    const speechBody = (await speechRes.json()) as {
+      job: { mode: string; model: { mode: string } };
+    };
+    assert.equal(speechBody.job.mode, 'text-to-speech');
+    assert.equal(speechBody.job.model.mode, 'text-to-speech');
+    const persistedSpeechJob = pgClient
+      .rows('jobs')
+      .find((row) => row.request_id === 'opaque-speech-omitted-mode-1');
+    assert.ok(persistedSpeechJob);
+    const speechPayload = persistedSpeechJob.input_payload as Record<string, unknown>;
+    assert.equal(speechPayload.mode, 'text-to-speech');
+    // Verify OpenDesignModelGateway fallback path routes persisted job to /audio/speech even when catalog hydration fails.
+    const submitCalls: Array<{ url: string; body?: Record<string, unknown> }> = [];
+    const adapter = new OpenDesignModelGateway({
+      apiUrl: 'https://api.example.test',
+      linkUrl: 'https://link.example.test',
+      internalToken: 'test-internal-token',
+      fetcher: async (input, init) => {
+        const url = typeof input === 'string' ? input : input.toString();
+        const method = init?.method ?? 'GET';
+        if (method === 'GET' && url.includes('/media/models')) {
+          return new Response('catalog unavailable', { status: 503 });
+        }
+        submitCalls.push({
+          url,
+          body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined,
+        });
+        return Response.json({ task_id: 'task-opaque-speech-1' });
+      },
+    });
+    const submitted = await adapter.submitTask(
+      { workspaceId: 'ws-test' },
+      {
+        jobId: String(persistedSpeechJob.id),
+        modality: 'audio',
+        mode: speechPayload.mode as 'text-to-speech' | 'text-to-audio',
+        modelId: String(speechPayload.modelId),
+        prompt: String(speechPayload.prompt),
+        parameters: (speechPayload.parameters ?? {}) as Record<string, unknown>,
+        inputs: [],
+      },
+    );
+    assert.equal(submitted.remoteTaskId, 'task-opaque-speech-1');
+    assert.equal(submitCalls.length, 1);
+    assert.ok(new URL(submitCalls[0].url).pathname.endsWith('/media/audio/speech'));
+    assert.equal(submitCalls[0].body?.model, 'acme/narrator-v2');
+    assert.equal(submitCalls[0].body?.voice, 'voice_narrator_1');
+
+    // Also verify catalog audioKind: 'music' overrides ID heuristic containing 'voice' when mode is omitted.
+    const musicRes = await app.request(modelsGeneratePath, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        modality: 'audio',
+        model: 'opendesign:acme/voice-music-box',
+        prompt: 'Warm acoustic melody',
+        parameters: {},
+        requestId: 'catalog-music-overrides-heuristic-1',
+      }),
+    });
+    assert.equal(musicRes.status, 202, await musicRes.clone().text());
+    const musicBody = (await musicRes.json()) as { job: { mode: string } };
+    assert.equal(musicBody.job.mode, 'text-to-audio');
+  });
 });
 
 it('logs registered project read/write routes without recording request paths or query strings', async () => {
@@ -2417,6 +2641,8 @@ describe('Cloud API Entrypoint — Health Probes', () => {
     assert.equal((await pick({ ...request, limit: 500 })).status, 400);
   });
 
+  registerPrismReadinessCases(createApiFixture);
+
   it('serves /api/health/live (200), /api/health/ready (200 healthy, 503 degraded), and /api/health', async () => {
     let pgOk = true;
     let redisOk = true;
@@ -2463,11 +2689,7 @@ describe('Cloud API Entrypoint — Health Probes', () => {
     redisOk = false;
     const degradedRes = await app.request('/api/health/ready');
     assert.equal(degradedRes.status, 503);
-    const degraded = (await degradedRes.json()) as {
-      ok: boolean;
-      status: string;
-      checks: { postgres: boolean; redis: boolean; storage: boolean };
-    };
+    const degraded = (await degradedRes.json()) as typeof ready;
     assert.equal(degraded.ok, false);
     assert.equal(degraded.status, 'not_ready');
     assert.deepEqual(degraded.checks, { postgres: true, redis: false, storage: true });
@@ -2632,9 +2854,15 @@ describe('Cloud API Entrypoint — Auth Isolation & First-Access Welcome Bootstr
       const [asset] = savedJob.libraryAssets;
       const saved = await invoke('openmotion_assets_use', 'get', { assetId: asset.assetId });
       assert.ok(!saved.isError);
-      const file = (await invoke('openmotion_assets_use', 'read', {
+      const read = await invoke('openmotion_assets_use', 'read', {
         assetId: asset.assetId, versionId: asset.versionId,
-      })).structuredContent;
+      });
+      assert.ok(!read.isError, JSON.stringify(read));
+      // The pinned version's preview reaches the Agent as native media content, not as a download link alone.
+      const media = read.content.filter((item: { type: string }) => item.type === (modality === 'audio' ? 'audio' : 'image'));
+      assert.equal(media.length, 1, modality);
+      assert.equal(Buffer.from(media[0].data, 'base64').toString(), `preview-of-${asset.versionId}`);
+      const file = read.structuredContent;
       const download = await app.request(file.url, { headers: { Authorization: headers.Authorization } });
       assert.equal(download.status, 200);
       assert.equal(createHash('sha256').update(Buffer.from(await download.arrayBuffer())).digest('hex'), file.sha256);
@@ -3361,10 +3589,12 @@ describe('Cloud API Entrypoint — Models, Account, Catalog, Integration & P2 Ro
   it('wires /motion-api/models, /motion-api/account, /motion-api/integration, catalog & P2 501 routes', async () => {
     const { app } = createApiFixture({ config: { AUTH_MODE: 'dev' } });
 
-    // Models & account
-    const modelsRes = await app.request('/motion-api/models');
-    assert.equal(modelsRes.status, 200);
-    const modelsBody = (await modelsRes.json()) as { provider: string; mode: string; models: unknown[] };
+    const readModels = async (api: typeof app) => {
+      const response = await api.request('/motion-api/models');
+      assert.equal(response.status, 200);
+      return await response.json() as { provider: string; mode: string; models: Array<{ id: string }> };
+    };
+    const modelsBody = await readModels(app);
     assert.equal(modelsBody.provider, 'opendesign');
     assert.equal(modelsBody.mode, 'mock');
     assert.ok(modelsBody.models.length > 0);
@@ -3449,17 +3679,9 @@ describe('Cloud API Entrypoint — Models, Account, Catalog, Integration & P2 Ro
         authCache: cachedAuthCache,
       },
     });
-    const cachedModelsRes = await liveGwFixture.app.request('/motion-api/models');
-    assert.equal(cachedModelsRes.status, 200);
-    const cachedModelsBody = (await cachedModelsRes.json()) as {
-      mode: string;
-      models: Array<{ id: string }>;
-    };
+    const cachedModelsBody = await readModels(liveGwFixture.app);
     assert.equal(cachedModelsBody.mode, 'opendesign');
-    assert.deepEqual(
-      cachedModelsBody.models.map((m) => m.id),
-      ['opendesign:cached-image-1'],
-    );
+    assert.deepEqual(cachedModelsBody.models.map((m) => m.id), ['opendesign:cached-image-1']);
 
     const desktopGet = await app.request('/api/open-in-desktop');
     assert.equal(desktopGet.status, 200);
@@ -3471,7 +3693,6 @@ describe('Cloud API Entrypoint — Models, Account, Catalog, Integration & P2 Ro
     // Explicit P2 501 FEATURE_DEFERRED_P2 HTTP routes
     for (const [method, url] of [
       ['GET', '/motion-api/design/projects'],
-      ['GET', '/motion-api/scenarios/bundles/test/file'],
       ['POST', '/motion-api/brand-kits'],
       ['GET', '/motion-api/transcripts'],
       ['GET', '/motion-api/review-comments'],
@@ -3481,6 +3702,11 @@ describe('Cloud API Entrypoint — Models, Account, Catalog, Integration & P2 Ro
       const body = (await res.json()) as { code: string };
       assert.equal(body.code, 'FEATURE_DEFERRED_P2');
     }
+
+    // Cloud scenario bundle route validates UUID and returns 404 (not 501) for unknown bundle IDs.
+    const missingBundleRes = await app.request('/motion-api/scenarios/bundles/test/file');
+    assert.equal(missingBundleRes.status, 404);
+    assert.deepEqual(await missingBundleRes.json(), { error: 'BUNDLE_NOT_FOUND' });
 
     // Conversations, games and Agent runtime directories need a data disk and the
     // native Node request, which app.request() does not provide (OPEND-5989).
@@ -3596,14 +3822,14 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
       const descriptions = [...spaHtml.matchAll(/<meta (?:name|property)="(?:description|og:description|twitter:description)" content="([^"]+)"/g)];
       assert.equal(descriptions.length, 3);
       assert.equal(new Set(descriptions.map(([, description]) => description)).size, 1);
-      assert.match(descriptions[0][1], /^AI 游戏与视频创作工作室/);
+      assert.match(descriptions[0][1], /^AI Game &amp; Video Studio/);
       assert.doesNotMatch(spaHtml, /open.source|开源/i);
       assert.match(spaHtml, /<link rel="preconnect" href="https:\/\/r\.open-design\.ai" crossorigin>/);
-      // Without a data disk the game studio stays hidden (OPEND-5989).
-      assert.doesNotMatch(spaHtml, /cloud-features/);
-      const withGames = createApiFixture({ config: { APP_DATA_DIR: '/tmp/workspace-data' } });
+      assert.doesNotMatch(spaHtml, /cloud-features|data-game-shell/);
+      const withGames = createApiFixture({ config: { APP_DATA_DIR: '/tmp/workspace-data', APP_GAME_SHELL_ENABLED: 'true' } });
       const withGamesHtml = await (await withGames.app.request('/editor/client-route')).text();
       assert.match(withGamesHtml, /<meta name="cloud-features" content="gameStudio">/);
+      assert.match(withGamesHtml, /<meta name="openmotion-runtime" [^>]*data-game-shell="1">/);
       const spaEtag = spaRes.headers.get('etag') ?? '';
       assert.match(spaEtag, /^"sha256:[a-f0-9]{64}"$/);
       const spaNotModified = await app.request('/editor/client-route', {
@@ -3612,8 +3838,19 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
       assert.equal(spaNotModified.status, 304);
       assert.equal(spaNotModified.headers.get('etag'), spaEtag);
 
+      const nb3 = await app.request('/pt-BR/models/nano-banana-3?prompt=hello');
+      assert.equal(nb3.status, 200);
+      const nb3Html = await nb3.text();
+      assert.match(nb3Html, /<html lang="pt-BR"/);
+      assert.ok(nb3Html.includes('rel="canonical" href="https://motion.example.test/pt-BR/models/nano-banana-3"'));
+      assert.ok(nb3Html.includes('href="https://motion.example.test/en/models/nano-banana-3" hreflang="x-default"'));
+      assert.equal((await app.request('/model-hub/nano-banana-3')).status, 200);
+      const overview = await app.request('/models/nano-banana-3');
+      assert.equal(overview.status, 200);
+      assert.doesNotMatch(await overview.text(), /data-localized-model-hub/);
+
       // Unknown SPA paths and /404 return HTTP 404 with the Studio HTML shell (never 200 or 304)
-      for (const unknownPath of ['/brand-kits', '/projects/client-route', '/404']) {
+      for (const unknownPath of ['/brand-kits', '/projects/client-route', '/404', '/xx/models/nano-banana-3', '/en/models/happywan', '/en/explore']) {
         const missingRes = await app.request(unknownPath, {
           headers: { 'If-None-Match': spaEtag },
         });
@@ -4457,6 +4694,7 @@ describe('Cloud API Entrypoint — Studio UI Wiring Parity (/preview/open, Works
     assert.deepEqual(await summary.json(), {
       projectId: statusBody.projectId, projectTitle: statusBody.projectTitle,
       sessionId: statusBody.sessionId, revision: statusBody.revision, exportJob: null,
+      activeAgentTurn: null,
     });
     assert.equal(load.mock.callCount(), 0);
     assert.equal(list.mock.callCount(), 0);
@@ -4897,11 +5135,8 @@ describe('Cloud API Entrypoint — Studio UI Wiring Parity (/preview/open, Works
   });
 });
 
-// ---------------------------------------------------------------------------
-// 7. Comment c5 — Cookie-less Preview Subdomain Isolation & Unified Config
-// ---------------------------------------------------------------------------
-
 describe('Cloud API Entrypoint — Unified Config & Cookie-less Preview Subdomain Isolation (c5)', () => {
+  registerMergedPreviewOriginCases(createApiFixture);
   it('validates c1/c2/c3/c4/c5 config defaults, trimming, bounds, and S3 CORS origin inclusion', () => {
     const defaults = makeConfig();
     assert.equal(defaults.BLOB_GC_GRACE_SECONDS, 604_800);
@@ -5029,6 +5264,7 @@ describe('Cloud API Entrypoint — Unified Config & Cookie-less Preview Subdomai
     const blockedRequests: Array<{ method: string; path: string; hostHeader: Record<string, string> }> = [
       { method: 'GET', path: '/motion-api/projects', hostHeader: { Host: 'preview.openmotion.test' } },
       { method: 'GET', path: '/auth/me', hostHeader: { Host: 'preview.openmotion.test' } },
+      { method: 'POST', path: '/api/security/csp-report', hostHeader: { Host: 'preview.openmotion.test' } },
       { method: 'POST', path: '/oauth/token', hostHeader: { Host: 'preview.openmotion.test' } },
       { method: 'POST', path: '/mcp', hostHeader: { 'X-Forwarded-Host': 'preview.openmotion.test' } },
       { method: 'GET', path: `/api/projects/${projectA}/files/index.html`, hostHeader: { Host: 'preview.openmotion.test' } },
@@ -5048,7 +5284,7 @@ describe('Cloud API Entrypoint — Unified Config & Cookie-less Preview Subdomai
       assert.equal(body.code, 'PREVIEW_ORIGIN_ISOLATED');
       assert.equal(
         res.headers.get('content-security-policy'),
-        "frame-ancestors 'self' https://motion.example.test;",
+        'frame-ancestors https://motion.example.test;',
       );
       assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
       assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
@@ -5073,7 +5309,7 @@ describe('Cloud API Entrypoint — Unified Config & Cookie-less Preview Subdomai
     assert.equal(viaQuery.status, 200);
     assert.equal(
       viaQuery.headers.get('content-security-policy'),
-      "frame-ancestors 'self' https://motion.example.test;",
+      'frame-ancestors https://motion.example.test;',
     );
     assert.equal(viaQuery.headers.get('referrer-policy'), 'no-referrer');
     assert.equal(viaQuery.headers.get('x-content-type-options'), 'nosniff');
@@ -5416,7 +5652,8 @@ describe('Cloud API Entrypoint — Cloud game play isolated preview gate', () =>
       assert.equal(playRes.headers.get('referrer-policy'), 'no-referrer');
       const csp = playRes.headers.get('content-security-policy') ?? '';
       assert.match(csp, /sandbox [^;]*allow-same-origin/);
-      assert.match(csp, /frame-ancestors 'self' https:\/\/motion\.example\.test/);
+      assert.match(csp, /frame-ancestors https:\/\/motion\.example\.test(?:;|$)/);
+      assert.doesNotMatch(csp, /frame-ancestors [^;]*'self'/);
       assert.match(await playRes.text(), /Cloud Preview Template/);
 
       // Relative subresources inherit the path-embedded token and stay cookie-less.
@@ -7464,7 +7701,11 @@ describe('Cloud game publication', () => {
       assert.equal(await (await f.request(url)).text(), sharedHtml('old'));
       const query = '?revision=' + publication.sourceRevision;
       assert.deepEqual((await (await f.request(base + '/files' + query, { headers: f.headers })).json()).files.length, 2);
-      assert.equal(await (await f.request(base + '/play/index.html' + query, { headers: f.headers })).text(), 'old');
+      const playRev = await f.request(base + '/play/index.html' + query, { headers: f.headers });
+      assert.equal(playRev.status, 302);
+      const playRevLocation = playRev.headers.get('Location')!;
+      assert.equal(playRevLocation, `${base}/play/.revision/${encodeURIComponent(publication.sourceRevision)}/index.html`);
+      assert.equal(await (await f.request(playRevLocation, { headers: f.headers })).text(), 'old');
       const archive = await f.request(base + '/export' + query, { headers: f.headers });
       assert.equal(archive.headers.get('content-type'), 'application/zip');
       const bytes = Buffer.from(await archive.arrayBuffer());
@@ -7536,7 +7777,9 @@ describe('Cloud game publication', () => {
     const { url } = await published.json();
     assert.equal(retireCount, 2);
     for (const headers of calls) {
-      for (const [name, value] of Object.entries(trace)) assert.equal(headers.get(name), value);
+      assert.equal(headers.get('X-Request-Id'), trace['X-Request-Id']);
+      assert.equal(headers.get('X-Open-Design-Run-Id'), trace['X-Open-Design-Run-Id']);
+      assert.match(headers.get('traceparent') ?? '', new RegExp(`^00-${'1'.repeat(32)}-[0-9a-f]{16}-01$`));
       assert.equal(headers.get('Cookie'), null);
     }
     latest = '3';
@@ -7835,6 +8078,617 @@ describe('Cloud Motion preview publication', () => {
   }
 });
 
+describe('Cloud Design preview publication (OPEND-6932)', () => {
+  for (const disk of [false, true]) {
+    it('bundles Design project files, library assets, and preview URLs and manages the share link using ' + (disk ? 'local disk' : 'PostgreSQL, Shelf, and object storage'), async t => {
+      const dataDir = await mkdtemp(path.join(tmpdir(), 'design-share-test-'));
+      t.after(() => rm(dataDir, { recursive: true, force: true }));
+      const origin = 'http://127.0.0.1:4173';
+      const preview = disk ? origin : 'https://preview.example.test';
+
+      const shelfRevisions: Array<Map<string, Buffer>> = [new Map()];
+      const shelfProjectId = 'shelf-design-' + randomUUID();
+      const fakeShelf = {
+        async getRevision() {
+          return { revision: String(shelfRevisions.length) };
+        },
+        async list(options: { projectId: string; revision?: string; prefix?: string }) {
+          assert.equal(options.projectId, shelfProjectId);
+          const idx = options.revision ? Number(options.revision) - 1 : shelfRevisions.length - 1;
+          const files = shelfRevisions[idx];
+          if (!files) throw Object.assign(new Error('not found'), { name: 'ShelfError', code: 'not_found' });
+          const entries = [...files.entries()]
+            .filter(([filePath]) => !options.prefix || filePath.startsWith(options.prefix))
+            .map(([filePath, body]) => ({
+              kind: 'file' as const,
+              path: filePath,
+              size: body.byteLength,
+              etag: `etag-${idx + 1}-${filePath}`,
+            }));
+          return { entries, revision: String(idx + 1), nextCursor: undefined };
+        },
+        async read(options: { projectId: string; path: string; revision?: string }) {
+          assert.equal(options.projectId, shelfProjectId);
+          const idx = options.revision ? Number(options.revision) - 1 : shelfRevisions.length - 1;
+          const body = shelfRevisions[idx]?.get(options.path);
+          if (!body) return { status: 'not_found' as const, revision: String(idx + 1) };
+          return {
+            status: 'ok' as const,
+            revision: String(idx + 1),
+            body: new Uint8Array(body),
+            etag: `etag-${idx + 1}-${options.path}`,
+          };
+        },
+      } as unknown as import('../../gateway/cloud/shelf/client.ts').ShelfClient;
+
+      const f = createApiFixture({
+        config: {
+          APP_PUBLIC_ORIGIN: origin,
+          WEB_PUBLISH_PUBLIC_ORIGIN: preview,
+          APP_DATA_DIR: dataDir,
+          AUTH_MODE: 'oidc',
+          S3_BUCKET: disk ? undefined : 'test-bucket',
+        },
+        deps: disk ? {} : { shelf: fakeShelf },
+      });
+      const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+      async function session(actor: typeof owner) {
+        f.authStore.seedWorkspace({ ...actor, email: actor.userId + '@example.test' });
+        const row = await createBrowserSession(f.authStore, actor);
+        return { Cookie: 'om_session=' + row.token, Origin: origin, 'Content-Type': 'application/json' };
+      }
+      const headers = await session(owner);
+      const id = randomUUID();
+      const trashedId = randomUUID();
+      const assetId = randomUUID();
+      const versionId = randomUUID();
+      const ownerDir = cloudDataDir(dataDir, owner);
+      const projectDir = path.join(ownerDir, 'design', 'projects', id);
+      const sha = (data: string) => createHash('sha256').update(data).digest('hex');
+      const storeBlob = async (data: string) => {
+        const hash = sha(data);
+        await f.storage.putObject('workspaces/' + owner.workspaceId + '/blobs/' + hash, data, 'application/octet-stream');
+        return hash;
+      };
+      const putFile = async (name: string, content: string) => {
+        if (disk) {
+          const file = path.join(projectDir, name);
+          await mkdir(path.dirname(file), { recursive: true });
+          await writeFile(file, content);
+        } else {
+          const next = new Map(shelfRevisions[shelfRevisions.length - 1]);
+          next.set(name, Buffer.from(content, 'utf8'));
+          shelfRevisions.push(next);
+        }
+      };
+
+      const assetBody = 'frozen-design-hero-png';
+      if (disk) {
+        await mkdir(path.join(ownerDir, 'design'), { recursive: true });
+        await writeFile(
+          path.join(ownerDir, 'design', 'projects.json'),
+          JSON.stringify({
+            schemaVersion: 1,
+            projects: [
+              { id, title: 'AI SaaS Prototype', scenario: 'prototype', entry: 'index.html', trashedAt: null },
+              { id: trashedId, title: 'Trashed Deck', scenario: 'deck', entry: 'index.html', trashedAt: Date.now() },
+            ],
+          }),
+        );
+        const lib = path.join(ownerDir, 'asset-library');
+        await mkdir(path.join(lib, 'records'), { recursive: true });
+        await mkdir(path.join(lib, 'files', assetId, versionId), { recursive: true });
+        await writeFile(
+          path.join(lib, 'records', assetId + '.json'),
+          JSON.stringify({
+            id: assetId,
+            versions: [{ id: versionId, filename: 'hero.png', mimeType: 'image/png' }],
+          }),
+        );
+        await writeFile(path.join(lib, 'files', assetId, versionId, 'hero.png'), assetBody);
+      } else {
+        f.pgClient.seed('design_projects', {
+          workspace_id: owner.workspaceId,
+          user_id: owner.userId,
+          project_id: id,
+          data: {
+            id,
+            title: 'AI SaaS Prototype',
+            scenario: 'prototype',
+            entry: 'index.html',
+            trashedAt: null,
+            shelfProjectId,
+          },
+        });
+        f.pgClient.seed('design_projects', {
+          workspace_id: owner.workspaceId,
+          user_id: owner.userId,
+          project_id: trashedId,
+          data: {
+            id: trashedId,
+            title: 'Trashed Deck',
+            scenario: 'deck',
+            entry: 'index.html',
+            trashedAt: Date.now(),
+            shelfProjectId,
+          },
+        });
+        f.pgClient.seed('assets', { id: assetId, workspace_id: owner.workspaceId, trashed: false });
+        f.pgClient.seed('asset_versions', {
+          id: versionId,
+          asset_id: assetId,
+          workspace_id: owner.workspaceId,
+          sha256: await storeBlob(assetBody),
+          filename: 'hero.png',
+          mime_type: 'image/png',
+          size_bytes: assetBody.length,
+        });
+      }
+
+      const renderEntry = (headline: string) =>
+        `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>AI SaaS Prototype</title>`
+        + `<link rel="stylesheet" href="${preview}/motion-api/design/raw/${id}/~t/om_dpt_secret_token/styles/theme.css"></head>`
+        + `<body><h1>${headline}</h1><a href="about.html">About</a>`
+        + `<img src="${disk ? '' : origin}/motion-api/assets/${assetId}/versions/${versionId}/file"></body></html>`;
+
+      await putFile('index.html', renderEntry('v1-launch'));
+      await putFile('styles/theme.css', 'body { background: #0b0d14; color: #f8fafc; }');
+      await putFile('about.html', '<!doctype html><html><body><p>Multi-page subroute</p></body></html>');
+      await putFile('data.json', '{"kpi":42}');
+      await putFile('.env.local', 'SECRET_KEY=never_bundle');
+
+      const route = origin + '/motion-api/web-publish/design/' + id;
+      const status = async () => (await f.app.request(route, { headers })).json();
+      const change = async (mode: string) => {
+        const res = await f.app.request(route, {
+          headers,
+          method: mode === 'stop' ? 'DELETE' : 'POST',
+          body: JSON.stringify({ deployMode: mode, filePath: 'index.html' }),
+        });
+        const data = await res.json();
+        assert.equal(res.status, 200, JSON.stringify(data));
+        return data;
+      };
+
+      assert.equal((await f.app.request(route)).status, 401);
+      assert.equal((await f.app.request(origin + '/motion-api/web-publish/design/not-a-uuid', { headers })).status, 404);
+      assert.equal((await f.app.request(origin + '/motion-api/web-publish/design/' + randomUUID(), { headers })).status, 404);
+      assert.equal((await f.app.request(origin + '/motion-api/web-publish/design/' + trashedId, { headers })).status, 404);
+      for (const peer of [{ ...owner, userId: randomUUID() }, { ...owner, workspaceId: randomUUID() }]) {
+        const peerHeaders = await session(peer);
+        for (const method of ['GET', 'POST', 'DELETE']) {
+          assert.equal((await f.app.request(route, { method, headers: peerHeaders })).status, 403);
+        }
+      }
+      assert.equal((await status()).active, null);
+      assert.equal((await f.app.request(preview + '/share/design/' + randomUUID() + '/index.html')).status, 404);
+
+      const mcpStatus = await f.app.request(origin + '/motion-api/phase1/call', {
+        headers,
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'openmotion_assets_use',
+          arguments: { action: 'web_publish', webPublish: { targetKind: 'design', targetId: id, command: 'status' } },
+        }),
+      });
+      assert.equal(mcpStatus.status, 200);
+      assert.equal((await mcpStatus.json()).active, null);
+
+      assert.equal((await f.app.request(route, { method: 'POST', headers: { ...headers, Origin: 'https://other.test' } })).status, 403);
+
+      // External PAT / Agent publish requires explicit user approval in Studio and invalidates on edit.
+      const actor = { ...owner, role: 'owner' as const, authMode: 'oidc' as const, authMethod: 'session_cookie' as const, scopes: DEFAULT_PAT_SCOPES };
+      const pat = await createPat(f.authStore, actor, { name: 'Design approval fixture', scopes: ['mcp:tools', 'projects:read', 'projects:write', 'assets:read'] });
+      const agentHeaders = { Authorization: 'Bearer ' + pat.token, 'Content-Type': 'application/json' };
+      const agentPublish = (approvalId?: string) => f.app.request(route, { headers: agentHeaders, method: 'POST', body: JSON.stringify({ approvalId }) });
+      const pendingResponse = await agentPublish();
+      assert.equal(pendingResponse.status, 409, await pendingResponse.clone().text());
+      const pending = await pendingResponse.json();
+      assert.equal(pending.code, 'PUBLISH_APPROVAL_REQUIRED');
+      const decide = (url: string, decision: string) => f.app.request(url, {
+        method: 'POST',
+        headers: {
+          ...headers,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Sec-Fetch-Site': 'same-origin',
+          'Sec-Fetch-Mode': 'navigate',
+          'Sec-Fetch-Dest': 'document',
+          'Sec-Fetch-User': '?1',
+        },
+        body: new URLSearchParams({ decision }),
+      });
+      assert.equal((await decide(pending.approvalUrl, 'approve')).status, 200);
+      await putFile('index.html', renderEntry('edited-before-approval-retry'));
+      const staleApproval = await agentPublish(pending.approvalId);
+      assert.equal(staleApproval.status, 409);
+      const currentApproval = await staleApproval.json();
+      assert.equal(currentApproval.code, 'PUBLISH_APPROVAL_REQUIRED');
+      assert.equal((await status()).active, null);
+      assert.equal((await decide(currentApproval.approvalUrl, 'decline')).status, 200);
+
+      await putFile('index.html', renderEntry('v1-launch'));
+      const first = await change('publish');
+      const url = first.url as string;
+      assert.equal(new URL(url).origin, preview);
+      assert.equal(first.publication.targetKind, 'design');
+      assert.equal(first.publication.version, 1);
+      assert.equal((await status()).freshness, 'current');
+
+      // Bare /:slug redirects to /share/design/:slug/index.html.
+      const bareSlugRes = await f.app.request(url.replace(/\/index\.html$/, ''));
+      assert.equal(bareSlugRes.status, 302);
+      assert.match(bareSlugRes.headers.get('location') ?? '', /\/share\/design\/[0-9a-f-]+\/index\.html$/);
+
+      const page = await f.app.request(url, { headers: { Cookie: 'om_session=ignored' } });
+      assert.equal(page.status, 200);
+      assert.equal(page.headers.get('set-cookie'), null);
+      assert.equal(page.headers.get('cache-control'), 'no-store');
+      assert.equal(page.headers.get('origin-agent-cluster'), '?1');
+      assert.equal(page.headers.get('x-content-type-options'), 'nosniff');
+      assert.equal(page.headers.get('referrer-policy'), 'no-referrer');
+      const csp = page.headers.get('content-security-policy')!;
+      assert.match(csp, /sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads;/);
+      assert.doesNotMatch(csp, /allow-same-origin/);
+      assert.match(csp, /style-src 'unsafe-inline' blob: data: https:/);
+
+      const v1Html = await page.text();
+      assert.match(v1Html, /v1-launch/);
+      assert.doesNotMatch(v1Html, /om_dpt_secret_token|\/motion-api\/design\/raw\/|\/motion-api\/assets\/|SECRET_KEY/);
+
+      const doc = parseHTMLContent(v1Html);
+      const stylesheetHref = doc.querySelector('link[rel="stylesheet"]')!.getAttribute('href')!;
+      assert.equal(new URL(stylesheetHref, url).href, new URL('styles/theme.css', url).href);
+      assert.match(await (await f.app.request(new URL('styles/theme.css', url).href)).text(), /#0b0d14/);
+      assert.match(await (await f.app.request(new URL('about.html', url).href)).text(), /Multi-page subroute/);
+      assert.equal(await (await f.app.request(new URL('data.json', url).href)).text(), '{"kpi":42}');
+
+      const assetPath = '_shared-assets/' + assetId + '-' + versionId + '.png';
+      const imgSrc = doc.querySelector('img')!.getAttribute('src')!;
+      assert.equal(new URL(imgSrc, url).href, new URL(assetPath, url).href);
+      const assetUrl = new URL(assetPath, url).href;
+      assert.equal(await (await f.app.request(assetUrl)).text(), assetBody);
+
+      for (const blockedName of ['.env.local', 'not-in-bundle.js', '..%2F.env.local', '%5Cindex.html']) {
+        assert.ok([400, 404].includes((await f.app.request(new URL(blockedName, url).href)).status));
+      }
+      assert.equal((await f.app.request(url.replace('/share/design/', '/share/motion/'))).status, 404);
+      assert.equal((await f.app.request(url.replace('/share/design/', '/share/game/'))).status, 404);
+      if (!disk) assert.equal((await f.app.request(url.replace(preview, origin))).status, 404);
+      assert.equal((await f.app.request(route.replace('/motion-api/', '/cloud-api/'), { headers })).status, 200);
+
+      // Freshness shifts to outdated on Design edit while the frozen share link keeps serving v1.
+      await putFile('index.html', renderEntry('v2-iterated'));
+      assert.equal((await status()).freshness, 'outdated');
+      assert.match(await (await f.app.request(url)).text(), /v1-launch/);
+
+      const second = await change('publish');
+      assert.equal(second.url, url);
+      assert.equal(second.publication.version, 2);
+      assert.notEqual(second.publication.versionId, first.publication.versionId);
+      assert.match(await (await f.app.request(url)).text(), /v2-iterated/);
+      assert.equal((await status()).freshness, 'current');
+
+      const stopped = await change('stop');
+      assert.equal(stopped.publication.slug, first.publication.slug);
+      for (const stoppedUrl of [url, assetUrl]) {
+        assert.equal((await f.app.request(stoppedUrl, { headers: { Accept: 'application/json' } })).status, 404);
+      }
+      const htmlStopped = await f.app.request(url, { headers: { Accept: 'text/html' } });
+      assert.equal(htmlStopped.status, 404);
+      assert.match(await htmlStopped.text(), /unavailable/i);
+
+      await putFile('index.html', renderEntry('v3-draft'));
+      assert.equal((await change('resume')).url, url);
+      assert.match(await (await f.app.request(url)).text(), /v2-iterated/);
+
+      const rotated = await change('new_link');
+      assert.notEqual(rotated.url, url);
+      assert.equal((await f.app.request(url, { headers: { Accept: 'application/json' } })).status, 404);
+      assert.match(await (await f.app.request(rotated.url)).text(), /v3-draft/);
+    });
+  }
+
+  it('synthesizes an index.html redirect when a Design project uses a custom nested entry path', async t => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), 'design-custom-entry-'));
+    t.after(() => rm(dataDir, { recursive: true, force: true }));
+    const origin = 'http://127.0.0.1:4173';
+    const preview = 'https://preview.example.test';
+    const shelfProjectId = 'shelf-deck-' + randomUUID();
+    const files = new Map<string, Buffer>([
+      ['slides/deck.html', Buffer.from('<!doctype html><html><head><link rel="stylesheet" href="deck.css"></head><body><h1>Q4 Deck</h1></body></html>')],
+      ['slides/deck.css', Buffer.from('h1 { color: #38bdf8; }')],
+    ]);
+    const fakeShelf = {
+      async getRevision() { return { revision: '1' }; },
+      async list() {
+        return {
+          revision: '1',
+          entries: [...files.entries()].map(([filePath, body]) => ({ kind: 'file' as const, path: filePath, size: body.byteLength, etag: `e-${filePath}` })),
+        };
+      },
+      async read(options: { path: string }) {
+        const body = files.get(options.path);
+        return body ? { status: 'ok' as const, revision: '1', body: new Uint8Array(body), etag: `e-${options.path}` } : { status: 'not_found' as const, revision: '1' };
+      },
+    } as unknown as import('../../gateway/cloud/shelf/client.ts').ShelfClient;
+
+    const f = createApiFixture({
+      config: { APP_PUBLIC_ORIGIN: origin, WEB_PUBLISH_PUBLIC_ORIGIN: preview, APP_DATA_DIR: dataDir, AUTH_MODE: 'oidc', S3_BUCKET: 'test-bucket' },
+      deps: { shelf: fakeShelf },
+    });
+    const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+    f.authStore.seedWorkspace({ ...owner, email: 'deck@example.test' });
+    const sessionRow = await createBrowserSession(f.authStore, owner);
+    const headers = { Cookie: 'om_session=' + sessionRow.token, Origin: origin, 'Content-Type': 'application/json' };
+    const id = randomUUID();
+    f.pgClient.seed('design_projects', {
+      workspace_id: owner.workspaceId,
+      user_id: owner.userId,
+      project_id: id,
+      data: { id, title: 'Q4 Deck', scenario: 'deck', entry: 'slides/deck.html', trashedAt: null, shelfProjectId },
+    });
+
+    const pubRes = await f.app.request(`${origin}/motion-api/web-publish/design/${id}`, {
+      headers,
+      method: 'POST',
+      body: JSON.stringify({ deployMode: 'publish' }),
+    });
+    assert.equal(pubRes.status, 200);
+    const { url } = (await pubRes.json()) as { url: string };
+    assert.match(url, /\/share\/design\/[0-9a-f-]+\/slides\/deck\.html$/);
+    const deckHtml = await (await f.app.request(url)).text();
+    assert.match(deckHtml, /Q4 Deck/);
+    const rootHtml = await (await f.app.request(new URL('../index.html', url).href)).text();
+    assert.match(rootHtml, /\.\/slides\/deck\.html/);
+  });
+
+  it('scrubs previewBase root paths, protocol-relative URLs, cross-project preview tokens, and secondary text files, preserves sibling index.html with custom entry, and allows unpublishing after trashing/deletion (OPEND-6932 review)', async t => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), 'design-review-regressions-'));
+    t.after(() => rm(dataDir, { recursive: true, force: true }));
+    const origin = 'http://127.0.0.1:4173';
+    const preview = 'https://preview.example.test';
+    const shelfProjectId = 'shelf-review-' + randomUUID();
+    const otherProjectId = randomUUID();
+    const files = new Map<string, Buffer>([
+      [
+        'slides/deck.html',
+        Buffer.from(
+          `<!doctype html><html><head>`
+          + `<base href="${preview}/motion-api/design/raw/__ID__/~t/om_dpt_root_base_secret/">`
+          + `<link rel="stylesheet" href="//preview.example.test/motion-api/design/raw/__ID__/~t/om_dpt_proto_rel_secret/slides/deck.css">`
+          + `</head><body><h1>Main Deck Entry</h1>`
+          + `<img src="${preview}/motion-api/design/raw/${otherProjectId}/~t/om_dpt_cross_proj_secret/hero.png">`
+          + `</body></html>`,
+        ),
+      ],
+      ['slides/deck.css', Buffer.from('h1 { color: #38bdf8; }')],
+      ['index.html', Buffer.from('<!doctype html><html><body><h1>Sibling Appendix Index</h1></body></html>')],
+      ['notes.md', Buffer.from(`Reference: ${preview}/motion-api/design/raw/__ID__/~t/om_dpt_markdown_secret/slides/deck.html`)],
+    ]);
+    const id = randomUUID();
+    for (const [k, v] of files) {
+      files.set(k, Buffer.from(v.toString('utf8').replaceAll('__ID__', id), 'utf8'));
+    }
+
+    const fakeShelf = {
+      async getRevision() { return { revision: '1' }; },
+      async list() {
+        return {
+          revision: '1',
+          entries: [...files.entries()].map(([filePath, body]) => ({
+            kind: 'file' as const,
+            path: filePath,
+            size: body.byteLength,
+            etag: `e-${filePath}`,
+          })),
+        };
+      },
+      async read(options: { path: string }) {
+        const body = files.get(options.path);
+        return body
+          ? { status: 'ok' as const, revision: '1', body: new Uint8Array(body), etag: `e-${options.path}` }
+          : { status: 'not_found' as const, revision: '1' };
+      },
+    } as unknown as import('../../gateway/cloud/shelf/client.ts').ShelfClient;
+
+    const f = createApiFixture({
+      config: { APP_PUBLIC_ORIGIN: origin, WEB_PUBLISH_PUBLIC_ORIGIN: preview, APP_DATA_DIR: dataDir, AUTH_MODE: 'oidc', S3_BUCKET: 'test-bucket' },
+      deps: { shelf: fakeShelf },
+    });
+    const owner = { workspaceId: randomUUID(), userId: randomUUID() };
+    f.authStore.seedWorkspace({ ...owner, email: 'review@example.test' });
+    const sessionRow = await createBrowserSession(f.authStore, owner);
+    const headers = { Cookie: 'om_session=' + sessionRow.token, Origin: origin, 'Content-Type': 'application/json' };
+
+    f.pgClient.seed('design_projects', {
+      workspace_id: owner.workspaceId,
+      user_id: owner.userId,
+      project_id: id,
+      data: { id, title: 'Review Deck', scenario: 'deck', entry: 'slides/deck.html', trashedAt: null, shelfProjectId },
+    });
+
+    const route = `${origin}/motion-api/web-publish/design/${id}`;
+    const pubRes = await f.app.request(route, {
+      headers,
+      method: 'POST',
+      body: JSON.stringify({ deployMode: 'publish' }),
+    });
+    assert.equal(pubRes.status, 200, await pubRes.clone().text());
+    const published = (await pubRes.json()) as { url: string; publication: { slug: string; entryPath: string; filePath: string } };
+
+    // 1. Custom entry alongside an existing index.html points directly to slides/deck.html and preserves sibling index.html.
+    assert.match(published.url, /\/share\/design\/[0-9a-f-]+\/slides\/deck\.html$/);
+    assert.equal(published.publication.entryPath, 'slides/deck.html');
+    assert.equal(published.publication.filePath, 'slides/deck.html');
+    const bareRes = await f.app.request(`${preview}/share/design/${published.publication.slug}`);
+    assert.equal(bareRes.status, 302);
+    assert.match(bareRes.headers.get('location') ?? '', /\/share\/design\/[0-9a-f-]+\/slides\/deck\.html$/);
+
+    const entryRes = await f.app.request(published.url);
+    assert.equal(entryRes.status, 200);
+    const entryText = await entryRes.text();
+    assert.match(entryText, /Main Deck Entry/);
+
+    const siblingIndexRes = await f.app.request(`${preview}/share/design/${published.publication.slug}/index.html`);
+    assert.equal(siblingIndexRes.status, 200);
+    assert.match(await siblingIndexRes.text(), /Sibling Appendix Index/);
+
+    // 2. Zero om_dpt_ signed preview tokens survive anywhere in published HTML or secondary text files.
+    assert.doesNotMatch(entryText, /om_dpt_/);
+    assert.match(entryText, /<base href="\.\.\/">/);
+    assert.match(entryText, /<link rel="stylesheet" href="\.\/deck\.css">/);
+    assert.doesNotMatch(entryText, new RegExp(`/motion-api/design/raw/${id}`, 'i'));
+    const notesRes = await f.app.request(`${preview}/share/design/${published.publication.slug}/notes.md`);
+    assert.equal(notesRes.status, 200);
+    assert.doesNotMatch(await notesRes.text(), /om_dpt_/);
+
+    // 3. Moving the Design project to trash (or permanently removing its record) still allows the owner to stop the live public link.
+    const designRow = f.pgClient.rows('design_projects').find(r => r.project_id === id)!;
+    designRow.data = { ...(designRow.data as Record<string, unknown>), trashedAt: Date.now() };
+
+    const stopTrashedRes = await f.app.request(route, { headers, method: 'DELETE' });
+    assert.equal(stopTrashedRes.status, 200, await stopTrashedRes.clone().text());
+    assert.equal((await f.app.request(published.url, { headers: { Accept: 'application/json' } })).status, 404);
+  });
+});
+
+describe('Cloud API Entrypoint — Motion active-turn soft lock (OPEND-6424)', () => {
+  const createProject = async (app: ReturnType<typeof createApiFixture>['app'], title: string) => {
+    const response = await app.request('/motion-api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title }),
+    });
+    assert.equal(response.status, 201);
+    return (await response.json()) as { projectId: string };
+  };
+  const callPhase1 = (app: ReturnType<typeof createApiFixture>['app'], name: string, args: Record<string, unknown>) =>
+    app.request('/motion-api/phase1/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, arguments: args }),
+    });
+
+  it('rejects legacy motion_* write aliases while an agent turn is active', async () => {
+    const activeTurns = new Map<string, { chatId: string; state: 'running' | 'waiting' }>();
+    const { app } = createApiFixture({
+      config: { AUTH_MODE: 'dev' },
+      deps: { resolveActiveAgentTurn: async (_auth, projectId) => activeTurns.get(projectId) ?? null },
+    });
+    const project = await createProject(app, 'Alias Soft Lock');
+    activeTurns.set(project.projectId, { chatId: 'chat-alias-1', state: 'running' });
+
+    for (const name of ['motion_edit_project', 'openmotion_edit_project']) {
+      const response = await callPhase1(app, name, { projectId: project.projectId, instruction: 'stale window' });
+      assert.equal(response.status, 409, name);
+      const body = (await response.json()) as { code: string; applied: boolean; details: { activeAgentTurn: unknown } };
+      assert.equal(body.code, 'PROJECT_AGENT_ACTIVE', name);
+      assert.equal(body.applied, false, name);
+      assert.deepEqual(body.details.activeAgentTurn, { chatId: 'chat-alias-1', state: 'running' }, name);
+    }
+
+    // Read-only tools keep working under the same alias normalization.
+    const read = await callPhase1(app, 'motion_get_project', { projectId: project.projectId });
+    assert.equal(read.status, 200);
+
+    activeTurns.clear();
+    const unlocked = await callPhase1(app, 'motion_edit_project', { projectId: project.projectId, instruction: 'window B' });
+    assert.notEqual(unlocked.status, 409);
+  });
+
+  it('fails closed with a retryable 503 when the active-turn lookup is unavailable', async () => {
+    const { app } = createApiFixture({
+      config: { AUTH_MODE: 'dev' },
+      deps: {
+        resolveActiveAgentTurn: async () => {
+          throw new Error('connection terminated unexpectedly');
+        },
+      },
+    });
+    const project = await createProject(app, 'Unavailable Lookup');
+
+    const response = await callPhase1(app, 'motion_edit_project', { projectId: project.projectId, instruction: 'stale window' });
+    assert.equal(response.status, 503);
+    const body = (await response.json()) as { code: string; retryable: boolean; applied: boolean };
+    assert.equal(body.code, 'AGENT_TURN_CHECK_UNAVAILABLE');
+    assert.equal(body.retryable, true);
+    assert.equal(body.applied, false);
+
+    // Read-only status polling stays fail-open so the Studio keeps rendering.
+    const status = await app.request(`/motion-api/project/status?view=summary&projectId=${project.projectId}`);
+    assert.equal(status.status, 200);
+    assert.equal(((await status.json()) as { activeAgentTurn: unknown }).activeAgentTurn, null);
+
+    // Project-writing asset actions fail closed the same way and never reach the dispatcher.
+    for (const action of ['import_to_project', 'install_component']) {
+      const assetResponse = await callPhase1(app, 'openmotion_assets_use', {
+        action,
+        projectId: project.projectId,
+        assetId: 'asset-1',
+        versionId: 'ver-1',
+        name: 'hero-title',
+      });
+      assert.equal(assetResponse.status, 503, action);
+      const assetBody = (await assetResponse.json()) as { code: string; retryable: boolean; applied: boolean };
+      assert.equal(assetBody.code, 'AGENT_TURN_CHECK_UNAVAILABLE', action);
+      assert.equal(assetBody.retryable, true, action);
+      assert.equal(assetBody.applied, false, action);
+    }
+  });
+
+  it('guards project-writing openmotion_assets_use actions while an agent turn is active', async () => {
+    const activeTurns = new Map<string, { chatId: string; state: 'running' | 'waiting' }>();
+    const { app } = createApiFixture({
+      config: { AUTH_MODE: 'dev' },
+      deps: { resolveActiveAgentTurn: async (_auth, projectId) => activeTurns.get(projectId) ?? null },
+    });
+    const project = await createProject(app, 'Assets Soft Lock');
+    const projectRevision = async () =>
+      (
+        (await (
+          await app.request(`/motion-api/project/status?view=summary&projectId=${project.projectId}`)
+        ).json()) as { revision: string }
+      ).revision;
+    const revisionBefore = await projectRevision();
+    activeTurns.set(project.projectId, { chatId: 'chat-assets-1', state: 'running' });
+
+    // Studio's asset-library import and component install both commit project files, so both are locked.
+    for (const [name, action] of [
+      ['openmotion_assets_use', 'import_to_project'],
+      ['motion_assets_use', 'import_to_project'],
+      ['openmotion_assets_use', 'install_component'],
+    ] as const) {
+      const response = await callPhase1(app, name, {
+        action,
+        projectId: project.projectId,
+        assetId: 'asset-1',
+        versionId: 'ver-1',
+        name: 'hero-title',
+        requestId: 'req-assets-1',
+      });
+      assert.equal(response.status, 409, `${name}:${action}`);
+      const body = (await response.json()) as { code: string; applied: boolean; details: { activeAgentTurn: unknown } };
+      assert.equal(body.code, 'PROJECT_AGENT_ACTIVE', `${name}:${action}`);
+      assert.equal(body.applied, false, `${name}:${action}`);
+      assert.deepEqual(body.details.activeAgentTurn, { chatId: 'chat-assets-1', state: 'running' }, `${name}:${action}`);
+    }
+    assert.equal(await projectRevision(), revisionBefore, 'a blocked asset write must not change the project');
+
+    // Asset actions that only read or generate stay available under the lock.
+    const list = await callPhase1(app, 'openmotion_assets_use', { action: 'list' });
+    assert.equal(list.status, 200);
+
+    activeTurns.clear();
+    const unlocked = await callPhase1(app, 'openmotion_assets_use', {
+      action: 'import_to_project',
+      projectId: project.projectId,
+      assetId: 'asset-1',
+      versionId: 'ver-1',
+    });
+    assert.notEqual(unlocked.status, 409);
+  });
+});
+
 describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {
   const MAIN_ORIGIN = 'https://motion.example.test';
   const PREVIEW_ORIGIN = 'https://preview.example.test';
@@ -7892,6 +8746,207 @@ describe('Cloud API Entrypoint — Design Studio (OPEND-6489)', () => {
     } finally {
       setGameShelfForTesting(undefined);
     }
+  });
+
+  it('serves bundled Design catalog routes and template thumbnails without auth', async () => {
+    const { app } = createApiFixture({ config: designConfig });
+    const templatesRes = await app.request(`${MAIN_ORIGIN}/motion-api/design/catalog/templates?limit=1`);
+    assert.equal(templatesRes.status, 200);
+    const templatesBody = (await templatesRes.json()) as {
+      items: Array<{ id: string; entry: string; previewUrl: string }>;
+      nextCursor: string | null;
+    };
+    assert.equal(templatesBody.items.length, 1);
+    assert.ok(templatesBody.nextCursor, 'catalog pagination returns nextCursor when more templates exist');
+    const first = templatesBody.items[0]!;
+
+    const skillsRes = await app.request(`${MAIN_ORIGIN}/motion-api/design/catalog/skills`);
+    assert.equal(skillsRes.status, 200);
+    const skillsBody = (await skillsRes.json()) as { skills: unknown[] };
+    assert.ok(skillsBody.skills.length > 0);
+
+    const previewRes = await app.request(`${MAIN_ORIGIN}${first.previewUrl}?thumb=1`);
+    assert.equal(previewRes.status, 200);
+    assert.equal(previewRes.headers.get('access-control-allow-origin'), '*');
+    assert.match(previewRes.headers.get('content-security-policy') ?? '', /sandbox allow-scripts/);
+    assert.match(await previewRes.text(), /data-om-thumb-guard/);
+
+    const brandsRes = await app.request(`${MAIN_ORIGIN}/motion-api/brand-kits/catalog`);
+    assert.equal(brandsRes.status, 200);
+    const brandsBody = (await brandsRes.json()) as { entries: unknown[] };
+    assert.ok(brandsBody.entries.length > 0);
+  });
+
+  it('decouples Design/Game projectIds from jobs.project_id FK while preserving attribution and OAuth ownership checks', async (t) => {
+    const fixture = createApiFixture({ config: { AUTH_MODE: 'dev' } });
+    const { app, config, pgClient, authStore, queues } = fixture;
+    t.mock.method(queues, 'enqueueMediaGenerate', async () => undefined);
+    const userId = config.DEV_USER_ID;
+    const otherUserId = randomUUID();
+    const workspaceId = config.DEV_WORKSPACE_ID;
+
+    const designUuid = randomUUID();
+    const otherDesignUuid = randomUUID();
+    const gameUuid = randomUUID();
+
+    pgClient.seed('design_projects', {
+      workspace_id: workspaceId,
+      user_id: userId,
+      project_id: designUuid,
+      data: { id: designUuid, scenario: 'deck', title: 'Q4 Deck' },
+    });
+    pgClient.seed('design_projects', {
+      workspace_id: workspaceId,
+      user_id: otherUserId,
+      project_id: otherDesignUuid,
+      data: { id: otherDesignUuid, scenario: 'prototype', title: 'Other User Proto' },
+    });
+    pgClient.seed('games', {
+      workspace_id: workspaceId,
+      user_id: userId,
+      game_id: gameUuid,
+      version: 1,
+      data: { id: gameUuid, title: 'Neon Runner' },
+    });
+
+    const createMotionRes = await app.request('/motion-api/projects', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Motion Project' }),
+    });
+    assert.equal(createMotionRes.status, 201);
+    const { projectId: motionUuid } = (await createMotionRes.json()) as { projectId: string };
+
+    const callSessionGenerate = (args: Record<string, unknown>) =>
+      app.request('/motion-api/phase1/call', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'openmotion_assets_use', arguments: { action: 'generate', ...args } }),
+      });
+
+    // 1. Session caller with Design UUID -> jobs.project_id is null, input_payload carries design/ppt + workId
+    const designRes = await callSessionGenerate({
+      requestId: 'req-design-media-1',
+      model: 'opendesign:mock-image-1',
+      modality: 'image',
+      prompt: 'Hero slide illustration',
+      projectId: designUuid,
+    });
+    assert.equal(designRes.status, 200, await designRes.clone().text());
+    const designJob = pgClient.rows('jobs').find((row) => row.request_id === 'req-design-media-1');
+    assert.ok(designJob);
+    assert.equal(designJob.project_id, null);
+    const designPayload = designJob.input_payload as Record<string, unknown>;
+    assert.equal(designPayload.workId, designUuid);
+    assert.equal(designPayload.studio, 'design');
+    assert.equal(designPayload.workType, 'ppt');
+
+    // 2. Session caller with Cloud Game UUID -> jobs.project_id is null, input_payload carries game + workId
+    const gameRes = await callSessionGenerate({
+      requestId: 'req-game-media-1',
+      model: 'opendesign:mock-image-1',
+      modality: 'image',
+      prompt: 'Boss sprite sheet',
+      projectId: gameUuid,
+    });
+    assert.equal(gameRes.status, 200, await gameRes.clone().text());
+    const gameJob = pgClient.rows('jobs').find((row) => row.request_id === 'req-game-media-1');
+    assert.ok(gameJob);
+    assert.equal(gameJob.project_id, null);
+    const gamePayload = gameJob.input_payload as Record<string, unknown>;
+    assert.equal(gamePayload.workId, gameUuid);
+    assert.equal(gamePayload.studio, 'game');
+    assert.equal(gamePayload.workType, 'game');
+
+    // 3. Session caller with Motion UUID -> jobs.project_id retains motionUuid
+    const motionRes = await callSessionGenerate({
+      requestId: 'req-motion-media-1',
+      model: 'opendesign:mock-image-1',
+      modality: 'image',
+      prompt: 'Title card background',
+      projectId: motionUuid,
+    });
+    assert.equal(motionRes.status, 200, await motionRes.clone().text());
+    const motionJob = pgClient.rows('jobs').find((row) => row.request_id === 'req-motion-media-1');
+    assert.ok(motionJob);
+    assert.equal(motionJob.project_id, motionUuid);
+    const motionPayload = motionJob.input_payload as Record<string, unknown>;
+    assert.equal(motionPayload.workId, motionUuid);
+    assert.equal(motionPayload.studio, 'motion');
+    assert.equal(motionPayload.workType, 'motion');
+
+    // 4. OAuth MCP caller: own Design UUID succeeds; another user's Design UUID is rejected with PROJECT_NOT_FOUND
+    authStore.seedWorkspace({ userId, workspaceId, email: 'owner@example.test', displayName: 'Owner' });
+    const rawAccessToken = `om_oat_${'d'.repeat(40)}`;
+    await authStore.createOAuthToken({
+      clientId: 'oauth-design-media',
+      userId,
+      workspaceId,
+      accessTokenHash: createHash('sha256').update(rawAccessToken).digest('hex'),
+      refreshTokenHash: null,
+      scope: DEFAULT_PAT_SCOPES.join(' '),
+      resource: `${config.APP_PUBLIC_ORIGIN}/mcp`,
+      accessExpiresAt: new Date(Date.now() + 3600_000),
+      refreshExpiresAt: null,
+    });
+    const mcpHeaders = {
+      Authorization: `Bearer ${rawAccessToken}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json, text/event-stream',
+    };
+    const initRes = await app.request('/mcp', {
+      method: 'POST',
+      headers: mcpHeaders,
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'design-media-test', version: '1.0.0' } },
+      }),
+    });
+    assert.equal(initRes.status, 200);
+    const mcpSessionId = initRes.headers.get('mcp-session-id');
+    assert.ok(mcpSessionId);
+
+    const callOAuthGenerate = async (id: number, args: Record<string, unknown>) => {
+      const res = await app.request('/mcp', {
+        method: 'POST',
+        headers: { ...mcpHeaders, 'Mcp-Session-Id': mcpSessionId },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id,
+          method: 'tools/call',
+          params: { name: 'openmotion_assets_use', arguments: { action: 'generate', ...args } },
+        }),
+      });
+      return (await res.json()) as { result?: { isError?: boolean; content?: Array<{ text?: string }> } };
+    };
+
+    const ownOAuth = await callOAuthGenerate(2, {
+      requestId: 'req-oauth-design-own-1',
+      model: 'opendesign:mock-image-1',
+      modality: 'image',
+      prompt: 'Cover illustration',
+      projectId: designUuid,
+    });
+    assert.equal(ownOAuth.result?.isError, undefined, JSON.stringify(ownOAuth));
+    const ownOAuthJob = pgClient.rows('jobs').find((row) => row.request_id === 'req-oauth-design-own-1');
+    assert.ok(ownOAuthJob);
+    assert.equal(ownOAuthJob.project_id, null);
+    assert.equal((ownOAuthJob.input_payload as Record<string, unknown>).workId, designUuid);
+    assert.equal((ownOAuthJob.input_payload as Record<string, unknown>).studio, 'design');
+    assert.equal((ownOAuthJob.input_payload as Record<string, unknown>).workType, 'ppt');
+
+    const otherOAuth = await callOAuthGenerate(3, {
+      requestId: 'req-oauth-design-other-1',
+      model: 'opendesign:mock-image-1',
+      modality: 'image',
+      prompt: 'Unauthorized cover',
+      projectId: otherDesignUuid,
+    });
+    assert.equal(otherOAuth.result?.isError, true);
+    assert.match(JSON.stringify(otherOAuth.result), /PROJECT_NOT_FOUND/);
+    assert.equal(pgClient.rows('jobs').find((row) => row.request_id === 'req-oauth-design-other-1'), undefined);
   });
 
   it('stays deferred without the isolated preview origin', async () => {

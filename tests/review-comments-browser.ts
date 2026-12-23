@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import puppeteer, { type HTTPRequest, type Page } from 'puppeteer-core';
 import { fixture } from './fixtures.ts';
 import { assertCampaignLaunchModalAbsent, suppressCampaignLaunchModal } from './fixtures/campaign-modal.ts';
+import { openMcpHandbook } from './fixtures/mcp-handbook.ts';
 import { startServer } from '../server.ts';
 import { reviewComments } from '../review-comments.ts';
 
@@ -20,11 +21,17 @@ async function button(page: Page, label: string) {
   await (handle.asElement() as any).asLocator().click(); await handle.dispose();
 }
 async function menuItem(page: Page, label: string) {
-  await page.waitForFunction(label => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].some(node => node.textContent?.trim() === label && node.checkVisibility()), {}, label);
-  const handle = await page.evaluateHandle(label => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].find(node => node.textContent?.trim() === label && node.checkVisibility()), label);
+  await page.waitForFunction(label => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].some(node => (node.getAttribute('aria-label') || node.textContent?.trim()) === label && node.checkVisibility()), {}, label);
+  const handle = await page.evaluateHandle(label => [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]')].find(node => (node.getAttribute('aria-label') || node.textContent?.trim()) === label && node.checkVisibility()), label);
   assert(handle.asElement(), `Menu item unavailable: ${label}`);
   await (handle.asElement() as any).asLocator().click(); await handle.dispose();
   await page.waitForFunction(() => ![...document.querySelectorAll<HTMLElement>('[role="menu"]')].some(node => node.checkVisibility()));
+}
+async function reviewAction(page: Page, label: string, trigger = 'Comments') {
+  const control = await page.waitForSelector(`[data-review-player] button[aria-label="${trigger}"]:not(:disabled)`, { visible: true });
+  await control!.focus();
+  await page.keyboard.press('Enter');
+  await menuItem(page, label);
 }
 async function previewGeometry(page: Page) {
   await page.evaluate(() => new Promise<void>(resolve => {
@@ -73,28 +80,27 @@ async function waitText(page: Page, text: string) {
 
 async function assertReviewToolStates(page: Page, theme: string) {
   const group = '[data-review-player]';
-  for (const label of ['Comment here', 'Draw a comment', 'Review list', 'More review options']) {
-    const selector = `${group} button[aria-label="${label}"]`;
-    await page.mouse.move(0, 0);
-    await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
-    await page.hover(selector);
-    await page.waitForFunction(selector => {
-      const button = document.querySelector(selector)!;
-      const background = getComputedStyle(button).backgroundColor;
-      return background !== 'rgba(0, 0, 0, 0)' && background !== getComputedStyle(button.closest('[data-review-player]')!).backgroundColor;
-    }, { timeout: 2000 }, selector);
-  }
+  const selector = `${group} button[aria-label="Comments"]`;
+  assert.equal(await page.$$eval(`${group} button`, buttons => buttons.length), 1);
+  await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement)?.blur());
+  await page.hover(selector);
+  await page.waitForFunction(selector => {
+    const button = document.querySelector(selector)!;
+    const background = getComputedStyle(button).backgroundColor;
+    return background !== 'rgba(0, 0, 0, 0)' && background !== getComputedStyle(button.closest('[data-review-player]')!).backgroundColor;
+  }, { timeout: 2000 }, selector);
   await page.screenshot({ path: path.join(output, `review-tool-hover-${theme}.png`) });
   for (const label of ['Comment here', 'Draw a comment']) {
-    await button(page, label);
-    await page.waitForFunction(label => {
-      const button = document.querySelector(`[data-review-player] button[aria-label="${label}"]`)!;
+    await reviewAction(page, label);
+    await page.waitForFunction(selector => {
+      const button = document.querySelector(selector)!;
       const group = button.closest('[data-review-player]')!;
       return button.getAttribute('aria-pressed') === 'true' && !button.hasAttribute('disabled')
         && getComputedStyle(button).color !== getComputedStyle(group).color
         && getComputedStyle(button).backgroundColor !== getComputedStyle(group).backgroundColor;
-    }, { timeout: 2000 }, label);
-    await page.hover(`${group} button[aria-label="${label}"]`);
+    }, { timeout: 2000 }, selector);
+    await page.hover(selector);
     await page.screenshot({ path: path.join(output, `review-tool-active-${label === 'Comment here' ? 'comment' : 'pen'}-${theme}.png`) });
     if (label === 'Comment here') {
       // Keyboard users must see the same frame, with a boundary focus indicator.
@@ -107,7 +113,7 @@ async function assertReviewToolStates(page: Page, theme: string) {
       await page.waitForSelector('textarea[aria-label="Comment"]', { visible: true });
       await assertCommentCanvasTransparent(page, `${theme} keyboard composer`);
       await button(page, 'Cancel');
-      await button(page, 'Comment here');
+      await reviewAction(page, 'Comment here');
       await placeComment(page);
       await page.screenshot({ path: path.join(output, `comment-frame-visible-${theme}.png`) });
     }
@@ -131,7 +137,7 @@ async function assertHeaderLayout(page: Page) {
       if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) issues.push(`Overlapping: ${controls[i].getAttribute('aria-label')} / ${controls[j].getAttribute('aria-label')}`);
     }
     const actions = [...header.querySelectorAll('.motion-header-project-actions button')].map(node => node.getBoundingClientRect());
-    if (new Set(actions.map(rect => Math.round(rect.top))).size !== 1) issues.push('Project actions wrap to another row');
+    if (new Set(actions.map(rect => Math.round(rect.top + rect.height / 2))).size !== 1) issues.push('Project actions wrap to another row');
     if (header.querySelector('button[aria-label="Comments"]')) issues.push('Review creation must stay in the player');
     return issues;
   });
@@ -192,7 +198,7 @@ test('real review workflow preserves element context, clipboard fallback and Age
     await new Promise(resolve => setTimeout(resolve, 1200));
     await button(page, 'Pause');
     const beforeComment = await previewGeometry(page);
-    await button(page, 'Comment here');
+    await reviewAction(page, 'Comment here');
     await placeComment(page);
     assert.deepEqual(await previewGeometry(page), beforeComment);
     await page.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Comment');
@@ -200,7 +206,7 @@ test('real review workflow preserves element context, clipboard fallback and Age
     assert.equal(await page.$eval('textarea[aria-label="Comment"]', el => Boolean(el.closest('[data-review-overlay]'))), true);
     await page.screenshot({ path: path.join(output, 'player-comment-light.png') });
     await button(page, 'Save comment');
-    await button(page, 'Review list');
+    await reviewAction(page, 'Review list');
     await waitText(page, 'Hold this frame a little longer.');
     const first = (await reviewComments(store, { action: 'comments', operation: 'list', projectId: 'project' })).comments[0];
     assert(first.anchor.time! > 0.5);
@@ -209,7 +215,7 @@ test('real review workflow preserves element context, clipboard fallback and Age
     await page.waitForSelector('button[data-clip="true"]');
     await page.click('button[data-clip="true"]');
     const beforeComment1 = await previewGeometry(page);
-    await button(page, 'Comment here');
+    await reviewAction(page, 'Comment here');
     await placeComment(page, 0.5, 0.4);
     assert.deepEqual(await previewGeometry(page), beforeComment1);
     await page.type('textarea[aria-label="Comment"]', 'Increase the heading size.');
@@ -223,8 +229,7 @@ test('real review workflow preserves element context, clipboard fallback and Age
     assert.match(records[1].anchor.element?.text ?? '', /Make every frame count/);
     assert(records[1].anchor.element?.box?.width! > 0);
 
-    await button(page, 'More review options');
-    await menuItem(page, 'Comment on the whole video');
+    await reviewAction(page, 'Comment on the whole video');
     await page.waitForSelector('textarea[aria-label="Comment"]');
     await page.type('textarea[aria-label="Comment"]', 'Keep the overall pacing calm.');
     await button(page, 'Save comment');
@@ -252,14 +257,14 @@ test('real review workflow preserves element context, clipboard fallback and Age
     await waitText(page, 'Hold this frame');
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-studio-control="playback"]:not(:disabled)', { timeout: 60_000 });
-    await button(page, 'Review list');
+    await reviewAction(page, 'Review list');
     await waitText(page, 'Increase the heading size.');
     // Theme uses the real preference and reload; content keeps its own styling.
     await page.evaluate(() => localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme: 'dark' })));
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('[data-studio-control="playback"]:not(:disabled)', { timeout: 60_000 });
     await assertReviewToolStates(page, 'dark');
-    await button(page, 'Review list'); await waitText(page, 'Increase the heading size.');
+    await reviewAction(page, 'Review list'); await waitText(page, 'Increase the heading size.');
     // Locate the saved element after a fresh preview load and verify real selection.
     await page.evaluate(id => {
       const articles = [...document.querySelectorAll('section[aria-label="Comments"] article')];
@@ -268,13 +273,13 @@ test('real review workflow preserves element context, clipboard fallback and Age
     await page.waitForFunction(() => document.querySelector('button[data-clip="true"]')?.getAttribute('aria-pressed') === 'true');
     await page.screenshot({ path: path.join(output, 'comments-dark.png') });
     await page.setViewport({ width: 840, height: 900 });
-    await button(page, 'Review list'); await waitText(page, 'Increase the heading size.');
+    await reviewAction(page, 'Review list'); await waitText(page, 'Increase the heading size.');
     assert.equal(await page.$eval('section[aria-label="Comments"]', el => el.scrollWidth <= el.clientWidth + 1), true);
     await page.screenshot({ path: path.join(output, 'comments-narrow.png') });
     // The composer stays in the player while the sidebar retains its own footer.
     await page.setViewport({ width: 840, height: 600 });
     const beforeComment2 = await previewGeometry(page);
-    await button(page, 'Comment here');
+    await reviewAction(page, 'Comment here');
     await placeComment(page);
     assert.deepEqual(await previewGeometry(page), beforeComment2);
     await page.type('textarea[aria-label="Comment"]', 'Draft kept while resizing the review panel.');
@@ -298,7 +303,7 @@ test('real review workflow preserves element context, clipboard fallback and Age
       await page.evaluate(theme => localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme })), theme);
       commentReads = 'hold';
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await button(page, 'Review list');
+      await reviewAction(page, 'Review list');
       await page.waitForSelector('[aria-label="Loading comments…"]', { visible: true });
       await page.screenshot({ path: path.join(output, `loading-${theme}.png`) });
       commentReads = 'fail';
@@ -314,7 +319,7 @@ test('real review workflow preserves element context, clipboard fallback and Age
     await page.click('button[data-clip="true"]');
     const sourceBeforeDrawing = (await store.get()).revision;
     const beforeDrawing = await previewGeometry(page);
-    await button(page, 'Draw a comment');
+    await reviewAction(page, 'Draw a comment');
     assert.equal(await page.$('textarea[aria-label="Comment"]'), null);
     await page.waitForSelector('[data-review-annotation-canvas]', { visible: true });
     const draw = async (tool: string, from: [number, number], to: [number, number]) => {
@@ -365,7 +370,7 @@ test('real review workflow preserves element context, clipboard fallback and Age
       await page.setViewport({ width: 1440, height: 1000 });
       await page.evaluate(theme => localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme })), theme);
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await button(page, 'Review list'); await waitText(page, 'Use these marks'); await locateAnnotation();
+      await reviewAction(page, 'Review list'); await waitText(page, 'Use these marks'); await locateAnnotation();
       await page.screenshot({ path: path.join(output, `annotations-${theme}.png`) });
     }
     await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { document.documentElement.dataset.copiedReview = text; } } }); });
@@ -382,7 +387,7 @@ test('real review workflow preserves element context, clipboard fallback and Age
     await reviewComments(store, { action: 'comments', operation: 'delete', projectId: 'project', commentId: annotated.id, expectedCommentRevision: 2, requestId: 'annotation-cleanup' });
     await page.locator('.motion-project-agent-trigger[aria-label="MCP"]').click();
     await button(page, 'Connection help');
-    await page.waitForSelector('#mcp-capabilities');
+    await openMcpHandbook(page);
     await page.evaluate(() => { Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => { document.documentElement.dataset.copiedReview = text; } } }); });
     const example = await page.evaluateHandle(() => [...document.querySelectorAll('#mcp-capabilities article')]
       .find(article => article.querySelector('h3')?.textContent === 'Review a video with comments')?.querySelector('button'));
@@ -395,7 +400,7 @@ test('real review workflow preserves element context, clipboard fallback and Age
     for (const theme of ['light', 'dark']) {
       await page.evaluate(theme => localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme })), theme);
       await page.reload({ waitUntil: 'domcontentloaded' });
-      await page.waitForSelector('[data-review-guide] summary');
+      await openMcpHandbook(page);
       await page.locator('[data-review-guide] summary').click();
       await page.waitForFunction(() => document.querySelector<HTMLDetailsElement>('[data-review-guide]')?.open === true);
       for (const width of [1440, 480]) {
@@ -411,7 +416,7 @@ test('real review workflow preserves element context, clipboard fallback and Age
     await page.evaluate(() => localStorage.setItem('motion.studio.locale', 'zh-CN'));
     await page.evaluateOnNewDocument(() => localStorage.setItem('motion.studio.locale', 'zh-CN'));
     await page.goto(`${origin}/#project/project`, { waitUntil: 'domcontentloaded' });
-    await button(page, '评论清单');
+    await reviewAction(page, '评论清单', '评论');
     await page.waitForFunction(() => document.querySelector('section[aria-label="评论"]')?.textContent?.includes('Increase the heading size.'));
     await assertHeaderLayout(page);
     await page.screenshot({ path: path.join(output, 'comments-zh-CN.png') });

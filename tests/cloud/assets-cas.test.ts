@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { describe, it } from 'node:test';
+import sharp from 'sharp';
+import { buildShelfIndexJobId, QueueService } from '../../src/infra/queues.ts';
 import { DEFAULT_PAT_SCOPES, type AuthContext } from '../../src/contracts/auth.ts';
 import type { JobProgressEvent } from '../../src/contracts/events.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
@@ -23,12 +25,18 @@ import {
 import { projects } from '../../src/db/schema/projects.ts';
 import { cancelChannel, jobChannel, projectChannel } from '../../src/infra/redis.ts';
 import {
+  assetReadPreviewKey,
+  derivedAssetKey,
   exportKey,
   thumbnailKey,
   uploadLicenseStagingKey,
   uploadStagingKey,
   workspaceBlobKey,
 } from '../../src/infra/storage.ts';
+import {
+  MAX_INLINE_THUMBNAIL_CONCURRENCY,
+  MAX_INLINE_THUMBNAIL_WAITERS,
+} from '../../src/services/image-thumbnail.ts';
 import { createAssetRoutes } from '../../src/routes/assets.ts';
 import { createExportRoutes } from '../../src/routes/exports.ts';
 import {
@@ -132,6 +140,8 @@ class MemoryStorage implements StoragePort {
   }
 
   async deletePrefix(prefix: string): Promise<number> {
+    // Same contract as StorageService.deletePrefix: only a scoped folder ending in '/'.
+    if (!prefix.endsWith('/')) throw new Error('deletePrefix requires a safe scoped trailing-slash prefix');
     let deleted = 0;
     for (const key of [...this.objects.keys()]) {
       if (key.startsWith(prefix)) {
@@ -586,9 +596,16 @@ describe('AssetLibraryService: Presigned Tickets, Confirm Ownership, URL Import 
       },
     });
     const service = new AssetLibraryService({ db, storage, library, queues: { enqueueMediaIngest: async () => ({}) as never } });
+    const readPreview = assetReadPreviewKey(WID_A, SHA_A, '0123456789abcdef.png');
+    const otherDerived = derivedAssetKey(WID_A, SHA_A, 'sprite.jpg');
+    await storage.putObject(readPreview, Buffer.from('frame'), 'image/png');
+    await storage.putObject(otherDerived, Buffer.from('sprite'), 'image/jpeg');
 
     const deleted = await service.deleteAsset(authFor(), AID_A, { permanent: true });
     assert.equal(deleted.decrementedBlobs, 1, 'only the version still in S3 holds a blob reference');
+    // Blob GC never sees library files, so the read previews stored for their bytes go with them (OPEND-6565).
+    assert.equal(await storage.headObject(readPreview), null);
+    assert.ok(await storage.headObject(otherDerived));
     const tombstones = ops.filter((o) => o.op === 'insert' && o.table === libraryShelfTombstones).map((o) => o.values as Record<string, unknown>);
     assert.deepEqual(tombstones.map((row) => [row.shelfProjectId, row.shelfPath, row.shelfEtag]), [
       [own.projectId, own.path, own.etag],
@@ -717,6 +734,184 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal((await app.request('http://localhost/?audioKind=unknown')).status, 400);
   });
 
+  it('lists saved exports under the render source with their source project and project version (OPEND-6767)', async () => {
+    const date = new Date();
+    const assetRows = [
+      { id: 'film', name: 'launch-film', modality: 'video', createdAt: date, updatedAt: date, currentVersionId: 'film-v1' },
+      { id: 'clip', name: 'b-roll', modality: 'video', createdAt: date, updatedAt: date, currentVersionId: 'clip-v1' },
+    ];
+    const versions = [
+      {
+        assetId: 'film', id: 'film-v1', source: 'render', filename: 'media.mp4', mimeType: 'video/mp4', createdAt: date,
+        sourceProjectId: PID_A, sourceProjectVersionId: 'project-version-3', exportJobId: JID_A,
+        sourceProjectTitle: 'Launch film', sourceProjectVersionNumber: 3,
+      },
+      { assetId: 'clip', id: 'clip-v1', source: 'upload', filename: 'media.mp4', mimeType: 'video/mp4', createdAt: date },
+    ];
+    const { db } = createScriptedDb({ selectQueue: [assetRows, versions, assetRows, versions] });
+    const assetService = new AssetLibraryService({ db, storage: new MemoryStorage(), queues: { enqueueMediaIngest: async () => ({}) as never } });
+    const app = createAssetRoutes({ assetService, getAuth: () => authFor() });
+    const response = await app.request('http://localhost/?source=render');
+    assert.equal(response.status, 200);
+    const rendered = await response.json() as Awaited<ReturnType<AssetLibraryService['listAssets']>>;
+    assert.deepEqual(rendered.assets.map(asset => asset.id), ['film']);
+    assert.deepEqual(rendered.assets[0].versions[0].project, {
+      id: PID_A, versionId: 'project-version-3', exportJobId: JID_A, title: 'Launch film', versionNumber: 3,
+    });
+    const byProject = await (await app.request('http://localhost/?query=Launch%20film')).json() as typeof rendered;
+    assert.deepEqual(byProject.assets.map(asset => asset.id), ['film']);
+  });
+
+  it('matches uploaded, chat-attachment, and game filenames strictly with Unicode NFC normalization without matching synthetic media.<ext> names', async () => {
+    const date = new Date();
+    const assetRows = [
+      { id: 'img-1', name: 'Hero Banner', modality: 'image', createdAt: date, updatedAt: date, currentVersionId: 'img-1-v1' },
+      { id: 'img-2', name: 'Beach Sunset 02', modality: 'image', createdAt: date, updatedAt: date, currentVersionId: 'img-2-v1' },
+      { id: 'img-3', name: 'Localized Poster', modality: 'image', createdAt: date, updatedAt: date, currentVersionId: 'img-3-v1' },
+      { id: 'img-4', name: 'hero-sprite', modality: 'image', createdAt: date, updatedAt: date, currentVersionId: 'img-4-v1' },
+      { id: 'img-5', name: 'media', modality: 'image', createdAt: date, updatedAt: date, currentVersionId: 'img-5-v1' },
+      { id: 'aud-1', name: 'theme', modality: 'audio', createdAt: date, updatedAt: date, currentVersionId: 'aud-1-v1' },
+      { id: 'aud-2', name: 'intro-theme', modality: 'audio', createdAt: date, updatedAt: date, currentVersionId: 'aud-2-v1' },
+    ];
+    const versions = [
+      {
+        assetId: 'img-1',
+        id: 'img-1-v1',
+        source: 'upload',
+        filename: 'media.png',
+        shelfPath: 'img-1/img-1-v1/media.png',
+        displayName: 'Summer Beach Sunset 01.png',
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+      {
+        assetId: 'img-2',
+        id: 'img-2-v1',
+        source: 'upload',
+        filename: 'OPEND-6588-beach-02.png',
+        shelfPath: null,
+        displayName: null,
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+      {
+        assetId: 'img-3',
+        id: 'img-3-v1',
+        source: 'upload',
+        filename: 'media.png',
+        shelfPath: null,
+        displayName: 'Cafe\u0301 Banner 01.png',
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+      {
+        assetId: 'img-4',
+        id: 'img-4-v1',
+        source: 'game',
+        filename: 'hero-sprite.png',
+        shelfPath: 'assets/hero-sprite.png',
+        displayName: 'hero-sprite',
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+      {
+        assetId: 'img-5',
+        id: 'img-5-v1',
+        source: 'upload',
+        filename: 'media.png',
+        shelfPath: 'attachments/turn-1/media.png',
+        displayName: 'media',
+        mimeType: 'image/png',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+      {
+        assetId: 'aud-1',
+        id: 'aud-1-v1',
+        source: 'upload',
+        filename: 'media.ogg',
+        shelfPath: 'aud-1/aud-1-v1/media.ogg',
+        displayName: 'theme.oga',
+        mimeType: 'audio/ogg',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+      {
+        assetId: 'aud-2',
+        id: 'aud-2-v1',
+        source: 'upload',
+        filename: 'media.ogg',
+        shelfPath: 'aud-2/aud-2-v1/media.ogg',
+        displayName: 'intro-theme.oga',
+        mimeType: 'audio/ogg',
+        sizeBytes: 1024,
+        sha256: SHA_A,
+        createdAt: date,
+      },
+    ];
+    const queryCount = 10;
+    const selectQueue = Array.from({ length: queryCount }, () => [assetRows, versions]).flat();
+    const { db } = createScriptedDb({ selectQueue });
+    const assetService = new AssetLibraryService({ db, storage: new MemoryStorage(), queues: { enqueueMediaIngest: async () => ({}) as never } });
+    const app = createAssetRoutes({ assetService, getAuth: () => authFor() });
+    const list = async (query: string) => {
+      const response = await app.request(`http://localhost/?query=${encodeURIComponent(query)}`);
+      assert.equal(response.status, 200);
+      return await response.json() as Awaited<ReturnType<AssetLibraryService['listAssets']>>;
+    };
+
+    const byLegacyFilename = await list('OPEND-6588-beach-02.png');
+    assert.equal(byLegacyFilename.total, 1);
+    assert.deepEqual(byLegacyFilename.assets.map(asset => asset.id), ['img-2']);
+
+    const renamedByDisplayName = await list('Summer Beach Sunset 01.png');
+    assert.equal(renamedByDisplayName.total, 1);
+    assert.deepEqual(renamedByDisplayName.assets.map(asset => asset.id), ['img-1']);
+
+    const suffixMiss = await list('Beach Sunset 01.png');
+    assert.equal(suffixMiss.total, 0);
+    assert.deepEqual(suffixMiss.assets, []);
+
+    // Real chat attachment named media.png matches exclusively, while library uploads with synthetic media.png storage names do not.
+    const realMediaAttachmentHit = await list('media.png');
+    assert.equal(realMediaAttachmentHit.total, 1);
+    assert.deepEqual(realMediaAttachmentHit.assets.map(asset => asset.id), ['img-5']);
+
+    const syntheticKeywordOnlyRealMedia = await list('media');
+    assert.equal(syntheticKeywordOnlyRealMedia.total, 1);
+    assert.deepEqual(syntheticKeywordOnlyRealMedia.assets.map(asset => asset.id), ['img-5']);
+
+    const nfcAgainstNfdHit = await list('CAF\u00c9 BANNER 01.PNG');
+    assert.equal(nfcAgainstNfdHit.total, 1);
+    assert.deepEqual(nfcAgainstNfdHit.assets.map(asset => asset.id), ['img-3']);
+
+    const nfcKeywordHit = await list('Caf\u00e9');
+    assert.equal(nfcKeywordHit.total, 1);
+    assert.deepEqual(nfcKeywordHit.assets.map(asset => asset.id), ['img-3']);
+
+    const gameFilenameHit = await list('hero-sprite.png');
+    assert.equal(gameFilenameHit.total, 1);
+    assert.deepEqual(gameFilenameHit.assets.map(asset => asset.id), ['img-4']);
+
+    const ogaExactHit = await list('theme.oga');
+    assert.equal(ogaExactHit.total, 1);
+    assert.deepEqual(ogaExactHit.assets.map(asset => asset.id), ['aud-1']);
+
+    const noMatch = await list('OPEND-6588-missing-99.png');
+    assert.equal(noMatch.total, 0);
+    assert.deepEqual(noMatch.assets, []);
+  });
+
   it('answers HEAD from PG metadata and streams files through the api after the access check (no presigned URLs)', async () => {
     const storage = new MemoryStorage();
     const library = new FakeLibraryFileStore();
@@ -801,16 +996,370 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal(goneRes.status, 404);
     assert.match(await goneRes.text(), /ASSET_VERSION_UNAVAILABLE/);
 
-    // The thumbnail streams from S3 after the same check.
+    // The thumbnail streams from S3 after the same check and allows private revalidated caching.
     const thumbRes = await app.request(`http://localhost/${AID_A}/versions/${VID_A}/thumbnail`);
     assert.equal(thumbRes.status, 200);
     assert.equal(thumbRes.headers.get('content-type'), 'image/jpeg');
-    assert.equal(thumbRes.headers.get('cache-control'), 'private, no-store');
+    assert.equal(thumbRes.headers.get('cache-control'), 'private, no-cache');
+    assert.equal(thumbRes.headers.get('vary'), 'Cookie, Authorization');
     assert.equal(Buffer.from(await thumbRes.arrayBuffer()).toString(), 'jpeg-thumb');
     assert.equal(storage.presignedGets.length, 0);
     // The SVG read is another version still in S3; Shelf reads and thumbnails queue no move.
     assert.equal(enqueued.length, 3);
     assert.ok(enqueued.every((job) => job.name === 'library_move'));
+  });
+
+  it('generates alpha-preserving WebP thumbnails inline on cold miss, hits S3 in one GET, and revalidates 304 only after auth', async () => {
+    const storage = new MemoryStorage();
+    const library = new FakeLibraryFileStore();
+    // 1024x1024 RGBA PNG with transparent corner so both downscaling and alpha preservation are verified.
+    const width = 1024;
+    const height = 1024;
+    const raw = Buffer.alloc(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const offset = (y * width + x) * 4;
+        raw[offset] = (x * 7 + y * 3) & 255;
+        raw[offset + 1] = (x * 5 + y * 11) & 255;
+        raw[offset + 2] = (x * 13 + y * 2) & 255;
+        raw[offset + 3] = x < 256 && y < 256 ? 0 : 255;
+      }
+    }
+    const pngBytes = await sharp(raw, { raw: { width, height, channels: 4 } }).png({ compressionLevel: 1 }).toBuffer();
+    const pngSha = createHash('sha256').update(pngBytes).digest('hex');
+    const shelfLoc = await library.put({
+      workspaceId: WID_A,
+      assetId: AID_A,
+      versionId: VID_A,
+      filename: 'cutout.png',
+      body: pngBytes,
+      contentType: 'image/png',
+    });
+
+    let shelfReads = 0;
+    const originalRead = library.read.bind(library);
+    library.read = (loc, range) => {
+      shelfReads += 1;
+      return originalRead(loc, range);
+    };
+
+    let headCalls = 0;
+    let getStreamCalls = 0;
+    const originalHead = storage.headObject.bind(storage);
+    storage.headObject = async (key) => {
+      headCalls += 1;
+      return originalHead(key);
+    };
+    const originalGetStream = storage.getObjectStream.bind(storage);
+    storage.getObjectStream = async (key, range) => {
+      getStreamCalls += 1;
+      return originalGetStream(key, range);
+    };
+
+    const metadataRow = {
+      assetTrashed: false,
+      versionId: VID_A,
+      assetId: AID_A,
+      filename: 'cutout.png',
+      mimeType: 'image/png',
+      sizeBytes: pngBytes.byteLength,
+      sha256: pngSha,
+      blobMetadata: null,
+      shelfProjectId: shelfLoc.projectId,
+      shelfPath: shelfLoc.path,
+      shelfRevision: shelfLoc.revision,
+      shelfEtag: shelfLoc.etag,
+    };
+    const { db } = createScriptedDb({
+      selectQueue: [
+        ...Array.from({ length: 6 }, () => [metadataRow]),
+        [{ ...metadataRow, filename: 'clip.mp3', mimeType: 'audio/mpeg', sha256: 'b'.repeat(64) }],
+      ],
+    });
+    const enqueued: string[] = [];
+    let currentAuth: AuthContext | undefined = authFor();
+    const assetService = new AssetLibraryService({
+      db,
+      storage,
+      library,
+      queues: { enqueueMediaIngest: async (name) => { enqueued.push(name); return {} as never; } },
+    });
+    const app = createAssetRoutes({ assetService, getAuth: () => currentAuth });
+    const thumbUrl = `http://localhost/${AID_A}/versions/${VID_A}/thumbnail?spec=w640_webp`;
+    const fileUrl = `http://localhost/${AID_A}/versions/${VID_A}/file`;
+
+    // 1. Two concurrent cold misses share one Shelf read and one inline sharp render, then write through to S3.
+    const [coldA, coldB] = await Promise.all([app.request(thumbUrl), app.request(thumbUrl)]);
+    assert.equal(coldA.status, 200);
+    assert.equal(coldB.status, 200);
+    const webpA = Buffer.from(await coldA.arrayBuffer());
+    const webpB = Buffer.from(await coldB.arrayBuffer());
+    assert.deepEqual(webpA, webpB);
+    assert.equal(coldA.headers.get('content-type'), 'image/webp');
+    assert.equal(coldA.headers.get('cache-control'), 'private, no-cache');
+    assert.equal(coldA.headers.get('vary'), 'Cookie, Authorization');
+    const thumbEtag = coldA.headers.get('etag');
+    assert.equal(thumbEtag, `"thumb:w640_webp:${pngSha}"`);
+    assert.equal(shelfReads, 1, 'Concurrent cold misses for the same thumbnail must deduplicate Shelf reads');
+    assert.equal(enqueued.length, 0, 'Successful inline thumbnail generation must not enqueue redundant worker jobs');
+    assert.ok(webpA.byteLength < pngBytes.byteLength / 5, 'WebP thumbnail must be dramatically smaller than raw PNG');
+    const webpMeta = await sharp(webpA).metadata();
+    assert.equal(webpMeta.format, 'webp');
+    assert.equal(webpMeta.width, 640);
+    assert.equal(webpMeta.hasAlpha, true, 'WebP thumbnail must preserve alpha transparency');
+    const expectedS3Key = thumbnailKey(WID_A, pngSha, 'w640_webp');
+    assert.ok(expectedS3Key.endsWith('/w640_webp.webp'));
+    assert.ok(storage.objects.has(expectedS3Key));
+
+    // 2. Subsequent cold-browser GET hits S3 directly in 1 GET without calling headObject or Shelf.
+    headCalls = 0;
+    getStreamCalls = 0;
+    shelfReads = 0;
+    const warmS3 = await app.request(thumbUrl);
+    assert.equal(warmS3.status, 200);
+    assert.equal(warmS3.headers.get('content-type'), 'image/webp');
+    assert.equal(warmS3.headers.get('etag'), thumbEtag);
+    assert.deepEqual(Buffer.from(await warmS3.arrayBuffer()), webpA);
+    assert.equal(headCalls, 0);
+    assert.equal(getStreamCalls, 1);
+    assert.equal(shelfReads, 0);
+
+    // 3. Matching If-None-Match returns 304 with zero S3 and Shelf reads on both /thumbnail and inline /file.
+    getStreamCalls = 0;
+    const thumb304 = await app.request(thumbUrl, { headers: { 'If-None-Match': thumbEtag! } });
+    assert.equal(thumb304.status, 304);
+    assert.equal(thumb304.headers.get('etag'), thumbEtag);
+    assert.equal(thumb304.headers.get('cache-control'), 'private, no-cache');
+    assert.equal(thumb304.headers.get('vary'), 'Cookie, Authorization');
+    assert.equal(await thumb304.text(), '');
+    assert.equal(getStreamCalls, 0);
+    assert.equal(shelfReads, 0);
+
+    const file304 = await app.request(fileUrl, { headers: { 'If-None-Match': `"sha256:${pngSha}"` } });
+    assert.equal(file304.status, 304);
+    assert.equal(file304.headers.get('cache-control'), 'private, no-cache');
+    assert.equal(shelfReads, 0);
+
+    // Explicit downloads never return 304 and stay private, no-store.
+    const dl = await app.request(`${fileUrl}?download=1`, { headers: { 'If-None-Match': `"sha256:${pngSha}"` } });
+    assert.equal(dl.status, 200);
+    assert.equal(dl.headers.get('cache-control'), 'private, no-store');
+    await dl.arrayBuffer();
+
+    // 4. Revoked auth MUST still return 401/403 even when the client sends a previously valid ETag (OPEND-6234).
+    currentAuth = undefined;
+    const revokedUnauth = await app.request(thumbUrl, { headers: { 'If-None-Match': thumbEtag! } });
+    assert.equal(revokedUnauth.status, 401);
+    currentAuth = authFor({ scopes: ['projects:read'] });
+    const revokedScope = await app.request(thumbUrl, { headers: { 'If-None-Match': thumbEtag! } });
+    assert.equal(revokedScope.status, 403);
+
+    // 5. Wildcard If-None-Match: * must not fake 304 for a non-thumbnailable audio asset.
+    currentAuth = authFor();
+    const audioWildcard = await app.request(thumbUrl, { headers: { 'If-None-Match': '*' } });
+    assert.equal(audioWildcard.status, 404);
+  });
+
+  it('fails fast on Shelf outages/404, reuses prefetched source bytes on decode error, and enforces inline thumbnail concurrency bounds', async () => {
+    const storage = new MemoryStorage();
+    const library = new FakeLibraryFileStore();
+    const enqueued: string[] = [];
+
+    // 1. Missing Shelf file (404) fails fast without duplicate Shelf read or doomed worker enqueue.
+    const goneLoc = { projectId: 'proj-gone', path: 'missing.png', revision: 'rev-1', etag: 'e1', size: 128 };
+    let shelfReads = 0;
+    const origRead = library.read.bind(library);
+    library.read = (loc, range) => {
+      shelfReads += 1;
+      return origRead(loc, range);
+    };
+    const corruptBytes = Buffer.from('not-a-valid-png-payload');
+    const corruptSha = createHash('sha256').update(corruptBytes).digest('hex');
+    const corruptLoc = await library.put({
+      workspaceId: WID_A,
+      assetId: AID_A,
+      versionId: VID_A,
+      filename: 'corrupt.png',
+      body: corruptBytes,
+      contentType: 'image/png',
+    });
+
+    const goneRow = {
+      assetTrashed: false,
+      versionId: VID_A,
+      assetId: AID_A,
+      filename: 'missing.png',
+      mimeType: 'image/png',
+      sizeBytes: 128,
+      sha256: 'c'.repeat(64),
+      blobMetadata: null,
+      shelfProjectId: goneLoc.projectId,
+      shelfPath: goneLoc.path,
+      shelfRevision: goneLoc.revision,
+      shelfEtag: goneLoc.etag,
+    };
+    const corruptRow = {
+      ...goneRow,
+      filename: 'corrupt.png',
+      sizeBytes: corruptBytes.byteLength,
+      sha256: corruptSha,
+      shelfProjectId: corruptLoc.projectId,
+      shelfPath: corruptLoc.path,
+      shelfRevision: corruptLoc.revision,
+      shelfEtag: corruptLoc.etag,
+    };
+    const { db } = createScriptedDb({ selectQueue: [[goneRow], [corruptRow]] });
+    const assetService = new AssetLibraryService({
+      db,
+      storage,
+      library,
+      queues: { enqueueMediaIngest: async (name) => { enqueued.push(name); return {} as never; } },
+    });
+    const app = createAssetRoutes({ assetService, getAuth: () => authFor() });
+    const thumbUrl = `http://localhost/${AID_A}/versions/${VID_A}/thumbnail?spec=w640_webp`;
+
+    const goneRes = await app.request(thumbUrl);
+    assert.equal(goneRes.status, 404);
+    assert.equal(shelfReads, 1, 'Missing Shelf file must fail fast without a second read');
+    assert.equal(enqueued.length, 0, 'Missing Shelf file must not enqueue a doomed thumbnail job');
+
+    // 2. Unrenderable PNG reuses prefetched source bytes for the fallback body (1 Shelf read, not 2).
+    shelfReads = 0;
+    const corruptRes = await app.request(thumbUrl);
+    assert.equal(corruptRes.status, 200);
+    assert.equal(corruptRes.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(Buffer.from(await corruptRes.arrayBuffer()), corruptBytes);
+    assert.equal(shelfReads, 1, 'Fallback response must reuse prefetched bytes instead of re-reading Shelf');
+
+    // 3a. 6 concurrent cold misses (within 3 active + 6 waiters) stay strictly <= 3 concurrent inline reads with 0 worker fallback.
+    const pngBytes = await sharp({
+      create: { width: 64, height: 64, channels: 4, background: { r: 20, g: 80, b: 140, alpha: 1 } },
+    }).png().toBuffer();
+    const makeBurstRows = (prefix: string, count: number) => {
+      const rows = [];
+      const locs = new Map<string, Buffer>();
+      for (let i = 0; i < count; i++) {
+        const uniquePng = Buffer.concat([pngBytes, Buffer.from(`${prefix}-${i}`)]);
+        const sha = createHash('sha256').update(uniquePng).digest('hex');
+        const locPath = `${prefix}-${i}.png`;
+        locs.set(locPath, uniquePng);
+        rows.push({
+          assetTrashed: false,
+          versionId: VID_A,
+          assetId: AID_A,
+          filename: locPath,
+          mimeType: 'image/png',
+          sizeBytes: uniquePng.byteLength,
+          sha256: sha,
+          blobMetadata: null,
+          shelfProjectId: `proj-${prefix}`,
+          shelfPath: locPath,
+          shelfRevision: 'rev-1',
+          shelfEtag: `etag-${i}`,
+        });
+      }
+      return { rows, locs };
+    };
+
+    const runBurst = async (prefix: string, count: number) => {
+      const { rows, locs } = makeBurstRows(prefix, count);
+      let activeReads = 0;
+      let maxActiveReads = 0;
+      const releaseGates: Array<() => void> = [];
+      const burstLibrary = {
+        put: library.put.bind(library),
+        remove: library.remove.bind(library),
+        async *read(loc: { path: string }) {
+          activeReads += 1;
+          if (activeReads > maxActiveReads) maxActiveReads = activeReads;
+          await new Promise<void>((resolve) => {
+            releaseGates.push(resolve);
+          });
+          try {
+            yield locs.get(loc.path)!;
+          } finally {
+            activeReads -= 1;
+          }
+        },
+      };
+      const burstEnqueued: string[] = [];
+      const { db: burstDb } = createScriptedDb({ selectQueue: rows.map((r) => [r]) });
+      const burstService = new AssetLibraryService({
+        db: burstDb,
+        storage: new MemoryStorage(),
+        library: burstLibrary,
+        queues: { enqueueMediaIngest: async (name) => { burstEnqueued.push(name); return {} as never; } },
+      });
+      const burstApp = createAssetRoutes({ assetService: burstService, getAuth: () => authFor() });
+      const pending = Array.from({ length: count }, () => burstApp.request(thumbUrl));
+      const drainTimer = setInterval(() => {
+        if (releaseGates.length > 0) releaseGates.shift()!();
+      }, 5);
+      try {
+        const responses = await Promise.all(pending);
+        for (const r of responses) {
+          assert.equal(r.status, 200);
+          await r.arrayBuffer();
+        }
+        return { maxActiveReads, enqueuedCount: burstEnqueued.length };
+      } finally {
+        clearInterval(drainTimer);
+      }
+    };
+
+    const bounded = await runBurst('bounded', 6);
+    assert.ok(
+      bounded.maxActiveReads <= MAX_INLINE_THUMBNAIL_CONCURRENCY,
+      `Expected peak inline concurrency <= ${MAX_INLINE_THUMBNAIL_CONCURRENCY}, got ${bounded.maxActiveReads}`,
+    );
+    assert.equal(bounded.enqueuedCount, 0);
+
+    // 3b. Requests above active + waiter capacity shed excess work to worker-media + original stream.
+    const burstTotal = MAX_INLINE_THUMBNAIL_CONCURRENCY + MAX_INLINE_THUMBNAIL_WAITERS + 3;
+    const shed = await runBurst('shed', burstTotal);
+    assert.ok(shed.enqueuedCount >= 3, `Expected >=3 shed requests enqueued to worker, got ${shed.enqueuedCount}`);
+
+    // 4. An image exceeding the 16 Mi pixel inline cap (e.g. 5000x4000 flat PNG < 1 MiB) sheds cleanly to worker-media
+    // without re-reading Shelf or crashing the API process.
+    const hugeFlatPng = await sharp({
+      create: { width: 5000, height: 4000, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } },
+    }).png({ compressionLevel: 9 }).toBuffer();
+    const hugeSha = createHash('sha256').update(hugeFlatPng).digest('hex');
+    const hugeLoc = await library.put({
+      workspaceId: WID_A,
+      assetId: AID_A,
+      versionId: VID_A,
+      filename: 'huge-flat.png',
+      body: hugeFlatPng,
+      contentType: 'image/png',
+    });
+    const hugeRow = {
+      ...goneRow,
+      filename: 'huge-flat.png',
+      sizeBytes: hugeFlatPng.byteLength,
+      sha256: hugeSha,
+      shelfProjectId: hugeLoc.projectId,
+      shelfPath: hugeLoc.path,
+      shelfRevision: hugeLoc.revision,
+      shelfEtag: hugeLoc.etag,
+    };
+    const hugeEnqueued: string[] = [];
+    shelfReads = 0;
+    const { db: hugeDb } = createScriptedDb({ selectQueue: [[hugeRow]] });
+    const hugeService = new AssetLibraryService({
+      db: hugeDb,
+      storage: new MemoryStorage(),
+      library,
+      queues: { enqueueMediaIngest: async (name) => { hugeEnqueued.push(name); return {} as never; } },
+    });
+    const hugeApp = createAssetRoutes({ assetService: hugeService, getAuth: () => authFor() });
+    const hugeRes = await hugeApp.request(thumbUrl);
+    assert.equal(hugeRes.status, 200);
+    assert.equal(hugeRes.headers.get('content-type'), 'image/png');
+    assert.equal(hugeRes.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(Buffer.from(await hugeRes.arrayBuffer()), hugeFlatPng);
+    assert.equal(shelfReads, 1, 'Over-pixel-budget fallback must reuse prefetched bytes instead of re-reading Shelf');
+    assert.deepEqual(hugeEnqueued, ['image_thumbnail']);
   });
 
   it('moves a version still in S3 to Shelf before handing it to an Agent turn, and not from the thumbnail fallback', async () => {
@@ -871,11 +1420,197 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     await repaired.arrayBuffer();
   });
 
+  it('checks retained index jobs against their original payload and current mount before reading the library', async () => {
+    const original = {
+      workspaceId: WID_A, projectId: 'storage', source: 'game' as const, gameId: 'game-a',
+      path: 'assets/hero.png', size: 10, etag: 'original', revision: 'r1',
+    };
+    const id = buildShelfIndexJobId(WID_A, original.projectId, original.path, original.etag, original.revision);
+    let data = original;
+    const queues = Object.assign(Object.create(QueueService.prototype), {
+      mediaIngest: { getJob: async (key: string) => key === id || key === 'shelfidx__' + '0'.repeat(64) ? {
+        name: 'shelf_index', data, getState: async () => 'completed',
+        returnvalue: { status: 'skipped', reason: 'superseded' },
+      } : undefined },
+    }) as QueueService;
+    const { db } = createScriptedDb({ selectQueue: [[{
+      path: original.path, etag: 'new', createdAt: new Date(), assetId: AID_A, versionId: VID_A,
+    }]] });
+    const service = new AssetLibraryService({ db, storage: new MemoryStorage(), queues });
+    const input = {
+      workspaceId: WID_A, projectId: original.projectId, source: 'game' as const,
+      game: { id: original.gameId, title: 'Renamed' }, revision: 'r2', files: [], checkPath: original.path, checkJobId: id,
+    };
+    assert.deepEqual(await service.indexShelfFiles(input), {
+      queued: 0, receipts: [{ path: original.path, status: 'failed', reason: 'version_unavailable' }],
+    });
+    for (const change of [
+      { workspaceId: WID_B }, { projectId: 'other' }, { checkPath: 'assets/other.png' },
+      { game: { ...input.game, id: 'game-b' } }, { source: 'generated' as const },
+      { checkJobId: 'invalid' }, { checkJobId: 'shelfidx__' + '0'.repeat(64) },
+    ]) {
+      await assert.rejects(service.indexShelfFiles({ ...input, ...change }), /does not match/);
+    }
+    data = { ...original, revision: 'tampered' };
+    await assert.rejects(service.indexShelfFiles(input), /does not match/);
+  });
+
+  it('binds expired receipts to the original Shelf content across rollback, replacement and deletion', async () => {
+    const path = 'assets/hero.png';
+    const jobId = buildShelfIndexJobId(WID_A, 'storage', path, 'a', 'r1');
+    const input = {
+      workspaceId: WID_A, projectId: 'storage', revision: 'r2', files: [], source: 'game' as const,
+      game: { id: 'game-a', title: 'Game' }, checkPath: path, checkJobId: jobId,
+    };
+    const a = { path, etag: 'a', revision: 'r1', assetId: AID_A, versionId: VID_A, createdAt: new Date(1) };
+    const b = { ...a, etag: 'b', revision: 'r2', versionId: JID_A, createdAt: new Date(2) };
+    const run = async (rows: unknown[], revision = 'r2', tombstone?: string, id = jobId) => {
+      const { db } = createScriptedDb({ selectQueue: [rows, tombstone ? [{ etag: tombstone }] : []] });
+      const service = new AssetLibraryService({
+        db, storage: new MemoryStorage(),
+        queues: {
+          shelfIndexPayload: async () => undefined,
+          enqueueMediaIngest: async () => assert.fail('expired checks never enqueue'),
+        },
+      });
+      const result = await service.indexShelfFiles({ ...input, revision, checkJobId: id });
+      assert.equal(result.queued, 0);
+      return result.receipts[0];
+    };
+    const confirmed = { path, status: 'confirmed', assetId: AID_A, versionId: VID_A };
+    const failed = { path, status: 'failed', reason: 'version_unavailable' };
+    const pending = { path, status: 'pending', jobId };
+    assert.deepEqual(await run([a, { ...b, assetId: null }]), confirmed);
+    assert.deepEqual(await run([{ ...a, assetId: null }, b]), failed);
+    assert.deepEqual(await run([b]), pending);
+    assert.deepEqual(await run([b], 'r1', 'a'), failed);
+    assert.deepEqual(await run([], 'r2', 'a'), pending);
+    assert.deepEqual(await run([], 'r1', 'b'), pending);
+    for (const id of [
+      buildShelfIndexJobId(WID_B, 'storage', path, 'a', 'r1'),
+      buildShelfIndexJobId(WID_A, 'other', path, 'a', 'r1'),
+      buildShelfIndexJobId(WID_A, 'storage', 'assets/other.png', 'a', 'r1'),
+      'shelfidx__' + '0'.repeat(64),
+    ]) {
+      assert.deepEqual(await run([a], 'r1', 'a', id), { ...pending, jobId: id });
+    }
+  });
+
+  it('ends a replaced Shelf receipt only when the completed job and the active version prove replacement', async () => {
+    const data = {
+      workspaceId: WID_A, projectId: 'outputs', source: 'generated' as const, path: 'assets/hero.png',
+      size: 10, etag: 'original', revision: 'r1',
+    };
+    const id = buildShelfIndexJobId(WID_A, data.projectId, data.path, data.etag, data.revision);
+    const input = { ...data, revision: 'r2', files: [], checkJobId: id, checkPath: data.path };
+    const old = { path: data.path, etag: data.etag, createdAt: new Date(1), assetId: null, versionId: VID_A, versionAssetId: AID_A };
+    const next = { path: data.path, etag: 'replacement', createdAt: new Date(2), assetId: AID_A, versionId: JID_A };
+    const indexed = { status: 'indexed', assetId: AID_A, versionId: VID_A };
+    const pending = { path: data.path, status: 'pending', jobId: id };
+    const unavailable = { path: data.path, status: 'failed', reason: 'version_unavailable' };
+    const run = async (rows: unknown[], state: string, returnvalue: unknown, deleted?: string) => {
+      const tombstones = deleted ? [{ etag: deleted }] : [];
+      const queues = Object.assign(Object.create(QueueService.prototype), {
+        mediaIngest: { getJob: async (key: string) => {
+          assert.equal(key, id);
+          return { name: 'shelf_index', data, getState: async () => state, returnvalue };
+        } },
+        enqueueMediaIngest: async () => assert.fail('a receipt check must not enqueue'),
+      }) as QueueService;
+      const check = async () => {
+        const { db } = createScriptedDb({ selectQueue: [rows, tombstones] });
+        Object.assign(db, { execute: async () => {} });
+        const service = new AssetLibraryService({ db, storage: new MemoryStorage(), queues });
+        await assert.rejects(service.indexShelfFiles({ ...input, workspaceId: WID_B }), /does not match/);
+        return service.indexShelfFiles(input);
+      };
+      const result = await check();
+      assert.equal(result.queued, 0);
+      assert.deepEqual(await check(), result);
+      return result.receipts[0];
+    };
+    for (const state of ['waiting', 'active', 'delayed']) {
+      assert.deepEqual(await run([old, next], state, indexed), pending);
+    }
+    const restored = { ...old, assetId: AID_A };
+    for (const etag of [next.etag, old.etag]) {
+      assert.deepEqual(await run([restored, { ...next, etag, assetId: null }], 'completed', indexed), {
+        path: data.path, status: 'confirmed', assetId: AID_A, versionId: VID_A,
+      });
+    }
+    for (const result of [indexed, { ...indexed, status: 'skipped', reason: 'unchanged' }]) {
+      assert.deepEqual(await run([], 'completed', result, old.etag), unavailable);
+      assert.deepEqual(await run([next], 'completed', result, old.etag), unavailable);
+      assert.deepEqual(await run([], 'completed', result, next.etag), pending);
+      assert.deepEqual(await run([], 'active', result, old.etag), pending);
+    }
+    assert.deepEqual(await run([], 'completed', indexed), pending);
+    assert.deepEqual(await run([next], 'completed', indexed), pending);
+    assert.deepEqual(await run([{ ...old, versionAssetId: PID_A }, next], 'completed', indexed), pending);
+    assert.deepEqual(await run([old, { ...next, etag: null }], 'completed', indexed), pending);
+    assert.deepEqual(await run([old, { ...next, assetId: null }], 'completed', indexed), pending);
+    assert.deepEqual(await run([old, next], 'completed', { status: 'indexed' }), pending);
+    assert.deepEqual(await run([old, next], 'completed', { ...indexed, assetId: PID_A }), pending);
+    assert.deepEqual(await run([old, next], 'completed', { ...indexed, versionId: PID_A }), pending);
+    assert.deepEqual(await run([old, { ...next, etag: old.etag }], 'completed', indexed), {
+      path: data.path, status: 'confirmed', assetId: AID_A, versionId: next.versionId,
+    });
+    assert.deepEqual(await run([old, next], 'completed', indexed), unavailable);
+    assert.deepEqual(await run([old, next], 'completed', { ...indexed, status: 'skipped', reason: 'unchanged' }), unavailable);
+  });
+
+  it('counts only new files in a batch that includes retained jobs', async () => {
+    const { db } = createScriptedDb({});
+    const files = ['failed', 'stale', 'waiting', 'fresh'].map(name => ({ path: 'assets/' + name + '.png', size: 1, etag: name }));
+    const ids = files.map(file => buildShelfIndexJobId(WID_A, 'storage', file.path, file.etag, 'r1'));
+    const queued: string[] = [];
+    const service = new AssetLibraryService({
+      db, storage: new MemoryStorage(), queues: {
+        shelfIndexState: async id => (['worker_failed', 'version_unavailable', 'pending', undefined] as const)[ids.indexOf(id)],
+        enqueueMediaIngest: async (_, payload) => { queued.push((payload as { path: string }).path); return {} as never; },
+      },
+    });
+    const result = await service.indexShelfFiles({ workspaceId: WID_A, projectId: 'storage', source: 'game', revision: 'r1', files });
+    assert.deepEqual(queued, [files[3].path]);
+    assert.deepEqual(result, { queued: 1, receipts: [
+      { path: files[0].path, status: 'failed', reason: 'worker_failed' },
+      { path: files[1].path, status: 'failed', reason: 'version_unavailable' },
+      { path: files[2].path, status: 'pending', jobId: ids[2] },
+      { path: files[3].path, status: 'pending', jobId: ids[3] },
+    ] });
+  });
+
+  it('checks a retained Shelf job without enqueueing or trusting a missing library row', async () => {
+    const { db } = createScriptedDb({});
+    let locks = 0;
+    Object.assign(db, { execute: async () => { locks++; } });
+    const file = { path: 'assets/test.png', etag: 'e1', size: 10 };
+    const checkJobId = buildShelfIndexJobId(WID_A, 'outputs', file.path, file.etag, 'r1');
+    for (const state of [undefined, 'pending', 'deleted', 'not_media', 'worker_failed'] as const) {
+      const service = new AssetLibraryService({
+        db, storage: new MemoryStorage(),
+        queues: {
+          enqueueMediaIngest: async () => assert.fail('receipt checks must not enqueue'),
+          shelfIndexState: async id => { assert.equal(id, checkJobId); return state; },
+        },
+      });
+      const input = {
+        workspaceId: WID_A, projectId: 'outputs', revision: 'r1', source: 'generated' as const, files: [file], checkJobId,
+      };
+      const expected = !state || state === 'pending'
+        ? { path: file.path, status: 'pending', jobId: checkJobId }
+        : { path: file.path, status: 'failed', reason: state };
+      assert.deepEqual(await service.indexShelfFiles(input), { queued: 0, receipts: [expected] });
+      await assert.rejects(service.indexShelfFiles({ ...input, projectId: 'other' }), /does not match/);
+    }
+    assert.equal(locks, 5, 'one locked lookup per valid generated receipt check');
+  });
+
   it('indexes a game file again when it reverts to content indexed earlier', async () => {
     const known = [
       { path: 'assets/hero.png', etag: 'e1', createdAt: new Date('2026-12-01T00:00:00Z') },
       { path: 'assets/hero.png', etag: 'e2', createdAt: new Date('2026-12-02T00:00:00Z') },
-      { path: 'assets/bg.png', etag: 'b1', createdAt: new Date('2026-12-01T00:00:00Z') },
+      { path: 'assets/bg.png', etag: 'b1', assetId: AID_A, versionId: VID_A, createdAt: new Date('2026-12-01T00:00:00Z') },
     ];
     const { db } = createScriptedDb({ selectQueue: [known] });
     const enqueued: Array<{ path: string; etag: string }> = [];
@@ -887,7 +1622,10 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       workspaceId: WID_A, projectId: 'game-project', revision: 'r3', source: 'game', game: { id: 'game-1', title: 'Space Run' },
       files: [{ path: 'assets/hero.png', etag: 'e1', size: 10 }, { path: 'assets/bg.png', etag: 'b1', size: 10 }],
     });
-    assert.deepEqual(result, { queued: 1 });
+    assert.deepEqual(result, { queued: 1, receipts: [
+      { path: 'assets/hero.png', status: 'pending', jobId: buildShelfIndexJobId(WID_A, 'game-project', 'assets/hero.png', 'e1', 'r3') },
+      { path: 'assets/bg.png', status: 'confirmed', assetId: AID_A, versionId: VID_A },
+    ] });
     assert.deepEqual(enqueued.map(({ path, etag }) => ({ path, etag })), [{ path: 'assets/hero.png', etag: 'e1' }]);
   });
 
@@ -935,7 +1673,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal(patRes.status, 403);
   });
 
-  it('startExport freezes studio-manual-edits.json + studio-motion.json, enforces expectedRevision & EXPORT_BUSY, streams SSE, and cancels', async () => {
+  it('startExport freezes studio-manual-edits.json + studio-motion.json, enforces expectedRevision, streams SSE, and cancels', async () => {
     const storage = new MemoryStorage();
     const eventBus = new MemoryEventBus();
     const enqueuedRenders: Array<{ name: string; payload: unknown; options: unknown }> = [];
@@ -1018,6 +1756,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
           enqueuedRenders.push({ name, payload, options });
           return {} as never;
         },
+        enqueueMediaIngest: async () => ({}) as never,
         renderExport: {
           getJob: async () => null,
         } as never,
@@ -1045,36 +1784,12 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db: staleDb,
       storage,
       eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
+      queues: { enqueueRenderExport: async () => ({}) as never, enqueueMediaIngest: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
     });
     await assert.rejects(
       () => staleExportSvc.startExport(authFor(), PID_A, { expectedRevision: REV_2 }),
       { code: 'REVISION_CONFLICT', status: 409 },
     );
-
-    // Partial unique index violation maps cleanly to 409 EXPORT_BUSY.
-    const { db: busyDb } = createScriptedDb({
-      selectQueue: [[projectRow], liveProjectFiles],
-      insertImpl(table, values) {
-        if (table === jobs) {
-          throw Object.assign(new Error('duplicate key'), {
-            code: '23505',
-            constraint: 'uq_jobs_active_export_per_project',
-          });
-        }
-        return Array.isArray(values) ? values : [values];
-      },
-    });
-    const busyExportSvc = new ExportService({
-      db: busyDb,
-      storage,
-      eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
-    });
-    await assert.rejects(() => busyExportSvc.startExport(authFor(), PID_A), {
-      code: 'EXPORT_BUSY',
-      status: 409,
-    });
 
     // Export routes: direct HEAD from PG metadata, 302 download, cancel publishing om:cancel:{jobId}, and SSE progress.
     const completedExportRow = {
@@ -1132,7 +1847,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db: routeDb,
       storage,
       eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
+      queues: { enqueueRenderExport: async () => ({}) as never, enqueueMediaIngest: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
     });
     const exportApp = createExportRoutes({
       exportService: routeExportSvc,
@@ -1234,7 +1949,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db,
       storage,
       eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
+      queues: { enqueueRenderExport: async () => ({}) as never, enqueueMediaIngest: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
     });
 
     // Contradictory `{ disposition: 'attachment', frame: true }` MUST preserve attachment semantics.
@@ -1290,7 +2005,7 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
       db,
       storage,
       eventBus,
-      queues: { enqueueRenderExport: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
+      queues: { enqueueRenderExport: async () => ({}) as never, enqueueMediaIngest: async () => ({}) as never, renderExport: { getJob: async () => null } as never },
     });
     await assert.rejects(() => exportService.getExport(authFor({ workspaceId: WID_B }), JID_A), {
       code: 'EXPORT_NOT_FOUND',
@@ -1330,11 +2045,17 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
         return table === workspaceBlobs ? [{ sha256: SHA_A }] : [];
       },
     });
+    const instantQueued: Array<{ name: string; payload: unknown }> = [];
     const instantSvc = new AssetLibraryService({
       db: instantDb,
       storage,
       eventBus,
-      queues: { enqueueMediaIngest: async () => ({}) as never },
+      queues: {
+        enqueueMediaIngest: async (name: string, payload: unknown) => {
+          instantQueued.push({ name, payload });
+          return {} as never;
+        },
+      } as never,
     });
     const instantTicket = await instantSvc.createUploadTicket(authFor(), {
       purpose: 'project_asset',
@@ -1352,6 +2073,10 @@ describe('Asset & Export Hono Routes: Direct HEAD Metadata, Proxied File Reads, 
     assert.equal(insertedVersionNumber, 4);
     assert.equal(insertedHistorySeq, 4);
     assert.equal(storage.presignedPuts.length, 0);
+    // The instant upload never reaches the media worker, so it queues the library copy itself (OPEND-6773).
+    assert.deepEqual(instantQueued, [
+      { name: 'library_copy', payload: { workspaceId: WID_A, sha256: SHA_A, sourceId: instantTicket.uploadId, name: 'dup.mp4' } },
+    ]);
     assert.ok(
       eventBus.published.some(
         (e) =>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { newMotionTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
 import { confirmedRoute, projectHref, requestedProject, sessionHref, type OpenedPreview, type WorkspaceRoute } from './workspaceRouting';
 import { availableSession, type CreativeSession, type CreationMode } from '../../../shared/session';
@@ -17,15 +18,18 @@ import {
   saveAuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
-import { clearPrivateSwrCache, readSwrCache, writeSwrCache } from './swrCache';
+import { clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from './swrCache';
 import { apiUrl } from '../../../shared/api-paths';
-import { getCachedCloudDisklessMode, isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { getCachedCloudDisklessMode, isKnownCloudGuest, setCloudAuthHint, useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { readV2ShareReferral } from './trackingV2';
+import { studioPathname, publicUrl } from '../utils/publicBase';
 
 const WORKSPACE_CATALOG_CACHE_KEY = 'workspace-catalog';
 
 export type SavedProject = { id: string; title: string; persistedTitle?: string; titleKey?: 'OpenMotion Sample Video' | null; templateId?: string; createdAt?: number; openedAt?: number; trashedAt?: number };
+export type ActiveAgentTurn = { chatId: string; state: 'running' | 'waiting' };
 type Job = { id: string; state: 'pending' | 'running' | 'completed' | 'failed'; error?: string };
-export type WorkspaceStatus = { revision: string; projectId: string; projectTitle: string; exportJob: Job | null; sessionId?: string;
+export type WorkspaceStatus = { revision: string; projectId: string; projectTitle: string; exportJob: Job | null; activeAgentTurn?: ActiveAgentTurn | null; sessionId?: string;
   historyRestoreError?: { requestId: string; message: string } | null };
 export type ProjectCatalog = { activeId: string; projects: SavedProject[]; sessions?: CreativeSession[]; activeSessionId?: string };
 const workspaceStatusPath = '/project/status?view=summary';
@@ -50,20 +54,66 @@ export type MotionApiRequestInit = RequestInit & {
   suppressAuthRecovery?: boolean;
 };
 
-export async function motionApi<T>(path: string, init?: MotionApiRequestInit, projectId?: string): Promise<T> {
-  const { suppressAuthRecovery, ...fetchInit } = init ?? {};
-  const endpoint = !getCachedCloudDisklessMode() && /^\/(?:sessions|modes)(?:[/?]|$)/.test(path) ? '/design-api' + path : apiUrl(path);
-  const response = await diagnosticFetch(endpoint
-    + (projectId ? (path.includes('?') ? '&' : '?') + 'projectId=' + encodeURIComponent(projectId) : ''), fetchInit);
-  let data: Record<string, unknown> = {};
+async function readJsonObject(response: Response): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false }> {
+  if (response.status === 204 || response.status === 205) {
+    return { ok: true, data: {} };
+  }
   try {
     const parsed = await response.json();
-    if (parsed && typeof parsed === 'object') data = parsed as Record<string, unknown>;
+    if (parsed && typeof parsed === 'object') {
+      return { ok: true, data: parsed as Record<string, unknown> };
+    }
   } catch {
-    // Non-JSON error body.
+    // Non-JSON or truncated response body.
+  }
+  return { ok: false };
+}
+
+function hasProjectCatalog(value: unknown): value is ProjectCatalog {
+  return Boolean(value && typeof value === 'object' && Array.isArray((value as { projects?: unknown }).projects));
+}
+
+export async function motionApi<T>(path: string, init?: MotionApiRequestInit, projectId?: string): Promise<T> {
+  const accountEpoch = getPrivateCacheEpoch();
+  const { suppressAuthRecovery, ...fetchInit } = init ?? {};
+  const endpoint = !getCachedCloudDisklessMode() && /^\/(?:sessions|modes)(?:[/?]|$)/.test(path) ? '/design-api' + path : apiUrl(path);
+  const url = endpoint + (projectId ? (path.includes('?') ? '&' : '?') + 'projectId=' + encodeURIComponent(projectId) : '');
+  const method = (fetchInit.method ?? 'GET').toUpperCase();
+  const isMutating = method !== 'GET' && method !== 'HEAD';
+
+  // The public catalog can finish while the initial account identity is binding.
+  const publicCatalog = method === 'GET' && !projectId && /^\/template-catalog(?:\?|$)/.test(path);
+  let response = await diagnosticFetch(url, fetchInit);
+  let body = await readJsonObject(response);
+  if (
+    response.ok
+    && !body.ok
+    && method === 'GET'
+    && fetchInit.cache !== 'no-store'
+    && !fetchInit.signal?.aborted
+    && (publicCatalog || accountEpoch === getPrivateCacheEpoch())
+  ) {
+    // Bypass a potentially desynced browser HTTP cache entry (for example a 304 revalidation
+    // hydrated with an empty or truncated body) before failing the request.
+    response = await diagnosticFetch(url, { ...fetchInit, cache: 'no-store' });
+    body = await readJsonObject(response);
+  }
+  const data = body.ok ? body.data : {};
+  const currentAccount = accountEpoch === getPrivateCacheEpoch();
+  // Concurrent denied reads can arrive after the first 401 has already retired
+  // the guest's cache. They still need to report their typed auth error to the
+  // route's sign-in gate; they must not retire the current account again.
+  const alreadyGuest = isKnownCloudGuest() || (!getCachedCloudDisklessMode() && !getPrivateSwrIdentity());
+  if (!publicCatalog && !currentAccount && !(response.status === 401 && alreadyGuest)) {
+    throw new DOMException('The active workspace changed.', 'AbortError');
   }
   if (!response.ok) {
-    if (response.status === 401) clearPrivateSwrCache();
+    if (response.status === 401 && currentAccount) {
+      // Stop private polling before notifying invalidation subscribers, including
+      // the subscriber that owns this read. Otherwise its immediate refresh can loop on 401.
+      if (getCachedCloudDisklessMode()) setCloudAuthHint('guest');
+      clearPrivateSwrCache();
+    }
     const message = typeof data.error === 'string' && data.error.trim() ? data.error : typeof data.message === 'string' && data.message.trim() ? data.message : 'Workspace connection failed';
     const error: MotionApiError = new Error(message);
     error.status = response.status;
@@ -78,11 +128,14 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
     if (typeof data.sessionExpired === 'boolean') error.sessionExpired = data.sessionExpired;
     const authRecovery = classifyAuthHttpError(response.status, data, message);
     if (authRecovery) error.authRecovery = authRecovery;
-    const method = (fetchInit.method ?? 'GET').toUpperCase();
-    const isMutating = method !== 'GET' && method !== 'HEAD';
-    if (authRecovery && (authRecovery.kind === 'auth_unavailable' || (!suppressAuthRecovery && isMutating))) {
+    if (currentAccount && authRecovery && (authRecovery.kind === 'auth_unavailable' || (!suppressAuthRecovery && isMutating))) {
       notifyAuthRecovery(authRecovery);
     }
+    throw error;
+  }
+  if (!body.ok && method !== 'HEAD') {
+    const error: MotionApiError = new Error('Workspace returned an invalid response');
+    error.status = response.status;
     throw error;
   }
   return data as T;
@@ -90,8 +143,8 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
 export function navigateWorkspace(url: string, replace = false) {
   // A document navigation releases every old edit session, observer and upload handler.
   const target = preservePresentation(url, location.search);
-  if (replace) window.location.replace(target);
-  else window.location.assign(target);
+  if (replace) window.location.replace(publicUrl(target));
+  else window.location.assign(publicUrl(target));
 }
 const jsonBody = (body: unknown) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
@@ -152,6 +205,8 @@ export function useWorkspace(
   const checkingConnection = statusRead.attempt < connectionCheck || catalogRead.attempt < connectionCheck;
   const retryConnection = useCallback(() => setConnectionCheck(value => value + 1), []);
   const refreshWorkspaceCatalog = useRef<((delay: number) => void) | null>(null);
+  const refreshWorkspaceStatus = useRef<((delay: number) => void) | null>(null);
+  const hadActiveAgentTurnRef = useRef(false);
   const knownCatalog = useRef<readonly SavedProject[] | null>(null);
   const acting = useRef(false);
   const pendingSession = useRef<{ key: string; id: string } | null>(null);
@@ -170,12 +225,13 @@ export function useWorkspace(
   }, [effectiveProjectId, sessionWithoutProject]);
   const request = useCallback(<T,>(path: string, init?: RequestInit) => motionApi<T>(path, init, effectiveProjectId), [effectiveProjectId]);
   const updateCatalog = useCallback((catalog: ProjectCatalog) => {
+    if (!hasProjectCatalog(catalog)) return;
     // The catalog keeps project order; opening a project must not move its sidebar row.
     const ordered = catalog.projects;
     knownCatalog.current = ordered;
-    setActiveProjectId(catalog.activeId);
+    setActiveProjectId(catalog.activeId ?? null);
     setProjects(previous => JSON.stringify(previous) === JSON.stringify(ordered) ? previous : ordered);
-    const nextSessions = [...(catalog.sessions ?? [])].sort((a, b) => (b.openedAt ?? b.createdAt ?? 0) - (a.openedAt ?? a.createdAt ?? 0));
+    const nextSessions = [...(Array.isArray(catalog.sessions) ? catalog.sessions : [])].sort((a, b) => (b.openedAt ?? b.createdAt ?? 0) - (a.openedAt ?? a.createdAt ?? 0));
     setSessions(previous => JSON.stringify(previous) === JSON.stringify(nextSessions) ? previous : nextSessions);
     writeSwrCache('private', WORKSPACE_CATALOG_CACHE_KEY, {
       activeId: catalog.activeId,
@@ -244,10 +300,22 @@ export function useWorkspace(
     const openedAt = Date.now();
     const refreshCatalog = watchWorkspaceRead(controller.signal, async () => {
       if (isKnownCloudGuest()) return Infinity;
+      const accountEpoch = getPrivateCacheEpoch();
       let catalog: ProjectCatalog;
       try {
         catalog = await motionApi<ProjectCatalog>('/projects', { signal: controller.signal, priority: editingProject ? 'low' : 'auto' });
+        if (!hasProjectCatalog(catalog) && !controller.signal.aborted && accountEpoch === getPrivateCacheEpoch()) {
+          catalog = await motionApi<ProjectCatalog>('/projects', {
+            signal: controller.signal,
+            priority: editingProject ? 'low' : 'auto',
+            cache: 'no-store',
+          });
+        }
+        if (!hasProjectCatalog(catalog)) {
+          throw new Error('Workspace returned an invalid project catalog');
+        }
       } catch (err) {
+        if ((err as { name?: string } | null)?.name === 'AbortError') return 0;
         const status = (err as { status?: number } | null)?.status;
         if (status === 401) {
           if (!controller.signal.aborted) {
@@ -260,12 +328,13 @@ export function useWorkspace(
         throw err;
       }
       if (controller.signal.aborted) return Infinity;
+      if (accountEpoch !== getPrivateCacheEpoch()) return 0;
       setAuthRequired(false);
       setCatalogLoaded(true);
       updateCatalog(catalog);
       const awaitingArtifact = sessionWithoutProject
-        && !isStandaloneSpaPath(location.pathname, location.search, location.hash)
-        && !isNotFoundSpaPath(location.pathname, location.search, location.hash);
+        && !isStandaloneSpaPath(studioPathname(), location.search, location.hash)
+        && !isNotFoundSpaPath(studioPathname(), location.search, location.hash);
       if (awaitingArtifact) {
         const saved = catalog.sessions?.find(item => item.id === sessionWithoutProject);
         const session = saved && availableSession(saved, new Set(catalog.projects.filter(project => project.trashedAt).map(project => project.id)));
@@ -297,10 +366,12 @@ export function useWorkspace(
     const controller = new AbortController();
     const refreshStatus = watchWorkspaceRead(controller.signal, async () => {
       if (isKnownCloudGuest()) return Infinity;
+      const accountEpoch = getPrivateCacheEpoch();
       let data: WorkspaceStatus;
       try {
         data = await request<WorkspaceStatus>(workspaceStatusPath, { signal: controller.signal });
       } catch (err) {
+        if ((err as { name?: string } | null)?.name === 'AbortError') return 0;
         const statusCode = (err as { status?: number } | null)?.status;
         if (statusCode === 401) {
           if (!controller.signal.aborted) {
@@ -325,16 +396,23 @@ export function useWorkspace(
         throw err;
       }
       if (controller.signal.aborted) return Infinity;
+      if (accountEpoch !== getPrivateCacheEpoch()) return 0;
       if (effectiveProjectId && data.projectId !== effectiveProjectId && !acting.current && !allowUnscopedStatusFallbackRef.current) {
         throw new Error('项目状态与当前页面不匹配，请重新打开对应项目。');
       }
       setAuthRequired(false);
       setStatus(data);
+      const agentActive = Boolean(data.activeAgentTurn);
+      if (hadActiveAgentTurnRef.current && !agentActive) {
+        refreshWorkspaceCatalog.current?.(0);
+      }
+      hadActiveAgentTurnRef.current = agentActive;
       const exporting = data.exportJob?.state === 'pending' || data.exportJob?.state === 'running';
       // Save notifications and render events handle changes in the active editor.
       // Keep a bounded reconciliation for missed events and non-editor views.
-      return exporting ? activeWorkspaceInterval : 120_000;
+      return exporting || agentActive ? activeWorkspaceInterval : 120_000;
     }, error => setStatusRead({ attempt: connectionCheck, error }));
+    refreshWorkspaceStatus.current = refreshStatus;
 
     // Local writes and server-backed history both update the project save store.
     let savedAt = getStudioSaveSnapshot(effectiveProjectId ?? null).savedAt;
@@ -350,33 +428,57 @@ export function useWorkspace(
       if (event === 'reconnected') {
         refreshStatus(0);
         refreshWorkspaceCatalog.current?.(0);
-      } else if (event === 'render-updated') refreshStatus(activeWorkspaceInterval);
+      } else if (event === 'render-updated' || event === 'history-changed') {
+        refreshStatus(activeWorkspaceInterval);
+      }
     });
-    const handleAccountChanged = () => {
+    const refreshForAccount = () => {
       if (isKnownCloudGuest()) return;
-      setProjects([]);
-      setActiveProjectId(null);
-      setSessions([]);
-      setAuthRequired(false);
-      setCatalogLoaded(false);
       refreshStatus(0);
       refreshWorkspaceCatalog.current?.(0);
     };
-    window.addEventListener('motion:account-changed', handleAccountChanged);
+    const handleAccountChanged = () => {
+      knownCatalog.current = null;
+      hadActiveAgentTurnRef.current = false;
+      setStatus(null);
+      setProjects([]);
+      setActiveProjectId(null);
+      setSessions([]);
+      setAuthRequired(isKnownCloudGuest());
+      setCatalogLoaded(false);
+      // A scope clear can be caused by the very 401 this watcher is processing.
+      // Do not schedule another private read until there is a scope or an explicit
+      // account event; otherwise a denied local read could immediately retry forever.
+      if (getPrivateSwrIdentity()) refreshForAccount();
+    };
+    const handleFocus = () => {
+      if (isKnownCloudGuest() || document.hidden || !effectiveProjectId) return;
+      refreshStatus(0);
+    };
+    const unsubscribeAccount = subscribePrivateCacheInvalidation(handleAccountChanged);
+    window.addEventListener('motion:account-changed', refreshForAccount);
+    window.addEventListener('focus', handleFocus);
     return () => {
       controller.abort();
+      refreshWorkspaceStatus.current = null;
       unsubscribeSaves();
       unsubscribeActivity();
-      window.removeEventListener('motion:account-changed', handleAccountChanged);
+      unsubscribeAccount();
+      window.removeEventListener('motion:account-changed', refreshForAccount);
+      window.removeEventListener('focus', handleFocus);
     };
   }, [cloudGuest, effectiveProjectId, request, connectionCheck, sessionWithoutProject]);
 
-  const transition = useCallback(async (path?: string, options?: { instruction?: string; mode?: string; templateId?: string; projectId?: string; requestId?: string }, route: { session?: boolean; revealArtifact?: boolean; existing?: OpenTarget } = {}) => {
+  const transition = useCallback(async (path?: string, options?: { instruction?: string; mode?: string; templateId?: string; projectId?: string; requestId?: string; refShareId?: string }, route: { session?: boolean; revealArtifact?: boolean; existing?: OpenTarget } = {}) => {
     if (acting.current) return false;
     acting.current = true; setBusy(true); setError('');
     try {
       await waitForSaves();
       if (!path) { navigate('/'); return true; }
+      if (path === '/projects' && !options?.instruction) {
+        const target = newMotionTarget();
+        if (target) { location.assign(publicUrl(target)); return true; }
+      }
       // A supporting cloud server checks the source and activates the target in one request.
       if (route.existing && navigate !== navigateWorkspace && document.head.querySelector('meta[name="openmotion-runtime"][data-editor-open="1"]')) {
         const opened = await request<OpenedPreview>(path + '?view=editor', { method: 'POST', ...jsonBody(options ?? {}) });
@@ -421,10 +523,17 @@ export function useWorkspace(
     }
     finally { acting.current = false; setBusy(false); }
   }, [waitForSaves, effectiveProjectId, request, navigate]);
-  const open = useCallback((kind: 'templates' | 'projects', id: string) => transition(`/${kind}/${encodeURIComponent(id)}/open`, undefined, { existing: kind === 'projects' ? { projectId: id } : undefined }), [transition]);
+  const open = useCallback((kind: 'templates' | 'projects', id: string) => {
+    const shareReferral = kind === 'templates' ? readV2ShareReferral() : {};
+    return transition(
+      `/${kind}/${encodeURIComponent(id)}/open`,
+      shareReferral.refShareId ? shareReferral : undefined,
+      { existing: kind === 'projects' ? { projectId: id } : undefined },
+    );
+  }, [transition]);
   const followActiveProject = useCallback((id: string) => navigate(projectHref(id), true), [navigate]);
   const create = useCallback((instruction?: string, requestId?: string) => {
-    const payload: { instruction?: string; requestId?: string } = {};
+    const payload: { instruction?: string; requestId?: string; refShareId?: string } = { ...readV2ShareReferral() };
     if (instruction?.trim()) payload.instruction = instruction.trim();
     if (requestId) payload.requestId = requestId;
     return transition('/projects', Object.keys(payload).length > 0 ? payload : undefined);
@@ -447,7 +556,12 @@ export function useWorkspace(
     }
     try {
       await waitForSaves();
-      const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, id: pendingSession.current.id }) });
+      if (!options.instruction && !templateId && mode === 'motion') {
+        const target = newMotionTarget();
+        if (target) { location.assign(publicUrl(target)); return true; }
+      }
+      const shareReferral = readV2ShareReferral();
+      const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }) });
       createdId = created.sessionId;
       try { localStorage.removeItem('motion.home.draft.v1'); } catch {}
       clearAuthPendingDraft();
@@ -460,6 +574,7 @@ export function useWorkspace(
           expectedRevision: current.revision,
           expectedProjectId: current.projectId,
           requestId: pendingSession.current.id,
+          ...shareReferral,
           ...(templateId ? { templateId, projectType: 'template' } : {}),
         }),
       });
@@ -485,7 +600,7 @@ export function useWorkspace(
   }, [waitForSaves, request, navigate]);
   const openSession = useCallback((id: string, artifactProjectId?: string) => transition(`/sessions/${encodeURIComponent(id)}/open`, artifactProjectId ? { projectId: artifactProjectId } : undefined, { session: true, revealArtifact: Boolean(artifactProjectId), existing: { sessionId: id, projectId: artifactProjectId } }), [transition]);
   const createArtifact = useCallback((id: string, templateId?: string, requestId?: string) => {
-    const payload: { templateId?: string; requestId?: string } = {};
+    const payload: { templateId?: string; requestId?: string; refShareId?: string } = { ...readV2ShareReferral() };
     if (templateId) payload.templateId = templateId;
     if (requestId) payload.requestId = requestId;
     return transition(`/sessions/${encodeURIComponent(id)}/artifacts`, Object.keys(payload).length > 0 ? payload : undefined, { session: true });
@@ -497,6 +612,7 @@ export function useWorkspace(
     options?: {
       expectedTitle?: string;
       onConflict?: (conflict: RenameConflictInfo) => void;
+      onAgentActive?: () => void;
       suppressConflictError?: boolean;
     },
   ) => {
@@ -507,17 +623,28 @@ export function useWorkspace(
       : undefined;
     try {
       const body = expectedTitle !== undefined ? { title, expectedTitle } : { title };
-      updateCatalog(await motionApi<ProjectCatalog>(`/${kind}/${encodeURIComponent(id)}`, { method: 'PATCH', ...jsonBody(body) }));
+      const updated = await motionApi<ProjectCatalog>(`/${kind}/${encodeURIComponent(id)}`, { method: 'PATCH', ...jsonBody(body) });
+      if (hasProjectCatalog(updated)) updateCatalog(updated);
+      else refreshWorkspaceCatalog.current?.(0);
       return true;
     } catch (err) {
       const apiErr = err as MotionApiError;
-      const isTitleConflict = kind === 'projects' && (
+      const isAgentActive = kind === 'projects' && (
+        apiErr.code === 'PROJECT_AGENT_ACTIVE'
+        || apiErr.errorCode === 'PROJECT_AGENT_ACTIVE'
+      );
+      const isTitleConflict = kind === 'projects' && !isAgentActive && (
         apiErr.status === 409
         || apiErr.code === 'PROJECT_NAME_CONFLICT'
         || apiErr.code === 'VERSION_CONFLICT'
         || apiErr.message.startsWith('PROJECT_NAME_CONFLICT')
       );
-      if (isTitleConflict) {
+      if (isAgentActive) {
+        setError('Super Agent is updating this project. Wait for the run to finish before renaming.');
+        options?.onAgentActive?.();
+        refreshWorkspaceStatus.current?.(0);
+        refreshWorkspaceCatalog.current?.(0);
+      } else if (isTitleConflict) {
         const cloudTitle = typeof apiErr.details?.currentTitle === 'string' && apiErr.details.currentTitle.trim()
           ? apiErr.details.currentTitle
           : null;
@@ -539,6 +666,7 @@ export function useWorkspace(
     options?: {
       expectedTitle?: string;
       onConflict?: (conflict: RenameConflictInfo) => void;
+      onAgentActive?: () => void;
       suppressConflictError?: boolean;
     },
   ) => renameItem(id, title, 'projects', options), [renameItem]);

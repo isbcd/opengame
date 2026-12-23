@@ -23,9 +23,60 @@ import { projects } from './projects.ts';
 
 export type CatalogTemplateKind = 'builtin' | 'prism';
 export type AssetModality = 'image' | 'video' | 'audio';
-export type AssetVersionSource = 'upload' | 'generated' | 'game';
+export type AssetVersionSource = 'upload' | 'generated' | 'game' | 'render';
 export type UploadTicketPurpose = 'library_asset' | 'project_asset' | 'project_archive';
 export type UploadTicketState = 'issued' | 'uploaded' | 'processing' | 'committed' | 'failed' | 'expired';
+export type LibraryQuotaLedgerState = 'active' | 'trash' | 'pending_delete' | 'released';
+export type LibraryQuotaReservationState = 'active' | 'committed' | 'released' | 'expired';
+
+/**
+ * Per-version storage ledger for the workspace asset library (OPEND-8106).
+ *
+ * One row per `asset_versions` row (or per Shelf object when no version row exists yet). `active` and `trash`
+ * rows count toward the plan quota; `released` rows are kept only for audit. `pending_delete` is reserved for the
+ * Trash physical-cleanup state machine (OPEND-8107) and is never written by the quota ledger.
+ */
+export const libraryQuotaLedger = pgTable('library_quota_ledger', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  assetId: uuid('asset_id'),
+  assetVersionId: uuid('asset_version_id'),
+  sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
+  state: varchar('state', { length: 16 }).$type<LibraryQuotaLedgerState>().notNull(),
+  shelfProjectId: text('shelf_project_id'),
+  shelfPath: text('shelf_path'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('uq_library_quota_ledger_version').on(t.assetVersionId),
+  index('idx_library_quota_ledger_workspace_state').on(t.workspaceId, t.state),
+  index('idx_library_quota_ledger_asset').on(t.workspaceId, t.assetId),
+  index('idx_library_quota_ledger_live_asset').on(t.assetId).where(sql`${t.state} IN ('active', 'trash')`),
+  index('idx_library_quota_ledger_live_shelf')
+    .on(t.workspaceId, t.shelfProjectId, t.shelfPath)
+    .where(sql`${t.state} IN ('active', 'trash')`),
+  check('chk_library_quota_ledger_state', sql`${t.state} IN ('active', 'trash', 'pending_delete', 'released')`),
+  check('chk_library_quota_ledger_size_nonneg', sql`${t.sizeBytes} >= 0`),
+]);
+
+/** Short-lived capacity holds taken before an upload ticket is issued; they expire on their own (timeout release). */
+export const libraryQuotaReservations = pgTable('library_quota_reservations', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id, { onDelete: 'cascade' }),
+  requestId: varchar('request_id', { length: 160 }).notNull(),
+  reservedBytes: bigint('reserved_bytes', { mode: 'number' }).notNull(),
+  quotaLimitBytes: bigint('quota_limit_bytes', { mode: 'number' }),
+  jobId: uuid('job_id'),
+  state: varchar('state', { length: 16 }).$type<LibraryQuotaReservationState>().notNull().default('active'),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  uniqueIndex('uq_library_quota_reservations_request').on(t.workspaceId, t.requestId),
+  index('idx_library_quota_reservations_held').on(t.workspaceId, t.state, t.expiresAt),
+  check('chk_library_quota_reservations_state', sql`${t.state} IN ('active', 'committed', 'released', 'expired')`),
+  check('chk_library_quota_reservations_size_nonneg', sql`${t.reservedBytes} >= 0`),
+]);
 
 export const workspaceBlobs = pgTable(
   'workspace_blobs',
@@ -162,6 +213,12 @@ export const assetVersions = pgTable(
     /** For `game` versions: the game the file was found in, and its title when it was indexed. */
     sourceGameId: varchar('source_game_id', { length: 128 }),
     sourceGameTitle: varchar('source_game_title', { length: 200 }),
+    /**
+     * For `render` versions: the project and the frozen project version the export was rendered from. No foreign
+     * keys, so deleting the project or its history keeps the saved video. The export job is in `jobId`.
+     */
+    sourceProjectId: uuid('source_project_id'),
+    sourceProjectVersionId: uuid('source_project_version_id'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -170,7 +227,7 @@ export const assetVersions = pgTable(
       .where(sql`${t.requestId} IS NOT NULL`),
     index('idx_asset_versions_asset').on(t.assetId, t.createdAt.desc()),
     index('idx_asset_versions_shelf').on(t.workspaceId, t.shelfProjectId, t.shelfPath),
-    check('chk_asset_versions_source', sql`${t.source} IN ('upload', 'generated', 'game')`),
+    check('chk_asset_versions_source', sql`${t.source} IN ('upload', 'generated', 'game', 'render')`),
     check('chk_asset_versions_size_pos', sql`${t.sizeBytes} > 0`),
   ],
 );

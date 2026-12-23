@@ -18,6 +18,7 @@ import {
   savePersistedStudioDraft,
 } from './authRecovery';
 import {
+  retireUnclaimedStudioIntent,
   armGuestStudioAutoSubmit,
   clearGuestStudioAutoSubmit,
   hasPendingGuestStudioAutoSubmit,
@@ -90,6 +91,8 @@ describe('authRecovery (A01 / A03)', () => {
     expect(onLoginNavigate).toHaveBeenCalledTimes(1);
     const loginNavUrl = new URL(String(onLoginNavigate.mock.calls[0]?.[0] ?? ''), 'https://cloud.example.test');
     expect(loginNavUrl.pathname).toBe('/auth/login');
+    expect(loginNavUrl.searchParams.get('hook_id')).toBe('other_hook');
+    expect(loginNavUrl.searchParams.get('entry_id')).toBeTruthy();
     expect(loginNavUrl.searchParams.get('returnTo')).toBe('/?templates=1&template=tpl-hero');
     expect(loginNavUrl.searchParams.get('device_id')).toBeTruthy();
     expect(window.localStorage.getItem(HOME_DRAFT_STORAGE_KEY)).toBe('My unsaved prompt');
@@ -161,6 +164,32 @@ describe('authRecovery (A01 / A03)', () => {
     }));
     expect(window.sessionStorage.getItem(AUTH_PENDING_DRAFT_KEY)).toBeNull();
     clearAuthPendingDraft();
+  });
+
+  it('only shows a manual Continue prompt on the saved return route', async () => {
+    const original = location.pathname + location.search + location.hash;
+    saveAuthPendingDraft({ action: 'create_project', returnTo: '/motion' });
+    const onResume = vi.fn(async () => true);
+    try {
+      history.replaceState(null, '', '/explore');
+      await act(async () => root.render(
+        <I18nProvider initialLocale="en"><AuthRecoveryNotice onResumePendingDraft={onResume} /></I18nProvider>,
+      ));
+      expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
+      await act(async () => {
+        history.replaceState(null, '', '/motion');
+        window.dispatchEvent(new Event(WORKSPACE_LOCATION_CHANGED));
+      });
+      expect(host.querySelector('[data-kind="pending_draft"]')).not.toBeNull();
+      await act(async () => {
+        history.replaceState(null, '', '/explore');
+        window.dispatchEvent(new Event(WORKSPACE_LOCATION_CHANGED));
+      });
+      expect(host.querySelector('[data-kind="pending_draft"]')).toBeNull();
+      expect(onResume).not.toHaveBeenCalled();
+    } finally {
+      history.replaceState(null, '', original);
+    }
   });
 
   it('localizes zh-CN recovery banners, distinguishes guest vs expired session, and only mentions drafts when present (OPEND-5650)', async () => {
@@ -284,6 +313,17 @@ describe('authRecovery (A01 / A03)', () => {
     } finally {
       window.removeEventListener('motion:auth-recovery', listener);
     }
+  });
+
+  it.each(['model change', 'catalog miss'])('keeps the draft without authorization after a %s', reason => {
+    const key = 'cinema/text-to-video';
+    savePersistedStudioDraft(key, { modality: 'video', prompt: 'original', model: 'video-a', references: [] });
+    armGuestStudioAutoSubmit(key);
+    expect(hasPendingGuestStudioAutoSubmit(key, Date.now(), 'video-a')).toBe(true);
+    if (reason === 'catalog miss') retireUnclaimedStudioIntent();
+    else expect(hasPendingGuestStudioAutoSubmit(key, Date.now(), 'video-b')).toBe(false);
+    expect(hasPendingGuestStudioAutoSubmit(key)).toBe(false);
+    expect(readPersistedStudioDrafts()[key]?.prompt).toBe('original');
   });
 
   it('arms, verifies, expires, and cancels one-shot guest studio auto-submit intents cleanly', () => {

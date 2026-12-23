@@ -1,4 +1,8 @@
+import { embeddedEditors } from '../gameHostBoundary/editor';
+import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
+import { gameFetch, gameResourceUrl } from '../gameHostBoundary/api';
+import { subscribeAccountChanged } from '../gameHostBoundary/account';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
@@ -9,6 +13,7 @@ import { GameAssetPreview } from '../motion/gameAssetPreview';
 import { apiRelativePath, apiUrl } from '../../../shared/api-paths';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { isMediaArtifact } from './assetPresentation';
+import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { brandCatalogFile, type BrandCatalogEntry } from '../../../shared/brand-catalog';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { BrandKit } from '../../../shared/brand-kit';
@@ -49,12 +54,8 @@ import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
-import {
-  formatMotionSelectionLabel,
-  hasRichMotionSelection,
-  type MotionSelectionSnapshot,
-} from '../motion/superAgentMotionBridge';
+import { RemixIcon, SlidersHorizontal } from '../icons/RemixIcons';
+import { motionLayoutPresets, type MotionSelectionSnapshot, type MotionToolbarHost } from '../motion/superAgentMotionBridge';
 import type { WebBrowserHandle } from '../motion/WebBrowser';
 import {
   bundledGames,
@@ -79,17 +80,21 @@ import {
 } from '../motion/game/gameCatalog';
 import { isolatedPreviewOrigin } from '../player/lib/previewLease';
 import {
-  clampVolume,
-  readGameAudioPref,
-  writeGameAudioPref,
+  clampVolume, readGameAudioPref, writeGameAudioPref,
   type GameAudioPref,
 } from '../motion/game/gameAudioPref';
 import { getExternalPlayableGameById, isExternalEmbedRemixBlocked, useExternalPlayableGames } from '../motion/game/externalPlayableGames';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
-import { useCloudDisklessMode } from '../utils/cloudRuntime';
+import { getPrivateCacheEpoch } from '../motion/swrCache';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
+import { useCloudDisklessMode, useIsKnownCloudGuest, usePrivateCacheEpoch } from '../utils/cloudRuntime';
 import { GameFeedStage } from '../motion/game/GameFeedStage';
+import { generateRandomUuid, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { reportGameAction, reportGameClick, reportGameDetailShown, reportGamePreviewRefresh, type LeaderboardOrigin } from '../motion/game/gameTracking';
+import { trackV2WorkLoadFinished } from '../motion/trackingV2';
 import { GameBuildWaitStage } from './GameBuildWait';
+import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
+import { useCloudWebMode as useBuildWaitCloudWebMode } from '../motion/entitlementModalBus';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { getMotionSignedIn } from '../motion/trackingContext';
 import { GameRemixHost, type GameRemixOverrides } from './GameRemixHost';
@@ -114,7 +119,6 @@ import { buildGamePublishOpenInput, isTrialGameArtifact, resolveGameCloudTarget,
 import { gamePublishActions, useGamePublishSession } from './gamePublish/gamePublishStore';
 import { GameTuningDrawer } from './GameTuningDrawer';
 import { gameTuningActions, useGameTuningSession } from './gameTuningStore';
-import { SlidersHorizontal } from '../icons/RemixIcons';
 import { GamePreviewAudioControl } from './GamePreviewAudioControl';
 import { readyShelfRevision, useGamePreviewDelivery } from './useGamePreviewDelivery';
 import { GameStudioTopbar, type GameStudioTabId } from './GameStudioTopbar';
@@ -123,6 +127,7 @@ import {
   readSuperAgentFileContent,
   superAgentBrowserEndpoint,
   uploadSuperAgentAnnotationImage,
+  tryUploadSuperAgentAnnotationScreenshot,
 } from './superAgentClient';
 import {
   MotionProjectArtifactView,
@@ -462,6 +467,9 @@ function ProjectPreviewCodeView({
   frameRef,
   iframeRef,
   onIframeLoad,
+  onFrameReady,
+  onFrameFailed,
+  fitTrialFrame = false,
   loadingBrand = false,
   revealTimeoutMs,
   onRevealTimeout,
@@ -490,6 +498,9 @@ function ProjectPreviewCodeView({
   frameRef?: RefObject<HTMLDivElement | null>;
   iframeRef?: RefObject<HTMLIFrameElement | null>;
   onIframeLoad?: () => void;
+  onFrameReady?: () => void;
+  onFrameFailed?: (reason: 'startup_failed' | 'timeout') => void;
+  fitTrialFrame?: boolean;
   loadingBrand?: boolean;
   revealTimeoutMs?: number;
   onRevealTimeout?: () => void;
@@ -509,19 +520,26 @@ function ProjectPreviewCodeView({
   onRevealTimeoutRef.current = onRevealTimeout;
   const onBackgroundLoadingChangeRef = useRef(onBackgroundLoadingChange);
   onBackgroundLoadingChangeRef.current = onBackgroundLoadingChange;
+  const onFrameReadyRef = useRef(onFrameReady);
+  onFrameReadyRef.current = onFrameReady;
+  const onFrameFailedRef = useRef(onFrameFailed);
+  onFrameFailedRef.current = onFrameFailed;
+  const reportedFrameOutcomeRef = useRef<string | null>(null);
 
   const hasFrameSource = mode === 'preview' && Boolean(previewUrl || srcDoc);
   const localIframeRef = useRef<HTMLIFrameElement | null>(null);
   const effectiveIframeRef = iframeRef ?? localIframeRef;
   const iframeKey = `${frameKey}\0${sandbox}`;
   const sourceReady = useDeferredIframeSource(effectiveIframeRef, iframeKey, hasFrameSource);
-  const [startup, setStartup] = useState<{ frame: string; state: 'loading' | 'ready' | 'failed' } | null>(null);
+  const [startup, setStartup] = useState<{ frame: string; state: 'loading' | 'ready' | 'failed'; reason?: 'startup_failed' | 'timeout' } | null>(null);
   const startupState = startup?.frame === frameIdentity ? startup.state : undefined;
+  const startupFailureReason = startup?.frame === frameIdentity && startup.state === 'failed'
+    ? (startup.reason ?? 'startup_failed')
+    : undefined;
   useEffect(() => {
     if (
       !hasFrameSource
-      || (!previewUrl.startsWith('/motion-api/games/')
-        && !previewUrl.startsWith('/cloud-api/games/')
+      || (!apiRelativePath(previewUrl)?.startsWith('/games/')
         && !isIsolatedGameFrame(previewUrl))
     ) {
       return;
@@ -540,23 +558,55 @@ function ProjectPreviewCodeView({
       // Startup failure responses (503/404) use `CSP: sandbox allow-scripts` without `allow-same-origin`,
       // resulting in opaque origin `'null'`. Permit `'null'` alongside the exact isolated origin while
       // keeping `event.source` strictly bound to this iframe's `contentWindow`.
-      if (expectedOrigin && event.origin && event.origin !== 'null' && event.origin !== expectedOrigin) return;
+      if (expectedOrigin) {
+        if (event.origin !== expectedOrigin && event.origin !== 'null') return;
+      } else if (event.origin !== 'null' && event.origin !== window.location.origin && event.origin !== '') {
+        return;
+      }
       const state = event.data.state;
-      if (state === 'loading' || state === 'ready' || state === 'failed') setStartup({ frame: frameIdentity, state });
+      if (state === 'loading' || state === 'ready' || state === 'failed') {
+        setStartup({
+          frame: frameIdentity,
+          state,
+          ...(state === 'failed' ? { reason: 'startup_failed' as const } : {}),
+        });
+      }
     };
     window.addEventListener('message', onStartup);
     return () => window.removeEventListener('message', onStartup);
   }, [hasFrameSource, frameIdentity, effectiveIframeRef, previewUrl]);
   useEffect(() => {
     if (startupState !== 'loading') return;
-    const timer = window.setTimeout(() => setStartup({ frame: frameIdentity, state: 'failed' }), 120_000);
+    const timer = window.setTimeout(() => setStartup({ frame: frameIdentity, state: 'failed', reason: 'timeout' }), 120_000);
     return () => window.clearTimeout(timer);
   }, [frameIdentity, startupState]);
   const frameLoaded = hasFrameSource && sourceReady && loadedFrameIdentity === frameIdentity && startupState !== 'loading' && startupState !== 'failed';
   const frameRevealTimedOut = hasFrameSource && revealedFrameIdentity === frameIdentity;
 
   useEffect(() => {
+    if (!frameLoaded) return;
+    if (reportedFrameOutcomeRef.current === frameIdentity) return;
+    // Defer one macrotask so any inline opengame:startup failure/loading postMessage
+    // queued during HTML parse (e.g. 503/404 stub) cancels this before reporting success.
+    const timer = window.setTimeout(() => {
+      if (reportedFrameOutcomeRef.current === frameIdentity) return;
+      reportedFrameOutcomeRef.current = frameIdentity;
+      onFrameReadyRef.current?.();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [frameLoaded, frameIdentity]);
+
+  useEffect(() => {
+    if (startupState !== 'failed' || !startupFailureReason) return;
+    if (reportedFrameOutcomeRef.current === frameIdentity) return;
+    reportedFrameOutcomeRef.current = frameIdentity;
+    onFrameFailedRef.current?.(startupFailureReason);
+  }, [startupState, startupFailureReason, frameIdentity]);
+
+  useEffect(() => {
     if (mode !== 'preview') {
+      reportedFrameOutcomeRef.current = null;
+      setStartup(null);
       setLoadedFrameIdentity(null);
       setRevealedFrameIdentity(null);
     }
@@ -597,6 +647,33 @@ function ProjectPreviewCodeView({
   }, [grouped]);
   const lineCount = useMemo(() => (fileContent ? fileContent.split('\n').length : 0), [fileContent]);
   const activeMeta = useMemo(() => codeFileMeta(selectedFile), [selectedFile]);
+
+  const preset = designViewports.find(item => item.id === viewport) ?? designViewports[0];
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageSize, setStageSize] = useState<{ width: number; height: number } | null>(null);
+  const hasFixedPreset = Boolean(preset.width && preset.height);
+
+  useEffect(() => {
+    if (mode !== 'preview' || !hasFixedPreset) {
+      setStageSize(null);
+      return;
+    }
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => {
+      const cs = typeof window !== 'undefined' ? window.getComputedStyle(el) : null;
+      const padX = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 0;
+      const padY = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 0;
+      const width = Math.max(0, el.clientWidth - padX);
+      const height = Math.max(0, el.clientHeight - padY);
+      setStageSize(prev => (prev && prev.width === width && prev.height === height ? prev : { width, height }));
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [mode, hasFixedPreset, viewport]);
 
   if (mode === 'code') {
     const handleCopyCode = async () => {
@@ -762,14 +839,48 @@ function ProjectPreviewCodeView({
     );
   }
 
-  const preset = designViewports.find(item => item.id === viewport) ?? designViewports[0];
-  const frameStyle = preset.width && preset.height
-    ? { width: preset.width, height: preset.height, maxWidth: '100%', maxHeight: '100%' }
+  const presetScale = preset.width && preset.height && stageSize && stageSize.width > 0 && stageSize.height > 0
+    ? Math.min(stageSize.width / preset.width, stageSize.height / preset.height, 1)
+    : 1;
+  const isScaledPreset = Boolean(!fitTrialFrame && preset.width && preset.height && presetScale < 1);
+  const frameStyle = !fitTrialFrame && preset.width && preset.height
+    ? isScaledPreset
+      ? {
+          width: Math.max(1, Math.round(preset.width * presetScale)),
+          height: Math.max(1, Math.round(preset.height * presetScale)),
+          maxWidth: '100%',
+          maxHeight: '100%',
+          minHeight: 0,
+        }
+      : { width: preset.width, height: preset.height, maxWidth: '100%', maxHeight: '100%' }
     : undefined;
+  const iframeElement = (
+    <iframe
+      ref={effectiveIframeRef}
+      key={iframeKey}
+      title={title}
+      {...(sourceReady ? (srcDoc ? { srcDoc } : { src: previewUrl }) : {})}
+      sandbox={sandbox}
+      referrerPolicy="no-referrer"
+      {...(allow ? { allow } : {})}
+      onLoad={() => {
+        if (!sourceReady) return;
+        setLoadedFrameIdentity(frameIdentity);
+        onIframeLoad?.();
+      }}
+    />
+  );
 
   return (
-    <div className="om-sa-iframe-stage" data-viewport={viewport}>
-      <div className="om-sa-iframe-frame" ref={frameRef} style={frameStyle}>
+    <div className="om-sa-iframe-stage" ref={stageRef} data-viewport={viewport} data-fit-trial-frame={fitTrialFrame || undefined}>
+      <div
+        className="om-sa-iframe-frame"
+        ref={frameRef}
+        style={frameStyle}
+        data-scaled={isScaledPreset ? 'true' : undefined}
+        data-viewport-width={isScaledPreset && preset.width ? preset.width : undefined}
+        data-viewport-height={isScaledPreset && preset.height ? preset.height : undefined}
+      >
         {!frameLoaded && !frameRevealTimedOut && (previewUrl || srcDoc || awaitingSource) && (
           <div
             className="om-sa-frame-skeleton"
@@ -783,6 +894,7 @@ function ProjectPreviewCodeView({
               <>
                 <span>{t('This game could not be loaded.')}</span>
                 <Button variant="secondary" onClick={() => {
+                  reportedFrameOutcomeRef.current = null;
                   setStartup(null);
                   setLoadedFrameIdentity(null);
                   if (onRetry) onRetry();
@@ -804,19 +916,19 @@ function ProjectPreviewCodeView({
             )}
           </div>
         )}
-        <iframe
-          ref={effectiveIframeRef}
-          key={iframeKey}
-          title={title}
-          {...(sourceReady ? (srcDoc ? { srcDoc } : { src: previewUrl }) : {})}
-          sandbox={sandbox}
-          {...(allow ? { allow } : {})}
-          onLoad={() => {
-            if (!sourceReady) return;
-            setLoadedFrameIdentity(frameIdentity);
-            onIframeLoad?.();
-          }}
-        />
+        <div
+          className="om-sa-iframe-scale-box"
+          style={isScaledPreset && preset.width && preset.height
+            ? {
+                width: preset.width,
+                height: preset.height,
+                transform: `scale(${presetScale})`,
+                transformOrigin: 'top left',
+              }
+            : undefined}
+        >
+          {iframeElement}
+        </div>
         {overlay}
       </div>
     </div>
@@ -962,6 +1074,7 @@ function generatePreviewBridgeToken(): string {
 function useIframePreviewBridge({
   artifactId,
   reloadKey = 0,
+  accountEpoch = 0,
   enabled,
   pickEnabled,
   rawPreviewPath,
@@ -972,6 +1085,7 @@ function useIframePreviewBridge({
 }: {
   artifactId?: string;
   reloadKey?: number;
+  accountEpoch?: number;
   enabled: boolean;
   pickEnabled: boolean;
   rawPreviewPath: string;
@@ -984,7 +1098,7 @@ function useIframePreviewBridge({
   const iframeRef = useRef<HTMLIFrameElement>(null);
   // Rotate the bridge token whenever the active artifact or reload generation changes so late
   // postMessages from an unloading iframe cannot leak into another artifact's state or console.
-  const bridgeToken = useMemo(() => generatePreviewBridgeToken(), [artifactId, reloadKey]);
+  const bridgeToken = useMemo(() => generatePreviewBridgeToken(), [artifactId, reloadKey, accountEpoch]);
   const bridgeTokenRef = useRef(bridgeToken);
   bridgeTokenRef.current = bridgeToken;
   const [pickedElement, setPickedElement] = useState<BrowserPickedElement | null>(null);
@@ -1118,15 +1232,16 @@ function useIframePreviewBridge({
     return () => window.removeEventListener('message', onMessage);
   }, [matchesEvent, rawPreviewPath, pageTitle]);
 
-  const captureCanvasOrSnapshot = useCallback(async (): Promise<string | null> => {
+  const captureCanvasOrSnapshot = useCallback(async (signal?: AbortSignal): Promise<string | null> => {
     const win = iframeRef.current?.contentWindow;
     if (win) {
       const requestId = `cap-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+      const captureTimeoutMs = expectedOrigin ? 2500 : 450;
       const canvasUrl = await new Promise<string | null>(resolve => {
         const timer = setTimeout(() => {
           captureResolversRef.current.delete(requestId);
           resolve(null);
-        }, 450);
+        }, captureTimeoutMs);
         captureResolversRef.current.set(requestId, dataUrl => {
           clearTimeout(timer);
           resolve(dataUrl);
@@ -1142,7 +1257,7 @@ function useIframePreviewBridge({
       if (canvasUrl) return canvasUrl;
     }
 
-    if (chatId && rawPreviewPath) {
+    if (chatId && rawPreviewPath && !signal?.aborted) {
       // Strip isolated origin, signed preview token path segments, and query params so server-side
       // snapshot endpoints receive a canonical relative `/motion-api/games/:id/play/...` path.
       const sanitizedPath = sanitizeGamePreviewPageUrl(rawPreviewPath);
@@ -1153,17 +1268,19 @@ function useIframePreviewBridge({
           return sanitizedPath.split('?')[0];
         }
       })();
-      const w = Math.max(240, Math.round(frameRef.current?.clientWidth ?? 1280));
-      const h = Math.max(240, Math.round(frameRef.current?.clientHeight ?? 800));
+      const logicalWidth = Number(frameRef.current?.dataset.viewportWidth) || frameRef.current?.clientWidth || 1280;
+      const logicalHeight = Number(frameRef.current?.dataset.viewportHeight) || frameRef.current?.clientHeight || 800;
+      const w = Math.max(240, Math.round(logicalWidth));
+      const h = Math.max(240, Math.round(logicalHeight));
       try {
-        const shot = await captureSuperAgentPreviewSnapshot(chatId, cleanPath, w, h);
+        const shot = await captureSuperAgentPreviewSnapshot(chatId, cleanPath, w, h, signal);
         return shot.dataUrl || null;
       } catch {
         return null;
       }
     }
     return null;
-  }, [chatId, rawPreviewPath, postTargetOrigin]);
+  }, [chatId, rawPreviewPath, expectedOrigin, postTargetOrigin]);
 
   useEffect(() => {
     if (!captureRef) return;
@@ -1181,13 +1298,15 @@ function useIframePreviewBridge({
     if (!el) return null;
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
+    const logicalWidth = Number(el.dataset.viewportWidth) || Math.round(rect.width);
+    const logicalHeight = Number(el.dataset.viewportHeight) || Math.round(rect.height);
     return {
       left: rect.left,
       top: rect.top,
       width: rect.width,
       height: rect.height,
-      vpWidth: pickedElement?.viewport.width || Math.round(rect.width),
-      vpHeight: pickedElement?.viewport.height || Math.round(rect.height),
+      vpWidth: pickedElement?.viewport.width || logicalWidth,
+      vpHeight: pickedElement?.viewport.height || logicalHeight,
     };
   }, [pickedElement?.viewport.width, pickedElement?.viewport.height]);
 
@@ -1213,6 +1332,7 @@ export interface GameFeedPaneBridge {
   previousGame?: GameCard | null;
   canGoPrevious?: boolean;
   totalPoolCount: number;
+  libraryCount?: number;
   transitionDirection: FeedTransitionDirection;
   cycledNotice: boolean;
   onNextGame: () => void;
@@ -1252,12 +1372,21 @@ function getGamePreviewBuildState(
     || artifact?.buildPhase === 'ready'
     || artifact?.playableRevision,
   );
+  const activeArtifactBuild = Boolean(
+    artifact?.projectId
+    && artifact.buildPhase === 'building'
+    && !hasPlayablePreview
+    && (chatId ? chatRunning === true : false),
+  );
   const unfinishedLocalGame = Boolean(artifact?.projectId && game?.source === 'mine' && !isPlayableGameCopy(game) && !isPlayableRemixDraft(game));
-  const unfinishedBuild = unfinishedLocalGame && game?.status === 'building' && !hasPlayablePreview;
+  const unfinishedBuild = !hasPlayablePreview && (
+    (unfinishedLocalGame && (game?.status === 'building' || (game?.status === 'draft' && activeArtifactBuild)))
+    || (!game && activeArtifactBuild)
+  );
   const isBuilding = unfinishedBuild && (chatId ? chatRunning === true : true);
   // Keep the stopped card when the turn ended without producing a playable preview.
-  const stalledBuild = unfinishedBuild && !isBuilding && artifact?.buildPhase === 'building';
-  const isDraftOrFailed = (unfinishedLocalGame && (game?.status === 'draft' || game?.status === 'failed')) || stalledBuild;
+  const stalledBuild = unfinishedLocalGame && game?.status === 'building' && !hasPlayablePreview && !isBuilding && artifact?.buildPhase === 'building';
+  const isDraftOrFailed = (!isBuilding && unfinishedLocalGame && (game?.status === 'draft' || game?.status === 'failed')) || stalledBuild;
   return { hasPlayablePreview, isBuilding, stalledBuild, isDraftOrFailed };
 }
 
@@ -1350,6 +1479,10 @@ function GameProjectArtifactView({
   onPlayWhileBuilding?: (artifact: SuperAgentArtifact, intent?: 'play' | 'follow') => void;
 }) {
   const { t } = useI18n();
+  // Touchpoint 09 outcome: the build-wait strip unmounts when the build finishes, often while the visitor is at checkout.
+  const buildWaitCloudWeb = useBuildWaitCloudWebMode();
+  // Cloud Web follows the hosted checkout through markExternalCheckoutPending in the strip instead.
+  const markBuildWaitCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'header_pricing', { studioId: 'game', modality: 'all' }, { enabled: !buildWaitCloudWeb });
   const { account: feedAccount } = useAccountSummary({
     eager: isTrial && Boolean(gameFeed) && getMotionSignedIn() === undefined,
   });
@@ -1428,7 +1561,7 @@ function GameProjectArtifactView({
     }
     if (instantMeta) {
       const trailerUrl = instantMeta.trailer?.status === 'ready' && instantMeta.trailer.videoUrl
-        ? instantMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/')
+        ? gameResourceUrl(instantMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
         : null;
       onGameMeta?.({
         game: instantMeta,
@@ -1452,7 +1585,7 @@ function GameProjectArtifactView({
       .then(found => {
         if (cancelled) return;
         const trailerUrl = found?.trailer?.status === 'ready' && found.trailer.videoUrl
-          ? found.trailer.videoUrl.replace(/^\/api\//, '/motion-api/')
+          ? gameResourceUrl(found.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
           : null;
         onGameMeta?.({
           game: found ?? instantMeta ?? undefined,
@@ -1551,7 +1684,7 @@ function GameProjectArtifactView({
   }, [projectId, isDraftOrFailed, isMultiplayer]);
 
   const trailerUrl = gameMeta?.trailer?.status === 'ready' && gameMeta.trailer.videoUrl
-    ? gameMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/')
+    ? gameResourceUrl(gameMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
     : null;
 
   const isExternalGame = !projectId && Boolean(artifact.url && /^https?:\/\//i.test(artifact.url));
@@ -1570,7 +1703,13 @@ function GameProjectArtifactView({
     }
     return artifact.url || '';
   }, [bundledBlobUrl, cloudPreview, projectId, previewPublication, artifact.url, effectiveRevision, previewRevision, artifact.presentedAt, reloadKey]);
-  const [isolatedPreview, setIsolatedPreview] = useState<{ original: string; url: string; error?: string }>();
+  const accountEpoch = usePrivateCacheEpoch();
+  const privatePreviewEpoch = isTrial ? 0 : accountEpoch;
+  const cloudGuest = useIsKnownCloudGuest();
+  const privatePreviewBlocked = cloudPreview && !isTrial && cloudGuest;
+  const [previewGrantRetry, setPreviewGrantRetry] = useState(0);
+  const [storedIsolatedPreview, setIsolatedPreview] = useState<{ original: string; url: string; epoch: number; error?: string }>();
+  const isolatedPreview = storedIsolatedPreview?.epoch === privatePreviewEpoch ? storedIsolatedPreview : undefined;
   const resolveIsolatedPreview = Boolean(
     projectId
     && !bundledBlobUrl
@@ -1584,7 +1723,7 @@ function GameProjectArtifactView({
   useEffect(() => {
     const forceRefresh = reloadKey !== lastResolvedReloadKeyRef.current;
     lastResolvedReloadKeyRef.current = reloadKey;
-    if (!resolveIsolatedPreview) return;
+    if (!resolveIsolatedPreview || privatePreviewBlocked) return;
     let live = true;
     const useCloudParams = cloudPreview || Boolean(previewRevision);
     void resolveGameFrameUrl(
@@ -1601,9 +1740,16 @@ function GameProjectArtifactView({
           }
         : undefined,
     ).then(url => {
-      if (live) setIsolatedPreview({ original: defaultPreviewUrl, url });
+      if (live) setIsolatedPreview({ original: defaultPreviewUrl, url, epoch: privatePreviewEpoch });
     }).catch((error: Error) => {
-      if (live) setIsolatedPreview({ original: defaultPreviewUrl, url: '', error: error.message });
+      if (!live) return;
+      if (isTrial && error.name === 'AbortError' && accountEpoch !== getPrivateCacheEpoch()) {
+        // Preserve an already-loaded public trial, but retry a pending grant that
+        // was retired by account hydration or sign-in.
+        setPreviewGrantRetry(value => value + 1);
+        return;
+      }
+      setIsolatedPreview({ original: defaultPreviewUrl, url: '', epoch: privatePreviewEpoch, error: error.message });
     });
     return () => { live = false; };
   }, [
@@ -1616,8 +1762,11 @@ function GameProjectArtifactView({
     cloudPreview,
     isTrial,
     reloadKey,
+    privatePreviewEpoch,
+    privatePreviewBlocked,
+    previewGrantRetry,
   ]);
-  const awaitingTrialPreview = resolveIsolatedPreview && isolatedPreview?.original !== defaultPreviewUrl;
+  const awaitingTrialPreview = privatePreviewBlocked || resolveIsolatedPreview && isolatedPreview?.original !== defaultPreviewUrl;
   const previewUrl = isolatedPreview?.original === defaultPreviewUrl ? isolatedPreview.url : defaultPreviewUrl;
 
   const effectiveMode: 'preview' | 'code' = !isTrial && projectId && mode === 'code' ? 'code' : 'preview';
@@ -1629,9 +1778,10 @@ function GameProjectArtifactView({
   const bridge = useIframePreviewBridge({
     artifactId: artifact.id,
     reloadKey,
-    enabled: canUsePreviewBridge && !isDraftOrFailed && !isBuilding && mode === 'preview' && Boolean(previewUrl),
+    accountEpoch: privatePreviewEpoch,
+    enabled: !awaitingTrialPreview && canUsePreviewBridge && !isDraftOrFailed && !isBuilding && mode === 'preview' && Boolean(previewUrl),
     pickEnabled: canUsePreviewBridge && annotateActive && mode === 'preview' && annotTool === 'select',
-    rawPreviewPath: previewUrl,
+    rawPreviewPath: awaitingTrialPreview ? '' : previewUrl,
     chatId,
     pageTitle: artifact.title,
     onConsoleEntry: handleBridgeConsoleEntry,
@@ -1647,7 +1797,7 @@ function GameProjectArtifactView({
     loadErrorFallback: t('Could not load game files'),
     loadFiles: async () => {
       const query = selectedRevision ? '?revision=' + encodeURIComponent(selectedRevision) : '';
-      const res = await fetch(apiUrl(`games/${encodeURIComponent(projectId)}/files`) + query);
+      const res = await gameFetch(apiUrl(`games/${encodeURIComponent(projectId)}/files`) + query);
       if (!res.ok) throw new Error(t('Could not load game files'));
       const data = (await res.json()) as { files?: Array<{ path: string; bytes?: number }> };
       const allFiles = data.files ?? [];
@@ -1661,7 +1811,7 @@ function GameProjectArtifactView({
     readFile: async filePath => {
       const encoded = filePath.split('/').map(encodeURIComponent).join('/');
       const pinned = selectedRevision ? '&revision=' + encodeURIComponent(selectedRevision) : '';
-      const res = await fetch(`/motion-api/games/${encodeURIComponent(projectId)}/play/${encoded}?r=${reloadKey}${pinned}`);
+      const res = await gameFetch(`/motion-api/games/${encodeURIComponent(projectId)}/play/${encoded}?r=${reloadKey}${pinned}`);
       if (!res.ok) throw new Error(t('Could not read file'));
       return res.text();
     },
@@ -1729,6 +1879,131 @@ function GameProjectArtifactView({
 
   const resolvedFeedGame = trialActionRail?.game
     ?? matchCurrentFeedGame(artifact, gameFeed?.currentGame) ?? gameMeta;
+  const frameKey = `${projectId || artifact.id}:${effectiveRevision}:${previewPublication ?? ''}:${reloadKey}`;
+  const resolvedWorkId = sanitizeV2EntityId(projectId || resolvedFeedGame?.id || communityMatch?.id || bundledMatch?.id);
+  const knownGameSource = deliveryCard?.source ?? gameMeta?.source;
+  const isOwnerPreview = !isTrial && (
+    knownGameSource
+      ? knownGameSource === 'mine'
+      : Boolean(projectId && !communityMatch && !bundledMatch)
+  );
+  const loadScene: 'studio_preview' | 'gallery' = isOwnerPreview ? 'studio_preview' : 'gallery';
+  const shouldTrackPreviewLoad = (
+    mode === 'preview'
+    && !trialActionRail
+    && !isBuilding
+    && !isDraftOrFailed
+    && !nonEmbeddableExternal
+    && !privatePreviewBlocked
+    && Boolean(resolvedWorkId)
+  );
+  const hasIsolatedPreviewError = Boolean(
+    shouldTrackPreviewLoad
+    && isolatedPreview?.original === defaultPreviewUrl
+    && isolatedPreview.error,
+  );
+  const v2LoadMetaRef = useRef<{
+    workId: string | undefined;
+    loadScene: 'studio_preview' | 'gallery';
+    isOwnerView: boolean;
+  }>({
+    workId: resolvedWorkId,
+    loadScene,
+    isOwnerView: isOwnerPreview,
+  });
+  v2LoadMetaRef.current = {
+    workId: resolvedWorkId,
+    loadScene,
+    isOwnerView: isOwnerPreview,
+  };
+  const v2LoadStateRef = useRef<{
+    frameKey: string;
+    loadId: string;
+    startedAt: number;
+    settled: boolean;
+    workId: string | undefined;
+    loadScene: 'studio_preview' | 'gallery';
+    isOwnerView: boolean;
+  } | null>(null);
+  if (
+    v2LoadStateRef.current
+    && v2LoadStateRef.current.frameKey === frameKey
+    && !v2LoadStateRef.current.settled
+  ) {
+    if (resolvedWorkId) v2LoadStateRef.current.workId = resolvedWorkId;
+    v2LoadStateRef.current.loadScene = loadScene;
+    v2LoadStateRef.current.isOwnerView = isOwnerPreview;
+  }
+  const settleV2PreviewLoad = useCallback(
+    (
+      expectedFrameKey: string,
+      outcome: 'success' | 'failure' | 'cancelled',
+      failure?: { code: 'network_error' | 'timeout' | 'runtime_error'; category: 'upstream' | 'infra' | 'product' },
+    ) => {
+      const state = v2LoadStateRef.current;
+      if (!state || state.settled || state.frameKey !== expectedFrameKey || !state.workId) return;
+      state.settled = true;
+      trackV2WorkLoadFinished(
+        {
+          load_id: state.loadId,
+          work_id: state.workId,
+          load_scene: state.loadScene,
+          is_owner_view: state.isOwnerView,
+          outcome,
+          ...(outcome === 'failure' && failure
+            ? { failure_code: failure.code, failure_category: failure.category }
+            : {}),
+          duration_ms: Math.max(0, Date.now() - state.startedAt),
+        },
+        { studio: 'game', workType: 'game', traceId: state.loadId },
+      );
+    },
+    [],
+  );
+  // Key strictly on [shouldTrackPreviewLoad, frameKey] so async gameMeta hydration
+  // never tears down an active attempt or emits a spurious cancelled event mid-load.
+  useEffect(() => {
+    if (!shouldTrackPreviewLoad) {
+      v2LoadStateRef.current = null;
+      return;
+    }
+    const meta = v2LoadMetaRef.current;
+    const state = {
+      frameKey,
+      loadId: generateRandomUuid(),
+      startedAt: Date.now(),
+      settled: false,
+      workId: meta.workId,
+      loadScene: meta.loadScene,
+      isOwnerView: meta.isOwnerView,
+    };
+    v2LoadStateRef.current = state;
+    return () => {
+      if (!state.settled) {
+        state.settled = true;
+        if (state.workId) {
+          trackV2WorkLoadFinished(
+            {
+              load_id: state.loadId,
+              work_id: state.workId,
+              load_scene: state.loadScene,
+              is_owner_view: state.isOwnerView,
+              outcome: 'cancelled',
+              duration_ms: Math.max(0, Date.now() - state.startedAt),
+            },
+            { studio: 'game', workType: 'game', traceId: state.loadId },
+          );
+        }
+      }
+      if (v2LoadStateRef.current === state) {
+        v2LoadStateRef.current = null;
+      }
+    };
+  }, [shouldTrackPreviewLoad, frameKey]);
+  useEffect(() => {
+    if (!hasIsolatedPreviewError) return;
+    settleV2PreviewLoad(frameKey, 'failure', { code: 'network_error', category: 'upstream' });
+  }, [hasIsolatedPreviewError, frameKey, settleV2PreviewLoad]);
   const detailReportedIdRef = useRef<string | null>(null);
   const playReportedKeyRef = useRef<string | null>(null);
 
@@ -1794,7 +2069,7 @@ function GameProjectArtifactView({
         nextGames={feed.nextGames}
         previousGame={feed.previousGame}
         canGoPrevious={feed.canGoPrevious ?? Boolean(feed.previousGame)}
-        totalPoolCount={Math.max(1, feed.totalPoolCount)}
+        libraryCount={feed.libraryCount}
         transitionDirection={feed.transitionDirection}
         cycledNotice={feed.cycledNotice}
         iframeRef={bridge.iframeRef}
@@ -1804,7 +2079,7 @@ function GameProjectArtifactView({
           try {
             bridge.iframeRef.current?.contentWindow?.postMessage(
               { type: 'om:tuning-probe', token: bridge.bridgeToken },
-              '*',
+              bridge.postTargetOrigin,
             );
           } catch { /* ignore detached frame */ }
         }}
@@ -1888,12 +2163,13 @@ function GameProjectArtifactView({
       <GameBuildWaitStage
         startedAt={buildStartedAt}
         followKey={{ chatId, artifactId: artifact.id }}
-        onPlayWhileWaiting={onPlayWhileBuilding && gameMeta ? () => {
+        onCheckout={markBuildWaitCheckoutReturn}
+        onPlayWhileWaiting={onPlayWhileBuilding ? () => {
           reportGameClick('game_build_wait', 'play_while_waiting', gameMeta);
           onPlayWhileBuilding(artifact, 'play');
         } : undefined}
         // Both entries need a chat to follow; a standalone preview offers neither.
-        onEnableNotifications={onPlayWhileBuilding && gameMeta ? () => {
+        onEnableNotifications={onPlayWhileBuilding ? () => {
           reportGameClick('game_build_wait', 'enable_notifications', gameMeta);
           onPlayWhileBuilding(artifact, 'follow');
         } : undefined}
@@ -1934,10 +2210,17 @@ function GameProjectArtifactView({
   }
 
   if (isolatedPreview?.original === defaultPreviewUrl && isolatedPreview.error && effectiveMode === 'preview') {
-    return <p className="om-gp-error" role="alert">{t('Could not load game files')} · {isolatedPreview.error}</p>;
+    return (
+      <div className="om-sa-iframe-stage" data-viewport={viewport}>
+        <div className="om-sa-iframe-frame">
+          <div className="om-sa-frame-skeleton" data-game-loading="true" data-game-failed="true" role="alert">
+            <span className="om-gp-error">{t('Could not load game files')} · {isolatedPreview.error}</span>
+            <Button variant="secondary" onClick={onReloadPreview}>{t('Retry')}</Button>
+          </div>
+        </div>
+      </div>
+    );
   }
-
-  const frameKey = `${projectId || artifact.id}:${effectiveRevision}:${previewPublication ?? ''}:${reloadKey}`;
 
   const posterUrl = resolvedFeedGame
     ? (coverUrl(resolvedFeedGame) ?? genreCovers[resolvedFeedGame.genre] ?? null)
@@ -1956,6 +2239,7 @@ function GameProjectArtifactView({
       allow="fullscreen; gamepad; autoplay; clipboard-write"
       mode={effectiveMode}
       viewport={viewport}
+      fitTrialFrame={isTrial}
       files={code.files}
       totalFiles={code.totalFiles}
       selectedFile={code.selectedFile}
@@ -1991,7 +2275,7 @@ function GameProjectArtifactView({
           try {
             bridge.iframeRef.current?.contentWindow?.postMessage(
               { type: 'om:tuning-probe', token: bridge.bridgeToken },
-              '*',
+              bridge.postTargetOrigin,
             );
           } catch { /* ignore detached frame */ }
         }
@@ -2000,6 +2284,14 @@ function GameProjectArtifactView({
           focusGameFrame();
         }
       }}
+      onFrameReady={() => settleV2PreviewLoad(frameKey, 'success')}
+      onFrameFailed={reason => settleV2PreviewLoad(
+        frameKey,
+        'failure',
+        reason === 'timeout'
+          ? { code: 'timeout', category: 'infra' }
+          : { code: 'runtime_error', category: 'product' },
+      )}
       loadingBrand
       posterUrl={posterUrl}
       awaitingSource={awaitingTrialPreview}
@@ -2025,7 +2317,7 @@ function GameProjectArtifactView({
         }
       } : undefined}
       onBackgroundLoadingChange={onBackgroundLoadingChange}
-      onRetry={cloudPreview && resolveIsolatedPreview ? onReloadPreview : undefined}
+      onRetry={onReloadPreview}
       overlay={annotateActive && Boolean(projectId) && effectiveMode === 'preview' ? (
         <BrowserAnnotationOverlay
           mode="game-iframe"
@@ -2078,7 +2370,7 @@ function BrandKitArtifactView({
     setError(null);
     const load = async () => {
       if (isCatalog) {
-        const res = await fetch('/motion-api/brand-kits/catalog');
+        const res = await gameFetch('/motion-api/brand-kits/catalog');
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as { entries: BrandCatalogEntry[] };
         const found = data.entries.find(item => item.id === catalogId) ?? null;
@@ -2088,7 +2380,7 @@ function BrandKitArtifactView({
           setSavedKit(null);
         }
       } else {
-        const res = await fetch(`/motion-api/brand-kits/${encodeURIComponent(kitId)}`);
+        const res = await gameFetch(`/motion-api/brand-kits/${encodeURIComponent(kitId)}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as { kit: BrandKit };
         if (!cancelled) {
@@ -2159,11 +2451,11 @@ function BrandKitArtifactView({
         </div>
       ) : savedKit?.preview ? (
         <div className="om-sa-brand-showcase">
-          <ManagedMediaElement kind="video" src={`/motion-api/brand-kits/${encodeURIComponent(savedKit.id)}/files/preview.mp4`} />
+          <ManagedMediaElement kind="video" src={gameResourceUrl(`/motion-api/brand-kits/${encodeURIComponent(savedKit.id)}/files/preview.mp4`)} />
         </div>
       ) : savedKit?.poster ? (
         <div className="om-sa-brand-showcase">
-          <img src={`/motion-api/brand-kits/${encodeURIComponent(savedKit.id)}/files/poster.png`} alt={title} />
+          <img src={gameResourceUrl(`/motion-api/brand-kits/${encodeURIComponent(savedKit.id)}/files/poster.png`)} alt={title} />
         </div>
       ) : null}
 
@@ -2239,6 +2531,8 @@ function WorkspaceFileArtifactView({
   onOpenFilePath?: (filePath: string, label?: string, rootKey?: string) => void;
 }) {
   const { t } = useI18n();
+  const tRef = useRef(t);
+  tRef.current = t;
   const [data, setData] = useState<Awaited<ReturnType<typeof readSuperAgentFileContent>> | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -2284,7 +2578,7 @@ function WorkspaceFileArtifactView({
       .catch(err => {
         if (!cancelled) {
           setData(null);
-          setError(err instanceof Error ? err.message : t('Could not load file'));
+          setError(err instanceof Error ? err.message : tRef.current('Could not load file'));
         }
       })
       .finally(() => {
@@ -2294,18 +2588,24 @@ function WorkspaceFileArtifactView({
     return () => {
       cancelled = true;
     };
-  }, [chatId, workingDir, artifact.rootKey, relPath, uploadId, reloadKey, retryCount, t, isDirectDownloadArtifact]);
+  }, [chatId, workingDir, artifact.rootKey, relPath, uploadId, reloadKey, retryCount, isDirectDownloadArtifact]);
 
   const meta = useMemo(() => codeFileMeta(data?.path || relPath), [data?.path, relPath]);
   const isMarkdown = /\.(?:md|markdown|mdx)$/i.test(data?.path || relPath) || data?.mimeType === 'text/markdown';
   const lineCount = useMemo(() => (data?.content ? data.content.split('\n').length : 0), [data?.content]);
   const sizeLabel = formatAttachmentBytes(data?.sizeBytes ?? artifact.sizeBytes);
-  const previewKind = data && (data.previewKind === undefined ? detectGameAssetPreview(data.path, data.content) : data.previewKind);
+  // Uploaded chat images (e.g. pasted PNGs) should use the direct ImageArtifactView instead of
+  // the game sprite/atlas inspector, matching SuperAgentWorkspace's upload exclusion.
+  const isUploadedRasterImage = artifact.rootKey === 'upload'
+    && Boolean(data?.mimeType?.startsWith('image/') && data.mimeType !== 'image/svg+xml');
+  const previewKind = isUploadedRasterImage
+    ? null
+    : data && (data.previewKind === undefined ? detectGameAssetPreview(data.path, data.content) : data.previewKind);
   // Older conversations store these links with the previous API prefix (OPEND-5964).
   const previewPath = data?.previewUrl ? apiRelativePath(data.previewUrl) : null;
   const isFileContentPreview = Boolean(previewPath?.startsWith('/super-agent/file-content?'));
   const previewUrl = previewPath && (isFileContentPreview || previewPath.startsWith('/super-agent/uploads/'))
-    ? data!.previewUrl : undefined;
+    ? gameResourceUrl(data!.previewUrl!) : undefined;
   const documentRootKey = previewUrl && isFileContentPreview
     ? new URL(previewUrl, location.origin).searchParams.get('rootKey') ?? artifact.rootKey : undefined;
   const documentRootId = previewUrl?.startsWith(`${SUPER_AGENT_API}/file-content?`)
@@ -2317,7 +2617,10 @@ function WorkspaceFileArtifactView({
     params.set('path', path);
     return `${SUPER_AGENT_API}/file-content?${params}`;
   }, [previewUrl, isFileContentPreview]);
-  const downloadHref = previewKind ? previewUrl : artifact.downloadUrl || previewUrl || artifact.url;
+  const downloadHref = previewKind ? previewUrl : gameResourceUrl(artifact.downloadUrl || previewUrl || artifact.url || '');
+  // Save under the file's own name: the title may be the path a chat link showed, which the browser flattens to
+  // `assets_name.png` (OPEND-6755).
+  const downloadName = (data?.path || relPath).split(/[\\/]/).filter(Boolean).pop() || artifact.title;
 
   const handleCopyText = async (value: string, markCopied = false) => {
     try {
@@ -2394,7 +2697,7 @@ function WorkspaceFileArtifactView({
               <a
                 className="motion-icon-button"
                 href={downloadHref}
-                download={artifact.title}
+                download={downloadName}
                 aria-label={t('Download')}
               >
                 <RemixIcon name="download-2-line" size={14} />
@@ -2429,6 +2732,8 @@ function WorkspaceFileArtifactView({
               </Button>
             </div>
           </div>
+        ) : isUploadedRasterImage && previewUrl ? (
+          <ImageArtifactView key={reloadKey} url={previewUrl} title={artifact.title} />
         ) : previewKind === 'glb' && previewUrl ? (
           <ModelAssetPreview src={previewUrl} title={artifact.title} animation={artifact.animation} />
         ) : (previewKind === 'audio' || previewKind === 'video') && previewUrl ? (
@@ -2468,7 +2773,7 @@ function WorkspaceFileArtifactView({
               {[data?.mimeType || artifact.mimeType, sizeLabel].filter(Boolean).join(' · ')}
             </p>
             {downloadHref && (
-              <a className="om-button" href={downloadHref} download={artifact.title}>
+              <a className="om-button" href={downloadHref} download={downloadName}>
                 {t('Download')}
               </a>
             )}
@@ -2677,7 +2982,7 @@ export function ArtifactBrowserPane({
   onClosePane: () => void;
   onAttachArtifact: (artifact: SuperAgentArtifact) => void;
   onSendGamePrompt?: (artifact: SuperAgentArtifact, prompt: string) => Promise<boolean>;
-  onUseGameInAgent?: (artifact: SuperAgentArtifact, templatePublicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string) => void | Promise<GameCard | null | void>;
+  onUseGameInAgent?: (artifact: SuperAgentArtifact, templatePublicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string, previewGame?: GameCard) => void | Promise<GameCard | null | void>;
   pendingDeployArtifactId?: string | null;
   onConsumeDeployRequest?: () => void;
   pendingCodeFile?: { artifactId: string; filePath: string; seq: number } | null;
@@ -2685,7 +2990,11 @@ export function ArtifactBrowserPane({
   onOpenAccountSettings?: () => void;
   /** Opens the settings a Super Agent account card points at (account or Model providers). */
   onOpenActionCardSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
-  onAttachBrowserAnnotation?: (attachment: SuperAgentResourceAttachment, sendImmediately?: boolean) => void;
+  onAttachBrowserAnnotation?: (
+    attachment: SuperAgentResourceAttachment,
+    sendImmediately?: boolean,
+    sourceChatId?: string | null,
+  ) => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
   onOpenInDesignStudio: (projectId: string) => void;
   onOpenInMotionStudio: (projectId: string) => void;
@@ -2700,6 +3009,7 @@ export function ArtifactBrowserPane({
 }) {
   const { t, locale } = useI18n();
   const cloud = useCloudDisklessMode();
+  const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const fallbackPreviewSessionIdRef = useRef(
     `preview-${Math.random().toString(36).slice(2, 8)}`,
   );
@@ -2750,6 +3060,21 @@ export function ArtifactBrowserPane({
   const [pendingWebUrl, setPendingWebUrl] = useState<string | null>(null);
   const [annotateActive, setAnnotateActive] = useState(false);
   const [annotTool, setAnnotTool] = useState<AnnotationOverlayTool>('select');
+  const mountedRef = useRef(true);
+  const chatIdRef = useRef(chatId);
+  chatIdRef.current = chatId;
+  const annotationSessionRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    annotationSessionRef.current += 1;
+    setAnnotateActive(false);
+    setCapturingScreenshot(false);
+  }, [chatId]);
   const [viewModeMenuOpen, setViewModeMenuOpen] = useState(false);
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
   const [webDevicePreset, setWebDevicePreset] = useState<WebDevicePresetId>('responsive');
@@ -2760,6 +3085,10 @@ export function ArtifactBrowserPane({
   const [consoleEntriesByArtifact, setConsoleEntriesByArtifact] = useState<Record<string, PreviewConsoleLog>>({});
   const [capturingScreenshot, setCapturingScreenshot] = useState(false);
   const [compactToolbar, setCompactToolbar] = useState(false);
+  const [motionToolbarHost, setMotionToolbarHost] = useState<MotionToolbarHost | null>(null);
+  const [designPanelHost, setDesignPanelHost] = useState<HTMLDivElement | null>(null);
+  const [designToolsHost, setDesignToolsHost] = useState<HTMLDivElement | null>(null);
+  const [compactDesignTools, setCompactDesignTools] = useState(false);
   const viewerRef = useRef<HTMLElement>(null);
   const [webTabTitles, setWebTabTitles] = useState<Record<string, string>>({});
   const [requestedCodeFile, setRequestedCodeFile] = useState<{ artifactId: string; path: string; seq: number } | null>(null);
@@ -2817,9 +3146,11 @@ export function ArtifactBrowserPane({
     },
     [activeGameArtifactId],
   );
-  const isGameTrial = isTrialGameArtifact(activeArtifact, gameMeta?.source);
+  const matchingFeedGame = activeArtifact ? matchCurrentFeedGame(activeArtifact, gameFeed?.currentGame) : null;
+  const gameSource = matchingFeedGame?.source ?? gameMeta?.source;
+  const isGameTrial = isTrialGameArtifact(activeArtifact, gameSource);
   // Game publish wizard: only local workspace game projects can be packaged/published to platforms.
-  const publishGameId = resolvePublishableGameId(activeArtifact, gameMeta?.source);
+  const publishGameId = resolvePublishableGameId(activeArtifact, gameSource);
   const publishSession = useGamePublishSession(publishGameId ? activeArtifact?.id : null);
   const publishPanelOpen = Boolean(publishGameId && publishSession?.open);
   const gameCloudTarget = resolveGameCloudTarget(activeArtifact);
@@ -2848,7 +3179,10 @@ export function ArtifactBrowserPane({
     if (!viewer) return;
     const measure = () => {
       const width = viewer.getBoundingClientRect().width;
-      if (width > 0) setCompactToolbar(width <= COMPACT_VIEWER_TOOLBAR_WIDTH);
+      if (width > 0) {
+        setCompactToolbar(width <= COMPACT_VIEWER_TOOLBAR_WIDTH);
+        setCompactDesignTools(width < 760);
+      }
     };
     measure();
     if (typeof ResizeObserver !== 'function') return;
@@ -3035,11 +3369,6 @@ export function ArtifactBrowserPane({
   const trialPin = requestedPublication
     ?? (gameFeed?.currentGame?.id === activeGameProjectId ? gameFeed?.currentGame?.templatePublicationId : undefined)
     ?? gameMeta?.game?.templatePublicationId;
-  const toolbarGameAction = isGameTrial && !isMultiplayerGame && !isPlayOnlyExternalGame && onUseGameInAgent
-    ? (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides, firstPrompt?: string) => overrides
-      ? onUseGameInAgent(artifact, trialPin, overrides, firstPrompt)
-      : trialPin ? onUseGameInAgent(artifact, trialPin) : onUseGameInAgent(artifact)
-    : undefined;
 
   const webColorScheme: BrowserColorScheme = webState?.colorScheme ?? 'auto';
   const webZoom = webState?.zoom ?? 1;
@@ -3081,10 +3410,10 @@ export function ArtifactBrowserPane({
     };
   }, []);
 
-  const captureWebBaseScreenshot = useCallback(async (): Promise<string | null> => {
+  const captureWebBaseScreenshot = useCallback(async (signal?: AbortSignal): Promise<string | null> => {
     if (activeArtifact?.kind !== 'web' || !webRef.current) return null;
     try {
-      const shot = await webRef.current.screenshot();
+      const shot = await webRef.current.screenshot(undefined, signal);
       return shot.dataUrl;
     } catch {
       return null;
@@ -3096,22 +3425,17 @@ export function ArtifactBrowserPane({
     sendImmediately: boolean,
   ) => {
     if (!onAttachBrowserAnnotation) return;
-    let screenshotUrl: string | undefined;
-    let screenshotPath: string | undefined;
-    if (payload.compositedDataUrl) {
-      try {
-        const uploadDataUrl = await compressAnnotationPngDataUrl(payload.compositedDataUrl);
-        const uploaded = await uploadSuperAgentAnnotationImage(
-          chatId,
-          uploadDataUrl,
-          effectivePreviewBrowserSessionId,
-        );
-        screenshotUrl = uploaded.screenshotUrl;
-        screenshotPath = uploaded.screenshotPath;
-      } catch {
-        // Proceed with DOM/element/comment metadata even if screenshot upload fails.
-      }
-    }
+    const sourceChatId = chatId;
+    const session = annotationSessionRef.current;
+    const isStale = () => !mountedRef.current || annotationSessionRef.current !== session || chatIdRef.current !== sourceChatId;
+    const uploaded = await tryUploadSuperAgentAnnotationScreenshot(
+      sourceChatId,
+      payload.captureScreenshot,
+      effectivePreviewBrowserSessionId,
+    );
+    if (isStale()) return;
+    const screenshotUrl = uploaded?.screenshotUrl;
+    const screenshotPath = uploaded?.screenshotPath;
     if (!screenshotUrl) {
       // Some games cannot be captured (the cloud has no browser to take the picture): say what is sent instead.
       onNotify?.(t('The screenshot could not be taken, so only your selection and note are sent.'), 'info');
@@ -3157,7 +3481,7 @@ export function ArtifactBrowserPane({
         ...(resolvedRevision ? { revision: resolvedRevision } : {}),
       },
     };
-    onAttachBrowserAnnotation(attachment, sendImmediately);
+    onAttachBrowserAnnotation(attachment, sendImmediately, sourceChatId);
     setAnnotateActive(false);
   }, [
     onAttachBrowserAnnotation,
@@ -3174,6 +3498,9 @@ export function ArtifactBrowserPane({
 
   const handleCaptureScreenshot = async () => {
     if (!activeArtifact || capturingScreenshot || !onAttachBrowserAnnotation) return;
+    const sourceChatId = chatId;
+    const session = annotationSessionRef.current;
+    const isStale = () => !mountedRef.current || annotationSessionRef.current !== session || chatIdRef.current !== sourceChatId;
     setCapturingScreenshot(true);
     try {
       let dataUrl: string | null = null;
@@ -3190,17 +3517,27 @@ export function ArtifactBrowserPane({
       } else if (previewCaptureRef.current) {
         dataUrl = await previewCaptureRef.current();
       }
+      if (isStale()) return;
       if (!dataUrl) {
         throw new Error(t('Could not capture screenshot'));
       }
 
       const uploadDataUrl = await compressAnnotationPngDataUrl(dataUrl);
-      const uploaded = await uploadSuperAgentAnnotationImage(chatId, uploadDataUrl, effectivePreviewBrowserSessionId);
+      if (isStale()) return;
+      const uploaded = await uploadSuperAgentAnnotationImage(sourceChatId, uploadDataUrl, effectivePreviewBrowserSessionId);
+      if (isStale()) return;
       const screenshotUrl = uploaded.screenshotUrl;
       const screenshotPath = uploaded.screenshotPath;
       const safePageUrl = sanitizeGamePreviewPageUrl(pageUrl);
       const safePageTitle = pageTitle ? sanitizeGamePreviewText(pageTitle) : undefined;
-      const resolvedRevision = activeArtifact.playableRevision || activeArtifact.revision;
+      const resolvedProjectId = activeArtifact.projectId
+        || (activeArtifact.kind === 'game-project' && activeArtifact.id.startsWith('game:')
+          ? activeArtifact.id.slice('game:'.length).split('@')[0]
+          : undefined);
+      const artifactIdRevision = activeArtifact.id.includes('@')
+        ? activeArtifact.id.slice(activeArtifact.id.indexOf('@') + 1)
+        : undefined;
+      const resolvedRevision = activeArtifact.playableRevision || activeArtifact.revision || artifactIdRevision;
       onAttachBrowserAnnotation({
         id: `shot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
         kind: 'browser-annotation',
@@ -3216,14 +3553,18 @@ export function ArtifactBrowserPane({
           ...(screenshotPath ? { screenshotPath } : {}),
           artifactId: activeArtifact.id,
           artifactKind: activeArtifact.kind,
-          ...(activeArtifact.projectId ? { projectId: activeArtifact.projectId } : {}),
+          ...(resolvedProjectId ? { projectId: resolvedProjectId } : {}),
           ...(resolvedRevision ? { revision: resolvedRevision } : {}),
         },
-      }, false);
+      }, false, sourceChatId);
     } catch (err) {
-      onNotify?.(err instanceof Error ? err.message : t('Could not capture screenshot'), 'error');
+      if (!isStale()) {
+        onNotify?.(err instanceof Error ? err.message : t('Could not capture screenshot'), 'error');
+      }
     } finally {
-      setCapturingScreenshot(false);
+      if (!isStale()) {
+        setCapturingScreenshot(false);
+      }
     }
   };
 
@@ -3260,7 +3601,7 @@ export function ArtifactBrowserPane({
         ...(activeArtifact.projectId ? { projectId: activeArtifact.projectId } : {}),
         ...(resolvedRevision ? { revision: resolvedRevision } : {}),
       },
-    }, sendImmediately);
+    }, sendImmediately, chatId);
   };
 
   const handleClearConsole = () => {
@@ -3370,8 +3711,7 @@ export function ArtifactBrowserPane({
       setCloudAddressGameSearch(null);
       setCloudGameSearchAttempt(value => value + 1);
     };
-    window.addEventListener('motion:account-changed', onAccountChanged);
-    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+    return subscribeAccountChanged(onAccountChanged);
   }, [cloud]);
 
   useEffect(() => {
@@ -3588,10 +3928,16 @@ export function ArtifactBrowserPane({
         : undefined)
     : undefined;
   const sourceCredit = communityMatch?.external;
-  const matchingFeedGame = activeArtifact ? matchCurrentFeedGame(activeArtifact, gameFeed?.currentGame) : null;
   const gameSnapshot = deliveryCard ?? gameMeta?.game ?? bundledMatch ?? communityMatch ?? matchingFeedGame;
   const previewBuild = getGamePreviewBuildState(activeArtifact, gameSnapshot, chatId, chatRunning);
   const trialFeedGame = matchingFeedGame ?? gameSnapshot;
+  const toolbarGameAction = isGameTrial && !isMultiplayerGame && !trialFeedGame?.multiplayer && !isPlayOnlyExternalGame && onUseGameInAgent
+    ? (artifact: SuperAgentArtifact, overrides?: GameRemixOverrides, firstPrompt?: string) => {
+      if (overrides || firstPrompt) return onUseGameInAgent(artifact, trialPin, overrides, firstPrompt);
+      if (trialFeedGame) return onUseGameInAgent(artifact, trialPin, undefined, undefined, trialFeedGame);
+      return trialPin ? onUseGameInAgent(artifact, trialPin) : onUseGameInAgent(artifact);
+    }
+    : undefined;
   const trialActionRail = activeArtifact && isGameTrial && gameFeed && trialFeedGame
     && (activeGameProjectId || activeArtifact.url)
     && (!sourceCredit || sourceCredit.embeddable)
@@ -3621,18 +3967,27 @@ export function ArtifactBrowserPane({
     : undefined;
 
   const resolvedMediaUrl = activeArtifact && isMediaArtifact(activeArtifact.kind)
-    ? (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : undefined))
+    ? activeArtifact.url ? gameResourceUrl(activeArtifact.url)
+      : activeArtifact.assetId && activeArtifact.versionId ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : undefined
     : undefined;
-  const downloadHref = activeArtifact?.downloadUrl
-    ?? (resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined);
+  const motionExportPlayUrl = activeArtifact?.kind === 'motion-export'
+    ? resolveMotionExportPlayUrl(activeArtifact, cloud)
+    : undefined;
+  const downloadHref = activeArtifact?.kind === 'motion-export'
+    ? resolveMotionExportDownloadUrl(activeArtifact, cloud)
+    : activeArtifact?.downloadUrl != null ? gameResourceUrl(activeArtifact.downloadUrl)
+      : resolvedMediaUrl ? `${resolvedMediaUrl}?download=1` : undefined;
 
-  const isGameStudio = studioMode === 'game';
+  const isGameStudio = !embeddedEditors || studioMode === 'game';
+  const mergeDesignTools = !isGameStudio && !showNewTab && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId);
   const sourceUpdateAnchor = useOptionalWorkspaceChrome()?.setSourceUpdateAnchor;
-  const hasModeSwitch = activeArtifact?.kind === 'design-project' || Boolean(activeGameProjectId && !isGameTrial);
+  const linkOnly = !embeddedEditors && ['web', 'design-project', 'motion-project'].includes(activeArtifact?.kind ?? '');
+  const hasModeSwitch = (embeddedEditors && activeArtifact?.kind === 'design-project') || Boolean(activeGameProjectId && !isGameTrial);
   const canCloudShare = !showNewTab && (
-    (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId))
+    (embeddedEditors && activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId) && !chatRunning)
     || (!cloud && activeArtifact?.kind === 'design-project' && Boolean(activeArtifact.projectId))
-    || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)))
+    // A game still building its placeholder or stopped before finishing has nothing to share yet (OPEND-6782).
+    || (Boolean(gameCloudTarget) && (!cloud || Boolean(publishGameId)) && !previewBuild.stalledBuild && !previewBuild.isBuilding)
   );
   const activeDeviceIcon = activeArtifact?.kind === 'web'
     ? (webDevicePreset === 'mobile' ? 'smartphone-line' : webDevicePreset === 'tablet' ? 'tablet-line' : 'computer-line')
@@ -3951,14 +4306,14 @@ export function ArtifactBrowserPane({
       filePath={activeArtifact.kind === 'game-project' ? gameCloudTarget?.filePath : activeArtifact.entry}
       title={activeArtifact.title}
       triggerClassName={hasTrialActionRail ? 'om-gf-action-btn' : 'om-sa-share-trigger'}
-      triggerIcon={isGameStudio && !hasTrialActionRail ? null : undefined}
+      triggerIcon={activeArtifact.kind === 'motion-project' || (isGameStudio && !hasTrialActionRail) ? null : undefined}
       showTriggerTitle={!isGameStudio}
       iconOnly={hasTrialActionRail}
       side={hasTrialActionRail ? 'left' : undefined}
       autoOpen={pendingDeployArtifactId === activeArtifact.id || localShareAutoOpenArtifactId === activeArtifact.id}
       onAutoOpenConsumed={handleConsumeShareAutoOpen}
       revisionKey={activeArtifact.revision ?? String(activeArtifact.updatedAt)}
-      triggerPlaysCount={liveSharePlays}
+      triggerPlaysCount={sharePlayStatsEnabled ? liveSharePlays : (liveSharePlays !== undefined ? 0 : undefined)}
       onStatusChange={next => setShareStatusEntry({ artifactId: activeArtifact.id, status: next })}
       onOpenChange={open => setSharePanelOpenArtifactId(prev => (open ? activeArtifact.id : prev === activeArtifact.id ? null : prev))}
       onOpenAccount={onOpenAccountSettings}
@@ -4018,7 +4373,7 @@ export function ArtifactBrowserPane({
     </Tooltip>
   ) : null;
 
-  const publishTriggerNode = !showNewTab && activeArtifact?.kind === 'game-project' && publishGameId ? (
+  const publishTriggerNode = !showNewTab && activeArtifact?.kind === 'game-project' && publishGameId && !previewBuild.stalledBuild && !previewBuild.isBuilding ? (
     <Button
       variant="plain"
       type="button"
@@ -4089,6 +4444,7 @@ export function ArtifactBrowserPane({
     }
   };
 
+  const compactMotionTools = Boolean(motionToolbarHost && compactToolbar && !isGameStudio && activeArtifact?.kind === 'motion-project');
   const browserMenuPopoverNode = activeArtifact ? (
     <Popover
       open={browserMenuOpen}
@@ -4124,6 +4480,21 @@ export function ArtifactBrowserPane({
           >
             <RemixIcon name="film-line" size={14} />
             <span>{t('Trailer')}</span>
+          </Button>
+        )}
+        {compactMotionTools && (
+          <Button
+            variant="plain"
+            type="button"
+            role="menuitem"
+            className="om-sa-browser-menu-item"
+            onClick={() => {
+              setBrowserMenuOpen(false);
+              handleReload();
+            }}
+          >
+            <RemixIcon name="refresh-line" size={14} />
+            <span>{t('Reload')}</span>
           </Button>
         )}
         {activeArtifact.kind === 'web' && (
@@ -4266,42 +4637,27 @@ export function ArtifactBrowserPane({
             )}
 
             {activeArtifact.kind === 'motion-project' && activeArtifact.projectId && (
-              <>
-                <Button
-                  variant="plain"
-                  type="button"
-                  role="menuitem"
-                  className="om-sa-browser-menu-item"
-                  onClick={() => {
-                    setBrowserMenuOpen(false);
-                    motionViewRef.current?.attachSelection(false);
-                  }}
-                >
-                  <RemixIcon name="focus-3-line" size={14} />
-                  <span>{t('Attach selection')}</span>
-                </Button>
-                <Button
-                  variant="plain"
-                  type="button"
-                  role="menuitem"
-                  className="om-sa-browser-menu-item"
-                  disabled={capturingMotionFrame}
-                  onClick={() => {
-                    setBrowserMenuOpen(false);
-                    void (async () => {
-                      setCapturingMotionFrame(true);
-                      try {
-                        await motionViewRef.current?.captureFrame();
-                      } finally {
-                        setCapturingMotionFrame(false);
-                      }
-                    })();
-                  }}
-                >
-                  <RemixIcon name="camera-line" size={14} />
-                  <span>{t('Capture frame')}</span>
-                </Button>
-              </>
+              <Button
+                variant="plain"
+                type="button"
+                role="menuitem"
+                className="om-sa-browser-menu-item"
+                disabled={capturingMotionFrame}
+                onClick={() => {
+                  setBrowserMenuOpen(false);
+                  void (async () => {
+                    setCapturingMotionFrame(true);
+                    try {
+                      await motionViewRef.current?.captureFrame();
+                    } finally {
+                      setCapturingMotionFrame(false);
+                    }
+                  })();
+                }}
+              >
+                <RemixIcon name="camera-line" size={14} />
+                <span>{t('Capture frame')}</span>
+              </Button>
             )}
 
             {activeArtifact.kind === 'design-project' && activeArtifact.projectId && (
@@ -4318,6 +4674,32 @@ export function ArtifactBrowserPane({
                 <RemixIcon name="layout-line" size={14} />
                 <span>{t('Open in Design Studio')}</span>
               </Button>
+            )}
+
+            {activeArtifact.kind === 'motion-project' && motionToolbarHost && (
+              <>
+                <div role="separator" />
+                <div className="motion-menu-label">{t('Panels and layout')}</div>
+                {motionLayoutPresets.map(([preset, label]) => (
+                  <Button
+                    key={preset}
+                    variant="plain"
+                    type="button"
+                    role="menuitemradio"
+                    className="om-sa-browser-menu-item"
+                    disabled={motionToolbarHost.layout.disabled}
+                    aria-checked={motionToolbarHost.layout.selectedPreset === preset}
+                    onClick={() => {
+                      setBrowserMenuOpen(false);
+                      motionToolbarHost.layout.selectPreset(preset);
+                    }}
+                  >
+                    <span>{t(label)}</span>
+                    {motionToolbarHost.layout.selectedPreset === preset && <RemixIcon name="check-line" size={14} />}
+                  </Button>
+                ))}
+                <div role="separator" />
+              </>
             )}
 
             {activeArtifact.kind === 'motion-project' && activeArtifact.projectId && (
@@ -4496,22 +4878,59 @@ export function ArtifactBrowserPane({
         ? activeArtifact.title
         : artifactAddressDisplay(activeArtifact);
 
-  const motionToolsNode = !showNewTab && activeArtifact?.kind === 'motion-project' && activeArtifact.projectId ? (
+  const viewerNavigation = (
+    <div className="om-sa-nav-btns">
+      {returnCatalog && (
+        <Tooltip label={t('Back to asset catalog')}>
+          <IconButton
+            variant="ghost"
+            className="motion-icon-button"
+            aria-label={t('Back to asset catalog')}
+            onClick={() => onSelectTab(returnCatalog.id)}
+            icon={<RemixIcon name="arrow-left-line" size={15} />}
+          />
+        </Tooltip>
+      )}
+      {(activeArtifact?.kind === 'web' || showNewTab) && (
+        <>
+          <Tooltip label={t('Back')}>
+            <IconButton
+              variant="ghost"
+              className="motion-icon-button"
+              aria-label={t('Back')}
+              disabled={activeArtifact?.kind !== 'web' || !webState?.canGoBack}
+              onClick={handleBack}
+              icon={<RemixIcon name="arrow-left-line" size={15} />}
+            />
+          </Tooltip>
+          <Tooltip label={t('Forward')}>
+            <IconButton
+              variant="ghost"
+              className="motion-icon-button"
+              aria-label={t('Forward')}
+              disabled={activeArtifact?.kind !== 'web' || !webState?.canGoForward}
+              onClick={handleForward}
+              icon={<RemixIcon name="arrow-right-line" size={15} />}
+            />
+          </Tooltip>
+        </>
+      )}
+      {!compactMotionTools && <Tooltip label={t('Reload')}>
+        <IconButton
+          variant="ghost"
+          className="motion-icon-button"
+          aria-label={t('Reload')}
+          disabled={!activeArtifact}
+          onClick={handleReload}
+          icon={<RemixIcon name="refresh-line" size={15} />}
+        />
+      </Tooltip>}
+    </div>
+  );
+
+  const motionToolsNode = !linkOnly && !showNewTab && activeArtifact?.kind === 'motion-project' && activeArtifact.projectId ? (
     <div className="om-sa-tool-group">
-      <Tooltip label={t('Attach current Motion selection to chat')}>
-        <Button
-          variant="plain"
-          type="button"
-          className="om-sa-toolbar-btn om-sa-motion-attach-btn"
-          data-has-selection={hasRichMotionSelection(motionSnapshot) || undefined}
-          aria-label={t('Attach selection')}
-          onClick={() => motionViewRef.current?.attachSelection(false)}
-        >
-          <RemixIcon name="add-line" size={14} />
-          <span>{motionSnapshot ? formatMotionSelectionLabel(motionSnapshot) : t('Attach selection')}</span>
-        </Button>
-      </Tooltip>
-      <Tooltip label={t('Capture frame')}>
+      {!compactMotionTools && <Tooltip label={t('Capture frame')}>
         <IconButton
           variant="ghost"
           className="motion-icon-button"
@@ -4528,7 +4947,7 @@ export function ArtifactBrowserPane({
           }}
           icon={<RemixIcon name={capturingMotionFrame ? 'loader-4-line' : 'camera-line'} size={15} />}
         />
-      </Tooltip>
+      </Tooltip>}
       {(motionSnapshot?.consoleErrors.length ?? 0) > 0 && (
         <Tooltip label={t('Console & errors')}>
           <Button
@@ -4611,10 +5030,10 @@ export function ArtifactBrowserPane({
               onChangeVolume={volume => applyGameAudioPref({ muted: volume <= 0.001, volume })}
             />
           ) : null}
-          viewportNode={viewportPopoverNode}
-          annotateNode={annotateButtonNode}
-          screenshotNode={useGameAnnotationTools ? null : screenshotButtonNode}
-          consoleNode={consoleButtonNode}
+          viewportNode={linkOnly ? null : viewportPopoverNode}
+          annotateNode={linkOnly ? null : annotateButtonNode}
+          screenshotNode={linkOnly || useGameAnnotationTools ? null : screenshotButtonNode}
+          consoleNode={linkOnly ? null : consoleButtonNode}
           extraToolsNode={tuningTriggerNode || motionToolsNode ? (
             <>
               {tuningTriggerNode}
@@ -4622,7 +5041,7 @@ export function ArtifactBrowserPane({
             </>
           ) : null}
           gameBuildStatusNode={gameBuildStatusNode}
-          browserMenuNode={hasTrialActionRail ? null : browserMenuPopoverNode}
+          browserMenuNode={linkOnly || hasTrialActionRail ? null : browserMenuPopoverNode}
           remixNode={remixButtonNode}
           shareNode={sharePopoverNode}
           runtimeErrorsNode={runtimeErrorsNode}
@@ -4734,7 +5153,7 @@ export function ArtifactBrowserPane({
               <Tooltip label={t('Close viewer')}>
                 <IconButton
                   variant="ghost"
-                  className="motion-icon-button"
+                  className="motion-icon-button om-sa-close-viewer"
                   aria-label={t('Close viewer')}
                   onClick={onClosePane}
                   icon={<RemixIcon name="close-line" size={16} />}
@@ -4743,161 +5162,124 @@ export function ArtifactBrowserPane({
             </div>
           </div>
 
-          <div className="om-sa-viewer-toolbar">
-            <div className="om-sa-nav-btns">
-              {returnCatalog && (
-                <Tooltip label={t('Back to asset catalog')}>
-                  <IconButton
-                    variant="ghost"
-                    className="motion-icon-button"
-                    aria-label={t('Back to asset catalog')}
-                    onClick={() => onSelectTab(returnCatalog.id)}
-                    icon={<RemixIcon name="arrow-left-line" size={15} />}
-                  />
-                </Tooltip>
-              )}
-              {(activeArtifact?.kind === 'web' || showNewTab) && (
-                <>
-                  <Tooltip label={t('Back')}>
-                    <IconButton
-                      variant="ghost"
-                      className="motion-icon-button"
-                      aria-label={t('Back')}
-                      disabled={activeArtifact?.kind !== 'web' || !webState?.canGoBack}
-                      onClick={handleBack}
-                      icon={<RemixIcon name="arrow-left-line" size={15} />}
-                    />
-                  </Tooltip>
-                  <Tooltip label={t('Forward')}>
-                    <IconButton
-                      variant="ghost"
-                      className="motion-icon-button"
-                      aria-label={t('Forward')}
-                      disabled={activeArtifact?.kind !== 'web' || !webState?.canGoForward}
-                      onClick={handleForward}
-                      icon={<RemixIcon name="arrow-right-line" size={15} />}
-                    />
-                  </Tooltip>
-                </>
-              )}
-              <Tooltip label={t('Reload')}>
-                <IconButton
-                  variant="ghost"
-                  className="motion-icon-button"
-                  aria-label={t('Reload')}
-                  disabled={!activeArtifact}
-                  onClick={handleReload}
-                  icon={<RemixIcon name="refresh-line" size={15} />}
-                />
-              </Tooltip>
-            </div>
-
-            <div className="om-sa-address-wrap">
-              <form
-                className="om-sa-address-form"
-                onSubmit={event => {
-                  event.preventDefault();
-                  submitAddress(addressDraft);
-                }}
-              >
-                <RemixIcon name={activeArtifact ? artifactTabIcon(activeArtifact.kind) : 'search-line'} size={14} />
-                <input
-                  ref={addressInputRef}
-                  value={addressDraft}
-                  placeholder={t('Search web, artifacts, or enter a URL')}
-                  aria-label={t('Artifact address bar')}
-                  onFocus={event => {
-                    setAddressEditing(true);
-                    event.currentTarget.select();
+          {motionToolsNode && motionToolbarHost ? createPortal(
+            <>
+              <div className="motion-viewer-navigation">{viewerNavigation}{motionToolsNode}</div>
+              <div className="motion-viewer-actions">{sharePopoverNode}{browserMenuPopoverNode}</div>
+            </>,
+            motionToolbarHost.slot,
+          ) : <div className="om-sa-viewer-toolbar" data-design-toolbar={mergeDesignTools || undefined}>
+            {mergeDesignTools && <div ref={setDesignPanelHost} className="om-sa-design-panel-slot" />}
+            {viewerNavigation}
+            {motionToolsNode}
+            {!motionToolsNode && !mergeDesignTools && (
+              <div className="om-sa-address-wrap">
+                <form
+                  className="om-sa-address-form"
+                  onSubmit={event => {
+                    event.preventDefault();
+                    submitAddress(addressDraft);
                   }}
-                  onBlur={() => setAddressEditing(false)}
-                  onChange={event => setAddressDraft(event.target.value)}
-                />
-              </form>
+                >
+                  <RemixIcon name={activeArtifact ? artifactTabIcon(activeArtifact.kind) : 'search-line'} size={14} />
+                  <input
+                    ref={addressInputRef}
+                    value={addressDraft}
+                    placeholder={t('Search web, artifacts, or enter a URL')}
+                    aria-label={t('Artifact address bar')}
+                    onFocus={event => {
+                      setAddressEditing(true);
+                      event.currentTarget.select();
+                    }}
+                    onBlur={() => setAddressEditing(false)}
+                    onChange={event => setAddressDraft(event.target.value)}
+                  />
+                </form>
 
-              {addressEditing
-                && addressDraft.trim()
-                && !(activeArtifact && activeArtifact.kind !== 'web' && addressDraft.trim() === (catalogAddress || artifactAddressDisplay(activeArtifact)))
-                && !INTERNAL_ARTIFACT_ADDRESS.test(addressDraft.trim())
-                && (() => {
-                const trimmed = addressDraft.trim();
-                const normalized = normalizeBrowserAddress(trimmed);
-                const q = trimmed.toLowerCase();
-                const localMatches = quickOpenItems.filter(item =>
-                  `${item.title} ${searchableSubtitle(item)}`.toLowerCase().includes(q),
-                );
-                const matchedResources = (() => {
-                  if (!cloudAddressGameSuggestions.length) return localMatches.slice(0, 3);
-                  const merged: SuperAgentResourceAttachment[] = [];
-                  const seen = new Set<string>();
-                  const pushUnique = (item: SuperAgentResourceAttachment) => {
-                    const key = `${item.kind}:${item.id}`;
-                    if (seen.has(key)) return;
-                    seen.add(key);
-                    merged.push(item);
-                  };
-                  for (const item of cloudAddressGameSuggestions.filter(entry => entry.tags?.includes('mine'))) pushUnique(item);
-                  for (const item of localMatches) pushUnique(item);
-                  for (const item of cloudAddressGameSuggestions.filter(entry => !entry.tags?.includes('mine'))) pushUnique(item);
-                  return merged.slice(0, 5);
-                })();
-                return (
-                  <div className="om-sa-address-suggest" role="listbox" aria-label={t('Suggestions')}>
-                    {normalized ? (
-                      <Button
-                        variant="plain"
-                        type="button"
-                        className="om-sa-suggest-row"
-                        onMouseDown={e => e.preventDefault()}
-                        onClick={() => {
-                          setAddressEditing(false);
-                          addressInputRef.current?.blur();
-                          navigateWeb(normalized);
-                        }}
-                      >
-                        <RemixIcon name="global-line" size={15} />
-                        <span className="om-sa-suggest-query">{normalized}</span>
-                        <small>{t('Open URL')}</small>
-                      </Button>
-                    ) : (
-                      <Button
-                        variant="plain"
-                        type="button"
-                        className="om-sa-suggest-row"
-                        onMouseDown={e => e.preventDefault()}
-                        onClick={() => {
-                          setAddressEditing(false);
-                          addressInputRef.current?.blur();
-                          navigateWeb(searchWebUrl(trimmed));
-                        }}
-                      >
-                        <RemixIcon name="search-line" size={15} />
-                        <span className="om-sa-suggest-query">{trimmed}</span>
-                        <small>{t('Search the web')}</small>
-                      </Button>
-                    )}
-                    {matchedResources.map(item => (
-                      <Button
-                        key={`suggest:${item.kind}:${item.id}`}
-                        variant="plain"
-                        type="button"
-                        className="om-sa-suggest-row"
-                        onMouseDown={e => e.preventDefault()}
-                        onClick={() => {
-                          setAddressEditing(false);
-                          addressInputRef.current?.blur();
-                          onOpenResource(item);
-                        }}
-                      >
-                        <RemixIcon name={resourceIcon(item)} size={15} />
-                        <span className="om-sa-suggest-query">{item.title}</span>
-                        <small>{displaySubtitle(item) || item.kind}</small>
-                      </Button>
-                    ))}
-                  </div>
-                );
-              })()}
-            </div>
+                {addressEditing
+                  && addressDraft.trim()
+                  && !(activeArtifact && activeArtifact.kind !== 'web' && addressDraft.trim() === (catalogAddress || artifactAddressDisplay(activeArtifact)))
+                  && !INTERNAL_ARTIFACT_ADDRESS.test(addressDraft.trim())
+                  && (() => {
+                  const trimmed = addressDraft.trim();
+                  const normalized = normalizeBrowserAddress(trimmed);
+                  const q = trimmed.toLowerCase();
+                  const localMatches = quickOpenItems.filter(item =>
+                    `${item.title} ${searchableSubtitle(item)}`.toLowerCase().includes(q),
+                  );
+                  const matchedResources = (() => {
+                    if (!cloudAddressGameSuggestions.length) return localMatches.slice(0, 3);
+                    const merged: SuperAgentResourceAttachment[] = [];
+                    const seen = new Set<string>();
+                    const pushUnique = (item: SuperAgentResourceAttachment) => {
+                      const key = `${item.kind}:${item.id}`;
+                      if (seen.has(key)) return;
+                      seen.add(key);
+                      merged.push(item);
+                    };
+                    for (const item of cloudAddressGameSuggestions.filter(entry => entry.tags?.includes('mine'))) pushUnique(item);
+                    for (const item of localMatches) pushUnique(item);
+                    for (const item of cloudAddressGameSuggestions.filter(entry => !entry.tags?.includes('mine'))) pushUnique(item);
+                    return merged.slice(0, 5);
+                  })();
+                  return (
+                    <div className="om-sa-address-suggest" role="listbox" aria-label={t('Suggestions')}>
+                      {normalized ? (
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sa-suggest-row"
+                          onMouseDown={e => e.preventDefault()}
+                          onClick={() => {
+                            setAddressEditing(false);
+                            addressInputRef.current?.blur();
+                            navigateWeb(normalized);
+                          }}
+                        >
+                          <RemixIcon name="global-line" size={15} />
+                          <span className="om-sa-suggest-query">{normalized}</span>
+                          <small>{t('Open URL')}</small>
+                        </Button>
+                      ) : (
+                        <Button
+                          variant="plain"
+                          type="button"
+                          className="om-sa-suggest-row"
+                          onMouseDown={e => e.preventDefault()}
+                          onClick={() => {
+                            setAddressEditing(false);
+                            addressInputRef.current?.blur();
+                            navigateWeb(searchWebUrl(trimmed));
+                          }}
+                        >
+                          <RemixIcon name="search-line" size={15} />
+                          <span className="om-sa-suggest-query">{trimmed}</span>
+                          <small>{t('Search the web')}</small>
+                        </Button>
+                      )}
+                      {matchedResources.map(item => (
+                        <Button
+                          key={`suggest:${item.kind}:${item.id}`}
+                          variant="plain"
+                          type="button"
+                          className="om-sa-suggest-row"
+                          onMouseDown={e => e.preventDefault()}
+                          onClick={() => {
+                            setAddressEditing(false);
+                            addressInputRef.current?.blur();
+                            onOpenResource(item);
+                          }}
+                        >
+                          <RemixIcon name={resourceIcon(item)} size={15} />
+                          <span className="om-sa-suggest-query">{item.title}</span>
+                          <small>{displaySubtitle(item) || item.kind}</small>
+                        </Button>
+                      ))}
+                    </div>
+                  );
+                })()}
+              </div>
+            )}
 
             <div className="om-sa-context-actions">
               {hasModeSwitch && (
@@ -4960,12 +5342,14 @@ export function ArtifactBrowserPane({
 
               {showViewportMenu && (
                 <div className="om-sa-tool-group">
-                  {annotateButtonNode}
+                  {!mergeDesignTools && annotateButtonNode}
                   {viewportPopoverNode}
                   {!compactToolbar && screenshotButtonNode}
                   {consoleButtonNode}
                 </div>
               )}
+
+              {mergeDesignTools && <div ref={setDesignToolsHost} className="om-sa-design-tools-slot" />}
 
               {remixButtonNode && (
                 <>
@@ -4978,9 +5362,8 @@ export function ArtifactBrowserPane({
 
               {gameBuildStatusNode}
               {tuningTriggerNode}
-              {motionToolsNode}
 
-              {sharePopoverNode && (hasModeSwitch || showViewportMenu || Boolean(remixButtonNode) || (activeArtifact?.kind === 'motion-project' && Boolean(activeArtifact.projectId))) && (
+              {sharePopoverNode && (hasModeSwitch || showViewportMenu || Boolean(remixButtonNode)) && (
                 <span className="om-sa-toolbar-divider" aria-hidden="true" />
               )}
 
@@ -4989,7 +5372,7 @@ export function ArtifactBrowserPane({
               {browserMenuPopoverNode}
             </div>
             {viewerProgressLoading && <div className="om-sa-viewer-progress" role="progressbar" aria-label={t('Loading…')} />}
-          </div>
+          </div>}
         </>
       )}
 
@@ -5213,6 +5596,7 @@ export function ArtifactBrowserPane({
               projectId={activeArtifact.projectId}
               onBack={onClosePane}
               embedded
+              toolbar={mergeDesignTools ? { panel: designPanelHost, actions: designToolsHost, compact: compactDesignTools } : undefined}
               chatId={chatId}
               artifactId={activeArtifact.id}
               externalRevision={`${activeArtifact.revision ?? ''}:${activeArtifact.presentedAt ?? ''}`}
@@ -5230,7 +5614,9 @@ export function ArtifactBrowserPane({
               }}
               captureRef={previewCaptureRef}
               onConsoleEntry={pushActivePreviewConsoleEntry}
-              onAttachToChat={onAttachBrowserAnnotation}
+              onAttachToChat={onAttachBrowserAnnotation
+                ? (attachment, sendImmediately) => onAttachBrowserAnnotation(attachment, sendImmediately, chatId)
+                : undefined}
               onAttachFile={filePath => {
                 const base = filePath.split('/').pop() || filePath;
                 onAttachBrowserAnnotation?.({
@@ -5240,7 +5626,7 @@ export function ArtifactBrowserPane({
                   subtitle: `${activeArtifact.title} · ${filePath}`,
                   filePath,
                   artifactId: activeArtifact.id,
-                }, false);
+                }, false, chatId);
               }}
               onNotify={onNotify}
             />
@@ -5257,39 +5643,40 @@ export function ArtifactBrowserPane({
             artifact={activeArtifact}
             chatId={chatId}
             reloadKey={reloadKey}
+            generating={Boolean(chatRunning)}
             collapseProjectListOnOpen={collapseMotionProjectListOnOpen}
             requestedFile={requestedCodeFile?.artifactId === activeArtifact.id ? { path: requestedCodeFile.path, seq: requestedCodeFile.seq } : null}
+            onToolbarHostChange={isGameStudio ? undefined : setMotionToolbarHost}
             onSnapshotChange={setMotionSnapshot}
-            onAttachAnnotation={onAttachBrowserAnnotation}
+            onAttachAnnotation={onAttachBrowserAnnotation
+              ? (attachment, sendImmediately) => onAttachBrowserAnnotation(attachment, sendImmediately, chatId)
+              : undefined}
             onNotify={onNotify}
           />
-        ) : activeArtifact.kind === 'motion-export' && activeArtifact.downloadUrl ? (
+        ) : activeArtifact.kind === 'motion-export' && motionExportPlayUrl ? (
           <div className="om-sa-media-stage" data-kind="video">
-            <ManagedMediaElement kind="video" src={activeArtifact.downloadUrl} />
+            <ManagedMediaElement kind="video" src={motionExportPlayUrl} />
           </div>
-        ) : activeArtifact.kind === 'asset-3d' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
+        ) : activeArtifact.kind === 'asset-3d' && resolvedMediaUrl ? (
           <ModelAssetPreview
-            src={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)}
+            src={resolvedMediaUrl}
             title={activeArtifact.title}
             animation={activeArtifact.animation}
             active={active}
           />
-        ) : activeArtifact.kind === 'asset-image' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
-          <ImageArtifactView
-            url={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)}
-            title={activeArtifact.title}
-          />
-        ) : activeArtifact.kind === 'asset-video' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
+        ) : activeArtifact.kind === 'asset-image' && resolvedMediaUrl ? (
+          <ImageArtifactView url={resolvedMediaUrl} title={activeArtifact.title} />
+        ) : activeArtifact.kind === 'asset-video' && resolvedMediaUrl ? (
           <div className="om-sa-media-stage" data-kind="video">
-            <ManagedMediaElement kind="video" src={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)} />
+            <ManagedMediaElement kind="video" src={resolvedMediaUrl} />
           </div>
-        ) : activeArtifact.kind === 'asset-audio' && (activeArtifact.url || (activeArtifact.assetId && activeArtifact.versionId)) ? (
+        ) : activeArtifact.kind === 'asset-audio' && resolvedMediaUrl ? (
           <div className="om-sa-media-stage" data-kind="audio">
             <span className="om-creation-icon" data-tone="audio">
               <RemixIcon name="music-2-line" size={26} />
             </span>
             <strong>{activeArtifact.title}</strong>
-            <ManagedMediaElement kind="audio" src={activeArtifact.url || assetMediaUrl(activeArtifact.assetId!, activeArtifact.versionId!)} />
+            <ManagedMediaElement kind="audio" src={resolvedMediaUrl} />
           </div>
         ) : activeArtifact.kind === 'brand-kit' ? (
           <BrandKitArtifactView artifact={activeArtifact} reloadKey={reloadKey} />

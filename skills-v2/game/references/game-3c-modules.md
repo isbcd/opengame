@@ -17,7 +17,7 @@ Apply **only the section** matching your game's control and camera profile. Tran
 - **Readability & occlusion clarity:** Interactive cards/tiles clearly pop above the table surface. Partially covered board tiles remain scannable (clear staggered peek + muted dimming rather than opaque black squares), while genuinely buried stacks stay hidden until revealed.
 - **Focused gaze-zone readouts:** Anchor primary constraints (energy/cost, tray capacity, enemy intent with icon + bold value + timing) in one scannable slot that updates synchronously on input.
 - **Responsive input & layout:** Touch targets ≥ 48–56 px with clean spacing; drag actions preview snap slots; zero double-submits or silent > 500 ms input locks; no clipped numbers or overflow at `390×844` under peak HUD density.
-- **Verify:** Pass `movementThreshold: 0` in headless browser playtest, capture active peak-density `390×844` screenshots, and run solvability/balance sweeps in `simulate` or local Node (consult official solver math on demand if constructive solvable dealing is non-trivial).
+- **Verify:** Run sandbox headless Chromium verification capturing active peak-density `390×844` screenshots (within the 3 diagnostic JPEG cap), assert tap/drag state transitions inside `window.__omGame.runSelfTests()` (submitted to `validate` via `params.selfTestReport`) rather than avatar movement, and run solvability/balance sweeps in sandbox Node (consult official solver math on demand if constructive solvable dealing is non-trivial).
 
 ---
 
@@ -26,7 +26,7 @@ Apply **only the section** matching your game's control and camera profile. Tran
 - **Forgiving physics & fixed-step stability:** Player hurtbox slightly smaller than visual sprite; platformers include coyote time (~80–120 ms) and jump buffering (~100 ms); fixed-step simulation prevents framerate-dependent speed or wall tunneling; boundaries slide cleanly instead of snagging.
 - **Visual separation & telegraphs:** Foreground actors separate unmistakably from muted backgrounds via silhouettes and role contrast; hazards telegraph before impact.
 - **Input hygiene:** Clear opposing directional keys, reset held state on blur/visibility change (never dropping `Shift` dash modifiers), and avoid stuck states across keyboard/touch transitions.
-- **Verify:** Exercise movement and hazard/boundary interactions in headless browser playtest (`scriptedMovement` + `runSelfTests()`), and inspect desktop + `390×844` framing.
+- **Verify:** Exercise real movement and hazard/boundary interactions in sandbox headless Chromium (verifying `window.__omGame.runSelfTests()` and submitting results to `validate` via `params.selfTestReport`), and inspect desktop + `390×844` framing.
 
 ---
 
@@ -48,5 +48,5 @@ Design 3D controls, space, and visuals from **player intuition first** so every 
   - **Same-frame visual consistency:** When upgrading a focal hero or hero vehicle to high fidelity, check neighboring primary-sightline assets (other vehicles, water craft, infrastructure, landmarks) so crude placeholder blocks do not break immersion right next to the hero.
 - **Verify:**
   - Encode the game's 3–5 highest-risk 3D invariants (boundary/actor/prop collisions, finite entity states, space/camera clearances, core combat/interaction transitions, loading-overlay unmount) in **`window.__omGame.runSelfTests()`**.
-  - Run consolidated headless browser playtest scripts exercising real hazards (wall graze, aim/fire, vehicle/interior entry) with `{ type: "screenshot", label }` at key moments and inspect for camera clipping, floating geometry, texture stretching, and HUD clearance.
+  - Run a consolidated sandbox headless Chromium pass exercising real hazards (wall graze, aim/fire, vehicle/interior entry), submit `window.__omGame.runSelfTests()` to `validate` via `params.selfTestReport`, and inspect up to 3 diagnostic JPEGs (`<= 800 px` wide) at key moments for camera clipping, floating geometry, texture stretching, and HUD clearance.
   - **Lookup trigger:** Consult solver/physics references on demand only for non-trivial 3D capsule slide, arcade drift state machines, FPS recoil/aim math, or custom Three.js shaders.

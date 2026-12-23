@@ -3,12 +3,16 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import type { AuthEnv } from '../../auth/index.ts';
 import {
   extractGamePreviewToken,
+  GAME_PREVIEW_TOKEN_HEADER,
   type GamePreviewTokenPayload,
 } from '../../auth/game-preview-token.ts';
 import type { AuthContext } from '../../contracts/auth.ts';
 import { CloudError, isCloudError } from '../../contracts/errors.ts';
 import type { GamePlayKind } from '../../services/game-ports.ts';
-import type { GamePlayService } from '../../services/game-play-service.ts';
+import {
+  buildStartupFailureResponse,
+  type GamePlayService,
+} from '../../services/game-play-service.ts';
 import { isGamePublicationId } from '../../../shared/prism-game-templates.ts';
 import { loadShelfSdk } from '../../../gateway/cloud/shelf/client.ts';
 
@@ -259,56 +263,134 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
   const handleServePlay = async (c: Context<AuthEnv>, next: Next) => {
     const id = c.req.param('id') ?? '';
     const isolatedPreview = Boolean(deps.isIsolatedPreviewRequest?.(c.req.raw));
+    const { base, relativePath: playPath } = extractPlayPath(c.req.url);
+    const reqUrl = new URL(c.req.url);
+    const segments = playPath.split('/');
+    const versioned = segments[0] === '.publication';
+    const revisionVersioned = segments[0] === '.revision';
+    const relativePath = versioned || revisionVersioned ? segments.slice(2).join('/') || 'index.html' : playPath;
+    const isStudioEntry = relativePath === 'index.html' && reqUrl.searchParams.get('gameStartup') === '1';
+    const respondStudioStartupFailure = (status: number) => {
+      const served = buildStartupFailureResponse(deps.play.getAppOrigin(), status);
+      return new Response(new Uint8Array(served.body), {
+        status: served.status,
+        headers: served.headers,
+      });
+    };
+
+    const selected = reqUrl.searchParams.get('templatePublicationId');
+    const pin = versioned ? segments[1] : selected;
+    const hasCanonicalPublicTemplatePin = versioned && isGamePublicationId(pin);
+
+    const hasHeaderPreviewToken = Boolean(c.req.header(GAME_PREVIEW_TOKEN_HEADER)?.trim());
     const rawToken = extractGamePreviewToken(c.req.raw);
     let verifiedToken: GamePreviewTokenPayload | null = null;
 
     if (rawToken) {
       verifiedToken = deps.play.verifyPreviewToken(rawToken, id);
       if (!verifiedToken) {
+        if (isStudioEntry) return respondStudioStartupFailure(401);
         throw new CloudError('UNAUTHORIZED', 'Invalid or expired game preview token', {
           status: 401,
           applied: false,
         });
       }
-    } else if (isolatedPreview) {
+    } else if (isolatedPreview && !hasCanonicalPublicTemplatePin) {
+      if (isStudioEntry) return respondStudioStartupFailure(401);
       throw new CloudError(
         'UNAUTHORIZED',
         'Valid game preview token is required on the isolated preview origin',
         { status: 401, applied: false },
       );
     }
+    const previewTokenInUrl = Boolean(verifiedToken) && !hasHeaderPreviewToken;
 
-    const { base, relativePath: playPath } = extractPlayPath(c.req.url);
-    const reqUrl = new URL(c.req.url);
-    const segments = playPath.split('/');
-    const versioned = segments[0] === '.publication';
-    const selected = reqUrl.searchParams.get('templatePublicationId');
-    const pin = versioned ? segments[1] : selected;
     if ((versioned || selected !== null) && (!isGamePublicationId(pin) || (selected !== null && pin !== selected))) {
+      if (isStudioEntry) return respondStudioStartupFailure(400);
       throw new CloudError('INVALID_ARGUMENT', 'Invalid templatePublicationId', { status: 400, applied: false });
     }
     if (pin && verifiedToken && verifiedToken.kind !== 'template') {
+      if (isStudioEntry) return respondStudioStartupFailure(403);
       throw new CloudError('FORBIDDEN', 'Preview token does not match the template publication', { status: 403, applied: false });
     }
-    const relativePath = versioned ? segments.slice(2).join('/') || 'index.html' : playPath;
 
-    if (pin && !versioned && relativePath === 'index.html') {
-      // Keep the frame on its original host. Relative requests inherit both the pin and any preview token.
-      await deps.play.resolvePublishedTemplate(id, pin);
-      const credential = rawToken ? `~t/${encodeURIComponent(rawToken)}/` : '';
-      reqUrl.pathname = `${base}/${credential}.publication/${pin}/index.html`;
-      reqUrl.searchParams.delete('templatePublicationId');
-      reqUrl.searchParams.delete('gpt');
-      c.header('Cache-Control', 'no-store');
-      if (!isolatedPreview) c.header('Access-Control-Allow-Origin', '*');
-      c.header('Referrer-Policy', 'no-referrer');
-      return c.redirect(reqUrl.pathname + reqUrl.search, 302);
+    const isSafeRevisionSegment = (value: string | undefined | null): value is string =>
+      Boolean(value && value.length <= 128 && /^[A-Za-z0-9._:@-]+$/.test(value) && value !== '.' && value !== '..');
+
+    let pathRevision: string | undefined;
+    if (revisionVersioned) {
+      let decoded: string;
+      try {
+        decoded = decodeURIComponent(segments[1] ?? '');
+      } catch {
+        throw new CloudError('INVALID_ARGUMENT', 'Invalid game file revision', { status: 400, applied: false });
+      }
+      if (!isSafeRevisionSegment(decoded)) {
+        throw new CloudError('INVALID_ARGUMENT', 'Invalid game file revision', { status: 400, applied: false });
+      }
+      const queryRev = reqUrl.searchParams.get('revision') ?? reqUrl.searchParams.get('rev');
+      if (queryRev !== null && queryRev !== decoded) {
+        throw new CloudError('INVALID_ARGUMENT', 'Conflicting revision query parameter', { status: 400, applied: false });
+      }
+      if (verifiedToken && verifiedToken.rev !== decoded) {
+        if (isStudioEntry) return respondStudioStartupFailure(400);
+        throw new CloudError('INVALID_ARGUMENT', 'Conflicting revision in preview token and path', {
+          status: 400,
+          applied: false,
+        });
+      }
+      pathRevision = decoded;
     }
 
+    const explicitRevisionQuery = reqUrl.searchParams.get('revision');
+
     try {
+      if (pin && !versioned && relativePath === 'index.html') {
+        // Keep the frame on its original host and drop per-user preview tokens on the canonical
+        // public publication URL so relative static assets share one CDN cache key across visitors.
+        await deps.play.resolvePublishedTemplate(id, pin);
+        reqUrl.pathname = `${base}/.publication/${pin}/index.html`;
+        reqUrl.searchParams.delete('templatePublicationId');
+        reqUrl.searchParams.delete('gpt');
+        reqUrl.searchParams.delete('rev');
+        c.header('Cache-Control', 'no-store');
+        if (!isolatedPreview) c.header('Access-Control-Allow-Origin', '*');
+        c.header('Referrer-Policy', 'no-referrer');
+        return c.redirect(reqUrl.pathname + reqUrl.search, 302);
+      }
+
+      if (explicitRevisionQuery !== null && !pin && !revisionVersioned && !verifiedToken && relativePath === 'index.html') {
+        if (!isSafeRevisionSegment(explicitRevisionQuery)) {
+          if (isStudioEntry) return respondStudioStartupFailure(400);
+          throw new CloudError('INVALID_ARGUMENT', 'Invalid game file revision', { status: 400, applied: false });
+        }
+        // Authorize and resolve entry before redirecting so revoked shares (410),
+        // unauthorized drafts (401/403), missing games (404), and share redirects
+        // are handled authoritatively instead of leaking a blind 302.
+        const resolvedKind = await deps.play.resolveAuthorizedPlayKind({
+          gameId: id,
+          auth: isolatedPreview ? null : getOptionalAuth(c),
+          revision: explicitRevisionQuery,
+          previewToken: verifiedToken,
+        });
+        if (resolvedKind !== 'share') {
+          // Pin untokenized ?revision=<rev> entry loads into a /.revision/<rev>/ path prefix so
+          // relative subresources inherit the same revision and cannot tear across concurrent writes.
+          reqUrl.pathname = `${base}/.revision/${encodeURIComponent(explicitRevisionQuery)}/index.html`;
+          reqUrl.searchParams.delete('revision');
+          reqUrl.searchParams.delete('rev');
+          c.header('Cache-Control', 'no-store');
+          if (!isolatedPreview) c.header('Access-Control-Allow-Origin', '*');
+          c.header('Referrer-Policy', 'no-referrer');
+          return c.redirect(reqUrl.pathname + reqUrl.search, 302);
+        }
+      }
+
       const served = await deps.play.servePlayFile({
         gameId: id,
         templatePublicationId: pin ?? undefined,
+        pathRevisionPinned: Boolean(pathRevision),
+        previewTokenInUrl,
         relativePath,
         isolatedPreview,
         auth: isolatedPreview ? null : getOptionalAuth(c),
@@ -316,7 +398,7 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
         ifNoneMatch: c.req.header('if-none-match') ?? null,
         rangeHeader: c.req.header('range') ?? null,
         query: {
-          rev: reqUrl.searchParams.get('revision') || reqUrl.searchParams.get('rev') || undefined,
+          rev: pathRevision || reqUrl.searchParams.get('revision') || reqUrl.searchParams.get('rev') || undefined,
           gameStartup: reqUrl.searchParams.get('gameStartup') === '1',
           omBridge: reqUrl.searchParams.get('omBridge'),
           audioBridge: reqUrl.searchParams.get('audioBridge') === '1',
@@ -332,9 +414,13 @@ export function createGamePlayRoutes(deps: GamePlayRoutesDeps): Hono<AuthEnv> {
       });
     } catch (error) {
       const mapped = shelfErrorToCloudError(error) ?? error;
-      if (!pin && !verifiedToken && !reqUrl.searchParams.has('revision') && !reqUrl.searchParams.has('rev') && shouldFallthrough(mapped, isolatedPreview)) {
+      if (!pin && !pathRevision && !verifiedToken && !reqUrl.searchParams.has('revision') && !reqUrl.searchParams.has('rev') && shouldFallthrough(mapped, isolatedPreview)) {
         await next();
         return;
+      }
+      if (isStudioEntry) {
+        const status = isCloudError(mapped) ? mapped.status : 503;
+        return respondStudioStartupFailure(status);
       }
       throw mapped;
     }

@@ -6,7 +6,7 @@ import puppeteer from 'puppeteer-core';
 
 const buildDir = new URL('../studio/build/', import.meta.url);
 
-test('the built startup shell is themed and centered before the Studio JavaScript loads', { timeout: 60_000 }, async () => {
+test('the built startup shell shows only the centered brand mark before Studio loads', { timeout: 60_000 }, async () => {
   const html = await readFile(new URL('index.html', buildDir), 'utf8');
   const browser = await puppeteer.launch({
     executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
@@ -22,7 +22,7 @@ test('the built startup shell is themed and centered before the Studio JavaScrip
         await page.evaluateOnNewDocument(preference => {
           localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme: preference }));
         }, theme);
-        // Exercise only the compiled HTML and its initial stylesheet(s), without
+        // Exercise only the compiled HTML alone, without
         // any main JS/CSS chunks, remote hosts, account or project requests.
         await page.setRequestInterception(true);
         let requestError: unknown;
@@ -32,10 +32,6 @@ test('the built startup shell is themed and centered before the Studio JavaScrip
           if (url.pathname === '/') {
             return void await request.respond({ status: 200, contentType: 'text/html', body: html });
           }
-          if (request.resourceType() === 'stylesheet' && /^\/editor-assets\/[\w.-]+\.css$/.test(url.pathname)) {
-            const stylesheet = await readFile(new URL('.' + url.pathname, buildDir));
-            return void await request.respond({ status: 200, contentType: 'text/css', body: stylesheet });
-          }
           // Simulate a main chunk that has not yet arrived; the HTML boot mark
           // and its own CSS must not depend on the main entrypoint.
           await request.abort();
@@ -44,19 +40,23 @@ test('the built startup shell is themed and centered before the Studio JavaScrip
           if (!request.isInterceptResolutionHandled()) await request.abort().catch(() => undefined);
         }));
         await page.goto('http://studio.test/', { waitUntil: 'domcontentloaded' });
-        assert.equal(requestError, undefined, 'startup stylesheet requests should succeed');
+        assert.equal(requestError, undefined, 'startup HTML requests should succeed');
         const state = await page.$eval('#root > .motion-loading', element => {
           const style = getComputedStyle(element);
           const box = element.getBoundingClientRect();
-          const label = element.querySelector('.motion-loading-label')!.getBoundingClientRect();
-          const mark = element.querySelector('.motion-loading-mark')!.getBoundingClientRect();
+          const mark = element.querySelector<HTMLElement>('.motion-loading-mark')!;
+          const rect = mark.getBoundingClientRect();
           return {
             theme: document.documentElement.dataset.theme,
             bgToken: style.getPropertyValue('--motion-bg').trim(),
             background: style.backgroundColor,
             height: box.height,
-            labelCenter: label.top + label.height / 2,
-            markHeight: mark.height,
+            text: element.innerText.trim(),
+            role: mark.getAttribute('role'),
+            name: mark.getAttribute('aria-label'),
+            centered: Math.abs(rect.left + rect.width / 2 - innerWidth / 2) < 1 &&
+              Math.abs(rect.top + rect.height / 2 - innerHeight / 2) < 1,
+            markHeight: rect.height,
           };
         });
         assert.equal(state.theme, theme === 'light' ? 'paper' : undefined);
@@ -64,7 +64,10 @@ test('the built startup shell is themed and centered before the Studio JavaScrip
         assert.notEqual(state.background, 'rgba(0, 0, 0, 0)', theme);
         backgrounds.push(state.background);
         assert.ok(state.height > 780, `${theme}: startup shell must fill the viewport`);
-        assert.ok(Math.abs(state.labelCenter - 400) < 80, `${theme}: loading label must be centered`);
+        assert.equal(state.text, '', `${theme}: startup must not show a caption`);
+        assert.equal(state.role, 'progressbar');
+        assert.equal(state.name, 'OpenDesign');
+        assert.ok(state.centered, `${theme}: the brand mark must be centered in the viewport`);
         assert.ok(state.markHeight > 0, `${theme}: loading brand mark must be visible`);
       } finally {
         await page.close();

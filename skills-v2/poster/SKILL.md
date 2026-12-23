@@ -23,6 +23,7 @@ Produce striking, legible single-frame promotional visuals—either as standalon
 1. **Ground visual truth (especially from a referenced Game / Brand / Product):**
    - When creating promotional art for an existing game or product, read its summary (highlights, verified screenshots, palette) first; inspect read-only source files if the summary is missing or stale. Never mutate the source project.
    - Lock exact brand name spelling (CJK/Latin), hero hex palette, visual motif, and requested aspect ratio (`1:1`, `3:4`, `9:16`, `16:9`) before generating.
+   - **High-leverage clarification slots (slot dictionary only — trigger rules live in L1):** Only when L1 triggers a clarifying turn, ask at most 2 missing dimensions from: focal subject & mood, and format/aspect ratio (never re-ask details already stated or in composer options).
 2. **Compose with focal discipline:**
    - Commit to **one hero focal subject + one crisp headline** (+ at most one concise subtitle). Keep edges and store badge safe zones clear of critical text or faces.
    - Keep text rendered inside generated images concise (brand/game title only) and inspect every glyph visually—never ship corrupted or clipped CJK/Latin characters.
@@ -34,6 +35,7 @@ Produce striking, legible single-frame promotional visuals—either as standalon
 ## 3. Conditional style catalog lookup
 
 - When the user requests a specific platform card layout or named visual style (e.g., Xiaohongshu cover card, Twitter/X card, Swiss poster, editorial ad creative, retro-print visual), query the read-only **design style catalog** by keyword first and load **only the single best-matching style recipe**.
+- For editable HTML/SVG posters using a catalog design system, pass its ID on creation or install `design-system:<id>` server-side directly onto an existing poster project so `DESIGN.md`, `tokens.css`, and the stylesheet link are written in place without copy-pasting raw CSS.
 
 ## 4. Hard pre-read triggers for Tier-3 references (20% specialized branches)
 

@@ -1,4 +1,4 @@
-import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
+import { stampHfIdsInPlace } from './hf-ids.ts';
 import { isBeatMedia } from '../../shared/asset-names.ts';
 import { createTextPatch } from '../../shared/create-text-patch.ts';
 import { applyProjectEdit, type EditRequest } from './commands.ts';

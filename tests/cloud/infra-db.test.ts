@@ -116,6 +116,18 @@ function baseDevEnv(overrides: Record<string, string | undefined> = {}): NodeJS.
 }
 
 describe('P1 Infra Config Validation & Safety Latch', () => {
+  it('preserves the default Prism readiness wait for blank values and accepts explicit zero', () => {
+    const timeout = (value: string) =>
+      parseConfig(baseDevEnv({ PRISM_CATALOG_READINESS_TIMEOUT_MS: value })).PRISM_CATALOG_READINESS_TIMEOUT_MS;
+    assert.equal(timeout(''), undefined);
+    assert.equal(timeout('  \t '), undefined);
+    assert.equal(timeout('0'), 0);
+    assert.equal(timeout('15000'), 15_000);
+    assert.equal(timeout('30000'), 30_000);
+    assert.throws(() => timeout('-1'), /INVALID_CONFIG/);
+    assert.throws(() => timeout('30001'), /INVALID_CONFIG/);
+  });
+
   it('uses the hosted OpenGame Prism environment for Motion when no separate catalog was selected', () => {
     const game = { APP_PRODUCT: 'opengame', APP_PRISM_ENV: 'dev' };
     const motion = (settings: Record<string, string>) => {
@@ -274,7 +286,7 @@ describe('S3 Tenant-Scoped Keyspace, Dual Clients & CORS Spec', () => {
       'If-None-Match',
       'If-Match',
       'Content-Type',
-      'Content-Length',
+      'Content-Length', 'x-game-export-proof',
     ]);
     assert.deepEqual([...S3_CANONICAL_CORS_SPEC.ExposeHeaders], [
       'Content-Range',
@@ -741,6 +753,17 @@ describe('Auth Scopes, Errors, Logger Redaction, Shutdown & Extracted Helpers', 
     assert.deepEqual(parsed.nested, { authorization: '[REDACTED]', safe: 'ok' });
     assert.equal(redactString('redis://:mysecret@redis:6379'), 'redis://:[REDACTED]@redis:6379');
     assert.deepEqual(redactValue({ token: 'x' }), { token: '[REDACTED]' });
+    // One-time AMR handoff tickets never reach logs, even inside a URL or error message.
+    assert.equal(
+      redactString('redirect to https://amr-api.open-design.ai/api/auth/one-tap/handoff?ticket=oth_AbCdEfGhIjKlMnOpQrStUvWx&x=1'),
+      'redirect to https://amr-api.open-design.ai/api/auth/one-tap/handoff?ticket=[REDACTED]&x=1',
+    );
+    assert.equal(redactString('ticket oth_AbCdEfGhIjKlMnOpQrStUvWx expired'), 'ticket [REDACTED] expired');
+    assert.equal(redactString('/auth/amr-session/complete?result=skipped'), '/auth/amr-session/complete?result=skipped');
+    const ticketLines: string[] = [];
+    createLogger({ sink: (_level, line) => ticketLines.push(line) })
+      .warn('handoff failed', { handoffUrl: 'https://amr.example/handoff?ticket=oth_AbCdEfGhIjKlMnOpQrStUvWx' });
+    assert.doesNotMatch(ticketLines.join(''), /oth_AbCd/);
   });
 
   it('executes ShutdownCoordinator hooks in LIFO order once', async () => {

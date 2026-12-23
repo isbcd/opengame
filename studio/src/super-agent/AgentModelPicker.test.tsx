@@ -1,7 +1,12 @@
 // @vitest-environment happy-dom
+import * as campaign from '../motion/campaignAttribution';
+import * as tracking from '../motion/trackingV2';
+import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { AgentModelPicker } from './AgentModelPicker';
 import { I18nProvider } from '../i18n/I18n';
 import type { LocalAgent } from '../../../shared/local-agents';
@@ -18,6 +23,12 @@ const choices = [
 ];
 
 async function mount(props: {
+  compact?: boolean;
+  studioId?: 'super_agent' | 'game' | 'motion' | 'design';
+  onGuestPick?: (entryId: string) => void;
+  locked?: 'go' | 'plus' | 'pro';
+  noRunnableAgent?: boolean;
+  open?: boolean;
   offline?: boolean;
   mediaToolsExpected?: boolean;
   runtimesLoading?: boolean;
@@ -25,17 +36,25 @@ async function mount(props: {
   selection?: { runtimeId?: string; engine: string; model: string; reasoning: string };
   onChangeSelection?: (next: unknown) => void;
   models?: LocalAgent['models'];
-}) {
+}, reuse = false) {
   const available = props.models ? [{ ...choices[0], agent: { ...choices[0].agent, models: props.models } }] : choices;
-  const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
+  const pilot = { ...available[0].agent, previewModels: props.locked
+    ? [{ provider: 'p', id: 'b', label: 'Beta', minPlan: props.locked }] : [] };
+  if (!reuse) { const host = document.createElement('div'); document.body.append(host); root = createRoot(host); }
   await act(async () => root.render(
     <I18nProvider initialLocale="en">
       <AgentModelPicker
-        open
+        open={props.open ?? true}
         onOpenChange={() => {}}
         selection={(props.selection ?? { engine: 'pi', model: 'default', reasoning: 'default' }) as never}
-        activeAgent={props.selection ? undefined : available[0].agent}
-        activeRuntime={undefined}
+        activeAgent={props.selection ? undefined : pilot}
+        studioId={props.studioId}
+        onGuestPick={props.onGuestPick}
+        activeRuntime={props.locked ? {
+          id: 'service:pilot', kind: 'remote-service', name: 'Cloud', status: 'online', agents: [pilot], runnableAgentIds: [],
+        } : undefined}
+        compact={props.compact}
+        noRunnableAgent={props.noRunnableAgent}
         runtimeOnline={!props.offline}
         runtimesLoading={props.runtimesLoading}
         onRefreshRuntimes={props.onRefreshRuntimes}
@@ -50,6 +69,19 @@ async function mount(props: {
     </I18nProvider>,
   ));
 }
+
+it('reflects Agent availability in the compact trigger and keeps the connection action visible', async () => {
+  await mount({ compact: true, open: false });
+  const trigger = document.querySelector<HTMLButtonElement>('.om-sa-model-trigger')!;
+  expect(trigger.querySelector('.om-sa-status-dot[data-ready]')).toBeTruthy();
+  expect(trigger.getAttribute('aria-label')).toContain('Pi');
+  await mount({ compact: true, open: false, offline: true }, true);
+  expect(trigger.querySelector('.om-sa-status-dot[data-ready]')).toBeNull();
+  expect(trigger.getAttribute('aria-label')).toContain('Unavailable');
+  await mount({ compact: true, open: false, noRunnableAgent: true }, true);
+  expect(trigger.hasAttribute('data-compact')).toBe(false);
+  expect(trigger.textContent).toBe('Connect Agent');
+});
 
 it('names the engine the switch button actually offers for Agents without media tools', async () => {
   const onChangeSelection = vi.fn();
@@ -102,6 +134,33 @@ it('shows a loading state in cloud mode instead of unavailable or antigravity wh
   expect(document.querySelector('.om-sa-model-loading')).toBeTruthy();
 });
 
+it('uses model artwork in the composer and the cloud list regardless of the routing provider', async () => {
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  const families = [
+    ['anthropic/claude-sonnet-5', 'claude'],
+    ['zhipu/glm-5.4', 'glm'],
+    ['openai/hy4', 'hunyuan'],
+    ['openai/mimo-v2.6-pro', 'mimo'],
+    ['openai/muse-spark-1.2', 'muse'],
+    ['openai/step-5', 'stepfun'],
+    ['openai/gpt-5.3-codex', 'codex'],
+    ['deepseek/deepseek-v4.1-flash-1214', 'deepseek'],
+  ];
+  await mount({
+    compact: true,
+    mediaToolsExpected: false,
+    selection: { engine: 'pi', model: families[0][0], reasoning: 'default' },
+    models: families.map(([id]) => ({ id, label: id, source: 'alias' })),
+  });
+  expect(document.querySelector('.om-sa-model-trigger .om-provider-avatar')?.getAttribute('data-provider')).toBe('claude');
+  const rows = [...document.querySelectorAll('.om-sa-model-list [role=option]')];
+  for (const [id, brand] of families) {
+    const row = rows.find(option => option.textContent === id);
+    expect(row?.querySelector('.om-provider-avatar')?.getAttribute('data-provider')).toBe(brand);
+  }
+});
+
 it('pins bookmarked cloud models once, searches the full list, and removes empty group labels', async () => {
   vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
   setCachedCloudDisklessMode(true);
@@ -132,4 +191,76 @@ it('pins bookmarked cloud models once, searches the full list, and removes empty
   } finally {
     localStorage.removeItem('om.superAgent.favoriteModels.v1');
   }
+});
+
+it('renders the model picker popover with the opaque floating-surface override class (OPEND-6659)', async () => {
+  await mount({ mediaToolsExpected: false, models: [{ id: 'alpha', label: 'Alpha', source: 'alias' }] });
+  const popup = document.querySelector<HTMLElement>('.om-sa-model-popover');
+  expect(popup).toBeTruthy();
+  expect(popup?.classList.contains('hf-od-floating-surface')).toBe(true);
+  const superAgentCss = readFileSync(path.resolve(__dirname, 'superAgent.css'), 'utf8');
+  expect(superAgentCss).toMatch(
+    /:root\[data-motion-ui\]\s+\.hf-od-floating-surface\.om-sa-model-popover[\s\S]*?background:\s*var\(--motion-floating-surface\)[\s\S]*?backdrop-filter:\s*none/,
+  );
+});
+
+it('shows the Year-End upgrade bar during the campaign and hides it for Ultra subscribers', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00+08:00'));
+  try {
+    setCachedCloudDisklessMode(true);
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'free' })));
+    await mount({});
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const bar = document.querySelector<HTMLAnchorElement>('.om-sa-model-yearend-bar');
+    expect(bar).not.toBeNull();
+    expect(bar?.getAttribute('target')).toBe('_blank');
+    expect(bar?.getAttribute('rel')).toBe('noopener noreferrer');
+
+    act(() => root.unmount());
+    document.body.innerHTML = '';
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan: 'ultra' })));
+    await mount({});
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(document.querySelector('.om-sa-model-yearend-bar')).toBeNull();
+  } finally {
+    setCachedCloudDisklessMode(false);
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it.each(['super_agent', 'game', 'motion', 'design'] as const)('routes locked rows in %s without changing selection', async studioId => {
+  const track = vi.spyOn(tracking, 'trackV2ElementClicked').mockImplementation(() => undefined);
+  const promo = vi.spyOn(campaign, 'useBlackFridayActive');
+  const onChangeSelection = vi.fn();
+  const alpha = { id: 'p/a', label: 'Alpha' };
+  const beta = { id: 'p/b', label: 'Beta' };
+  for (const active of [false, true]) {
+    promo.mockReturnValue(active);
+    for (const tier of ['guest', 'free', 'go', 'plus'] as const) {
+      closeMonetizationGate();
+      const onGuestPick = tier === 'guest' ? vi.fn() : undefined;
+      const locked = tier === 'plus' ? 'pro' : tier === 'go' ? 'plus' : 'go';
+      await mount({ studioId, onChangeSelection, onGuestPick, locked, models: onGuestPick ? [beta, alpha] : [alpha] }, Boolean(document.querySelector('.om-sa-model-trigger')));
+      const rows = document.querySelectorAll<HTMLButtonElement>('.om-sa-model-row [role="option"]');
+      expect(rows).toHaveLength(2);
+      expect(rows[0].textContent).toContain('Alpha');
+      expect(rows[1].textContent?.toLowerCase()).toContain(locked);
+      expect(document.querySelector('.om-sa-model-yearend-bar')?.textContent?.includes('Year-End')).toBe(active);
+      await act(async () => rows[1].click());
+      expect(track).toHaveBeenCalledWith(expect.objectContaining({
+        area: 'entitlement_gate', hook_id: 'model_switcher_gate', element: onGuestPick ? 'sign_in' : 'upgrade',
+      }), { studio: studioId });
+      if (onGuestPick) {
+        await act(async () => rows[0].click());
+        expect(onGuestPick).toHaveBeenCalledTimes(2);
+        expect(getMonetizationGateSnapshot()).toBeNull();
+      } else {
+        expect(getMonetizationGateSnapshot()).toMatchObject({ requiredPlan: locked, studioId, hookId: 'model_picker_upgrade' });
+      }
+      expect(onChangeSelection).not.toHaveBeenCalled();
+    }
+  }
+  closeMonetizationGate();
 });

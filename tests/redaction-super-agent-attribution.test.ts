@@ -436,3 +436,47 @@ test('asset-chat word boundaries and superAgentError network-before-abort & mode
   assert.equal(superAgentError(new Error('Selected model gemini-99 is currently unavailable')), 'MODEL_ERROR');
   assert.equal(superAgentError(new Error('thread thr-1 not found')), 'RUNTIME_UNAVAILABLE');
 });
+
+test('superAgentError prioritizes upstream model/5xx/Pilot reasons over generic RUNTIME_UNAVAILABLE', () => {
+  // Upstream 502/503/504 and service unavailable messages classify as NETWORK_ERROR or MODEL_ERROR, never RUNTIME_UNAVAILABLE.
+  assert.equal(superAgentError(new Error('502 service temporarily unavailable')), 'NETWORK_ERROR');
+  assert.equal(superAgentError(new Error('Upstream service temporarily unavailable')), 'NETWORK_ERROR');
+  assert.equal(superAgentError(new Error('503 service unavailable')), 'NETWORK_ERROR');
+  assert.deepEqual(superAgentErrorAttribution(new Error('502 service temporarily unavailable')), {
+    error_code: 'NETWORK_ERROR',
+    error_domain: 'external_upstream',
+    error_detail: 'upstream_server_error',
+  });
+
+  // Model service errors and unsupported model wording classify as MODEL_ERROR.
+  assert.equal(superAgentError(new Error('502 model_service_error: service temporarily unavailable')), 'MODEL_ERROR');
+  assert.equal(superAgentError(new Error('Upstream returned model_service_error')), 'MODEL_ERROR');
+  assert.equal(superAgentError(new Error('The model "gpt-5.6-luna" is not supported')), 'MODEL_ERROR');
+  assert.deepEqual(superAgentErrorAttribution(new Error('The selected model is not supported by the selected account')), {
+    error_code: 'MODEL_ERROR',
+    error_domain: 'user_env',
+    error_detail: 'model_account_unsupported',
+  });
+
+  // Structured Pilot failure codes preserve model/upstream attribution even when the user-facing text says "temporarily unavailable".
+  assert.equal(
+    superAgentError(Object.assign(new Error('The cloud Agent could not finish this message. Try again.'), { code: 'model_error' })),
+    'MODEL_ERROR',
+  );
+  assert.deepEqual(
+    superAgentErrorAttribution(Object.assign(new Error('The cloud Agent is temporarily unavailable. Try again in a moment.'), { code: 'upstream_unavailable' })),
+    { error_code: 'NETWORK_ERROR', error_domain: 'external_upstream', error_detail: 'upstream_server_error' },
+  );
+  assert.deepEqual(
+    superAgentErrorAttribution(Object.assign(new Error('The cloud Agent is temporarily unavailable. Try again in a moment.'), { code: 'stream_error' })),
+    { error_code: 'NETWORK_ERROR', error_domain: 'external_upstream', error_detail: 'model_stream_closed' },
+  );
+
+  // Genuine runtime/sandbox/bridge unavailability continues to map to RUNTIME_UNAVAILABLE.
+  assert.equal(superAgentError(Object.assign(new Error('spawn codex ENOENT'), { code: 'ENOENT' })), 'RUNTIME_UNAVAILABLE');
+  assert.equal(superAgentError(new Error('bwrap: setting up uid map failed')), 'RUNTIME_UNAVAILABLE');
+  assert.equal(superAgentError(new Error('Bridge machine is offline')), 'RUNTIME_UNAVAILABLE');
+  assert.equal(superAgentError(new Error('Codex CLI is not installed')), 'RUNTIME_UNAVAILABLE');
+  assert.equal(superAgentError(new Error('The cloud Agent is unavailable. Try again later.')), 'RUNTIME_UNAVAILABLE');
+  assert.equal(superAgentError(new Error('thread thr-1 not found')), 'RUNTIME_UNAVAILABLE');
+});

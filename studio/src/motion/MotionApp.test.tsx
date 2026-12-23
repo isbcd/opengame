@@ -8,13 +8,14 @@ import { resolveWorkspaceProject } from './resolveWorkspaceRoute';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { I18nProvider, translate } from '../i18n/I18n';
 import { trackMotion } from './tracking';
+import { hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts } from './authRecoveryStore';
 import { subscribeEntitlementModal } from './entitlementModalBus';
 import { preloadAllWorkspacePages } from '../router/lazyPages';
 
 vi.mock('./MotionProjectEditor', () => ({ preloadMotionProjectEditor: vi.fn() }));
 vi.mock('../App', () => ({ StudioApp: ({ resolvedProjectId }: { resolvedProjectId: string }) => <div data-viewer-project={resolvedProjectId} /> }));
 vi.mock('./ArtifactViewer', () => ({ ArtifactViewer: ({ artifact }: { artifact: { projectId: string } }) => <div data-viewer-project={artifact.projectId} /> }));
-vi.mock('./tracking', () => ({ trackMotion: vi.fn() }));
+vi.mock('./tracking', async importOriginal => ({ ...await importOriginal<typeof import('./tracking')>(), trackMotion: vi.fn() }));
 // Guest renders mount Google One Tap, which now requests its challenge at once; it is covered by googleOneTap.test.tsx.
 vi.mock('./googleOneTap', async importOriginal => ({ ...await importOriginal<typeof import('./googleOneTap')>(), MotionGoogleOneTap: () => null }));
 const id = '11111111-1111-1111-1111-111111111111';
@@ -47,11 +48,11 @@ it.each(['/templates', '/?templates=1&embed=1'])('lets a guest open and navigate
 });
 
 it.each([
-  ['/create/text-to-image', 'GPT Image', 'Quality'],
-  ['/create/text-to-video', 'Seedance', 'Resolution'],
-  ['/audio/music', 'Eleven Music', 'Duration'],
-  ['/audio/speech', 'Eleven v3', 'Voice'],
-])('shows a public model preview and sign-in action at %s', async (path, model, parameter) => {
+  ['/create/text-to-image', 'GPT Image', 'Parameter settings', 'design', 'design'],
+  ['/create/text-to-video', 'Seedance', 'Generation settings', null, 'motion'],
+  ['/audio/music', 'ElevenLabs Music V2', 'Duration', null, null],
+  ['/audio/speech', 'ElevenLabs V3', 'Voice', null, null],
+])('signs in directly from the public generation preview at %s', async (path, model, parameter, studio, workType) => {
   setCachedCloudDisklessMode(true);
   history.replaceState(null, '', path);
   const requests: string[] = [];
@@ -59,6 +60,7 @@ it.each([
     requests.push(`${init?.method ?? 'GET'} ${url}`);
     return Response.json({ error: 'Sign in required' }, { status: 401 });
   }));
+  const assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
   const modal = vi.fn();
   const unsubscribe = subscribeEntitlementModal(modal);
   const container = document.createElement('div'); document.body.append(container);
@@ -68,15 +70,66 @@ it.each([
     const cta = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
     expect(cta).toBeTruthy();
     expect(cta.disabled).toBe(false);
-    expect(container.textContent).toContain(model);
-    expect(
-      container.textContent?.includes(parameter)
-      || Boolean(container.querySelector(`[aria-label="${parameter}"]`)),
-    ).toBe(true);
+    if (path === '/create/text-to-image') {
+      const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="Generation model"]')!;
+      expect(trigger.textContent).toContain(model);
+      await act(async () => trigger.click());
+      const panel = document.querySelector(`[role="dialog"][aria-label="${parameter}"]`)!;
+      expect(panel.querySelector('[role="listbox"][aria-label="Image model"]')).not.toBeNull();
+      expect(panel.querySelector('[role="group"] button[aria-pressed]')).not.toBeNull();
+      await act(async () => trigger.click());
+    } else {
+      expect(container.textContent).toContain(model);
+      expect(
+        container.textContent?.includes(parameter)
+        || Boolean(container.querySelector(`[aria-label^="${parameter}"]`)),
+      ).toBe(true);
+    }
     expect(container.textContent).not.toContain('Retry loading models');
+    const prompt = 'A guest generation draft';
+    const textarea = container.querySelector('textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(textarea, prompt);
+      textarea.dispatchEvent(new Event('input', { bubbles: true }));
+    });
     await act(async () => cta.click());
-    expect(modal).toHaveBeenCalledOnce();
-    expect(modal).toHaveBeenCalledWith(expect.objectContaining({ mode: 'guest', hookId: 'studio_generate' }));
+
+    expect(assign).toHaveBeenCalledOnce();
+    const url = new URL(assign.mock.calls[0]![0], location.origin);
+    expect(url.pathname).toBe('/auth/login');
+    expect(url.searchParams.get('returnTo')).toBe(path);
+    expect(url.searchParams.get('hook_id')).toBe('onboarding_signin');
+    expect(url.searchParams.get('studio')).toBe(studio);
+    expect(url.searchParams.get('work_type')).toBe(workType);
+    expect(url.searchParams.get('entry_id')).toBeTruthy();
+    expect(modal).not.toHaveBeenCalled();
+    expect(document.querySelector('.om-epm-dialog')).toBeNull();
+    const drafts = readPersistedStudioDrafts();
+    const draftKey = Object.keys(drafts).find(key => drafts[key]?.prompt === prompt)!;
+    expect(draftKey).toBeTruthy();
+    expect(hasPendingGuestStudioAutoSubmit(draftKey)).toBe(true);
+
+    // Repeat click while web navigation is already in flight stays locked without emitting a second redirect.
+    expect(cta.disabled).toBe(true);
+    await act(async () => cta.click());
+    expect(assign).toHaveBeenCalledOnce();
+
+    // Returning via bfcache unlocks the button and disarms auto-submit while preserving the draft.
+    const pageShow = new Event('pageshow');
+    Object.defineProperty(pageShow, 'persisted', { value: true });
+    await act(async () => { window.dispatchEvent(pageShow); });
+    expect(cta.disabled).toBe(false);
+    expect(hasPendingGuestStudioAutoSubmit(draftKey)).toBe(false);
+    expect(readPersistedStudioDrafts()[draftKey]?.prompt).toBe(prompt);
+
+    assign.mockImplementationOnce(() => { throw new Error('Navigation rejected'); });
+    await act(async () => cta.click());
+    expect(assign).toHaveBeenCalledTimes(2);
+    expect(cta.disabled).toBe(false);
+    expect(hasPendingGuestStudioAutoSubmit(draftKey)).toBe(false);
+    expect(readPersistedStudioDrafts()[draftKey]?.prompt).toBe(prompt);
+    expect(document.querySelector('.hf-toast-viewport')?.textContent).toContain('Could not update account');
+    expect(modal).not.toHaveBeenCalled();
     if (path.startsWith('/audio/')) {
       expect(container.querySelector('.om-assets-guest-empty')).not.toBeNull();
       expect(container.querySelector('.om-sound-track-skeleton')).toBeNull();
@@ -85,6 +138,7 @@ it.each([
     }
     expect(requests.some(request => request.includes('POST') && request.includes('/generate'))).toBe(false);
   } finally {
+    assign.mockRestore();
     act(() => root.unmount()); setCachedCloudDisklessMode(null); unsubscribe(); container.remove(); sessionStorage.clear(); history.replaceState(null, '', '/');
   }
 });

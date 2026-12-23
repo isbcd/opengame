@@ -1,16 +1,24 @@
 import type {
   V2AttachmentKind,
+  V2BillingRoute,
   V2Caller,
   V2CanonicalToolName,
   V2ClientApp,
   V2CreateMode,
+  V2ExportFailureCode,
+  V2ExportFailureStage,
+  V2ExportFormat,
   V2FailureCategory,
   V2FeedbackAction,
   V2FeedbackRating,
   V2FeedbackReasonTag,
   V2FeedbackScene,
+  V2GenerationFailureCode,
+  V2GenerationFailureStage,
+  V2Modality,
   V2Outcome,
   V2Studio,
+  V2Surface,
   V2TurnFailureCode,
   V2TurnFailureStage,
   V2UsableVerification,
@@ -26,6 +34,8 @@ export interface CloudTrackingBridgeActor {
   readonly traceId?: string | null;
   readonly caller?: V2Caller;
   readonly clientApp?: V2ClientApp;
+  readonly chatId?: string;
+  readonly turnId?: string;
 }
 
 export interface CloudBridgeWorkCreatedEvent {
@@ -55,6 +65,8 @@ export interface CloudBridgeWorkUsableEvent {
 }
 
 export interface CloudBridgeTurnStartedEvent {
+  /** Internal runtime discriminator only, never a Tracking v2 event property. */
+  readonly isPilot?: boolean;
   readonly turnId: string;
   readonly chatId: string;
   readonly workId?: string;
@@ -66,7 +78,18 @@ export interface CloudBridgeTurnStartedEvent {
   readonly traceId: string;
 }
 
+export type PilotDeliveryKind = 'game' | 'motion' | 'prototype' | 'ppt' | 'design' | 'image' | 'audio' | 'video' | '3d';
+
 export interface CloudBridgeTurnFinishedEvent {
+  /** Internal ledger only. Never forward to Tracking v2 event properties or the cold archive. */
+  readonly isPilot?: boolean;
+  readonly declaredKinds?: readonly PilotDeliveryKind[];
+  readonly savedDelivery?: {
+    savedAt: Date;
+    kinds: readonly PilotDeliveryKind[];
+    /** Subset matched to the very same declared and successfully saved jobs. */
+    confirmedKinds?: readonly PilotDeliveryKind[];
+  };
   readonly turnId: string;
   readonly chatId: string;
   readonly workId?: string;
@@ -121,6 +144,52 @@ export interface CloudBridgeFeedbackEvent {
   readonly exportId?: string;
 }
 
+export interface CloudBridgeGenerationFinishedEvent {
+  readonly generationId: string;
+  readonly attemptNo: number;
+  readonly modality: V2Modality;
+  readonly modelId: string;
+  readonly modelProvider: string;
+  readonly capabilityId?: string;
+  readonly billingRoute: V2BillingRoute;
+  readonly caller: V2Caller;
+  readonly clientApp?: V2ClientApp;
+  readonly outcome: V2Outcome;
+  readonly failureStage?: V2GenerationFailureStage;
+  readonly failureCode?: V2GenerationFailureCode;
+  readonly failureCategory?: V2FailureCategory;
+  readonly upstreamErrorCode?: string;
+  readonly durationMs: number;
+  readonly queueMs?: number;
+  readonly workId?: string;
+  readonly workType: V2WorkType;
+  readonly studio: V2Studio;
+  readonly surface?: V2Surface;
+  readonly chatId?: string;
+  readonly turnId?: string;
+  readonly traceId?: string;
+  readonly occurredAt?: Date;
+}
+
+export interface CloudBridgeExportFinishedEvent {
+  readonly exportId: string;
+  readonly attemptNo: number;
+  readonly workId: string;
+  readonly workType: V2WorkType;
+  readonly studio: V2Studio;
+  readonly format: V2ExportFormat;
+  readonly hasManualEdit?: boolean;
+  readonly chatId?: string;
+  readonly caller: V2Caller;
+  readonly clientApp?: V2ClientApp;
+  readonly outcome: V2Outcome;
+  readonly failureStage?: V2ExportFailureStage;
+  readonly failureCode?: V2ExportFailureCode;
+  readonly failureCategory?: V2FailureCategory;
+  readonly durationMs: number;
+  readonly occurredAt?: Date;
+}
+
 export interface CloudTrackingBridgeHooks {
   onWorkCreated(actor: CloudTrackingBridgeActor, event: CloudBridgeWorkCreatedEvent): Promise<void> | void;
   onWorkUsableReached(actor: CloudTrackingBridgeActor, event: CloudBridgeWorkUsableEvent): Promise<void> | void;
@@ -130,4 +199,42 @@ export interface CloudTrackingBridgeHooks {
   ): Promise<{ isWorkUsableBeforeTurn: boolean }>;
   onTurnFinished(actor: CloudTrackingBridgeActor, event: CloudBridgeTurnFinishedEvent): Promise<void> | void;
   onFeedbackSubmitted(actor: CloudTrackingBridgeActor, event: CloudBridgeFeedbackEvent): Promise<void> | void;
+  onGenerationFinished?(
+    actor: CloudTrackingBridgeActor,
+    event: CloudBridgeGenerationFinishedEvent,
+  ): Promise<void> | void;
+  onExportFinished?(
+    actor: CloudTrackingBridgeActor,
+    event: CloudBridgeExportFinishedEvent,
+  ): Promise<void> | void;
+}
+
+/** Maps a Design Studio export format to its canonical OpenDesign Tracking v2 `format`. */
+export function designExportFormatToV2ExportFormat(format: string | null | undefined): V2ExportFormat {
+  const normalized = (format ?? '').trim().toLowerCase();
+  if (normalized === 'html') return 'html_bundle';
+  if (normalized === 'pdf') return 'pdf';
+  if (normalized === 'png') return 'png';
+  if (normalized === 'pptx') return 'pptx';
+  return 'source_zip';
+}
+
+/** Maps a Design Studio scenario identifier to its canonical OpenDesign Tracking v2 `work_type`. */
+export function designScenarioToV2WorkType(scenario: string | null | undefined): V2WorkType {
+  const normalized = (scenario ?? '').trim().toLowerCase();
+  if (normalized === 'deck' || normalized === 'slides' || normalized === 'ppt' || normalized === 'presentation') {
+    return 'ppt';
+  }
+  if (normalized === 'web-clone' || normalized === 'website') {
+    return 'website';
+  }
+  if (
+    normalized === 'prototype' ||
+    normalized === 'mobile-app' ||
+    normalized === 'live-artifact' ||
+    normalized === 'webgl'
+  ) {
+    return 'prototype';
+  }
+  return 'design';
 }

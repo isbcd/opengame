@@ -1,8 +1,9 @@
+import { SectionErrorBoundary } from '../../components/SectionErrorBoundary';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { createPortal, preconnect } from 'react-dom';
 import { gameGenres, gameSettings, gameStyles, isReadyBuiltInTemplate, type GameCard, type GameCreated, type GameGenre, type GameSetting, type GameStyle } from '../../../../shared/game-contract';
 import { galleryGenreId, galleryGenres } from '../../../../shared/game-gallery';
 import { gameTag, gameTagLabel } from '../../../../shared/game-tags';
@@ -16,7 +17,9 @@ import { WebPublishPopover } from '../../components/WebPublishPopover';
 import { gameSharePlayCounts, normalizeWebPublishStats } from '../../components/webPublishStats';
 import { useToast } from '../../hooks/useToast';
 import { useI18n } from '../../i18n/I18n';
+import { trailerStepLabel } from './trailerStepLabel';
 import { useVisibilityPolling } from '../../hooks/useVisibilityPolling';
+import { useCloudFeatureEnabled } from '../../utils/cloudFeatures';
 import { useCloudDisklessMode } from '../../utils/cloudRuntime';
 import { useDeferredIframeSource } from '../../utils/useDeferredIframeSource';
 import { RemixIcon } from '../../icons/RemixIcons';
@@ -24,7 +27,7 @@ import { openEntitlementModal, useCloudWebMode, type EntitlementHookId } from '.
 import { currentReturnToPath } from '../authRecoveryStore';
 import { markHostedAccountSignedOut, upgradePlan, useAccountSignIn } from '../AccountSettings';
 import {
-  BLACK_FRIDAY_CAMPAIGN,
+  YEAR_END_CAMPAIGN,
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
@@ -44,21 +47,21 @@ import {
   reportEntitlementModalClick,
   reportEntitlementModalView,
 } from '../pageTracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
+import { normalizeHookId, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { useOptionalWorkspaceChrome } from '../WorkspaceChromeContext';
 import { MotionIcon } from '../icons';
 import { isDeferredP2Error } from '../p2Deferred';
 import { projectHref } from '../workspaceRouting';
 import { Tooltip } from '../../components/ui/Tooltip';
-import { isExternalEmbedRemixBlocked, useExternalPlayableGames } from './externalPlayableGames';
+import { isolatedPreviewOrigin } from '../../player/lib/previewLease';
+import { isExternalEmbedRemixBlocked, useExternalPlayableGames, warmExternalGameOrigins } from './externalPlayableGames';
 import { GameMasonry, interleavePortrait } from './GameMasonry';
+import { gamesByDate } from './gameCatalogValidation';
 import { GameFeedStage, type GameReactionOrder } from './GameFeedStage';
-import {
-  canPromptGameInteractionSignIn,
-  isConfirmedCloudGuest,
-  openGameInteractionSignIn,
-} from './gameAuthPrompt';
+import { canPromptGameInteractionSignIn, isConfirmedCloudGuest, openGameInteractionSignIn } from './gameAuthPrompt';
 import { useGameFeedController, type FeedTransitionDirection } from './gameFeedEngine';
-import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, firstSendRequestId, formatPlays, gameApi, gameRemixIntent, gameSource, isIsolatedGameFrame, isPlayableRemixDraft, isTopEarningGame, mergeGameInteraction, applyScopedInteractionPatch, pickFavoritePatch, pickPlayPatch, pickReactionPatch, mergeCardFields, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, recordsGamePlay, applyCloudInteractionPatches, rememberInstruction, settingLabels, styleLabels, TOP_EARNING_TAG, type GameInteractionPatch, type GameInteractionSummary } from './gameCatalog';
+import { bundledGames, communityGames, communityRemixPrompt, composeBrief, coverUrl, firstSendRequestId, formatPlays, gameApi, gameRemixIntent, gameSource, isIsolatedGameFrame, isPlayableRemixDraft, isTopEarningGame, mergeGameInteraction, applyScopedInteractionPatch, pickFavoritePatch, pickPlayPatch, pickReactionPatch, mergeCardFields, storedInstruction, genreCovers, genreLabels, settingCovers, styleCovers, genrePlaceholders, isLocalOnly, playableUrl, studioFrameUrl, recordsGamePlay, applyCloudInteractionPatches, rememberInstruction, settingLabels, styleLabels, TOP_EARNING_TAG, type GameInteractionPatch, type GameInteractionSummary } from './gameCatalog';
 import { buildGameSearchCreatePrompt, popularGameSearchTopics, searchGamesWithFallback } from './gameSearch';
 import { GameSearchRecovery } from './GameSearchRecovery';
 import { gameStatusBadge } from './gameStatusBadge';
@@ -81,6 +84,7 @@ import { generateRandomUuid } from '../../../../tracking/v2/contract.ts';
 import '../monetization/monetizationGate.css';
 import '../sceneDiscovery.css';
 import './gameStudio.css';
+import { publicUrl } from '../../utils/publicBase';
 
 type Menu = 'genre' | 'style' | 'setting';
 type Sort = 'relevance' | 'plays' | 'newest';
@@ -250,10 +254,12 @@ export function GameStudio({
   // Portrait games default to a playable ad.
   const [playableAd, setPlayableAd] = useState(true);
   const adBuild = orientation === 'portrait' && playableAd;
+  const explicitGameOptions = useRef(new Set<string>());
   const [prompt, setPrompt] = useState('');
   const [menu, setMenu] = useState<Menu>('genre');
   const [submitting, setSubmitting] = useState(false);
   const isCloudMode = useCloudDisklessMode();
+  const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const [games, setGames] = useState<GameCard[]>(() => cloud ? [] : bundledGames);
   const [cloudInteractions, setCloudInteractions] = useState<Record<string, Partial<GameInteractionSummary>>>({});
   const hydratedInteractionIds = useRef(new Set<string>());
@@ -627,7 +633,7 @@ export function GameStudio({
   };
   const started = (
     created: GameCreated,
-    options?: { builtInTemplateRemix?: boolean; openCopy?: boolean },
+    options?: { builtInTemplateRemix?: boolean; openCopy?: boolean; userPrompt?: string; explicitOptionKeys?: string[] },
   ): 'super_agent' | 'detail' => {
     rememberInstruction(created.game.id, created.agentInstruction);
     statuses.current.set(created.game.id, created.game.status);
@@ -641,7 +647,7 @@ export function GameStudio({
       const ready = created.game.status === 'ready' || created.game.status === 'published';
       setOpenIdState(null);
       const handoff = buildSuperAgentHandoff(toGameCapabilityRef(created.game, displayTitle), {
-        prompt: buildGameUserPrompt(created.game, locale),
+        prompt: options?.userPrompt ?? buildGameUserPrompt(created.game, locale),
         hiddenInstructions: buildGameHiddenInstructions(
           created.game,
           created.agentInstruction,
@@ -650,7 +656,7 @@ export function GameStudio({
             ? { builtInTemplateRemix: true, hasUserPromptText: false, locale }
             : undefined,
         ),
-        contextTags: buildGameContextTags(created.game, t),
+        contextTags: buildGameContextTags(created.game, t, options?.explicitOptionKeys),
         locale,
         newChat: true,
         autoSend: true,
@@ -664,10 +670,10 @@ export function GameStudio({
   };
   const createError = (error: unknown) => error instanceof TypeError || offline ? 'service_unavailable' as const : 'rejected' as const;
   /** The cloud Agent creates new games itself: send it the brief and the chosen options instead of a game. */
-  const briefCloudAgent = (prompt: string, options: Parameters<typeof buildGameContextTags>[0]) => {
+  const briefCloudAgent = (prompt: string, options: Parameters<typeof buildGameContextTags>[0], explicitOptionKeys?: string[]) => {
     if (!cloud || !chrome?.openInSuperAgent) return false;
     setOpenIdState(null);
-    chrome.openInSuperAgent({ prompt, contextTags: buildGameContextTags(options, t), mode: 'game', newChat: true, autoSend: true });
+    chrome.openInSuperAgent({ prompt, contextTags: buildGameContextTags(options, t, explicitOptionKeys), mode: 'game', newChat: true, autoSend: true });
     return true;
   };
   const continueInSuperAgent = (game: GameCard, instruction: string) => {
@@ -774,11 +780,12 @@ export function GameStudio({
     // Choosing options without typing is enough to start: the composed brief becomes the prompt.
     try {
       const input = { prompt: prompt.trim() || brief, genre, style, setting, multiplayer: false, orientation, playableAd: adBuild };
-      // The composed brief carries the chosen options in the text, which a handoff waiting for the Agent keeps.
-      if (briefCloudAgent(brief, input)) { setPrompt(''); return; }
+      const userPrompt = prompt.trim() || t('Create a game');
+      const explicitOptionKeys = [...explicitGameOptions.current];
+      if (briefCloudAgent(userPrompt, input, explicitOptionKeys)) { setPrompt(''); return; }
       const created = await gameApi.create({ ...input, requestId: firstSendRequestId(createRequest, JSON.stringify(input)) });
       createRequest.current = null;
-      reportGameCreate('brief', { game: created.game, handoff: started(created) }, tracked); setPrompt('');
+      reportGameCreate('brief', { game: created.game, handoff: started(created, { userPrompt, explicitOptionKeys }) }, tracked); setPrompt('');
     }
     catch (error) {
       reportGameCreate('brief', { error: createError(error) }, tracked);
@@ -891,7 +898,7 @@ export function GameStudio({
     const orderedMatches = sort === 'plays'
       ? [...result.matches].sort((a, b) => b.plays - a.plays)
       : sort === 'newest'
-        ? [...result.matches].sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+        ? gamesByDate(result.matches, 'createdAt')
         : needle ? [...result.matches] : interleavePortrait(result.matches);
     return {
       matches: orderedMatches,
@@ -902,7 +909,7 @@ export function GameStudio({
   const visible = searchOutcome.matches;
   const popularSearchTopics = useMemo(() => popularGameSearchTopics(locale), [locale]);
   // The user's own games, newest first, live in the side list like projects in the Motion editor.
-  const mine = useMemo(() => games.filter(game => game.source === 'mine').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), [games]);
+  const mine = useMemo(() => gamesByDate(games.filter(game => game.source === 'mine'), 'updatedAt'), [games]);
   const lastSearchKey = useRef('');
   const searchTimerRef = useRef<number | null>(null);
   const clearSearchTimer = () => {
@@ -950,10 +957,38 @@ export function GameStudio({
     }]),
   ];
 
+  const pickOrientation = (id: 'landscape' | 'portrait') => {
+    explicitGameOptions.current.add('gameOrientation');
+    if (id === orientation) return;
+    reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'orientation', selected: true, ...optionFilter(id) });
+    explicitGameOptions.current.delete('gamePlayableAd');
+    if (id === 'portrait') setPlayableAd(true);
+    setOrientation(id);
+  };
+
   const options: { id: string; label: string; cover?: string | null; selected: boolean; pick: () => void }[] = menu === 'genre'
-    ? gameGenres.map(id => ({ id, label: t(genreLabels[id]), cover: genreCovers[id], selected: genre === id, pick: () => setGenre(genre === id ? null : id) }))
-    : menu === 'style' ? gameStyles.map(id => ({ id, label: t(styleLabels[id]), cover: styleCovers[id], selected: style === id, pick: () => { setStyle(style === id ? null : id); setMenu('genre'); } }))
-    : gameSettings.map(id => ({ id, label: t(settingLabels[id]), cover: settingCovers[id], selected: setting === id, pick: () => { setSetting(setting === id ? null : id); setMenu('genre'); } }));
+    ? gameGenres.map(id => ({ id, label: t(genreLabels[id]), cover: genreCovers[id], selected: genre === id, pick: () => { explicitGameOptions.current.add('gameGenre'); setGenre(genre === id ? null : id); } }))
+    : menu === 'style' ? gameStyles.map(id => ({ id, label: t(styleLabels[id]), cover: styleCovers[id], selected: style === id, pick: () => { explicitGameOptions.current.add('gameStyle'); setStyle(style === id ? null : id); setMenu('genre'); } }))
+    : gameSettings.map(id => ({ id, label: t(settingLabels[id]), cover: settingCovers[id], selected: setting === id, pick: () => { explicitGameOptions.current.add('gameSetting'); setSetting(setting === id ? null : id); setMenu('genre'); } }));
+
+  const openGameRef = useRef(open);
+  openGameRef.current = open;
+  const handleOpenGameTile = useCallback((game: GameCard) => openGameRef.current(game), []);
+  const renderGameTile = useCallback(
+    (game: GameCard, coverAspectRatio: number, preview: ReactNode) => (
+      <GameTile
+        key={game.id}
+        game={game}
+        coverAspectRatio={coverAspectRatio}
+        preview={preview}
+        locale={locale}
+        showSharePlayStats={sharePlayStatsEnabled}
+        onOpen={handleOpenGameTile}
+      />
+    ),
+    [handleOpenGameTile, locale, sharePlayStatsEnabled],
+  );
+
 
   // The same composer renders inline at the top of the page and, once that scrolls away, docked at the bottom.
   const renderComposer = (mode: 'hero' | 'dock') =>
@@ -977,10 +1012,10 @@ export function GameStudio({
             <Button variant="plain" className="om-game-chip" aria-expanded={menu === 'setting'} data-active={Boolean(setting)} onClick={() => { setToggled(null); setMenu(menu === 'setting' ? 'genre' : 'setting'); }}>
               <RemixIcon name="landscape-line" size={15} />{setting ? t(settingLabels[setting]) : t('Setting')}</Button>
             <span className="om-game-ratio" role="radiogroup" aria-label={t('Aspect ratio')}>
-              {(['landscape', 'portrait'] as const).map(id => <Button key={id} variant="plain" role="radio" className="om-game-ratio-option" aria-checked={orientation === id} onClick={() => { if (orientation !== id) reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'orientation', selected: true, ...optionFilter(id) }); if (id === 'portrait' && orientation !== 'portrait') setPlayableAd(true); setOrientation(id); }}>
+              {(['landscape', 'portrait'] as const).map(id => <Button key={id} variant="plain" role="radio" className="om-game-ratio-option" aria-checked={orientation === id} onClick={() => pickOrientation(id)}>
                 <RemixIcon name={id === 'portrait' ? 'smartphone-line' : 'computer-line'} size={15} />{t(id === 'portrait' ? 'Portrait' : 'Landscape')}</Button>)}
             </span>
-            {orientation === 'portrait' && <label className="om-game-switch"><input type="checkbox" role="switch" checked={playableAd} onChange={event => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'playable_ad', selected: event.target.checked }); setPlayableAd(event.target.checked); }} /><span aria-hidden="true" />{t('Playable ad')}</label>}
+            {orientation === 'portrait' && <label className="om-game-switch"><input type="checkbox" role="switch" checked={playableAd} onChange={event => { reportGameClick('game_composer', 'game_option', null, { game_option_kind: 'playable_ad', selected: event.target.checked }); explicitGameOptions.current.add('gamePlayableAd'); setPlayableAd(event.target.checked); }} /><span aria-hidden="true" />{t('Playable ad')}</label>}
             <IconButton variant="ghost" className="om-game-send" aria-label={t('Start building')} disabled={!brief || submitting} onClick={() => { reportGameClick('game_composer', 'submit_game'); void submit(); }}
               icon={<RemixIcon name={submitting ? 'loader-4-line' : 'arrow-up-line'} size={18} />} />
           </div>
@@ -1004,7 +1039,7 @@ export function GameStudio({
       </div>;
 
   return <div className="om-game-studio">
-    <GameSidebar games={mine} openId={openId} onOpen={game => open(game, 'game_sidebar')} />
+    <SectionErrorBoundary resetKey={openId}><GameSidebar games={mine} openId={openId} onOpen={game => open(game, 'game_sidebar')} /></SectionErrorBoundary>
     <div className="om-game-main">
     <div ref={root} className="om-game-scroll">
     <div className="om-game-page">
@@ -1081,36 +1116,15 @@ export function GameStudio({
         {offline && <p className="om-muted om-game-note">{t('Showing the built-in games. Your games appear once the local game service is running.')}</p>}
         {rows.filter(row => row.games.length || row.id === 'all').map(row => <section key={row.id} className="om-game-row" aria-label={row.title}>
           {row.id !== 'featured' && <header><h2 className="om-subtitle"><RemixIcon name={row.icon} size={16} />{row.title}</h2></header>}
-          {row.games.length ? <GameMasonry games={row.games} active={!opened} minColumn={280} render={(game, coverAspectRatio, preview) => (
-            <GameTile key={game.id} game={game} coverAspectRatio={coverAspectRatio} preview={preview} locale={locale} onOpen={() => open(game)} />
-          )} />
-            : searchQuery.trim() ? (
-              <div className="om-game-search-recovery" data-fallback-kind={searchOutcome.fallbackKind}>
-                <GameSearchRecovery
-                  fallbackKind={searchOutcome.fallbackKind}
-                  query={searchQuery}
-                  topics={popularSearchTopics}
-                  showAllCategories={category !== 'all'}
-                  onCreateWithAi={() => createFromSearchQuery(searchQuery.trim())}
-                  onShowAllCategories={() => setCategory('all')}
-                  onClear={() => commitSearchQuery('')}
-                  onPickTopic={topic => {
-                    setCategory('all');
-                    commitSearchQuery(topic);
-                  }}
-                />
-                {searchOutcome.fallbackGames.length > 0 && (
-                  <GameMasonry
-                    games={searchOutcome.fallbackGames}
-                    active={!opened}
-                    minColumn={280}
-                    render={(game, coverAspectRatio, preview) => (
-                      <GameTile key={game.id} game={game} coverAspectRatio={coverAspectRatio} preview={preview} locale={locale} onOpen={() => open(game)} />
-                    )}
-                  />
-                )}
-              </div>
-            ) : <div className="om-discovery-empty"><span>{t('No games match these filters.')}</span></div>}
+          <SectionErrorBoundary resetKey={category}>
+            {row.games.length ? <GameMasonry trialPlayer="studio" games={row.games} active={!opened} minColumn={280} render={renderGameTile} />
+              : searchQuery.trim() ? (
+                <div className="om-game-search-recovery" data-fallback-kind={searchOutcome.fallbackKind}>
+                  <GameSearchRecovery fallbackKind={searchOutcome.fallbackKind} query={searchQuery} topics={popularSearchTopics} showAllCategories={category !== 'all'} onCreateWithAi={() => createFromSearchQuery(searchQuery.trim())} onShowAllCategories={() => setCategory('all')} onClear={() => commitSearchQuery('')} onPickTopic={topic => { setCategory('all'); commitSearchQuery(topic); }} />
+                  {searchOutcome.fallbackGames.length > 0 && <GameMasonry trialPlayer="studio" games={searchOutcome.fallbackGames} active={!opened} minColumn={280} render={renderGameTile} />}
+                </div>
+              ) : <div className="om-discovery-empty"><span>{t('No games match these filters.')}</span></div>}
+          </SectionErrorBoundary>
         </section>)}
       </section>
     </div>
@@ -1150,7 +1164,7 @@ export function GameStudio({
         onEditInSuperAgent={chrome?.openInSuperAgent ? (() => { reportGameClick('game_detail', 'edit_in_agent', opened); editInSuperAgent(opened); }) : undefined}
         feedPreviousGame={gameFeed.previousGame}
         feedCanGoPrevious={gameFeed.canGoPrevious}
-        feedTotalCount={gameFeed.totalPoolCount}
+        libraryCount={publishedAll.length}
         feedDirection={gameFeed.transitionDirection}
         feedCycled={gameFeed.cycledNotice}
         onFeedNext={async () => {
@@ -1183,14 +1197,8 @@ export function GameStudio({
 const localized = (game: GameCard, field: 'description' | 'controls', locale: string) => game.i18n?.[locale]?.[field] ?? game[field];
 
 /** Drafts started from options alone carry the composed English brief as their title; show the picked options instead. */
-export function useGameTitle() {
-  const { t, locale } = useI18n();
-  return (game: GameCard) => game.i18n?.[locale]?.title ? game.i18n[locale]!.title!
-    : game.source === 'mine' && /^Make an original game in the spirit of "([^"]+)"/.test(game.title) ? t('Remix', undefined, 'game') + ' · ' + /"([^"]+)"/.exec(game.title)![1]
-    : game.source === 'mine' && /\b(style|setting)\b|with multiplayer/.test(game.title)
-    ? [game.setting && t(settingLabels[game.setting]), game.style && t(styleLabels[game.style]), t(genreLabels[game.genre]), game.multiplayer && t('Multiplayer')].filter(Boolean).join(' · ')
-    : game.title;
-}
+import { useGameTitle } from './useGameTitle';
+export { useGameTitle };
 
 /** Canonical editor URL for opening a game's rendered trailer project in Motion. */
 export function trailerProjectHref(projectId: string, currentSearch = ''): string {
@@ -1200,15 +1208,13 @@ export function trailerProjectHref(projectId: string, currentSearch = ''): strin
 // One-click trailers are hidden this release; the service and MCP tool stay available.
 const trailersEnabled = false;
 
-const trailerSteps: Record<'recording' | 'composing' | 'rendering' | 'ready' | 'failed', string> = {
-  recording: 'Recording gameplay…', composing: 'Cutting the trailer…', rendering: 'Rendering video…', ready: 'Watch the trailer', failed: 'Make a trailer' };
 
 // A draft waits for the user's Agent until the Agent itself sets building (openmotion_game_set_status).
 // Game Studio opens a draft on its Agent handoff rather than playing it, so no remix source is passed here.
 const statusLabel = (game: GameCard) => gameStatusBadge(game) ?? undefined;
 
-function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
-  game: GameCard; coverAspectRatio: number; preview: ReactNode; locale: string; onOpen: () => void;
+const GameTile = memo(function GameTile({ game, coverAspectRatio, preview, locale, showSharePlayStats, onOpen }: {
+  game: GameCard; coverAspectRatio: number; preview: ReactNode; locale: string; showSharePlayStats: boolean; onOpen: (game: GameCard) => void;
 }) {
   const { t } = useI18n();
   const title = useGameTitle()(game);
@@ -1218,7 +1224,7 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
   const topEarning = isTopEarningGame(game);
   const label = pending(game) || game.status === 'failed' ? t('Show the Agent instruction for {title}', { title }) : t('Play {title}', { title });
   return <article className="om-game-tile" data-status={game.status} data-orientation={game.orientation ?? 'landscape'} data-game-preview-id={game.source !== 'mine' ? game.id : undefined}>
-    <Button variant="plain" className="om-game-tile-cover" style={{ aspectRatio: coverAspectRatio }} onClick={onOpen} aria-label={label}>
+    <Button variant="plain" className="om-game-tile-cover" style={{ aspectRatio: coverAspectRatio }} onClick={() => onOpen(game)} aria-label={label}>
       {cover ? <img src={cover} alt="" loading="lazy" decoding="async" /> : <span className="om-game-tile-placeholder">{title}</span>}
       {preview}
       {topEarning && !status && !(game.external && !game.external.embeddable) && <span className="om-game-tag-featured"><RemixIcon name="sparkling-fill" size={12} />{t('Top earning')}</span>}
@@ -1231,7 +1237,7 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
       <span className="om-game-tile-icon">{cover && <img src={cover} alt="" />}</span>
       <strong>{title}</strong>
       {game.external ? <a className="om-muted" href={game.external.postUrl} target="_blank" rel="noopener noreferrer">{game.external.author}</a>
-        : game.source === 'mine' && game.shareStats?.status === 'published' ? (
+        : showSharePlayStats && game.source === 'mine' && game.shareStats?.status === 'published' ? (
           <span className="om-muted om-game-tile-live-stats" data-testid="game-tile-live-stats">
             {gameSharePlayCounts(game.shareStats).plays > 0 ? (
               <>
@@ -1254,7 +1260,7 @@ function GameTile({ game, coverAspectRatio, preview, locale, onOpen }: {
         : game.plays > 0 && <span className="om-muted"><RemixIcon name="play-circle-line" size={14} />{formatPlays(game.plays, locale)}</span>}
     </div>
   </article>;
-}
+});
 
 /**
  * Project view: details, Agent hand-off and actions on the left; the playable game on the right.
@@ -1282,7 +1288,7 @@ function GameProject({
   onEditInSuperAgent,
   feedPreviousGame,
   feedCanGoPrevious,
-  feedTotalCount,
+  libraryCount,
   feedDirection,
   feedCycled,
   onFeedNext,
@@ -1318,7 +1324,7 @@ function GameProject({
   onEditInSuperAgent?: () => void;
   feedPreviousGame?: GameCard | null;
   feedCanGoPrevious?: boolean;
-  feedTotalCount?: number;
+  libraryCount?: number;
   feedDirection?: FeedTransitionDirection;
   feedCycled?: boolean;
   onFeedNext?: () => void;
@@ -1328,6 +1334,7 @@ function GameProject({
   const { t, locale } = useI18n();
   const cloud = useCloudWebMode();
   const isCloudMode = useCloudDisklessMode();
+  const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -1441,12 +1448,26 @@ function GameProject({
   // Trailer: record gameplay headlessly, compose an OpenMotion video and render it (runs in the local service).
   const trailer = game.trailer;
   const trailerBusy = trailer && ['recording', 'composing', 'rendering'].includes(trailer.status);
+  const trailerStep = trailer ? trailerStepLabel(trailer) : null;
   const trailerReady = trailersEnabled && trailer?.status === 'ready' && Boolean(trailer.videoUrl);
   const canTrailer = trailersEnabled && playable && !game.external && !offline;
   const trailerFailureGate = trailer?.status === 'failed'
     ? detectGameMonetizationGate({ message: trailer.error }, 'video')
     : null;
   const status = statusLabel(game);
+  useEffect(() => {
+    if (!playable) return;
+    if (game.external?.embeddable) {
+      warmExternalGameOrigins(game.external.url, { includeGameSubdomain: true });
+      return;
+    }
+    if (!game.external) {
+      const previewOrigin = isolatedPreviewOrigin();
+      if (previewOrigin && /^https?:\/\//i.test(previewOrigin)) {
+        preconnect(previewOrigin);
+      }
+    }
+  }, [game.external, playable]);
   useEffect(() => {
     if (!playable) { setUrl(null); return; }
     let revoked: string | null = null, cancelled = false;
@@ -1507,7 +1528,7 @@ function GameProject({
     if (!trailer?.projectId) return;
     reportGameClick('game_detail', 'open_trailer_project', game);
     reportGameAction('open_trailer_project', 'success', game);
-    window.location.assign(trailerProjectHref(trailer.projectId, location.search));
+    window.location.assign(publicUrl(trailerProjectHref(trailer.projectId, location.search)));
   };
   useEffect(() => { reportGameDetailShown(game); }, [game.id]);
   useEffect(() => {
@@ -1682,7 +1703,7 @@ function GameProject({
   const gameFrameActive = Boolean(playable && view === 'preview' && url && !(game.external && !game.external.embeddable));
   const gameSourceReady = useDeferredIframeSource(frame, gameFrameKey, gameFrameActive);
   const iframeUrl = url && !game.external && !url.startsWith('blob:')
-    ? `${url}${url.includes('?') ? '&' : '?'}omViewportGuard=1&audioBridge=1`
+    ? studioFrameUrl(url)
     : url;
   return <div className="om-game-project" role="dialog" aria-modal="true" aria-label={game.title}>
     <header className="om-game-project-top">
@@ -1694,7 +1715,7 @@ function GameProject({
       <div className="om-game-project-body">
         {status && <p className="om-game-status-line" data-tone={game.status}>{game.status === 'building' && <RemixIcon name="loader-4-line" size={14} />}{t(status)}</p>}
         {(gameTitle(game) === game.title || game.i18n?.[locale]?.title) && <p>{localized(game, 'description', locale)}</p>}
-        {mine && playable && !game.external && !offline && !cloud && (
+        {mine && playable && !game.external && !offline && !cloud && sharePlayStatsEnabled && (
           <GameShareStatsCard
             gameId={game.id}
             gameTitle={gameTitle(game)}
@@ -1734,7 +1755,7 @@ function GameProject({
         {!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) && <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => onRemix()}><RemixIcon name="add-line" size={16} />{t('Remix', undefined, 'game')}</Button>}
         <a className="om-button h-auto" href={game.external.postUrl} target="_blank" rel="noopener noreferrer"><RemixIcon name="external-link-line" size={15} />{t('Made by {author} · {model}', { author: game.external.author, model: game.external.model })}</a></footer>}
       {canTrailer && <div className="om-game-trailer">
-        {trailerBusy ? <Button variant="ghost" className="om-button h-auto om-game-trailer-cta" disabled><RemixIcon name="loader-4-line" size={16} />{t(trailerSteps[trailer!.status])}{typeof trailer!.progress === 'number' ? ` · ${Math.round(trailer!.progress * 100)}%` : ''}</Button>
+        {trailerBusy ? <Button variant="ghost" className="om-button h-auto om-game-trailer-cta" disabled><RemixIcon name="loader-4-line" size={16} />{trailerStep && t(trailerStep.message, trailerStep.values)}{typeof trailer!.progress === 'number' ? ` · ${Math.round(trailer!.progress * 100)}%` : ''}</Button>
           : trailerReady ? <>
             <Button variant="ghost" className="om-button h-auto om-game-trailer-cta" onClick={() => setView('trailer')}><RemixIcon name="film-line" size={16} />{t('Trailer')}</Button>
             <span className="om-game-actions">
@@ -1751,6 +1772,17 @@ function GameProject({
               className="om-button h-auto"
               onClick={() => {
                 const entryId = newCampaignEntryId();
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    area: 'entitlement_gate',
+                    element: 'recharge',
+                    hook_id: 'insufficient_balance_gate',
+                    entry_id: entryId,
+                    work_id: sanitizeV2EntityId(game.id),
+                  },
+                  { studio: 'game', workType: 'game' },
+                );
                 reportEntitlementGateClick('creative_studio', 'open_pricing', 'failure_card_topup', {
                   entry_id: entryId,
                   studio_id: 'game',
@@ -1830,7 +1862,7 @@ function GameProject({
               autoOpen={sharePopoverAutoOpen}
               onAutoOpenConsumed={() => setSharePopoverAutoOpen(false)}
               onStatusChange={setShareStatus}
-              triggerPlaysCount={mine ? liveTriggerPlays : undefined}
+              triggerPlaysCount={mine && sharePlayStatsEnabled ? liveTriggerPlays : undefined}
               onNotify={(message, tone) => notify(message, tone ?? 'info')}
               onOpenAccount={onOpenAccount}
             />
@@ -1856,28 +1888,30 @@ function GameProject({
             </div>
           : url ? (
             !mine && onFeedNext && onFeedPrevious ? (
-              <GameFeedStage
-                game={game}
-                previousGame={feedPreviousGame}
-                canGoPrevious={Boolean(feedCanGoPrevious)}
-                totalPoolCount={Math.max(1, feedTotalCount ?? 1)}
-                transitionDirection={feedDirection ?? null}
-                cycledNotice={feedCycled}
-                iframeRef={frame}
-                canRemix={!game.multiplayer && !isExternalEmbedRemixBlocked(game.id)}
-                onPrevious={onFeedPrevious}
-                onNext={onFeedNext}
-                onReplay={() => { setSource(null); setReload(value => value + 1); }}
-                onRemix={!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) ? onRemix : undefined}
-                onShare={!cloud || game.external ? () => void openCloudShare() : undefined}
-                trustCardViewerState
-                reactionOrder={reactionOrder}
-                onGameUpdated={onFeedGameUpdated}
-              >
-                <div className="om-game-feed-frame-wrap" data-orientation={game.orientation === 'portrait' ? 'portrait' : undefined}>
-                  <iframe key={gameFrameKey} ref={frame} {...(gameSourceReady && iframeUrl ? { src: iframeUrl } : {})} title={game.title} onLoad={() => { if (!gameSourceReady) return; settleV2Load('success'); if (!playReported.current) { playReported.current = true; reportGameAction('play', 'success', game); } }} onError={() => { if (!gameSourceReady) return; settleV2Load('failure', { code: 'runtime_error', category: 'product' }); }} sandbox={game.external ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups' : `allow-scripts allow-forms allow-pointer-lock${isIsolatedGameFrame(url) ? ' allow-same-origin' : ''}`} allow="fullscreen; gamepad; autoplay; clipboard-write" />
-                </div>
-              </GameFeedStage>
+              <SectionErrorBoundary resetKey={gameFrameKey}>
+                <GameFeedStage
+                  game={game}
+                  previousGame={feedPreviousGame}
+                  canGoPrevious={Boolean(feedCanGoPrevious)}
+                  libraryCount={libraryCount}
+                  transitionDirection={feedDirection ?? null}
+                  cycledNotice={feedCycled}
+                  iframeRef={frame}
+                  canRemix={!game.multiplayer && !isExternalEmbedRemixBlocked(game.id)}
+                  onPrevious={onFeedPrevious}
+                  onNext={onFeedNext}
+                  onReplay={() => { setSource(null); setReload(value => value + 1); }}
+                  onRemix={!game.multiplayer && !isExternalEmbedRemixBlocked(game.id) ? onRemix : undefined}
+                  onShare={!cloud || game.external ? () => void openCloudShare() : undefined}
+                  trustCardViewerState
+                  reactionOrder={reactionOrder}
+                  onGameUpdated={onFeedGameUpdated}
+                >
+                  <div className="om-game-feed-frame-wrap">
+                    <iframe key={gameFrameKey} ref={frame} {...(gameSourceReady && iframeUrl ? { src: iframeUrl } : {})} title={game.title} onLoad={() => { if (!gameSourceReady) return; settleV2Load('success'); if (!playReported.current) { playReported.current = true; reportGameAction('play', 'success', game); } }} onError={() => { if (!gameSourceReady) return; settleV2Load('failure', { code: 'runtime_error', category: 'product' }); }} sandbox={game.external ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups' : `allow-scripts allow-forms allow-pointer-lock${isIsolatedGameFrame(url) ? ' allow-same-origin' : ''}`} allow="fullscreen; gamepad; autoplay; clipboard-write" />
+                  </div>
+                </GameFeedStage>
+              </SectionErrorBoundary>
             ) : (
               <iframe key={gameFrameKey} ref={frame} {...(gameSourceReady && iframeUrl ? { src: iframeUrl } : {})} title={game.title} onLoad={() => { if (!gameSourceReady) return; settleV2Load('success'); if (!playReported.current) { playReported.current = true; reportGameAction('play', 'success', game); } }} onError={() => { if (!gameSourceReady) return; settleV2Load('failure', { code: 'runtime_error', category: 'product' }); }} sandbox={game.external ? 'allow-scripts allow-same-origin allow-pointer-lock allow-popups' : `allow-scripts allow-forms allow-pointer-lock${isIsolatedGameFrame(url) ? ' allow-same-origin' : ''}`} allow="fullscreen; gamepad; autoplay; clipboard-write" />
             )
@@ -1983,11 +2017,21 @@ function GameGuestGateCard({
   useEffect(() => {
     if (reportedRef.current) return;
     reportedRef.current = true;
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: normalizeHookId('studio_generate'),
+        entry_id: entryId,
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementGateView('creative_studio', 'studio_generate', {
       studio_id: 'game',
       modality: 'all',
       entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+      ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
     });
   }, [entryId, campaign]);
 
@@ -1995,6 +2039,16 @@ function GameGuestGateCard({
   const upgrade = (event: ReactMouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markCheckoutReturn(clickedId);
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'upgrade',
+        hook_id: normalizeHookId('studio_free_gate'),
+        entry_id: clickedId,
+      },
+      { studio: 'game', workType: 'game' },
+    );
     routeUpgradeClick(event, 'opengame_studio_free_gate', clickedId, {
       context: { studioId: 'game', modality: 'all' },
       report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', 'studio_free_gate', {
@@ -2002,7 +2056,7 @@ function GameGuestGateCard({
         studio_id: 'game',
         modality: 'all',
         destination,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
       }),
     });
     window.setTimeout(() => setEntryId(newCampaignEntryId()), 0);
@@ -2021,11 +2075,21 @@ function GameGuestGateCard({
           className="om-button h-auto"
           data-primary
           onClick={() => {
+            trackV2ElementClicked(
+              {
+                page: 'studio',
+                area: 'entitlement_gate',
+                element: 'sign_in',
+                hook_id: normalizeHookId('studio_generate'),
+                entry_id: entryId,
+              },
+              { studio: 'game', workType: 'game' },
+            );
             reportEntitlementGateClick('creative_studio', 'start_sign_in', 'studio_generate', {
               entry_id: entryId,
               studio_id: 'game',
               modality: 'all',
-              ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+              ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
             });
             onSignIn();
           }}
@@ -2044,7 +2108,7 @@ function GameGuestGateCard({
           onClick={upgrade}
         >
           <RemixIcon name="sparkling-line" size={15} />
-          {campaign ? t('Upgrade · 50% OFF') : t('Upgrade to Plus')}
+          {campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Plus')}
           <RemixIcon name="external-link-line" size={14} />
         </a>
       </div>
@@ -2082,13 +2146,27 @@ function GameAuthModal({
     studio_id: 'game' as const,
     entry_id: entryId,
     ...(safeGameId ? { game_id: safeGameId } : {}),
-    ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN as 'black_friday_2026' } : {}),
+    ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN as 'year_end_2026' } : {}),
   };
 
+  const v2HookId = normalizeHookId(request.hookId) ?? 'other_hook';
+  const v2WorkId = sanitizeV2EntityId(safeGameId);
+
   useEffect(() => {
+    trackV2ElementViewed(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: v2HookId,
+        entry_id: entryId,
+        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementModalView('creative_studio', request.hookId, modalTrackingExtra);
     void refreshAccount();
-  }, [request.hookId, entryId, safeGameId, campaign, refreshAccount]);
+  }, [request.hookId, v2HookId, v2WorkId, entryId, safeGameId, campaign, refreshAccount]);
 
   const finishSignedIn = useCallback(async () => {
     if (resumedRef.current) return;
@@ -2114,6 +2192,17 @@ function GameAuthModal({
   const accountError = !authorizing && account?.state !== 'signed-in' ? account?.error : undefined;
 
   const handleDismiss = () => {
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        hook_id: v2HookId,
+        entry_id: entryId,
+        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementModalClick('creative_studio', 'close_modal', request.hookId, modalTrackingExtra);
     onClose();
   };
@@ -2123,11 +2212,34 @@ function GameAuthModal({
     const attribution = { hookId: request.hookId, entryId, studioId: 'game' };
     if (kind === 'login') {
       signInStartedRef.current = true;
+      trackV2ElementClicked(
+        {
+          page: 'studio',
+          area: 'entitlement_gate',
+          element: 'sign_in',
+          hook_id: v2HookId,
+          entry_id: entryId,
+          ...(v2WorkId ? { work_id: v2WorkId } : {}),
+        },
+        { studio: 'game', workType: 'game' },
+      );
       reportEntitlementModalClick('creative_studio', 'start_sign_in', request.hookId, modalTrackingExtra);
       await runAccountAction('login', attribution);
       return;
     }
     signInStartedRef.current = false;
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'entitlement_gate',
+        element: 'dismiss',
+        option_value: 'cancel_sign_in',
+        hook_id: v2HookId,
+        entry_id: entryId,
+        ...(v2WorkId ? { work_id: v2WorkId } : {}),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     reportEntitlementModalClick('creative_studio', 'cancel_sign_in', request.hookId, modalTrackingExtra);
     // Pass attribution so useAccountSignIn skips emitting a settings/account click.
     await runAccountAction('cancel', attribution);
@@ -2139,34 +2251,27 @@ function GameAuthModal({
         <Dialog.Backdrop className="om-mg-backdrop" />
         <Dialog.Popup className="om-mg-popup" data-testid="game-auth-modal">
           <header className="om-mg-head">
-            <Dialog.Title className="om-mg-title">
-              {t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}
-            </Dialog.Title>
-            <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={handleDismiss}>
-              <RemixIcon name="close-line" size={16} />
-            </Button>
+            <div className="om-mg-head-title">
+              <span className="om-mg-head-icon" aria-hidden="true">
+                <RemixIcon name="user-3-line" size={15} />
+              </span>
+              <Dialog.Title className="om-mg-title">
+                {t(reauth ? 'Sign in again with OpenDesign' : 'Sign in with OpenDesign')}
+              </Dialog.Title>
+            </div>
+            <div className="om-mg-head-end">
+              <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={handleDismiss}>
+                <RemixIcon name="close-line" size={16} />
+              </Button>
+            </div>
           </header>
 
           <div className="om-mg-body">
-            <div className="om-mg-card" data-tone={reauth ? 'warning' : 'accent'}>
-              <div className="om-mg-meta">
-                <span className="om-mg-pill" data-tone={reauth ? 'warning' : 'accent'}>
-                  <RemixIcon name="user-3-line" size={13} />
-                  <span>{t('OpenDesign Account')}</span>
-                </span>
-                {campaign && (
-                  <span className="om-mg-pill" data-tone="accent">
-                    <RemixIcon name="sparkling-fill" size={12} />
-                    <span>{t('Black Friday 50% OFF')}</span>
-                  </span>
-                )}
-              </div>
-              <p className="om-mg-copy">
-                {reauth
-                  ? t('Your OpenDesign session expired. Sign in again to continue building in Game Studio.')
-                  : t('Sign in to create, remix, and generate AI assets for your games.')}
-              </p>
-            </div>
+            <p className="om-mg-copy">
+              {reauth
+                ? t('Your OpenDesign session expired. Sign in again to continue building in Game Studio.')
+                : t('Sign in to create, remix, and generate AI assets for your games.')}
+            </p>
 
             {authorizing && (
               <div className="om-mg-status" data-tone="accent" role="status" data-testid="game-auth-authorizing">
@@ -2179,7 +2284,21 @@ function GameAuthModal({
                     href={account.authorizationUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    onClick={() => reportEntitlementModalClick('creative_studio', 'open_browser_signin', request.hookId, modalTrackingExtra)}
+                    onClick={() => {
+                      trackV2ElementClicked(
+                        {
+                          page: 'studio',
+                          area: 'entitlement_gate',
+                          element: 'sign_in',
+                          option_value: 'open_browser_signin',
+                          hook_id: v2HookId,
+                          entry_id: entryId,
+                          ...(v2WorkId ? { work_id: v2WorkId } : {}),
+                        },
+                        { studio: 'game', workType: 'game' },
+                      );
+                      reportEntitlementModalClick('creative_studio', 'open_browser_signin', request.hookId, modalTrackingExtra);
+                    }}
                   >
                     {t('Open sign-in page')}
                   </a>
@@ -2206,6 +2325,17 @@ function GameAuthModal({
                 className="om-mg-secondary"
                 onClick={() => {
                   setPendingAttribution('sign_in', request.hookId, entryId, { studioId: 'game', ...(safeGameId ? { gameId: safeGameId } : {}) });
+                  trackV2ElementClicked(
+                    {
+                      page: 'studio',
+                      area: 'entitlement_gate',
+                      element: 'open_account',
+                      hook_id: v2HookId,
+                      entry_id: entryId,
+                      ...(v2WorkId ? { work_id: v2WorkId } : {}),
+                    },
+                    { studio: 'game', workType: 'game' },
+                  );
                   reportEntitlementModalClick('creative_studio', 'start_sign_in', request.hookId, {
                     studio_id: 'game',
                     entry_id: entryId,

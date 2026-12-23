@@ -21,7 +21,7 @@ import {
   analyzeChangePreservation,
   extractProjectSemanticAnchors,
 } from '../shared/change-preservation.ts';
-import { distributionFiles } from '../scripts/distribution.ts';
+import { distributionFiles, runtimeSourceDirectories } from '../scripts/distribution.ts';
 
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 
@@ -1226,6 +1226,25 @@ test('Shelf-backed GameProjects detail() reads Shelf remix-state.json and valida
   assert.equal(validatedSource.assetSummary.bySource.workspace, 1);
   assert.equal(validatedSource.assetSummary.skippedReason, undefined);
 
+  // Resetting a Shelf remix writes null to remix-state.json and drops remix-assets/. Stored metadata that still holds
+  // the old selection must not bring it back: validate() agrees with detail(), which reads null as no selection.
+  const sourceGameJson = path.join(games.root, createdSource.game.id, 'game.json');
+  const storedSource = JSON.parse(await readFile(sourceGameJson, 'utf8'));
+  await writeFile(sourceGameJson, JSON.stringify({
+    ...storedSource,
+    remixState: { assets: { 'theme-bg': { src: 'remix-assets/theme-bg-shelf.webp' } } },
+  }));
+  const sourceProject = projects.get(sourceShelfId)!;
+  sourceProject.revision = '8';
+  sourceProject.files.delete('remix-assets/theme-bg-shelf.webp');
+  sourceProject.files.set('remix-state.json', Buffer.from('null'));
+
+  const clearedDetail = await games.detail(createdSource.game.id, { includeAssetManifest: true });
+  assert.equal(clearedDetail.assetManifest!.summary.bySource.local, 1);
+  assert.ok(!clearedDetail.assetManifest!.assets.some(a => a.remixSlot === 'theme-bg'));
+  const validatedCleared = await games.validate(createdSource.game.id);
+  assert.equal(validatedCleared.assetSummary.bySource.local, 1, 'a cleared Shelf remix selection should not be restored from stored metadata');
+
   const createdCompiled = await games.create({ prompt: 'Shelf compiled bundle game', genre: 'racing', style: 'pixel', setting: 'space', multiplayer: false, requestId: 'og-manifest:compiled' });
   const compiledShelfId = createdCompiled.game.shelfProjectId!;
   projects.set(compiledShelfId, {
@@ -1245,8 +1264,8 @@ test('Shelf-backed GameProjects detail() reads Shelf remix-state.json and valida
 });
 
 test('distribution ships gateway/publish-asset-refs.ts and shared/change-preservation.ts automatically via directory walk', async () => {
-  const distSource = await readFile(path.join(repoRoot, 'scripts/distribution.ts'), 'utf8');
-  assert.match(distSource, /for \(const directory of \['shared', 'gateway'/);
+  // shared/ and gateway/ are walked as whole runtime source directories (also staged by desktop).
+  assert.ok(runtimeSourceDirectories.includes('shared') && runtimeSourceDirectories.includes('gateway'));
   if (existsSync(path.join(repoRoot, 'studio/build'))) {
     const expected = ['gateway/publish-asset-refs.ts', 'shared/change-preservation.ts'];
     for (const profile of ['phase1', 'legacy', 'opendesign']) {

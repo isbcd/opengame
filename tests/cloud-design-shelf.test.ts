@@ -102,8 +102,12 @@ async function cloudDesigns() {
     { path: 'v/hero-shot.png', body: assetBytes },
     { path: 'v/launch.mp4', body: Buffer.from('not really 30 MB') },
   ] });
-  const libraryFiles: Record<string, { filename: string; sizeBytes: number; path: string }> = {
+  /** The fake's etag of the image; versions recorded at revision 99 point at a revision Shelf has pruned (OPEND-6655). */
+  const assetEtag = `e-${assetBytes.length}-${assetBytes.toString('base64').slice(0, 12)}`;
+  const libraryFiles: Record<string, { filename: string; sizeBytes: number; path: string; revision?: string; etag?: string }> = {
     'ver-12345678': { filename: 'hero-shot.png', sizeBytes: assetBytes.length, path: 'v/hero-shot.png' },
+    'ver-pruned00': { filename: 'hero-shot.png', sizeBytes: assetBytes.length, path: 'v/hero-shot.png', revision: '99', etag: assetEtag },
+    'ver-changed0': { filename: 'hero-shot.png', sizeBytes: assetBytes.length, path: 'v/hero-shot.png', revision: '99', etag: 'e-stale' },
     'ver-big00000': { filename: 'launch.mp4', sizeBytes: 30 * 1024 * 1024, path: 'v/launch.mp4' },
     'ver-pdf00000': { filename: 'brief.pdf', sizeBytes: 1024, path: 'v/brief.pdf' },
   };
@@ -119,7 +123,10 @@ async function cloudDesigns() {
       client: readingClient,
       versionFile: async (assetId, versionId) => {
         const file = assetId === 'asset-1' ? libraryFiles[versionId] : undefined;
-        return file ? { filename: file.filename, sizeBytes: file.sizeBytes, shelf: { projectId: library.projectId, path: file.path, revision: '1' } } : null;
+        return file ? {
+          filename: file.filename, sizeBytes: file.sizeBytes,
+          shelf: { projectId: library.projectId, path: file.path, revision: file.revision ?? '1', ...(file.etag ? { etag: file.etag } : {}) },
+        } : null;
       },
     }),
     local: false,
@@ -316,6 +323,14 @@ test('cloud asset imports read the asset bytes from the library, never a local f
     assert.deepEqual(libraryReads, ['v/hero-shot.png'], 'refused versions are never read');
     await assert.rejects(importAsset({ requestId: 'a-3', expectedRevision: imported.project.revision, assetId: 'asset-2', versionId: 'ver-12345678' }),
       (error: unknown) => error instanceof DesignError && error.code === 'NOT_FOUND');
+    // A version whose recorded revision Shelf pruned imports the unchanged file from the latest revision (OPEND-6655);
+    // when the file there is a different one, the import is refused as not found.
+    const fallback = await importAsset({ requestId: 'a-4', expectedRevision: imported.project.revision, assetId: 'asset-1', versionId: 'ver-pruned00' }) as {
+      path: string; project: { revision: string };
+    };
+    assert.deepEqual((await service.readRawFile(created.id, fallback.path)).body, assetBytes);
+    await assert.rejects(importAsset({ requestId: 'a-5', expectedRevision: fallback.project.revision, assetId: 'asset-1', versionId: 'ver-changed0' }),
+      (error: unknown) => error instanceof DesignError && error.code === 'NOT_FOUND');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -327,5 +342,41 @@ test('a comment thumbnail page scrolls itself to where the comment was made', ()
   assert.match(body('thumb=1&scrollY=1200'), /data-om-thumb-guard[\s\S]*scrollTo\(\{top:1200,/);
   for (const query of ['thumb=1', 'thumb=1&scrollY=1e3', 'thumb=1&scrollY=-5', 'thumb=1&scrollY=12</script>', 'scrollY=1200']) {
     assert.doesNotMatch(body(query), /data-om-thumb-scroll/, query);
+  }
+});
+
+test('cloud design applyDesignSystem commits DESIGN.md + tokens.css + linked entry to Shelf with optimistic concurrency', async () => {
+  const { dir, shelf, service } = await cloudDesigns();
+  try {
+    const created = await service.create({ requestId: 'ds-shelf-create', scenario: 'prototype', title: 'Cloud Shelf App' });
+    assert.equal(created.designSystemId, null);
+
+    const applied = await service.applyDesignSystem(created.id, 'stripe', {
+      requestId: 'ds-shelf-apply-1',
+      expectedRevision: created.revision,
+    });
+    assert.equal(applied.designSystemId, 'stripe');
+    assert.equal(applied.project.designSystemId, 'stripe');
+    assert.equal(applied.linkedEntry, 'index.html');
+    assert.deepEqual(applied.files.sort(), ['DESIGN.md', 'index.html', 'tokens.css']);
+    assert.notEqual(applied.revision, created.revision);
+
+    // Check Shelf commit directly
+    assert.ok(shelf.commits.some(c => c.puts.includes('DESIGN.md') && c.puts.includes('tokens.css') && c.puts.includes('index.html')));
+    const html = (await service.readFile(created.id, 'index.html')).content;
+    assert.match(html, /href="\.\/tokens\.css"/);
+
+    // Stale expectedRevision fails with 409 VERSION_CONFLICT without mutating Shelf.
+    const commitCountBefore = shelf.commits.length;
+    await assert.rejects(
+      () => service.applyDesignSystem(created.id, 'apple', {
+        requestId: 'ds-shelf-apply-stale',
+        expectedRevision: created.revision,
+      }),
+      (error: unknown) => error instanceof DesignError && error.code === 'VERSION_CONFLICT',
+    );
+    assert.equal(shelf.commits.length, commitCountBefore);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
   }
 });

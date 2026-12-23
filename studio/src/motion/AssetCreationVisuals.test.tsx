@@ -55,6 +55,32 @@ it('shows a provider failure without a success result or automatic retry', async
   expect(container.querySelector('button')).toBeNull();
   expect(cancel).not.toHaveBeenCalled(); expect(view).not.toHaveBeenCalled();
 });
+
+it.each([
+  ['insufficient_balance', 'Your OpenDesign balance is too low for this request.', 'Top up credits'],
+  ['quota_exceeded', 'You have used up your OpenDesign plan quota.', 'Upgrade plan'],
+  ['billing_past_due', 'Your OpenDesign payment is overdue.', 'View billing'],
+  ['rate_limited', 'Too many requests to OpenDesign.', undefined],
+  ['upstream_timeout', 'The OpenDesign media request timed out.', undefined],
+  ['provider_error', 'The upstream model failed while checking quota.', undefined],
+] as const)('shows the image failure and the recovery action for %s', async (code, message, label) => {
+  const openBilling = vi.fn();
+  const job: GenerationJob = {
+    ...initial, state: 'failed', phase: 'failed', error: message,
+    model: { ...initial.model, provider: 'opendesign' },
+    result: { error: { code, outcomeUnknown: false } },
+  };
+  await act(async () => root.render(
+    <AssetGenerationPlaceholder job={job} onCancel={cancel} onView={view} onOpenBilling={openBilling} />,
+  ));
+  expect(container.querySelector('.om-placeholder-error')?.textContent).toBe(message);
+  const action = container.querySelector<HTMLButtonElement>('[data-monetization-gate]');
+  expect(action?.textContent).toBe(label);
+  if (code === 'billing_past_due') {
+    await act(async () => action?.click());
+    expect(openBilling).toHaveBeenCalledOnce();
+  }
+});
 it('distinguishes missing proxy credentials from general Codex authorization failures', async () => {
   await render({ ...initial, state: 'failed', error: 'CODEX_IMAGE_PROXY_AUTH_REQUIRED: upstream detail' });
   expect(container.textContent).toContain('select the configured proxy provider');
@@ -143,7 +169,9 @@ it('hides Check original task on terminal balance/entitlement failures and shows
     result: { error: { code: 'insufficient_balance', outcomeUnknown: false } },
   };
 
-  // Both AssetGenerationPlaceholder and AssetGenerationCard hide Check original task and show Top up balance.
+  // Both AssetGenerationPlaceholder and AssetGenerationCard hide Check original task and show FailureCardGateButton.
+  const { closeMonetizationGate, getMonetizationGateSnapshot } = await import('./monetization/monetizationGateBus');
+  closeMonetizationGate();
   await act(async () => root.render(
     <AssetGenerationPlaceholder
       job={insufficientBalanceJob}
@@ -154,10 +182,11 @@ it('hides Check original task on terminal balance/entitlement failures and shows
     />,
   ));
   expect(container.textContent).not.toContain('Check original task');
-  const topUpBtn = [...container.querySelectorAll('button')].find(node => node.textContent?.includes('Top up balance'))!;
+  const topUpBtn = [...container.querySelectorAll('button')].find(node => node.textContent?.includes('Top up credits'))!;
   expect(topUpBtn).toBeTruthy();
   await act(async () => topUpBtn.click());
-  expect(openBilling).toHaveBeenCalledTimes(1);
+  expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });
+  closeMonetizationGate();
 
   // Even when a legacy payload omits remoteTerminal, result.error.outcomeUnknown === false still suppresses resume.
   const legacyOutcomeKnownJob: GenerationJob = { ...insufficientBalanceJob, remoteTerminal: undefined };
@@ -171,12 +200,13 @@ it('hides Check original task on terminal balance/entitlement failures and shows
     />,
   ));
   expect(container.textContent).not.toContain('Check original task');
-  const cardTopUp = [...container.querySelectorAll('button')].find(node => node.textContent?.includes('Top up balance'))!;
+  const cardTopUp = [...container.querySelectorAll('button')].find(node => node.textContent?.includes('Top up credits'))!;
   expect(cardTopUp).toBeTruthy();
   await act(async () => cardTopUp.click());
-  expect(openBilling).toHaveBeenCalledTimes(2);
+  expect(getMonetizationGateSnapshot()).toMatchObject({ kind: 'balance', reason: 'insufficient_balance' });
+  closeMonetizationGate();
 
-  // Plan entitlement failure shows Manage subscription instead of Check original task.
+  // Plan entitlement failure shows Upgrade plan instead of Check original task.
   const planJob: GenerationJob = {
     ...insufficientBalanceJob,
     errorCode: 'tier_model_not_entitled',
@@ -193,7 +223,7 @@ it('hides Check original task on terminal balance/entitlement failures and shows
     />,
   ));
   expect(container.textContent).not.toContain('Check original task');
-  expect(container.textContent).toContain('Manage subscription');
+  expect(container.textContent).toContain('Upgrade plan');
 });
 
 it('passes the native modelId (not composite catalogue id) to the insufficient-balance failure gate', async () => {

@@ -2,6 +2,21 @@ import { readFile, rm } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { ToolInputError, parseDryRunFlag } from '../shared/tool-input-error.ts';
+import { isGameRuntimeKitCatalogId } from '../shared/game-runtime-kit.ts';
+import {
+  get3dSpendBudgetStore,
+  set3dSpendBudgetStore,
+  type Reserve3dSpendSlotInput,
+  type Reserve3dSpendSlotResult,
+  type Spend3dBudgetStore,
+} from '../shared/spend-3d-budget.ts';
+export {
+  get3dSpendBudgetStore,
+  set3dSpendBudgetStore,
+  type Reserve3dSpendSlotInput,
+  type Reserve3dSpendSlotResult,
+  type Spend3dBudgetStore,
+};
 import type { OmTracking } from '../shared/tracking.ts';
 import type { HostContext } from '../tracking/host.ts';
 import type {
@@ -303,7 +318,7 @@ function selectAutoModelForRequest(
     explicitMode?: string;
     parameters?: Record<string, unknown>;
     capabilityOptions?: Record<string, unknown>;
-    referenceCount?: number;
+    referenceCount?: number; references?: AssetReference[];
     prompt?: string;
   } = {},
 ): Model | undefined {
@@ -345,7 +360,7 @@ function selectAutoModelForRequest(
         videoPresetParams[audioField?.key ?? 'generate_audio'] = true;
       }
       const merged = buildCapabilityParameters(cap, capOptions, { ...videoPresetParams, ...explicitParams });
-      const resolved = resolveGenerationParameters(candidateModel, merged, hasInputImage);
+      const resolved = resolveGenerationParameters(candidateModel, merged, options.references ?? hasInputImage);
       validateGenerationOptions(candidateModel, resolved, hasInputImage, candidateModel.generationOptions);
       assertOpenDesignMediaRequestParameters(candidateModel, resolved, effectivePrompt);
       if (candidateModel.provider === 'opendesign' && hasInputImage && resolved.images !== undefined) {
@@ -415,42 +430,6 @@ export type Spend3dWeightInfo = {
   operation: string;
   capabilityId: string;
 };
-
-export type Reserve3dSpendSlotInput = {
-  workspaceDir: string;
-  scopeId: string;
-  requestId: string;
-  units: number;
-  capUnits: number;
-  operation: string;
-  capabilityId: string;
-  allowOverCap?: boolean;
-};
-
-export type Reserve3dSpendSlotResult =
-  | {
-      allowed: true;
-      deduplicated: boolean;
-      owned: boolean;
-      usedUnits: number;
-      requestedUnits: number;
-      projectedUnits: number;
-      capUnits: number;
-      remainingUnits: number;
-      scopeId: string;
-    }
-  | {
-      allowed: false;
-      overCap: true;
-      deduplicated: false;
-      owned: false;
-      usedUnits: number;
-      requestedUnits: number;
-      projectedUnits: number;
-      capUnits: number;
-      remainingUnits: number;
-      scopeId: string;
-    };
 
 export type Spend3dBudgetCapResponse = {
   ok: false;
@@ -736,6 +715,46 @@ export function reset3dSpendLedger(workspaceDir?: string, scopeId?: string): voi
   for (const key of spend3dLedgerByScope.keys()) {
     if (key.startsWith(prefix)) spend3dLedgerByScope.delete(key);
   }
+}
+
+/**
+ * Reserve weighted 3D spend units using the shared Redis store when configured (cloud multi-replica mode),
+ * or synchronously against the in-memory Map in single-process desktop mode.
+ */
+export function reserve3dSpendSlotAsync(input: Reserve3dSpendSlotInput): Promise<Reserve3dSpendSlotResult> {
+  const shared = get3dSpendBudgetStore();
+  if (shared) return shared.reserve(input);
+  return Promise.resolve(reserve3dSpendSlot(input));
+}
+
+export function commit3dSpendSlotAsync(workspaceDir: string, scopeId: string, requestId: string): Promise<boolean> {
+  const shared = get3dSpendBudgetStore();
+  if (shared) return shared.commit(workspaceDir, scopeId, requestId);
+  return Promise.resolve(commit3dSpendSlot(workspaceDir, scopeId, requestId));
+}
+
+export function is3dSpendSlotCommittedAsync(workspaceDir: string, scopeId: string, requestId: string): Promise<boolean> {
+  const shared = get3dSpendBudgetStore();
+  if (shared) return shared.isCommitted(workspaceDir, scopeId, requestId);
+  return Promise.resolve(is3dSpendSlotCommitted(workspaceDir, scopeId, requestId));
+}
+
+export function rollback3dSpendSlotAsync(workspaceDir: string, scopeId: string, requestId: string): Promise<boolean> {
+  const shared = get3dSpendBudgetStore();
+  if (shared) return shared.rollback(workspaceDir, scopeId, requestId);
+  return Promise.resolve(rollback3dSpendSlot(workspaceDir, scopeId, requestId));
+}
+
+export function get3dSpendUsageAsync(workspaceDir: string, scopeId: string): Promise<{ usedUnits: number; requestIds: string[] }> {
+  const shared = get3dSpendBudgetStore();
+  if (shared) return shared.getUsage(workspaceDir, scopeId);
+  return Promise.resolve(get3dSpendUsage(workspaceDir, scopeId));
+}
+
+export async function reset3dSpendLedgerAsync(workspaceDir?: string, scopeId?: string): Promise<void> {
+  reset3dSpendLedger(workspaceDir, scopeId);
+  const shared = get3dSpendBudgetStore();
+  if (shared) await shared.reset(workspaceDir, scopeId);
 }
 
 export function build3dBudgetCapResponse(input: {
@@ -1582,6 +1601,8 @@ export async function capabilityRun(
   let resolvedCap: CapabilityDefinition | undefined;
   let telemetryOwned = false;
   let reserved3dSlot: { scopeId: string; requestId: string; owned: boolean } | undefined;
+  let spendSlotCommitted = false;
+  let pending3dCommit: Promise<boolean> | undefined;
   try {
     const action = args.action ?? 'run';
     if (action !== 'run') throw new ToolInputError('unsupported capability run action', 'action', 'invalid_enum');
@@ -1589,7 +1610,8 @@ export async function capabilityRun(
       throw new ToolInputError('requestId is required', 'requestId', 'missing');
     }
 
-    // Synchronous atomic 3D spend slot reservation BEFORE any async suspension (`await`)
+    // Atomic 3D spend slot reservation BEFORE any async suspension (`await`)
+    // (synchronous Map in local mode, atomic Redis Lua across replicas in cloud mode)
     // so parallel 3D capability runs in the same conversation/session cannot race past the cap.
     if (!isDryRun) {
       const weightInfo = compute3dSpendWeight(args);
@@ -1598,7 +1620,7 @@ export async function capabilityRun(
           ?? (runOptions?.enforce3dBudget || hasExplicitEnv3dBudgetCap() ? 'session:default' : undefined);
         if (scopeId) {
           const capUnits = resolve3dBudgetCapUnits(runOptions?.budget3dCapUnits);
-          const slotResult = reserve3dSpendSlot({
+          const slotResult = await reserve3dSpendSlotAsync({
             workspaceDir,
             scopeId,
             requestId: args.requestId,
@@ -1786,11 +1808,10 @@ export async function capabilityRun(
           };
         };
         let activeInFlight: InFlightScriptRun | undefined;
-        let spendSlotCommitted = false;
         const commitReserved3dSlot = () => {
           if (spendSlotCommitted || !reserved3dSlot) return;
           spendSlotCommitted = true;
-          commit3dSpendSlot(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+          pending3dCommit = commit3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(() => false);
         };
         const isPostUploadStage = (stage: CapabilityScriptStage): boolean =>
           stage === 'submitting'
@@ -1966,8 +1987,12 @@ export async function capabilityRun(
             };
           });
         } catch (error) {
-          if (reserved3dSlot?.owned) {
-            rollback3dSpendSlot(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+          if (pending3dCommit) await pending3dCommit;
+          if (!spendSlotCommitted && reserved3dSlot?.owned) {
+            await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
           }
           const { reason, category } = classifyRejectionError(error);
           recordMediaGenerationRejected(effectiveTracking, {
@@ -1982,7 +2007,10 @@ export async function capabilityRun(
 
         if (reservation.kind === 'replayed') {
           if (reserved3dSlot?.owned) {
-            rollback3dSpendSlot(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+            await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
           }
           if (reservation.telemetry) sanitizedReplayAttribution = reservation.telemetry;
           recordMediaGenerationReplayed(effectiveTracking, {
@@ -2130,7 +2158,10 @@ export async function capabilityRun(
               : prepared?.bytes;
             if (committed.replayed && !submittedEmitted) {
               if (!spendSlotCommitted && reserved3dSlot?.owned) {
-                rollback3dSpendSlot(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+                await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
               }
               if (committed.telemetry) sanitizedReplayAttribution = committed.telemetry;
               terminalRecorded = true;
@@ -2183,10 +2214,15 @@ export async function capabilityRun(
               // Ignore cleanup failures after commit or error handling.
             }
           }
+          if (pending3dCommit) await pending3dCommit;
           return finalResult;
         } catch (error) {
+          if (pending3dCommit) await pending3dCommit;
           if (!spendSlotCommitted && reserved3dSlot?.owned) {
-            rollback3dSpendSlot(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+            await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
           }
           if (!terminalRecorded) {
             terminalRecorded = true;
@@ -2399,7 +2435,7 @@ export async function capabilityRun(
           explicitMode: typeof args.mode === 'string' ? args.mode : undefined,
           parameters: args.parameters,
           capabilityOptions: options,
-          referenceCount: references.length,
+          referenceCount: references.length, references,
           prompt: typeof args.prompt === 'string' ? args.prompt : '',
         });
       };
@@ -2486,7 +2522,7 @@ export async function capabilityRun(
         return replayNamedJob(submitInput);
       }
       const resolvedParameters = withOptionsInvalidCode(() => {
-        const resolved = resolveGenerationParameters(resolvedModel, mergedParameters, references.length > 0);
+        const resolved = resolveGenerationParameters(resolvedModel, mergedParameters, references);
         validateGenerationOptions(resolvedModel, resolved, references.length > 0, resolvedModel.generationOptions);
         return resolved;
       });
@@ -2598,7 +2634,7 @@ export async function capabilityRun(
         ? args.parameters as Record<string, unknown>
         : {};
       const resolvedParameters = withOptionsInvalidCode(() => {
-        const resolved = resolveGenerationParameters(resolvedModel, rawParams, rawRefs.length > 0);
+        const resolved = resolveGenerationParameters(resolvedModel, rawParams, rawRefs);
         validateGenerationOptions(resolvedModel, resolved, rawRefs.length > 0, resolvedModel.generationOptions);
         assertOpenDesignMediaRequestParameters(resolvedModel, resolved, args.prompt);
         return resolved;
@@ -2660,8 +2696,12 @@ export async function capabilityRun(
       next: { tool: 'openmotion_job_manage', action: 'status', jobId: job.id },
     };
   } catch (error) {
-    if (reserved3dSlot?.owned) {
-      rollback3dSpendSlot(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId);
+    if (pending3dCommit) await pending3dCommit;
+    if (!spendSlotCommitted && reserved3dSlot?.owned) {
+      await rollback3dSpendSlotAsync(workspaceDir, reserved3dSlot.scopeId, reserved3dSlot.requestId).catch(err => {
+  console.warn('[budget3d] capability rollback failed:', err instanceof Error ? err.message : String(err));
+  return false;
+});
     }
     if (!isDryRun && !telemetryOwned) {
       const cap = resolvedCap ?? (typeof args.capabilityId === 'string' ? findCapability(args.capabilityId) : undefined);
@@ -2776,6 +2816,18 @@ export async function assetManage(
   if (args.action === 'search_models') {
     const { searchModels } = await import('./model-catalog.ts');
     return searchModels(args.query, args.dimension, args.cursor);
+  }
+  if (args.action === 'acquire_model' && isGameRuntimeKitCatalogId(args.id)) {
+    const projectId = typeof args.projectId === 'string' && args.projectId.trim() ? args.projectId.trim() : undefined;
+    if (!projectId) {
+      throw new ToolInputError(
+        'projectId is required when installing a built-in game-kit:* runtime kit.',
+        'projectId',
+        'missing',
+      );
+    }
+    const { gameProjectsFor } = await import('../game-projects.ts');
+    return gameProjectsFor((store.workspaceStore ?? store).directory).installRuntimeKits(projectId, [args.id]);
   }
   if (['present_asset', 'browse_models', 'acquire_model'].includes(args.action)) {
     const { superAgentConversations } = await import('./super-agent.ts');

@@ -15,6 +15,8 @@
  *   saves `assets/cover.png`, which Pilot's commit puts in the revision. The tool checks the file is there and not blank, and points
  *   the game's cover at it.
  * - `set_status` and `update_meta` change the game record through the local MCP code path.
+ * - `trailer` starts a trailer of the committed revision, or reads its progress (OPEND-6533): the revision is recorded
+ *   on worker-render and rendered with the cloud export, and the MP4 is kept in Shelf beside the game.
  *
  * Reading files, simulating logic and playtesting are not offered here (OPEND-6301): the Agent reads the mounted
  * project directory and plays the game in its own sandbox.
@@ -22,25 +24,31 @@
 import { shelfGameTuning } from './shelf/game-tuning.ts';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
+import type { CloudAssetIndexCall } from '../../src/mcp/tool-dispatcher.ts';
 import type { PilotShelfRevisions, PilotTurnClaims } from '../../src/auth/pilot-turn-token.ts';
 import type { ChatProjectRecord, ChatProjectStores } from '../../src/contracts/agent-chat-projects.ts';
 import { GameBundleFiles, type GameFileLocation } from '../../src/services/game-bundle-files.ts';
 import { designProjectsFor } from '../../design-projects.ts';
-import { analyzePngFrame, copyGameRevision, dispatchGameTool, GameError, gameProjectsFor, validateSelfTestReportInput, type GameProjects, type GameRevisionCopy } from '../../game-projects.ts';
+import { analyzeImageFrame, copyGameRevision, dispatchGameTool, GameError, gameProjectsFor, validateSelfTestReportInput, type GameProjects, type GameRevisionCopy } from '../../game-projects.ts';
 import { projectMountPath } from '../../shared/agent-projects.ts';
 import { isCloudDataOwner, type CloudDataOwner } from '../../shared/cloud-data-dir.ts';
+import { normalizeDesignScenario } from '../../shared/design-project.ts';
 import type { GameSelfTestReport } from '../../shared/game-contract.ts';
+import type { GameRuntimeKitId } from '../../shared/game-runtime-kit.ts';
 import { remixStateCustomization } from '../../shared/game-remix-inject.ts';
 import type { WorkspaceStore } from '../../workspace.ts';
 import { superAgentConversations } from '../super-agent.ts';
 import { playableFilesDigest } from './pilot/delivery.ts';
 import { PilotSessionError, type PilotProjectMount } from './pilot/sessions.ts';
-import { listShelfFilesAt, loadShelfSdk, type ShelfClient } from './shelf/client.ts';
+import { listShelfFilesAt, loadShelfSdk, type ShelfClient, type ShelfFileEntry } from './shelf/client.ts';
+import { gameMediaFiles, libraryAccessFor } from './shelf/library-index.ts';
+import { chatOutputsShelfProject, OUTPUTS_MOUNT } from './shelf/outputs.ts';
 
 export const CLOUD_GAME_TOOL_NAMES = [
   'openmotion_game_get',
   'openmotion_game_search_game_props',
   'openmotion_game_import_game_prop',
+  'openmotion_game_install_runtime_kit',
   'openmotion_game_tune',
   'openmotion_game_customize',
   'openmotion_game_validate',
@@ -49,6 +57,7 @@ export const CLOUD_GAME_TOOL_NAMES = [
   'openmotion_game_set_status',
   'openmotion_game_update_meta',
   'openmotion_game_publish',
+  'openmotion_game_trailer',
 ] as const;
 
 export type CloudGameToolCall = {
@@ -68,7 +77,16 @@ export type CloudGameCreateCall = {
   /** The game to copy; `duplicate` only. */
   sourceGameId?: string;
   /** The brief of a new game; `create` only. */
-  fields?: { prompt?: string; title?: string; genre?: string; style?: string; setting?: string; orientation?: string };
+  fields?: {
+    prompt?: string;
+    title?: string;
+    genre?: string;
+    style?: string;
+    setting?: string;
+    orientation?: string;
+    playableAd?: boolean;
+    runtimeKits?: GameRuntimeKitId[];
+  };
 };
 
 export type CloudGameCreated = {
@@ -77,6 +95,10 @@ export type CloudGameCreated = {
   title: string;
   status: string;
   mount: { path: string; writable: boolean };
+  /** Present and true when this turn already created a game and this call returned it instead of creating another. */
+  alreadyExists?: true;
+  /** Guidance telling the Agent to continue working on the existing game of this turn. */
+  note?: string;
 };
 
 /** A design project the Agent creates for its conversation (OPEND-6489). */
@@ -98,6 +120,23 @@ export type CloudDesignCreated = {
   mount: { path: string; writable: boolean };
 };
 
+export type CloudDesignApplySystemCall = {
+  projectId: string;
+  designSystemId: string;
+  requestId?: string;
+  expectedRevision?: string;
+  revisions: PilotShelfRevisions;
+};
+
+export type CloudDesignAppliedSystem = {
+  studio: 'design';
+  projectId: string;
+  designSystemId: string;
+  files: string[];
+  linkedEntry: string | null;
+  revision: string;
+};
+
 type ProjectMounter = (
   owner: CloudDataOwner,
   claims: PilotTurnClaims,
@@ -114,6 +153,8 @@ export type CloudGameToolsOptions = {
   mountProject?: ProjectMounter;
   /** How long Shelf may wait for the named revision to become visible. */
   revisionWaitMs?: number;
+  /** How long a concurrent `create` waits for an in-flight `create` in the same turn before returning 503. */
+  turnCreateWaitMs?: number;
   /** Where revision snapshots are created; the system temporary directory by default. */
   tmpDir?: string;
 };
@@ -130,13 +171,36 @@ export type CloudGameTools = {
   createGame(claims: PilotTurnClaims, call: CloudGameCreateCall): Promise<CloudGameCreated>;
   /** Creates a design project for the turn's conversation, records it there as writable and mounts it, as `createGame`. */
   createDesign(claims: PilotTurnClaims, call: CloudDesignCreateCall): Promise<CloudDesignCreated>;
+  /** Lists the games mounted in this Pilot conversation with their current metadata and mount access. */
+  listGames(claims: PilotTurnClaims, options?: { limit?: number; cursor?: string }): Promise<Record<string, unknown>>;
+  /** Returns current Shelf revision info for a mounted game. */
+  getGameVersions(
+    claims: PilotTurnClaims,
+    call: { gameId: string; revisions: PilotShelfRevisions },
+  ): Promise<Record<string, unknown>>;
+  /** Reads metadata for a design project mounted in this Pilot conversation. */
+  getDesign(claims: PilotTurnClaims, projectId: string): Promise<Record<string, unknown>>;
+  /** Applies a catalog design system directly into a mounted writable Design project in Shelf. */
+  applyDesignSystem(claims: PilotTurnClaims, call: CloudDesignApplySystemCall): Promise<CloudDesignAppliedSystem>;
+  /** Indexes mounted game assets or a single conversation output in the workspace library. */
+  indexGameAssets(
+    claims: PilotTurnClaims,
+    call: CloudAssetIndexCall,
+  ): Promise<Record<string, unknown>>;
 };
 
 /** Pilot commits before each call, so the revision is normally visible at once; this bounds replication lag. */
 export const DEFAULT_REVISION_WAIT_MS = 10_000;
+/** Bounded wait for a concurrent same-turn game creation on another replica (within the 30s Shelf/lock timeout). */
+export const DEFAULT_TURN_CREATE_WAIT_MS = 10_000;
+/** Dedicated turn-create key namespace, disjoint from `og-agent:<chatId>:<requestId>` used by duplicate and other callers. */
+function turnCreateKey(chatId: string, turnId: string): string {
+  return `og-agent-turn-create:${createHash('sha256').update(`${chatId}\n${turnId}`).digest('hex')}`;
+}
 /** The same bounds game exports use. */
 const MAX_SNAPSHOT_FILES = 5000;
 const MAX_SNAPSHOT_BYTES = 64 * 1024 * 1024;
+const MAX_SCREENSHOT_BYTES = 16 * 1024 * 1024;
 /** Where the Agent saves the cover it screenshots in its sandbox; the same path the local capture writes. */
 const COVER_PATH = 'assets/cover.png';
 
@@ -159,10 +223,54 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
   const mountProject: ProjectMounter = options.mountProject ?? (async (owner, claims, project) =>
     superAgentConversations(await storeFor(owner)).mountPilotProject(claims.chatId, claims.turnId, project));
   const waitMs = options.revisionWaitMs ?? DEFAULT_REVISION_WAIT_MS;
+  const turnCreateWaitMs = options.turnCreateWaitMs ?? DEFAULT_TURN_CREATE_WAIT_MS;
   // Shelf-bound games only: the data directory argument is used for games kept on disk, never here.
   const bundles = shelf ? new GameBundleFiles(tmpdir(), shelf) : undefined;
 
   const ownerOf = (claims: PilotTurnClaims) => ({ workspaceId: claims.workspaceId, userId: claims.userId });
+
+  /**
+   * Builds an actionable 403 `project_not_mounted` error so the model can recover immediately when it passes
+   * `_outputs`, the conversation's outputs Shelf project ID, or any unmounted ID instead of creating a real project.
+   */
+  async function notMountedError(
+    owner: CloudDataOwner,
+    chatId: string,
+    studio: 'game' | 'design',
+    requestedId: string,
+    mountedProjects: readonly ChatProjectRecord[],
+  ): Promise<GameError> {
+    const label = studio === 'game' ? 'Game' : 'Design project';
+    const createHint = studio === 'game'
+      ? 'opendesign_project_write(action="create", studio="game", requestId=..., prompt=...)'
+      : 'opendesign_project_write(action="create", studio="design", requestId=..., title=..., scenario=...)';
+    let isOutputsId = requestedId === OUTPUTS_MOUNT;
+    if (!isOutputsId && requestedId) {
+      const store = await storeFor(owner).catch(() => null);
+      const chat = store ? await superAgentConversations(store).get(chatId).catch(() => null) : null;
+      if (chatOutputsShelfProject(chat) === requestedId) isOutputsId = true;
+    }
+    if (isOutputsId) {
+      return fail(
+        `${label} ${requestedId} is not mounted in this conversation: it refers to the conversation outputs folder (${OUTPUTS_MOUNT}), which is only for standalone media and loose files, not a ${studio} project. Call ${createHint} first to create and mount a real ${studio} project, copy or write your files into the returned mount path, then retry.`,
+        403,
+        'project_not_mounted',
+      );
+    }
+    const mountedCount = mountedProjects.filter(project => project.studio === studio).length;
+    if (mountedCount === 0) {
+      return fail(
+        `${label} ${requestedId} is not mounted in this conversation (0 ${studio} projects are currently mounted). Call ${createHint} first to create and mount a real ${studio} project, write your files into the returned mount path, then retry.`,
+        403,
+        'project_not_mounted',
+      );
+    }
+    return fail(
+      `${label} ${requestedId} is not mounted in this conversation. Call opendesign_project_read(action="list", studio="${studio}") to see mounted ${studio} project IDs, or create a new one with ${createHint}.`,
+      403,
+      'project_not_mounted',
+    );
+  }
 
   /**
    * Records a project the Agent created as one its conversation edits and mounts it into the running session. A
@@ -186,6 +294,21 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     }
   }
 
+  /** Waits until Shelf shows `revision` for a Shelf project. */
+  async function waitForShelfRevision(shelfProjectId: string, revision: string): Promise<void> {
+    if (typeof revision !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(revision)) {
+      throw fail('A valid Shelf revision is required', 400, 'invalid_revision');
+    }
+    if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
+    try {
+      const visible = await shelf.getRevision({ projectId: shelfProjectId, atLeast: revision, waitMs });
+      // Revisions are opaque: when Shelf answers with another one, confirm the requested revision can be read.
+      if (visible.revision !== revision) await shelf.list({ projectId: shelfProjectId, revision, limit: 1 });
+    } catch (error) {
+      throw shelfFailure(error, revision);
+    }
+  }
+
   /** Waits until Shelf shows `revision` for the game and returns the game's Shelf project. */
   async function pinRevision(games: GameProjects, gameId: string, revision: string): Promise<string> {
     if (typeof revision !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,199}$/.test(revision)) {
@@ -193,14 +316,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     }
     const projectId = await games.getShelfBinding(gameId);
     if (!projectId) throw fail('This game has no Shelf project, so its files cannot be read at a revision', 409, 'game_not_on_shelf');
-    if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
-    try {
-      const visible = await shelf.getRevision({ projectId, atLeast: revision, waitMs });
-      // Revisions are opaque: when Shelf answers with another one, confirm the requested revision can be read.
-      if (visible.revision !== revision) await shelf.list({ projectId, revision, limit: 1 });
-    } catch (error) {
-      throw shelfFailure(error, revision);
-    }
+    await waitForShelfRevision(projectId, revision);
     return projectId;
   }
 
@@ -219,7 +335,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     if (files.length > MAX_SNAPSHOT_FILES) throw fail('Too many game files', 413, 'GAME_TOO_LARGE');
     if (files.reduce((sum, file) => sum + file.bytes, 0) > MAX_SNAPSHOT_BYTES) throw fail('Game files exceed 64 MiB', 413, 'GAME_TOO_LARGE');
     return copyGameRevision({
-      gameId: location.id, metadata, files, runtimeRoot: games.runtimeRoot, tmpDir: options.tmpDir,
+      gameId: location.id, metadata, files, runtimeRoot: games.runtimeRoot, tmpDir: options.tmpDir, tenantKey: games.executionTenantKey(),
       read: async relative => {
         try { return await bundles!.read(location, relative, revision); }
         catch (error) { throw shelfFailure(error, revision); }
@@ -244,9 +360,16 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
     } catch (error) {
       throw shelfFailure(error, revision);
     }
-    // A screenshot taken before the game paints is one flat color; the server-side capture rejected those too.
-    const frame = analyzePngFrame(bytes);
-    if (frame?.isBlank) {
+    // A screenshot taken before the game paints is one flat color, and an undecodable/oversized file cannot verify the cover.
+    const frame = await analyzeImageFrame(bytes);
+    if (!frame) {
+      throw fail(
+        `${COVER_PATH} is not a readable image. Screenshot the running game in your sandbox browser and save a valid PNG, JPEG, WebP, AVIF, or GIF to ${projectMountPath(location.id, 'rw')}${COVER_PATH} first.`,
+        400,
+        'GAME_COVER_INVALID',
+      );
+    }
+    if (frame.isBlank) {
       throw fail(`${COVER_PATH} is blank/monochrome (${(frame.dominantRatio * 100).toFixed(2)}% uniform ${frame.dominantColor}). Wait until the game has drawn its scene, then screenshot it again.`, 422, 'GAME_BLANK_SCREEN');
     }
     try {
@@ -282,21 +405,29 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
           'GAME_SCREENSHOT_NOT_FOUND',
         );
       }
-      if (shot.toLowerCase().endsWith('.png')) {
-        let bytes: Buffer;
-        try {
-          bytes = await bundles!.read(location, shot, revision);
-        } catch (error) {
-          throw shelfFailure(error, revision);
+      let bytes: Buffer;
+      try {
+        bytes = await bundles!.read(location, shot, revision, MAX_SCREENSHOT_BYTES, MAX_SCREENSHOT_BYTES);
+      } catch (error) {
+        if ((error as { status?: number; code?: string })?.status === 413 || (error as { code?: string })?.code === 'QUOTA_EXCEEDED') {
+          throw fail(`${shot} exceeds the 16 MiB screenshot size limit.`, 413, 'GAME_SCREENSHOT_TOO_LARGE');
         }
-        const frame = analyzePngFrame(bytes);
-        if (frame?.isBlank) {
-          throw fail(
-            `${shot} is blank/monochrome (${(frame.dominantRatio * 100).toFixed(2)}% uniform ${frame.dominantColor}). Capture screenshots after the game draws its scene.`,
-            422,
-            'GAME_BLANK_SCREEN',
-          );
-        }
+        throw shelfFailure(error, revision);
+      }
+      const frame = await analyzeImageFrame(bytes);
+      if (!frame) {
+        throw fail(
+          `${shot} is not a readable image. Capture a valid PNG, JPEG, WebP, AVIF, or GIF screenshot after the game draws its scene.`,
+          400,
+          'GAME_SCREENSHOT_INVALID',
+        );
+      }
+      if (frame.isBlank) {
+        throw fail(
+          `${shot} is blank/monochrome (${(frame.dominantRatio * 100).toFixed(2)}% uniform ${frame.dominantColor}). Capture screenshots after the game draws its scene.`,
+          422,
+          'GAME_BLANK_SCREEN',
+        );
       }
     }
     const stored = await games.readMetadata(location.id);
@@ -329,7 +460,8 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         if ((error as Error).message === 'CONVERSATION_NOT_FOUND') return false;
         throw error;
       }
-      const input = chat.remote?.activeInput;
+      // A turn that has ended keeps its input recorded until the next message settles it (OPEND-6671).
+      const input = chat.state === 'running' ? chat.remote?.activeInput : undefined;
       return Boolean(input && !input.stopRequested && input.requestId === claims.turnId);
     },
 
@@ -357,23 +489,44 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
       const table = projects.forOwner(owner);
       const games = gameProjectsFor((await storeFor(owner)).directory);
-      // Scoped to the conversation, so a request ID repeated in another conversation never returns this game.
-      const requestId = `og-agent:${claims.chatId}:${call.requestId}`;
       let created;
+      let alreadyExists = false;
       if (call.action === 'duplicate') {
+        // Scoped to the conversation, so a request ID repeated in another conversation never returns this game.
+        const requestId = `og-agent:${claims.chatId}:${call.requestId}`;
         const sourceId = String(call.sourceGameId ?? '');
-        const source = (await table.list(claims.chatId)).find(project => project.studio === 'game' && project.projectId === sourceId);
-        if (!source) throw fail(`Game ${sourceId} is not mounted in this conversation.`, 403, 'project_not_mounted');
+        const mountedList = await table.list(claims.chatId);
+        const source = mountedList.find(project => project.studio === 'game' && project.projectId === sourceId);
+        if (!source) throw await notMountedError(owner, claims.chatId, 'game', sourceId, mountedList);
         created = await games.remix(sourceId, { requestId });
       } else {
+        if (!claims.chatId || !claims.turnId) throw fail('Invalid turn claims', 400, 'INVALID_TURN');
         const { title, prompt, ...brief } = call.fields ?? {};
-        created = await games.create({ ...brief, prompt: prompt ?? title ?? '', multiplayer: false, requestId } as never, title);
+        const turnCreated = await games.createForTurn(
+          { ...brief, prompt: prompt ?? title ?? '', multiplayer: false } as never,
+          title,
+          { turnKey: turnCreateKey(claims.chatId, claims.turnId), callerRequestId: call.requestId, waitMs: turnCreateWaitMs },
+        );
+        created = turnCreated;
+        alreadyExists = turnCreated.alreadyExists;
       }
       const { game } = created;
       const shelfProjectId = await games.getShelfBinding(game.id);
       if (!shelfProjectId) throw fail('The new game has no Shelf project yet; retry the call.', 503, 'game_not_on_shelf');
       const mount = await addAndMount(owner, claims, { studio: 'game', projectId: game.id, shelfProjectId, access: 'rw' }, `Game ${game.id}`);
-      return { studio: 'game', projectId: game.id, title: game.title, status: game.status, mount };
+      return {
+        studio: 'game',
+        projectId: game.id,
+        title: game.title,
+        status: game.status,
+        mount,
+        ...(alreadyExists
+          ? {
+              alreadyExists: true as const,
+              note: `A game (${game.id}) was already created in this turn; no new game was created. Continue working on ${game.id} at ${mount.path}.`,
+            }
+          : {}),
+      };
     },
 
     async createDesign(claims, call) {
@@ -384,12 +537,236 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       const designs = designProjectsFor((await storeFor(owner)).directory);
       // Scoped to the conversation, and hashed to fit the design service's request ID length.
       const requestId = `og-agent:${createHash('sha256').update(`${claims.chatId}\n${call.requestId}`).digest('hex')}`;
-      const { requestId: _requestId, ...fields } = call;
-      const project = await designs.create({ ...fields, requestId });
+      const { requestId: _requestId, scenario, ...fields } = call;
+      const normalizedScenario = normalizeDesignScenario(scenario);
+      const project = await designs.create({
+        ...fields,
+        ...(normalizedScenario !== undefined ? { scenario: normalizedScenario } : scenario !== undefined ? { scenario } : {}),
+        requestId,
+      });
       const shelfProjectId = await designs.shelfProject(project.id);
       if (!shelfProjectId) throw fail('The new design project has no Shelf project yet; retry the call.', 503, 'design_not_on_shelf');
       const mount = await addAndMount(owner, claims, { studio: 'design', projectId: project.id, shelfProjectId, access: 'rw' }, `Design project ${project.id}`);
       return { studio: 'design', projectId: project.id, title: project.title, scenario: project.scenario, entry: project.entry, mount };
+    },
+
+    async listGames(claims, listOptions = {}) {
+      const owner = ownerOf(claims);
+      if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
+      if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
+      const mounted = (await projects.forOwner(owner).list(claims.chatId)).filter(item => item.studio === 'game');
+      const store = await storeFor(owner);
+      const games = gameProjectsFor(store.directory);
+      const start = typeof listOptions.cursor === 'string' && /^\d+$/.test(listOptions.cursor) ? Number(listOptions.cursor) : 0;
+      const safeLimit =
+        typeof listOptions.limit === 'number' && Number.isFinite(listOptions.limit)
+          ? Math.max(1, Math.min(200, Math.floor(listOptions.limit)))
+          : undefined;
+      const sliced = safeLimit !== undefined ? mounted.slice(start, start + safeLimit) : mounted.slice(start);
+      const nextCursor = safeLimit !== undefined && start + safeLimit < mounted.length ? String(start + safeLimit) : null;
+      const items = await Promise.all(
+        sliced.map(async record => {
+          const card = await games.get(record.projectId).catch(() => null);
+          return {
+            ...(card ?? { id: record.projectId }),
+            id: record.projectId,
+            projectId: record.projectId,
+            access: record.access,
+            mount: {
+              path: projectMountPath(record.projectId, record.access),
+              writable: record.access === 'rw',
+            },
+          };
+        }),
+      );
+      return {
+        studio: 'game',
+        total: mounted.length,
+        games: items,
+        nextCursor,
+      };
+    },
+
+    async getGameVersions(claims, call) {
+      const owner = ownerOf(claims);
+      if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
+      if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
+      const mountedList = await projects.forOwner(owner).list(claims.chatId);
+      const mounted = mountedList.find(project => project.studio === 'game' && project.projectId === call.gameId);
+      if (!mounted) throw await notMountedError(owner, claims.chatId, 'game', call.gameId, mountedList);
+      const store = await storeFor(owner);
+      const games = gameProjectsFor(store.directory);
+      const shelfProjectId = mounted.shelfProjectId ?? await games.getShelfBinding(call.gameId);
+      let revision = call.revisions.byProject
+        ? (shelfProjectId ? call.revisions.byProject[shelfProjectId] : undefined)
+        : call.revisions.single;
+      if (!revision && shelfProjectId && shelf) {
+        try {
+          revision = (await shelf.getRevision({ projectId: shelfProjectId })).revision;
+        } catch (error) {
+          throw shelfFailure(error, 'latest');
+        }
+      }
+      return {
+        studio: 'game',
+        projectId: call.gameId,
+        versioningSupported: false,
+        currentRevision: revision ?? null,
+        versions: revision ? [{ versionId: revision, revision, current: true }] : [],
+      };
+    },
+
+    async getDesign(claims, projectId) {
+      const owner = ownerOf(claims);
+      if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
+      if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
+      const mountedList = await projects.forOwner(owner).list(claims.chatId);
+      const mounted = mountedList.find(project => project.studio === 'design' && project.projectId === projectId);
+      if (!mounted) throw await notMountedError(owner, claims.chatId, 'design', projectId, mountedList);
+      const store = await storeFor(owner);
+      const detail = await designProjectsFor(store.directory).get(projectId);
+      return {
+        studio: 'design',
+        projectId: detail.id,
+        title: detail.title,
+        scenario: detail.scenario,
+        entry: detail.entry,
+        revision: detail.revision,
+        ...(detail.previewBase ? { previewBase: detail.previewBase } : {}),
+        access: mounted.access,
+        mount: {
+          path: projectMountPath(projectId, mounted.access),
+          writable: mounted.access === 'rw',
+        },
+      };
+    },
+
+    async applyDesignSystem(claims, call) {
+      const owner = ownerOf(claims);
+      if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
+      if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
+      if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
+      const mounted = (await projects.forOwner(owner).list(claims.chatId))
+        .find(project => project.studio === 'design' && project.projectId === call.projectId);
+      if (!mounted) throw fail(`Design project ${call.projectId} is not mounted in this conversation.`, 403, 'project_not_mounted');
+      if (mounted.access !== 'rw') throw fail(`Design project ${call.projectId} is mounted read-only.`, 403, 'project_read_only');
+      const store = await storeFor(owner);
+      const designs = designProjectsFor(store.directory);
+      const shelfProjectId = mounted.shelfProjectId ?? await designs.shelfProject(call.projectId);
+      if (!shelfProjectId) throw fail('This design project has no Shelf project yet; retry the call.', 409, 'design_not_on_shelf');
+      const incomingRevision = call.revisions.byProject
+        ? call.revisions.byProject[shelfProjectId]
+        : call.revisions.single;
+      const explicitExpectedRevision =
+        typeof call.expectedRevision === 'string' && call.expectedRevision.trim()
+          ? call.expectedRevision.trim()
+          : undefined;
+      if (incomingRevision) {
+        await waitForShelfRevision(shelfProjectId, incomingRevision);
+      }
+      if (explicitExpectedRevision && incomingRevision && explicitExpectedRevision !== incomingRevision) {
+        throw fail(
+          `Expected revision ${explicitExpectedRevision}, current revision is ${incomingRevision}`,
+          409,
+          'VERSION_CONFLICT',
+        );
+      }
+      const expectedRevision = explicitExpectedRevision ?? incomingRevision;
+      const scopedRequestId = call.requestId
+        ? `og-agent:${createHash('sha256').update(`${claims.chatId}\n${call.projectId}\n${call.requestId}`).digest('hex')}`
+        : undefined;
+      const applied = await designs.applyDesignSystem(call.projectId, call.designSystemId, {
+        ...(scopedRequestId ? { requestId: scopedRequestId } : {}),
+        ...(expectedRevision ? { expectedRevision } : {}),
+        source: 'agent',
+      });
+      return {
+        studio: 'design',
+        projectId: applied.project.id,
+        designSystemId: applied.designSystemId,
+        files: applied.files,
+        linkedEntry: applied.linkedEntry,
+        revision: applied.revision,
+      };
+    },
+
+    async indexGameAssets(claims, call) {
+      const owner = ownerOf(claims);
+      if (!isCloudDataOwner(owner)) throw fail('Invalid workspace', 400, 'INVALID_WORKSPACE');
+      const store = await storeFor(owner);
+      const games = gameProjectsFor(store.directory);
+      const outputs = call.outputPath !== undefined;
+      let shelfProjectId: string;
+      if (outputs) {
+        const chat = await superAgentConversations(store).get(claims.chatId);
+        const id = chatOutputsShelfProject(chat);
+        if (!id || !chat.remote?.session?.mounts?.some(mount =>
+          mount.projectId === OUTPUTS_MOUNT && mount.shelfProjectId === id && mount.access === 'rw'
+        )) throw fail('Conversation outputs are not mounted writable.', 403, 'project_not_mounted');
+        shelfProjectId = id;
+      } else {
+        if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
+        const mountedList = await projects.forOwner(owner).list(claims.chatId);
+        const mounted = mountedList.find(project => project.studio === 'game' && project.projectId === call.gameId);
+        if (!mounted) throw await notMountedError(owner, claims.chatId, 'game', call.gameId, mountedList);
+        const id = await games.getShelfBinding(call.gameId);
+        if (mounted.shelfProjectId && mounted.shelfProjectId !== id) {
+          throw fail('The mounted game binding changed.', 403, 'project_not_mounted');
+        }
+        if (!id) throw fail('This game has no Shelf project, so its assets cannot be indexed.', 409, 'game_not_on_shelf');
+        shelfProjectId = id;
+      }
+      const library = libraryAccessFor(store.directory);
+      if (!library) throw fail('Workspace asset indexing is unavailable.', 503, 'library_unavailable');
+      if (!shelf) throw fail('Shelf storage is not configured', 503, 'shelf_unavailable');
+      const revision = call.revisions.byProject
+        ? call.revisions.byProject[shelfProjectId]
+        : call.revisions.single;
+      if (!revision) throw fail(`No Shelf revision was sent for ${call.gameId ?? OUTPUTS_MOUNT}.`, 400, 'shelf_revision_required');
+      const paths = outputs ? [call.outputPath] : call.paths;
+      if (!outputs || call.checkJobId) await waitForShelfRevision(shelfProjectId, revision);
+      // Authorize the current mount and revision, but resolve checks from the job even if the path is gone.
+      let selected: ShelfFileEntry[] = [];
+      let checkPath: string | undefined;
+      if (call.checkJobId) {
+        if (paths?.length !== 1 || !paths[0]) throw fail('Receipt checks require one asset path.', 400, 'INVALID_ARGUMENT');
+        checkPath = paths[0];
+      } else {
+        try {
+          const listed = await listShelfFilesAt(shelf, shelfProjectId, undefined, revision, 'assets/');
+          selected = gameMediaFiles(listed.files);
+        } catch (error) {
+          throw shelfFailure(error, revision);
+        }
+      }
+      if (!call.checkJobId && paths && paths.length > 0) {
+        const byPath = new Map(selected.map(file => [file.path, file]));
+        const missing = paths.filter(p => !byPath.has(p));
+        if (missing.length > 0) {
+          throw fail(`Asset file(s) not found in this Shelf revision: ${missing.join(', ')}`, 404, 'ASSET_FILE_NOT_FOUND');
+        }
+        selected = paths.map(p => byPath.get(p)!);
+      }
+      const card = outputs ? null : await games.get(call.gameId).catch(() => null);
+      const indexed = await library.index({
+        projectId: shelfProjectId,
+        revision,
+        files: selected,
+        ...(call.checkJobId ? { checkJobId: call.checkJobId, checkPath } : {}),
+        ...(outputs
+          ? { source: 'generated' as const }
+          : { source: 'game' as const, game: { id: call.gameId, title: card?.title || call.gameId } }),
+      });
+      if (!indexed || typeof indexed !== 'object' || !('queued' in indexed) || typeof indexed.queued !== 'number') {
+        throw fail('No library index acknowledgement.', 503, 'library_unavailable');
+      }
+      return {
+        ...(outputs ? { source: 'conversation_outputs' } : { studio: 'game', projectId: call.gameId }),
+        revision,
+        indexedPaths: checkPath ? [checkPath] : selected.map(file => file.path),
+        queued: indexed.queued,
+        ...('receipts' in indexed && Array.isArray(indexed.receipts) ? { receipts: indexed.receipts } : {}),
+      };
     },
 
     async callGameTool(claims, call) {
@@ -398,9 +775,9 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
       if (!(CLOUD_GAME_TOOL_NAMES as readonly string[]).includes(call.name)) throw fail(`Unknown game tool: ${call.name}`, 404, 'unknown_tool');
       if (!projects) throw fail('Conversation projects are unavailable.', 503, 'projects_unavailable');
       const { gameId } = call;
-      const mounted = (await projects.forOwner(owner).list(claims.chatId))
-        .find(project => project.studio === 'game' && project.projectId === gameId);
-      if (!mounted) throw fail(`Game ${gameId} is not mounted in this conversation.`, 403, 'project_not_mounted');
+      const mountedList = await projects.forOwner(owner).list(claims.chatId);
+      const mounted = mountedList.find(project => project.studio === 'game' && project.projectId === gameId);
+      if (!mounted) throw await notMountedError(owner, claims.chatId, 'game', gameId, mountedList);
       if (call.write && mounted.access !== 'rw') throw fail(`Game ${gameId} is mounted read-only.`, 403, 'project_read_only');
       const store = await storeFor(owner);
       const games = gameProjectsFor(store.directory);
@@ -412,7 +789,13 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
 
       const shelfProjectId = mounted.shelfProjectId ?? await games.getShelfBinding(gameId);
       // A per-project map replaces the single revision, which may belong to another mounted project.
-      const revision = call.revisions.byProject ? (shelfProjectId ? call.revisions.byProject[shelfProjectId] : undefined) : call.revisions.single;
+      const headerRevision = call.revisions.byProject ? (shelfProjectId ? call.revisions.byProject[shelfProjectId] : undefined) : call.revisions.single;
+      const explicitRevision = tool === 'install_runtime_kit'
+        && typeof call.args.expectedRevision === 'string'
+        && call.args.expectedRevision.trim()
+        ? call.args.expectedRevision.trim()
+        : undefined;
+      const revision = explicitRevision ?? headerRevision;
       if (!revision) throw fail(`No Shelf revision was sent for game ${gameId}.`, 400, 'shelf_revision_required');
       const projectId = await pinRevision(games, gameId, revision);
       const location: GameFileLocation = { id: gameId, workspaceId: owner.workspaceId, ownerUserId: owner.userId, shelfProjectId: projectId };
@@ -421,6 +804,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         return { ...await searchGameProps(call.args.query), revision };
       }
       if (tool === 'import_game_prop') return games.importBuiltInProp(gameId, call.args.catalogId, call.args.palette, revision);
+      if (tool === 'install_runtime_kit') return games.installRuntimeKits(gameId, call.args.kitIds ?? call.args.catalogId, revision);
       if (tool === 'customize') {
         if (call.args.subAction === 'get') {
           const card = await games.getRemixState(gameId);
@@ -442,6 +826,11 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         return { ...await games.get(gameId), hasLogicModule: files.some(file => file.path === 'logic.js'), files, revision };
       }
       if (tool === 'capture_cover') return { ...await captureCover(games, location, revision), revision };
+      if (tool === 'trailer') {
+        if (call.args.action === 'start') return { ...await games.startTrailer(gameId, { mode: call.args.mode === 'playable_fail_close' ? 'playable_fail_close' : 'default' }), revision };
+        if (call.args.action === 'status') return { ...await games.trailer(gameId), revision };
+        throw fail('Trailer action must be start or status', 400, 'invalid_action');
+      }
 
       const snapshot = await materialize(games, location, revision);
       try {

@@ -8,7 +8,7 @@ class Capture extends Writable {
   statusCode = 200; headersSent = false;
   headers: Record<string, string> = {}; chunks: Buffer[] = [];
   setHeader(name: string, value: unknown) { this.headers[name] = String(value); }
-  writeHead(status: number, headers: Record<string, unknown>) { this.statusCode = status; for (const [key, value] of Object.entries(headers)) this.setHeader(key, value); this.headersSent = true; return this; }
+  writeHead(status: number, headers: Record<string, unknown> = {}) { this.statusCode = status; for (const [key, value] of Object.entries(headers)) this.setHeader(key, value); this.headersSent = true; return this; }
   _write(chunk: Buffer, _: string, done: () => void) { this.chunks.push(Buffer.from(chunk)); done(); }
 }
 // Simulates direct loopback transport without binding a socket.
@@ -22,6 +22,7 @@ export function transport(store: WorkspaceStore, context?: Service, handle = han
     const res = new Capture(); const complete = finished(res);
     await handle(req as unknown as IncomingMessage, res as unknown as ServerResponse, store, context);
     await complete;
-    return new Response(Buffer.concat(res.chunks), { status: res.statusCode, headers: res.headers });
+    const body = res.statusCode === 204 || res.statusCode === 205 || res.statusCode === 304 ? null : Buffer.concat(res.chunks);
+    return new Response(body, { status: res.statusCode, headers: res.headers });
   };
 }

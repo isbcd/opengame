@@ -13,6 +13,12 @@ import { getCopySyncedVersion, hasUnsavedRemixChanges, remixEditRevision, resolv
 import { buildTaptapStoreArt } from './taptapStoreArt';
 import { webPublishErrorKind } from '../../components/webPublishClient';
 import { gamePlayUrl, gamePublishPath, selectedGameRevision, taptapPublishInstructions } from '../../../../shared/taptap-publish';
+import {
+  complianceReasonGuidance,
+  complianceReasonLabelKeys,
+  filterKnownComplianceReasons,
+  isChinaStoreComplianceReason,
+} from '../../../../shared/game-audit-summary';
 import { describeLinkError, publishGameLink, type GamePublishLinkTarget } from './gamePublishAdapter';
 import type { GamePublishDevToolId } from './devTools';
 import {
@@ -35,7 +41,7 @@ import { wechatClient, wechatSizeIssue, type WechatAdUnitsInput, type WechatConf
 import { readLocale, translate } from '../../i18n/I18n';
 import wechatPortGuide from '../../../../skills/openmotion-game/references/wechat-minigame-port.md?raw';
 import openpaasPortGuide from '../../../../skills/openmotion-game/references/openpaas-runtime3-port.md?raw';
-import { registerGamePublishLifecycle } from './gamePublishLifecycle';
+import { createPublishLifetime, registerGamePublishLifecycle } from './gamePublishLifecycle';
 
 export type GamePublishView = 'list' | 'step' | 'result';
 
@@ -147,6 +153,8 @@ const listeners = new Set<() => void>();
 /** Monotonically bumped whenever a platform run starts or cancels, so stale async work can never touch a newer run. */
 const platformRuns = new Map<string, number>();
 let runSeq = 0;
+const lifetime = createPublishLifetime(sessions, platformRuns, emit);
+const { autoFixCleanups, wechatPolls, stopWechatPoll } = lifetime;
 function bumpPlatformRun(artifactId: string): number {
   const next = ++runSeq;
   platformRuns.set(artifactId, next);
@@ -216,8 +224,6 @@ function patchWechat(artifactId: string, patch: Partial<GamePublishWechatState>)
   update(artifactId, { wechat: { ...session.wechat, ...patch } });
 }
 
-/** Active background adaptation tasks per artifact so switching platforms cancels and cleans them up cleanly. */
-const autoFixCleanups = new Map<string, () => void>();
 const AUTO_FIX_POLL_MS = 2000;
 const AUTO_FIX_MAX_POLLS = 90;
 const OPENPAAS_AUTO_FIX_MAX_POLLS = 150;
@@ -230,12 +236,6 @@ function cancelAutoFix(artifactId: string) {
 }
 
 /** Progress polling per artifact while the WeChat panel is open. */
-const wechatPolls = new Map<string, ReturnType<typeof setInterval>>();
-function stopWechatPoll(artifactId: string) {
-  const timer = wechatPolls.get(artifactId);
-  if (timer) clearInterval(timer);
-  wechatPolls.delete(artifactId);
-}
 const WECHAT_POLL_MS = 2500;
 
 /** Builds a concrete, user-facing diagnosis when WeChat Mini Game porting fails or times out. */
@@ -498,6 +498,7 @@ export interface GamePublishChooseOptions { signedIn?: boolean; deferLink?: bool
 
 export const gamePublishActions = {
   open(input: GamePublishOpenInput) {
+    lifetime.activate();
     const revision = input.revision ?? input.link?.revision;
     const existing = sessions.get(input.artifactId);
     if (existing) {
@@ -746,7 +747,8 @@ export const gamePublishActions = {
     // Store art is built from the cover and metadata; changing game files cannot fix its checks.
     const allowAutoFix = target !== 'taptap-store' && !manualTarget && (typeof options !== 'object' || options.allowAutoFix !== false);
     const run = platformRuns.get(artifactId);
-    const isCurrent = () => platformRuns.get(artifactId) === run;
+    const scope = lifetime.generation;
+    const isCurrent = () => scope === lifetime.generation && platformRuns.get(artifactId) === run;
     update(artifactId, {
       package: { state: 'building', target, autoFixAttempted: !allowAutoFix },
       status: { tone: 'running', key: 'Building the package' },
@@ -795,7 +797,7 @@ export const gamePublishActions = {
           mode: 'game',
         });
         if (!isCurrent()) {
-          if (started.ok) {
+          if (started.ok && scope === lifetime.generation) {
             void stopSuperAgentChat(started.chat.id).catch(() => {});
             void deleteSuperAgentChat(started.chat.id).catch(() => {});
           }
@@ -811,17 +813,18 @@ export const gamePublishActions = {
         let settled = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
         let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
-        const cleanup = (stopRunning: boolean) => {
+        const cleanup = (stopRunning: boolean, detachOnly = false) => {
           if (cancelled) return;
           cancelled = true;
           if (timer) clearTimeout(timer);
           if (deadlineTimer) clearTimeout(deadlineTimer);
           autoFixCleanups.delete(artifactId);
           untrackSilentChat();
+          if (detachOnly) return;
           if (stopRunning) void stopSuperAgentChat(tempChatId).catch(() => {});
           void deleteSuperAgentChat(tempChatId).catch(() => {});
         };
-        autoFixCleanups.set(artifactId, () => cleanup(true));
+        autoFixCleanups.set(artifactId, detachOnly => cleanup(true, detachOnly));
 
         let polls = 0;
         const finishAndRebuild = (stopRunning: boolean, conversation?: SuperAgentChat) => {
@@ -1174,43 +1177,85 @@ export const gamePublishActions = {
   async requestComplianceUpgrade(
     artifactId: string,
     mode: 'template-risk' | 'needs-compliance',
-    options: { chinaStore?: boolean; reasons?: string[] } = {},
+    options: { chinaStore?: boolean; reasons?: string[]; revision?: string } = {},
   ) {
     const session = sessions.get(artifactId);
     if (!session) return;
     const isTemplateRisk = mode === 'template-risk';
-    const chinaStore = Boolean(options.chinaStore);
-    const reasonText = options.reasons?.length ? ` Detected audit reasons: ${options.reasons.join(', ')}.` : '';
-    // The cloud Agent duplicates the attached game itself and rebuilds the copy; the original stays unchanged.
-    if (getCachedCloudDisklessMode() && isTemplateRisk) {
+    const reasons = filterKnownComplianceReasons(options.reasons);
+    const hasChinaReason = reasons.some(isChinaStoreComplianceReason);
+    const hasTechnicalReason = reasons.some(reason => !isChinaStoreComplianceReason(reason));
+    const chinaStore = Boolean(options.chinaStore) || hasChinaReason;
+    const reasonText = reasons.length ? ` Detected audit reasons: ${reasons.join(', ')}.` : '';
+    const reasonGuidanceLines = reasons
+      .map(reason => {
+        const guidance = complianceReasonGuidance(reason);
+        return guidance ? `- ${reason}: ${guidance}` : null;
+      })
+      .filter((line): line is string => Boolean(line));
+    const itemSeparator = readLocale() === 'zh-CN' ? '、' : ', ';
+    const itemLabels = complianceReasonLabelKeys(reasons, 4).map(key => say(key));
+    const itemsText = itemLabels.join(itemSeparator);
+    const prompt = isTemplateRisk
+      ? (itemsText
+        ? say('Upgrade “{title}” to a store-ready original remake ({items})', { title: session.gameTitle, items: itemsText })
+        : say('Upgrade “{title}” to a store-ready original remake', { title: session.gameTitle }))
+      : hasChinaReason && !hasTechnicalReason
+        ? (itemsText
+          ? say('Add China store compliance elements to “{title}”: {items}', { title: session.gameTitle, items: itemsText })
+          : say('Add China store compliance elements to “{title}”', { title: session.gameTitle }))
+        : hasTechnicalReason && !hasChinaReason
+          ? (itemsText
+            ? say('Fix store technical issues in “{title}”: {items}', { title: session.gameTitle, items: itemsText })
+            : say('Fix store technical issues in “{title}”', { title: session.gameTitle }))
+          : itemsText
+            ? say('Fix store compliance issues in “{title}”: {items}', { title: session.gameTitle, items: itemsText })
+            : chinaStore
+              ? say('Add China store compliance elements to “{title}”', { title: session.gameTitle })
+              : say('Fix store technical issues in “{title}”', { title: session.gameTitle });
+    // In cloud mode, Pilot drops client hiddenInstructions; carry structured compliance metadata on the attachment
+    // so gateway/cloud/pilot/input.ts builds allowlisted server-side Skill & verification instructions.
+    if (getCachedCloudDisklessMode()) {
+      const revision = options.revision ?? remixEditRevision(session.gameId, session.revision);
+      const attachment: SuperAgentResourceAttachment = {
+        kind: 'game-project',
+        id: session.gameId,
+        title: session.gameTitle,
+        ...(revision ? { versionId: revision } : {}),
+        publishTarget: 'compliance',
+        publishAction: isTemplateRisk ? 'remake' : 'fix',
+        ...(reasons.length ? { publishChecks: reasons } : {}),
+        ...(chinaStore ? { publishChinaStore: true } : {}),
+      };
       queueSuperAgentHandoff({
-        prompt: say('Upgrade “{title}” to a store-ready original remake', { title: session.gameTitle }) + reasonText,
+        prompt,
         mode: 'game',
         newChat: !session.chatId,
         autoSend: true,
-        attachments: [{ kind: 'game-project', id: session.gameId, title: session.gameTitle }],
+        attachments: [attachment],
         ...(session.chatId
           ? { existingChatId: session.chatId, openExistingChat: true }
-          : { ...(session.artifact ? { initialArtifact: { ...session.artifact, id: session.artifactId } } : {}), title: session.gameTitle }),
+          : { initialArtifact: hostedPublishArtifact(session, revision), title: session.gameTitle }),
       });
       return;
     }
     queueSuperAgentHandoff({
-      prompt: isTemplateRisk
-        ? say('Upgrade “{title}” to a store-ready original remake', { title: session.gameTitle })
-        : say('Add China store compliance elements to “{title}”', { title: session.gameTitle }),
+      prompt,
       hiddenInstructions: isTemplateRisk
         ? [
           `The user clicked "Upgrade to original" in the Publish panel for “${session.gameTitle}” (game ID ${session.gameId}).${reasonText}`,
+          ...reasonGuidanceLines,
           'Read opendesign://workflow/game/remake (or opendesign_catalog(kind="workflows", action="get", id="game/remake")).',
-          `NEVER overwrite or edit the existing project (${session.gameId}) in place: create a fresh detached clean project via opendesign_project_write(action="create", studio="game"), preserve any user-authored theme/balance edits and custom original assets, rebuild risky template/font/CDN/IP elements cleanly, and verify via server-side opendesign_verify(studio="game", verifier="compliance", projectId=newId, params={chinaStore:${chinaStore}}) (do NOT run shell scripts; write provenance.json using returned fileDigests and COMMERCIAL_AUDIT.md via opendesign_file_write(action="write", studio="game", projectId=newId, files=[...])).`,
-          'Complete ALL 5 stages end-to-end in this run — NEVER stop after Stage 1 gameplay spec or leave the new project in draft status. Finish by writing the full playable game, running opendesign_verify(studio="game", projectId=newId, verifier="validate"|"playtest"|"compliance") and opendesign_studio_action(studio="game", action="capture_cover", projectId=newId), calling opendesign_project_write(action="set_status", studio="game", projectId=newId, status="ready"), and presenting the new game via opendesign_present(target="artifact", studio="game", projectId=newId).',
+          `NEVER overwrite or edit the existing project (${session.gameId}) in place: create a fresh detached clean project via opendesign_project_write(action="create", studio="game"), preserve any user-authored theme/balance edits and custom original assets, rebuild risky template/font/CDN/IP elements cleanly, capture the cover first via opendesign_studio_action(studio="game", action="capture_cover", projectId=newId), call server-side opendesign_verify(studio="game", verifier="compliance", projectId=newId, params={chinaStore:${chinaStore}}) to obtain fileDigests and write provenance.json via opendesign_file_write(action="write", studio="game", projectId=newId, files=[...]), then re-run compliance verification until passed is true and write that passing markdownReport to COMMERCIAL_AUDIT.md.`,
+          'Complete ALL 5 stages end-to-end in this run — NEVER stop after Stage 1 gameplay spec or leave the new project in draft status. Finish by running opendesign_verify(studio="game", projectId=newId, verifier="validate"|"playtest"|"compliance"), calling opendesign_project_write(action="set_status", studio="game", projectId=newId, status="ready"), and presenting the new game via opendesign_present(target="artifact", studio="game", projectId=newId).',
           'State clearly that automated checks are technical pre-submission aids rather than legal advice.',
         ].join('\n')
         : [
           `The user clicked "Auto-fix" in the Publish panel for “${session.gameTitle}” (game ID ${session.gameId}).${reasonText}`,
-          `Perform a surgical in-place update on game ID ${session.gameId} ONLY for the reported compliance/store readiness issues (e.g. visible opening 健康游戏忠告 + exact 48 characters, clickable CADPA 8+/12+/16+ badge & modal, Simplified Chinese UI, <= 4 MB budget, removing eval/stub placeholders).`,
-          `Do NOT rewrite core gameplay and do NOT replace the creator's existing art assets. After opendesign_file_write(action="write", studio="game", projectId="${session.gameId}", files=[...]), run opendesign_verify(studio="game", projectId="${session.gameId}", verifier="validate"), re-verify via server-side opendesign_verify(studio="game", projectId="${session.gameId}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}), and MUST call opendesign_project_write(action="set_status", studio="game", projectId="${session.gameId}", status="ready") so the game returns to ready status.`,
+          ...reasonGuidanceLines,
+          `First call opendesign_verify(studio="game", projectId="${session.gameId}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}) to inspect the exact failing rules, file paths, and details before editing.`,
+          `Perform a surgical in-place update on game ID ${session.gameId} ONLY for the reported compliance/store readiness issues.`,
+          `Do NOT rewrite core gameplay and do NOT replace the creator's existing art assets. After opendesign_file_write(action="write", studio="game", projectId="${session.gameId}", files=[...]), run opendesign_verify(studio="game", projectId="${session.gameId}", verifier="validate"), re-verify via server-side opendesign_verify(studio="game", projectId="${session.gameId}", verifier="compliance", params={triage:true, chinaStore:${chinaStore}}) until passed is true with zero remaining reasons, and MUST call opendesign_project_write(action="set_status", studio="game", projectId="${session.gameId}", status="ready") so the game returns to ready status.`,
         ].join('\n'),
       mode: 'game',
       newChat: !session.chatId,
@@ -1377,6 +1422,7 @@ export const gamePublishActions = {
     const MAX_PORT_ATTEMPTS = 3;
     const MAX_PORT_POLLS = 150;
     let cancelled = false;
+    const scope = lifetime.generation;
     let activeCleanup: (() => void) | null = null;
     autoFixCleanups.set(artifactId, () => {
       cancelled = true;
@@ -1396,7 +1442,7 @@ export const gamePublishActions = {
         mode: 'game',
       });
       if (cancelled || !isCurrent()) {
-        if (started.ok) {
+        if (started.ok && scope === lifetime.generation) {
           void stopSuperAgentChat(started.chat.id).catch(() => {});
           void deleteSuperAgentChat(started.chat.id).catch(() => {});
         }
@@ -1422,8 +1468,10 @@ export const gamePublishActions = {
           if (timer) clearTimeout(timer);
           activeCleanup = null;
           untrackSilentChat();
-          if (stopRunning) void stopSuperAgentChat(tempChatId).catch(() => {});
-          void deleteSuperAgentChat(tempChatId).catch(() => {});
+          if (scope === lifetime.generation) {
+            if (stopRunning) void stopSuperAgentChat(tempChatId).catch(() => {});
+            void deleteSuperAgentChat(tempChatId).catch(() => {});
+          }
           resolve(result);
         };
         activeCleanup = () => finishAttempt(true, { kind: 'cancelled' });

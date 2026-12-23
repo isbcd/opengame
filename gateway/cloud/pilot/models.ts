@@ -13,8 +13,10 @@ import {
   PILOT_AGENT_ID,
   PILOT_RUNTIME_ID,
   type AgentRuntimeDirectory,
+  type AgentPreviewModel,
 } from '../../../shared/agent-runtimes.ts';
-import { observePilotRequest, recordPilotRequest } from '../../../src/observability/metrics.ts';
+import { observePilotRequest, recordPilotRequest } from '../../../src/observability/gateway-metrics.ts';
+import { pilotPreviewModels } from './preview-models.ts';
 import { pilotAddresses, pilotClient } from './client.ts';
 
 export type CloudModel = {
@@ -24,6 +26,7 @@ export type CloudModel = {
   id: string;
   label: string;
   isDefault: boolean;
+  hasNonTextModality?: boolean;
 };
 
 export type ModelListSource = (signal: AbortSignal) => Promise<{ models: unknown }>;
@@ -51,7 +54,7 @@ function catalogCacheKey(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 /** Returns the last known public (guest) cloud model list for the active Pilot configuration, or null if none was fetched yet. */
-export function getCachedCloudModels(env: NodeJS.ProcessEnv = process.env): CloudModel[] | null {
+function getCachedCloudModels(env: NodeJS.ProcessEnv = process.env): CloudModel[] | null {
   const key = catalogCacheKey(env);
   if (!key || !cachedPublicCatalog || cachedPublicCatalog.key !== key) return null;
   return cachedPublicCatalog.models;
@@ -60,6 +63,37 @@ export function getCachedCloudModels(env: NodeJS.ProcessEnv = process.env): Clou
 /** Clears the process-wide public cloud model cache (for tests). */
 export function resetCloudModelCacheForTest(): void {
   cachedPublicCatalog = null;
+}
+
+export async function guestPilotDirectory(origin: string, allowStaticFallback = false): Promise<AgentRuntimeDirectory> {
+  const models = await listPublicCloudModels({ freshOnly: true });
+  if (models?.length) return pilotPickerDirectory(models, origin, 'guest');
+  const cached = getCachedCloudModels();
+  const fallback = allowStaticFallback && !cached?.length ? await listCloudModels() : cached;
+  return cloudRuntimeDirectory(fallback, origin);
+}
+
+/** Guests already read the public catalog. Signed-in callers supply only granted models. */
+export async function pilotPickerDirectory(
+  models: CloudModel[] | null,
+  publicOrigin: string,
+  audience: 'guest' | 'signed-in',
+): Promise<AgentRuntimeDirectory> {
+  const directory = cloudRuntimeDirectory(models, publicOrigin);
+  if (models === null || !pilotPreviewModels.length) return directory;
+  const plans = new Map(pilotPreviewModels.map(({ provider, id, minPlan }) => [`${provider}/${id}`, minPlan]));
+  const granted = new Set(audience === 'guest' ? [] : models.map(model => model.value));
+  const catalog = audience === 'guest' ? models : await listPublicCloudModels({
+    freshOnly: true, retryOnColdStart: false, timeoutMs: 1000,
+  });
+  const previews: AgentPreviewModel[] = [];
+  for (const { value, provider, id, label, hasNonTextModality } of catalog ?? []) {
+    const minPlan = plans.get(value);
+    if (minPlan && !hasNonTextModality && !granted.has(value)) previews.push({ provider, id, label, minPlan });
+  }
+  const agent = directory.runtimes[0]?.agents[0];
+  if (agent && previews.length) agent.previewModels = previews;
+  return directory;
 }
 
 /**
@@ -126,7 +160,13 @@ export function normalizeModelList(raw: unknown): CloudModel[] {
     if (seen.has(value)) continue;
     seen.add(value);
     const label = typeof entry.label === 'string' ? entry.label.replace(/\s+/g, ' ').trim().slice(0, MAX_LABEL) : '';
-    models.push({ value, provider, id, label: label || id, isDefault: entry.default === true });
+    const hasNonTextModality = [entry.inputModalities, entry.outputModalities].some(
+      modes => Array.isArray(modes) && modes.some(mode => mode !== 'text'),
+    );
+    models.push({
+      value, provider, id, label: label || id, isDefault: entry.default === true,
+      ...(hasNonTextModality ? { hasNonTextModality: true } : {}),
+    });
     if (models.length >= MAX_MODELS) break;
   }
   const firstDefault = models.findIndex(model => model.isDefault);
@@ -216,6 +256,7 @@ export async function listPublicCloudModels(options: {
   source?: ModelListSource;
   timeoutMs?: number;
   retryOnColdStart?: boolean;
+  freshOnly?: boolean;
   env?: NodeJS.ProcessEnv;
 } = {}): Promise<CloudModel[] | null> {
   const env = options.env ?? process.env;
@@ -253,11 +294,11 @@ export async function listPublicCloudModels(options: {
         return await attempt();
       } catch (retryError) {
         console.warn('[cloud-models] Public Pilot model list unavailable after retry; using cached result:', retryError instanceof Error ? retryError.message : retryError);
-        return readCache();
+        return options.freshOnly ? null : readCache();
       }
     }
     console.warn('[cloud-models] Public Pilot model list unavailable; using cached result:', error instanceof Error ? error.message : error);
-    return readCache();
+    return options.freshOnly ? null : readCache();
   }
 }
 
@@ -312,18 +353,24 @@ export class CloudTurnError extends Error {
   }
 }
 
-export type CloudTurnChat = { runtimeId?: string; model?: string; threadId?: string };
+export type CloudTurnChat = {
+  runtimeId?: string;
+  model?: string;
+  threadId?: string;
+  remote?: { session?: { modelProvider: string; modelId: string } };
+};
 export type CloudTurnInput = { runtimeId?: unknown; model?: unknown };
 
 /**
- * Decides which cloud model a turn uses (OPEND-5964).
+ * Decides which cloud model a turn uses (OPEND-5964, OPEND-6402).
  *
  * - Only Pilot runs in the cloud. A request for this computer is moved to Pilot; a bridge machine or
  *   another service is refused with 403.
- * - Once the conversation has a Pilot session (`threadId`), its model is fixed: a different model is
- *   refused with 400 and the user starts a new conversation instead.
- * - Otherwise the requested model must be in the cloud model list; `default` becomes Pilot's default
- *   model, so the conversation records the model it actually uses.
+ * - Once the conversation has a Pilot session (`threadId`), an automatic request (`default` or omitted)
+ *   keeps the conversation's model. When the target model differs from the session's recorded model (or
+ *   another explicit model is requested), it is validated against the caller's cloud model list.
+ * - Before a session exists, the requested model must be in the cloud model list; `default` becomes
+ *   Pilot's default model, so the conversation records the model it actually uses.
  *
  * Returns the `<provider>/<id>` value to store on the conversation.
  */
@@ -340,10 +387,20 @@ export async function resolveCloudTurnModel(
   const requested = typeof input.model === 'string' ? input.model.trim() : '';
   const explicit = requested && requested !== 'default' ? requested : '';
   if (chat.threadId && chat.model) {
-    if (explicit && explicit !== chat.model) {
-      throw new CloudTurnError(400, 'MODEL_LOCKED', 'This conversation keeps its model. Start a new conversation to use another model.');
+    const sessionModel = chat.remote?.session
+      ? `${chat.remote.session.modelProvider}/${chat.remote.session.modelId}`
+      : undefined;
+    const target = explicit || chat.model;
+    if (target === (sessionModel ?? chat.model)) {
+      return target;
     }
-    return chat.model;
+    const models = await loadModels();
+    if (!models?.length) {
+      throw new CloudTurnError(503, 'CLOUD_MODELS_UNAVAILABLE', 'Cloud models are temporarily unavailable. Try again in a moment.');
+    }
+    const model = models.find(item => item.value === target);
+    if (model) return model.value;
+    throw new CloudTurnError(400, 'MODEL_UNAVAILABLE', 'This model is no longer available. Choose another model.');
   }
   const models = await loadModels();
   if (!models?.length) {

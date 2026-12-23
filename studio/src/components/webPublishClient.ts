@@ -6,10 +6,11 @@ import {
   type WebPublishStatusResponse,
   type WebPublishTargetKind,
 } from '../../../shared/web-publish';
+import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { normalizeWebPublicationRecord, normalizeWebPublishList, normalizeWebPublishStatus } from './webPublishStats';
 
 export function supportsHostedWebPublish(targetKind: WebPublishTargetKind): boolean {
-  return targetKind === 'game' || targetKind === 'motion';
+  return targetKind === 'game' || targetKind === 'motion' || targetKind === 'design';
 }
 
 export class WebPublishApiError extends Error {
@@ -48,7 +49,9 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   } catch {
     throw new WebPublishApiError(
       'NETWORK_ERROR',
-      'Could not reach the local OpenMotion service. Make sure the server is running and refresh the page.',
+      getCachedCloudDisklessMode() === true
+        ? 'Could not reach the cloud service. Check your connection and try again.'
+        : 'Could not reach the local OpenMotion service. Make sure the server is running and refresh the page.',
       0,
     );
   }

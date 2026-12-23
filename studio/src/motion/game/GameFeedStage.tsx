@@ -1,11 +1,12 @@
+import { subscribeAccountChanged } from '../../gameHostBoundary/account';
+import { currentGameUrl, replaceGameUrl } from '../../gameHostBoundary/chrome';
+import { readStorage, writeStorage } from '../../gameHostBoundary/storage';
+import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch } from '../swrCache';
 import {
-  useCallback,
-  useEffect,
-  useMemo,
+  useCallback, useEffect, useMemo,
   useRef,
   useState,
   type CSSProperties,
-  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -21,6 +22,7 @@ import { Popover } from '../../components/ui/Popover';
 import { StudioToastViewport } from '../../components/StudioToastViewport';
 import { Tooltip } from '../../components/ui/Tooltip';
 import { useToast } from '../../hooks/useToast';
+import { useVisibilityPolling } from '../../hooks/useVisibilityPolling';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useCloudDisklessMode } from '../../utils/cloudRuntime';
@@ -39,22 +41,13 @@ import {
   formatFeedLikeCount,
   type FeedTransitionDirection,
 } from './gameFeedEngine';
-import { OPENGAME_GITHUB_REPOSITORY, readRepositoryStars } from '../githubRepository';
-import {
-  BLACK_FRIDAY_CAMPAIGN,
-  blackFridayActive,
-  campaignPricingUrl,
-  newCampaignEntryId,
-  readBlackFridayCountdown,
-  useBlackFridayActive,
-} from '../campaignAttribution';
-import { routeUpgradeClick } from '../upgradeRouting';
-import { useCheckoutReturnRefresh } from '../entitlementAttribution';
+import { OPENDESIGN_GITHUB_REPOSITORY, peekRepositoryStars, readRepositoryStars, STARS_REFRESH_MS } from '../githubRepository';
 import { useAccountSummary } from '../AccountSettings';
 import { startAccountLogin } from '../accountLogin';
 import { getMotionSignedIn } from '../trackingContext';
 import { newTrackingId, send as sendMotionReport } from '../reporting';
-import { trackV2ElementClicked } from '../trackingV2';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../trackingV2';
+import { sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { GameFeedFramePool } from './GameFeedFramePool';
 import { useGameStageOverride } from './gameStageOverride';
 import { GameFeedNudgeCarousel, type FeedNudgeItem } from './GameFeedNudgeCarousel';
@@ -62,7 +55,7 @@ import { GameEarningsNews } from './GameEarningsNews';
 import {
   canPromptGameInteractionSignIn,
   isConfirmedCloudGuest,
-  openGameInteractionSignIn,
+  requestInteractionSignIn,
 } from './gameAuthPrompt';
 import {
   apiValueToReaction,
@@ -152,13 +145,13 @@ function renderLikeBurstLayer(burstId: number) {
 // remounting the stage never reopens it, and a missing game never transfers it to another title.
 function consumeNewsDeepLink(gameId: string): boolean {
   if (typeof location === 'undefined') return false;
-  const url = new URL(location.href);
+  const url = currentGameUrl();
   if (url.searchParams.get('info') !== 'news') return false;
   const requested = url.searchParams.get('game');
   if (requested && requested !== gameId) return false;
   url.searchParams.delete('info');
   try {
-    history.replaceState(history.state, '', url);
+    replaceGameUrl(url);
   } catch {
     /* The open card still works when history cannot be rewritten. */
   }
@@ -167,7 +160,7 @@ function consumeNewsDeepLink(gameId: string): boolean {
 
 function readBoolStorage(key: string): boolean {
   try {
-    return typeof localStorage !== 'undefined' && localStorage.getItem(key) === '1';
+    return readStorage('local', key) === '1';
   } catch {
     return false;
   }
@@ -175,7 +168,7 @@ function readBoolStorage(key: string): boolean {
 
 function writeBoolStorage(key: string): void {
   try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(key, '1');
+    writeStorage('local', key, '1');
   } catch {
     /* ignore storage errors */
   }
@@ -183,7 +176,7 @@ function writeBoolStorage(key: string): void {
 
 function readSessionBool(key: string): boolean {
   try {
-    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(key) === '1';
+    return readStorage('session', key) === '1';
   } catch {
     return false;
   }
@@ -191,7 +184,7 @@ function readSessionBool(key: string): boolean {
 
 function writeSessionBool(key: string): void {
   try {
-    if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(key, '1');
+    writeStorage('session', key, '1');
   } catch {
     /* ignore */
   }
@@ -231,7 +224,7 @@ export interface GameFeedStageProps {
   nextGames?: readonly GameCard[];
   previousGame?: GameCard | null;
   canGoPrevious?: boolean;
-  totalPoolCount: number;
+  libraryCount?: number;
   transitionDirection: FeedTransitionDirection;
   cycledNotice?: boolean;
   iframeRef: RefObject<HTMLIFrameElement | null>;
@@ -286,7 +279,7 @@ export function GameFeedStage({
   nextGames,
   previousGame,
   canGoPrevious = true,
-  totalPoolCount,
+  libraryCount,
   transitionDirection,
   cycledNotice = false,
   iframeRef,
@@ -357,17 +350,9 @@ export function GameFeedStage({
     readSessionBool(NUDGE_DISMISSED_SESSION_KEY),
   );
   const [activeNudgeId, setActiveNudgeId] = useState<string | null>(null);
-  const [githubStars, setGithubStars] = useState<number | null>(null);
+  const [githubStars, setGithubStars] = useState<number | null>(peekRepositoryStars);
   const initialGameIdRef = useRef<string>(game.id);
   const [highIntentReached, setHighIntentReached] = useState(false);
-  const bfWindowActive = useBlackFridayActive();
-  const [bfExpired, setBfExpired] = useState(false);
-  const [bfCountdown, setBfCountdown] = useState(() => readBlackFridayCountdown());
-  const [bfEntryId, setBfEntryId] = useState(newCampaignEntryId);
-  const markCheckoutReturn = useCheckoutReturnRefresh('creative_studio', 'bf_banner', {
-    studioId: 'game',
-    modality: 'all',
-  });
   const [activeBackgroundLoading, setActiveBackgroundLoading] = useState(false);
   const [activeLoaded, setActiveLoaded] = useState(!useWarmFramePool);
   const [localReloadById, setLocalReloadById] = useState<Record<string, number>>({});
@@ -458,8 +443,7 @@ export function GameFeedStage({
       postAuthReplayEpochByGameRef.current.clear();
       setAccountEpoch(accountEpochRef.current);
     };
-    window.addEventListener('motion:account-changed', onAccountChanged);
-    return () => window.removeEventListener('motion:account-changed', onAccountChanged);
+    return subscribeAccountChanged(onAccountChanged);
   }, []);
 
   // Raw cloud catalogue cards cannot be trusted for viewer state because they may carry another
@@ -521,6 +505,7 @@ export function GameFeedStage({
     let cancelled = false;
     const targetGameId = game.id;
     const epochAtStart = accountEpochRef.current;
+    const storageEpoch = getPrivateStorageEpoch();
     const scopeAtStart = getGameReactionUserScope();
     const seqAtStart = reactionOpSeqByGameRef.current.get(targetGameId) ?? 0;
     const cardSyncSeqAtStart = cardSyncSeqByGameRef.current.get(targetGameId) ?? 0;
@@ -543,6 +528,7 @@ export function GameFeedStage({
         // a sibling surface started a reaction request, or an authoritative parent card re-seed landed.
         if (
           cancelled ||
+          !isCurrentPrivateStorageEpoch(storageEpoch) ||
           accountEpochRef.current !== epochAtStart ||
           currentGameIdRef.current !== targetGameId ||
           (reactionOpSeqByGameRef.current.get(targetGameId) ?? 0) !== seqAtStart ||
@@ -578,16 +564,14 @@ export function GameFeedStage({
     };
   }, [accountEpoch, game.id, isCloudMode]);
 
-  // Read cached or live GitHub stars for the system nudge carousel.
-  useEffect(() => {
-    let cancelled = false;
-    void readRepositoryStars().then(value => {
-      if (!cancelled && value !== null) setGithubStars(value);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  // Keep the nudge carousel's GitHub stars live: pause polling in background tabs via shared visibility polling.
+  useVisibilityPolling(
+    async (signal) => {
+      const value = await readRepositoryStars();
+      if (!signal.aborted && value !== null) setGithubStars(value);
+    },
+    { intervalMs: STARS_REFRESH_MS },
+  );
 
   const readyForNudge = !useWarmFramePool || activeLoaded;
 
@@ -612,10 +596,6 @@ export function GameFeedStage({
     return () => window.clearTimeout(timer);
   }, [highIntentReached, readyForNudge]);
 
-  useEffect(() => {
-    if (bfWindowActive) setBfExpired(false);
-  }, [bfWindowActive]);
-
   // Sync Web Audio / media volume & mute state with embedded iframe bridge (legacy non-pool slot).
   useEffect(() => {
     if (useWarmFramePool) return;
@@ -625,10 +605,27 @@ export function GameFeedStage({
   useEffect(() => {
     if (useWarmFramePool) return;
     const onMessage = (event: MessageEvent) => {
+      const frame = iframeRef.current;
+      if (!frame || event.source !== frame.contentWindow) return;
+      let expectedOrigin: string | null = null;
+      const rawSrc = frame.getAttribute('src') || frame.src;
+      if (rawSrc) {
+        try {
+          const parsed = new URL(rawSrc, window.location.href);
+          if (parsed.origin !== window.location.origin && (parsed.protocol === 'http:' || parsed.protocol === 'https:')) {
+            expectedOrigin = parsed.origin;
+          }
+        } catch { /* ignore unparseable src */ }
+      }
+      if (expectedOrigin) {
+        if (event.origin !== expectedOrigin) return;
+      } else if (event.origin !== 'null' && event.origin !== window.location.origin && event.origin !== '') {
+        return;
+      }
       const data = event.data as { type?: unknown } | null;
       if (!data || typeof data !== 'object') return;
       if (data.type === 'vela:game-audio-ready') {
-        postGameAudioState(iframeRef.current, audioPref);
+        postGameAudioState(frame, audioPref, expectedOrigin);
       }
     };
     window.addEventListener('message', onMessage);
@@ -641,6 +638,12 @@ export function GameFeedStage({
     };
   }, [audioPref, game.id, iframeRef, useWarmFramePool]);
 
+  const clearFullscreenFallback = useCallback(() => {
+    if (fullscreenFallbackTimerRef.current === null) return;
+    window.clearTimeout(fullscreenFallbackTimerRef.current);
+    fullscreenFallbackTimerRef.current = null;
+  }, []);
+
   useEffect(() => {
     const onFullscreenChange = () => {
       const activeEl = document.fullscreenElement;
@@ -649,10 +652,7 @@ export function GameFeedStage({
         && (activeEl === viewportRef.current || activeEl === stageRootRef.current),
       );
       if (matched) {
-        if (fullscreenFallbackTimerRef.current !== null) {
-          window.clearTimeout(fullscreenFallbackTimerRef.current);
-          fullscreenFallbackTimerRef.current = null;
-        }
+        clearFullscreenFallback();
         setNativeFullscreen(true);
         setFallbackFullscreen(false);
       } else {
@@ -662,12 +662,9 @@ export function GameFeedStage({
     document.addEventListener('fullscreenchange', onFullscreenChange);
     return () => {
       document.removeEventListener('fullscreenchange', onFullscreenChange);
-      if (fullscreenFallbackTimerRef.current !== null) {
-        window.clearTimeout(fullscreenFallbackTimerRef.current);
-        fullscreenFallbackTimerRef.current = null;
-      }
+      clearFullscreenFallback();
     };
-  }, []);
+  }, [clearFullscreenFallback]);
 
   const dismissNextTip = useCallback(() => {
     setShowNextTip(false);
@@ -756,12 +753,13 @@ export function GameFeedStage({
       const previous = reaction;
       const scopeAtStart = getGameReactionUserScope();
       const epochAtStart = accountEpochRef.current;
+      const storageEpoch = getPrivateStorageEpoch();
 
       const next: GameReactionValue = previous === target ? null : target;
       const desiredApiValue = reactionToApiValue(next);
       const canUseSignInModal = isCloudMode && canPromptGameInteractionSignIn();
       const promptSignInAndReplay = () =>
-        openGameInteractionSignIn({
+        requestInteractionSignIn({
           action: 'game_reaction',
           gameId: targetGameId,
           gameSource: gameSnapshot.source,
@@ -772,6 +770,7 @@ export function GameFeedStage({
             // and bound the new signed-in identity scope. Capture epoch/scope/opSeq/token BEFORE
             // awaiting the write so a concurrent switch, sibling click, or slower hydration cannot collide.
             const resumeEpoch = accountEpochRef.current;
+            const resumeStorageEpoch = getPrivateStorageEpoch();
             const resumeScope = getGameReactionUserScope();
             const resumeSeq = (reactionOpSeqByGameRef.current.get(targetGameId) ?? 0) + 1;
             reactionOpSeqByGameRef.current.set(targetGameId, resumeSeq);
@@ -781,7 +780,7 @@ export function GameFeedStage({
               const updated = await gameApi.react(targetGameId, desiredApiValue, gameSnapshot.source, {
                 suppressAuthRecovery: true,
               });
-              if (!mountedRef.current || accountEpochRef.current !== resumeEpoch) {
+              if (!mountedRef.current || !isCurrentPrivateStorageEpoch(resumeStorageEpoch) || accountEpochRef.current !== resumeEpoch) {
                 return;
               }
               const superseded =
@@ -832,6 +831,7 @@ export function GameFeedStage({
               }
               if (
                 !mountedRef.current ||
+                !isCurrentPrivateStorageEpoch(resumeStorageEpoch) ||
                 accountEpochRef.current !== resumeEpoch ||
                 (reactionOpSeqByGameRef.current.get(targetGameId) ?? 0) !== resumeSeq ||
                 (resumeReactionToken !== undefined &&
@@ -881,7 +881,7 @@ export function GameFeedStage({
             suppressAuthRecovery: canUseSignInModal,
           })
           .then(updated => {
-            if (accountEpochRef.current !== epochAtStart) {
+            if (!isCurrentPrivateStorageEpoch(storageEpoch) || accountEpochRef.current !== epochAtStart) {
               return;
             }
             const superseded =
@@ -921,7 +921,14 @@ export function GameFeedStage({
               /* Offline/local mode keeps best-effort localStorage persistence. */
               return;
             }
+            const status = error && typeof error === 'object' && 'status' in error
+              ? Number((error as { status?: unknown }).status) : 0;
+            const currentStorage = isCurrentPrivateStorageEpoch(storageEpoch);
+            // A 401 can itself retire the local scope. Still offer sign-in for
+            // that click, but never restore its former account's reaction.
+            const expiredHere = status === 401 && getPrivateSwrIdentity() === null;
             if (
+              (!currentStorage && !expiredHere) ||
               accountEpochRef.current !== epochAtStart ||
               (reactionOpSeqByGameRef.current.get(targetGameId) ?? 0) !== opSeq ||
               (reactionToken !== undefined &&
@@ -930,11 +937,11 @@ export function GameFeedStage({
               /* A newer click (on either surface) or account switch already superseded this failed mutation. */
               return;
             }
-            const rollback =
+            const rollback = !currentStorage ? null :
               trustCardViewerState && latestGameRef.current.id === targetGameId
                 ? apiValueToReaction(latestGameRef.current.reaction)
                 : previous;
-            if (scopeAtStart) {
+            if (currentStorage && scopeAtStart) {
               writeStoredGameReaction(targetGameId, rollback, undefined, scopeAtStart);
             }
             if (reactionToken !== undefined) {
@@ -947,10 +954,6 @@ export function GameFeedStage({
               setReaction(rollback);
               setLikeBurst(null);
             }
-            const status =
-              error && typeof error === 'object' && 'status' in error
-                ? Number((error as { status?: unknown }).status)
-                : 0;
             if (status === 401) {
               if (canUseSignInModal) {
                 markHostedAccountSignedOut();
@@ -973,10 +976,7 @@ export function GameFeedStage({
   );
 
   const handleToggleFullscreen = useCallback(() => {
-    if (fullscreenFallbackTimerRef.current !== null) {
-      window.clearTimeout(fullscreenFallbackTimerRef.current);
-      fullscreenFallbackTimerRef.current = null;
-    }
+    clearFullscreenFallback();
     const activeFs = document.fullscreenElement;
     if (
       nativeFullscreen
@@ -996,25 +996,26 @@ export function GameFeedStage({
       && typeof target.requestFullscreen === 'function'
       && document.fullscreenEnabled !== false
     ) {
-      try {
-        Promise.resolve(target.requestFullscreen()).catch(() => {
-          setFallbackFullscreen(true);
-        });
-      } catch {
-        setFallbackFullscreen(true);
-        return;
-      }
-      fullscreenFallbackTimerRef.current = window.setTimeout(() => {
-        fullscreenFallbackTimerRef.current = null;
+      // Only the first of rejection or timeout may activate this request's fallback.
+      const activateFallback = () => {
+        if (fullscreenFallbackTimerRef.current !== timer) return;
+        clearFullscreenFallback();
         const currentFs = document.fullscreenElement;
         if (currentFs !== target && currentFs !== stageRootRef.current) {
           setFallbackFullscreen(true);
         }
-      }, 120);
+      };
+      const timer = window.setTimeout(activateFallback, 120);
+      fullscreenFallbackTimerRef.current = timer;
+      try {
+        Promise.resolve(target.requestFullscreen()).catch(activateFallback);
+      } catch {
+        activateFallback();
+      }
       return;
     }
     setFallbackFullscreen(true);
-  }, [fallbackFullscreen, nativeFullscreen]);
+  }, [clearFullscreenFallback, fallbackFullscreen, nativeFullscreen]);
 
   const handleWheelSwitch = useCallback(
     (event: ReactWheelEvent<HTMLElement>) => {
@@ -1105,72 +1106,6 @@ export function GameFeedStage({
     && !activeBackgroundLoading
     && readyForNudge;
 
-  const bfActive = bfWindowActive && !bfExpired && blackFridayActive();
-
-  useEffect(() => {
-    if (!carouselVisible || !highIntentReached || !bfActive) return;
-    let timer: number | undefined;
-    const stopTimer = () => {
-      if (timer !== undefined) {
-        window.clearInterval(timer);
-        timer = undefined;
-      }
-    };
-    const tick = () => {
-      if (document.hidden) {
-        stopTimer();
-        return;
-      }
-      if (!blackFridayActive()) {
-        stopTimer();
-        setBfExpired(true);
-        return;
-      }
-      setBfCountdown(readBlackFridayCountdown());
-      if (timer === undefined) {
-        timer = window.setInterval(tick, 1000);
-      }
-    };
-    tick();
-    document.addEventListener('visibilitychange', tick);
-    return () => {
-      stopTimer();
-      document.removeEventListener('visibilitychange', tick);
-    };
-  }, [bfActive, carouselVisible, highIntentReached]);
-
-  const bfPricingHref = useMemo(
-    () => campaignPricingUrl(locale, 'openmotion_bf_banner', bfEntryId, { studioId: 'game', modality: 'all' }),
-    [bfEntryId, locale],
-  );
-
-  const handleBlackFridayClick = useCallback((event: ReactMouseEvent<HTMLAnchorElement>) => {
-    const clickedEntryId = bfEntryId;
-    markCheckoutReturn(clickedEntryId);
-    const interactionMethod = event.detail === 0 ? 'keyboard' as const : 'pointer' as const;
-    event.currentTarget.href = campaignPricingUrl(locale, 'openmotion_bf_banner', clickedEntryId, {
-      studioId: 'game',
-      modality: 'all',
-      persistAuthContext: true,
-    });
-    routeUpgradeClick(event, 'openmotion_bf_banner', clickedEntryId, {
-      context: { studioId: 'game', modality: 'all' },
-      report: destination => sendMotionReport('ui_click', {
-        page_name: 'creative_studio',
-        area: 'campaign_banner',
-        element: 'claim_offer',
-        campaign_id: BLACK_FRIDAY_CAMPAIGN,
-        hook_id: 'bf_banner',
-        entry_id: clickedEntryId,
-        destination,
-        studio_id: 'game',
-        modality: 'all',
-        interaction_method: interactionMethod,
-      }),
-    });
-    window.setTimeout(() => setBfEntryId(newCampaignEntryId()), 0);
-  }, [bfEntryId, locale, markCheckoutReturn]);
-
   const nudgeItems = useMemo<FeedNudgeItem[]>(() => {
     const list: FeedNudgeItem[] = [];
     if (highIntentReached) {
@@ -1212,19 +1147,6 @@ export function GameFeedStage({
           });
         }
       }
-      if (bfActive) {
-        const countdownText = `${bfCountdown.hours}:${bfCountdown.minutes}:${bfCountdown.seconds}`;
-        list.push({
-          id: 'black-friday',
-          icon: 'flashlight-fill',
-          label: t('Black Friday 50% Off'),
-          badge: countdownText,
-          tone: 'campaign',
-          href: bfPricingHref,
-          onLinkClick: handleBlackFridayClick,
-          ariaLabel: t('Black Friday 50% Off · Ends in {time}', { time: countdownText }),
-        });
-      }
     }
     if (!isLiked) {
       list.push({
@@ -1242,23 +1164,17 @@ export function GameFeedStage({
       label: t('Star us on GitHub'),
       badge: githubStarsLabel,
       tone: 'github',
-      href: OPENGAME_GITHUB_REPOSITORY,
+      href: OPENDESIGN_GITHUB_REPOSITORY,
     });
     if (extraNudges?.length) {
       list.push(...extraNudges);
     }
     return list;
   }, [
-    bfActive,
-    bfCountdown.hours,
-    bfCountdown.minutes,
-    bfCountdown.seconds,
-    bfPricingHref,
     canRemix,
     extraNudges,
     game.source,
     githubStarsLabel,
-    handleBlackFridayClick,
     handleReact,
     highIntentReached,
     isCloudMode,
@@ -1431,9 +1347,11 @@ export function GameFeedStage({
               <span className="om-gf-info-badge">
                 {t(game.orientation === 'portrait' ? 'Portrait' : 'Landscape')}
               </span>
-              <span className="om-gf-info-badge">
-                {t('{count} games in library', { count: totalPoolCount })}
-              </span>
+              {libraryCount !== undefined && (
+                <span className="om-gf-info-badge">
+                  {t('{count} games in library', { count: libraryCount })}
+                </span>
+              )}
             </div>
 
             {localizedDesc && <p className="om-gf-info-desc">{localizedDesc}</p>}

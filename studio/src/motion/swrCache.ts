@@ -1,3 +1,5 @@
+import { clearPrivateAccountStorage, PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
+
 export type SwrCacheScope = 'public' | 'private';
 
 type SwrEnvelope<T> = {
@@ -8,7 +10,7 @@ type SwrEnvelope<T> = {
 };
 
 const STORAGE_PREFIX = 'om:swr:v1:';
-const PRIVATE_SCOPE_STORAGE_KEY = 'om:swr:v1:private-scope';
+const ACCOUNT_CHANGE_STORAGE_KEY = 'om:account-change';
 const DEFAULT_PUBLIC_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_PRIVATE_TTL_MS = 12 * 60 * 60 * 1000;
 const MAX_PUBLIC_BYTES = 512 * 1024;
@@ -18,6 +20,122 @@ const memoryCache = new Map<string, SwrEnvelope<unknown>>();
 let activePrivateScope: string | null | undefined = undefined;
 let testModeOverride: boolean | null = null;
 const privateIdentityListeners = new Set<() => void>();
+const accountChangeListeners = new Set<() => void>();
+const privateCacheListeners = new Set<() => void>();
+const privateStorageListeners = new Set<(leavingAccount: boolean) => void>();
+let privateStorageEpoch = 0;
+let privateAccountLeaveEpoch = 0;
+let scopeVerifiedInTab = false;
+type RemoteAccountChange = 'account-changed' | 'signed-out' | 'scope-cleared' | 'scope-changed';
+const remoteAccountListeners = new Set<(change: RemoteAccountChange) => void>();
+let privateCacheEpoch = 0;
+let signOutDispatchDepth = 0;
+const accountEvents = new WeakMap<Event, { remote: boolean; signedOut: boolean }>();
+
+export function getPrivateCacheEpoch(): number {
+  return privateCacheEpoch;
+}
+
+export function subscribePrivateCacheInvalidation(listener: () => void): () => void {
+  privateCacheListeners.add(listener);
+  return () => { privateCacheListeners.delete(listener); };
+}
+
+export function getPrivateStorageEpoch(): number {
+  // Freeze the owner before the caller crosses an async or cross-tab boundary.
+  getPrivateSwrIdentity();
+  return privateStorageEpoch;
+}
+
+/**
+ * Monotonic counter that advances only when leaving a verified account/workspace
+ * (explicit sign-out or account/workspace switch), not on guest-to-signed-in
+ * hydration or stale cold-tab scope cleanup.
+ */
+export function getPrivateAccountLeaveEpoch(): number {
+  getPrivateSwrIdentity();
+  return privateAccountLeaveEpoch;
+}
+
+export function subscribePrivateStorageInvalidation(listener: (leavingAccount: boolean) => void): () => void {
+  privateStorageListeners.add(listener);
+  return () => { privateStorageListeners.delete(listener); };
+}
+
+/** Reject late writes, including in a tab that has not processed the scope storage event yet. */
+export function isCurrentPrivateStorageEpoch(epoch: number): boolean {
+  if (epoch !== privateStorageEpoch) return false;
+  try {
+    const storage = getStorage();
+    return !storage || (storage.getItem(PRIVATE_SCOPE_STORAGE_KEY)?.trim() || null) === getPrivateSwrIdentity();
+  } catch {
+    return true;
+  }
+}
+
+/** Invalidates both resident and pending account-scoped caches before views refresh. */
+function invalidatePrivateAccountCaches(
+  remote = false,
+  storageBoundary = false,
+  leavingAccount = false,
+  leavingVerifiedAccount = false,
+): void {
+  if (remote) {
+    // The originating tab already purged shared storage. Do not delete its new snapshots.
+    clearSwrMemory('private');
+  } else {
+    clearSwrScope('private');
+  }
+  if (storageBoundary) {
+    if (!remote) {
+      try {
+        const storage = getStorage();
+        if (storage) clearPrivateAccountStorage(storage, leavingAccount);
+      } catch { /* Storage may be unavailable; retire in-memory state regardless. */ }
+    }
+    privateStorageEpoch++;
+    if (leavingVerifiedAccount) privateAccountLeaveEpoch++;
+    for (const listener of [...privateStorageListeners]) {
+      try { listener(leavingAccount); } catch { /* Keep invalidation independent of individual subscribers. */ }
+    }
+  }
+  privateCacheEpoch++;
+  for (const listener of [...privateCacheListeners]) {
+    try { listener(); } catch { /* Keep invalidation independent of individual subscribers. */ }
+  }
+}
+
+export function subscribeRemoteAccountChange(listener: (change: RemoteAccountChange) => void): () => void {
+  remoteAccountListeners.add(listener);
+  return () => { remoteAccountListeners.delete(listener); };
+}
+
+export function isPrivateAccountSignOutDispatch(): boolean {
+  return signOutDispatchDepth > 0;
+}
+
+export function subscribePrivateAccountChanged(listener: () => void): () => void {
+  accountChangeListeners.add(listener);
+  return () => { accountChangeListeners.delete(listener); };
+}
+
+function notifyAccountListeners(): void {
+  const current = Array.from(accountChangeListeners);
+  for (const listener of current) {
+    try { listener(); } catch (error) { console.error('Account change listener failed', error); }
+  }
+}
+
+export function dispatchPrivateAccountChanged(signedOut: boolean, remote = false): void {
+  const event = new Event('motion:account-changed');
+  accountEvents.set(event, { remote, signedOut });
+  if (signedOut) signOutDispatchDepth++;
+  try {
+    window.dispatchEvent(event);
+  } finally {
+    if (signedOut) signOutDispatchDepth--;
+  }
+}
 
 export function subscribePrivateSwrIdentity(listener: () => void): () => void {
   privateIdentityListeners.add(listener);
@@ -78,10 +196,14 @@ export function setPrivateSwrIdentity(
   const workspacePart = identity?.workspaceId?.trim() || '';
   const nextScope = userPart || workspacePart ? `${userPart}:${workspacePart}` : null;
   const currentScope = getPrivateSwrIdentity();
+  const wasVerified = scopeVerifiedInTab;
+  // Mark verified before the no-op early return so a returning tab whose persisted
+  // scope already matches the live account still retires drafts on a later sign-out.
+  if (nextScope !== null) scopeVerifiedInTab = true;
   if (currentScope === nextScope) {
     return false;
   }
-  clearSwrScope('private');
+  if (nextScope === null) scopeVerifiedInTab = false;
   activePrivateScope = nextScope;
   const storage = getStorage();
   if (storage) {
@@ -95,6 +217,7 @@ export function setPrivateSwrIdentity(
       // Ignore storage write failures.
     }
   }
+  invalidatePrivateAccountCaches(false, true, currentScope !== null, wasVerified && currentScope !== null);
   notifyPrivateIdentityChanged();
   return true;
 }
@@ -179,11 +302,16 @@ export function writeSwrCache<T>(
   }
 }
 
-export function clearSwrScope(scope: SwrCacheScope): void {
+function clearSwrMemory(scope: SwrCacheScope): void {
   const prefix = `${STORAGE_PREFIX}${scope}:`;
   for (const key of [...memoryCache.keys()]) {
     if (key.startsWith(prefix)) memoryCache.delete(key);
   }
+}
+
+export function clearSwrScope(scope: SwrCacheScope): void {
+  clearSwrMemory(scope);
+  const prefix = `${STORAGE_PREFIX}${scope}:`;
   const storage = getStorage();
   if (!storage) return;
   try {
@@ -200,7 +328,8 @@ export function clearSwrScope(scope: SwrCacheScope): void {
 
 export function clearPrivateSwrCache(): void {
   const previousScope = getPrivateSwrIdentity();
-  clearSwrScope('private');
+  const wasVerified = scopeVerifiedInTab;
+  scopeVerifiedInTab = false;
   activePrivateScope = null;
   const storage = getStorage();
   if (storage) {
@@ -210,10 +339,82 @@ export function clearPrivateSwrCache(): void {
       // Ignore storage removal errors.
     }
   }
+  invalidatePrivateAccountCaches(false, true, previousScope !== null, wasVerified && previousScope !== null);
   if (previousScope !== null) notifyPrivateIdentityChanged();
 }
 
 export function clearAllSwrCache(): void {
   clearSwrScope('public');
   clearSwrScope('private');
+}
+
+
+function notifyRemoteAccountChange(change: RemoteAccountChange): void {
+  for (const listener of [...remoteAccountListeners]) {
+    try { listener(change); } catch { /* Continue notifying the other account stores. */ }
+  }
+}
+
+if (typeof window !== 'undefined') {
+  let lastAccountChange: string | null = null;
+  try { lastAccountChange = getStorage()?.getItem(ACCOUNT_CHANGE_STORAGE_KEY) ?? null; } catch {}
+
+  window.addEventListener('motion:account-changed', event => {
+    const change = accountEvents.get(event);
+    // Remote notifications are invalidated before dispatch so auth and view listeners see
+    // the new boundary synchronously. Never echo them to the originating tab.
+    if (change?.remote) return notifyAccountListeners();
+    // Ordinary account events also cover balance/plan refreshes. Persistent task
+    // state is retired on a verified identity change or confirmed sign-out only.
+    const confirmedSignOut = change?.signedOut === true;
+    if (confirmedSignOut) scopeVerifiedInTab = false;
+    invalidatePrivateAccountCaches(false, confirmedSignOut, confirmedSignOut, confirmedSignOut);
+    try {
+      lastAccountChange = JSON.stringify({
+        revision: crypto.randomUUID(),
+        signedOut: change?.signedOut ?? false,
+      });
+      getStorage()?.setItem(ACCOUNT_CHANGE_STORAGE_KEY, lastAccountChange);
+    } catch { /* Storage may be unavailable; local invalidation still holds. */ }
+    notifyAccountListeners();
+  });
+
+  window.addEventListener('storage', event => {
+    if (event.storageArea && event.storageArea !== getStorage()) return;
+    if (event.key !== PRIVATE_SCOPE_STORAGE_KEY && event.key !== ACCOUNT_CHANGE_STORAGE_KEY && event.key !== null) return;
+    const storage = getStorage();
+    if (!storage) return;
+    try {
+      // Both keys may have changed before queued events reach this tab. Reconcile the latest
+      // pair once, rather than reopening streams for an intermediate scope during logout.
+      const nextScope = storage.getItem(PRIVATE_SCOPE_STORAGE_KEY)?.trim() || null;
+      const previousScope = activePrivateScope;
+      const scopeChanged = previousScope !== nextScope;
+      const raw = storage.getItem(ACCOUNT_CHANGE_STORAGE_KEY);
+      const accountChanged = raw !== null && raw !== lastAccountChange;
+      lastAccountChange = raw;
+      if (accountChanged) {
+        const change = JSON.parse(raw) as { signedOut?: boolean };
+        const signedOut = nextScope === null && change.signedOut === true;
+        if (nextScope === null) scopeVerifiedInTab = false;
+        activePrivateScope = nextScope;
+        const leavingRemoteAccount = signedOut || (scopeChanged && previousScope != null);
+        notifyRemoteAccountChange(signedOut ? 'signed-out' : 'account-changed');
+        invalidatePrivateAccountCaches(true, scopeChanged || signedOut, leavingRemoteAccount, leavingRemoteAccount);
+        if (scopeChanged) notifyPrivateIdentityChanged();
+        dispatchPrivateAccountChanged(signedOut, true);
+      } else if (scopeChanged) {
+        if (nextScope === null) scopeVerifiedInTab = false;
+        activePrivateScope = nextScope;
+        // A cleared scope can precede the confirmed logout notification. Pause
+        // private reads now, but do not treat that alone as a user-initiated logout.
+        notifyRemoteAccountChange(nextScope === null ? 'scope-cleared' : 'scope-changed');
+        invalidatePrivateAccountCaches(true, true, previousScope != null, previousScope != null);
+        notifyPrivateIdentityChanged();
+        // Scope-only transitions also reset mounted account-dependent views. A cleared
+        // scope is a temporary guest boundary, not a confirmed user-initiated logout.
+        dispatchPrivateAccountChanged(nextScope === null, true);
+      }
+    } catch { /* Ignore unavailable storage or malformed notifications. */ }
+  });
 }

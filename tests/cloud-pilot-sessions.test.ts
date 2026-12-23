@@ -1,9 +1,13 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import type { SessionConfig } from '@powerformer-internal/pilot-sdk';
+import { createPilotClient } from '../gateway/cloud/pilot/client.ts';
+import { PILOT_MESSAGES, runPilotTurn } from '../gateway/cloud/pilot/run.ts';
 import { buildPilotInstructions, PILOT_INSTRUCTIONS_MAX_BYTES, PILOT_INSTRUCTIONS_VERSION } from '../gateway/cloud/pilot/instructions.ts';
 import {
   configuredPilotSkills,
@@ -11,12 +15,15 @@ import {
   DEFAULT_PILOT_SKILLS_RESOURCE_ID,
   PILOT_SESSION_RESTARTED_NOTICE,
   pilotMcpUrl,
+  pilotSkillsKey,
   PilotSessionError,
   type PilotSessionGame,
   type PilotSessionsClient,
   type PilotSessionsDeps,
   type PilotTurn,
 } from '../gateway/cloud/pilot/sessions.ts';
+import { resolveCloudTurnClarification } from '../gateway/cloud/pilot/input.ts';
+import { setBundledPilotSkills } from '../shared/pilot-bundled-skills.ts';
 import { RuntimeEnv } from '../shared/runtime-env.ts';
 import { projectMountPath } from '../shared/agent-projects.ts';
 import { memoryChatProjectStore } from '../gateway/chat-project-bindings.ts';
@@ -31,7 +38,7 @@ class SdkLikeError extends Error {
   }
 }
 
-type ProjectInput = { shelfProjectId: string; name: string; access: 'rw' | 'ro' };
+type ProjectInput = { shelfProjectId: string; name: string; access: 'rw' | 'ro'; remount?: boolean };
 type MountConfig = SessionConfig & { projects?: ProjectInput[] };
 type CreateCall = { requestId: string; config: MountConfig; recorded?: string; threadIdAtCall?: string };
 
@@ -48,7 +55,7 @@ function fakePilot() {
   const sessions = new Map<string, { id: string; config: MountConfig; mounts?: ProjectInput[] }>();
   const calls: CreateCall[] = [];
   const mountCalls: { sessionId: string; input: ProjectInput }[] = [];
-  const failures: (string | 'hang')[] = [];
+  const failures: (string | Error)[] = [];
   const mountFailures: string[] = [];
   const find = (sessionId: string) => [...sessions.values()].find(entry => entry.id === sessionId);
   let chat: SuperAgentChat | undefined;
@@ -60,6 +67,7 @@ function fakePilot() {
         execute: async (signal?: AbortSignal) => {
           calls.push({ requestId: id, config, recorded: chat?.remote?.session?.pendingRequestId, threadIdAtCall: chat?.threadId });
           const failure = failures.shift();
+          if (failure instanceof Error) throw failure;
           if (failure === 'hang') {
             await new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new SdkLikeError('aborted'))));
           }
@@ -88,11 +96,13 @@ function fakePilot() {
       if (failure) throw new SdkLikeError(failure);
       const session = find(sessionId);
       if (!session) throw new SdkLikeError('not_found');
-      session.mounts = [...(session.mounts ?? []), input];
-      return mounted(input);
+      const { remount: _remount, ...mount } = input;
+      session.mounts = [...(session.mounts ?? []).filter(item => item.name !== mount.name), mount];
+      return mounted(mount);
     },
     sendInput() { throw new Error('not used'); },
     cancel() { throw new Error('not used'); },
+    updateSettings() { throw new Error('not used'); },
     getInput() { throw new Error('not used'); },
     waitForInput() { throw new Error('not used'); },
     events() { throw new Error('not used'); },
@@ -183,6 +193,13 @@ async function rejectsWith(promise: Promise<unknown>, code: string) {
 }
 
 describe('Pilot session management', () => {
+  it('does not ask Pilot for a session when the request ID could not be stored (OPEND-6664)', async () => {
+    const saveFailed = Object.assign(new Error('The conversation could not be saved.'), { code: 'CONVERSATION_SAVE_FAILED' });
+    const { pilot, chat, sessions } = setup({ record: async () => { throw saveFailed; } });
+    await assert.rejects(sessions.ensureSession(userTurn(chat, 'm1', 'Make a snake game', 'game-a')), saveFailed);
+    assert.equal(pilot.calls.length, 0);
+  });
+
   it('creates a session on the first turn and reuses it on the next', async () => {
     const { pilot, chat, sessions, logs } = setup();
     const first = await sessions.ensureSession(userTurn(chat, 'm1', 'Make a snake game', 'game-a'));
@@ -283,6 +300,49 @@ describe('Pilot session management', () => {
     assert.equal(chat.remote?.session?.gameId, 'game-a');
   });
 
+  it('mounts the attachments project of a conversation without a game read-only, again on each turn, and keeps it in a new session (OPEND-6562)', async () => {
+    const { pilot, chat, sessions, projects } = setup();
+    const first = await sessions.ensureSession(userTurn(chat, 'm1', 'What is in this picture?'));
+    assert.equal(first.game, undefined);
+    await sessions.mountAttachments(userTurn(chat, 'm1b', ''), first, 'shelf-chat');
+    assert.deepEqual(pilot.mountCalls, [{ sessionId: 'session-1', input: { shelfProjectId: 'shelf-chat', name: '_attachments', access: 'ro' } }]);
+    assert.deepEqual(chat.remote?.session?.mounts, [{ projectId: '_attachments', shelfProjectId: 'shelf-chat', access: 'ro' }]);
+    assert.deepEqual(await projects.list(chat.id), [], 'the attachments project is not one of the conversation\'s projects');
+
+    // A later turn keeps the session and mounts the project again, so the read-only mount shows the new files.
+    const second = await sessions.ensureSession(userTurn(chat, 'm2', 'And this one?'));
+    assert.equal(second.sessionId, 'session-1');
+    await sessions.mountAttachments(userTurn(chat, 'm2b', ''), second, 'shelf-chat');
+    assert.deepEqual(pilot.mountCalls[1].input, { shelfProjectId: 'shelf-chat', name: '_attachments', access: 'ro', remount: true });
+    assert.equal(chat.remote?.session?.mounts?.length, 1);
+
+    // A new session of the conversation mounts it from the start.
+    chat.threadId = undefined;
+    const third = await sessions.ensureSession(userTurn(chat, 'm3', 'Start over'));
+    assert.equal(third.sessionId, 'session-2');
+    assert.deepEqual(pilot.calls.at(-1)?.config.projects, [{ shelfProjectId: 'shelf-chat', name: '_attachments', access: 'ro' }]);
+  });
+
+  it('mounts the attachments project again over a mount the record lost, and reports a mount Pilot refuses (OPEND-6562)', async () => {
+    const { pilot, chat, sessions } = setup();
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Look'));
+    pilot.mountFailures.push('mount_conflict');
+    await sessions.mountAttachments(userTurn(chat, 'm1b', ''), session, 'shelf-chat');
+    assert.deepEqual(pilot.mountCalls.map(call => call.input.remount ?? false), [false, true]);
+    assert.deepEqual(chat.remote?.session?.mounts, [{ projectId: '_attachments', shelfProjectId: 'shelf-chat', access: 'ro' }]);
+
+    pilot.mountFailures.push('unavailable');
+    await rejectsWith(sessions.mountAttachments(userTurn(chat, 'm2', ''), session, 'shelf-chat'), 'pilot_unavailable');
+
+    // not_found while Pilot still has the session (a project it cannot find) keeps the session.
+    pilot.mountFailures.push('not_found');
+    await rejectsWith(sessions.mountAttachments(userTurn(chat, 'm3', ''), session, 'shelf-chat'), 'pilot_unavailable');
+
+    // Pilot no longer has the session: the caller is told so, to start a new one.
+    pilot.sessions.clear();
+    await rejectsWith(sessions.mountAttachments(userTurn(chat, 'm4', ''), session, 'shelf-chat'), 'session_missing');
+  });
+
   it('mounts every project read-only for a person who can no longer write, keeping the table as recorded (OPEND-6489)', async () => {
     const { pilot, chat, sessions, projects } = setup({
       locateGame: async gameId => ({ gameId, shelfProjectId: `shelf-${gameId}` }),
@@ -381,6 +441,88 @@ describe('Pilot session management', () => {
     assert.deepEqual(pilot.calls.at(-1)!.config.projects, [{ shelfProjectId: 'shelf-game-a', name: 'game-a', access: 'rw' }]);
   });
 
+  it('confirms project binding from #1630 status.mounts and legacy status.project while rejecting mismatched, read-only, or empty mounts (OPEND-6605)', async () => {
+    // 1. #1630 status.mounts with matching writable project mount passes
+    {
+      const { pilot, chat, sessions } = setup({ locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }) });
+      const origGetSession = pilot.client.getSession.bind(pilot.client);
+      pilot.client.getSession = async sessionId => {
+        const base = await origGetSession(sessionId);
+        return { ...base, mounts: [mounted({ name: 'game-a', shelfProjectId: 'shelf-a', access: 'rw' })] };
+      };
+      const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Edit', 'game-a'));
+      assert.equal(session.sessionId, 'session-1');
+    }
+
+    // 2. Legacy status.project.shelfProjectId (without status.mounts) passes for a single writable project
+    {
+      const { pilot, chat, sessions } = setup({ locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }) });
+      pilot.client.getSession = async sessionId => ({
+        sessionId,
+        createdBy: null,
+        state: 'idle' as const,
+        reason: null,
+        queuedInput: false,
+        skills: [],
+        project: { shelfProjectId: 'shelf-a' },
+      } as unknown as Awaited<ReturnType<PilotSessionsClient['getSession']>>);
+      const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Edit', 'game-a'));
+      assert.equal(session.sessionId, 'session-1');
+    }
+
+    // 3. Rejects status.mounts containing only another project or mismatched shelfProjectId or wrong access (ro instead of rw)
+    for (const badMounts of [
+      [mounted({ name: 'game-b', shelfProjectId: 'shelf-b', access: 'rw' })],
+      [mounted({ name: 'game-a', shelfProjectId: 'shelf-wrong', access: 'rw' })],
+      [mounted({ name: 'game-a', shelfProjectId: 'shelf-a', access: 'ro' })],
+      [],
+    ]) {
+      const { pilot, chat, sessions } = setup({ locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }) });
+      pilot.client.getSession = async sessionId => ({
+        sessionId,
+        createdBy: null,
+        state: 'idle' as const,
+        reason: null,
+        queuedInput: false,
+        mounts: badMounts,
+        skills: [],
+      });
+      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Edit', 'game-a')), 'project_binding_unverified');
+      assert.equal(chat.threadId, undefined);
+    }
+
+    // 4. Rejects legacy status.project with wrong shelfProjectId or when read-only mount is expected
+    {
+      const { pilot, chat, sessions } = setup({ locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }) });
+      pilot.client.getSession = async sessionId => ({
+        sessionId,
+        createdBy: null,
+        state: 'idle' as const,
+        reason: null,
+        queuedInput: false,
+        skills: [],
+        project: { shelfProjectId: 'shelf-other' },
+      } as unknown as Awaited<ReturnType<PilotSessionsClient['getSession']>>);
+      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Edit', 'game-a')), 'project_binding_unverified');
+    }
+    {
+      const { pilot, chat, sessions } = setup({
+        locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }),
+        canWrite: async () => false,
+      });
+      pilot.client.getSession = async sessionId => ({
+        sessionId,
+        createdBy: null,
+        state: 'idle' as const,
+        reason: null,
+        queuedInput: false,
+        skills: [],
+        project: { shelfProjectId: 'shelf-a' },
+      } as unknown as Awaited<ReturnType<PilotSessionsClient['getSession']>>);
+      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Look', 'game-a')), 'project_binding_unverified');
+    }
+  });
+
   it('takes the next session number once when Pilot reports a request conflict', async () => {
     const { pilot, chat, sessions } = setup();
     pilot.failures.push('request_conflict');
@@ -403,13 +545,108 @@ describe('Pilot session management', () => {
     assert.equal(chat.threadId, undefined);
   });
 
-  it('reports a model outside the account plan and drops the pending request', async () => {
-    const { pilot, chat, sessions } = setup();
-    pilot.failures.push('model_not_entitled');
-    await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), 'model_not_entitled');
-    assert.equal(chat.remote?.session?.pendingRequestId, undefined);
-    assert.equal(chat.threadId, undefined);
+  it('preserves explicit mount rejections without discarding the existing session', async () => {
+    const { pilot, chat, sessions } = setup({ locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-' + gameId }) });
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Edit', 'game-a'));
+    pilot.mountFailures.push('rate_limited', 'model_not_entitled');
+    await rejectsWith(sessions.ensureSession(userTurn(chat, 'm2', 'Other', 'game-b')), 'rate_limited');
+    await rejectsWith(sessions.mountAttachments(userTurn(chat, 'm3', ''), session, 'shelf-chat'), 'model_not_entitled');
+    assert.equal(chat.threadId, session.sessionId);
   });
+
+  for (const code of ['model_not_entitled', 'quota_exceeded', 'insufficient_balance'] as const) {
+    it(`reports a create refusal with ${code} and persists the cleared pending request`, async () => {
+      const { pilot, chat, sessions, persisted } = setup();
+      pilot.failures.push(code);
+      await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), code === 'insufficient_balance' ? 'quota_exceeded' : code);
+      assert.equal(chat.remote?.session?.pendingRequestId, undefined);
+      assert.equal(JSON.parse(persisted.at(-1)!).session.pendingRequestId, undefined);
+      assert.equal(chat.threadId, undefined);
+      await sessions.ensureSession(userTurn(chat, 'm2', 'Try again after recovery'));
+      assert.deepEqual(pilot.calls.map(call => call.requestId), ['og-chat:chat-1:1', 'og-chat:chat-1:2']);
+    });
+  }
+
+  it('uses the SDK throttle hint for guidance and keeps the same create ID for recovery', async () => {
+    const { pilot, chat, sessions, persisted } = setup();
+    const error = Object.assign(new SdkLikeError('result_uncertain'), {
+      uncertain: true, rejectionCode: 'rate_limited', requestId: 'og-chat:chat-1:1',
+    });
+    pilot.failures.push(error);
+    await assert.rejects(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), (failure: unknown) => {
+      assert.ok(failure instanceof PilotSessionError);
+      assert.equal(failure.code, 'rate_limited');
+      assert.equal(failure.cause, error);
+      return true;
+    });
+    assert.equal(JSON.parse(persisted.at(-1)!).session.pendingRequestId, error.requestId);
+    await sessions.ensureSession(userTurn(chat, 'm2', 'Retry'));
+    assert.deepEqual(pilot.calls.map(call => call.requestId), [error.requestId, error.requestId]);
+  });
+
+  it('keeps the original create ID if a replay is rejected after a lost receipt', async () => {
+    const { pilot, chat, sessions, persisted } = setup();
+    pilot.failures.push('lost', 'quota_exceeded');
+    await rejectsWith(sessions.ensureSession(userTurn(chat, 'm1', 'Hi')), 'pilot_unavailable');
+    await rejectsWith(sessions.ensureSession(userTurn(chat, 'm2', 'Retry')), 'quota_exceeded');
+    assert.equal(JSON.parse(persisted.at(-1)!).session.pendingRequestId, pilot.calls[0].requestId);
+    await sessions.ensureSession(userTurn(chat, 'm3', 'Try again after recovery'));
+    assert.equal(new Set(pilot.calls.map(call => call.requestId)).size, 1);
+  });
+
+  for (const scenario of ['rejected', 'lost then rejected', 'lost then throttled', 'verification rejected'] as const) {
+    it(`handles a real SDK session request over HTTP when ${scenario}`, async t => {
+      const requests: string[] = [];
+      const routes: string[] = [];
+      const server = createServer(async (req, res) => {
+        let body = '';
+        for await (const chunk of req) body += chunk;
+        const route = `${req.method} ${req.url}`;
+        routes.push(route);
+        if (route === 'POST /v1/sessions') {
+          requests.push(JSON.parse(body).requestId);
+          if (requests.length === 1 && scenario.startsWith('lost')) return req.socket.destroy();
+          if (scenario === 'verification rejected') return res.end(JSON.stringify({ sessionId: 's1' }));
+        } else if (route !== 'GET /v1/sessions/s1' || scenario !== 'verification rejected') {
+          res.writeHead(404);
+          return res.end();
+        }
+        const throttled = scenario === 'lost then throttled';
+        res.writeHead(throttled ? 429 : 402, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: throttled ? 'rate_limited' : 'quota_exceeded' } }));
+      });
+      t.after(() => { server.close(); server.closeAllConnections(); });
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      const address = server.address();
+      assert.ok(address && typeof address !== 'string');
+      const client = createPilotClient({ PILOT_URLS: `http://127.0.0.1:${address.port}`, PILOT_TICKET: 'test' }, {
+        baseDelayMs: 1, maxDelayMs: 2, maxAttempts: 2,
+      });
+      assert.ok(client);
+      const { chat, sessions, persisted } = setup({
+        client: () => client,
+        locateGame: async gameId => ({ gameId, shelfProjectId: 'shelf-a' }),
+      });
+      const turn = userTurn(chat, 'm1', 'Hi', scenario === 'verification rejected' ? 'game-a' : undefined);
+      const outcome = await runPilotTurn(turn, { requestId: 'turn', text: 'Hi' }, {
+        sessions, persist: async () => {}, signal: new AbortController().signal,
+      });
+      assert.equal(outcome.state, 'failed');
+      if (scenario === 'lost then throttled') {
+        assert.equal(outcome.error, PILOT_MESSAGES.unavailable);
+      } else {
+        assert.equal(outcome.pilotFailure?.guidance, 'top_up');
+      }
+      const id = 'og-chat:chat-1:1';
+      const expectedRoutes = ['POST /v1/sessions'];
+      if (scenario.startsWith('lost')) expectedRoutes.push('POST /v1/sessions');
+      if (scenario === 'verification rejected') expectedRoutes.push('GET /v1/sessions/s1');
+      assert.deepEqual(routes, expectedRoutes);
+      assert.deepEqual(requests, scenario.startsWith('lost') ? [id, id] : [id]);
+      assert.equal(JSON.parse(persisted.at(-1)!).session.pendingRequestId, scenario === 'rejected' ? undefined : id);
+    });
+  }
 
   it('reports Skills Pilot cannot load as retryable and keeps the pending request', async () => {
     const { pilot, chat, sessions } = setup();
@@ -491,6 +728,26 @@ describe('Pilot session management', () => {
     assert.deepEqual((await projects.list(chat.id)).map(item => [item.studio, item.projectId, item.access]), [['design', 'design-a', 'rw']]);
   });
 
+  it('records an attached Motion project and the project of a Motion annotation as writable, without mounting them (OPEND-6673)', async () => {
+    const { pilot, chat, sessions, projects } = setup();
+    const attached = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const annotated = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    chat.messages.push({
+      id: 'm1', role: 'user', text: 'Shorten the intro', createdAt: 1, attachments: [
+        { id: attached, kind: 'motion-project', title: 'Promo cut' },
+        { id: 'sel-1', kind: 'browser-annotation', title: 'Title card', annotation: { mode: 'motion-selection', pageUrl: '/editor', artifactKind: 'motion-project', projectId: annotated } },
+        { id: 'sel-2', kind: 'browser-annotation', title: 'Old', annotation: { mode: 'motion-selection', pageUrl: '/editor', artifactKind: 'motion-project', projectId: 'project' } },
+      ],
+    });
+    const session = await sessions.ensureSession({ chat, turnUserMessageId: 'm1' });
+    assert.deepEqual(plain(session).projects, [
+      { studio: 'motion', projectId: attached, access: 'rw' },
+      { studio: 'motion', projectId: annotated, access: 'rw' },
+    ]);
+    assert.deepEqual(pilot.calls[0].config.projects ?? [], [], 'Motion projects live in the cloud workspace, not in the sandbox');
+    assert.deepEqual((await projects.list(chat.id)).map(item => [item.studio, item.projectId]), [['motion', attached], ['motion', annotated]]);
+  });
+
   it('refuses an attached design project that is not in the workspace without creating a session', async () => {
     const { pilot, chat, sessions } = setup({ locateDesign: async () => { throw new Error('Design project not found'); } });
     chat.messages.push({ id: 'm1', role: 'user', text: 'Edit', createdAt: 1, attachments: [{ id: 'gone', kind: 'design-project', title: 'Deck' }] });
@@ -528,11 +785,14 @@ describe('Pilot session management', () => {
 
   it('has the Agent generate assets into assets/ and fall back to code-drawn visuals', () => {
     const text = buildPilotInstructions();
-    assert.match(text, /own generation tool/);
-    assert.match(text, /opendesign_verify/);
+    assert.match(text, /opendesign_discover/);
+    assert.match(text, /opendesign_capability_run/);
+    assert.match(text, /opendesign_job_read/);
+    assert.match(text, /opendesign_job_write/);
+    assert.match(text, /filename="assets\/\.\.\."/);
     assert.match(text, /explicit `studio` \(`"game"`, `"design"`, or `"motion"`\) and `projectId`/);
     assert.match(text, /mounted directory/);
-    assert.doesNotMatch(text, /openmotion_[a-z0-9_]+|opendesign_file_write/i);
+    assert.doesNotMatch(text, /openmotion_[a-z0-9_]+|opendesign_file_write|generate_media|list_media_models/i);
     assert.match(text, /Web Audio/);
   });
 
@@ -546,12 +806,12 @@ describe('Pilot session management', () => {
     assert.doesNotMatch(text, /never create a new game|openmotion-game-context|\/workspace\/assets|\/workspace\/index\.html/);
   });
 
-  it('requires a passing self-test suite in the Pilot sandbox before the changed game is ready', () => {
-    const text = buildPilotInstructions();
-    assert.match(text, /window\.__omGame\.runSelfTests\(\).*sandbox browser before marking/);
-    assert.match(text, /empty or malformed result.*failed check/);
-    assert.match(text, /fix the rule or the hook and rerun/);
-    assert.doesNotMatch(text, /verifier="(?:playtest|simulate)"/);
+  it('keeps game validation out of the fallback instructions sent to a new session', async () => {
+    const { pilot, chat, sessions } = setup();
+    await sessions.ensureSession(userTurn(chat, 'm1', 'Make a promo video about racing games'));
+    const text = pilot.calls[0].config.instructions;
+    assert.equal(text, buildPilotInstructions());
+    assert.doesNotMatch(text, /runSelfTests|selfTestReport|capture_cover/);
   });
 
   it('gives new sessions the configured Skills package and the OpenGame MCP endpoint', async () => {
@@ -583,6 +843,72 @@ describe('Pilot session management', () => {
     assert.equal(pilotMcpUrl(new RuntimeEnv({ APP_PUBLIC_ORIGIN: 'https://opengame.example/app/' })), 'https://opengame.example/mcp');
     assert.equal(pilotMcpUrl(new RuntimeEnv({})), undefined);
     assert.equal(pilotMcpUrl(new RuntimeEnv({ APP_PUBLIC_ORIGIN: 'not a url' })), undefined);
+  });
+
+  it('defaults to code-bundled MCP skills when registered, honors Prism env/eval overrides, and rotates on digest change (OPEND-6926)', async () => {
+    const shaA = 'a'.repeat(64);
+    const shaB = 'b'.repeat(64);
+    setBundledPilotSkills({ sha256: shaA });
+    try {
+      const originEnv = new RuntimeEnv({ APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai' });
+      assert.deepEqual(configuredPilotSkills(originEnv), { source: 'mcp', sha256: shaA });
+      assert.deepEqual(
+        configuredPilotSkills(new RuntimeEnv({ APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai', APP_PILOT_SKILLS_VERSION: 'bundled' })),
+        { source: 'mcp', sha256: shaA },
+      );
+      // Explicit env version pins Prism hotfix override over code-bundled skills.
+      assert.deepEqual(
+        configuredPilotSkills(new RuntimeEnv({ APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai', APP_PILOT_SKILLS_VERSION: '2.1.7' })),
+        { resourceId: DEFAULT_PILOT_SKILLS_RESOURCE_ID, version: '2.1.7' },
+      );
+      // Without APP_PUBLIC_ORIGIN, MCP bundled mode stays inactive.
+      assert.equal(configuredPilotSkills(new RuntimeEnv({})), undefined);
+
+      // Session creation with bundled skills records canonical `mcp:<sha256>` key and rotates on new deploy digest.
+      const allowEvalEnv = new RuntimeEnv({ APP_PUBLIC_ORIGIN: 'https://apps.open-design.ai', APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: 'true' });
+      const first = setup({
+        skills: { source: 'mcp', sha256: shaA },
+        mcpUrl: 'https://apps.open-design.ai/mcp',
+        env: allowEvalEnv,
+      });
+      await first.sessions.ensureSession(userTurn(first.chat, 'm1', 'Make a game', 'game-a'));
+      assert.deepEqual(first.pilot.calls[0].config.skills, [{ source: 'mcp', sha256: shaA }] as unknown);
+      assert.equal(first.chat.remote?.session?.skillsVersion, pilotSkillsKey({ source: 'mcp', sha256: shaA }));
+
+      // Same bundled digest reuses session.
+      const same = createPilotSessions({ ...sessionDeps(first), skills: { source: 'mcp', sha256: shaA }, mcpUrl: 'https://apps.open-design.ai/mcp', env: allowEvalEnv });
+      assert.equal((await same.ensureSession(userTurn(first.chat, 'm2', 'Add score'))).fresh, false);
+
+      // Updated bundled digest rotates cleanly to a fresh session.
+      const rotated = createPilotSessions({ ...sessionDeps(first), skills: { source: 'mcp', sha256: shaB }, mcpUrl: 'https://apps.open-design.ai/mcp', env: allowEvalEnv });
+      const s2 = await rotated.ensureSession(userTurn(first.chat, 'm3', 'Polish audio'));
+      assert.equal(s2.fresh, true);
+      assert.equal(s2.sessionId, 'session-2');
+      assert.deepEqual(first.pilot.calls[1].config.skills, [{ source: 'mcp', sha256: shaB }] as unknown);
+      assert.equal(first.chat.remote?.session?.skillsVersion, `mcp:${shaB}`);
+
+      // Per-chat evalSkillsVersion overrides bundled skills with Prism A/B candidate.
+      first.chat.remote = { ...first.chat.remote, evalSkillsVersion: '2.2.0-exp1' };
+      const s3 = await rotated.ensureSession(userTurn(first.chat, 'm4', 'Eval candidate'));
+      assert.equal(s3.fresh, true);
+      assert.deepEqual(first.pilot.calls[2].config.skills, [{ resourceId: DEFAULT_PILOT_SKILLS_RESOURCE_ID, version: '2.2.0-exp1' }]);
+
+      // Explicit `evalMode` forbids Turn-1 clarification even without `evalSkillsVersion`.
+      first.chat.remote = { evalMode: true };
+      const turn = userTurn(first.chat, 'm5', 'Build something cool');
+      first.chat.messages = [first.chat.messages.at(-1)!];
+      assert.equal(
+        resolveCloudTurnClarification(turn, {
+          hasActiveOrReferencedProjects: false,
+          hasAttachments: false,
+          hasPublishSelection: false,
+          supportsChoiceCard: true,
+        }),
+        'forbid',
+      );
+    } finally {
+      setBundledPilotSkills(undefined);
+    }
   });
 
   it('starts a new session when the Skills version changes and reuses it while it stays the same', async () => {
@@ -689,5 +1015,136 @@ describe('Pilot session management', () => {
     } finally {
       await rm(workspaceDir, { recursive: true, force: true });
     }
+  });
+
+  it('prefers the currently visible game artifact (chat.activeArtifactId) over stale session.gameId in dual-game chats (OPEND-6599)', async () => {
+    const games = new Map([
+      ['g1', { gameId: 'g1', shelfProjectId: 'shelf-g1' }],
+      ['g2', { gameId: 'g2', shelfProjectId: 'shelf-g2' }],
+    ]);
+    const { chat, sessions } = setup({
+      locateGame: async id => {
+        const found = games.get(id);
+        if (!found) throw Object.assign(new Error('not found'), { status: 404 });
+        return found;
+      },
+    });
+    chat.artifacts.push(
+      { id: 'game:g1@4', kind: 'game-project', projectId: 'g1', title: 'Game One', createdAt: 1, updatedAt: 1 },
+      { id: 'game:g2@2', kind: 'game-project', projectId: 'g2', title: 'Game Two', createdAt: 2, updatedAt: 2 },
+    );
+
+    // Turn 1 binds the session to g2.
+    const first = await sessions.ensureSession(userTurn(chat, 'm-g2', 'Inspect Game Two', 'g2'));
+    assert.deepEqual(first.game, { gameId: 'g2', shelfProjectId: 'shelf-g2' });
+
+    // Author switches preview tab back to g1 and asks to update g1's cover.
+    chat.activeArtifactId = 'game:g1@4';
+    const second = await sessions.ensureSession(userTurn(chat, 'm-cover', 'Update the cover for Game One only'));
+    assert.equal(second.sessionId, first.sessionId);
+    assert.equal(second.fresh, false);
+    assert.deepEqual(second.game, { gameId: 'g1', shelfProjectId: 'shelf-g1' });
+    assert.equal(chat.remote?.session?.gameId, 'g1');
+    assert.ok(second.projects.some(p => p.projectId === 'g1' && p.access === 'rw'));
+    assert.ok(second.projects.some(p => p.projectId === 'g2' && p.access === 'rw'));
+  });
+});
+
+describe('Pilot session outputs project (OPEND-6755)', () => {
+  const outputsMount = { name: '_outputs', shelfProjectId: 'shelf-outputs', access: 'rw' as const };
+  const shelfGame = async (gameId: string): Promise<PilotSessionGame> => ({ gameId, shelfProjectId: `shelf-${gameId}` });
+
+  it('mounts the conversation outputs project writable when the conversation has no project to write', async () => {
+    const created: string[] = [];
+    const { pilot, chat, sessions } = setup({ outputsProject: async chatId => { created.push(chatId); return 'shelf-outputs'; } });
+    const first = await sessions.ensureSession(userTurn(chat, 'm1', 'Draw a pixel tree'));
+    assert.equal(first.outputs, 'rw');
+    assert.deepEqual(pilot.calls[0].config.projects, [outputsMount]);
+    assert.equal(chat.remote?.outputsShelfProjectId, 'shelf-outputs');
+    assert.deepEqual(chat.remote?.session?.mounts, [{ projectId: '_outputs', shelfProjectId: 'shelf-outputs', access: 'rw' }]);
+
+    // The next turn reuses the session and the recorded project without asking Shelf again.
+    const second = await sessions.ensureSession(userTurn(chat, 'm2', 'Another one'));
+    assert.equal(second.sessionId, first.sessionId);
+    assert.equal(second.outputs, 'rw');
+    assert.deepEqual(created, ['chat-1']);
+    assert.equal(pilot.calls.length, 1);
+  });
+
+  it('mounts no outputs project beside a writable game', async () => {
+    const { pilot, chat, sessions } = setup({ locateGame: shelfGame, outputsProject: async () => 'shelf-outputs' });
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Make a game', 'game-a'));
+    assert.equal(session.outputs, undefined);
+    assert.deepEqual(pilot.calls[0].config.projects, [{ name: 'game-a', shelfProjectId: 'shelf-game-a', access: 'rw' }]);
+    assert.equal(chat.remote?.outputsShelfProjectId, undefined);
+  });
+
+  it('mounts no outputs project for a person who can only read', async () => {
+    const created: string[] = [];
+    const { pilot, chat, sessions } = setup({ canWrite: async () => false, outputsProject: async chatId => { created.push(chatId); return 'shelf-outputs'; } });
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Draw a tree'));
+    assert.equal(session.outputs, undefined);
+    assert.equal(pilot.calls[0].config.projects, undefined);
+    assert.deepEqual(created, []);
+  });
+
+  it('shows a person who can only read what the Agent made earlier, read-only', async () => {
+    const { pilot, chat, sessions } = setup({ canWrite: async () => false, outputsProject: async () => 'shelf-other' });
+    chat.remote = { outputsShelfProjectId: 'shelf-outputs' };
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'What did you draw?'));
+    assert.equal(session.outputs, 'ro');
+    assert.deepEqual(pilot.calls[0].config.projects, [{ name: '_outputs', shelfProjectId: 'shelf-outputs', access: 'ro' }]);
+  });
+
+  it('gives up creating the outputs project at the turn deadline and goes on without it', async () => {
+    const { pilot, chat, sessions, logs } = setup({ deadlineMs: 50, outputsProject: () => new Promise<string>(() => {}) });
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Draw a tree'));
+    assert.equal(session.outputs, undefined);
+    assert.equal(pilot.calls[0].config.projects, undefined);
+    assert.ok(logs.some(entry => entry.message === 'Could not create the conversation outputs project'));
+  });
+
+  it('starts a new session with the outputs project read-only once the conversation takes on a writable game', async () => {
+    const { pilot, chat, sessions } = setup({ locateGame: shelfGame, outputsProject: async () => 'shelf-outputs' });
+    const first = await sessions.ensureSession(userTurn(chat, 'm1', 'Draw a tree'));
+    const second = await sessions.ensureSession(userTurn(chat, 'm2', 'Now make a game', 'game-a'));
+    assert.notEqual(second.sessionId, first.sessionId);
+    // The Agent can still read what it made earlier, but saves new files into the game.
+    assert.equal(second.outputs, 'ro');
+    assert.deepEqual(pilot.calls[1].config.projects, [
+      { name: 'game-a', shelfProjectId: 'shelf-game-a', access: 'rw' },
+      { name: '_outputs', shelfProjectId: 'shelf-outputs', access: 'ro' },
+    ]);
+    assert.equal(chat.remote?.outputsShelfProjectId, 'shelf-outputs');
+    // The next turn keeps that session.
+    const third = await sessions.ensureSession(userTurn(chat, 'm3', 'Tweak the game', 'game-a'));
+    assert.equal(third.sessionId, second.sessionId);
+    assert.equal(pilot.calls.length, 2);
+  });
+
+  it('mounts the outputs project into a running session that had none', async () => {
+    let available = false;
+    const { pilot, chat, sessions } = setup({
+      outputsProject: async () => {
+        if (!available) throw new Error('Shelf unavailable');
+        return 'shelf-outputs';
+      },
+    });
+    const first = await sessions.ensureSession(userTurn(chat, 'm1', 'Draw a tree'));
+    assert.equal(first.outputs, undefined);
+    available = true;
+    const second = await sessions.ensureSession(userTurn(chat, 'm2', 'Again'));
+    assert.equal(second.sessionId, first.sessionId);
+    assert.equal(second.outputs, 'rw');
+    assert.deepEqual(pilot.mountCalls.map(call => call.input), [outputsMount]);
+    assert.deepEqual(chat.remote?.session?.mounts, [{ projectId: '_outputs', shelfProjectId: 'shelf-outputs', access: 'rw' }]);
+  });
+
+  it('goes on without the outputs mount when the project cannot be created', async () => {
+    const { pilot, chat, sessions, logs } = setup({ outputsProject: async () => { throw new Error('Shelf unavailable'); } });
+    const session = await sessions.ensureSession(userTurn(chat, 'm1', 'Draw a tree'));
+    assert.equal(session.outputs, undefined);
+    assert.equal(pilot.calls[0].config.projects, undefined);
+    assert.ok(logs.some(entry => entry.message === 'Could not create the conversation outputs project'));
   });
 });

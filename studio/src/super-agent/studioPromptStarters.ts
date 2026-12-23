@@ -1,12 +1,25 @@
+import type { DesignScenarioId } from '../../../shared/design-project';
+import { isLocale, translate, type Locale, type Translate } from '../i18n/messages';
+import { gamePreviewUrl } from '../motion/game/gamePreviewUrl';
+import aestheticsPoster from './art/example-aesthetics.webp';
+import driftPoster from '../../../templates/games/apex-drift-3d/cover.webp';
+import brandSitePreview from './art/example-brand.webp';
+import velarCover from './starter-thumbs/velar.webp';
+import productDetailPreview from './art/example-detail.webp';
+import headphoneCover from './art/home-launch.webp';
+import type { MotionPresetOptions } from './ModeComposerControls';
 import gameRacingArt from '../motion/game/art/genre-home-racing.webp';
 import gameShooterArt from '../motion/game/art/genre-home-shooter.webp';
 import gameCasualArt from '../motion/game/art/genre-home-casual.webp';
-import gamePlatformerArt from '../motion/game/art/genre-home-platformer.webp';
+import apexDriftCover from './starter-thumbs/apex-drift-3d.webp';
+import archeroBowCover from './starter-thumbs/archero-bow-legend.webp';
+import watermelonMergeCover from './starter-thumbs/watermelon-merge-3d.webp';
+import ninjaParkourCover from './starter-thumbs/ninja-parkour-run.webp';
 import settingCyberpunkArt from '../motion/game/art/setting-cyberpunk.webp';
 import settingFantasyArt from '../motion/game/art/setting-fantasy.webp';
 import styleAnimeArt from '../motion/game/art/style-anime.webp';
-import seedanceHeroArt from '../motion/model-hubs/seedance-2-5/hero.webp';
-import gptImageHeroArt from '../motion/model-hubs/gpt-image-2-6/hero.webp';
+import seedanceHeroArt from './starter-thumbs/launch-film.webp';
+import gptImageHeroArt from './starter-thumbs/brand-site.webp';
 import magi2PlanetArt from '../motion/black-friday-modal/magi2-planet-poster.webp';
 import bfHeroArt from '../motion/bf-upgrade-background.webp';
 import saVideoArt from '../motion/scene-art/super-agent/video.webp';
@@ -14,6 +27,17 @@ import saImageArt from '../motion/scene-art/super-agent/image.webp';
 import saAudioArt from '../motion/scene-art/super-agent/audio.webp';
 import komonaSunsetArt from '../motion/scene-art/komona-sunset.webp';
 import sofaRelightArt from '../motion/scene-art/sofa-relight.webp';
+
+declare const __STUDIO_PREVIEW_URLS__: Record<string, string>;
+// Keep lookups literal so Rollup can drop the rest of the preview catalog.
+// Silent 512×288 rendition of Lovable's Aesthetics.
+const launchPreviewUrl = import.meta.env.DEV
+  ? '/preview-media/example-aesthetics.mp4'
+  : __STUDIO_PREVIEW_URLS__['example-aesthetics.mp4'];
+// Recorded from the Velar prototype so hovering never loads its five gallery videos.
+const velarPreviewUrl = import.meta.env.DEV
+  ? '/preview-media/example-velar.mp4'
+  : __STUDIO_PREVIEW_URLS__['example-velar.mp4'];
 
 export type PromptStarterStudio =
   | 'default'
@@ -32,13 +56,20 @@ export interface StudioPromptStarter {
   hint: string;
   prompt: string;
   coverUrl: string;
+  motionOptions?: MotionPresetOptions;
+  /** Optional built-in playable game template id attached for instant project remixing. */
+  gameTemplateId?: string;
+  projectTemplate?:
+    | { kind: 'motion-template'; id: string; title: string }
+    | { kind: 'design-template'; id: string; title: string; scenario: DesignScenarioId };
+  preview?: { poster?: string; video?: string; aspect: 'portrait' | 'landscape' | 'desktop' | 'mobile' };
 }
 
-interface LocalizedFeaturedCard {
-  id: string;
-  coverUrl: string;
+interface LocalizedFeaturedCard extends Omit<StudioPromptStarter, 'label' | 'hint' | 'prompt'> {
   en: { label: string; hint: string; prompt: string };
-  zh: { label: string; hint: string; prompt: string };
+  zh?: { label: string; hint: string; prompt: string };
+  /** Proper-noun hints (e.g. brand + work title) kept literal across locales. */
+  literalHint?: boolean;
 }
 
 interface LocalizedInspirationPool {
@@ -54,172 +85,169 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
   default: [
     {
       id: 'default-featured-drift',
-      coverUrl: gameRacingArt,
+      coverUrl: apexDriftCover,
+      gameTemplateId: 'apex-drift-3d',
+      preview: { poster: driftPoster, video: gamePreviewUrl('apex-drift-3d'), aspect: 'portrait' },
       en: {
-        label: 'Neon street drift',
-        hint: 'Playable 3D racer · nitro boost',
-        prompt: 'Build a playable neon street drift racing game with one-hand steering, nitro boost pads, combo drift scoring, and instant mobile replay.',
-      },
-      zh: {
-        label: '霓虹街头漂移',
-        hint: '爆款赛车 · 单手氮气漂移',
-        prompt: '做一个霓虹街头漂移赛车小游戏，支持单手转向、氮气加速带、连漂加分和即时重开，手机竖屏直接就能玩。',
+        label: 'Apex Drift 3D game',
+        hint: 'Dodge traffic and chain drifts',
+        prompt: 'Build a portrait 3D drift racer for mobile. Steer with one finger from a top-down view, dodge traffic and collect stars. Reward consecutive drifts with a score multiplier and show a one-tap restart when the run ends.',
       },
     },
     {
       id: 'default-featured-launch-film',
-      coverUrl: seedanceHeroArt,
+      projectTemplate: { kind: 'motion-template', id: 'motion-46f34492-8ba1-4ba5-ac6e-4b4a13c80373', title: 'Aesthetics' },
+      coverUrl: aestheticsPoster,
+      // Keep the 4.31s thumbnail out of the film's opening sequence.
+      preview: { video: launchPreviewUrl, aspect: 'landscape' },
+      literalHint: true,
       en: {
-        label: 'Cinematic launch film',
-        hint: '15s motion · 3D reveal',
-        prompt: 'Create a 15-second cinematic product launch motion video with bold kinetic typography, glowing emerald lighting, and a sleek 3D product reveal.',
-      },
-      zh: {
-        label: '新品发布大片',
-        hint: '15s 电影动效 · 3D 亮相',
-        prompt: '做一支 15 秒电影级新品发布动效短片，大字卡点转场、暗调霓虹光影与高质感 3D 产品亮相，结尾品牌定格。',
+        label: 'Product launch film',
+        hint: 'Lovable · Aesthetics',
+        prompt: 'Create a 54-second opening film for my product launch in 16:9, inspired by Lovable’s “Aesthetics”. Open with a question. Cut to the beat between orange, pink and blue geometric gradients, close-ups of textures and animated typography. Slow down to show someone typing a brief, choosing a design and refining it with annotations. Reveal the finished work and answer the opening question with the brand tagline.',
       },
     },
     {
       id: 'default-featured-ai-site',
-      coverUrl: gptImageHeroArt,
+      coverUrl: velarCover,
+      projectTemplate: { kind: 'design-template', id: 'velar-luxury-real-estate', title: 'Velar Luxury Real Estate', scenario: 'prototype' },
+      preview: { poster: brandSitePreview, video: velarPreviewUrl, aspect: 'desktop' },
       en: {
-        label: 'High-converting site',
-        hint: 'Editorial hero · interactive demo',
-        prompt: 'Design a sleek, high-converting AI creative studio landing page with a bold hero showcase, interactive feature tabs, pricing cards, and FAQ.',
-      },
-      zh: {
-        label: '高转化品牌官网',
-        hint: '首屏大片 · 交互卖点与定价',
-        prompt: '设计一个高级极简的 AI 创意产品官网，包含强视觉首屏、可切换核心卖点演示、清晰定价表和常见问题区。',
+        label: 'Interactive brand site',
+        hint: 'Velar · Luxury real estate',
+        prompt: 'Build an interactive brand site for Velar, a luxury real estate firm. Open with a red building against a pale blue sky and oversized black type. As visitors scroll, bring the building forward and reveal the brand story and animated figures. Expand property videos on hover and let visitors tap to explore them on mobile.',
       },
     },
     {
-      id: 'default-featured-space-shooter',
-      coverUrl: gameShooterArt,
+      id: 'default-featured-product-detail',
+      coverUrl: headphoneCover,
+      preview: { poster: productDetailPreview, aspect: 'mobile' },
       en: {
-        label: 'Cyber boss shooter',
-        hint: 'Arcade hit · 3 boss stages',
-        prompt: 'Build a cyber-neon arcade space shooter with rapid-fire upgrades, shield pickups, screen-shake hitstop, and 3 escalating boss fights.',
-      },
-      zh: {
-        label: '赛博星际射击',
-        hint: '高燃街机 · 3 关 Boss 战',
-        prompt: '做一个赛博霓虹星际射击小游戏，带火力升级、护盾掉落、爽快顿帧打击感和 3 关递增 Boss 战。',
+        label: 'Product detail page',
+        hint: 'Browse photos, choose a color and buy',
+        prompt: 'Design a mobile product detail page for Aura Pro noise-cancelling headphones. Lead with a black and gold product gallery and a $249 sale price, down from $299. Highlight active noise cancellation and 60-hour battery life. Let shoppers swipe through photos, select a color, check specs and use a sticky Buy now button.',
       },
     },
   ],
   game: [
     {
       id: 'game-featured-racing',
-      coverUrl: gameRacingArt,
+      coverUrl: apexDriftCover,
+      gameTemplateId: 'apex-drift-3d',
       en: {
-        label: 'Midnight drift racer',
-        hint: 'Top hit · nitro & traffic',
-        prompt: 'Build a midnight highway drift racing game with near-miss nitro multipliers, rival cars, glowing tail-light trails, and 9:16 touch controls.',
+        label: 'Apex Drift 3D',
+        hint: '3D racer template · instant remix',
+        prompt: 'Remix this 3D drift racer template into a midnight neon highway with near-miss nitro multipliers, rival cars, glowing tail-light trails, and 9:16 touch controls.',
       },
       zh: {
-        label: '午夜高速漂移',
-        hint: '热门飙车 · 贴车氮气连击',
-        prompt: '做一个午夜高速漂移赛车游戏，支持擦肩氮气倍率、对手超车、发光尾灯拖尾，适配 9:16 竖屏单指操控。',
+        label: '极速漂移 3D',
+        hint: '3D 赛车模板 · 改赛道即玩',
+        prompt: '基于这个 3D 漂移赛车模板，改成午夜霓虹高速赛道，加入贴车氮气倍率、对手超车、发光尾灯拖尾，适配 9:16 竖屏单指操控。',
       },
     },
     {
       id: 'game-featured-shooter',
-      coverUrl: gameShooterArt,
+      coverUrl: archeroBowCover,
+      gameTemplateId: 'archero-bow-legend',
       en: {
-        label: 'Galactic boss blitz',
-        hint: 'Bullet hell · weapon upgrades',
-        prompt: 'Build a fast-paced sci-fi starfighter shooter where defeated enemies drop twin-laser and shield power-ups leading into an epic mothership boss.',
+        label: 'Archero Legend',
+        hint: 'Roguelike template · instant remix',
+        prompt: 'Remix this roguelike shooter template into a fast-paced neon dungeon where defeated enemies drop split-shot and shield power-ups leading into a boss fight.',
       },
       zh: {
-        label: '星际战机突袭',
-        hint: '弹幕爽游 · 武器掉落升级',
-        prompt: '做一个快节奏科幻战机射击游戏，击落敌机掉落双联激光与护盾道具，最终迎战巨型母舰 Boss。',
+        label: '弓箭弹幕',
+        hint: '弹幕肉鸽模板 · 改技能即玩',
+        prompt: '基于这个弓箭射击肉鸽模板，改成快节奏霓虹地牢爽游，击倒敌人掉落分裂弹幕与护盾技能，最终迎战关底 Boss。',
       },
     },
     {
       id: 'game-featured-casual',
-      coverUrl: gameCasualArt,
+      coverUrl: watermelonMergeCover,
+      gameTemplateId: 'watermelon-merge-3d',
       en: {
-        label: 'One-tap fruit merge',
-        hint: 'Addictive physics · high score',
-        prompt: 'Create an ultra-satisfying one-tap physics merge game with bouncy juicy animations, chain-combo bursts, cheerful sound cues, and a daily best score.',
+        label: 'Mega Melon 3D',
+        hint: '3D merge template · instant remix',
+        prompt: 'Remix this 3D physics merge template with juicier bouncy collisions, chain-combo burst animations, cheerful sound cues, and a daily best score.',
       },
       zh: {
-        label: '解压物理合成',
-        hint: '魔性上头 · 连锁爆分特效',
-        prompt: '做一个超解压的一指物理合成小游戏，Q 弹碰撞动画、连锁合成爆分特效、清脆音效和最高分挑战。',
+        label: '合成大西瓜',
+        hint: '3D 合成模板 · 换主题即玩',
+        prompt: '基于这个 3D 物理合成模板，优化 Q 弹碰撞动画、连锁合成爆分特效、清脆音效和每日最高分挑战。',
       },
     },
     {
       id: 'game-featured-platformer',
-      coverUrl: gamePlatformerArt,
+      coverUrl: ninjaParkourCover,
+      gameTemplateId: 'ninja-parkour-run',
       en: {
-        label: 'Cyber rooftop runner',
-        hint: 'Double jump · dash & coins',
-        prompt: 'Build a stylish side-scrolling cyber rooftop platformer with crisp double-jump, air-dash rings, coin combos, and 3 hand-crafted neon stages.',
+        label: 'Ninja Dash',
+        hint: '3D runner template · instant remix',
+        prompt: 'Remix this 3D ninja runner template into a cyber rooftop nightscape with crisp double-jump, air-dash rings, coin combos, and 3 neon stages.',
       },
       zh: {
-        label: '霓虹屋顶跑酷',
-        hint: '二段跳冲刺 · 3 关挑战',
-        prompt: '做一个横版霓虹屋顶跑酷动作游戏，手感干脆的二段跳与空中冲刺、金币连击和 3 个递增难度关卡。',
+        label: '忍者跑酷',
+        hint: '3D 跑酷模板 · 改关卡即玩',
+        prompt: '基于这个 3D 忍者跑酷模板，改成赛博霓虹屋顶夜景，加入二段跳冲刺光环、连击金币和 3 个递进难度关卡。',
       },
     },
   ],
   motion: [
     {
       id: 'motion-featured-launch',
+      motionOptions: { motionDuration: '15s' },
       coverUrl: seedanceHeroArt,
       en: {
-        label: 'Flagship launch film',
+        label: 'Launch film',
         hint: '15s dark luxury · beat sync',
         prompt: 'Create a 15-second flagship product launch motion film with dramatic rim lighting, beat-synced headline reveals, and a signature logo outro.',
       },
       zh: {
-        label: '旗舰新品发布片',
+        label: '新品发布',
         hint: '15s 暗调大片 · 卡点揭晓',
         prompt: '做一支 15 秒旗舰新品发布动效大片，电影级轮廓光、节奏卡点大字揭晓与极具记忆点的品牌 Logo 定格。',
       },
     },
     {
       id: 'motion-featured-3d-planet',
+      motionOptions: { motionDuration: '8s' },
       coverUrl: magi2PlanetArt,
       en: {
-        label: '3D sci-fi brand sting',
+        label: '3D intro',
         hint: '8s orbital reveal · 4K look',
         prompt: 'Create an 8-second 3D orbital brand intro with luminous planetary light sweeps, crisp glassmorphic typography, and smooth camera pull-back.',
       },
       zh: {
-        label: '3D 科幻品牌片头',
+        label: '3D 片头',
         hint: '8s 星球光效 · 电影运镜',
         prompt: '做一段 8 秒 3D 科幻星球光效品牌片头，流光扫过、毛玻璃立体标题浮现与丝滑拉远运镜。',
       },
     },
     {
       id: 'motion-featured-reel',
+      motionOptions: { motionAspect: '9:16', motionDuration: '12s' },
       coverUrl: saVideoArt,
       en: {
-        label: 'Viral social promo',
+        label: 'Social promo',
         hint: '12s vertical · fast cuts',
         prompt: 'Make a 12-second high-energy vertical promo reel with kinetic captions, elastic UI card pop-ins, and a punchy call-to-action end frame.',
       },
       zh: {
-        label: '爆款社媒推广短片',
+        label: '社媒短片',
         hint: '12s 竖屏 · 弹性卡片快切',
         prompt: '做一支 12 秒高转化竖屏社媒推广短片，动态字幕卡点、弹性功能卡片弹出与强引导结尾 CTA。',
       },
     },
     {
       id: 'motion-featured-metrics',
+      motionOptions: { motionDuration: '12s' },
       coverUrl: bfHeroArt,
       en: {
-        label: 'Growth story charts',
+        label: 'Data story',
         hint: '12s animated KPIs · clean',
         prompt: 'Create a 12-second animated growth story where revenue bars and trend curves rise on beat with glowing milestone badges popping into view.',
       },
       zh: {
-        label: '数据增长故事动效',
+        label: '数据动效',
         hint: '12s 曲线生长 · 里程碑弹出',
         prompt: '做一段 12 秒业绩增长可视化动效，柱状图与曲线随节拍跃升并弹出关键里程碑数字徽章。',
       },
@@ -230,12 +258,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'design-featured-landing',
       coverUrl: gptImageHeroArt,
       en: {
-        label: 'AI flagship landing',
+        label: 'AI landing',
         hint: 'Dark sleek · pricing & CTA',
         prompt: 'Design a flagship AI product landing page with a dramatic dark hero, 3 interactive capability cards, transparent pricing tiers, and FAQ.',
       },
       zh: {
-        label: '旗舰 AI 产品官网',
+        label: 'AI 官网',
         hint: '暗黑科技 · 卖点与定价表',
         prompt: '设计一个旗舰级暗黑科技 AI 产品官网，强视觉主 Hero、3 张交互能力卡片、清晰套餐定价与 FAQ。',
       },
@@ -244,12 +272,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'design-featured-portfolio',
       coverUrl: saImageArt,
       en: {
-        label: 'Creative studio showcase',
+        label: 'Portfolio',
         hint: 'Editorial grid · hover preview',
         prompt: 'Design an editorial creative studio portfolio website with an asymmetric masonry showcase, smooth hover previews, and a clean project inquiry drawer.',
       },
       zh: {
-        label: '设计工作室作品集',
+        label: '作品集',
         hint: '杂志画廊 · 悬停预览',
         prompt: '设计一个杂志风创意工作室作品集官网，错落画廊网格、丝滑悬停预览与简洁合作预约入口。',
       },
@@ -258,12 +286,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'design-featured-deck',
       coverUrl: bfHeroArt,
       en: {
-        label: 'Investor pitch deck',
+        label: 'Pitch deck',
         hint: '8 slides · story & metrics',
         prompt: 'Create an 8-slide investor pitch deck in a bold modern dark theme covering market gap, live product showcase, traction charts, and 12-month roadmap.',
       },
       zh: {
-        label: '融资路演 PPT',
+        label: '路演 PPT',
         hint: '8 页高质感 · 故事与数据',
         prompt: '做一套 8 页现代深色融资路演 PPT，完整覆盖市场机会、产品演示、核心增长数据与 12 个月路线图。',
       },
@@ -272,12 +300,12 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
       id: 'design-featured-app',
       coverUrl: sofaRelightArt,
       en: {
-        label: 'Interactive focus app',
+        label: 'Focus app',
         hint: 'Live timer · cozy stats',
         prompt: 'Build a warm minimalist Pomodoro focus web app with ambient mode toggles, task checklist, satisfying completion sounds, and a daily streak chart.',
       },
       zh: {
-        label: '极简互动专注应用',
+        label: '专注应用',
         hint: '实时计时 · 清单与打卡',
         prompt: '做一个温暖极简的互动番茄钟网页应用，支持氛围模式切换、待办清单、完成提示音与每日专注打卡统计。',
       },
@@ -533,35 +561,84 @@ const FEATURED_CARDS: Record<PromptStarterStudio, readonly LocalizedFeaturedCard
   ],
 };
 
-/**
- * Independent 10-prompt random inspiration pool per studio (0% overlap with FEATURED_CARDS).
- * Powers both the "Random inspiration" button and the rotating empty-state placeholder.
- */
+// The creation home rotates short examples in order, independently of Random inspiration.
+// Localized across all supported locales in studio/src/i18n/super-agent-ui/*.json.
+const HOME_PLACEHOLDER_PROMPTS: readonly string[] = [
+  'What can you build? Suggest a 2-minute starter idea',
+  'Which casual games are earning the most right now?',
+  'What can Motion Studio make? Show 3 standout examples',
+  'Give me 3 quick viral ideas and let me pick one',
+  'Make a quick arrow-key star-catching mini-game demo',
+  'Build a snappy 10-second tap-to-pop mini-game demo',
+  'Make a 5-second seamless planet-orbit title loop demo',
+  'Build a minimalist bio card webpage with theme toggle',
+  'Create an interactive 3-slide product highlight demo',
+];
+
+/** Controlled snake_case tracking IDs paired 1:1 with HOME_PLACEHOLDER_PROMPTS. */
+export const HOME_PLACEHOLDER_IDS: readonly string[] = [
+  'home_chat_capabilities',
+  'home_chat_top_games',
+  'home_chat_motion_examples',
+  'home_chat_viral_ideas',
+  'home_demo_star_catch',
+  'home_demo_tap_pop',
+  'home_demo_planet_loop',
+  'home_demo_bio_card',
+  'home_demo_product_slides',
+];
+
+/** Controlled snake_case tracking IDs paired 1:1 with RANDOM_INSPIRATIONS.default. */
+export const DEFAULT_RANDOM_INSPIRATION_IDS: readonly string[] = [
+  'chat_capabilities',
+  'chat_top_games',
+  'chat_motion_storyboard',
+  'chat_viral_ideas',
+  'chat_hook_breakdown',
+  'demo_star_catch',
+  'demo_brick_breaker',
+  'demo_product_reveal',
+  'demo_ai_hero',
+  'demo_pomodoro_timer',
+];
+
+function resolveStarterLocale(locale?: string): Locale {
+  if (locale && isLocale(locale)) return locale;
+  return (locale ?? '').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+}
+
+export function getHomePlaceholderPrompts(locale: string, translateFn?: Translate): readonly string[] {
+  const resolved = resolveStarterLocale(locale);
+  const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
+  return HOME_PLACEHOLDER_PROMPTS.map(tr);
+}
+
+// Each studio also uses its random inspiration pool for placeholders outside the creation home.
 const RANDOM_INSPIRATIONS: Record<PromptStarterStudio, LocalizedInspirationPool> = {
   default: {
     zh: [
-      '做一个像素风猫咪咖啡馆经营小游戏，顾客点单、手冲拉花、攒金币升级烘焙机。',
-      '设计一个极简黑白瑞士平面风格的独立摄影师作品集官网，带全屏画廊灯箱。',
-      '做一支 12 秒潮流球鞋发售倒计时动效短视频，霓虹描边、高速缩放与节奏字幕。',
-      '做一个可以拖拽拼搭的网页版极简白噪音混音台：雨声、壁炉、咖啡馆和森林风声自由调音量。',
-      '做一个复古街机弹球打砖块游戏，击碎砖块随机掉落三球分裂和激光板道具。',
-      '设计一套 6 页极简风个人年度复盘 PPT，包含年度关键词、高光时间轴与下年目标。',
-      '做一段 10 秒 App 图标液体融合变换动效，极光绿到深空黑丝滑渐变。',
-      '做一个互动式旅行预算与行程规划网页，支持按天拖拽景点并自动算总花费。',
-      '做一个双人同屏复古像素乒乓对战游戏，带必杀弧线球和加速狂暴模式。',
-      '做一支 15 秒独立音乐节宣传片头，大号粗体文字随鼓点炸裂入场。',
+      '用 3 句话告诉我你能帮我做哪些作品（小游戏、动效视频、网站），并按最容易出效果的顺序，推荐 1 个 2 分钟就能上手的起步点子。',
+      '盘点最近海外最吸金的 3 类轻量小游戏玩法和变现套路，讲清前 30 秒怎么留住人，再挑 1 个最适合我套模板改出试玩版的方向，先聊方案别急着生成。',
+      'Motion 工作室最高能做出什么水准的视频？举 3 个最惊艳的应用场景，再帮我写 1 个 10 秒产品开场分镜脚本，先看脚本不用直接渲染。',
+      '我还没想好做什么，给我 3 个不同方向的低门槛点子（1 个魔性小游戏、1 个 8 秒酷炫动效、1 个高颜值网页），一句话讲清亮点，让我挑一个直接开始。',
+      '挑 1 款最近很火的轻量小游戏或爆款产品片，拆解它最抓人的前 5 秒设计，再给我 1 个能在这里快速复刻的微创新方向。',
+      '快速做一个极简接星星小游戏 Demo：单指或方向键移动接星星、躲陨石，带连击计分和一键重玩，先出可玩原型让我试手感。',
+      '快速做一个 30 秒解压打砖块小游戏 Demo：单关霓虹配色、清脆音效和连击加分，先跑通核心手感方便我后续加道具。',
+      '快速做一个 6 秒极简新品揭晓动效 Demo：黑金渐变背景、居中大标题弹性入场加光效扫过，先看节奏效果再细调。',
+      '快速做一个单屏 AI 产品首屏网页 Demo：强视觉主标题、3 张特性卡片和深浅主题切换，先出可点击预览让我挑风格。',
+      '快速做一个极简网页版番茄钟小工具 Demo：25 分钟倒计时、暂停重置和轻柔提示音，先跑通交互界面方便我继续加功能。',
     ],
     en: [
-      'Build a cozy pixel cat café management game where players brew lattes, serve quirky guests, and upgrade espresso machines.',
-      'Design a minimalist Swiss-grid photographer portfolio website with full-bleed gallery lightbox and smooth page transitions.',
-      'Create a 12-second sneaker drop countdown motion reel with neon outline trails, rapid zooms, and beat-synced typography.',
-      'Build an interactive ambient sound mixer web app combining rain, fireplace, café murmur, and forest wind sliders.',
-      'Build a retro neon brick-breaker arcade game with multiball splits, laser paddles, and combo multiplier sparks.',
-      'Create a clean 6-slide annual personal review deck with highlight timeline, key metrics, and next-year goals.',
-      'Make a 10-second liquid-morph app icon reveal animation transitioning smoothly from emerald glow to deep obsidian.',
-      'Build an interactive trip planner web app with day-by-day drag-and-drop itinerary cards and live budget totals.',
-      'Build a local 2-player retro neon pong duel with curved power shots and sudden-death overdrive mode.',
-      'Create a 15-second indie music festival teaser opener with bold kinetic headlines synced to heavy drum hits.',
+      'In 3 short bullets, show me what you can build (games, motion videos, websites) and recommend one 2-minute starter idea ranked by how fast it delivers a wow result.',
+      'Break down 3 top-earning casual game loops trending right now, explain how they hook players in the first 30 seconds, and suggest 1 I can remix fast from a template — let’s discuss the plan before generating.',
+      'What quality can Motion Studio reach? Share 3 standout use cases and draft a 10-second product opener storyboard for me — let’s review the script first without rendering yet.',
+      'I’m not sure what to make yet. Give me 3 low-effort, high-impact ideas (1 addictive mini-game, 1 slick 8-second motion clip, 1 sleek webpage) in one line each so I can pick one to start.',
+      'Pick 1 trending casual mini-game or standout launch film, break down its first-5-second hook, and suggest 1 quick twist I can recreate here.',
+      'Quickly build a minimal star-catching mini-game demo: move with arrow keys or one finger to catch stars and dodge meteors, with combo scoring and one-tap restart — ship a playable prototype first.',
+      'Quickly build a 30-second stress-relief brick-breaker demo: single neon stage, crisp hit sounds, and combo multipliers — nail the core feel first so I can add power-ups next.',
+      'Quickly build a 6-second minimal product reveal motion demo: dark-gold gradient backdrop, bouncy centered headline entrance, and a light sweep — let me preview the pacing first.',
+      'Quickly build a single-screen AI product hero webpage demo: bold headline, 3 feature cards, and a light/dark theme toggle — give me a clickable preview first.',
+      'Quickly build a minimal web Pomodoro timer demo: 25-minute countdown, pause/reset controls, and a gentle chime — get the interactive UI working first so I can expand it.',
     ],
   },
   game: {
@@ -809,21 +886,37 @@ export function resolvePromptStarterStudio(
 export function getStudioPromptStarters(
   studio: PromptStarterStudio,
   locale?: string,
+  translateFn?: Translate,
 ): StudioPromptStarter[] {
-  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
-  return FEATURED_CARDS[studio].map(item => ({
-    id: item.id,
-    coverUrl: item.coverUrl,
-    label: isZh ? item.zh.label : item.en.label,
-    hint: isZh ? item.zh.hint : item.en.hint,
-    prompt: isZh ? item.zh.prompt : item.en.prompt,
-  }));
+  const resolved = resolveStarterLocale(locale);
+  const isZh = resolved.startsWith('zh');
+  const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
+  return FEATURED_CARDS[studio].map(({ en, zh, literalHint, ...card }) => {
+    if (studio === 'default') {
+      return {
+        ...card,
+        label: tr(en.label),
+        hint: literalHint ? en.hint : tr(en.hint),
+        prompt: tr(en.prompt),
+      };
+    }
+    return {
+      ...card,
+      ...(isZh && zh ? zh : en),
+    };
+  });
 }
 
 export function getStudioRandomInspirations(
   studio: PromptStarterStudio,
   locale?: string,
+  translateFn?: Translate,
 ): readonly string[] {
+  if (studio === 'default') {
+    const resolved = resolveStarterLocale(locale);
+    const tr = (key: string) => (translateFn ? translateFn(key) : translate(resolved, key));
+    return RANDOM_INSPIRATIONS.default.en.map(tr);
+  }
   const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   return isZh ? RANDOM_INSPIRATIONS[studio].zh : RANDOM_INSPIRATIONS[studio].en;
 }

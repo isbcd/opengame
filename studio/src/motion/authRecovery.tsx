@@ -14,12 +14,15 @@ import {
   currentReturnToPath,
   hadAuthenticatedSession,
   hasPreservedUnsavedDraft,
+  isHomeBriefDraftAction,
+  matchesAuthReturnPath,
   readAuthPendingDraft,
   restoreHomeDraftIfMissing,
   saveAuthPendingDraft,
   type AuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
+import { publicUrl } from '../utils/publicBase';
 
 export * from './authRecoveryStore';
 
@@ -80,6 +83,7 @@ export function AuthRecoveryNotice({
     };
     const onLocationChanged = () => {
       setRecovery(null);
+      setPendingDraft(readAuthPendingDraft());
     };
     const onPendingDraftChanged = () => {
       const draft = readAuthPendingDraft();
@@ -111,13 +115,13 @@ export function AuthRecoveryNotice({
         projectId: pendingDraft?.projectId,
       });
     }
-    const url = buildLoginUrl(targetReturnTo);
+    const url = buildLoginUrl(targetReturnTo, tracking.reportSignInClick('session_expired_401', 'banner'));
     if (onLoginNavigate) {
       onLoginNavigate(url);
     } else if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl: url, returnTo: targetReturnTo });
     } else {
-      window.location.assign(url);
+      window.location.assign(publicUrl(url));
     }
   }, [recovery, pendingDraft, onLoginNavigate]);
 
@@ -133,7 +137,7 @@ export function AuthRecoveryNotice({
   }, [onRetry]);
 
   const handleResumeDraft = useCallback(async () => {
-    if (!pendingDraft || resuming) return;
+    if (!pendingDraft || resuming || !matchesAuthReturnPath(pendingDraft.returnTo)) return;
     setResuming(true);
     try {
       const ok = onResumePendingDraft ? await onResumePendingDraft(pendingDraft) : true;
@@ -198,7 +202,7 @@ export function AuthRecoveryNotice({
   }
 
   const canManuallyResume = Boolean(
-    pendingDraft &&
+    pendingDraft && !isHomeBriefDraftAction(pendingDraft.action) && matchesAuthReturnPath(pendingDraft.returnTo) &&
       (pendingDraft.templateId ||
         pendingDraft.instruction ||
         pendingDraft.action === 'create_project' ||

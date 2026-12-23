@@ -23,7 +23,7 @@ import {
   campaignPricingUrl,
   newCampaignEntryId,
   pricingLinkTargetProps,
-  readBlackFridayCountdown,
+  readBlackFridayHeroCountdown,
 } from './campaignAttribution';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
 import {
@@ -209,14 +209,14 @@ const BlackFridayCountdown = memo(function BlackFridayCountdown({
   onExpire?: () => void;
 }) {
   const { t } = useI18n();
-  const [time, setTime] = useState(() => readBlackFridayCountdown());
+  const [time, setTime] = useState(() => readBlackFridayHeroCountdown());
   const [displayDigits, setDisplayDigits] = useState<[string, string, string] | null>(null);
 
   useEffect(() => {
     if (!playing) return;
     const tick = () => {
       if (!blackFridayHeroActive()) { onExpire?.(); return; }
-      const next = readBlackFridayCountdown();
+      const next = readBlackFridayHeroCountdown();
       setTime(prev => (prev.datetime === next.datetime ? prev : next));
     };
     const timer = window.setInterval(tick, 1000);
@@ -264,7 +264,7 @@ const BlackFridayCountdown = memo(function BlackFridayCountdown({
 
       if (now - lastEmit >= 32) {
         lastEmit = now;
-        const live = readBlackFridayCountdown();
+        const live = readBlackFridayHeroCountdown();
         const targets = [Number(live.hours), Number(live.minutes), Number(live.seconds)];
         const ranges = [23, 59, 59];
         const next: [string, string, string] = ['00', '00', '00'];
@@ -929,7 +929,9 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
     });
   }, [active, entryId]);
 
-  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId);
+  const pricingHref = campaignPricingUrl(locale, 'opengame_explore_bf_hero', entryId, {
+    campaignId: BLACK_FRIDAY_CAMPAIGN,
+  });
   const claimOffer = (event: MouseEvent<HTMLAnchorElement>) => {
     const clickedId = entryId;
     markHeroCheckoutReturn(clickedId);
@@ -942,6 +944,7 @@ export function ExploreBlackFridayHero({ active = true, onExpire, onMarkCheckout
       entry_id: clickedId,
     });
     event.currentTarget.href = campaignPricingUrl(locale, 'opengame_explore_bf_hero', clickedId, {
+      campaignId: BLACK_FRIDAY_CAMPAIGN,
       persistAuthContext: true,
     });
     const report = (destination: UpgradeDestination) => void trackMotion('ui_click', {

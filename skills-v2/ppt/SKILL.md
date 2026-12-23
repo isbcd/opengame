@@ -16,7 +16,8 @@ Create high-craft, executive-ready 16:9 interactive HTML slide decks with struct
 1. **Ground content first (especially cross-artifact decks):**
    - If the user references an existing Game, Prototype, or document (e.g., "make a pitch deck for the game I just built"), read the referenced project's **summary** (highlights, verified screenshots, version) first.
    - If the summary is missing, stale, or lacks exact details, inspect the read-only mounted source directory directly. Never mutate the referenced source project and never invent unbuilt features.
-   - For pure brand/topic decks, confirm exact slide count constraints (e.g., "strictly 10 slides"), target audience, and language before authoring.
+   - For pure brand/topic decks, honor any stated slide count constraints (e.g., "strictly 10 slides"), target audience, and language (fill unspecified minor fields with tasteful defaults per L1).
+   - **High-leverage clarification slots (slot dictionary only — trigger rules live in L1):** Only when L1 triggers a clarifying turn, ask at most 2 missing dimensions from: target audience & goal, narrative focus, and visual tone (never re-ask details already stated or in composer options).
 2. **Design architecture & visual restraint:**
    - Author a single clean `index.html` (`1920×1080` 16:9 stage) implementing the standard deck host navigation protocol and per-slide speaker notes.
    - Establish one cohesive visual system: 1 dominant ground, 1–2 surface tones, 1 brand accent, at most 2 font families, generous whitespace, and zero template cliché cards.
@@ -33,6 +34,7 @@ Create high-craft, executive-ready 16:9 interactive HTML slide decks with struct
 ## 2. Conditional style catalog lookup
 
 - When the user explicitly requests a named visual style or publication aesthetic (e.g., Swiss editorial, magazine deck, dark executive, Xiaohongshu tutorial deck), query the read-only **design style catalog** by keyword first and load **only the single best-matching style recipe** to guide palette and typography. Do not browse unrelated catalog items.
+- To apply or switch a catalog design system on a deck, pass its ID when creating a new deck, or install `design-system:<id>` server-side directly onto an existing deck project so `DESIGN.md`, `tokens.css`, and the stylesheet link are written in place without copy-pasting raw CSS.
 
 ## 3. Hard pre-read triggers for Tier-3 references (20% specialized branches)
 
@@ -43,4 +45,4 @@ Read the matching reference **before authoring** whenever a condition below appl
 | Authoring a new deck from scratch, deck host protocol, or speaker-notes structure | [Deck Protocol & Narrative](references/deck-protocol.md) |
 | Editorial, keynote, or typography-heavy executive pitch deck | [Typography Hierarchy](references/typography-hierarchy.md), [Editorial Typography](references/typography-editorial.md) |
 | Custom palette construction, dark-mode theme swap, or rejecting generic AI slide clichés | [Color Craft](references/color.md), [Anti-AI-Slop Standards](references/anti-ai-slop.md) |
-| Exporting `.pptx` / `.pdf` / `.png` / Open Design archive, or resolving preview annotations | [Export & Iteration](references/export-and-iterate.md) |
+| Exporting `.pptx` / `.pdf` / `.png`, or resolving preview annotations | [Export & Iteration](references/export-and-iterate.md) |

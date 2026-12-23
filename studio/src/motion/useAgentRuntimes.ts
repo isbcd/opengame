@@ -7,28 +7,79 @@ import type {
   CustomAgentServiceInput,
 } from '../../../shared/agent-runtimes';
 import type { LocalAgent } from '../../../shared/local-agents';
-import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
+import { isInitialAccountHydrationEvent, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { gatewayRequest } from './gatewayClient';
 
 const TRANSIENT_RETRY_DELAY_MS = 1_500;
+const RUNTIMES_FRESH_MS = 5_000;
 
 let pendingRuntimesView = false;
-let inflightRuntimes: Promise<AgentRuntimeDirectory | null> | null = null;
+let inflightRuntimes: { promise: Promise<AgentRuntimeDirectory | null>; cloudGuest: boolean } | null = null;
+let cachedRuntimes: { data: AgentRuntimeDirectory; at: number; cloudGuest: boolean } | null = null;
+let runtimesEpoch = 0;
+let mountedRuntimeSubscribers = 0;
+let moduleInvalidationWired = false;
+const invalidatedRuntimeEvents = new WeakSet<Event>();
 
-function loadAgentRuntimes(): Promise<AgentRuntimeDirectory | null> {
-  if (inflightRuntimes) return inflightRuntimes;
-  const run = gatewayRequest<AgentRuntimeDirectory>('agent-runtimes').then(value => {
-    if (!value || !Array.isArray(value.runtimes)) return null;
-    return value;
-  });
-  inflightRuntimes = run;
-  return run.finally(() => {
-    if (inflightRuntimes === run) inflightRuntimes = null;
-  });
+function invalidateAgentRuntimesCache(): void {
+  runtimesEpoch++;
+  inflightRuntimes = null;
+  cachedRuntimes = null;
+}
+
+function invalidateAgentRuntimesForEvent(event: Event): void {
+  if (invalidatedRuntimeEvents.has(event)) return;
+  invalidatedRuntimeEvents.add(event);
+  invalidateAgentRuntimesCache();
+}
+
+function ensureModuleRuntimesInvalidation(): void {
+  if (moduleInvalidationWired || typeof window === 'undefined') return;
+  moduleInvalidationWired = true;
+  const invalidateOnEvent = (event: Event) => {
+    invalidateAgentRuntimesForEvent(event);
+  };
+  const invalidateOnAccountEvent = (event: Event) => {
+    if (isInitialAccountHydrationEvent(event)) return;
+    invalidateAgentRuntimesForEvent(event);
+  };
+  window.addEventListener('motion:runtimes-changed', invalidateOnEvent);
+  window.addEventListener('motion:agents-changed', invalidateOnEvent);
+  window.addEventListener('motion:account-changed', invalidateOnAccountEvent);
+}
+
+export function resetAgentRuntimesCacheForTest(): void {
+  invalidateAgentRuntimesCache();
+}
+
+function loadAgentRuntimes(cloudGuest: boolean): Promise<AgentRuntimeDirectory | null> {
+  ensureModuleRuntimesInvalidation();
+  if (cachedRuntimes && cachedRuntimes.cloudGuest === cloudGuest && Date.now() - cachedRuntimes.at < RUNTIMES_FRESH_MS) {
+    return Promise.resolve(cachedRuntimes.data);
+  }
+  if (inflightRuntimes && inflightRuntimes.cloudGuest === cloudGuest) {
+    return inflightRuntimes.promise;
+  }
+  const epoch = runtimesEpoch;
+  let entry: { promise: Promise<AgentRuntimeDirectory | null>; cloudGuest: boolean } | null = null;
+  const promise = gatewayRequest<AgentRuntimeDirectory>('agent-runtimes')
+    .then(value => {
+      if (!value || !Array.isArray(value.runtimes)) return null;
+      if (epoch === runtimesEpoch) {
+        cachedRuntimes = { data: value, at: Date.now(), cloudGuest };
+      }
+      return value;
+    })
+    .finally(() => {
+      if (inflightRuntimes === entry) inflightRuntimes = null;
+    });
+  entry = { promise, cloudGuest };
+  inflightRuntimes = entry;
+  return promise;
 }
 
 export const notifyRuntimesChanged = () => {
-  inflightRuntimes = null;
+  invalidateAgentRuntimesCache();
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new Event('motion:runtimes-changed'));
   }
@@ -55,8 +106,37 @@ export function useAgentRuntimes() {
   const [loading, setLoading] = useState(true);
   const [revision, setRevision] = useState(0);
   const hasDataRef = useRef(false);
-  const refresh = useCallback(() => {
-    inflightRuntimes = null;
+  const dataRef = useRef<AgentRuntimeDirectory | null>(null);
+  const pendingPromiseRef = useRef<Promise<AgentRuntimeDirectory | null> | null>(null);
+  const cloudGuestRef = useRef(cloudGuest);
+  cloudGuestRef.current = cloudGuest;
+  const refresh = useCallback((options?: { force?: boolean }) => {
+    const force = options?.force !== false;
+    if (force) {
+      invalidateAgentRuntimesCache();
+      setRevision(value => value + 1);
+      return;
+    }
+    const guest = cloudGuestRef.current;
+    if (inflightRuntimes && inflightRuntimes.cloudGuest === guest) {
+      if (pendingPromiseRef.current === inflightRuntimes.promise) return;
+      setRevision(value => value + 1);
+      return;
+    }
+    if (
+      cachedRuntimes
+      && cachedRuntimes.cloudGuest === guest
+      && Date.now() - cachedRuntimes.at < RUNTIMES_FRESH_MS
+    ) {
+      if (dataRef.current !== cachedRuntimes.data) {
+        hasDataRef.current = true;
+        dataRef.current = cachedRuntimes.data;
+        setData(cachedRuntimes.data);
+        setError(false);
+        setLoading(false);
+      }
+      return;
+    }
     setRevision(value => value + 1);
   }, []);
 
@@ -67,11 +147,14 @@ export function useAgentRuntimes() {
     setLoading(true);
 
     const runFetch = (allowRetry: boolean) => {
-      void loadAgentRuntimes()
+      const request = loadAgentRuntimes(cloudGuest);
+      pendingPromiseRef.current = request;
+      void request
         .then(value => {
           if (!active) return;
           if (value) {
             hasDataRef.current = true;
+            dataRef.current = value;
             setData(value);
           }
           setError(false);
@@ -80,7 +163,7 @@ export function useAgentRuntimes() {
         .catch(() => {
           if (!active) return;
           if (allowRetry) {
-            inflightRuntimes = null;
+            invalidateAgentRuntimesCache();
             retryTimer = setTimeout(() => {
               if (active) runFetch(false);
             }, TRANSIENT_RETRY_DELAY_MS);
@@ -88,27 +171,62 @@ export function useAgentRuntimes() {
           }
           if (!hasDataRef.current) setError(true);
           setLoading(false);
+        })
+        .finally(() => {
+          if (pendingPromiseRef.current === request) pendingPromiseRef.current = null;
         });
     };
 
     runFetch(true);
     return () => {
       active = false;
+      pendingPromiseRef.current = null;
       if (retryTimer !== undefined) clearTimeout(retryTimer);
     };
   }, [cloudGuest, revision]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    window.addEventListener('motion:runtimes-changed', refresh);
-    window.addEventListener('motion:agents-changed', refresh);
-    window.addEventListener('motion:account-changed', refresh);
+    ensureModuleRuntimesInvalidation();
+    mountedRuntimeSubscribers += 1;
     return () => {
-      window.removeEventListener('motion:runtimes-changed', refresh);
-      window.removeEventListener('motion:agents-changed', refresh);
-      window.removeEventListener('motion:account-changed', refresh);
+      mountedRuntimeSubscribers = Math.max(0, mountedRuntimeSubscribers - 1);
+      if (mountedRuntimeSubscribers === 0) {
+        invalidateAgentRuntimesCache();
+      }
     };
-  }, [refresh]);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleEventRefresh = (event: Event) => {
+      invalidateAgentRuntimesForEvent(event);
+      setRevision(value => value + 1);
+    };
+    const handleAccountChanged = (event: Event) => {
+      // Cold initial hydration of an already-authenticated session uses the same cookies;
+      // skip re-fetching when this tab already loaded or requested runtimes.
+      const guest = cloudGuestRef.current;
+      if (
+        isInitialAccountHydrationEvent(event)
+        && (
+          hasDataRef.current
+          || inflightRuntimes?.cloudGuest === guest
+          || (cachedRuntimes !== null && cachedRuntimes.cloudGuest === guest)
+        )
+      ) {
+        return;
+      }
+      handleEventRefresh(event);
+    };
+    window.addEventListener('motion:runtimes-changed', handleEventRefresh);
+    window.addEventListener('motion:agents-changed', handleEventRefresh);
+    window.addEventListener('motion:account-changed', handleAccountChanged);
+    return () => {
+      window.removeEventListener('motion:runtimes-changed', handleEventRefresh);
+      window.removeEventListener('motion:agents-changed', handleEventRefresh);
+      window.removeEventListener('motion:account-changed', handleAccountChanged);
+    };
+  }, []);
 
   return { data, error, loading, refresh };
 }

@@ -1,3 +1,4 @@
+import { motionLaneEnabled } from '../utils/motionLane';
 import { Button } from 'open-design-ui/button';
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { GalleryTemplate } from '../../../shared/catalog';
@@ -16,6 +17,8 @@ import { GalleryFilterPopover, GallerySearchField, GallerySortMenu, matchesGalle
 import { MotionIcon } from './icons';
 import { reportCreativeClick, type CreativeArea, type CreativePage } from './exploreTracking';
 import { optionId, send } from './reporting';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import { collectionFacet, industryCollection, templateCollectionFacets, templatesInCollection, type TemplateCollection } from './templateCollections';
 import { facetValues, templateFacets, type Facet } from './templateDiscovery';
 import { TemplateSearchRecovery } from './TemplateSearchRecovery';
@@ -145,18 +148,37 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
     setCompareWithout('');
     resetBatch();
   }
+  const v2Page = tracking.page === 'explore' ? 'explore' as const : 'studio' as const;
   function selectCollection(next: TemplateCollection | null, group: 'uses' | 'editable' | 'brand') {
     if (next === collection && !conditions.length && !compareWithout) return;
     setCollection(next);
     applyFilters({});
     send('ui_click', { page_name: tracking.page, area: tracking.area, element: 'category_select', studio_id: 'motion',
       filter_group: group, ...optionId(collectionFacet(next)?.value ?? next ?? 'all') });
+    trackV2ElementClicked(
+      {
+        page: v2Page,
+        area: 'motion_templates',
+        element: 'filter',
+        option_value: sanitizeSnakeEnum(collectionFacet(next)?.value ?? next ?? 'all'),
+      },
+      { studio: 'motion', workType: 'motion' },
+    );
   }
   function selectIndustry(value?: string) {
     if (value && collection === 'builtin') setCollection(null);
     applyFilters({ ...filters, industries: value ? [value] : [] });
     send('ui_click', { page_name: tracking.page, area: tracking.area, element: 'category_select', studio_id: 'motion',
       filter_group: 'industries', ...optionId(value ?? 'all') });
+    trackV2ElementClicked(
+      {
+        page: v2Page,
+        area: 'motion_templates',
+        element: 'filter',
+        option_value: sanitizeSnakeEnum(value ?? 'all'),
+      },
+      { studio: 'motion', workType: 'motion' },
+    );
   }
   function openFullLibrary(trigger: HTMLButtonElement) {
     reportCreativeClick(tracking.page, tracking.area, 'view_all_templates', { studio: 'motion' });
@@ -205,9 +227,9 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
       <GallerySortMenu options={templateSortOptions} value={sort} onChange={value => { setSort(asSort(value)); resetBatch(); }} />
     </div>}
     action="Template library" onOpen={openFullLibrary}>
-    {countLabel && <span className="sr-only" role="status">{countLabel}</span>}
-    {((countLabel && (topBrands || Boolean(keyword) || conditions.length > 0)) || conditions.length > 0) && <div className="om-control-row">
-      {countLabel && <span className="om-muted">{countLabel}</span>}
+    {!maxItems && countLabel && <span className="sr-only" role="status">{countLabel}</span>}
+    {((!maxItems && countLabel && (topBrands || Boolean(keyword) || conditions.length > 0)) || conditions.length > 0) && <div className="om-control-row">
+      {!maxItems && countLabel && <span className="om-muted">{countLabel}</span>}
       {conditions.map(({ key, value }) => <Button variant="plain" className="om-button om-filter-pill" key={`${key}:${value}`}
         aria-label={t('Remove filter {value}', { value: t(value) })} onClick={() => applyFilters(toggleGalleryFilter(filters, key, value))}>
         {t(value)}<MotionIcon name="close" size={12} />
@@ -226,8 +248,18 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
           <Button variant="plain" type="button" className="om-studio-new-project-button" disabled={switchingDisabled}
             aria-label={t('New project')}
             onClick={event => {
-              void trackMotion('ui_click', { page_name: 'studio', area: 'workspace', element: 'new_creation', interaction_method: event.detail === 0 ? 'keyboard' : 'pointer' });
-              if (guestMode && startGuestSignIn) {
+              const method = event.detail === 0 ? 'keyboard' : 'pointer';
+              void trackMotion('ui_click', { page_name: 'studio', area: 'workspace', element: 'new_creation', interaction_method: method });
+              trackV2ElementClicked(
+                {
+                  page: v2Page,
+                  area: 'motion_templates',
+                  element: 'create',
+                  option_value: method,
+                },
+                { studio: 'motion', workType: 'motion' },
+              );
+              if (guestMode && startGuestSignIn && !motionLaneEnabled()) {
                 startGuestSignIn({ action: 'create_project' });
               } else {
                 void workspace.create();
@@ -248,6 +280,9 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
           </div>} />;
       })}
     </div>}
+    {/* Announce the number of cards shown, including on the capped home preview. */}
+    {visible.length > 0 && <span className="sr-only" aria-live="polite">{t('{count} templates', { count: visible.length })}</span>}
+    {catalog && !matches.length && <p className="om-muted">{t('No matching templates.')}</p>}
     {hasMore && <div ref={sentinel} className="om-shelf-sentinel" aria-hidden="true" />}
     {capped && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={event => {
       if (hasInlineQueryState) {
@@ -285,6 +320,15 @@ export function MotionTemplateShelf({ root, active, maxItems, onOpenSkill, track
         resetBatch();
         send('ui_click', { page_name: tracking.page, area: tracking.area, element: 'category_select', studio_id: 'motion',
           filter_group: 'uses', ...optionId(purpose) });
+        trackV2ElementClicked(
+          {
+            page: v2Page,
+            area: 'motion_templates',
+            element: 'compare_toggle',
+            option_value: sanitizeSnakeEnum(purpose),
+          },
+          { studio: 'motion', workType: 'motion' },
+        );
       }}
       onCopy={(item, submit = false) => copyBrandInstruction(item, submit, locale, t, notify, async () =>
         (integration.current ??= await motionApi<IntegrationInfo>('/integration')))}

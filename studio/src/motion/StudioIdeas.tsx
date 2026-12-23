@@ -1,14 +1,18 @@
 import { Button } from 'open-design-ui/button';
-import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
 import { MediaPreviewPlayer } from '../components/nle/MediaPreviewPlayer';
-import { type StudioDestination } from './creativeStudios';
+import { usesCreateVideoLayout, type StudioDestination } from './creativeStudios';
 import { studioExamples, sceneLayout, type SceneExample } from './sceneShowcase';
 import { isHostedSkillMedia } from './skillCoverMedia';
+import { GuideVideo } from './GuideVideo';
+import { CreateVideoGuide } from './CreateVideoGuide';
 import { useSkillPreview } from './useSkillPreview';
 import { isXVideoUrl, xVideoDocument } from './xVideoEmbed';
+import { trackV2ElementClicked } from './trackingV2';
+import { sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
 import sofaCutout from './scene-art/sofa-cutout.webp';
 import sofaEdit from './scene-art/sofa-edit.webp';
 import sofaRelight from './scene-art/sofa-relight.webp';
@@ -17,14 +21,14 @@ import imageCuratedPowder from './scene-art/image-curated-powder.webp';
 import imageCuratedMonolith from './scene-art/image-curated-monolith.webp';
 import imageCuratedFencers from './scene-art/image-curated-fencers.webp';
 import imageCuratedCameras from './scene-art/image-curated-cameras.webp';
-import videoVfxBullet from './scene-art/video-vfx-bullet.jpg';
+import videoVfxBullet from './scene-art/video-vfx-bullet.webp';
 import videoVfxBulletClip from './scene-art/video-vfx-bullet.mp4?url';
-import videoVfxLiquid from './scene-art/video-vfx-liquid.jpg';
+import videoVfxLiquid from './scene-art/video-vfx-liquid.webp';
 import videoVfxLiquidClip from './scene-art/video-vfx-liquid.mp4?url';
-import videoVfxFpv from './scene-art/video-vfx-fpv.jpg';
+import videoVfxFpv from './scene-art/video-vfx-fpv.webp';
 import videoVfxFpvClip from './scene-art/video-vfx-fpv.mp4?url';
-import videoVfxWorld from './scene-art/video-vfx-world.jpg';
-import videoVfxOptic from './scene-art/video-vfx-optic.jpg';
+import videoVfxWorld from './scene-art/video-vfx-world.webp';
+import videoVfxOptic from './scene-art/video-vfx-optic.webp';
 import '../../../packages/design-system/studio/discovery.css';
 
 interface VideoGuidePreset {
@@ -127,16 +131,9 @@ export const videoGuidePresets: readonly [VideoGuidePreset, VideoGuidePreset, Vi
   },
 ];
 
-interface CuratedImageIdea extends SceneExample {
-  readonly tag: string;
-  readonly spec: string;
-}
-
-const atelierImageIdeas: readonly [CuratedImageIdea, ...CuratedImageIdea[]] = [
+const atelierImageIdeas: readonly [SceneExample, ...SceneExample[]] = [
   {
     title: 'Fire escape emerald trench',
-    tag: '35mm Cinema',
-    spec: '16:9 · 2K',
     prompt: 'A dramatic low-angle 35mm film portrait of a young East Asian woman on a wet iron fire escape at night in an avant-garde geometric trench coat, deep emerald ambient lighting and warm amber key beam.',
     poster: imageCuratedTrench,
     posterAspect: 16 / 9,
@@ -144,8 +141,6 @@ const atelierImageIdeas: readonly [CuratedImageIdea, ...CuratedImageIdea[]] = [
   },
   {
     title: 'Exploding gold powder stage',
-    tag: 'Kinetic Motion',
-    spec: '1:1 · 2K',
     prompt: 'A performer standing on a pitch-black stage with arms outstretched inside an exploding cloud of fine golden dust illuminated by one diagonal warm spotlight beam, high-contrast chiaroscuro frozen with fast shutter.',
     poster: imageCuratedPowder,
     posterAspect: 1,
@@ -153,8 +148,6 @@ const atelierImageIdeas: readonly [CuratedImageIdea, ...CuratedImageIdea[]] = [
   },
   {
     title: 'Monolith over misty ocean',
-    tag: 'Architecture',
-    spec: '1:1 · 2K',
     prompt: 'A monolithic brutalist concrete block hovering above a calm misty dark ocean, warm glowing glass interior cutout and cantilevered deck with a tiny silhouetted figure, hyper-minimalist architectural composition.',
     poster: imageCuratedMonolith,
     posterAspect: 1,
@@ -162,8 +155,6 @@ const atelierImageIdeas: readonly [CuratedImageIdea, ...CuratedImageIdea[]] = [
   },
   {
     title: 'Prismatic magenta fencers',
-    tag: 'Prismatic Light',
-    spec: '2:3 · 2K',
     prompt: 'Two white-clad fencers dueling in thick fog washed in deep magenta light, an intense white backlight piercing between them and casting iridescent rainbow lens flares across the foreground.',
     poster: imageCuratedFencers,
     posterAspect: 2 / 3,
@@ -171,8 +162,6 @@ const atelierImageIdeas: readonly [CuratedImageIdea, ...CuratedImageIdea[]] = [
   },
   {
     title: 'Suspended silver cameras',
-    tag: 'Industrial Design',
-    spec: '2:3 · 2K',
     prompt: 'Two brushed silver compact digital cameras suspended by thin black cords against a dark seamless studio backdrop, front and side profile views showing extended black zoom lenses and soft metallic highlights.',
     poster: imageCuratedCameras,
     posterAspect: 2 / 3,
@@ -180,84 +169,11 @@ const atelierImageIdeas: readonly [CuratedImageIdea, ...CuratedImageIdea[]] = [
   },
 ];
 
-function AmbientStepVideo({ poster, clip, active, onSecond }: {
-  poster: string;
-  clip: string;
-  active: boolean;
-  onSecond: (second: number | null) => void;
-}) {
-  const frame = useRef<HTMLDivElement>(null);
-  const video = useRef<HTMLVideoElement>(null);
-  const lastSecond = useRef<number | null>(null);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-    lastSecond.current = null;
-    onSecond(null);
-  }, [clip, onSecond]);
-
-  useEffect(() => {
-    const element = frame.current;
-    const player = video.current;
-    if (!element || !player || failed) return;
-    const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    let inView = typeof IntersectionObserver === 'undefined';
-    const sync = () => {
-      player.defaultMuted = true;
-      player.muted = true;
-      const visible = active && inView && !document.hidden && !motion?.matches;
-      if (visible) void player.play?.()?.catch?.(() => {});
-      else player.pause?.();
-    };
-    const observer = typeof IntersectionObserver !== 'undefined'
-      ? new IntersectionObserver(([entry]) => {
-          inView = Boolean(entry?.isIntersecting);
-          sync();
-        })
-      : undefined;
-    observer?.observe(element);
-    document.addEventListener('visibilitychange', sync);
-    motion?.addEventListener?.('change', sync);
-    player.addEventListener('loadeddata', sync);
-    sync();
-    return () => {
-      observer?.disconnect();
-      document.removeEventListener('visibilitychange', sync);
-      motion?.removeEventListener?.('change', sync);
-      player.removeEventListener('loadeddata', sync);
-      player.pause?.();
-    };
-  }, [active, clip, failed]);
-
-  return <div ref={frame} className="om-step-output-media">
-    {!failed ? (
-      <video
-        key={clip}
-        ref={video}
-        className="om-step-output-art"
-        poster={poster}
-        src={clip}
-        muted
-        loop
-        playsInline
-        preload="metadata"
-        onTimeUpdate={event => {
-          const sec = Math.min(5, Math.max(0, Math.floor(event.currentTarget.currentTime)));
-          if (sec !== lastSecond.current) {
-            lastSecond.current = sec;
-            onSecond(sec);
-          }
-        }}
-        onError={() => {
-          setFailed(true);
-          onSecond(null);
-        }}
-      />
-    ) : (
-      <img src={poster} alt="" className="om-step-output-art" />
-    )}
-  </div>;
+function ImageGuideHeading({ title, description, titleId }: { title: ReactNode; description: string; titleId?: string }) {
+  return <header className="om-canvas-head">
+    <h2 id={titleId} className="om-title">{title}</h2>
+    <p className="om-muted">{description}</p>
+  </header>;
 }
 
 function SceneComparisonGuide({ src, width, height, alt, title, description, wide }: {
@@ -265,13 +181,10 @@ function SceneComparisonGuide({ src, width, height, alt, title, description, wid
 }) {
   const { t } = useI18n();
   const titleId = useId();
-  return <section className="om-scene-guide om-scene-comparison" aria-labelledby={titleId}>
+  return <section className="om-scene-guide om-scene-comparison om-image-guide" aria-labelledby={titleId}>
+    <ImageGuideHeading titleId={titleId} title={t(title)} description={t(description)} />
     <div className="om-scene-comparison-media" data-wide={wide || undefined}>
       <img src={src} width={width} height={height} alt={t(alt)} />
-    </div>
-    <div className="om-guide-heading">
-      <h2 id={titleId} className="om-title">{t(title)}</h2>
-      <p className="om-muted">{t(description)}</p>
     </div>
   </section>;
 }
@@ -400,6 +313,9 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
       </div>
     </section>;
   }
+  if (usesCreateVideoLayout(destination)) {
+    return <CreateVideoGuide active={active} onPrompt={onPrompt} />;
+  }
   if (scene.id === 'image-edit') return (
     <SceneComparisonGuide src={sofaEdit} width={1506} height={1032}
       alt="An armchair before and after changing the room"
@@ -418,7 +334,9 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
       title="Relight with flexible lighting controls"
       description="Adjust light direction, color temperature, and mood to make any photo look its best." />
   );
-  const options = destination.studio.id === 'design' && scene.id === 'text-to-image'
+  const designImage = destination.studio.id === 'design';
+  const curatedDeck = designImage && scene.id === 'text-to-image';
+  const options = curatedDeck
     ? atelierImageIdeas
     : studioExamples(destination);
   const idea = options[selected] ?? options[0];
@@ -437,7 +355,19 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
               className="om-video-preset-tab"
               aria-pressed={item.id === preset.id}
               data-active={item.id === preset.id || undefined}
-              onClick={() => setGuidePresetId(item.id)}
+              onClick={() => {
+                trackV2ElementClicked(
+                  {
+                    page: 'studio',
+                    scene: 'video',
+                    area: 'studio_ideas',
+                    element: 'filter',
+                    option_value: sanitizeSnakeEnum(item.id),
+                  },
+                  { studio: 'motion', workType: 'motion' },
+                );
+                setGuidePresetId(item.id);
+              }}
             >
               <strong>{t(item.tabTitle)}</strong>
             </Button>
@@ -523,7 +453,9 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
         <li className="om-video-step-card" data-spotlight="true">
           <div className="om-video-step-visual">
             <div className="om-step-output-frame">
-              <AmbientStepVideo poster={preset.poster} clip={preset.clip} active={active} onSecond={setStepSecond} />
+              <div className="om-step-output-media">
+                <GuideVideo poster={preset.poster} clip={preset.clip} active={active} className="om-step-output-art" onSecond={setStepSecond} />
+              </div>
               <div className="om-step-output-scrim" aria-hidden="true" />
               <div className="om-step-output-hud" aria-hidden="true">
                 <div className="om-step-output-live">
@@ -533,7 +465,19 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
                 <span className="om-step-output-vfx-tag">{t(preset.vfxTag)}</span>
               </div>
               <div className="om-step-output-bar">
-                <Button variant="plain" className="om-step-output-remix" onClick={() => onPrompt(t(preset.fullPrompt))}>
+                <Button variant="plain" className="om-step-output-remix" onClick={() => {
+                  trackV2ElementClicked(
+                    {
+                      page: 'studio',
+                      scene: 'video',
+                      area: 'studio_ideas',
+                      element: 'remix_style',
+                      option_value: sanitizeSnakeEnum(preset.id),
+                    },
+                    { studio: 'motion', workType: 'motion' },
+                  );
+                  onPrompt(t(preset.fullPrompt));
+                }}>
                   <RemixIcon name="sparkling-fill" size={12} />
                   <span>{t('Remix this style')}</span>
                 </Button>
@@ -553,7 +497,19 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
           </div>
         </li>
       </ol>
-      <Button variant="plain" className="om-video-remix-bar" title={t(preset.fullPrompt)} onClick={() => onPrompt(t(preset.fullPrompt))}>
+      <Button variant="plain" className="om-video-remix-bar" title={t(preset.fullPrompt)} onClick={() => {
+        trackV2ElementClicked(
+          {
+            page: 'studio',
+            scene: 'video',
+            area: 'studio_ideas',
+            element: 'use_preset',
+            option_value: sanitizeSnakeEnum(preset.id),
+          },
+          { studio: 'motion', workType: 'motion' },
+        );
+        onPrompt(t(preset.fullPrompt));
+      }}>
         <span className="om-video-remix-fan" aria-hidden="true">
           <img src={videoVfxLiquid} alt="" />
           <img src={preset.poster} alt="" />
@@ -570,84 +526,84 @@ export function StudioIdeas({ destination, onPrompt, active = true, modelName, f
     </section>;
   }
   const [heroBefore, heroAfter] = t('Start creating with {model}').split('{model}');
-  const designImage = destination.studio.id === 'design';
-  const curatedDeck = designImage && scene.id === 'text-to-image';
   const canvas = sceneLayout(scene) === 'canvas';
-  return canvas ? <section className="om-canvas-ideas" data-curated={curatedDeck || undefined}>
+  const ideaV2Scene = scene.modality === 'image' ? 'image' as const : scene.modality === 'video' ? 'video' as const : 'audio' as const;
+  const ideaV2Ctx = {
+    studio: designImage ? ('design' as const) : ('motion' as const),
+    workType: designImage ? ('design' as const) : scene.modality === 'video' ? ('motion' as const) : ('other' as const),
+  };
+  const trackIdeaClick = (element: 'filter' | 'use_preset', position: number) => {
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        scene: ideaV2Scene,
+        area: 'studio_ideas',
+        element,
+        position,
+        option_value: sanitizeSnakeEnum(scene.id),
+      },
+      ideaV2Ctx,
+    );
+  };
+  const blendGuide = scene.id === 'image-blend';
+  return canvas ? <section className={curatedDeck ? 'om-canvas-ideas om-image-guide' : 'om-canvas-ideas'} data-curated={curatedDeck || undefined}>
     {curatedDeck && (
-      <header className="om-canvas-head">
-        <span className="om-canvas-kicker">{t('Curated visual studio')}</span>
-        <h2 className="om-title">{modelName ? <>{heroBefore}<strong>{modelName}</strong>{heroAfter}</> : t(scene.label)}</h2>
-        <p className="om-muted">{t('Describe a scene, subject, mood, or style and bring it to life')}</p>
-      </header>
+      <ImageGuideHeading title={modelName ? <>{heroBefore}<strong>{modelName}</strong>{heroAfter}</> : t(scene.label)}
+        description={t('Describe a scene, subject, mood, or style and bring it to life')} />
     )}
     <div className="om-canvas-deck" data-curated={curatedDeck || undefined} role="group" aria-label={t('Try an idea')}>{options.map((item, index) => {
-      const curatedItem = curatedDeck ? (item as CuratedImageIdea) : undefined;
-      let rel = index - selected;
-      if (curatedDeck && options.length >= 5) {
+      if (curatedDeck) {
+        let rel = index - selected;
         if (rel > 2) rel -= options.length;
         if (rel < -2) rel += options.length;
+        return <div key={item.title} className="om-canvas-card" data-rel={rel}>
+          <Button variant="plain" className="om-canvas-card-select" aria-label={t(item.title)}
+            aria-pressed={index === selected} onClick={() => { setSelected(index); trackIdeaClick('filter', index + 1); }}>
+            <img src={item.poster} alt="" style={{ objectPosition: item.posterPosition }} />
+            <span className="om-canvas-card-scrim" aria-hidden="true" />
+            <span className="om-canvas-card-meta"><strong>{t(item.title)}</strong></span>
+          </Button>
+          <Button variant="primary" size="sm" className="om-canvas-card-remix"
+            aria-label={`${t('Remix')} · ${t(item.title)}`}
+            onClick={() => { setSelected(index); trackIdeaClick('use_preset', index + 1); onPrompt(t(item.prompt)); }}>
+            {t('Remix')}
+          </Button>
+        </div>;
       }
-      const cardStyle = curatedDeck ? ({ '--rel': rel } as CSSProperties) : undefined;
-      return <Button
-        variant="plain"
-        key={item.title}
-        className={curatedDeck ? 'om-canvas-card' : undefined}
-        style={cardStyle}
-        aria-label={t(item.title)}
-        aria-pressed={index === selected}
-        data-current={index === selected}
-        data-rel={curatedDeck ? String(rel) : undefined}
-        onClick={() => { setSelected(index); if (!designImage) onPrompt(t(item.prompt)); }}
-      >
+      return <Button key={item.title} variant="plain" aria-label={t(item.title)}
+        aria-pressed={index === selected} data-current={index === selected}
+        onClick={() => {
+          setSelected(index);
+          trackIdeaClick(designImage ? 'filter' : 'use_preset', index + 1);
+          if (!designImage) onPrompt(t(item.prompt));
+        }}>
         <img src={item.poster} alt="" style={{ objectPosition: item.posterPosition }} />
-        {curatedItem && <>
-          <span className="om-canvas-card-scrim" aria-hidden="true" />
-          <span className="om-canvas-card-top" aria-hidden="true">
-            <span className="om-canvas-card-tag">{t(curatedItem.tag)}</span>
-            <span className="om-canvas-card-spec">{curatedItem.spec}</span>
-          </span>
-          <span className="om-canvas-card-meta" aria-hidden="true">
-            <strong>{t(curatedItem.title)}</strong>
-          </span>
-        </>}
         {item.credit && <small className="om-scene-credit">{item.credit}</small>}
       </Button>;
     })}</div>
     {!curatedDeck && <>
       <h2 className="om-title">{modelName ? <>{heroBefore}<strong>{modelName}</strong>{heroAfter}</> : t(scene.label)}</h2>
       <p className="om-muted">{t('Describe a scene, subject, mood, or style and bring it to life')}</p>
-    </>}
-    {curatedDeck ? (
-      <div className="om-canvas-prompt-bar">
-        <div className="om-canvas-prompt-copy">
-          <span className="om-canvas-prompt-badge">{t(idea.title)}</span>
-          <span className="om-canvas-prompt-preview">{t(idea.prompt)}</span>
-        </div>
-        <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" title={t(idea.prompt)} onClick={() => onPrompt(t(idea.prompt))}>
-          <RemixIcon name="add-line" size={15} />{t('Use this example')}
-        </Button>
-      </div>
-    ) : (
-      <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" aria-label={designImage ? undefined : t('Use prompt')} title={t(idea.prompt)} onClick={() => onPrompt(t(idea.prompt))}>
+      <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" aria-label={designImage ? undefined : t('Use prompt')} title={t(idea.prompt)} onClick={() => { trackIdeaClick('use_preset', selected + 1); onPrompt(t(idea.prompt)); }}>
         <RemixIcon name="add-line" size={15} />{t(designImage ? 'Use this example' : idea.title)}
       </Button>
-    )}
-  </section> : <section className="om-scene-guide om-scene-hero">
+    </>}
+  </section> : <section className={`om-scene-guide om-scene-hero${blendGuide ? ' om-image-guide' : ''}`}>
+    {blendGuide && <ImageGuideHeading title={t(idea.title)} description={t(idea.prompt)} />}
     <div className="om-scene-hero-stage">
       {scene.id === 'speech'
         ? <blockquote className="om-speech-script"><RemixIcon name="voiceprint-line" size={28} /><p>{t(idea.prompt)}</p></blockquote>
         : <ExampleMedia key={idea.title} example={idea} enabled={active} videoGuide={destination.studio.id === 'cinema' && scene.modality === 'video'} />}
     </div>
     {options.length > 1 && <div className="om-scene-hero-examples" role="group" aria-label={t('Try an idea')}>{options.map((item, index) =>
-      <Button variant="plain" key={item.title} aria-label={t(item.title)} aria-pressed={index === selected} onClick={() => setSelected(index)}>
+      <Button variant="plain" key={item.title} aria-label={t(item.title)} aria-pressed={index === selected} onClick={() => { trackIdeaClick('filter', index + 1); setSelected(index); }}>
         <img src={item.poster} alt="" style={{ objectPosition: item.posterPosition }} />
       </Button>)}</div>}
-    <div className="om-guide-heading">
+    {!blendGuide && <div className="om-guide-heading">
       <h2 className="om-title">{t(idea.title)}</h2>
       {scene.id !== 'speech' && <p className="om-muted">{t(idea.prompt)}</p>}
-    </div>
-    <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" title={t(idea.prompt)} onClick={() => onPrompt(t(idea.prompt))}>
+    </div>}
+    <Button variant="plain" className="om-canvas-pill om-canvas-idea-prompt" title={t(idea.prompt)} onClick={() => { trackIdeaClick('use_preset', selected + 1); onPrompt(t(idea.prompt)); }}>
       <RemixIcon name="add-line" size={15} />{t('Use this example')}
     </Button>
   </section>;

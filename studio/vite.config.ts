@@ -3,9 +3,12 @@ import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { build as esbuild } from 'esbuild';
 import { fileURLToPath } from 'node:url';
-import { readFile } from 'node:fs/promises';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { resolveDesignSystemFile } from '../packages/design-system/index.js';
+import { isDisplayableCommunityItem, type CommunityFeedItem } from '../shared/game-community-feed.ts';
+import { isListedGameTemplate } from '../shared/game-contract.ts';
 import { resolveNodeProductId } from '../shared/product-identity.ts';
 import {
   createSentryVitePlugins,
@@ -13,18 +16,39 @@ import {
 } from '../packages/observability/vite.ts';
 import { openmotionI18nPlugin } from './vite-i18n-plugin';
 import { studioPreviewAssets } from '../scripts/studio-preview-assets';
+import { renderStudioBuiltUrl } from './src/utils/builtAssetUrl';
 
 const local = (file: string) => fileURLToPath(new URL(file, import.meta.url));
-const previewAssets = [...studioPreviewAssets(local('..'))];
+const studioPreviews = studioPreviewAssets(local('..'));
+const previewAssets = [...studioPreviews];
 const skillPreviewUrls = Object.fromEntries(
   previewAssets.filter(([name]) => !name.startsWith('hub-')).map(([name, { lock }]) => [name, lock.url]),
 );
 const modelHubPreviewUrls = Object.fromEntries(
   previewAssets.filter(([name]) => name.startsWith('hub-')).map(([name, { lock }]) => [name, lock.url]),
 );
+const bundledCommunityItemIds = (
+  JSON.parse(readFileSync(local('../shared/game-community-feed.json'), 'utf8')) as CommunityFeedItem[]
+)
+  .filter(isDisplayableCommunityItem)
+  .map(item => item.id);
+const bundledGameIds = readdirSync(local('../templates/games'), { withFileTypes: true })
+  .filter(entry => entry.isDirectory() && isListedGameTemplate(entry.name) && existsSync(local(`../templates/games/${entry.name}/game.json`)))
+  .map(entry => entry.name)
+  .sort();
+const hostedGamePreviewUrls = Object.fromEntries(
+  (
+    JSON.parse(readFileSync(local('../repository-media.json'), 'utf8')) as {
+      files: Array<{ path: string; url: string }>;
+    }
+  ).files
+    .filter(file => file.path.startsWith('library/game-previews/'))
+    .map(file => [file.path.slice('library/game-previews/'.length).replace(/\.mp4$/i, ''), file.url]),
+);
 
 function openmotionBootLoadingPlugin() {
-  return {
+  let bootCss = '';
+  return [{
     name: 'openmotion-boot-loading',
     apply: 'build' as const,
     transformIndexHtml: {
@@ -41,10 +65,209 @@ function openmotionBootLoadingPlugin() {
           loader: { '.svg': 'dataurl' },
         });
         const code = result.outputFiles[0]?.text ?? '';
+        const [tokensCss, loadingCss] = await Promise.all([
+          readFile(local('../packages/design-system/tokens.css'), 'utf8'),
+          readFile(local('../packages/design-system/loading.css'), 'utf8'),
+        ]);
+        const styles = await esbuild({
+          stdin: {
+            // The pixel-scan script already embeds its wordmark. Keep the CSS
+            // fallback on the package-owned asset path instead of duplicating it.
+            contents: tokensCss + '\n' + loadingCss.replaceAll("url('./brand/", "url('/design-system/brand/"),
+            loader: 'css',
+          },
+          minify: true,
+          write: false,
+        });
+        bootCss = styles.outputFiles[0]?.text ?? '';
+        // Inject after Vite's HTML transform so the browser can paint the
+        // shared startup shell without waiting for any external stylesheet.
         return html
-          // Keep the shared tokens in the initial HTML stylesheet: loading.css
-          // uses them before the dynamically imported main Studio CSS arrives.
-          .replace(tag, `<script>${code.replace(/<\/script>/gi, '<\\/script>')}</script>`);
+          .replace('<link rel="stylesheet" href="/design-system/tokens.css" />', '<!-- openmotion:boot-css -->')
+          .replace('<link rel="stylesheet" href="/design-system/loading.css" />', '')
+          .replace(tag, () => `<script>${code.replace(/<\/script>/gi, '<\\/script>')}</script>`);
+      },
+    },
+  }, {
+    name: 'openmotion-inline-boot-css',
+    apply: 'build' as const,
+    transformIndexHtml: {
+      order: 'post' as const,
+      handler(html: string) {
+        return html.replace('<!-- openmotion:boot-css -->', () => `<style>${bootCss}</style>`);
+      },
+    },
+  }];
+}
+
+function openmotionPreloadMainPlugin() {
+  type BundleEntry = {
+    type: string;
+    fileName: string;
+    name?: string;
+    code?: string;
+    facadeModuleId?: string | null;
+    isEntry?: boolean;
+    imports?: string[];
+    viteMetadata?: { importedCss?: Set<string> };
+  };
+  const MIN_DEP_PRELOAD_BYTES = 32 * 1024;
+  return {
+    name: 'openmotion-preload-main',
+    apply: 'build' as const,
+    generateBundle(
+      this: { emitFile: (file: { type: 'asset'; fileName: string; source: string }) => void },
+      _options: unknown,
+      bundle: Record<string, BundleEntry>,
+    ) {
+      const entries = Object.values(bundle);
+      const findChunk = (chunkName: string, suffix: string) =>
+        entries.find(
+          entry =>
+            entry.type === 'chunk'
+            && (entry.facadeModuleId?.replace(/\\/g, '/').endsWith(suffix) || entry.name === chunkName),
+        );
+      const findAsset = (prefix: string, ext: string) =>
+        entries.find(
+          entry =>
+            entry.type === 'asset'
+            && entry.fileName.startsWith(`editor-assets/${prefix}-`)
+            && entry.fileName.endsWith(ext),
+        )?.fileName;
+
+      const mainChunk = findChunk('main', '/studio/src/main.tsx');
+      const mainPreloadedJs = new Set<string>([
+        ...(mainChunk ? [mainChunk.fileName, ...(mainChunk.imports ?? [])] : []),
+      ]);
+      const mainPreloadedCss = new Set<string>([
+        ...(mainChunk?.viteMetadata?.importedCss ?? []),
+        ...((mainChunk?.imports ?? []).flatMap(file => [...(bundle[file]?.viteMetadata?.importedCss ?? [])])),
+      ]);
+
+      const buildRouteSpec = (
+        chunkSpecs: Array<[string, string]>,
+        imageAssets: Array<string | undefined>,
+      ) => {
+        const modules = new Set<string>();
+        const styles = new Set<string>();
+        const addChunkAndDirectImports = (chunk: BundleEntry | undefined) => {
+          if (!chunk || chunk.type !== 'chunk' || chunk.isEntry) return;
+          if (!mainPreloadedJs.has(chunk.fileName)) modules.add(`/${chunk.fileName}`);
+          for (const cssFile of chunk.viteMetadata?.importedCss ?? []) {
+            if (!mainPreloadedCss.has(cssFile)) styles.add(`/${cssFile}`);
+          }
+          for (const importedFile of chunk.imports ?? []) {
+            const dep = bundle[importedFile];
+            if (!dep || dep.type !== 'chunk' || dep.isEntry) continue;
+            // Only preload substantial direct JS dependencies (>=32KB); this avoids
+            // preloading tiny/empty CSS-only stub chunks Vite removes during build
+            // and keeps HTTP/2 priority clean for LCP images and core chunks.
+            if (!mainPreloadedJs.has(dep.fileName) && (dep.code?.length ?? 0) >= MIN_DEP_PRELOAD_BYTES) {
+              modules.add(`/${dep.fileName}`);
+            }
+            for (const cssFile of dep.viteMetadata?.importedCss ?? []) {
+              if (!mainPreloadedCss.has(cssFile)) styles.add(`/${cssFile}`);
+            }
+          }
+        };
+        for (const [chunkName, suffix] of chunkSpecs) {
+          addChunkAndDirectImports(findChunk(chunkName, suffix));
+        }
+        const images = imageAssets.filter((file): file is string => Boolean(file)).map(file => `/${file}`);
+        return {
+          images: [...new Set(images)].sort(),
+          modules: [...modules].sort(),
+          styles: [...styles].sort(),
+        };
+      };
+
+      // Map built locale namespace chunks (`locale-<locale>-<ns>`) via Rollup chunk name
+      // so the cloud server can emit `<link rel="modulepreload">` matching Accept-Language
+      // and eliminate the serial locale download round-trip before React mounts.
+      const locales: Record<string, Record<string, string>> = {};
+      const localeChunkNamePattern = /^locale-(zh-CN|pt-BR|[a-z]{2})-([a-z-]+)$/;
+      for (const entry of entries) {
+        if (entry.type !== 'chunk' || !entry.name) continue;
+        const match = localeChunkNamePattern.exec(entry.name);
+        if (!match) continue;
+        const [, localeCode, namespace] = match;
+        locales[localeCode] ??= {};
+        locales[localeCode][namespace] = `/${entry.fileName}`;
+      }
+
+      const agentChunk: [string, string] = ['SuperAgentWorkspace', '/studio/src/super-agent/SuperAgentWorkspace.tsx'];
+      const manifest = {
+        agent: buildRouteSpec([agentChunk], [findAsset('game-reference', '.webp')]),
+        explore: buildRouteSpec(
+          [
+            ['ExploreStudios', '/studio/src/motion/ExploreStudios.tsx'],
+            ['HomeTopNav', '/studio/src/motion/HomeTopNav.tsx'],
+            ['HomeLanding', '/studio/src/motion/HomeLanding.tsx'],
+          ],
+          [findAsset('yearend-arcade-pov-violet', '.webp')],
+        ),
+        design: buildRouteSpec(
+          [
+            ['DesignScenePage', '/studio/src/design/scenes/DesignScenePage.tsx'],
+            ['HomeTopNav', '/studio/src/motion/HomeTopNav.tsx'],
+          ],
+          [findAsset('studio-glass-sculpture', '.avif')],
+        ),
+        game: buildRouteSpec(
+          [
+            agentChunk,
+            ['HomeTopNav', '/studio/src/motion/HomeTopNav.tsx'],
+          ],
+          [],
+        ),
+        ...(Object.keys(locales).length > 0 ? { locales } : {}),
+      };
+
+      this.emitFile({
+        type: 'asset',
+        fileName: 'route-preloads.json',
+        source: `${JSON.stringify(manifest, null, 2)}\n`,
+      });
+    },
+    transformIndexHtml: {
+      order: 'post' as const,
+      handler(html: string, ctx: { bundle?: Record<string, BundleEntry> }) {
+        const bundle = ctx.bundle;
+        if (!bundle) return html;
+        const entries = Object.values(bundle);
+        const mainChunk = entries.find(
+          entry =>
+            entry.type === 'chunk'
+            && (entry.facadeModuleId?.replace(/\\/g, '/').endsWith('/studio/src/main.tsx') || entry.name === 'main'),
+        );
+        if (!mainChunk) return html;
+
+        const jsPreloads = new Set<string>([mainChunk.fileName]);
+        const cssPreloads = new Set<string>(mainChunk.viteMetadata?.importedCss ?? []);
+        for (const importedFile of mainChunk.imports ?? []) {
+          const importedChunk = bundle[importedFile];
+          if (importedChunk?.isEntry) continue;
+          jsPreloads.add(importedFile);
+          for (const cssFile of importedChunk?.viteMetadata?.importedCss ?? []) {
+            cssPreloads.add(cssFile);
+          }
+        }
+
+        const tags: string[] = [];
+        for (const file of [...jsPreloads].sort()) {
+          const href = `/${file}`;
+          if (!html.includes(`href="${href}"`) && !html.includes(`src="${href}"`)) {
+            tags.push(`    <link rel="modulepreload" crossorigin href="${href}" />`);
+          }
+        }
+        for (const css of [...cssPreloads].sort()) {
+          const href = `/${css}`;
+          if (!html.includes(`href="${href}"`)) {
+            tags.push(`    <link rel="preload" as="style" crossorigin href="${href}" />`);
+          }
+        }
+        if (tags.length === 0) return html;
+        return html.replace('</head>', () => `${tags.join('\n')}\n  </head>`);
       },
     },
   };
@@ -90,11 +313,20 @@ function openmotionTrimBundledGameI18nPlugin() {
 export default defineConfig({
   base: '/',
   root: local('./'),
-  plugins: [openmotionBootLoadingPlugin(), openmotionLexicalScanFormattingPlugin(), openmotionTrimBundledGameI18nPlugin(), react(), tailwindcss(), openmotionI18nPlugin(), {
+  experimental: { renderBuiltUrl: renderStudioBuiltUrl },
+  plugins: [openmotionBootLoadingPlugin(), openmotionPreloadMainPlugin(), openmotionLexicalScanFormattingPlugin(), openmotionTrimBundledGameI18nPlugin(), react(), tailwindcss(), openmotionI18nPlugin(), {
     name: 'openmotion-design-system',
     configureServer(server) {
       server.middlewares.use(async (req, res, next) => {
         const pathname = new URL(req.url || '/', 'http://localhost').pathname;
+        // Let Vite serve hydrated drafts with byte ranges. A Git LFS pointer needs the hosted file.
+        if (pathname.startsWith('/preview-media/')) {
+          const asset = studioPreviews.get(pathname.slice('/preview-media/'.length));
+          if (asset && (!asset.source || (await stat(asset.source).catch(() => null))?.size !== asset.lock.bytes)) {
+            res.writeHead(302, { Location: asset.lock.url });
+            return res.end();
+          }
+        }
         const preview = /^\/game-preview-drafts\/([a-z0-9-]+\.mp4)$/.exec(pathname);
         if (preview) {
           req.url = '/@fs' + local('../library/game-previews/' + preview[1]);
@@ -114,11 +346,13 @@ export default defineConfig({
     __STUDIO_VERSION__: JSON.stringify('0.9.7'),
     __STUDIO_PREVIEW_URLS__: JSON.stringify(skillPreviewUrls),
     __MODEL_HUB_PREVIEW_URLS__: JSON.stringify(modelHubPreviewUrls),
+    __HOSTED_GAME_PREVIEW_URLS__: JSON.stringify(hostedGamePreviewUrls),
+    __BUNDLED_GAME_IDS__: JSON.stringify(bundledGameIds),
+    __GAME_COMMUNITY_ITEM_IDS__: JSON.stringify(bundledCommunityItemIds),
     __OM_BUILD_PRODUCT__: JSON.stringify(resolveNodeProductId()),
     ...(!process.env.VITEST ? { 'import.meta.env.VITE_HYPERFRAMES_NO_TELEMETRY': JSON.stringify('1') } : {}),
   },
   resolve: { alias: [
-    { find: 'open-design-ui', replacement: local('../packages/open-design-ui') },
     { find: /^@openmotion\/observability\/(.+)$/, replacement: local('../packages/observability/$1.ts') },
     { find: '@openmotion/observability', replacement: local('../packages/observability/index.ts') },
     { find: 'canvas', replacement: local('./src/shims/canvasBrowserStub.js') },

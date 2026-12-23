@@ -24,7 +24,12 @@ import { runtimeEnv } from './shared/runtime-env.ts';
 import { validateReviewAnnotation } from './shared/review-comments.ts';
 import { injectPreviewBridgeHtml, isValidPreviewBridgeToken } from './shared/preview-bridge.ts';
 import { DESIGN_DECK_INACTIVE_ATTRIBUTE, DESIGN_DECK_ISOLATION_CSS, DESIGN_DECK_SLIDE_SELECTOR } from './shared/design-deck-bridge.ts';
-import { designCatalog } from './shared/design-catalog.ts';
+import {
+  buildDesignSystemMcpDetail,
+  buildDesignTemplateMcpDetail,
+  designCatalog,
+} from './shared/design-catalog.ts';
+import { designIsolatedSnapshotCsp, designMimeFor, designPreviewHeaders, injectThumbPerfGuard, serveDesignCatalog, thumbScrollY } from './shared/design-catalog-http.ts';
 import {
   analyzeChangePreservation,
   PRESERVATION_SOURCE_FILE_RE,
@@ -44,11 +49,15 @@ import {
   type DesignSystemSoftWarningItem,
 } from './shared/design-system-audit.ts';
 import { DesignDeployService, designDeployFor } from './gateway/design-deploy.ts';
+import { getCloudTrackingBridge } from './gateway/cloud-tracking-context.ts';
+import { runTrackedDesignExport } from './gateway/design-export-tracking.ts';
+import { designScenarioToV2WorkType } from './shared/cloud-tracking-bridge.ts';
+export { designScenarioToV2WorkType };
 import { requireLocalPublishApproval, requireLocalPublishIdentity } from './gateway/publish-approval.ts';
 import { buildMediaSettingsHandoff } from './gateway/media-use.ts';
 import { uuidForRequest } from './gateway/request-uuid.ts';
 import {
-  designEditorHref, designExportFormats, designRoutes, designScenarios, findDesignScenario, isDesignScenario,
+  designEditorHref, designExportFormats, designRoutes, designScenarios, findDesignScenario, isDesignScenario, normalizeDesignScenario,
   type DesignComment, type DesignCommentAnchor, type DesignDeployMode, type DesignEditorApp, type DesignExportFormat,
   type DesignFile, type DesignProject, type DesignProjectDetail, type DesignScenarioId, type DesignVersion,
 } from './shared/design-project.ts';
@@ -96,6 +105,48 @@ const BLOCKED_EXTERNAL_PROTOCOLS = new Set(['http:', 'https:', 'ws:', 'wss:', 'f
 const TEXT_EXTS = new Set(['html', 'htm', 'css', 'js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'json', 'md', 'markdown', 'txt', 'svg', 'xml', 'csv', 'yaml', 'yml', 'glsl', 'vert', 'frag']);
 const BINARY_IMPORT_EXTS = new Set(['png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'ico', 'bmp', 'svg', 'woff', 'woff2', 'ttf', 'otf', 'mp3', 'wav', 'ogg', 'mp4', 'webm']);
 const IMPORT_EXTS = new Set([...TEXT_EXTS, 'png', 'jpg', 'jpeg', 'webp', 'gif', 'avif', 'ico', 'bmp', 'woff', 'woff2', 'ttf', 'otf', 'pdf', 'mp3', 'wav', 'ogg', 'mp4', 'webm', 'wasm', 'map', 'webmanifest']);
+
+/**
+ * Checks Gate 1 for Design Studio `work_usable_reached`: the project must have a non-empty entry file
+ * actually persisted in its current file snapshot (not just chat text or an empty stub).
+ */
+export function hasPersistedDesignEntry(project: {
+  readonly entry?: string | null;
+  readonly files?: ReadonlyArray<{ readonly path: string; readonly size?: number }>;
+}): boolean {
+  const entry = typeof project.entry === 'string' ? project.entry.trim() : '';
+  if (!entry || !Array.isArray(project.files) || project.files.length === 0) return false;
+  const matched = project.files.find(file => file.path === entry);
+  if (!matched) return false;
+  return typeof matched.size === 'number' ? matched.size > 0 : true;
+}
+
+/**
+ * Shared Gate 1 authored-content check for Design Studio `work_usable_reached`:
+ * rejects untouched `source === 'blank'` starter stubs (still on initial `v1` with unchanged files)
+ * across both `DesignProjects.verify()` and Pilot delivery.
+ */
+export function isAuthoredDesignProject(input: {
+  readonly source?: string | null;
+  readonly versionCount?: number;
+  readonly versionLabel?: string | null;
+  readonly hasNewVersion?: boolean;
+  readonly currentRevision?: string | null;
+  readonly initialVersionRevision?: string | null;
+}): boolean {
+  if (input.hasNewVersion) return true;
+  if (input.source && input.source !== 'blank') return true;
+  if (typeof input.versionCount === 'number' && input.versionCount > 1) return true;
+  if (input.versionLabel && input.versionLabel !== 'v1') return true;
+  if (
+    input.currentRevision &&
+    input.initialVersionRevision &&
+    input.currentRevision !== input.initialVersionRevision
+  ) {
+    return true;
+  }
+  return false;
+}
 
 export type DesignAssetResolver = (ref: { assetId: string; versionId: string }) => Promise<{
   asset: { id: string; name: string; modality: string };
@@ -604,15 +655,7 @@ function buildContactSheetHtml(
   return { html, width, height };
 }
 
-const MIME_BY_EXT: Record<string, string> = {
-  html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8', css: 'text/css; charset=utf-8',
-  js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8', cjs: 'text/javascript; charset=utf-8',
-  json: 'application/json; charset=utf-8', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
-  webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', ico: 'image/x-icon', bmp: 'image/bmp',
-  md: 'text/markdown; charset=utf-8', txt: 'text/plain; charset=utf-8', xml: 'application/xml; charset=utf-8',
-  csv: 'text/csv; charset=utf-8', woff: 'font/woff', woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf',
-  wasm: 'application/wasm', pdf: 'application/pdf', mp3: 'audio/mpeg', wav: 'audio/wav', mp4: 'video/mp4', webm: 'video/webm',
-};
+export { designPreviewHeaders } from './shared/design-catalog-http.ts';
 
 export type DesignErrorCode =
   | 'INVALID_ARGUMENT'
@@ -678,7 +721,7 @@ type RequestReceipt = { inputHash: string; result: unknown };
 const sha256 = (data: string | Buffer) => createHash('sha256').update(data).digest('hex');
 
 function mimeFor(filePath: string) {
-  return MIME_BY_EXT[path.extname(filePath).slice(1).toLowerCase()] ?? 'application/octet-stream';
+  return designMimeFor(filePath);
 }
 
 function fileKind(filePath: string): DesignFile['kind'] {
@@ -784,7 +827,7 @@ export async function launchDesignHeadlessBrowser(
   }
   const noSandboxAllowed = options.mode === 'export' && allowDesignExportNoSandbox(env, platform);
   if (noSandboxAllowed) {
-    args.push('--no-sandbox', '--disable-setuid-sandbox');
+    args.push('--no-sandbox', '--disable-setuid-sandbox'); // security-waiver: guarded Linux export opt-in via allowDesignExportNoSandbox (owner: @AmyShang-alt, expires: 2027-06-30) nosemgrep: opengame-forbid-browser-no-sandbox
   }
   const launchOpts = {
     executablePath: options.executablePath,
@@ -1088,6 +1131,93 @@ function starterFiles(scenario: DesignScenarioId, title: string, hasTokensCss: b
 </html>`,
     };
   }
+  if (scenario === 'poster') {
+    return {
+      'index.html': `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${safeTitle}</title>${tokensLink}
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+      padding: 32px 20px;
+      background: #101319;
+      color: #f8fafc;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .poster-canvas {
+      width: min(720px, 100%);
+      aspect-ratio: 3 / 4;
+      padding: clamp(28px, 6vw, 56px);
+      border-radius: 20px;
+      background:
+        radial-gradient(circle at 82% 20%, rgba(124, 156, 255, 0.36), transparent 46%),
+        radial-gradient(circle at 18% 82%, rgba(244, 114, 182, 0.24), transparent 48%),
+        linear-gradient(160deg, #171c28 0%, #0d1017 100%);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 24px;
+    }
+    .poster-eyebrow {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      color: #93b4ff;
+    }
+    .poster-hero { display: grid; gap: 18px; }
+    h1 {
+      font-size: clamp(38px, 6.2vw, 74px);
+      line-height: 1.02;
+      letter-spacing: -0.03em;
+      max-width: 12ch;
+    }
+    .poster-lead {
+      font-size: clamp(16px, 2vw, 22px);
+      line-height: 1.45;
+      color: #cbd5e1;
+      max-width: 34ch;
+    }
+    .poster-footer {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+      padding-top: 20px;
+      border-top: 1px solid rgba(255, 255, 255, 0.12);
+      font-size: 13px;
+      color: #94a3b8;
+    }
+    @media print {
+      @page { size: 1080px 1440px; margin: 0; }
+      body { background: #0d1017; padding: 0; min-height: 0; display: block; }
+      .poster-canvas { width: 1080px; height: 1440px; border-radius: 0; border: 0; }
+    }
+  </style>
+</head>
+<body>
+  <main class="poster-canvas" data-scenario="poster">
+    <div class="poster-eyebrow">Campaign Poster</div>
+    <section class="poster-hero">
+      <h1>${safeTitle}</h1>
+      <p class="poster-lead">Editable HTML poster layout ready for visual polish and crisp PNG or PDF export from Design Studio.</p>
+    </section>
+    <footer class="poster-footer">
+      <span>${safeTitle}</span>
+      <span>3:4 Print &amp; Social Ready</span>
+    </footer>
+  </main>
+</body>
+</html>`,
+    };
+  }
   if (scenario === 'live-artifact') {
     const sample = {
       title,
@@ -1249,11 +1379,13 @@ function starterFiles(scenario: DesignScenarioId, title: string, hasTokensCss: b
 }
 
 function inferScenarioFromFiles(files: Map<string, Buffer>, entry: string, hint?: string): DesignScenarioId {
-  if (hint && isDesignScenario(hint)) return hint;
+  const hinted = normalizeDesignScenario(hint);
+  if (hinted) return hinted;
   const html = files.get(entry)?.toString('utf8') ?? '';
   if (/od:slide|class=["'][^"']*\b(slide|deck-slide|ppt-slide|slide-frame)\b|data-screen-label/.test(html)) return 'deck';
   if (/getContext\(\s*['"]webgl2?['"]\s*\)/.test(html)) return 'webgl';
   if (files.has('data.json') && (files.has('template.html') || /data\.json/.test(html))) return 'live-artifact';
+  if (/data-scenario=["']poster["']|class=["'][^"']*\bposter-canvas\b/.test(html)) return 'poster';
   if (/@media\s+print/.test(html) && /<article\b/i.test(html)) return 'document';
   return 'prototype';
 }
@@ -1611,6 +1743,11 @@ export class DesignProjects {
     return !this.local;
   }
 
+  /** Whether project records live on local disk rather than remote PG+Shelf cloud stores. */
+  get isLocal(): boolean {
+    return this.local;
+  }
+
   /** Refuses work that needs the person's own computer, which the cloud API cannot do. */
   private requireLocal(what: string): void {
     if (!this.local) throw new DesignError('UNSUPPORTED', `${what} is not available in the cloud yet`, 501);
@@ -1751,9 +1888,10 @@ export class DesignProjects {
   }
 
   async list(opts: { scenario?: string; trashed?: boolean } = {}): Promise<DesignProject[]> {
+    const scenarioFilter = opts.scenario ? (normalizeDesignScenario(opts.scenario) ?? opts.scenario) : undefined;
     const filtered = (await this.records.list())
       .filter(p => Boolean(p.trashedAt) === Boolean(opts.trashed))
-      .filter(p => !opts.scenario || p.scenario === opts.scenario)
+      .filter(p => !scenarioFilter || p.scenario === scenarioFilter)
       .sort((a, b) => b.updatedAt - a.updatedAt);
     return Promise.all(filtered.map(p => this.toSummary(p)));
   }
@@ -1771,19 +1909,35 @@ export class DesignProjects {
    * Records the files an Agent committed to the project's files directly, from a mounted cloud session (OPEND-6489),
    * as an Agent version; `version` is null when the latest version already has these files.
    */
-  async recordAgentChange(id: string, origin = ''): Promise<{ project: DesignProjectDetail; version: DesignVersion | null }> {
+  async recordAgentChange(
+    id: string,
+    origin = '',
+    tracking?: { chatId?: string; turnId?: string },
+  ): Promise<{ project: DesignProjectDetail; version: DesignVersion | null; contentChanged: boolean }> {
     return this.lock(async () => {
       const stored = await this.stored(id, { trashed: false });
       const snapshot = await this.files.snapshot(stored);
-      const latest = (await this.records.versions(stored.id)).versions.at(-1);
+      const { versions } = await this.records.versions(stored.id);
+      const latest = versions.at(-1);
       if (latest && versionRevision(latest) === snapshot.revision) {
-        return { project: await this.hydrate(stored, origin, snapshot), version: null };
+        return { project: await this.hydrate(stored, origin, snapshot), version: null, contentChanged: false };
       }
       stored.entry = this.resolveEntryPath(stored.entry, snapshot.files.map(f => f.path)) ?? stored.entry;
       stored.updatedAt = Date.now();
       await this.records.save(stored);
       const version = await this.appendVersion(stored, snapshot, { source: 'agent', summary: 'Agent edit', entry: stored.entry });
-      return { project: await this.hydrate(stored, origin, snapshot), version };
+      const project = await this.hydrate(stored, origin, snapshot);
+      // Recording an Agent version for a README, screenshot or new scratch file does not change the design.
+      // On blank projects even an edited stylesheet is insufficient while the starter entry is still intact.
+      const entry = version.files.find(file => file.path === stored.entry);
+      const initial = versions[0]?.files.find(file => file.path === stored.entry);
+      const previous = new Map(latest?.files.map(file => [file.path, file.sha256]));
+      const contentChanged = Boolean(entry?.size && latest
+        && (stored.source !== 'blank' || entry.sha256 !== initial?.sha256)
+        && version.files.some(file => file.size && (file.path === stored.entry
+          || (previous.has(file.path) && PRESERVATION_SOURCE_FILE_RE.test(file.path)))
+          && previous.get(file.path) !== file.sha256));
+      return { project, version, contentChanged };
     });
   }
 
@@ -1795,14 +1949,22 @@ export class DesignProjects {
   }
 
   async create(input: { requestId: string; scenario?: string; title?: string; templateId?: string | null; designSystemId?: string | null }, origin = ''): Promise<DesignProjectDetail> {
-    return this.lock(() => this.idempotent('create', input.requestId, { scenario: input.scenario, title: input.title, templateId: input.templateId, designSystemId: input.designSystemId }, async () => {
+    const normalizedInputScenario = normalizeDesignScenario(input.scenario);
+    if (input.scenario !== undefined && input.scenario !== null && !normalizedInputScenario) {
+      throw new DesignError(
+        'INVALID_ARGUMENT',
+        `Unknown design scenario "${String(input.scenario)}". Expected one of: ${designScenarios.map(s => s.id).join(', ')}`,
+      );
+    }
+    const receiptScenario = normalizedInputScenario;
+    return this.lock(() => this.idempotent('create', input.requestId, { scenario: receiptScenario, title: input.title, templateId: input.templateId, designSystemId: input.designSystemId }, async () => {
       const cat = designCatalog();
       const template = input.templateId ? cat.template(input.templateId) : null;
       if (input.templateId && !template) throw new DesignError('NOT_FOUND', `Design template ${input.templateId} not found`);
       const system = input.designSystemId ? cat.system(input.designSystemId) : null;
       if (input.designSystemId && !system) throw new DesignError('NOT_FOUND', `Design system ${input.designSystemId} not found`);
 
-      const scenario: DesignScenarioId = template ? template.scenario : isDesignScenario(input.scenario) ? input.scenario : 'prototype';
+      const scenario: DesignScenarioId = template ? template.scenario : normalizedInputScenario ?? 'prototype';
       const defaultTitle = template ? template.title : `Untitled ${findDesignScenario(scenario)!.label}`;
       const title = input.title !== undefined ? validateTitle(input.title) : defaultTitle;
       const files = new Map<string, Buffer>();
@@ -1846,6 +2008,20 @@ export class DesignProjects {
         source: template ? 'template' : 'blank',
         createdAt: now, updatedAt: now, trashedAt: null,
       }, files, { source: 'create', summary: template ? `Created from template ${template.id}` : `Created blank ${scenario}` });
+      const bridge = getCloudTrackingBridge(this.root);
+      if (bridge) {
+        void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
+          workId: stored.id,
+          workType: designScenarioToV2WorkType(stored.scenario),
+          studio: 'design',
+          createMode: template ? 'template' : bridge.actor.caller === 'own_agent' ? 'brief' : 'blank',
+          ...(template ? { templateId: template.id } : {}),
+          ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
+          caller: bridge.actor.caller ?? 'user',
+          ...(bridge.actor.clientApp ? { clientApp: bridge.actor.clientApp } : {}),
+          createdAt: new Date(stored.createdAt),
+        })).catch(() => {});
+      }
       return this.hydrate(stored, origin);
     }));
   }
@@ -1880,6 +2056,20 @@ export class DesignProjects {
         source: 'duplicate',
         createdAt: now, updatedAt: now, trashedAt: null,
       }, files, { source: 'create', summary: `Duplicated from ${source.title}` });
+      const bridge = getCloudTrackingBridge(this.root);
+      if (bridge) {
+        void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
+          workId: stored.id,
+          workType: designScenarioToV2WorkType(stored.scenario),
+          studio: 'design',
+          createMode: 'remix',
+          sourceWorkId: source.id,
+          ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
+          caller: bridge.actor.caller ?? 'user',
+          ...(bridge.actor.clientApp ? { clientApp: bridge.actor.clientApp } : {}),
+          createdAt: new Date(stored.createdAt),
+        })).catch(() => {});
+      }
       return this.hydrate(stored, origin);
     }));
   }
@@ -2062,6 +2252,113 @@ export class DesignProjects {
         ...(preservationWarnings.length > 0 ? { preservationWarnings } : {}),
       };
     }));
+  }
+
+  /**
+   * Apply a catalog Design System (`DESIGN.md` + `tokens.css`) directly to an existing Design project
+   * (on local disk or Cloud Shelf) without passing raw CSS/markdown bytes through LLM context.
+   * Preserves existing user-authored entry HTML content while idempotently ensuring `./tokens.css` is linked.
+   */
+  async applyDesignSystem(
+    id: string,
+    designSystemId: string,
+    opts: {
+      requestId?: string;
+      expectedRevision?: string;
+      source?: 'agent' | 'manual';
+    } = {},
+    origin = '',
+  ): Promise<{
+    project: DesignProjectDetail;
+    version: DesignVersion;
+    designSystemId: string;
+    files: string[];
+    linkedEntry: string | null;
+    revision: string;
+  }> {
+    const pid = validateId(id);
+    const sysId = typeof designSystemId === 'string' ? designSystemId.trim() : '';
+    const system = sysId ? designCatalog().system(sysId) : null;
+    if (!system) throw new DesignError('NOT_FOUND', `Design system ${designSystemId} not found`);
+
+    const execute = async () => {
+      const stored = await this.stored(pid, { trashed: false });
+      const current = opts.expectedRevision !== undefined
+        ? await this.expectRevision(stored, opts.expectedRevision)
+        : await this.files.snapshot(stored);
+
+      const puts = new Map<string, Buffer>();
+      puts.set('DESIGN.md', Buffer.from(system.designMd, 'utf8'));
+
+      let linkedEntry: string | null = null;
+      if (system.tokensCss !== null) {
+        puts.set('tokens.css', Buffer.from(system.tokensCss, 'utf8'));
+        const entry = this.resolveEntryPath(stored.entry, current.files.map(f => f.path)) ?? stored.entry;
+        const entryFile = entry ? cleanDesignPath(entry) : null;
+        if (entryFile && fileKind(entryFile) === 'html' && current.files.some(f => f.path === entryFile)) {
+          const rawEntry = await this.files.read(stored, entryFile);
+          if (rawEntry !== null) {
+            const rawHtml = rawEntry.toString('utf8');
+            const cssFiles = new Map<string, string>();
+            for (const file of current.files) {
+              if (fileKind(file.path) !== 'css' || file.size > 512 * 1024) continue;
+              const cssBytes = await this.files.read(stored, file.path).catch(() => null);
+              if (cssBytes) cssFiles.set(file.path, cssBytes.toString('utf8'));
+            }
+            const tokensHref = tokensCssHrefForEntry(entryFile, 'tokens.css');
+            const linkedHtml = injectTokensStylesheetLink(rawHtml, tokensHref, entryFile, 'tokens.css', cssFiles);
+            linkedEntry = entryFile;
+            if (linkedHtml !== rawHtml) {
+              puts.set(entryFile, Buffer.from(linkedHtml, 'utf8'));
+            }
+          }
+        }
+      }
+
+      const existingPaths = new Set(current.files.map(f => f.path));
+      let addedCount = 0;
+      for (const rel of puts.keys()) {
+        if (!existingPaths.has(rel)) addedCount += 1;
+      }
+      if (current.files.length + addedCount > MAX_FILES) {
+        throw new DesignError('INVALID_ARGUMENT', 'Project exceeds file count limit');
+      }
+
+      const commitKey = `apply-ds:${pid}:${opts.requestId ?? randomUUID()}`;
+      const next = await this.files.commit(stored, {
+        basis: current.revision,
+        puts,
+        deletes: [],
+        requestKey: commitKey,
+      });
+      stored.designSystemId = system.id;
+      stored.updatedAt = Date.now();
+      await this.records.save(stored);
+      const version = await this.appendVersion(stored, next, {
+        source: opts.source ?? 'agent',
+        summary: `Applied design system ${system.id}`,
+        entry: stored.entry,
+      });
+      return {
+        project: await this.hydrate(stored, origin, next),
+        version,
+        designSystemId: system.id,
+        files: [...puts.keys()],
+        linkedEntry,
+        revision: next.revision,
+      };
+    };
+
+    return this.lock(() => (
+      opts.requestId
+        ? this.idempotent(
+            `apply-ds:${pid}`,
+            opts.requestId,
+            { designSystemId: system.id, expectedRevision: opts.expectedRevision },
+            execute,
+          )
+        : execute()
+    ));
   }
 
   async importBinaryFile(id: string, input: {
@@ -2539,21 +2836,8 @@ export class DesignProjects {
       if (options?.isolated) {
         headers['Access-Control-Allow-Origin'] = '*';
         headers['X-Content-Type-Options'] = 'nosniff';
-        if (mime.startsWith('text/html')) {
-          headers['Content-Security-Policy'] = [
-            'sandbox allow-scripts',
-            "default-src 'none'",
-            ...(options.allowLocalFrames ? [`frame-src ${origin}`] : []),
-            `script-src ${origin} 'unsafe-inline'`,
-            `style-src ${origin} 'unsafe-inline'`,
-            `img-src ${origin} data: blob:`,
-            `font-src ${origin} data:`,
-            `media-src ${origin} data: blob:`,
-            `connect-src ${origin}`,
-            "form-action 'none'",
-            "base-uri 'none'",
-          ].join('; ');
-        }
+        const csp = designIsolatedSnapshotCsp(mime, origin, options.allowLocalFrames);
+        if (csp) headers['Content-Security-Policy'] = csp;
       }
       res.writeHead(200, headers);
       res.end(body);
@@ -2601,6 +2885,7 @@ export class DesignProjects {
     mime: string;
     data: Buffer;
     projectRevision: string;
+    scenario: DesignScenarioId;
     blockedExternalResources?: string[];
     blockedExternalResourceCount?: number;
     blockedExternalCountIsLowerBound?: boolean;
@@ -2626,11 +2911,11 @@ export class DesignProjects {
         }
         entries.push({ name: '.open-design/project.json', data: Buffer.from(JSON.stringify(buildOpenDesignProjectJson(stored), null, 2), 'utf8') });
       }
-      return { filename: `${slug}${input.format === 'open-design' ? '-opendesign' : ''}.zip`, mime: 'application/zip', data: zip(entries), projectRevision };
+      return { filename: `${slug}${input.format === 'open-design' ? '-opendesign' : ''}.zip`, mime: 'application/zip', data: zip(entries), projectRevision, scenario: stored.scenario };
     }
 
     if (input.format === 'html') {
-      return { filename: `${slug}.html`, mime: 'text/html; charset=utf-8', data: Buffer.from(this.inlineHtml(entry, files), 'utf8'), projectRevision };
+      return { filename: `${slug}.html`, mime: 'text/html; charset=utf-8', data: Buffer.from(this.inlineHtml(entry, files), 'utf8'), projectRevision, scenario: stored.scenario };
     }
 
     // PDF, PNG and PPTX render in a headless browser, which only the desktop has; in the cloud the Agent makes them.
@@ -2728,14 +3013,14 @@ export class DesignProjects {
 
             if (input.format === 'png') {
               const buf = Buffer.from(await page.screenshot({ type: 'png', fullPage: !isDeck }));
-              return { filename: `${slug}.png`, mime: 'image/png', data: buf, projectRevision, ...diagnostics() };
+              return { filename: `${slug}.png`, mime: 'image/png', data: buf, projectRevision, scenario: stored.scenario, ...diagnostics() };
             }
 
             if (input.format === 'pdf') {
               const pdf = Buffer.from(await page.pdf(isDeck
                 ? { width: '1920px', height: '1080px', printBackground: true, margin: { top: 0, right: 0, bottom: 0, left: 0 } }
                 : { format: 'A4', printBackground: true, preferCSSPageSize: true }));
-              return { filename: `${slug}.pdf`, mime: 'application/pdf', data: pdf, projectRevision, ...diagnostics() };
+              return { filename: `${slug}.pdf`, mime: 'application/pdf', data: pdf, projectRevision, scenario: stored.scenario, ...diagnostics() };
             }
 
             // PPTX: capture every slide (via OD deck protocol or slide elements) + speaker notes.
@@ -2775,6 +3060,7 @@ export class DesignProjects {
               mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
               data: Buffer.from(out),
               projectRevision,
+              scenario: stored.scenario,
               ...diagnostics(),
             };
           } finally {
@@ -3759,6 +4045,41 @@ export class DesignProjects {
         contactSheetPath,
       }).catch(() => {});
     }
+    const entryBytes = files.get(entry);
+    if (ok && entryBytes && entryBytes.length > 0) {
+      const versionLog = await this.records.versions(stored.id).catch(() => ({
+        currentVersionId: null,
+        versions: [] as DesignVersion[],
+      }));
+      const initialVersion = versionLog.versions[0];
+      const currentVersion =
+        versionLog.versions.find(v => v.id === versionLog.currentVersionId) ??
+        versionLog.versions.at(-1) ??
+        null;
+      const authored = isAuthoredDesignProject({
+        source: stored.source,
+        versionCount: versionLog.versions.length,
+        versionLabel: currentVersion?.label ?? null,
+        currentRevision: revision,
+        initialVersionRevision: initialVersion ? versionRevision(initialVersion) : null,
+      });
+      if (authored) {
+        const bridge = getCloudTrackingBridge(this.root);
+        if (bridge) {
+          void Promise.resolve(bridge.hooks.onWorkUsableReached(bridge.actor, {
+            workId: stored.id,
+            workType: designScenarioToV2WorkType(stored.scenario),
+            studio: 'design',
+            dedupKey: `design:${revision}`.slice(0, 200),
+            verification: 'preview_verified',
+            hasManualEdit: false,
+            ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
+            ...(bridge.actor.turnId ? { turnId: bridge.actor.turnId } : {}),
+            workCreatedAt: Number.isFinite(stored.createdAt) ? new Date(stored.createdAt) : null,
+          })).catch(() => {});
+        }
+      }
+    }
     return {
       ok,
       passed: ok,
@@ -3843,6 +4164,19 @@ export class DesignProjects {
       source: 'import',
       createdAt: now, updatedAt: now, trashedAt: null,
     }, cleaned, { source: 'import', summary: `Imported ${cleaned.size} file(s)` });
+    const bridge = getCloudTrackingBridge(this.root);
+    if (bridge) {
+      void Promise.resolve(bridge.hooks.onWorkCreated(bridge.actor, {
+        workId: stored.id,
+        workType: designScenarioToV2WorkType(stored.scenario),
+        studio: 'design',
+        createMode: 'import',
+        ...(bridge.actor.chatId ? { chatId: bridge.actor.chatId } : {}),
+        caller: bridge.actor.caller ?? 'user',
+        ...(bridge.actor.clientApp ? { clientApp: bridge.actor.clientApp } : {}),
+        createdAt: new Date(stored.createdAt),
+      })).catch(() => {});
+    }
     return this.hydrate(stored, origin);
   }
 
@@ -3969,31 +4303,6 @@ async function readMultipartZip(req: IncomingMessage, maxBytes = MAX_IMPORT_BYTE
   throw new DesignError('INVALID_ARGUMENT', 'No file part found in multipart upload');
 }
 
-/** HTTP adapter mounted by server.ts for /motion-api/design/* (rewritten to /api/design/*). */
-const THUMB_PERF_SCRIPT = `<style data-om-thumb-style>html:not([data-om-thumb-play="1"]) *,html:not([data-om-thumb-play="1"]) *::before,html:not([data-om-thumb-play="1"]) *::after{animation-play-state:paused!important;transition:none!important;}</style><script data-om-thumb-guard>(function(){try{Object.defineProperty(window,'devicePixelRatio',{get:function(){return 1;},configurable:true});}catch(e){}var nRaf=window.requestAnimationFrame.bind(window),nCaf=window.cancelAnimationFrame.bind(window),nSetInt=window.setInterval.bind(window),nClearInt=window.clearInterval.bind(window);var playing=false,budget=3,q=[],nextId=1,intervals=[],glContexts=[];try{var origGetContext=HTMLCanvasElement.prototype.getContext;HTMLCanvasElement.prototype.getContext=function(type){var ctx=origGetContext.apply(this,arguments);if(ctx&&(type==='webgl'||type==='webgl2'||type==='experimental-webgl')){if(glContexts.indexOf(ctx)===-1)glContexts.push(ctx);}return ctx;};}catch(e){}window.requestAnimationFrame=function(cb){if(playing||budget>0){if(!playing)budget--;return nRaf(cb);}var id=nextId++;if(q.length<64)q.push({id:id,cb:cb});return id;};window.cancelAnimationFrame=function(id){nCaf(id);q=q.filter(function(x){return x.id!==id;});};window.setInterval=function(fn,delay){if(typeof fn!=='function'){var rawId=nSetInt.apply(window,arguments);intervals.push(rawId);return rawId;}var args=Array.prototype.slice.call(arguments,2);var id=nSetInt(function(){if(playing)fn.apply(window,args);},delay);intervals.push(id);return id;};window.clearInterval=function(id){nClearInt(id);var idx=intervals.indexOf(id);if(idx!==-1)intervals.splice(idx,1);};function dispose(){playing=false;q.length=0;while(intervals.length){try{nClearInt(intervals.pop());}catch(e){}}while(glContexts.length){var ctx=glContexts.pop();try{var ext=ctx&&ctx.getExtension&&ctx.getExtension('WEBGL_lose_context');if(ext&&ext.loseContext)ext.loseContext();}catch(e){}}}window.addEventListener('pagehide',dispose,{once:true});window.addEventListener('message',function(e){var d=e.data;if(!d)return;if(d.type==='om:thumb-dispose'){dispose();return;}if(d.type!=='om:thumb-play')return;playing=Boolean(d.play);document.documentElement.setAttribute('data-om-thumb-play',playing?'1':'0');if(playing&&q.length){var batch=q.splice(0,q.length);for(var i=0;i<batch.length;i++)nRaf(batch[i].cb);}});})();</script>`;
-
-const THUMB_READY_SCRIPT = `<script data-om-thumb-ready>window.addEventListener('load',function(){window.parent.postMessage({type:'om:thumb-ready'},'*');},{once:true});</script>`;
-
-/** Scrolls a thumbnail page to where a comment was made once it has laid out, before its frame reports the load. */
-const thumbScrollScript = (y: number) =>
-  `<script data-om-thumb-scroll>window.addEventListener('load',function(){window.scrollTo({top:${y},left:0,behavior:'instant'});},{once:true});</script>`;
-
-/** The vertical scroll a thumbnail asks for with `scrollY`; undefined when absent or not a whole number of pixels. */
-function thumbScrollY(params: URLSearchParams): number | undefined {
-  const raw = params.get('scrollY');
-  if (raw === null || !/^\d{1,7}$/.test(raw)) return undefined;
-  return Number(raw);
-}
-
-function injectThumbPerfGuard(buf: Buffer, notifyReady = false, scrollY?: number): Buffer {
-  const html = buf.toString('utf8');
-  const scripts = THUMB_PERF_SCRIPT + (notifyReady ? THUMB_READY_SCRIPT : '') + (scrollY ? thumbScrollScript(scrollY) : '');
-  const injected = /<head\b[^>]*>/i.test(html)
-    ? html.replace(/<head\b[^>]*>/i, m => `${m}\n${scripts}`)
-    : `${scripts}\n${html}`;
-  return Buffer.from(injected, 'utf8');
-}
-
 /** Reads a local asset file for import, refusing links, non-files and files over the import limit. */
 async function readSourceAsset(sourcePath: string): Promise<Buffer> {
   let handle;
@@ -4097,18 +4406,6 @@ async function resolveLocalAsset(resolveAsset: DesignAssetResolver | undefined, 
   };
 }
 
-/** Response headers of a project file served for preview: HTML runs sandboxed, with an opaque origin. */
-export function designPreviewHeaders(mime: string, cacheControl: string): Record<string, string> {
-  return {
-    // Sandboxed preview frames run without allow-same-origin (origin 'null'), so relative fetches need ACAO.
-    'Access-Control-Allow-Origin': '*',
-    'Content-Type': mime,
-    'Cache-Control': cacheControl,
-    'X-Content-Type-Options': 'nosniff',
-    ...(mime.startsWith('text/html') ? { 'Content-Security-Policy': 'sandbox allow-scripts allow-forms allow-modals allow-popups allow-downloads' } : {}),
-  };
-}
-
 /**
  * A project file as previewed: thumbnails get the performance guard, scrolled by `scrollY` where a comment card asks,
  * and editor frames the preview bridge, both HTML only.
@@ -4131,7 +4428,6 @@ export async function designHttp(
 ): Promise<boolean> {
   if (!url.pathname.startsWith('/api/design/')) return false;
   const service = designProjectsFor(dataDirectory);
-  const catalog = designCatalog();
   const sendJson = (status: number, body: unknown) => {
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(JSON.stringify(body));
@@ -4161,46 +4457,13 @@ export async function designHttp(
     const sub = url.pathname.slice('/api/design/'.length);
 
     // --- Catalog routes ---
-    if (sub === 'catalog/scenarios' && req.method === 'GET') {
-      return sendJson(200, { scenarios: catalog.scenarios() });
-    }
-    if (sub === 'catalog/templates' && req.method === 'GET') {
-      return sendJson(200, catalog.templates({
-        scenario: url.searchParams.get('scenario') ?? undefined,
-        q: url.searchParams.get('q') ?? undefined,
-        limit: url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined,
-        cursor: url.searchParams.get('cursor') ?? undefined,
-      }));
-    }
-    const tplPreview = /^catalog\/templates\/([^/]+)\/preview\/(.*)$/.exec(sub);
-    if (tplPreview) {
-      if (req.method === 'OPTIONS') return sendPreviewPreflight();
-      if (req.method === 'GET' || req.method === 'HEAD') {
-        const id = decodeURIComponent(tplPreview[1]);
-        const rel = decodeURIComponent(tplPreview[2]);
-        const file = catalog.templateFile(id, rel);
-        if (!file) return sendJson(404, { error: { code: 'NOT_FOUND', message: 'Template preview file not found' } });
-        const mime = mimeFor(file);
-        let data: Buffer = await readFile(file);
-        if (url.searchParams.get('thumb') === '1' && mime.startsWith('text/html')) data = injectThumbPerfGuard(data, url.searchParams.get('thumbReady') === '1');
-        return sendPreviewResponse(data, mime, 'private, max-age=300');
-      }
-    }
-    const tplDetail = /^catalog\/templates\/([^/]+)$/.exec(sub);
-    if (tplDetail && req.method === 'GET') {
-      const detail = catalog.template(decodeURIComponent(tplDetail[1]));
-      return detail ? sendJson(200, { template: detail }) : sendJson(404, { error: { code: 'NOT_FOUND', message: 'Template not found' } });
-    }
-    if (sub === 'catalog/systems' && req.method === 'GET') {
-      return sendJson(200, { systems: catalog.systems({ q: url.searchParams.get('q') ?? undefined, category: url.searchParams.get('category') ?? undefined }) });
-    }
-    const sysDetail = /^catalog\/systems\/([^/]+)$/.exec(sub);
-    if (sysDetail && req.method === 'GET') {
-      const detail = catalog.system(decodeURIComponent(sysDetail[1]));
-      return detail ? sendJson(200, { system: detail }) : sendJson(404, { error: { code: 'NOT_FOUND', message: 'Design system not found' } });
-    }
-    if (sub === 'catalog/skills' && req.method === 'GET') {
-      return sendJson(200, { skills: catalog.skills({ scenario: url.searchParams.get('scenario') ?? undefined, q: url.searchParams.get('q') ?? undefined }) });
+    const catalogResult = await serveDesignCatalog(req.method ?? 'GET', sub, url.searchParams, {
+      previewCacheControl: 'private, max-age=300',
+    });
+    if (catalogResult) {
+      res.writeHead(catalogResult.status, catalogResult.headers);
+      res.end(req.method === 'HEAD' || !catalogResult.body ? undefined : catalogResult.body);
+      return true;
     }
 
     // --- Editors & Import ---
@@ -4345,12 +4608,9 @@ export async function designHttp(
     const exportMatch = /^projects\/([^/]+)\/export$/.exec(sub);
     if (exportMatch && req.method === 'POST') {
       const body = await input(req, 32 * 1024);
-      const result = await service.exportProject(exportMatch[1], body ?? {});
-      const kept = service.keepsEditorExports
-        ? await service.saveExportRecord(exportMatch[1], result, {
-          format: body?.format, versionId: body?.versionId, projectRevision: result.projectRevision, filePath: body?.filePath,
-        })
-        : null;
+      const { exported: result, saved: kept } = await runTrackedDesignExport(
+        dataDirectory, service, exportMatch[1], body ?? {}, service.keepsEditorExports,
+      );
       res.writeHead(200, {
         'Content-Type': result.mime,
         ...(kept ? { 'X-OpenMotion-Export-Id': kept.exportId } : {}),
@@ -4491,15 +4751,20 @@ export async function dispatchDesignTool(
   if (name === 'motion_design_catalog') {
     switch (args.action) {
       case 'list_scenarios': return { scenarios: catalog.scenarios() };
-      case 'list_templates': return catalog.templates({ scenario: args.scenario, q: args.q, limit: args.limit, cursor: args.cursor });
+      case 'list_templates': return catalog.templates({ scenario: normalizeDesignScenario(args.scenario) ?? args.scenario, q: args.q, limit: args.limit, cursor: args.cursor });
       case 'get_template': {
         if (!args.id) throw new DesignError('INVALID_ARGUMENT', 'id is required');
-        const detail = catalog.template(args.id);
-        if (!detail) throw new DesignError('NOT_FOUND', `Design template ${args.id} not found`);
-        const entryContent = await readFile(path.join(detail.dir, detail.entry), 'utf8').catch(() => null);
-        return { template: detail, entryContent };
+        const referencePath = typeof args.referencePath === 'string' && args.referencePath.trim()
+          ? args.referencePath.trim()
+          : undefined;
+        const lookup = buildDesignTemplateMcpDetail(catalog, args.id, referencePath, { hintStyle: 'phase1' });
+        if (lookup.kind === 'not_found') throw new DesignError('NOT_FOUND', `Design template ${args.id} not found`);
+        if (lookup.kind === 'reference_not_found') {
+          throw new DesignError('NOT_FOUND', `Design template file ${args.id}/${lookup.referencePath} not found`);
+        }
+        return lookup.payload;
       }
-      case 'list_skills': return { skills: catalog.skills({ scenario: args.scenario, q: args.q }) };
+      case 'list_skills': return { skills: catalog.skills({ scenario: normalizeDesignScenario(args.scenario) ?? args.scenario, q: args.q }) };
       case 'get_skill': {
         if (!args.id) throw new DesignError('INVALID_ARGUMENT', 'id is required');
         if (args.referencePath) {
@@ -4514,9 +4779,15 @@ export async function dispatchDesignTool(
       case 'list_design_systems': return { systems: catalog.systems({ q: args.q, category: args.category }) };
       case 'get_design_system': {
         if (!args.id) throw new DesignError('INVALID_ARGUMENT', 'id is required');
-        const detail = catalog.system(args.id);
-        if (!detail) throw new DesignError('NOT_FOUND', `Design system ${args.id} not found`);
-        return { system: detail };
+        const referencePath = typeof args.referencePath === 'string' && args.referencePath.trim()
+          ? args.referencePath.trim()
+          : undefined;
+        const lookup = buildDesignSystemMcpDetail(catalog, args.id, referencePath, { hintStyle: 'phase1' });
+        if (lookup.kind === 'not_found') throw new DesignError('NOT_FOUND', `Design system ${args.id} not found`);
+        if (lookup.kind === 'reference_not_found') {
+          throw new DesignError('NOT_FOUND', `Design system file ${args.id}/${lookup.referencePath} not found`);
+        }
+        return lookup.payload;
       }
       case 'get_craft': {
         if (!args.id) return { craft: catalog.craft() };
@@ -4541,6 +4812,31 @@ export async function dispatchDesignTool(
       case 'get': {
         if (!args.projectId) throw new DesignError('INVALID_ARGUMENT', 'projectId is required');
         return { project: await service.get(args.projectId, origin) };
+      }
+      case 'apply_design_system': {
+        if (!args.projectId || !args.designSystemId) {
+          throw new DesignError('INVALID_ARGUMENT', 'projectId and designSystemId are required');
+        }
+        const applied = await service.applyDesignSystem(
+          args.projectId,
+          args.designSystemId,
+          {
+            requestId: args.requestId || randomUUID(),
+            ...(typeof args.expectedRevision === 'string' && args.expectedRevision.trim()
+              ? { expectedRevision: args.expectedRevision.trim() }
+              : {}),
+            source: 'agent',
+          },
+          origin,
+        );
+        return {
+          projectId: applied.project.id,
+          designSystemId: applied.designSystemId,
+          files: applied.files,
+          linkedEntry: applied.linkedEntry,
+          revision: applied.revision,
+          versionLabel: applied.version.label,
+        };
       }
       case 'rename': {
         if (!args.projectId || !args.title) throw new DesignError('INVALID_ARGUMENT', 'projectId and title are required');
@@ -4580,14 +4876,10 @@ export async function dispatchDesignTool(
       }
       case 'export': {
         if (!args.projectId || !args.format) throw new DesignError('INVALID_ARGUMENT', 'projectId and format are required');
-        const exported = await service.exportProject(args.projectId, { format: args.format, versionId: args.versionId, filePath: args.filePath });
-        const saved = await service.saveExportRecord(args.projectId, exported, {
-          format: args.format,
-          versionId: args.versionId,
-          projectRevision: exported.projectRevision,
-          filePath: args.filePath,
+        const { exported, saved } = await runTrackedDesignExport(dataDirectory, service, args.projectId, {
+          format: args.format, versionId: args.versionId, filePath: args.filePath,
           outputPath: typeof args.outputPath === 'string' && args.outputPath.trim() ? args.outputPath : undefined,
-        });
+        }, true);
         return {
           projectId: args.projectId,
           exportId: saved.exportId,

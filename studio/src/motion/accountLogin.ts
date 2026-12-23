@@ -1,13 +1,14 @@
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
-import { currentReturnToPath } from './authRecoveryStore';
+import { clearGuestStudioAutoSubmit, currentReturnToPath } from './authRecoveryStore';
 import type { EntryAttribution } from './entitlementAttribution';
+import { newTrackingId, send, type Fields } from './reporting';
 import { gatewayRequest } from './gatewayClient';
 import { isOdSilentSignInOptedOut } from './odSilentSignIn';
 import { isBrowserTrackingSuppressed } from './tracking';
-import { getBrowserTrackingDeviceId } from './trackingDeviceId';
 import { appendV2AuthHandoffParams } from './trackingV2';
+import { publicUrl } from '../utils/publicBase';
 
 export function buildLoginUrl(
   returnTo = currentReturnToPath(),
@@ -31,20 +32,20 @@ export function buildLoginUrl(
     if (attribution.popupAttemptId) params.set('popup_id', attribution.popupAttemptId);
   }
   const suppressed = isBrowserTrackingSuppressed();
-  const explicitDeviceId = attribution?.deviceId
-    ?? (typeof window !== 'undefined' && !suppressed ? getBrowserTrackingDeviceId() : undefined);
   appendV2AuthHandoffParams(params, {
     hookId: attribution?.hookId,
     entryId: attribution?.entryId,
-    deviceId: explicitDeviceId,
+    deviceId: attribution?.deviceId,
     suppressDeviceId: suppressed,
     studio: attribution?.studio ?? attribution?.studioId,
     workType: attribution?.workType,
   });
-  return `/auth/login?${params.toString()}`;
+  // Under the merged-site prefix the sign-in route lives below the auth prefix; returnTo stays an internal path.
+  return publicUrl(`/auth/login?${params.toString()}`);
 }
 
-export async function startAccountLogin(attribution: EntryAttribution): Promise<AccountSummary | undefined> {
+export async function startAccountLogin(attribution: EntryAttribution & { workType?: string }): Promise<AccountSummary | undefined> {
+  if (attribution.hookId !== 'studio_generate') clearGuestStudioAutoSubmit();
   const returnTo = currentReturnToPath();
   if (!await resolvePendingCloudDisklessMode()) {
     return gatewayRequest<AccountSummary>('settings/account/login', 'POST', attribution);
@@ -55,5 +56,26 @@ export async function startAccountLogin(attribution: EntryAttribution): Promise<
     if (!result.ok) throw new Error(result.error || 'Could not start sign-in');
     return;
   }
-  window.location.assign(loginUrl);
+  window.location.assign(publicUrl(loginUrl));
+}
+
+/** Create is the default workspace. Keep the offer off existing chats and editor modes. */
+export function isSignupGrantLanding({ pathname, search }: Pick<Location, 'pathname' | 'search'>) {
+  const path = pathname.replace(/\/$/, '');
+  return path === '/explore' || (path === '/agent' && !new URLSearchParams(search).has('mode'));
+}
+
+export function startSignupGrantLogin(
+  hookId: 'header_signin' | 'studio_generate' | 'explore_grant_float_card',
+  page: Fields<'ui_click'>['page_name'],
+  entryId = newTrackingId(),
+) {
+  send('ui_click', {
+    page_name: page,
+    area: hookId === 'header_signin' ? 'header' : 'entitlement_gate',
+    element: 'start_sign_in',
+    hook_id: hookId,
+    entry_id: entryId,
+  });
+  return startAccountLogin({ hookId, entryId });
 }

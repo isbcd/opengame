@@ -1,22 +1,28 @@
 import { Hono } from 'hono';
+import { imageResolutionCapForPlan } from '../../shared/image-resolution-cap.ts';
 import { buildCloudIntegrationInfo } from '../../shared/integration.ts';
 import { cloudPhase1Tools } from '../../shared/cloud-phase1-tools.ts';
 import { isUuid } from '../../shared/project-validation.ts';
 import { VERSION } from '../../shared/version.ts';
+import { amrPilotIdentitySchema } from '../auth/amr-pilot-auth.ts';
 import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import { buildOAuth21Config } from '../auth/oauth21.ts';
-import { sessionCacheKey } from '../auth/session.ts';
+import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC, sessionCacheKey } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
+import type { Logger } from '../infra/logger.ts';
 import { isCloudError } from '../contracts/errors.ts';
 import { isCloudBridgeEnabled, type AppConfig } from '../infra/config.ts';
 import { gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
+import { clearMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
 
 export interface AccountRoutesDeps {
   config: AppConfig;
   authStore: AuthStore;
   gateway: PlatformModelGateway;
   cache?: AuthKeyValueCache;
+  logger?: Logger;
   upgradeHandoffEnabled?: boolean;
+  balanceCircuitRedis?: MediaBalanceCircuitRedis;
 }
 
 /**
@@ -29,9 +35,17 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
   const consoleUrl = deps.config.OPENDESIGN_CONSOLE_URL;
   const oauthCfg = buildOAuth21Config(deps.config);
 
+  app.get('/signup-grant-usage', async (c) => {
+    c.header('Cache-Control', 'no-store');
+    const offer = await deps.gateway.getSignupGrantOffer?.(c.req.raw.signal);
+    return c.json(offer ?? { enabled: false, defaultImageModelId: null, models: [] });
+  });
+
   app.get('/summary', async (c) => {
     try {
       const auth = getAuthContext(c);
+      c.header('Cache-Control', 'private, no-store');
+      c.header('Vary', 'Cookie, Authorization');
       const refresh = c.req.query('refresh') === 'true';
       const gatewayCtx = gatewayCallContextFromAuth(auth, { signal: c.req.raw.signal });
       const [user, activeWorkspace, workspaces, billing, availableModels] = await Promise.all([
@@ -43,6 +57,10 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
           : Promise.resolve(null),
         deps.gateway.listMediaModels(gatewayCtx, { refresh }).catch(() => null),
       ]);
+
+      if (billing && !billing.unavailable && billing.hasBalance === true) {
+        await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
+      }
 
       return c.json({
         authenticated: true,
@@ -95,6 +113,22 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
     }
   });
 
+  app.get('/resolution-cap', async (c) => {
+    const auth = getAuthContext(c);
+    const ctx = gatewayCallContextFromAuth(auth, { signal: c.req.raw.signal });
+    // fail-open: return null cap when billing summary lookup fails
+    const billing = await deps.gateway.getBillingSummary?.(ctx).catch(() => {
+      deps.logger?.warn('Billing unavailable for account resolution cap');
+      return null;
+    });
+    const cap = billing && !billing.unavailable
+      ? imageResolutionCapForPlan(billing.plan, c.req.query('modelId'))
+      : undefined;
+    c.header('Cache-Control', 'private, no-store');
+    c.header('Vary', 'Cookie, Authorization');
+    return c.json({ cap: cap ?? null });
+  });
+
   app.get('/workspaces', async (c) => {
     const auth = getAuthContext(c);
     const workspaces = await deps.authStore.listUserWorkspaces(auth.userId);
@@ -134,6 +168,32 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
     const sessionTokenHash = c.get('sessionTokenHash');
     if (deps.cache && sessionTokenHash) {
       await deps.cache.del(sessionCacheKey(sessionTokenHash));
+      const pilotCacheKey = amrPilotSessionCacheKey(sessionTokenHash);
+      if (!membership.workspace.externalWorkspaceId) {
+        await deps.cache.del(pilotCacheKey).catch(() => {
+          // fail-open: best-effort cache cleanup when switching to an unlinked workspace
+        });
+      } else {
+        const cachedPilotRaw = await deps.cache.get(pilotCacheKey).catch(() => {
+          // fail-open: cache read failure during workspace switch falls back to live DB workspace resolution
+          return null;
+        });
+        if (cachedPilotRaw) {
+          try {
+            const parsed = amrPilotIdentitySchema.parse(JSON.parse(cachedPilotRaw));
+            await deps.cache.set(
+              pilotCacheKey,
+              JSON.stringify({ ...parsed, workspace: membership.workspace.externalWorkspaceId }),
+              DEFAULT_SESSION_TTL_SEC,
+            );
+          } catch {
+            // fail-open: malformed cached AMR identity is cleared on best-effort basis
+            await deps.cache.del(pilotCacheKey).catch(() => {
+              // fail-open: best-effort cache cleanup
+            });
+          }
+        }
+      }
     }
 
     return c.json({

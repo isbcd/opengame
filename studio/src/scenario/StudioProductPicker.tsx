@@ -1,14 +1,16 @@
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { useRef, useState, type ChangeEvent, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { FieldInput, FieldTextarea } from '../components/ui/FormField';
 import type { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
 import { uploadLibraryAsset } from '../motion/assetClient';
-import { MAX_PRODUCT_IMAGES, readProducts, saveProduct, type StudioProduct, type StudioProductImage } from './productLibrary';
+import { MAX_PRODUCT_IMAGES, type StudioProduct, type StudioProductImage } from './productLibrary';
+import { currentStudioProducts, refreshStudioProducts, saveStudioProduct, subscribeStudioProducts } from './productStore';
 
 type Draft = { key: string; name: string; url: string; description: string; images: StudioProductImage[] };
 const newDraft = (): Draft => ({ key: crypto.randomUUID(), name: '', url: '', description: '', images: [] });
@@ -26,16 +28,32 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const [products, setProducts] = useState<StudioProduct[]>(readProducts);
+  const [products, setProducts] = useState<StudioProduct[]>(currentStudioProducts);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const epoch = getPrivateStorageEpoch();
+  useEffect(() => subscribePrivateStorageInvalidation(() => {
+    setOpen(false);
+    setProducts([]);
+    setDraft(null);
+    setUploading(false);
+  }), []);
+  useEffect(() => subscribeStudioProducts(() => setProducts(currentStudioProducts())), []);
 
   const openDialog = () => {
-    setProducts(readProducts());
+    setProducts(currentStudioProducts());
     setDraft(null);
     setOpen(true);
+    const opened = getPrivateStorageEpoch();
+    setLoading(true);
+    refreshStudioProducts()
+      .then(list => { if (isCurrentPrivateStorageEpoch(opened)) setProducts(list); })
+      .catch((error: unknown) => console.warn('[products] Could not load My products', error))
+      .finally(() => setLoading(false));
   };
 
   const addImages = async (files: File[]) => {
@@ -79,8 +97,8 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
     onSelect(product);
   };
 
-  const save = () => {
-    if (!draft) return;
+  const save = async () => {
+    if (!draft || saving || !isCurrentPrivateStorageEpoch(epoch)) return;
     if (!draft.images.length) { toast.showToast(t('Add at least one product photo'), 'error', 'feedback'); return; }
     if (!draft.name.trim()) { toast.showToast(t('Fill in {field} first', { field: t('Product name') }), 'error', 'feedback'); return; }
     const product: StudioProduct = {
@@ -91,7 +109,18 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
       images: draft.images,
       createdAt: Date.now(),
     };
-    setProducts(saveProduct(product));
+    setSaving(true);
+    try {
+      const list = await saveStudioProduct(product);
+      if (!isCurrentPrivateStorageEpoch(epoch)) return;
+      setProducts(list);
+    } catch (error) {
+      console.warn('[products] Could not save the product', error);
+      toast.showToast(t('Could not save the product. Please try again.'), 'error', 'feedback');
+      return;
+    } finally {
+      setSaving(false);
+    }
     toast.showToast(t('Product saved to My products'), 'info', 'feedback');
     choose(product);
   };
@@ -196,7 +225,7 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
                   </label>
                   <div className="om-studio-product-actions">
                     <Button variant="ghost" size="sm" onClick={() => setDraft(null)}>{t('Cancel')}</Button>
-                    <Button variant="primary" size="sm" disabled={uploading} onClick={save}>{t('Save product')}</Button>
+                    <Button variant="primary" size="sm" disabled={uploading || saving} onClick={() => { void save(); }}>{t('Save product')}</Button>
                   </div>
                 </div>
               </div>
@@ -215,7 +244,7 @@ export function StudioProductPicker({ selected, onSelect, toast }: {
                     <strong>{product.name}</strong>
                   </Button>
                 ))}
-                {!products.length && (
+                {!products.length && !loading && (
                   <div className="om-studio-product-empty">
                     <RemixIcon name="box-3-line" size={22} />
                     <strong>{t('No products yet')}</strong>

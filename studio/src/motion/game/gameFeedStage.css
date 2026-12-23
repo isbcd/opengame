@@ -54,8 +54,7 @@
   background: var(--motion-bg);
 }
 
-.om-gf-shell[data-fullscreen="true"] .om-gf-rail,
-.om-gf-shell:fullscreen .om-gf-rail {
+.om-gf-shell:is([data-fullscreen="true"], :fullscreen) .om-gf-rail {
   display: none;
 }
 
@@ -124,8 +123,7 @@
   overflow: hidden;
 }
 
-.om-gf-viewport:fullscreen .om-gf-stage-area,
-.om-gf-shell[data-fullscreen="true"] .om-gf-stage-area {
+:is(.om-gf-viewport:fullscreen, .om-gf-shell[data-fullscreen="true"]) .om-gf-stage-area {
   --om-gf-pad: 0px;
   background: var(--motion-bg);
 }
@@ -134,6 +132,7 @@
   position: absolute;
   inset: 0;
   margin: auto;
+  box-sizing: border-box;
   border-radius: var(--motion-radius-xl);
   border: 1px solid var(--motion-border-subtle);
   background: var(--motion-canvas);
@@ -160,12 +159,6 @@
 }
 
 @container om-gf-stage (max-width: 439px) {
-  .om-gf-frame-card[data-orientation="portrait"] {
-    width: calc(100cqw - var(--om-gf-pad) * 2);
-    height: calc(100cqh - var(--om-gf-pad) * 2);
-    border-radius: var(--motion-radius-lg);
-  }
-
   .om-gf-slow-bar {
     width: calc(100% - 16px);
     max-width: calc(100% - 16px);
@@ -179,8 +172,7 @@
   }
 }
 
-.om-gf-viewport:fullscreen .om-gf-frame-card,
-.om-gf-shell[data-fullscreen="true"] .om-gf-frame-card {
+:is(.om-gf-viewport:fullscreen, .om-gf-shell[data-fullscreen="true"]) .om-gf-frame-card {
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -509,7 +501,7 @@
 }
 
 .om-gf-recovery-btn.om-gf-recovery-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 15%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 15%, transparent), var(--motion-hover));
 }
 
 .om-gf-recovery-btn.om-gf-recovery-btn[data-primary="true"] {
@@ -547,7 +539,7 @@
 }
 
 .om-gf-slow-bar-close.om-gf-slow-bar-close:hover {
-  background: color-mix(in srgb, var(--motion-text) 10%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 10%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -710,7 +702,7 @@
 }
 
 .om-gf-action-btn.om-gf-action-btn:hover {
-  background: color-mix(in srgb, var(--motion-text) 13%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 13%, transparent), var(--motion-hover));
 }
 
 .om-gf-action-btn.om-gf-action-btn:active {
@@ -1218,7 +1210,7 @@
 }
 
 .om-gf-menu-item[data-active="true"] {
-  background: var(--motion-inset);
+  background: light-dark(var(--motion-inset), var(--motion-chrome-active));
   color: var(--motion-strong);
 }
 
@@ -1283,7 +1275,7 @@
 }
 
 .om-gf-info-close.om-gf-info-close:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
   color: var(--motion-strong);
 }
 
@@ -1400,7 +1392,7 @@
 }
 
 .om-gf-info-pill.om-gf-info-pill:hover {
-  background: color-mix(in srgb, var(--motion-text) 14%, transparent);
+  background: light-dark(color-mix(in srgb, var(--motion-text) 14%, transparent), var(--motion-hover));
 }
 
 .om-gf-info-pill[data-active="like"] {
@@ -1433,30 +1425,6 @@
   flex-direction: column;
   gap: 8px;
   scroll-margin-top: 8px;
-}
-
-.om-gf-news-hero {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 6px;
-  padding: 8px 10px;
-  border-radius: var(--motion-radius-lg);
-  background: var(--motion-badge-top-bg);
-  color: var(--motion-badge-top-fg);
-}
-
-.om-gf-news-hero-icon {
-  flex-shrink: 0;
-}
-
-.om-gf-news-hero-text {
-  margin: 0;
-  flex: 1 1 140px;
-  min-width: 0;
-  font-size: var(--motion-text-sm);
-  font-weight: var(--motion-weight-semibold);
-  line-height: var(--motion-leading-tight);
 }
 
 .om-gf-news-head {
@@ -1514,11 +1482,6 @@
   font-weight: var(--motion-weight-medium);
   line-height: 1.2;
   white-space: nowrap;
-}
-
-.om-gf-news-tag[data-tone="draft"] {
-  background: color-mix(in srgb, var(--motion-badge-top-fg) 14%, transparent);
-  color: var(--motion-badge-top-fg);
 }
 
 .om-gf-news-tag[data-tone="sample"],
@@ -1675,7 +1638,7 @@
     left: 0;
     right: 0;
     bottom: 0;
-    height: 16px;
+    height: var(--motion-space-8);
     z-index: 5;
     touch-action: none;
   }
@@ -1816,6 +1779,9 @@
 /* Ultra-narrow screens (< 380px): collapse dock pill captions cleanly */
 @container om-game-feed (max-width: 379px) {
   .om-gf-rail {
+    height: auto;
+    min-height: 58px;
+    flex-wrap: wrap;
     padding: 8px 8px 6px;
     gap: 6px;
   }

@@ -1,11 +1,16 @@
+import { gameShellTarget } from './gameShell';
+import { publicUrl, studioHref } from './publicBase';
+
 export const WORKSPACE_LOCATION_CHANGED = 'motion:workspace-location';
 const entryKey = 'openmotionHistoryIndex';
 const sessionKey = 'openmotionHistorySession';
 const sourceKey = 'openmotionHistorySource';
 const settingsSourceKey = 'openmotionSettingsSource';
 
-export type WorkspaceSource = { href: string; index: number };
+export type WorkspaceSource = { href: string; index: number; sidebarSearch?: true };
+type WorkspaceNavigationContext = { page: WorkspaceSource | null; settings: WorkspaceSource | null; selectedAgentMode?: string | null };
 export type WorkspaceLocationState = {
+  selectedAgentMode?: string | null;
   [sourceKey]?: WorkspaceSource | null;
   [settingsSourceKey]?: WorkspaceSource | null;
 };
@@ -94,6 +99,11 @@ export function workspaceHistorySource(): WorkspaceSource | null {
   return readWorkspaceSource(sourceKey);
 }
 
+export function workspaceSelectedAgentMode(): string | null {
+  const state = (activeBridge ? activeBridge.getLocationState() : history.state?.usr ?? history.state) as WorkspaceLocationState | null;
+  return state?.selectedAgentMode ?? null;
+}
+
 export function workspaceSettingsSource(): WorkspaceSource | null {
   return readWorkspaceSource(settingsSourceKey);
 }
@@ -114,22 +124,33 @@ export function restoreWorkspaceSource(source: WorkspaceSource): boolean {
 export function navigateWorkspaceHistory(
   target: string | URL,
   replace = false,
-  sources?: { page: WorkspaceSource | null; settings: WorkspaceSource | null },
+  sources?: WorkspaceNavigationContext,
 ): Promise<void> {
-  const url = new URL(target, location.href);
+  // Compare and route on internal paths; the router basename or the History wrapper adds the merged-site prefix.
+  const currentHref = studioHref(location.href);
+  const url = new URL(studioHref(new URL(target, location.href).href), location.href);
   if (url.origin !== location.origin) throw new Error('Workspace navigation must stay on this origin');
   const relativeTarget = `${url.pathname}${url.search}${url.hash}`;
 
+  const sourceState: WorkspaceLocationState = sources ? {
+    [sourceKey]: sources.page,
+    [settingsSourceKey]: sources.settings,
+    ...(sources.selectedAgentMode || workspaceSelectedAgentMode()
+      ? { selectedAgentMode: sources.selectedAgentMode ?? null }
+      : {}),
+  } : {};
+
   if (activeBridge) {
     const existing = (activeBridge.getLocationState() as WorkspaceLocationState | null | undefined) ?? {};
-    const nextState: WorkspaceLocationState = sources
-      ? { ...existing, [sourceKey]: sources.page, [settingsSourceKey]: sources.settings }
-      : existing;
-    const shouldReplace = replace || url.href === location.href;
+    const nextState = sources ? { ...existing, ...sourceState } : existing;
+    const shouldReplace = replace || url.href === currentHref;
     const stateChanged = Boolean(
-      sources && (existing[sourceKey] !== sources.page || existing[settingsSourceKey] !== sources.settings),
+      sources && (
+        existing[sourceKey] !== sources.page || existing[settingsSourceKey] !== sources.settings
+        || (existing.selectedAgentMode ?? null) !== (sources.selectedAgentMode ?? null)
+      ),
     );
-    if (url.href !== location.href || stateChanged) {
+    if (url.href !== currentHref || stateChanged) {
       return Promise.resolve(
         activeBridge.navigate(relativeTarget, { replace: shouldReplace, state: nextState }),
       ).then(() => {
@@ -140,12 +161,18 @@ export function navigateWorkspaceHistory(
     return Promise.resolve();
   }
 
+  const game = gameShellTarget(url);
+  if (game) {
+    if (replace) location.replace(publicUrl(game));
+    else location.assign(publicUrl(game));
+    return Promise.resolve();
+  }
+
   initializeWorkspaceHistory();
   const index = workspaceHistoryIndex()!;
   const session = workspaceHistorySession()!;
-  const sourceState = sources ? { [sourceKey]: sources.page, [settingsSourceKey]: sources.settings } : {};
-  if (url.href === location.href || replace) {
-    if (url.href !== location.href || Object.entries(sourceState).some(([key, value]) => history.state?.[key] !== value)) {
+  if (url.href === currentHref || replace) {
+    if (url.href !== currentHref || Object.entries(sourceState).some(([key, value]) => history.state?.[key] !== value)) {
       history.replaceState({ ...history.state, ...sourceState }, '', url);
     }
   } else {
@@ -159,7 +186,7 @@ export function navigateWorkspaceHistory(
 export function writeWorkspaceHistory(
   target: string | URL,
   replace = false,
-  sources?: { page: WorkspaceSource | null; settings: WorkspaceSource | null },
+  sources?: WorkspaceNavigationContext,
 ): void {
   void navigateWorkspaceHistory(target, replace, sources);
 }

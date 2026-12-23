@@ -2,9 +2,9 @@ import type { GameCard, GameGenre } from '../../../../shared/game-contract';
 import type { LocalAgent } from '../../../../shared/local-agents';
 import type { AccountSummary, ProviderConnection } from '../../../../shared/provider-directory';
 import type { SuperAgentEngine } from '../../../../shared/super-agent';
-import repositoryMedia from '../../../../repository-media.json';
+import { hostedGamePreviewUrl } from '../hostedGamePreviews';
 import { readAccountPlan } from '../entitlementAttribution';
-import { communityGames, coverUrl } from '../game/gameCatalog';
+import { communityGames, coverUrl } from '../game/gameCatalogRuntime';
 
 /** Canonical route slug and attribution id for the Fable 5.2 curated showcase hub. */
 export const FABLE_5_2_HUB_ID = 'fable-5-2' as const;
@@ -57,13 +57,6 @@ export const FABLE_HERO_GAME_IDS = [
   'community-lanternfall',
 ] as const;
 
-const PREVIEW_DIR = 'library/game-previews/';
-const hostedGamePreviews = new Map(
-  repositoryMedia.files
-    .filter(file => file.path.startsWith(PREVIEW_DIR))
-    .map(file => [file.path.slice(PREVIEW_DIR.length).replace(/\.mp4$/i, ''), file.url]),
-);
-
 export interface FableSpotlightItem {
   game: GameCard;
   cover: string;
@@ -102,7 +95,7 @@ export function getFableSpotlightCovers(games: readonly GameCard[] = getFableCol
   return ordered.map(game => ({
     game,
     cover: coverUrl(game)!,
-    previewUrl: hostedGamePreviews.get(game.id),
+    previewUrl: hostedGamePreviewUrl(game.id),
   }));
 }
 

@@ -1,7 +1,8 @@
 import { selectedGameRevision } from '../../../../shared/taptap-publish';
 import type { GameCard } from '../../../../shared/game-contract';
 import type { SuperAgentArtifact } from '../../../../shared/super-agent';
-import { bundledGames, communityGames, coverUrl, gameTrialPublication } from '../../motion/game/gameCatalog';
+import { isBundledGameId } from '../../motion/game/bundledGameIds';
+import { communityGames, coverUrl, gameTrialPublication } from '../../motion/game/gameCatalogRuntime';
 import type { GamePublishLinkTarget } from './gamePublishAdapter';
 import type { GamePublishOpenInput } from './gamePublishStore';
 
@@ -19,7 +20,7 @@ export function isTrialGameArtifact(
   if (!projectId) return true;
   if (gameTrialPublication(artifact.url)) return true;
   if (catalogSource === 'template' || catalogSource === 'community') return true;
-  return bundledGames.some(game => game.id === projectId)
+  return isBundledGameId(projectId)
     || communityGames.some(game => game.id === projectId);
 }
 
@@ -43,6 +44,13 @@ export function resolvePublishCoverUrl(
   return game ? coverUrl(game) ?? undefined : undefined;
 }
 
+function pinnedArtifactIdRevision(targetId: string, artifactId: string): string | undefined {
+  const prefix = `game:${targetId}@`;
+  if (!artifactId.startsWith(prefix)) return undefined;
+  const raw = artifactId.slice(prefix.length).trim();
+  return raw || undefined;
+}
+
 /** Shared OpenDesign Cloud target derivation for `game-project` artifacts (Share popover + Publish wizard). */
 export function resolveGameCloudTarget(
   artifact: SuperAgentArtifact | null | undefined,
@@ -51,8 +59,8 @@ export function resolveGameCloudTarget(
   const targetId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length).split('@')[0] : '');
   if (!targetId) return null;
   if (artifact.projectId) {
-    // The artifact revision is a delivery timestamp. Only a versioned play URL selects file bytes.
-    const revision = selectedGameRevision(targetId, artifact.url);
+    // The artifact revision is a delivery timestamp. Only a versioned play URL or `@<rev>` artifact ID selects file bytes.
+    const revision = selectedGameRevision(targetId, artifact.url) || pinnedArtifactIdRevision(targetId, artifact.id);
     return { targetId, filePath: artifact.entry, ...(revision ? { revision } : {}) };
   }
   if (artifact.url && /^https:\/\//i.test(artifact.url)) {

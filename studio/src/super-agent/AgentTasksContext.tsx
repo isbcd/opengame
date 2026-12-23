@@ -12,11 +12,10 @@ import {
   type ReactNode,
   type SetStateAction,
 } from 'react';
-import {
-  summarizeSuperAgentChat,
-  type SuperAgentChat,
-  type SuperAgentChatSummary,
-  type SuperAgentExternalTaskSummary,
+import type {
+  SuperAgentChat,
+  SuperAgentChatSummary,
+  SuperAgentExternalTaskSummary,
 } from '../../../shared/super-agent';
 import { isKnownCloudGuest, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import {
@@ -33,12 +32,21 @@ import {
 } from './superAgentClient';
 import { useReadTaskResults } from './useReadTaskResults';
 
-export function upsertChatSummary(list: SuperAgentChatSummary[], chat: SuperAgentChat): SuperAgentChatSummary[] {
-  const next = list.filter(item => item.id !== chat.id);
-  next.push(summarizeSuperAgentChat(chat));
+function upsertSummaryItem(list: SuperAgentChatSummary[], summary: SuperAgentChatSummary): SuperAgentChatSummary[] {
+  const next = list.filter(item => item.id !== summary.id);
+  next.push(summary);
   next.sort((a, b) => Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) || b.updatedAt - a.updatedAt);
   return next;
 }
+
+const loadSummarizeSuperAgentChat = (): Promise<((chat: SuperAgentChat) => SuperAgentChatSummary) | null> =>
+  import('../../../shared/super-agent')
+    .then(module => module.summarizeSuperAgentChat)
+    .catch((error: unknown) => {
+      // fail-open: stale-tab/offline chunk load failures fall back to keeping or patching the existing sidebar summary.
+      console.warn('[AgentTasksContext] failed to load summarizeSuperAgentChat chunk', error);
+      return null;
+    });
 
 export function isTaskInProgress({ state }: SuperAgentChatSummary): boolean {
   return state === 'running' || state === 'waiting';
@@ -61,27 +69,36 @@ export function useBackgroundTasksPolling(
     let timer = window.setTimeout(refreshBackgroundTasks, 2000);
 
     async function refreshBackgroundTasks() {
-      const outcomes = await Promise.allSettled(
-        getBackgroundTaskIds().map(id => getSuperAgentChat(id, { fresh: true })),
-      );
-      if (cancelled) return;
-      const latestById = new Map<string, SuperAgentChat>();
-      for (const outcome of outcomes) {
-        if (outcome.status === 'fulfilled' && outcome.value?.conversation) {
-          const chat = outcome.value.conversation;
-          latestById.set(chat.id, chat);
+      try {
+        const outcomes = await Promise.allSettled(
+          getBackgroundTaskIds().map(id => getSuperAgentChat(id, { fresh: true })),
+        );
+        if (cancelled || (ownerKey !== 'local' && superAgentCacheOwner() !== ownerKey)) return;
+        const latestById = new Map<string, SuperAgentChat>();
+        for (const outcome of outcomes) {
+          if (outcome.status === 'fulfilled' && outcome.value?.conversation) {
+            const chat = outcome.value.conversation;
+            latestById.set(chat.id, chat);
+          }
+        }
+        const summarize = latestById.size > 0 ? await loadSummarizeSuperAgentChat() : null;
+        if (cancelled || (ownerKey !== 'local' && superAgentCacheOwner() !== ownerKey)) return;
+        if (summarize) {
+          setConversations(previous => {
+            const next = previous.map(item => {
+              const latest = latestById.get(item.id);
+              return isTaskInProgress(item) && latest && latest.updatedAt >= item.updatedAt && latest.state !== item.state
+                ? summarize(latest)
+                : item;
+            });
+            return next.some((item, index) => item !== previous[index]) ? next : previous;
+          });
+        }
+      } finally {
+        if (!cancelled && (ownerKey === 'local' || superAgentCacheOwner() === ownerKey)) {
+          timer = window.setTimeout(refreshBackgroundTasks, 2000);
         }
       }
-      setConversations(previous => {
-        const next = previous.map(item => {
-          const latest = latestById.get(item.id);
-          return isTaskInProgress(item) && latest && latest.updatedAt >= item.updatedAt && latest.state !== item.state
-            ? summarizeSuperAgentChat(latest)
-            : item;
-        });
-        return next.some((item, index) => item !== previous[index]) ? next : previous;
-      });
-      timer = window.setTimeout(refreshBackgroundTasks, 2000);
     }
 
     return () => {
@@ -96,7 +113,7 @@ export type AgentTasksContextValue = {
   externalTasks: SuperAgentExternalTaskSummary[];
   loading: boolean;
   refresh: (options?: { fresh?: boolean }) => void;
-  upsertConversation: (chat: SuperAgentChat) => void;
+  upsertConversation: (chat: SuperAgentChat, summary?: SuperAgentChatSummary) => void;
   removeConversation: (id: string) => void;
   dismissExternalTask: (studio: 'game', projectId: string) => Promise<void>;
   updateConversations: Dispatch<SetStateAction<SuperAgentChatSummary[]>>;
@@ -125,10 +142,13 @@ export function AgentTasksProvider({
   // game) preserves active routes, iframes, and pending replay callbacks.
   const cloudGuest = useIsKnownCloudGuest();
   const owner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, () => 'local');
-  const ownerRef = useRef(owner);
-  ownerRef.current = owner;
   const prevOwnerRef = useRef(owner);
   const refreshSeqRef = useRef(0);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const initialCached = cloudGuest ? undefined : peekCachedSuperAgentChatList();
   const [conversations, setConversations] = useState<SuperAgentChatSummary[]>(() => initialCached ?? []);
   const [loading, setLoading] = useState(() => !cloudGuest && !initialCached);
@@ -151,19 +171,19 @@ export function AgentTasksProvider({
       setViewedChatState(null);
       return;
     }
-    const requestOwner = ownerRef.current;
+    const requestOwner = superAgentCacheOwner();
     const seq = ++refreshSeqRef.current;
     if (!hasLoadedRef.current) setLoading(true);
     void listSuperAgentChats(undefined, options)
       .then(result => {
-        if (ownerRef.current !== requestOwner || refreshSeqRef.current !== seq) return;
+        if (refreshSeqRef.current !== seq || superAgentCacheOwner() !== requestOwner) return;
         hasLoadedRef.current = true;
         setConversations(Array.isArray(result?.conversations) ? result.conversations : []);
         setExternalTasks(Array.isArray(result?.externalTasks) ? result.externalTasks : []);
       })
       .catch(() => { /* Non-blocking sidebar refresh */ })
       .finally(() => {
-        if (ownerRef.current === requestOwner && refreshSeqRef.current === seq) {
+        if (refreshSeqRef.current === seq && superAgentCacheOwner() === requestOwner) {
           setLoading(false);
         }
       });
@@ -184,10 +204,13 @@ export function AgentTasksProvider({
       const cached = peekCachedSuperAgentChatList();
       hasLoadedRef.current = Boolean(cached);
       setConversations(cached ?? []);
+      setExternalTasks(peekCachedSuperAgentExternalTasks() ?? []);
       setLoading(!cached);
       setViewedChatState(null);
     }
     refresh();
+    const sequence = refreshSeqRef;
+    return () => { sequence.current++; };
   }, [cloudGuest, owner, refresh]);
 
   // Refresh silently when returning to Studio so newly created external MCP games appear without a reload.
@@ -209,9 +232,18 @@ export function AgentTasksProvider({
 
   useBackgroundTasksPolling(conversations, activeChatId, setConversations, true, owner);
 
-  const upsertConversation = useCallback((chat: SuperAgentChat) => {
+  const upsertConversation = useCallback((chat: SuperAgentChat, summary?: SuperAgentChatSummary) => {
     hasLoadedRef.current = true;
-    setConversations(previous => upsertChatSummary(previous, chat));
+    if (summary) {
+      setConversations(previous => upsertSummaryItem(previous, summary));
+    } else {
+      const opOwner = superAgentCacheOwner();
+      void loadSummarizeSuperAgentChat().then(summarize => {
+        if (summarize && mounted.current && superAgentCacheOwner() === opOwner) {
+          setConversations(previous => upsertSummaryItem(previous, summarize(chat)));
+        }
+      });
+    }
     const claimedGameIds = new Set<string>();
     for (const artifact of chat.artifacts) {
       if (artifact.kind === 'game-project' && artifact.projectId) claimedGameIds.add(artifact.projectId);
@@ -229,32 +261,48 @@ export function AgentTasksProvider({
   }, []);
 
   const dismissExternalTask = useCallback(async (studio: 'game', projectId: string) => {
+    const opOwner = superAgentCacheOwner();
     await dismissExternalSuperAgentTask(studio, projectId);
+    if (!mounted.current || superAgentCacheOwner() !== opOwner) return;
     setExternalTasks(previous => previous.filter(item => !(item.studio === studio && item.projectId === projectId)));
   }, []);
 
   const togglePin = useCallback(async (id: string, pinned: boolean) => {
-    const opOwner = ownerRef.current;
+    const opOwner = superAgentCacheOwner();
     const updated = await updateSuperAgentChat(id, { pinned });
-    if (ownerRef.current === opOwner) {
-      setConversations(previous => upsertChatSummary(previous, updated.conversation));
+    const summarize = await loadSummarizeSuperAgentChat();
+    if (mounted.current && superAgentCacheOwner() === opOwner) {
+      setConversations(previous => {
+        if (summarize) return upsertSummaryItem(previous, summarize(updated.conversation));
+        const existing = previous.find(item => item.id === id);
+        return existing
+          ? upsertSummaryItem(previous, { ...existing, pinned, updatedAt: updated.conversation.updatedAt })
+          : previous;
+      });
     }
     return updated.conversation;
   }, []);
 
   const rename = useCallback(async (id: string, title: string) => {
-    const opOwner = ownerRef.current;
+    const opOwner = superAgentCacheOwner();
     const updated = await updateSuperAgentChat(id, { title });
-    if (ownerRef.current === opOwner) {
-      setConversations(previous => upsertChatSummary(previous, updated.conversation));
+    const summarize = await loadSummarizeSuperAgentChat();
+    if (mounted.current && superAgentCacheOwner() === opOwner) {
+      setConversations(previous => {
+        if (summarize) return upsertSummaryItem(previous, summarize(updated.conversation));
+        const existing = previous.find(item => item.id === id);
+        return existing
+          ? upsertSummaryItem(previous, { ...existing, title: updated.conversation.title, updatedAt: updated.conversation.updatedAt })
+          : previous;
+      });
     }
     return updated.conversation;
   }, []);
 
   const remove = useCallback(async (id: string) => {
-    const opOwner = ownerRef.current;
+    const opOwner = superAgentCacheOwner();
     await deleteSuperAgentChat(id);
-    if (ownerRef.current === opOwner) {
+    if (mounted.current && superAgentCacheOwner() === opOwner) {
       setConversations(previous => previous.filter(item => item.id !== id));
     }
   }, []);

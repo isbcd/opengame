@@ -443,6 +443,42 @@ it('shows an actionable error instead of raw Failed to fetch when the local serv
   expect(alert?.textContent).not.toBe('Failed to fetch');
 });
 
+it('OPEND-6865: shows a cloud-appropriate network error copy in cloud diskless mode instead of local OpenMotion service', async () => {
+  setCachedCloudDisklessMode(true);
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/web-publish/')) {
+        throw new TypeError('Failed to fetch');
+      }
+      return jsonResponse({});
+    }),
+  );
+
+  await act(async () => {
+    root!.render(
+      <I18nProvider initialLocale="en">
+        <WebPublishPopover compact targetKind="game" targetId="knit-yarn-unravel" title="Knit Yarn Unravel" />
+      </I18nProvider>,
+    );
+  });
+  await flushUi();
+
+  const trigger = container!.querySelector('button.om-web-publish-trigger--compact') as HTMLButtonElement;
+  await act(async () => {
+    trigger.click();
+  });
+  await flushUi();
+
+  const popover = document.body.querySelector('.om-web-publish-popover') as HTMLElement;
+  const alert = popover.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain(
+    'Could not reach the cloud service. Check your connection and try again.',
+  );
+  expect(alert?.textContent).not.toContain('local OpenMotion');
+});
+
 it('displays pack optimization summary badge when game bundle reduces file count and size', async () => {
   vi.stubGlobal(
     'fetch',
@@ -612,6 +648,70 @@ it('publishes, copies, updates, closes and reopens a Motion preview with the bro
   expect(document.querySelector('a[aria-label="Open in new window"]')?.getAttribute('href')).toBe(url);
   expect(actions).toEqual(['publish', 'publish', 'stop', 'resume']);
   expect(fetch.mock.calls.every(([url]) => String(url).startsWith('/motion-api/web-publish/motion/reel'))).toBe(true);
+});
+
+it('publishes, copies, updates, closes and reopens a Design preview with the browser session without desktop account calls (OPEND-6932)', async () => {
+  setCachedCloudDisklessMode(true);
+  const url = 'https://preview.example.test/share/design/design-link/index.html';
+  const copy = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } });
+  const actions: string[] = [];
+  let publication: { status: string; url: string | null; slug: string; filePath: string } | null = null;
+  let freshness = 'unknown';
+  const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    expect(String(input).split('?')[0]).toBe('/motion-api/web-publish/design/proto-1');
+    expect(init?.credentials).toBe('same-origin');
+    if (!init?.method || init.method === 'GET') {
+      return jsonResponse({
+        targetKind: 'design',
+        targetId: 'proto-1',
+        projectId: 'proto-1',
+        active: publication,
+        publications: publication ? [publication] : [],
+        deployments: publication ? [publication] : [],
+        freshness,
+        accountSignedIn: true,
+      });
+    }
+    const action = init.method === 'DELETE' ? 'stop' : JSON.parse(String(init.body)).deployMode;
+    actions.push(action);
+    publication = {
+      status: action === 'stop' ? 'stopped' : 'published',
+      url: action === 'stop' ? null : url,
+      slug: 'design-link',
+      filePath: 'index.html',
+    };
+    freshness = 'current';
+    return jsonResponse({ publication, deployment: publication, url: publication.url });
+  });
+  vi.stubGlobal('fetch', fetch);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <WebPublishPopover targetKind="design" targetId="proto-1" filePath="index.html" autoOpen />
+    </I18nProvider>,
+  ));
+  await flushUi();
+  async function click(selector: string, label?: string) {
+    const button = [...document.querySelectorAll<HTMLButtonElement>(selector)].find(b => !label || b.textContent?.includes(label));
+    expect(button).toBeTruthy();
+    await act(async () => button!.click());
+    await flushUi();
+  }
+  await click('button', 'Deploy & copy link');
+  expect(copy).toHaveBeenCalledWith(expect.stringContaining(url));
+  expect(document.querySelector('a[aria-label="Open in new window"]')?.getAttribute('href')).toBe(url);
+  expect(document.body.textContent).not.toContain('Share your link to invite players');
+  freshness = 'outdated';
+  await click('button[aria-label="Refresh status"]');
+  expect(document.body.textContent).toContain('Changes pending');
+  await click('button', 'Update live link');
+  expect(document.body.textContent).toContain('Up to date');
+  await click('button[role="switch"]');
+  expect(document.body.textContent).toContain('The link is disabled');
+  await click('button', 'Reopen share link');
+  expect(document.querySelector('a[aria-label="Open in new window"]')?.getAttribute('href')).toBe(url);
+  expect(actions).toEqual(['publish', 'publish', 'stop', 'resume']);
+  expect(fetch.mock.calls.every(([calledUrl]) => String(calledUrl).startsWith('/motion-api/web-publish/design/proto-1'))).toBe(true);
 });
 
 it.each([true, false])('waits for the last edit before updating the live link (save succeeds: %s)', async succeeds => {
@@ -1020,6 +1120,8 @@ it.each([
   { targetKind: 'game', plays: 0 },
   { targetKind: 'motion', plays: 0 },
   { targetKind: 'motion', plays: 3 },
+  { targetKind: 'design', plays: 0 },
+  { targetKind: 'design', plays: 5 },
 ] as const)('shows the play stats empty state only for game links ($targetKind, $plays plays)', async ({ targetKind, plays }) => {
   const shareUrl = 'https://open-design.app/artifact/44444444-4444-5444-8444-444444444444/dddddddd-dddd-4ddd-8ddd-dddddddddddd';
   const zeroPub = {
@@ -1295,6 +1397,7 @@ it('normalizes web_publish_result account attribution consistently and falls bac
 it.each([
   { targetKind: 'game', targetId: 'g-auth-v2', publishHookId: 'game_publish_signin', expectedStudio: 'game', expectedWorkType: 'game' },
   { targetKind: 'motion', targetId: 'm-auth-v2', publishHookId: 'cloud_share_signin', expectedStudio: 'motion', expectedWorkType: 'motion' },
+  { targetKind: 'design', targetId: 'd-auth-v2', publishHookId: 'cloud_share_signin', expectedStudio: 'design', expectedWorkType: 'design' },
 ] as const)('normalizes publishHookId consistently across v2 element_viewed, element_clicked, and AMR login handoff ($targetKind)', async ({
   targetKind,
   targetId,
@@ -1509,4 +1612,148 @@ it('pairs v2 element_viewed, element_clicked, and local account login entry_id a
   } finally {
     resetTrackingV2ForTests();
   }
+});
+
+it('hides play stats strip, trigger count pill, and background refresh in cloud mode while keeping the live dot', async () => {
+  setCachedCloudDisklessMode(true);
+  const shareUrl = 'https://apps.open-design.ai/share/game/cloud-live-slug/index.html';
+  const onNotify = vi.fn();
+  const statusUrls: string[] = [];
+
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('/motion-api/web-publish/game/g-cloud-hide')) {
+      statusUrls.push(url);
+      const isRefresh = url.includes('refresh=1');
+      return jsonResponse({
+        targetKind: 'game',
+        targetId: 'g-cloud-hide',
+        projectId: 'g-cloud-hide',
+        title: 'Cloud Arena',
+        accountSignedIn: true,
+        accountState: 'signed-in',
+        freshness: 'current',
+        fileCount: 2,
+        totalBytes: 1024,
+        refreshFailed: isRefresh,
+        publications: [{
+          schemaVersion: 1,
+          targetKind: 'game',
+          targetId: 'g-cloud-hide',
+          cloudProjectId: 'cp-cloud',
+          projectId: 'g-cloud-hide',
+          filePath: 'index.html',
+          entryPath: 'index.html',
+          name: 'Cloud Arena',
+          workspaceId: 'ws-1',
+          ownerMemberId: 'm-1',
+          resourceId: 'res-1',
+          sourceFileId: 'sf-1',
+          sourceKey: 'sk-1',
+          slug: 'cloud-live-slug',
+          version: 1,
+          versionId: 'v1',
+          status: 'published',
+          url: shareUrl,
+          publishedAt: 1700000000000,
+          updatedAt: 1700000000000,
+          fileCount: 2,
+          totalBytes: 1024,
+          sourceRevision: '1',
+          stats: {
+            plays: 55,
+            uniquePlayers: 21,
+            last7dPlays: 14,
+            last7dUniquePlayers: 9,
+            avgDurationSec: 120,
+            mobileRatio: 0.5,
+            errorCount: 0,
+            lastPlayedAt: null,
+            updatedAt: null,
+          },
+        }],
+        deployments: [],
+        active: {
+          schemaVersion: 1,
+          targetKind: 'game',
+          targetId: 'g-cloud-hide',
+          cloudProjectId: 'cp-cloud',
+          projectId: 'g-cloud-hide',
+          filePath: 'index.html',
+          entryPath: 'index.html',
+          name: 'Cloud Arena',
+          workspaceId: 'ws-1',
+          ownerMemberId: 'm-1',
+          resourceId: 'res-1',
+          sourceFileId: 'sf-1',
+          sourceKey: 'sk-1',
+          slug: 'cloud-live-slug',
+          version: 1,
+          versionId: 'v1',
+          status: 'published',
+          url: shareUrl,
+          publishedAt: 1700000000000,
+          updatedAt: 1700000000000,
+          fileCount: 2,
+          totalBytes: 1024,
+          sourceRevision: '1',
+          stats: {
+            plays: 55,
+            uniquePlayers: 21,
+            last7dPlays: 14,
+            last7dUniquePlayers: 9,
+            avgDurationSec: 120,
+            mobileRatio: 0.5,
+            errorCount: 0,
+            lastPlayedAt: null,
+            updatedAt: null,
+          },
+        },
+      });
+    }
+    throw new Error(`Unexpected fetch: ${url}`);
+  }));
+
+  await act(async () => {
+    root!.render(
+      <I18nProvider initialLocale="en">
+        <WebPublishPopover
+          targetKind="game"
+          targetId="g-cloud-hide"
+          title="Cloud Arena"
+          triggerPlaysCount={55}
+          onNotify={onNotify}
+        />
+      </I18nProvider>,
+    );
+  });
+  await flushUi();
+
+  const trigger = container!.querySelector('button.om-web-publish-trigger') as HTMLButtonElement;
+  expect(trigger.querySelector('[data-testid="web-publish-trigger-count"]')).toBeNull();
+  expect(trigger.querySelector('.om-web-publish-dot')).toBeTruthy();
+
+  await act(async () => {
+    trigger.click();
+  });
+  await flushUi(6);
+
+  const popover = document.body.querySelector('.om-web-publish-popover') as HTMLElement;
+  expect(popover).toBeTruthy();
+  expect(popover.textContent).toContain('Copy share link');
+  expect(popover.querySelector('[data-testid="web-publish-stats"]')).toBeNull();
+  expect(popover.querySelector('[data-testid="web-publish-stats-empty"]')).toBeNull();
+  expect(popover.textContent).not.toContain('Share your link to invite players');
+  expect(trigger.querySelector('[data-testid="web-publish-trigger-count"]')).toBeNull();
+  expect(trigger.querySelector('.om-web-publish-dot')).toBeTruthy();
+  expect(statusUrls).toHaveLength(1);
+  expect(statusUrls.some(url => url.includes('refresh=1'))).toBe(false);
+
+  const refreshBtn = popover.querySelector('button[aria-label="Refresh status"]') as HTMLButtonElement;
+  await act(async () => {
+    refreshBtn.click();
+  });
+  await flushUi(4);
+
+  expect(onNotify).toHaveBeenCalledWith('Could not check share status', 'error');
 });

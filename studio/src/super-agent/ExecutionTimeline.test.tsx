@@ -2,11 +2,14 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SuperAgentActionCard, SuperAgentChat } from '../../../shared/super-agent';
+import { APPROVAL_CONNECTION_MESSAGE, type SuperAgentActionCard, type SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
+import * as availability from '../gameHostBoundary/availability';
 import { gatewayRequest } from '../motion/gatewayClient';
+import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { workspacePageHref } from '../motion/workspacePageRouting';
-import { ExecutionTimeline } from './ExecutionTimeline';
+import { ApprovalCard, ExecutionTimeline } from './ExecutionTimeline';
 
 vi.mock('../motion/gatewayClient', () => ({ gatewayRequest: vi.fn(async () => ({ state: 'signed-out', consoleUrl: '' })) }));
 
@@ -24,6 +27,7 @@ afterEach(async () => {
   }
   container?.remove();
   container = null;
+  closeMonetizationGate();
 });
 
 function chatWithCards(cards: SuperAgentActionCard[]): SuperAgentChat {
@@ -62,6 +66,148 @@ function chatWithCards(cards: SuperAgentActionCard[]): SuperAgentChat {
   };
 }
 
+const timelineCallbacks = {
+  onOpenArtifactId: () => {},
+  onPreviewAttachment: () => {},
+  onCopyText: () => {},
+  onApprove: () => {},
+};
+
+it.each([
+  { code: 'quota_exceeded', canContinue: false, guidance: 'top_up', primary: 'Top up credits', secondary: null },
+  { code: 'model_not_entitled', canContinue: false, guidance: 'upgrade', primary: 'Choose model', secondary: 'Upgrade plan' },
+] as const)('shows $code actions only with usable billing and always hides Continue', async ({ primary, secondary, ...pilotFailure }) => {
+  const chat = { ...chatWithCards([]), state: 'failed' as const, error: 'An opaque failure message', pilotFailure };
+  const openSubscriptionSettings = vi.fn();
+  const onChooseModel = vi.fn();
+  container = document.body.appendChild(document.createElement('div'));
+  root = createRoot(container);
+  const render = () => act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <WorkspaceChromeContext.Provider value={{ openSubscriptionSettings } as WorkspaceChrome}>
+        <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false} onContinue={vi.fn()} onChooseModel={onChooseModel} />
+      </WorkspaceChromeContext.Provider>
+    </I18nProvider>,
+  ));
+  const billing = vi.spyOn(availability, 'useGameBillingAvailable').mockReturnValue(false);
+  try {
+    await render();
+    expect(container.querySelector('.om-sa-action-card, .om-sa-continue-btn')).toBeNull();
+    expect(container.querySelector('.om-sa-error-card')).toBeTruthy();
+  } finally { billing.mockRestore(); }
+  await render();
+  const card = container.querySelector('.om-sa-action-card');
+  const topUp = pilotFailure.guidance === 'top_up';
+  expect(card?.textContent).toContain(topUp ? 'Credits required to continue' : 'An opaque failure message');
+  expect(container.querySelector('.om-sa-error-card')).toBeNull();
+  const buttons = [...card!.querySelectorAll('button')];
+  expect(buttons.map(button => button.textContent)).toEqual(secondary ? [secondary, primary] : [expect.stringMatching(/Upgrade · 60% OFF|More plans/), primary]);
+  buttons[0]!.click();
+  if (!topUp) expect(openSubscriptionSettings).toHaveBeenCalledOnce();
+  buttons[1]!.click();
+  expect(onChooseModel).toHaveBeenCalledTimes(topUp ? 0 : 1);
+  expect(getMonetizationGateSnapshot()?.reason).toBe(topUp ? 'insufficient_balance' : undefined);
+  expect(getMonetizationGateSnapshot()?.onRecovered).toBeUndefined();
+});
+
+it.each(['An ordinary pause', 'A temporary network error'])('keeps Continue usable for %s', async error => {
+  const chat = { ...chatWithCards([]), state: 'failed' as const, error };
+  const onContinue = vi.fn();
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => {
+    root!.render(<I18nProvider initialLocale="en">
+      <ExecutionTimeline {...timelineCallbacks} chat={chat} busy={false} sending={false} onContinue={onContinue} />
+    </I18nProvider>);
+  });
+  const paused = container.querySelector('.om-sa-error-card');
+  expect(paused?.textContent).toContain('Conversation paused');
+  paused?.querySelector('button')?.click();
+  expect(onContinue).toHaveBeenCalledOnce();
+});
+
+it('offers only single-operation decisions for a Pilot media approval', async () => {
+  const onApprove = vi.fn();
+  const approval = {
+    id: 'pilot-approval:one', kind: 'generation' as const, title: 'Generate image', detail: '',
+    target: 'test-model', estimatedCredits: 91, singleUse: true,
+  };
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  const renderCard = async (sending: boolean, singleUse = true) => {
+    await act(async () => root!.render(
+      <I18nProvider initialLocale="en">
+        <ApprovalCard approval={{ ...approval, singleUse }} sending={sending} onApprove={onApprove} />
+      </I18nProvider>,
+    ));
+  };
+  await renderCard(false);
+  const buttons = () => Array.from(container!.querySelectorAll('button'));
+  expect(buttons().map(button => button.textContent?.trim())).toEqual(['Approve', 'Decline']);
+  expect(container.textContent).toContain('Generate image');
+  expect(container.textContent).toContain('Estimated cost: 91 credits');
+  await act(async () => buttons()[0].click());
+  await act(async () => buttons()[1].click());
+  expect(onApprove.mock.calls).toEqual([[approval.id, true], [approval.id, false]]);
+  await renderCard(true);
+  expect(buttons().every(button => button.disabled)).toBe(true);
+  await renderCard(false, false);
+  expect(buttons().map(button => button.textContent?.trim())).toEqual(['Approve', 'Always allow', 'Decline']);
+});
+
+it('shows the Pilot approval connection hint and individual terminal receipts', async () => {
+  const chat = chatWithCards([]);
+  chat.intent = 'game';
+  chat.state = 'running';
+  chat.messages = chat.messages.filter(message => message.role === 'user');
+  chat.turnActivity = { phase: 'tool', label: APPROVAL_CONNECTION_MESSAGE, startedAt: chat.createdAt, updatedAt: chat.updatedAt };
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  const renderChat = () => act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <ExecutionTimeline chat={{ ...chat, messages: [...chat.messages] }} busy={chat.state === 'running'} sending={false}
+        onOpenArtifactId={vi.fn()} onPreviewAttachment={vi.fn()} onCopyText={vi.fn()} onApprove={vi.fn()} />
+    </I18nProvider>,
+  ));
+  await renderChat();
+  expect(container.textContent).toContain(APPROVAL_CONNECTION_MESSAGE);
+  chat.state = 'idle';
+  chat.turnActivity = undefined;
+  for (let i = 0; i < 2; i++) {
+    const id = `pilot-approval:${i}`;
+    chat.messages.push({ id, role: 'tool', text: 'Paid media approved.', createdAt: chat.createdAt + i + 1,
+      toolEvent: { callId: id, tool: 'paid_media_approval', label: 'Paid media approval', status: 'completed',
+        summary: 'Paid media approved.', startedAt: chat.createdAt + i + 1, finishedAt: chat.createdAt + i + 1 } });
+  }
+  await renderChat();
+  expect([...container.querySelectorAll('[role="status"]')].filter(el => el.textContent === 'Paid media approved.')).toHaveLength(2);
+});
+
+it('shows paid media policy denials outside the collapsed work log, without a failed step', async () => {
+  const chat = chatWithCards([]);
+  chat.intent = 'game';
+  const summary = 'Paid media approval is temporarily unavailable. No paid media request was sent. If you accept charges, enable automatic media generation and choose Auto-approve tool runs (Always allow), or try again later.';
+  chat.messages.splice(1, 0, {
+    id: 'tool:blocked-media', role: 'tool', text: 'generate_media', createdAt: chat.createdAt + 1,
+    toolEvent: { callId: 'blocked-media', tool: 'generate_media', label: 'Generate media', status: 'blocked',
+      summary, startedAt: chat.createdAt + 1, finishedAt: chat.createdAt + 2 },
+  });
+  container = document.createElement('div');
+  document.body.appendChild(container);
+  root = createRoot(container);
+  await act(async () => root!.render(
+    <I18nProvider initialLocale="en">
+      <ExecutionTimeline chat={chat} busy={false} sending={false}
+        onOpenArtifactId={vi.fn()} onPreviewAttachment={vi.fn()} onCopyText={vi.fn()} onApprove={vi.fn()} />
+    </I18nProvider>,
+  ));
+  expect([...container.querySelectorAll('[role="status"]')].some(el => el.textContent === summary)).toBe(true);
+  expect(container.querySelector('.om-sa-tool-status[data-status="failed"]')).toBeNull();
+});
+
 describe('ExecutionTimeline inline action cards', () => {
   it('renders deduplicated onboarding/top-up action cards and fires callback on click', async () => {
     const onTriggerActionCard = vi.fn();
@@ -97,8 +243,8 @@ describe('ExecutionTimeline inline action cards', () => {
     expect(renderedCards).toHaveLength(3);
     expect(container.textContent).toContain('Sign in with OpenDesign');
     expect(container.textContent).toContain('Upgrade to OpenDesign Plus');
-    expect(container.textContent).toContain('Top up OpenDesign balance');
-    expect(container.textContent).toContain('Top up credits');
+    expect(container.textContent).toContain('Credits required to continue');
+    expect(container.textContent).toMatch(/Upgrade · 60% OFF|More plans/); expect(container.textContent).toContain('Top up credits');
 
     const signInBtn = Array.from(container.querySelectorAll('button')).find(btn => btn.textContent?.trim() === 'Sign in & continue');
     expect(signInBtn).toBeTruthy();
@@ -1411,7 +1557,7 @@ describe('ExecutionTimeline creator-first progressive disclosure', () => {
     expect(container.querySelectorAll('.om-sa-audio-row')).toHaveLength(1);
     expect(container.querySelector('.om-sa-supporting-assets')?.textContent).toContain('配套素材（2）');
     expect(container.querySelector<HTMLButtonElement>('.om-sa-visual-card-trigger')?.title).toContain('GPT Image 2');
-    expect(container.querySelector<HTMLButtonElement>('.om-sa-audio-main')?.title).toContain('Eleven Music v2');
+    expect(container.querySelector<HTMLButtonElement>('.om-sa-audio-main')?.title).toContain('ElevenLabs Music v2');
     expect(container.textContent).not.toContain('account:');
 
     // Deliverables come BEFORE subtle FilesChangedCard on creative turns
@@ -2743,5 +2889,616 @@ describe('failed turn recovery cards', () => {
     );
     expect(container!.textContent).toContain('Conversation paused');
     expect(container!.querySelector('[data-recovery]')).toBeNull();
+  });
+
+  it('translates Kernel v2 tool labels and dynamic sandbox file labels cleanly in zh-CN without mixed English', async () => {
+    const now = Date.now();
+    const chat: SuperAgentChat = {
+      id: 'chat-zh-kernel',
+      title: '像素地牢',
+      intent: 'coding',
+      engine: 'pilot',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now - 20_000,
+      updatedAt: now,
+      artifacts: [],
+      approvals: [],
+      messages: [
+        { id: 'u1', role: 'user', text: '帮我做一个像素地牢游戏', createdAt: now - 19_000 },
+        {
+          id: 't-cap',
+          role: 'tool',
+          text: 'opendesign_capability_run',
+          createdAt: now - 18_000,
+          toolEvent: {
+            callId: 'c-cap',
+            tool: 'opendesign_capability_run',
+            label: 'Ran multimodal capability',
+            status: 'completed',
+            category: 'mcp',
+            durationMs: 1200,
+            startedAt: now - 18_000,
+            finishedAt: now - 16_800,
+          },
+        },
+        {
+          id: 't-wait',
+          role: 'tool',
+          text: 'opendesign_job_read',
+          createdAt: now - 16_000,
+          toolEvent: {
+            callId: 'c-wait',
+            tool: 'opendesign_job_read',
+            label: 'Waited for background jobs',
+            status: 'completed',
+            category: 'mcp',
+            durationMs: 2500,
+            startedAt: now - 16_000,
+            finishedAt: now - 13_500,
+          },
+        },
+        {
+          id: 't-write',
+          role: 'tool',
+          text: 'write',
+          createdAt: now - 12_000,
+          toolEvent: {
+            callId: 'c-write',
+            tool: 'write',
+            label: 'Created config.js',
+            status: 'completed',
+            category: 'file_write',
+            fileOp: { action: 'create', path: 'config.js' },
+            durationMs: 120,
+            startedAt: now - 12_000,
+            finishedAt: now - 11_880,
+          },
+        },
+        {
+          id: 't-playtest',
+          role: 'tool',
+          text: 'opendesign_verify',
+          createdAt: now - 10_000,
+          toolEvent: {
+            callId: 'c-playtest',
+            tool: 'opendesign_verify',
+            label: 'Playtested game in headless browser',
+            status: 'completed',
+            category: 'mcp',
+            durationMs: 3100,
+            startedAt: now - 10_000,
+            finishedAt: now - 6_900,
+          },
+        },
+        {
+          id: 't-present',
+          role: 'tool',
+          text: 'opendesign_present',
+          createdAt: now - 6_000,
+          toolEvent: {
+            callId: 'c-present',
+            tool: 'opendesign_present',
+            label: 'Prepared live preview',
+            status: 'completed',
+            category: 'mcp',
+            durationMs: 90,
+            startedAt: now - 6_000,
+            finishedAt: now - 5_910,
+          },
+        },
+        { id: 'a1', role: 'assistant', text: '游戏已经做好了。', createdAt: now - 1_000, status: 'completed' },
+      ],
+    };
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ExecutionTimeline
+            chat={chat}
+            busy={false}
+            sending={false}
+            engineLabel="Pilot"
+            onOpenArtifactId={vi.fn()}
+            onPreviewAttachment={vi.fn()}
+            onCopyText={vi.fn()}
+            onApprove={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+
+    const summaryBtn = container.querySelector<HTMLButtonElement>('.om-sa-work-summary-btn');
+    expect(summaryBtn).toBeTruthy();
+    await act(async () => {
+      summaryBtn!.click();
+    });
+
+    const text = container.textContent ?? '';
+    expect(text).toContain('已调用多模态生成');
+    expect(text).toContain('已等待后台任务完成');
+    expect(text).toContain('已创建 config.js');
+    expect(text).toContain('已在无头浏览器试玩测试游戏');
+    expect(text).toContain('已准备实时预览');
+    expect(text).not.toContain('Ran multimodal capability');
+    expect(text).not.toContain('Waited for background jobs');
+    expect(text).not.toContain('Playtested game in headless browser');
+    expect(text).not.toContain('Prepared live preview');
+    expect(text).not.toContain('Created config.js');
+  });
+
+  it('collapses consecutive sandbox file edits and commands into expandable groups and folds Pilot skill reads into prep', async () => {
+    const now = Date.now();
+    const chat: SuperAgentChat = {
+      id: 'chat-sandbox-groups',
+      title: 'Space Runner',
+      intent: 'coding',
+      engine: 'pilot',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: now - 25_000,
+      updatedAt: now,
+      artifacts: [],
+      approvals: [],
+      messages: [
+        { id: 'u1', role: 'user', text: 'Build space runner', createdAt: now - 24_000 },
+        {
+          id: 't-skills',
+          role: 'tool',
+          text: 'list_skills',
+          createdAt: now - 23_000,
+          toolEvent: {
+            callId: 'c-skills',
+            tool: 'list_skills',
+            label: 'Browsed skills',
+            status: 'completed',
+            category: 'mcp',
+            durationMs: 40,
+            startedAt: now - 23_000,
+            finishedAt: now - 22_960,
+          },
+        },
+        {
+          id: 't-read-skill',
+          role: 'tool',
+          text: 'read_skill',
+          createdAt: now - 22_000,
+          toolEvent: {
+            callId: 'c-read-skill',
+            tool: 'read_skill',
+            label: 'Read workflow guide',
+            status: 'completed',
+            category: 'mcp',
+            durationMs: 60,
+            startedAt: now - 22_000,
+            finishedAt: now - 21_940,
+          },
+        },
+        {
+          id: 't-f1',
+          role: 'tool',
+          text: 'write',
+          createdAt: now - 20_000,
+          toolEvent: {
+            callId: 'c-f1',
+            tool: 'write',
+            label: 'Created config.js',
+            status: 'completed',
+            category: 'file_write',
+            fileOp: { action: 'create', path: 'config.js' },
+            durationMs: 80,
+            startedAt: now - 20_000,
+            finishedAt: now - 19_920,
+          },
+        },
+        {
+          id: 't-f2',
+          role: 'tool',
+          text: 'edit',
+          createdAt: now - 19_000,
+          toolEvent: {
+            callId: 'c-f2',
+            tool: 'edit',
+            label: 'Edited main.js',
+            status: 'completed',
+            category: 'file_edit',
+            fileOp: { action: 'edit', path: 'main.js' },
+            durationMs: 90,
+            startedAt: now - 19_000,
+            finishedAt: now - 18_910,
+          },
+        },
+        {
+          id: 't-f3',
+          role: 'tool',
+          text: 'edit',
+          createdAt: now - 18_000,
+          toolEvent: {
+            callId: 'c-f3',
+            tool: 'edit',
+            label: 'Edited style.css',
+            status: 'completed',
+            category: 'file_edit',
+            fileOp: { action: 'edit', path: 'style.css' },
+            durationMs: 70,
+            startedAt: now - 18_000,
+            finishedAt: now - 17_930,
+          },
+        },
+        {
+          id: 't-cmd1',
+          role: 'tool',
+          text: 'bash',
+          createdAt: now - 16_000,
+          toolEvent: {
+            callId: 'c-cmd1',
+            tool: 'bash',
+            label: 'Executed command',
+            status: 'completed',
+            category: 'command',
+            command: 'node --check main.js',
+            exitCode: 0,
+            durationMs: 110,
+            startedAt: now - 16_000,
+            finishedAt: now - 15_890,
+          },
+        },
+        {
+          id: 't-cmd2',
+          role: 'tool',
+          text: 'bash',
+          createdAt: now - 15_000,
+          toolEvent: {
+            callId: 'c-cmd2',
+            tool: 'bash',
+            label: 'Executed command',
+            status: 'completed',
+            category: 'command',
+            command: 'npm test',
+            exitCode: 0,
+            durationMs: 240,
+            startedAt: now - 15_000,
+            finishedAt: now - 14_760,
+          },
+        },
+        { id: 'a1', role: 'assistant', text: 'Done.', createdAt: now - 1_000, status: 'completed' },
+      ],
+    };
+
+    await render(
+      <ExecutionTimeline
+        chat={chat}
+        busy={false}
+        sending={false}
+        engineLabel="Pilot"
+        onOpenArtifactId={vi.fn()}
+        onPreviewAttachment={vi.fn()}
+        onCopyText={vi.fn()}
+        onApprove={vi.fn()}
+      />,
+    );
+
+    await act(async () => {
+      container!.querySelector<HTMLButtonElement>('.om-sa-work-summary-btn')!.click();
+    });
+
+    const prepGroup = container!.querySelector<HTMLElement>('.om-sa-prep-group[data-group-kind="prep"]');
+    const fileGroup = container!.querySelector<HTMLElement>('.om-sa-prep-group[data-group-kind="file_edits"]');
+    const cmdGroup = container!.querySelector<HTMLElement>('.om-sa-prep-group[data-group-kind="commands"]');
+    expect(prepGroup?.textContent).toContain('Reviewed workflow guides & project context');
+    expect(prepGroup?.textContent).toContain('2 checks');
+    expect(fileGroup?.textContent).toContain('Updated project files');
+    expect(fileGroup?.textContent).toContain('3 files');
+    expect(cmdGroup?.textContent).toContain('Ran workspace commands');
+    expect(cmdGroup?.textContent).toContain('2 commands');
+
+    // Individual sandbox file rows stay collapsed until clicked.
+    expect(fileGroup?.textContent).not.toContain('Created config.js');
+    await act(async () => {
+      fileGroup!.querySelector<HTMLButtonElement>('.om-sa-prep-group-trigger')!.click();
+    });
+    expect(fileGroup?.textContent).toContain('Created config.js');
+    expect(fileGroup?.textContent).toContain('Edited main.js');
+    expect(fileGroup?.textContent).toContain('Edited style.css');
+
+    // Individual commands stay collapsed until clicked.
+    expect(cmdGroup?.textContent).not.toContain('Executed command');
+    await act(async () => {
+      cmdGroup!.querySelector<HTMLButtonElement>('.om-sa-prep-group-trigger')!.click();
+    });
+    expect(cmdGroup?.textContent).toContain('Executed command');
+  });
+
+  it('collapses duplicate versioned game-project cards within one turn while keeping per-turn snapshots', async () => {
+    const t1 = 1_796_824_070_000;
+    const t2 = t1 + 60_000;
+    const chat: SuperAgentChat = {
+      id: 'chat-dedupe-revisions',
+      title: 'Fruit Stack',
+      intent: 'game',
+      engine: 'pilot',
+      model: 'default',
+      permissionMode: 'auto',
+      state: 'idle',
+      createdAt: t1,
+      updatedAt: t2 + 20_000,
+      messages: [
+        { id: 'u1', role: 'user', text: 'Make a tile stack game', createdAt: t1 },
+        { id: 'a1', role: 'assistant', text: 'First build ready.', createdAt: t1 + 10_000, status: 'completed' },
+        { id: 'u2', role: 'user', text: 'Make level 2 harder', createdAt: t2 },
+        { id: 'a2', role: 'assistant', text: 'Updated level 2.', createdAt: t2 + 10_000, status: 'completed' },
+      ],
+      artifacts: [
+        {
+          id: 'game:old-proj@1',
+          kind: 'game-project',
+          projectId: 'old-proj',
+          title: 'Fruit Stack',
+          subtitle: 'casual · Game Studio',
+          url: '/motion-api/games/old-proj/play/index.html?revision=1',
+          buildPhase: 'building',
+          playableRevision: '1',
+          createdAt: t1 + 5_000,
+          updatedAt: t1 + 5_000,
+        },
+        {
+          id: 'game:old-proj@4',
+          kind: 'game-project',
+          projectId: 'old-proj',
+          title: 'Fruit Stack',
+          subtitle: 'casual · Game Studio',
+          url: '/motion-api/games/old-proj/play/index.html?revision=4',
+          buildPhase: 'ready',
+          playableRevision: '4',
+          createdAt: t1 + 12_000,
+          updatedAt: t1 + 12_000,
+          presentedAt: t1 + 12_000,
+        },
+        {
+          id: 'game:new-proj@7',
+          kind: 'game-project',
+          projectId: 'new-proj',
+          title: 'Fruit Stack',
+          subtitle: 'casual · Game Studio',
+          url: '/motion-api/games/new-proj/play/index.html?revision=7',
+          buildPhase: 'ready',
+          playableRevision: '7',
+          createdAt: t1 + 12_500,
+          updatedAt: t1 + 12_500,
+          presentedAt: t1 + 12_500,
+        },
+        {
+          id: 'game:new-proj@9',
+          kind: 'game-project',
+          projectId: 'new-proj',
+          title: 'Fruit Stack',
+          subtitle: 'casual · Game Studio',
+          url: '/motion-api/games/new-proj/play/index.html?revision=9',
+          buildPhase: 'ready',
+          playableRevision: '9',
+          createdAt: t2 + 12_000,
+          updatedAt: t2 + 12_000,
+          presentedAt: t2 + 12_000,
+        },
+      ],
+      approvals: [],
+    };
+
+    const onOpenArtifactId = vi.fn();
+    await render(
+      <ExecutionTimeline
+        chat={chat}
+        busy={false}
+        sending={false}
+        onOpenArtifactId={onOpenArtifactId}
+        onPreviewAttachment={vi.fn()}
+        onCopyText={vi.fn()}
+        onApprove={vi.fn()}
+      />,
+    );
+
+    const turns = container!.querySelectorAll('.om-sa-turn');
+    expect(turns).toHaveLength(2);
+    // Turn 1 collapses old-proj@1 + old-proj@4 into one card alongside new-proj@7 -> 2 cards, not 3.
+    const turn1Cards = turns[0]!.querySelectorAll('.om-sa-deliverable-card');
+    expect(turn1Cards).toHaveLength(2);
+    // Turn 2 preserves its own new-proj@9 snapshot card.
+    const turn2Cards = turns[1]!.querySelectorAll('.om-sa-deliverable-card');
+    expect(turn2Cards).toHaveLength(1);
+
+    await act(async () => {
+      (turn1Cards[0]!.querySelector('button') as HTMLButtonElement).click();
+    });
+    expect(onOpenArtifactId).toHaveBeenCalledWith('game:old-proj@4');
+  });
+
+  it('keeps unlabeled Pilot chats in creator digest mode and hides raw JSON or redundant Kernel v2 enum summaries (OPEND-6920)', async () => {
+    const now = Date.now();
+    const chat: SuperAgentChat = {
+      id: 'chat-pilot-digest-clean',
+      title: 'Tile Match',
+      engine: 'pilot',
+      runtimeId: 'service:pilot',
+      model: 'vela/claude-sonnet-4-5',
+      permissionMode: 'auto',
+      state: 'running',
+      createdAt: now - 15_000,
+      updatedAt: now,
+      turnActivity: { phase: 'thinking', startedAt: now - 15_000, updatedAt: now },
+      messages: [
+        { id: 'u1', role: 'user', text: 'Make a tile match puzzle', createdAt: now - 15_000 },
+        {
+          id: 'a1',
+          role: 'assistant',
+          text: 'I will build an original tile-matching game first.',
+          phase: 'commentary',
+          status: 'completed',
+          createdAt: now - 14_000,
+        },
+        {
+          id: 'tool:c1',
+          role: 'tool',
+          text: 'opendesign_project_write',
+          createdAt: now - 12_000,
+          toolEvent: {
+            callId: 'c1',
+            tool: 'opendesign_project_write',
+            label: 'Created interactive game project',
+            status: 'completed',
+            category: 'mcp',
+            summary: '{"ok":true,"projectId":"legacy-raw-json"}',
+            startedAt: now - 12_000,
+            finishedAt: now - 11_000,
+            durationMs: 1_000,
+          },
+        },
+        {
+          id: 'tool:c2',
+          role: 'tool',
+          text: 'opendesign_project_write',
+          createdAt: now - 10_000,
+          toolEvent: {
+            callId: 'c2',
+            tool: 'opendesign_project_write',
+            label: 'Updated game status',
+            status: 'completed',
+            category: 'mcp',
+            summary: 'set_status',
+            startedAt: now - 10_000,
+            finishedAt: now - 9_500,
+            durationMs: 500,
+          },
+        },
+        {
+          id: 'tool:c3',
+          role: 'tool',
+          text: 'generate_media',
+          createdAt: now - 9_000,
+          toolEvent: {
+            callId: 'c3',
+            tool: 'generate_media',
+            label: 'Generated image',
+            status: 'failed',
+            category: 'media',
+            summary: '[media_error:quota] Out of credit',
+            startedAt: now - 9_000,
+            finishedAt: now - 8_500,
+            durationMs: 500,
+          },
+        },
+      ],
+      artifacts: [],
+      approvals: [],
+    };
+
+    await render(
+      <I18nProvider initialLocale="zh-CN">
+        <ExecutionTimeline
+          chat={chat}
+          busy
+          sending={false}
+          onOpenArtifactId={vi.fn()}
+          onPreviewAttachment={vi.fn()}
+          onCopyText={vi.fn()}
+          onApprove={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+
+    // Even with intent undefined on an optimistic Pilot chat, creator digest stays collapsed and shows Thinking…
+    expect(container!.querySelector('.om-sa-work-items')).toBeNull();
+    const digest = container!.querySelector('.om-sa-live-digest');
+    expect(digest).not.toBeNull();
+    expect(digest!.textContent).toContain('已创建交互式游戏项目');
+    expect(digest!.textContent).toContain('已更新游戏阶段状态');
+    expect(digest!.textContent).toContain('正在思考…');
+
+    // Expanding L2 hides legacy raw JSON and redundant Kernel v2 action summaries, while preserving bracketed errors
+    await act(async () => {
+      container!.querySelector<HTMLButtonElement>('.om-sa-work-summary-btn')!.click();
+    });
+    const expanded = container!.querySelector('.om-sa-work-items');
+    expect(expanded).not.toBeNull();
+    expect(expanded!.textContent).not.toContain('legacy-raw-json');
+    expect(expanded!.textContent).not.toContain('set_status');
+    expect(expanded!.textContent).toContain('[media_error:quota] Out of credit');
+  });
+
+  it('reuses the unified top_up GateActionCard for 402 / quota errors instead of generic paused card', async () => {
+    const onContinue = vi.fn();
+    const chat: SuperAgentChat = {
+      id: 'chat-quota-402',
+      title: 'Quota 402 test',
+      state: 'failed',
+      error: 'HTTP 402 quota_exceeded: free credits exhausted',
+      errorCode: 'RATE_LIMITED',
+      createdAt: 1,
+      updatedAt: 2,
+      artifacts: [],
+      approvals: [],
+      messages: [
+        { id: 'u1', role: 'user', text: 'Create a launch video', createdAt: 1 },
+      ],
+    };
+
+    await render(
+      <ExecutionTimeline
+        chat={chat}
+        busy={false}
+        sending={false}
+        onContinue={onContinue}
+        onOpenArtifactId={vi.fn()}
+        onPreviewAttachment={vi.fn()}
+        onCopyText={vi.fn()}
+        onApprove={vi.fn()}
+      />,
+    );
+
+    const card = container!.querySelector<HTMLElement>('.om-sa-action-card[data-kind="top_up"]');
+    expect(card).not.toBeNull();
+    expect(card!.textContent).toContain('Credits required to continue');
+    expect(card!.textContent).toMatch(/Upgrade · 60% OFF|More plans/); expect(card!.textContent).toContain('Top up credits');
+    expect(container!.querySelector('.om-sa-error-card')).toBeNull();
+  });
+
+  it('adds Check plan & credits and Retry on the paused error card for RATE_LIMITED', async () => {
+    const onContinue = vi.fn();
+    const chat: SuperAgentChat = {
+      id: 'chat-rl',
+      title: 'Rate limit test',
+      state: 'failed',
+      error: 'Upstream model rate_limited',
+      errorCode: 'RATE_LIMITED',
+      createdAt: 1,
+      updatedAt: 2,
+      artifacts: [],
+      approvals: [],
+      messages: [
+        { id: 'u1', role: 'user', text: 'Make a game', createdAt: 1 },
+      ],
+    };
+
+    await render(
+      <ExecutionTimeline
+        chat={chat}
+        busy={false}
+        sending={false}
+        onContinue={onContinue}
+        onOpenArtifactId={vi.fn()}
+        onPreviewAttachment={vi.fn()}
+        onCopyText={vi.fn()}
+        onApprove={vi.fn()}
+      />,
+    );
+
+    const card = container!.querySelector<HTMLElement>('.om-sa-error-card');
+    expect(card).not.toBeNull();
+    expect(card!.textContent).toContain('Request temporarily limited');
+    expect(card!.textContent).toContain('Check plan & credits');
+    expect(card!.textContent).toContain('Retry');
   });
 });

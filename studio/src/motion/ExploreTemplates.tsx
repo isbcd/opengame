@@ -3,11 +3,12 @@ import { blackFridayTemplates } from '../../../shared/black-friday-collection';
 import { groupBrandSeries, rankDiscoverySeries } from './brandStoryData';
 import { collectionFacet, formatCategories, isFormatCategory, templateCollectionFacets, templatesInCollection, type TemplateCollection } from './templateCollections';
 import { aiTechnologyIndustry, purposeOrder } from './templateDiscoveryTaxonomy';
-import { useCoveredTemplates } from './useCoveredTemplates';
+import { useCoveredTemplates, validTemplatePage } from './useCoveredTemplates';
 import { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import type { GalleryTemplate, TemplatePage } from '../../../shared/catalog';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { retryOnTimeout, runWithRequestTimeout } from './requestTimeout';
 import { TemplateGalleryCard } from './TemplateGalleryCard';
 import { motionApi } from './useWorkspace';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
@@ -48,10 +49,15 @@ export function useExploreTemplates(category: string | undefined, locale: string
     const query = new URLSearchParams({ category, locale, limit: String(limit), offset: String(offset) });
     if (covered) query.set('covered', 'true');
     if (search) query.set('query', search);
-    motionApi<TemplatePage>('/template-catalog?' + query, {
-      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
-    }).then(page => {
-      if (!Array.isArray(page.items)) throw new Error('Invalid template page');
+    retryOnTimeout(
+      () => runWithRequestTimeout(
+        signal => motionApi<TemplatePage>('/template-catalog?' + query, { signal }),
+        12_000,
+        controller.signal,
+      ),
+      { retries: 1, signal: controller.signal },
+    ).then(page => {
+      if (!validTemplatePage(page)) throw new Error('Invalid template page');
       if (controller.signal.aborted) return;
       if (offset === 0) firstPages?.set(cacheKey, page);
       setError(false);
@@ -93,7 +99,7 @@ function exploreCategories(purposes: string[]): (readonly [ExploreTemplateFilter
   return [
     ['all', 'All'], ['top-100-brands', 'TOP 100 brands'],
     ...purposes.map(purpose => [`purpose:${purpose}`, purpose] as const),
-    ['ai-technology', aiTechnologyIndustry], ['black-friday', 'Black Friday collection'],
+    ['ai-technology', aiTechnologyIndustry],
     ...Object.entries(formatCategories).map(([id, label]) => [id as keyof typeof formatCategories, label] as const),
   ];
 }

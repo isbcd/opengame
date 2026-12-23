@@ -3,10 +3,15 @@ import { Button } from 'open-design-ui/button';
 import type { SuperAgentActionCard } from '../../../shared/super-agent';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPlansAttribution, campaignPricingUrl, useBlackFridayActive } from '../motion/campaignAttribution';
+import { YEAR_END_CAMPAIGN, campaignPlansAttribution, campaignPricingUrl, useBlackFridayActive } from '../motion/campaignAttribution';
+import { yearEndFields } from '../motion/yearEndTracking';
 import { openPlansDialogWith, routeUpgradeClick } from '../motion/upgradeRouting';
-import { reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
-import { UPGRADE_PLANS_OPENED_EVENT, type UpgradePlansOpenedDetail } from '../motion/trackingContext';
+import { reportAgentGateClickV2, reportAgentGateViewV2, reportEntitlementGateClick, reportEntitlementGateView, reportUpgradeResumeOpen } from '../motion/pageTracking';
+import { trackV2ElementClicked } from '../motion/trackingV2';
+import { useV2RouteContext } from '../router/V2RouteContext';
+import { normalizeHookId } from '../../../tracking/v2/contract.ts';
+import { useGameBillingAvailable } from '../gameHostBoundary/availability';
+import { notifyUpgradePlansOpened, runUpgradeHandoff, useAccountLifetime } from '../gameHostBoundary/account';
 import { clearUpgradeIntent } from '../motion/upgradeIntent';
 import { useCloudWebMode } from '../motion/entitlementModalBus';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
@@ -14,20 +19,25 @@ import { useAccountHandoff, type AccountHandoffResume } from './useAccountHandof
 
 // Entries whose finished sign-in already opened the plans dialog by itself (survives remounts of the stream).
 const autoOpenedEntries = new Set<string>();
-/** Test-only: forget which sign-ins already opened the plans dialog. */
+/** Forget which sign-ins already opened the plans dialog when the account is released. */
 export function resetAccountHandoffAutoOpen() { autoOpenedEntries.clear(); }
 
-export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings, copy }: {
+export function AccountHandoffCard({ card, handoffKey, studioId, onResume, onOpenSettings, copy }: {
   card: SuperAgentActionCard;
   /** Already-translated wording for the first view, for a card shown outside the chat (e.g. drawing a game hero). */
   copy?: { title?: string; description?: string };
   /** Unique per chat + turn; gateway card ids repeat across turns and chats. */
   handoffKey?: string;
+  studioId?: 'game' | 'motion' | 'design' | 'super_agent';
   onResume?: AccountHandoffResume;
   onOpenSettings?: (card: SuperAgentActionCard, target: 'account' | 'api_key') => void;
 }) {
   const { locale, t } = useI18n();
+  const routeCtx = useV2RouteContext({ page: 'chat' });
+  const resolvedStudio = studioId ?? (routeCtx.studio !== 'none' ? routeCtx.studio : 'game');
+  const billingAvailable = useGameBillingAvailable();
   const cloud = useCloudWebMode();
+  useAccountLifetime(resetAccountHandoffAutoOpen);
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const descriptionId = useId();
   const {
@@ -39,24 +49,36 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   // Publish cards also carry publish_target, like the publish popover's own sign-in gate.
   const campaign = useBlackFridayActive();
   const campaignFields = {
-    ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } as const : {}),
+    // Touchpoint 12 covers the upgrade handoff card (offering Plus); sign-in cards keep only the campaign id.
+    ...(signIn ? (campaign ? { campaign_id: YEAR_END_CAMPAIGN } as const : {}) : yearEndFields('ye_12', { campaign, targetTier: 'plus' })),
     ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
   };
+  const v2HookId = normalizeHookId(hookId) ?? 'other_hook';
   const viewed = useRef(false);
   useEffect(() => {
-    if (viewed.current || !entryId) return;
+    if ((!signIn && !billingAvailable) || viewed.current || !entryId) return;
     viewed.current = true;
     // Once per card, with the entry_id its first click reuses.
     reportEntitlementGateView('creative_studio', hookId, {
-      studio_id: 'game', entry_id: entryId,
-      ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
-      ...(publish && card.targetKind ? { publish_target: card.targetKind } : {}),
+      studio_id: resolvedStudio, entry_id: entryId,
+      ...campaignFields,
     });
-  }, [entryId, hookId, campaign, publish, card.targetKind]);
-  const track = (element: 'start_sign_in' | 'open_pricing', id: string) =>
-    reportEntitlementGateClick('creative_studio', element, hookId, { studio_id: 'game', entry_id: id, ...campaignFields });
-  const pricingUrl = entryId ? campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, { studioId: 'game', modality: 'all' }) : undefined;
-  const upgradeLabel = campaign ? t('Upgrade · 50% OFF') : t('Upgrade to Plus');
+    if (resolvedStudio !== 'game') {
+      reportAgentGateViewV2(hookId, entryId, resolvedStudio);
+    } else {
+      reportAgentGateViewV2(hookId, entryId);
+    }
+  }, [entryId, hookId, campaign, publish, card.targetKind, resolvedStudio, signIn, billingAvailable]);
+  const track = (element: 'start_sign_in' | 'open_pricing', id: string) => {
+    if (resolvedStudio !== 'game') {
+      reportAgentGateClickV2(element, hookId, id, { studio: resolvedStudio });
+    } else {
+      reportAgentGateClickV2(element, hookId, id);
+    }
+    reportEntitlementGateClick('creative_studio', element, hookId, { studio_id: resolvedStudio, entry_id: id, ...campaignFields });
+  };
+  const pricingUrl = entryId ? campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, { studioId: resolvedStudio, modality: 'all' }) : undefined;
+  const upgradeLabel = campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Plus');
   // A pricing anchor (user gesture, so popup blockers allow it) instead of a button for upgrade CTAs.
   let plansAnchor: string | undefined;
   const reopenPlans = (event: MouseEvent<HTMLAnchorElement>) => {
@@ -67,16 +89,20 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     if (!stored) return;
     if (cloud) {
       event.currentTarget.href = campaignPricingUrl(locale, 'opengame_agent_upgrade', stored, {
-        studioId: 'game',
+        studioId: resolvedStudio,
         modality: 'all',
         persistAuthContext: true,
       });
       return;
     }
     routeUpgradeClick(event, 'opengame_agent_upgrade', stored, {
-      context: { studioId: 'game', modality: 'all' },
+      context: { studioId: resolvedStudio, modality: 'all' },
       signedIn: true,
-      report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: 'game', entry_id: stored, destination, ...campaignFields }),
+      report: destination => {
+        if (resolvedStudio !== 'game') reportAgentGateClickV2('open_pricing', hookId, stored, { studio: resolvedStudio });
+        else reportAgentGateClickV2('open_pricing', hookId, stored);
+        reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: resolvedStudio, entry_id: stored, destination, ...campaignFields });
+      },
     });
   };
   // The plans anchor shows only to a signed-in Free/Go account, so it opens the console plans dialog directly.
@@ -84,7 +110,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     if (!pricingUrl) return;
     if (cloud) {
       const clickPricingUrl = campaignPricingUrl(locale, 'opengame_agent_upgrade', entryId, {
-        studioId: 'game',
+        studioId: resolvedStudio,
         modality: 'all',
         persistAuthContext: true,
       });
@@ -93,12 +119,15 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
       openPlans(clickPricingUrl);
       return;
     }
-    routeUpgradeClick(event, 'opengame_agent_upgrade', entryId, {
-      context: { studioId: 'game', modality: 'all' },
+    runUpgradeHandoff(() => routeUpgradeClick(event, 'opengame_agent_upgrade', entryId, {
+      context: { studioId: resolvedStudio, modality: 'all' },
       signedIn: true,
-      report: destination => reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: 'game', entry_id: entryId, destination, ...campaignFields }),
-    });
-    openPlans(pricingUrl);
+      report: destination => {
+        if (resolvedStudio !== 'game') reportAgentGateClickV2('open_pricing', hookId, entryId, { studio: resolvedStudio });
+        else reportAgentGateClickV2('open_pricing', hookId, entryId);
+        reportEntitlementGateClick('creative_studio', 'open_pricing', hookId, { studio_id: resolvedStudio, entry_id: entryId, destination, ...campaignFields });
+      },
+    }), () => openPlans(pricingUrl));
   };
   // A sign-in this card just finished on Free or Go goes straight on to the plans dialog, the way an upgrade click
   // does (#347): the visitor asked for media, and Free/Go cannot generate it. Once per entry.
@@ -106,22 +135,17 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   useEffect(() => {
     const from = previousStatus.current;
     previousStatus.current = state.status;
-    if (state.status !== 'opening_plan' || from !== 'authorizing' || !entryId || !pricingUrl) return;
+    if (!billingAvailable || state.status !== 'opening_plan' || from !== 'authorizing' || !entryId || !pricingUrl) return;
     if (autoOpenedEntries.has(entryId)) return;
     autoOpenedEntries.add(entryId);
-    const attribution = campaignPlansAttribution('opengame_agent_upgrade', entryId, { studioId: 'game', modality: 'all' });
-    // Start the upgrade wait first: it lives in the shared handoff session, so a card remounted while the dialog is
-    // opening keeps waiting and still resumes after payment. "Continue in browser" reopens the dialog if it did not open.
+    const attribution = campaignPlansAttribution('opengame_agent_upgrade', entryId, { studioId: resolvedStudio, modality: 'all' });
     // This card owns the upgrade now: an older remembered upgrade must not open a second dialog for the same sign-in.
     clearUpgradeIntent();
-    openPlans(pricingUrl);
-    void openPlansDialogWith(attribution).then(() => {
+    runUpgradeHandoff(() => openPlansDialogWith(attribution), () => openPlans(pricingUrl), () => {
       reportUpgradeResumeOpen(attribution, 'agent_card_sign_in');
-      window.dispatchEvent(new CustomEvent<UpgradePlansOpenedDetail>(UPGRADE_PLANS_OPENED_EVENT, {
-        detail: { hookId: attribution.hookId, entryId: attribution.entryId, studioId: attribution.studioId },
-      }));
-    }, () => { /* the card's Continue in browser link opens it */ });
-  }, [state.status, entryId, pricingUrl, openPlans]);
+      notifyUpgradePlansOpened({ hookId: attribution.hookId, entryId: attribution.entryId, studioId: attribution.studioId });
+    });
+  }, [state.status, entryId, pricingUrl, openPlans, billingAvailable, resolvedStudio]);
   let title = t(publish ? 'Sign in to publish online' : signIn ? 'Sign in with OpenDesign' : 'Upgrade to OpenDesign Plus');
   let description = t(publish
     ? "Sign in with OpenDesign to get a shareable web link. I'll publish again automatically once you're signed in."
@@ -206,6 +230,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
     && state.status !== 'resuming'
     && !(state.status === 'idle' && alreadySignedIn);
 
+  if (!billingAvailable && (isPaidCard || !signIn)) return null;
   const statusTag = state.status === 'done' || state.status === 'resuming'
     ? ''
     : state.status === 'idle' && alreadySignedIn
@@ -219,7 +244,7 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
             : signIn && !isPaidCard
               ? ''
               : campaign
-                ? t('50% OFF')
+                ? t('60% OFF')
                 : card.kind === 'upgrade_go'
                   ? 'Go → Plus'
                   : 'Free → Plus';
@@ -236,17 +261,41 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
   const actionsContent = hasActions ? (
     <div className="om-sa-action-card-actions">
       {secondary === 'cancel' && (
-        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => void cancel()}>
+        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => {
+          trackV2ElementClicked(
+            { page: 'chat', area: 'chat_action_card', element: 'dismiss', hook_id: v2HookId, entry_id: entryId },
+            { studio: resolvedStudio },
+          );
+          void cancel();
+        }}>
           {t('Cancel')}
         </Button>
       )}
       {secondary === 'settings' && onOpenSettings && (
-        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => onOpenSettings(card, state.status === 'failed' ? 'account' : 'api_key')}>
+        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => {
+          trackV2ElementClicked(
+            {
+              page: 'chat',
+              area: 'chat_action_card',
+              element: state.status === 'failed' ? 'open_account' : 'connect_provider',
+              hook_id: v2HookId,
+              entry_id: entryId,
+            },
+            { studio: resolvedStudio },
+          );
+          onOpenSettings(card, state.status === 'failed' ? 'account' : 'api_key');
+        }}>
           {t(state.status === 'failed' ? 'Open account settings' : 'Use my own API key')}
         </Button>
       )}
       {secondary === 'refresh' && (
-        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => void refresh()}>
+        <Button variant="plain" type="button" className="om-sa-action-card-ghost om-sa-action-card-btn" onClick={() => {
+          trackV2ElementClicked(
+            { page: 'chat', area: 'chat_action_card', element: 'refresh_billing', hook_id: v2HookId, entry_id: entryId },
+            { studio: resolvedStudio },
+          );
+          void refresh();
+        }}>
           {t(state.status === 'failed' ? 'Check again' : "I've upgraded")}
         </Button>
       )}
@@ -300,15 +349,13 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.85" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M13.2 2.8 5.6 12.2a.9.9 0 0 0 .7 1.45H11v7.55l7.4-9.4a.9.9 0 0 0-.7-1.45H13.2V2.8Z" />
-              </svg>
+              <RemixIcon name="flashlight-line" size={15} />
             </span>
             <strong>{title}</strong>
           </div>
-          {statusTag && <span className="om-sa-action-card-tag">{statusTag}</span>}
+          {statusTag && <span className="om-sa-action-card-tag" data-tone={campaign && statusTag === t('60% OFF') ? 'yearend' : undefined}>{statusTag}</span>}
         </div>
-        {(description || kvRows.length > 0) && (
+        {(description || kvRows.length > 0 || (campaign && state.status !== 'awaiting_upgrade' && state.status !== 'failed')) && (
           <div className="om-sa-action-card-body om-sa-action-card-copy" aria-live="polite">
             {description && <p id={descriptionId}>{description}</p>}
             {kvRows.length > 0 && (
@@ -319,6 +366,15 @@ export function AccountHandoffCard({ card, handoffKey, onResume, onOpenSettings,
                     <strong>{row.value}</strong>
                   </div>
                 ))}
+              </div>
+            )}
+            {campaign && state.status !== 'awaiting_upgrade' && state.status !== 'failed' && (
+              <div className="om-sa-action-card-promo">
+                <span className="om-sa-action-card-promo-copy">
+                  <RemixIcon name="flashlight-fill" size={12} />
+                  <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
+                </span>
+                <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
               </div>
             )}
           </div>

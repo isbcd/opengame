@@ -17,19 +17,18 @@
  * The OpenGame api pod also needs the `od.powerformer.net/amr-client: "true"` label to pass Shelf's network policy.
  */
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { fileURLToPath } from 'node:url';
 import type { ShelfClient } from '@powerformer-internal/shelf-sdk';
+import { loadShelfSdkModule } from '../internal-sdk.ts';
 import { runtimeEnv } from '../../../shared/runtime-env.ts';
 import { gameServiceFetch } from './request-context.ts';
 
 export type { ShelfClient };
 
-// Source-only template checks also import this module before npm dependencies are installed.
-// Resolve the SDK's ESM import entry only when a caller actually needs Shelf.
-const require = createRequire(import.meta.url);
+// Source-only template checks and public source installations import this module without the optional SDK.
+// Resolve the SDK's ESM import entry only when a caller actually needs Shelf; a missing SDK throws
+// InternalSdkMissingError with installation guidance.
 export function loadShelfSdk(): typeof import('@powerformer-internal/shelf-sdk') {
-  return require(fileURLToPath(import.meta.resolve('@powerformer-internal/shelf-sdk')));
+  return loadShelfSdkModule();
 }
 
 /** The game page every Shelf project must contain at its root; play starts here. */
@@ -61,16 +60,37 @@ export function shelfAuthorization(env: NodeJS.ProcessEnv): () => Promise<string
   };
 }
 
+const DEFAULT_SHELF_CLIENT_TIMEOUT_MS = 180_000;
+
+/** Timeout for Shelf HTTP/upload requests (overrides SDK default 30s for large library/game writes). */
+function shelfTimeoutMs(env?: NodeJS.ProcessEnv): number {
+  const configured = (env ? runtimeEnv.with(env) : runtimeEnv).number('shelfClientTimeoutMs');
+  return configured !== undefined && Number.isFinite(configured) && configured > 0
+    ? Math.floor(configured)
+    : DEFAULT_SHELF_CLIENT_TIMEOUT_MS;
+}
+
 /** Creates a client from the environment, or returns null when no Shelf address is configured. */
 export function createGameShelfClient(env: NodeJS.ProcessEnv = process.env): ShelfClient | null {
   const baseUrl = shelfAddress(env);
+  const timeoutMs = shelfTimeoutMs(env);
   if (env.SHELF_BASE_URL?.trim() && baseUrl) {
-    return loadShelfSdk().createShelfClient({ baseUrl, fetch: gameServiceFetch, getAuthorization: shelfAuthorization(env) });
+    return loadShelfSdk().createShelfClient({
+      baseUrl,
+      timeoutMs,
+      fetch: gameServiceFetch,
+      getAuthorization: shelfAuthorization(env),
+    });
   }
   const token = runtimeEnv.with(env).get('shelfServiceToken');
   if (!baseUrl && !token) return null;
   if (!baseUrl || !token) throw new Error('Shelf requires both a service URL and a service token');
-  return loadShelfSdk().createShelfClient({ baseUrl, fetch: gameServiceFetch, getAuthorization: () => `Bearer ${token}` });
+  return loadShelfSdk().createShelfClient({
+    baseUrl,
+    timeoutMs,
+    fetch: gameServiceFetch,
+    getAuthorization: () => `Bearer ${token}`,
+  });
 }
 
 let shared: ShelfClient | null | undefined;
@@ -95,6 +115,35 @@ export type ShelfFileEntry = { path: string; size: number; etag: string };
 
 export function verifyShelfRevision(expected: string | undefined, actual: string): void {
   if (expected && expected !== actual) throw new (loadShelfSdk().ShelfError)('unavailable', 'Shelf did not return the requested revision.');
+}
+
+/** A file recorded at a revision, with the etag it had there when known. */
+export type RecordedShelfFile = { projectId: string; path: string; revision?: string; etag?: string };
+
+/**
+ * Reads a file at the revision it was recorded at (OPEND-6655). Shelf prunes old revisions of a busy project, so when
+ * that revision is gone and the file at the latest revision still has the recorded etag (the same bytes), the latest
+ * revision is read instead. Without a recorded etag, or when the file changed since, the not-found error stands.
+ * The result names the revision actually read, so further range reads of the same file can stay on it.
+ */
+export async function readRecordedShelfFile(
+  client: Pick<ShelfClient, 'read'>,
+  file: RecordedShelfFile,
+  range?: string,
+): Promise<Awaited<ReturnType<ShelfClient['read']>>> {
+  const { projectId, path, revision, etag } = file;
+  try {
+    return await client.read({ projectId, path, ...(revision ? { revision } : {}), ...(range ? { range } : {}) });
+  } catch (error) {
+    const { ShelfError } = loadShelfSdk();
+    if (!revision || !etag || !(error instanceof ShelfError) || error.code !== 'not_found') throw error;
+    const latest = await client.read({ projectId, path, ...(range ? { range } : {}) }).catch((fallback: unknown) => {
+      // A file deleted since keeps the original not-found; any other failure (Shelf unavailable) is reported as it is.
+      throw fallback instanceof ShelfError && fallback.code === 'not_found' ? error : fallback;
+    });
+    if (latest.status === 'ok' && latest.etag === etag) return latest;
+    throw error;
+  }
 }
 
 /** Every file of a project, across list pages, sorted by path. */

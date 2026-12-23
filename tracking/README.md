@@ -184,23 +184,33 @@ A dedicated upgrade source needs AMR to register it first. The page address
 retains `billing=plan` and contains no account, installation or credential data.
 AMR must accept the OpenMotion origin and entry source in its attribution
 validation before these parameters can reach its subscription/payment events.
-OpenGame builds preserve these AMR-registered values, prefix payment-link `od_entry_id` with `opengame-`, and use
-`utm_source=opengame` wherever UTM fields are set; removing the prefix matches the plugin event's raw UUID `entry_id`.
+OpenGame builds preserve these AMR-registered values and prefix payment-link `od_entry_id` with `opengame-`;
+removing the prefix matches the plugin event's raw UUID `entry_id`.
+
+Hosted Studio upgrade and subscription links additionally preserve explicit landing
+`od_campaign_id`, the five standard `utm_*` fields, and a valid `tracking_context`
+from tab-scoped session storage. The incoming campaign wins over the active
+campaign default. The upgrade handoff forwards those fields on its allowlisted
+target path; both Studio API prefixes use the same stored `X-Tracking-Context`
+for same-origin API fetches, excluding asset routes that can redirect to signed
+storage or an external play origin. New UTM touches replace the preceding UTM
+set. This navigation attribution is separate from the
+visit-scoped v2 analytics cookies and contains no arbitrary landing query fields.
 
 The Black Friday banner above the application header and the header **Pricing** entry link to the
 website Pricing page (`open-design.ai/[zh/]pricing/`) with `od_origin=openmotion`,
 `od_entry_source=openmotion_manage_subscription` (the OpenMotion source AMR already accepts; an unregistered
 source would drop the whole attribution), a fresh `od_entry_id` / UTC `od_entry_at` per
-click, and `utm_source=opengame`, `utm_medium=banner|header`, `utm_campaign=black_friday_2026`. The
+click, and the incoming marketing fields (with `od_campaign_id=black_friday_2026` as the active-campaign fallback). The
 Pricing page keeps an inbound `od_entry_id` / `od_entry_source` as the first touch through checkout.
 OpenMotion reports `surface_view` (`area=campaign_banner`, `element=banner`) once per page load while the
 banner is shown, and `ui_click` for `claim_offer` and `close_banner` (`area=campaign_banner`) and
 `open_pricing` (`area=header`), each with `campaign_id=black_friday_2026`. The two link clicks also send
 `entry_id`, equal to that click's `od_entry_id` after removing any `opengame-` prefix, so a click joins the Pricing
-visit and payment. OpenGame builds use `utm_source=opengame`. `utm_medium` and the click's `element` tell the banner
+visit and payment. The click's `element` and `od_entry_source` tell the banner
 and the header entry apart; dedicated entry sources need AMR to register them first.
 The campaign shows from 2026-11-21 18:00 until 2026-12-13 00:00 Beijing time (through 2026-12-12 23:59:59 +08:00). Outside that window the banner is hidden,
-the Pricing entry has no badge, links omit `utm_campaign` and clicks omit `campaign_id`. A dismissed banner stays
+the Pricing entry has no badge, links omit the campaign fallback (but keep explicit landing attribution), and clicks omit `campaign_id`. A dismissed banner stays
 hidden for the rest of the visitor's local day and returns the next day.
 
 One random `installation_id` UUID is persisted atomically in `tracking/identity.json`
@@ -584,6 +594,26 @@ backend/data directory. Deterministic coverage lives in
   clicks in areas `hub_header`, `hub_hero`, `hub_videos`, `hub_video_detail` and
   `hub_availability` carry `hub_id`, `hub_video_id` (catalogue id), `signed_in` and, for scene filters, a
   `filter_value` slug. Video titles, creators, post links and search text are never fields.
+- Seedance 2.6 in Video Community (cloud v2). Use the existing events below within a visit.
+  Views require at least 50% visibility for one continuous second in a foreground tab.
+  - Explore card: `element_viewed` with `area=home_model_rail`, `element=seedance_2_6`.
+    The corresponding `element_clicked` uses `element=open`, `option_value=seedance_2_6`.
+    Both include the 1-based rail position.
+  - Community: `element_viewed` with `area=hub_header`, `element=seedance_2_6` counts arrivals
+    from any route. Header clicks with `option_value=seedance_2_6` distinguish a manual switch
+    (`community_tab`) from opening the campaign site (`open_detail`). A preselected tab emits no switch.
+  - Use the existing gallery events with `template_id` from the Seedance 2.6 catalog for card views,
+    details, copies and `start_use`. On `start_use`, `option_value` is `card`, `detail` or
+    `campaign_link` (a recognized remix link applied in Studio). A plain link without a remix ID
+    does not prove campaign origin. Legacy clients use `remix_source` for clicks and submit results.
+  - Validated video submissions use `element_clicked` with `area=media_generator`, `element=generate`
+    and `option_value=seedance_2_6_<origin>`. The origin is the remix source above, `template`
+    for an older draft, or `direct` for a 2.6 model without a 2.6 template. An edited template adds
+    `_edited`. One action can start multiple requests. Count distinct `entry_id` for actions
+    (or filter to `position=1`) and distinct `trace_id` for requests. Automatic resubmits add no clicks.
+    Join the server's `generation_finished` by `trace_id` for `success`, `failure` or `cancelled`.
+    Use its actual `model_id` if the user switched models after applying a template. Requests without a
+    terminal event have unknown outcomes. Never include prompt text, input URLs or error messages.
 - The template gallery shared with the website (`web/template-gallery.ts`, shown in the
   connection dialog):
   copy click and the actual copy result, preview open, use, category change and

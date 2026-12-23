@@ -1,18 +1,23 @@
+import { usePublishMarket } from './usePublishMarket';
 import { getCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { getGameFetch } from '../../gameHostBoundary/api';
+import { useCloudFeatureEnabled } from '../../utils/cloudFeatures';
 import { downloadPackage } from './gamePackage';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { useAccountSummary } from '../../motion/AccountSettings';
-import { BLACK_FRIDAY_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../../motion/campaignAttribution';
+import { YEAR_END_CAMPAIGN, campaignPricingUrl, newCampaignEntryId, useBlackFridayActive } from '../../motion/campaignAttribution';
 import { routeUpgradeClick } from '../../motion/upgradeRouting';
 import { readAccountPlan, useCheckoutReturnRefresh } from '../../motion/entitlementAttribution';
 import { reportEntitlementGateClick, reportEntitlementGateView } from '../../motion/pageTracking';
+import { trackV2ElementClicked, trackV2ElementViewed } from '../../motion/trackingV2';
+import { normalizeHookId, sanitizeV2EntityId } from '../../../../tracking/v2/contract.ts';
 import { gamePublishActions, useGamePublishSession, type GamePublishSession } from './gamePublishStore';
 import { GAME_PUBLISH_PLATFORMS, sessionPublishPlatform, type GamePublishPlatformId } from './platforms';
 import { PLAYABLE_NETWORKS, type PlayableNetworkId } from './playableNetworks';
-import { chinaPublishPlatformIds, resolvePublishMarket, visiblePublishPlatformIds } from './publishAudience';
+import { chinaPublishPlatformIds, visiblePublishPlatformIds } from './publishAudience';
 import { ChoiceTiles } from '../../components/ui/ChoiceTiles';
 import { PlatformIcon } from '../../../../packages/design-system/react/PlatformIcon';
 import { CompactLink, OpenDesignProgress, WechatProgress } from './WechatProgress';
@@ -20,9 +25,15 @@ import { PlatformStepFlow } from './PlatformStepControls';
 import { useOpenDesignPublishSignIn } from './useOpenDesignPublishSignIn';
 import { reportGamePublishClick } from './gamePublishTracking';
 import { GameShareStatsCard } from '../../components/GameShareStatsCard';
+import { FirstExportUpsellBar } from '../../motion/monetization/FirstExportUpsellBar';
 import { webPublishClient } from '../../components/webPublishClient';
 import type { WebPublishStatusResponse } from '../../../../shared/web-publish';
 import type { GameComplianceAuditSummary } from '../../../../shared/game-contract';
+import {
+  complianceReasonLabelKeys,
+  complianceSummaryMessageKey,
+  isChinaStoreComplianceReason,
+} from '../../../../shared/game-audit-summary';
 import './gamePublish.css';
 
 type Notify = (message: string, tone?: 'info' | 'error') => void;
@@ -50,18 +61,21 @@ export function GamePublishPanel({
   onNotify?: Notify;
 }) {
   const { t, locale, localeExplicit } = useI18n();
+  const market = usePublishMarket(locale, localeExplicit);
   const { account, error: accountError } = useAccountSummary();
+  const sharePlayStatsEnabled = useCloudFeatureEnabled('sharePlayStats');
   const session = useGamePublishSession(artifactId);
   const [localShareStatus, setLocalShareStatus] = useState<WebPublishStatusResponse | null>(null);
   const [coverFailed, setCoverFailed] = useState(false);
   const [showChinaPlatforms, setShowChinaPlatforms] = useState(false);
+  const initialShareFetchKeyRef = useRef<string | null>(null);
 
   const effectiveShareStatus = shareStatus !== undefined ? shareStatus : localShareStatus;
   const cardNeedsSignIn = effectiveShareStatus
     ? !effectiveShareStatus.accountSignedIn
     : Boolean(account && account.state !== 'signed-in');
   const { startSignIn: startCardSignIn } = useOpenDesignPublishSignIn(
-    artifactId, onNotify, 'game_publish_panel_signin', Boolean(session?.link && !onOpenShare && cardNeedsSignIn &&
+    artifactId, onNotify, 'game_publish_panel_signin', Boolean(sharePlayStatsEnabled && session?.link && !onOpenShare && cardNeedsSignIn &&
       (effectiveShareStatus?.active?.status !== 'published' || !effectiveShareStatus.active.url)),
   );
   const onShareStatusChangeRef = useRef(onShareStatusChange);
@@ -76,7 +90,12 @@ export function GamePublishPanel({
 
   useEffect(() => {
     setLocalShareStatus(null);
+    initialShareFetchKeyRef.current = null;
   }, [session?.gameId]);
+
+  useEffect(() => {
+    if (!session?.open) initialShareFetchKeyRef.current = null;
+  }, [session?.open]);
 
   useEffect(() => {
     if (!session?.link || !session.linkUrl || effectiveShareStatus?.active?.status === 'published') return;
@@ -94,6 +113,29 @@ export function GamePublishPanel({
     }).catch(() => {});
     return () => { cancelled = true; };
   }, [effectiveShareStatus?.active?.status, session?.gameId, session?.gameTitle, session?.link, session?.linkUrl, session?.revision]);
+
+  // When GameShareStatsCard is hidden (e.g. Cloud mode), hydrate cached share status once
+  // on panel open so OpenDesignChoice still reflects already-published or stopped links.
+  const hasShareStatus = effectiveShareStatus !== null;
+  useEffect(() => {
+    if (sharePlayStatsEnabled || !session?.open || !session?.link || session.linkUrl || hasShareStatus) return;
+    if (typeof webPublishClient.getStatus !== 'function') return;
+    const fetchKey = `${session.gameId}:${session.revision ?? ''}`;
+    if (initialShareFetchKeyRef.current === fetchKey) return;
+    initialShareFetchKeyRef.current = fetchKey;
+    let cancelled = false;
+    void webPublishClient.getStatus('game', session.gameId, {
+      title: session.gameTitle,
+      ...(session.revision ? { revision: session.revision } : {}),
+      refresh: false,
+    }).then(next => {
+      if (!cancelled) {
+        if (onShareStatusChangeRef.current) onShareStatusChangeRef.current(next);
+        else setLocalShareStatus(next);
+      }
+    }).catch(() => {});
+    return () => { cancelled = true; };
+  }, [hasShareStatus, session?.gameId, session?.gameTitle, session?.link, session?.linkUrl, session?.open, session?.revision, sharePlayStatsEnabled]);
 
   useEffect(() => {
     setCoverFailed(false);
@@ -152,7 +194,6 @@ export function GamePublishPanel({
     </section>
   );
 
-  const market = resolvePublishMarket(locale, { localeExplicit });
   const visibleIds = new Set(visiblePublishPlatformIds(market));
   const enabled = GAME_PUBLISH_PLATFORMS.filter(item => visibleIds.has(item.id));
   const chinaIds = market === 'global' ? new Set(chinaPublishPlatformIds()) : null;
@@ -240,7 +281,7 @@ export function GamePublishPanel({
           </div>
         </div>
         <GameComplianceBanner artifactId={session.artifactId} gameId={session.gameId} onNotify={onNotify} revision={session.revision} />
-        {session.link && (
+        {sharePlayStatsEnabled && session.link && (
           <GameShareStatsCard
             gameId={session.gameId}
             gameTitle={session.gameTitle}
@@ -305,84 +346,12 @@ export function GamePublishPanel({
   );
 }
 
-const TEMPLATE_RESIDUE_REASONS = new Set([
-  'built-in-template-uncached',
-  'cocos-runtime-dir',
-  'cocos-uuid-asset-bundles',
-  'cocos-src-scaffolding',
-  'cocos-application-bootstrap',
-  'cocos-settings-signature',
-  'sharded-binary-chunks',
-  'compiled-third-party-wasm',
-  'unity-webgl-build',
-  'other-compiled-engine',
-  'minified-non-vendor-bundle',
-  'html-engine-container',
-  'sha256-exact-duplicate',
-  'ast-structural-clone',
-  'image-perceptual-clone',
-]);
-
-const FONT_RISK_REASONS = new Set([
-  'external-web-font',
-  'unlicensed-font-binary',
-  'sharded-unlicensed-font',
-  'missing-font-license-notice',
-]);
-
-const EXTERNAL_CDN_REASONS = new Set([
-  'unauthorized-external-cdn-or-sdk',
-  'external-runtime-url',
-  'third-party-sdk-bundle',
-]);
-
-const IP_RISK_REASONS = new Set([
-  'protected-ip-in-path',
-  'protected-ip-in-content',
-]);
-
-const CHINA_STORE_REASONS = new Set([
-  'missing-health-game-notice',
-  'missing-cadpa-age-rating',
-  'insufficient-simplified-chinese-ui',
-  'forbidden-real-currency-symbol',
-  'forbidden-inducement-copy',
-  'wechat-package-exceeds-4mb',
-  'wechat-invalid-game-json',
-  'wechat-missing-capsule-safe-area',
-  'wechat-missing-hide-show-lifecycle',
-  'wechat-missing-audio-interruption',
-  'wechat-missing-splash-compliance',
-]);
-
-function complianceSummaryMessageKey(audit: GameComplianceAuditSummary): string {
-  const reasons = Array.isArray(audit.reasons) ? audit.reasons : [];
-  if (audit.status === 'template-risk') {
-    if (reasons.some(r => TEMPLATE_RESIDUE_REASONS.has(r))) {
-      return 'Template assets detected — high store rejection risk';
-    }
-    if (reasons.some(r => FONT_RISK_REASONS.has(r))) {
-      return 'Unlicensed or external web fonts detected';
-    }
-    if (reasons.some(r => EXTERNAL_CDN_REASONS.has(r))) {
-      return 'External CDN or third-party SDK detected';
-    }
-    if (reasons.some(r => IP_RISK_REASONS.has(r))) {
-      return 'Protected IP or brand term detected';
-    }
-    return 'Template assets detected — high store rejection risk';
-  }
-  if (reasons.some(r => CHINA_STORE_REASONS.has(r))) {
-    return 'Missing China store notice & age rating';
-  }
-  return 'Store technical readiness issues found';
-}
-
 /**
  * Publish-time copyright & compliance check strip:
- * 1) Runs general copyright/template/font checks on the platform list, and adds China store compliance
+ * 1) Runs general copyright/template/font/technical checks on the platform list, and adds China store compliance
  *    only when targeting China store channels (`chinaStore=true`);
- * 2) Maps alert copy directly from backend `audit.reasons`, surfaces errors cleanly, and supports refresh/retry;
+ * 2) Surfaces exact failing issue chips from backend `audit.reasons`, clearly distinguishes overview vs China-store scope,
+ *    and supports refresh/retry;
  * 3) Stays 100% non-blocking so all platform tiles and publish steps remain usable in parallel.
  */
 function GameComplianceBanner({
@@ -421,7 +390,8 @@ function GameComplianceBanner({
       window.clearTimeout(sentResetRef.current);
       sentResetRef.current = null;
     }
-    if (!gameId || typeof fetch !== 'function') {
+    const fetchImpl = getGameFetch();
+    if (!gameId || !fetchImpl) {
       setPhase('idle');
       return;
     }
@@ -435,7 +405,7 @@ function GameComplianceBanner({
     const query = params.toString();
     const url = `/motion-api/games/${encodeURIComponent(gameId)}/compliance-audit${query ? `?${query}` : ''}`;
 
-    void fetch(url, { signal: controller.signal })
+    void fetchImpl(url, { signal: controller.signal })
       .then(async res => {
         if (!res.ok) return null;
         try {
@@ -475,7 +445,7 @@ function GameComplianceBanner({
       >
         <RemixIcon name="loader-4-line" size={15} className="om-gp-compliance-spin" />
         <div className="om-gp-compliance-copy">
-          <strong>{t('Checking copyright and store compliance…')}</strong>
+          <strong>{t(chinaStore ? 'Checking copyright and China store compliance…' : 'Checking base copyright & technical readiness…')}</strong>
         </div>
       </div>
     );
@@ -515,7 +485,16 @@ function GameComplianceBanner({
         data-testid="game-publish-compliance-banner"
       >
         <RemixIcon name="shield-check-line" size={15} className="om-gp-compliance-icon" />
-        <span className="om-gp-compliance-clean-text">{t('Passed copyright & store compliance check')}</span>
+        <div className="om-gp-compliance-clean-copy">
+          <span className="om-gp-compliance-clean-text">
+            {t(chinaStore ? 'Passed copyright & China store compliance check' : 'Base copyright & technical check passed')}
+          </span>
+          {!chinaStore && (
+            <span className="om-gp-compliance-clean-sub">
+              {t('China channels also check splash notice & age rating')}
+            </span>
+          )}
+        </div>
         <Button
           variant="plain"
           type="button"
@@ -531,7 +510,20 @@ function GameComplianceBanner({
   }
 
   const isTemplateRisk = audit.status === 'template-risk';
+  const reasons = Array.isArray(audit.reasons) ? audit.reasons : [];
+  const hasChinaReason = reasons.some(isChinaStoreComplianceReason);
+  const reasonLabelKeys = complianceReasonLabelKeys(reasons, 4);
   const messageKey = complianceSummaryMessageKey(audit);
+  const badgeKey = isTemplateRisk
+    ? 'Copyright Risk Alert'
+    : chinaStore && hasChinaReason
+      ? 'China Store Compliance'
+      : 'Store Compliance Warning';
+  const actionLabelKey = isTemplateRisk
+    ? 'Upgrade to original version'
+    : hasChinaReason
+      ? 'Auto-fix compliance items'
+      : 'Auto-fix technical issues';
   return (
     <div
       className="om-gp-compliance om-gp-compliance-alarm"
@@ -544,7 +536,7 @@ function GameComplianceBanner({
           <span className="om-gp-compliance-badge">
             <span className="om-gp-compliance-beacon" aria-hidden="true" />
             <RemixIcon name="alert-fill" size={12} />
-            <span>{isTemplateRisk ? t('Copyright Risk Alert') : t('Store Compliance Warning')}</span>
+            <span>{t(badgeKey)}</span>
           </span>
           <strong className="om-gp-compliance-msg">{t(messageKey)}</strong>
         </div>
@@ -559,6 +551,13 @@ function GameComplianceBanner({
           <RemixIcon name="refresh-line" size={13} />
         </Button>
       </div>
+      {reasonLabelKeys.length > 0 && (
+        <ul className="om-gp-compliance-reasons" data-testid="game-publish-compliance-reasons">
+          {reasonLabelKeys.map(key => (
+            <li key={key} className="om-gp-compliance-reason-chip">{t(key)}</li>
+          ))}
+        </ul>
+      )}
       <Button
         variant="plain"
         type="button"
@@ -569,7 +568,11 @@ function GameComplianceBanner({
           setSent(true);
           try {
             await gamePublishActions.requestComplianceUpgrade(artifactId,
-              isTemplateRisk ? 'template-risk' : 'needs-compliance', { chinaStore, reasons: audit.reasons });
+              isTemplateRisk ? 'template-risk' : 'needs-compliance', {
+                chinaStore,
+                reasons,
+                ...(audit.revision ?? revision ? { revision: audit.revision ?? revision } : {}),
+              });
             if (sentResetRef.current !== null) window.clearTimeout(sentResetRef.current);
             sentResetRef.current = window.setTimeout(() => { sentResetRef.current = null; setSent(false); }, 4000);
           } catch (error) {
@@ -586,7 +589,7 @@ function GameComplianceBanner({
         ) : (
           <>
             <RemixIcon name={isTemplateRisk ? 'alert-fill' : 'sparkling-line'} size={14} />
-            <span>{isTemplateRisk ? t('Upgrade to original version') : t('Auto-fix compliance items')}</span>
+            <span>{t(actionLabelKey)}</span>
           </>
         )}
       </Button>
@@ -634,18 +637,40 @@ function OpenDesignChoice({
   useEffect(() => {
     if (isFreePlan && reportedGateRef.current !== 'unlisted') {
       reportedGateRef.current = 'unlisted';
+      trackV2ElementViewed(
+        {
+          page: 'studio',
+          area: 'game_publish',
+          element: 'upgrade',
+          hook_id: normalizeHookId('game_publish_unlisted_upgrade'),
+          entry_id: upgradeEntryId,
+          work_id: sanitizeV2EntityId(session.artifactId),
+        },
+        { studio: 'game', workType: 'game' },
+      );
       reportEntitlementGateView('creative_studio', 'game_publish_unlisted_upgrade', {
         studio_id: 'game',
         publish_target: 'game',
         entry_id: upgradeEntryId,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
       });
     }
-  }, [isFreePlan, upgradeEntryId, campaign]);
+  }, [isFreePlan, upgradeEntryId, campaign, session.artifactId]);
 
   function handleUpgradeClick(event: MouseEvent<HTMLAnchorElement>) {
     const clickedId = upgradeEntryId;
     markCheckoutReturn(clickedId);
+    trackV2ElementClicked(
+      {
+        page: 'studio',
+        area: 'game_publish',
+        element: 'upgrade',
+        hook_id: normalizeHookId('game_publish_unlisted_upgrade'),
+        entry_id: clickedId,
+        work_id: sanitizeV2EntityId(session.artifactId),
+      },
+      { studio: 'game', workType: 'game' },
+    );
     // The upgrade link shows only to a signed-in Free account: open the console plans dialog directly.
     routeUpgradeClick(event, 'opengame_publish_unlisted', clickedId, {
       context: { studioId: 'game', modality: 'all' },
@@ -655,7 +680,7 @@ function OpenDesignChoice({
         publish_target: 'game',
         entry_id: clickedId,
         destination,
-        ...(campaign ? { campaign_id: BLACK_FRIDAY_CAMPAIGN } : {}),
+        ...(campaign ? { campaign_id: YEAR_END_CAMPAIGN } : {}),
       }),
     });
     window.setTimeout(() => setUpgradeEntryId(newCampaignEntryId()), 0);
@@ -666,11 +691,14 @@ function OpenDesignChoice({
   return (
     <div className="om-gp-od-block">
       {liveUrl ? (
-        <div className="om-gp-od-line" data-done>
-          <RemixIcon name="checkbox-circle-fill" size={14} />
-          <span className="om-gp-od-line-text">{t('Live on OpenDesign')}</span>
-          <CompactLink url={liveUrl} accountState={shareStatus?.accountState ?? account?.state} onNotify={onNotify} />
-        </div>
+        <>
+          <div className="om-gp-od-line" data-done>
+            <RemixIcon name="checkbox-circle-fill" size={14} />
+            <span className="om-gp-od-line-text">{t('Live on OpenDesign')}</span>
+            <CompactLink url={liveUrl} accountState={shareStatus?.accountState ?? account?.state} onNotify={onNotify} />
+          </div>
+          <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+        </>
       ) : (
         <div className="om-gp-od-line" data-failed={session.linkError ? true : undefined}>
           <label className="om-gp-od-line-text">
@@ -744,7 +772,7 @@ function OpenDesignChoice({
             onAuxClick={event => { if (event.button === 1) handleUpgradeClick(event); }}
           >
             <RemixIcon name="sparkling-line" size={13} />
-            <span>{campaign ? t('Upgrade · 50% OFF') : t('Upgrade to Go+')}</span>
+            <span>{campaign ? t('Upgrade · 60% OFF') : t('Upgrade to Go+')}</span>
             <RemixIcon name="external-link-line" size={12} />
           </a>
         </div>

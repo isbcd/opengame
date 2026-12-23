@@ -1,13 +1,15 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useRef, useState } from 'react';
-import { assetMediaUrl } from '../../../shared/asset-library';
+import { assetThumbnailUrl } from '../../../shared/asset-library';
 import { resumableJob, type GenerationJob, type Model } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { Tooltip } from '../components/ui/Tooltip';
 import { WorkingIndicator } from './AssetCreationVisuals';
+import { FailureCardGateButton } from './monetization/FailureCardGateButton';
+import type { Fields } from './reporting';
 import { formatElapsed, formatJobParameterSpecs, formatJobTime, modelDisplayLabel } from './generationLabels';
-import { formatGenerationJobError, jobBillingAction } from './jobErrors';
+import { formatGenerationJobError } from './jobErrors';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 
 function useElapsedMs(startedAt: number, active: boolean): number {
@@ -35,10 +37,13 @@ export function AssetGenerationPlaceholder({
   active = true,
   showTaskInfo = false,
   models,
+  pageName = 'creative_studio',
+  studioId,
   onCancel,
   onView,
   onRetrySave,
   onResume,
+  onRetryJob,
   onReusePrompt,
   onDismiss,
   onOpenBilling,
@@ -48,10 +53,13 @@ export function AssetGenerationPlaceholder({
   active?: boolean;
   showTaskInfo?: boolean;
   models?: readonly Model[];
+  pageName?: NonNullable<Fields<'surface_view'>['page_name']>;
+  studioId?: string;
   onCancel: (job: GenerationJob) => void;
   onView: (job: GenerationJob) => void;
   onRetrySave?: (job: GenerationJob) => Promise<void>;
   onResume?: (job: GenerationJob) => Promise<void>;
+  onRetryJob?: (job: GenerationJob) => void | Promise<unknown>;
   onReusePrompt?: (prompt: string) => void;
   onDismiss?: (jobId: string) => void;
   onOpenBilling?: () => void;
@@ -59,10 +67,10 @@ export function AssetGenerationPlaceholder({
   const { t } = useI18n();
   const chrome = useOptionalWorkspaceChrome();
   const openBilling = onOpenBilling ?? chrome?.openSubscriptionSettings ?? chrome?.openAccountSettings;
-  const billingAction = jobBillingAction(job);
   const working = job.state === 'queued' || job.state === 'running';
   const done = job.state === 'completed';
   const saving = job.phase === 'downloading' || job.phase === 'saving';
+  const queuedConcurrency = job.state === 'queued' && job.queueReason === 'concurrency_limit';
   const queuedBusy = job.state === 'queued' && job.phase === 'queued_busy';
   const resumable = resumableJob(job);
   const accountImage = job.model.provider === 'account' && job.modality === 'image';
@@ -77,9 +85,9 @@ export function AssetGenerationPlaceholder({
   const result = job.libraryAssets?.[0];
   const backdropUrl = !backdropFailed
     ? (done && result && job.modality === 'image'
-      ? assetMediaUrl(result.assetId, result.versionId)
+      ? assetThumbnailUrl(result.assetId, result.versionId, 'w320')
       : reference
-        ? assetMediaUrl(reference.assetId, reference.versionId)
+        ? assetThumbnailUrl(reference.assetId, reference.versionId, 'w320')
         : undefined)
     : undefined;
 
@@ -87,8 +95,10 @@ export function AssetGenerationPlaceholder({
     ? t('Saving to assets')
     : working && job.phase === 'reconnecting'
       ? t('Reconnecting…')
-      : queuedBusy
-        ? t('Service busy · retrying automatically…')
+      : queuedConcurrency
+        ? t('Queued · waiting for slot…')
+        : queuedBusy
+          ? t('Service busy · retrying automatically…')
         : job.state === 'queued'
           ? t('Queued')
           : working
@@ -205,12 +215,14 @@ export function AssetGenerationPlaceholder({
           )}
           {!working && !done && (
             <div className="om-placeholder-actions">
-              {billingAction && openBilling && (
-                <Button variant="plain" className="om-gen-action-pill" onClick={openBilling}>
-                  <RemixIcon name={billingAction === 'topup' ? 'bank-card-line' : 'sparkling-line'} size={12} />
-                  {t(billingAction === 'topup' ? 'Top up balance' : 'Manage subscription')}
-                </Button>
-              )}
+              <FailureCardGateButton
+                job={job}
+                pageName={pageName}
+                studioId={studioId}
+                className="om-gen-action-pill"
+                onRetryJob={onRetryJob}
+                onOpenBilling={openBilling}
+              />
               {resumable && onResume && (
                 <Button variant="plain" className="om-gen-action-pill" disabled={retrying} onClick={() => void resume()}>
                   {t(accountImage ? (retrying ? 'Continuing download…' : 'Continue download') : (retrying ? 'Checking original task…' : 'Check original task'))}

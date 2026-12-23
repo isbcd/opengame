@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { access, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -11,12 +12,17 @@ import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import sharp from 'sharp';
 import { verificationBinaries } from '../../scripts/verify-export.ts';
+import { classifyMonetizationGateError } from '../../shared/monetization-gate.ts';
 import { computeProjectRevision } from '../../shared/project-validation.ts';
+import { createDbHandle } from '../../src/db/client.ts';
+import { runMigrations } from '../../src/db/migrate.ts';
 import { PAT_SCOPES } from '../../src/contracts/auth.ts';
+import { CloudError } from '../../src/contracts/errors.ts';
 import {
   DEFAULT_BLOB_GC_GRACE_SECONDS,
   type MediaIngestJobName,
   type MediaIngestPayloadMap,
+  shelfIndexPayloadSchema,
 } from '../../src/contracts/jobs.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import {
@@ -27,8 +33,10 @@ import {
   type PreviewProxyMetadata,
 } from '../../src/db/cas.ts';
 import type { Database } from '../../src/db/client.ts';
+import { AssetLibraryService } from '../../src/services/asset-library-service.ts';
 import { assetVersions, uploadTickets, workspaceBlobs } from '../../src/db/schema/blobs-assets.ts';
 import { FAKE_LIBRARY_PROJECT, FakeLibraryFileStore } from './fake-library-store.ts';
+import { libraryStorageLimit } from '../../src/services/shelf-asset-store.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
 import {
   projectFiles,
@@ -39,10 +47,10 @@ import {
 import { projects } from '../../src/db/schema/projects.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import {
-  buildImageThumbnailJobId,
   buildPreviewProxyJobId,
   buildShelfIndexJobId,
   buildWaveformPeaksJobId,
+  QueueService,
   validateMediaIngestPayload,
 } from '../../src/infra/queues.ts';
 import { jobChannel, projectChannel } from '../../src/infra/redis.ts';
@@ -50,6 +58,8 @@ import {
   blobDerivedPrefix,
   blobThumbnailsPrefix,
   derivedAssetKey,
+  exportKey,
+  StorageService,
   thumbnailKey,
   uploadLicenseStagingKey,
   uploadStagingKey,
@@ -67,6 +77,15 @@ import {
   sweepUnreferencedBlobs,
 } from '../../src/workers/blob-gc.ts';
 import {
+  GATEWAY_ERROR_MESSAGES,
+  GatewayError,
+} from '../../src/services/model-gateway.ts';
+import {
+  OpenDesignModelGateway,
+  type ModelCatalogCache,
+} from '../../src/services/opendesign-adapter.ts';
+import { buildMediaWorkerFailureLogFields } from '../../src/workers/worker.ts';
+import {
   CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS,
   processMediaGenerateJob,
   resolveCloudMediaPollTimeoutMs,
@@ -81,6 +100,8 @@ import {
   computeSpriteTileDimensions,
   computeVideoProxyBitratePlan,
   computeVideoProxyDimensions,
+  handleExportArchiveJob,
+  handleExtractAssetReadJob,
   handleExtractWaveformPeaksJob,
   handleFreezeFrameJob,
   handleGeneratePreviewProxyJob,
@@ -95,18 +116,11 @@ import {
   processMediaIngestJob,
   safePublicHttpsFetchToFile,
 } from '../../src/workers/media-ingest.ts';
-
+import { createFakeDb, InMemoryStorage, JID_A, PID_A, UID_A, WID_A } from './worker-media-fixtures.ts';
 const execFileAsync = promisify(execFile);
-
-const WID_A = '11111111-1111-4111-8111-111111111111';
-const PID_A = '22222222-2222-4222-8222-222222222222';
-const UID_A = '33333333-3333-4333-8333-333333333333';
-const JID_A = '44444444-4444-4444-8444-444444444444';
 const JID_B = '55555555-5555-4555-8555-555555555555';
 const SHA_A = 'a'.repeat(64);
-
 const SILENT_LOGGER = createLogger({ level: 'error', sink: () => {} });
-
 function crc32(buf: Buffer): number {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i += 1) {
@@ -117,7 +131,6 @@ function crc32(buf: Buffer): number {
   }
   return (c ^ 0xffffffff) >>> 0;
 }
-
 function makePngChunk(type: string, data: Buffer): Buffer {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(data.length, 0);
@@ -126,7 +139,6 @@ function makePngChunk(type: string, data: Buffer): Buffer {
   crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
-
 /** Build a valid PNG with an explicit SDR gAMA chunk so stripSdrPngColourTags actually transforms it. */
 async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   const basePng = await sharp({
@@ -134,7 +146,6 @@ async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   })
     .png()
     .toBuffer();
-
   // Insert gAMA chunk right after PNG signature (8 bytes) + IHDR chunk (25 bytes = 4 len + 4 type + 13 data + 4 crc).
   const gamaData = Buffer.alloc(4);
   gamaData.writeUInt32BE(45455, 0); // standard sRGB gamma 1/2.2
@@ -142,182 +153,6 @@ async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   const insertOffset = 8 + 25;
   return Buffer.concat([basePng.subarray(0, insertOffset), gamaChunk, basePng.subarray(insertOffset)]);
 }
-
-class InMemoryStorage implements StoragePort {
-  readonly objects = new Map<string, { bytes: Buffer; contentType: string }>();
-  readonly trace: string[] = [];
-  failDeleteKey?: string;
-  copyObject?: (sourceKey: string, destinationKey: string, contentType?: string) => Promise<void>;
-
-  async putObject(
-    key: string,
-    body: Buffer | Uint8Array | Readable | string,
-    contentType: string,
-  ): Promise<void> {
-    this.trace.push(`put:${key}`);
-    const bytes = Buffer.isBuffer(body)
-      ? Buffer.from(body)
-      : body instanceof Uint8Array
-        ? Buffer.from(body)
-        : typeof body === 'string'
-          ? Buffer.from(body, 'utf8')
-          : await (async () => {
-              const chunks: Buffer[] = [];
-              for await (const chunk of body) {
-                chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array));
-              }
-              return Buffer.concat(chunks);
-            })();
-    this.objects.set(key, { bytes, contentType });
-  }
-
-  async putBlobIfAbsent(key: string, body: Buffer, contentType: string): Promise<{ uploaded: boolean }> {
-    this.trace.push(`putBlobIfAbsent:${key}`);
-    if (this.objects.has(key)) return { uploaded: false };
-    this.objects.set(key, { bytes: Buffer.from(body), contentType });
-    return { uploaded: true };
-  }
-
-  async getObjectBuffer(key: string): Promise<Buffer> {
-    const item = this.objects.get(key);
-    if (!item) throw new Error(`NoSuchKey: ${key}`);
-    return Buffer.from(item.bytes);
-  }
-
-  async getObjectStream(key: string) {
-    const item = this.objects.get(key);
-    if (!item) throw new Error(`NoSuchKey: ${key}`);
-    return {
-      stream: Readable.from([Buffer.from(item.bytes)]),
-      contentLength: item.bytes.byteLength,
-      contentType: item.contentType,
-    };
-  }
-
-  async headObject(key: string) {
-    const item = this.objects.get(key);
-    if (!item) return null;
-    return { contentLength: item.bytes.byteLength, contentType: item.contentType };
-  }
-
-  async deleteObject(key: string): Promise<void> {
-    this.trace.push(`deleteObject:${key}`);
-    if (this.failDeleteKey === key) {
-      throw new Error(`Simulated S3 delete error for ${key}`);
-    }
-    this.objects.delete(key);
-  }
-
-  async deletePrefix(prefix: string): Promise<number> {
-    this.trace.push(`deletePrefix:${prefix}`);
-    let count = 0;
-    for (const key of [...this.objects.keys()]) {
-      if (key.startsWith(prefix)) {
-        this.objects.delete(key);
-        count += 1;
-      }
-    }
-    return count;
-  }
-
-  async presignPut(key: string): Promise<string> {
-    return `https://s3.test/${key}`;
-  }
-
-  async presignGet(key: string): Promise<string> {
-    return `https://s3.test/${key}`;
-  }
-
-  async ensureBucketAndCors(): Promise<void> {}
-}
-
-function createFakeDb(options: {
-  selectQueue?: unknown[][];
-  onUpdate?: (table: unknown, values: unknown) => unknown[];
-  onInsert?: (table: unknown, values: unknown) => unknown[];
-  trace?: string[];
-}) {
-  const queue = [...(options.selectQueue ?? [])];
-  const trace = options.trace ?? [];
-  const makeSelect = () => {
-    let rows: unknown[] | null = null;
-    const resolve = () => {
-      if (rows === null) rows = queue.shift() ?? [];
-      return Promise.resolve(rows);
-    };
-    const chain: Record<string, unknown> = {
-      from() {
-        return chain;
-      },
-      innerJoin() {
-        return chain;
-      },
-      leftJoin() {
-        return chain;
-      },
-      where() {
-        return chain;
-      },
-      orderBy() {
-        return chain;
-      },
-      limit() {
-        return chain;
-      },
-      for() {
-        return chain;
-      },
-      then(ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) {
-        return resolve().then(ok, err);
-      },
-    };
-    return chain;
-  };
-
-  const exec: Record<string, unknown> = {
-    select: () => makeSelect(),
-    insert: (table: unknown) => ({
-      values(values: unknown) {
-        trace.push(`db:insert`);
-        const run = () => Promise.resolve(options.onInsert ? options.onInsert(table, values) : [values]);
-        const chain: Record<string, unknown> = {
-          onConflictDoUpdate: () => chain,
-          returning: () => run(),
-          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => run().then(ok, err),
-        };
-        return chain;
-      },
-    }),
-    update: (table: unknown) => ({
-      set(values: unknown) {
-        trace.push(`db:update`);
-        const run = () => Promise.resolve(options.onUpdate ? options.onUpdate(table, values) : [{ id: JID_A }]);
-        const chain: Record<string, unknown> = {
-          where: () => chain,
-          returning: () => run(),
-          then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => run().then(ok, err),
-        };
-        return chain;
-      },
-    }),
-    delete: () => {
-      const chain: Record<string, unknown> = {
-        where: () => chain,
-        returning: () => Promise.resolve([]),
-        then: (ok: (v: unknown) => unknown, err?: (e: unknown) => unknown) => Promise.resolve([]).then(ok, err),
-      };
-      return chain;
-    },
-    transaction: async <T>(fn: (tx: Database) => Promise<T>): Promise<T> => {
-      trace.push('db:tx:begin');
-      const res = await fn(exec as unknown as Database);
-      trace.push('db:tx:commit');
-      return res;
-    },
-  };
-  return exec as unknown as Database;
-}
-
 describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Reference CAS & /tmp cleanup', () => {
   it('streams staged PNG, strips SDR gAMA tag, writes the library file to Shelf BEFORE PG tx, deletes staging, and cleans /tmp', async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-media-'));
@@ -326,11 +161,9 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
       const rawPng = await buildPngWithSdrGamaChunk();
       assert.ok(rawPng.includes(Buffer.from('gAMA', 'ascii')), 'Test fixture must contain gAMA chunk');
       const rawSha = createHash('sha256').update(rawPng).digest('hex');
-
       const stagingKey = uploadStagingKey(WID_A, UID_A);
       await storage.putObject(stagingKey, rawPng, 'image/png');
       storage.trace.length = 0;
-
       const published: Array<{ channel: string; payload: unknown }> = [];
       const orderTrace: string[] = [];
       const library = new FakeLibraryFileStore();
@@ -339,7 +172,6 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
         orderTrace.push(`shelf:put:${input.versionId}`);
         return libraryPut(input);
       };
-
       const ticketRow = {
         id: UID_A,
         workspaceId: WID_A,
@@ -363,12 +195,10 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
         error: null,
         expiresAt: new Date(Date.now() + 60_000),
       };
-
       const db = createFakeDb({
         selectQueue: [[ticketRow]],
         trace: orderTrace,
       });
-
       const result = await handleUploadCommitJob(
         {
           db,
@@ -403,10 +233,8 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
           name: 'Hero Photo',
         },
       );
-
       const finalSha = String(result.sha256);
       assert.notEqual(finalSha, rawSha, 'Stripping SDR gAMA chunk must change the recorded sha256');
-
       // The library file is in Shelf, without the gAMA chunk; nothing is written to the S3 blob store.
       const stored = library.bytesAt(`${result.assetId}/${result.versionId}/media.png`);
       assert.ok(stored);
@@ -415,7 +243,6 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
       assert.equal(storage.objects.has(workspaceBlobKey(WID_A, finalSha)), false);
       assert.equal(storage.objects.has(thumbnailKey(WID_A, finalSha, 'w320')), false);
       assert.equal(result.thumbnailKey, undefined);
-
       // Write-Before-Reference: the Shelf write happens before the PG transaction, and no CAS reference is taken.
       const shelfPutIdx = orderTrace.findIndex((entry) => entry.startsWith('shelf:put:'));
       const txBeginIdx = orderTrace.indexOf('db:tx:begin');
@@ -727,6 +554,33 @@ describe('worker-media: Offloaded Studio Jobs (#11 §3)', () => {
       assert.equal(thumbRes.key, thumbnailKey(WID_A, pngSha, 'w32'));
       assert.ok(storage.objects.has(thumbRes.key));
 
+      // 1b. image_thumbnail WebP spec writes image/webp to a .webp key
+      const webpThumbRes = await handleImageThumbnailJob(
+        {
+          ...baseDeps,
+          probeMedia: async () => ({
+            modality: 'image',
+            mimeType: 'image/png',
+            extension: 'png',
+            sizeBytes: pngBytes.byteLength,
+            width: 64,
+            height: 64,
+          }),
+        },
+        {
+          workspaceId: WID_A,
+          blobScope: 'workspace',
+          sha256: pngSha,
+          spec: 'w640_webp',
+          width: 640,
+        },
+      );
+      assert.equal(webpThumbRes.key, thumbnailKey(WID_A, pngSha, 'w640_webp'));
+      assert.ok(webpThumbRes.key.endsWith('/w640_webp.webp'));
+      assert.equal(storage.objects.get(webpThumbRes.key)?.contentType, 'image/webp');
+      const webpMeta = await sharp(storage.objects.get(webpThumbRes.key)!.bytes).metadata();
+      assert.equal(webpMeta.format, 'webp');
+
       // 2. extract_waveform_peaks
       const peaksRes = await handleExtractWaveformPeaksJob(
         {
@@ -876,11 +730,8 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       };
 
       let capturedClaimToken = '';
-      const db = createFakeDb({
-        selectQueue: [
-          // Transaction fencing check: returns claimToken captured during claim update
-          [{ state: 'running', get claimToken() { return capturedClaimToken; } }],
-        ],
+      // Wait for claim token capture; prepend running-count check row.
+      const db = createFakeDb({ selectQueue: [[{ count: 0 }], [{ state: 'running', get claimToken() { return capturedClaimToken; } }]],
         onUpdate(table, values) {
           const v = values as Record<string, unknown>;
           if (table === jobs && typeof v.claimToken === 'string') {
@@ -1053,7 +904,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       ) => {
         let claimToken = '';
         const db = createFakeDb({
-          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          selectQueue: [[{ count: 0 }], [{ state: 'running', get claimToken() { return claimToken; } }]],
           onUpdate(table, values) {
             const v = values as Record<string, unknown>;
             if (table === jobs && typeof v.claimToken === 'string') {
@@ -1181,12 +1032,13 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
           return {
             remoteTaskId: 'remote_cancel_1',
             status: 'cancelled',
-            error: { code: 'USER_CANCELLED', message: 'Cancelled upstream' },
+            error: { code: 'USER_CANCELLED', upstreamCode: 'user_cancelled', message: 'Cancelled upstream' },
           };
         },
         async downloadOutput() { throw new Error('no output'); },
       };
 
+      const cancelTracked: Array<Record<string, unknown>> = [];
       const cancelRes = await processMediaGenerateJob(
         {
           db: cancelDb,
@@ -1203,6 +1055,13 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
           gateway: cancelGateway,
           pollIntervalMs: 1,
           tmpBaseDir: tmpRoot,
+          cloudTracking: {
+            isEnabled: () => true,
+            trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+              cancelTracked.push(props);
+              return true;
+            },
+          } as never,
         },
         'resume_generation',
         { jobId: JID_A, workspaceId: WID_A, remoteId: 'remote_cancel_1' },
@@ -1211,6 +1070,13 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.ok(cancelDbUpdates.some((u) => u.state === 'cancelled'));
       assert.equal(cancelEvents.filter((e) => e.state === 'cancelled').length, 1);
       assert.equal(cancelEvents.filter((e) => e.state === 'failed').length, 0);
+      // Upstream-initiated cancel without local user cancel must be tracked as upstream failure (never dropped as user cancel).
+      assert.equal(cancelTracked.length, 1);
+      assert.equal(cancelTracked[0]?.outcome, 'failure');
+      assert.equal(cancelTracked[0]?.failure_stage, 'upstream');
+      assert.equal(cancelTracked[0]?.failure_code, 'upstream_error');
+      assert.equal(cancelTracked[0]?.failure_category, 'upstream');
+      assert.equal(cancelTracked[0]?.upstream_error_code, 'user_cancelled');
 
       // 2. Upstream failed -> exactly ONE failed SSE event carrying upstream errorCode (never duplicate STORAGE_ERROR).
       const failEvents: Array<Record<string, unknown>> = [];
@@ -1251,32 +1117,1502 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
         },
       };
 
-      await assert.rejects(() =>
-        processMediaGenerateJob(
-          {
-            db: failDb,
-            storage,
-            eventBus: {
-              publish: async (_ch, payload) => {
-                failEvents.push(payload as Record<string, unknown>);
-                return 1;
+      await assert.rejects(
+        () =>
+          processMediaGenerateJob(
+            {
+              db: failDb,
+              storage,
+              eventBus: {
+                publish: async (_ch, payload) => {
+                  failEvents.push(payload as Record<string, unknown>);
+                  return 1;
+                },
+                subscribe: async () => async () => {},
               },
-              subscribe: async () => async () => {},
+              logger: SILENT_LOGGER,
+              workerId: 'media-gen-2',
+              gateway: failGateway,
+              pollIntervalMs: 1,
+              tmpBaseDir: tmpRoot,
             },
-            logger: SILENT_LOGGER,
-            workerId: 'media-gen-2',
-            gateway: failGateway,
-            pollIntervalMs: 1,
-            tmpBaseDir: tmpRoot,
-          },
-          'resume_generation',
-          { jobId: JID_B, workspaceId: WID_A, remoteId: 'remote_fail_1' },
-        ),
+            'resume_generation',
+            { jobId: JID_B, workspaceId: WID_A, remoteId: 'remote_fail_1' },
+          ),
+        (err: unknown) => {
+          assert.ok(err instanceof GatewayError, 'upstream poll failure must throw GatewayError, not CloudError(STORAGE_ERROR)');
+          assert.equal(err.code, 'insufficient_balance');
+          return true;
+        },
       );
       const failedPublished = failEvents.filter((e) => e.state === 'failed');
       assert.equal(failedPublished.length, 1, 'Must emit exactly one failed event (no duplicate catch event)');
       assert.equal(failedPublished[0].errorCode, 'insufficient_balance');
       assert.equal(failedPublished[0].remoteTerminal, true);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('tracks real failure stage, poll timeout, and http_<status> upstream_error_code without leaking internal CloudError codes', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-gen-v2-diag-'));
+    try {
+      const storage = new InMemoryStorage();
+      const makeDb = (jobId: string, remoteId: string | null) =>
+        createFakeDb({
+          onUpdate(table, values) {
+            const v = values as Record<string, unknown>;
+            if (table === jobs && typeof v.claimToken === 'string') {
+              return [
+                {
+                  id: jobId,
+                  workspaceId: WID_A,
+                  projectId: null,
+                  state: 'running',
+                  claimToken: v.claimToken,
+                  remoteId,
+                  inputPayload: {
+                    modality: 'image',
+                    mode: 'text-to-image',
+                    modelId: 'nano-banana-3-lite',
+                    prompt: 'Diag test',
+                    parameters: {},
+                    assetName: 'Diag Test',
+                  },
+                },
+              ];
+            }
+            return [{ id: jobId }];
+          },
+        });
+      const noopBus = {
+        publish: async () => 1,
+        subscribe: async () => async () => {},
+      };
+
+      // 1. Uncoded HTTP 502 on submit -> upstream_error / upstream + upstream_error_code='http_502'
+      const tracked502: Array<Record<string, unknown>> = [];
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db: makeDb(JID_A, null),
+            storage,
+            eventBus: noopBus,
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-diag',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() {
+                throw new GatewayError('provider_error', 'Bad Gateway', { status: 502, upstreamCode: 'http_502' });
+              },
+              async pollTask() { throw new Error('unused'); },
+              async downloadOutput() { throw new Error('unused'); },
+            },
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            cloudTracking: {
+              isEnabled: () => true,
+              trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                tracked502.push(props);
+                return true;
+              },
+            } as never,
+          },
+          'generate_media',
+          { jobId: JID_A, workspaceId: WID_A },
+        ),
+      );
+      assert.equal(tracked502.length, 1);
+      assert.equal(tracked502[0]?.failure_stage, 'upstream');
+      assert.equal(tracked502[0]?.failure_code, 'upstream_error');
+      assert.equal(tracked502[0]?.failure_category, 'upstream');
+      assert.equal(tracked502[0]?.upstream_error_code, 'http_502');
+
+      // 2. Download stage failure -> failure_stage='download', failure_code='download_failed', failure_category='infra', no internal code leak
+      const trackedDl: Array<Record<string, unknown>> = [];
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db: makeDb(JID_B, 'mit_dl_fail_1'),
+            storage,
+            eventBus: noopBus,
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-diag',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() { throw new Error('unused'); },
+              async pollTask() {
+                return {
+                  remoteTaskId: 'mit_dl_fail_1',
+                  status: 'succeeded',
+                  outputs: [{ downloadUrl: 'https://cdn.example/out.png', mimeType: 'image/png' }],
+                };
+              },
+              async downloadOutput() {
+                throw new Error('CDN stream reset');
+              },
+            },
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            cloudTracking: {
+              isEnabled: () => true,
+              trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                trackedDl.push(props);
+                return true;
+              },
+            } as never,
+          },
+          'resume_generation',
+          { jobId: JID_B, workspaceId: WID_A, remoteId: 'mit_dl_fail_1' },
+        ),
+      );
+      assert.equal(trackedDl.length, 1);
+      assert.equal(trackedDl[0]?.failure_stage, 'download');
+      assert.equal(trackedDl[0]?.failure_code, 'download_failed');
+      assert.equal(trackedDl[0]?.failure_category, 'infra');
+      assert.equal(trackedDl[0]?.upstream_error_code, undefined);
+
+      // 3. Poll timeout -> failure_code='upstream_timeout', failure_category='upstream', no SERVICE_UNAVAILABLE leak
+      const trackedTimeout: Array<Record<string, unknown>> = [];
+      const timeoutJobId = randomUUID();
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db: makeDb(timeoutJobId, 'mit_timeout_1'),
+            storage,
+            eventBus: noopBus,
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-diag',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() { throw new Error('unused'); },
+              async pollTask() {
+                return { remoteTaskId: 'mit_timeout_1', status: 'running' };
+              },
+              async downloadOutput() { throw new Error('unused'); },
+            },
+            maxPollMs: 5,
+            pollIntervalMs: 10,
+            tmpBaseDir: tmpRoot,
+            cloudTracking: {
+              isEnabled: () => true,
+              trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                trackedTimeout.push(props);
+                return true;
+              },
+            } as never,
+          },
+          'resume_generation',
+          { jobId: timeoutJobId, workspaceId: WID_A, remoteId: 'mit_timeout_1' },
+        ),
+      );
+      assert.equal(trackedTimeout.length, 1);
+      assert.equal(trackedTimeout[0]?.failure_stage, 'upstream');
+      assert.equal(trackedTimeout[0]?.failure_code, 'upstream_timeout');
+      assert.equal(trackedTimeout[0]?.failure_category, 'upstream');
+      assert.equal(trackedTimeout[0]?.upstream_error_code, undefined);
+
+      // 4. retry_save_generation remote failure with synthesized gateway code -> stays upstream (not forced to save) and never emits synthesized code
+      const trackedRetryFail: Array<Record<string, unknown>> = [];
+      const retryFailJobId = randomUUID();
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db: makeDb(retryFailJobId, 'mit_retry_fail_1'),
+            storage,
+            eventBus: noopBus,
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-diag',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() { throw new Error('unused'); },
+              async pollTask() {
+                return {
+                  remoteTaskId: 'mit_retry_fail_1',
+                  status: 'failed',
+                  error: { code: 'provider_error', message: 'Upstream failed without AMR error code' },
+                };
+              },
+              async downloadOutput() { throw new Error('unused'); },
+            },
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            cloudTracking: {
+              isEnabled: () => true,
+              trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                trackedRetryFail.push(props);
+                return true;
+              },
+            } as never,
+          },
+          'retry_save_generation',
+          { jobId: retryFailJobId, workspaceId: WID_A },
+        ),
+      );
+      assert.equal(trackedRetryFail.length, 1);
+      assert.equal(trackedRetryFail[0]?.failure_stage, 'upstream');
+      assert.equal(trackedRetryFail[0]?.failure_code, 'upstream_error');
+      assert.equal(trackedRetryFail[0]?.failure_category, 'upstream');
+      assert.equal(trackedRetryFail[0]?.upstream_error_code, undefined);
+
+      // 5. retry_save_generation poll timeout -> upstream_timeout / upstream (not save / timeout / infra)
+      const trackedRetryTimeout: Array<Record<string, unknown>> = [];
+      const retryTimeoutJobId = randomUUID();
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db: makeDb(retryTimeoutJobId, 'mit_retry_timeout_1'),
+            storage,
+            eventBus: noopBus,
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-diag',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() { throw new Error('unused'); },
+              async pollTask() {
+                return { remoteTaskId: 'mit_retry_timeout_1', status: 'running' };
+              },
+              async downloadOutput() { throw new Error('unused'); },
+            },
+            maxPollMs: 5,
+            pollIntervalMs: 10,
+            tmpBaseDir: tmpRoot,
+            cloudTracking: {
+              isEnabled: () => true,
+              trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                trackedRetryTimeout.push(props);
+                return true;
+              },
+            } as never,
+          },
+          'retry_save_generation',
+          { jobId: retryTimeoutJobId, workspaceId: WID_A },
+        ),
+      );
+      assert.equal(trackedRetryTimeout.length, 1);
+      assert.equal(trackedRetryTimeout[0]?.failure_stage, 'upstream');
+      assert.equal(trackedRetryTimeout[0]?.failure_code, 'upstream_timeout');
+      assert.equal(trackedRetryTimeout[0]?.failure_category, 'upstream');
+      assert.equal(trackedRetryTimeout[0]?.upstream_error_code, undefined);
+
+      // 6. retry_save_generation actual save failure -> save / storage_failed / infra
+      const trackedRetrySaveFail: Array<Record<string, unknown>> = [];
+      const retrySaveFailJobId = randomUUID();
+      const pngBytes = await sharp({
+        create: { width: 8, height: 8, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } },
+      })
+        .png()
+        .toBuffer();
+      const failingLibrary = new FakeLibraryFileStore();
+      failingLibrary.failNextPut = new Error('Shelf write rejected');
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db: makeDb(retrySaveFailJobId, 'mit_retry_save_fail_1'),
+            storage,
+            library: failingLibrary,
+            eventBus: noopBus,
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-diag',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() { throw new Error('unused'); },
+              async pollTask() {
+                return {
+                  remoteTaskId: 'mit_retry_save_fail_1',
+                  status: 'succeeded',
+                  outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png' }],
+                };
+              },
+              async downloadOutput(_ctx, output) {
+                return new ReadableStream({
+                  start(controller) {
+                    controller.enqueue(new Uint8Array(output.inlineBytes!));
+                    controller.close();
+                  },
+                });
+              },
+            },
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            generateThumbnailBuffer: async () => null,
+            cloudTracking: {
+              isEnabled: () => true,
+              trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                trackedRetrySaveFail.push(props);
+                return true;
+              },
+            } as never,
+          },
+          'retry_save_generation',
+          { jobId: retrySaveFailJobId, workspaceId: WID_A },
+        ),
+      );
+      assert.equal(trackedRetrySaveFail.length, 1);
+      assert.equal(trackedRetrySaveFail[0]?.failure_stage, 'save');
+      assert.equal(trackedRetrySaveFail[0]?.failure_code, 'storage_failed');
+      assert.equal(trackedRetrySaveFail[0]?.failure_category, 'infra');
+      assert.equal(trackedRetrySaveFail[0]?.upstream_error_code, undefined);
+
+      // 7. Upstream cancel with synthesized code (no upstreamCode) -> failure, upstream_error_code omitted
+      const trackedSynthCancel: Array<Record<string, unknown>> = [];
+      const synthCancelJobId = randomUUID();
+      await processMediaGenerateJob(
+        {
+          db: makeDb(synthCancelJobId, 'mit_synth_cancel_1'),
+          storage,
+          eventBus: noopBus,
+          logger: SILENT_LOGGER,
+          workerId: 'media-gen-diag',
+          gateway: {
+            providerId: 'opendesign',
+            async listMediaModels() { return []; },
+            async uploadReference() { return { remoteAssetId: 'r' }; },
+            async submitTask() { throw new Error('unused'); },
+            async pollTask() {
+              return {
+                remoteTaskId: 'mit_synth_cancel_1',
+                status: 'cancelled',
+                error: { code: 'cancelled', message: 'Task cancelled without AMR code' },
+              };
+            },
+            async downloadOutput() { throw new Error('unused'); },
+          },
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          cloudTracking: {
+            isEnabled: () => true,
+            trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+              trackedSynthCancel.push(props);
+              return true;
+            },
+          } as never,
+        },
+        'resume_generation',
+        { jobId: synthCancelJobId, workspaceId: WID_A, remoteId: 'mit_synth_cancel_1' },
+      );
+      assert.equal(trackedSynthCancel.length, 1);
+      assert.equal(trackedSynthCancel[0]?.outcome, 'failure');
+      assert.equal(trackedSynthCancel[0]?.failure_stage, 'upstream');
+      assert.equal(trackedSynthCancel[0]?.failure_code, 'upstream_error');
+      assert.equal(trackedSynthCancel[0]?.failure_category, 'upstream');
+      assert.equal(trackedSynthCancel[0]?.upstream_error_code, undefined);
+
+      // 8. Local cancel already recorded as 'cancelling' in PG before Redis abort arrives -> outcome='cancelled'
+      const trackedPgCancelling: Array<Record<string, unknown>> = [];
+      const pgCancelJobId = randomUUID();
+      const pgCancellingDb = createFakeDb({
+        selectQueue: [[{ state: 'cancelling' }]],
+        onUpdate(table, values) {
+          const v = values as Record<string, unknown>;
+          if (table === jobs && typeof v.claimToken === 'string') {
+            return [
+              {
+                id: pgCancelJobId,
+                workspaceId: WID_A,
+                projectId: null,
+                state: 'running',
+                claimToken: v.claimToken,
+                remoteId: 'mit_pg_cancel_1',
+                inputPayload: {
+                  modality: 'image',
+                  mode: 'text-to-image',
+                  modelId: 'nano-banana-3-lite',
+                  prompt: 'PG cancel race test',
+                  parameters: {},
+                  assetName: 'PG Cancel Test',
+                  externalWorkspaceId: 'ext_ws_1',
+                },
+              },
+            ];
+          }
+          return [{ id: pgCancelJobId }];
+        },
+      });
+      await processMediaGenerateJob(
+        {
+          db: pgCancellingDb,
+          storage,
+          eventBus: noopBus,
+          logger: SILENT_LOGGER,
+          workerId: 'media-gen-diag',
+          gateway: {
+            providerId: 'opendesign',
+            async listMediaModels() { return []; },
+            async uploadReference() { return { remoteAssetId: 'r' }; },
+            async submitTask() { throw new Error('unused'); },
+            async pollTask() {
+              return {
+                remoteTaskId: 'mit_pg_cancel_1',
+                status: 'cancelled',
+                error: { code: 'cancelled', message: 'Cancelled' },
+              };
+            },
+            async downloadOutput() { throw new Error('unused'); },
+          },
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          cloudTracking: {
+            isEnabled: () => true,
+            trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+              trackedPgCancelling.push(props);
+              return true;
+            },
+          } as never,
+        },
+        'resume_generation',
+        { jobId: pgCancelJobId, workspaceId: WID_A, remoteId: 'mit_pg_cancel_1' },
+      );
+      assert.equal(trackedPgCancelling.length, 1);
+      assert.equal(trackedPgCancelling[0]?.outcome, 'cancelled');
+      assert.equal(trackedPgCancelling[0]?.failure_stage, undefined);
+      assert.equal(trackedPgCancelling[0]?.failure_code, undefined);
+      assert.equal(trackedPgCancelling[0]?.failure_category, undefined);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('distinguishes provider failure, rate/concurrency limit, balance exhaustion, and real storage errors across worker logs, jobs, UI gates, and Tracking v2 without leaking user content (OPEND-6961)', async (t) => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-opend-6961-'));
+    const CANARY_PROMPT = 'TOP_SECRET_USER_PROMPT_DO_NOT_LOG_6961';
+    try {
+      const pngBytes = await sharp({
+        create: { width: 8, height: 8, channels: 4, background: { r: 20, g: 40, b: 60, alpha: 1 } },
+      })
+        .png()
+        .toBuffer();
+
+      const captureWorkerLog = (jobId: string, err: unknown): { raw: string; parsed: Record<string, unknown> } => {
+        const lines: string[] = [];
+        const logger = createLogger({
+          level: 'error',
+          sink: (_level, line) => {
+            lines.push(line);
+          },
+        });
+        logger.error(
+          'Media worker job failed',
+          buildMediaWorkerFailureLogFields('media-generate', { id: jobId, name: 'generate_media' }, err),
+        );
+        assert.equal(lines.length, 1);
+        const raw = lines[0]!;
+        assert.equal(raw.includes(CANARY_PROMPT), false, 'worker failure log must never leak user prompt');
+        return { raw, parsed: JSON.parse(raw) as Record<string, unknown> };
+      };
+
+      const runCase = async (options: {
+        remoteId: string;
+        pollResult: Awaited<ReturnType<PlatformModelGateway['pollTask']>>;
+        library?: FakeLibraryFileStore;
+        storage?: StoragePort;
+        generateThumbnailBuffer?: () => Promise<Buffer | null>;
+      }) => {
+        const jobId = randomUUID();
+        const dbUpdates: Array<Record<string, unknown>> = [];
+        const sseEvents: Array<Record<string, unknown>> = [];
+        const tracked: Array<Record<string, unknown>> = [];
+        const db = createFakeDb({
+          onUpdate(table, values) {
+            const v = values as Record<string, unknown>;
+            if (table === jobs && typeof v.claimToken === 'string') {
+              return [
+                {
+                  id: jobId,
+                  workspaceId: WID_A,
+                  projectId: null,
+                  state: 'running',
+                  claimToken: v.claimToken,
+                  remoteId: options.remoteId,
+                  inputPayload: {
+                    modality: 'image',
+                    mode: 'text-to-image',
+                    modelId: 'nano-banana-3-lite',
+                    prompt: CANARY_PROMPT,
+                    parameters: {},
+                    assetName: 'OPEND-6961 Test',
+                  },
+                },
+              ];
+            }
+            if (table === jobs) {
+              dbUpdates.push(v);
+            }
+            return [{ id: jobId }];
+          },
+        });
+
+        let thrown: unknown;
+        try {
+          await processMediaGenerateJob(
+            {
+              db,
+              storage: options.storage ?? new InMemoryStorage(),
+              library: options.library ?? new FakeLibraryFileStore(),
+              eventBus: {
+                publish: async (_ch, payload) => {
+                  sseEvents.push(payload as Record<string, unknown>);
+                  return 1;
+                },
+                subscribe: async () => async () => {},
+              },
+              logger: SILENT_LOGGER,
+              workerId: 'media-gen-6961',
+              gateway: {
+                providerId: 'opendesign',
+                async listMediaModels() { return []; },
+                async uploadReference() { return { remoteAssetId: 'ref_1' }; },
+                async submitTask() { throw new Error('unused'); },
+                async pollTask() { return options.pollResult; },
+                async downloadOutput(_ctx, output) {
+                  return new ReadableStream({
+                    start(controller) {
+                      controller.enqueue(new Uint8Array(output.inlineBytes!));
+                      controller.close();
+                    },
+                  });
+                },
+              },
+              pollIntervalMs: 1,
+              tmpBaseDir: tmpRoot,
+              generateThumbnailBuffer: options.generateThumbnailBuffer ?? (async () => null),
+              cloudTracking: {
+                isEnabled: () => true,
+                trackGenerationFinished: (_actor: Record<string, unknown>, props: Record<string, unknown>) => {
+                  tracked.push(props);
+                  return true;
+                },
+              } as never,
+            },
+            'generate_media',
+            { jobId, workspaceId: WID_A },
+          );
+        } catch (error) {
+          thrown = error;
+        }
+        assert.ok(thrown, 'expected processMediaGenerateJob to reject');
+        assert.equal(tracked.length, 1, 'expected exactly one generation_finished event');
+        assert.equal(JSON.stringify(tracked[0]).includes(CANARY_PROMPT), false, 'tracking event must never contain user prompt');
+        const terminalDb = dbUpdates.find((u) => u.state === 'failed');
+        assert.ok(terminalDb, 'expected terminal failed jobs update');
+        assert.equal(JSON.stringify(terminalDb).includes(CANARY_PROMPT), false, 'jobs failure update must never contain user prompt');
+        const failedSse = sseEvents.filter((e) => e.state === 'failed');
+        assert.equal(failedSse.length, 1, 'expected exactly one failed SSE event');
+        const workerLog = captureWorkerLog(jobId, thrown);
+        return { thrown, terminalDb, failedSse: failedSse[0]!, tracked: tracked[0]!, workerLog };
+      };
+
+      // 1a. Provider failure (poll terminal failure) -> GatewayError('provider_error'), never STORAGE_ERROR
+      const providerFail = await runCase({
+        remoteId: 'mit_provider_fail_1',
+        pollResult: {
+          remoteTaskId: 'mit_provider_fail_1',
+          status: 'failed',
+          error: {
+            code: 'provider_error',
+            message: GATEWAY_ERROR_MESSAGES.provider_error,
+            retryable: false,
+            outcomeUnknown: false,
+            upstreamCode: 'http_502',
+          },
+        },
+      });
+      assert.ok(providerFail.thrown instanceof GatewayError);
+      assert.equal(providerFail.thrown.code, 'provider_error');
+      assert.equal(providerFail.thrown.upstreamCode, 'http_502');
+      assert.equal((providerFail.workerLog.parsed.error as Record<string, unknown>).code, 'provider_error');
+      assert.equal(providerFail.workerLog.parsed.upstreamErrorCode, 'http_502');
+      assert.equal(providerFail.workerLog.raw.includes('STORAGE_ERROR'), false);
+      assert.equal(providerFail.terminalDb.errorCode, 'provider_error');
+      assert.equal(providerFail.terminalDb.remoteTerminal, true);
+      assert.equal(providerFail.failedSse.errorCode, 'provider_error');
+      assert.equal(providerFail.tracked.failure_stage, 'upstream');
+      assert.equal(providerFail.tracked.failure_code, 'upstream_error');
+      assert.equal(providerFail.tracked.failure_category, 'upstream');
+      assert.equal(providerFail.tracked.upstream_error_code, 'http_502');
+      assert.equal(
+        classifyMonetizationGateError(
+          { code: String(providerFail.terminalDb.errorCode), message: String(providerFail.terminalDb.errorMessage) },
+          { provider: 'opendesign' },
+        ),
+        null,
+      );
+
+      // 1b. Upstream succeeded with empty outputs -> GatewayError('provider_error'), never STORAGE_ERROR / storage_failed
+      const emptyOutputsFail = await runCase({
+        remoteId: 'mit_empty_outputs_1',
+        pollResult: {
+          remoteTaskId: 'mit_empty_outputs_1',
+          status: 'succeeded',
+          outputs: [],
+        },
+      });
+      assert.ok(emptyOutputsFail.thrown instanceof GatewayError);
+      assert.equal(emptyOutputsFail.thrown.code, 'provider_error');
+      assert.equal(emptyOutputsFail.thrown.status, 502);
+      assert.equal((emptyOutputsFail.workerLog.parsed.error as Record<string, unknown>).code, 'provider_error');
+      assert.equal(emptyOutputsFail.workerLog.parsed.upstreamErrorCode, undefined);
+      assert.equal(emptyOutputsFail.workerLog.raw.includes('STORAGE_ERROR'), false);
+      assert.equal(emptyOutputsFail.terminalDb.errorCode, 'provider_error');
+      assert.equal(emptyOutputsFail.failedSse.errorCode, 'provider_error');
+      assert.equal(emptyOutputsFail.tracked.failure_stage, 'upstream');
+      assert.equal(emptyOutputsFail.tracked.failure_code, 'upstream_error');
+      assert.equal(emptyOutputsFail.tracked.failure_category, 'upstream');
+      assert.equal(emptyOutputsFail.tracked.upstream_error_code, undefined);
+
+      // 2a. Media concurrency / tier rate limit -> GatewayError('tier_limit_exceeded'), concurrency gate, user rate_limited
+      const tierLimitFail = await runCase({
+        remoteId: 'mit_tier_limit_1',
+        pollResult: {
+          remoteTaskId: 'mit_tier_limit_1',
+          status: 'failed',
+          error: {
+            code: 'tier_limit_exceeded',
+            message: GATEWAY_ERROR_MESSAGES.tier_limit_exceeded,
+            retryable: true,
+            upstreamCode: 'tier_limit_exceeded',
+          },
+        },
+      });
+      assert.ok(tierLimitFail.thrown instanceof GatewayError);
+      assert.equal(tierLimitFail.thrown.code, 'tier_limit_exceeded');
+      assert.equal(tierLimitFail.thrown.retryable, true);
+      assert.equal((tierLimitFail.workerLog.parsed.error as Record<string, unknown>).code, 'tier_limit_exceeded');
+      assert.equal(tierLimitFail.workerLog.parsed.upstreamErrorCode, 'tier_limit_exceeded');
+      assert.equal(tierLimitFail.workerLog.raw.includes('STORAGE_ERROR'), false);
+      assert.equal(tierLimitFail.terminalDb.errorCode, 'tier_limit_exceeded');
+      assert.equal(tierLimitFail.tracked.failure_stage, 'upstream');
+      assert.equal(tierLimitFail.tracked.failure_code, 'rate_limited');
+      assert.equal(tierLimitFail.tracked.failure_category, 'user');
+      assert.equal(tierLimitFail.tracked.upstream_error_code, 'tier_limit_exceeded');
+      assert.deepEqual(
+        classifyMonetizationGateError(
+          { code: String(tierLimitFail.terminalDb.errorCode), message: String(tierLimitFail.terminalDb.errorMessage) },
+          { provider: 'opendesign' },
+        ),
+        { kind: 'concurrency', reason: 'concurrency_limit' },
+      );
+
+      // 2b. Upstream 429 rate limit -> GatewayError('rate_limited'), upstream rate_limited, no user paywall
+      const upstreamRateFail = await runCase({
+        remoteId: 'mit_rate_429_1',
+        pollResult: {
+          remoteTaskId: 'mit_rate_429_1',
+          status: 'failed',
+          error: {
+            code: 'rate_limited',
+            message: GATEWAY_ERROR_MESSAGES.rate_limited,
+            retryable: true,
+            upstreamCode: 'http_429',
+          },
+        },
+      });
+      assert.ok(upstreamRateFail.thrown instanceof GatewayError);
+      assert.equal(upstreamRateFail.thrown.code, 'rate_limited');
+      assert.equal((upstreamRateFail.workerLog.parsed.error as Record<string, unknown>).code, 'rate_limited');
+      assert.equal(upstreamRateFail.workerLog.parsed.upstreamErrorCode, 'http_429');
+      assert.equal(upstreamRateFail.workerLog.raw.includes('STORAGE_ERROR'), false);
+      assert.equal(upstreamRateFail.tracked.failure_stage, 'upstream');
+      assert.equal(upstreamRateFail.tracked.failure_code, 'rate_limited');
+      assert.equal(upstreamRateFail.tracked.failure_category, 'upstream');
+      assert.equal(upstreamRateFail.tracked.upstream_error_code, 'http_429');
+
+      // 3. Balance / quota exhaustion -> GatewayError('insufficient_balance'), balance gate, user insufficient_balance
+      const balanceFail = await runCase({
+        remoteId: 'mit_balance_1',
+        pollResult: {
+          remoteTaskId: 'mit_balance_1',
+          status: 'failed',
+          error: {
+            code: 'insufficient_balance',
+            message: GATEWAY_ERROR_MESSAGES.insufficient_balance,
+            retryable: false,
+            upstreamCode: 'insufficient_credits',
+          },
+        },
+      });
+      assert.ok(balanceFail.thrown instanceof GatewayError);
+      assert.equal(balanceFail.thrown.code, 'insufficient_balance');
+      assert.equal((balanceFail.workerLog.parsed.error as Record<string, unknown>).code, 'insufficient_balance');
+      assert.equal(balanceFail.workerLog.parsed.upstreamErrorCode, 'insufficient_credits');
+      assert.equal(balanceFail.workerLog.raw.includes('STORAGE_ERROR'), false);
+      assert.equal(balanceFail.terminalDb.errorCode, 'insufficient_balance');
+      assert.equal(balanceFail.tracked.failure_stage, 'upstream');
+      assert.equal(balanceFail.tracked.failure_code, 'insufficient_balance');
+      assert.equal(balanceFail.tracked.failure_category, 'user');
+      assert.equal(balanceFail.tracked.upstream_error_code, 'insufficient_credits');
+      assert.deepEqual(
+        classifyMonetizationGateError(
+          { code: String(balanceFail.terminalDb.errorCode), message: String(balanceFail.terminalDb.errorMessage) },
+          { provider: 'opendesign' },
+        ),
+        { kind: 'balance', reason: 'insufficient_balance' },
+      );
+
+      // 4a. Real Shelf storage failure -> preserves CloudError('STORAGE_ERROR') for alerting + savePending retry UX
+      const failingLibrary = new FakeLibraryFileStore();
+      failingLibrary.failNextPut = new CloudError('STORAGE_ERROR', 'Library files are temporarily unavailable', {
+        status: 503,
+      });
+      const storageSaveFail = await runCase({
+        remoteId: 'mit_shelf_fail_1',
+        pollResult: {
+          remoteTaskId: 'mit_shelf_fail_1',
+          status: 'succeeded',
+          outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png' }],
+        },
+        library: failingLibrary,
+      });
+      assert.ok(storageSaveFail.thrown instanceof CloudError);
+      assert.equal(storageSaveFail.thrown.code, 'STORAGE_ERROR');
+      assert.equal(storageSaveFail.thrown.status, 503);
+      assert.equal((storageSaveFail.workerLog.parsed.error as Record<string, unknown>).name, 'CloudError');
+      assert.equal((storageSaveFail.workerLog.parsed.error as Record<string, unknown>).code, 'STORAGE_ERROR');
+      assert.equal(storageSaveFail.workerLog.parsed.upstreamErrorCode, undefined);
+      assert.equal(storageSaveFail.terminalDb.errorCode, 'STORAGE_ERROR');
+      assert.equal(storageSaveFail.terminalDb.savePending, true);
+      assert.equal(storageSaveFail.terminalDb.failureStage, 'saving');
+      assert.equal(storageSaveFail.failedSse.errorCode, 'STORAGE_ERROR');
+      assert.equal(storageSaveFail.failedSse.remoteTerminal, false);
+      assert.equal(storageSaveFail.tracked.failure_stage, 'save');
+      assert.equal(storageSaveFail.tracked.failure_code, 'storage_failed');
+      assert.equal(storageSaveFail.tracked.failure_category, 'infra');
+      assert.equal(storageSaveFail.tracked.upstream_error_code, undefined);
+      assert.equal(
+        classifyMonetizationGateError(
+          { code: String(storageSaveFail.terminalDb.errorCode), message: String(storageSaveFail.terminalDb.errorMessage) },
+          { provider: 'opendesign' },
+        ),
+        null,
+      );
+
+      // 4b. Real S3 thumbnail storage failure during download stage -> preserves CloudError('STORAGE_ERROR') + storage_failed/infra
+      const endpoint = createServer((req, res) => {
+        req.resume();
+        res.writeHead(503, { 'Content-Type': 'application/xml' });
+        res.end('<Error><Code>ServiceUnavailable</Code><Message>Storage temporarily unavailable</Message></Error>');
+      });
+      await new Promise<void>((resolve) => endpoint.listen(0, '127.0.0.1', resolve));
+      const address = endpoint.address();
+      assert.ok(address && typeof address === 'object');
+      const failingThumbStorage = new StorageService({
+        region: 'us-east-1',
+        bucket: 'qa-media',
+        endpoint: `http://127.0.0.1:${address.port}`,
+        accessKeyId: 'test',
+        secretAccessKey: 'test',
+      });
+      t.after(async () => {
+        failingThumbStorage.internalClient.destroy();
+        await new Promise<void>((resolve, reject) => endpoint.close((err) => err ? reject(err) : resolve()));
+      });
+      const thumbStorageFail = await runCase({
+        remoteId: 'mit_s3_thumb_fail_1',
+        pollResult: {
+          remoteTaskId: 'mit_s3_thumb_fail_1',
+          status: 'succeeded',
+          outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png' }],
+        },
+        storage: failingThumbStorage,
+        generateThumbnailBuffer: async () => Buffer.from([0xff, 0xd8, 0xff, 0xd9]),
+      });
+      assert.ok(thumbStorageFail.thrown instanceof CloudError);
+      assert.equal(thumbStorageFail.thrown.code, 'STORAGE_ERROR');
+      assert.ok(thumbStorageFail.thrown.cause instanceof Error);
+      assert.equal(thumbStorageFail.thrown.cause.name, 'ServiceUnavailable');
+      assert.equal((thumbStorageFail.workerLog.parsed.error as Record<string, unknown>).code, 'STORAGE_ERROR');
+      assert.equal(thumbStorageFail.terminalDb.errorCode, 'STORAGE_ERROR');
+      assert.equal(thumbStorageFail.failedSse.errorCode, 'STORAGE_ERROR');
+      assert.equal(thumbStorageFail.tracked.failure_stage, 'download');
+      assert.equal(thumbStorageFail.tracked.failure_code, 'storage_failed');
+      assert.equal(thumbStorageFail.tracked.failure_category, 'infra');
+      assert.equal(thumbStorageFail.tracked.upstream_error_code, undefined);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('hydrates image model metadata via OpenDesignModelGateway for already-queued generation, edit, remove-background, and relight jobs while preserving resume idempotency (OPEND-6733)', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-gen-hydrate-'));
+    try {
+      const storage = new InMemoryStorage();
+      const pngBytes = await sharp({
+        create: { width: 16, height: 16, channels: 4, background: { r: 220, g: 40, b: 40, alpha: 1 } },
+      })
+        .png()
+        .toBuffer();
+      const refSha = createHash('sha256').update(pngBytes).digest('hex');
+      await storage.putObject(workspaceBlobKey(WID_A, refSha), pngBytes, 'image/png');
+
+      const cacheStore = new Map<string, string>();
+      const cache: ModelCatalogCache = {
+        async get(key) {
+          return cacheStore.get(key) ?? null;
+        },
+        async set(key, value) {
+          cacheStore.set(key, value);
+        },
+        async del(key) {
+          cacheStore.delete(key);
+        },
+      };
+
+      const multiRatioCatalog = [
+        {
+          model: 'seedream-5.5',
+          label: 'Seedream 5.5',
+          kind: 'image',
+          enabled: true,
+          capabilities: {
+            edits: true,
+            max_input_images: 4,
+            profiles: {
+              generations: {
+                profiles: [
+                  { aspect_ratio: '1:1', resolution: '1K' },
+                  { aspect_ratio: '16:9', resolution: '2K' },
+                ],
+                default: { aspect_ratio: '1:1', resolution: '1K' },
+              },
+              edits: {
+                profiles: [
+                  { aspect_ratio: '1:1', resolution: '1K' },
+                  { aspect_ratio: '16:9', resolution: '2K' },
+                ],
+                default: { aspect_ratio: '1:1', resolution: '1K' },
+              },
+            },
+          },
+        },
+        {
+          model: 'seedream-5.0-flash',
+          label: 'Seedream 5.0 Flash',
+          kind: 'image',
+          enabled: true,
+          capabilities: {
+            edits: true,
+            max_input_images: 10,
+            profiles: {
+              generations: {
+                profiles: [
+                  { aspect_ratio: '1:1', resolution: '2K' },
+                  { aspect_ratio: '16:9', resolution: '2K' },
+                ],
+                default: { aspect_ratio: '1:1', resolution: '2K' },
+              },
+            },
+          },
+        },
+        {
+          model: 'gpt-image-2.6-flare',
+          label: 'GPT Image 2.6 Flare',
+          kind: 'image',
+          enabled: true,
+          capabilities: {
+            edits: true,
+            max_input_images: 16,
+            quality: { values: ['low', 'medium', 'high'], default: 'low' },
+            profiles: {
+              generations: {
+                profiles: [
+                  { aspect_ratio: '1:1', resolution: '1K' },
+                  { aspect_ratio: '4:3', resolution: '2K' },
+                ],
+                default: { aspect_ratio: '1:1', resolution: '1K' },
+              },
+              edits: {
+                profiles: [
+                  { aspect_ratio: '1:1', resolution: '1K' },
+                  { aspect_ratio: '4:3', resolution: '2K' },
+                ],
+                default: { aspect_ratio: '1:1', resolution: '1K' },
+              },
+            },
+          },
+        },
+        {
+          model: 'gpt-image-2.6-sunburst',
+          label: 'GPT Image 2.6 Sunburst',
+          kind: 'image',
+          enabled: true,
+          capabilities: {
+            edits: true,
+            max_input_images: 16,
+            quality: { values: ['low', 'medium', 'high'], default: 'low' },
+            profiles: {
+              generations: {
+                profiles: [
+                  { aspect_ratio: '1:1', resolution: '1K' },
+                  { aspect_ratio: '16:9', resolution: '2K' },
+                ],
+                default: { aspect_ratio: '1:1', resolution: '1K' },
+              },
+              edits: {
+                profiles: [
+                  { aspect_ratio: '1:1', resolution: '1K' },
+                  { aspect_ratio: '16:9', resolution: '2K' },
+                ],
+                default: { aspect_ratio: '1:1', resolution: '1K' },
+              },
+            },
+          },
+        },
+      ];
+
+      let catalogGets = 0;
+      const submittedRequests: Array<{ url: string; payload: Record<string, unknown> }> = [];
+      let taskCounter = 0;
+      let catalogOverride: 'normal' | 'still-missing' | 'http-503' | 'http-408-once' | 'fixed-size' = 'normal';
+      let transient408Count = 0;
+
+      const gateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr.example.test',
+        linkUrl: 'https://link.example.test',
+        internalToken: 'test-internal-token',
+        cache,
+        retryBaseDelayMs: 1,
+        fetcher: async (input, init = {}) => {
+          const url = String(input);
+          const method = (init.method ?? 'GET').toUpperCase();
+          if (url.endsWith('/api/v1/media/models?include_audio=true')) {
+            catalogGets += 1;
+            const hdrs = new Headers(init.headers);
+            assert.equal(hdrs.get('x-workspace-team-id'), 'ext-ws-worker-6733');
+            assert.equal(hdrs.get('x-workspace-member-id'), 'mem-worker-6733');
+            if (catalogOverride === 'http-503') {
+              return new Response(JSON.stringify({ error: { code: 'service_unavailable' } }), { status: 503 });
+            }
+            if (catalogOverride === 'http-408-once') {
+              transient408Count += 1;
+              if (transient408Count === 1) {
+                return new Response('', { status: 408 });
+              }
+              return Response.json({ models: multiRatioCatalog });
+            }
+            if (catalogOverride === 'still-missing') {
+              return Response.json({ models: [{ model: 'other-only', kind: 'image', enabled: true }] });
+            }
+            if (catalogOverride === 'fixed-size') {
+              return Response.json({
+                models: [
+                  {
+                    model: 'seedream-5.5',
+                    kind: 'image',
+                    enabled: true,
+                    capabilities: { edits: true, sizes: { values: ['1K', '2K'], default: '1K' } },
+                  },
+                ],
+              });
+            }
+            return Response.json({ models: multiRatioCatalog });
+          }
+          if (url.endsWith('/api/v1/media/uploads') && method === 'POST') {
+            return Response.json({
+              asset_id: 'remote_ref_mug',
+              upload_url: 'https://upload.example.test/put/remote_ref_mug',
+            });
+          }
+          if (url === 'https://upload.example.test/put/remote_ref_mug' && method === 'PUT') {
+            return new Response(null, { status: 200 });
+          }
+          if (url.endsWith('/api/v1/media/uploads/remote_ref_mug/commit') && method === 'POST') {
+            return Response.json({ status: 'ready', asset_id: 'remote_ref_mug' });
+          }
+          if (
+            (url.endsWith('/api/v1/media/images/generations') || url.endsWith('/api/v1/media/images/edits')) &&
+            method === 'POST'
+          ) {
+            taskCounter += 1;
+            const payload = JSON.parse(String(init.body ?? '{}')) as Record<string, unknown>;
+            submittedRequests.push({ url, payload });
+            return Response.json({ task_id: `remote_img_${taskCounter}` }, { status: 202 });
+          }
+          if (/\/api\/v1\/media\/images\/tasks\/remote_img_\d+$/.test(url) && method === 'GET') {
+            const taskId = url.split('/').pop()!;
+            return Response.json({
+              task_id: taskId,
+              status: 'succeeded',
+              assets: [
+                {
+                  asset_id: `out_${taskId}`,
+                  url: `https://cdn.example.test/out/${taskId}.png`,
+                  mime_type: 'image/png',
+                  size_bytes: pngBytes.byteLength,
+                },
+              ],
+            });
+          }
+          if (url.startsWith('https://cdn.example.test/out/') && method === 'GET') {
+            return new Response(new Uint8Array(pngBytes), {
+              status: 200,
+              headers: { 'Content-Type': 'image/png' },
+            });
+          }
+          return new Response(JSON.stringify({ error: { code: 'not_found' } }), { status: 404 });
+        },
+      });
+
+      const runWorkerJob = async (
+        jobId: string,
+        inputPayload: Record<string, unknown>,
+        options: { name?: 'generate_media' | 'resume_generation'; remoteId?: string } = {},
+      ) => {
+        let claimToken = '';
+        const failedUpdates: Array<Record<string, unknown>> = [];
+        const jobName = options.name ?? 'generate_media';
+        const jobPayload =
+          jobName === 'resume_generation'
+            ? { jobId, workspaceId: WID_A, remoteId: options.remoteId! }
+            : { jobId, workspaceId: WID_A };
+        const db = createFakeDb({
+          selectQueue: [...(jobName === 'generate_media' && !options.remoteId ? [[{ count: 0 }]] : []), [{ state: 'running', get claimToken() { return claimToken; } }]],
+          onUpdate(table, values) {
+            const v = values as Record<string, unknown>;
+            if (table === jobs && typeof v.claimToken === 'string') {
+              claimToken = v.claimToken;
+              return [{ id: jobId, workspaceId: WID_A, projectId: null, state: 'running', claimToken, remoteId: options.remoteId ?? null, inputPayload }];
+            }
+            if (table === jobs && v.state === 'failed') {
+              failedUpdates.push(v);
+            }
+            return [{ id: jobId }];
+          },
+        });
+        const result = await processMediaGenerateJob(
+          {
+            db,
+            storage,
+            eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+            logger: SILENT_LOGGER,
+            workerId: 'media-gen-6733',
+            gateway,
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            probeMedia: async () => ({
+              modality: 'image',
+              mimeType: 'image/png',
+              extension: 'png',
+              sizeBytes: pngBytes.byteLength,
+              width: 16,
+              height: 16,
+            }),
+            library: new FakeLibraryFileStore(),
+          },
+          jobName,
+          jobPayload as never,
+        ).catch((err) => ({ error: err, failedUpdates }));
+        return { result, failedUpdates };
+      };
+
+      const actorScope = {
+        externalWorkspaceId: 'ext-ws-worker-6733',
+        appUserId: 'app-user-worker-6733',
+        amrWorkspaceMemberId: 'mem-worker-6733',
+        amrWorkspaceRole: 'owner',
+        amrWorkspaceLifecycleState: 'active',
+      };
+      const pinnedRef = {
+        assetId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        versionId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+        sha256: refSha,
+        mimeType: 'image/png',
+        role: 'reference',
+      };
+
+      // 1. All 4 models across text-to-image, reference-image edit, remove-background, and relight (already-queued payload without model metadata).
+      const scenarios: Array<{
+        id: string;
+        payload: Record<string, unknown>;
+        expectedEndpoint: '/images/generations' | '/images/edits';
+        expectedOutput: { aspect_ratio: string; resolution: string };
+        expectedExtra?: Record<string, unknown>;
+      }> = [
+        {
+          id: randomUUID(),
+          payload: {
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'seedream-5.5',
+            prompt: 'A red ceramic mug',
+            parameters: { aspect_ratio: '1:1', resolution: '1K' },
+            assetName: 'Seedream 5.5 Gen',
+            ...actorScope,
+          },
+          expectedEndpoint: '/images/generations',
+          expectedOutput: { aspect_ratio: '1:1', resolution: '1K' },
+        },
+        {
+          id: randomUUID(),
+          payload: {
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'seedream-5.0-flash',
+            prompt: 'A red ceramic mug',
+            parameters: { aspect_ratio: '16:9', resolution: '2K' },
+            assetName: 'Seedream 5.0 Flash Gen',
+            ...actorScope,
+          },
+          expectedEndpoint: '/images/generations',
+          expectedOutput: { aspect_ratio: '16:9', resolution: '2K' },
+        },
+        {
+          id: randomUUID(),
+          payload: {
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'gpt-image-2.6-flare',
+            capabilityId: 'relight',
+            prompt: 'Relight this mug with warm studio key light',
+            parameters: { aspect_ratio: '4:3', resolution: '2K', quality: 'high' },
+            references: [pinnedRef],
+            assetName: 'Flare Relight',
+            ...actorScope,
+          },
+          expectedEndpoint: '/images/edits',
+          expectedOutput: { aspect_ratio: '4:3', resolution: '2K' },
+          expectedExtra: { quality: 'high', images: ['remote_ref_mug'] },
+        },
+        {
+          id: randomUUID(),
+          payload: {
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'gpt-image-2.6-sunburst',
+            capabilityId: 'remove-background',
+            prompt: 'Remove the entire background',
+            parameters: { aspect_ratio: '1:1', resolution: '1K', background: 'transparent', quality: 'low' },
+            references: [pinnedRef],
+            assetName: 'Sunburst Remove BG',
+            ...actorScope,
+          },
+          expectedEndpoint: '/images/edits',
+          expectedOutput: { aspect_ratio: '1:1', resolution: '1K' },
+          expectedExtra: { background: 'transparent', quality: 'low', images: ['remote_ref_mug'] },
+        },
+        {
+          id: randomUUID(),
+          payload: {
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'seedream-5.5',
+            prompt: 'Edit mug handle to gold',
+            parameters: { aspect_ratio: '16:9', resolution: '2K' },
+            references: [pinnedRef],
+            assetName: 'Seedream 5.5 Edit',
+            ...actorScope,
+          },
+          expectedEndpoint: '/images/edits',
+          expectedOutput: { aspect_ratio: '16:9', resolution: '2K' },
+          expectedExtra: { images: ['remote_ref_mug'] },
+        },
+      ];
+
+      for (const [idx, scenario] of scenarios.entries()) {
+        const { result } = await runWorkerJob(scenario.id, scenario.payload);
+        assert.equal('error' in result, false, `scenario ${idx} (${scenario.payload.modelId}) should succeed`);
+        assert.equal((result as { state: string }).state, 'completed');
+        const req = submittedRequests[idx];
+        assert.ok(req.url.endsWith(scenario.expectedEndpoint));
+        assert.deepEqual(req.payload.output, scenario.expectedOutput);
+        if (scenario.expectedExtra) {
+          for (const [k, v] of Object.entries(scenario.expectedExtra)) {
+            assert.deepEqual(req.payload[k], v);
+          }
+        }
+      }
+      assert.equal(catalogGets, 1, 'all 5 submissions in same actor/workspace scope share the hydrated catalog cache');
+
+      // 2. Worker resume with existing remoteId skips both catalog hydration and submitTask.
+      cacheStore.clear();
+      const resumeRun = await runWorkerJob(
+        randomUUID(),
+        scenarios[0].payload,
+        { name: 'resume_generation', remoteId: 'remote_img_1' },
+      );
+      assert.equal('error' in resumeRun.result, false);
+      assert.equal((resumeRun.result as { state: string }).state, 'completed');
+      assert.equal(catalogGets, 1, 'resume_generation must not fetch model catalog');
+      assert.equal(submittedRequests.length, 5, 'resume_generation must not resubmit paid task');
+
+      // 3. Invalid ratio/resolution combination fails with invalid_request and zero upstream POSTs.
+      const invalidRun = await runWorkerJob(randomUUID(), {
+        modality: 'image',
+        mode: 'text-to-image',
+        modelId: 'seedream-5.5',
+        prompt: 'Bad ratio pair',
+        parameters: { aspect_ratio: '16:9', resolution: '1K' },
+        assetName: 'Invalid Pair',
+        ...actorScope,
+      });
+      assert.ok('error' in invalidRun.result);
+      assert.ok(invalidRun.result.error instanceof GatewayError);
+      assert.equal(invalidRun.result.error.code, 'invalid_request');
+      assert.equal(invalidRun.failedUpdates[0]?.errorCode, 'invalid_request');
+      assert.equal(submittedRequests.length, 5);
+
+      // 4. Stale cache miss -> single refresh -> post-refresh missing returns model_unavailable.
+      catalogOverride = 'still-missing';
+      const unavailableRun = await runWorkerJob(randomUUID(), {
+        modality: 'image',
+        mode: 'text-to-image',
+        modelId: 'missing-image-model',
+        prompt: 'Unavailable model',
+        parameters: { aspect_ratio: '1:1', resolution: '1K' },
+        assetName: 'Missing Model',
+        ...actorScope,
+      });
+      assert.ok('error' in unavailableRun.result);
+      assert.ok(unavailableRun.result.error instanceof GatewayError);
+      assert.equal(unavailableRun.result.error.code, 'model_unavailable');
+      assert.equal(unavailableRun.result.error.retryable, false);
+      assert.equal(unavailableRun.failedUpdates[0]?.errorCode, 'model_unavailable');
+      assert.equal(submittedRequests.length, 5);
+
+      // 5. Transient 503 during catalog hydration surfaces a retryable error; transient 408 recovers.
+      cacheStore.clear();
+      catalogOverride = 'http-503';
+      const transientRun = await runWorkerJob(randomUUID(), {
+        modality: 'image',
+        mode: 'text-to-image',
+        modelId: 'seedream-5.5',
+        prompt: 'Transient 503',
+        parameters: { aspect_ratio: '1:1', resolution: '1K' },
+        assetName: 'Transient 503',
+        ...actorScope,
+      });
+      assert.ok('error' in transientRun.result);
+      assert.ok(transientRun.result.error instanceof GatewayError);
+      assert.equal(transientRun.result.error.retryable, true);
+      assert.equal(transientRun.result.error.status, 503);
+      assert.equal(submittedRequests.length, 5);
+
+      cacheStore.clear();
+      catalogOverride = 'http-408-once';
+      const recovered408Run = await runWorkerJob(randomUUID(), {
+        modality: 'image',
+        mode: 'text-to-image',
+        modelId: 'seedream-5.5',
+        prompt: 'Recover after catalog 408',
+        parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        assetName: 'Recovered 408',
+        ...actorScope,
+      });
+      assert.equal('error' in recovered408Run.result, false);
+      assert.equal((recovered408Run.result as { state: string }).state, 'completed');
+      assert.equal(submittedRequests.length, 6);
+      assert.deepEqual(submittedRequests[5].payload.output, { aspect_ratio: '16:9', resolution: '2K' });
+
+      // 6. Genuine fixed-size model rejects aspect_ratio/resolution and accepts valid size.
+      cacheStore.clear();
+      catalogOverride = 'fixed-size';
+      const fixedReject = await runWorkerJob(randomUUID(), {
+        modality: 'image',
+        mode: 'text-to-image',
+        modelId: 'seedream-5.5',
+        prompt: 'Fixed-size rejected',
+        parameters: { aspect_ratio: '16:9', resolution: '2K' },
+        assetName: 'Fixed Reject',
+        ...actorScope,
+      });
+      assert.ok('error' in fixedReject.result);
+      assert.ok(fixedReject.result.error instanceof GatewayError);
+      assert.equal(fixedReject.result.error.code, 'invalid_request');
+      assert.match(fixedReject.result.error.message, /does not support aspect_ratio, resolution/);
+      assert.equal(submittedRequests.length, 6);
+
+      const fixedAccept = await runWorkerJob(randomUUID(), {
+        modality: 'image',
+        mode: 'text-to-image',
+        modelId: 'seedream-5.5',
+        prompt: 'Fixed-size accepted',
+        parameters: { size: '2K' },
+        assetName: 'Fixed Accept',
+        ...actorScope,
+      });
+      assert.equal('error' in fixedAccept.result, false);
+      assert.equal((fixedAccept.result as { state: string }).state, 'completed');
+      assert.equal(submittedRequests.length, 7);
+      assert.equal(submittedRequests[6].payload.size, '2K');
+
+      // 7. Wrapped HTTPS catalog timeout exhausts retries and records retryable provider_error (never raw ABORT_ERR),
+      // while genuine Redis cancel during catalog hydration transitions cleanly to cancelled.
+      let timeoutCatalogCalls = 0;
+      let timeoutPosts = 0;
+      const timeoutGateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr.example.test',
+        linkUrl: 'https://link.example.test',
+        internalToken: 'test-internal-token',
+        requestTimeoutMs: 20,
+        retryBaseDelayMs: 1,
+        fetcher: async (input, init = {}) => {
+          const url = String(input);
+          if (url.endsWith('/api/v1/media/models?include_audio=true')) {
+            timeoutCatalogCalls += 1;
+            return new Promise<Response>((_resolve, reject) => {
+              const onAbort = () =>
+                reject(
+                  Object.assign(new Error('The operation was aborted', { cause: init.signal?.reason }), {
+                    name: 'AbortError',
+                    code: 'ABORT_ERR',
+                  }),
+                );
+              if (init.signal?.aborted) onAbort();
+              else init.signal?.addEventListener('abort', onAbort, { once: true });
+            });
+          }
+          timeoutPosts += 1;
+          return Response.json({ task_id: 'must_not_submit' }, { status: 202 });
+        },
+      });
+
+      const timeoutJobId = randomUUID();
+      const timeoutFailedUpdates: Array<Record<string, unknown>> = [];
+      let timeoutClaimToken = '';
+      const timeoutDb = createFakeDb({
+        onUpdate(table, values) {
+          const v = values as Record<string, unknown>;
+          if (table === jobs && typeof v.claimToken === 'string') {
+            timeoutClaimToken = v.claimToken;
+            return [
+              {
+                id: timeoutJobId,
+                workspaceId: WID_A,
+                projectId: null,
+                state: 'running',
+                claimToken: timeoutClaimToken,
+                remoteId: null,
+                inputPayload: {
+                  modality: 'image',
+                  mode: 'text-to-image',
+                  modelId: 'seedream-5.5',
+                  prompt: 'Timeout test',
+                  parameters: { aspect_ratio: '16:9', resolution: '2K' },
+                  assetName: 'Timeout Test',
+                  ...actorScope,
+                },
+              },
+            ];
+          }
+          if (table === jobs && v.state === 'failed') timeoutFailedUpdates.push(v);
+          return [{ id: timeoutJobId }];
+        },
+      });
+      await assert.rejects(
+        () =>
+          processMediaGenerateJob(
+            {
+              db: timeoutDb,
+              storage,
+              eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+              logger: SILENT_LOGGER,
+              workerId: 'media-gen-6733',
+              gateway: timeoutGateway,
+              pollIntervalMs: 1,
+              tmpBaseDir: tmpRoot,
+              library: new FakeLibraryFileStore(),
+            },
+            'generate_media',
+            { jobId: timeoutJobId, workspaceId: WID_A },
+          ),
+        (err: unknown) =>
+          err instanceof GatewayError &&
+          err.code === 'provider_error' &&
+          err.status === 503 &&
+          err.retryable === true,
+      );
+      assert.equal(timeoutCatalogCalls, 3, 'worker catalog timeout must retry 3 times via retryRead');
+      assert.equal(timeoutPosts, 0);
+      assert.equal(timeoutFailedUpdates[0]?.errorCode, 'provider_error');
+
+      // Genuine worker cancel via Redis cancel channel during slow catalog hydration records cancelled, not failed.
+      const cancelJobId = randomUUID();
+      const cancelStates: Array<unknown> = [];
+      const cancelFetchGate = Promise.withResolvers<void>();
+      let triggerCancel: (() => void) | null = null;
+      let cancelClaimToken = '';
+      const cancelCatalogGateway = new OpenDesignModelGateway({
+        apiUrl: 'https://amr.example.test',
+        linkUrl: 'https://link.example.test',
+        internalToken: 'test-internal-token',
+        requestTimeoutMs: 5_000,
+        retryBaseDelayMs: 1,
+        fetcher: async () => {
+          queueMicrotask(() => triggerCancel?.());
+          await cancelFetchGate.promise;
+          return Response.json({ models: multiRatioCatalog });
+        },
+      });
+      const cancelHydrateDb = createFakeDb({
+        onUpdate(table, values) {
+          const v = values as Record<string, unknown>;
+          if (table === jobs && typeof v.claimToken === 'string') {
+            cancelClaimToken = v.claimToken;
+            return [
+              {
+                id: cancelJobId,
+                workspaceId: WID_A,
+                projectId: null,
+                state: 'running',
+                claimToken: cancelClaimToken,
+                remoteId: null,
+                inputPayload: {
+                  modality: 'image',
+                  mode: 'text-to-image',
+                  modelId: 'seedream-5.5',
+                  prompt: 'Cancel during catalog hydrate',
+                  parameters: { aspect_ratio: '16:9', resolution: '2K' },
+                  assetName: 'Cancel Hydrate',
+                  ...actorScope,
+                },
+              },
+            ];
+          }
+          if (table === jobs && v.state) cancelStates.push(v.state);
+          return [{ id: cancelJobId }];
+        },
+      });
+      try {
+        await assert.rejects(
+          () =>
+            processMediaGenerateJob(
+              {
+                db: cancelHydrateDb,
+                storage,
+                eventBus: {
+                  publish: async () => 1,
+                  subscribe: async (channel, handler) => {
+                    triggerCancel = () => handler({ type: 'cancel' }, channel);
+                    return async () => {};
+                  },
+                },
+                logger: SILENT_LOGGER,
+                workerId: 'media-gen-6733',
+                gateway: cancelCatalogGateway,
+                pollIntervalMs: 1,
+                tmpBaseDir: tmpRoot,
+                library: new FakeLibraryFileStore(),
+              },
+              'generate_media',
+              { jobId: cancelJobId, workspaceId: WID_A },
+            ),
+          /COMMAND_CANCELLED/,
+        );
+        assert.deepEqual(cancelStates, ['cancelled']);
+      } finally {
+        cancelFetchGate.resolve();
+      }
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }
@@ -1969,8 +3305,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
           throw new Error('not used');
         },
       };
-
-      const enqueued: Array<{ name: MediaIngestJobName; payload: MediaIngestPayloadMap[MediaIngestJobName] }> = [];
+      const enqueued: Array<{ name: MediaIngestJobName; payload: MediaIngestPayloadMap[MediaIngestJobName] }> = [], quotaGates: string[] = [];
       const importService = new CloudImportAssetsService({
         store,
         storage,
@@ -1986,6 +3321,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
           S3_PRESIGN_PUT_TTL_SEC: 900,
           ALLOW_DOH_FAKEIP_FALLBACK: false,
         },
+        libraryQuota: { gateUpload: async (_auth: unknown, uploadId: string) => { quotaGates.push(uploadId); } } as never,
         urlValidation: {
           resolveDns: true,
           dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
@@ -2044,7 +3380,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
             licenseBytes: licenseBytes.byteLength,
           },
         ],
-      });
+      }); assert.equal(quotaGates.length, 2, 'MCP prepare_upload routes project tickets through the quota gate');
 
       const imgTicket = ticketMap.get(prepared.tickets[0].ticketId)!;
       const fontTicket = ticketMap.get(prepared.tickets[1].ticketId)!;
@@ -2076,7 +3412,10 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
       assert.equal(enqueued.length, 3);
       assert.equal(enqueued[0].name, 'upload_commit');
       assert.equal(enqueued[1].name, 'upload_commit');
-      assert.equal(enqueued[2].name, 'url_fetch');
+      assert.equal(enqueued[2].name, 'url_fetch'); assert.equal(quotaGates.length, 3, 'MCP URL project imports reserve through the quota gate'); assert.equal(quotaGates[2], (enqueued[2].payload as { jobId: string }).jobId);
+      const blockedImport = new CloudImportAssetsService({ store, storage, queues: { enqueueMediaIngest: async () => ({}) as never }, config: { S3_PRESIGN_PUT_TTL_SEC: 900, ALLOW_DOH_FAKEIP_FALLBACK: false }, libraryQuota: { gateUpload: async () => { throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'full', { status: 413 }); } } as never, urlValidation: { resolveDns: true, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }] } });
+      const blocked = await blockedImport.importItems(auth, { projectId: PID_A, requestId: 'req-hard-block-url', items: [{ itemId: 'url-blocked', source: { kind: 'url', url: 'https://cdn.example.com/full.png' } }] });
+      assert.equal(blocked.status, 'failed'); assert.equal(blocked.items[0]?.error?.code, 'LIBRARY_QUOTA_EXCEEDED');
 
       const workerDeps = {
         db: statefulDb,
@@ -3046,10 +4385,58 @@ describe('worker-media: Video Sprite Sheets, Silent Waveform, CopyObject Promoti
   });
 });
 
+describe('worker-media: cancelled conversation outputs (OPEND-6857)', () => {
+  it('hands off the project across replicas, waits for the writer and indexes the committed image once', async () => {
+    const storage = new InMemoryStorage();
+    const image = { path: 'assets/drawing.png', size: 94, etag: 'blue' };
+    const payload = { workspaceId: WID_A, projectId: 'outputs' };
+    const queued: Array<{ name: string; data: unknown }> = [];
+    const queues: Pick<QueueService, 'enqueueMediaIngest'> = {
+      enqueueMediaIngest: async (name, data, options) => {
+        if (name === 'index_chat_outputs') {
+          assert.equal(options?.attempts, 7);
+          assert.equal(options?.delay, 500);
+          assert.deepEqual(options?.backoff, { type: 'exponential', delay: 500 });
+        }
+        queued.push({ name, data: JSON.parse(JSON.stringify(data)) });
+        return {} as never;
+      },
+    };
+    const api = new AssetLibraryService({ db: createFakeDb({}), storage, queues });
+    await api.queueCancelledOutputs(WID_A, payload.projectId);
+    assert.deepEqual(queued, [{ name: 'index_chat_outputs', data: payload }]);
+    const job = validateMediaIngestPayload('index_chat_outputs', queued.shift()!.data);
+    let lists = 0;
+    const trace: string[] = [];
+    const attempt = (locked: boolean, known: unknown[] = []) => processMediaIngestJob({
+      db: createFakeDb({ selectQueue: [known], trace }), storage, queues, workerId: randomUUID(),
+      eventBus: { publish: async () => 1 }, logger: SILENT_LOGGER,
+      shelf: {
+        getLockState: async () => ({ locked }),
+        stat: async () => null,
+        list: async () => {
+          lists++;
+          return { revision: locked ? 'old' : 'saved', entries: [
+            { kind: 'file', ...image, etag: locked ? 'red' : image.etag },
+            { kind: 'file', ...image, path: 'assets/.draft/hidden.png' },
+          ] };
+        },
+      },
+    }, 'index_chat_outputs', job);
+    await assert.rejects(attempt(true), /still mounted/);
+    assert.equal(lists, 0, 'do not race an old file job against the new one');
+    assert.deepEqual(queued, []);
+    await attempt(false);
+    await attempt(false, [{ ...image, createdAt: new Date() }]);
+    assert.equal(trace.filter(event => event === 'db:execute').length, 2, 'both scans acquire the output project lock before deduplication');
+    assert.deepEqual(queued, [{ name: 'shelf_index', data: { ...payload, revision: 'saved', source: 'generated', ...image } }]);
+  });
+});
+
 describe('worker-media: shelf_index (OPEND-6234)', () => {
   const pngProbe = async () => ({ modality: 'image' as const, mimeType: 'image/png', extension: 'png', sizeBytes: 4, width: 8, height: 8 });
 
-  async function run(selectQueue: unknown[][], options: { probe?: MediaIngestDeps['probeMedia'] } = {}) {
+  async function run(selectQueue: unknown[][], options: { probe?: MediaIngestDeps['probeMedia']; generated?: boolean; headEtag?: string } = {}) {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-shelfidx-'));
     const library = new FakeLibraryFileStore();
     const location = library.seed('game-project', 'assets/hero.png', Buffer.from('png!'), 'image/png');
@@ -3066,13 +4453,19 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
       const result = await handleShelfIndexJob(
         {
           db, storage, library, eventBus: { publish: async () => 1 }, logger: SILENT_LOGGER, workerId: 'shelfidx-1',
+          shelf: {
+            stat: async () => ({ path: location.path, etag: options.headEtag ?? location.etag!, size: location.size }),
+            list: async () => assert.fail('a file job does not list the project'),
+            getLockState: async () => assert.fail('a file job does not check mount locks'),
+          },
           tmpBaseDir: tmpRoot,
           probeMedia: options.probe ?? pngProbe,
           generateThumbnailBuffer: async () => Buffer.from('jpeg'),
         },
         {
           workspaceId: WID_A, projectId: location.projectId, revision: location.revision, path: location.path,
-          etag: location.etag!, size: location.size, source: 'game', gameId: 'game-1', gameTitle: 'Space Run',
+          etag: location.etag!, size: location.size,
+          ...(options.generated ? { source: 'generated' as const } : { source: 'game' as const, gameId: 'game-1', gameTitle: 'Space Run' }),
         },
       );
       return { result, inserted, storage, etag: location.etag! };
@@ -3081,12 +4474,196 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
     }
   }
 
+  it('requires a completed skipped result before treating a superseded or duplicate-content job as unavailable', async () => {
+    const skipped = { status: 'skipped', reason: 'superseded' };
+    for (const [state, returnvalue, expected] of [
+      ['waiting', undefined, 'pending'],
+      ['active', skipped, 'pending'],
+      ['completed', undefined, 'pending'],
+      ['completed', { status: 'indexed' }, 'pending'],
+      ['completed', { status: 'skipped', reason: 'unknown' }, 'pending'],
+      ['completed', skipped, 'version_unavailable'],
+      ['completed', { status: 'skipped', reason: 'same_content' }, 'version_unavailable'],
+    ] as const) {
+      const queue = Object.assign(Object.create(QueueService.prototype), {
+        mediaIngest: { getJob: async () => ({ name: 'shelf_index', getState: async () => state, returnvalue }) },
+      }) as QueueService;
+      assert.equal(await queue.shelfIndexState('job'), expected);
+    }
+  });
+
+  const connectionString = process.env.OPENMOTION_TEST_DATABASE_URL;
+  it('confirms a generated output only after PostgreSQL stores the active version', {
+    skip: !connectionString,
+  }, async t => {
+    await runMigrations({ connectionString: connectionString! });
+    const { db, pool, close } = createDbHandle({ connectionString: connectionString! });
+    const workspaceId = randomUUID();
+    const user = randomUUID();
+    const library = new FakeLibraryFileStore();
+    const storage = new InMemoryStorage();
+    const jobs: MediaIngestPayloadMap['shelf_index'][] = [];
+    const retained = new Map<string, { name: string; getState(): Promise<string>; returnvalue?: unknown }>();
+    const queue = Object.assign(Object.create(QueueService.prototype), {
+      mediaIngest: { getJob: async (id: string) => retained.get(id) },
+    }) as QueueService;
+    const queues: Pick<QueueService, 'enqueueMediaIngest' | 'shelfIndexState'> = {
+      shelfIndexState: id => queue.shelfIndexState(id),
+      enqueueMediaIngest: async (name, payload) => {
+        assert.equal(name, 'shelf_index');
+        const job = shelfIndexPayloadSchema.parse(payload);
+        const id = buildShelfIndexJobId(workspaceId, job.projectId, job.path, job.etag, job.revision);
+        assert.ok(!retained.has(id), 'a retained job must not be added twice');
+        retained.set(id, { name, getState: async () => 'waiting' });
+        jobs.push(job);
+        return {} as never;
+      },
+    };
+    const service = new AssetLibraryService({ db, storage, library, queues });
+    try {
+      await pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES ($1,$2,$2)', [user, user]);
+      await pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES ($1,$2,$2,$3)', [workspaceId, workspaceId, user]);
+      // Same deterministic large fixture as the Pilot read test.
+      const pixels = Buffer.alloc(2048 * 1152 * 3);
+      let seed = 6869;
+      for (let i = 0; i < 3_950_000; i++) {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        pixels[i] = seed >>> 24;
+      }
+      const png = await sharp(pixels, { raw: { width: 2048, height: 1152, channels: 3 } }).png().toBuffer();
+      const older = await sharp(png).resize(32).png().toBuffer();
+      const oldFile = library.seed('conversation-storage', 'assets/test.png', older, 'image/png');
+      const oldInput = {
+        workspaceId, projectId: oldFile.projectId, revision: oldFile.revision, source: 'generated' as const,
+        files: [{ path: oldFile.path, etag: oldFile.etag!, size: oldFile.size }],
+      };
+      const oldPending = await service.indexShelfFiles(oldInput);
+      const oldReceipt = oldPending.receipts[0];
+      assert.equal(oldReceipt.status, 'pending');
+      const oldCheck = () => service.indexShelfFiles({ ...oldInput, checkJobId: oldReceipt.jobId });
+      const oldJob = jobs.shift()!;
+      // The worker can still read the previous revision after the same path is overwritten.
+      const pinned = new FakeLibraryFileStore();
+      pinned.seed(oldFile.projectId, oldFile.path, older, 'image/png');
+      const file = library.seed('conversation-storage', 'assets/test.png', png, 'image/png');
+      const input = {
+        workspaceId, projectId: file.projectId, revision: file.revision, source: 'generated' as const,
+        files: [{ path: file.path, etag: file.etag!, size: file.size }],
+      };
+      const jobId = buildShelfIndexJobId(workspaceId, file.projectId, file.path, file.etag!, file.revision);
+      const index = () => service.indexShelfFiles(input);
+      const check = () => service.indexShelfFiles({ ...input, checkJobId: jobId });
+      const pending = await index();
+      assert.deepEqual(pending, { queued: 1, receipts: [{ path: file.path, status: 'pending', jobId }] });
+      assert.deepEqual(await check(), { ...pending, queued: 0 });
+      assert.deepEqual(await index(), { ...pending, queued: 0 });
+      for (const other of [
+        { projectId: 'different-project' }, { revision: 'different-revision' }, { workspaceId: randomUUID() },
+        { files: [{ ...input.files[0], path: 'assets/other.png' }] },
+        { files: [{ ...input.files[0], etag: 'changed' }] },
+      ]) {
+        await assert.rejects(service.indexShelfFiles({ ...input, ...other, checkJobId: jobId }),
+          (error: unknown) => error instanceof CloudError && error.status === 400 && error.applied === false);
+      }
+      const shelf: NonNullable<MediaIngestDeps['shelf']> = {
+        getLockState: async () => ({ locked: false }),
+        list: async () => ({ revision: file.revision, entries: [{ kind: 'file', ...input.files[0] }] }),
+        stat: async ({ projectId, path }: { projectId: string; path: string }) => {
+          assert.deepEqual([projectId, path], [file.projectId, file.path]);
+          return input.files[0];
+        },
+      };
+      const deps = { db, storage, library, queues, shelf, eventBus: { publish: async () => 1 }, logger: SILENT_LOGGER, workerId: 'receipt' };
+      const rescan = () => processMediaIngestJob(deps, 'index_chat_outputs', { workspaceId, projectId: file.projectId });
+      await rescan();
+      assert.equal(jobs.length, 1, 'cancel scan shares the retained import job');
+      const versions = async () => (await pool.query('SELECT id, sha256 FROM asset_versions WHERE workspace_id=$1', [workspaceId])).rows;
+      assert.notEqual(oldReceipt.jobId, jobId);
+      const stale = await handleShelfIndexJob({ ...deps, library: pinned }, oldJob);
+      assert.deepEqual(stale, { status: 'skipped', reason: 'superseded' });
+      retained.set(oldReceipt.jobId, { name: 'shelf_index', getState: async () => 'completed', returnvalue: stale });
+      const replaced = { queued: 0, receipts: [{ path: file.path, status: 'failed', reason: 'version_unavailable' }] };
+      assert.deepEqual(await oldCheck(), replaced);
+      assert.deepEqual(await oldCheck(), replaced);
+      assert.deepEqual(await service.indexShelfFiles(oldInput), replaced);
+      assert.deepEqual(await versions(), []);
+      assert.deepEqual(await check(), { ...pending, queued: 0 });
+      const badFile = library.seed(file.projectId, 'assets/invalid.png', 'invalid', 'image/png');
+      const badInput = { ...input, revision: badFile.revision, files: [{ path: badFile.path, etag: badFile.etag!, size: badFile.size }] };
+      const badPending = await service.indexShelfFiles(badInput);
+      const receipt = badPending.receipts[0];
+      assert.equal(receipt.status, 'pending');
+      const badCheck = () => service.indexShelfFiles({ ...badInput, checkJobId: receipt.jobId });
+      const failed = await handleShelfIndexJob(deps, jobs[1]);
+      assert.deepEqual(failed, { status: 'skipped', reason: 'not_media' });
+      retained.set(receipt.jobId, { name: 'shelf_index', getState: async () => 'completed', returnvalue: failed });
+      const rejected = await badCheck();
+      assert.deepEqual(rejected, { queued: 0, receipts: [{ path: badFile.path, status: 'failed', reason: 'not_media' }] });
+      assert.deepEqual(await service.indexShelfFiles(badInput), rejected);
+      retained.set(receipt.jobId, { name: 'shelf_index', getState: async () => 'failed' });
+      assert.deepEqual((await badCheck()).receipts, [{ path: badFile.path, status: 'failed', reason: 'worker_failed' }]);
+      retained.delete(receipt.jobId);
+      assert.deepEqual(await badCheck(), { ...badPending, queued: 0 });
+      assert.deepEqual(await versions(), []);
+      const result = await handleShelfIndexJob(deps, jobs[0]);
+      assert.equal(result.status, 'indexed');
+      assert.deepEqual(await handleShelfIndexJob(deps, jobs[0]), {
+        status: 'skipped', reason: 'unchanged', assetId: result.assetId, versionId: result.versionId,
+      });
+      assert.deepEqual(await versions(), [{ id: result.versionId, sha256: createHash('sha256').update(png).digest('hex') }]);
+      const confirmed = await check();
+      assert.deepEqual(confirmed, { queued: 0, receipts: [
+        { path: file.path, status: 'confirmed', assetId: result.assetId, versionId: result.versionId },
+      ] });
+      assert.deepEqual(await index(), confirmed);
+      assert.deepEqual(await oldCheck(), replaced, 'the new version cannot confirm the superseded input');
+      await rescan();
+      assert.deepEqual(await check(), confirmed, 'cancel scan preserves the active receipt');
+      await pool.query('UPDATE assets SET trashed=true, trashed_at=now() WHERE id=$1', [result.assetId]);
+      const unavailable = await check();
+      t.diagnostic(JSON.stringify({ pending, replaced, badPending, rejected, confirmed, unavailable, versions: await versions() }));
+      assert.deepEqual(unavailable, { queued: 0, receipts: [
+        { path: file.path, status: 'failed', reason: 'version_unavailable' },
+      ] });
+      assert.equal(jobs.length, 2);
+    } finally {
+      await pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+      await pool.query('DELETE FROM users WHERE id=$1', [user]);
+      await close();
+    }
+  });
+
+  it('lists media the Agent made in a conversation outputs project as generated (OPEND-6755)', async () => {
+    assert.equal(shelfIndexPayloadSchema.safeParse({
+      workspaceId: WID_A, projectId: 'p-outputs', revision: 'r1', path: 'assets/tree.png', etag: 'e', size: 4, source: 'generated',
+    }).success, true);
+    const { result, inserted } = await run([[], [], [], []], { generated: true });
+    assert.equal(result.status, 'indexed');
+    const version = inserted.map(item => item.values).find(values => values.source !== undefined);
+    assert.equal(version?.source, 'generated');
+    assert.equal(version?.sourceGameId, null);
+  });
+
   it('skips a file whose etag is already indexed', async () => {
     const library = new FakeLibraryFileStore();
     const etag = library.seed('game-project', 'assets/hero.png', Buffer.from('png!')).etag;
     const { result, inserted } = await run([[{ id: 'v1', assetId: 'a1', shelfEtag: etag }]]);
     assert.deepEqual(result, { status: 'skipped', reason: 'unchanged', assetId: 'a1', versionId: 'v1' });
     assert.equal(inserted.length, 0);
+  });
+
+  it('does not promote an older generated image when the same path changed while the worker was probing it', async () => {
+    for (const latest of [[], [{ id: 'v1', assetId: 'a1', shelfEtag: 'blue' }]]) {
+      const { result, inserted } = await run([latest, [], [], []], { generated: true, headEtag: 'blue' });
+      assert.deepEqual(result, { status: 'skipped', reason: 'superseded' });
+      assert.equal(inserted.length, 0);
+    }
+  });
+
+  it('rechecks generated media on retry if another version won the write lock during probing', async () => {
+    await assert.rejects(run([
+      [{ id: 'v1', assetId: 'a1', shelfEtag: 'old' }], [], [{ id: 'a1' }], [], [{ id: 'v2', assetId: 'a1' }],
+    ], { generated: true }), /changed while indexing/);
   });
 
   it('keeps a game asset the user deleted out of the library until the game changes the file', async () => {
@@ -3142,6 +4719,8 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
     const sha = createHash('sha256').update('png!').digest('hex');
     assert.equal(version.sha256, sha);
     assert.ok(storage.objects.has(thumbnailKey(WID_A, sha, 'w320')));
+    assert.ok(storage.objects.has(thumbnailKey(WID_A, sha, 'w640_webp')));
+    assert.equal(storage.objects.get(thumbnailKey(WID_A, sha, 'w640_webp'))?.contentType, 'image/webp');
     assert.equal(storage.objects.has(workspaceBlobKey(WID_A, sha)), false);
 
     // The same file indexed again (a retried job) names the same asset and version.
@@ -3220,5 +4799,354 @@ describe('worker-media: modality poll timeout policy', () => {
     assert.equal(resolveCloudMediaPollTimeoutMs('audio'), 15 * 60_000);
     assert.equal(resolveCloudMediaPollTimeoutMs('video'), 30 * 60_000);
     assert.equal(CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS.video, 30 * 60_000);
+  });
+});
+
+describe('worker-media: extract_asset_read (OPEND-6565)', () => {
+  it('decodes the requested frames of the pinned version into derived storage and returns only their keys', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-read-'));
+    try {
+      const storage = new InMemoryStorage();
+      const source = Buffer.from('old red video revision');
+      const sha256 = createHash('sha256').update(source).digest('hex');
+      await storage.putObject(workspaceBlobKey(WID_A, sha256), source, 'video/mp4');
+      const assetId = randomUUID(), versionId = randomUUID();
+      const db = createFakeDb({ selectQueue: [[{
+        modality: 'video',
+        version: { id: versionId, assetId, sha256, sizeBytes: source.byteLength, shelfProjectId: null, shelfPath: null, shelfRevision: null },
+      }]] });
+      const seeks: string[] = [];
+      const result = await handleExtractAssetReadJob({
+        db, storage, eventBus: { publish: async () => {} } as never, logger: SILENT_LOGGER, workerId: 'test', tmpBaseDir: tmpRoot,
+        runFfmpegCommand: async (_binary, args) => {
+          const seek = args[args.indexOf('-ss') + 1];
+          seeks.push(seek);
+          await writeFile(args[args.length - 1], `frame-${seek}`);
+          return { code: 0, stdout: '', stderr: '' };
+        },
+        probeMedia: async () => ({ modality: 'image', mimeType: 'image/png', extension: 'png', sizeBytes: 1, width: 64, height: 36 }) as never,
+      }, { jobId: randomUUID(), workspaceId: WID_A, assetId, versionId, timestamps: [0.6, 3.2] });
+
+      assert.deepEqual(seeks, ['0.6', '3.2']);
+      assert.equal(result.previews.length, 2);
+      assert.deepEqual(result.previews.map(preview => preview.timestamp), [0.6, 3.2]);
+      assert.equal(new Set(result.previews.map(preview => preview.key)).size, 2);
+      for (const [index, preview] of result.previews.entries()) {
+        assert.ok(preview.key.startsWith(`workspaces/${WID_A}/derived/${sha256}/read/`));
+        assert.equal((await storage.getObjectBuffer(preview.key)).toString(), `frame-${[0.6, 3.2][index]}`);
+        assert.equal(preview.mimeType, 'image/png');
+        assert.ok(!('data' in preview));
+      }
+      assert.deepEqual(await readdir(tmpRoot), []);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('worker-media: extract_asset_read audio and failures (OPEND-6565)', () => {
+  async function run(
+    modality: 'audio' | 'video',
+    payload: Partial<MediaIngestPayloadMap['extract_asset_read']>,
+    writeOutput: boolean,
+  ) {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-read-'));
+    const storage = new InMemoryStorage();
+    const source = Buffer.from(`old ${modality} revision`);
+    const sha256 = createHash('sha256').update(source).digest('hex');
+    await storage.putObject(workspaceBlobKey(WID_A, sha256), source, 'application/octet-stream');
+    const assetId = randomUUID(), versionId = randomUUID();
+    const db = createFakeDb({ selectQueue: [[{
+      modality,
+      version: { id: versionId, assetId, sha256, sizeBytes: source.byteLength, shelfProjectId: null, shelfPath: null, shelfRevision: null },
+    }]] });
+    const calls: string[][] = [];
+    try {
+      const result = await handleExtractAssetReadJob({
+        db, storage, eventBus: { publish: async () => {} } as never, logger: SILENT_LOGGER, workerId: 'test', tmpBaseDir: tmpRoot,
+        runFfmpegCommand: async (_binary, args) => {
+          calls.push(args);
+          if (writeOutput) await writeFile(args[args.length - 1], 'RIFFwave');
+          return { code: 0, stdout: '', stderr: '' };
+        },
+        probeMedia: async () => ({ modality: 'audio', mimeType: 'audio/wav', extension: 'wav', sizeBytes: 8, durationSec: 2.5 }) as never,
+      }, { jobId: randomUUID(), workspaceId: WID_A, assetId, versionId, ...payload });
+      return { result, calls, storage, sha256 };
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  }
+
+  it('cuts a mono 16 kHz WAV clip of the requested span and stores it under the version bytes', async () => {
+    const { result, calls, storage, sha256 } = await run('audio', { start: 1.5, duration: 2.5 }, true);
+    const args = calls[0];
+    assert.equal(args[args.indexOf('-ss') + 1], '1.5');
+    assert.equal(args[args.indexOf('-t') + 1], '2.5');
+    assert.equal(args[args.indexOf('-ac') + 1], '1');
+    assert.equal(args[args.indexOf('-ar') + 1], '16000');
+    const [preview] = result.previews;
+    assert.equal(preview.start, 1.5);
+    assert.equal(preview.mimeType, 'audio/wav');
+    assert.ok(preview.key.startsWith(`workspaces/${WID_A}/derived/${sha256}/read/`) && preview.key.endsWith('.wav'));
+    assert.equal((await storage.getObjectBuffer(preview.key)).toString(), 'RIFFwave');
+  });
+
+  it('reports a time past the last frame as a coded request failure, not a temporary error', async () => {
+    await assert.rejects(
+      run('video', { timestamps: [9] }, false),
+      (error: Error) => !isCloudErrorLike(error) && /^INVALID_ARGUMENT: /.test(error.message),
+    );
+  });
+});
+
+function isCloudErrorLike(error: unknown): boolean {
+  return typeof error === 'object' && error !== null && 'code' in error && typeof (error as { code: unknown }).code === 'string';
+}
+
+describe('worker-media: export_archive (OPEND-6767)', () => {
+  const EXPORT_JOB = '66666666-6666-4666-8666-666666666666';
+  const ARCHIVE_JOB = '77777777-7777-4777-8777-777777777777';
+  const PROJECT_VERSION = '88888888-8888-4888-8888-888888888888';
+
+  async function runArchive(options: {
+    archiveRow?: Record<string, unknown>;
+    exportRow?: Record<string, unknown> | null;
+    bytes?: Buffer;
+    streamError?: Error;
+    isFinalAttempt?: boolean;
+    libraryFailure?: Error;
+    libraryQuotaLimitBytes?: number;
+  }) {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-archive-'));
+    const storage = new InMemoryStorage();
+    const bytes = options.bytes ?? Buffer.from('rendered mp4 bytes');
+    const s3Key = exportKey(WID_A, EXPORT_JOB, 'launch-film.mp4');
+    await storage.putObject(s3Key, bytes, 'video/mp4');
+    if (options.streamError) {
+      const streamError = options.streamError;
+      storage.getObjectStream = async () => ({
+        stream: new Readable({ read() { this.destroy(streamError); } }),
+        contentLength: bytes.byteLength,
+        contentType: 'video/mp4',
+      });
+    }
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const exportRow = options.exportRow === null ? undefined : {
+      projectId: PID_A,
+      versionId: PROJECT_VERSION,
+      state: 'completed',
+      deletedAt: null,
+      resultJson: { s3Key, bytes: bytes.byteLength, sha256, outputName: 'launch-film.mp4' },
+      ...options.exportRow,
+    };
+    const inserts: Array<{ table: unknown; values: Record<string, unknown> }> = [];
+    const updates: Array<Record<string, unknown>> = [];
+    const library = new FakeLibraryFileStore();
+    if (options.libraryFailure) library.failNextPut = options.libraryFailure;
+    const db = createFakeDb({
+      selectQueue: [[options.archiveRow ?? { state: 'queued', resultJson: null }], exportRow ? [exportRow] : []],
+      onInsert: (table, values) => {
+        inserts.push({ table, values: values as Record<string, unknown> });
+        return [values];
+      },
+      onUpdate: (_table, values) => {
+        updates.push(values as Record<string, unknown>);
+        return [{ id: ARCHIVE_JOB }];
+      },
+    });
+    const run = () => handleExportArchiveJob(
+      {
+        db,
+        storage,
+        eventBus: { publish: async () => 1 },
+        logger: SILENT_LOGGER,
+        workerId: 'media-test-archive',
+        isFinalAttempt: options.isFinalAttempt,
+        tmpBaseDir: tmpRoot,
+        probeMedia: async () => ({
+          modality: 'video',
+          mimeType: 'video/mp4',
+          extension: 'mp4',
+          sizeBytes: bytes.byteLength,
+          width: 1920,
+          height: 1080,
+          durationMs: 5000,
+        }),
+        applyBlobDeltas: async () => {},
+        library,
+        libraryQuotaHardBlockEnabled: options.libraryQuotaLimitBytes !== undefined,
+        libraryQuotaLimitBytes: options.libraryQuotaLimitBytes,
+      },
+      { jobId: ARCHIVE_JOB, workspaceId: WID_A, exportJobId: EXPORT_JOB },
+    );
+    return { tmpRoot, run, inserts, updates, library, bytes };
+  }
+
+  it('saves the rendered file as a render version recording the source project and frozen project version', async () => {
+    const ctx = await runArchive({});
+    try {
+      const result = await ctx.run();
+      const versionInsert = ctx.inserts.find((entry) => entry.table === assetVersions);
+      assert.ok(versionInsert, 'an asset version row is inserted');
+      assert.equal(versionInsert.values.source, 'render');
+      assert.equal(versionInsert.values.sourceProjectId, PID_A);
+      assert.equal(versionInsert.values.sourceProjectVersionId, PROJECT_VERSION);
+      assert.deepEqual(ctx.library.bytesAt(`${result.assetId}/${result.versionId}/media.mp4`), ctx.bytes);
+      await assert.rejects(() => access(path.join(ctx.tmpRoot, `om-ingest-${ARCHIVE_JOB}`)));
+
+      // A retry of the same archive job saves to the same asset and version IDs.
+      const again = await runArchive({});
+      try {
+        const second = await again.run();
+        assert.equal(second.assetId, result.assetId);
+        assert.equal(second.versionId, result.versionId);
+      } finally {
+        await rm(again.tmpRoot, { recursive: true, force: true });
+      }
+
+      // A later save, after the saved version was deleted, writes a new asset and version rather than replaying the
+      // deleted version's Shelf commit or colliding with an asset that kept other versions.
+      const resave = await runArchive({ archiveRow: { state: 'queued', resultJson: null, inputPayload: { saveGeneration: 1 } } });
+      try {
+        const third = await resave.run();
+        assert.notEqual(third.assetId, result.assetId);
+        assert.notEqual(third.versionId, result.versionId);
+        assert.deepEqual(resave.library.bytesAt(`${third.assetId}/${third.versionId}/media.mp4`), ctx.bytes);
+      } finally {
+        await rm(resave.tmpRoot, { recursive: true, force: true });
+      }
+    } finally {
+      await rm(ctx.tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('returns a completed archive result without reading the export again', async () => {
+    const saved = { assetId: 'asset-1', versionId: 'version-1' };
+    const ctx = await runArchive({ archiveRow: { state: 'completed', resultJson: saved } });
+    try {
+      assert.deepEqual(await ctx.run(), saved);
+      assert.equal(ctx.inserts.length, 0);
+      assert.equal(ctx.updates.length, 0);
+    } finally {
+      await rm(ctx.tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('fails the archive job, not the export, when the video is over the asset library limit', async () => {
+    const ctx = await runArchive({ exportRow: { resultJson: {
+      s3Key: exportKey(WID_A, EXPORT_JOB, 'launch-film.mp4'),
+      bytes: 600_000_000,
+      outputName: 'launch-film.mp4',
+    } } });
+    try {
+      await assert.rejects(() => ctx.run(), (err: unknown) => (
+        err instanceof Error && err.name === 'UnrecoverableError' && (err as { code?: string; status?: number }).code === 'ASSET_TOO_LARGE' && (err as { status?: number }).status === 413
+      ));
+      assert.deepEqual(
+        ctx.updates.map((values) => [values.state, values.errorCode, values.failureStage]),
+        [['failed', 'ASSET_TOO_LARGE', 'export_archive']],
+      );
+      assert.equal(ctx.inserts.length, 0);
+    } finally {
+      await rm(ctx.tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('permanently rejects an export archive that exceeds the hard library quota', async () => {
+    const ctx = await runArchive({ libraryQuotaLimitBytes: Buffer.from('rendered mp4 bytes').byteLength - 1, isFinalAttempt: false });
+    try {
+      await assert.rejects(() => ctx.run(), (err: unknown) => err instanceof Error && err.name === 'UnrecoverableError' && (err as { code?: string }).code === 'LIBRARY_QUOTA_EXCEEDED');
+      assert.deepEqual([ctx.updates.at(-1)?.state, ctx.updates.at(-1)?.errorCode], ['failed', 'LIBRARY_QUOTA_EXCEEDED']);
+      assert.equal(ctx.inserts.filter((entry) => entry.table === assetVersions).length, 0);
+      assert.equal(ctx.library.files.size, 0);
+    } finally { await rm(ctx.tmpRoot, { recursive: true, force: true }); }
+  });
+
+  it('records ASSET_TOO_LARGE when the streamed size check rejects an export with no recorded size', async () => {
+    const ctx = await runArchive({
+      exportRow: { resultJson: { s3Key: exportKey(WID_A, EXPORT_JOB, 'launch-film.mp4'), outputName: 'launch-film.mp4' } },
+      streamError: new CloudError('INVALID_ARGUMENT', 'Object exceeds maximum size', { status: 413 }),
+    });
+    try {
+      await assert.rejects(() => ctx.run(), (err: unknown) => (
+        err instanceof Error && err.name === 'UnrecoverableError' && (err as { code?: string; status?: number }).code === 'ASSET_TOO_LARGE' && (err as { status?: number }).status === 413
+      ));
+      const failed = ctx.updates.at(-1);
+      assert.deepEqual([failed?.state, failed?.errorCode, failed?.failureStage], ['failed', 'ASSET_TOO_LARGE', 'export_archive']);
+      assert.equal(ctx.inserts.length, 0);
+    } finally {
+      await rm(ctx.tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses an export that is not completed or was deleted', async () => {
+    for (const exportRow of [{ state: 'running' }, { deletedAt: new Date() }, null]) {
+      const ctx = await runArchive({ exportRow, isFinalAttempt: false });
+      try {
+        await assert.rejects(() => ctx.run(), (err: unknown) => (
+          err instanceof Error && err.name === 'UnrecoverableError' && (err as { code?: string }).code === 'EXPORT_NOT_FOUND'
+        ));
+        assert.equal(ctx.updates.at(-1)?.state, 'failed');
+        assert.equal(ctx.inserts.length, 0);
+      } finally {
+        await rm(ctx.tmpRoot, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('stops queue retries when Shelf refuses the save under its storage limit, and a later save writes one version (OPEND-6960)', async () => {
+    const refused = await runArchive({ libraryFailure: libraryStorageLimit(), isFinalAttempt: false });
+    try {
+      await assert.rejects(() => refused.run(), (err: unknown) => (
+        err instanceof Error && err.name === 'UnrecoverableError' &&
+        (err as { code?: string }).code === 'LIBRARY_STORAGE_LIMIT' && (err as { status?: number }).status === 413
+      ));
+      const failed = refused.updates.at(-1);
+      assert.deepEqual(
+        [failed?.state, failed?.errorCode, failed?.failureStage],
+        ['failed', 'LIBRARY_STORAGE_LIMIT', 'export_archive'],
+        'the save is reported as failed at once instead of waiting through the retry window',
+      );
+      assert.ok(failed?.terminalAt instanceof Date);
+      assert.equal(refused.inserts.length, 0, 'no asset or version is recorded for the refused write');
+      assert.equal(refused.library.files.size, 0);
+      await assert.rejects(() => access(path.join(refused.tmpRoot, `om-ingest-${ARCHIVE_JOB}`)));
+
+      // Once the limit no longer applies, saving again writes the IDs the refused save would have used, so repeated
+      // saves of the export record one version.
+      const first = await runArchive({});
+      const second = await runArchive({});
+      try {
+        const saved = await first.run();
+        assert.deepEqual(refused.library.trace, [`put:${saved.assetId}/${saved.versionId}`]);
+        const again = await second.run();
+        assert.deepEqual([again.assetId, again.versionId], [saved.assetId, saved.versionId]);
+        assert.equal(first.inserts.filter((entry) => entry.table === assetVersions).length, 1);
+        assert.equal(first.library.files.size, 1);
+      } finally {
+        await rm(first.tmpRoot, { recursive: true, force: true });
+        await rm(second.tmpRoot, { recursive: true, force: true });
+      }
+    } finally {
+      await rm(refused.tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps the archive job queued on transient errors while BullMQ retries remain', async () => {
+    const ctx = await runArchive({
+      streamError: new CloudError('STORAGE_ERROR', 'transient S3 timeout', { status: 503 }),
+      isFinalAttempt: false,
+    });
+    try {
+      await assert.rejects(() => ctx.run(), (err: unknown) => (
+        err instanceof Error && err.name !== 'UnrecoverableError'
+      ));
+      const lastUpdate = ctx.updates.at(-1);
+      assert.equal(lastUpdate?.state, 'queued');
+      assert.equal(lastUpdate?.terminalAt, undefined);
+      assert.equal(ctx.inserts.length, 0);
+    } finally {
+      await rm(ctx.tmpRoot, { recursive: true, force: true });
+    }
   });
 });

@@ -4,7 +4,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { assetMediaUrl, assetVersion, type AssetVersion, type LibraryAsset } from '../../../shared/asset-library';
 import { classifyAudioKind, type AudioKind } from '../../../shared/audio-kind';
-import { hasSavedGeneration, matchesGenerationQuery } from './assetTasks';
+import { externalBalanceCards, hasSavedGeneration, isExternalBalanceFailure, matchesGenerationQuery, rememberActiveJobs } from './assetTasks';
 import { resumableJob, type GenerationJob, type Model } from '../../../shared/gateway';
 import { generationOptions, sanitizeSpeechVoiceParameters } from '../../../shared/generation-options';
 import { formatDuration } from '../components/sidebar/assetHelpers';
@@ -14,7 +14,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
-import { formatTime } from '../player/lib/time';
+import { formatTime } from '../utils/formatTime';
 import type { useAssetBrowser } from './AssetBrowser';
 import { AssetsGuestEmptyState } from './EntitlementTouchpointCards';
 import { openEntitlementModal } from './entitlementModalBus';
@@ -22,6 +22,9 @@ import type { AssetDraft } from './AssetComposer';
 import type { StudioCreation } from './CreativeWorkspace';
 import { emptyParameters, type ParameterDraft } from './GenerationParameters';
 import { ResizablePane } from './ResizablePane';
+import { assetRequest } from './assetClient';
+import { FailureCardGateButton, resolveFailureCardGate } from './monetization/FailureCardGateButton';
+import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { SoundComposer, resolveSoundModels } from './SoundComposer';
 import { SoundPlayerDock, useSoundPlayer, type SoundPlayableTrack } from './SoundPlayerDock';
 import {
@@ -47,7 +50,7 @@ import {
 } from './soundTabs';
 import { ComingSoonGuide } from './ComingSoonGuide';
 import { dayKey } from './generationLabels';
-import { formatGenerationJobError, jobBillingAction } from './jobErrors';
+import { formatGenerationJobError, jobErrorCode } from './jobErrors';
 import { useWorkspaceChrome } from './WorkspaceFrame';
 import { GeneratingWaveform, InteractiveWaveform } from './SoundWaveforms';
 import { useAudioWaveforms } from './useAudioWaveforms';
@@ -148,6 +151,7 @@ function SoundGeneratingRow({
   const working = job.state === 'queued' || job.state === 'running';
   const saving = job.phase === 'downloading' || job.phase === 'saving';
   const reconnecting = working && job.phase === 'reconnecting';
+  const queuedConcurrency = job.state === 'queued' && job.queueReason === 'concurrency_limit';
   const queuedBusy = job.state === 'queued' && job.phase === 'queued_busy';
   const voiceName = resolveSavedVoiceName(job.parameters?.voice, job.model.id, models, true);
   const tabKind = classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`, job.model.audioKind);
@@ -169,9 +173,9 @@ function SoundGeneratingRow({
       <div className="om-sound-row-info">
         <div className="om-sound-row-title-line">
           <strong className="om-sound-row-title">{primaryTitle}</strong>
-          {(saving || reconnecting || queuedBusy) && (
+          {(saving || reconnecting || queuedConcurrency || queuedBusy) && (
             <span className="om-badge" role="status">
-              {t(saving ? 'Saving to assets' : reconnecting ? 'Reconnecting…' : 'Service busy · retrying automatically…')}
+              {t(saving ? 'Saving to assets' : reconnecting ? 'Reconnecting…' : queuedConcurrency ? 'Queued · waiting for slot…' : 'Service busy · retrying automatically…')}
             </span>
           )}
         </div>
@@ -214,21 +218,27 @@ function SoundGeneratingRow({
 
 function SoundFailedRow({
   job,
+  studioId,
   onRetrySave,
   onResume,
+  onRetryJob,
   onRecreate,
   onDismiss,
 }: {
   job: GenerationJob;
+  studioId?: string;
   onRetrySave?: (job: GenerationJob) => Promise<void>;
   onResume?: (job: GenerationJob) => Promise<void>;
+  onRetryJob?: (job: GenerationJob) => void | Promise<unknown>;
   onRecreate: (job: GenerationJob) => void;
   onDismiss: () => void;
 }) {
   const { t } = useI18n();
   const { openSubscriptionSettings, openAccountSettings, openModelSettings } = useWorkspaceChrome();
   const openBilling = openSubscriptionSettings ?? openAccountSettings ?? openModelSettings;
-  const billingAction = jobBillingAction(job);
+  const errorCode = jobErrorCode(job);
+  const showDiagnostic = errorCode === 'rate_limited' || errorCode === 'upstream_timeout'
+    || resolveFailureCardGate(job, { pageName: 'creative_studio', studioId }) !== null;
   const [retrying, setRetrying] = useState(false);
   const [showError, setShowError] = useState(false);
   const resumable = resumableJob(job);
@@ -261,17 +271,16 @@ function SoundFailedRow({
             <RemixIcon name={cancelled ? 'close-line' : 'error-warning-line'} size={14} />
             <span>{t(cancelled ? 'Cancelled' : 'Failed')}</span>
           </span>
-          {billingAction && openBilling && (
-            <Button
-              type="button"
-              variant="ghost"
-              className="om-button h-auto om-sound-row-pill-btn"
-              onClick={openBilling}
-            >
-              <RemixIcon name={billingAction === 'topup' ? 'bank-card-line' : 'sparkling-line'} size={13} />
-              <span>{t(billingAction === 'topup' ? 'Top up balance' : 'Manage subscription')}</span>
-            </Button>
-          )}
+          <FailureCardGateButton
+            job={job}
+            pageName="creative_studio"
+            studioId={studioId ?? 'sound'}
+            fallbackModality="audio"
+            variant="ghost"
+            className="om-button h-auto om-sound-row-pill-btn"
+            onRetryJob={onRetryJob}
+            onOpenBilling={openBilling}
+          />
           {job.savePending && onRetrySave && (
             <Tooltip label={t('Retry saving without generating again.')} wrap>
               <Button
@@ -303,7 +312,7 @@ function SoundFailedRow({
             <strong className="om-sound-row-title">
               {cancelled
                 ? t('Generation cancelled')
-                : billingAction && diagnostic
+                : showDiagnostic && diagnostic
                   ? diagnostic
                   : t('Try again, or adjust your prompt and settings.')}
             </strong>
@@ -428,6 +437,7 @@ export function SoundStudioWorkspace({
   setDraft,
   browser,
   jobs,
+  observedJobIds,
   uploading,
   updatingAssets,
   mobileView,
@@ -441,6 +451,7 @@ export function SoundStudioWorkspace({
   onCancelJob,
   onRetrySave,
   onResumeJob,
+  onRetryJob,
   onViewJob: _onViewJob,
   onCreated,
   onError,
@@ -453,6 +464,7 @@ export function SoundStudioWorkspace({
   setDraft: Dispatch<SetStateAction<AssetDraft>>;
   browser: ReturnType<typeof useAssetBrowser>;
   jobs: GenerationJob[];
+  observedJobIds?: readonly string[];
   uploading: boolean;
   updatingAssets: Set<string>;
   mobileView: 'library' | 'create';
@@ -466,6 +478,7 @@ export function SoundStudioWorkspace({
   onCancelJob: (job: GenerationJob) => void;
   onRetrySave: (job: GenerationJob) => Promise<void>;
   onResumeJob: (job: GenerationJob) => Promise<void>;
+  onRetryJob?: (job: GenerationJob) => Promise<GenerationJob | void>;
   onViewJob: (job: GenerationJob) => void;
   onCreated: (job: GenerationJob) => void;
   onError: (message: string) => void;
@@ -500,7 +513,7 @@ export function SoundStudioWorkspace({
   const [seenSources, setSeenSources] = useState<{ generated: boolean; upload: boolean }>({ generated: false, upload: false });
   const [sessionJobIds, setSessionJobIds] = useState<string[]>([]);
   const [dismissedJobIds, setDismissedJobIds] = useState<Set<string>>(() => new Set());
-  const { selected: selectedModel, preferred: preferredModel } = resolveSoundModels(studio, liveTab);
+  const { selected: selectedModel, preferred: preferredModel } = resolveSoundModels(studio, liveTab, draft.preferredModel);
   const activeModel = selectedModel ?? preferredModel;
   const models = studio.catalog.catalog?.models;
   const initialParamModel = draft.model ? models?.find(model => model.id === draft.model) : activeModel;
@@ -517,6 +530,23 @@ export function SoundStudioWorkspace({
       : undefined,
   );
 
+  const seededTargetModel = (draft.model ? models?.find(model => model.id === draft.model) : undefined) ?? activeModel;
+  const effectiveParameterDrafts = useMemo(() => {
+    if (
+      seededDraftKeyRef.current === currentDraftKey
+      || !seededTargetModel
+      || !draft.parameters
+      || Object.keys(draft.parameters).length === 0
+      || parameterDrafts[seededTargetModel.id]
+    ) {
+      return parameterDrafts;
+    }
+    return {
+      ...parameterDrafts,
+      [seededTargetModel.id]: parameterDraftFromParams(draft.parameters, seededTargetModel, customVoiceIdEnabled),
+    };
+  }, [parameterDrafts, currentDraftKey, seededTargetModel, draft.parameters, customVoiceIdEnabled]);
+
   // Seed parameter drafts once per draftKey transition (e.g. cross-tab starter or Recreate),
   // splitting structured fields from raw Advanced JSON so local JSON edits never leak into values.
   useEffect(() => {
@@ -525,27 +555,19 @@ export function SoundStudioWorkspace({
       seededDraftKeyRef.current = currentDraftKey;
       return;
     }
-    const targetModel = (draft.model ? models?.find(model => model.id === draft.model) : undefined) ?? activeModel;
-    if (!targetModel) return;
+    if (!seededTargetModel) return;
     seededDraftKeyRef.current = currentDraftKey;
-    const seeded = parameterDraftFromParams(draft.parameters, targetModel, customVoiceIdEnabled);
+    const seeded = parameterDraftFromParams(draft.parameters, seededTargetModel, customVoiceIdEnabled);
     setParameterDrafts(current => ({
       ...current,
-      [targetModel.id]: seeded,
+      [seededTargetModel.id]: seeded,
     }));
-  }, [currentDraftKey, draft.model, draft.parameters, models, activeModel, customVoiceIdEnabled]);
+  }, [currentDraftKey, draft.parameters, seededTargetModel, customVoiceIdEnabled]);
 
   // Track any active audio job observed on screen so reload-recovered jobs transition cleanly
   // in-place to either their completed track row (with New badge) or an inline failed row.
   useEffect(() => {
-    const activeIds = jobs
-      .filter(job => job.modality === 'audio' && (job.state === 'queued' || job.state === 'running'))
-      .map(job => job.id);
-    if (activeIds.length === 0) return;
-    setSessionJobIds(current => {
-      const missing = activeIds.filter(id => !current.includes(id));
-      return missing.length > 0 ? [...missing, ...current] : current;
-    });
+    setSessionJobIds(current => rememberActiveJobs(current, jobs, 'audio'));
   }, [jobs]);
 
   const featuredRecipe = SOUND_MUSIC_RECIPES[0];
@@ -592,16 +614,18 @@ export function SoundStudioWorkspace({
   const streamJobs = useMemo(() => {
     if (browser.page !== 0 || browser.source === 'upload') return [];
     const sessionSet = new Set(sessionJobIds);
+    const balanceCards = externalBalanceCards(jobs, observedJobIds ? new Set(observedJobIds) : sessionSet);
     return jobs.filter(job => {
       if (job.modality !== 'audio' || hasSavedGeneration(job)) return false;
       if (dismissedJobIds.has(job.id)) return false;
       if (!matchesGenerationQuery(job, browser.query)) return false;
       if (typeFilter !== 'all' && classifyAudioKind(job.model.id, job.model.mode, 'generated', `${job.model.modelId} ${job.model.label}`) !== typeFilter) return false;
       if (job.state === 'queued' || job.state === 'running') return true;
+      if (isExternalBalanceFailure(job)) return balanceCards.has(job.id);
       if (job.savePending || resumableJob(job)) return true;
       return sessionSet.has(job.id);
     });
-  }, [jobs, sessionJobIds, dismissedJobIds, browser.page, browser.source, browser.query, typeFilter]);
+  }, [jobs, sessionJobIds, observedJobIds, dismissedJobIds, browser.page, browser.source, browser.query, typeFilter]);
 
   const streamEntries = useMemo<StreamEntry[]>(() => {
     const jobEntries: StreamEntry[] = streamJobs.map(job => ({
@@ -919,6 +943,27 @@ export function SoundStudioWorkspace({
     onCreated(job);
   };
 
+  const retryFailedSoundJob = async (job: GenerationJob) => {
+    if (onRetryJob) {
+      const next = await onRetryJob(job);
+      if (next) handleCreated(next);
+      return;
+    }
+    const result = await assetRequest<{ job: GenerationJob }>({
+      action: 'generate',
+      requestId: crypto.randomUUID(),
+      modality: 'audio',
+      prompt: job.prompt,
+      model: job.model.id,
+      mode: job.model.mode,
+      parameters: job.parameters,
+      ...(job.capabilityId ? { capabilityId: job.capabilityId } : {}),
+      ...(job.capabilityOptions ? { capabilityOptions: job.capabilityOptions } : {}),
+      references: job.library?.references ?? [],
+    });
+    handleCreated(result.job);
+  };
+
   const clearAllFilters = () => {
     browser.setQuery('');
     browser.setSource('all');
@@ -1141,7 +1186,7 @@ export function SoundStudioWorkspace({
   };
 
   return (
-    <div className="om-sound-studio" data-mobile-view={mobileView} data-sound-tab={activeTab}>
+    <div className="om-sound-studio" data-mobile-view={isSoonTab ? 'library' : mobileView} data-sound-tab={activeTab} data-soon-tab={isSoonTab || undefined}>
       {!isSoonTab && (
         <div className="om-assets-view-switch" role="group" aria-label={t('Sound Studio views')}>
           <div className="om-choice-tabs">
@@ -1173,7 +1218,7 @@ export function SoundStudioWorkspace({
               studio={studio}
               draft={draft}
               setDraft={setDraft}
-              parameterDrafts={parameterDrafts}
+              parameterDrafts={effectiveParameterDrafts}
               setParameterDrafts={setParameterDrafts}
               promptRef={promptRef}
               voicePreview={voicePreview}
@@ -1305,6 +1350,13 @@ export function SoundStudioWorkspace({
                     </div>
                   ) : streamEntries.length > 0 ? (
                     <>
+                      {streamJobs.length > 0 && (
+                        <ConcurrencyQueueUpgradeBar
+                          jobs={streamJobs}
+                          pageName="creative_studio"
+                          studioId={studio.destination.studio.id}
+                        />
+                      )}
                       <div className="om-sound-day-stream" aria-busy={browser.loading} inert={browser.stale && !browser.error}>
                         {groupedStream.map(group => (
                           <div key={group.key} className="om-sound-day-group">
@@ -1332,8 +1384,10 @@ export function SoundStudioWorkspace({
                                   <SoundFailedRow
                                     key={entry.id}
                                     job={job}
+                                    studioId={studio.destination.studio.id}
                                     onRetrySave={onRetrySave}
                                     onResume={onResumeJob}
+                                    onRetryJob={retryFailedSoundJob}
                                     onRecreate={recreateJob}
                                     onDismiss={() => setDismissedJobIds(current => new Set([...current, job.id]))}
                                   />

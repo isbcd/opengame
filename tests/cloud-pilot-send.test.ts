@@ -1,17 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { AttachmentRef, StreamUpdate } from '@powerformer-internal/pilot-sdk';
+import type { AttachmentRef, ModelSelection, StreamUpdate } from '@powerformer-internal/pilot-sdk';
 import {
   buildPilotInput,
   conversationEntryMode,
   formatTurnContext,
   pilotPublishInstructions,
+  resolveCloudTurnClarification,
+  resolveDesignProjectCategory,
   type PilotGame,
 } from '../gateway/cloud/pilot/input.ts';
 import { playableFilesDigest, shelfFilesDigest } from '../gateway/cloud/pilot/delivery.ts';
 import { TURN_CONTEXT_MAX_BYTES } from '../shared/agent-turn-context.ts';
 import {
   PILOT_MESSAGES,
+  pilotFailureMessage,
   pilotInputRequestId,
   pilotTurnTokenAccess,
   runPilotTurn,
@@ -23,10 +26,18 @@ import {
   type PilotTurnDeps,
 } from '../gateway/cloud/pilot/run.ts';
 import { ATTACHMENT_MESSAGES } from '../gateway/cloud/shelf/attachments.ts';
+import { PilotSessionError } from '../gateway/cloud/pilot/sessions.ts';
 import { issuePilotTurnTokens } from '../src/auth/pilot-turn-grants.ts';
 import { verifyPilotTurnRefreshToken, verifyPilotTurnToken, type PilotTurnClaims } from '../src/auth/pilot-turn-token.ts';
 import { InMemoryAuthStore } from '../src/auth/store.ts';
-import type { SuperAgentChat } from '../shared/super-agent.ts';
+import {
+  inferSuperAgentIntent,
+  resolveSuperAgentTurnTrack,
+  resolveTurnChatIntent,
+  resolveTurnContextClarification,
+  type PilotMediaPolicy,
+  type SuperAgentChat,
+} from '../shared/super-agent.ts';
 
 class FakeSdkError extends Error {
   readonly code: string;
@@ -80,8 +91,9 @@ const REFUSALS = new Set<Step>([
 class FakePilot implements PilotInputClient {
   readonly held = new Map<string, Map<string, string>>(); // sessionId -> requestId -> text
   readonly sends: {
-    sessionId: string; requestId: string; text: string; persisted: unknown; attachments?: readonly AttachmentRef[];
-    mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number;
+    sessionId: string; requestId: string; text: string; persisted: unknown; model?: ModelSelection;
+    attachments?: readonly AttachmentRef[];
+    mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number; mediaPolicy?: PilotMediaPolicy;
   }[] = [];
   readonly sessions = new Set<string>(['s-1']);
   steps: Step[] = [];
@@ -110,7 +122,14 @@ class FakePilot implements PilotInputClient {
     sessionId: string,
     text: string,
     requestId = 'generated',
-    options?: { attachments?: readonly AttachmentRef[]; mcpToken?: string; mcpRefreshToken?: string; mcpTokenExpiresIn?: number },
+    options?: {
+      model?: ModelSelection;
+      attachments?: readonly AttachmentRef[];
+      mcpToken?: string;
+      mcpRefreshToken?: string;
+      mcpTokenExpiresIn?: number;
+      mediaPolicy?: PilotMediaPolicy;
+    },
   ) {
     return {
       requestId,
@@ -120,10 +139,13 @@ class FakePilot implements PilotInputClient {
           requestId,
           text,
           persisted: this.persisted(),
+          ...(options?.model ? { model: options.model } : {}),
+          mediaPolicy: options?.mediaPolicy,
           ...(options?.attachments ? { attachments: options.attachments } : {}),
           ...(options?.mcpToken ? { mcpToken: options.mcpToken } : {}),
           ...(options?.mcpRefreshToken ? { mcpRefreshToken: options.mcpRefreshToken } : {}),
           ...(options?.mcpTokenExpiresIn ? { mcpTokenExpiresIn: options.mcpTokenExpiresIn } : {}),
+          ...(options?.mediaPolicy !== undefined ? { mediaPolicy: options.mediaPolicy } : {}),
         });
         const step = this.steps.shift() ?? 'ok';
         if (step === 'hang') {
@@ -185,6 +207,9 @@ function setup(options: {
       return options.summary ?? 'The user asked for a space runner.';
     },
     createPilotClient: () => pilot,
+    async mountAttachments(_turn, session, shelfProjectId) {
+      calls.push(`mount-attachments:${session.sessionId}:${shelfProjectId}`);
+    },
   };
   const controller = new AbortController();
   pilot.persisted = () => structuredClone(writes.at(-1));
@@ -301,6 +326,119 @@ test('pilot input: feeds selfTest, cover + gameplayScreenshots (capped at 3), re
     assert.doesNotMatch(instructions ?? '', /openmotion-game|skills-v2\/publish/);
   }
 
+  // Compliance publish handoff: Yellow surgical fix carries allowlisted rules + pre/post compliance audit instructions
+  const complianceFix = await pilotPublishInstructions(
+    {
+      id: 'g-1',
+      kind: 'game-project',
+      title: 'My Garden',
+      publishTarget: 'compliance',
+      publishAction: 'fix',
+      versionId: 'r14',
+      publishChecks: ['raw-emoji-sprite-slop', 'untrusted-client-injection'],
+    },
+    { gameId: 'g-1', shelfProjectId: 'shelf-1' },
+    'https://studio.example',
+    'portrait',
+    async () => 'r14',
+  );
+  assert.ok(complianceFix?.includes('references/game-original-remake.md'), complianceFix);
+  assert.ok(complianceFix?.includes('raw-emoji-sprite-slop'), complianceFix);
+  assert.ok(complianceFix?.includes('verifier="compliance", params={triage:true, chinaStore:false}'), complianceFix);
+  assert.doesNotMatch(complianceFix ?? '', /untrusted-client-injection|openmotion_/);
+
+  const complianceChinaFix = await pilotPublishInstructions(
+    {
+      id: 'g-1',
+      kind: 'game-project',
+      title: 'My Garden',
+      publishTarget: 'compliance',
+      publishAction: 'fix',
+      versionId: 'r14',
+      publishChinaStore: true,
+      publishChecks: ['missing-health-game-notice'],
+    },
+    { gameId: 'g-1', shelfProjectId: 'shelf-1' },
+    'https://studio.example',
+    'portrait',
+    async () => 'r14',
+  );
+  assert.ok(complianceChinaFix?.includes('missing-health-game-notice'), complianceChinaFix);
+  assert.ok(complianceChinaFix?.includes('chinaStore:true'), complianceChinaFix);
+
+  await assert.rejects(
+    () => pilotPublishInstructions(
+      { id: 'g-1', kind: 'game-project', title: 'My Garden', publishTarget: 'compliance', publishAction: 'fix', versionId: 'r13' },
+      { gameId: 'g-1', shelfProjectId: 'shelf-1' },
+      'https://studio.example',
+      'portrait',
+      async () => 'r14',
+    ),
+    /publish_revision_changed|no longer current/,
+  );
+
+  // Compliance remake on an owned template copy enforces revision matching, includes title/prompt on create,
+  // and sequences capture_cover -> provenance -> passing compliance audit -> COMMERCIAL_AUDIT.md -> ready.
+  const complianceRemake = await pilotPublishInstructions(
+    {
+      id: 'g-copy-1',
+      kind: 'game-project',
+      title: 'Cocos Demo Copy',
+      versionId: 'r2',
+      publishTarget: 'compliance',
+      publishAction: 'remake',
+      publishChecks: ['cocos-runtime-dir', 'evil-prompt'],
+    },
+    { gameId: 'g-copy-1', shelfProjectId: 'shelf-copy-1' },
+    'https://studio.example',
+    'portrait',
+    async () => 'r2',
+  );
+  assert.ok(complianceRemake?.includes('references/game-original-remake.md'), complianceRemake);
+  assert.ok(complianceRemake?.includes('cocos-runtime-dir'), complianceRemake);
+  assert.ok(complianceRemake?.includes('opendesign_project_write(action="create", studio="game", requestId=..., title=..., prompt=...)'), complianceRemake);
+  assert.ok(complianceRemake?.includes('action="capture_cover") BEFORE finalizing provenance'), complianceRemake);
+  assert.ok(complianceRemake?.includes('write that passing markdownReport to COMMERCIAL_AUDIT.md'), complianceRemake);
+  assert.doesNotMatch(complianceRemake ?? '', /evil-prompt|opendesign_present|openmotion_/);
+
+  await assert.rejects(
+    () => pilotPublishInstructions(
+      {
+        id: 'g-copy-1',
+        kind: 'game-project',
+        title: 'Cocos Demo Copy',
+        versionId: 'r1',
+        publishTarget: 'compliance',
+        publishAction: 'remake',
+      },
+      { gameId: 'g-copy-1', shelfProjectId: 'shelf-copy-1' },
+      'https://studio.example',
+      'portrait',
+      async () => 'r2',
+    ),
+    /publish_revision_changed|no longer current/,
+  );
+
+  await assert.rejects(
+    () => pilotPublishInstructions(
+      { id: 'tmpl-1', kind: 'game-project', title: 'Unmounted Template', publishTarget: 'compliance', publishAction: 'remake' },
+      { gameId: 'tmpl-1' },
+      'https://studio.example',
+      'portrait',
+    ),
+    /Reopen Publish/,
+  );
+
+  await assert.rejects(
+    () => pilotPublishInstructions(
+      { id: 'g-1', kind: 'game-project', title: 'My Garden', publishTarget: 'compliance', publishAction: 'guide' },
+      { gameId: 'g-1', shelfProjectId: 'shelf-1' },
+      'https://studio.example',
+      'portrait',
+    ),
+    /Reopen Publish/,
+  );
+
   const baseFiles = [
     { path: 'index.html', size: 120, etag: 'e-html' },
     { path: 'main.js', size: 340, etag: 'e-js' },
@@ -352,6 +490,14 @@ test('pilot turn: records the send ID before sending, then sends user text with 
   assert.doesNotMatch(send.text, /compacted-history/);
   assert.equal(record.remote?.activeInput, undefined, 'cleared once the turn completed');
   assert.equal((writes.at(-1) as any).activeInput, undefined);
+});
+
+test('pilot turn: does not send an input whose record could not be stored (OPEND-6664)', async () => {
+  const { pilot, turn, deps } = setup();
+  const saveFailed = Object.assign(new Error('The conversation could not be saved.'), { code: 'CONVERSATION_SAVE_FAILED' });
+  deps.record = async () => { throw saveFailed; };
+  await assert.rejects(runPilotTurn(turn, turnInput, deps), saveFailed);
+  assert.equal(pilot.sends.length, 0);
 });
 
 const WORKSPACE_ID = '0f0c3b8e-1d2a-4c5b-9e7f-1234567890ab';
@@ -454,21 +600,194 @@ test('pilot turn: a fresh session carries the summary; a chat without a game nam
   const { pilot, turn, deps } = setup({ session: { fresh: true, game: undefined } });
   await runPilotTurn(turn, turnInput, deps);
   const [send] = pilot.sends;
-  assert.match(send.text, /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><\/opendesign_turn_context>/);
+  assert.match(send.text, /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/);
   assert.match(send.text, /<opendesign_compacted_history>[^]*space runner/);
 });
 
 test('pilot turn: a new game conversation without a game names its mode and the options sent with the turn', async () => {
   const { pilot, turn, deps } = setup({ session: { game: undefined } });
   turn.chat.intent = 'game';
-  turn.chat.messages.push({ id: 'u-1', role: 'user', text: 'Make a runner', createdAt: 1, contextTags: [
-    { kind: 'mode', label: 'Game' }, { kind: 'param', label: 'Platformer' }, { kind: 'param', label: '9:16' },
+  turn.chat.messages.push({ id: 'u-1', role: 'user', text: 'Make a runner', mode: 'game', createdAt: 1, contextTags: [
+    { kind: 'mode', label: 'Game', source: 'explicit' },
+    { kind: 'param', label: 'Platformer', optionKey: 'gameGenre', source: 'explicit' },
+    { kind: 'param', label: '9:16', optionKey: 'gameOrientation', source: 'default' },
+    { kind: 'param', label: 'Legacy setting' },
   ] });
   (turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-1';
   await runPilotTurn(turn, turnInput, deps);
   const [send] = pilot.sends;
-  assert.match(send.text, /<opendesign_turn_context><entry_mode>game<\/entry_mode><requested_options><option>Platformer<\/option><option>9:16<\/option><\/requested_options><\/opendesign_turn_context>/);
+  assert.match(send.text, /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>no_card<\/clarification><requested_options><option key="mode">game<\/option><option key="gameGenre">Platformer<\/option><\/requested_options><default_options><option key="gameOrientation">9:16<\/option><option>Legacy setting<\/option><\/default_options><\/opendesign_turn_context>/);
   assert.equal(conversationEntryMode({ intent: 'video' }), 'motion');
+});
+
+test('pilot turn: card-capable blank Turn 1 omits <clarification> while follow-up and eval turns emit forbid', async () => {
+  const cardCapable = setup({ session: { game: undefined } });
+  cardCapable.turn.chat.intent = 'game';
+  cardCapable.turn.chat.messages.push({
+    id: 'u-card-1',
+    role: 'user',
+    text: 'Make a cozy game',
+    createdAt: 1,
+    interactionTrack: 'creative-align',
+    supportsChoiceCard: true,
+  });
+  (cardCapable.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-card-1';
+  await runPilotTurn(cardCapable.turn, turnInput, cardCapable.deps);
+  assert.match(
+    cardCapable.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>game<\/entry_mode><\/opendesign_turn_context>/,
+  );
+
+  const evalTurn = setup({ session: { game: undefined } });
+  evalTurn.turn.chat.intent = 'game';
+  evalTurn.turn.chat.remote = { evalSkillsVersion: '2.0.1' };
+  evalTurn.turn.chat.messages.push({
+    id: 'u-eval-1',
+    role: 'user',
+    text: 'Make a cozy game',
+    createdAt: 1,
+    interactionTrack: 'creative-align',
+    supportsChoiceCard: true,
+  });
+  (evalTurn.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-eval-1';
+  await runPilotTurn(evalTurn.turn, turnInput, evalTurn.deps);
+  assert.match(
+    evalTurn.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>game<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/,
+  );
+});
+
+test('pilot turn: neutral cross-modality and bugfix prompts keep entry_mode super-agent and direct/failFast emit forbid (OPEND-6880)', async () => {
+  // 1) Cross-modality, bugfix, and classic-title non-game prompts in neutral super-agent never pollute <entry_mode> or lock to coding/classic forbid.
+  const crossModalityPrompts = [
+    '帮我做一个游戏宣传片',
+    '做一份游戏商业计划书 PPT',
+    '帮我做一个独立游戏官网',
+    '给游戏配 BGM',
+    '修复小游戏里的报错',
+    '改 game.js bug',
+    '围棋文化介绍 PPT',
+  ];
+  for (const [idx, prompt] of crossModalityPrompts.entries()) {
+    const run = setup({ session: { game: undefined } });
+    run.turn.chat.intent = resolveTurnChatIntent({
+      currentIntent: run.turn.chat.intent,
+      text: prompt,
+      messages: run.turn.chat.messages,
+    });
+    const track = resolveSuperAgentTurnTrack({
+      requestedSupportsChoiceCard: true,
+      isFollowUpTurn: false,
+      hasExternalHandoff: false,
+      isTemplateOrRemix: false,
+      hasAttachments: false,
+      hasExistingArtifacts: false,
+      isCoding: run.turn.chat.intent === 'coding',
+      resolvedIntent: run.turn.chat.intent,
+      promptText: prompt,
+    });
+    const turnClarification = resolveTurnContextClarification(track);
+    const msgId = `u-neutral-${idx}`;
+    run.turn.chat.messages.push({
+      id: msgId,
+      role: 'user',
+      text: prompt,
+      createdAt: idx + 1,
+      interactionTrack: track.interactionTrack,
+      supportsChoiceCard: track.supportsChoiceCard,
+      ...(turnClarification ? { clarification: turnClarification } : {}),
+    });
+    (run.turn as { turnUserMessageId?: string }).turnUserMessageId = msgId;
+    await runPilotTurn(run.turn, { requestId: `req-neutral-${idx}`, text: prompt }, run.deps);
+    assert.equal(
+      run.pilot.sends[0].text,
+      `${prompt}\n\n<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>`,
+      `neutral prompt should keep super-agent with omitted clarification: ${prompt}`,
+    );
+
+    // Simulating Turn 1 completing without an artifact (e.g. Choice Card reply) must keep intent neutral on Turn 2.
+    run.turn.chat.intent = inferSuperAgentIntent(run.turn.chat);
+    assert.equal(run.turn.chat.intent, 'chat', `inferSuperAgentIntent must stay chat after Turn 1: ${prompt}`);
+    assert.equal(conversationEntryMode(run.turn.chat), 'super-agent', `Turn 2 entry_mode must stay super-agent: ${prompt}`);
+  }
+
+  // 2) Explicit direct track emits <clarification>forbid</clarification> rather than degrading to no_card.
+  const directRun = setup({ session: { game: undefined } });
+  directRun.turn.chat.interactionTrack = 'direct';
+  directRun.turn.chat.messages.push({
+    id: 'u-direct-1',
+    role: 'user',
+    text: 'Make a cozy game',
+    createdAt: 1,
+    interactionTrack: 'direct',
+    supportsChoiceCard: false,
+  });
+  (directRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-direct-1';
+  await runPilotTurn(directRun.turn, { requestId: 'req-direct-1', text: 'Make a cozy game' }, directRun.deps);
+  assert.match(
+    directRun.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/,
+  );
+
+  // 3) failFastOnApproval without evalSkillsVersion emits <clarification>forbid</clarification> even when supportsChoiceCard is true.
+  const failFastRun = setup({ session: { game: undefined } });
+  failFastRun.turn.chat.messages.push({
+    id: 'u-ff-1',
+    role: 'user',
+    text: 'Make a cozy game',
+    createdAt: 1,
+    interactionTrack: 'creative-align',
+    supportsChoiceCard: true,
+  });
+  (failFastRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-ff-1';
+  await runPilotTurn(
+    failFastRun.turn,
+    { requestId: 'req-ff-1', text: 'Make a cozy game', failFastOnApproval: true },
+    failFastRun.deps,
+  );
+  assert.match(
+    failFastRun.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>forbid<\/clarification><\/opendesign_turn_context>/,
+  );
+
+  // 4) Non-card client resolved via resolveTurnContextClarification ('no_card') still emits no_card (not forbid).
+  const noCardTrack = resolveSuperAgentTurnTrack({
+    requestedSupportsChoiceCard: false,
+    isFollowUpTurn: false,
+    hasExternalHandoff: false,
+    isTemplateOrRemix: false,
+    hasAttachments: false,
+    hasExistingArtifacts: false,
+    isCoding: false,
+    resolvedIntent: 'chat',
+    promptText: 'something about cats',
+  });
+  const noCardRun = setup({ session: { game: undefined } });
+  noCardRun.turn.chat.interactionTrack = noCardTrack.interactionTrack;
+  noCardRun.turn.chat.messages.push({
+    id: 'u-nocard-1',
+    role: 'user',
+    text: 'something about cats',
+    createdAt: 1,
+    interactionTrack: noCardTrack.interactionTrack,
+    supportsChoiceCard: noCardTrack.supportsChoiceCard,
+    clarification: resolveTurnContextClarification(noCardTrack),
+  });
+  (noCardRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-nocard-1';
+  assert.equal(
+    resolveCloudTurnClarification(noCardRun.turn, {
+      hasActiveOrReferencedProjects: false,
+      hasAttachments: false,
+      hasPublishSelection: false,
+      supportsChoiceCard: false,
+    }),
+    'no_card',
+  );
+  await runPilotTurn(noCardRun.turn, { requestId: 'req-nocard-1', text: 'something about cats' }, noCardRun.deps);
+  assert.match(
+    noCardRun.pilot.sends[0].text,
+    /<opendesign_turn_context><entry_mode>super-agent<\/entry_mode><clarification>no_card<\/clarification><\/opendesign_turn_context>/,
+  );
 });
 
 test('pilot turn: the turn context lists the conversation\'s other projects, newest first', async () => {
@@ -528,6 +847,38 @@ test('pilot turn: feeds game selfTest/screenshots and design artifact scenario +
   assert.match(send.text, /<screenshots>\/workspace\/refs\/g-ref\/assets\/cover\.png, \/workspace\/refs\/g-ref\/assets\/playtest-shot-1\.png<\/screenshots>/);
 });
 
+test('pilot turn: keeps visible G1 as writable active_project over G2 across both empty-cover and distinct-cover dual-game chats (OPEND-6599)', async () => {
+  for (const covers of [
+    { g1: undefined, g2: undefined },
+    { g1: 'assets/cover-g1.png', g2: 'assets/cover-g2.png' },
+  ]) {
+    const projects = [
+      { studio: 'game' as const, projectId: 'g1', shelfProjectId: 'shelf-g1', access: 'rw' as const, addedAt: 1 },
+      { studio: 'game' as const, projectId: 'g2', shelfProjectId: 'shelf-g2', access: 'rw' as const, addedAt: 2 },
+    ];
+    const { pilot, turn, deps } = setup({
+      session: { game: { gameId: 'g2', shelfProjectId: 'shelf-g2' }, projects },
+    });
+    turn.chat.artifacts.push(
+      { id: 'game:g1@4', kind: 'game-project', projectId: 'g1', title: 'Alpha Star', createdAt: 1, updatedAt: 1 },
+      { id: 'game:g2@2', kind: 'game-project', projectId: 'g2', title: 'Beta Drift', createdAt: 2, updatedAt: 2 },
+    );
+    turn.chat.activeArtifactId = 'game:g1@4';
+    deps.readGame = async gameId => ({
+      ...game,
+      title: gameId === 'g1' ? 'Alpha Star' : 'Beta Drift',
+      cover: gameId === 'g1' ? covers.g1 : covers.g2,
+    });
+    await runPilotTurn(turn, { requestId: `req-cover-${covers.g1 ?? 'empty'}`, text: 'Only update the cover for Alpha Star (g1)' }, deps);
+    const [send] = pilot.sends;
+    assert.match(send.text, /<active_project studio="game" category="game" id="g1">[^]*<title>Alpha Star<\/title>[^]*<mount writable="true">\/workspace\/projects\/g1\/<\/mount>/);
+    assert.match(send.text, /<referenced_projects>[^]*<project studio="game" category="game" id="g2">[^]*<title>Beta Drift<\/title>/);
+    if (covers.g2) {
+      assert.match(send.text, /<screenshots>\/workspace\/projects\/g2\/assets\/cover-g2\.png<\/screenshots>/);
+    }
+  }
+});
+
 test('pilot turn: a completed input reports the revisions Pilot committed for each project', async () => {
   const { pilot, turn, deps } = setup();
   pilot.final = { ...(pilot.final as object), revisions: { 'shelf-1': 'r-9', 'shelf-2': ' ', 'shelf-3': 4 } } as unknown as typeof pilot.final;
@@ -542,6 +893,7 @@ test('pilot turn: an uncertain send is resent with the same ID and Pilot holds t
   assert.equal(pilot.sends.length, 2);
   assert.deepEqual(pilot.sends.map(send => send.requestId), [sendId, sendId]);
   assert.equal(pilot.sends[0].text, pilot.sends[1].text);
+  assert.deepEqual(pilot.sends.map(send => send.mediaPolicy), [{ version: 1, mode: 'forbid' }, { version: 1, mode: 'forbid' }]);
   assert.equal(pilot.held.get('s-1')?.size, 1);
   assert.equal(record.remote?.activeInput, undefined);
 });
@@ -563,18 +915,18 @@ test('pilot turn: when Pilot does not hold the input after uncertain sends, it i
   assert.equal(pilot.held.get('s-1')?.size, 1);
 });
 
-test('pilot turn: a send that stays uncertain fails the turn and keeps the send record', async () => {
+test('pilot turn: a send that stays uncertain concludes nothing and keeps the send record (OPEND-6671)', async () => {
   const { record, pilot, turn, deps } = setup();
   pilot.steps = ['hang', 'hang', 'hang'];
   const outcome = await runPilotTurn(turn, turnInput, deps);
-  assert.deepEqual(outcome, { state: 'failed', error: PILOT_MESSAGES.sendUncertain });
+  assert.deepEqual(outcome, { state: 'unreachable' });
   assert.equal(pilot.sends.length, 3);
   assert.equal(record.remote?.activeInput?.requestId, sendId);
 
   const second = setup();
   second.pilot.steps = ['uncertain', 'uncertain'];
   second.pilot.lookupError = new FakeSdkError('result_uncertain', true);
-  assert.deepEqual(await runPilotTurn(second.turn, turnInput, second.deps), { state: 'failed', error: PILOT_MESSAGES.sendUncertain });
+  assert.deepEqual(await runPilotTurn(second.turn, turnInput, second.deps), { state: 'unreachable' });
   assert.equal(second.pilot.sends.length, 2);
   assert.equal(second.record.remote?.activeInput?.requestId, sendId);
 });
@@ -589,6 +941,107 @@ test('pilot turn: a missing session is rebuilt and the same ID is sent to it wit
   assert.equal((pilot.sends[1].persisted as any).activeInput.sessionId, 's-2');
   assert.match(pilot.sends[1].text, /<opendesign_compacted_history>/);
   assert.ok(writes.length >= 2);
+  assert.equal(record.remote?.activeInput, undefined);
+});
+
+for (const [code, message, guidance] of [
+  ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
+  ['quota_exceeded', PILOT_MESSAGES.quotaExceeded, 'top_up'],
+  ['rate_limited', PILOT_MESSAGES.rateLimited],
+] as const) {
+  test(`pilot turn: preserves ${code} when mounting attachments after a missing-session send`, async () => {
+    const { record, pilot, turn, deps } = setup();
+    pilot.steps = ['not_found'];
+    deps.attachments = {
+      hasFiles: true,
+      conversationProject: async () => 'chat-project-1',
+      handOver: async () => ({ text: '', attachments: [] }),
+    };
+    const mounts: string[] = [];
+    deps.sessions.mountAttachments = async (_turn, session) => {
+      mounts.push(session.sessionId);
+      if (session.sessionId === 's-2') throw new PilotSessionError(code, 'Mount rejected');
+    };
+
+    const outcome = await runPilotTurn(turn, turnInput, deps);
+    assert.deepEqual(mounts, ['s-1', 's-2']);
+    assert.deepEqual(pilot.sends.map(send => send.sessionId), ['s-1']);
+    assert.equal(record.remote?.activeInput, undefined);
+    assert.deepEqual(outcome, {
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }),
+    });
+  });
+}
+
+test('pilot media policy snapshot survives session rebuild and uncertain retry', async () => {
+  const { record, pilot, turn, deps } = setup();
+  const input = { ...turnInput, mediaPolicy: { version: 1 as const, mode: 'forbid' as const } };
+  let current: PilotMediaPolicy = input.mediaPolicy;
+  deps.resolveMediaPolicy = async () => current;
+  pilot.steps = ['not_found', 'uncertain', 'ok'];
+  const rebuild = deps.sessions.rebuildSession;
+  deps.sessions.rebuildSession = async turn => {
+    current = { version: 1, mode: 'auto' };
+    turn.chat.permissionMode = 'auto';
+    turn.chat.generationAutoApproved = true;
+    return rebuild(turn);
+  };
+  assert.equal((await runPilotTurn(turn, input, deps)).state, 'idle');
+  assert.equal(pilot.sends.length, 3);
+  for (const send of pilot.sends) {
+    assert.equal(send.requestId, sendId);
+    assert.deepEqual(send.mediaPolicy, { version: 1, mode: 'forbid' });
+    assert.deepEqual((send.persisted as any).activeInput.mediaPolicy, send.mediaPolicy);
+  }
+  assert.equal(record.remote?.activeInput, undefined);
+});
+
+test('pilot media policy: same-request retries keep their persisted policy and legacy records fail closed', async () => {
+  for (const snapshot of [
+    { version: 1, mode: 'ask' } as const,
+    { version: 1, mode: 'forbid' } as const,
+    undefined,
+    { version: 2, mode: 'auto' } as unknown as PilotMediaPolicy,
+    { version: 1, mode: 'unknown' } as unknown as PilotMediaPolicy,
+  ]) {
+    const { record, pilot, turn, deps } = setup();
+    record.remote = { activeInput: { requestId: sendId, sessionId: 's-1', startedAt: 1, mediaPolicy: snapshot } };
+    assert.equal((await runPilotTurn(turn, { ...turnInput, mediaPolicy: { version: 1, mode: 'auto' } }, deps)).state, 'idle');
+    assert.equal(pilot.sends[0].requestId, sendId);
+    assert.deepEqual(pilot.sends[0].mediaPolicy, { version: 1, mode: snapshot?.mode === 'ask' ? 'ask' : 'forbid' });
+    assert.deepEqual((pilot.sends[0].persisted as any).activeInput.mediaPolicy, pilot.sends[0].mediaPolicy);
+  }
+});
+
+test('pilot media policy: a tighter policy during session rebuild uses a new ID and a restricted snapshot', async () => {
+  const { record, pilot, turn, deps } = setup();
+  const tokens = tokenIssuer();
+  deps.turnToken = tokens.turnToken;
+  let current: PilotMediaPolicy = { version: 1, mode: 'auto' };
+  deps.resolveMediaPolicy = async () => current;
+  pilot.sessions.delete('s-1');
+  const rebuild = deps.sessions.rebuildSession;
+  deps.sessions.rebuildSession = async turn => {
+    current = { version: 1, mode: 'forbid' };
+    const session = await rebuild(turn);
+    deps.sessions.ensureSession = async () => ({ ...session, fresh: false });
+    return session;
+  };
+  const input = { ...turnInput, mediaPolicy: { version: 1 as const, mode: 'auto' as const } };
+  assert.equal((await runPilotTurn(turn, input, deps)).state, 'idle');
+  assert.equal(pilot.sends.length, 2);
+  const [old, next] = pilot.sends;
+  assert.equal(old.requestId, sendId);
+  assert.notEqual(next.requestId, old.requestId);
+  assert.deepEqual(old.mediaPolicy, { version: 1, mode: 'auto' });
+  assert.deepEqual(next.mediaPolicy, { version: 1, mode: 'forbid' });
+  assert.match(next.text, /<opendesign_compacted_history>/, 'a replacement in the newly rebuilt session preserves its undelivered summary');
+  assert.deepEqual((next.persisted as any).activeInput.mediaPolicy, next.mediaPolicy);
+  assert.equal((next.persisted as any).activeInput.originalRequestId, sendId);
+  assert.deepEqual(tokens.issued.map(claim => claim.turnId), [old.requestId, next.requestId]);
+  assert.deepEqual(tokens.revoked, [old.requestId, next.requestId]);
+  assert.equal(verifyPilotTurnToken(next.mcpToken, SECRET)?.turnId, next.requestId);
+  assert.notEqual(next.mcpToken, old.mcpToken);
   assert.equal(record.remote?.activeInput, undefined);
 });
 
@@ -615,7 +1068,7 @@ test('pilot turn: stopping during the send does not retry and keeps the send rec
 });
 
 for (const exit of ['wait failure', 'local Stop'] as const) {
-  test(`pilot turn: after ${exit} the next turn resumes from the last applied event`, async t => {
+  test(`pilot turn: after ${exit} the next turn starts after the earlier input's last settled event`, async t => {
     const cursor = { sessionId: 's-1', value: '0' };
     const { record, pilot, writes, turn, deps, controller } = setup({ chat: chat({ remote: { cursor } }) });
     const subscriptions: Array<[string, string | null | undefined]> = [];
@@ -648,10 +1101,15 @@ for (const exit of ['wait failure', 'local Stop'] as const) {
       }
       return { requestId, state: 'completed', finalCursor: requestId === sendId ? '1' : '2', reason: null };
     });
+    // The earlier input ended without a final cursor, so the next turn reads where the session's history ends.
+    t.mock.method(pilot, 'readHistory', async () => ({ items: [{
+      v: 1, cursor: '1', type: 'assistant', entryId: 1, text: 'Answer 1', calls: [],
+      usage: { input: 1, output: 1, total: 2, cost: 0 }, outcome: 'stop',
+    }], next: null }));
     deps.onEvent = event => { if (event.type === 'message.complete') messages.push(event.text); };
 
     assert.deepEqual(await runPilotTurn(turn, turnInput, deps), exit === 'local Stop'
-      ? { state: 'stopped' } : { state: 'failed', error: PILOT_MESSAGES.sendUncertain });
+      ? { state: 'stopped' } : { state: 'unreachable' });
     assert.equal(streamClosed, true);
     const persisted = writes.at(-1) as NonNullable<SuperAgentChat['remote']>;
     assert.equal(persisted.activeInput?.requestId, sendId);
@@ -670,15 +1128,16 @@ for (const exit of ['wait failure', 'local Stop'] as const) {
 }
 
 test('pilot turn: a session or game failure fails the turn before anything is recorded or sent', async () => {
-  for (const [code, message] of [
+  for (const [code, message, guidance] of [
     ['model_unavailable', PILOT_MESSAGES.modelUnavailable],
-    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled],
+    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
+    ['quota_exceeded', PILOT_MESSAGES.quotaExceeded, 'top_up'],
     ['skills_unavailable', PILOT_MESSAGES.temporarilyUnavailable],
   ] as const) {
     const sessionFailure = setup({ ensureError: Object.assign(new Error('x'), { code }) });
     assert.deepEqual(
       await runPilotTurn(sessionFailure.turn, turnInput, sessionFailure.deps),
-      { state: 'failed', error: message },
+      { state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }) },
       code,
     );
     assert.equal(sessionFailure.pilot.sends.length, 0, code);
@@ -705,17 +1164,19 @@ test('pilot turn: an explicit rejection clears the send record; an ID conflict k
   assert.equal(rejected.record.remote?.activeInput, undefined);
 
   // Codes Pilot answers a send with; the SDK passes each of them through.
-  for (const [code, message] of [
+  for (const [code, message, guidance] of [
     ['unsupported_attachment', PILOT_MESSAGES.attachmentUnsupported],
-    ['quota_exceeded', PILOT_MESSAGES.quotaExceeded],
+    ['quota_exceeded', PILOT_MESSAGES.quotaExceeded, 'top_up'],
     ['workspace_forbidden', PILOT_MESSAGES.noWorkspaceAccess],
     ['authorization_unavailable', PILOT_MESSAGES.unavailable],
     ['unknown_model', PILOT_MESSAGES.modelUnavailable],
-    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled],
+    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
   ] as const) {
     const refused = setup();
     refused.pilot.steps = [code];
-    assert.deepEqual(await runPilotTurn(refused.turn, turnInput, refused.deps), { state: 'failed', error: message }, code);
+    assert.deepEqual(await runPilotTurn(refused.turn, turnInput, refused.deps), {
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }),
+    }, code);
     assert.equal(refused.record.remote?.activeInput, undefined, code);
   }
 
@@ -728,33 +1189,122 @@ test('pilot turn: an explicit rejection clears the send record; an ID conflict k
   assert.equal(conflict.record.remote?.activeInput?.requestId, sendId);
 });
 
-test('pilot turn: attachments are handed over to the session\'s project before the send, with the images to show', async () => {
+test('pilot turn: attachments are handed over to the game\'s project before the send, with the images to show', async () => {
   const bound = setup({ session: { game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
-  const projects: (string | undefined)[] = [];
-  const image: AttachmentRef = { kind: 'image', uri: 'shelf://.openmotion/attachments/u-1/hero.png', mimeType: 'image/png', name: 'hero.png' };
+  const targets: unknown[] = [];
+  const image: AttachmentRef = { kind: 'image', uri: 'shelf://projects/g-1/.openmotion/attachments/u-1/hero.png', mimeType: 'image/png', name: 'hero.png' };
   bound.deps.attachments = {
-    async handOver(projectId) {
-      projects.push(projectId);
+    hasFiles: true,
+    conversationProject: async () => { throw new Error('not used for a game'); },
+    async handOver(target) {
+      targets.push(target);
       return { text: '<opendesign_turn_attachments>\n[]\n</opendesign_turn_attachments>', attachments: [image] };
     },
   };
   assert.equal((await runPilotTurn(bound.turn, turnInput, bound.deps)).state, 'idle');
-  assert.deepEqual(projects, ['game-project-1']);
+  assert.deepEqual(targets, [{ shelfProjectId: 'game-project-1', mountDir: '/workspace/projects/g-1/' }]);
+  assert.ok(!bound.calls.some(call => call.startsWith('mount-attachments')));
   assert.deepEqual(bound.pilot.sends[0].attachments, [image]);
   assert.match(bound.pilot.sends[0].text, /<opendesign_turn_attachments>/);
 
+  // A game the person may only read is mounted read-only as it was when mounted, so files copied into it would not
+  // show: its turns use the conversation's attachments project instead.
+  const viewer = setup({ session: {
+    game: { gameId: 'g-1', shelfProjectId: 'game-project-1' },
+    projects: [{ studio: 'game', projectId: 'g-1', shelfProjectId: 'game-project-1', access: 'ro', addedAt: 1 }],
+  } });
+  const viewerTargets: unknown[] = [];
+  viewer.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => 'chat-project-1',
+    handOver: async target => { viewerTargets.push(target); return { text: '', attachments: [] }; },
+  };
+  assert.equal((await runPilotTurn(viewer.turn, turnInput, viewer.deps)).state, 'idle');
+  assert.deepEqual(viewerTargets, [{ shelfProjectId: 'chat-project-1', mountDir: '/workspace/refs/_attachments/' }]);
+  assert.ok(viewer.calls.includes('mount-attachments:s-1:chat-project-1'));
+
   // Without images to show, the input carries no attachment option.
   const plain = setup();
-  plain.deps.attachments = { handOver: async () => ({ text: '', attachments: [] }) };
+  plain.deps.attachments = { hasFiles: false, conversationProject: async () => 'unused', handOver: async () => ({ text: '', attachments: [] }) };
   assert.equal((await runPilotTurn(plain.turn, turnInput, plain.deps)).state, 'idle');
   assert.equal(plain.pilot.sends[0].attachments, undefined);
 
   // Attachments that cannot be copied fail the turn before anything is recorded or sent.
   const failing = setup();
-  failing.deps.attachments = { handOver: async () => { throw new Error('Shelf is down'); } };
+  failing.deps.attachments = { hasFiles: true, conversationProject: async () => 'unused', handOver: async () => { throw new Error('Shelf is down'); } };
   assert.deepEqual(await runPilotTurn(failing.turn, turnInput, failing.deps), { state: 'failed', error: ATTACHMENT_MESSAGES.unavailable });
   assert.equal(failing.pilot.sends.length, 0);
   assert.equal(failing.record.remote?.activeInput, undefined);
+});
+
+test('pilot turn: without a game, the files go to the conversation\'s attachments project, mounted read-only after they are copied (OPEND-6562)', async () => {
+  const unbound = setup({ session: { game: undefined } });
+  const order = unbound.calls;
+  const image: AttachmentRef = { kind: 'image', uri: 'shelf://refs/_attachments/.openmotion/attachments/u-1/a.png', mimeType: 'image/png', name: 'a.png' };
+  unbound.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => { order.push('project'); return 'chat-project-1'; },
+    async handOver(target) {
+      order.push('copy');
+      assert.deepEqual(target, { shelfProjectId: 'chat-project-1', mountDir: '/workspace/refs/_attachments/' });
+      return { text: '', attachments: [image] };
+    },
+  };
+  assert.equal((await runPilotTurn(unbound.turn, turnInput, unbound.deps)).state, 'idle');
+  assert.deepEqual(order.filter(call => ['project', 'copy'].includes(call) || call.startsWith('mount-attachments')),
+    ['project', 'copy', 'mount-attachments:s-1:chat-project-1'], 'mounted after the files are in the project');
+  assert.deepEqual(unbound.pilot.sends[0].attachments, [image]);
+
+  // Pilot no longer has the session the files were to be mounted into: the turn starts a new one, as a send would.
+  const lost = setup({ session: { game: undefined } });
+  const base = lost.deps.sessions;
+  let refused = false;
+  lost.deps.sessions = {
+    ...base,
+    async mountAttachments(turn, session, shelfProjectId) {
+      if (!refused) {
+        refused = true;
+        throw new PilotSessionError('session_missing', 'The cloud Agent no longer has this session.');
+      }
+      return base.mountAttachments(turn, session, shelfProjectId);
+    },
+  };
+  lost.deps.attachments = { hasFiles: true, conversationProject: async () => 'chat-project-1', handOver: async () => ({ text: '', attachments: [image] }) };
+  assert.equal((await runPilotTurn(lost.turn, turnInput, lost.deps)).state, 'idle');
+  assert.ok(lost.calls.includes('rebuild'));
+  assert.ok(lost.calls.includes('mount-attachments:s-2:chat-project-1'));
+  assert.equal(lost.pilot.sends.length, 1);
+  assert.equal(lost.pilot.sends[0].sessionId, 's-2', 'sent to the new session');
+  assert.equal(lost.pilot.sends[0].persisted?.activeInput?.sessionId, 's-2', 'recorded against the new session');
+  assert.deepEqual(lost.pilot.sends[0].attachments, [image]);
+
+  // A mount Pilot refuses names the cloud Agent, not the uploads.
+  const refusing = setup({ session: { game: undefined } });
+  refusing.deps.sessions = {
+    ...refusing.deps.sessions,
+    mountAttachments: async () => { throw new PilotSessionError('pilot_unavailable', 'The cloud Agent is unavailable.'); },
+  };
+  refusing.deps.attachments = { hasFiles: true, conversationProject: async () => 'chat-project-1', handOver: async () => ({ text: '', attachments: [] }) };
+  assert.deepEqual(await runPilotTurn(refusing.turn, turnInput, refusing.deps), { state: 'failed', error: PILOT_MESSAGES.unavailable });
+  assert.equal(refusing.pilot.sends.length, 0);
+
+  // A turn without files creates and mounts nothing.
+  const empty = setup({ session: { game: undefined } });
+  const emptyTargets: unknown[] = [];
+  empty.deps.attachments = {
+    hasFiles: false,
+    conversationProject: async () => { throw new Error('not created'); },
+    handOver: async target => { emptyTargets.push(target); return { text: '', attachments: [] }; },
+  };
+  assert.equal((await runPilotTurn(empty.turn, turnInput, empty.deps)).state, 'idle');
+  assert.deepEqual(emptyTargets, [undefined]);
+  assert.ok(!empty.calls.some(call => call.startsWith('mount-attachments')));
+});
+
+test('Pilot shows the same quota message for both balance failure codes', () => {
+  for (const code of ['insufficient_balance', 'quota_exceeded']) {
+    assert.equal(pilotFailureMessage(code, false), PILOT_MESSAGES.quotaExceeded);
+  }
 });
 
 test('pilot turn: a failed or cancelled input fails the turn and clears the send record', async () => {
@@ -768,7 +1318,11 @@ test('pilot turn: a failed or cancelled input fails the turn and clears the send
     requestId: '', state: 'failed', finalCursor: null, reason: 'quota_exceeded',
     error: { code: 'quota_exceeded', message: '余额或订阅额度不足，请充值后重试。', retryable: false },
   };
-  assert.deepEqual(await runPilotTurn(quota.turn, turnInput, quota.deps), { state: 'failed', error: PILOT_MESSAGES.quotaExceeded });
+  assert.deepEqual(await runPilotTurn(quota.turn, turnInput, quota.deps), {
+    state: 'failed',
+    error: PILOT_MESSAGES.quotaExceeded,
+    pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' },
+  });
 
   const notRetryable = setup();
   notRetryable.pilot.final = {
@@ -790,4 +1344,342 @@ test('pilot turn: NUL characters are removed from what Pilot receives; a NUL-onl
   const empty = setup();
   assert.deepEqual(await runPilotTurn(empty.turn, { requestId: 'req-1', text: '\0' }, empty.deps), { state: 'failed', error: PILOT_MESSAGES.emptyMessage });
   assert.equal(empty.pilot.sends.length, 0);
+});
+
+test('pilot turn: explicit game attachment outranks visible activeArtifactId in turnContext and publish guard honors visible dual-game target (OPEND-6599)', async () => {
+  const { pilot, turn, deps } = setup({
+    session: {
+      game: { gameId: 'g1', shelfProjectId: 'shelf-g1' },
+      projects: [
+        { studio: 'game', projectId: 'g1', shelfProjectId: 'shelf-g1', access: 'rw', addedAt: 1 },
+        { studio: 'game', projectId: 'g2', shelfProjectId: 'shelf-g2', access: 'rw', addedAt: 2 },
+      ],
+    },
+  });
+  turn.chat.artifacts.push(
+    { id: 'game:g1@4', kind: 'game-project', projectId: 'g1', title: 'Game One', createdAt: 1, updatedAt: 1 },
+    { id: 'game:g2@2', kind: 'game-project', projectId: 'g2', title: 'Game Two', createdAt: 2, updatedAt: 2 },
+  );
+  turn.chat.activeArtifactId = 'game:g2@2';
+  turn.chat.messages.push({
+    id: turn.turnUserMessageId,
+    role: 'user',
+    text: 'Update cover for Game One',
+    createdAt: 1,
+    attachments: [{ id: 'g1', kind: 'game-project', title: 'Game One' }],
+  });
+  deps.readGame = async gameId => ({ ...game, title: gameId === 'g1' ? 'Game One' : 'Game Two' });
+
+  const result = await runPilotTurn(turn, { requestId: 'req-attach-g1', text: 'Update cover for Game One' }, deps);
+  assert.equal(result.state, 'idle');
+  const sent = pilot.sends[0].text;
+  const activeBlock = /<active_project[\s\S]*?<\/active_project>/.exec(sent)?.[0] ?? '';
+  assert.match(activeBlock, /\bg1\b/);
+  assert.doesNotMatch(activeBlock, /\bg2\b/);
+
+  // Publish selection for visible g1 succeeds even if stale session.gameId still points to g2.
+  const publishOk = setup({
+    session: {
+      game: { gameId: 'g1', shelfProjectId: 'shelf-g1' },
+      projects: [
+        { studio: 'game', projectId: 'g1', shelfProjectId: 'shelf-g1', access: 'rw', addedAt: 1 },
+        { studio: 'game', projectId: 'g2', shelfProjectId: 'shelf-g2', access: 'rw', addedAt: 2 },
+      ],
+    },
+  });
+  publishOk.turn.chat.artifacts.push(
+    { id: 'game:g1@4', kind: 'game-project', projectId: 'g1', title: 'Game One', createdAt: 1, updatedAt: 1 },
+    { id: 'game:g2@2', kind: 'game-project', projectId: 'g2', title: 'Game Two', createdAt: 2, updatedAt: 2 },
+  );
+  publishOk.turn.chat.remote = { session: { seq: 1, gameId: 'g2', modelProvider: 'vela', modelId: 'm', instructionsVersion: 1, mounts: [] } };
+  publishOk.turn.chat.activeArtifactId = 'game:g1@4';
+  publishOk.turn.chat.messages.push({
+    id: publishOk.turn.turnUserMessageId,
+    role: 'user',
+    text: 'Publish Game One',
+    createdAt: 2,
+    attachments: [{ id: 'g1', kind: 'game-project', title: 'Game One', publishTarget: 'taptap' }],
+  });
+  publishOk.deps.appOrigin = 'https://app.opengame.test';
+  publishOk.deps.readGame = async gameId => ({ ...game, title: gameId === 'g1' ? 'Game One' : 'Game Two' });
+  assert.equal((await runPilotTurn(publishOk.turn, { requestId: 'req-pub-g1', text: 'Publish Game One' }, publishOk.deps)).state, 'idle');
+
+  // Publishing an unrelated game outside the conversation is still rejected.
+  const publishForeign = setup();
+  publishForeign.turn.chat.remote = { session: { seq: 1, gameId: 'g2', modelProvider: 'vela', modelId: 'm', instructionsVersion: 1, mounts: [] } };
+  publishForeign.turn.chat.messages.push({
+    id: publishForeign.turn.turnUserMessageId,
+    role: 'user',
+    text: 'Publish Foreign',
+    createdAt: 3,
+    attachments: [{ id: 'g-foreign', kind: 'game-project', title: 'Foreign', publishTarget: 'taptap' }],
+  });
+  assert.deepEqual(
+    await runPilotTurn(publishForeign.turn, { requestId: 'req-pub-foreign', text: 'Publish Foreign' }, publishForeign.deps),
+    { state: 'failed', error: 'The selected game differs from this conversation. Reopen Publish on the intended game.' },
+  );
+});
+
+test('pilot turn: deliver includes model only when chat.model differs from session record and updates session after acceptance', async () => {
+  const switched = setup({
+    chat: chat({
+      model: 'vela/claude-sonnet-5.5',
+      threadId: 's-1',
+      remote: {
+        session: {
+          seq: 1,
+          modelProvider: 'vela',
+          modelId: 'claude-haiku-5.5',
+          instructionsVersion: 1,
+        },
+      },
+    }),
+  });
+  assert.equal((await runPilotTurn(switched.turn, turnInput, switched.deps)).state, 'idle');
+  assert.deepEqual(switched.pilot.sends[0].model, { provider: 'vela', id: 'claude-sonnet-5.5' });
+  assert.equal(switched.record.remote?.session?.modelProvider, 'vela');
+  assert.equal(switched.record.remote?.session?.modelId, 'claude-sonnet-5.5');
+
+  // The following turn on the same model does not pass `model` again.
+  assert.equal((await runPilotTurn(switched.turn, { requestId: 'req-2', text: 'Add levels' }, switched.deps)).state, 'idle');
+  assert.equal(switched.pilot.sends[1].model, undefined);
+
+  // If Pilot rejects a switched model with unknown_model or model_not_entitled, the session record stays on the previous model.
+  for (const [code, message, guidance] of [
+    ['unknown_model', PILOT_MESSAGES.modelUnavailable],
+    ['model_not_entitled', PILOT_MESSAGES.modelNotEntitled, 'upgrade'],
+  ] as const) {
+    const rejected = setup({
+      chat: chat({
+        model: 'vela/claude-sonnet-5.5',
+        threadId: 's-1',
+        remote: {
+          session: {
+            seq: 1,
+            modelProvider: 'vela',
+            modelId: 'claude-haiku-5.5',
+            instructionsVersion: 1,
+          },
+        },
+      }),
+    });
+    rejected.pilot.steps = [code];
+    assert.deepEqual(await runPilotTurn(rejected.turn, turnInput, rejected.deps), {
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code, canContinue: false, guidance } }),
+    }, code);
+    assert.deepEqual(rejected.pilot.sends[0].model, { provider: 'vela', id: 'claude-sonnet-5.5' });
+    assert.equal(rejected.record.remote?.session?.modelProvider, 'vela');
+    assert.equal(rejected.record.remote?.session?.modelId, 'claude-haiku-5.5');
+  }
+});
+
+test('pilot input: conversationEntryMode preserves fine-grained modes and design scenarios instead of flattening to super-agent (OPEND-6587)', () => {
+  const intentToMode = [
+    ['game', 'game'],
+    ['video', 'motion'],
+    ['design', 'design'],
+    ['slides', 'slides'],
+    ['document', 'document'],
+    ['poster', 'poster'],
+    ['website', 'website'],
+    ['visualization', 'visualization'],
+    ['coding', 'coding'],
+    ['research', 'research'],
+    ['image', 'image'],
+    ['audio', 'audio'],
+    ['brand', 'brand'],
+    ['chat', 'super-agent'],
+  ] as const;
+
+  for (const [intent, expected] of intentToMode) {
+    assert.equal(conversationEntryMode({ intent }), expected, `intent=${intent}`);
+  }
+
+  // CreationHome starters send mode="design" with a fine-grained designScenario on the mode contextTag.
+  const scenarioToMode = [
+    ['deck', 'slides'],
+    ['document', 'document'],
+    ['poster', 'poster'],
+    ['prototype', 'website'],
+    ['web-clone', 'website'],
+    ['mobile-app', 'design'],
+    ['live-artifact', 'design'],
+    ['webgl', 'design'],
+  ] as const;
+
+  for (const [designScenario, expected] of scenarioToMode) {
+    assert.equal(
+      conversationEntryMode({
+        intent: 'design',
+        messages: [{ role: 'user', mode: 'design', contextTags: [{ kind: 'mode', designScenario }] }],
+      }),
+      expected,
+      `designScenario=${designScenario}`,
+    );
+  }
+
+  // Fine-grained message.mode works even before chat.intent is populated.
+  assert.equal(conversationEntryMode({ messages: [{ role: 'user', mode: 'deck' }] }), 'slides');
+  assert.equal(conversationEntryMode({ messages: [{ role: 'user', mode: 'document' }] }), 'document');
+  assert.equal(conversationEntryMode({ messages: [{ role: 'user', mode: 'poster' }] }), 'poster');
+  assert.equal(conversationEntryMode({ messages: [{ role: 'user', mode: 'visualization' }] }), 'visualization');
+  assert.equal(conversationEntryMode({ messages: [{ role: 'user', mode: 'research' }] }), 'research');
+  assert.equal(conversationEntryMode({ messages: [{ role: 'user', mode: 'coding' }] }), 'coding');
+  assert.equal(conversationEntryMode({ messages: [{ role: 'user', mode: 'image' }] }), 'image');
+  assert.equal(conversationEntryMode({ messages: [{ role: 'user', mode: 'audio' }] }), 'audio');
+
+  // Coarse mode="design" without designScenario never downgrades a more specific chat.intent (e.g. image).
+  assert.equal(
+    conversationEntryMode({
+      intent: 'image',
+      messages: [{ role: 'user', mode: 'design', contextTags: [{ kind: 'mode' }] }],
+    }),
+    'image',
+  );
+
+  // Follow-up turns preserve fine-grained design submodes and reflect cross-mode project migrations.
+  assert.equal(
+    conversationEntryMode({
+      projectKind: 'design',
+      intent: 'document',
+      messages: [{ role: 'user' }],
+    }),
+    'document',
+  );
+  assert.equal(
+    conversationEntryMode({
+      projectKind: 'design',
+      intent: 'research',
+      messages: [{ role: 'user' }],
+    }),
+    'research',
+  );
+  assert.equal(
+    conversationEntryMode({
+      projectKind: 'design',
+      intent: 'design',
+      messages: [
+        { role: 'user', mode: 'design', contextTags: [{ kind: 'mode', designScenario: 'document' }] },
+        { role: 'assistant' },
+        { role: 'user' },
+      ],
+    }),
+    'document',
+  );
+  // After an explicit cross-mode request delivers a Motion project, follow-up turns use motion (not Turn 1's document).
+  assert.equal(
+    conversationEntryMode({
+      projectKind: 'motion',
+      intent: 'video',
+      messages: [
+        { role: 'user', mode: 'design', contextTags: [{ kind: 'mode', designScenario: 'document' }] },
+        { role: 'assistant' },
+        { role: 'user' },
+      ],
+    }),
+    'motion',
+  );
+  assert.equal(resolveDesignProjectCategory('document'), 'document');
+  assert.equal(resolveDesignProjectCategory('doc'), 'document');
+});
+
+test('pilot turn: ambiguous prompt inherits fine-grained entry mode into <opendesign_turn_context> (OPEND-6587)', async () => {
+  // Brief prompt in Document mode ("Q3 review") sends <entry_mode>document</entry_mode>.
+  const docRun = setup({ session: { game: undefined } });
+  docRun.turn.chat.intent = 'design';
+  docRun.turn.chat.messages.push({
+    id: 'u-doc-1',
+    role: 'user',
+    text: 'Q3 review',
+    mode: 'design',
+    createdAt: 1,
+    contextTags: [
+      { kind: 'mode', label: 'Design Studio', icon: 'palette-line', tone: 'image', designScenario: 'document' },
+      { kind: 'param', label: 'Document' },
+    ],
+  });
+  (docRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-doc-1';
+  await runPilotTurn(docRun.turn, { requestId: 'req-doc-1', text: 'Q3 review' }, docRun.deps);
+  assert.equal(
+    docRun.pilot.sends[0].text,
+    'Q3 review\n\n<opendesign_turn_context><entry_mode>document</entry_mode><clarification>no_card</clarification><default_options><option key="mode">Design Studio</option><option>Document</option></default_options></opendesign_turn_context>',
+  );
+
+  // Brief prompt in Slides mode ("two pages A and B") sends <entry_mode>slides</entry_mode>.
+  const slidesRun = setup({ session: { game: undefined } });
+  slidesRun.turn.chat.intent = 'slides';
+  slidesRun.turn.chat.messages.push({
+    id: 'u-slides-1',
+    role: 'user',
+    text: 'two pages A and B',
+    mode: 'deck',
+    createdAt: 2,
+    contextTags: [
+      { kind: 'mode', label: 'Slides & Docs', icon: 'slideshow-line', tone: 'audio' },
+      { kind: 'param', label: '16:9 Slides' },
+    ],
+  });
+  (slidesRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-slides-1';
+  await runPilotTurn(slidesRun.turn, { requestId: 'req-slides-1', text: 'two pages A and B' }, slidesRun.deps);
+  assert.equal(
+    slidesRun.pilot.sends[0].text,
+    'two pages A and B\n\n<opendesign_turn_context><entry_mode>slides</entry_mode><clarification>no_card</clarification><default_options><option key="mode">Slides &amp; Docs</option><option>16:9 Slides</option></default_options></opendesign_turn_context>',
+  );
+
+  // Active document design project renders category="document" instead of falling back to prototype.
+  const docActiveRun = setup({
+    session: {
+      game: undefined,
+      projects: [{ studio: 'design', projectId: 'd-doc-1', shelfProjectId: 'shelf-doc-1', access: 'rw', addedAt: 1 }],
+    },
+  });
+  docActiveRun.turn.chat.projectKind = 'design';
+  docActiveRun.turn.chat.intent = 'design';
+  docActiveRun.turn.chat.activeArtifactId = 'design:d-doc-1';
+  docActiveRun.turn.chat.artifacts.push({
+    id: 'design:d-doc-1',
+    kind: 'design-project',
+    projectId: 'd-doc-1',
+    title: 'Q3 Review',
+    scenario: 'document',
+    createdAt: 1,
+    updatedAt: 1,
+  });
+  docActiveRun.turn.chat.messages.push({
+    id: 'u-doc-follow',
+    role: 'user',
+    text: 'Add Q4 risks',
+    mode: 'design',
+    createdAt: 2,
+    contextTags: [{ kind: 'mode', label: 'Design Studio', designScenario: 'document' }],
+  });
+  (docActiveRun.turn as { turnUserMessageId?: string }).turnUserMessageId = 'u-doc-follow';
+  await runPilotTurn(docActiveRun.turn, { requestId: 'req-doc-follow', text: 'Add Q4 risks' }, docActiveRun.deps);
+  assert.match(docActiveRun.pilot.sends[0].text, /<entry_mode>document<\/entry_mode>/);
+  assert.match(docActiveRun.pilot.sends[0].text, /<active_project studio="design" category="document" id="d-doc-1">/);
+});
+
+test('pilot client: onGameBound hook runs when a bound game is loaded and forwards mediaPolicy', async () => {
+  const { turn, deps, pilot } = setup();
+  const boundGames: string[] = [];
+  deps.onGameBound = (gameId, loaded) => {
+    boundGames.push(`${gameId}:${loaded?.title ?? ''}`);
+  };
+  const result = await runPilotTurn(
+    turn,
+    { requestId: 'req-bound', text: 'Build a puzzle game', mediaPolicy: { version: 1, mode: 'forbid' } },
+    deps,
+  );
+  assert.equal(result.state, 'idle');
+  assert.deepEqual(boundGames, ['g-1:Star Runner']);
+  assert.deepEqual(pilot.sends[0].mediaPolicy, { version: 1, mode: 'forbid' });
+});
+
+test('the turn context names the outputs folder of a conversation without a writable project (OPEND-6755)', () => {
+  const block = formatTurnContext('super-agent', undefined, [], [], undefined, { path: '/workspace/projects/_outputs/', access: 'rw' });
+  assert.match(block, /<outputs path="\/workspace\/projects\/_outputs\/">Save standalone images, audio, video and other loose files you make for the user in this folder/);
+  assert.doesNotMatch(formatTurnContext('super-agent', undefined, []), /<outputs/);
+  // Once the conversation has a project to write, the earlier files stay readable where the Agent is told.
+  const earlier = formatTurnContext('super-agent', undefined, [], [], undefined, { path: '/workspace/refs/_outputs/', access: 'ro' });
+  assert.match(earlier, /<outputs path="\/workspace\/refs\/_outputs\/" access="ro">Files you made for the user earlier in this conversation, read-only\.<\/outputs>/);
 });

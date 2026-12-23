@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { GenerationParameters, durationTicks, emptyParameters, parameterInputImageRatio, requestParameters, shotParameters } from './GenerationParameters';
+import { GenerationParameters, durationTicks, emptyParameters, parameterInputImageRatio, requestParameters, sanitizeParameterDraft, shotParameters } from './GenerationParameters';
 import { generationOptions, resolveSpeechVoice, sanitizeSpeechVoiceParameters } from '../../../shared/generation-options';
 import { SoundParameters } from './SoundParameters';
 import type { Model } from '../../../shared/gateway';
@@ -11,7 +11,16 @@ import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { toastErrorMessage } from '../components/ui/toastErrorMessage';
 import { languages, translate } from '../i18n/messages';
 import { ResizablePane, readPaneWidth } from './ResizablePane';
+import { BLACK_FRIDAY_STARTS_AT } from './campaignAttribution';
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text }) }));
+const sentEvents = vi.hoisted(() => [] as Array<[string, Record<string, unknown>]>);
+vi.mock('./tracking', () => ({ trackMotion: vi.fn(async (event: string, properties: Record<string, unknown>) => { sentEvents.push([event, properties]); return 'queued'; }) }));
+const v2 = vi.hoisted(() => ({ viewed: vi.fn(() => 'queued'), clicked: vi.fn(() => 'queued') }));
+vi.mock('./trackingV2', async importOriginal => ({
+  ...(await importOriginal<typeof import('./trackingV2')>()),
+  trackV2ElementViewed: v2.viewed,
+  trackV2ElementClicked: v2.clicked,
+}));
 it('merges advanced JSON and explicit typed controls, preserving native booleans and numbers', () => {
   expect(requestParameters({ advanced: '{"duration":8,"generate_audio":false,"seed":42}', values: { duration: 5 } })).toEqual({ duration: 5, generate_audio: false, seed: 42 });
   expect(() => requestParameters({ advanced: '[]', values: {} })).toThrow();
@@ -108,6 +117,10 @@ it('builds clean duration ticks and applies shotPreferences to bounded number du
   });
   expect(shotParameters(seedance, { aspect: '9:16', duration: 99 })).toEqual({
     values: { ratio: '9:16' },
+    advanced: '{}',
+  });
+  expect(shotParameters(seedance, { duration: 10 })).toEqual({
+    values: { duration: 10 },
     advanced: '{}',
   });
 });
@@ -225,12 +238,23 @@ it('centralizes speech voice fallback and parameter sanitization across models a
   expect(resolveSpeechVoice(mockSpeech, 'default', false)).toBe('default');
   expect(sanitizeSpeechVoiceParameters(mockSpeech, { voice: 'default' }, false)).toEqual({ voice: 'default' });
 
-  // GenerationParameters uses the same centralized fallback in Cloud P1 mode.
+  // GenerationParameters allows custom voice IDs on Cloud by default and falls back when customVoiceId is disabled.
   setCachedCloudDisklessMode(true);
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
   try {
+    await act(async () => root.render(
+      <GenerationParameters
+        model={eleven}
+        draft={{ values: {}, advanced: '{"voice":"custom_speaker_42"}' }}
+        appearance="boxed"
+        onChange={vi.fn()}
+      />,
+    ));
+    expect(container.querySelector('.om-generation-summary')?.textContent).toContain('custom_speaker_42');
+
+    setCloudFeatureOverridesForTest({ customVoiceId: false });
     await act(async () => root.render(
       <GenerationParameters
         model={eleven}
@@ -301,6 +325,43 @@ const gptImage2ProfiledModel: Model = (() => {
   };
   return { ...base, generationOptions: generationOptions(base) };
 })();
+
+it('edits ratio, compatible resolution and count in the same image settings panel', async () => {
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  function Harness() {
+    const [draft, setDraft] = useState(emptyParameters);
+    const [count, setCount] = useState(1);
+    return <GenerationParameters layout="image-dock" model={gptImage2ProfiledModel} draft={draft} onChange={setDraft}
+      batchCount={count} onBatchCountChange={setCount} />;
+  }
+  try {
+    await act(async () => root.render(<Harness />));
+    const trigger = container.querySelector<HTMLButtonElement>('.om-image-settings-trigger')!;
+    expect(trigger.getAttribute('aria-label')).toBe('Generation settings, 16:9, 2K, x1');
+    await act(async () => trigger.click());
+    const panel = document.querySelector('.om-image-settings-popover')!;
+    const options = (name: string) => [...panel.querySelectorAll<HTMLButtonElement>(`[role="group"][aria-label="${name}"] button`)];
+    const pick = async (name: string, text: string) =>
+      act(async () => options(name).find(button => button.textContent === text)!.click());
+    for (const name of ['Aspect ratio', 'Resolution', 'Output count']) {
+      const section = panel.querySelector(`[role="group"][aria-label="${name}"]`)!.closest('.om-image-setting')!;
+      expect(section.querySelector('.om-image-setting-head')?.textContent).toBe(name);
+    }
+    expect(options('Resolution').map(button => button.textContent)).toEqual(['2K']);
+    await pick('Aspect ratio', '1:1');
+    await pick('Resolution', '1K');
+    await pick('Output count', '3');
+    expect(document.querySelector('.om-image-settings-popover')).toBe(panel);
+    expect(trigger.getAttribute('aria-label')).toBe('Generation settings, 1:1, 1K, x3');
+    await pick('Aspect ratio', '16:9');
+    expect(trigger.getAttribute('aria-label')).toBe('Generation settings, 16:9, 2K, x3');
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+  }
+});
 
 const seedanceQuickPickerModel: Model = (() => {
   const base: Model = {
@@ -452,4 +513,208 @@ it('clears stale popover state when a quick picker field disappears and later re
     await act(async () => root.unmount());
     container.remove();
   }
+});
+
+it('passes the Year-End resolution hint entry from its exposure through its click to the resolution gate (v1 and v2)', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(BLACK_FRIDAY_STARTS_AT + 60_000);
+  sentEvents.length = 0;
+  v2.viewed.mockClear();
+  v2.clicked.mockClear();
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const onLocked = vi.fn();
+  try {
+    await act(async () => root.render(
+      <GenerationParameters model={gptImage2ProfiledModel} draft={emptyParameters} appearance="boxed"
+        isLockedResolution={value => value === '2k'} onLockedResolutionClick={onLocked} onChange={vi.fn()} />,
+    ));
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-generation-summary')!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('.om-generation-popover [aria-label="Resolution"]')!.click());
+    const hint = document.querySelector<HTMLButtonElement>('.om-resolution-yearend-hint');
+    expect(hint).not.toBeNull();
+    await vi.waitFor(() => expect(sentEvents.some(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')).toBe(true));
+    const view = sentEvents.find(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')![1];
+    expect(view).toMatchObject({ area: 'generation_params', element: 'upgrade', hook_id: 'studio_res_gate', plan_tier_target: 'pro', campaign_id: 'year_end_2026', entry_id: expect.any(String) });
+    expect(v2.viewed).toHaveBeenCalledWith(
+      { page: 'studio', area: 'asset_create', element: 'upgrade', hook_id: 'plan_tier_gate', entry_id: view.entry_id },
+      { viewKey: view.entry_id },
+    );
+    await act(async () => hint!.click());
+    await vi.waitFor(() => expect(sentEvents.some(([event, props]) => event === 'ui_click' && props.touchpoint_id === 'ye_08')).toBe(true));
+    const click = sentEvents.find(([event, props]) => event === 'ui_click' && props.touchpoint_id === 'ye_08')![1];
+    expect(click).toMatchObject({ area: 'generation_params', element: 'open_upgrade', entry_id: view.entry_id });
+    expect(v2.clicked).toHaveBeenCalledWith({ page: 'studio', area: 'asset_create', element: 'upgrade', hook_id: 'plan_tier_gate', entry_id: view.entry_id }, {});
+    // The gate it opens (touchpoint 11) reports its view and Pricing click under the same entry.
+    expect(onLocked).toHaveBeenCalledExactlyOnceWith('2k', '2K', view.entry_id);
+    // The click closes the popover and then rotates the entry: the closing hint does not report the new entry.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+    expect(sentEvents.filter(([event, props]) => event === 'surface_view' && props.touchpoint_id === 'ye_08')).toHaveLength(1);
+    expect(v2.viewed.mock.calls.filter(([props]) => (props as { area?: string }).area === 'asset_create')).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+  }
+});
+
+it('submits displayed default video parameters for happywan, Seedance 2.6, and Magi-2 while preserving overrides and auto duration', () => {
+  const happywanBase: Model = {
+    id: 'opendesign:happywan',
+    provider: 'opendesign',
+    modelId: 'happywan',
+    label: 'HappyWan',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+    nativeOptions: {
+      durations: [5, -1, 2, 3, 4, ...Array.from({ length: 40 }, (_, i) => i + 6)],
+      resolutions: ['720p', '480p', '1080p'],
+      ratios: ['16:9', '9:16', '1:1'],
+    },
+  };
+  const happywan: Model = { ...happywanBase, generationOptions: generationOptions(happywanBase) };
+  expect(requestParameters(emptyParameters, happywan, false)).toEqual({
+    ratio: '16:9',
+    resolution: '720p',
+    duration: 5,
+  });
+
+  // Envelope with sentinel default (-1) or null default still resolves and submits the displayed positive default.
+  const happywanEnvelopeBase: Model = {
+    ...happywanBase,
+    nativeOptions: {
+      supports_auto_duration: true,
+      durations: { values: [5, -1, 2, 3, 4, 6, 7, 8, 9, 10], default: -1 },
+      resolutions: { values: ['720p', '480p', '1080p'], default: null },
+      ratios: { values: ['16:9', '9:16'], default: null },
+    },
+  };
+  const happywanEnvelope: Model = { ...happywanEnvelopeBase, generationOptions: generationOptions(happywanEnvelopeBase) };
+  expect(requestParameters(emptyParameters, happywanEnvelope, false)).toEqual({
+    ratio: '16:9',
+    resolution: '720p',
+    duration: 5,
+  });
+
+  // Seedance 2.6 submits displayed 720p, 16:9, 5s, and audio toggle default when untouched; first-frame omits ratio.
+  const seedance26Base: Model = {
+    id: 'opendesign:doubao-seedance-2-6-261215',
+    provider: 'opendesign',
+    modelId: 'doubao-seedance-2-6-261215',
+    label: 'Seedance 2.6',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+    maxInputImages: 30,
+    nativeOptions: {
+      ratios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9', 'adaptive'],
+      resolutions: ['720p', '1080p', '4K'],
+      durations: { values: Array.from({ length: 27 }, (_, i) => i + 4), default: 5 },
+      supports_auto_duration: false,
+    },
+  };
+  const seedance26: Model = { ...seedance26Base, generationOptions: generationOptions(seedance26Base) };
+  expect(requestParameters(emptyParameters, seedance26, false)).toEqual({
+    ratio: '16:9',
+    resolution: '720p',
+    duration: 5,
+    generate_audio: true,
+  });
+  expect(requestParameters(emptyParameters, seedance26, [{ role: 'first_frame' }])).toEqual({
+    resolution: '720p',
+    duration: 5,
+    generate_audio: true,
+  });
+
+  // Magi-2 submits displayed 5s, 1080p, 16:9 without injecting generate_audio (always-on audio).
+  const magi2Base: Model = {
+    id: 'opendesign:magi-2',
+    provider: 'opendesign',
+    modelId: 'magi-2',
+    label: 'Magi-2',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+    nativeOptions: {
+      ratios: ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'],
+      resolutions: ['1080p'],
+      durations: [5, 4, ...Array.from({ length: 25 }, (_, i) => i + 6)],
+    },
+  };
+  const magi2: Model = { ...magi2Base, generationOptions: generationOptions(magi2Base) };
+  expect(requestParameters(emptyParameters, magi2, false)).toEqual({
+    ratio: '16:9',
+    resolution: '1080p',
+    duration: 5,
+  });
+
+  // User manual overrides and advanced JSON overrides win over displayed defaults.
+  expect(requestParameters({ values: { duration: 10, resolution: '1080p' }, advanced: '{"ratio":"9:16","seed":42}' }, seedance26, false)).toEqual({
+    ratio: '9:16',
+    resolution: '1080p',
+    duration: 10,
+    generate_audio: true,
+    seed: 42,
+  });
+
+  // Saved valid model.defaults are preserved rather than overwritten by field.default.
+  const happywanSaved: Model = { ...happywan, defaults: { duration: 8, resolution: '1080p' } };
+  expect(requestParameters(emptyParameters, happywanSaved, false)).toEqual({
+    ratio: '16:9',
+    resolution: '1080p',
+    duration: 8,
+  });
+
+  // Explicit auto duration (-1) with a reference video is preserved when supports_auto_duration is true.
+  const autoJsonDraft = { values: {}, advanced: '{"duration":-1,"videos":[{"asset_id":"vid_ref_1"}]}' };
+  expect(requestParameters(autoJsonDraft, happywanEnvelope, false)).toEqual({
+    duration: -1,
+    videos: [{ asset_id: 'vid_ref_1' }],
+    ratio: '16:9',
+    resolution: '720p',
+  });
+  const autoValueDraft = sanitizeParameterDraft({ values: { duration: -1 }, advanced: '{"videos":[{"asset_id":"vid_ref_1"}]}' }, happywanEnvelope, false);
+  expect(autoValueDraft.values.duration).toBe(-1);
+  expect(requestParameters(autoValueDraft, happywanEnvelope, false)).toEqual({
+    duration: -1,
+    videos: [{ asset_id: 'vid_ref_1' }],
+    ratio: '16:9',
+    resolution: '720p',
+  });
+
+  // Non-allowlisted models declaring first_frame_requires_adaptive_ratio suppress fixed default ratio on first_frame,
+  // while keeping ratio for text-to-video and reference images.
+  const flaggedBase: Model = {
+    id: 'opendesign:doubao-seedance-2-6-flash-261215',
+    provider: 'opendesign',
+    modelId: 'doubao-seedance-2-6-flash-261215',
+    label: 'Seedance 2.6 Flash',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+    maxInputImages: 10,
+    nativeOptions: {
+      first_frame_requires_adaptive_ratio: true,
+      ratios: ['16:9', '9:16', 'adaptive'],
+      resolutions: ['720p', '1080p'],
+      durations: [5, 10],
+    },
+  };
+  const flagged: Model = { ...flaggedBase, generationOptions: generationOptions(flaggedBase) };
+  expect(requestParameters(emptyParameters, flagged, [{ role: 'first_frame' }])).toEqual({
+    resolution: '720p',
+    duration: 5,
+  });
+  expect(requestParameters(emptyParameters, flagged, false)).toEqual({
+    ratio: '16:9',
+    resolution: '720p',
+    duration: 5,
+  });
+  expect(requestParameters(emptyParameters, flagged, [{ role: 'reference' }])).toEqual({
+    ratio: '16:9',
+    resolution: '720p',
+    duration: 5,
+  });
 });

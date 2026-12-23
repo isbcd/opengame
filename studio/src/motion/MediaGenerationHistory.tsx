@@ -2,7 +2,17 @@ import './assets.css';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { assetMediaUrl, assetSourceLabel, assetVersion, type AssetReference, type LibraryAsset } from '../../../shared/asset-library';
+import {
+  assetImagePreviewUrl,
+  assetMediaUrl,
+  assetSourceLabel,
+  assetVersion,
+  DEFAULT_GALLERY_THUMBNAIL_SPEC,
+  LARGE_GALLERY_THUMBNAIL_SPEC,
+  type AssetReference,
+  type AssetThumbnailSpec,
+  type LibraryAsset,
+} from '../../../shared/asset-library';
 import type { GenerationJob, Model } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
 import {
@@ -22,9 +32,11 @@ import { VideoFrameThumbnail } from '../components/ui/VideoFrameThumbnail';
 import { MediaDurationBadge } from '../components/sidebar/MediaDurationBadge';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
+import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { hasSavedGeneration } from './assetTasks';
 import { GallerySearchField } from './GalleryFilters';
 import type { useAssetBrowser } from './AssetBrowser';
+import { reportSignInClick } from './pageTracking';
 import { buildLoginUrl } from './AccountSettings';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
 import {
@@ -40,7 +52,7 @@ import {
   resolveLayoutAspect,
 } from './generationLabels';
 
-type FeedDensity = 'compact' | 'comfortable' | 'large';
+type FeedDensity = 'compact' | 'large';
 type DateFilter = 'all' | 'today' | '7d' | '30d';
 type RatioFilter = 'all' | '1:1' | '16:9' | '9:16' | '3:4';
 
@@ -361,21 +373,11 @@ function GenerationLightbox({
   );
 }
 
-function GridDensityGlyph({ density }: { density: 'compact' | 'comfortable' | 'large' }) {
+function GridDensityGlyph({ density }: { density: FeedDensity }) {
   if (density === 'large') {
     return (
       <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
         <rect x="2" y="2" width="10" height="10" rx="2" />
-      </svg>
-    );
-  }
-  if (density === 'comfortable') {
-    return (
-      <svg width="13" height="13" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.35" aria-hidden="true">
-        <rect x="1.75" y="1.75" width="4.25" height="4.25" rx="1" />
-        <rect x="8" y="1.75" width="4.25" height="4.25" rx="1" />
-        <rect x="1.75" y="8" width="4.25" height="4.25" rx="1" />
-        <rect x="8" y="8" width="4.25" height="4.25" rx="1" />
       </svg>
     );
   }
@@ -413,7 +415,6 @@ export function MediaGenerationHistory({
   emptyContent,
   blankCanvas = false,
   alwaysShowHeader = false,
-  headerSlot,
   onOpenDetail,
   onReusePrompt,
   onUseReference,
@@ -424,6 +425,7 @@ export function MediaGenerationHistory({
   onViewJob,
   onRetrySave,
   onResumeJob,
+  onRetryJob,
   onDismissJob,
   onDownload,
 }: {
@@ -435,7 +437,6 @@ export function MediaGenerationHistory({
   emptyContent?: React.ReactNode;
   blankCanvas?: boolean;
   alwaysShowHeader?: boolean;
-  headerSlot?: React.ReactNode;
   onOpenDetail: (asset: LibraryAsset, versionId: string) => void;
   onReusePrompt: (prompt: string) => void;
   onUseReference?: (item: { reference: AssetReference; name: string }) => void;
@@ -446,6 +447,7 @@ export function MediaGenerationHistory({
   onViewJob: (job: GenerationJob) => void;
   onRetrySave?: (job: GenerationJob) => Promise<void>;
   onResumeJob?: (job: GenerationJob) => Promise<void>;
+  onRetryJob?: (job: GenerationJob) => Promise<void>;
   onDismissJob: (jobId: string) => void;
   onDownload?: () => void;
 }) {
@@ -462,6 +464,7 @@ export function MediaGenerationHistory({
   const [openMenuAssetId, setOpenMenuAssetId] = useState<string | null>(null);
   const cardMenuHandle = useMemo(() => createMenuHandle<LibraryAsset>(), []);
   const [revealingJobIds, setRevealingJobIds] = useState<Set<string>>(() => new Set());
+  const [failedThumbKeys, setFailedThumbKeys] = useState<Set<string>>(() => new Set());
   const previouslyWorkingJobs = useRef<Set<string>>(new Set());
   const hoverTimer = useRef<number | undefined>(undefined);
   const firstActiveRef = useRef<HTMLElement | null>(null);
@@ -491,10 +494,11 @@ export function MediaGenerationHistory({
   }, [assets, visibleJobs, models, modality]);
 
   useEffect(() => {
+    if (!data) return;
     if (modelFilter !== 'all' && !availableFilterModels.includes(modelFilter)) {
       setModelFilter('all');
     }
-  }, [modelFilter, availableFilterModels]);
+  }, [data, modelFilter, availableFilterModels]);
 
   const activeFilterCount = (modelFilter !== 'all' ? 1 : 0) + (dateFilter !== 'all' ? 1 : 0) + (ratioFilter !== 'all' ? 1 : 0);
   const resetLocalFilters = () => {
@@ -530,7 +534,7 @@ export function MediaGenerationHistory({
     return () => window.clearTimeout(timer);
   }, [revealingJobIds]);
 
-  const { groups, orderedAssets, activeCount, totalVisibleCount } = useMemo(() => {
+  const { groups, orderedAssets, itemIndexByKey, activeCount, totalVisibleCount } = useMemo(() => {
     const items: StreamItem[] = [];
     const completedByVersion = new Map<string, string>();
     let activeCount = 0;
@@ -567,9 +571,11 @@ export function MediaGenerationHistory({
 
     const filteredItems = activeFilterCount > 0 ? items.filter(matchesStructured) : items;
     const orderedAssets: LibraryAsset[] = [];
-    for (const item of filteredItems) {
+    const itemIndexByKey = new Map<string, number>();
+    filteredItems.forEach((item, index) => {
+      itemIndexByKey.set(item.key, index);
       if (item.kind === 'asset') orderedAssets.push(item.asset);
-    }
+    });
     const totalVisibleCount = activeFilterCount > 0
       ? filteredItems.length
       : (data?.total ?? 0) + pendingJobCount;
@@ -582,7 +588,7 @@ export function MediaGenerationHistory({
       if (previous && previous.day === day) previous.items.push(item);
       else groups.push({ day, items: [item] });
     }
-    return { groups, orderedAssets, activeCount, totalVisibleCount };
+    return { groups, orderedAssets, itemIndexByKey, activeCount, totalVisibleCount };
   }, [visibleJobs, assets, assetsById, data?.total, sort, models, modelFilter, dateFilter, ratioFilter, activeFilterCount]);
 
   const hasJobs = visibleJobs.length > 0;
@@ -591,6 +597,9 @@ export function MediaGenerationHistory({
   const canHoverPreview = active && !loading;
   const renderedCount = groups.reduce((sum, g) => sum + g.items.length, 0);
   const isFew = renderedCount > 0 && renderedCount <= 2;
+  const thumbSpec: AssetThumbnailSpec = density === 'large' || (isFew && density !== 'compact')
+    ? LARGE_GALLERY_THUMBNAIL_SPEC
+    : DEFAULT_GALLERY_THUMBNAIL_SPEC;
 
   const firstActiveJobKey = useMemo(() => {
     for (const group of groups) {
@@ -758,7 +767,14 @@ export function MediaGenerationHistory({
   const renderAssetCard = (asset: LibraryAsset, cardKey: string, revealing = false) => {
     const version = assetVersion(asset);
     if (!version) return null;
-    const src = assetMediaUrl(asset.id, version.id);
+    const fullSrc = assetMediaUrl(asset.id, version.id);
+    const thumbKey = `${asset.id}/${version.id}/${thumbSpec}`;
+    const imageSrc = failedThumbKeys.has(thumbKey)
+      ? fullSrc
+      : assetImagePreviewUrl(asset.id, version, thumbSpec);
+    const cardIndex = itemIndexByKey.get(cardKey) ?? Number.MAX_SAFE_INTEGER;
+    const eager = cardIndex < 6;
+    const fetchPriority = cardIndex < 4 ? 'high' : cardIndex >= 6 ? 'low' : undefined;
     const promptText = version.prompt?.trim();
     const transparent = asset.modality === 'image' && version.parameters?.background === 'transparent';
     const ar = resolveAssetAspect(asset);
@@ -800,19 +816,28 @@ export function MediaGenerationHistory({
           >
             {asset.modality === 'video' ? (
               <>
-                <VideoFrameThumbnail src={src} fallbackLabel={t('Preview unavailable')} />
-                {canHoverPreview && previewId === asset.id && <AssetHoverVideo src={src} />}
+                <VideoFrameThumbnail src={fullSrc} fallbackLabel={t('Preview unavailable')} />
+                {canHoverPreview && previewId === asset.id && <AssetHoverVideo src={fullSrc} />}
                 <MediaDurationBadge duration={version.duration} className="absolute top-2 left-2" />
               </>
             ) : (
               <img
-                src={src}
+                src={imageSrc}
                 alt={asset.name}
                 width={version.width}
                 height={version.height}
-                loading="lazy"
+                loading={eager ? 'eager' : 'lazy'}
+                fetchPriority={fetchPriority}
                 decoding="async"
                 className={transparent ? 'motion-color-checkerboard' : undefined}
+                onError={imageSrc !== fullSrc ? () => {
+                  setFailedThumbKeys(current => {
+                    if (current.has(thumbKey)) return current;
+                    const next = new Set(current);
+                    next.add(thumbKey);
+                    return next;
+                  });
+                } : undefined}
               />
             )}
           </Button>
@@ -843,7 +868,7 @@ export function MediaGenerationHistory({
               </Tooltip>
             )}
             <Tooltip label={t('Download')} wrap>
-              <a className="om-gen-icon-pill" href={`${src}?download=1`} download={version.filename || asset.name} aria-label={t('Download')} onClick={() => onDownload?.()}>
+              <a className="om-gen-icon-pill" href={`${fullSrc}?download=1`} download={version.filename || asset.name} aria-label={t('Download')} onClick={() => onDownload?.()}>
                 <RemixIcon name="download-2-line" size={14} />
               </a>
             </Tooltip>
@@ -917,10 +942,13 @@ export function MediaGenerationHistory({
             active={active}
             showTaskInfo={modality !== 'video'}
             models={models}
+            pageName="creative_studio"
+            studioId={modality === 'video' ? 'cinema' : 'design'}
             onCancel={onCancelJob}
             onView={onViewJob}
             onRetrySave={onRetrySave}
             onResume={onResumeJob}
+            onRetryJob={onRetryJob}
             onReusePrompt={onReusePrompt}
             onDismiss={onDismissJob}
           />
@@ -963,13 +991,12 @@ export function MediaGenerationHistory({
       )}
 
       {(!blankCanvas || alwaysShowHeader) && (
-        <header className="om-gen-header" data-studio-bar={alwaysShowHeader || undefined}>
+        <header className="om-gen-header">
           <div className="om-gen-header-meta">
             {alwaysShowHeader ? (
               <>
                 <span className="om-gen-title">{t('Gallery')}</span>
                 <span className="om-gen-count-pill">{totalVisibleCount}</span>
-                {headerSlot}
               </>
             ) : (
               <span className="om-gen-count">{t('{count} assets', { count: totalVisibleCount })}</span>
@@ -998,8 +1025,8 @@ export function MediaGenerationHistory({
             ) : (
               <Tooltip label={t('Search assets')} wrap>
                 <IconButton
-                  variant="plain"
-                  className="om-nav-item om-gen-tool-icon"
+                  variant="ghost"
+                  size="lg"
                   aria-label={t('Search assets')}
                   icon={<RemixIcon name="search-line" size={15} />}
                   onClick={() => setSearchOpen(true)}
@@ -1015,7 +1042,7 @@ export function MediaGenerationHistory({
               aria-label={t('Filter')}
               className="om-gen-filter-popover"
               trigger={
-                <Button variant="plain" className="om-nav-item om-gen-filter-trigger" data-active={activeFilterCount > 0 || undefined} aria-label={t('Filter')}>
+                <Button variant="plain" className="om-nav-item om-gen-filter-trigger" data-active={(modality === 'image' && activeFilterCount > 0) || undefined} aria-label={t('Filter')}>
                   <RemixIcon name="filter-3-line" size={14} />
                   <span>{t('Filter')}</span>
                   {activeFilterCount > 0 && <span className="om-gen-filter-badge">{activeFilterCount}</span>}
@@ -1096,17 +1123,8 @@ export function MediaGenerationHistory({
             </Menu>
 
             <div className="om-choice-tabs om-gen-view-scale" role="group" aria-label={t('Preview size')}>
-              <IconButton
-                variant="plain"
-                className="om-nav-item om-gen-scale-step"
-                aria-label={t('Zoom out')}
-                disabled={density === 'compact'}
-                onClick={() => setDensity(current => (current === 'large' ? 'comfortable' : 'compact'))}
-                icon={<span aria-hidden="true">−</span>}
-              />
               {([
                 ['compact', 'Compact grid'],
-                ['comfortable', 'Medium grid'],
                 ['large', 'Large preview'],
               ] as const).map(([value, ariaKey]) => (
                 <Tooltip key={value} label={t(ariaKey)} wrap>
@@ -1121,14 +1139,6 @@ export function MediaGenerationHistory({
                   </Button>
                 </Tooltip>
               ))}
-              <IconButton
-                variant="plain"
-                className="om-nav-item om-gen-scale-step"
-                aria-label={t('Zoom in')}
-                disabled={density === 'large'}
-                onClick={() => setDensity(current => (current === 'compact' ? 'comfortable' : 'large'))}
-                icon={<RemixIcon name="add-line" size={12} />}
-              />
             </div>
           </div>
         </header>
@@ -1145,7 +1155,7 @@ export function MediaGenerationHistory({
               className="om-button h-auto"
               data-primary
               onClick={() => {
-                const loginUrl = buildLoginUrl();
+                const loginUrl = buildLoginUrl(undefined, reportSignInClick('assets_empty', 'assets_library'));
                 if (isDesktopApp()) {
                   void startDesktopBrowserLogin({ loginUrl });
                   return;
@@ -1186,6 +1196,13 @@ export function MediaGenerationHistory({
           </div>
         ) : (
           <div className="om-gen-stream">
+            {visibleJobs.length > 0 && (
+              <ConcurrencyQueueUpgradeBar
+                jobs={visibleJobs}
+                pageName="creative_studio"
+                studioId={modality === 'video' ? 'motion' : 'design'}
+              />
+            )}
             {virtualRows.virtualized ? (
               <div
                 ref={virtualMetrics.containerRef}

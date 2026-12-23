@@ -2,9 +2,19 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import { validProperties } from '../../../tracking/core';
-import { omEvents } from '../../../tracking/events';
+import { refreshEntitlementAfterCheckout } from './entitlementAttribution';
+import { omEvents, studioEvents } from '../../../tracking/events';
+import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config';
+import { V2RouteContext } from '../router/V2RouteContext';
 import { EntitlementModalHost, preloadEntitlementPromoModal } from './EntitlementModalHost';
+import {
+  configureTrackingV2,
+  flushTrackingV2,
+  resetTrackingV2ForTests,
+  syncV2ActivePageContext,
+} from './trackingV2';
 import {
   isEntitlementModalOpen,
   markExternalCheckoutPending,
@@ -19,7 +29,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string) => text, locale: 'en' }) }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: mocks.gatewayRequest }));
 vi.mock('./useProviderDirectory', () => ({ notifyProvidersChanged: vi.fn() }));
-vi.mock('./tracking', () => ({ trackMotion: mocks.trackMotion }));
+vi.mock('./tracking', () => ({ trackMotion: mocks.trackMotion, isBrowserTrackingSuppressed: () => false }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root | undefined;
@@ -31,6 +41,41 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+describe.each(['', '/studio'])('guest sign-in under "%s"', prefix => {
+  it.each(['/agent?mode=motion', '/studios/game', '/agent?mode=design&scene=prototype'])(
+    'keeps the studio that opened the prompt at %s even if navigation finishes before confirmation',
+    async path => {
+      await preloadEntitlementPromoModal();
+      const original = location.href;
+      const assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
+      try {
+        if (prefix) {
+          const base = createPublicBase({
+            origin: location.origin, pagePrefix: prefix, apiPrefix: prefix, authPrefix: prefix, assetPrefix: prefix,
+          })!;
+          document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta(base));
+          resetPublicBaseCache();
+        }
+        history.replaceState(null, '', prefix + path);
+        root = createRoot(document.body.appendChild(document.createElement('div')));
+        act(() => root!.render(<EntitlementModalHost />));
+        act(() => openEntitlementModal({ mode: 'guest', hookId: 'studio_generate' }));
+        history.replaceState(null, '', prefix + '/agent');
+        await act(async () => { document.querySelector<HTMLButtonElement>('.om-epm-cta')!.click(); });
+        expect(assign).toHaveBeenCalledOnce();
+        const login = new URL(String(assign.mock.calls[0]![0]), location.origin);
+        expect(login.pathname).toBe(prefix + '/auth/login');
+        expect(login.searchParams.get('returnTo')).toBe(path);
+      } finally {
+        assign.mockRestore();
+        history.replaceState(null, '', original);
+        document.head.querySelector('meta[name="od-public-base"]')?.remove();
+        resetPublicBaseCache();
+      }
+    },
+  );
+});
+
 async function triggerWindowReturn() {
   Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
   await act(async () => {
@@ -40,7 +85,19 @@ async function triggerWindowReturn() {
 }
 
 describe('EntitlementModalHost checkout-return telemetry', () => {
-  it('emits valid entitlement_refresh_result on successful plan refresh and rejects private fields', async () => {
+  it('accepts Super Agent attribution after local checkout', async () => {
+    const entryId = '11111111-1111-4111-8111-111111111111';
+    mocks.gatewayRequest.mockResolvedValueOnce({ state: 'signed-in', plan: 'plus', billingUnavailable: false });
+    await refreshEntitlementAfterCheckout('creative_studio', 'header_pricing', entryId, undefined, undefined,
+      { studioId: 'super_agent', modality: 'all' });
+    await vi.waitFor(() => expect(mocks.trackMotion).toHaveBeenCalledWith('entitlement_refresh_result', expect.any(Object)));
+    const payload = mocks.trackMotion.mock.calls.find(([event]) => event === 'entitlement_refresh_result')?.[1];
+    expect(payload).toMatchObject({ studio_id: 'super_agent', entry_id: entryId, outcome: 'success' });
+    expect(validProperties(studioEvents, 'entitlement_refresh_result', payload)).toBe(true);
+    expect(validProperties(omEvents, 'entitlement_refresh_result', payload)).toBe(true);
+  });
+
+  it.each([undefined, 'super_agent'] as const)('validates cloud checkout return for studio %s and rejects private fields', async studioId => {
     const entryId = '11111111-1111-4111-8111-111111111111';
     mocks.gatewayRequest.mockResolvedValueOnce({ billing: { plan: 'Go Plus', unavailable: false } });
     const host = document.createElement('div');
@@ -48,7 +105,7 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
     root = createRoot(host);
     act(() => root!.render(<EntitlementModalHost />));
 
-    markExternalCheckoutPending('header_pricing', entryId);
+    markExternalCheckoutPending('header_pricing', entryId, studioId ? { studioId } : undefined);
     await triggerWindowReturn();
 
     expect(mocks.trackMotion).toHaveBeenCalledWith('entitlement_refresh_result', {
@@ -57,6 +114,7 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
       outcome: 'success',
       hook_id: 'header_pricing',
       entry_id: entryId,
+      ...(studioId ? { studio_id: studioId } : {}),
     });
     const payload = mocks.trackMotion.mock.calls[0][1];
     expect(validProperties(omEvents, 'entitlement_refresh_result', payload)).toBe(true);
@@ -85,7 +143,7 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
     expect(validProperties(omEvents, 'entitlement_refresh_result', payload)).toBe(true);
   });
 
-  it.each(['bf_hero', 'bf_hub'] as const)('emits valid entitlement_refresh_result for %s checkout returns', async hookId => {
+  it.each(['bf_hero', 'bf_hub', 'model_hub_bf_pill'] as const)('emits valid entitlement_refresh_result for %s checkout returns', async hookId => {
     const entryId = '33333333-3333-4333-8333-333333333333';
     mocks.gatewayRequest.mockResolvedValueOnce({ billing: { plan: 'Pro', unavailable: false } });
     const host = document.createElement('div');
@@ -132,5 +190,110 @@ describe('EntitlementModalHost checkout-return telemetry', () => {
 
     expect(document.querySelector('.om-epm-modal')).toBeNull();
     expect(isEntitlementModalOpen()).toBe(false);
+  });
+
+  it('deduplicates self-initiated v2 modal exposures, propagates adopted entry_id to EntitlementPromoModal clicks, and honors caller entryId', async () => {
+    await preloadEntitlementPromoModal();
+    const sent: Array<{ event_name: string; properties: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_input, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          events?: Array<{ event_name: string; properties: Record<string, unknown> }>;
+        };
+        if (Array.isArray(body.events)) sent.push(...body.events);
+        return Response.json({ ok: true });
+      }),
+    );
+    configureTrackingV2(
+      buildBrowserTrackingRuntimeConfig({
+        protocol: 'v2',
+        env: 'test',
+        surface: 'cloud_web',
+        posthogEnabled: true,
+        allowlistEnabled: true,
+        appVersion: '2.0.0',
+        appCommit: '1234567',
+        testRunId: '55555555-5555-4555-8555-555555555555',
+      }),
+    );
+    const routeArrival = {
+      arrivalKey: 'home:my_works',
+      page: 'home' as const,
+      scene: 'my_works' as const,
+      studio: 'none' as const,
+      workType: 'none' as const,
+    };
+    syncV2ActivePageContext(routeArrival);
+
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+    try {
+      act(() => {
+        root!.render(
+          <V2RouteContext.Provider value={{ arrival: routeArrival, suppressed: false }}>
+            <EntitlementModalHost />
+          </V2RouteContext.Provider>,
+        );
+      });
+
+      // 1. First self-initiated open emits 1 element_viewed with canonical page/scene.
+      act(() => {
+        openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
+      });
+      await flushTrackingV2();
+      const firstViews = sent.filter(e => e.event_name === 'element_viewed');
+      expect(firstViews).toHaveLength(1);
+      const firstEntryId = firstViews[0]!.properties.entry_id as string;
+      expect(firstViews[0]!.properties).toMatchObject({
+        page: 'home',
+        scene: 'my_works',
+        area: 'entitlement_gate',
+        element: 'gate',
+        hook_id: 'free_limit_gate',
+      });
+
+      // Close and reopen self-initiated modal in same visit: 0 duplicate views, dismiss click adopts firstEntryId.
+      act(() => {
+        document.querySelector<HTMLButtonElement>('.om-epm-close')?.click();
+      });
+      act(() => {
+        openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
+      });
+      act(() => {
+        document.querySelector<HTMLButtonElement>('.om-epm-close')?.click();
+      });
+      await flushTrackingV2();
+
+      expect(sent.filter(e => e.event_name === 'element_viewed')).toHaveLength(1);
+      const clicks = sent.filter(e => e.event_name === 'element_clicked');
+      expect(clicks).toHaveLength(2);
+      expect(clicks[0]!.properties).toMatchObject({
+        page: 'home',
+        scene: 'my_works',
+        element: 'dismiss',
+        entry_id: firstEntryId,
+      });
+      expect(clicks[1]!.properties).toMatchObject({
+        page: 'home',
+        scene: 'my_works',
+        element: 'dismiss',
+        entry_id: firstEntryId,
+      });
+
+      // 2. Caller-seeded entryId gets its own namespaced viewKey and preserves callerEntryId.
+      const callerEntryId = '77777777-8888-4999-8aaa-bbbbbbbbbbbb';
+      act(() => {
+        openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate', entryId: callerEntryId });
+      });
+      await flushTrackingV2();
+      const allViews = sent.filter(e => e.event_name === 'element_viewed');
+      expect(allViews).toHaveLength(2);
+      expect(allViews[1]!.properties.entry_id).toBe(callerEntryId);
+    } finally {
+      resetTrackingV2ForTests();
+      vi.unstubAllGlobals();
+    }
   });
 });

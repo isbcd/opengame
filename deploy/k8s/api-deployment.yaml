@@ -89,6 +89,12 @@ spec:
                   name: openmotion-config
                   key: PREVIEW_PUBLIC_ORIGIN
                   optional: true
+            - name: APP_MERGED_SITE_ORIGIN
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: APP_MERGED_SITE_ORIGIN
+                  optional: true
             - name: PREVIEW_TOKEN_TTL_SEC
               valueFrom:
                 configMapKeyRef:
@@ -325,6 +331,12 @@ spec:
                   name: openmotion-secrets
                   key: OPENDESIGN_INTERNAL_API_TOKEN
                   optional: true
+            - name: APP_TRACKING_PILOT_REPORT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: openmotion-secrets
+                  key: APP_TRACKING_PILOT_REPORT_TOKEN
+                  optional: true
             - name: OPENGAME_INTERNAL_API_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -341,6 +353,12 @@ spec:
                 configMapKeyRef:
                   name: openmotion-config
                   key: OPENDESIGN_ASR_URL
+                  optional: true
+            - name: OPENDESIGN_BILLING_RETURN_ENABLED
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: OPENDESIGN_BILLING_RETURN_ENABLED
                   optional: true
             - name: OPENDESIGN_BILLING_SYNC_ENABLED
               valueFrom:
@@ -400,6 +418,18 @@ spec:
                   name: openmotion-config
                   key: SENTRY_TRACES_SAMPLE_RATE
                   optional: true
+            - name: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
+                  optional: true
+            - name: OTEL_TRACES_SAMPLE_RATE
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: OTEL_TRACES_SAMPLE_RATE
+                  optional: true
             - name: APP_TRACKING_ENABLED
               valueFrom:
                 configMapKeyRef:
@@ -411,6 +441,12 @@ spec:
                 configMapKeyRef:
                   name: openmotion-config
                   key: APP_TRACKING_ENV
+                  optional: true
+            - name: APP_TRACKING_PILOT_FIRST_FULL_DAY
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: APP_TRACKING_PILOT_FIRST_FULL_DAY
                   optional: true
             - name: APP_TRACKING_PROD_HOSTS
               valueFrom:
@@ -501,6 +537,12 @@ spec:
                 configMapKeyRef:
                   name: openmotion-config
                   key: APP_TRACERT_ENDPOINT
+                  optional: true
+            - name: PUBLIC_CLARITY_PROJECT_ID
+              valueFrom:
+                configMapKeyRef:
+                  name: openmotion-config
+                  key: PUBLIC_CLARITY_PROJECT_ID
                   optional: true
           livenessProbe:
             httpGet:

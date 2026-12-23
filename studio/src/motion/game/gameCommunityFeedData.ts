@@ -7,11 +7,39 @@
 // collection without a Studio release. The bundled copy below shows first and stays in use when the server is
 // unreachable or older than this feature.
 import { getCachedCloudDisklessMode, isKnownCloudGuest } from '../../utils/cloudRuntime';
+import { readStorage, storageLifetime, writeStorage } from '../../gameHostBoundary/storage';
 import { getPrivateSwrIdentity } from '../swrCache';
 import type { GameCard } from '../../../../shared/game-contract';
 import { isValidCommunityItem, sanitizeCommunityItem } from '../../../../shared/game-community-contract';
 import { communityGeneratedLikes, communityPresetLikes, communityPresetReactions } from '../../../../shared/game-community-presets';
-import feedData from '../../../../shared/game-community-feed.json';
+import { feedData, pagedCommunity } from './gameCommunitySource';
+import {
+  COMMUNITY_ENTRY_EVENT,
+  COMMUNITY_SEEN_KEY,
+  clearCommunityEntryTarget,
+  clearCommunityTabRequest,
+  clearCommunityTabVisitedHint,
+  consumeCommunityTabRequest,
+  consumePendingCommunityEntryTarget,
+  isCommunityTabVisitedHint,
+  requestCommunityFeed,
+  requestCommunityPost,
+  requestCommunityTab,
+  requestCommunityTopic,
+  type CommunityEntryTarget,
+} from './gameCommunityNavigation';
+
+export {
+  COMMUNITY_ENTRY_EVENT,
+  clearCommunityEntryTarget,
+  clearCommunityTabRequest,
+  consumeCommunityTabRequest,
+  requestCommunityFeed,
+  requestCommunityPost,
+  requestCommunityTab,
+  requestCommunityTopic,
+  type CommunityEntryTarget,
+};
 
 import * as shared from '../../../../shared/game-community-feed';
 import type { CommunityFeedFilters, CommunityFeedGamePlatform, CommunityFeedItem, CommunityFeedType, CommunityHotTopic } from '../../../../shared/game-community-feed';
@@ -98,12 +126,10 @@ export function newestCommunityAddedAt(items: CommunityFeedItem[] = allItems): s
   return shared.newestCommunityAddedAt(items);
 }
 
-const SEEN_KEY = 'openmotion.game.community.seenIds';
-
 /** Ids this browser had already been shown when the tab was last opened; null on a first visit or without storage. */
 export function readCommunitySeenIds(): Set<string> | null {
   try {
-    const raw = globalThis.localStorage?.getItem(SEEN_KEY);
+    const raw = readStorage('local', COMMUNITY_SEEN_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     return Array.isArray(parsed) ? new Set(parsed.filter((id): id is string => typeof id === 'string')) : null;
@@ -113,10 +139,11 @@ export function readCommunitySeenIds(): Set<string> | null {
 }
 
 /** Remember the current feed as seen. Only ids in the feed are kept, so the record never outgrows it. */
-export function writeCommunitySeenIds(items: CommunityFeedItem[] = allItems): void {
+export function writeCommunitySeenIds(items: CommunityFeedItem[] = allItems, ids?: string[]): void {
   try {
-    globalThis.localStorage?.setItem(SEEN_KEY, JSON.stringify(items.filter(isDisplayableCommunityItem).map(item => item.id)));
+    writeStorage('local', COMMUNITY_SEEN_KEY, JSON.stringify(ids ?? items.filter(isDisplayableCommunityItem).map(item => item.id)));
   } catch { /* Private mode: the marks simply do not persist. */ }
+  clearCommunityTabVisitedHint();
 }
 
 /** Ids not shown on the last visit. A first visit marks nothing: everything would be new, which says nothing. */
@@ -128,10 +155,12 @@ export function newCommunityItemIds(seen: Set<string> | null, items: CommunityFe
 }
 
 /** Whether the tab should show its "new" dot: it was never opened, or it holds items the last visit did not. */
-export function hasUnseenCommunityItems(items: CommunityFeedItem[] = allItems, seen: Set<string> | null = readCommunitySeenIds()): boolean {
+export function hasUnseenCommunityItems(items: CommunityFeedItem[] = allItems, seen?: Set<string> | null): boolean {
   const shown = items.filter(isDisplayableCommunityItem);
   if (shown.length === 0) return false;
-  return !seen || shown.some(item => !seen.has(item.id));
+  const resolvedSeen = seen === undefined ? readCommunitySeenIds() : seen;
+  if (seen === undefined && !resolvedSeen && isCommunityTabVisitedHint()) return false;
+  return !resolvedSeen || shown.some(item => !resolvedSeen.has(item.id));
 }
 
 /** Topics ranked by summed engagement in the `days` days up to the newest post; see the shared implementation. */
@@ -156,23 +185,25 @@ export function communityList(items: CommunityFeedItem[] = allItems): CommunityS
 // Hosted sessions keep only the current response in memory. The server owns personal marks.
 const accountMarks = new Map<string, string>();
 let accountMarkScope: string | null | undefined;
+let markLifetime: AbortSignal | undefined;
 export function communityViewerScope() {
   return isKnownCloudGuest() ? 'guest' : getPrivateSwrIdentity();
 }
 function hostedMarks() {
   const scope = communityViewerScope();
-  if (accountMarkScope !== scope) {
+  if (accountMarkScope !== scope || markLifetime !== storageLifetime()) {
     accountMarks.clear();
     accountMarkScope = scope;
+    markLifetime = storageLifetime();
   }
   return accountMarks;
 }
 function getMark(key: string) {
-  return getCachedCloudDisklessMode() ? hostedMarks().get(key) : globalThis.localStorage?.getItem(key);
+  return getCachedCloudDisklessMode() ? hostedMarks().get(key) : readStorage('local', key);
 }
 function setMark(key: string, value: string) {
   if (getCachedCloudDisklessMode()) hostedMarks().set(key, value);
-  else globalThis.localStorage?.setItem(key, value);
+  else writeStorage('local', key, value);
 }
 export const COMMUNITY_FOLLOW_KEY = 'openmotion.game.community.following';
 
@@ -241,33 +272,8 @@ export function writeLikedCommunityItems(ids: ReadonlySet<string>): void {
   try { setMark(LIKE_KEY, JSON.stringify([...ids])); } catch { /* Private mode: likes last for this page only. */ }
 }
 
-const PENDING_TAB_KEY = 'openmotion.game.community.openTab';
-
-/** Ask the game page to open on the Community tab the next time it shows its templates (used by entries elsewhere). */
-export function requestCommunityTab(): void {
-  try { globalThis.sessionStorage?.setItem(PENDING_TAB_KEY, '1'); } catch { /* Without storage the entry opens the game page on its default tab. */ }
-}
-
-let communityTabRequestedAt = Number.NEGATIVE_INFINITY;
-
-/**
- * Whether an entry asked for the Community tab. The request is taken out of storage at once, and the answer stays
- * true for a few seconds: the game page's effect runs more than once while it settles, and every run must agree.
- */
-export function consumeCommunityTabRequest(now = Date.now()): boolean {
-  try {
-    if (globalThis.sessionStorage?.getItem(PENDING_TAB_KEY) === '1') {
-      globalThis.sessionStorage.removeItem(PENDING_TAB_KEY);
-      communityTabRequestedAt = now;
-    }
-  } catch { /* Without storage there is no request to honour. */ }
-  return now - communityTabRequestedAt < 8000;
-}
-
-/** Forget an answered request once the game page is put away, so a later plain visit opens on its default tab. */
-export function clearCommunityTabRequest(): void {
-  communityTabRequestedAt = Number.NEGATIVE_INFINITY;
-}
+// Tab navigation helpers (`requestCommunityTab`, `consumeCommunityTabRequest`, `clearCommunityTabRequest`)
+// are implemented in `./gameCommunityNavigation` and re-exported above so light callers do not pull the JSON feed.
 
 /** Posts to read next: the same topic first, then the same game platform, newest first within each. */
 export function relatedCommunityPosts(item: CommunityFeedItem, items: CommunityFeedItem[] = allItems, limit = 5): CommunityFeedItem[] {
@@ -344,46 +350,10 @@ export function writeFollowedTopics(ids: ReadonlySet<string>): void {
   try { setMark(TOPIC_FOLLOW_KEY, JSON.stringify([...ids])); } catch { /* Private mode: follows last for this page only. */ }
 }
 
-/** The picture shown for a post's source: the avatar collected with it, otherwise the source site's own icon. */
+/** Use only a collected author picture. Article hosts need not serve a favicon. */
 export function communitySourceIcon(item: CommunityFeedItem): string | null {
-  if (item.sourceAvatar && /^https:\/\//.test(item.sourceAvatar)) return item.sourceAvatar;
-  try {
-    return `${new URL(item.sourceUrl).origin}/favicon.ico`;
-  } catch {
-    return null;
-  }
+  return item.sourceAvatar && /^https:\/\//.test(item.sourceAvatar) ? item.sourceAvatar : null;
 }
-
-const PENDING_ENTRY_KEY = 'openmotion.game.community.openTarget';
-
-/** What an entry elsewhere asked the Community tab to show first: one post's detail, or the feed filtered to one topic. */
-export type CommunityEntryTarget = { postId: string } | { topicId: string };
-
-/** Fired whenever an entry asks for the Community tab, so a feed that stays mounted can follow the new request. */
-export const COMMUNITY_ENTRY_EVENT = 'openmotion:community-entry';
-
-function announceCommunityEntry(): void {
-  try { globalThis.dispatchEvent?.(new Event(COMMUNITY_ENTRY_EVENT)); } catch { /* No window outside the browser. */ }
-}
-
-function requestCommunityEntry(target: CommunityEntryTarget): void {
-  requestCommunityTab();
-  try { globalThis.sessionStorage?.setItem(PENDING_ENTRY_KEY, JSON.stringify(target)); } catch { /* Without storage the entry opens the tab on its feed. */ }
-  announceCommunityEntry();
-}
-
-/** Ask the game page to open on the Community tab with this post's detail showing. */
-export function requestCommunityPost(postId: string): void {
-  requestCommunityEntry({ postId });
-}
-
-/** Ask the game page to open on the Community tab filtered to this hot topic. */
-export function requestCommunityTopic(topicId: string): void {
-  requestCommunityEntry({ topicId });
-}
-
-let communityEntryTarget: CommunityEntryTarget | null = null;
-let communityEntryRequestedAt = 0;
 
 /**
  * The post or topic an entry asked for, or null. Like the tab request, it is taken out of storage at once and the
@@ -391,33 +361,13 @@ let communityEntryRequestedAt = 0;
  * itself. Ids that are not in the feed are dropped.
  */
 export function consumeCommunityEntryTarget(now = Date.now(), items: CommunityFeedItem[] = allItems): CommunityEntryTarget | null {
-  try {
-    const raw = globalThis.sessionStorage?.getItem(PENDING_ENTRY_KEY);
-    if (raw) {
-      globalThis.sessionStorage.removeItem(PENDING_ENTRY_KEY);
-      const parsed = JSON.parse(raw) as { postId?: unknown; topicId?: unknown } | null;
-      const postId = typeof parsed?.postId === 'string' ? parsed.postId : null;
-      const topicId = typeof parsed?.topicId === 'string' ? parsed.topicId : null;
-      if (postId && items.some(item => item.id === postId && isDisplayableCommunityItem(item))) communityEntryTarget = { postId };
-      else if (topicId && topicId in communityTopics) communityEntryTarget = { topicId };
-      else communityEntryTarget = null;
-      communityEntryRequestedAt = now;
-    }
-  } catch { /* Without storage, or with a damaged value, there is no target to honour. */ }
-  return communityEntryTarget && now - communityEntryRequestedAt < 4000 ? communityEntryTarget : null;
-}
-
-/** Forget any post or topic an earlier entry asked for, so a plain entry opens the tab on its feed. */
-export function clearCommunityEntryTarget(): void {
-  communityEntryTarget = null;
-  try { globalThis.sessionStorage?.removeItem(PENDING_ENTRY_KEY); } catch { /* Nothing stored without storage. */ }
-}
-
-/** A plain entry to the tab (View all): drop any earlier post or topic and tell a mounted feed to show its list. */
-export function requestCommunityFeed(): void {
-  clearCommunityEntryTarget();
-  requestCommunityTab();
-  announceCommunityEntry();
+  return consumePendingCommunityEntryTarget(now, parsed => {
+    const postId = typeof parsed?.postId === 'string' ? parsed.postId : null;
+    const topicId = typeof parsed?.topicId === 'string' ? parsed.topicId : null;
+    if (postId && (pagedCommunity || items.some(item => item.id === postId && isDisplayableCommunityItem(item)))) return { postId };
+    if (topicId && topicId in communityTopics) return { topicId };
+    return null;
+  });
 }
 
 /**
