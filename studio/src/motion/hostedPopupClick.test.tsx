@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { openEntitlementModal, subscribeEntitlementModal } from './entitlementModalBus';
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import { trackMotion } from './tracking';
 import { trackV2ElementClicked } from './trackingV2';
@@ -23,6 +24,20 @@ vi.mock('../api/directEmail', () => ({
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }) }));
 
 afterEach(() => vi.clearAllMocks());
+
+it('keeps the original guest attribution when an entry already reported its own click', () => {
+  const listener = vi.fn();
+  const unsubscribe = subscribeEntitlementModal(listener);
+  try {
+    const request = { mode: 'guest', hookId: 'studio_generate', entryId: 'origin', attribution: { studioId: 'design' } } as const;
+    openEntitlementModal(request, { signInClickReported: true });
+    expect(listener).toHaveBeenCalledExactlyOnceWith({
+      ...request, attribution: { studioId: 'design', signInClickReported: true },
+    });
+  } finally {
+    unsubscribe();
+  }
+});
 
 it.each([false, true])('reports one gate click per entry unless previously reported (%s)', async signInClickReported => {
   const host = document.body.appendChild(document.createElement('div'));

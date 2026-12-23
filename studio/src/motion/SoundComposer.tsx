@@ -797,7 +797,7 @@ export function SoundComposer({
                           },
                           v2SoundCtx,
                         );
-                        openEntitlementModal({ mode: 'guest', hookId: 'studio_generate', entryId, attribution: { signInClickReported: true } });
+                        openEntitlementModal({ mode: 'guest', hookId: 'studio_generate', entryId }, { signInClickReported: true });
                       }}
                     >
                       {t('Sign in with OpenDesign')}

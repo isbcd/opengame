@@ -63,8 +63,8 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
     openEntitlementModal({
       mode: 'guest', hookId: isEntitlementHookId(attribution.hookId) ? attribution.hookId : 'other_hook',
       entryId: attribution.entryId, returnTo,
-      attribution: { studioId: attribution.studioId, workType: attribution.workType, signInClickReported: true },
-    });
+      attribution: { studioId: attribution.studioId, workType: attribution.workType },
+    }, { signInClickReported: true });
     return;
   }
   window.location.assign(publicUrl(buildLoginUrl(returnTo, attribution)));
