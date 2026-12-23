@@ -199,7 +199,6 @@ describe("Studio entry shell dependency boundary", () => {
       "webmcp/registrar.ts",
       "../../tracking/tool-fields.ts",
       "../../shared/integration.ts",
-      "../../shared/template-prompts.ts",
       "../../shared/capability-registry.ts",
       "../../shared/generation-options.ts",
       "../../shared/video-features.ts",
@@ -250,6 +249,13 @@ describe("Studio entry shell dependency boundary", () => {
     const graph = collectStaticImportGraph(breadcrumb);
     expect(graph.files.has(path.resolve(studioSrcDir, "motion/settingsMeta.ts"))).toBe(true);
     expect(graph.files.has(settingsCenter)).toBe(false);
+  });
+
+  it("keeps the full integration guide out of Motion and template browsing", () => {
+    for (const page of ["MotionStudioPage", "TemplateLibraryDialog"]) {
+      const graph = collectStaticImportGraph(path.resolve(studioSrcDir, "motion", page + ".tsx"));
+      expect(graph.files.has(path.resolve(studioSrcDir, "../../shared/integration.ts")), page).toBe(false);
+    }
   });
 
   it("keeps the offline game catalog out of the home recommendations", () => {

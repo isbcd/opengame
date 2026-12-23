@@ -1,3 +1,4 @@
+import catalogUrl from './gameBundledCatalog.ts?url';
 import { normalizeGameCatalog } from './gameCatalogValidation';
 import type { GameTrialRequest } from '../../../../shared/game-trial-request';
 import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
@@ -47,9 +48,26 @@ export function composeBrief({ prompt, genre, style, setting, multiplayer }: Gam
   return [parts.join(', '), prompt.trim()].filter(Boolean).join('. ');
 }
 
-// Bundled templates live in `./gameBundledCatalog` and are loaded on demand by offline fallbacks.
-export const loadBundledGames = (): Promise<GameCard[]> =>
-  import('./gameBundledCatalog').then(module => module.bundledGames);
+type BundledCatalog = typeof import('./gameBundledCatalog');
+let catalogLoad: Promise<BundledCatalog> | undefined;
+let catalogAttempt = 0;
+
+function loadBundledCatalog(): Promise<BundledCatalog> {
+  // Browsers cache failed module loads by URL. Share an in-flight attempt and
+  // retry once with a fresh URL, leaving the next interaction free to try again.
+  const load = (): Promise<BundledCatalog> => {
+    const url = new URL(catalogUrl, import.meta.url);
+    if (catalogAttempt++) url.searchParams.set('retry', String(catalogAttempt));
+    return import(/* @vite-ignore */ url.href);
+  };
+  return catalogLoad ??= load().catch(load).catch(error => {
+    catalogLoad = undefined;
+    throw error;
+  });
+}
+
+export const loadBundledGames = async (): Promise<GameCard[]> => (await loadBundledCatalog()).bundledGames;
+
 // Original browser games shared publicly by their creators. They open on the creator's page and are not
 // copied into OpenMotion; covers are frames from the creators' own posts, credited on each card.
 const communityCovers = import.meta.glob('./community/*.webp', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -562,7 +580,7 @@ export const isPlayableRemixDraft = (game: GameCard) => game.source === 'mine' &
 export async function playableUrl(game: GameCard) {
   if (game.external) return game.external.url;
   if (game.playUrl.startsWith('bundled:')) {
-    const { loadBundledGameHtml } = await import('./gameBundledCatalog');
+    const { loadBundledGameHtml } = await loadBundledCatalog();
     const html = await loadBundledGameHtml(game.id);
     if (!html) throw new Error('Start the local game service to play this template.');
     if (needsGameService(html)) throw new Error('Start the local game service to play this template.');
@@ -575,7 +593,7 @@ export async function playableUrl(game: GameCard) {
 /** The game's entry HTML, shown in the project view's code tab. */
 export async function gameSource(game: GameCard) {
   if (game.playUrl.startsWith('bundled:')) {
-    const { loadBundledGameHtml } = await import('./gameBundledCatalog');
+    const { loadBundledGameHtml } = await loadBundledCatalog();
     return (await loadBundledGameHtml(game.id)) ?? '';
   }
   const response = await gameFetch(game.playUrl.replace(/^\/api\//, '/motion-api/'));

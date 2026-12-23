@@ -27,7 +27,8 @@ import { discoveryInsertions, groupBrandSeries, type BrandSeries } from './brand
 import { seriesId, seriesContext, reportSeriesCard, openSeriesView, type SeriesView } from './brandStoryTracking';
 import storyStyles from './BrandStories.module.css';
 import { isEditableTemplate, matchesTemplateCategory, type GalleryTemplate } from '../../../shared/catalog';
-import { templatePrompt, type IntegrationInfo } from '../../../shared/integration';
+import type { IntegrationInfo } from '../../../shared/integration';
+import { templatePrompt } from '../../../shared/integration-template';
 import { useI18n } from '../i18n/I18n';
 import { motionApi } from './useWorkspace';
 import { MotionIcon } from './icons';
