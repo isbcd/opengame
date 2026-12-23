@@ -305,7 +305,8 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const missingVersion = t('Asset version unavailable');
   const clearPreview = useCallback((resetComposer = true) => {
     selectionRequest.current++; assetReadRequest.current++; selectedAsset.current = undefined;
-    setSelectingTask(false); setSelected(undefined); setVersionId(''); if (!resetComposer) return;
+    setSelectingTask(false); setSelected(undefined); setVersionId('');
+    if (!resetComposer) return;
     setCreating(scoped && !studio?.openCreate);
     setPromptAppliedToken(0);
     if (scoped) { setMode('direct'); setDraft(lastStudioDraft.current); setTaskIds({}); }
@@ -352,8 +353,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     knownJobs.current = []; knownConversations.current = [];
     jobsHydrated.current = false;
     firstJobsPollFailed.current = false;
-    setJobs([]);
-    setSessionJobIds([]);
+    setJobs([]); setSessionJobIds([]);
     setDismissedJobIds(new Set());
     setConversations([]);
     setHistoryError(undefined);

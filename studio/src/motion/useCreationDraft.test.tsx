@@ -2,6 +2,8 @@
 import { act, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { apiUrl } from '../../../shared/api-paths';
+import { studioApiFetch } from '../utils/studioApiFetch';
 import { STUDIO_DRAFT_OWNER_KEY } from '../../../shared/draft-carry';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { resetPublicBaseCache } from '../../../shared/public-base';
@@ -76,16 +78,20 @@ it.each([
 });
 
 const scenes = ['design/text-to-image', 'cinema/text-to-video', 'sound/music', 'assets/create'];
-it.each(scenes.flatMap(key => ['one', 'two', 'guest'].map(next => ({ key, next }))))(
-  'keeps pending $key edits only when the verified owner remains the same ($next)', async ({ key, next }) => {
+const pending = scenes.flatMap(key => ['one', 'two', 'guest'].flatMap(next =>
+  [true, false].map(labelled => ({ key, next, labelled }))));
+it.each(pending)(
+  'keeps pending $key edits only when the verified owner remains the same ($next, labelled: $labelled)', async ({ key, next, labelled }) => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     document.head.innerHTML = `<meta name="od-public-base" content="/studio" data-origin="${location.origin}"
       data-auth="/studio/auth-api" data-api="/studio/site-api" data-assets="/studio/assets">`;
     resetPublicBaseCache();
     const reply = (id: string) => Response.json({ authenticated: true, user: { id }, activeWorkspaceId: 'ws' },
       { headers: { 'X-Studio-Owner': id } });
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(reply('one')).mockResolvedValueOnce(
-      next === 'guest' ? Response.json({ authenticated: false }) : reply(next)));
+    const network = vi.fn();
+    if (labelled) network.mockResolvedValueOnce(reply('one'));
+    else safeSessionStorage()!.setItem(STUDIO_DRAFT_OWNER_KEY, JSON.stringify(['one:ws', 'one:ws', null]));
+    vi.stubGlobal('fetch', network.mockResolvedValueOnce(next === 'guest' ? Response.json({ authenticated: false }) : reply(next)));
     const dispose = installPrivateSession(({ account }) => setPrivateSwrIdentity(account
       ? { userId: account.user?.id, workspaceId: account.activeWorkspaceId } : null));
     const library = key === 'assets/create';
@@ -112,14 +118,14 @@ it.each(scenes.flatMap(key => ['one', 'two', 'guest'].map(next => ({ key, next }
       return <Composer key={library ? boundary.assetLibraryEpoch : boundary.studioVisit} seed={drafts.current.get(key)} />;
     }
     try {
-      await window.fetch('/motion-api/projects');
+      if (labelled) await studioApiFetch(apiUrl('projects'));
       await act(async () => root.render(<Workspace />));
       act(() => {
         form.setCreating(true);
         form.setDraft(value => ({ ...value, prompt: 'pending' }));
       });
       expect(form.draft.prompt).toBe('pending');
-      await act(async () => { await window.fetch('/motion-api/account/summary'); });
+      await act(async () => { await studioApiFetch(apiUrl('account/summary')); });
       expect(form.draft.prompt).toBe(next === 'one' ? 'pending' : '');
       if (next !== 'one') {
         expect(drafts.current.get(key)?.prompt).not.toBe('pending');

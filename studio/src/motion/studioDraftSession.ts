@@ -1,16 +1,23 @@
 import { CARRY_STUDIO_DRAFTS_KEY, STUDIO_DRAFT_OWNER_KEY as ownerKey } from '../../../shared/draft-carry';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
-import { isInitialGuestPage, privateSessionEnabled, readPrivateView } from './privateSession';
+import { isInitialGuestPage, privateSessionEnabled, readPrivateView, subscribePrivateView } from './privateSession';
 import { PRIVATE_SCOPE_STORAGE_KEY, STUDIO_LOGOUT_REVISION } from './privateAccountStorage';
 import { getPrivateSwrIdentity, subscribePrivateStorageInvalidation } from './swrCache';
 
 export const STUDIO_DRAFTS_STORAGE_KEY = CARRY_STUDIO_DRAFTS_KEY;
 export const GUEST_STUDIO_AUTOSUBMIT_KEY = 'om:guest-studio-autosubmit';
 const listeners = new Set<() => void>();
+let assetLibraryEpoch = 0;
+
+// The view may change before the cache gets its first account. Both events must
+// retire pending edits synchronously with storage, before any layout effect saves.
+export const readStudioDraftEpoch = () => assetLibraryEpoch + readPrivateView().revision;
 
 export function subscribeStudioDraftReset(listener: () => void, onDeparture: () => void) {
   listeners.add(listener);
+  const unsubscribe = subscribePrivateView(listener);
   return () => {
+    unsubscribe();
     listeners.delete(listener);
     // Login may have completed since this workspace mounted.
     const owner = getPrivateSwrIdentity();
@@ -70,14 +77,19 @@ export function studioSessionStorage(): Storage | null {
   return storage;
 }
 
-/** Only an explicitly marked guest session may pass through first sign-in. */
-export function bindStudioStorage(storage: Storage, shared: Storage | null, scope: string | null) {
+function draftBinding(storage: Storage, shared: Storage | null, scope: string | null) {
   const revision = shared?.getItem(STUDIO_LOGOUT_REVISION);
-  const guest = JSON.stringify([null, null, revision]);
   const binding = JSON.stringify([scope, shared?.getItem(PRIVATE_SCOPE_STORAGE_KEY), revision]);
   const owner = storage.getItem(ownerKey);
+  const guest = JSON.stringify([null, null, revision]);
+  return { binding, owner, discard: owner !== binding && owner !== guest };
+}
+
+/** Only an explicitly marked guest session may pass through first sign-in. */
+export function bindStudioStorage(storage: Storage, shared: Storage | null, scope: string | null) {
+  const { binding, owner, discard } = draftBinding(storage, shared, scope);
   if (owner === binding) return;
-  if (owner !== guest) discardSession(storage);
+  if (discard) discardSession(storage);
   storage.setItem(ownerKey, binding);
 }
 
@@ -86,14 +98,29 @@ function retireStudioDrafts() {
     const storage = safeSessionStorage();
     if (storage) discardSession(storage);
   } finally {
+    assetLibraryEpoch++;
     for (const listener of listeners) listener();
   }
 }
 
+// Before any labelled payload, a pending edit can still belong to the tab's
+// existing private draft. Compare that binding only after the server has spoken.
+function reconcileDraftOwner(scope: string | null) {
+  const storage = safeSessionStorage();
+  if (!storage) return;
+  const { owner, discard } = draftBinding(storage, safeLocalStorage(), scope);
+  if (owner && discard) retireStudioDrafts();
+}
+
 // Session storage outlives the workspace and must be retired even with no React subscribers.
 subscribePrivateStorageInvalidation(leavingAccount => {
-  if (leavingAccount) retireStudioDrafts();
-  else studioSessionStorage(); // Adopt a guest's draft on first sign-in.
+  if (leavingAccount) return retireStudioDrafts();
+  if (privateSessionEnabled()) reconcileDraftOwner(getPrivateSwrIdentity());
+  studioSessionStorage(); // Adopt a guest's draft on first sign-in.
+});
+
+subscribePrivateView(() => {
+  if (readPrivateView().guest && !getPrivateSwrIdentity()) reconcileDraftOwner(null);
 });
 
 if (typeof window !== 'undefined') {
