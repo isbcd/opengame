@@ -63,7 +63,21 @@ interface StoredHandoffFile {
   blob: Blob;
 }
 
+export type HostedAccountIdentity = { appUserId: string; workspaceId: string };
+
+export function sameHostedAccountIdentity(a: HostedAccountIdentity | null, b: HostedAccountIdentity | null) {
+  return a?.appUserId === b?.appUserId && a?.workspaceId === b?.workspaceId;
+}
+
+// A missing workspace can be filled in later. Never replace a known user or workspace.
+export function conflictsWithLandingOwner(bound: HostedAccountIdentity, current: HostedAccountIdentity) {
+  return bound.appUserId !== current.appUserId ||
+    Boolean(bound.workspaceId && current.workspaceId && bound.workspaceId !== current.workspaceId);
+}
+
 interface LandingHomeHandoffRecord {
+  processingOwner?: HostedAccountIdentity;
+  guestIdentityUncertain?: boolean;
   id: string;
   createdAt: number;
   ownerKind?: 'authenticated' | 'guest' | 'unknown';
@@ -97,6 +111,10 @@ type HandoffAccountMatch = 'match' | 'mismatch' | 'pending' | 'unverified';
 
 type ClaimLandingHomeHandoffResult =
   | { status: 'missing' }
+  | { status: 'expired' }
+  | { status: 'unavailable' }
+  | { status: 'mismatch' }
+  | { status: 'bound' }
   | { status: 'claimed-by-other' }
   | { status: 'claimed'; record: ConsumedLandingHomeHandoff; canAutoSend: boolean };
 
@@ -301,11 +319,12 @@ function normalizeOwnerKind(raw: unknown): LandingHandoffOwnerKind {
 }
 
 export function isRolloutAutoSendEnabled(rollout: unknown): boolean {
-  return Boolean(
-    rollout !== null &&
-    typeof rollout === 'object' &&
-    (rollout as { autoSend?: unknown }).autoSend === true,
-  );
+  if (!rollout || typeof rollout !== 'object' || Array.isArray(rollout)) return false;
+  const { flowId, variant, operationRef, reason, revision, autoSend } = rollout as Record<string, unknown>;
+  return autoSend === true && flowId === 'landing-prompt-to-studio' && variant === 'new' &&
+    typeof operationRef === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(operationRef) &&
+    (reason === 'included' || reason === 'full' || reason === 'bucket') &&
+    typeof revision === 'string' && /^\d{1,40}$/.test(revision);
 }
 
 function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHomeHandoff | null {
@@ -337,12 +356,12 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
  * Peeks a landing handoff record without claiming or deleting it (used to verify
  * account ownership before acquiring the cross-tab processing lock).
  */
-export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandingHomeHandoff | null> {
+export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandingHomeHandoff | null | 'unavailable' | 'expired'> {
   const trimmedId = id.trim();
   if (!trimmedId) return null;
   const db = await openHandoffDb();
-  if (!db) return null;
-  const record = await new Promise<LandingHomeHandoffRecord | null>(resolve => {
+  if (!db) return 'unavailable';
+  const record = await new Promise<LandingHomeHandoffRecord | null | 'unavailable'>(resolve => {
     try {
       const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readonly');
       let found: LandingHomeHandoffRecord | null = null;
@@ -351,18 +370,17 @@ export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandin
         found = (getReq.result as LandingHomeHandoffRecord | undefined) ?? null;
       };
       tx.oncomplete = () => { closeDbQuietly(db); resolve(found); };
-      tx.onerror = () => { closeDbQuietly(db); resolve(null); };
-      tx.onabort = () => { closeDbQuietly(db); resolve(null); };
-    } catch (error) {
-      console.warn('[landingHomeHandoff] failed to read IndexedDB record', error);
+      tx.onerror = () => { closeDbQuietly(db); resolve('unavailable'); };
+      tx.onabort = () => { closeDbQuietly(db); resolve('unavailable'); };
+    } catch {
       closeDbQuietly(db);
-      resolve(null);
+      resolve('unavailable');
     }
   });
-  if (!record) return null;
+  if (!record || record === 'unavailable') return record;
   if (isHandoffExpired(record.createdAt)) {
     await deleteLandingHomeHandoff(trimmedId);
-    return null;
+    return 'expired';
   }
   return toConsumedRecord(record);
 }
@@ -378,11 +396,13 @@ export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandin
 export async function claimLandingHomeHandoff(
   id: string,
   tabId: string,
+  owner: HostedAccountIdentity | null,
+  bindOnly = false,
 ): Promise<ClaimLandingHomeHandoffResult> {
   const trimmedId = id.trim();
   if (!trimmedId) return { status: 'missing' };
   const db = await openHandoffDb();
-  if (!db) return { status: 'missing' };
+  if (!db) return { status: 'unavailable' };
   return new Promise<ClaimLandingHomeHandoffResult>(resolve => {
     let outcome: ClaimLandingHomeHandoffResult = { status: 'missing' };
     try {
@@ -397,7 +417,7 @@ export async function claimLandingHomeHandoff(
         }
         if (isHandoffExpired(raw.createdAt)) {
           store.delete(trimmedId);
-          outcome = { status: 'missing' };
+          outcome = { status: 'expired' };
           return;
         }
         const parsed = toConsumedRecord(raw);
@@ -406,28 +426,65 @@ export async function claimLandingHomeHandoff(
           outcome = { status: 'missing' };
           return;
         }
+        if (raw.processingTabId && raw.processingTabId !== tabId) {
+          outcome = { status: 'claimed-by-other' };
+          return;
+        }
+        // Check the transaction's current record, not just the earlier peek. A guest
+        // claim must remain bound even after reload or a failed verification.
+        if (raw.guestIdentityUncertain && !raw.processingOwner) {
+          // No user was identifiable at first login. Later credentials cannot prove continuity.
+          outcome = { status: 'unavailable' };
+          return;
+        }
+        if (raw.processingOwner && !owner) {
+          outcome = { status: 'unavailable' };
+          return;
+        }
+        if ((raw.processingOwner && owner && conflictsWithLandingOwner(raw.processingOwner, owner)) ||
+            (owner && evaluateHandoffAccountMatch(parsed, owner.appUserId) === 'mismatch')) {
+          outcome = { status: 'mismatch' };
+          return;
+        }
+        // Persist the first verified login even while the model directory is loading.
+        // Binding alone does not reserve the right to submit.
+        if (bindOnly || (owner && !owner.workspaceId)) {
+          if (!raw.processingTabId) {
+            const guestIdentityUncertain = parsed.ownerKind === 'guest' && !owner?.workspaceId;
+            const processingOwner = raw.processingOwner?.workspaceId ? raw.processingOwner : owner ?? raw.processingOwner;
+            if (guestIdentityUncertain || processingOwner !== raw.processingOwner) {
+              store.put({ ...raw, processingOwner, ...(guestIdentityUncertain ? { guestIdentityUncertain } : {}) });
+            }
+          }
+          outcome = { status: 'bound' };
+          return;
+        }
         if (raw.processingTabId) {
-          if (raw.processingTabId !== tabId) {
-            outcome = { status: 'claimed-by-other' };
-            return;
+          // A legacy guest claim has no durable proof of the first signed-in owner.
+          if (owner && !raw.processingOwner) {
+            if (parsed.ownerKind === 'guest') {
+              outcome = { status: 'unavailable' };
+              return;
+            }
+            store.put({ ...raw, processingOwner: owner });
           }
           outcome = { status: 'claimed', record: parsed, canAutoSend: false };
           return;
         }
         store.put({
           ...raw,
+          ...(owner ? { processingOwner: owner } : {}),
           processingTabId: tabId,
           processingAt: Date.now(),
         });
-        outcome = { status: 'claimed', record: parsed, canAutoSend: true };
+        outcome = { status: 'claimed', record: parsed, canAutoSend: !raw.guestIdentityUncertain };
       };
       tx.oncomplete = () => { closeDbQuietly(db); resolve(outcome); };
-      tx.onerror = () => { closeDbQuietly(db); resolve({ status: 'missing' }); };
-      tx.onabort = () => { closeDbQuietly(db); resolve({ status: 'missing' }); };
-    } catch (error) {
-      console.warn('[landingHomeHandoff] failed to claim IndexedDB record', error);
+      tx.onerror = () => { closeDbQuietly(db); resolve({ status: 'unavailable' }); };
+      tx.onabort = () => { closeDbQuietly(db); resolve({ status: 'unavailable' }); };
+    } catch {
       closeDbQuietly(db);
-      resolve({ status: 'missing' });
+      resolve({ status: 'unavailable' });
     }
   });
 }

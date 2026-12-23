@@ -121,7 +121,17 @@ describe('landingHomeHandoff', () => {
     expect(isRolloutAutoSendEnabled({ autoSend: 'true' })).toBe(false);
     expect(isRolloutAutoSendEnabled({ autoSend: 1 })).toBe(false);
     expect(isRolloutAutoSendEnabled({ autoSend: false })).toBe(false);
-    expect(isRolloutAutoSendEnabled({ autoSend: true })).toBe(true);
+    const valid = { flowId: 'landing-prompt-to-studio', operationRef: '01234567-89ab-4cde-8012-3456789abcde',
+      variant: 'new', reason: 'bucket', revision: '12', autoSend: true };
+    expect(isRolloutAutoSendEnabled(valid)).toBe(true);
+    for (const revision of ['0', '1'.repeat(40)]) expect(isRolloutAutoSendEnabled({ ...valid, revision })).toBe(true);
+    for (const revision of ['', '1'.repeat(41), '1.2', '-1']) expect(isRolloutAutoSendEnabled({ ...valid, revision })).toBe(false);
+    expect(isRolloutAutoSendEnabled({ ...valid, reason: 'full', revision: null })).toBe(false);
+    for (const change of [{ autoSend: 'true' }, { autoSend: false }, { autoSend: undefined }, { flowId: 'other' },
+      { variant: 'old' }, { operationRef: 'invalid' }, { reason: 'stopped' }, { revision: 1 }, { revision: undefined }]) {
+      expect(isRolloutAutoSendEnabled({ ...valid, ...change })).toBe(false);
+    }
+    expect(isRolloutAutoSendEnabled({ autoSend: true })).toBe(false);
 
     const base = {
       id: 'handoff-ks-1',
