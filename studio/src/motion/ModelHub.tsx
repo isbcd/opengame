@@ -20,9 +20,10 @@ import { useMediaCatalog } from './useMediaCatalog';
 import { useAccountSummary } from './AccountSettings';
 import { yearEndFields } from './yearEndTracking';
 import { mediaLabels, sceneDestination, type StudioDestination } from './creativeStudios';
-import { selectModelForHub } from './creationModels';
+import { hasOpenDesignPreviewForHub, selectModelForHub } from './creationModels';
 import type { GameCard } from '../../../shared/game-contract';
 import { isModelRunnableOnProvider } from '../../../shared/gateway';
+import { isNb3FreeView } from './useComposerGrant';
 import { isOpenDesignProvider } from './imageMenuModels';
 import type { AssetDraft } from './AssetComposer';
 import { FableModelHubView } from './FableModelHubView';
@@ -398,17 +399,11 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     // Resolve NB3 against the signed-in catalog after navigation, not a guest/old-plan preview.
     const nb3Hub = cloudWeb && hub.id === 'nano-banana-3';
     const resolved = sceneDestination(destination.scene, destination, nb3Hub ? null : matched?.id ?? null);
-    const nextSeed = seed ?? (nb3Hub || (!matched && !catalog && !failed) ? {
-      modality: destination.scene.modality,
-      prompt: '',
-      preferredModel: `hub:${hub.id}`,
-      references: [],
-      source: { hubId: hub.id },
+    const keepHubHint = nb3Hub || (!matched && ((!catalog && !failed) || hasOpenDesignPreviewForHub(hub.id, catalog, destination.scene)));
+    const nextSeed = seed ?? (keepHubHint ? {
+      modality: destination.scene.modality, prompt: '', preferredModel: `hub:${hub.id}`, references: [], source: { hubId: hub.id },
     } satisfies AssetDraft : !matched && catalog ? {
-      modality: destination.scene.modality,
-      prompt: '',
-      references: [],
-      source: { hubId: hub.id },
+      modality: destination.scene.modality, prompt: '', references: [], source: { hubId: hub.id },
     } satisfies AssetDraft : undefined);
     if (onScene) onScene(resolved, nextSeed);
     else onUse();
@@ -424,10 +419,12 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
     });
     const modality = item.destination.scene.modality;
     const matched = matchHubModel(item.destination.scene);
+    const keepHubHint = (cloudWeb && hub.id === 'nano-banana-3')
+      || (!matched && ((!catalog && !failed) || hasOpenDesignPreviewForHub(hub.id, catalog, item.destination.scene)));
     const draft: AssetDraft = {
       modality,
       prompt,
-      preferredModel: cloudWeb && hub.id === 'nano-banana-3' ? `hub:${hub.id}` : matched?.id ?? (!catalog && !failed ? `hub:${hub.id}` : undefined),
+      preferredModel: keepHubHint ? `hub:${hub.id}` : matched?.id,
       shotPreferences: { aspect: aspectRatioLabel(item.aspectRatio), duration: modality === 'video' ? Math.round(item.durationSec ?? 5) : undefined },
       guideExample: {
         title: t(item.title),
@@ -466,9 +463,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   };
 
   const eyebrowText = t(hub.eyebrow);
-  const nb3FreeView = cloudWeb && hub.id === 'nano-banana-3' && (
-    !signedIn || account.account?.plan === 'free' || account.account?.plan === 'go' || gateway?.mediaEntitlement === 'not-included'
-  );
+  const nb3FreeView = isNb3FreeView({ cloudWeb, hubId: hub.id, signedIn, gateway, account: account.account });
   const grant = account.account?.signupGrant;
   const grantState = account.error || account.account?.billingUnavailable || gateway?.signupGrantState === 'unknown'
     ? 'unknown' : signupGrantState(grant);
@@ -1010,7 +1005,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
         <h1>{hub.latestModel}</h1>
         <p>{summaryText}</p>
         <div className="om-model-hub-actions">
-          <Button
+          <Button size="sm"
             variant="ghost"
             className="om-button h-auto"
             data-primary="media"
@@ -1048,7 +1043,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
               {t('Connected to {provider}', { provider: gateway?.label ?? 'OpenDesign' })} · MCP
             </Button>
           ) : (
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
               onClick={() => {
@@ -1062,7 +1057,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
             </Button>
           ))}
           {onStartScenario && (
-            <Button variant="ghost" type="button" className="om-button h-auto" onClick={() => { track('hub_hero', 'open_in_studio'); onStartScenario(); }}>
+            <Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={() => { track('hub_hero', 'open_in_studio'); onStartScenario(); }}>
               <RemixIcon name="route-line" size={16} />{t('Start Gemini 4 Neon workflow')}
             </Button>
           )}
@@ -1074,7 +1069,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
 
     <section aria-live="polite">
       <h2 className="om-subtitle">{t('Availability in OpenMotion')}</h2>
-      {failed ? <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
+      {failed ? <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
         : !catalog ? <Skeleton className="om-featured-template-skeleton" />
         : served.length ? <div className="om-model-hub-models">{served.map((model, index) => <Button variant="plain" key={model.id} className="om-model-hub-model" onClick={() => { track('hub_availability', 'select_model', { model: model.id, position: index + 1 }); onModel(model.id); }}>
             <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: model.source === 'custom' }} />
@@ -1087,12 +1082,12 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
               {/* Signed-in people are never asked to sign in again; they see what their plan needs instead. */}
               <strong><RemixIcon name="account-circle-line" size={16} />{t(signedIn ? 'Use it with your OpenDesign plan' : 'Sign in and subscribe')}</strong>
               <p>{t(signedIn ? '{model} appears here as soon as OpenDesign serves it on your plan. No API key needed.' : 'Sign in to OpenDesign with a paid plan and use {model} right away. No API key needed.', { model: hub.modelName })}</p>
-              <Button variant="ghost" className="om-button h-auto" data-primary onClick={viewPlans}>{t(signedIn ? 'View plans' : 'Sign in')}<RemixIcon name="arrow-right-line" size={16} /></Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={viewPlans}>{t(signedIn ? 'View plans' : 'Sign in')}<RemixIcon name="arrow-right-line" size={16} /></Button>
             </div>
             {providersEnabled && <div className="om-model-hub-path">
               <strong><RemixIcon name="plug-line" size={16} />{t('Connect your own API key')}</strong>
               <p>{t(provider?.available ? 'Your Gemini API key is connected. {model} appears here once your key has access.' : 'Add a Gemini API key with paid access. Usage is billed by Google.', { model: hub.modelName })}</p>
-              <Button variant="ghost" className="om-button h-auto" onClick={() => { track('hub_availability', provider?.available ? 'manage_connection' : 'connect_key'); onProvider(hub.provider); }}><RemixIcon name="plug-line" size={16} />{t(provider?.available ? 'Model providers' : 'Connect {provider}', { provider: provider?.label ?? 'Gemini' })}</Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => { track('hub_availability', provider?.available ? 'manage_connection' : 'connect_key'); onProvider(hub.provider); }}><RemixIcon name="plug-line" size={16} />{t(provider?.available ? 'Model providers' : 'Connect {provider}', { provider: provider?.label ?? 'Gemini' })}</Button>
             </div>}
           </div>}
     </section>

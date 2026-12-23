@@ -791,7 +791,7 @@ export function BrowserAnnotationOverlay({
             }}
           />
           <Tooltip label={t('Attach annotation and screenshot (Enter). Send with Cmd/Ctrl+Enter.')}>
-            <Button
+            <Button size="sm"
               variant="primary"
               type="button"
               className="om-sa-annot-attach-btn"

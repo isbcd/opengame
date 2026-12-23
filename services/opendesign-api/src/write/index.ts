@@ -6,6 +6,10 @@ import type {
   DesignProjectRecord, DesignVersionRecord, ManifestFileEntry, Queryable, TransactionalDb,
 } from '../db/types.js';
 import { mapShelfErrorToCloudError, type ShelfClient } from '../shelf/client.js';
+import {
+  classifyVersionRegisterError,
+  type DesignBackendMetrics,
+} from '../observability/metrics.js';
 import { guardOtherWrite } from './mcp-requests.js';
 
 export interface WriteDeps {
@@ -14,6 +18,7 @@ export interface WriteDeps {
   // Bound to the originating actor, including for Pilot completion callbacks.
   authorize: AuthorizeDesign;
   shelf: Pick<ShelfClient, 'commit' | 'listFiles'>;
+  metrics?: DesignBackendMetrics;
 }
 
 interface ProjectInput { workspaceId: string; projectId: string }
@@ -129,7 +134,7 @@ interface SnapshotChecks {
   registered(tx: Queryable, version: DesignVersionRecord): Promise<void>;
 }
 
-export async function append({ db, authorize }: Pick<WriteDeps, 'db' | 'authorize'>, input: WriteInput,
+export async function append({ db, authorize, metrics }: Pick<WriteDeps, 'db' | 'authorize' | 'metrics'>, input: WriteInput,
   change: Append, snapshot?: SnapshotChecks) {
   const { projectId, workspaceId, requestId } = input;
   const before = await db.query<AccessRow>(`
@@ -140,63 +145,81 @@ export async function append({ db, authorize }: Pick<WriteDeps, 'db' | 'authoriz
     workspaceId, project: access(requireProject(before.rows[0], workspaceId)),
   });
 
-  return db.withTransaction(async tx => {
-    if (snapshot) await tx.query("SET LOCAL lock_timeout = '5s'");
-    const locked = await tx.query<DesignProjectRecord>(
-      'SELECT * FROM design_projects WHERE project_id = $1 AND deleted_at IS NULL FOR UPDATE', [projectId]);
-    const row = requireProject(locked.rows[0], context.workspaceId);
-    if (row.owner_member_id !== context.workspaceMemberId || row.project_mode !== 'editable') {
-      throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
-    }
-
-    const recheck = () => authorize({
-      operation: change.source === 'restore' ? 'project.restoreVersion' : 'project.write',
-      workspaceId, project: access(row), db: tx, expectedMemberId: context.workspaceMemberId,
-    });
-
-    await recheck();
-
-    if (snapshot) {
-      await snapshot.locked(tx, row);
-    } else {
-      await guardOtherWrite(tx, { projectId, requestId, source: change.source,
-        ...(change.agentRevision !== undefined && { agentRevision: change.agentRevision }) });
-      // Request identity wins even if a later write has advanced the head.
-      const prior = await tx.query<DesignVersionRecord>(
-        'SELECT * FROM design_project_versions WHERE project_id = $1 AND request_id = $2', [projectId, requestId]);
-      if (prior.rows[0]) return result(prior.rows[0], true);
-      if (change.agentRevision !== undefined) {
-        const recorded = await tx.query<DesignVersionRecord>(
-          'SELECT * FROM design_project_versions WHERE project_id = $1 AND shelf_revision = $2',
-          [projectId, change.agentRevision]);
-        if (recorded.rows[0]) return result(recorded.rows[0], true);
-        if (BigInt(change.agentRevision) < BigInt(row.head_revision)) conflict(row.head_revision);
+  try {
+    const written = await db.withTransaction(async tx => {
+      if (snapshot) await tx.query("SET LOCAL lock_timeout = '5s'");
+      const locked = await tx.query<DesignProjectRecord>(
+        'SELECT * FROM design_projects WHERE project_id = $1 AND deleted_at IS NULL FOR UPDATE', [projectId]);
+      const row = requireProject(locked.rows[0], context.workspaceId);
+      if (row.owner_member_id !== context.workspaceMemberId || row.project_mode !== 'editable') {
+        throw new CloudError('FORBIDDEN', 'Project is not editable by this member');
       }
-    }
-    if (change.expectedRevision !== undefined && String(change.expectedRevision) !== String(row.head_revision)) {
-      conflict(row.head_revision);
-    }
 
-    const { revision, files } = await change.apply(tx, row, recheck);
-    // Shelf may replay an old commit after a PG rollback and an intervening Pilot turn.
-    if ((snapshot || change.source !== 'agent') && BigInt(revision) <= BigInt(row.head_revision)) conflict(row.head_revision);
-    // A membership can change while Shelf is returning the commit or a paginated manifest.
-    await recheck();
-    if (snapshot) await snapshot.beforePublication(tx);
-    const versionId = randomUUID();
-    const inserted = await tx.query<DesignVersionRecord>(`
-      INSERT INTO design_project_versions
-        (version_id, project_id, shelf_revision, source, label, summary, restored_from_version_id,
-         request_id, created_by_app_user_id, created_by_member_id, files_manifest)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb) RETURNING *`,
-      [versionId, projectId, revision, change.source, input.label ?? '', change.summary ?? '',
-        change.targetVersionId ?? null, requestId, context.appUserId, context.workspaceMemberId, JSON.stringify(files)]);
-    await tx.query(`
-      UPDATE design_projects SET head_revision = $2, current_version_id = $3, updated_at = NOW()
-      WHERE project_id = $1`, [projectId, revision, versionId]);
-    if (snapshot) await snapshot.registered(tx, inserted.rows[0]!);
-    return result(inserted.rows[0]!, false);
-  });
+      const recheck = () => authorize({
+        operation: change.source === 'restore' ? 'project.restoreVersion' : 'project.write',
+        workspaceId, project: access(row), db: tx, expectedMemberId: context.workspaceMemberId,
+      });
+
+      await recheck();
+
+      if (snapshot) {
+        await snapshot.locked(tx, row);
+      } else {
+        await guardOtherWrite(tx, { projectId, requestId, source: change.source,
+          ...(change.agentRevision !== undefined && { agentRevision: change.agentRevision }) });
+        // Request identity wins even if a later write has advanced the head.
+        const prior = await tx.query<DesignVersionRecord>(
+          'SELECT * FROM design_project_versions WHERE project_id = $1 AND request_id = $2', [projectId, requestId]);
+        if (prior.rows[0]) return result(prior.rows[0], true);
+        if (change.agentRevision !== undefined) {
+          const recorded = await tx.query<DesignVersionRecord>(
+            'SELECT * FROM design_project_versions WHERE project_id = $1 AND shelf_revision = $2',
+            [projectId, change.agentRevision]);
+          if (recorded.rows[0]) return result(recorded.rows[0], true);
+          if (BigInt(change.agentRevision) < BigInt(row.head_revision)) conflict(row.head_revision);
+        }
+      }
+      if (change.expectedRevision !== undefined && String(change.expectedRevision) !== String(row.head_revision)) {
+        conflict(row.head_revision);
+      }
+
+      const { revision, files } = await change.apply(tx, row, recheck);
+      // Shelf may replay an old commit after a PG rollback and an intervening Pilot turn.
+      if ((snapshot || change.source !== 'agent') && BigInt(revision) <= BigInt(row.head_revision)) conflict(row.head_revision);
+      // A membership can change while Shelf is returning the commit or a paginated manifest.
+      await recheck();
+      if (snapshot) await snapshot.beforePublication(tx);
+      const versionId = randomUUID();
+      const inserted = await tx.query<DesignVersionRecord>(`
+        INSERT INTO design_project_versions
+          (version_id, project_id, shelf_revision, source, label, summary, restored_from_version_id,
+           request_id, created_by_app_user_id, created_by_member_id, files_manifest)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb) RETURNING *`,
+        [versionId, projectId, revision, change.source, input.label ?? '', change.summary ?? '',
+          change.targetVersionId ?? null, requestId, context.appUserId, context.workspaceMemberId, JSON.stringify(files)]);
+      await tx.query(`
+        UPDATE design_projects SET head_revision = $2, current_version_id = $3, updated_at = NOW()
+        WHERE project_id = $1`, [projectId, revision, versionId]);
+      if (snapshot) await snapshot.registered(tx, inserted.rows[0]!);
+      return result(inserted.rows[0]!, false);
+    });
+    metrics?.recordVersionRegister({
+      source: change.source,
+      outcome: written.idempotentReplay ? 'idempotent_replay' : 'registered',
+      failureCode: 'none',
+    });
+    return written;
+  } catch (error) {
+    const classified = classifyVersionRegisterError(error);
+    if (classified) {
+      metrics?.recordVersionRegister({
+        source: change.source,
+        outcome: classified.outcome,
+        failureCode: classified.failureCode,
+      });
+    }
+    throw error;
+  }
 }
 
 export async function saveSnapshot(deps: WriteDeps, input: SnapshotInput) {

@@ -15,7 +15,8 @@
     "forceConsistentCasingInFileNames": true,
     "paths": {
       "@shared/*": ["../../../packages/opentv-shared/*"],
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "zod": ["../node_modules/zod", "../../../node_modules/zod"]
     }
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "../../../packages/opentv-shared/**/*.ts", "../../../packages/opentv-contracts/**/*.ts"]

@@ -237,7 +237,7 @@ export function GameStudioTopbar({
         {activeView === 'preview' && (embeddedEditors || !['web', 'motion-project', 'design-project'].includes(activeArtifact?.kind ?? '')) && (
           <>
             <Tooltip label={t('Reload')}>
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 className="motion-icon-button"
                 aria-label={t('Reload')}
@@ -260,7 +260,7 @@ export function GameStudioTopbar({
               {embeddedEditors && isWebOrNewTab && (
                 <div className="om-sa-nav-btns">
                   <Tooltip label={t('Back')}>
-                    <IconButton
+                    <IconButton size="xs"
                       variant="ghost"
                       className="motion-icon-button"
                       aria-label={t('Back')}
@@ -270,7 +270,7 @@ export function GameStudioTopbar({
                     />
                   </Tooltip>
                   <Tooltip label={t('Forward')}>
-                    <IconButton
+                    <IconButton size="xs"
                       variant="ghost"
                       className="motion-icon-button"
                       aria-label={t('Forward')}
@@ -523,7 +523,7 @@ export function GameStudioTopbar({
 
         <div className="om-sa-viewer-win-actions">
           <Tooltip label={t(expanded ? 'Restore viewer' : 'Expand viewer')}>
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               className="motion-icon-button"
               aria-label={t(expanded ? 'Restore viewer' : 'Expand viewer')}
@@ -532,7 +532,7 @@ export function GameStudioTopbar({
             />
           </Tooltip>
           <Tooltip label={t('Close viewer')}>
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               className="motion-icon-button om-sa-close-viewer"
               aria-label={t('Close viewer')}

@@ -1,5 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
-import { Avatar } from 'open-design-ui-tabs/avatar';
+import { Avatar } from 'open-design-ui/avatar';
 import type { DesignCommentRecord } from '../providers/design-cloud-client';
 import type { DesignActiveViewer, WorkspaceCollabContext } from '../shims/contracts';
 

@@ -31,6 +31,8 @@ import {
   bullMqJobWaitSeconds,
   normalizeBullMqQueueLabel,
   recordMcpToolCall,
+  recordMediaAssetPersist,
+  recordMediaSavePendingRetry,
   recordSuperAgentTurn,
   renderPrometheusMetrics,
   resetMetricsForTests,
@@ -89,6 +91,28 @@ async function getMetricValue(
     Object.entries(expectedLabels).every(([k, v]) => entry.labels[k] === v),
   );
   return match?.value;
+}
+
+function priorityFixture(jobs: { priority: number; timestamp: number }[]) {
+  const scores = jobs.map(({ priority }, index) => priority * 2 ** 32 + index + 1);
+  const bounds: number[] = [];
+  const reads: string[] = [];
+  const client = Promise.resolve({
+    defineCommand() {},
+    async runCommand(_name: string, [, min, stride, limit]: [string, number, number, number]) {
+      bounds.push(min);
+      const index = scores.findIndex((score) => score >= min);
+      if (index < 0) return [];
+      const next = (jobs[index].priority + 1) * stride;
+      const ids = scores.flatMap((score, i) => score >= min && score < next ? [String(i)] : []);
+      return [next, [...ids.slice(0, limit), ...ids.slice(-limit)]];
+    },
+    async hget(key: string) {
+      reads.push(key);
+      return String(jobs[Number(key)].timestamp);
+    },
+  });
+  return { client, toKey: (key: string) => key, bounds, reads };
 }
 
 describe('OPEND-6492 Prometheus observability metrics', () => {
@@ -523,11 +547,12 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
     const fakeQueue: BullMqQueueCollectorTarget = {
       name: QUEUE_NAMES.mediaIngest,
       async getJobCounts() {
-        return { waiting: 3, active: 2, delayed: 1, failed: 4 };
+        return { waiting: 3, active: 2, delayed: 1, failed: 4, prioritized: 2 };
       },
       async getWaiting() {
         return [{ timestamp: nowMs - 15_000 }];
       },
+      ...priorityFixture([{ priority: 1, timestamp: nowMs - 20_000 }]),
     };
     const stallingQueue: BullMqQueueCollectorTarget = {
       name: QUEUE_NAMES.blobGc,
@@ -599,6 +624,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="active"} 2'));
       assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="delayed"} 1'));
       assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="failed"} 4'));
+      assert.ok(metricsText.includes('opengame_bullmq_queue_jobs{queue="media-ingest",state="prioritized"} 2'));
       assert.ok(metricsText.includes('opengame_bullmq_oldest_waiting_seconds{queue="media-ingest"}'));
       assert.ok(metricsText.includes('opengame_bullmq_jobs_completed_total{queue="media-ingest"} 1'));
       assert.ok(metricsText.includes('opengame_bullmq_jobs_failed_total{queue="media-ingest"} 1'));
@@ -613,6 +639,7 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
           name: QUEUE_NAMES.mediaGenerate,
           getJobCounts: async () => ({ waiting: 1, active: 0, delayed: 0, failed: 0 }),
           getWaiting: async () => [{ timestamp: 1_000_000 }],
+          ...priorityFixture([{ priority: 1, timestamp: 999_000 }]),
         },
         {
           name: QUEUE_NAMES.blobGc,
@@ -622,10 +649,50 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       ], { nowMs: 1_042_000, timeoutMs: 20 });
       assert.equal(
         await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'media-generate' }),
-        42,
+        43,
       );
     } finally {
       await handle.close();
+    }
+  });
+
+  it('finds an older priority 10 job behind 17 priority 1 jobs', async () => {
+    const jobs = [
+      ...Array.from({ length: 17 }, () => ({ priority: 1, timestamp: 990_000 })),
+      { priority: 10, timestamp: 900_000 },
+    ];
+    const fixture = priorityFixture(jobs);
+    await collectBullMqQueueMetrics([{
+      name: QUEUE_NAMES.renderExport,
+      getJobCounts: async () => ({ prioritized: jobs.length }),
+      getWaiting: async () => [],
+      ...fixture,
+    }], { nowMs: 1_000_000 });
+    assert.deepEqual(fixture.bounds, [0, 2 * 2 ** 32, 11 * 2 ** 32]);
+    assert.equal(
+      await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'render-export' }),
+      100,
+    );
+  });
+
+  it('includes older retries behind newer jobs within a priority and bounds timestamp reads', async () => {
+    for (const size of [2, 32, 1000]) {
+      const jobs = Array.from({ length: size }, (_, i) => ({
+        priority: 5,
+        timestamp: i === size - 1 ? 900_000 : 990_000,
+      }));
+      const fixture = priorityFixture(jobs);
+      await collectBullMqQueueMetrics([{
+        name: QUEUE_NAMES.renderExport,
+        getJobCounts: async () => ({ prioritized: jobs.length }),
+        getWaiting: async () => [],
+        ...fixture,
+      }], { nowMs: 1_000_000 });
+      assert.equal(fixture.reads.length, Math.min(size, 32));
+      assert.equal(
+        await getMetricValue('opengame_bullmq_oldest_waiting_seconds', { queue: 'render-export' }),
+        100,
+      );
     }
   });
 
@@ -948,5 +1015,239 @@ describe('OPEND-6492 Prometheus observability metrics', () => {
       assert.match(yaml, /9090/);
     }
     assert.match(kustomization, /worker-metrics-services\.yaml/);
+  });
+});
+
+describe('OPEND-8245 multimodal asset persistence & savePending retry metrics', () => {
+  beforeEach(() => {
+    resetMetricsForTests();
+  });
+
+  it('exports dedicated route-less metrics with bounded labels and sanitizes unknown values to other', async () => {
+    assert.equal(
+      recordMediaAssetPersist({
+        outcome: 'succeeded',
+        failureCode: 'storage_failed',
+        product: 'opendesign',
+        surface: 'cloud',
+      }),
+      true,
+    );
+    assert.equal(
+      recordMediaAssetPersist({
+        outcome: 'failed_exhausted',
+        failureCode: 'user_id=12345 raw SQL error',
+        product: 'unknown-product-xyz',
+        surface: 'weird-surface',
+        stabilityModule: 'unexpected-module',
+      }),
+      true,
+    );
+    assert.equal(
+      recordMediaSavePendingRetry({
+        attempt: 1,
+        outcome: 'scheduled',
+        product: 'opentv',
+        surface: 'desktop',
+      }),
+      true,
+    );
+    assert.equal(
+      recordMediaSavePendingRetry({
+        attempt: 4,
+        outcome: 'scheduled',
+        product: 'opendesign',
+        surface: 'cloud',
+      }),
+      true,
+    );
+    assert.equal(
+      recordMediaSavePendingRetry({
+        attempt: 10,
+        outcome: 'recovered',
+        product: 'opendesign',
+        surface: 'cloud',
+      }),
+      true,
+    );
+    for (const invalidAttempt of [0, -1, 1.5, 'bad-attempt', '']) {
+      assert.equal(
+        recordMediaSavePendingRetry({
+          attempt: invalidAttempt,
+          outcome: 'scheduled',
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        false,
+      );
+    }
+
+    const rendered = await renderPrometheusMetrics();
+    assert.ok(rendered.includes('opengame_media_asset_persist_total{'));
+    assert.ok(rendered.includes('opengame_media_save_pending_retries_total{'));
+    assert.ok(rendered.includes('opengame_media_save_pending_consecutive_failures{'));
+    assert.ok(!rendered.includes('user_id=12345'));
+    assert.ok(!rendered.includes('unknown-product-xyz'));
+    assert.ok(!rendered.includes('weird-surface'));
+    assert.ok(!rendered.includes('unexpected-module'));
+
+    // Ensure no route label exists on any of the three new metrics.
+    for (const metricName of [
+      'opengame_media_asset_persist_total',
+      'opengame_media_save_pending_retries_total',
+      'opengame_media_save_pending_consecutive_failures',
+    ]) {
+      const lines = rendered.split('\n').filter((line) => line.startsWith(`${metricName}{`));
+      assert.ok(lines.length > 0, `expected series for ${metricName}`);
+      for (const line of lines) {
+        assert.ok(!line.includes('route='), `${metricName} must not contain a route label: ${line}`);
+      }
+    }
+
+    assert.equal(
+      await getMetricValue('opengame_media_asset_persist_total', {
+        outcome: 'succeeded',
+        failure_code: 'none',
+        product: 'opendesign',
+        surface: 'cloud',
+        stability_module: 'multimodal',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_asset_persist_total', {
+        outcome: 'failed_exhausted',
+        failure_code: 'other',
+        product: 'other',
+        surface: 'other',
+        stability_module: 'other',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_retries_total', {
+        attempt: '1',
+        outcome: 'scheduled',
+        product: 'opentv',
+        surface: 'desktop',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_retries_total', {
+        attempt: '4+',
+        outcome: 'scheduled',
+        product: 'opendesign',
+        surface: 'cloud',
+      }),
+      1,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_retries_total', {
+        attempt: '4+',
+        outcome: 'recovered',
+        product: 'opendesign',
+        surface: 'cloud',
+      }),
+      1,
+    );
+  });
+
+  it('tracks consecutive exhausted failures per (product, surface) and resets to 0 on success or retry recovery', async () => {
+    recordMediaAssetPersist({ outcome: 'failed_exhausted', failureCode: 'storage_failed', product: 'opendesign', surface: 'cloud' });
+    recordMediaAssetPersist({ outcome: 'failed_exhausted', failureCode: 'timeout', product: 'opendesign', surface: 'cloud' });
+    recordMediaAssetPersist({ outcome: 'failed_exhausted', failureCode: 'storage_failed', product: 'opentv', surface: 'cloud' });
+
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_consecutive_failures', { product: 'opendesign', surface: 'cloud' }),
+      2,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_consecutive_failures', { product: 'opentv', surface: 'cloud' }),
+      1,
+    );
+
+    recordMediaAssetPersist({ outcome: 'retry_recovered', product: 'opendesign', surface: 'cloud' });
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_consecutive_failures', { product: 'opendesign', surface: 'cloud' }),
+      0,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_consecutive_failures', { product: 'opentv', surface: 'cloud' }),
+      1,
+    );
+
+    recordMediaAssetPersist({ outcome: 'succeeded', product: 'opentv', surface: 'cloud' });
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_consecutive_failures', { product: 'opentv', surface: 'cloud' }),
+      0,
+    );
+  });
+
+  it('excludes synthetic traffic (isSynthetic=true) from all asset persistence and retry metrics', async () => {
+    assert.equal(
+      recordMediaAssetPersist({
+        outcome: 'failed_exhausted',
+        failureCode: 'storage_failed',
+        product: 'opendesign',
+        surface: 'cloud',
+        isSynthetic: true,
+      }),
+      false,
+    );
+    assert.equal(
+      recordMediaSavePendingRetry({
+        attempt: 1,
+        outcome: 'scheduled',
+        product: 'opendesign',
+        surface: 'cloud',
+        isSynthetic: true,
+      }),
+      false,
+    );
+
+    assert.equal(
+      await getMetricValue('opengame_media_asset_persist_total', {
+        outcome: 'failed_exhausted',
+        failure_code: 'storage_failed',
+        product: 'opendesign',
+        surface: 'cloud',
+        stability_module: 'multimodal',
+      }),
+      undefined,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_retries_total', {
+        attempt: '1',
+        outcome: 'scheduled',
+        product: 'opendesign',
+        surface: 'cloud',
+      }),
+      undefined,
+    );
+    assert.equal(
+      await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+        product: 'opendesign',
+        surface: 'cloud',
+      }),
+      undefined,
+    );
+  });
+
+  it('parses MEDIA_SAVE_PENDING_RETRY_DELAYS_MS config with default [2000, 10000, 30000] and aligns max retries with bounded 4+ metric bucket', () => {
+    const defaultCfg = parseConfig(baseEnv());
+    assert.deepEqual(defaultCfg.MEDIA_SAVE_PENDING_RETRY_DELAYS_MS, [2_000, 10_000, 30_000]);
+
+    const customCfg = parseConfig(baseEnv({ MEDIA_SAVE_PENDING_RETRY_DELAYS_MS: '500, 2500, 5000' }));
+    assert.deepEqual(customCfg.MEDIA_SAVE_PENDING_RETRY_DELAYS_MS, [500, 2_500, 5_000]);
+
+    const tenDelaysCfg = parseConfig(
+      baseEnv({ MEDIA_SAVE_PENDING_RETRY_DELAYS_MS: '100,200,300,400,500,600,700,800,900,1000' }),
+    );
+    assert.equal(tenDelaysCfg.MEDIA_SAVE_PENDING_RETRY_DELAYS_MS.length, 10);
+
+    assert.throws(() =>
+      parseConfig(baseEnv({ MEDIA_SAVE_PENDING_RETRY_DELAYS_MS: '1,2,3,4,5,6,7,8,9,10,11' })),
+    );
   });
 });

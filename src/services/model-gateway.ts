@@ -1,5 +1,6 @@
 import { activeSignupGrant, signupGrantImageModel, NB3_FLAGSHIP_MODEL, NB3_LITE_MODEL, signupGrantState, signupUsageState, type SignupGrant } from '../../shared/signup-grant.ts';
 import type { GatewayStatus, Modality, Model } from '../../shared/gateway.ts';
+import type { ObservedRemoteMediaTask, SuperAgentLiveMediaRemoteEndpoint } from '../../shared/live-media-types.ts';
 import { BILLING_ATTENTION_ERROR_CODES, CONCURRENCY_GATE_ERROR_CODES } from '../../shared/monetization-gate.ts';
 import type { SignupGrantOffer, SignupGrantUsage } from '../../shared/signup-grant.ts';
 import type { AuthContext } from '../contracts/auth.ts';
@@ -90,6 +91,9 @@ export interface GatewayTaskPollResult {
   readonly error?: GatewayTaskError;
 }
 
+export type GatewayMediaTaskEndpoint = SuperAgentLiveMediaRemoteEndpoint;
+export type GatewayObservedMediaTask = ObservedRemoteMediaTask;
+
 export interface GatewayBillingSummary {
   readonly plan: string;
   readonly mediaEntitlement: 'included' | 'not-included' | 'unknown';
@@ -147,6 +151,10 @@ export interface PlatformModelGateway {
     ctx: GatewayCallContext,
     input: { modality: Modality; remoteTaskId: string },
   ): Promise<GatewayTaskPollResult>;
+  observeMediaTask?(
+    ctx: GatewayCallContext,
+    input: { endpoint: GatewayMediaTaskEndpoint; remoteTaskId: string },
+  ): Promise<GatewayObservedMediaTask>;
   downloadOutput(
     ctx: GatewayCallContext,
     output: GatewayTaskOutput,
@@ -196,6 +204,8 @@ export const GATEWAY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   signup_grant_insufficient: 'Your remaining signup gift is not enough for this image. View pricing to continue.',
   tier_limit_exceeded:
     'OpenDesign media rate or concurrency limit reached. Wait for running tasks to finish, then try again.',
+  provider_concurrency_exceeded:
+    'The model provider is temporarily at capacity. Wait a moment, then try again.',
   rate_limited:
     'Too many requests to OpenDesign. Wait for running tasks to finish, then try again.',
   upstream_timeout:
@@ -256,6 +266,8 @@ export class GatewayError extends Error {
   }
 }
 
+export class MissingSignupOptionsError extends GatewayError {}
+
 export function normalizeGatewayErrorCode(code: string): string {
   const normalized = code.toLowerCase();
   if (['insufficient_credits', 'credits_exhausted', 'balance_low', 'payment_required'].includes(normalized)) return 'insufficient_balance';
@@ -278,7 +290,17 @@ export function classifyGatewayError(
   const upstreamCode = rawCode ?? (status !== undefined ? `http_${status}` : undefined);
   let code = rawCode ? normalizeGatewayErrorCode(rawCode) : fallbackCode;
   if (status === 408 || status === 504) code = 'upstream_timeout';
-  if (status === 429 && !(code && (CONCURRENCY_GATE_ERROR_CODES.has(code) || code === 'model_limit_exceeded'))) {
+  if (
+    status === 429
+    && !(
+      code
+      && (
+        CONCURRENCY_GATE_ERROR_CODES.has(code)
+        || code === 'provider_concurrency_exceeded'
+        || code === 'model_limit_exceeded'
+      )
+    )
+  ) {
     code = 'rate_limited';
   }
   code ??= defaultGatewayErrorCode(status);
@@ -289,7 +311,7 @@ export function classifyGatewayError(
   return {
     code,
     message: normalizeGatewayErrorMessage(code, status),
-    retryable: retryable ?? false,
+    retryable: retryable ?? code === 'provider_concurrency_exceeded',
     outcomeUnknown: OUTCOME_UNKNOWN_CODES.has(code),
     ...(upstreamCode ? { upstreamCode } : {}),
     ...(validRetryAfterMs !== undefined ? { retryAfterMs: validRetryAfterMs } : {}),
@@ -394,13 +416,22 @@ export function buildGatewayStatus(
     : billing?.signupGrant?.allowedModels.includes(NB3_LITE_MODEL);
   const grantExpiry = usage ? usage.expiresAt : billing?.signupGrant?.expiresAt;
   const nonIncluded = billing?.mediaEntitlement === 'not-included';
+  const freeWalletUnlocked = Boolean(
+    nonIncluded
+    && billing?.plan?.trim().toLowerCase() === 'free'
+    && billing?.hasWalletBalance === true,
+  );
   const liteEntitled = billing?.plan === 'go'
     || (billing?.plan === 'free' && grantState === 'active' && signupGrantCoversLite);
   // Preserve Go's previously authorized Lite route, without unlocking the flagship.
+  // Free workspaces with positive spendable wallet balance unlock every live model served by AMR (ODC-144).
   // With unavailable billing, only an authenticated live flagship is evidence of paid model access.
-  const entitledModelIds = models.filter(model => model.provider === 'opendesign' && model.source === 'live' && model.modality === 'image'
-    && (signupGrantImageModel(activeSignupGrant(billing?.signupGrantUsage), model.modelId) || (nonIncluded && liteEntitled && model.modelId === NB3_LITE_MODEL)
-      || (billing?.mediaEntitlement === 'unknown' && model.modelId === NB3_FLAGSHIP_MODEL))).map(model => model.id);
+  const entitledModelIds = models.filter(model => model.provider === 'opendesign' && model.source === 'live'
+    && (freeWalletUnlocked
+      || (model.modality === 'image'
+        && (signupGrantImageModel(activeSignupGrant(billing?.signupGrantUsage), model.modelId)
+          || (nonIncluded && liteEntitled && model.modelId === NB3_LITE_MODEL)
+          || (billing?.mediaEntitlement === 'unknown' && model.modelId === NB3_FLAGSHIP_MODEL))))).map(model => model.id);
   const reason =
     models.length > 0
       ? 'Unified OpenDesign platform gateway'
@@ -424,6 +455,7 @@ export function buildGatewayStatus(
               mediaEntitlement: billing.mediaEntitlement,
               ...(!billing.unavailable && billing.plan ? { plan: billing.plan } : {}),
               ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
+              ...(billing.hasWalletBalance !== undefined ? { hasWalletBalance: billing.hasWalletBalance } : {}),
               ...(nonIncluded ? {
                 signupGrantState: grantState,
                 ...(grantState === 'active' && signupGrantCoversLite !== undefined ? { signupGrantCoversLite } : {}),

@@ -118,7 +118,7 @@ function extractAssetIdFromRef(raw: string): string | null {
 
 function resolveNodeAssetIds(node: CanvasNodeLike): string[] {
   const data = node.data && typeof node.data === 'object' ? node.data : {};
-  const list = Array.isArray(data.outputAssets)
+  const list = Array.isArray(data.outputAssets) && data.outputAssets.length > 0
     ? data.outputAssets
     : Array.isArray(data.inputAssets)
       ? data.inputAssets
@@ -455,7 +455,14 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
         const assetId = extractAssetIdFromRef(cl.assetPath);
         if (!assetId) continue;
         if (cl.track === 'video') clips.push(assetId);
-        else if (cl.track === 'audio' || cl.track === 'voiceover' || cl.track === 'bgm' || cl.track === 'music' || cl.track === 'sfx') {
+        else if (
+          cl.track === 'audio'
+          || cl.track.startsWith('audio-')
+          || cl.track === 'voiceover'
+          || cl.track === 'bgm'
+          || cl.track === 'music'
+          || cl.track === 'sfx'
+        ) {
           audio.push(assetId);
         }
       }
@@ -485,7 +492,7 @@ export function canvases(db: Pool, opts: CanvasRouteOptions = {}) {
       for (const node of ordered) {
         const ids = resolveNodeAssetIds(node);
         if (!ids.length) continue;
-        if (node.type === 'video') clips.push(ids[0]);
+        if (node.type === 'video' || node.type === 'editor' || node.type === 'image') clips.push(ids[0]);
         else if (node.type === 'audio') audio.push(ids[0]);
       }
     }

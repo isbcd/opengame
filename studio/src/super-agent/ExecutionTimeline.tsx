@@ -1,8 +1,10 @@
+import { resolveLiveMediaStudioId } from './chatStudioId';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { editorProjectIdFromPath } from '../../../shared/spa-routes';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE, isPilotModelAuthFailedMessage } from '../../../shared/pilot-errors';
+import { stripWorkflowSummaryForDisplay } from '../../../shared/workflow-summary';
 import {
   APPROVAL_CONNECTION_MESSAGE,
   describeSuperAgentApproval,
@@ -43,7 +45,8 @@ import { AccountHandoffCard } from './AccountHandoffCard';
 import { PilotFailureCard } from './PilotFailureCard';
 import type { AccountHandoffResume } from './useAccountHandoff';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { openBalanceGate, openConcurrencyGate } from '../motion/monetization/monetizationGateBus';
+import { openBalanceGate, openConcurrencyGate, resolveWorkspaceBillingNotice } from '../motion/monetization/monetizationGateBus';
+import type { CloudAccountSummary } from '../motion/cloudAccountTypes';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { useGameBillingAvailable } from '../gameHostBoundary/availability';
 import { focusRunningTask } from '../gameHostBoundary/chrome';
@@ -52,9 +55,9 @@ import { reportAgentGateClickV2, reportEntitlementGateClick, reportEntitlementGa
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeHookId, sanitizeSnakeEnum } from '../../../tracking/v2/contract.ts';
-import { ArtifactDeliverableCard } from './ArtifactDeliverableCard';
+import { DeliverablesTurnGroup } from './DeliverableKitBundleCard';
 import { isLightboxMediaArtifact } from './MediaPreviewLightbox';
-import { LiveMediaShelf, SupportingAssetsSection, formatLiveMediaStageLabel } from './SupportingAssetsSection';
+import { LiveMediaShelf, formatLiveMediaStageLabel } from './SupportingAssetsSection';
 import { dedupeTurnProjectArtifacts, presentedAssetIds } from './assetPresentation';
 import { FilesChangedCard, UnifiedDiffView } from './ChangedFilesTree';
 import { InlineMentionChip } from './MentionNode';
@@ -165,6 +168,10 @@ function localizeToolLabel(rawLabel: string, t: Translate): string {
   return direct;
 }
 
+function isActivelyGeneratingMediaJob(job: SuperAgentLiveMediaJob): boolean {
+  return (job.state === 'running' || job.state === 'queued') && job.stage !== 'remote_ready';
+}
+
 function resolveLiveTurnStatusText(
   t: Translate,
   options: { chat: SuperAgentChat | null; sending?: boolean; engineLabel?: string },
@@ -178,9 +185,7 @@ function resolveLiveTurnStatusText(
   if (phase === 'connecting') return t('Connecting to {agent}…', { agent: targetLabel });
   if (phase === 'waiting_approval') return t('Waiting for approval…');
   if (phase === 'streaming') return t('Writing response…');
-  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(
-    job => job.state === 'running' || job.state === 'queued',
-  );
+  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(isActivelyGeneratingMediaJob);
   if (activeMediaJob) {
     return `${formatLiveMediaStageLabel(t, activeMediaJob)} · ${activeMediaJob.title}`;
   }
@@ -1059,9 +1064,7 @@ function resolveConsumerLiveActivity(
       text: presentProgressiveToolStatus(t, runningNonMediaSubstantive.tool, runningNonMediaSubstantive),
     };
   }
-  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(
-    job => job.state === 'running' || job.state === 'queued',
-  );
+  const activeMediaJob = [...(activity?.liveMediaJobs ?? [])].reverse().find(isActivelyGeneratingMediaJob);
   if (activeMediaJob) {
     const stageLabel = formatLiveMediaStageLabel(t, activeMediaJob);
     const title = activeMediaJob.title?.trim();
@@ -1271,7 +1274,7 @@ function ProgressNoteStepRow({
   onOpenFilePath?: (filePath: string, label?: string) => void;
 }) {
   const { t } = useI18n();
-  const cleaned = normalizeInternalJargon(stripStreamingChoiceCardFence(message.text).trim(), t);
+  const cleaned = normalizeInternalJargon(stripWorkflowSummaryForDisplay(stripStreamingChoiceCardFence(message.text), true).trim(), t);
   if (!cleaned) return null;
   return (
     <div className="om-sa-progress-note-row">
@@ -1663,7 +1666,7 @@ function WorkLogSection({
           {consumerDigest.blocks.map(block => {
             if (block.kind === 'commentary') {
               const msg = block.message;
-              const commentaryContent = normalizeInternalJargon(stripStreamingChoiceCardFence(msg.text).trim(), t);
+              const commentaryContent = normalizeInternalJargon(stripWorkflowSummaryForDisplay(stripStreamingChoiceCardFence(msg.text), true).trim(), t);
               if (!commentaryContent) return null;
               return (
                 <article
@@ -1954,25 +1957,6 @@ function WorkLogSection({
       )}
     </div>
   );
-}
-
-export function resolveLiveMediaStudioId(
-  chat: Pick<SuperAgentChat, 'projectKind' | 'intent'>,
-): 'game' | 'motion' | 'design' | 'super_agent' {
-  if (chat.projectKind === 'game' || chat.intent === 'game') return 'game';
-  if (chat.projectKind === 'motion' || chat.intent === 'video' || chat.intent === 'audio') return 'motion';
-  if (
-    chat.projectKind === 'design'
-    || chat.intent === 'design'
-    || chat.intent === 'website'
-    || chat.intent === 'slides'
-    || chat.intent === 'poster'
-    || chat.intent === 'brand'
-    || chat.intent === 'image'
-  ) {
-    return 'design';
-  }
-  return 'super_agent';
 }
 
 function LivePlanCard({ plan }: { plan: NonNullable<SuperAgentChat['turnActivity']>['plan'] }) {
@@ -2481,6 +2465,7 @@ export function ExecutionTimeline({
   activeViewerArtifactId = null,
   onOpenArtifactId,
   onFocusTvCanvasNodes,
+  onContinueTvWorkflow,
   onOpenChangedFile,
   onPreviewAttachment,
   onOpenFilePath,
@@ -2517,6 +2502,7 @@ export function ExecutionTimeline({
   activeViewerArtifactId?: string | null;
   onOpenArtifactId: (artifactId: string) => void;
   onFocusTvCanvasNodes?: (payload: TvStageQuoteFocusPayload) => void;
+  onContinueTvWorkflow?: (prompt: string) => void;
   onOpenChangedFile?: (file: SuperAgentFileOperation) => void;
   onPreviewAttachment: (attachment: SuperAgentResourceAttachment) => void;
   onOpenFilePath?: (filePath: string, label?: string) => void;
@@ -2883,47 +2869,25 @@ export function ExecutionTimeline({
               ) : null;
 
               const deliverablesSection = deliverableArtifacts.length > 0 ? (
-                <div
-                  className="om-sa-deliverables-group"
-                  data-layout={useHeroSingleLayout ? 'hero' : undefined}
-                >
-                  {heroDeliverables.length > 0 && (
-                    <div
-                      className="om-sa-deliverables"
-                      data-count={heroDeliverables.length === 1 ? 'single' : 'multi'}
-                      data-layout={useHeroSingleLayout ? 'hero' : undefined}
-                    >
-                      {heroDeliverables.map(artifact => (
-                        <ArtifactDeliverableCard
-                          key={artifact.id}
-                          artifact={artifact}
-                          previewGallery={heroPreviewGallery}
-                          chatId={chat.id}
-                          layout={useHeroSingleLayout ? 'hero' : 'default'}
-                          generating={isActiveTurn}
-                          isActiveInViewer={Boolean(activeViewerArtifactId && activeViewerArtifactId === artifact.id)}
-                          onOpenArtifactId={onOpenArtifactId}
-                          onCopyText={onCopyText}
-                          onNotify={onNotify}
-                          onOpenAccountSettings={onOpenAccountSettings}
-                          onOpenInDesignStudio={onOpenInDesignStudio}
-                          onOpenInMotionStudio={onOpenInMotionStudio}
-                          onOpenInAssets={onOpenInAssets}
-                          onOpenInBrandKit={onOpenInBrandKit}
-                        />
-                      ))}
-                    </div>
-                  )}
-
-                  {supportingAssets.length > 0 && (
-                    <SupportingAssetsSection
-                      assets={supportingAssets}
-                      onOpenArtifactId={onOpenArtifactId}
-                      onNotify={onNotify}
-                      onOpenInAssets={onOpenInAssets}
-                    />
-                  )}
-                </div>
+                <DeliverablesTurnGroup
+                  deliverableArtifacts={deliverableArtifacts}
+                  heroDeliverables={heroDeliverables}
+                  supportingAssets={supportingAssets}
+                  heroPreviewGallery={heroPreviewGallery}
+                  useHeroSingleLayout={useHeroSingleLayout}
+                  generating={isActiveTurn}
+                  chatId={chat.id}
+                  chatTitle={chat.title}
+                  activeViewerArtifactId={activeViewerArtifactId}
+                  onOpenArtifactId={onOpenArtifactId}
+                  onCopyText={onCopyText}
+                  onNotify={onNotify}
+                  onOpenAccountSettings={onOpenAccountSettings}
+                  onOpenInDesignStudio={onOpenInDesignStudio}
+                  onOpenInMotionStudio={onOpenInMotionStudio}
+                  onOpenInAssets={onOpenInAssets}
+                  onOpenInBrandKit={onOpenInBrandKit}
+                />
               ) : null;
 
               return (
@@ -2932,13 +2896,10 @@ export function ExecutionTimeline({
                     const translatedNotice = msg.text === 'Delivery failed: no playable or previewable project card was created this turn. Ask the Agent to create a new project and deliver again.'
                       ? t(msg.text)
                       : msg.text;
-                    const withoutChoiceFence = stripStreamingChoiceCardFence(translatedNotice);
-                    const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(
-                      withoutChoiceFence, [...deliverableArtifacts, ...presentations],
-                    );
-                    const cleanedContent = normalizeInternalJargon(
-                      stripRedundantMotionEditorLinks(withoutDuplicateLinks, primaryArtifacts), t,
-                    );
+                    const withoutChoiceFence = stripWorkflowSummaryForDisplay(stripStreamingChoiceCardFence(translatedNotice), msg.status === 'streaming');
+                    const withoutDuplicateLinks = stripRedundantDeliverableInlineLinks(withoutChoiceFence, [...deliverableArtifacts, ...presentations]);
+                    const cleanedContent = normalizeInternalJargon(stripRedundantMotionEditorLinks(withoutDuplicateLinks, primaryArtifacts), t);
+                    if (!cleanedContent.trim() && !msg.choiceCard) return null;
                     return (
                       <article key={msg.id} className="om-sa-message" data-role="assistant">
                         <div className="om-sa-message-body">
@@ -3007,8 +2968,10 @@ export function ExecutionTimeline({
                             key={card.id}
                             card={card}
                             isLatest={isLastTurn}
+                            continueDisabled={continueDisabled}
                             onOpenArtifactId={onOpenArtifactId}
                             onFocusTvCanvasNodes={onFocusTvCanvasNodes}
+                            onContinueTvWorkflow={onContinueTvWorkflow}
                             onNotify={onNotify}
                           />
                         ))}
@@ -3716,8 +3679,10 @@ export function GateActionCard({
   const isConcurrency = card.kind === 'concurrency_limit';
   const isTierUpgrade = card.kind === 'upgrade_tier';
   const isBillingAttention = card.kind === 'billing_attention';
-  const { account } = useAccountSummary({ eager: (isTopUp || isConcurrency) && !recovered });
+  const { account } = useAccountSummary({ eager: (isTopUp || isConcurrency || isBillingAttention) && !recovered });
   if (hidden) return null;
+  const billingNotice = resolveWorkspaceBillingNotice(account as CloudAccountSummary | null);
+  const isTeamMemberBillingCard = billingNotice.isTeamNonOwner && (isTopUp || isBillingAttention);
   const normalizedPlan = account?.state === 'signed-in' ? account.plan?.trim().toLowerCase() : undefined;
   const isTopConcurrencyPlan = Boolean(normalizedPlan && ['pro', 'max', 'ultra', 'team', 'enterprise'].includes(normalizedPlan));
   const balanceText = isTopUp && account?.state === 'signed-in' && account.balance != null
@@ -3885,20 +3850,41 @@ export function GateActionCard({
   const ctaLabel = (isConcurrency || isTierUpgrade) && showCampaignPromo ? t('Upgrade · 60% OFF') : t(meta.cta);
 
   if (isTopUp) {
+    const topUpTitle = isTeamMemberBillingCard ? t('Workspace credits depleted') : t(meta.title);
+    const topUpDescription = isTeamMemberBillingCard
+      ? t('This team workspace is out of credits. Contact the workspace owner to top up credits, then click Check balance to continue.')
+      : t(meta.description);
     return (
-      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+      <div
+        className="om-sa-action-card om-sa-action-card-structured"
+        data-kind={card.kind}
+        data-paid={isTeamMemberBillingCard ? undefined : 'true'}
+        data-role-notice={isTeamMemberBillingCard ? 'team-member' : undefined}
+        role="group"
+        aria-label={topUpTitle}
+      >
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
               <RemixIcon name={meta.icon} size={15} />
             </span>
-            <strong>{t(meta.title)}</strong>
+            <strong>{topUpTitle}</strong>
           </div>
           {meta.tag && <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>}
         </div>
 
         <div className="om-sa-action-card-body om-sa-action-card-copy">
-          <p id={descriptionId}>{t(meta.description)}</p>
+          <p id={descriptionId}>{topUpDescription}</p>
+          {isTeamMemberBillingCard && (
+            <div className="om-mg-status" data-tone="warn" role="status" data-testid="gate-action-contact-owner">
+              <RemixIcon name="information-line" size={14} />
+              <span>
+                {billingNotice.workspaceName
+                  ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
+                  : t('Only the workspace owner can top up credits or update billing.')}
+              </span>
+            </div>
+          )}
           <div className="om-sa-action-card-kv-list">
             {balanceText && (
               <div className="om-sa-action-card-kv">
@@ -3917,7 +3903,7 @@ export function GateActionCard({
               <strong>{t('Saved — continues automatically after top-up')}</strong>
             </div>
           </div>
-          {showCampaignPromo && (
+          {!isTeamMemberBillingCard && showCampaignPromo && (
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
                 <RemixIcon name="flashlight-fill" size={12} />
@@ -3930,24 +3916,39 @@ export function GateActionCard({
 
         <div className="om-sa-action-card-foot">
           <div className="om-sa-action-card-actions">
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-action-card-ghost om-sa-action-card-btn"
-              onClick={handleTrigger}
-            >
-              {showCampaignPromo ? t('Upgrade · 60% OFF') : t('More plans')}
-            </Button>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-btn om-sa-action-card-btn"
-              data-primary
-              aria-describedby={descriptionId}
-              onClick={handleTrigger}
-            >
-              <span>{t(meta.cta)}</span>
-            </Button>
+            {isTeamMemberBillingCard ? (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-action-card-ghost om-sa-action-card-btn"
+                data-testid="gate-action-check-balance"
+                aria-describedby={descriptionId}
+                onClick={handleTrigger}
+              >
+                <span>{t('Check balance')}</span>
+              </Button>
+            ) : (
+              <>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-action-card-ghost om-sa-action-card-btn"
+                  onClick={handleTrigger}
+                >
+                  {showCampaignPromo ? t('Upgrade · 60% OFF') : t('More plans')}
+                </Button>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-deliverable-btn om-sa-action-card-btn"
+                  data-primary
+                  aria-describedby={descriptionId}
+                  onClick={handleTrigger}
+                >
+                  <span>{t(meta.cta)}</span>
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </div>
@@ -4123,20 +4124,41 @@ export function GateActionCard({
   }
 
   if (isBillingAttention) {
+    const billingTitle = isTeamMemberBillingCard ? t('Contact workspace owner about billing') : t(meta.title);
+    const billingDescription = isTeamMemberBillingCard
+      ? t('This team workspace has a billing issue. Contact the workspace owner to update payment so generation can resume.')
+      : t(meta.description);
     return (
-      <div className="om-sa-action-card om-sa-action-card-structured" data-kind={card.kind} data-paid="true" role="group" aria-label={t(meta.title)}>
+      <div
+        className="om-sa-action-card om-sa-action-card-structured"
+        data-kind={card.kind}
+        data-paid={isTeamMemberBillingCard ? undefined : 'true'}
+        data-role-notice={isTeamMemberBillingCard ? 'team-member' : undefined}
+        role="group"
+        aria-label={billingTitle}
+      >
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
               <RemixIcon name={meta.icon} size={15} />
             </span>
-            <strong>{t(meta.title)}</strong>
+            <strong>{billingTitle}</strong>
           </div>
           {meta.tag && <span className="om-sa-action-card-tag" data-tone="warn">{t(meta.tag)}</span>}
         </div>
 
         <div className="om-sa-action-card-body om-sa-action-card-copy">
-          <p id={descriptionId}>{t(meta.description)}</p>
+          <p id={descriptionId}>{billingDescription}</p>
+          {isTeamMemberBillingCard && (
+            <div className="om-mg-status" data-tone="warn" role="status" data-testid="gate-action-contact-owner">
+              <RemixIcon name="information-line" size={14} />
+              <span>
+                {billingNotice.workspaceName
+                  ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
+                  : t('Only the workspace owner can top up credits or update billing.')}
+              </span>
+            </div>
+          )}
           <div className="om-sa-action-card-kv-list">
             <div className="om-sa-action-card-kv">
               <span>{t('Billing status')}</span>
@@ -4151,24 +4173,39 @@ export function GateActionCard({
 
         <div className="om-sa-action-card-foot">
           <div className="om-sa-action-card-actions">
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-action-card-ghost om-sa-action-card-btn"
-              onClick={handleViewBilling}
-            >
-              {t('View billing')}
-            </Button>
-            <Button
-              variant="plain"
-              type="button"
-              className="om-sa-deliverable-btn om-sa-action-card-btn"
-              data-primary
-              aria-describedby={descriptionId}
-              onClick={handleTrigger}
-            >
-              <span>{t(meta.cta)}</span>
-            </Button>
+            {isTeamMemberBillingCard ? (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-sa-action-card-ghost om-sa-action-card-btn"
+                data-testid="gate-action-check-balance"
+                aria-describedby={descriptionId}
+                onClick={handleTrigger}
+              >
+                <span>{t('Check balance')}</span>
+              </Button>
+            ) : (
+              <>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-action-card-ghost om-sa-action-card-btn"
+                  onClick={handleViewBilling}
+                >
+                  {t('View billing')}
+                </Button>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-sa-deliverable-btn om-sa-action-card-btn"
+                  data-primary
+                  aria-describedby={descriptionId}
+                  onClick={handleTrigger}
+                >
+                  <span>{t(meta.cta)}</span>
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </div>

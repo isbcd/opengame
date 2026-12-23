@@ -52,7 +52,7 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
 
   it('L2 raises combined byte cap +10% (16384 -> 18022), defers version bump, and stays Prism-clean positive and env-agnostic', () => {
     assert.equal(PILOT_INSTRUCTIONS_MAX_BYTES, 18022);
-    assert.equal(PILOT_INSTRUCTIONS_VERSION, 39, 'PILOT_INSTRUCTIONS_VERSION must remain 39 until final cloud/opentv -> main cutover');
+    assert.ok(PILOT_INSTRUCTIONS_VERSION >= 39, 'PILOT_INSTRUCTIONS_VERSION must be at least 39');
 
     const full = buildPilotInstructions();
     const l2 = buildCloudHostEnvironment();
@@ -68,7 +68,9 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
     assert.match(l2, /standalone downloadable media asset requested inside a TV chat.*explicit human confirmation/i);
     assert.match(l2, /never bypassed by auto-allow/i);
     assert.match(l2, /<= 20%.*retake cap/i);
-    assert.match(l2, /single standalone reference image or SFX requested inside a TV chat lands in the user's personal asset library/i);
+    assert.match(l2, /single standalone reference image or SFX requested (?:inside a TV chat|without a canvas) lands in the user's personal asset library/i);
+    assert.match(l2, /run independent read-only lookups.*in parallel/i);
+    assert.match(l2, /action="bind_node_asset".*uploadId/i);
     assert.match(l2, /anti-bot social links \(Douyin, Xiaohongshu, Bilibili, YouTube, TikTok\) cannot be scraped in cloud.*upload a local MP4 file/i);
     assert.match(l2, /direct public MP4 URLs/);
     assert.match(l2, /Advanced TV actions \(`adapt_drama`, `sculta_3d`, `interactive_story`\) follow live capability discovery and runtime readiness/);

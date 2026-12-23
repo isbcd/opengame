@@ -21,6 +21,7 @@ export default [
   { from: "studio/src/utils/platformHost.ts", to: "./platformHost.ts", exports: ["isDesktopApp", "getDesktopBridge"] },
   { from: "studio/src/motion/WorkspaceChromeContext.ts", to: "./workspace.tsx", exports: ["useOptionalWorkspaceChrome"] },
   { from: "studio/src/motion/WorkspaceBack.tsx", to: "./workspace.tsx", exports: ["WorkspaceBack"] },
+  { from: "studio/src/motion/ProjectCollabControls.tsx", to: "./collab.tsx", exports: ["ProjectPresenceBar", "ProjectVisibilityControl"] },
   {
     from: "studio/src/gameHostBoundary/chrome.ts",
     to: "./boundary.ts",

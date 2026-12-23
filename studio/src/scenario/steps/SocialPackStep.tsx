@@ -89,7 +89,7 @@ function SocialImagePreview({ src, label }: { src: string; label: string }) {
     return (
       <div className="om-step-inline-error" role="status">
         <span>{t('Preview unavailable')}</span>
-        <Button variant="ghost" size="sm" onClick={() => setFailed(false)}>{t('Retry')}</Button>
+        <Button variant="ghost" size="xs" onClick={() => setFailed(false)}>{t('Retry')}</Button>
       </div>
     );
   }
@@ -414,7 +414,7 @@ export function SocialPackStep({
         <div className="om-brief-composer-bar">
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             icon={<RemixIcon name="plug-line" size={14} />}
             onClick={() => void handleCopyAgentPrompt()}
           >
@@ -424,7 +424,7 @@ export function SocialPackStep({
             {posts.length > 0 && (
               <Button
                 variant="secondary"
-                size="sm"
+                size="xs"
                 icon={<RemixIcon name="save-line" size={14} />}
                 loading={saving}
                 disabled={!dirty}
@@ -435,7 +435,7 @@ export function SocialPackStep({
             )}
             <Button
               variant="primary"
-              size="sm"
+              size="xs"
               icon={<RemixIcon name={posts.length ? 'refresh-line' : 'sparkling-line'} size={14} />}
               loading={drafting}
               onClick={() => void handleDraftPosts(posts.length ? lastVariant + 1 : 0)}
@@ -496,7 +496,7 @@ export function SocialPackStep({
                     </div>
                     <Button
                       variant="secondary"
-                      size="sm"
+                      size="xs"
                       icon={<RemixIcon name="file-copy-line" size={14} />}
                       onClick={() => void handleCopyPost(post)}
                     >
@@ -560,7 +560,7 @@ export function SocialPackStep({
                         <span key={`${tag}-${idx}`} className="om-step-hashtag-chip">
                           <span>#{tag}</span>
                           <IconButton
-                            size="sm"
+                            size="xs" className="size-ctl-sm"
                             variant="ghost"
                             aria-label={t('Remove #{tag}', { tag })}
                             icon={<RemixIcon name="close-line" size={12} />}
@@ -586,7 +586,7 @@ export function SocialPackStep({
                           }
                         }}
                       />
-                      <Button variant="ghost" size="sm" onClick={() => handleAddHashtag(post.id)}>
+                      <Button variant="ghost" size="xs" onClick={() => handleAddHashtag(post.id)}>
                         {t('Add')}
                       </Button>
                     </div>
@@ -601,7 +601,7 @@ export function SocialPackStep({
                             <MediaMiniThumb item={item} />
                             <div className="om-step-social-media-controls">
                               <IconButton
-                                size="sm"
+                                size="xs" className="size-ctl-sm"
                                 variant="ghost"
                                 disabled={idx === 0}
                                 aria-label={t('Move left')}
@@ -609,7 +609,7 @@ export function SocialPackStep({
                                 onClick={() => handleMoveMedia(post.id, idx, -1)}
                               />
                               <IconButton
-                                size="sm"
+                                size="xs" className="size-ctl-sm"
                                 variant="ghost"
                                 disabled={idx === mediaItems.length - 1}
                                 aria-label={t('Move right')}
@@ -617,7 +617,7 @@ export function SocialPackStep({
                                 onClick={() => handleMoveMedia(post.id, idx, 1)}
                               />
                               <IconButton
-                                size="sm"
+                                size="xs" className="size-ctl-sm"
                                 variant="ghost"
                                 aria-label={t('Remove {label}', { label: item.label })}
                                 icon={<RemixIcon name="close-line" size={12} />}

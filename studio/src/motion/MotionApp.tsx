@@ -27,6 +27,7 @@ import { peekCachedGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
 import { readWorkspacePage, unresolvedCreateSceneId } from './workspacePageRouting';
 import { installUpgradeIntentResume } from './upgradeIntent';
+import { publicUrl, studioHref } from '../utils/publicBase';
 
 const noPendingSaves = async () => {};
 const LazyArtifactViewer = lazyWithChunkReload(() =>
@@ -106,7 +107,7 @@ function MotionAppContent() {
   const [loadingLayout, setLoadingLayout] = useState<EditorLoadingLayout | null>(null);
   const onNavigate = useCallback((targetHref?: string, opened?: WorkspaceRoute) => {
     setLoadingLayout(getCachedCloudDisklessMode() ? null : readEditorLoadingLayout(surface.current));
-    const target = targetHref ? new URL(targetHref, location.origin) : new URL(location.href);
+    const target = new URL(studioHref(targetHref ? new URL(targetHref, location.origin).href : location.href));
     const nextPage = readWorkspacePage(target.search, target.hash, target.pathname);
     setReady(opened ?? null);
     setRouteError(null);
@@ -185,7 +186,7 @@ function MotionAppContent() {
     setRoute(previous => (previous.projectId === staleId ? { ...previous, projectId: null } : previous));
     setReady(previous => (previous?.artifact?.projectId === staleId ? null : previous));
     if (typeof window === 'undefined') return;
-    const url = new URL(location.href);
+    const url = new URL(studioHref());
     if (!isStandaloneSpaPath(url.pathname, url.search, url.hash) && !isNotFoundSpaPath(url.pathname, url.search, url.hash)) {
       return;
     }
@@ -224,7 +225,7 @@ function MotionAppContent() {
           <>
             <div className="motion-home-navigation"><WorkspaceMenuButton /></div>
             <RecoveryScreen title={t('Could not open project')} message={routeError.message}>
-              <Button variant="ghost" className="om-button h-auto" data-primary onClick={() => retry(value => value + 1)}>{t('Retry')}</Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => retry(value => value + 1)}>{t('Retry')}</Button>
               <a className="om-button" href="/editor">{t('Open active project')}</a>
             </RecoveryScreen>
           </>
@@ -266,7 +267,7 @@ function ProjectAuthRequiredScreen({ sessionExpired }: { sessionExpired: boolean
               )}
             </p>
             <div className="om-recovery-actions">
-              <Button variant="ghost" className="om-button h-auto" data-primary onClick={handleSignIn}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={handleSignIn}>
                 <RemixIcon name="login-box-line" size={16} />
                 {t(sessionExpired ? 'Sign in again' : 'Sign in with OpenDesign')}
               </Button>
@@ -292,7 +293,7 @@ function ProjectAuthUnavailableScreen({ onRetry }: { onRetry: () => void }) {
               {t('Temporarily unable to verify your login status. Your session and drafts are preserved — please retry shortly.')}
             </p>
             <div className="om-recovery-actions">
-              <Button variant="ghost" className="om-button h-auto" data-primary onClick={onRetry}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={onRetry}>
                 {t('Retry')}
               </Button>
             </div>
@@ -319,11 +320,11 @@ function ProjectWorkspaceNotFoundScreen({ onRetry }: { onRetry: () => void }) {
             </p>
             <div className="om-recovery-actions">
               {openAccountSettings && (
-                <Button variant="ghost" className="om-button h-auto" data-primary onClick={openAccountSettings}>
+                <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={openAccountSettings}>
                   {t('Account settings')}
                 </Button>
               )}
-              <Button variant="ghost" className="om-button h-auto" onClick={onRetry}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onRetry}>
                 {t('Retry')}
               </Button>
               <a className="om-button" href="/explore">{t('Explore')}</a>

@@ -162,7 +162,7 @@ export function DesktopReleaseNotesDialog({
 
           <footer className="om-dialog-actions">
             {state.releaseNotesUrl && (
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 onClick={() => void openExternalUrl(state.releaseNotesUrl!)}
@@ -171,11 +171,11 @@ export function DesktopReleaseNotesDialog({
                 {t('View full release notes')}
               </Button>
             )}
-            <Button variant="ghost" className="om-button h-auto" onClick={onClose}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onClose}>
               {t('Close')}
             </Button>
             {state.status === 'downloaded' && onInstall && (
-              <Button
+              <Button size="sm"
                 variant="primary"
                 className="om-button h-auto"
                 disabled={busy}
@@ -185,7 +185,7 @@ export function DesktopReleaseNotesDialog({
               </Button>
             )}
             {state.status === 'available' && onDownload && (
-              <Button
+              <Button size="sm"
                 variant="primary"
                 className="om-button h-auto"
                 disabled={busy}
@@ -312,7 +312,7 @@ function DesktopMandatoryUpdateGate({
           )}
 
           <footer className="om-dialog-actions">
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
               onClick={() => void openExternalUrl(manualDownloadUrl)}
@@ -322,7 +322,7 @@ function DesktopMandatoryUpdateGate({
             </Button>
 
             {state.status === 'downloaded' ? (
-              <Button
+              <Button size="sm"
                 variant="primary"
                 className="om-button h-auto"
                 disabled={busy}
@@ -331,7 +331,7 @@ function DesktopMandatoryUpdateGate({
                 {t('Restart and install update')}
               </Button>
             ) : state.status === 'available' ? (
-              <Button
+              <Button size="sm"
                 variant="primary"
                 className="om-button h-auto"
                 disabled={busy}
@@ -340,13 +340,13 @@ function DesktopMandatoryUpdateGate({
                 {t('Download update')}
               </Button>
             ) : state.status === 'downloading' || state.status === 'checking' ? (
-              <Button variant="primary" className="om-button h-auto" disabled>
+              <Button size="sm" variant="primary" className="om-button h-auto" disabled>
                 {state.status === 'downloading'
                   ? t('Downloading update… {progress}%', { progress: String(progress) })
                   : t('Checking for updates…')}
               </Button>
             ) : (
-              <Button
+              <Button size="sm"
                 variant="primary"
                 className="om-button h-auto"
                 disabled={busy}
@@ -472,7 +472,7 @@ export function DesktopUpdatePrompt() {
           {state.status !== 'downloading' && (
             <div className="om-desktop-update-banner-actions">
               {state.status === 'downloaded' ? (
-                <Button
+                <Button size="sm"
                   variant="primary"
                   className="om-button h-auto"
                   disabled={updater.busy}
@@ -481,7 +481,7 @@ export function DesktopUpdatePrompt() {
                   {t('Restart and install update')}
                 </Button>
               ) : (
-                <Button
+                <Button size="sm"
                   variant="primary"
                   className="om-button h-auto"
                   disabled={updater.busy}
@@ -491,7 +491,7 @@ export function DesktopUpdatePrompt() {
                 </Button>
               )}
               {hasNotes && (
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button h-auto"
                   onClick={() => setNotesOpen(true)}

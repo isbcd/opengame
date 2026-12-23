@@ -159,7 +159,7 @@ export function PoolThumb({
           <div className="om-scenario-thumb-fallback">
             <RemixIcon name="error-warning-line" size={18} />
             <span>{t('Audio unavailable')}</span>
-            <Button variant="ghost" size="sm" onClick={() => setFailed(false)}>
+            <Button variant="ghost" size="xs" onClick={() => setFailed(false)}>
               {t('Retry')}
             </Button>
           </div>
@@ -320,7 +320,7 @@ export function PoolItemPreviewDialog({
                 >
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     className="om-scenario-page-preview-vp-btn"
                     data-active={pageViewport === 'desktop' ? 'true' : 'false'}
                     aria-pressed={pageViewport === 'desktop'}
@@ -331,7 +331,7 @@ export function PoolItemPreviewDialog({
                   </Button>
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     className="om-scenario-page-preview-vp-btn"
                     data-active={pageViewport === 'mobile' ? 'true' : 'false'}
                     aria-pressed={pageViewport === 'mobile'}
@@ -346,7 +346,7 @@ export function PoolItemPreviewDialog({
                   {canUseInCurrentStep && onUseInCurrentStep && (
                     <Button
                       variant="primary"
-                      size="sm"
+                      size="xs"
                       icon={<RemixIcon name="check-line" size={14} />}
                       onClick={() => {
                         onUseInCurrentStep(item);
@@ -359,7 +359,7 @@ export function PoolItemPreviewDialog({
                   {canDownload && onDownload && (
                     <IconButton
                       variant="ghost"
-                      size="sm"
+                      size="xs" className="size-ctl-sm"
                       aria-label={t('Download')}
                       title={t('Download')}
                       onClick={() => onDownload(item)}
@@ -369,7 +369,7 @@ export function PoolItemPreviewDialog({
                   {onCopyReference && (
                     <IconButton
                       variant="ghost"
-                      size="sm"
+                      size="xs" className="size-ctl-sm"
                       aria-label={t('Copy reference')}
                       title={t('Copy reference')}
                       onClick={() => onCopyReference(item)}
@@ -378,7 +378,7 @@ export function PoolItemPreviewDialog({
                   )}
                   <IconButton
                     variant="ghost"
-                    size="sm"
+                    size="xs" className="size-ctl-sm"
                     aria-label={t('Open preview in new tab')}
                     title={t('Open preview in new tab')}
                     onClick={() => window.open(pageUrl, '_blank', 'noopener,noreferrer')}
@@ -387,7 +387,7 @@ export function PoolItemPreviewDialog({
                   {canOpen && onOpen && (
                     <Button
                       variant="secondary"
-                      size="sm"
+                      size="xs"
                       className="om-scenario-page-preview-edit-btn"
                       icon={<RemixIcon name="edit-line" size={13} />}
                       onClick={() => {
@@ -401,7 +401,7 @@ export function PoolItemPreviewDialog({
                   <span className="om-scenario-page-preview-sep" aria-hidden="true" />
                   <IconButton
                     variant="ghost"
-                    size="sm"
+                    size="xs" className="size-ctl-sm"
                     aria-label={t('Close preview')}
                     onClick={onClose}
                     icon={<RemixIcon name="close-line" size={17} />}
@@ -432,7 +432,7 @@ export function PoolItemPreviewDialog({
                 </div>
                 <IconButton
                   variant="ghost"
-                  size="sm"
+                  size="xs" className="size-ctl-sm"
                   aria-label={t('Close preview')}
                   onClick={onClose}
                   icon={<RemixIcon name="close-line" size={18} />}
@@ -444,7 +444,7 @@ export function PoolItemPreviewDialog({
                   <div className="om-scenario-preview-error" role="alert">
                     <RemixIcon name="error-warning-line" size={24} />
                     <p>{t('Preview unavailable')}</p>
-                    <Button variant="secondary" size="sm" onClick={() => setFailed(false)}>
+                    <Button variant="secondary" size="xs" onClick={() => setFailed(false)}>
                       {t('Retry')}
                     </Button>
                   </div>
@@ -484,7 +484,7 @@ export function PoolItemPreviewDialog({
                 {canUseInCurrentStep && onUseInCurrentStep && (
                   <Button
                     variant="primary"
-                    size="sm"
+                    size="xs"
                     icon={<RemixIcon name="check-line" size={14} />}
                     onClick={() => {
                       onUseInCurrentStep(item);
@@ -497,7 +497,7 @@ export function PoolItemPreviewDialog({
                 {canDownload && onDownload && (
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="xs"
                     icon={<RemixIcon name="download-2-line" size={14} />}
                     onClick={() => onDownload(item)}
                   >
@@ -507,7 +507,7 @@ export function PoolItemPreviewDialog({
                 {canOpen && onOpen && (
                   <Button
                     variant="secondary"
-                    size="sm"
+                    size="xs"
                     icon={<RemixIcon name="external-link-line" size={14} />}
                     onClick={() => {
                       onOpen(item);
@@ -520,7 +520,7 @@ export function PoolItemPreviewDialog({
                 {onCopyReference && (
                   <Button
                     variant="ghost"
-                    size="sm"
+                    size="xs"
                     icon={<RemixIcon name="file-copy-line" size={14} />}
                     onClick={() => onCopyReference(item)}
                   >

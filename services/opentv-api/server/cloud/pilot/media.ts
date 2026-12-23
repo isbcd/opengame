@@ -4,8 +4,22 @@ import { TV_MAX_BATCH_COUNT } from '../../../../../packages/opentv-contracts/quo
 import { sanitizeSafeText } from '../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-prefix.ts';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
-import { mapStatusToFailureCode, type CloudMonitor, type OpenTvCallerSource, type OpenTvModality } from '../metrics.ts';
+import {
+  isContentPolicyCode,
+  mapStatusToFailureCode,
+  type CloudMonitor,
+  type OpenTvCallerSource,
+  type OpenTvModality,
+} from '../metrics.ts';
 import { Denied, id, type DeniedStatus } from './access.ts';
+import {
+  extractCloudModelCapabilities,
+  findCatalogModel,
+  resolveCloudImageOutput,
+  resolveCloudVideoAudioParam,
+  resolveCloudVideoDuration,
+  type CloudModelCapabilities,
+} from './model-capabilities.ts';
 import { adaptCanvasNodesForCloud, adaptWorkflowTemplateForCloud } from './template-models.ts';
 
 export { adaptCanvasNodesForCloud, adaptWorkflowTemplateForCloud };
@@ -32,7 +46,7 @@ const mediaInput = z.object({
   nodeType: z.string().optional(),
   mode: z.string().optional(),
   resolution: z.string().trim().min(1).max(32).optional(),
-  durationSec: z.number().int().positive().optional(),
+  durationSec: z.number().finite().positive().max(600).transform(v => Math.max(1, Math.round(v))).optional(),
   aspectRatio: z.string().optional(),
   generateAudio: z.boolean().optional(),
   prompt: z.string().max(16_000).optional(),
@@ -123,6 +137,7 @@ export async function parseUpstreamErrorBody(response: Response): Promise<{ rawC
   const rawCode =
     nestedError?.code
     ?? parsed?.code
+    ?? parsed?.error_code
     ?? (typeof parsed?.error === 'string' ? parsed.error : undefined);
   const trimmedRaw = rawText.trimStart();
   const isRawStructuredOrHtml =
@@ -145,7 +160,10 @@ async function parseUpstreamClientError(response: Response): Promise<Denied> {
     return new Denied(defaults.status, defaults.code, { detail: defaults.fallbackMessage });
   }
   const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
-  const normalizedCode = normalizeUpstreamCode(rawCode, defaults.code);
+  const normalizedCode =
+    typeof rawCode === 'string' && isContentPolicyCode(rawCode)
+      ? normalizeUpstreamCode(rawCode, 'CONTENT_POLICY_VIOLATION')
+      : normalizeUpstreamCode(rawCode, defaults.code);
   const code =
     response.status === 404 && (normalizedCode === 'MODEL_NOT_FOUND' || normalizedCode === 'NOT_FOUND')
       ? defaults.code
@@ -211,12 +229,7 @@ export interface CloudCatalogModelEntry {
   categories: string[];
   description: string;
   supportedModes: string[];
-  capabilities?: {
-    resolutions?: unknown[];
-    defaultResolution?: string;
-    durations?: unknown[];
-    aspectRatios?: unknown[];
-  };
+  capabilities?: CloudModelCapabilities;
   source: 'live';
 }
 
@@ -297,6 +310,36 @@ function inferModality(spec: z.infer<typeof mediaInput>, bareModel: string): 'im
 const NON_GENERATION_AUDIO_MODEL_RE =
   /(?:^|[-_/])(?:whisper|transcrib|transcription|recognition|asr|stt|realtime)(?:[-_/]|$)|seed-audio|gpt-(?:4o-)?audio/i;
 
+// Non-TV AMR modalities (e.g. 3D mesh generators like Hunyuan 3D 3.6, embeddings, moderation)
+// must never silently fall through into OpenTV's `image` catalog and fail on `/v1/media/images/generations`.
+const UNSUPPORTED_CATALOG_KIND_RE =
+  /(?:^|[-_/\s])(?:3d|4d|mesh|model[_-]?3d|gaussian|splat|embedding|embed|rerank|moderation|asr|stt|transcrib|ocr|cad|vector)(?:[-_/\s]|$)/i;
+const UNSUPPORTED_CATALOG_MODEL_RE =
+  /(?:^|[-_/])(?:hunyuan[-_]?3d|tripo[-_]?3d|meshy|rodin[-_]?3d|trellis[-_]?3d|instantmesh|text-embedding)(?:[-_/]|$)/i;
+
+export function resolveCatalogRowModality(
+  rawKind: string,
+  bareModel: string,
+  textId: string,
+): 'image' | 'video' | 'audio' | 'text' | null {
+  const kind = rawKind.trim().toLowerCase();
+  if (UNSUPPORTED_CATALOG_KIND_RE.test(kind) || UNSUPPORTED_CATALOG_MODEL_RE.test(bareModel)) {
+    return null;
+  }
+  if (kind.includes('video')) return 'video';
+  if (kind.includes('audio') || kind.includes('speech') || kind.includes('music') || kind.includes('sfx') || kind.includes('sound_effect') || kind.includes('tts')) {
+    return 'audio';
+  }
+  if (kind.includes('text') || kind.includes('chat') || kind.includes('llm') || DEFAULT_CLOUD_TEXT_MODELS.some(model => model.id === textId)) {
+    return 'text';
+  }
+  if (kind === '' || kind.includes('image') || kind.includes('photo') || kind.includes('picture')) {
+    return 'image';
+  }
+  // Fail-closed on future unrecognized AMR modalities rather than misclassifying them as image generation.
+  return null;
+}
+
 function catalogSpeechVoices(
   row: Record<string, unknown>,
   caps: Record<string, unknown>,
@@ -332,21 +375,36 @@ function catalogSpeechVoices(
   return { voices, ...(defaultVoice ? { defaultVoice } : {}) };
 }
 
-function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.ProcessEnv): CloudCatalogModelEntry | null {
+const NON_IMAGE_3D_OPERATION_RE = /^(?:text_to_model|image_to_model|multiview_to_model|retopology|texture|uv|rig)$/i;
+
+function isUnsupported3dCatalogRow(row: Record<string, unknown>, bare: string, kind: string): boolean {
+  if (/(?:^|[-_/\s])3d(?:[-_/\s]|$)|mesh|model_3d/.test(kind)) return true;
+  const endpoint = String(row.endpoint ?? row.path ?? '').trim().toLowerCase();
+  if (endpoint.includes('/3d/')) return true;
+  const ops = Array.isArray(row.operations)
+    ? row.operations
+    : Array.isArray((row.capabilities as Record<string, unknown> | undefined)?.operations)
+      ? ((row.capabilities as Record<string, unknown>).operations as unknown[])
+      : [];
+  if (ops.some(op => typeof op === 'string' && NON_IMAGE_3D_OPERATION_RE.test(op.trim()))) return true;
+  if (!kind && /(?:^|[-_/])3d(?:[-_/]|$)/i.test(bare)) return true;
+  return false;
+}
+
+export function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.ProcessEnv): CloudCatalogModelEntry | null {
   const rawCandidate = typeof row.model === 'string' ? row.model : typeof row.id === 'string' ? row.id : '';
   const rawModel = rawCandidate.trim();
   if (!rawModel) return null;
   const bare = rawModel.replace(/^opendesign:/, '');
-  const kind = String(row.kind ?? row.modality ?? '').toLowerCase();
+  const kind = String(row.kind ?? row.modality ?? row.type ?? row.task_type ?? '').trim().toLowerCase();
+  if (isUnsupported3dCatalogRow(row, bare, kind)) {
+    return null;
+  }
   const textId = normalizeCloudMediaModel(rawModel, env);
-  const modality: 'image' | 'video' | 'audio' | 'text' =
-    kind.includes('video')
-      ? 'video'
-      : kind.includes('audio') || kind.includes('speech') || kind.includes('music')
-        ? 'audio'
-        : kind.includes('text') || kind.includes('chat') || DEFAULT_CLOUD_TEXT_MODELS.some(model => model.id === textId)
-          ? 'text'
-          : 'image';
+  const modality = resolveCatalogRowModality(kind, bare, textId);
+  if (!modality) {
+    return null;
+  }
   // Exclude ASR / multimodal audio-understanding models (e.g. seed-audio-1.5) from audio generation catalog entries.
   if (modality === 'audio' && NON_GENERATION_AUDIO_MODEL_RE.test(bare)) {
     return null;
@@ -373,7 +431,8 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.Proc
           : ['text-to-image', 'image-to-image'];
   const caps = (row.capabilities && typeof row.capabilities === 'object' ? row.capabilities : {}) as Record<string, unknown>;
   const speechVoices = audioSubKind === 'tts' ? catalogSpeechVoices(row, caps) : undefined;
-  const resolutions = modality === 'video' ? cloudVideoResolutions(bare, caps.resolutions, caps.defaultResolution ?? caps.default_resolution) : caps.resolutions;
+  const capabilities = extractCloudModelCapabilities(row);
+  const resolutions = modality === 'video' ? cloudVideoResolutions(bare, capabilities?.resolutions, caps.defaultResolution ?? caps.default_resolution ?? capabilities?.defaultResolution) : caps.resolutions;
   return {
     id: modality === 'text' ? textId : `opendesign:${bare}`,
     name: String(row.display_name ?? row.name ?? bare),
@@ -386,12 +445,9 @@ function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.Proc
     categories: [modality.toUpperCase()],
     description: typeof row.description === 'string' ? row.description : '',
     supportedModes,
-    capabilities: {
-      ...(Array.isArray(resolutions) && resolutions.length ? { resolutions } : {}),
-      ...(modality === 'video' && Array.isArray(resolutions) && resolutions.length ? { defaultResolution: resolutions[0] } : {}),
-      ...(Array.isArray(caps.durations) ? { durations: caps.durations } : {}),
-      ...(Array.isArray(caps.ratios) ? { aspectRatios: caps.ratios } : {}),
-    },
+    capabilities: modality === 'video' && Array.isArray(resolutions) && resolutions.length
+      ? { ...capabilities, resolutions, defaultResolution: resolutions[0] }
+      : capabilities,
     source: 'live',
   };
 }
@@ -442,15 +498,68 @@ export interface PreparedMediaEstimateSpec {
   cacheKey: string;
 }
 
+function coercePositiveRoundedDuration(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.max(1, Math.round(raw));
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.max(1, Math.round(parsed));
+      }
+    }
+  }
+  return undefined;
+}
+
+function preprocessMediaEstimateInput(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const cleaned: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  for (const key of [
+    'nodeType',
+    'mode',
+    'resolution',
+    'durationSec',
+    'duration',
+    'aspectRatio',
+    'generateAudio',
+    'prompt',
+    'dialogueText',
+    'text',
+    'inputImages',
+    'inputVideoSeconds',
+    'batchCount',
+  ]) {
+    if (cleaned[key] === null) {
+      delete cleaned[key];
+    }
+  }
+  const normalizedDurationSec = coercePositiveRoundedDuration(cleaned.durationSec);
+  if (normalizedDurationSec !== undefined) {
+    cleaned.durationSec = normalizedDurationSec;
+  } else if (cleaned.durationSec === undefined) {
+    const fallbackDuration = coercePositiveRoundedDuration(cleaned.duration);
+    if (fallbackDuration !== undefined) {
+      cleaned.durationSec = fallbackDuration;
+    }
+  }
+  return cleaned;
+}
+
 /**
  * Pure SSOT builder for AMR `pricing/estimate` request bodies and exact deduplication keys.
  * Guarantees two nodes share a cached estimate if and only if their AMR payload is byte-identical.
  */
+export const DEFAULT_TTS_ESTIMATE_CHARACTERS = 100;
+
 export function prepareMediaEstimateSpec(
   data: unknown,
   env: NodeJS.ProcessEnv = process.env,
+  catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities' | 'audioSubKind'>,
 ): PreparedMediaEstimateSpec {
-  const spec = mediaInput.parse(data);
+  const spec = mediaInput.parse(preprocessMediaEstimateInput(data));
   const batchCount = spec.batchCount ?? 1;
   const bareModel = normalizeCloudMediaModel(spec.model, env);
   const modality = inferModality(spec, bareModel);
@@ -463,28 +572,63 @@ export function prepareMediaEstimateSpec(
       cacheKey: 'text:0',
     };
   }
-  const resolution = modality === 'video'
-    ? defaultVideoResolution(bareModel, spec.resolution)
-    : spec.resolution ?? (modality === 'image' ? '1K' : undefined);
-  const isMusicModel = modality === 'audio' && /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bareModel);
-  const isSfxModel = modality === 'audio' && /sfx|sound[-_]?effect/i.test(bareModel);
+  const caps = catalogEntry?.capabilities;
+  const normalizedRatio = spec.aspectRatio?.trim();
+  const effectiveRatioInput =
+    normalizedRatio && !/^(?:auto|adaptive)$/i.test(normalizedRatio) ? normalizedRatio : undefined;
+  let resolution: string | undefined;
+  let effectiveRatio = effectiveRatioInput;
+  if (modality === 'image') {
+    const resolvedImage = resolveCloudImageOutput(
+      effectiveRatioInput,
+      spec.resolution,
+      caps,
+      Boolean(spec.inputImages && spec.inputImages > 0),
+    );
+    resolution = resolvedImage.resolution;
+    if (effectiveRatioInput) effectiveRatio = resolvedImage.aspect_ratio;
+  } else if (modality === 'video') {
+    resolution = checkedVideoResolution(bareModel, spec.resolution, caps);
+  } else {
+    resolution = spec.resolution;
+  }
+  const normalizedMode = (spec.mode ?? '').trim().toLowerCase();
+  const isMusicModel =
+    modality === 'audio'
+    && (
+      catalogEntry?.audioSubKind === 'music'
+      || normalizedMode === 'text-to-music'
+      || /music|suno|(?:^|[-_/])udio(?:[-_/]|$)/i.test(bareModel)
+    );
+  const isSfxModel =
+    modality === 'audio'
+    && !isMusicModel
+    && (
+      catalogEntry?.audioSubKind === 'sfx'
+      || normalizedMode === 'text-to-sfx'
+      || normalizedMode === 'sfx'
+      || /sfx|sound[-_]?effect/i.test(bareModel)
+    );
   const audioText =
     modality === 'audio'
       ? (spec.dialogueText ?? spec.prompt ?? spec.text)?.trim() || undefined
       : undefined;
   const inputCharacters =
-    modality === 'audio' && !isMusicModel && !isSfxModel && audioText
-      ? Array.from(audioText).length
+    modality === 'audio' && !isMusicModel && !isSfxModel
+      ? (audioText ? Array.from(audioText).length : DEFAULT_TTS_ESTIMATE_CHARACTERS)
       : undefined;
   const duration =
     modality === 'video'
-      ? (spec.durationSec ?? 5)
+      ? resolveCloudVideoDuration(spec.durationSec ?? 5, caps)
       : isMusicModel || isSfxModel
         ? (spec.durationSec ?? 5)
         : spec.durationSec;
-  const normalizedRatio = spec.aspectRatio?.trim();
-  const effectiveRatio =
-    normalizedRatio && !/^(?:auto|adaptive)$/i.test(normalizedRatio) ? normalizedRatio : undefined;
+  const resolvedVideoAudio =
+    modality === 'video' ? resolveCloudVideoAudioParam(spec.generateAudio, caps, bareModel) : undefined;
+  const effectiveVideoAudio =
+    modality === 'video'
+      ? (resolvedVideoAudio?.handled ? resolvedVideoAudio.value : spec.generateAudio)
+      : undefined;
   const amrBody: Record<string, unknown> = {
     mode: 'exact',
     model: bareModel,
@@ -492,8 +636,8 @@ export function prepareMediaEstimateSpec(
     ...(effectiveRatio ? { ratio: effectiveRatio } : {}),
     ...((modality === 'video' || modality === 'audio') && duration ? { duration } : {}),
     ...(modality === 'image' && resolution ? { size: resolution } : {}),
-    ...(modality === 'video' && spec.generateAudio !== undefined
-      ? { audio: spec.generateAudio ? 'on' : 'off' }
+    ...(modality === 'video' && effectiveVideoAudio !== undefined
+      ? { audio: effectiveVideoAudio ? 'on' : 'off' }
       : {}),
     ...(modality === 'image' ? { operation: spec.inputImages ? 'edits' : 'generations' } : {}),
     ...(modality === 'video' || modality === 'image' ? {
@@ -514,16 +658,15 @@ export function prepareMediaEstimateSpec(
   };
 }
 
-export interface QuoteContext {
-  resolutions: Map<string, string>;
-  catalog?: Promise<readonly CloudCatalogModelEntry[]>;
+export function catalogResolution(model: string, requested: string | undefined, catalog: readonly CloudCatalogModelEntry[]) {
+  return checkedVideoResolution(model, requested, findCatalogModel(catalog, model, 'video')?.capabilities);
 }
 
-export function catalogResolution(model: string, requested: string | undefined, catalog: readonly CloudCatalogModelEntry[]) {
-  const caps = catalog.find(entry => entry.id === `opendesign:${model}`)?.capabilities;
+function checkedVideoResolution(model: string, requested: string | undefined, caps?: CloudModelCapabilities) {
   const tiers = cloudVideoResolutions(model, caps?.resolutions, caps?.defaultResolution);
   const resolution = defaultVideoResolution(model, requested, tiers);
-  if (tiers.length && !tiers.includes(resolution)) {
+  if ((requested !== undefined && !requested.trim()) || !/^(?:[1-9]\d{1,4}p|[1-9]\d?(?:\.\d+)?k)$/.test(resolution)
+      || (tiers.length && !tiers.includes(resolution))) {
     throw new Denied(400, 'INVALID_RESOLUTION', `Supported resolutions for ${model}: ${tiers.join(', ')}.`);
   }
   return resolution;
@@ -771,26 +914,37 @@ export function media(
       });
     },
     catalog,
-    prepareEstimate(data: unknown) {
-      return prepareMediaEstimateSpec(data, env);
+    prepareEstimate(data: unknown, catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities'>) {
+      return prepareMediaEstimateSpec(data, env, catalogEntry);
     },
-    async estimateDetailed(actor: WorkspaceActor, data: unknown) {
-      const prepared = prepareMediaEstimateSpec(data, env);
+    async estimateDetailed(
+      actor: WorkspaceActor,
+      data: unknown,
+      catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities'>,
+    ) {
+      const prepared = prepareMediaEstimateSpec(data, env, catalogEntry);
       return estimatePreparedDetailed(actor, prepared);
     },
-    async estimateUnit(actor: WorkspaceActor, data: unknown) {
-      const prepared = prepareMediaEstimateSpec(data, env);
+    async estimateUnit(
+      actor: WorkspaceActor,
+      data: unknown,
+      catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities'>,
+    ) {
+      const prepared = prepareMediaEstimateSpec(data, env, catalogEntry);
       return estimatePreparedUnit(actor, prepared);
     },
-    async estimate(actor: WorkspaceActor, data: unknown, context?: QuoteContext, nodeId?: string) {
-      const spec = mediaInput.parse(data);
+    async estimate(
+      actor: WorkspaceActor,
+      data: unknown,
+      catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities'>,
+    ) {
+      const spec = mediaInput.parse(preprocessMediaEstimateInput(data));
       const model = normalizeCloudMediaModel(spec.model, env);
-      if (inferModality(spec, model) === 'video') {
-        const entries = await (context ? context.catalog ??= catalog(actor) : catalog(actor));
-        spec.resolution = catalogResolution(model, spec.resolution, entries);
-        if (nodeId) context?.resolutions.set(nodeId, spec.resolution);
+      if (!catalogEntry && inferModality(spec, model) === 'video') {
+        const entries = await catalog(actor);
+        catalogEntry = findCatalogModel(entries, model, 'video');
       }
-      const prepared = prepareMediaEstimateSpec(spec, env);
+      const prepared = prepareMediaEstimateSpec(spec, env, catalogEntry);
       const unitCost = await estimatePreparedUnit(actor, prepared);
       return unitCost * BigInt(prepared.batchCount);
     },

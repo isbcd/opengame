@@ -5,7 +5,7 @@ import { metrics } from '../../metrics.ts';
 import { redis, runtime } from '../../runtime.ts';
 import { storage } from '../../storage/index.ts';
 import { media } from './media.ts';
-import { dispatch, inspectDue } from './orders.ts';
+import { dispatch, inspectDue, recoverStaleEditorHandoffs } from './orders.ts';
 import { advance, queueName, transport, type Ticket } from './queue.ts';
 
 export function startWorker({ env, connectionString }: ReturnType<typeof runtime>, prefix = 'bull') {
@@ -22,6 +22,7 @@ export function startWorker({ env, connectionString }: ReturnType<typeof runtime
       monitor.withCarrier(carrier, fn, { spanName }),
     onError: (err: unknown, feature: string) =>
       monitor.captureError(err, { area: 'worker-gen', feature, failureCode: 'service_unavailable' }),
+    recordMultimodalAsyncContentPolicy: monitor.recordMultimodalAsyncContentPolicy,
   };
   const worker = new Worker<Ticket>(queueName, async (job, token) => {
     const delay = await monitor.withCarrier(
@@ -52,6 +53,7 @@ export function startWorker({ env, connectionString }: ReturnType<typeof runtime
 
   async function reconcile() {
     await inspectDue(db, api, services);
+    await recoverStaleEditorHandoffs(db);
     // Repair a crash between the PG commit and BullMQ enqueue (including fan-in).
     const { rows } = await db.query(`SELECT DISTINCT j.workspace_id,j.run_id FROM tv_jobs j
       JOIN tv_video_orders o USING (workspace_id,job_id)

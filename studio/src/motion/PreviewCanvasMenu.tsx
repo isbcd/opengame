@@ -109,7 +109,7 @@ export function PreviewCanvasMenu() {
       if (sameComposition) shell.showToast(t(error instanceof Error ? error.message : 'Canvas update failed'), 'error');
     }
   }
-  return <Menu open={open} onOpenChange={setOpen} modal={false} side="bottom" align="end" className="w-28 min-w-0" tooltip={t('Aspect ratio')} aria-label={t('Aspect ratio')} trigger={<Button size="sm" variant="ghost" className="shrink-0 font-normal tabular-nums text-text-0" aria-label={t('Aspect ratio')} disabled={disabled} onPointerDown={event => event.stopPropagation()}>{ratio || '—'}<CaretDown size={12} /></Button>}>
+  return <Menu open={open} onOpenChange={setOpen} modal={false} side="bottom" align="end" className="w-28 min-w-0" tooltip={t('Aspect ratio')} aria-label={t('Aspect ratio')} trigger={<Button size="xs" variant="ghost" className="shrink-0 font-normal tabular-nums text-text-0" aria-label={t('Aspect ratio')} disabled={disabled} onPointerDown={event => event.stopPropagation()}>{ratio || '—'}<CaretDown size={12} /></Button>}>
     <div className="om-menu-caption" data-tone="subtle">{t('Aspect ratio')}</div>
     <MenuRadioGroup value={ratio} aria-label={t('Aspect ratio')}>
       {canvasPresets.map(preset => <MenuRadioItem

@@ -1,21 +1,37 @@
 import type { TvCanvasGraphDocument, TvCanvasGraphNode } from '../../../../../packages/opentv-contracts/index.ts';
 import { InvalidGraph, planSteps } from '../workers/gen/plan.ts';
 import { mediaReferences } from '../workers/gen/references.ts';
-import { catalogResolution, normalizeCloudMediaModel, type CloudCatalogModelEntry } from './media.ts';
+import { normalizeCloudMediaModel, type CloudCatalogModelEntry } from './media.ts';
 import { resolveKnownLegacyTemplateModelSlug } from './template-models.ts';
 import { hasMediaModels } from '../auth/sessionCoalesce.ts';
+import { findCatalogModel } from './model-capabilities.ts';
 import { Denied } from './access.ts';
+
+export function catalogForNode(node: TvCanvasGraphNode, catalog?: readonly CloudCatalogModelEntry[]) {
+  if (typeof node.data.model !== 'string' || !catalog?.length) return undefined;
+  const kind = node.type ?? node.data.nodeType;
+  const modality = kind === 'image' || kind === 'video' || kind === 'audio' ? kind : undefined;
+  return findCatalogModel(catalog, normalizeCloudMediaModel(node.data.model), modality);
+}
 
 // Never trust quote hints on a saved node. Include outputs that the batch has yet to generate.
 export async function estimateInputs(
   node: TvCanvasGraphNode,
   graph: TvCanvasGraphDocument,
   planned = new Set<string>(),
+  catalog: readonly CloudCatalogModelEntry[] = [],
 ) {
   const nodeType = String(node.type ?? node.data.nodeType ?? '').trim().toLowerCase();
-  const data = { ...node.data, nodeType, inputImages: 0, inputVideoSeconds: 0, hasVideoInput: false };
+  const data: Record<string, unknown> = { ...node.data, nodeType, inputImages: 0, inputVideoSeconds: 0, hasVideoInput: false };
   if (nodeType !== 'video' && nodeType !== 'image') return data;
-  const [step] = planSteps(graph as Parameters<typeof planSteps>[0], node.id);
+  const [step] = planSteps(graph as Parameters<typeof planSteps>[0], node.id, catalog);
+  const body = JSON.parse(step.body);
+  if (nodeType === 'video') {
+    data.resolution = body.resolution;
+  } else if (typeof data.resolution === 'string' &&
+    data.resolution.trim().toUpperCase() !== body.output.resolution?.toUpperCase()) {
+    throw new Denied(400, 'INVALID_RESOLUTION', 'Choose a supported image resolution.');
+  }
   const nodes = new Map(graph.nodes.map(n => [n.id, n.data]));
   const { assets, missing } = mediaReferences(step, nodes, planned);
   if (missing) {
@@ -97,21 +113,15 @@ export async function quoteInputs(
 ) {
   validateQuoteGraph(graph);
   const planned = new Set(selected.map(node => node.id));
-  const hasVideo = selected.some(node => String(node.type ?? node.data.nodeType).trim().toLowerCase() === 'video');
-  const hasLegacy = selected.some(node =>
-    typeof node.data.model === 'string' && resolveKnownLegacyTemplateModelSlug(node.data.model));
-  const catalog = hasVideo || hasLegacy ? await requirePaidCatalog(loadCatalog) : undefined;
+  const needsCatalog = selected.some(node => ['video', 'image', 'audio'].includes(
+    String(node.type ?? node.data.nodeType).trim().toLowerCase()));
+  const catalog = needsCatalog ? await requirePaidCatalog(loadCatalog) : undefined;
   const items = await Promise.all(selected.map(async node => {
-    const data: Record<string, unknown> = await estimateInputs(node, graph, planned);
+    const data: Record<string, unknown> = await estimateInputs(node, graph, planned, catalog);
     if (typeof data.model === 'string') {
       const mapped = resolveKnownLegacyTemplateModelSlug(data.model, catalog);
       if (mapped) data.model = `opendesign:${mapped}`;
-      if (data.nodeType === 'video') {
-        const model = mapped ?? normalizeCloudMediaModel(String(data.model));
-        const tier = catalogResolution(model, typeof data.resolution === 'string' ? data.resolution : undefined, catalog ?? []);
-        resolutions.set(node.id, tier);
-        data.resolution = tier;
-      }
+      if (data.nodeType === 'video' && typeof data.resolution === 'string') resolutions.set(node.id, data.resolution);
     }
     return { ...node, data };
   }));

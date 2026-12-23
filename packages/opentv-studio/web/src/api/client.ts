@@ -1,4 +1,5 @@
 import type { CreateSessionInput, UpdateAgentSessionPatch } from '@shared/agent-session-utils';
+import type { Locale } from '../i18n/locale';
 import type { McpConfigResponse, McpCheckResponse, McpSetupResponse, McpUninstallResponse, McpSyncResponse } from './mcpTypes';
 export type * from './mcpTypes';
 import type { StitchOptions } from './stitch-options';
@@ -8,7 +9,14 @@ import { quoteBatch, workflowJob, type JobRow } from './cloudJobs';
 import { cloudEnabled, cloudSignal, isCloud } from './cloud';
 import { canvasBase } from '../store/canvasBase';
 import { canvasDocument, createdProject, projectDocument, writeCloudCanvas, type CanvasRow } from './cloudCanvas';
-import { assetItem, cloudAssetId, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
+import { assetItem, cloudAssetId, seedSignedAssetUrls, signAssets, signedUrl, signCanvases, upload, type AssetRow } from './cloudAssets';
+import {
+  exportTvAssetToWorkspaceLibrary,
+  importWorkspaceAssetToProject,
+  listWorkspaceLibraryAssets,
+  type ListWorkspaceLibraryAssetsOptions,
+} from './workspaceAssets';
+import { isCrossStudioAsset } from '@shared/workspace-assets';
 import { apiFetch, apiUrl } from './transport';
 import { extractApiErrorCode, extractApiErrorMessage } from './apiError';
 import { ApiError, JobCancelledError, pollJob } from './job-poll';
@@ -53,6 +61,7 @@ import type {
   ProviderTestResult,
   ScultaBuildResult,
   ScultaPreset,
+  TemplatePreviewResponse,
   ScultaStatus,
   StoryEntity,
   UsageAnalyticsSummary,
@@ -300,6 +309,38 @@ export const api = {
     return unwrap<ProjectMetadata>(data, 'project');
   },
 
+  async updateProjectVisibility(
+    projectId: string,
+    visibility: 'private' | 'team',
+  ): Promise<ProjectMetadata> {
+    const data = await request<{ project?: ProjectMetadata }>(
+      `/projects/${encodeURIComponent(projectId)}/visibility`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ visibility }),
+      },
+    );
+    const project = data?.project;
+    return project ? projectDocument(project) : ({ id: projectId, visibility } as ProjectMetadata);
+  },
+
+  async heartbeatProjectPresence(
+    projectId: string,
+  ): Promise<{
+    selfUserId?: string;
+    viewers: Array<{
+      userId: string;
+      displayName: string;
+      avatarUrl?: string | null;
+      role?: 'owner' | 'admin' | 'editor' | 'member' | 'viewer';
+    }>;
+  }> {
+    return request(`/projects/${encodeURIComponent(projectId)}/presence`, {
+      method: 'POST',
+      body: '{}',
+    });
+  },
+
   async deleteProject(projectId: string): Promise<void> {
     await request(`/projects/${encodeURIComponent(projectId)}`, { method: 'DELETE' });
   },
@@ -489,13 +530,16 @@ export const api = {
     if (isCloud()) {
       const rows = unwrap<AssetRow[]>(data, 'assets');
       const signal = cloudSignal();
-      const groups = new Map<string, string[]>();
-      for (const row of rows) {
-        const ids = groups.get(row.projectId) ?? [];
-        ids.push(row.assetId);
-        groups.set(row.projectId, ids);
+      const unsigned = seedSignedAssetUrls(rows);
+      if (unsigned.length > 0) {
+        const groups = new Map<string, string[]>();
+        for (const row of unsigned) {
+          const ids = groups.get(row.projectId) ?? [];
+          ids.push(row.assetId);
+          groups.set(row.projectId, ids);
+        }
+        await Promise.allSettled([...groups].map(([project, ids]) => signAssets(request, project, ids)));
       }
-      await Promise.allSettled([...groups].map(([project, ids]) => signAssets(request, project, ids)));
       signal?.throwIfAborted();
       const items = rows.map(row => assetItem(row));
       return kind ? items.filter(item => item.kind === kind) : items;
@@ -561,7 +605,33 @@ export const api = {
     );
   },
 
+  listWorkspaceLibraryAssets(options?: ListWorkspaceLibraryAssetsOptions) {
+    return listWorkspaceLibraryAssets(options);
+  },
+
+  importWorkspaceAsset(projectId: string, source: AssetItem): Promise<AssetItem> {
+    return importWorkspaceAssetToProject(projectId, source, (pid, file) => api.uploadAsset(pid, file));
+  },
+
+  exportAssetToWorkspaceLibrary(projectId: string, asset: AssetItem, signal?: AbortSignal) {
+    return exportTvAssetToWorkspaceLibrary(
+      projectId,
+      asset,
+      async (pid, item) => {
+        const existing = api.getAssetFileUrl(pid, item);
+        if (existing) return existing;
+        await signAssets(request, pid, [item.relativePath], true);
+        return api.getAssetFileUrl(pid, item);
+      },
+      signal,
+    );
+  },
+
   getAssetFileUrl(projectId: string | null | undefined, asset: Parameters<typeof buildAssetUrl>[1]) {
+    if (typeof asset === 'object' && asset && 'crossStudio' in asset && isCrossStudioAsset(asset as AssetItem)) {
+      const origin = (asset as AssetItem).crossStudio!;
+      return origin.thumbnailUrl || origin.fileUrl;
+    }
     if (isCloud()) {
       const ref = typeof asset === 'string' ? { relativePath: asset } : asset;
       const owner = ref.sourceProjectId || projectId;
@@ -670,12 +740,14 @@ export const api = {
     canvasId: string,
     opts?: StitchOptions,
     onSubmitted?: (job: WorkflowJob) => void,
+    locale?: Locale,
   ): Promise<{ job?: WorkflowJob; asset?: AssetItem; canvas?: CanvasDocument }> {
+    const headers = locale ? { 'Accept-Language': locale } : undefined;
     if (isCloud()) {
       const scope = cloudSignal();
       const submitted = await request<{ jobId: string; status: string; nodeId?: string }>(
         `/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`,
-        { method: 'POST', body: JSON.stringify(opts ?? {}) },
+        { method: 'POST', headers, body: JSON.stringify(opts ?? {}) },
       );
       const makeJob = (status: WorkflowJob['status'], progress: number, error?: string): WorkflowJob => ({
         id: submitted.jobId,
@@ -722,11 +794,12 @@ export const api = {
     }
     return requestJob(`/projects/${encodeURIComponent(projectId)}/canvases/${encodeURIComponent(canvasId)}/stitch`, {
       method: 'POST',
+      headers,
       body: JSON.stringify(opts ?? {}),
     }, onSubmitted);
   },
 
-  exportJobResult<T>(job: WorkflowJob) {
+  exportJobResult<T>(job: Pick<WorkflowJob, 'id' | 'projectId'>) {
     return request<{ result?: T }>(`/jobs/${encodeURIComponent(job.id)}?projectId=${encodeURIComponent(job.projectId)}`, { cache: 'no-store' });
   },
 
@@ -857,7 +930,64 @@ export const api = {
     return templates;
   },
 
+  async getTemplatePreview(
+    templateId: string,
+    opts?: { locale?: string; signal?: AbortSignal },
+  ): Promise<TemplatePreviewResponse> {
+    const query = opts?.locale ? `?locale=${encodeURIComponent(opts.locale)}` : '';
+    try {
+      return await request<TemplatePreviewResponse>(
+        `/projects/templates/${encodeURIComponent(templateId)}/preview${query}`,
+        { signal: opts?.signal },
+      );
+    } catch (error) {
+      // Desktop / standalone fallback when the local server has not exposed /preview yet.
+      if (!isCloud() && error instanceof ApiError && error.status === 404) {
+        const list = await this.listTemplates({ locale: opts?.locale });
+        const tpl = list.find((item) => item.id === templateId);
+        if (tpl) {
+          return {
+            template: {
+              id: tpl.id,
+              name: tpl.name,
+              description: tpl.description,
+              category: tpl.category,
+              kind: tpl.kind,
+              aspectRatio: tpl.aspectRatio,
+              workflowMode: tpl.workflowMode,
+              source: tpl.source,
+              author: tpl.author,
+              badge: tpl.badge,
+              estCost: tpl.estCost,
+              durationLabel: tpl.durationLabel,
+              episodesLabel: tpl.episodesLabel,
+              coverImageUrl: tpl.coverImageUrl,
+              previewVideoUrl: tpl.previewVideoUrl,
+              sourceUrl: tpl.sourceUrl,
+              creationPrompt: tpl.creationPrompt,
+              models: tpl.models,
+              tags: tpl.tags,
+              nodeCount: tpl.nodes.length || tpl.nodeCount || 0,
+              canvasCount: 1,
+            },
+            canvases: [
+              {
+                id: 'preview-canvas-1',
+                name: tpl.name,
+                nodes: tpl.nodes,
+                edges: tpl.edges,
+              },
+            ],
+            readOnly: true,
+          };
+        }
+      }
+      throw error;
+    }
+  },
+
   async saveTemplate(input: {
+    id?: string;
     name: string;
     description?: string;
     category?: WorkflowTemplate['category'];
@@ -872,6 +1002,79 @@ export const api = {
       body: JSON.stringify(input),
     });
     return unwrap<WorkflowTemplate>(data, 'template');
+  },
+
+  async prepareInsertTemplate(
+    templateId: string,
+    targetProjectId?: string,
+  ): Promise<{
+    template: Pick<WorkflowTemplate, 'id' | 'name' | 'description' | 'tags' | 'nodeCount' | 'updatedAt'>;
+    nodes: CanvasNode[];
+    edges: CanvasEdge[];
+  }> {
+    if (isCloud()) {
+      const res = await request<{
+        template: Pick<WorkflowTemplate, 'id' | 'name' | 'description' | 'tags' | 'nodeCount' | 'updatedAt'>;
+        nodes: CanvasNode[];
+        edges: CanvasEdge[];
+      }>(`/templates/${encodeURIComponent(templateId)}/prepare-insert`, {
+        method: 'POST',
+        body: JSON.stringify({
+          ...(targetProjectId ? { targetProjectId } : {}),
+        }),
+      });
+      if (targetProjectId && res.nodes.length > 0) {
+        const nowIso = new Date().toISOString();
+        await signCanvases(request, [
+          {
+            id: 'snippet-insert',
+            projectId: targetProjectId,
+            name: res.template.name,
+            nodes: res.nodes,
+            edges: res.edges,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          },
+        ]);
+      }
+      return res;
+    }
+    const list = await this.listTemplates();
+    const found = list.find((t) => t.id === templateId);
+    if (!found) throw new ApiError('Template not found', 404);
+    const idMap = new Map<string, string>();
+    const stamp = Date.now().toString(36);
+    const nodes: CanvasNode[] = (found.nodes ?? []).map((n, idx) => {
+      const nextId = `node-${n.type}-${stamp}-${idx}-${Math.random().toString(36).slice(2, 5)}`;
+      idMap.set(n.id, nextId);
+      const cloned = structuredClone(n);
+      return {
+        ...cloned,
+        id: nextId,
+        data: { ...cloned.data, status: 'idle', stale: false, errorMessage: undefined, lastJobId: undefined },
+      };
+    });
+    const edges: CanvasEdge[] = (found.edges ?? [])
+      .filter((e) => idMap.has(e.source) && idMap.has(e.target))
+      .map((e, idx) => ({
+        ...structuredClone(e),
+        id: `edge-${stamp}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+        source: idMap.get(e.source)!,
+        target: idMap.get(e.target)!,
+        animated: false,
+      }));
+    return {
+      template: {
+        id: found.id,
+        name: found.name,
+        description: found.description,
+        tags: found.tags,
+        nodeCount: nodes.length,
+        updatedAt: found.updatedAt,
+      },
+      nodes,
+      edges,
+    };
   },
 
   async deleteTemplate(templateId: string): Promise<void> {
@@ -1544,7 +1747,7 @@ export const api = {
   },
 };
 
-export type ProductionModel = { model: string; label: string; resolution: string; durations: number[]; ratios: string[] };
+export type ProductionModel = { castReferenceLimit?: number; model: string; label: string; resolution: string; durations: number[]; ratios: string[] };
 export type ProductionSnapshot = {
   projectId: string; videoModel?: string; busy: boolean; film?: { asset?: string; status: string };
   reviewEnabled?: boolean; review?: FilmReview; previousFilm?: string;
@@ -1552,10 +1755,11 @@ export type ProductionSnapshot = {
 };
 type StoredReview = NonNullable<CanvasNodeData['adaptFilmReview']>;
 export type FilmReview = Pick<StoredReview, 'status'> & {
+  reason?: import('@shared/remake-types').FilmReviewFailure;
   issues: Array<StoredReview['issues'][number] & { shotNumber: number }>;
 };
-export type FilmBatch = { model: string; batchId: string; preview: boolean; retake?: { nodeId: string; asset: string } };
-export type FilmQuote = FilmBatch & { expiresAt: number; quoteId: string; credits: string; count: number; estimated: boolean };
+export type FilmBatch = { useCastReferences?: boolean; model: string; batchId: string; preview: boolean; retake?: { nodeId: string; asset: string } };
+export type FilmQuote = FilmBatch & { referencedShots?: number; referenceImages?: number; expiresAt: number; quoteId: string; credits: string; count: number; estimated: boolean };
 export function cloudProduction(source: string, run: string) {
   const base = '/remake/adapt/' + encodeURIComponent(source) + '/' + encodeURIComponent(run) + '/production';
   const post = (body: unknown) => ({ method: 'POST', body: JSON.stringify(body) });
@@ -1563,10 +1767,10 @@ export function cloudProduction(source: string, run: string) {
     read: () => request<ProductionSnapshot>(base, { cache: 'no-store' }),
     models: () => request<{ models: ProductionModel[] }>(base + '/models'),
     quote: async (batch: FilmBatch): Promise<FilmQuote> => ({
-      ...batch, ...await request<Pick<FilmQuote, 'credits'|'count'|'estimated'|'quoteId'|'expiresAt'>>(base + '/quote', post(batch)),
+      ...batch, ...await request<Pick<FilmQuote, 'credits'|'count'|'estimated'|'quoteId'|'expiresAt'|'referencedShots'|'referenceImages'>>(base + '/quote', post(batch)),
     }),
-    confirm: ({ model, batchId, preview, retake, quoteId, expiresAt, estimated }: FilmQuote) =>
-      request(base + '/quote', post({ model, batchId, preview, retake, quoteId, expiresAt, acceptEstimate: estimated })),
+    confirm: ({ model, batchId, preview, retake, quoteId, expiresAt, estimated, useCastReferences }: FilmQuote) =>
+      request(base + '/quote', post({ model, batchId, preview, retake, quoteId, expiresAt, acceptEstimate: estimated, useCastReferences })),
     stitch: () => request(base + '/stitch', post({})),
     review: (asset: string) => request<FilmReview>(base + '/review', post({ asset })),
     signVideos: (project: string, ids: string[]) => signAssets(request, project, ids),

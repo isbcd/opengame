@@ -425,6 +425,33 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
       assert.equal(res.isError, undefined, `${tool} should succeed for viewer: ${JSON.stringify(res.structuredContent)}`);
     }
     assert.deepEqual(calls, ['getProject', 'listVersions', 'getProject', 'getProject', 'openPreview:open']);
+
+    // OPEND-8646: opendesign_file_write defaults studio="motion" and synthesizes a deterministic requestId when omitted.
+    const editReqs: Array<Record<string, unknown>> = [];
+    const autoFwDispatcher = new McpToolDispatcher(config, {
+      projects: {
+        async getProject() { return {}; },
+        async createProject() { return {}; },
+        async editProject(_auth, args) { editReqs.push(args); return { id: 'p1', revision: 'b'.repeat(64) }; },
+        async openPreview() { return {}; },
+        async manageProject() { return {}; },
+      },
+    });
+    const editor = makePilotAuth({ role: 'editor' });
+    const fwArgs = {
+      action: 'write',
+      projectId: 'p1',
+      expectedRevision: rev,
+      expectedVersionId: 'v1',
+      files: [{ path: 'index.html', content: '<h1>Motion</h1>' }],
+    };
+    const rA = await autoFwDispatcher.dispatch('opendesign_file_write', fwArgs, { auth: editor, supportsMcpAppsUi: false });
+    const rB = await autoFwDispatcher.dispatch('opendesign_file_write', fwArgs, { auth: editor, supportsMcpAppsUi: false });
+    assert.equal(rA.isError, undefined, JSON.stringify(rA.structuredContent));
+    assert.equal(rB.isError, undefined, JSON.stringify(rB.structuredContent));
+    assert.equal(editReqs.length, 2);
+    assert.match(String(editReqs[0].requestId), /^auto-fw-[0-9a-f]{24}$/);
+    assert.equal(editReqs[0].requestId, editReqs[1].requestId, 'identical retry must synthesize the exact same requestId');
   });
 
   it('T1-07: serves opendesign_catalog(studio="tv") templates & skills and merges TV templates in cross-studio lookup', async () => {
@@ -548,5 +575,90 @@ describe('Cloud Kernel v2 Motion Consolidation & Stateless Design Catalog', () =
       ((crossSkills.structuredContent as { tv?: { total: number; skills: unknown[] } }).tv?.total ?? 0) >= 1,
       'cross-studio skills list must include TV skills',
     );
+  });
+
+  it('normalizes opendesign_catalog aliases and nested params while rejecting conflicts and dual aliases (OPEND-7937)', async () => {
+    const config = makeStatelessCloudConfig('opengame');
+    const dispatcher = new McpToolDispatcher(config, {});
+    const auth = makePilotAuth();
+    const localCatalog = designCatalog();
+    const firstSystemId = localCatalog.systems()[0].id;
+    const firstCraftId = localCatalog.craft()[0].id;
+
+    // 1. Extended ID aliases (designSystemId, scenarioId, craftId) & query aliases (search, keyword) & params unwrap
+    const dsByAlias = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'design_systems', action: 'get', designSystemId: firstSystemId },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(dsByAlias.isError, true, JSON.stringify(dsByAlias.structuredContent));
+    assert.equal((dsByAlias.structuredContent as any).system.id, firstSystemId);
+
+    const scenarioByAlias = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'scenarios', action: 'get', scenarioId: 'deck' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(scenarioByAlias.isError, true, JSON.stringify(scenarioByAlias.structuredContent));
+    assert.equal((scenarioByAlias.structuredContent as any).scenario.id, 'deck');
+
+    const craftByAlias = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'craft', action: 'get', craftId: firstCraftId },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(craftByAlias.isError, true, JSON.stringify(craftByAlias.structuredContent));
+    assert.equal((craftByAlias.structuredContent as any).id, firstCraftId);
+
+    const searchByParams = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'templates', action: 'list', params: { scenario: 'poster', limit: 2 } },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(searchByParams.isError, true, JSON.stringify(searchByParams.structuredContent));
+    assert.ok((searchByParams.structuredContent as any).items.length >= 1);
+
+    const searchByKeyword = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'scenarios', action: 'search', keyword: 'deck' },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(searchByKeyword.isError, true, JSON.stringify(searchByKeyword.structuredContent));
+    assert.ok((searchByKeyword.structuredContent as any).scenarios.some((s: any) => s.id === 'deck'));
+
+    const templatesByScenarioId = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'templates', action: 'list', scenarioId: 'deck', limit: 5 },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(templatesByScenarioId.isError, true, JSON.stringify(templatesByScenarioId.structuredContent));
+    const deckItems = (templatesByScenarioId.structuredContent as any).items as Array<{ scenario?: string }>;
+    assert.ok(deckItems.length > 0 && deckItems.every(item => item.scenario === 'deck'));
+
+    const searchByScenarioIdAlias = await dispatcher.dispatch(
+      'opendesign_catalog',
+      { studio: 'design', kind: 'templates', action: 'search', scenarioId: 'slides', limit: 5 },
+      { auth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(searchByScenarioIdAlias.isError, true, JSON.stringify(searchByScenarioIdAlias.structuredContent));
+    const slidesItems = (searchByScenarioIdAlias.structuredContent as any).items as Array<{ scenario?: string }>;
+    assert.ok(slidesItems.length > 0 && slidesItems.every(item => item.scenario === 'deck'));
+
+    // 2. Reject top-level vs params conflict, unknown params keys, dual aliases, and unused action-specific aliases
+    for (const badCatalogArgs of [
+      { studio: 'design', kind: 'scenarios', action: 'get', id: 'deck', params: { id: 'poster' } },
+      { studio: 'design', kind: 'scenarios', action: 'get', id: 'deck', scenarioId: 'poster' },
+      { studio: 'design', kind: 'skills', action: 'get', skillId: 'a', templateId: 'b' },
+      { studio: 'design', kind: 'scenarios', action: 'search', q: 'deck', search: 'poster' },
+      { studio: 'design', kind: 'scenarios', action: 'list', params: { unknownKey: 'bad' } },
+      { studio: 'design', kind: 'templates', action: 'list', templateId: 'some-template' },
+      { studio: 'design', kind: 'templates', action: 'list', scenario: 'poster', scenarioId: 'deck' },
+      { studio: 'design', kind: 'design_systems', action: 'list', scenarioId: 'deck' },
+      { studio: 'design', kind: 'scenarios', action: 'get', id: 'deck', q: 'deck' },
+    ]) {
+      const res = await dispatcher.dispatch('opendesign_catalog', badCatalogArgs, { auth, supportsMcpAppsUi: false });
+      assert.equal(res.isError, true, `Expected error for ${JSON.stringify(badCatalogArgs)}`);
+      assert.equal((res.structuredContent as any).error.status, 400);
+    }
   });
 });

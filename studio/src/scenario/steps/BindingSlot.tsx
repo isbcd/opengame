@@ -253,9 +253,9 @@ export function BindingSlot({
                     <SlotThumb item={item!} />
                     {!isVisual && <span className="om-step-bound-chip-label">{item!.label}</span>}
                     <IconButton
-                      size="sm"
+                      size="xs"
                       variant="ghost"
-                      className={isVisual ? 'om-step-bound-thumb-remove' : undefined}
+                      className={[isVisual ? 'om-step-bound-thumb-remove' : undefined, 'size-ctl-sm'].filter(Boolean).join(' ')}
                       disabled={busy}
                       aria-label={t('Remove {label}', { label: item!.label })}
                       icon={<RemixIcon name="close-line" size={12} />}
@@ -275,7 +275,7 @@ export function BindingSlot({
         <Button
           ref={pickButtonRef}
           variant="secondary"
-          size="sm"
+          size="xs"
           className="om-step-binding-pick-btn"
           icon={<RemixIcon name="stack-line" size={14} />}
           loading={picking}

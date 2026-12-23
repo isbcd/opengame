@@ -3,7 +3,8 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { isEditableTemplate, type GalleryTemplate } from '../../../shared/catalog';
-import { superAgentIntentMeta, type SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { superAgentIntentMeta } from '../../../shared/super-agent-shell';
+import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { Skeleton } from '../components/ui/Skeleton';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { useI18n } from '../i18n/I18n';
@@ -94,7 +95,7 @@ export function WorkspaceSearchPreview({
             {t('Select an item to preview details, play templates, or jump straight into editing.')}
           </p>
           {onNewAgentChat && (
-            <Button variant="secondary" type="button" size="sm" onClick={onNewAgentChat}>
+            <Button variant="secondary" type="button" size="xs" onClick={onNewAgentChat}>
               <RemixIcon name="sparkling-line" size={15} />
               <span>{t('New Super Agent chat')}</span>
             </Button>
@@ -134,8 +135,8 @@ export function WorkspaceSearchPreview({
             <IconButton
               type="button"
               variant="secondary"
-              size="sm"
-              className="om-command-stage-play"
+              size="xs"
+              className="om-command-stage-play size-ctl-sm"
               aria-label={t(playingVideo ? 'Pause preview' : 'Play preview')}
               onClick={() => setPlayingVideo(current => !current)}
               icon={<RemixIcon name={playingVideo ? 'pause-fill' : 'play-fill'} size={14} />}
@@ -166,23 +167,23 @@ export function WorkspaceSearchPreview({
         </div>
 
         <div className="om-command-preview-actions">
-          <Button type="button" variant="primary" size="sm" onClick={() => onOpenItem(item)}>
+          <Button type="button" variant="primary" size="xs" onClick={() => onOpenItem(item)}>
             <RemixIcon name="eye-line" size={14} />
             <span>{t('Open preview')}</span>
           </Button>
           {editable && (
-            <Button type="button" variant="secondary" size="sm" onClick={() => onEditTemplate(template)}>
+            <Button type="button" variant="secondary" size="xs" onClick={() => onEditTemplate(template)}>
               <RemixIcon name="scissors-line" size={14} />
               <span>{t('Open and edit')}</span>
             </Button>
           )}
           {canAskSuperAgent && (
-            <Button type="button" variant="ghost" size="sm" onClick={() => onUseInSuperAgent(item)}>
+            <Button type="button" variant="ghost" size="xs" onClick={() => onUseInSuperAgent(item)}>
               <RemixIcon name="sparkling-line" size={14} />
               <span>{t('Ask Super Agent')}</span>
             </Button>
           )}
-          <Button type="button" variant="ghost" size="sm" onClick={() => onCopyTemplatePrompt(template)}>
+          <Button type="button" variant="ghost" size="xs" onClick={() => onCopyTemplatePrompt(template)}>
             <RemixIcon name="file-copy-line" size={14} />
             <span>{t('Copy prompt')}</span>
           </Button>
@@ -239,7 +240,7 @@ export function WorkspaceSearchPreview({
         </div>
 
         <div className="om-command-preview-actions">
-          <Button type="button" variant="primary" size="sm" onClick={() => onOpenItem(item)}>
+          <Button type="button" variant="primary" size="xs" onClick={() => onOpenItem(item)}>
             <RemixIcon name="layout-line" size={14} />
             <span>{t(isTemplate ? 'Open in Design Studio' : 'Open project')}</span>
           </Button>
@@ -247,7 +248,7 @@ export function WorkspaceSearchPreview({
             <Button
               type="button"
               variant="secondary"
-              size="sm"
+              size="xs"
               disabled={creatingDesign}
               onClick={() => onCreateDesignFromTemplate(resource)}
             >
@@ -256,7 +257,7 @@ export function WorkspaceSearchPreview({
             </Button>
           )}
           {canAskSuperAgent && (
-            <Button type="button" variant="ghost" size="sm" onClick={() => onUseInSuperAgent(item)}>
+            <Button type="button" variant="ghost" size="xs" onClick={() => onUseInSuperAgent(item)}>
               <RemixIcon name="sparkling-line" size={14} />
               <span>{t('Ask Super Agent')}</span>
             </Button>
@@ -305,12 +306,12 @@ export function WorkspaceSearchPreview({
         </div>
 
         <div className="om-command-preview-actions">
-          <Button type="button" variant="primary" size="sm" onClick={() => onOpenItem(item)}>
+          <Button type="button" variant="primary" size="xs" onClick={() => onOpenItem(item)}>
             <RemixIcon name="chat-1-line" size={14} />
             <span>{t('Open chat')}</span>
           </Button>
           {onNewAgentChat && (
-            <Button type="button" variant="secondary" size="sm" onClick={onNewAgentChat}>
+            <Button type="button" variant="secondary" size="xs" onClick={onNewAgentChat}>
               <RemixIcon name="add-line" size={14} />
               <span>{t('New Super Agent chat')}</span>
             </Button>
@@ -359,12 +360,12 @@ export function WorkspaceSearchPreview({
         </div>
 
         <div className="om-command-preview-actions">
-          <Button type="button" variant="primary" size="sm" onClick={() => onOpenItem(item)}>
+          <Button type="button" variant="primary" size="xs" onClick={() => onOpenItem(item)}>
             <RemixIcon name="folder-open-line" size={14} />
             <span>{t('Open in Assets')}</span>
           </Button>
           {canAskSuperAgent && (
-            <Button type="button" variant="ghost" size="sm" onClick={() => onUseInSuperAgent(item)}>
+            <Button type="button" variant="ghost" size="xs" onClick={() => onUseInSuperAgent(item)}>
               <RemixIcon name="sparkling-line" size={14} />
               <span>{t('Ask Super Agent')}</span>
             </Button>
@@ -418,12 +419,12 @@ export function WorkspaceSearchPreview({
         </div>
 
         <div className="om-command-preview-actions">
-          <Button type="button" variant="primary" size="sm" onClick={() => onOpenItem(item)}>
+          <Button type="button" variant="primary" size="xs" onClick={() => onOpenItem(item)}>
             <RemixIcon name="palette-line" size={14} />
             <span>{t('Open Brand Kit')}</span>
           </Button>
           {canAskSuperAgent && (
-            <Button type="button" variant="ghost" size="sm" onClick={() => onUseInSuperAgent(item)}>
+            <Button type="button" variant="ghost" size="xs" onClick={() => onUseInSuperAgent(item)}>
               <RemixIcon name="sparkling-line" size={14} />
               <span>{t('Ask Super Agent')}</span>
             </Button>
@@ -506,12 +507,12 @@ export function WorkspaceSearchPreview({
       </div>
 
       <div className="om-command-preview-actions">
-        <Button type="button" variant="primary" size="sm" onClick={() => onOpenItem(item)}>
+        <Button type="button" variant="primary" size="xs" onClick={() => onOpenItem(item)}>
           <span>{primaryLabel}</span>
           <RemixIcon name="arrow-right-line" size={14} />
         </Button>
         {supportsAgentHandoff && (
-          <Button type="button" variant="ghost" size="sm" onClick={() => onUseInSuperAgent(item)}>
+          <Button type="button" variant="ghost" size="xs" onClick={() => onUseInSuperAgent(item)}>
             <RemixIcon name="sparkling-line" size={14} />
             <span>{t('Ask Super Agent')}</span>
           </Button>

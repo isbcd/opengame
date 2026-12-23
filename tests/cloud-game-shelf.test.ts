@@ -702,6 +702,123 @@ test('diskless cloud pods resolve Shelf game and design roots even when no local
   }
 }));
 
+test('openTaskWorkspaceFile resolves unique bare filenames under visible Shelf subdirectories and disk assets/ without guessing ambiguous or hidden files', () => fixture(async store => {
+  const { openTaskWorkspaceFile } = await import('../gateway/super-agent-workspace.ts');
+  const { chatOutputsRootKey } = await import('../gateway/cloud/shelf/outputs.ts');
+  const shelfFiles = new Map<string, Buffer>([
+    ['README.md', Buffer.from('root readme')],
+    ['assets/README.md', Buffer.from('nested readme')],
+    ['assets/bf01_hero_poster.png', Buffer.from('hero-png-bytes')],
+    ['.build/bf01_hero_poster.png', Buffer.from('hidden-build-copy')],
+    ['.components/bf_hero_base.png', Buffer.from('hidden-component-bytes')],
+    ['assets/dup.png', Buffer.from('dup-a')],
+    ['exports/dup.png', Buffer.from('dup-b')],
+  ]);
+  const shelf = {
+    async list({ projectId }: { projectId: string }) {
+      if (projectId !== 'shelf-outputs-1') return { revision: '1', entries: [] };
+      return {
+        revision: '7',
+        entries: [...shelfFiles.entries()].map(([filePath, buf]) => ({
+          kind: 'file' as const,
+          path: filePath,
+          size: buf.length,
+          etag: `etag-${filePath}`,
+        })),
+      };
+    },
+    async stat({ path: filePath }: { path: string }) {
+      const buf = shelfFiles.get(filePath);
+      if (!buf) return null;
+      return { path: filePath, size: buf.length, etag: `etag-${filePath}` };
+    },
+    async read({ path: filePath }: { path: string }) {
+      const buf = shelfFiles.get(filePath);
+      if (!buf) throw Object.assign(new Error('not found'), { code: 'not_found' });
+      return { status: 'ok' as const, body: new Uint8Array(buf) };
+    },
+  } as unknown as ShelfClient;
+
+  setGameShelfForTesting(shelf);
+  const diskDir = path.join(store.directory, 'disk-workspace');
+  await mkdir(path.join(diskDir, 'assets'), { recursive: true });
+  await writeFile(path.join(diskDir, 'assets', 'local_poster.png'), 'disk-poster');
+  await writeFile(path.join(diskDir, 'exact.txt'), 'root-exact');
+  await writeFile(path.join(diskDir, 'assets', 'exact.txt'), 'assets-shadow');
+
+  const chatId = 'chat-bare-preview';
+  const outputsRoot = {
+    key: chatOutputsRootKey(chatId),
+    label: 'Outputs',
+    kind: 'workspace' as const,
+    dir: '',
+    shelfProjectId: 'shelf-outputs-1',
+  };
+  const diskRoot = {
+    key: 'workspace',
+    label: 'Workspace',
+    kind: 'workspace' as const,
+    dir: diskDir,
+  };
+
+  try {
+    // Bare filename uniquely resolves to assets/bf01_hero_poster.png while ignoring .build/bf01_hero_poster.png.
+    const byExplicitRoot = await openTaskWorkspaceFile([outputsRoot], outputsRoot.key, 'bf01_hero_poster.png', { storeDir: store.directory });
+    try {
+      assert.equal(byExplicitRoot.path, 'assets/bf01_hero_poster.png');
+      assert.equal((await byExplicitRoot.handle.readFile()).toString('utf8'), 'hero-png-bytes');
+    } finally {
+      await byExplicitRoot.handle.close();
+    }
+
+    const byAutoRoot = await openTaskWorkspaceFile([outputsRoot], '', 'bf01_hero_poster.png', { storeDir: store.directory });
+    try {
+      assert.equal(byAutoRoot.path, 'assets/bf01_hero_poster.png');
+    } finally {
+      await byAutoRoot.handle.close();
+    }
+
+    // Exact root file always wins over nested assets/ file of the same name.
+    const rootReadme = await openTaskWorkspaceFile([outputsRoot], '', 'README.md', { storeDir: store.directory });
+    try {
+      assert.equal(rootReadme.path, 'README.md');
+      assert.equal((await rootReadme.handle.readFile()).toString('utf8'), 'root readme');
+    } finally {
+      await rootReadme.handle.close();
+    }
+
+    // Ambiguous bare filename across two visible directories must stay FILE_NOT_FOUND.
+    await assert.rejects(
+      openTaskWorkspaceFile([outputsRoot], '', 'dup.png', { storeDir: store.directory }),
+      /FILE_NOT_FOUND/,
+    );
+
+    // Hidden dot-directory files are never resolved via bare filename fallback.
+    await assert.rejects(
+      openTaskWorkspaceFile([outputsRoot], '', 'bf_hero_base.png', { storeDir: store.directory }),
+      /FILE_NOT_FOUND/,
+    );
+
+    // Disk root checks exact root first, then assets/<basename>.
+    const diskPoster = await openTaskWorkspaceFile([diskRoot], '', 'local_poster.png', { storeDir: store.directory });
+    try {
+      assert.equal(diskPoster.path, 'assets/local_poster.png');
+      assert.equal((await diskPoster.handle.readFile()).toString('utf8'), 'disk-poster');
+    } finally {
+      await diskPoster.handle.close();
+    }
+    const diskExact = await openTaskWorkspaceFile([diskRoot], '', 'exact.txt', { storeDir: store.directory });
+    try {
+      assert.equal(diskExact.path, 'exact.txt');
+      assert.equal((await diskExact.handle.readFile()).toString('utf8'), 'root-exact');
+    } finally {
+      await diskExact.handle.close();
+    }
+  } finally {
+    setGameShelfForTesting(undefined);
+  }
+}));
+
 test('with PostgreSQL, two replicas with separate disks serve the same Shelf games and creation receipts',
   { skip: !process.env.OPENMOTION_TEST_DATABASE_URL }, async () => {
     const { randomUUID } = await import('node:crypto');

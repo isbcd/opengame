@@ -4,7 +4,7 @@ import {
   type DesktopHandoffPlanTier,
 } from '../../shared/desktop-auth-handoff.ts';
 import {
-  normalizeEffectiveWriteAccess,
+  resolveEffectiveWriteAccess,
   type AmrWorkspaceRole,
   type AuthContext,
   type EffectiveWriteAccess,
@@ -653,9 +653,13 @@ export class AmrIdentityClient {
 
     // Recompute scopes on EVERY request (even on cache hit!):
     // browser sessions get full role scopes; tokens strictly intersect with live AMR role ceiling.
-    // Fail-closed: when AMR reports the workspace is not writable (read_only / unknown),
-    // cap effective scopes to viewer so all write/billing/export/admin scopes are stripped.
-    const effectiveWriteAccess = normalizeEffectiveWriteAccess(ws.effectiveWriteAccess);
+    // Fail-closed: when AMR reports a non-writable lifecycle (`locked`, `frozen`, etc.) or
+    // non-writable effectiveWriteAccess (`read_only` / `unknown`), cap effective scopes to
+    // viewer so all write/billing/export/admin scopes are stripped.
+    const effectiveWriteAccess = resolveEffectiveWriteAccess(
+      ws.effectiveWriteAccess,
+      ws.lifecycleState,
+    );
     const isWritable = effectiveWriteAccess === 'writable';
     const scopeRoleCeiling: WorkspaceRole = isWritable ? mappedRole : 'viewer';
     const writeAccessBlockedReason = isWritable
@@ -770,6 +774,8 @@ export class AmrIdentityClient {
 
       if (response.status === 503) {
         const code = rawCode === 'ONE_TAP_UNAVAILABLE' ? 'ONE_TAP_UNAVAILABLE' : 'AUTH_UNAVAILABLE';
+        // Retry transient upstream 503 once when retryTransient is enabled; fail fast when One Tap is disabled.
+        if (code !== 'ONE_TAP_UNAVAILABLE' && attempt + 1 < maxAttempts) continue;
         throw new AmrOneTapError(503, code, rawMessage);
       }
 

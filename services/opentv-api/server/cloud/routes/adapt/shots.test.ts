@@ -75,13 +75,13 @@ it('does not rebill stale, invalid or missing completed outputs', () => {
 it('keeps shared lighting and location across cuts without importing a different scene', () => {
   const locations = productionScript.parse({
     ...script, visualStyle: 'warm dawn', scenes: [
-      { id: 'stall', visualPrompt: 'steel counter' }, { id: 'park', description: 'wooden bench' },
+      { id: 'stall', visualPrompt: 'steel counter', description: 'lamps on the left' }, { id: 'park', description: 'wooden bench' },
     ], shots: [{ sceneId: 'stall' }, { sceneId: 'stall' }, { sceneId: 'park' }],
   });
   const steps = planMissing(orderedShots(locations, { nodes }), option, false);
   const prompts = steps.map(s => JSON.parse(s.body).prompt);
   for (const prompt of prompts.slice(0, 2)) {
-    assert.match(prompt, /warm dawn.*steel counter/s);
+    assert.match(prompt, /warm dawn.*steel counter.*lamps on the left/s);
     assert.doesNotMatch(prompt, /wooden bench/);
   }
   assert.match(prompts[2], /warm dawn.*wooden bench/s);
@@ -142,4 +142,28 @@ it('keeps video rows with null resolution defaults and honors the next available
     ...model.capabilities, resolutions: ['480p', '1080p'], defaultResolution: null, default_resolution: '1080p',
   } }]);
   assert.equal(snake?.resolution, '1080p');
+});
+
+it('uses named portraits only for visible cast and opt-in multi-reference profiles', () => {
+  const portraits = productionScript.parse({ ...script,
+    characters: script.characters.map(c => ({ ...c, libraryItemId: 'cast-' + c.id })) });
+  const shots = orderedShots(portraits, { nodes });
+  const multi = { ...model, capabilities: { ...model.capabilities, max_input_images: 4 } };
+  const [capable, frames, limited] = videoOptions([multi,
+    { ...multi, capabilities: { ...model.capabilities, max_input_images: 2 } },
+    { ...multi, input_schema: { properties: { images: { items: { properties: { role: { enum: ['first_frame'] } } } } } } }]);
+  assert.equal(capable.castReferenceLimit, 4);
+  for (const m of [option, frames, limited]) {
+    assert.deepEqual(planMissing(shots, m, false, undefined, true), planMissing(shots, m, false));
+  }
+  assert.equal(planMissing(shots, capable, false)[0].staticAssets, undefined);
+  const actual = planMissing(shots, capable, false, undefined, true);
+  assert.deepEqual(actual.map(s => s.staticAssets?.map(a => a.assetId)), [['cast-a'], ['cast-b'], ['cast-a','cast-b']]);
+  assert.equal(actual[2].modality, 'video');
+  assert.deepEqual(actual[2].staticAssets?.map(a => a.role), ['reference', 'reference']);
+  const body = JSON.parse(actual[2].body);
+  assert.match(body.prompt, /图1为Lin.*图2为Pat/);
+  assert.equal(body.model, 'm');
+  assert.equal(body.ratio, '9:16');
+  assert.equal(body.generate_audio, true);
 });

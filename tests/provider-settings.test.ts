@@ -1286,6 +1286,12 @@ test('production billing uses the authenticated summary and preserves HTTP refus
   response = Response.json({ membershipTier: 'free', balanceUsd: '0.00', totalAvailableCreditsUsd: '5.50' });
   const credited = await account.summary(true);
   assert.equal(credited.plan, 'free'); assert.equal(credited.balance, '5.50');
+  response = Response.json({ membershipTier: 'plus', balanceUsd: '-0.0156', totalAvailableCreditsUsd: '0.0000' });
+  const indebted = await account.summary(true);
+  assert.equal(indebted.plan, 'plus'); assert.equal(indebted.balance, '-0.0156');
+  response = Response.json({ membershipTier: 'pro', balanceUsd: '0.0000', totalAvailableCreditsUsd: '0.0000' });
+  const zeroPaid = await account.summary(true);
+  assert.equal(zeroPaid.plan, 'pro'); assert.equal(zeroPaid.balance, '0.0000');
   response = Response.json({ error: 'workspace_billing_scope_locked' }, { status: 403 });
   const denied = await account.summary(true);
   assert.deepEqual(denied.billingError, { status: 403, code: 'workspace_billing_scope_locked' });
@@ -2842,7 +2848,7 @@ test('Free and Go entitlement gate blocks all five submission routes, refreshes 
   await assert.rejects(
     phase1.call('openmotion_capability_run', {
       capabilityId: 'speech',
-      model: 'elevenlabs-v3',
+      model: 'byteplus-tts-2',
       prompt: 'Free bare audio model',
       requestId: 'entitle-named-bare-1',
     }),
@@ -2851,7 +2857,7 @@ test('Free and Go entitlement gate blocks all five submission routes, refreshes 
   await assert.rejects(
     phase1.call('openmotion_capability_run', {
       capabilityId: 'text-to-image',
-      model: 'account:elevenlabs-v3',
+      model: 'account:byteplus-tts-2',
       prompt: 'Audio model on image capability',
       requestId: 'entitle-named-mismatch-1',
     }),

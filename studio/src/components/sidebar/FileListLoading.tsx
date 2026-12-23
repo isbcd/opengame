@@ -29,7 +29,7 @@ export function FileListError({ onRetry }: { onRetry?: () => void | Promise<void
         {onRetry && (
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             type="button"
             disabled={retrying}
             data-testid="file-list-retry"

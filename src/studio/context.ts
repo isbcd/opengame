@@ -1,3 +1,4 @@
+import type { PublicBase } from '../../shared/public-base.ts';
 import type { Context } from 'hono';
 import {
   ROLE_RANK,
@@ -29,6 +30,7 @@ import type { VersionHistoryService } from '../services/version-history-service.
 import type { WorkRoundsService } from '../services/work-rounds-service.ts';
 import type { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import type { WorkspaceService } from '../services/workspace-service.ts';
+import type { StabilitySurface } from '../observability/metrics.ts';
 import type { ContainerFontCatalog } from './fonts-catalog.ts';
 
 export interface StudioEventBusPort extends EventBusPort {
@@ -54,7 +56,9 @@ export interface StudioQueuesPort {
 
 export interface StudioVariables {
   auth: AuthContext;
+  previewStudioOrigin?: string;
   previewAssetBase?: string;
+  mergedSiteBase?: PublicBase;
 }
 
 export interface DisklessStudioDeps {
@@ -80,6 +84,8 @@ export interface DisklessStudioDeps {
   readonly fetchImpl?: typeof fetch;
   readonly studioVersion?: string;
   readonly renderProgressKeepaliveMs?: number;
+  readonly isSynthetic?: (c: Context<{ Variables: StudioVariables }>) => boolean;
+  readonly surface?: StabilitySurface;
 }
 
 export async function getAuthContext(

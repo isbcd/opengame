@@ -13,7 +13,9 @@ it('binds the price to the reviewed take, submits once and changes films only af
   const env = { SESSION_SECRET: randomUUID(), AMR_API_INTERNAL_URL: 'https://media.invalid', AMR_INTERNAL_TOKEN: 'test' };
   const film = randomUUID();
   const review = { status: 'passed', issues: [] };
-  const workflow = { projectId: 'p', canvasId: 'c', runId: 'r', videoModel: 'base', shots: [{}, {}] };
+  const workflow = { projectId: 'p', canvasId: 'c', runId: 'r', videoModel: 'base',
+    characters: [{ id: 'a', name: 'Mei', libraryItemId: 'cast-mei' }], shots: [{}, { characterIds: ['a'] }] };
+  let portraitHash = digest('portrait');
   const doc = { version: 1, analysis: { id: 's' }, media: {}, runs: { r: { workflow, filmCheck: { asset: film, result: review } } } };
   const nodes = [1, 2].map(i => ({ id: 'shot-' + i, type: 'video', data: {
     model: 'base', durationSec: 5, aspectRatio: '9:16', prompt: 'action ' + i, status: 'completed',
@@ -32,6 +34,10 @@ it('binds the price to the reviewed take, submits once and changes films only af
     client: { publish: async () => 1 },
   } as unknown as Transport;
   const client = { release() {}, async query(sql: string, params: string[]) {
+    if (sql.includes('FROM tv_project_assets')) {
+      assert.deepEqual(params, ['w', 'p', ['cast-mei']]);
+      return { rows: portraitHash ? [{ asset_id: 'cast-mei', blob_sha256: portraitHash }] : [] };
+    }
     if (sql.includes('FROM tv_auth_sessions')) return { rows: [{ auth_user_id: 'auth' }] };
     if (sql.includes('FROM tv_adapt_sources')) return { rows: [
       { source_id: 's', project_id: 'p', run_id: 'r', source_text: JSON.stringify(doc) },
@@ -59,10 +65,12 @@ it('binds the price to the reviewed take, submits once and changes films only af
   const db = { ...client, connect: async () => client } as unknown as Pool;
   const app = router();
   app.use('*', async (c, next) => { c.set('actor', actor); c.set('sessionSecret', 'session'); await next(); });
-  t.mock.method(globalThis, 'fetch', async (url: URL) => {
+  const inputCounts: number[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: URL, init: RequestInit) => {
     if (url.pathname.endsWith('/models')) return Response.json({ models: [{ model: 'new', kind: 'video',
-      capabilities: { durations: { values: [5] }, ratios: { values: ['9:16'] }, resolutions: { values: ['720p'] } } }] });
+      capabilities: { max_input_images: 4, durations: { values: [5] }, ratios: { values: ['9:16'] }, resolutions: { values: ['720p'] } } }] });
     assert.ok(url.pathname.endsWith('/pricing/estimate'));
+    inputCounts.push(JSON.parse(String(init.body)).input_images);
     return Response.json({ exact: true, credits: 12 });
   });
   app.route('/', production(db, { membership: async () => actor } as unknown as Amr, env, bus));
@@ -75,10 +83,19 @@ it('binds the price to the reviewed take, submits once and changes films only af
     assert.equal(res.status, expected, JSON.stringify(body));
     return body;
   };
-  const { count, credits, quoteId, expiresAt } = await quote({}, 200);
+  const legacy = await quote({}, 200);
+  assert.deepEqual([legacy.referencedShots, legacy.referenceImages], [0, 0]);
+  const { count, credits, quoteId, expiresAt, referencedShots, referenceImages } = await quote({ useCastReferences: true }, 200);
+  assert.deepEqual([referencedShots, referenceImages], [1, 1]);
+  assert.deepEqual(inputCounts, [0, 1]);
   assert.equal(count, 1);
   assert.equal(credits, '12');
-  const card = { quoteId, expiresAt };
+  const card = { quoteId, expiresAt, useCastReferences: true };
+  assert.equal((await quote({ ...card, useCastReferences: false }, 409)).error, 'QUOTE_CHANGED');
+  for (portraitHash of ['', digest('changed')]) {
+    assert.equal((await quote(card, 409)).error, 'QUOTE_CHANGED');
+  }
+  portraitHash = digest('portrait');
   const other = { nodeId: 'shot-1', asset: nodes[0].data.outputAssets[0].id };
   assert.equal((await quote({ ...card, retake: other }, 409)).error, 'QUOTE_CHANGED');
   nodes[1].data.outputAssets[0].id = randomUUID();
@@ -88,6 +105,8 @@ it('binds the price to the reviewed take, submits once and changes films only af
   const { runId } = await quote(card, 202);
   assert.equal((await quote(card, 409)).error, 'ACTIVE_GENERATION');
   assert.deepEqual(plans.get(runId)?.steps.map(s => s.nodeId), ['shot-2']);
+  assert.deepEqual(plans.get(runId)?.steps[0].staticAssets,
+    [{ assetId: 'cast-mei', role: 'reference', expectedSha256: portraitHash }]);
   assert.equal((await read()).film.asset, film);
   rows[0].status = 'failed';
   const failed = await read();

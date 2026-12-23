@@ -15,12 +15,14 @@ import {
   type PlatformModelGateway,
 } from '../services/model-gateway.ts';
 import { buildOpenDesignPreviewModels } from '../../shared/opendesign-preview-catalog.ts';
+import { clearMediaBalanceCircuit, type MediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
 
 const VALID_DEFAULT_MODEL_REGEX = /^(?:opendesign:)?[a-zA-Z0-9][a-zA-Z0-9._/-]{0,179}$/;
 
 export interface MediaJobSubmissionContext {
   readonly entrySurface?: MediaGenerationEntrySurface;
   readonly hostContext?: HostContext;
+  readonly isSynthetic?: boolean;
 }
 
 export interface MediaJobPort {
@@ -40,11 +42,12 @@ export interface ModelRoutesDeps {
   authStore: AuthStore;
   mediaJobs?: MediaJobPort;
   consoleUrl?: string;
+  balanceCircuitRedis?: MediaBalanceCircuitRedis;
 }
 
 function handleRouteError(c: { json: (body: unknown, status?: 400 | 401 | 402 | 403 | 404 | 409 | 429 | 500 | 501 | 502 | 503) => Response }, error: unknown): Response {
   if (isCloudError(error)) {
-    return c.json(error.toJSON(), error.status as 400 | 401 | 403 | 404 | 409 | 429 | 500 | 501 | 502 | 503);
+    return c.json(error.toJSON(), error.status as 400 | 401 | 402 | 403 | 404 | 409 | 429 | 500 | 501 | 502 | 503);
   }
   if (error instanceof GatewayError) {
     const status = (error.status && error.status >= 400 && error.status <= 503 ? error.status : 502) as 400 | 401 | 402 | 403 | 404 | 409 | 429 | 500 | 501 | 502 | 503;
@@ -167,17 +170,29 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
         loadWorkspaceDefaults(auth.workspaceId),
       ]);
       let models = liveModels;
+      const missingVideoModels = !liveModels.some((m) => m.modality === 'video');
       if (
-        liveModels.length === 0 &&
+        (liveModels.length === 0 || missingVideoModels) &&
         deps.gateway.mode === 'opendesign' &&
         deps.gateway.getBillingSummary
       ) {
         const billing = await deps.gateway.getBillingSummary(ctx, { refresh }).catch(() => null);
         const plan = billing?.plan?.trim().toLowerCase();
         const isNonEntitled =
-          billing?.mediaEntitlement === 'not-included' || plan === 'free' || plan === 'go';
+          (billing?.mediaEntitlement === 'not-included' || plan === 'free' || plan === 'go')
+          && !(plan === 'free' && billing?.hasWalletBalance === true);
         if (isNonEntitled) {
-          models = buildOpenDesignPreviewModels();
+          const previewModels = buildOpenDesignPreviewModels();
+          if (liveModels.length === 0) {
+            models = previewModels;
+          } else {
+            const existingIds = new Set(liveModels.map((m) => m.id));
+            const existingModalities = new Set(liveModels.map((m) => m.modality));
+            models = [
+              ...liveModels,
+              ...previewModels.filter((m) => !existingIds.has(m.id) && !existingModalities.has(m.modality)),
+            ];
+          }
         }
       }
       return c.json({
@@ -210,12 +225,16 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
         loadWorkspaceDefaults(auth.workspaceId),
         deps.gateway.getBillingSummary ? deps.gateway.getBillingSummary(ctx, { refresh: c.req.query('refresh') === 'true' }) : Promise.resolve(null),
       ]);
+      if (billing && !billing.unavailable && billing.hasBalance === true) {
+        await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
+      }
       // Strip raw balanceUsd from status overview; Studio Billing uses /motion-api/account/summary.
       const redactedBilling = billing
         ? {
             plan: billing.plan,
             mediaEntitlement: billing.mediaEntitlement,
             ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
+            ...(billing.hasWalletBalance !== undefined ? { hasWalletBalance: billing.hasWalletBalance } : {}),
             ...(billing.unavailable ? { unavailable: true } : {}),
             ...(billing.signupGrantUsage ? { signupGrantUsage: billing.signupGrantUsage } : {}),
             ...(billing.signupGrant !== undefined ? { signupGrant: billing.signupGrant } : {}),
@@ -320,6 +339,7 @@ export function createModelRoutes(deps: ModelRoutesDeps): Hono<AuthEnv> {
       const body = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
       const result = await deps.mediaJobs.submitGeneration(auth, body, {
         entrySurface: auth.entry === 'web' ? 'studio' : 'unknown',
+        ...(c.get('isSynthetic') ? { isSynthetic: true } : {}),
       });
       return c.json(result, 202);
     } catch (error) {

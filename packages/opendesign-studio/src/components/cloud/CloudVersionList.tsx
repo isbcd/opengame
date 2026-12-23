@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import { RiCheckLine } from 'open-design-ui-tabs/icons';
+import { RiCheckLine } from 'open-design-ui/icons';
 import type { DesignCloudProjectController } from '../../providers/design-cloud-controller';
 import { useCloudToolbar } from './CloudToolbarButton';
 import { useI18n } from '../../i18n';

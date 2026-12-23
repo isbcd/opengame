@@ -9,7 +9,7 @@ import type { InteractiveStoryDocument } from '../../../../../packages/opentv-sh
 import { digest, type Amr } from '../auth/amr.ts';
 import type { CloudEnv } from '../auth/session.ts';
 import { Denied } from '../pilot/access.ts';
-import { media as pilotMedia, resolveCloudTextModels } from '../pilot/media.ts';
+import { media as pilotMedia, normalizeCloudCatalogRow, resolveCloudTextModels } from '../pilot/media.ts';
 import { canonicalQuoteNodeScope, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
 import type { Storage } from '../storage/index.ts';
 import type { Transport } from '../workers/gen/queue.ts';
@@ -1047,7 +1047,7 @@ it('rejects a missing upstream image or malformed graph during preview before ca
   const db = { query: async () => ({ rows: [{ graph: JSON.stringify(graph), revision: '1' }] }) } as unknown as Pool;
   const pricing = pilotMedia({}, async () => { throw new Error('Unexpected AMR request'); });
   const app = withActor(new Hono<CloudEnv>());
-  app.route('/', quotes(db, {} as Amr, pricing, 'fixture'));
+  app.route('/', quotes(db, {} as Amr, { ...pricing, catalog: async () => [normalizeCloudCatalogRow({ model: 'nano-banana-3', kind: 'image' }, {})!] }, 'fixture'));
   const preview = () => app.request('/projects/p1/quote-confirmations', {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ canvasId: 'c1', expectedRevision: '1', batchId: 'batch', nodeId: 'shot' }),

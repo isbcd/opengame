@@ -1,10 +1,13 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { stat } from 'node:fs/promises';
 import { extname } from 'node:path';
+import type { Readable } from 'node:stream';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import type { TvProjectAspectRatio } from '../../../../../../packages/opentv-contracts/canvas-nodes.ts';
 import { BUILTIN_WORKFLOW_TEMPLATES } from '../../../../../../packages/opentv-shared/builtin-workflow-templates.ts';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { isTemplateMedia } from '../../../../../../packages/opentv-shared/media-refs.ts';
 import {
   adaptCanvasNodesForCloud,
   adaptWorkflowTemplateForCloud,
@@ -15,8 +18,9 @@ import {
   DEFAULT_PRISM_OPENTV_RESOURCE_ID as resource, OPENTV_PRISM_PUBLIC_ORIGIN,
   mapPrismPublicationToTemplates, parsePrismTemplatePublication, prismChannelBaseUrl,
 } from '../../../../../../packages/opentv-shared/prism-templates.ts';
-import type { CanvasDocument, CanvasNode, WorkflowTemplate } from '../../../../../../packages/opentv-shared/types.ts';
+import type { AssetRef, CanvasDocument, CanvasNode, WorkflowTemplate } from '../../../../../../packages/opentv-shared/types.ts';
 import { archiveEntries, isSafeArchiveRelativePath, readDocument, withArchive } from '../../../projects/archive-reader.ts';
+import { ArchiveTooLarge, receiveArchive } from '../../../projects/archive-upload.ts';
 import { blobKey, type Storage } from '../../storage/index.ts';
 import { stores } from '../assets/media.ts';
 import {
@@ -28,9 +32,10 @@ import {
 } from '../templates/index.ts';
 import { body, name, router, transaction, tvProjectReadableSql } from './common.ts';
 import { canvasFields } from './canvases.ts';
+import { createTemplatePreviewService } from './template-preview.ts';
 
 export const projectFields =
-  'project_id AS id, title, title AS name, visibility, owner_member_id AS "ownerMemberId", created_at AS "createdAt", active_canvas_id AS "activeCanvasId", aspect_ratio AS "aspectRatio", kind';
+  'project_id AS id, title, title AS name, visibility, owner_member_id AS "ownerMemberId", owner_display_name AS "ownerName", owner_avatar_url AS "ownerAvatarUrl", created_at AS "createdAt", active_canvas_id AS "activeCanvasId", aspect_ratio AS "aspectRatio", kind';
 
 const MAX_TEMPLATE_BUNDLE_BYTES = 128 * 1024 * 1024;
 const MAX_IMPORT_ARCHIVE_BYTES = 64 * 1024 * 1024;
@@ -52,7 +57,7 @@ const assetMimeByExt: Record<string, string> = {
   '.srt': 'text/plain', '.vtt': 'text/vtt', '.glb': 'model/gltf-binary', '.json': 'application/json',
 };
 
-interface ExtractedBundleCanvas {
+export interface ExtractedBundleCanvas {
   name: string;
   nodes: CanvasNode[];
   edges: unknown[];
@@ -60,19 +65,19 @@ interface ExtractedBundleCanvas {
   consistencyLock?: unknown;
 }
 
-interface ExtractedBundleAsset {
+export interface ExtractedBundleAsset {
   relativePath: string;
   bytes: Buffer;
   sha256: string;
   contentType?: string;
 }
 
-interface ExtractedBundleRemoteAsset {
+export interface ExtractedBundleRemoteAsset {
   relativePath: string;
   url: string;
 }
 
-interface ExtractedBundle {
+export interface ExtractedBundle {
   projectName?: string;
   canvases: ExtractedBundleCanvas[];
   assets: ExtractedBundleAsset[];
@@ -124,14 +129,92 @@ async function downloadBundle(
   return bytes;
 }
 
+function sanitizeUntrustedAssetRefs(
+  refs: unknown,
+  bundledPaths: ReadonlySet<string>,
+  remoteMap: Map<string, string>,
+): void {
+  if (!Array.isArray(refs)) return;
+  for (const item of refs) {
+    if (!item || typeof item !== 'object') continue;
+    const record = item as Record<string, unknown>;
+    delete record.sourceUrl;
+    delete record.remoteUrl;
+    if (typeof record.relativePath === 'string' && isTemplateMedia(record as unknown as AssetRef)) {
+      const rel = record.relativePath.trim();
+      const parsed = URL.parse((record.url as string).trim());
+      if (parsed && rel.length <= 256 && !rel.includes('\0')) {
+        record.url = parsed.href;
+        if (!bundledPaths.has(rel) && !remoteMap.has(rel)) {
+          remoteMap.set(rel, parsed.href);
+        }
+        continue;
+      }
+    }
+    delete record.url;
+  }
+}
+
+function sanitizeUntrustedImportNodes(
+  nodes: CanvasNode[],
+  bundledPaths: ReadonlySet<string>,
+  remoteMap: Map<string, string>,
+): void {
+  for (const node of nodes) {
+    const data = node.data as Record<string, unknown> | undefined;
+    if (!data || typeof data !== 'object') continue;
+    sanitizeUntrustedAssetRefs(data.inputAssets, bundledPaths, remoteMap);
+    sanitizeUntrustedAssetRefs(data.outputAssets, bundledPaths, remoteMap);
+    sanitizeUntrustedAssetRefs(data.referenceAssets, bundledPaths, remoteMap);
+    if (Array.isArray(data.takeHistory)) {
+      for (const take of data.takeHistory) {
+        if (take && typeof take === 'object') {
+          sanitizeUntrustedAssetRefs((take as Record<string, unknown>).outputAssets, bundledPaths, remoteMap);
+        }
+      }
+    }
+    if (Array.isArray(data.takes)) {
+      for (const take of data.takes) {
+        if (take && typeof take === 'object') {
+          sanitizeUntrustedAssetRefs((take as Record<string, unknown>).outputAssets, bundledPaths, remoteMap);
+        }
+      }
+    }
+    if (data.stage3d && typeof data.stage3d === 'object') {
+      const stage3d = data.stage3d as Record<string, unknown>;
+      delete stage3d.modelUrl;
+      delete stage3d.previewUrl;
+      if (Array.isArray(stage3d.cameras)) {
+        for (const cam of stage3d.cameras) {
+          if (cam && typeof cam === 'object') {
+            delete (cam as Record<string, unknown>).lastCaptureUrl;
+          }
+        }
+      }
+    }
+    if (data.editorTimeline && typeof data.editorTimeline === 'object') {
+      const timeline = data.editorTimeline as Record<string, unknown>;
+      if (Array.isArray(timeline.clips)) {
+        for (const clip of timeline.clips) {
+          if (clip && typeof clip === 'object') {
+            delete (clip as Record<string, unknown>).thumbnailUrl;
+            delete (clip as Record<string, unknown>).url;
+          }
+        }
+      }
+    }
+  }
+}
+
 async function extractTemplateBundle(
-  zipBytes: Buffer,
+  archiveSource: Buffer | string,
   fallbackName: string,
-  limits: { maxUncompressedBytes?: number; maxEntries?: number } = {},
+  limits: { maxUncompressedBytes?: number; maxEntries?: number; allowRemoteAssets?: boolean } = {},
 ): Promise<ExtractedBundle> {
   const maxUncompressed = limits.maxUncompressedBytes ?? MAX_IMPORT_UNCOMPRESSED_BYTES;
   const maxEntries = limits.maxEntries ?? MAX_IMPORT_ENTRIES;
-  return withArchive(zipBytes, async zip => {
+  const allowRemoteAssets = limits.allowRemoteAssets === true;
+  return withArchive(archiveSource, async zip => {
     const fileMap = await archiveEntries(zip);
     if (fileMap.size > maxEntries) {
       throw new ArchiveSizeLimitError(`Archive exceeds maximum entry count (${maxEntries})`);
@@ -212,13 +295,21 @@ async function extractTemplateBundle(
         remoteMap.set(rel, parsed.href);
       }
     };
-    for (const doc of canvases) {
-      for (const node of doc.nodes) {
-        collectRemote(node.data?.inputAssets);
-        collectRemote(node.data?.outputAssets);
-        for (const take of node.data?.takeHistory ?? []) {
-          collectRemote(take.outputAssets);
+    if (allowRemoteAssets) {
+      for (const doc of canvases) {
+        for (const node of doc.nodes) {
+          collectRemote(node.data?.inputAssets);
+          collectRemote(node.data?.outputAssets);
+          for (const take of node.data?.takeHistory ?? []) {
+            collectRemote(take.outputAssets);
+          }
         }
+      }
+    } else {
+      // Untrusted user `.opentv.zip` imports may preserve only allowlisted template media
+      // (`isTemplateMedia` placeholders under `remote/...`) and must strip all other external URLs.
+      for (const doc of canvases) {
+        sanitizeUntrustedImportNodes(doc.nodes, bundledPaths, remoteMap);
       }
     }
     const remoteAssets = [...remoteMap.entries()].map(([relativePath, url]) => ({ relativePath, url }));
@@ -250,6 +341,8 @@ export interface CloudProjectMetadataInit {
   kind?: string;
   activeCanvasId?: string;
   workspaceType?: 'personal' | 'team';
+  ownerDisplayName?: string | null;
+  ownerAvatarUrl?: string | null;
 }
 
 export async function createProject(
@@ -263,8 +356,8 @@ export async function createProject(
     typeof options === 'string' ? { workspaceType: options } : (options ?? {});
   const visibility = metadata.workspaceType === 'personal' ? 'private' : 'team';
   const { rows } = await client.query(
-    `INSERT INTO tv_projects(workspace_id, project_id, owner_member_id, title, aspect_ratio, kind, active_canvas_id, visibility)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING ${projectFields}`,
+    `INSERT INTO tv_projects(workspace_id, project_id, owner_member_id, title, aspect_ratio, kind, active_canvas_id, visibility, owner_display_name, owner_avatar_url)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING ${projectFields}`,
     [
       workspace,
       randomUUID(),
@@ -274,6 +367,8 @@ export async function createProject(
       metadata.kind ?? null,
       metadata.activeCanvasId ?? null,
       visibility,
+      metadata.ownerDisplayName ?? null,
+      metadata.ownerAvatarUrl ?? null,
     ],
   );
   return rows[0];
@@ -533,102 +628,82 @@ export async function extractCloudTemplateBundle(
   if (!template.bundleUrl) return undefined;
   const zipBytes = await downloadBundle(template, request);
   if (!zipBytes) return undefined;
-  return extractTemplateBundle(zipBytes, fallbackName);
+  return extractTemplateBundle(zipBytes, fallbackName, { allowRemoteAssets: true });
 }
 
 export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'catalog'>) {
   const app = router();
   const catalog = createCloudTemplateCatalog(request, cloudMedia);
+  const previewService = createTemplatePreviewService(db, catalog, request, cloudMedia);
 
   app.post('/import', async c => {
     const actor = c.get('actor');
     if (!actor.writable) return c.json({ error: 'read_only' }, 403);
-    const contentLength = Number(c.req.header('content-length') ?? 0);
-    if (Number.isFinite(contentLength) && contentLength > MAX_IMPORT_ARCHIVE_BYTES) {
-      return c.json({ error: 'archive_too_large' }, 413);
-    }
-    const contentType = (c.req.header('content-type') ?? '').toLowerCase();
-    let zipBytes: Buffer;
-    let formName: string | undefined;
-    if (contentType.includes('multipart/form-data')) {
-      const form = await c.req.formData().catch(() => null);
-      const uploaded = form?.get('file');
-      if (!uploaded || typeof uploaded === 'string') {
-        return c.json({ error: 'empty_archive', message: 'Missing multipart file field' }, 400);
-      }
-      if (uploaded.size > MAX_IMPORT_ARCHIVE_BYTES) {
+    const incoming = (c.env as { incoming?: Readable } | undefined)?.incoming;
+    let received: Awaited<ReturnType<typeof receiveArchive>>;
+    try {
+      received = await receiveArchive(c.req.raw, MAX_IMPORT_ARCHIVE_BYTES, incoming);
+    } catch (err) {
+      if (err instanceof ArchiveTooLarge) {
         return c.json({ error: 'archive_too_large' }, 413);
       }
-      zipBytes = Buffer.from(await uploaded.arrayBuffer());
-      const rawFormName = form?.get('name');
-      if (typeof rawFormName === 'string' && rawFormName.trim()) {
-        formName = rawFormName.trim();
-      }
-    } else {
-      const rawStream = c.req.raw.body;
-      if (rawStream) {
-        const chunks: Buffer[] = [];
-        let total = 0;
-        for await (const chunk of rawStream) {
-          total += chunk.byteLength;
-          if (total > MAX_IMPORT_ARCHIVE_BYTES) {
-            return c.json({ error: 'archive_too_large' }, 413);
-          }
-          chunks.push(Buffer.from(chunk));
-        }
-        zipBytes = Buffer.concat(chunks);
-      } else {
-        zipBytes = Buffer.from(await c.req.arrayBuffer());
-        if (zipBytes.length > MAX_IMPORT_ARCHIVE_BYTES) {
-          return c.json({ error: 'archive_too_large' }, 413);
-        }
-      }
-    }
-    if (!zipBytes.length) {
-      return c.json({ error: 'empty_archive' }, 400);
-    }
-    const queryName = c.req.query('name')?.trim() || formName;
-    const parsedName = queryName ? name.parse(queryName) : undefined;
-    let extracted: ExtractedBundle;
-    try {
-      extracted = await extractTemplateBundle(zipBytes, parsedName ?? 'Imported TV Project');
-    } catch (err) {
-      if (err instanceof ArchiveSizeLimitError) {
-        return c.json({ error: 'archive_too_large', message: err.message }, 413);
-      }
       const message = err instanceof Error ? err.message : 'invalid_archive';
-      return c.json({ error: 'invalid_archive', message }, 400);
+      return c.json({ error: 'empty_archive', message }, 400);
     }
-    if (!extracted.canvases.length) {
-      return c.json({ error: 'invalid_archive', message: 'Archive contains no canvas documents' }, 400);
-    }
-    const { workspaceId, memberId, workspaceType } = actor;
-    let liveCatalog: CloudCatalogModelEntry[] | undefined;
-    if (cloudMedia) {
-      try {
-        liveCatalog = await cloudMedia.catalog(actor);
-      } catch {
-        // fail-open: fall back to deterministic cloud model mappings when live catalog is unavailable
-        liveCatalog = undefined;
+    try {
+      const info = await stat(received.file);
+      if (!info.size) {
+        return c.json({ error: 'empty_archive' }, 400);
       }
+      const queryName = c.req.query('name')?.trim() || received.name;
+      const parsedName = queryName ? name.parse(queryName) : undefined;
+      let extracted: ExtractedBundle;
+      try {
+        extracted = await extractTemplateBundle(received.file, parsedName ?? 'Imported TV Project');
+      } catch (err) {
+        if (err instanceof ArchiveSizeLimitError) {
+          return c.json({ error: 'archive_too_large', message: err.message }, 413);
+        }
+        const message = err instanceof Error ? err.message : 'invalid_archive';
+        return c.json({ error: 'invalid_archive', message }, 400);
+      }
+      if (!extracted.canvases.length) {
+        return c.json({ error: 'invalid_archive', message: 'Archive contains no canvas documents' }, 400);
+      }
+      const { workspaceId, memberId, workspaceType } = actor;
+      let liveCatalog: CloudCatalogModelEntry[] | undefined;
+      if (cloudMedia) {
+        try {
+          liveCatalog = await cloudMedia.catalog(actor);
+        } catch {
+          // fail-open: fall back to deterministic cloud model mappings when live catalog is unavailable
+          liveCatalog = undefined;
+        }
+      }
+      extracted = {
+        ...extracted,
+        canvases: extracted.canvases.map((doc) => ({
+          ...doc,
+          nodes: adaptCanvasNodesForCloud(doc.nodes, liveCatalog, process.env, { fallbackUnknownModels: true }),
+        })),
+      };
+      const store = stores.get(db);
+      if (extracted.assets.length > 0) {
+        if (!store) return c.json({ error: 'storage_unavailable' }, 503);
+        await uploadBundleBlobs(store, workspaceId, extracted.assets);
+      }
+      const title = parsedName ?? extracted.projectName ?? 'Imported TV Project';
+      return await transaction(db, async client => {
+        const project = await createProject(client, workspaceId, memberId, title, {
+          workspaceType,
+          ownerDisplayName: actor.displayName ?? null,
+          ownerAvatarUrl: actor.avatarUrl ?? null,
+        });
+        return c.json({ project, ...await createCanvas(client, workspaceId, project.id, undefined, extracted) }, 201);
+      });
+    } finally {
+      await received.dispose();
     }
-    extracted = {
-      ...extracted,
-      canvases: extracted.canvases.map((doc) => ({
-        ...doc,
-        nodes: adaptCanvasNodesForCloud(doc.nodes, liveCatalog, process.env, { fallbackUnknownModels: true }),
-      })),
-    };
-    const store = stores.get(db);
-    if (extracted.assets.length > 0) {
-      if (!store) return c.json({ error: 'storage_unavailable' }, 503);
-      await uploadBundleBlobs(store, workspaceId, extracted.assets);
-    }
-    const title = parsedName ?? extracted.projectName ?? 'Imported TV Project';
-    return transaction(db, async client => {
-      const project = await createProject(client, workspaceId, memberId, title, workspaceType);
-      return c.json({ project, ...await createCanvas(client, workspaceId, project.id, undefined, extracted) }, 201);
-    });
   });
 
   app.get('/templates', async c => {
@@ -640,6 +715,43 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
     const seen = new Set(custom.map(t => t.id));
     const templates = [...custom, ...published.filter(t => !seen.has(t.id))];
     return c.json({ templates });
+  });
+  app.get('/templates/:templateId/preview', async c => {
+    const actor = c.get('actor');
+    const templateId = c.req.param('templateId');
+    if (!templateId || templateId.length > 160 || templateId.includes('\0')) {
+      return c.json({ error: 'invalid_request' }, 400);
+    }
+    try {
+      const preview = await previewService.getPreview(actor, templateId, c.req.query('locale'));
+      if (!preview) return c.json({ error: 'template_not_found' }, 404);
+      c.header('Cache-Control', 'private, max-age=300');
+      return c.json(preview);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'template_preview_unavailable';
+      return c.json({ error: 'template_preview_unavailable', message: msg }, 502);
+    }
+  });
+  app.get('/templates/:templateId/preview-asset', async c => {
+    const actor = c.get('actor');
+    const templateId = c.req.param('templateId');
+    const relPath = c.req.query('path') ?? '';
+    if (!templateId || templateId.length > 160 || templateId.includes('\0')) {
+      return c.json({ error: 'invalid_request' }, 400);
+    }
+    try {
+      const result = await previewService.getPreviewAsset(actor, templateId, relPath, c.req.query('locale'));
+      if (result.status !== 200) {
+        return c.json({ error: result.status === 400 ? 'invalid_asset_path' : 'asset_not_found' }, result.status);
+      }
+      c.header('Content-Type', result.contentType);
+      c.header('X-Content-Type-Options', 'nosniff');
+      c.header('Cache-Control', 'private, max-age=600');
+      return c.body(new Uint8Array(result.bytes), 200);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'template_asset_unavailable';
+      return c.json({ error: 'template_asset_unavailable', message: msg }, 502);
+    }
   });
   app.on('POST', ['/from-template', '/:project/canvases/from-template'], async c => {
     const input = await body(c, z.object({ templateId: name, name: name.optional(), locale: name.optional() }));
@@ -677,7 +789,7 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
             liveCatalog = undefined;
           }
         }
-        const rawExtracted = await extractTemplateBundle(zipBytes, input.name ?? template.name);
+        const rawExtracted = await extractTemplateBundle(zipBytes, input.name ?? template.name, { allowRemoteAssets: true });
         extracted = {
           ...rawExtracted,
           canvases: rawExtracted.canvases.map((doc) => ({
@@ -702,6 +814,8 @@ export function templates(db: Pool, request = fetch, cloudMedia?: Pick<Media, 'c
         : await createProject(client, workspaceId, memberId, input.name ?? template.name, {
             aspectRatio: templateRatio,
             workspaceType,
+            ownerDisplayName: actor.displayName ?? null,
+            ownerAvatarUrl: actor.avatarUrl ?? null,
           });
       if (!project) return c.notFound();
       if (id && wsType === 'team' && project.ownerMemberId !== memberId) {

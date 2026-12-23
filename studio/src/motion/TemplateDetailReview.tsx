@@ -112,7 +112,7 @@ export function TemplateGuideReview({ template, open, onClose, onFullPage }: { t
   if (!open) return null;
   return <section className={styles.guideDialog} aria-label={t('Interactive walkthrough')}
     onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') { event.preventDefault(); onClose(); } }}>
-    <header><Button variant="ghost" className="om-button h-auto" data-quiet onClick={onClose}><MotionIcon name="arrow-left" size={16} />{t('Back to template')}</Button><div><strong>{t('Motion.md guide')}</strong><span>{template.title}</span></div>
+    <header><Button size="sm" variant="ghost" className="om-button h-auto" data-quiet onClick={onClose}><MotionIcon name="arrow-left" size={16} />{t('Back to template')}</Button><div><strong>{t('Motion.md guide')}</strong><span>{template.title}</span></div>
       <a className="om-button" href={template.motionGuideUrl} target="_blank" rel="noreferrer" onClick={onFullPage}>{t('View full page')}<MotionIcon name="arrow-up-right" size={14} /></a>
     </header>
     <p>{t('Try the controls in the walkthrough. Changes affect this demo only, not the reference video or your project.')}

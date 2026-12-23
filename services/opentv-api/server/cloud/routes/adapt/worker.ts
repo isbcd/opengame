@@ -5,6 +5,7 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { standaloneApiPrefix } from '../../../../../../packages/opentv-shared/api-prefix.ts';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { READER } from '../../../remake/episode-video.ts';
 import { amr } from '../../auth/amr.ts';
 import { redis } from '../../runtime.ts';
 import { blobKey } from '../../storage/index.ts';
@@ -13,7 +14,8 @@ import type { MediaJob, processMedia } from '../../workers/media/jobs.ts';
 import { objects } from '../../workers/media/objects.ts';
 import { mediaConfig, withSandbox } from '../../workers/media/runtime.ts';
 import { stores } from '../assets/media.ts';
-import { readCompletion } from './completion.ts';
+import { extractMessageContent, readCompletion } from './completion.ts';
+import { timelineInstructions } from './analysis-clock.ts';
 import { execute, failed, type Services, type Ticket } from './jobs.ts';
 import { mediaRequest } from '../../pilot/media.ts';
 import { videoOptions } from './shots.ts';
@@ -25,21 +27,24 @@ import copy from './direction/scene-plan-copy.json' with { type: 'json' };
 const suggestions = 'suggestions [{id,title,genreTag,hookPitch,characterShifts:string[],keptStructure,visualStyle,recommendedKind,recommendedVideoModel}]';
 const shot = '{index:number,title,sceneId,characterIds:string[],durationSec:number,camera,visualPrompt,motionPrompt,dialogue}';
 const instructions = {
-  adapt_analyze: 'Analyze the story or video contact sheet. Return a single flat JSON object at the top level (do not wrap inside an analysis key) with: ' +
+  adapt_analyze: (timed: boolean) => 'Analyze the story or video contact sheet. Return a single flat JSON object at the top level (do not wrap inside an analysis key) with: ' +
     'logline, viralFormula {openingHook,coreConflict,turningPoint,pacingNote}, ' +
     'characters [{id,name,archetype,appearance,motivation,arc}], relationships [{from,to,label,tension}], ' +
-    'beats [{index,timeRange,durationSec,stage,summary,camera,emotion,visibleAction,keyLine,reaction}], ' + suggestions,
+    'beats [{index,' + (timed ? 'startSec:number,endSec:number,' : '') +
+    'timeRange,durationSec,stage,summary,camera,emotion,visibleAction,keyLine,reaction}], ' + suggestions,
   adapt_regenerate_suggestions: 'Propose new adaptations respecting the exclusions. Return ' + suggestions,
   adapt_revise_shot: 'Revise just the requested shot in the script. Return ' + shot,
 };
 
 // Preserve an explicit legacy single-model deployment. The default separates
 // the video reader from every text-only step, including the director review.
-const reader = 'google/gemini-4-neon';
 const fallbackVisionReader = 'gemini-3.8-flash';
+function isReader(id: string) {
+  return id === READER || id === 'google/' + READER;
+}
 function readVideo(env: NodeJS.ProcessEnv) {
   return env.OPENTV_ADAPT_VIDEO_INPUT === '1' || (env.OPENTV_ADAPT_VIDEO_INPUT === undefined &&
-    (!env.OPENTV_ADAPT_MODEL?.trim() || env.OPENTV_ADAPT_MODEL.trim() === reader));
+    (!env.OPENTV_ADAPT_MODEL?.trim() || isReader(env.OPENTV_ADAPT_MODEL.trim())));
 }
 
 class AdaptCallError extends Error {
@@ -50,11 +55,24 @@ class AdaptCallError extends Error {
   }
 }
 
+// Avoid logging raw storage errors or provider bodies. A reader can fail
+// before a request is sent even if a valid clip exists in the manifest.
+function fallbackReason(error: unknown) {
+  if (error instanceof AdaptCallError) return error.status ? 'http_rejection' : 'invalid_response';
+  switch (error instanceof Error ? error.message : '') {
+    case 'Reader clip unavailable': return 'clip_read';
+    case 'Invalid suggestions': return 'missing_suggestions';
+    case 'Adapt output truncated': return 'truncated';
+    case 'Invalid adaptation JSON output': return 'invalid_json';
+    default: return 'reader_error';
+  }
+}
+
 export function creativeRoute(env: NodeJS.ProcessEnv, kind: Ticket['kind'], hasSheet: boolean) {
   const configured = env.OPENTV_ADAPT_MODEL?.trim();
   const writer = env.OPENTV_ADAPT_TEXT_MODEL?.trim() || (!configured ? 'deepseek-v4.1-flash-1214' : '');
   if (writer && !(kind === 'adapt_analyze' && hasSheet)) return { model: writer, attachSheet: false };
-  return { model: configured || reader, attachSheet: hasSheet };
+  return { model: configured || READER, attachSheet: hasSheet };
 }
 
 // Keep the operator kill switch. A fresh deployment offers an opt-in,
@@ -62,22 +80,6 @@ export function creativeRoute(env: NodeJS.ProcessEnv, kind: Ticket['kind'], hasS
 export function directorAvailable(env: NodeJS.ProcessEnv) {
   if (env.OPENTV_ADAPT_DIRECTOR !== undefined && env.OPENTV_ADAPT_DIRECTOR !== '1') return false;
   return !creativeRoute(env, 'adapt_draft_script', true).attachSheet;
-}
-
-function extractMessageContent(raw: unknown): string {
-  if (typeof raw === 'string') return raw;
-  if (Array.isArray(raw)) {
-    return raw
-      .map(part => {
-        if (typeof part === 'string') return part;
-        if (part && typeof part === 'object' && typeof (part as { text?: unknown }).text === 'string') {
-          return (part as { text: string }).text;
-        }
-        return '';
-      })
-      .join('');
-  }
-  return '';
 }
 
 function parseJsonCandidate(text: string): unknown {
@@ -236,7 +238,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
       if (!live || live.appUserId !== session.app_user_id) throw new Error('Access revoked');
       return live;
     },
-    async generate(ticket, actor, context, sheet, clips = []) {
+    async generate(ticket, actor, context, sheet, clips = [], clock) {
       if (ticket.kind === 'adapt_cast_generate') throw new Error('Expected text job');
       const { model, attachSheet } = creativeRoute(env, ticket.kind, !!sheet);
       const video = ticket.kind === 'adapt_analyze' && readVideo(env) && clips.length > 0;
@@ -270,13 +272,20 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         opts?: { useSheet?: boolean; streamOverride?: boolean; modelOverride?: string },
       ) => {
         const effectiveModel = opts?.modelOverride ?? model;
+        if (clock && !phase.startsWith('chapter-')) {
+          const framesOnly = !!opts?.useSheet || !video;
+          system += '\n' + timelineInstructions(clock.durationSec, framesOnly, clock.hasAudio);
+          const timing = framesOnly ? { columns: clock.columns, frameTimes: clock.frameTimes }
+            : clips.length > 1 ? { chapterWindows: clock.windows } : {};
+          user = JSON.stringify({ durationSec: clock.durationSec, ...timing, evidence: JSON.parse(user) });
+        }
         const content: object[] = [{ type: 'text', text: user }];
         if (phase !== 'write') await checkActive();
         if (clip) {
           const url = await withSandbox(config, async sandbox => {
             const file = await objects(store(), env.S3_BUCKET!).get(sandbox, actor.workspaceId, clip, 'reader.mp4');
             return 'data:video/mp4;base64,' + await readFile(file, 'base64');
-          });
+          }).catch(() => { throw new Error('Reader clip unavailable'); });
           content.push({ type: 'image_url', image_url: { url } });
         } else if (opts?.useSheet && sheet) {
           content.push({ type: 'image_url', image_url: { url: await readSheetImageUrl(sheet) } });
@@ -285,7 +294,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         }
         const useStream = opts?.streamOverride !== undefined
           ? opts.streamOverride
-          : (effectiveModel === reader || effectiveModel === 'deepseek-v4.1-flash-1214');
+          : (isReader(effectiveModel) || effectiveModel === 'deepseek-v4.1-flash-1214');
         const key = phase === 'write' ? ticket : { ...ticket, jobId: ticket.jobId + '-' + phase };
         const maxTokens = effectiveModel === 'deepseek-v4.1-flash-1214' && (ticket.kind === 'adapt_draft_script' || ticket.kind === 'adapt_replan')
           ? 24576
@@ -329,7 +338,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         : ticket.kind === 'adapt_regenerate_suggestions' ? [guides.breakdownSop, guides.screenwritingSop]
         : [guides.dialogueSop, guides.directorSop];
       const system = [...sop, 'Use one-based shot indices. recommendedKind is short-drama or comic-drama.',
-        instructions[ticket.kind]].join('\n');
+        ticket.kind === 'adapt_analyze' ? instructions.adapt_analyze(!!clock) : instructions[ticket.kind]].join('\n');
       const analyzePayload = ticket.kind === 'adapt_analyze' ? analyzeInputPayload(context) : context;
       const validateResult = (raw: Record<string, unknown>) => {
         if (ticket.kind !== 'adapt_analyze') return raw;
@@ -340,13 +349,15 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
       const chapters = [];
       let activeModel = model;
       let usedFramesFallback = false;
+      let audioFallback: 'unavailable' | 'failed' | 'truncated' | undefined;
       let result: Record<string, unknown>;
       try {
         if (video && clips.length > 1) {
           for (const [i, clip] of clips.entries()) {
+            const window = clock?.windows[i];
             chapters.push(await ask(`chapter-${i}`, guides.breakdownSop + '\n' + copy.breakdown +
-              ' Return events [{timeRange,summary,visibleAction,keyLine,reaction}]. Use clip-relative times.',
-            'Source part ' + (i + 1) + ' of ' + clips.length, clip));
+              ' Return events [{startSec,endSec,summary,visibleAction,keyLine,reaction}]. Use clip-relative seconds.',
+            JSON.stringify({ part: i + 1, total: clips.length, durationSec: window && window.end - window.start }), clip));
           }
         }
         const evidence = chapters.length ? { context: analyzePayload, chapters, overlapSeconds: 2 } : analyzePayload;
@@ -372,8 +383,9 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         if (!canRetrySameModelFrames && !canTryFallbackModel) throw err;
 
         usedFramesFallback = true;
+        if (video) audioFallback = msg === 'Adapt output truncated' ? 'truncated' : 'failed';
         if (canRetrySameModelFrames) {
-          console.warn('[opentv-adapt-video-fallback-frames]', { jobId: ticket.jobId, model, status, reason: msg.slice(0, 80) });
+          console.warn('[opentv-adapt-video-fallback-frames]', { jobId: ticket.jobId, model, status, reason: fallbackReason(err) });
           try {
             result = validateResult(await ask('frames', system, JSON.stringify(analyzePayload), undefined, {
               useSheet: true,
@@ -383,7 +395,8 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
             const fMsg = framesErr instanceof Error ? framesErr.message : '';
             const fNonRecoverable = fMsg === 'INSUFFICIENT_BALANCE' || fMsg === 'Job cancelled' || fMsg === 'MODEL_TIMEOUT';
             if (!canTryFallbackModel || fNonRecoverable) throw framesErr;
-            console.warn('[opentv-adapt-reader-model-fallback]', { jobId: ticket.jobId, from: model, to: fallbackModel, reason: fMsg.slice(0, 80) });
+            console.warn('[opentv-adapt-reader-model-fallback]', { jobId: ticket.jobId, from: model, to: fallbackModel,
+              status: framesErr instanceof AdaptCallError ? framesErr.status : undefined, reason: fallbackReason(framesErr) });
             activeModel = fallbackModel;
             result = validateResult(await ask('frames-fallback', system, JSON.stringify(analyzePayload), undefined, {
               useSheet: true,
@@ -392,7 +405,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
             }));
           }
         } else {
-          console.warn('[opentv-adapt-reader-model-fallback]', { jobId: ticket.jobId, from: model, to: fallbackModel, status, reason: msg.slice(0, 80) });
+          console.warn('[opentv-adapt-reader-model-fallback]', { jobId: ticket.jobId, from: model, to: fallbackModel, status, reason: fallbackReason(err) });
           activeModel = fallbackModel;
           result = validateResult(await ask('frames-fallback', system, JSON.stringify(analyzePayload), undefined, {
             useSheet: true,
@@ -402,6 +415,7 @@ export function services(db: Pool, env: NodeJS.ProcessEnv, media: Services['medi
         }
       }
       return { ...result, modelUsed: activeModel, ...(ticket.kind === 'adapt_analyze' && sheet && {
+        audioFallback: video ? audioFallback : 'unavailable',
         coverageMode: !usedFramesFallback && video ? chapters.length ? 'chapters' : 'video' : 'frames',
       }) };
     },
@@ -450,7 +464,7 @@ export function startQueue(db: Pool, env: NodeJS.ProcessEnv, request = fetch, pr
     if (result.workspaceId !== workspaceId || result.sourceId !== sourceId) throw new Error('Media scope mismatch');
     const info = result.metadata;
     return { ...result.outputs, source: { ...result.outputs.source,
-      duration: info?.duration, hasAudio: info?.hasAudio } };
+      duration: info?.duration, hasAudio: info?.hasAudio, width: info?.width, height: info?.height } };
   }, request);
   handlers.recordFailure = async (key, code) => (await queue.getBackend().client).set(key, code, { EX: 3600 });
   const worker = new Worker<Ticket>(name, async job => {

@@ -62,7 +62,7 @@ export function BrandKitLivePreview({ id, poster, enabled }: { id: string; poste
       title={t('Brand Kit preview')} sandbox="allow-scripts" tabIndex={-1} hidden={state !== 'ready'}
       onError={() => setState('failed')} />}
     {state === 'ready' && <div className="om-brand-preview-transport">
-      <IconButton variant="ghost" type="button" className="om-button om-icon-button" onClick={() => setPlaying(value => !value)} aria-label={label} title={label} icon={<RemixIcon name={playing ? 'pause-line' : 'play-line'} size={18} />} />
+      <IconButton size="xs" variant="ghost" type="button" className="om-button om-icon-button" onClick={() => setPlaying(value => !value)} aria-label={label} title={label} icon={<RemixIcon name={playing ? 'pause-line' : 'play-line'} size={18} />} />
     </div>}
     {state === 'loading' && <div className="om-media-detail-loading" role="status"><span>{t('Loading preview…')}</span><Skeleton className="om-media-detail-progress" /></div>}
     {state === 'failed' && <div className="om-media-detail-failure" role="status"><span>{t('Preview unavailable. Try again.')}</span>

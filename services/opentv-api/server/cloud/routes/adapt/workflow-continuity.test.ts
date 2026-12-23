@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { orderedShots, planMissing, productionScript } from './shots.ts';
-import { takePrompt } from './workflow.ts';
+import { bindCast, takePrompt } from './workflow.ts';
+import { mediaUrl } from './store.ts';
 
 const first = { index: 1, sceneId: 'station', durationSec: 12, dialogue: '老宋：怎么是你？' };
 const next = { index: 2, sceneId: 'station', durationSec: 12, handoff: 'reverse' as const,
@@ -50,4 +51,61 @@ it('keeps legacy prose bounded and drops prior state at discontinuities', () => 
   for (const boundary of [{ handoff: 'reset' as const }, { timeJump: true }, { sceneId: 'park' }, { sceneId: undefined }]) {
     assert.doesNotMatch(takePrompt([shot, { ...next, ...boundary }], 1, []), /雨伞|勿重演/);
   }
+});
+
+it('does not restage quoted dialogue or a duplicate title across a reverse angle', () => {
+  const prev = { ...first, motionPrompt: '他伸手说“我来拿。”。箱子已在他右手。',
+    lines: [{ startSec: 1, endSec: 2, speakerName: '老宋', text: '我来拿。' }] };
+  const prompt = takePrompt([prev, { ...next, title: '她朝另一侧走去。',
+    lines: [{ startSec: 1, endSec: 2, speakerName: '小钱', text: '车要开了。' }] }], 1, []);
+  assert.match(prompt, /反打.*箱子已在他右手.*色温.*只演剩余部分/);
+  assert.match(prompt, /1–2秒 小钱.*车要开了/);
+  assert.doesNotMatch(prompt, /我来拿/);
+  assert.equal(prompt.match(/她朝另一侧走去/g)?.length, 1);
+});
+
+it('retains distinct legacy direction while omitting repeated actions and dialogue in titles', () => {
+  const shot = { ...next, dialogue: '小钱：快上车！' };
+  const prompt = (title: string) => takePrompt([{ ...shot, title }], 0, []);
+  assert.equal(prompt('她压低声音'), [shot.motionPrompt, shot.dialogue, '她压低声音'].join('\n'));
+  for (const title of ['她朝另一侧走去。', '快上车！', shot.dialogue]) {
+    assert.equal(prompt(title), [shot.motionPrompt, shot.dialogue].join('\n'));
+  }
+});
+
+it('resolves uploads only from the current source cast bindings', () => {
+  const cast = bindCast({ version: 1, analysis: { id: 'ours', sourceKind: 'upload', sourceTitle: 'source', aspectRatio: '9:16' },
+    runs: {}, updatedAt: '', media: { 'cast-a': 'sha', 'contact.jpg': 'sha' } },
+  [{ photoUrl: mediaUrl('ours', 'cast-a') }, { photoUrl: mediaUrl('other', 'cast-a') },
+    { photoUrl: mediaUrl('ours', 'contact.jpg') }, { libraryItemId: 'cast-b' }]);
+  assert.deepEqual(cast.map(c => c.libraryItemId), ['cast-a', undefined, undefined, 'cast-b']);
+});
+
+it('takes the result of a repeated first beat without retiming the reaction, reset or explicit repeats', () => {
+  const prev = { ...first, motionPrompt: '0–6秒：她抬头。6–12秒：老宋把箱子放在脚边。' };
+  const shot = { ...next, motionPrompt: '0–2秒：老宋把箱子放在脚边。2–12秒：小钱伸手接过钥匙。' };
+  for (const handoff of ['continue', 'reverse'] as const) {
+    const prompt = takePrompt([prev, { ...shot, handoff }], 1, []);
+    assert.equal(prompt.match(/老宋把箱子放在脚边/g)?.length, 1);
+    assert.match(prompt, /0–2秒：承接.*2–12秒：小钱伸手接过钥匙/);
+  }
+  assert.ok(takePrompt([prev, { ...shot, timeJump: true }], 1, []).includes(shot.motionPrompt));
+  const repeated = { ...shot, motionPrompt: shot.motionPrompt.replace('把箱子', '再次把箱子') };
+  const prevRepeated = { ...prev, motionPrompt: prev.motionPrompt.replace('把箱子', '再次把箱子') };
+  assert.ok(takePrompt([prevRepeated, repeated], 1, []).includes(repeated.motionPrompt));
+});
+
+it('continues into the first section of a grouped take without editing later sections', () => {
+  const prev = { ...first, motionPrompt: '0–5秒：她进站。5–12秒：小钱放下车票。' };
+  const header = '全段第0–6秒（以下动作从本小节0秒算起）：';
+  const later = '\n全段第6–12秒（以下动作从本小节0秒算起）：侧面特写。换机位，状态接前一刻：她已背对车门。0–6秒：她伸手拿起车票。';
+  const motionPrompt = header + '0–2秒：小钱放下车票。2–6秒：她抬头。' + later;
+  const grouped = { ...next, motionPrompt, joinedDurations: [6, 6] };
+  const prompt = takePrompt([prev, grouped], 1, []);
+  assert.equal(prompt.match(/小钱放下车票/g)?.length, 1);
+  assert.match(prompt, /全段第0–6秒.*0–2秒：承接.*2–6秒：她抬头。/u);
+  assert.ok(prompt.includes(later));
+  const single = header + '0–6秒：小钱放下车票。' + later;
+  assert.ok(takePrompt([prev, { ...next, motionPrompt: single }], 1, []).includes(single));
+  assert.ok(takePrompt([prev, { ...next, motionPrompt, timeJump: true }], 1, []).includes(motionPrompt));
 });

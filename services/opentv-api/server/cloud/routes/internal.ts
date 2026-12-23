@@ -1,4 +1,4 @@
-import { quoteInputs, requirePaidCatalog } from '../pilot/estimate-inputs.ts';
+import { catalogForNode, quoteInputs, requirePaidCatalog, validateQuoteGraph } from '../pilot/estimate-inputs.ts';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { Hono, type Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
@@ -38,6 +38,7 @@ import {
 import { prepareMediaEstimateSpec, type CloudCatalogModelEntry } from '../pilot/media.ts';
 import { NodePricingDenied, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
 import {
+  buildQuoteDisplayMetadata,
   computeTransitiveParents,
   fingerprint,
   hasPricedModel,
@@ -76,10 +77,17 @@ import {
   assignDefaultDagPositions,
   ensureNodeLabel,
   normalizeAuthorGraph,
+  normalizeCanonicalNodeType,
   normalizeNodeDataFields,
   preprocessAuthorRequestBody,
 } from './internal-canvas-normalize.ts';
-import { bindNodeAssetInputSchema, bindVerifiedWorkspaceAssetToNode } from './projects/bind-asset.ts';
+import {
+  MAX_INTERNAL_ASSET_INGEST_BYTES,
+  bindNodeAssetInputSchema,
+  bindVerifiedWorkspaceAssetToNode,
+  ingestVerifiedWorkspaceBlob,
+} from './projects/bind-asset.ts';
+import type { Storage } from '../storage/index.ts';
 import { publishCanvasUpdated } from './projects/canvas-mutations.ts';
 import {
   createCloudTemplateCatalog,
@@ -265,8 +273,10 @@ const FORBIDDEN_OUTPUT_KEYS = new Set([
   'outputs',
   'outputText',
   'takeHistory',
+  'takes',
   'activeTakeIndex',
   'activeTakeId',
+  'activeOrderSeq',
   'lastJobId',
   'lastCostUsd',
   'generatedUrl',
@@ -351,6 +361,90 @@ function scanValueForForbiddenOutputWrites(value: unknown, depth: number): strin
   return null;
 }
 
+const PRESERVED_SERVER_OUTPUT_KEYS = [
+  'outputAssets',
+  'outputText',
+  'takeHistory',
+  'takes',
+  'activeTakeIndex',
+  'activeTakeId',
+  'activeOrderSeq',
+  'lastJobId',
+  'lastCostUsd',
+  'generatedAt',
+  'generationRunId',
+] as const;
+
+/**
+ * Carries forward server-owned bound/generated output slots (`outputAssets`, `takeHistory`, etc.)
+ * across whole-graph replacements (`input.graph` / `replace_graph`) when a node keeps the same
+ * `(id, canonicalType)`. Prevents full-graph rewrites from silently wiping bound uploaded photos
+ * or paid media history while callers remain blocked from forging output slots directly.
+ */
+export function preserveServerNodeOutputs<
+  T extends { id: string; type?: string; position?: { x: number; y: number }; data: Record<string, unknown> },
+>(
+  prevNodes: readonly { id: string; type?: string; position?: { x: number; y: number }; data?: Record<string, unknown> }[] | undefined,
+  nextNodes: readonly T[],
+): T[] {
+  if (!Array.isArray(prevNodes) || prevNodes.length === 0) return [...nextNodes];
+  const prevById = new Map(prevNodes.map(n => [n.id, n]));
+  return nextNodes.map(nextNode => {
+    const prevNode = prevById.get(nextNode.id);
+    if (!prevNode) return nextNode;
+    const prevData = prevNode.data && typeof prevNode.data === 'object' ? prevNode.data : {};
+    const nextData = nextNode.data && typeof nextNode.data === 'object' ? nextNode.data : {};
+    const prevType = normalizeCanonicalNodeType(prevNode.type, prevData);
+    const nextType = normalizeCanonicalNodeType(nextNode.type, nextData);
+    if (prevType !== nextType) return nextNode;
+
+    const inheritedSlots: Record<string, unknown> = {};
+    for (const key of PRESERVED_SERVER_OUTPUT_KEYS) {
+      if (prevData[key] !== undefined) {
+        inheritedSlots[key] = prevData[key];
+      }
+    }
+    const hasExistingOutput =
+      (Array.isArray(prevData.outputAssets) && prevData.outputAssets.length > 0)
+      || (typeof prevData.outputText === 'string' && prevData.outputText.length > 0);
+    if (Object.keys(inheritedSlots).length === 0 && !hasExistingOutput && (nextNode.position || !prevNode.position)) {
+      return nextNode;
+    }
+
+    // Server-owned output slots always take precedence over caller-supplied fields.
+    const mergedData: Record<string, unknown> = {
+      ...nextData,
+      ...inheritedSlots,
+    };
+    if (hasExistingOutput) {
+      if (mergedData.status === undefined && typeof prevData.status === 'string') {
+        mergedData.status = prevData.status;
+      }
+      const hasNextModel = typeof mergedData.model === 'string' && mergedData.model.trim().length > 0;
+      const genInputsChanged =
+        hasNextModel
+        && (
+          String(prevData.prompt ?? '') !== String(mergedData.prompt ?? '')
+          || String(prevData.model ?? '') !== String(mergedData.model ?? '')
+          || String(prevData.mode ?? '') !== String(mergedData.mode ?? '')
+        );
+      if (genInputsChanged) {
+        mergedData.stale = true;
+      } else if (mergedData.stale === undefined && typeof prevData.stale === 'boolean') {
+        mergedData.stale = prevData.stale;
+        if (prevData.stale === true && prevData.staleReason !== undefined && mergedData.staleReason === undefined) {
+          mergedData.staleReason = prevData.staleReason;
+        }
+      }
+    }
+    return {
+      ...nextNode,
+      ...(!nextNode.position && prevNode.position ? { position: prevNode.position } : {}),
+      data: mergedData,
+    };
+  });
+}
+
 function hasForbiddenOutputWrites(data: Record<string, unknown> | undefined): string | null {
   if (!data) return null;
   return scanValueForForbiddenOutputWrites(data, 0);
@@ -411,11 +505,14 @@ export interface InternalSuperAgentRoutesOptions {
   readonly estimateNodeCredits?: (
     node: { id: string; type?: string; data: Record<string, unknown> },
     actor: { workspaceId: string; memberId: string; role: string },
+    catalogEntry?: CloudCatalogModelEntry,
   ) => Promise<bigint>;
   /** Best effort for authoring. Required for pricing and production. */
   readonly listCloudModels?: (
     actor: { workspaceId: string; memberId: string; role: string },
   ) => Promise<readonly CloudCatalogModelEntry[] | undefined>;
+  /** Optional storage override for S2S workspace asset ingestion and header sniffing. */
+  readonly storage?: Storage;
 }
 
 export async function defaultEstimateNodeCredits(node: { type?: string; data: Record<string, unknown> }): Promise<bigint> {
@@ -1079,7 +1176,10 @@ export function internalSuperAgentRoutes(
             ...(current.graph?.aspectRatio && !input.graph.aspectRatio ? { aspectRatio: current.graph.aspectRatio } : {}),
             ...input.graph,
             nodes: assignDefaultDagPositions(
-              input.graph.nodes.map(n => ensureNodeLabel(n)),
+              preserveServerNodeOutputs(
+                current.graph?.nodes,
+                input.graph.nodes.map(n => ensureNodeLabel(n)),
+              ),
               input.graph.edges,
             ),
             edges: [...input.graph.edges],
@@ -1110,7 +1210,10 @@ export function internalSuperAgentRoutes(
               ...(nextGraph.aspectRatio && !op.graph.aspectRatio ? { aspectRatio: nextGraph.aspectRatio } : {}),
               ...op.graph,
               nodes: assignDefaultDagPositions(
-                op.graph.nodes.map(n => ensureNodeLabel(n)),
+                preserveServerNodeOutputs(
+                  nextGraph.nodes,
+                  op.graph.nodes.map(n => ensureNodeLabel(n)),
+                ),
                 op.graph.edges,
               ),
               edges: [...op.graph.edges],
@@ -1132,7 +1235,14 @@ export function internalSuperAgentRoutes(
               };
             }
             if (nextGraph.nodes.some(n => n.id === op.node!.id)) {
-              return { status: 409 as const, body: { error: 'DUPLICATE_NODE', nodeId: op.node.id } };
+              return {
+                status: 409 as const,
+                body: {
+                  error: 'DUPLICATE_NODE',
+                  nodeId: op.node.id,
+                  message: `DUPLICATE_NODE: Node "${op.node.id}" already exists on canvas; use update_node to modify it instead of add_node.`,
+                },
+              };
             }
             const normalized = ensureNodeLabel(op.node);
             if (!normalized.position) {
@@ -1177,8 +1287,18 @@ export function internalSuperAgentRoutes(
           }
           case 'connect_nodes': {
             if (!op.edge) return { status: 400 as const, body: { error: 'INVALID_EDGE' } };
-            if (!nextGraph.nodes.some(n => n.id === op.edge!.source) || !nextGraph.nodes.some(n => n.id === op.edge!.target)) {
-              return { status: 404 as const, body: { error: 'NODE_NOT_FOUND' } };
+            const missingNodeIds = [op.edge.source, op.edge.target].filter(
+              endpointId => !nextGraph.nodes.some(n => n.id === endpointId),
+            );
+            if (missingNodeIds.length > 0) {
+              return {
+                status: 404 as const,
+                body: {
+                  error: 'NODE_NOT_FOUND',
+                  missingNodeIds,
+                  message: `NODE_NOT_FOUND: connect_nodes references missing node(s): ${missingNodeIds.join(', ')}.`,
+                },
+              };
             }
             nextGraph.edges.push(op.edge);
             break;
@@ -1196,9 +1316,44 @@ export function internalSuperAgentRoutes(
 
       nextGraph = normalizeAuthorGraph(nextGraph);
 
-      const ids = new Set(nextGraph.nodes.map(n => n.id));
-      if (ids.size !== nextGraph.nodes.length || nextGraph.edges.some(e => !ids.has(e.source) || !ids.has(e.target))) {
-        return { status: 400 as const, body: { error: 'INVALID_GRAPH' } };
+      const ids = new Set<string>();
+      const duplicateNodeIds: string[] = [];
+      for (const n of nextGraph.nodes) {
+        if (ids.has(n.id)) {
+          if (!duplicateNodeIds.includes(n.id)) duplicateNodeIds.push(n.id);
+        } else {
+          ids.add(n.id);
+        }
+      }
+      const danglingEdges = nextGraph.edges
+        .filter(e => !ids.has(e.source) || !ids.has(e.target))
+        .map(e => ({
+          ...(e.id ? { edgeId: e.id } : {}),
+          source: e.source,
+          target: e.target,
+          missingNodeIds: [e.source, e.target].filter(endpointId => !ids.has(endpointId)),
+        }));
+      if (duplicateNodeIds.length > 0 || danglingEdges.length > 0) {
+        const reasons: string[] = [];
+        if (duplicateNodeIds.length > 0) {
+          reasons.push(`duplicate node ID(s): ${duplicateNodeIds.join(', ')}`);
+        }
+        if (danglingEdges.length > 0) {
+          const summary = danglingEdges
+            .slice(0, 8)
+            .map(e => `${e.source}->${e.target} (missing ${e.missingNodeIds.join(', ')})`)
+            .join('; ');
+          reasons.push(`dangling edge(s): ${summary}`);
+        }
+        return {
+          status: 400 as const,
+          body: {
+            error: 'INVALID_GRAPH',
+            message: `INVALID_GRAPH: ${reasons.join(' | ')}.`,
+            ...(duplicateNodeIds.length > 0 ? { duplicateNodeIds } : {}),
+            ...(danglingEdges.length > 0 ? { danglingEdges } : {}),
+          },
+        };
       }
 
       if (shouldCheckCatalog) {
@@ -1380,7 +1535,7 @@ export function internalSuperAgentRoutes(
           const prepared = prepareMediaEstimateSpec({
             ...node.data,
             ...(node.type ? { nodeType: node.type } : {}),
-          });
+          }, process.env, catalogForNode(node, catalog));
           const explicitEst =
             typeof node.data?.estimatedCredits === 'number' ? `#est=${node.data.estimatedCredits}` : '';
           return {
@@ -1400,6 +1555,7 @@ export function internalSuperAgentRoutes(
               memberId: input.memberId,
               role,
             },
+            catalogForNode(node, catalog),
           ),
       });
       costs = pricing.costs;
@@ -1450,6 +1606,7 @@ export function internalSuperAgentRoutes(
     );
 
     const previewScopedIds = parseQuoteNodeScope(effectiveNodeScope);
+    const displayMeta = buildQuoteDisplayMetadata(nodes, selected);
     const card: TvInternalQuoteCard = {
       quoteId: inputFingerprint + signature,
       inputFingerprint,
@@ -1463,6 +1620,8 @@ export function internalSuperAgentRoutes(
       ...(previewScopedIds && previewScopedIds.length === 1 ? { nodeId: previewScopedIds[0] } : {}),
       ...(previewScopedIds && previewScopedIds.length > 1 ? { nodeIds: previewScopedIds } : {}),
       pricedNodeIds: [...costs.keys()],
+      totalCanvasNodeCount: displayMeta.totalCanvasNodeCount,
+      ...(displayMeta.pricedNodeLabels ? { pricedNodeLabels: displayMeta.pricedNodeLabels } : {}),
     };
     return c.json(card);
   });
@@ -1575,7 +1734,7 @@ export function internalSuperAgentRoutes(
       }
       try {
         const { items } = await quoteInputs([targetNode], preCanvas.graph, retakeResolutions, async () => productionCatalog);
-        serverRetakeCost = await estimateCredits(items[0], productionActor);
+        serverRetakeCost = await estimateCredits(items[0], productionActor, catalogForNode(items[0], productionCatalog));
         if (serverRetakeCost < 0n) {
           throw new Denied(409, 'EXACT_PRICE_REQUIRED');
         }
@@ -1637,6 +1796,7 @@ export function internalSuperAgentRoutes(
       if (!quoteRes.rowCount) {
         return { status: 409 as const, body: { error: 'QUOTE_CONFIRMATION_REQUIRED' } };
       }
+      validateQuoteGraph(canvas.graph);
       const graphNodes = Array.isArray(canvas.graph?.nodes) ? canvas.graph.nodes : [];
       const graphEdges = Array.isArray(canvas.graph?.edges) ? canvas.graph.edges : [];
       const quoteRow = quoteRes.rows[0];
@@ -2203,6 +2363,133 @@ export function internalSuperAgentRoutes(
     throw new Denied(400, 'INVALID_ASPECT_RATIO');
   }
 
+  function pickInteractiveVariableId(rec: Record<string, unknown>): string | undefined {
+    const candidate = [
+      rec.variableId,
+      rec.variable_id,
+      rec.varId,
+      rec.var_id,
+      rec.variable,
+      rec.variableName,
+      rec.varName,
+      rec.key,
+      rec.var,
+      rec.name,
+      rec.target,
+      rec.field,
+      rec.flag,
+      rec.id,
+    ].find(v => typeof v === 'string' && v.trim().length > 0) as string | undefined;
+    return candidate?.trim();
+  }
+
+  function normalizeInteractiveCondition(raw: unknown): unknown {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+    const cond = raw as Record<string, unknown>;
+    const rawClauses = Array.isArray(cond.clauses)
+      ? cond.clauses
+      : Array.isArray(cond.conditions)
+        ? cond.conditions
+        : pickInteractiveVariableId(cond)
+          ? [cond]
+          : undefined;
+    if (!rawClauses) return raw;
+    const opAlias: Record<string, string> = {
+      '=': 'eq', '==': 'eq', '===': 'eq', equals: 'eq',
+      '!=': 'neq', '!==': 'neq', ne: 'neq',
+      '>': 'gt', '>=': 'gte', '<': 'lt', '<=': 'lte',
+    };
+    const clauses = rawClauses.map(entry => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+      const c = entry as Record<string, unknown>;
+      const varId = pickInteractiveVariableId(c);
+      const rawOp = typeof c.op === 'string' ? c.op.trim().toLowerCase()
+        : typeof c.operator === 'string' ? c.operator.trim().toLowerCase() : '';
+      const mappedOp = rawOp ? (opAlias[rawOp] ?? rawOp) : (c.value !== undefined ? 'eq' : '');
+      return {
+        ...c,
+        ...(varId ? { variableId: varId } : {}),
+        ...(mappedOp ? { op: mappedOp } : {}),
+      };
+    });
+    const mode = cond.mode === 'any' || cond.mode === 'all' ? cond.mode : 'all';
+    return { mode, clauses };
+  }
+
+  function parseShorthandEffectValue(varId: string, rawVal: unknown): Record<string, unknown> {
+    if (typeof rawVal === 'string') {
+      const m = /^([+-])\s*(\d+(?:\.\d+)?)$/.exec(rawVal.trim());
+      if (m) {
+        return { variableId: varId, op: m[1] === '-' ? 'sub' : 'add', value: Number(m[2]) };
+      }
+      if (rawVal.trim().toLowerCase() === 'toggle') {
+        return { variableId: varId, op: 'toggle' };
+      }
+    }
+    return { variableId: varId, op: 'set', value: rawVal };
+  }
+
+  const EFFECT_META_KEYS = new Set([
+    'variableId', 'variable_id', 'varId', 'var_id', 'variable', 'variableName', 'varName',
+    'key', 'var', 'name', 'target', 'field', 'flag', 'id',
+    'op', 'operator', 'action', 'value', 'delta', 'amount', 'type',
+  ]);
+
+  function normalizeInteractiveEffects(raw: unknown): unknown {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const mapObj = raw as Record<string, unknown>;
+      if (pickInteractiveVariableId(mapObj)) {
+        return normalizeInteractiveEffects([mapObj]);
+      }
+      const entries = Object.entries(mapObj).filter(([k]) => k.trim().length > 0 && !EFFECT_META_KEYS.has(k));
+      if (entries.length > 0) {
+        return entries.map(([k, v]) => parseShorthandEffectValue(k.trim(), v));
+      }
+      return raw;
+    }
+    if (!Array.isArray(raw)) return raw;
+    const opAlias: Record<string, string> = {
+      '=': 'set', assign: 'set',
+      '+': 'add', '+=': 'add', inc: 'add', increment: 'add',
+      '-': 'sub', '-=': 'sub', dec: 'sub', decrement: 'sub',
+      flip: 'toggle', invert: 'toggle',
+    };
+    return raw.map(entry => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+      const e = entry as Record<string, unknown>;
+      const varId = pickInteractiveVariableId(e);
+      if (!varId) {
+        const kv = Object.entries(e).filter(([k]) => k.trim().length > 0 && !EFFECT_META_KEYS.has(k));
+        if (kv.length === 1) {
+          return parseShorthandEffectValue(kv[0][0].trim(), kv[0][1]);
+        }
+      }
+      const rawOp = typeof e.op === 'string' ? e.op.trim().toLowerCase()
+        : typeof e.operator === 'string' ? e.operator.trim().toLowerCase()
+          : typeof e.action === 'string' ? e.action.trim().toLowerCase() : '';
+      let mappedOp = opAlias[rawOp] ?? rawOp;
+      let val = e.value ?? e.delta ?? e.amount;
+      if (!mappedOp) {
+        if (e.delta !== undefined) {
+          if (typeof e.delta === 'number' && Number.isFinite(e.delta) && e.delta < 0) {
+            mappedOp = 'sub';
+            val = Math.abs(e.delta);
+          } else {
+            mappedOp = 'add';
+          }
+        } else if (val !== undefined) {
+          mappedOp = 'set';
+        }
+      }
+      return {
+        ...e,
+        ...(varId ? { variableId: varId } : {}),
+        ...(mappedOp ? { op: mappedOp } : {}),
+        ...(val !== undefined ? { value: val } : {}),
+      };
+    });
+  }
+
   function normalizeInteractiveNode(raw: unknown, index: number): StoryNode {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       throw new Denied(400, 'INVALID_STORY_NODE');
@@ -2268,10 +2555,57 @@ export function internalSuperAgentRoutes(
             id: typeof ch.id === 'string' && ch.id.trim() ? ch.id.trim() : `${nodeId}-choice-${cIdx + 1}`,
             label,
             targetNodeId: targetCandidate ?? null,
+            ...(ch.condition !== undefined ? { condition: normalizeInteractiveCondition(ch.condition) } : {}),
+            ...(ch.effects !== undefined ? { effects: normalizeInteractiveEffects(ch.effects) } : {}),
           };
         })
       : [];
-    const events = Array.isArray(n.events) ? n.events : [];
+    const events = Array.isArray(n.events)
+      ? n.events.map(ev => {
+          if (!ev || typeof ev !== 'object' || Array.isArray(ev)) return ev;
+          const e = ev as Record<string, unknown>;
+          return {
+            ...e,
+            ...(e.effects !== undefined ? { effects: normalizeInteractiveEffects(e.effects) } : {}),
+            ...(Array.isArray(e.branches)
+              ? {
+                  branches: e.branches.map(br => {
+                    if (!br || typeof br !== 'object' || Array.isArray(br)) return br;
+                    const b = br as Record<string, unknown>;
+                    return {
+                      ...b,
+                      ...(b.condition !== undefined ? { condition: normalizeInteractiveCondition(b.condition) } : {}),
+                      ...(b.effects !== undefined ? { effects: normalizeInteractiveEffects(b.effects) } : {}),
+                    };
+                  }),
+                }
+              : {}),
+            ...(e.hotspot && typeof e.hotspot === 'object' && !Array.isArray(e.hotspot)
+              ? {
+                  hotspot: {
+                    ...(e.hotspot as Record<string, unknown>),
+                    ...((e.hotspot as Record<string, unknown>).effects !== undefined
+                      ? { effects: normalizeInteractiveEffects((e.hotspot as Record<string, unknown>).effects) }
+                      : {}),
+                  },
+                }
+              : {}),
+            ...(e.qte && typeof e.qte === 'object' && !Array.isArray(e.qte)
+              ? {
+                  qte: {
+                    ...(e.qte as Record<string, unknown>),
+                    ...((e.qte as Record<string, unknown>).successEffects !== undefined
+                      ? { successEffects: normalizeInteractiveEffects((e.qte as Record<string, unknown>).successEffects) }
+                      : {}),
+                    ...((e.qte as Record<string, unknown>).failEffects !== undefined
+                      ? { failEffects: normalizeInteractiveEffects((e.qte as Record<string, unknown>).failEffects) }
+                      : {}),
+                  },
+                }
+              : {}),
+          };
+        })
+      : [];
     const ending =
       n.ending && typeof n.ending === 'object' && !Array.isArray(n.ending)
         ? {
@@ -2332,6 +2666,61 @@ export function internalSuperAgentRoutes(
     return storySchema.parse({ ...row.draft, projectId: row.project_id, id: row.story_id });
   }
 
+  function normalizeInteractiveVariables(rawVars: unknown): unknown[] {
+    if (!Array.isArray(rawVars)) return [];
+    return rawVars.map((entry, idx) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
+      const rec = entry as Record<string, unknown>;
+      const rawId =
+        (typeof rec.id === 'string' && rec.id.trim())
+        || (typeof rec.key === 'string' && rec.key.trim())
+        || (typeof rec.variableId === 'string' && rec.variableId.trim())
+        || (typeof rec.name === 'string' && rec.name.trim())
+        || `var_${idx + 1}`;
+      const rawName =
+        (typeof rec.name === 'string' && rec.name.trim())
+        || (typeof rec.label === 'string' && rec.label.trim())
+        || (typeof rec.title === 'string' && rec.title.trim())
+        || rawId;
+      const rawInit = rec.initialValue ?? rec.defaultValue ?? rec.default ?? rec.value;
+      const declaredType = typeof rec.type === 'string' ? rec.type.trim().toLowerCase() : '';
+      let type: 'number' | 'boolean';
+      let initialValue: number | boolean;
+      if (typeof rawInit === 'boolean') {
+        type = declaredType === 'number' ? 'number' : 'boolean';
+        initialValue = type === 'number' ? (rawInit ? 1 : 0) : rawInit;
+      } else if (typeof rawInit === 'number' && Number.isFinite(rawInit)) {
+        type = declaredType === 'boolean' ? 'boolean' : 'number';
+        initialValue = type === 'boolean' ? Boolean(rawInit) : rawInit;
+      } else if (typeof rawInit === 'string') {
+        const lower = rawInit.trim().toLowerCase();
+        if (lower === 'true' || lower === 'false') {
+          type = 'boolean';
+          initialValue = lower === 'true';
+        } else {
+          const num = Number(lower);
+          if (lower !== '' && Number.isFinite(num)) {
+            type = 'number';
+            initialValue = num;
+          } else {
+            type = declaredType === 'boolean' || declaredType === 'bool' ? 'boolean' : 'number';
+            initialValue = type === 'boolean' ? false : 0;
+          }
+        }
+      } else {
+        type = declaredType === 'boolean' || declaredType === 'bool' ? 'boolean' : 'number';
+        initialValue = type === 'boolean' ? false : 0;
+      }
+      return {
+        ...rec,
+        id: rawId,
+        name: rawName,
+        type,
+        initialValue,
+      };
+    });
+  }
+
   function buildCanonicalInteractiveStory(input: {
     projectId: string;
     storyId: string;
@@ -2382,7 +2771,7 @@ export function internalSuperAgentRoutes(
       title,
       aspectRatio,
       startNodeId,
-      variables: Array.isArray(rawStory.variables) ? rawStory.variables : [],
+      variables: normalizeInteractiveVariables(rawStory.variables),
       nodes,
       ...(input.canvasId ? { sourceCanvasId: input.canvasId } : {}),
       ...(input.previous ? { revision: input.previous.revision, createdAt: input.previous.createdAt } : {}),
@@ -2640,7 +3029,7 @@ export function internalSuperAgentRoutes(
               typeof rawStoryObj?.startNodeId === 'string' && rawStoryObj.startNodeId.trim()
                 ? rawStoryObj.startNodeId.trim()
                 : previous.startNodeId,
-            variables: rawStoryObj && Array.isArray(rawStoryObj.variables) ? rawStoryObj.variables : previous.variables,
+            variables: rawStoryObj && Array.isArray(rawStoryObj.variables) ? normalizeInteractiveVariables(rawStoryObj.variables) : previous.variables,
             nodes: nextNodes,
           });
           return saveInteractiveStory(tx, workspaceId, merged, previous);
@@ -2894,6 +3283,7 @@ export function internalSuperAgentRoutes(
       db,
       { workspaceId: scope.workspaceId, projectId, canvasId, nodeId },
       parsed.data,
+      { storage: options.storage },
     );
     if (!outcome.ok) {
       return c.json(
@@ -2909,6 +3299,60 @@ export function internalSuperAgentRoutes(
       nodeId,
     });
     return c.json(outcome.body, 200);
+  });
+
+  // 13. Controlled S2S workspace asset bridge (OpenGame library -> OpenTV content-addressed blob + project asset) (OPEND-8555)
+  app.post('/projects/:projectId/assets/ingest', async c => {
+    const projectId = c.req.param('projectId');
+    const scopeRes = resolveInternalScope(c);
+    if (!scopeRes.ok) {
+      return c.json({ error: scopeRes.error }, scopeRes.status);
+    }
+    const { scope } = scopeRes;
+    if (!scope.writable) {
+      return c.json({ error: 'read_only', code: 'read_only' }, 403);
+    }
+    const access = await checkInternalProjectAccess(db, scope, projectId, 'write');
+    if (!access.ok) return c.json(access.body, access.status);
+
+    const declaredLen = Number(c.req.header('content-length'));
+    if (Number.isFinite(declaredLen) && declaredLen > MAX_INTERNAL_ASSET_INGEST_BYTES) {
+      return c.json(
+        {
+          error: 'ASSET_TOO_LARGE',
+          code: 'ASSET_TOO_LARGE',
+          message: `Asset exceeds ${MAX_INTERNAL_ASSET_INGEST_BYTES} bytes.`,
+        },
+        413,
+      );
+    }
+
+    const rawFilename = c.req.header('x-od-asset-filename');
+    let filename: string | undefined;
+    if (rawFilename) {
+      try {
+        filename = decodeURIComponent(rawFilename);
+      } catch {
+        filename = rawFilename;
+      }
+    }
+    const mimeType = c.req.header('x-od-asset-mime') || undefined;
+    const expectedSha256 = c.req.header('x-od-asset-sha256') || undefined;
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+
+    const outcome = await ingestVerifiedWorkspaceBlob(
+      db,
+      { workspaceId: scope.workspaceId, projectId },
+      { bytes, filename, mimeType, expectedSha256 },
+      { storage: options.storage },
+    );
+    if (!outcome.ok) {
+      return c.json(
+        { error: outcome.error, code: outcome.error, ...(outcome.details ?? {}) },
+        outcome.status,
+      );
+    }
+    return c.json(outcome.body, outcome.status);
   });
 
   return app;

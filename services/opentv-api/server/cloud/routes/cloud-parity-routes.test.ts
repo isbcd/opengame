@@ -401,6 +401,29 @@ test('OPEND-8372: POST /projects/:id/canvases/:cid/stitch enqueues media stitch 
   assert.equal(pollBody.asset.id, submitBody.jobId);
   assert.equal(pollBody.asset.kind, 'video');
   assert.match(pollBody.asset.url, /^https:\/\/cdn\.example\.test\//);
+
+  // Workbench EditorTimelineState audio tracks ('audio-vo', 'audio-bgm', 'audio-sfx') must not be dropped on /stitch
+  const tlRes = await app.request('/projects/p1/canvases/c1/stitch', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      nodeId: 'editor-1',
+      timeline: {
+        clips: [
+          { track: 'video', assetPath: `${clipA}.mp4`, startSec: 0 },
+          { track: 'audio-vo', assetPath: `${audioA}.mp3`, startSec: 0 },
+          { track: 'audio-bgm', assetPath: `${audioA}.mp3`, startSec: 0 },
+        ],
+      },
+    }),
+  });
+  assert.equal(tlRes.status, 202);
+  const lastQueued = queuedJobs.at(-1)!;
+  assert.equal(lastQueued.data.kind, 'stitch');
+  if (lastQueued.data.kind === 'stitch') {
+    assert.deepEqual(lastQueued.data.clips, [clipA]);
+    assert.deepEqual(lastQueued.data.audio, [audioA]);
+  }
 });
 
 test('OPEND-8388: DELETE /projects/:id cleans up non-cascading FK children before deleting project', async () => {

@@ -1,32 +1,25 @@
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
+import { Divider } from 'open-design-ui/divider';
 import { creativeStudios, type CreativeStudio, type MediaStudio } from '../../../shared/studio-catalog';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
-import { HappyWanMark, NanoBananaMark } from '../../../packages/design-system/react/ExternalProductMarks';
 import { brand } from '../../../packages/design-system/index.js';
 import { RemixIcon } from '../icons/RemixIcons';
 import { usesHostedStudioAccount, useCloudFeatureEnabled } from '../utils/cloudFeatures';
-import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { useI18n } from '../i18n/I18n';
 import { DesktopWindowControls, useEffectiveStudioContext, type AppNavigationProps } from './AppSidebar';
 import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { ApplicationAccountMenu } from './ApplicationChrome';
+import { TopBarRouterLink } from './AppsCornerEntries';
+import { PricingEntry } from './PricingEntry';
 import { BetaBadge } from './BetaBadge';
-import { CommunityLink } from './CommunityLink';
-import { FeedbackPopover } from './FeedbackPopover';
-import { isSignupGrantLanding, startSignupGrantLogin } from './accountLogin';
 import { defaultSignupGrantImageModel } from '../../../shared/signup-grant';
-import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useSignupGrantOffer } from './useSignupGrantOffer';
 import { mediaNavDestination, primaryStudioBadge } from './studioDestinations';
-import { reportCreativeClick } from './exploreTracking';
-import { EXTERNAL_PRODUCT_LINKS, externalProductHref } from './externalProductLinks';
 import { send, slugField } from './reporting';
 import { trackV2ElementClicked } from './trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeStudio, sanitizeSnakeEnum } from '../../../tracking/v2/contract';
-import { GitHubLink } from './GitHubLink';
-import { PricingEntry } from './PricingEntry';
 import { useLocation } from 'react-router';
 
 import { Popover } from '../components/ui/Popover';
@@ -51,7 +44,7 @@ function communityTarget() {
 }
 
 /** Studios shown on the global top bar, in this order (aligned with the workspace sidebar). */
-const PRIMARY_STUDIOS = ['game', 'motion', 'design', 'tv'] as const;
+const PRIMARY_STUDIOS = ['game', 'ads', 'motion', 'design', 'tv'] as const;
 
 /** Remember the last active pill geometry across route remounts so tab switches still glide smoothly. */
 let lastNavIndicator: { left: number; width: number } | null = null;
@@ -108,9 +101,10 @@ export function HomeTopNav({
   const onSkills = pathname.startsWith('/skills');
   const studioById = new Map<string, CreativeStudio>(creativeStudios.map(studio => [studio.id, studio]));
   const gamesEnabled = useCloudFeatureEnabled('gameStudio');
+  const openAdsEnabled = useCloudFeatureEnabled('openAds');
   const designEnabled = useCloudFeatureEnabled('designStudio');
   const primary = PRIMARY_STUDIOS
-    .filter(id => (gamesEnabled || id !== 'game') && (designEnabled || id !== 'design'))
+    .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design'))
     .map(id => studioById.get(id))
     .filter((studio): studio is CreativeStudio => Boolean(studio));
   const audioStudio = creativeStudios.find((studio): studio is MediaStudio => studio.surface === 'media' && studio.primaryModality === 'audio');
@@ -132,6 +126,7 @@ export function HomeTopNav({
 
   const rawStudioActive = (studio: CreativeStudio) => {
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
+    if (studio.id === 'ads') return activeStudioContext === 'ads';
     if (studio.id === 'motion') return activeStudioContext === 'motion';
     if (studio.id === 'design') return activeStudioContext === 'design';
     if (studio.id === 'tv') return activeStudioContext === 'tv' || specialty?.id === 'tv';
@@ -162,7 +157,6 @@ export function HomeTopNav({
   const onImage = activeNavKey === 'image';
   const onVideo = activeNavKey === 'video';
   const onExplore = activeNavKey === 'explore';
-  const guest = useIsKnownCloudGuest();
   const cloudWeb = useCloudWebMode();
   const hostedAccount = usesHostedStudioAccount(cloudWeb);
   const [imageMenuOpen, setImageMenuOpen] = useState(false);
@@ -278,7 +272,6 @@ export function HomeTopNav({
     click('nav_studio', studio.id, inOverflow, studio.id);
     onChooseStudio(studio);
   };
-  const productLinks = hostedAccount ? EXTERNAL_PRODUCT_LINKS.filter(link => link.id !== 'nano3') : EXTERNAL_PRODUCT_LINKS;
   const secondaryLinks = (<>
     {gamesEnabled && <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onCommunityActive ? 'page' : undefined} onClick={() => { setMoreOpen(false); click('nav_more', 'community', compactNav); writeWorkspaceHistory(communityTarget()); }}>
       {t('Community', undefined, 'home nav')}
@@ -289,59 +282,6 @@ export function HomeTopNav({
     <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onPluginsActive ? 'page' : undefined} onClick={() => { setMoreOpen(false); click('nav_more', 'plugins', compactNav); onOpenPage('plugins'); }}>
       {t('Plugins')}
     </Button>
-    {productLinks.map((link, index) => {
-      const href = externalProductHref(link, locale);
-      const hint = t('Open {value0} in a new tab', { value0: link.label });
-      const hintId = `om-home-topnav-external-hint-${link.id}`;
-      const reportExternalClick = () => {
-        setMoreOpen(false);
-        reportCreativeClick(
-          trackingPage,
-          'creative_nav',
-          'open_external',
-          { navTarget: link.id, position: index + 1, inOverflow: compactNav },
-          undefined,
-          { v2Only: true },
-        );
-      };
-      return (
-        <a
-          key={link.id}
-          className="om-home-topnav-link om-home-topnav-external"
-          data-external-product={link.id}
-          href={href}
-          target="_blank"
-          rel="noopener noreferrer"
-          title={hint}
-          aria-label={link.label}
-          aria-describedby={hintId}
-          onClick={event => {
-            reportExternalClick();
-            if (isDesktopApp()) {
-              event.preventDefault();
-              void openExternalUrl(href);
-            }
-          }}
-          onAuxClick={event => {
-            if (event.button !== 1) return;
-            reportExternalClick();
-            if (isDesktopApp()) {
-              event.preventDefault();
-              void openExternalUrl(href);
-            }
-          }}
-        >
-          <span className="om-home-topnav-external-mark" aria-hidden="true">
-            {link.id === 'nano3' ? <NanoBananaMark width={16} height={16} /> : <HappyWanMark width={16} height={16} />}
-          </span>
-          <span className="om-home-topnav-external-label" lang="en">{link.label}</span>
-          <span className="om-home-topnav-external-arrow" aria-hidden="true">
-            <RemixIcon name="arrow-right-up-line" size={12} />
-          </span>
-          <span className="sr-only" id={hintId}>{hint}</span>
-        </a>
-      );
-    })}
   </>);
   return (
     <header className="om-home-topnav" aria-label={t('Home navigation')}>
@@ -354,7 +294,7 @@ export function HomeTopNav({
         <Button variant="plain" type="button" className="om-home-topnav-link" aria-current={onExplore ? 'page' : undefined} onClick={() => { click('nav_explore', 'explore'); onOpenPage('explore'); }}>
           {t('Explore')}
         </Button>
-        <span className="om-home-topnav-divider" aria-hidden="true" />
+        <Divider orientation="vertical" className="om-home-topnav-divider h-3.5" aria-hidden="true" />
         {primary.map(studio => (
           <Button
             key={studio.id}
@@ -369,7 +309,7 @@ export function HomeTopNav({
             {t(studio.title)}
           </Button>
         ))}
-        <span className="om-home-topnav-divider" aria-hidden="true" />
+        <Divider orientation="vertical" className="om-home-topnav-divider h-3.5" aria-hidden="true" />
         {hostedAccount && defaultSignupGrantImageModel(signupOffer) ? (
           <Popover align="start" openOnHover open={imageMenuOpen} onOpenChange={setImageMenuOpen}
             aria-label={t('Image')}
@@ -397,7 +337,7 @@ export function HomeTopNav({
             {t('Audio')}
           </Button>
         )}
-        <span className="om-home-topnav-divider" aria-hidden="true" />
+        <Divider orientation="vertical" className="om-home-topnav-divider h-3.5" aria-hidden="true" />
         {compactNav ? (
           <Popover open={moreOpen} onOpenChange={setMoreOpen} align="end" aria-label={t('More')}
             trigger={<Button variant="plain" type="button" className="om-home-topnav-link om-home-topnav-more"
@@ -431,15 +371,8 @@ export function HomeTopNav({
           onOpenScenarioHub={onOpenScenarioHub}
           onNotify={onNotify}
         />
-        <FeedbackPopover />
-        <CommunityLink />
+        <TopBarRouterLink trackingPage={trackingPage} />
         <PricingEntry trackingPage={trackingPage} layout="header" />
-        <GitHubLink />
-        {guest && isSignupGrantLanding(location) && defaultSignupGrantImageModel(signupOffer) && <Button variant="plain" type="button"
-          className="om-home-topnav-link" data-testid="header-signup-grant"
-          onClick={() => void startSignupGrantLogin('header_signin', trackingPage)}>
-          {t('Sign in for free images')}
-        </Button>}
         <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={trackingPage} />
         <DesktopWindowControls />
       </div>

@@ -422,3 +422,338 @@ test('OPEND-8456: POST /projects with initialPrompt and 0-node AI remix template
   assert.equal(g2.nodes?.[0]?.id, INITIAL_BRIEF_NODE_ID);
   assert.match(String(g2.nodes?.[0]?.data?.prompt), /4幕高反转短剧分镜/);
 });
+
+test('OPEND-8410: GET /projects/templates/:id/preview returns full bundle canvas & assets with zero DB/S3 writes and works for read-only actors', async () => {
+  const embeddedImgBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
+  const bundleZip = buildStoredZip([
+    {
+      name: 'bundle-root/project.json',
+      data: Buffer.from(JSON.stringify({
+        name: '别姬完整工程',
+        canvases: [{ file: 'canvases/canvas-1.canvas.json', name: '第一幕完整画布' }],
+      })),
+    },
+    {
+      name: 'bundle-root/canvases/canvas-1.canvas.json',
+      data: Buffer.from(JSON.stringify({
+        name: '第一幕完整画布',
+        nodes: [
+          {
+            id: 'n-text',
+            type: 'text',
+            position: { x: 40, y: 80 },
+            data: { label: '分镜脚本', prompt: '霓虹雨夜开场，戏台光影交错', lastJobId: 'stale-job', errorMessage: 'old' },
+          },
+          {
+            id: 'n-img',
+            type: 'image',
+            position: { x: 420, y: 80 },
+            data: {
+              label: '角色定妆',
+              model: 'libtv/image',
+              prompt: '京剧花旦雨夜定妆特写',
+              outputAssets: [
+                { id: 'a1', relativePath: 'assets/images/hero.png', kind: 'image', name: 'hero.png' },
+                { id: 'a2', relativePath: 'remote/cdn.png', url: 'https://r.open-design.ai/files/cdn.png', kind: 'image', name: 'cdn.png' },
+              ],
+            },
+          },
+        ],
+        edges: [{ id: 'e-1', source: 'n-text', target: 'n-img', label: '脚本参考' }],
+      })),
+    },
+    {
+      name: 'bundle-root/assets/images/hero.png',
+      data: embeddedImgBytes,
+    },
+  ]);
+
+  let bundleFetchCount = 0;
+  const fakeFetch: typeof fetch = async (input) => {
+    const url = String(input);
+    if (url.endsWith('/main.json')) {
+      return Response.json({
+        resourceId: DEFAULT_PRISM_OPENTV_RESOURCE_ID,
+        environment: 'prod',
+        channel: 'default',
+        publicationId: 'pub-preview-8410',
+        defaultLocale: 'zh-CN',
+        content: {
+          'zh-CN': {
+            pageId: OPENTV_PRISM_PAGE_ID,
+            templates: [
+              {
+                id: 'canvas-bieji-preview',
+                name: '《别姬》',
+                summary: '国风戏曲短片模板',
+                category: 'short-drama',
+                aspectRatio: '9:16',
+                workflowMode: 'canvas',
+                nodeCount: 2,
+                bundleUrl: 'https://r.open-design.ai/files/bieji.zip',
+                workflow: { nodes: [{ id: 'n-text', type: 'text', position: { x: 0, y: 0 }, data: { label: 'Truncated' } }], edges: [] },
+              },
+              {
+                id: 'remix-prompt-only',
+                name: '悬疑口播模板',
+                summary: 'AI 复刻模板',
+                category: 'short-drama',
+                aspectRatio: '9:16',
+                workflowMode: 'agent-remix',
+                creationPrompt: '3秒反转悬疑开场提示词',
+              },
+            ],
+          },
+        },
+      });
+    }
+    if (url === 'https://r.open-design.ai/files/bieji.zip') {
+      bundleFetchCount += 1;
+      return new Response(new Uint8Array(bundleZip), { status: 200 });
+    }
+    return new Response('not found', { status: 404 });
+  };
+
+  const writeQueries: string[] = [];
+  const fakeDb = {
+    async query(sql: string) {
+      if (/^\s*(INSERT|UPDATE|DELETE)\b/i.test(sql)) {
+        writeQueries.push(sql);
+      }
+      return { rows: [], rowCount: 0 };
+    },
+  } as unknown as Pool;
+
+  let storagePutCalls = 0;
+  stores.set(fakeDb, {
+    exists: async () => false,
+    put: async () => { storagePutCalls += 1; },
+    signGet: async (k: string) => `https://signed.invalid/${k}`,
+  } as unknown as Storage);
+
+  const app = new Hono<CloudEnv>();
+  app.use('*', async (c, next) => {
+    // Even read-only workspace viewers can preview templates cleanly.
+    c.set('actor', {
+      appUserId: 'u-viewer',
+      memberId: 'm-viewer',
+      workspaceId: 'ws-preview-1',
+      workspaceType: 'team',
+      role: 'viewer',
+      writable: false,
+    });
+    await next();
+  });
+  app.route('/projects', templates(fakeDb, fakeFetch));
+
+  // 1. Full Prism bundle read-only preview returns ALL nodes, edges, prompts, adapted models & asset URLs
+  const res = await app.request('http://opentv.test/projects/templates/canvas-bieji-preview/preview?locale=zh-CN');
+  assert.equal(res.status, 200);
+  const body = await res.json() as {
+    readOnly: boolean;
+    template: { id: string; nodeCount: number; canvasCount: number };
+    canvases: Array<{
+      name: string;
+      nodes: Array<{ id: string; data: { prompt?: string; model?: string; lastJobId?: string; outputAssets?: Array<{ url?: string }> } }>;
+      edges: Array<{ id: string; source: string; target: string }>;
+    }>;
+  };
+  assert.equal(body.readOnly, true);
+  assert.equal(body.template.id, 'canvas-bieji-preview');
+  assert.equal(body.template.nodeCount, 2);
+  assert.equal(body.template.canvasCount, 1);
+  assert.equal(body.canvases[0].name, '第一幕完整画布');
+  assert.equal(body.canvases[0].nodes.length, 2);
+  assert.equal(body.canvases[0].edges.length, 1);
+  assert.equal(body.canvases[0].nodes[0].data.prompt, '霓虹雨夜开场，戏台光影交错');
+  assert.equal(body.canvases[0].nodes[0].data.lastJobId, undefined, 'transient runtime fields must be stripped');
+  assert.notEqual(body.canvases[0].nodes[1].data.model, 'libtv/image', 'legacy model must be adapted for cloud');
+  assert.equal(
+    body.canvases[0].nodes[1].data.outputAssets?.[0]?.url,
+    '/api/opentv/projects/templates/canvas-bieji-preview/preview-asset?path=assets%2Fimages%2Fhero.png&workspaceId=ws-preview-1',
+  );
+  assert.equal(body.canvases[0].nodes[1].data.outputAssets?.[1]?.url, 'https://r.open-design.ai/files/cdn.png');
+
+  // 2. Repeated preview hits LRU cache (bundle downloaded only once) and zero DB/S3 writes occurred
+  const res2 = await app.request('http://opentv.test/projects/templates/canvas-bieji-preview/preview?locale=zh-CN');
+  assert.equal(res2.status, 200);
+  assert.equal(bundleFetchCount, 1, 'bundle preview must reuse LRU cache');
+  assert.equal(writeQueries.length, 0, 'preview must perform zero DB writes');
+  assert.equal(storagePutCalls, 0, 'preview must perform zero S3 uploads');
+
+  // 3. Preview asset serves embedded image with nosniff and rejects unsafe/non-asset paths
+  const assetRes = await app.request('http://opentv.test/projects/templates/canvas-bieji-preview/preview-asset?path=assets/images/hero.png');
+  assert.equal(assetRes.status, 200);
+  assert.equal(assetRes.headers.get('content-type'), 'image/png');
+  assert.equal(assetRes.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(Buffer.from(await assetRes.arrayBuffer()), embeddedImgBytes);
+
+  const badTraversal = await app.request('http://opentv.test/projects/templates/canvas-bieji-preview/preview-asset?path=assets/../project.json');
+  assert.equal(badTraversal.status, 400);
+  const badRoot = await app.request('http://opentv.test/projects/templates/canvas-bieji-preview/preview-asset?path=project.json');
+  assert.equal(badRoot.status, 400);
+
+  // 4. Built-in & 0-node agent-remix templates also render cleanly without DB writes
+  const builtinRes = await app.request('http://opentv.test/projects/templates/tpl-short-drama-9x16/preview');
+  assert.equal(builtinRes.status, 200);
+  const builtinBody = await builtinRes.json() as { canvases: Array<{ nodes: unknown[]; edges: unknown[] }> };
+  assert.ok(builtinBody.canvases[0].nodes.length >= 4);
+  assert.ok(builtinBody.canvases[0].edges.length >= 3);
+
+  const remixRes = await app.request('http://opentv.test/projects/templates/remix-prompt-only/preview');
+  assert.equal(remixRes.status, 200);
+  const remixBody = await remixRes.json() as { canvases: Array<{ nodes: Array<{ id: string; data: { prompt?: string } }> }> };
+  assert.equal(remixBody.canvases[0].nodes[0].id, INITIAL_BRIEF_NODE_ID);
+  assert.equal(remixBody.canvases[0].nodes[0].data.prompt, '3秒反转悬疑开场提示词');
+
+  // 5. Unknown template returns 404
+  const missingRes = await app.request('http://opentv.test/projects/templates/does-not-exist/preview');
+  assert.equal(missingRes.status, 404);
+  assert.equal(writeQueries.length, 0);
+});
+
+test('POST /projects/import strips untrusted URLs (including timeline/stage3d), preserves allowlisted template media, and streams oversized multipart aborts', async () => {
+  const { db, insertedCanvases, insertedAssets } = makeFakeDb();
+  const storedObjects = new Map<string, Buffer>();
+  const storage = {
+    async exists(key: string) {
+      return storedObjects.has(key);
+    },
+    async put(key: string, body: Buffer) {
+      storedObjects.set(key, body);
+    },
+  } as unknown as Storage;
+  stores.set(db, storage);
+
+  const app = new Hono<CloudEnv>();
+  app.use('*', async (c, next) => {
+    c.set('actor', { appUserId: 'u1', workspaceId: 'ws-1', memberId: 'm1', role: 'owner', writable: true });
+    await next();
+  });
+  app.route('/projects', templates(db));
+
+  const trustedTemplateUrl = 'https://files.tapnow.art/templates/hero-frame.png';
+  // Archive combining:
+  // 1) an allowlisted Prism/community template media placeholder (`remote/...` on files.tapnow.art)
+  // 2) attacker SSRF / arbitrary https URLs on asset refs
+  // 3) attacker URLs inside editorTimeline clips and stage3d cameras/models
+  const mixedArchive = buildStoredZip([
+    {
+      name: 'project.json',
+      data: Buffer.from(JSON.stringify({ name: 'PoC Import', canvases: [{ file: 'canvases/canvas-1.canvas.json' }] })),
+    },
+    {
+      name: 'canvases/canvas-1.canvas.json',
+      data: Buffer.from(JSON.stringify({
+        name: 'Canvas 1',
+        nodes: [
+          {
+            id: 'n1',
+            type: 'image',
+            data: {
+              inputAssets: [
+                { relativePath: 'remote/hero-frame.png', kind: 'image', url: trustedTemplateUrl, sourceUrl: 'http://127.0.0.1:18080/leak' },
+                { relativePath: 'remote/evil-host.png', kind: 'image', url: 'https://evil.example/phish.png' },
+                { relativePath: 'assets/ssrf.png', kind: 'image', url: 'http://127.0.0.1:18080/x', sourceUrl: 'http://169.254.169.254/latest/meta-data/' },
+              ],
+              outputAssets: [{ relativePath: 'assets/out.png', kind: 'image', url: 'https://evil.example/out.png' }],
+              takeHistory: [{ id: 't1', outputAssets: [{ relativePath: 'assets/take.png', kind: 'image', url: 'https://evil.example/take.png' }] }],
+            },
+          },
+          {
+            id: 'n-stage',
+            type: 'stage3d',
+            data: {
+              stage3d: {
+                modelUrl: 'https://evil.example/scene.glb',
+                previewUrl: 'https://evil.example/preview.png',
+                cameras: [{ id: 'cam-1', lastCaptureUrl: 'http://127.0.0.1:18080/cam.png' }],
+              },
+            },
+          },
+          {
+            id: 'n-editor',
+            type: 'editor',
+            data: {
+              editorTimeline: {
+                clips: [{ id: 'clip-1', thumbnailUrl: 'https://evil.example/thumb.png', url: 'http://127.0.0.1:18080/clip.mp4' }],
+              },
+            },
+          },
+        ],
+        edges: [],
+      })),
+    },
+  ]);
+
+  const res = await app.request('http://opentv.test/projects/import', {
+    method: 'POST',
+    headers: { 'content-type': 'application/zip' },
+    body: new Uint8Array(mixedArchive),
+  });
+  assert.equal(res.status, 201);
+  const imported = (await res.json()) as { assets: Array<{ assetId: string; kind: string }> };
+  assert.deepEqual(imported.assets, [{ assetId: 'remote/hero-frame.png', kind: 'remote' }]);
+  assert.deepEqual(insertedAssets, [{ assetId: 'remote/hero-frame.png', sha256: trustedTemplateUrl }]);
+
+  const savedGraph = insertedCanvases[0]?.graph as {
+    nodes: Array<{ id: string; data: Record<string, unknown> }>;
+  };
+  const imgNode = savedGraph.nodes.find(n => n.id === 'n1')!;
+  const inputAssets = imgNode.data.inputAssets as Array<Record<string, unknown>>;
+  assert.equal(inputAssets[0].url, trustedTemplateUrl, 'allowlisted template media URL must be preserved');
+  assert.equal('sourceUrl' in inputAssets[0], false);
+  assert.equal('url' in inputAssets[1], false, 'non-allowlisted remote/ host must be stripped');
+  assert.equal('url' in inputAssets[2], false, 'loopback SSRF URL must be stripped');
+  assert.equal('sourceUrl' in inputAssets[2], false);
+  assert.equal('url' in (imgNode.data.outputAssets as Array<Record<string, unknown>>)[0], false);
+  assert.equal('url' in ((imgNode.data.takeHistory as Array<{ outputAssets: Array<Record<string, unknown>> }>)[0].outputAssets[0]), false);
+
+  const stageNode = savedGraph.nodes.find(n => n.id === 'n-stage')!;
+  const stage3d = stageNode.data.stage3d as { modelUrl?: unknown; previewUrl?: unknown; cameras: Array<Record<string, unknown>> };
+  assert.equal('modelUrl' in stage3d, false);
+  assert.equal('previewUrl' in stage3d, false);
+  assert.equal('lastCaptureUrl' in stage3d.cameras[0], false);
+
+  const editorNode = savedGraph.nodes.find(n => n.id === 'n-editor')!;
+  const clips = (editorNode.data.editorTimeline as { clips: Array<Record<string, unknown>> }).clips;
+  assert.equal('thumbnailUrl' in clips[0], false);
+  assert.equal('url' in clips[0], false);
+
+  // Oversized chunked multipart upload (no Content-Length header) must abort via streaming receiveArchive
+  // without buffering the full payload in memory.
+  const boundary = '----opentvstreamtest';
+  const preamble = Buffer.from(
+    `--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="big.zip"\r\nContent-Type: application/zip\r\n\r\n`,
+  );
+  const oneMiB = new Uint8Array(1024 * 1024);
+  let chunksSent = 0;
+  let canceled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(preamble);
+    },
+    pull(controller) {
+      if (chunksSent >= 200) {
+        controller.close();
+        return;
+      }
+      chunksSent += 1;
+      controller.enqueue(oneMiB);
+    },
+    cancel() {
+      canceled = true;
+    },
+  });
+  const chunkedReq = new Request('http://opentv.test/projects/import', {
+    method: 'POST',
+    headers: { 'content-type': `multipart/form-data; boundary=${boundary}` },
+    body: stream,
+    duplex: 'half',
+  } as RequestInit);
+  const chunkedRes = await app.request(chunkedReq);
+  assert.equal(chunkedRes.status, 413);
+  assert.equal(((await chunkedRes.json()) as { error: string }).error, 'archive_too_large');
+  assert.ok(chunksSent <= 70, `expected streaming pipeline to abort near 64-65 MiB cap (well before 200 MiB EOF), sent ${chunksSent} chunks`);
+  assert.equal(canceled, true, 'expected upstream request stream to be canceled on ArchiveTooLarge');
+});

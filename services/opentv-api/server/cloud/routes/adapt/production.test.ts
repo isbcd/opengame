@@ -193,9 +193,11 @@ it('only reviews the current complete film, rejects concurrent work and reuses a
   t.mock.method(globalThis, 'fetch', async (_: URL, init: RequestInit) => {
     calls++;
     assert.equal(new Headers(init.headers).get('idempotency-key'), 'film-review-' + asset);
+    assert.equal(JSON.parse(String(init.body)).model, 'gemini-4-neon');
     assert.match(JSON.parse(String(init.body)).messages[1].content[1].image_url.url, /^data:video\/mp4;base64,/);
     assert.equal((await review({ asset })).status, 409);
-    return Response.json({ choices: [{ message: { content: JSON.stringify(expected) } }] });
+    if (calls === 1) return new Response('private upstream response', { status: 404 });
+    return Response.json({ choices: [{ finish_reason: 'STOP', message: { content: [{ type: 'text', text: JSON.stringify(expected) }] } }] });
   });
   assert.equal((await review({ asset })).status, 403);
   member = true;
@@ -205,8 +207,10 @@ it('only reviews the current complete film, rejects concurrent work and reuses a
   assert.equal((await review({ asset: randomUUID() })).status, 409);
   assert.equal((await review({ asset, url: 'https://invalid.test' })).status, 400);
   assert.equal(calls, 0);
+  assert.deepEqual(await (await review({ asset })).json(), { status: 'unavailable', reason: 'model', issues: [] });
+  assert.equal(calls, 1);
   assert.deepEqual(await (await review({ asset })).json(), expected);
   assert.deepEqual(await (await review({ asset })).json(), expected);
   assert.deepEqual((await (await app.request('/s/r/production')).json()).review, expected);
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
 });

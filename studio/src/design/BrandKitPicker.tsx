@@ -125,7 +125,7 @@ export function BrandKitPicker({
     <>
       <Popover.Root modal={false} open={open} onOpenChange={next => { setOpen(next); if (!next) setHovered(null); }}>
         <Popover.Trigger render={
-          <Button type="button" size="sm" variant={selected ? 'secondary' : 'ghost'} icon={<RemixIcon name="palette-line" size={14} />}>
+          <Button type="button" size="xs" variant={selected ? 'secondary' : 'ghost'} icon={<RemixIcon name="palette-line" size={14} />}>
             <span>{selected ? selected.name : t('Brand Kit')}</span>
             {selected && selected.swatches.length > 0 && (
               <span className="om-design-swatches">
@@ -151,7 +151,7 @@ export function BrandKitPicker({
                   />
                   <div className="om-design-bk-list">
                     {selected && (
-                      <Button type="button" size="sm" variant="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { onSelect(null); setOpen(false); }}>
+                      <Button type="button" size="xs" variant="ghost" style={{ justifyContent: 'flex-start' }} onClick={() => { onSelect(null); setOpen(false); }}>
                         {t('Clear Brand Kit')}
                       </Button>
                     )}
@@ -164,7 +164,7 @@ export function BrandKitPicker({
                       >
                         <Button
                           type="button"
-                          size="sm"
+                          size="xs"
                           variant={selected?.id === kit.id ? 'secondary' : 'ghost'}
                           className="om-design-bk-row-btn"
                           onClick={() => { onSelect(kit); setOpen(false); }}
@@ -172,7 +172,7 @@ export function BrandKitPicker({
                           <span className="om-design-bk-row-name">{kit.name}</span>
                           <span className="om-design-muted" style={{ fontSize: 11 }}>{kit.category}</span>
                         </Button>
-                        <IconButton
+                        <IconButton size="xs"
                           aria-label={t('View Brand Kit details')}
                           icon={<RemixIcon name="eye-line" size={14} />}
                           onClick={() => { setDetailKit(kit); setOpen(false); }}
@@ -200,10 +200,10 @@ export function BrandKitPicker({
                         <p className="om-design-card-desc" style={{ margin: 0 }}>{previewKit.description}</p>
                       )}
                       <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                        <Button type="button" size="sm" variant="primary" onClick={() => { onSelect(previewKit); setOpen(false); }}>
+                        <Button type="button" size="xs" variant="primary" onClick={() => { onSelect(previewKit); setOpen(false); }}>
                           {t('Select')}
                         </Button>
-                        <Button type="button" size="sm" variant="secondary" icon={<RemixIcon name="eye-line" size={13} />} onClick={() => { setDetailKit(previewKit); setOpen(false); }}>
+                        <Button type="button" size="xs" variant="secondary" icon={<RemixIcon name="eye-line" size={13} />} onClick={() => { setDetailKit(previewKit); setOpen(false); }}>
                           {t('View details')}
                         </Button>
                       </div>
@@ -229,7 +229,7 @@ export function BrandKitPicker({
                     <span className="om-design-badge">{detailKit.category}</span>
                     {detailKit.appearance && <span className="om-design-badge">{detailKit.appearance}</span>}
                   </div>
-                  <IconButton aria-label={t('Close')} icon={<RemixIcon name="close-line" size={16} />} onClick={() => setDetailKit(null)} />
+                  <IconButton size="xs" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={16} />} onClick={() => setDetailKit(null)} />
                 </div>
 
                 <div className="om-design-bk-detail-stage">
@@ -263,8 +263,8 @@ export function BrandKitPicker({
                     </a>
                   ) : <span />}
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setDetailKit(null)}>{t('Close')}</Button>
-                    <Button type="button" size="sm" variant="primary" onClick={() => { onSelect(detailKit); setDetailKit(null); }}>
+                    <Button type="button" size="xs" variant="ghost" onClick={() => setDetailKit(null)}>{t('Close')}</Button>
+                    <Button type="button" size="xs" variant="primary" onClick={() => { onSelect(detailKit); setDetailKit(null); }}>
                       {t('Use Brand Kit')}
                     </Button>
                   </div>

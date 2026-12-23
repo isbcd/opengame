@@ -465,7 +465,7 @@ it('defaults Shorts Studio to 9:16 on OpenDesign video models publishing ratios 
   await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'video', prompt: 'Vertical skyline', references: [] }} studio={studio} />));
   generate.mockResolvedValue({ job: { id: 'shorts-job' } });
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
-  expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: video.id, parameters: { ratio: '9:16' } }));
+  expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: video.id, parameters: { ratio: '9:16', duration: 5 } }));
 
   const imageBase: Model = {
     id: 'opendesign:nano-banana-2', provider: 'opendesign', modelId: 'nano-banana-2', label: 'Nano Banana 2', modality: 'image', mode: 'text-to-image', source: 'live',
@@ -642,7 +642,7 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   generate.mockResolvedValue({ job: { id: 'seedance-15s' } });
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate).toHaveBeenCalledWith(expect.objectContaining({
-    action: 'generate', model: seedance.id, parameters: { duration: 15, generate_audio: false },
+    action: 'generate', model: seedance.id, parameters: { ratio: '16:9', resolution: '720p', duration: 15, generate_audio: false },
   }));
 
   // Switch model to wan-2.7: audio renders as a static always-on card (no switch), resolution has [720p, 1080p], duration ticks update to [2, 5, 10, 15].
@@ -3494,7 +3494,7 @@ it.each(['active', 'unknown', 'billing-unavailable', 'billing-unavailable-pinned
     chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image'),
   }} />);
   generate.mockResolvedValue({ job: { id: 'restored-job' } });
-  armGuestStudioAutoSubmit(draftKey);
+  armGuestStudioAutoSubmit(draftKey, pinnedFlagship ? flagship.id : lite.id);
   try {
     // Public preview cannot submit, despite having the same ID and complete parameter controls.
     await act(async () => renderCatalog([preview], []));
@@ -4086,4 +4086,49 @@ it('reads canonical { page, scene } from V2RouteContext and suppresses sign-in g
     resetTrackingV2ForTests();
     vi.unstubAllGlobals();
   }
+});
+
+it('recovers from a stale guest preview model pin (wan-2.7 -> happywan) and surfaces submitError in the video sidebar (OPEND-8523)', async () => {
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const happywanLive: Model = {
+    id: 'opendesign:happywan',
+    modelId: 'happywan',
+    label: 'HappyWan',
+    provider: 'opendesign',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+  };
+  generate.mockRejectedValueOnce(new Error('HappyWan upstream rejected this prompt'));
+
+  await act(async () => root.render(
+    <AssetComposer
+      {...props}
+      draft={{ modality: 'video', prompt: 'A cinematic ocean wave at sunrise', preferredModel: 'hub:happywan', model: 'opendesign:wan-2.7', references: [] }}
+      studio={{
+        catalog: {
+          catalog: {
+            models: [happywanLive],
+            mode: 'opendesign',
+            status: { routes: { video: happywanLive.id }, providers: [unifiedCloudProvider], agents: [], capabilities: [] },
+          },
+          failed: false,
+          retry: vi.fn(),
+        },
+        chooseModel: vi.fn(),
+        remember: vi.fn(),
+        destination: mediaEditorDestination('text-to-video', 'opendesign:wan-2.7'),
+      }}
+    />,
+  ));
+
+  const submitBtn = container.querySelector<HTMLButtonElement>('.om-video-sidebar-submit .om-creation-submit-button')!;
+  expect(submitBtn).not.toBeNull();
+  expect(submitBtn.disabled).toBe(false);
+
+  await act(async () => submitBtn.click());
+  expect(generate).toHaveBeenCalledTimes(1);
+  const errorAlert = container.querySelector('.om-composer-submit-error[role="alert"]');
+  expect(errorAlert).not.toBeNull();
+  expect(errorAlert?.textContent).toContain('HappyWan upstream rejected this prompt');
 });

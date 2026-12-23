@@ -13,7 +13,7 @@
  */
 
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
-import { renderMarkdownToSafeHtml } from '../artifacts/markdown';
+import { wrapMarkdownDocument } from '../artifacts/markdown';
 import { buildStaticPreviewSrcDoc } from '../components/cloud/preview-stylesheets';
 import { workbenchHost } from '../platform/hosted-runtime';
 import { DesignCloudApiError, type DesignCloudClient } from '../providers/design-cloud-client';
@@ -229,43 +229,7 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
 }
 
 export function wrapMarkdownForExport(markdown: string, title: string): string {
-  const safeTitle = title
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;');
-  const bodyHtml = renderMarkdownToSafeHtml(markdown);
-  return `<!doctype html>
-<html>
-<head>
-<meta charset="utf-8">
-<title>${safeTitle}</title>
-<style>
-  * { box-sizing: border-box; }
-  body {
-    margin: 0;
-    padding: 48px 56px;
-    background: #ffffff;
-    color: #18181b;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-    font-size: 15px;
-    line-height: 1.7;
-  }
-  h1, h2, h3, h4 { margin: 1.4em 0 0.6em; line-height: 1.3; }
-  h1 { font-size: 28px; border-bottom: 1px solid #e4e4e7; padding-bottom: 0.3em; }
-  h2 { font-size: 22px; }
-  p, ul, ol, pre, blockquote, table { margin: 0 0 1em; }
-  pre, code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #f4f4f5; border-radius: 4px; }
-  code { padding: 0.15em 0.35em; font-size: 0.9em; }
-  pre { padding: 14px 16px; overflow-x: auto; }
-  pre code { background: transparent; padding: 0; }
-  blockquote { border-left: 3px solid #d4d4d8; padding-left: 14px; color: #52525b; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { border: 1px solid #e4e4e7; padding: 8px 12px; text-align: left; }
-  img { max-width: 100%; height: auto; }
-</style>
-</head>
-<body>${bodyHtml}</body>
-</html>`;
+  return wrapMarkdownDocument(markdown, title);
 }
 
 export async function fetchSelfContainedExportHtml(

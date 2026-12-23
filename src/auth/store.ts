@@ -4,11 +4,13 @@ import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, notExists, notInArra
 import {
   DEFAULT_PAT_SCOPES,
   PAT_SCOPES,
+  type EffectiveWriteAccess,
   type PatScope,
   type WorkspaceRole,
 } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { Database } from '../db/client.ts';
+import { inMemorySessionLineageStore, pgSessionLineageStore, type SessionLineageStore } from './session-lineage-store.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import {
   authSessions,
@@ -114,6 +116,8 @@ export interface UserWorkspaceSummary {
   role: WorkspaceRole;
   externalWorkspaceId: string | null;
   workspaceType?: 'personal' | 'team';
+  lifecycleState?: string;
+  effectiveWriteAccess?: EffectiveWriteAccess;
 }
 
 export interface MembershipResolution {
@@ -231,6 +235,7 @@ export interface AuthStore {
   // Users & workspaces
   findUserById(userId: string): Promise<UserRecord | null>;
   findUsersByAppUserId(appUserId: string, options: { limit: 2 }): Promise<UserRecord[]>;
+  findUsersByAppUserIds?(ids: readonly string[]): Promise<UserRecord[]>;
   findUserByOidcSub(oidcSub: string): Promise<UserRecord | null>;
   upsertOidcUserAndWorkspace(input: {
     oidcSub: string;
@@ -279,6 +284,7 @@ export interface AuthStore {
   updateSessionWorkspace(sessionId: string, workspaceId: string, expectedWorkspaceId?: string): Promise<boolean>;
   revokeSessionById(sessionId: string): Promise<boolean>;
   revokeSessionByTokenHash(tokenHash: string): Promise<boolean>;
+  readonly sessionLineage?: SessionLineageStore; // merged-site sign-in lineage; absent where sessions cannot be linked
 
   // Personal Access Tokens
   createPat(input: {
@@ -393,45 +399,7 @@ export interface AuthStore {
 // Key-Value Cache Seam (Redis or in-memory fallback)
 // ---------------------------------------------------------------------------
 
-export interface AuthKeyValueCache {
-  get(key: string): Promise<string | null>;
-  set(key: string, value: string, ttlSec: number): Promise<void>;
-  del(key: string): Promise<void>;
-  /** Atomically read and delete a key (e.g. Redis GETDEL) for single-use tokens. */
-  getdel?(key: string): Promise<string | null>;
-}
-
-export class InMemoryAuthCache implements AuthKeyValueCache {
-  private readonly store = new Map<string, { value: string; expiresAt: number }>();
-
-  async get(key: string): Promise<string | null> {
-    const entry = this.store.get(key);
-    if (!entry) return null;
-    if (Date.now() >= entry.expiresAt) {
-      this.store.delete(key);
-      return null;
-    }
-    return entry.value;
-  }
-
-  async set(key: string, value: string, ttlSec: number): Promise<void> {
-    this.store.set(key, { value, expiresAt: Date.now() + Math.max(1, ttlSec) * 1000 });
-  }
-
-  async del(key: string): Promise<void> {
-    this.store.delete(key);
-  }
-
-  async getdel(key: string): Promise<string | null> {
-    const entry = this.store.get(key);
-    if (!entry) return null;
-    this.store.delete(key);
-    if (Date.now() >= entry.expiresAt) {
-      return null;
-    }
-    return entry.value;
-  }
-}
+export { type AuthKeyValueCache, InMemoryAuthCache, createRedisAuthCache } from './key-value-cache.ts';
 
 /**
  * In-memory `AuthStore` implementation for deterministic unit/contract tests without Postgres.
@@ -441,6 +409,7 @@ export class InMemoryAuthStore implements AuthStore {
   readonly workspaces = new Map<string, WorkspaceRecord>();
   readonly memberships = new Map<string, WorkspaceRole>();
   readonly sessions = new Map<string, AuthSessionRecord>();
+  readonly sessionLineage = inMemorySessionLineageStore(this.sessions, tokenHash => this.revokeSessionByTokenHash(tokenHash));
   readonly pats = new Map<string, PatRecord>();
   readonly oauthClients = new Map<string, OAuthClientRecord>();
   readonly oauthCodes = new Map<string, OAuthAuthCodeRecord>();
@@ -493,6 +462,14 @@ export class InMemoryAuthStore implements AuthStore {
 
   async findUsersByAppUserId(appUserId: string, { limit }: { limit: 2 }) {
     return [...this.users.values()].filter(user => user.appUserId === appUserId).slice(0, limit);
+  }
+
+  async findUsersByAppUserIds(ids: readonly string[]): Promise<UserRecord[]> {
+    const wanted = new Set(ids.map(id => id.trim()).filter(Boolean));
+    if (!wanted.size) return [];
+    return [...this.users.values()].filter(
+      user => wanted.has(user.id) || (user.appUserId ? wanted.has(user.appUserId) : false),
+    );
   }
 
   async findUserByOidcSub(oidcSub: string): Promise<UserRecord | null> {
@@ -1164,43 +1141,6 @@ export class InMemoryAuthStore implements AuthStore {
   }
 }
 
-export function createRedisAuthCache(redis: {
-  get(key: string): Promise<string | null>;
-  set(key: string, value: string, mode: 'EX', duration: number): Promise<unknown>;
-  del(key: string): Promise<unknown>;
-  getdel?(key: string): Promise<string | null>;
-  eval?(script: string, numkeys: number, ...args: string[]): Promise<unknown>;
-}): AuthKeyValueCache {
-  return {
-    async get(key: string) {
-      return redis.get(key);
-    },
-    async set(key: string, value: string, ttlSec: number) {
-      await redis.set(key, value, 'EX', Math.max(1, Math.floor(ttlSec)));
-    },
-    async del(key: string) {
-      await redis.del(key);
-    },
-    async getdel(key: string) {
-      if (typeof redis.getdel === 'function') {
-        return redis.getdel(key);
-      }
-      if (typeof redis.eval === 'function') {
-        const res = await redis.eval(
-          "local v = redis.call('GET', KEYS[1]); if v then redis.call('DEL', KEYS[1]); end; return v",
-          1,
-          key,
-        );
-        return typeof res === 'string' ? res : null;
-      }
-      const value = await redis.get(key);
-      if (value === null) return null;
-      await redis.del(key);
-      return value;
-    },
-  };
-}
-
 // ---------------------------------------------------------------------------
 // PostgreSQL (Drizzle) Implementation
 // ---------------------------------------------------------------------------
@@ -1223,6 +1163,17 @@ export function createPgAuthStore(db: Database): AuthStore {
 
     async findUsersByAppUserId(appUserId, { limit }) {
       return db.select().from(users).where(eq(users.appUserId, appUserId)).limit(limit);
+    },
+
+    async findUsersByAppUserIds(ids) {
+      const uniqueIds = [...new Set(ids.map(id => id.trim()).filter(Boolean))];
+      if (!uniqueIds.length) return [];
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const uuidIds = uniqueIds.filter(id => uuidRe.test(id));
+      const condition = uuidIds.length > 0
+        ? or(inArray(users.appUserId, uniqueIds), inArray(users.id, uuidIds))
+        : inArray(users.appUserId, uniqueIds);
+      return db.select().from(users).where(condition);
     },
 
     async findUserByOidcSub(oidcSub) {
@@ -1598,11 +1549,9 @@ export function createPgAuthStore(db: Database): AuthStore {
     },
 
     async touchSession(sessionId) {
-      await db
-        .update(authSessions)
-        .set(asUpdate(authSessions, { lastSeenAt: sql`now()` }))
-        .where(eq(authSessions.id, sessionId));
+      await db.update(authSessions).set(asUpdate(authSessions, { lastSeenAt: sql`now()` })).where(eq(authSessions.id, sessionId));
     },
+    sessionLineage: pgSessionLineageStore(db),
 
     async updateSessionWorkspace(sessionId, workspaceId, expectedWorkspaceId) {
       const rows = await db
@@ -1621,11 +1570,8 @@ export function createPgAuthStore(db: Database): AuthStore {
     },
 
     async revokeSessionById(sessionId) {
-      const rows = await db
-        .update(authSessions)
-        .set(asUpdate(authSessions, { revokedAt: sql`now()` }))
-        .where(and(eq(authSessions.id, sessionId), isNull(authSessions.revokedAt)))
-        .returning({ id: authSessions.id });
+      const rows = await db.update(authSessions).set(asUpdate(authSessions, { revokedAt: sql`now()` }))
+        .where(and(eq(authSessions.id, sessionId), isNull(authSessions.revokedAt))).returning({ id: authSessions.id });
       return rows.length > 0;
     },
 

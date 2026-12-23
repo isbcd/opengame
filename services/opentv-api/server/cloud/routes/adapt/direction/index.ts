@@ -90,6 +90,10 @@ export async function directDraft(context: object, input: Record<string, unknown
     visualStyle, genreTag: text(selected?.genreTag), suggestionId: selected?.id, recommendedVideoModel: model,
     videoModelMode: fixed ? 'fixed' : 'auto', recommendedKind: selected?.recommendedKind === 'comic-drama' ? 'comic-drama' : 'short-drama',
     ...(directed && { directorStatus: directed.status }),
-    initialReview: review.status, initialReviewReason: review.reason, reviewChanges: changes, modelUsed: writer,
+    initialReview: review.status, initialReviewReason: review.reason,
+    ...(review.status === 'invalid' && review.shotIndex && {
+      initialReviewShot: continuous?.index.get(review.shotIndex) ?? review.shotIndex,
+    }),
+    reviewChanges: changes, modelUsed: writer,
   };
 }

@@ -180,13 +180,13 @@ export function ScenarioHeader({
           {breadcrumb ?? (
             <Button
               variant="ghost"
-              size="sm"
+              size="xs"
               type="button"
-              aria-label={t('Ads Studio')}
+              aria-label={t('Marketing Studio')}
               icon={<RemixIcon name="arrow-left-line" size={14} />}
               onClick={onOpenHub}
             >
-              {t('Ads Studio')}
+              {t('Marketing Studio')}
             </Button>
           )}
         </div>
@@ -236,7 +236,7 @@ export function ScenarioHeader({
               trigger={
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="xs"
                   type="button"
                   disabled={runBusy}
                   className="om-scenario-run-button"
@@ -376,7 +376,7 @@ export function ScenarioHeader({
         {showViewOutputs && onViewOutputs && (
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             type="button"
             className="om-scenario-view-outputs-cta"
             data-scenario-view-outputs=""
@@ -390,7 +390,7 @@ export function ScenarioHeader({
         {mode === 'manual' && (
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             type="button"
             className="om-scenario-pool-toggle"
             data-scenario-pool-toggle=""
@@ -405,7 +405,7 @@ export function ScenarioHeader({
         {showExportAll && (
           <Button
             variant="secondary"
-            size="sm"
+            size="xs"
             type="button"
             className="om-scenario-export-cta"
             loading={exporting}
@@ -423,7 +423,7 @@ export function ScenarioHeader({
             trigger={
               <IconButton
                 variant="secondary"
-                size="sm"
+                size="xs" className="size-ctl-sm"
                 type="button"
                 aria-label={t('More workflow actions')}
                 icon={<RemixIcon name="more-2-line" size={16} />}
@@ -479,7 +479,7 @@ export function ScenarioHeader({
               icon={<RemixIcon name="apps-2-line" size={14} />}
               onClick={onOpenHub}
             >
-              {t('Ads Studio')}
+              {t('Marketing Studio')}
             </MenuItem>
           </Menu>
         </div>

@@ -5,6 +5,7 @@ import {
   workspaceHistoryIndex,
   workspaceSettingsSource,
 } from './workspaceHistory';
+import { studioHref } from './publicBase';
 
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 const presentationKeys = ['embed', 'sidebar', 'conversation', 'hostChrome'];
@@ -41,8 +42,8 @@ export function resolveWorkspaceLink(href: string, currentHref: string): URL | n
 
 export function openWorkspaceLink(target: URL): Promise<void> {
   initializeWorkspaceHistory();
-  const current = new URL(location.href);
-  const next = new URL(target.href);
+  const current = new URL(studioHref());
+  const next = new URL(studioHref(target.href));
   preserveTrackingContext(next, current);
   const index = workspaceHistoryIndex();
   const source = index === null ? null : { href: location.href, index };

@@ -26,7 +26,7 @@ import {
   findCapability,
   resolveCapabilityOptions,
 } from '../../../shared/capability-registry';
-import { isModelRunnableOnProvider, type GenerationJob, type Model } from '../../../shared/gateway';
+import { hasFreeWalletMediaAccess, isModelRunnableOnProvider, type GenerationJob, type Model } from '../../../shared/gateway';
 import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../../../shared/generation-options';
 import { Select } from '../components/ui/Select';
 import { Skeleton } from '../components/ui/Skeleton';
@@ -181,7 +181,7 @@ export function SoundComposer({
   const cloudProvider = unifiedCloudOnly ? gateway?.status.providers[0] : undefined;
   const cloudMediaLocked = needsUnifiedCloudMediaUpgrade(gateway?.status.providers);
   const cloudUpgradeNeeded = cloudMediaLocked && !failed && !studio.guestPreview && !cloudGuestSubmit;
-  const hostedPlanUpgrade = cloudWeb && cloudProvider && !selected && !cloudMediaLocked && cloudProvider.mediaEntitlement !== 'included'
+  const hostedPlanUpgrade = cloudWeb && cloudProvider && !selected && !cloudMediaLocked && !hasFreeWalletMediaAccess(cloudProvider) && cloudProvider.mediaEntitlement !== 'included'
     ? upgradePlan(account)
     : undefined;
   const cloudFreeUpgradeSubmit = Boolean(hostedPlanUpgrade && compatible.length > 0 && hasEntitlementModalListeners());
@@ -343,11 +343,11 @@ export function SoundComposer({
 
   const soundDraftKey = studio.draftKey ?? `sound/${effectiveTab}`;
   useEffect(() => {
-    if (!active || cloudGuestSubmit || cloudFreeUpgradeSubmit || !canSubmit) return;
-    if (!hasPendingGuestStudioAutoSubmit(soundDraftKey)) return;
+    if (!active || cloudGuestSubmit || cloudFreeUpgradeSubmit || !canSubmit || !selected) return;
+    if (!hasPendingGuestStudioAutoSubmit(soundDraftKey, Date.now(), selected.id)) return;
     clearGuestStudioAutoSubmit(soundDraftKey);
     void submitRef.current();
-  }, [active, cloudGuestSubmit, cloudFreeUpgradeSubmit, canSubmit, soundDraftKey]);
+  }, [active, cloudGuestSubmit, cloudFreeUpgradeSubmit, canSubmit, soundDraftKey, selected]);
 
   const signInInFlightRef = useRef(false);
   const signInUnlockTimerRef = useRef<number | null>(null);
@@ -412,8 +412,8 @@ export function SoundComposer({
     }
     if (signInInFlightRef.current || busy) return;
     savePersistedStudioDraft(soundDraftKey, draft);
-    if (draft.prompt.trim() && !promptTooLong && referencesReady) {
-      armGuestStudioAutoSubmit(soundDraftKey);
+    if ((modelId || preferred) && draft.prompt.trim() && !promptTooLong && referencesReady) {
+      armGuestStudioAutoSubmit(soundDraftKey, modelId ?? preferred?.id);
       armedSignInRef.current = { draftKey: soundDraftKey, returnTo: currentReturnToPath() };
     } else {
       clearGuestStudioAutoSubmit(soundDraftKey);
@@ -551,7 +551,7 @@ export function SoundComposer({
             {draft.references.length < maxReferences && (
               <div className="om-source-actions">
                 {onPickReference && (
-                  <Button type="button" variant="ghost" className="om-button h-auto" onClick={onPickReference}>
+                  <Button size="sm" type="button" variant="ghost" className="om-button h-auto" onClick={onPickReference}>
                     <RemixIcon name="folder-open-line" size={16} />
                     <span>{t('Choose an asset')}</span>
                   </Button>
@@ -780,7 +780,7 @@ export function SoundComposer({
                   <div className="om-creation-setup" role="status" data-guest-model-guide="true">
                     <RemixIcon name="lock-line" size={18} />
                     <p className="om-muted">{t('Sign in with OpenDesign to continue.')}</p>
-                    <Button
+                    <Button size="sm"
                       type="button"
                       variant="ghost"
                       className="om-button h-auto"
@@ -804,7 +804,7 @@ export function SoundComposer({
                     </Button>
                   </div>
                 ) : failed ? (
-                  <Button type="button" variant="ghost" className="om-button h-auto" onClick={retry}>
+                  <Button size="sm" type="button" variant="ghost" className="om-button h-auto" onClick={retry}>
                     <RemixIcon name="refresh-line" size={16} />
                     {t('Retry loading models')}
                   </Button>
@@ -822,7 +822,7 @@ export function SoundComposer({
                     <RemixIcon name="information-line" size={18} />
                     <p className="om-muted">{t('No models available')}</p>
                     {modelProvidersEnabled && (
-                      <Button
+                      <Button size="sm"
                         type="button"
                         variant="ghost"
                         className="om-button h-auto"
@@ -841,7 +841,7 @@ export function SoundComposer({
                         : 'Configure a provider or sign in to use media models.')}
                     </p>
                     {modelProvidersEnabled && (
-                      <Button
+                      <Button size="sm"
                         type="button"
                         variant="ghost"
                         className="om-button h-auto"
@@ -862,7 +862,7 @@ export function SoundComposer({
               <p className="om-muted">
                 {t('{provider} needs setup before generating.', { provider: preferredProvider!.label ?? preferredProvider!.id })}
               </p>
-              <Button
+              <Button size="sm"
                 type="button"
                 variant="ghost"
                 className="om-button h-auto"
@@ -927,7 +927,7 @@ export function SoundComposer({
 
           {!studio.guestPreview && !cloudGuestSubmit && !hostedPlanUpgrade && !cloudMediaLocked && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && (
             modelProvidersEnabled ? (
-              <Button type="button" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>
+              <Button size="sm" type="button" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>
                 {t('Configure a provider or sign in to use media models.')}
               </Button>
             ) : (
@@ -939,7 +939,7 @@ export function SoundComposer({
             <div className="om-creation-setup" role="status" data-balance-warning="true">
               <RemixIcon name="bank-card-line" size={18} />
               <p className="om-muted">{t('Your OpenDesign balance is too low for this request. Top up in OpenDesign Console, then try again.')}</p>
-              <Button
+              <Button size="sm"
                 type="button"
                 variant="ghost"
                 className="om-button h-auto"

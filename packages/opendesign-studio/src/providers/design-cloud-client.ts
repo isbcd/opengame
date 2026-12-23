@@ -268,6 +268,8 @@ export interface DesignCommentRecord {
   createdAt: string;
   updatedAt: string;
   canManage: boolean;
+  /** Whether the viewer can edit this comment's body (author-only on the server). */
+  canEdit?: boolean;
 }
 
 export interface DesignCommentBatchStatusResult {

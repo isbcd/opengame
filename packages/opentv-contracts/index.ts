@@ -31,6 +31,8 @@ export interface TvSessionResolveIdentity {
   authenticated: boolean;
   authUserId: string;
   appUserId: string;
+  displayName?: string;
+  avatarUrl?: string | null;
   activeWorkspaceId?: string;
   workspaces: TvSessionResolveWorkspace[];
   frozen?: boolean;
@@ -202,6 +204,15 @@ export interface TvInternalBindNodeAssetResponse {
   embedPath: string;
 }
 
+export interface TvInternalIngestProjectAssetResponse {
+  projectId: string;
+  assetId: string;
+  blobSha256: string;
+  kind: 'image' | 'video' | 'audio';
+  sizeBytes: number;
+  deduplicated: boolean;
+}
+
 export interface TvInternalQuotePreviewRequest {
   workspaceId: string;
   memberId: string;
@@ -229,6 +240,8 @@ export interface TvInternalQuoteCard {
   nodeId?: string;
   nodeIds?: string[];
   pricedNodeIds?: string[];
+  pricedNodeLabels?: Record<string, string>;
+  totalCanvasNodeCount?: number;
   expiresAt?: string;
 }
 

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import { isReadyBuiltInTemplate } from '../../../shared/game-contract';
+import { isReadyBuiltInTemplate, type GameCard } from '../../../shared/game-contract';
 import { ExploreGridPreview } from './ExploreGridPreview';
 import { HorizontalRail } from './HorizontalRail';
 import { ensureLocaleNamespaces, useI18n } from '../i18n/I18n';
@@ -18,7 +18,7 @@ import { trackV2ElementClicked, trackV2ElementViewed } from './trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { useCardImpressions } from './useTemplateImpressions';
 import { mediaEditorDestination, supportsScene, type StudioDestination } from './creativeStudios';
-import { bundledGames, communityGames, coverUrl, gameApi, genreLabels, isMarketGame } from './game/gameCatalog';
+import { communityGames, coverUrl, gameApi, genreLabels, isMarketGame, loadBundledGames } from './game/gameCatalogRuntime';
 import { buildGameLeaderboards, LEADERBOARD_IP_EXCLUDED } from './game/gameLeaderboardData';
 import { localizedGameTitle } from './game/gameSuperAgent';
 import { FABLE_5_2_HUB_ID, getFableCollectionGames } from './model-hubs/fableCollection';
@@ -53,9 +53,9 @@ export const ModelCollection = memo(function ModelCollection({ story, gateway, o
   const featured = models.find(model => supportsScene(model, story.cases[0].destination.scene))
     ?? models.find(model => story.cases.some(c => supportsScene(model, c.destination.scene)));
   const action = loading ? <Skeleton className="om-story-action-skeleton" />
-    : gateway.failed ? <Button type="button" variant="secondary" className="om-button" onClick={gateway.retry}>{t('Retry loading models')}</Button>
+    : gateway.failed ? <Button size="sm" type="button" variant="secondary" className="om-button" onClick={gateway.retry}>{t('Retry loading models')}</Button>
       : featured
-        ? <Button type="button" variant="ghost" size="lg" className="text-step-14" onClick={() => {
+        ? <Button type="button" variant="ghost" size="md" className="text-step-14" onClick={() => {
           trackV2ElementClicked({
             page: 'explore',
             area: 'explore_collection',
@@ -65,7 +65,7 @@ export const ModelCollection = memo(function ModelCollection({ story, gateway, o
           });
           onModel(featured.id);
         }}>{t('View examples')}<RemixIcon name="arrow-right-line" size={18} /></Button>
-        : modelProvidersEnabled ? <Button type="button" variant="secondary" className="om-button" onClick={() => {
+        : modelProvidersEnabled ? <Button size="sm" type="button" variant="secondary" className="om-button" onClick={() => {
           trackV2ElementClicked({
             page: 'explore',
             area: 'explore_collection',
@@ -80,7 +80,10 @@ export const ModelCollection = memo(function ModelCollection({ story, gateway, o
   </ModelFeature>;
 });
 
-const fallbackGameCatalog = [...communityGames, ...bundledGames.map(game => ({ ...game, cover: null }))];
+const loadFallbackGameCatalog = async (): Promise<GameCard[]> => {
+  const bundledGames = await loadBundledGames();
+  return [...communityGames, ...bundledGames.map(game => ({ ...game, cover: null }))];
+};
 const exploreGameTabs = [
   { id: 'money', label: 'Money-making games' },
   { id: 'play', label: 'For players' },
@@ -91,19 +94,29 @@ const loadingGameCards = Array.from({ length: exploreGameLimit }, (_, index) => 
 
 export const ExploreGameTemplates = memo(function ExploreGameTemplates({ onOpenGame }: { onOpenGame: (id?: string, view?: 'templates') => void }) {
   const { t, locale } = useI18n();
-  const [catalog, setCatalog] = useState<typeof fallbackGameCatalog | null>(null);
+  const [catalog, setCatalog] = useState<GameCard[] | null>(null);
   const loadedLocaleRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (loadedLocaleRef.current === locale) return;
     let active = true;
+    const applyFallback = () => {
+      void loadFallbackGameCatalog().then(entries => {
+        if (active) setCatalog(entries);
+      }).catch(() => {
+        if (active) setCatalog(communityGames);
+      });
+    };
     void gameApi.catalog(locale).then(({ games, templateSource }) => {
-      if (active) {
-        loadedLocaleRef.current = locale;
-        setCatalog(games.length || templateSource === 'prism' ? [...communityGames, ...games] : fallbackGameCatalog);
+      if (!active) return;
+      loadedLocaleRef.current = locale;
+      if (games.length || templateSource === 'prism') {
+        setCatalog([...communityGames, ...games]);
+      } else {
+        applyFallback();
       }
     }).catch(() => {
-      if (active) setCatalog(fallbackGameCatalog);
+      if (active) applyFallback();
     });
     return () => { active = false; };
   }, [locale]);

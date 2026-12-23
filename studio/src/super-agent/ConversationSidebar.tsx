@@ -5,10 +5,10 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { describeExternalMcpOrigin } from '../../../shared/external-mcp-origin';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
-import {
-  superAgentIntentMeta,
-  type SuperAgentChatSummary,
-  type SuperAgentExternalTaskSummary,
+import { superAgentIntentMeta } from '../../../shared/super-agent-shell';
+import type {
+  SuperAgentChatSummary,
+  SuperAgentExternalTaskSummary,
 } from '../../../shared/super-agent';
 import { Menu, MenuItem, MenuSeparator } from '../components/ui/Menu';
 import { SettingsDialog } from '../motion/settingsPrimitives';
@@ -413,7 +413,7 @@ export function ConversationSidebar({
         </Tooltip>
         <div className="om-sa-sidebar-head-actions">
           <Tooltip label={t('Search conversations')}>
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               className="motion-icon-button"
               aria-label={t('Search conversations')}
@@ -425,7 +425,7 @@ export function ConversationSidebar({
             />
           </Tooltip>
           <Tooltip label={t('Collapse sidebar')}>
-            <IconButton
+            <IconButton size="xs"
               variant="ghost"
               className="motion-icon-button"
               aria-label={t('Collapse sidebar')}
@@ -506,7 +506,7 @@ export function ConversationSidebar({
                 aria-label={t('Search conversations')}
               />
               {query && (
-                <IconButton
+                <IconButton size="xs"
                   variant="ghost"
                   className="motion-icon-button"
                   aria-label={t('Clear')}
@@ -514,7 +514,7 @@ export function ConversationSidebar({
                   icon={<RemixIcon name="close-line" size={14} />}
                 />
               )}
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 className="motion-icon-button"
                 aria-label={t('Close')}
@@ -594,10 +594,10 @@ export function ConversationSidebar({
               {t('Delete "{title}"? This cannot be undone.', { title: pendingDeleteItem.title })}
             </p>
             <div className="om-asset-action-dialog-foot">
-              <Button type="button" variant="ghost" onClick={() => setPendingDeleteItem(null)}>
+              <Button size="sm" type="button" variant="ghost" onClick={() => setPendingDeleteItem(null)}>
                 {t('Cancel')}
               </Button>
-              <Button
+              <Button size="sm"
                 type="button"
                 variant="danger"
                 onClick={() => {

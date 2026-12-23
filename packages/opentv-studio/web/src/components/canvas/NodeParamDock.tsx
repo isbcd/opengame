@@ -1,4 +1,8 @@
 import { cloudNodeBusy, isCloud } from '@/api/cloud';
+import { FrameInput, FrameConflict, useRunInput } from './RunInput';
+import { connectedSources, timelineSources } from '@shared/stitch-sources';
+import { timelineStitchOptions } from '../workbenches/videoeditor/timelinePreflight';
+import { connectedStitchHint, StitchNotice } from '../common/StitchNotice';
 import { MediaThumbnail } from '@/components/common/MediaThumbnail';
 import { use } from 'react';
 import { PortalContainer } from '../../productRoot';
@@ -11,6 +15,10 @@ import {
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { animateSpinner } from '@/utils/animateSpinner';
+import {
+  formatTextNodeTakeButtonLabel,
+  resolveNodeDockControlVisibility,
+} from '@/utils/nodeParamVisibility';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiAiGenerate3dLine from 'open-design-ui/icons/ai-generate-3d-line';
 import RiArrowDownSLine from 'open-design-ui/icons/arrow-down-s-line';
@@ -39,6 +47,7 @@ import RiMusic2Line from 'open-design-ui/icons/music-2-line';
 import RiPulseLine from 'open-design-ui/icons/pulse-line';
 import RiPushpinLine from 'open-design-ui/icons/pushpin-line';
 import RiResetLeftLine from 'open-design-ui/icons/reset-left-line';
+import RiStackLine from 'open-design-ui/icons/stack-line';
 import RiSunLine from 'open-design-ui/icons/sun-line';
 import RiTextSnippet from 'open-design-ui/icons/text-snippet';
 import RiTimelineView from 'open-design-ui/icons/timeline-view';
@@ -85,7 +94,6 @@ import {
   resolveCanvasVideoMode,
   validateCanvasNodeInputs,
   validateCanvasNodeMediaHealth,
-  type NodeValidationReasonCode,
 } from '@shared/node-validation';
 import {
   canonicalizeVideoMode,
@@ -517,7 +525,6 @@ const Stage3DParamDock: React.FC<NodeParamDockProps> = ({
   const [dispatching, setDispatching] = useState(false);
   const [uploadingGlb, setUploadingGlb] = useState(false);
   const [promptExpanded, setPromptExpanded] = useState(false);
-  const portalContainer = use(PortalContainer);
   const consumeStagePrompt = useAppStore((s) => s.consumeStagePrompt);
   const draftKey = `${activeProjectId ?? ''}:${activeCanvasId ?? ''}:${node.id}`;
   // A queued acceptance can precede the canvas write. Hide only its original
@@ -829,21 +836,8 @@ const Stage3DParamDock: React.FC<NodeParamDockProps> = ({
   );
 
   if (promptExpanded) {
-    return createPortal(
-      <div
-        className="otv-dock-expanded-backdrop nowheel"
-        data-testid="dock-expanded-backdrop"
-        onMouseDown={(e) => {
-          if (e.target === e.currentTarget) setPromptExpanded(false);
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
-        {stage3dDockNode}
-      </div>,
-      portalContainer ?? document.body,
-    );
+    return <ExpandedPrompt onDismiss={() => setPromptExpanded(false)}>{stage3dDockNode}</ExpandedPrompt>;
   }
-
   return stage3dDockNode;
 };
 
@@ -866,6 +860,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const activeProjectId = useAppStore((s) => s.activeProjectId);
   const canvas = useAppStore((s) => s.getActiveCanvas());
   const models = useAppStore((s) => s.models);
+  const defaultModels = useAppStore((s) => s.userSettings.defaultModels);
   const modelsStatus = useAppStore((s) => s.modelsStatus);
   const refreshModels = useAppStore((s) => s.refreshModels);
   const refreshAccount = useAppStore((s) => s.refreshAccount);
@@ -1135,7 +1130,10 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     [effectiveModel],
   );
 
-  const [openedForPreflight] = useState(() => useAppStore.getState().workflowErrors?.numbers.has(node.id));
+  const [openedForPreflight] = useState(() => {
+    const state = useAppStore.getState();
+    return state.workflowErrors?.numbers.has(node.id) || state.runInputFocus?.nodeId === node.id;
+  });
 
   function reconcileDockParams(data: CanvasNode['data'], model?: ModelDescriptor) {
     const patch = reconcileNodeParamsForModel(node.type, data, model);
@@ -1181,9 +1179,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   const validationIssue = useMemo(() => node.type === 'editor' ? null : validateCanvasNodeInputs(canvas, node, {
     locale, entities: activeProjectEntities, models, mediaHealth: canvasMediaHealth,
   }), [canvas, node, locale, activeProjectEntities, models, canvasMediaHealth]);
-  const frameConflict = validationIssue?.code === 'video_frame_reference_conflict';
-  const conflict = frameConflict || validationIssue?.code === 'video_lipsync_model_conflict' ||
-    validationIssue?.code === 'video_lipsync_input_conflict' ? validationIssue : null;
+  const input = useRunInput(node.id, validationIssue?.code, promptEditorRef);
+  const conflict = input.workflowConflict ?? (
+    validationIssue?.code === 'video_frame_reference_conflict' || validationIssue?.code === 'video_lipsync_model_conflict' ||
+    validationIssue?.code === 'video_lipsync_input_conflict' ? validationIssue : null
+  );
   const conflictAction = conflict?.code === 'video_lipsync_model_conflict'
     ? (isZh ? '请选择模型' : 'Choose model')
     : (isZh ? '请选择输入' : 'Choose inputs');
@@ -1197,7 +1197,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     [canvas, node, locale, activeProjectEntities, canvasMediaHealth],
   );
   const isAudioNode = node.type === 'audio';
-  const isTextOnlyNode = node.type === 'text' || node.type === 'script' || node.type === 'director';
+  const dockControlVisibility = resolveNodeDockControlVisibility(
+    node.type,
+    (node.data.takeHistory ?? []).length,
+  );
+  const isTextOnlyNode = dockControlVisibility.isTextOnly;
   const textEmptyBlocked = node.type === 'text' && validationIssue?.code === 'text_missing_input';
   const audioMode =
     node.data.mode === 'text-to-sfx' || node.data.mode === 'text-to-music'
@@ -1358,6 +1362,15 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     setOpenPop(null);
   };
 
+  const modePatch = (modeId: string) => resolveNodeModeSwitchPatch({
+    nodeType: node.type, nodeData: node.data, modeId, models, providers, accountStatus, defaultModels,
+  });
+  const referencePatch = conflict?.code === 'video_frame_reference_conflict' ? modePatch('reference-to-video') : undefined;
+  const nextId = referencePatch?.model;
+  const nextModel = nextId ? findCurrentModelForNode('video', { model: nextId, providerId: referencePatch?.providerId }, models) : undefined;
+  const nextLabel = nextId && nextId !== (currentModel?.id ?? modelId)
+    ? formatShortModelName(nextId, nextModel ? [nextModel] : models)
+    : undefined;
   const handleSelectMode = (modeId: string) => {
     if (upscaler && modeId === 'upscale') {
       updateNode(node.id, { mode: modeId });
@@ -1375,23 +1388,13 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
       node.type === 'image' || node.type === 'video' || node.type === 'audio'
         ? findCurrentModelForNode(node.type, node.data, models)
         : undefined;
-    const patch = resolveNodeModeSwitchPatch({
-      nodeType: node.type,
-      nodeData: node.data,
-      modeId,
-      models,
-      providers,
-      accountStatus,
-      defaultModels: useAppStore.getState().userSettings.defaultModels,
-    });
+    const patch = modeId === 'reference-to-video' && referencePatch ? referencePatch : modePatch(modeId);
     updateNode(node.id, patch);
     const autoSwitchToast = buildModeSwitchAutoModelToast({
       nodeType: node.type,
       modeId: patch.mode ?? modeId,
-      previousModelId: node.data.model,
-      previousModel,
-      nextModelId: patch.model,
-      nextProviderId: patch.providerId,
+      previousModelId: node.data.model, previousModel,
+      nextModelId: patch.model, nextProviderId: patch.providerId,
       models,
       isZh,
     });
@@ -1585,12 +1588,15 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     }
   };
 
+  const editorTimeline = node.type === 'editor' ? node.data.editorTimeline : undefined;
+  const editorPlan = node.type !== 'editor' ? undefined
+    : editorTimeline ? timelineSources(editorTimeline) : connectedSources(canvas, node.id);
   const handleRun = () => {
     setOpenPop(null);
-    if (isRunning || runInFlightRef.current) return;
-    if (mediaIssue) return pushToast(mediaIssue.message, 'warning');
+    if (isRunning || runInFlightRef.current || editorPlan?.blocked) return;
+    if (mediaIssue && !editorTimeline) return pushToast(mediaIssue.message, 'warning');
     if (!nodeModelCheck.ready) return pushToast(nodeModelCheck.reason, 'warning');
-    if (isRunBlocked) return;
+    if (isRunBlocked && !editorTimeline) return;
     const pid = useAppStore.getState().activeProjectId;
     trackUiClick('canvas_run', 'run_node', {
       option_value: node.type,
@@ -1599,31 +1605,19 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     });
     if (node.type !== 'editor') {
       if (validationIssue && validationIssue.code !== 'image_reference_model_conflict') {
-        const promptFocusCodes = new Set<NodeValidationReasonCode>([
-          'text_missing_input',
-          'script_missing_input',
-          'director_missing_input',
-          'image_t2i_missing_prompt',
-          'video_t2v_missing_prompt',
-          'audio_tts_missing_text',
-          'audio_sfx_missing_prompt',
-          'audio_bgm_missing_prompt',
-        ]);
         trackUiClick('canvas_run', 'run_blocked', {
           option_value: validationIssue.code || 'validation',
           trigger: 'run_node',
           ...(pid ? { work_id: pid } : {}),
         });
         pushToast(validationIssue.message, 'warning');
-        if (promptFocusCodes.has(validationIssue.code)) {
-          promptEditorRef.current?.focus();
-        }
+        input.request(validationIssue.code);
         return;
       }
     }
     runInFlightRef.current = true;
     if (node.type === 'editor') setStitching(true);
-    const task = node.type === 'editor' ? stitchCanvas({ nodeId: node.id }) : runNode(node.id);
+    const task = node.type === 'editor' ? stitchCanvas(timelineStitchOptions(node.id, editorTimeline)) : runNode(node.id);
     void Promise.resolve(task).finally(() => {
       runInFlightRef.current = false;
       if (node.type === 'editor') setStitching(false);
@@ -2428,26 +2422,15 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
     );
   }
 
-  if (node.type === 'editor') {
-    const tl = node.data.editorTimeline;
-    const ar = tl?.aspectRatio ?? node.data.aspectRatio ?? '9:16';
-    const res = (tl?.resolution ?? node.data.resolution ?? '720p').toUpperCase();
-    const subCount = tl?.subtitles?.length ?? 0;
-    let clipCount = tl?.clips?.length ?? 0;
-    if (!tl && canvas) {
-      const upstreamIds = new Set(canvas.edges.filter((e) => e.target === node.id).map((e) => e.source));
-      for (const up of canvas.nodes) {
-        if (!upstreamIds.has(up.id)) continue;
-        if (up.type === 'video' || up.type === 'editor') {
-          const vids = (up.data.outputAssets ?? []).filter((a) => a.kind === 'video');
-          clipCount += vids.length || (up.data.outputAssets ?? []).filter((a) => a.kind === 'image').length;
-        } else if (up.type === 'image' || up.type === 'stage3d') {
-          clipCount += (up.data.outputAssets ?? []).filter((a) => a.kind === 'image').length;
-        } else if (up.type === 'audio') {
-          clipCount += (up.data.outputAssets ?? []).filter((a) => a.kind === 'audio').length;
-        }
-      }
-    }
+  if (editorPlan) {
+    const ar = editorTimeline?.aspectRatio ?? node.data.aspectRatio ?? '9:16';
+    const res = (editorTimeline?.resolution ?? node.data.resolution ?? '720p').toUpperCase();
+    const subCount = editorTimeline?.subtitles?.length ?? 0;
+    const clipCount = 'clips' in editorPlan ? editorPlan.clips.length : editorPlan.sources.length;
+    const missing = 'missingNodes' in editorPlan ? editorPlan.missingNodes
+      : editorPlan.blocked ? connectedSources(canvas, node.id).missingNodes : [];
+    const copy = translations.exportTask;
+    const hint = editorTimeline ? copy.timeline : connectedStitchHint(copy, clipCount, missing.length);
 
     return (
       <div
@@ -2481,7 +2464,8 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
                 variant="secondary"
                 size="xs"
                 data-testid="dock-run-btn"
-                title={mediaIssue?.message ?? (!nodeModelCheck.ready ? nodeModelCheck.reason : undefined)}
+                disabled={editorPlan.blocked || (!editorTimeline && isRunBlocked)}
+                title={editorPlan.blocked ? hint : editorTimeline ? undefined : mediaIssue?.message ?? (!nodeModelCheck.ready ? nodeModelCheck.reason : undefined)}
                 loading={isRunning || stitching}
                 icon={isRunning || stitching ? undefined : <RiMovie2Line size={12} aria-hidden="true" />}
                 onClick={handleRun}
@@ -2500,6 +2484,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               </Button>
             </div>
           </div>
+          {editorPlan.blocked && <StitchNotice nodes={missing} hint={hint} />}
         </div>
       </div>
     );
@@ -2607,6 +2592,9 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
         <div className="otv-dock-composer-box">
           <div className="otv-dock-top-strip">
           <div className="otv-dock-ref-slots">
+            {(input.active === 'first_frame' || input.active === 'end_frame') && (
+              <FrameInput nodeId={node.id} role={input.active} action={input.action} request={input.request} />
+            )}
             {upstreamThumbs.slice(0, 12).map((refItem) => (
               <div
                 key={refItem.id}
@@ -3298,6 +3286,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
 
         {/* Inline Mention Prompt Area inside the composer box */}
         <div
+          data-run-input={input.active === 'prompt' ? 'prompt' : undefined}
           className={cn('otv-dock-prompt-area otv-dock-prompt-stage', promptExpanded && 'is-expanded')}
           style={{ position: 'relative' }}
         >
@@ -3364,7 +3353,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
           </div>
         </div>
 
-        {!isTextOnlyNode && showNegative && (
+        {dockControlVisibility.showNegativeAndSeed && showNegative && (
           <input
             type="text"
             className="otv-input"
@@ -3376,8 +3365,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
         )}
         </div>
 
-        {conflict && (
-          <div role="alert" className="otv-dock-status-banner" data-testid={frameConflict ? 'dock-frame-conflict' : 'dock-lipsync-conflict'}>
+        {referencePatch ? (
+          <FrameConflict action={input.action} active={input.active === 'reference'} nextLabel={nextLabel}
+            onSwitch={() => handleSelectMode('reference-to-video')} />
+        ) : conflict && (
+          <div role="alert" className="otv-dock-status-banner" data-testid="dock-lipsync-conflict">
             {conflict.message}
           </div>
         )}
@@ -3708,11 +3700,11 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               )}
             </div>
 
-            {!isTextOnlyNode && (
+            {dockControlVisibility.showParamsButton && (
               <>
             <span className="otv-dock-sep" aria-hidden="true" />
 
-            {/* Aspect / Resolution / Duration / Audio / Batch Popover */}
+            {/* Aspect / Resolution / Duration / Audio / Batch / Multi-take Popover */}
             <div className="otv-popover-anchor">
               <Button
                 ref={triggerRefHandlers.params}
@@ -3727,11 +3719,16 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               >
                 {node.type === 'image' || node.type === 'video' ? (
                   <RatioGlyph ratio={String(aspectLabel)} size={12} />
+                ) : isTextOnlyNode ? (
+                  <RiStackLine size={12} aria-hidden="true" />
                 ) : (
                   <RiEqualizerLine size={12} aria-hidden="true" />
                 )}
                 <span>
                   {(() => {
+                    if (isTextOnlyNode) {
+                      return formatTextNodeTakeButtonLabel(currentTake, takes.length, isZh);
+                    }
                     const countVal = Math.max(1, Math.min(4, Math.round(node.data.batchCount ?? 1)));
                     if (upscaler) {
                       return node.data.resolution?.toUpperCase() ?? (scaleOptions ? `${node.data.outscale ?? 2}×` : '1080P');
@@ -4066,7 +4063,7 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
               )}
             </Button>
 
-            {!isTextOnlyNode && (
+            {dockControlVisibility.showNegativeAndSeed && (
             <div className="otv-popover-anchor">
               <Button
                 ref={triggerRefHandlers.more}
@@ -4232,23 +4229,35 @@ const StandardNodeParamDock: React.FC<NodeParamDockProps> = ({
   );
 
   if (promptExpanded && !embedded) {
-    return createPortal(
-      <div
-        className="otv-dock-expanded-backdrop nowheel"
-        data-testid="dock-expanded-backdrop"
-        onMouseDown={(e) => {
-          if (e.target === e.currentTarget) {
-            setOpenPop(null);
-            setPromptExpanded(false);
-          }
-        }}
-        onClick={(e) => e.stopPropagation()}
-      >
+    return (
+      <ExpandedPrompt onDismiss={() => {
+        setOpenPop(null);
+        setPromptExpanded(false);
+      }}>
         {dockNode}
-      </div>,
-      portalContainer ?? document.body,
+      </ExpandedPrompt>
     );
   }
-
   return dockNode;
 };
+
+function ExpandedPrompt({ children, onDismiss }: { children: React.ReactNode; onDismiss: () => void }) {
+  const backdrop = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    backdrop.current?.querySelector<HTMLElement>('.otv-dock-prompt-input, .otv-dock-textarea')?.focus();
+  }, []);
+  return createPortal(
+    <div
+      ref={backdrop}
+      role="dialog"
+      aria-modal="true"
+      className="otv-dock-expanded-backdrop nowheel"
+      data-testid="dock-expanded-backdrop"
+      onMouseDown={e => { if (e.target === e.currentTarget) onDismiss(); }}
+      onClick={e => e.stopPropagation()}
+    >
+      {children}
+    </div>,
+    use(PortalContainer) ?? document.body,
+  );
+}

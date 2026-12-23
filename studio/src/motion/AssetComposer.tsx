@@ -1,4 +1,5 @@
-import { useComposerGrant } from './useComposerGrant';
+import { studioDefaultValues } from './generationDefaults';
+import { applySubmittedDraft, useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
 import './signupGrant.css';
 import { trackNb3GiftJob } from './nb3GiftRefresh';
@@ -11,7 +12,7 @@ import * as tracking from './pageTracking';
 import { Tooltip } from "../components/ui/Tooltip";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
-import { isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob } from '../../../shared/gateway';
+import { hasFreeWalletMediaAccess, isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob, type Model } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
 import { useI18n } from '../i18n/I18n';
 import { CreationModelPicker, GenerationModelPickers } from './GenerationModelPickers';
@@ -179,7 +180,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   const libraryCatalog = useMediaCatalog(active && !studio);
   const { catalog, failed, retry } = studio?.catalog ?? libraryCatalog;
-  const { gateway, resolvedModels, grant, activeGrant, guestOffer, guestGrantSignup } = useCreationModels(
+  const { gateway, resolvedModels, grant, activeGrant, guestOffer, guestGrantSignup, previewCatalog } = useCreationModels(
     catalog, draft, studio?.destination, account, cloudWeb, hostedGuest,
   );
   const runtimeCapabilities = gateway?.capabilities ?? defaultCapabilities;
@@ -211,7 +212,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const nb3Model = (modelId ?? preferred?.id) === `opendesign:${NB3_LITE_MODEL}`
     || (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const nb3Provider = gateway?.status.providers.find(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment');
-  const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && (nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free'));
+  // The catalog can arrive before the account summary. Keep preview rows tied to
+  // the same executable set as submission, including live signup grants.
+  const lockedPreview = previewCatalog && !selected ? preferred : undefined;
+  const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && !hasFreeWalletMediaAccess(nb3Provider) && (nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free'));
   const nb3Blocked = nb3FreeContext && !selected && (nb3Model || !modelId);
   const nb3FlagshipLocked = nb3Blocked && nb3Provider?.mediaEntitlement === 'not-included' && (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const grantState = nb3Provider?.signupGrantState === 'active' && Date.parse(nb3Provider.signupGrantExpiresAt ?? '') <= Date.now()
@@ -235,12 +239,12 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : undefined;
   const nb3SingleImage = (hostedGuest && nb3Hub) || (nb3FreeContext && nb3Provider?.plan === 'free');
   const {
-    currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, isLockedGrantParameter, showGrantWarning,
+    currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, openGrantTopUp, isLockedGrantParameter, showGrantWarning,
   } = useComposerGrant({
-    grant, activeGrant, account, model: selected ?? preferred, available, locale, trackingPage, effectiveStudioId, onError,
+    grant, activeGrant, account, model: selected ?? preferred, available, gatewayReady: Boolean(gateway), locale, trackingPage, effectiveStudioId, onError,
   });
   const showStudioBatch = !currentGrantModel && !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
-  const cloudMediaLocked = !hasGrantModel && !nb3Blocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
+  const cloudMediaLocked = !hasGrantModel && !nb3Blocked && !hasFreeWalletMediaAccess(nb3Provider) && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
     || (unifiedCloudOnly && !available.length && nb3Provider?.mediaEntitlement === 'not-included'));
   const cloudUpgradeNeeded = cloudMediaLocked && !studio?.guestPreview && !hostedGuest && !exhaustedGrant;
   const cloudModelsUnavailable = cloudFeatureUnavailable || cloudMediaLocked;
@@ -265,9 +269,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   );
   const isLockedHighRes = (value: string) => isResolutionLockedForComposer(value, draft.modality, account, selected?.modelId ?? selected?.id, accountPlan, accountNotIncluded, highResLockedForPlan);
   const capabilityMaxReferences = scene?.id === 'text-to-video' ? undefined : activeCapability?.input.maxReferences;
-  const maximumReferences = selected
-    ? Math.min(modelReferenceLimit(selected), featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity)
-    : 0;
+  const referenceModel = selected ?? lockedPreview;
+  const referenceLimit = Math.min(referenceModel ? modelReferenceLimit(referenceModel) : 0, featureRule?.maxReferences ?? Infinity, capabilityMaxReferences ?? Infinity);
+  const maximumReferences = selected ? referenceLimit : 0;
   const attachableReferences = scene ? attachableReferenceLimit(resolvedModels, scene, runtimeCapabilities) : maximumReferences;
   const showReferenceSection = Boolean(scene && (needsImage(scene) || ((scene.modality === 'image' || scene.modality === 'video' || Boolean(videoFeature)) && maximumReferences > 0)));
   const gridReferences = Boolean(isDock || (mediaWorkspace && attachableReferences > 1));
@@ -323,7 +327,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       modelLimit: currentModelLimit,
     };
   }, [draft.references.length, featureMode, onInfo, scene?.id, selected, t]);
-  const parameterModel = selected ?? (nb3Blocked || studio?.guestPreview || (!gateway?.mode && !cloudMediaLocked) ? preferred : undefined);
+  const parameterModel = selected ?? lockedPreview ?? (nb3Blocked || studio?.guestPreview || (!gateway?.mode && !cloudMediaLocked) ? preferred : undefined);
   const videoSupportsEndFrame = Boolean(
     isVideoSidebar && parameterModel?.modality === 'video' && modelCapabilities(parameterModel).video.lastFrame,
   );
@@ -377,22 +381,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     ? (isOpenDesignProvider(parameterModel.provider) ? `opendesign:${parameterModel.modelId}` : parameterModel.id)
     : '';
   const parameterKey = parameterModel ? `${scene?.id ?? 'direct'}:${parameterModelKey}` : '';
-  const studioDefaultValues = (model?: typeof parameterModel): Record<string, unknown> | undefined => {
-    if (model?.id === (selected ?? preferred)?.id && currentGrantModel?.parameters) {
-      const defaults = Object.fromEntries(Object.entries(currentGrantModel.parameters).map(([key, rule]) => [key, rule.defaultValue]));
-      const resolution = model?.generationOptions?.fields.find(field => field.key === 'resolution');
-      if (defaults.size && resolution) {
-        const { size, ...rest } = defaults;
-        const choice = resolution.choices?.find(option => String(option.value).toLowerCase() === size.toLowerCase());
-        return { ...rest, resolution: choice?.value ?? size };
-      }
-      return defaults;
-    }
-    if (!model || model.defaults?.quality !== undefined || !isOpenDesignProvider(model.provider) || !/^gpt-image-2\.6-/.test(model.modelId)) return undefined;
-    const qualityField = model.generationOptions?.fields.find(field => field.key === 'quality');
-    return qualityField?.choices?.some(choice => choice.value === 'medium') ? { quality: 'medium' } : undefined;
-  };
-  const activeDefaultValues = studioDefaultValues(parameterModel);
+  const activeDefaultValues = studioDefaultValues(parameterModel, currentGrantModel);
   const restoredParameters = (model: NonNullable<typeof parameterModel>): ParameterDraft => {
     if ((draft.model && draft.model !== model.id) || !draft.parameters) {
       const base = shotParameters(model, shotPreferences);
@@ -404,7 +393,31 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   };
   const rawParameters = parameterModel ? parameterDrafts[parameterKey] ?? restoredParameters(parameterModel) : emptyParameters;
   const parameters = parameterModel ? sanitizeParameterDraft(rawParameters, parameterModel, draft.references.length > 0) : emptyParameters;
-  const inputImageRatio = parameterModel && parameterInputImageRatio(parameterModel, parameters, draft.references.length > 0);
+  const submittedReferences: AssetReference[] = isVideoSidebar
+    ? (videoMediaMode === 'frames'
+        ? [
+            ...(videoFirstFrameItem
+              ? [{
+                  assetId: videoFirstFrameItem.reference.assetId,
+                  versionId: videoFirstFrameItem.reference.versionId,
+                  ...(videoLastFrameItem || videoFirstFrameItem.reference.role === 'first_frame' ? { role: 'first_frame' as const } : {}),
+                }]
+              : []),
+            ...(videoLastFrameItem && videoSupportsEndFrame
+              ? [{
+                  assetId: videoLastFrameItem.reference.assetId,
+                  versionId: videoLastFrameItem.reference.versionId,
+                  role: 'last_frame' as const,
+                }]
+              : []),
+          ]
+        : draft.references.map(r => ({
+            assetId: r.reference.assetId,
+            versionId: r.reference.versionId,
+            ...(referenceLimit > 1 ? { role: 'reference' as const } : {}),
+          })))
+    : draft.references.map(r => r.reference);
+  const inputImageRatio = parameterModel && parameterInputImageRatio(parameterModel, parameters, submittedReferences);
   const kind = creationKinds.find(k => k.id === draft.modality)!;
   const latest = jobs.find(job => job.id === taskIds.direct);
   useEffect(() => {
@@ -446,7 +459,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       : undefined;
     const sourceContext = generationSource(draft.source, draft.prompt);
     try {
-      const parsed = requestParameters(parameters, selected, draft.references.length > 0, studioDefaultValues(selected));
+      const parsed = requestParameters(parameters, selected, submittedReferences, studioDefaultValues(selected, currentGrantModel));
       const outputRecord = parsed.output && typeof parsed.output === 'object' && !Array.isArray(parsed.output)
         ? parsed.output as { resolution?: unknown }
         : undefined;
@@ -475,30 +488,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       const submittedCapabilityId = activeCapability?.id === 'text-to-video' && draft.references.length > 0
         ? 'image-to-video'
         : activeCapability?.id;
-      const submittedReferences: AssetReference[] = isVideoSidebar
-        ? (videoMediaMode === 'frames'
-            ? [
-                ...(videoFirstFrameItem
-                  ? [{
-                      assetId: videoFirstFrameItem.reference.assetId,
-                      versionId: videoFirstFrameItem.reference.versionId,
-                      ...(videoLastFrameItem || videoFirstFrameItem.reference.role === 'first_frame' ? { role: 'first_frame' as const } : {}),
-                    }]
-                  : []),
-                ...(videoLastFrameItem && videoSupportsEndFrame
-                  ? [{
-                      assetId: videoLastFrameItem.reference.assetId,
-                      versionId: videoLastFrameItem.reference.versionId,
-                      role: 'last_frame' as const,
-                    }]
-                  : []),
-              ]
-            : draft.references.map(r => ({
-                assetId: r.reference.assetId,
-                versionId: r.reference.versionId,
-                ...(maximumReferences > 1 && (draft.references.length > 1 || r.reference.role === 'reference') ? { role: 'reference' as const } : {}),
-              })))
-        : draft.references.map(r => r.reference);
       if (submittedReferences.some(ref => !ref.assetId?.trim() || !ref.versionId?.trim())) {
         throw new Error(t('One or more attached reference images are unavailable. Please re-attach and try again.'));
       }
@@ -509,7 +498,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         openGrantPricing('plan_locked');
         return;
       }
-      const resolvedSubmitParams = resolveGenerationParameters(selected, submittedParameters, submittedReferences.length > 0);
+      const resolvedSubmitParams = resolveGenerationParameters(selected, submittedParameters, submittedReferences);
       validateGenerationOptions(selected, resolvedSubmitParams, submittedReferences.length > 0);
       assertOpenDesignMediaRequestParameters(selected, resolvedSubmitParams, prompt);
       const nativeCountField = ((draft.references.length > 0 ? generationOptions(selected, true) : undefined) ?? selected.generationOptions)?.fields.find(field => field.presentation === 'count');
@@ -537,7 +526,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         trackNb3GiftJob(result.job.id, jobScope);
         if (mounted.current) {
           // Keep the text-to-video ratio in the editor while the submitted video follows its first frame.
-          setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
+          setDraft(current => applySubmittedDraft(current, draft, { model: selected.id, parameters: { ...parameters.values, ...parsed } }, imageWorkspace && !draft.target));
           onCreated(result.job);
         }
         tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
@@ -553,7 +542,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         if (createdJobs.length > 0) {
           for (const job of createdJobs) trackNb3GiftJob(job.id, jobScope);
           if (mounted.current) {
-            setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
+            setDraft(current => applySubmittedDraft(current, draft, { model: selected.id, parameters: { ...parameters.values, ...parsed } }, imageWorkspace && !draft.target && rejectedReasons.length === 0));
             for (const job of createdJobs) onCreated(job);
             if (primaryFailure) {
               const gate = handleMonetizationGateError(
@@ -658,7 +647,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       };
       savePersistedStudioDraft(draftKey, draftToPersist);
       if (promptReady && draft.references.length >= minimumReferences) {
-        armGuestStudioAutoSubmit(draftKey);
+        armGuestStudioAutoSubmit(draftKey, modelId || parameterModel?.id);
         armedSignInRef.current = { draftKey, returnTo: currentReturnToPath() };
       } else {
         clearGuestStudioAutoSubmit(draftKey);
@@ -700,9 +689,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     }
   };
   useEffect(() => {
-    // A restored guest request was made with the expectation of a signup gift.
-    // When its funding is unknown, let the signed-in user explicitly submit it.
-    if (autoSubmitDraftKey && active && nb3WithoutGiftStatus) {
+    // A different model or uncertain gift funding requires explicit confirmation.
+    const missingModel = !hostedGuest && modelId && gateway && !gateway.models.some(model => model.id === modelId);
+    if (autoSubmitDraftKey && active && (nb3WithoutGiftStatus || missingModel || (!hostedGuest && failed))) {
       clearGuestStudioAutoSubmit(autoSubmitDraftKey);
       return;
     }
@@ -711,10 +700,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     }
     if (!autoSubmitDraftKey || !active || hostedGuest || busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked) return;
-    if (!hasPendingGuestStudioAutoSubmit(autoSubmitDraftKey)) return;
+    if (!hasPendingGuestStudioAutoSubmit(autoSubmitDraftKey, Date.now(), selected.id)) return;
     clearGuestStudioAutoSubmit(autoSubmitDraftKey);
     void submitRef.current();
-  }, [active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3WithoutGiftStatus, account?.state]);
+  }, [gateway, failed, modelId, active, hostedGuest, busy, uploadingReferences, selected, accountNotIncluded, promptReady, invalidReferences, capabilityBlocked, autoSubmitDraftKey, nb3Blocked, nb3FlagshipLocked, giftDoesNotCoverLite, grantState, nb3WithoutGiftStatus, account?.state]);
   const referenceControls = (items: AssetDraft['references'], update: (references: AssetDraft['references']) => void, maximum = Infinity) => <div className="om-asset-references"><Button variant="plain" className="om-nav-item om-creation-reference" onClick={() => onReference()} disabled={items.length >= maximum}><RemixIcon name="add-line" size={16} />{t('Reference asset')}</Button>{items.map(item => <Button variant="plain" key={`${item.reference.assetId}/${item.reference.versionId}/${item.reference.role ?? ''}`} className="om-badge om-nav-item" onClick={() => update(items.filter(r => r !== item))} aria-label={t('Remove reference: {name}', { name: item.name })}><RemixIcon name="image-line" size={14} /><span>{item.name}</span><RemixIcon name="close-line" size={14} /></Button>)}</div>;
   const references = referenceControls(draft.references, references => setDraft({ ...draft, references }), maximumReferences);
 
@@ -834,8 +823,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     </div>}
   </div>;
 
-  // In locked Cinema sidebars the upgrade card replaces the picker, so hiding it leaves only the heading.
-  const showInlineSubscriptionNotice = !mediaWorkspace || (isVideoSidebar && cloudUpgradeNeeded);
+  // Keep the fallback notice when there is no compatible catalog to browse.
+  const showInlineSubscriptionNotice = !mediaWorkspace || (isVideoSidebar && cloudUpgradeNeeded && !(previewCatalog && compatible.length));
   const hasNb3Notice = Boolean((nb3FlagshipLocked && showInlineSubscriptionNotice) || nb3GrantMessage);
   const openDesignSignInVisible = Boolean(
     !studio?.guestPreview && !failed && gateway && !hasNb3Notice && !cloudUpgradeNeeded && !cloudFeatureUnavailable && openDesignMissing,
@@ -908,11 +897,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   // Provider settings are hidden in Cloud Phase 1, so every setup notice omits the entry instead of
   // routing a gated cloud user into a settings page the deployment does not expose.
   const manageProviders = modelProvidersEnabled
-    ? <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{t('Model providers')}</Button>
+    ? <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{t('Model providers')}</Button>
     : null;
   const configureOpenDesign = <>
-    <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider('opendesign')}>{t('Configure {provider}', { provider: providerDisplayName('opendesign', gateway?.status.providers) })}</Button>
-    <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider('account')}>{t('Sign in with OpenDesign')}</Button>
+    <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => configureProvider('opendesign')}>{t('Configure {provider}', { provider: providerDisplayName('opendesign', gateway?.status.providers) })}</Button>
+    <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => configureProvider('account')}>{t('Sign in with OpenDesign')}</Button>
   </>;
   const manageProvidersNotice = imageWorkspace
     ? <ProviderSetupNotice message={providerSetupMessage}>{manageProviders}</ProviderSetupNotice>
@@ -934,8 +923,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const cloudFeatureNotice = <ProviderSetupNotice message={t(cloudEmptyCatalog
     ? 'No media models available yet. Check your OpenDesign plan or sync models in Settings.'
     : 'No compatible OpenDesign models are currently available for this feature. Check Model settings or sync models.')}>
-    {modelProvidersEnabled && <Button variant="ghost" onClick={openModelSettings}>{t('Model settings')}</Button>}
-    <Button variant="ghost" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button>
+    {modelProvidersEnabled && <Button size="sm" variant="ghost" onClick={openModelSettings}>{t('Model settings')}</Button>}
+    <Button size="sm" variant="ghost" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button>
   </ProviderSetupNotice>;
   const chooseModel = (model: string) => {
     if (autoSubmitDraftKey) clearGuestStudioAutoSubmit(autoSubmitDraftKey);
@@ -951,8 +940,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           setSyncing(true);
           void refreshAccount(true).then(() => notifyProvidersChanged()).finally(() => { if (mounted.current) setSyncing(false); });
         }}>{t(syncing ? 'Working…' : refreshGift ? 'Refresh account' : 'Sync models')}</Button>}
-        {(nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted' || giftDoesNotCoverLite)) &&
-          <Button variant="plain" className="om-nav-item" onClick={openSubscriptionSettings ?? openAccountSettings ?? openModelSettings}>{t('View plans')}</Button>}
+        {(nb3Provider?.plan === 'free' && (grantState === 'none' || grantState === 'expired' || grantState === 'exhausted' || giftDoesNotCoverLite)) && <>
+          <Button variant="plain" className="om-nav-item" onClick={openSubscriptionSettings ?? openAccountSettings ?? openModelSettings}>{t('View plans')}</Button>
+          <Button variant="plain" className="om-nav-item" data-testid="grant-exhausted-topup" onClick={openGrantTopUp}>{t('Go to top up')}</Button>
+        </>}
       </div>}
     </div> : undefined;
   const requestedHubId = isModelHubId(draft.source?.hubId)
@@ -983,7 +974,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       )}
       {unconfiguredPreferred && (mediaWorkspace
         ? <ProviderSetupNotice message={t('{provider} needs setup before generating.', { provider: providerLabel })}>
-          <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider(preferred!.provider)}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => configureProvider(preferred!.provider)}>
             {preferred!.provider === 'account' ? t('Sign in with OpenDesign') : t('Configure {provider}', { provider: providerLabel })}
           </Button>
         </ProviderSetupNotice>
@@ -991,87 +982,96 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable && (imageWorkspace
         ? manageProvidersNotice
         : modelProvidersEnabled
-          ? <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{providerSetupMessage}</Button>
+          ? <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{providerSetupMessage}</Button>
           : <p className="om-muted" role="status">{providerSetupMessage}</p>)}
       {showInlineSubscriptionNotice && accountNotIncluded && subscriptionNotice}
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
   </>;
   const pickerLayout = isVideoSidebar ? 'video-hero' : isDock ? 'dock' : 'default';
+  const openLockedModel = (lockedModel: Model) => {
+    if (activeGrant) { openGrantPricing('plan_locked'); return; }
+    const entryId = newCampaignEntryId();
+    trackV2ElementClicked(
+      {
+        page: v2Page,
+        scene: v2Scene,
+        area: 'entitlement_gate',
+        element: hostedGuest ? 'sign_in' : 'upgrade',
+        hook_id: 'model_switcher_gate',
+        entry_id: entryId,
+      },
+      { studio: effectiveStudioId },
+    );
+    if (hostedGuest) {
+      const savedDraft = Boolean(autoSubmitDraftKey && !draft.target);
+      if (savedDraft && autoSubmitDraftKey) {
+        savePersistedStudioDraft(autoSubmitDraftKey, { ...draft, model: lockedModel.id });
+      }
+      saveUpgradeIntent(
+        { hookId: 'model_picker_upgrade', entryId, studioId: effectiveStudioId, modality: draft.modality },
+        'upgrade_sign_in_retry',
+      );
+      openEntitlementModal({
+        mode: 'guest',
+        hookId: 'model_picker_upgrade',
+        entryId,
+        preferPopup: true,
+        draftPreserved: savedDraft && Boolean(draft.prompt.trim()),
+        returnTo: currentReturnToPath(),
+        attribution: { studioId: effectiveStudioId, modality: draft.modality },
+      });
+      return;
+    }
+    openBalanceGate({
+      reason: 'plan_not_included',
+      requiredPlan: openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus',
+      pageName: trackingPage,
+      studioId: effectiveStudioId,
+      modality: draft.modality,
+      entryId,
+      hookId: 'model_picker_upgrade',
+    });
+  };
   const renderModelPicker = (imageDock?: ComponentProps<typeof CreationModelPicker>['imageDock']) => studio?.guestPreview && !imageDock
     ? <GenerationModelPickers signupOffer={guestOffer} models={compatible} preferred={preferred} modelHeading={studioModelHeading} disabled={!compatible.length} onChoose={chooseModel} />
     : hostedGuest && cloudMediaLocked && !studio?.guestPreview ? null
-    : gateway && !failed && (!cloudModelsUnavailable || studio?.guestPreview) && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
+    : gateway && !failed && (!cloudModelsUnavailable || previewCatalog || studio?.guestPreview) && (studio ? compatible.length > 0 : choices.length > 0) ? (studio
     ? <CreationModelPicker signupOffer={guestOffer ?? activeGrant} imageDock={imageDock} models={compatible} providers={gateway.status.providers} selected={preferred} appearance={formAppearance} layout={pickerLayout} active={active}
       hideProvider={unifiedCloudOnly} suppressCampaign={mediaWorkspace}
       accountPrompt={accountPrompt} providerHeading={providerHeading} modelHeading={studioModelHeading} disabled={busy} onChoose={chooseModel}
-      onLockedModelClick={lockedModel => {
-        if (activeGrant) { openGrantPricing('plan_locked'); return; }
-        const entryId = newCampaignEntryId();
-        trackV2ElementClicked(
-          {
-            page: v2Page,
-            scene: v2Scene,
-            area: 'entitlement_gate',
-            element: hostedGuest ? 'sign_in' : 'upgrade',
-            hook_id: 'model_switcher_gate',
-            entry_id: entryId,
-          },
-          { studio: effectiveStudioId },
-        );
-        if (hostedGuest) {
-          const savedDraft = Boolean(autoSubmitDraftKey && !draft.target);
-          if (savedDraft && autoSubmitDraftKey) {
-            savePersistedStudioDraft(autoSubmitDraftKey, { ...draft, model: lockedModel.id });
-          }
-          saveUpgradeIntent(
-            { hookId: 'model_picker_upgrade', entryId, studioId: effectiveStudioId, modality: draft.modality },
-            'upgrade_sign_in_retry',
-          );
-          openEntitlementModal({
-            mode: 'guest',
-            hookId: 'model_picker_upgrade',
-            entryId,
-            preferPopup: true,
-            draftPreserved: savedDraft && Boolean(draft.prompt.trim()),
-            returnTo: currentReturnToPath(),
-            attribution: { studioId: effectiveStudioId, modality: draft.modality },
-          });
-          return;
-        }
-        openBalanceGate({
-          reason: 'plan_not_included',
-          requiredPlan: openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus',
-          pageName: trackingPage,
-          studioId: effectiveStudioId,
-          modality: draft.modality,
-          entryId,
-          hookId: 'model_picker_upgrade',
-        });
-      }}
+      runnableModels={previewCatalog ? available : undefined}
+      onLockedModelClick={openLockedModel}
       popupClassName={formPopupClass} onManageProviders={modelProvidersEnabled ? openModelSettings : undefined} onConfigureProvider={configureProvider} />
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} disabled={busy} onChoose={chooseModel} />) : <>
     {!isDock && modelHeading}
     {failed
-      ? <Button variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>
+      ? <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>
       : !gateway ? <Skeleton className="om-asset-model-skeleton" />
-        : exhaustedGrant ? <p className="om-muted" role="status">
-          {imageGrantState === 'expired' ? t('Your signup gift has expired.') : t('No active signup gift remains.')}
-        </p>
+        : exhaustedGrant ? <div role="status">
+          <p className="om-muted">
+            {imageGrantState === 'expired' ? t('Your signup gift has expired.') : t('No active signup gift remains.')}
+          </p>
+          <div className="om-control-row">
+            <Button variant="plain" className="om-nav-item" onClick={() => openGrantPricing('quota_exhausted')}>{t('View plans')}</Button>
+            <Button variant="plain" className="om-nav-item" data-testid="grant-exhausted-topup" onClick={openGrantTopUp}>{t('Go to top up')}</Button>
+          </div>
+        </div>
         : nb3Notice ? null : cloudUpgradeNeeded ? subscriptionNotice
           : cloudFeatureUnavailable ? cloudFeatureNotice
             : openDesignMissing ? openDesignSetup
               : accountNotIncluded ? null : manageProvidersNotice}
   </>;
-  const modelNotice = !nb3Blocked && (unknownReferences || cloudModelMissing) ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
+  const modelNotice = !nb3Blocked && (unknownReferences || cloudModelMissing) ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button size="sm" variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
   const modelPicker = renderModelPicker();
   const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
   const generationSettings = parameterModel && <GenerationParameters key={isDock ? scene?.id : parameterKey} model={parameterModel} draft={parameters}
     defaultValues={activeDefaultValues} appearance={formAppearance} layout={parametersLayout} popupClassName={formPopupClass}
-    hasInputImage={draft.references.length > 0} hidden={Object.keys(featureRule?.parameters ?? {})}
+    references={submittedReferences} hidden={Object.keys(featureRule?.parameters ?? {})}
     batchCount={showStudioBatch ? batchCount : undefined}
     onBatchCountChange={showStudioBatch ? setBatchCount : undefined}
+    modelLocked={Boolean(lockedPreview)}
     isLockedParameter={isLockedGrantParameter}
-    onLockedParameterClick={() => openGrantPricing('plan_locked')}
+    onLockedParameterClick={() => lockedPreview ? openLockedModel(lockedPreview) : openGrantPricing('plan_locked')}
     isLockedResolution={isLockedHighRes}
     suppressCampaign={mediaWorkspace}
     renderImagePicker={isDock && studio ? settings => renderModelPicker({
@@ -1086,7 +1086,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     onChange={value => {
       setParameterDrafts(current => ({ ...current, [parameterKey]: value }));
       try {
-        const nextParameters = { ...value.values, ...requestParameters(value, parameterModel, draft.references.length > 0, activeDefaultValues) };
+        const nextParameters = { ...value.values, ...requestParameters(value, parameterModel, submittedReferences, activeDefaultValues) };
         setDraft(current => {
           if (selected && !hostedGuest) return { ...current, model: isDock && !modelId ? undefined : selected.id, parameters: nextParameters };
           // In preview mode, keep current.model unpinned and avoid overwriting parameters belonging to a different pinned model.
@@ -1115,7 +1115,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : isVideoSidebar || isDock ? <Button
     variant="primary"
-    size={isDock ? 'lg' : 'md'}
+    size={isDock ? 'md' : 'sm'}
     className="om-creation-submit-button"
     icon={<RemixIcon name="sparkling-fill" size={16} />}
     {...generateAction}
@@ -1408,11 +1408,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           {renderReferenceThumbnails()}
           {draft.references.length < attachableReferences && (
             <div className="om-source-actions" role={onUploadFiles ? 'group' : undefined} tabIndex={onUploadFiles ? 0 : undefined} aria-label={onUploadFiles ? t('Drop or paste images here') : undefined}>
-              {!mediaWorkspace && onUploadReference && <Button variant="ghost" className="om-button h-auto" disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={onUploadReference}>
+              {!mediaWorkspace && onUploadReference && <Button size="sm" variant="ghost" className="om-button h-auto" disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={onUploadReference}>
                 <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'upload-line'} size={18} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
                 {t(uploadingReferences ? 'Uploading…' : 'Upload image')}
               </Button>}
-              <Button variant={mediaWorkspace ? 'plain' : 'ghost'} className={mediaWorkspace ? 'om-unified-add-btn' : 'om-button h-auto'} disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={() => onReference()}>
+              <Button size="sm" variant={mediaWorkspace ? 'plain' : 'ghost'} className={mediaWorkspace ? 'om-unified-add-btn' : 'om-button h-auto'} disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={() => onReference()}>
                 <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={16} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
                 <span>{t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}</span>
               </Button>
@@ -1425,15 +1425,20 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     );
   };
 
+  const commitCapabilityChoice = (key: string, value: string, field?: 'relight' | 'videoChoices') => {
+    if (lockedPreview) return openLockedModel(lockedPreview);
+    setDraft(current => ({
+      ...current,
+      ...(field && { [field]: { ...current[field], [key]: value } }),
+      capabilityOptions: { ...current.capabilityOptions, [key]: value },
+    }));
+  };
+
   const renderLightingFields = () => (capabilityControls.length ? capabilityControls : relightControls).map(control => {
     const label = t(control.label);
     const selectedChoice = control.choices.find(choice => choice.value === mergedCapabilityOptions[control.key])
       ?? defaultCapabilityControlChoice(control);
-    const selectChoice = (value: string) => setDraft(current => ({
-      ...current,
-      relight: { ...current.relight, [control.key]: value },
-      capabilityOptions: { ...current.capabilityOptions, [control.key]: value },
-    }));
+    const selectChoice = (value: string) => commitCapabilityChoice(control.key, value, 'relight');
     if (isDock) {
       return <div className="om-image-setting" key={control.key}>
         <div className="om-image-setting-head"><strong>{label}</strong></div>
@@ -1461,11 +1466,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         <span className="om-eyebrow">{t(control.label)}</span>
         <Select appearance={formAppearance} popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}
           options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))}
-          onCommit={value => setDraft(current => ({
-            ...current,
-            videoChoices: { ...current.videoChoices, [control.key]: value },
-            capabilityOptions: { ...current.capabilityOptions, [control.key]: value },
-          }))} />
+          onCommit={value => commitCapabilityChoice(control.key, value, 'videoChoices')} />
       </div>)}
     </section>}
     {!feature && !videoFeatureRule && capabilityControls.length > 0 && <section className="om-relight-controls" aria-label={t(activeCapability?.title ?? scene?.label ?? 'Options')}>
@@ -1473,7 +1474,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         <span className="om-eyebrow">{t(control.label)}</span>
         <Select appearance={formAppearance} popupClassName={formPopupClass} label={t(control.label)} value={mergedCapabilityOptions[control.key] ?? defaultCapabilityControlChoice(control).value}
           options={control.choices.map(choice => ({ value: choice.value, label: t(choice.label) }))}
-          onCommit={value => setDraft(current => ({ ...current, capabilityOptions: { ...current.capabilityOptions, [control.key]: value } }))} />
+          onCommit={value => commitCapabilityChoice(control.key, value)} />
       </div>)}
     </section>}
   </>;
@@ -1551,7 +1552,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               {dockHeader}
               {showCollapseHandle && (
                 <Tooltip label={t('Collapse composer')} wrap>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     aria-label={t('Collapse composer')}
                     icon={<RemixIcon name="arrow-down-s-line" size={16} />}
@@ -1590,7 +1591,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             <div className="om-dock-controls-row">
               {showDockAddButton && (
                 <Tooltip label={t('Choose an asset')} wrap>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     className="om-dock-add-btn"
                     aria-label={t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}
@@ -1635,14 +1636,26 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       <h2 className="om-sr-only">{t(draft.target ? 'Create a new version' : 'Creative studio')}</h2>
       <div className="om-choice-tabs om-task-modes" role="group" aria-label={t('Task type')}>{(cloudWeb ? ['direct'] as const : ['direct', 'agent'] as const).map(value => <Tooltip label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} wrap key={value}><Button variant="plain" className="om-nav-item" aria-pressed={mode === value} aria-label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} disabled={switching} onClick={() => onMode(value)}><RemixIcon name={value === 'direct' ? 'sparkling-line' : 'chat-1-line'} size={15} /><span>{t(value === 'direct' ? 'Generate' : 'Agent')}</span></Button></Tooltip>)}</div>
       <AssetTaskHistory tooltip={selectedTask?.title ?? t('New task')} {...history} trigger={<Button variant="plain" className="om-nav-item om-task-picker" aria-label={t('Select task')} disabled={switching}><span>{selectingTask ? t('Loading tasks…') : selectedTask?.title ?? t('New task')}</span><RemixIcon name="arrow-down-s-line" size={14} /></Button>} />
-      <Tooltip label={t('New task')} wrap><IconButton aria-label={t('New task')} icon={<RemixIcon name="add-line" size={17} />} disabled={switching} onClick={onNew} /></Tooltip>
-      <Tooltip label={t('Close creator')} wrap><IconButton aria-label={t('Close creator')} icon={<RemixIcon name="close-line" size={17} />} onClick={onClose} /></Tooltip>
+      <Tooltip label={t('New task')} wrap><IconButton size="xs" aria-label={t('New task')} icon={<RemixIcon name="add-line" size={17} />} disabled={switching} onClick={onNew} /></Tooltip>
+      <Tooltip label={t('Close creator')} wrap><IconButton size="xs" aria-label={t('Close creator')} icon={<RemixIcon name="close-line" size={17} />} onClick={onClose} /></Tooltip>
     </header>}
     {!scene && !cloudWeb && <div className="om-asset-chat-panel" hidden={mode !== 'agent'}><AssetConversation conversationId={taskIds.agent} onChanged={onChatChanged} onStarted={onChatStarted} onSending={setAgentSending} active={active && mode === 'agent'} references={agentReferences.map(r => r.reference)} referenceControls={referenceControls(agentReferences, setAgentReferences)} jobs={jobs} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} onError={onError} /></div>}{mode === 'direct' && <>
       {isVideoSidebar ? (
         <>
-          <div className="om-asset-direct-scroll">
+          <div ref={directScrollRef} className="om-asset-direct-scroll">
             {showCurrentJob && latest && <div className="om-asset-current-job"><ConcurrencyQueueUpgradeBar jobs={jobs} pageName={trackingPage} studioId={effectiveStudioId} /><AssetGenerationCard job={latest} pageName={trackingPage} studioId={effectiveStudioId} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} /></div>}
+            {submitError && (
+              <div className="om-composer-submit-error" role="alert">
+                <div className="om-composer-submit-error-head">
+                  <RemixIcon name="error-warning-line" size={16} />
+                  <p>{submitError}</p>
+                </div>
+                <div className="om-composer-submit-error-actions">
+                  <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
+                  <Button variant="plain" className="om-nav-item" onClick={() => setSubmitError(null)}>{t('Dismiss')}</Button>
+                </div>
+              </div>
+            )}
             <div className="om-asset-direct om-video-sidebar-stack">
               <div className="om-creation-model">{modelPicker}</div>
               {renderReferenceSection()}

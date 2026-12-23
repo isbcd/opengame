@@ -48,6 +48,12 @@ type SignedPreview = PreviewComment & {
   sourceRevision?: string | null;
 };
 
+/** Author-only comment body edit permission (falls back to `canManage` for legacy/test mocks). */
+export function canEditComment(row?: Pick<DesignCommentRecord, 'canEdit' | 'canManage'>): boolean {
+  if (!row) return false;
+  return row.canEdit !== undefined ? row.canEdit === true : row.canManage === true;
+}
+
 // Project-level notes have no anchor. Only valid preview targets can become pins.
 export function signedPreview(row: DesignCommentRecord, conversationId: string): SignedPreview | null {
   if (!row.anchor || typeof row.anchor !== 'object') return null;
@@ -178,7 +184,11 @@ export function useCloudComments(scope: CloudCommentScope | undefined, conversat
     const activeComments = snap.comments;
     if (!activeClient || !activeProjectId || !activeComments || busy.current) return null;
     const row = activeComments.find(item => item.commentId === id);
-    if (id === undefined ? !snap.canComment || action !== 'save' : row?.canManage !== true) return null;
+    if (id === undefined) {
+      if (!snap.canComment || action !== 'save') return null;
+    } else if (action === 'save' ? !canEditComment(row) : row?.canManage !== true) {
+      return null;
+    }
     const body = note.trim();
     if (action === 'save' && !body) return null;
     const activeIdentity = snap.identity;

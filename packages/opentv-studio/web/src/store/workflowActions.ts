@@ -10,6 +10,7 @@ import { isCloud } from '../api/cloud';
 import { api, ApiError, JobCancelledError } from '../api/client';
 import { selectTextModels } from '../platform/models';
 import { trackUiClick } from '../tracking/tracert';
+import { runInputTarget } from './runInputTarget';
 import type { WorkflowErrors } from './runPreflight';
 import { canvasKey, linkBilling, type AppState } from './useAppStore';
 
@@ -54,6 +55,40 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
   }
   const nodeId = 'nodeIds' in scope ? scope.nodeIds[0] : undefined;
   if ('nodeIds' in scope && (!nodeId || !canvas.nodes.some(n => n.id === nodeId))) return;
+  if (nodeId) {
+    const targetNode = canvas.nodes.find(n => n.id === nodeId);
+    if (targetNode && targetNode.type !== 'editor') {
+      const { validateCanvasNodeInputs } = await import('./runPreflight');
+      if (!ctx.stillOnCanvas(canvas)) return;
+      const latest = get();
+      const latestCanvas = latest.getActiveCanvas();
+      const latestNode = latestCanvas?.nodes.find(n => n.id === nodeId);
+      if (latestCanvas && latestNode) {
+        const validationIssue = validateCanvasNodeInputs(latestCanvas, latestNode, {
+          overrides,
+          locale: latest.locale,
+          entities: latest.getActiveProject()?.entities,
+          models: latest.models,
+          mediaHealth: latest.canvasMediaHealth[canvasKey(latestCanvas.projectId, latestCanvas.id)],
+        });
+        if (validationIssue && validationIssue.code !== 'image_reference_model_conflict') {
+          trackUiClick('canvas_run', 'run_blocked', {
+            option_value: validationIssue.code || 'validation',
+            trigger: 'run_node',
+            work_id: latestCanvas.projectId,
+          });
+          if (runInputTarget(validationIssue.code)) {
+            ctx.store.setState({
+              focusNodeId: nodeId,
+              runInputFocus: { canvas: latestCanvas, nodeId, code: validationIssue.code },
+            });
+          }
+          latest.pushToast(validationIssue.message, 'warning');
+          return;
+        }
+      }
+    }
+  }
   if (!nodeId) {
     const pricedNodes = canvas.nodes.filter(
       n => typeof n.data?.model === 'string' && n.data.model.trim().length > 0 && ['image', 'video', 'audio', 'text', 'script'].includes(n.type),
@@ -181,11 +216,16 @@ export async function runNode(
       mediaHealth,
     });
     if (validationIssue && !(needsReview && validationIssue.code === 'image_reference_model_conflict')) {
+      if (!stillOnCanvas(currentCanvas)) return;
       trackUiClick('canvas_run', 'run_blocked', {
         option_value: validationIssue.code || 'validation',
         trigger: 'run_node',
         work_id: activeProjectId,
       });
+      const canvas = get().getActiveCanvas();
+      if (canvas && runInputTarget(validationIssue.code)) {
+        set({ focusNodeId: nodeId, runInputFocus: { canvas, nodeId, code: validationIssue.code } });
+      }
       get().pushToast(validationIssue.message, 'warning');
       return;
     }
@@ -306,6 +346,7 @@ export async function runNode(
           (j.status === 'running' || j.status === 'queued') &&
           Boolean(j.queueReason === 'video_slot' || j.videoDispatch || j.videoTask),
       ));
+  const recovering = !supersede && (lastOrder?.status === 'pending' || lastOrder?.status === 'succeeded');
   const optimisticStatus =
     requestedNode?.type === 'video' && (isOpenDesignVideo || hasOtherActiveVideo)
       ? 'queued'
@@ -314,6 +355,7 @@ export async function runNode(
     nodeId,
     {
       status: optimisticStatus,
+      ...(!recovering && { batchWarning: undefined }),
       errorMessage: undefined,
       errorCode: undefined,
       stale: false,
@@ -383,6 +425,7 @@ export async function runNode(
         {
           status: prevStatus === 'running' || prevStatus === 'queued' ? fallbackIdle : prevStatus,
           errorMessage: prevErrorMessage,
+          batchWarning: targetNode?.data.batchWarning,
           errorCode: prevErrorCode,
           stale: prevStale,
           staleReason: prevStaleReason,
@@ -519,6 +562,7 @@ export async function runWorkflow(
     string,
     {
       status: CanvasNodeData['status'];
+      batchWarning?: number;
       errorMessage?: string;
       errorCode?: CanvasNodeData['errorCode'];
     }
@@ -537,6 +581,7 @@ export async function runWorkflow(
         clearedErrorSnapshots.set(n.id, {
           status: n.data.status,
           errorMessage: n.data.errorMessage,
+          ...('batchWarning' in n.data && { batchWarning: n.data.batchWarning }),
           errorCode: n.data.errorCode,
         });
         const restoredStatus =
@@ -550,6 +595,7 @@ export async function runWorkflow(
           data: {
             ...n.data,
             status: restoredStatus,
+            ...('batchWarning' in n.data && { batchWarning: undefined }),
             errorMessage: undefined,
             errorCode: undefined,
           },
@@ -581,12 +627,7 @@ export async function runWorkflow(
         restored = true;
         return {
           ...n,
-          data: {
-            ...n.data,
-            status: snap.status,
-            errorMessage: snap.errorMessage,
-            errorCode: snap.errorCode,
-          },
+          data: { ...n.data, ...snap },
         };
       });
       if (!restored) return state;

@@ -1,20 +1,17 @@
+import { isArgumentObject } from './tool-arguments.ts';
 import type { McpToolCallResponse } from './tool-dispatcher.ts';
 import { isCloudError } from '../contracts/errors.ts';
 import { GatewayError } from '../services/model-gateway.ts';
 import { buildCloudBalanceLowGuidance } from '../services/media-balance-circuit.ts';
 import type { Modality } from '../../shared/gateway.ts';
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 export function isFailedBalanceJob(job: unknown): boolean {
-  if (!isRecord(job) || job.state !== 'failed' || typeof job.errorCode !== 'string'
+  if (!isArgumentObject(job) || job.state !== 'failed' || typeof job.errorCode !== 'string'
     || job.errorCode.toLowerCase() !== 'insufficient_balance') return false;
   // A remote ID also survives a confirmed terminal rejection during polling.
   if (job.outcomeUnknown || job.savePending || job.retryable) return false;
-  const error = isRecord(job.result) ? job.result.error : undefined;
-  return !(isRecord(error) && (error.outcomeUnknown || error.retryable));
+  const error = isArgumentObject(job.result) ? job.result.error : undefined;
+  return !(isArgumentObject(error) && (error.outcomeUnknown || error.retryable));
 }
 
 export function isBalanceRefusal(error: unknown): boolean {
@@ -29,11 +26,11 @@ export function isBalanceRefusal(error: unknown): boolean {
 export function balanceStopResult(
   result?: Record<string, unknown>,
   error?: unknown,
-  context?: { readonly modality?: Modality; readonly host?: string },
+  context?: { readonly modality?: Modality; readonly host?: string; readonly consoleUrl?: string },
 ): McpToolCallResponse {
   const errorDetails = isCloudError(error) ? error.details : undefined;
   const hasTopup = Boolean(errorDetails && typeof errorDetails.topupUrl === 'string' && errorDetails.topupUrl);
-  const job = isRecord(result?.job) ? result.job : undefined;
+  const job = isArgumentObject(result?.job) ? result.job : undefined;
   const jobModality =
     job && (job.modality === 'image' || job.modality === 'video' || job.modality === 'audio')
       ? job.modality
@@ -44,6 +41,7 @@ export function balanceStopResult(
         modality: jobModality,
         entrySurface: 'mcp_assets_use',
         host: context?.host,
+        consoleUrl: context?.consoleUrl,
       });
   const details = hasTopup
     ? errorDetails
@@ -58,7 +56,7 @@ export function balanceStopResult(
       };
   const topupUrl = typeof details?.topupUrl === 'string' ? details.topupUrl : undefined;
   const message = topupUrl
-    ? `Insufficient balance for this generation. Stop submitting this batch and do not retry automatically. Ask the user to top up at ${topupUrl} and wait for their confirmation before resuming.`
+    ? `Insufficient balance for this generation. Stop submitting this batch and do not retry automatically. Tell the user to check available credits and top up at ${topupUrl}, and wait for their confirmation before resuming.`
     : 'Insufficient balance for this generation. Stop submitting this batch and do not retry automatically. Tell the user to check available credits for this model in OpenDesign Console. Wait for their confirmation before resuming.';
   const payload = {
     ...result,

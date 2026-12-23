@@ -64,7 +64,7 @@ export function MobileEditorDesktopGuide({
           <Button
             type="button"
             variant="primary"
-            size="lg"
+            size="md"
             className="om-mobile-editor-guide-action"
             onClick={() => void handleCopyLink()}
           >
@@ -74,7 +74,7 @@ export function MobileEditorDesktopGuide({
           <Button
             type="button"
             variant="secondary"
-            size="lg"
+            size="md"
             className="om-mobile-editor-guide-action"
             onClick={onExplore}
           >

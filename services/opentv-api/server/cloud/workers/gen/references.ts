@@ -28,5 +28,8 @@ export function mediaReferences(
   for (const [idx, item] of (step.staticAssets ?? []).entries()) {
     add(item, `static-${idx}-${item.role}`);
   }
-  return { assets: [...refs.values()] } as const;
+  const assets = [...refs.values()];
+  return { assets: step.modality === 'image' && step.maxInputImages !== undefined
+    ? assets.slice(0, Math.max(0, step.maxInputImages))
+    : assets } as const;
 }

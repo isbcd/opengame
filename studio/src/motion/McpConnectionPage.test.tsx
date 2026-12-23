@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import englishReadme from '../../../README.md?raw';
 import chineseReadme from '../../../README.zh-CN.md?raw';
 import { I18nProvider, languages, translate, type Locale } from '../i18n/I18n';
@@ -312,6 +313,47 @@ it('hides scenario-workflows on the cloud MCP page when workflows is explicitly 
   }
 });
 
+describe.each(['en', 'zh-CN'] as const)('cloud setup links in %s', locale => {
+  it.each(['', '/studio', '/studio/_api/site'])('separates help and transport URLs with API prefix "%s"', async apiPrefix => {
+    const publicOrigin = 'https://design.example.test';
+    const legacyOrigin = 'https://motion.example.test';
+    const cloud = buildCloudIntegrationInfo({ publicOrigin: legacyOrigin, version: '1', authMode: 'oidc', tools: info.tools });
+    const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json(cloud)));
+    setCachedCloudDisklessMode(true);
+    if (apiPrefix) {
+      document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+        origin: publicOrigin, pagePrefix: '/studio', apiPrefix, authPrefix: '/studio', assetPrefix: '/assets',
+      }));
+    }
+    resetPublicBaseCache();
+    try {
+      await mount(locale, 'project');
+      const endpoint = legacyOrigin + '/mcp';
+      const help = (apiPrefix ? publicOrigin + '/studio' : legacyOrigin) + '/mcp-setup';
+      await act(async () => button(translate(locale, 'Copy setup instructions for {agent}', { agent: 'Codex' })).click());
+      const primary = copy.mock.lastCall![0];
+      await act(async () => document.querySelector<HTMLButtonElement>('#dev-drawer > button')!.click());
+      await act(async () => document.querySelector<HTMLButtonElement>('[data-mcp-scenario="project-file"] button')!.click());
+      const task = copy.mock.lastCall![0];
+      expect(task).toContain('openmotion_get_project');
+      for (const text of [primary, task]) {
+        expect(text).toContain(endpoint);
+        expect(text).toContain(help);
+      }
+      await act(async () => tab('Claude Code').click());
+      await act(async () => button(translate(locale, 'Manual setup')).click());
+      await act(async () => button(translate(locale, 'Copy configuration')).click());
+      expect(copy.mock.lastCall![0]).toContain('claude mcp add');
+      expect(copy.mock.lastCall![0]).toContain(endpoint);
+    } finally {
+      document.head.querySelector('meta[name="od-public-base"]')?.remove();
+      resetPublicBaseCache();
+      setCachedCloudDisklessMode(null);
+    }
+  });
+});
+
 describe('hosted OpenDesign MCP onboarding', () => {
   const origin = 'https://game.example.test';
   const examples = [
@@ -330,6 +372,34 @@ describe('hosted OpenDesign MCP onboarding', () => {
   });
   afterEach(() => setCachedCloudDisklessMode(null));
 
+  it.each(['', '/studio', '/studio/_api/site'])('keeps the advertised MCP endpoint and OpenDesign heading with prefix "%s"', async prefix => {
+    const publicOrigin = 'https://design.example.test';
+    if (prefix) {
+      document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+        origin: publicOrigin, pagePrefix: '/studio', apiPrefix: prefix, authPrefix: '/studio', assetPrefix: '/assets',
+      }));
+    }
+    resetPublicBaseCache();
+    try {
+      const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+      await mount('en', 'project');
+      const endpoint = origin + '/mcp';
+      expect(document.querySelector('#mcp-title')?.textContent).toMatch(/OpenDesign\s*MCP/);
+      expect(document.querySelector('[data-mcp-endpoint]')?.textContent).toContain('Streamable HTTP · ' + endpoint);
+      for (const client of ['Codex', 'Claude Code']) {
+        await act(async () => tab(client).click());
+        await act(async () => button('Copy setup instructions for ' + client).click());
+        expect(copy).toHaveBeenLastCalledWith(expect.stringContaining(endpoint));
+        await act(async () => button('Manual setup').click());
+        await act(async () => button('Copy configuration').click());
+        expect(copy).toHaveBeenLastCalledWith(expect.stringContaining(endpoint));
+      }
+    } finally {
+      document.head.querySelector('meta[name="od-public-base"]')?.remove();
+      resetPublicBaseCache();
+    }
+  });
+
   it('guides the selected Agent through design, game, and media creation, share access, and conflict recovery', async () => {
     const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
     await mount('en', 'project');
@@ -344,6 +414,8 @@ describe('hosted OpenDesign MCP onboarding', () => {
     expect(faq?.textContent).toContain('open your project in OpenDesign Studio and review the current save on the right');
     expect(faq?.textContent).toContain('If your Agent cannot open a browser, it gives you a clickable Studio link');
     expect(faq?.textContent).toContain('Saving and previewing are private');
+    expect(faq?.textContent).toContain('check or retrieve saved results in Assets');
+    expect(faq?.textContent).not.toContain('pause the batch');
     expect(faq?.textContent).toContain('anyone with the link can open it without signing in');
     expect(faq?.textContent).toContain('stop sharing to disable the link');
     expect(faq?.textContent).toContain('Resuming restores the same link and version');

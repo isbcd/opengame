@@ -33,7 +33,7 @@ import {
   styleCovers,
   styleLabels,
   worldSettingLabels,
-} from '../motion/game/gameCatalog';
+} from '../motion/game/gameCatalogRuntime';
 import { providerRank, providerReady } from '../motion/imageMenuModels';
 import { MediaModelPopover } from '../motion/MediaModelPopover';
 import { findPreferredTemplateModel } from '../motion/creationModels';

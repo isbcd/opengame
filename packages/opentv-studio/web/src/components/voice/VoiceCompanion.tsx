@@ -3383,7 +3383,7 @@ export function VoiceCompanion({ position, startListening, temporaryExpansion, o
                 onChange={(e) => setTextInput(e.target.value)}
                 placeholder={isZh ? '也可直接输入口令测试...' : 'Type a command to test...'}
               />
-              <Button type="submit" variant="primary" size="xs" className="otv-vc-icon-btn is-active">
+              <Button type="submit" variant="primary" size="md" className="otv-vc-icon-btn is-active">
                 {isZh ? '发送' : 'Send'}
               </Button>
             </form>

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, type RefObject } from 'react';
 import type { GameCard } from '../../../shared/game-contract';
-import { bundledGames, communityGames, gameApi } from '../motion/game/gameCatalog';
+import { communityGames, gameApi, loadBundledGames } from '../motion/game/gameCatalogRuntime';
 import { fetchExternalPlayableCatalog, getExternalPlayableGameById } from '../motion/game/externalPlayableGames';
 import { getCachedCloudDisklessMode, getCloudAuthHint } from '../utils/cloudRuntime';
 
@@ -49,10 +49,26 @@ export function useRequestedGameDeepLink({ active, gameId, publicationId, owner,
     else if (!pin && gameId.startsWith('ext-')) {
       void fetchExternalPlayableCatalog().then(() => open(getExternalPlayableGameById(gameId)), () => open(undefined));
     } else {
-      const fallback = () => !pin && !getCachedCloudDisklessMode() ? bundledGames.find(item => item.id === gameId) : undefined;
+      const resolveFallback = (): Promise<GameCard | undefined> =>
+        !pin && !getCachedCloudDisklessMode()
+          ? loadBundledGames().then(
+              list => list.find(item => item.id === gameId),
+              () => {
+                // fail-open: offline bundled catalog chunk failure falls back to undefined.
+                return undefined;
+              },
+            )
+          : Promise.resolve(undefined);
       const lookup = () => void gameApi.lookup(gameId, pin, Boolean(pin)).then(
-        found => { if (!cancelled) open(found ?? fallback()); },
-        () => { if (!cancelled) open(fallback()); },
+        found => {
+          if (cancelled) return;
+          if (found) open(found);
+          else void resolveFallback().then(open);
+        },
+        () => {
+          // fail-open: offline lookup error falls back to bundled catalog when not in cloud diskless mode.
+          if (!cancelled) void resolveFallback().then(open);
+        },
       );
       if (!pin && owner.startsWith('cloud:|') && !guest && getCloudAuthHint() === 'unknown') {
         const timer = window.setTimeout(lookup, DEEP_LINK_OWNER_WAIT_MS);

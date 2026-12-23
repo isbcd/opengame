@@ -1,10 +1,10 @@
 import { Textarea } from '../../shims/components';
-import { Button } from 'open-design-ui-tabs/button';
+import { Button } from 'open-design-ui/button';
 import {
   RiAlignCenter, RiAlignLeft, RiAlignRight, RiArrowGoBackLine, RiArrowGoForwardLine,
   RiCloseLine, RiDeleteBinLine, RiDraggable, RiUploadLine,
-} from 'open-design-ui-tabs/icons';
-import { Slider } from 'open-design-ui-tabs/slider';
+} from 'open-design-ui/icons';
+import { Slider } from 'open-design-ui/slider';
 import { useEffect, useId, useRef, useState } from 'react';
 import {
   isCssPropertyValueAccepted,

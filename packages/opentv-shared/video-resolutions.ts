@@ -10,14 +10,20 @@ export function cloudVideoResolutions(model: string, capability?: unknown, defau
   const declared = defaultResolution ?? config?.default;
   const preferred = typeof declared === 'string' ? declared.trim().toLowerCase() : '';
   const bare = model.replace(/^opendesign:/, '');
+  const seedance26 = /(?:^|-)seedance-2[.-]6(?:-|$)/i.test(bare);
   const tiers = new Set<string>();
   if (Array.isArray(raw)) {
     for (const value of raw) {
       const tier = typeof value === 'string' ? value.trim().toLowerCase() : '';
       if (!/^(?:[1-9]\d{1,4}p|[1-9]\d?(?:\.\d+)?k)$/.test(tier)) continue;
+      if (seedance26 && tier === '480p') continue;
       if (bare === 'kling-4.5-preview' && tier !== '480p' && tier !== '1080p') continue;
       tiers.add(bare === 'minimax-h3' && tier === '720p' ? '768p' : tier);
     }
+  }
+  if (seedance26 && !tiers.size) {
+    tiers.add('720p');
+    tiers.add('1080p');
   }
   if (bare === 'kling-4.5-preview' && !tiers.size) {
     tiers.add('480p');

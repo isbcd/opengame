@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { it } from 'node:test';
 import { chooseProfile, directDraft } from './index.ts';
 import { shootingShots, takePrompt } from '../workflow.ts';
+import { orderedShots, planMissing, productionScript } from '../shots.ts';
 import { readerWindows } from '../../../workers/media/ffmpeg.ts';
 
 const option = { model: 'wan3.0-video-prime', label: 'Wan', ratios: ['9:16'], durations: [5, 10], audio: true, resolution: '720p' };
@@ -42,6 +43,8 @@ it('keeps original timing after an unsupported review edit and never retries a p
   const result = await directDraft(context, {}, [option], 'writer', false, async phase =>
     phase === 'write' ? raw : { edits: [{ index: 1, evidence: '不存在', issue: '无依据', patch: { camera: '全景' } }] });
   assert.equal(result.initialReview, 'invalid');
+  assert.equal(result.initialReviewReason, 'evidence');
+  assert.equal(result.initialReviewShot, 1);
   assert.equal(result.shots[0].camera, '跟拍');
   let calls = 0;
   await assert.rejects(directDraft(context, {}, [option], 'writer', false, async () => {
@@ -98,5 +101,29 @@ it('keeps separate takes for unsupported durations, explicit counts, replans and
   for (const data of [await generate({}, {}, [12]), await generate({}, { shotCount: 2 }),
     await generate({}, {}, [12,24], true), await generate({ timeJump: true }), await generate({ handoff: 'reset' })]) {
     assert.deepEqual(data.shots.map(s => s.durationSec), [12,12]);
+  }
+});
+
+it('carries the completed action through both explicit and automatic joins without shifting dialogue', async () => {
+  const a = { ...take, durationSec: 6, motionPrompt: '0–3秒：小安走近柜台。3–6秒：小安放下车票。' };
+  for (const takeId of [a.takeId, 'b']) {
+    const b = { ...a, takeId, handoff: 'reverse', camera: '侧面近景', visualPrompt: '小安站在柜台前',
+      motionPrompt: '0–2秒：小安放下车票。2–6秒：小安转身看向门外。',
+      lines: [{ speakerName: '小安', text: '车到了。', startSec: 2, endSec: 4 }] };
+    const result = await directDraft(context, {}, [{ ...option, durations: [6, 12] }], 'writer', false,
+      async phase => phase === 'write' ? { ...raw, shots: [a,b] } : { edits: [] });
+    assert.deepEqual(result.shots.map(s => s.durationSec), [12]);
+    const [joined] = shootingShots(result.shots);
+    const script = productionScript.parse({ projectId: 'p', canvasId: 'c', runId: 'r', shots: [joined] });
+    const shots = orderedShots(script, { nodes: [{ id: 'shot-1', type: 'video', data: {
+      model: option.model, prompt: takePrompt([joined], 0, []), durationSec: joined.durationSec, aspectRatio: '9:16',
+    } }] });
+    const [order] = planMissing(shots, { ...option, durations: [6, 12] }, false);
+    const { prompt, duration, model } = JSON.parse(order.body);
+    assert.equal(duration, 12);
+    assert.equal(model, option.model);
+    assert.equal(prompt.match(/小安放下车票/g)?.length, 1);
+    assert.match(prompt, /全段第6–12秒.*侧面近景.*0–2秒：承接.*2–6秒：小安转身看向门外/u);
+    assert.deepEqual(joined.lines?.[1], { ...b.lines[0], startSec: 8, endSec: 10 });
   }
 });

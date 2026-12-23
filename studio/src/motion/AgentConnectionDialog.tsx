@@ -55,10 +55,10 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
   }, []);
   const activeClientMeta = mcpClients.find(item => item.id === selectedClientId) ?? mcpClients[0];
   const host = activeClientMeta.host;
-  const { info, failed, retry } = useIntegrationInfo();
+  const { info, setupHelpUrl, failed, retry } = useIntegrationInfo();
   const language = locale === 'zh-CN' ? 'zh-CN' : 'en';
   const agentName = activeClientMeta.id === 'mcp' ? t('MCP / CLI') : t(activeClientMeta.name);
-  const prompt = setupPrompt(info, host, language, t).replaceAll('MCP / CLI', agentName);
+  const prompt = setupPrompt(info, host, language, t, { setupHelpUrl }).replaceAll('MCP / CLI', agentName);
   const manual = info ? manualConnection(info, host, language) : '';
   const supported = host !== 'chatgpt' || supportsChatgptCloud(info);
   const isHttp = isStreamableHttpTransport(info?.transport);
@@ -101,7 +101,7 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
               <span className="om-conn-status-dot" aria-hidden="true" />
               <span>{t('Workspace reachable')} · v{info.version}</span>
               <Tooltip label={t('Refresh status')}>
-                <IconButton variant="ghost" className="om-conn-refresh-btn" aria-label={t('Refresh status')} onClick={retry} icon={<RemixIcon name="refresh-line" size={14} />} />
+                <IconButton size="xs" variant="ghost" className="om-conn-refresh-btn" aria-label={t('Refresh status')} onClick={retry} icon={<RemixIcon name="refresh-line" size={14} />} />
               </Tooltip>
             </div>
           ) : (
@@ -190,13 +190,13 @@ export function AgentConnectionDialog({ onClose, returnFocus, initialClient, onO
               <div className="om-conn-manual-error" role="alert">
                 <strong>{t('Could not reach this workspace')}</strong>
                 <p>{t('Check your connection and try again.')}</p>
-                <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button>
+                <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry')}</Button>
               </div>
             ) : !info ? <SettingsLoading /> : (
               <>
                 <pre className="om-conn-code-preview">{manual}</pre>
                 <div className="om-conn-manual-actions">
-                  <Button variant="ghost" className="om-conn-secondary-btn" onClick={() => void copy(manual)}>{t('Copy configuration')}</Button>
+                  <Button size="sm" variant="ghost" className="om-conn-secondary-btn" onClick={() => void copy(manual)}>{t('Copy configuration')}</Button>
                   {downloadConfig && <a className="om-conn-secondary-btn" href={downloadConfig.href} download={downloadConfig.filename ?? true}>{t('Download configuration')}</a>}
                   <a className="om-conn-ext-link" href={setupGuideUrl(info)} target="_blank" rel="noreferrer">
                     <span>{t('Connection guide')}</span>

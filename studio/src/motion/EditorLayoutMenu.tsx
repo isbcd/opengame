@@ -22,7 +22,7 @@ export function EditorLayoutMenu() {
   const { disabled, selectedPreset, selectPreset } = useEditorLayout();
 
   return <Menu tooltip={t("Panels and layout")} modal={false} aria-label={t("Panels and layout")} align="end" className="motion-context-menu motion-editor-layout-menu"
-    trigger={<IconButton aria-label={t("Panels and layout")} disabled={disabled} icon={<RemixIcon name="layout-2-line" size={16} />} />}>
+    trigger={<IconButton size="xs" aria-label={t("Panels and layout")} disabled={disabled} icon={<RemixIcon name="layout-2-line" size={16} />} />}>
     <div className="motion-menu-label">{t("Layout presets")}</div>
     <MenuRadioGroup value={selectedPreset} onValueChange={value => selectPreset(value as MotionLayoutPreset)}>
       {motionLayoutPresets.map(([preset, label]) => (

@@ -14,7 +14,12 @@ import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/cont
 import type { DesignSceneTarget } from '../motion/workspacePageRouting';
 import { CloudWorkspace, type CloudActiveProjectAccess } from '../../../packages/opendesign-studio/src/components/cloud/CloudWorkspace';
 import { useCloudWorkspaceSession } from '../../../packages/opendesign-studio/src/components/cloud/useCloudWorkspaceSession';
-import type { CompanionEvent, designAttachments } from '../../../packages/opendesign-studio/src/platform/design-companion';
+import type {
+  CompanionEvent,
+  CompanionScreenshotPayload,
+  designAttachments,
+} from '../../../packages/opendesign-studio/src/platform/design-companion';
+export type { CompanionScreenshotPayload };
 import { installWorkbenchHost, type WorkbenchHost, type WorkbenchSnapshot } from '../../../packages/opendesign-studio/src/platform/hosted-runtime';
 import { OpenDesignLocaleProvider } from '../../../packages/opendesign-studio/src/i18n';
 import { OpenDesignRouterProvider, type OpenDesignRoute } from '../../../packages/opendesign-studio/src/router';
@@ -64,6 +69,7 @@ export interface OpenDesignStudioSurfaceProps {
   onSelectImageCategory?: () => void;
   onSelectScenarioCategory?: (scenario: string) => void;
   onAttachAnnotations?: (attachments: SuperAgentResourceAttachment[]) => boolean | void;
+  onAttachScreenshot?: (screenshot: CompanionScreenshotPayload) => Promise<boolean> | boolean | void;
   onActiveProjectAccessChange?: (access: ActiveDesignProjectAccess | null) => void;
   onToggleFullscreen?: (fullscreen: boolean) => void;
   onRequestSignIn?: () => void;
@@ -125,6 +131,7 @@ export default function OpenDesignStudioSurface({
   onSelectImageCategory,
   onSelectScenarioCategory,
   onAttachAnnotations,
+  onAttachScreenshot,
   onActiveProjectAccessChange,
   onToggleFullscreen,
   onRequestSignIn,
@@ -209,9 +216,50 @@ export default function OpenDesignStudioSurface({
         onOpenSuperAgentDesign?.('prototype');
         return true;
       }
+      if (event.type === 'screenshot') {
+        if (onAttachScreenshot) {
+          void onAttachScreenshot(event.screenshot);
+          return true;
+        }
+        const shot = event.screenshot;
+        const pageUrl = `/projects/${encodeURIComponent(shot.projectId)}`;
+        const attachment: SuperAgentResourceAttachment = {
+          id: `design-shot-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          kind: 'browser-annotation',
+          title: shot.title || shot.filePath,
+          subtitle: shot.filePath,
+          previewUrl: shot.dataUrl,
+          annotation: {
+            mode: 'screenshot',
+            pageUrl,
+            pageTitle: shot.title,
+            filePath: shot.filePath,
+            viewport: shot.viewport,
+            screenshotUrl: shot.dataUrl,
+            artifactId: `design:${shot.projectId}`,
+            artifactKind: 'design-project',
+            projectId: shot.projectId,
+            revision: shot.revision,
+          },
+        };
+        if (onAttachAnnotations) {
+          const result = onAttachAnnotations([attachment]);
+          return result !== false;
+        }
+        queueSuperAgentHandoff({
+          prompt: '',
+          attachments: [attachment],
+          mode: 'design',
+          designModule: 'prototype',
+          newChat: false,
+          autoSend: false,
+        });
+        onOpenSuperAgentDesign?.('prototype');
+        return true;
+      }
       return false;
     },
-    [embedded, onAttachAnnotations, onOpenSuperAgentDesign],
+    [embedded, onAttachAnnotations, onAttachScreenshot, onOpenSuperAgentDesign],
   );
 
   // Keep mutable callbacks and state in refs so hostBridge identity stays stable across parent
@@ -412,7 +460,7 @@ export default function OpenDesignStudioSurface({
               ? '当前为只读预览模式，登录后可创建、编辑、协作和公开分享设计项目。'
               : 'Browsing in read-only mode. Sign in to create, edit, collaborate, and share design projects.'}
           </span>
-          <Button size="sm" variant="primary" onClick={() => hostBridge.signIn()}>
+          <Button size="xs" variant="primary" onClick={() => hostBridge.signIn()}>
             {t('Sign in')}
           </Button>
         </div>
@@ -424,7 +472,7 @@ export default function OpenDesignStudioSurface({
               ? 'OpenDesign 云端会话加载失败，请重试。'
               : 'Could not load OpenDesign cloud session.'}
           </span>
-          <Button size="sm" variant="secondary" onClick={() => void refresh()}>
+          <Button size="xs" variant="secondary" onClick={() => void refresh()}>
             {t('Retry')}
           </Button>
         </div>

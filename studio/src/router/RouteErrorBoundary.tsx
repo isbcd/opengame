@@ -50,8 +50,8 @@ function RouteError({ message, retry }: { message: string; retry: () => void }) 
     <div className="om-route-error" data-route-error>
       <RecoveryScreen title={t('This page ran into a problem')} message={message}
         diagnostics={<DiagnosticExport action={community} note={note} />}>
-        <Button variant="ghost" className="om-button h-auto" data-primary onClick={retry}>{t('Try again')}</Button>
-        <Button variant="ghost" className="om-button h-auto" onClick={() => window.location.reload()}>{t('Reload Studio')}</Button>
+        <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={retry}>{t('Try again')}</Button>
+        <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => window.location.reload()}>{t('Reload Studio')}</Button>
       </RecoveryScreen>
     </div>
   );

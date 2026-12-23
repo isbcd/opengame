@@ -12,7 +12,7 @@ const fixture = 'data:text/javascript,' + encodeURIComponent(`
   export { ApiError, JobCancelledError } from '${new URL('api/job-poll.ts', studio)}';
   export { api } from '${new URL('api/client.ts', studio)}';
   export const isCloud = () => true;
-  export let findDownstreamNodeIds, getDirectorBranches, getStaleNodeIds, isWorkflowSource,
+  export let runInputTarget, findDownstreamNodeIds, getDirectorBranches, getStaleNodeIds, isWorkflowSource,
     mediaLimitMessage, selectTextModels, trackUiClick, canvasKey, linkBilling;
 `);
 const client = new URL('api/client.ts', studio).href;
@@ -20,7 +20,8 @@ const environment = 'data:text/javascript,' + encodeURIComponent(`
   export const apiFetch = (...args) => fetch(...args), cloudSignal = () => undefined,
     detectClientSurface = () => 'web', shouldSuppressServerTracking = () => true,
     recordClientDiagnosticError = () => {};
-  export let apiUrl, cloudEnabled, isCloud, canvasBase, canvasDocument, createdProject,
+  export let seedSignedAssetUrls, exportTvAssetToWorkspaceLibrary, importWorkspaceAssetToProject,
+    listWorkspaceLibraryAssets, isCrossStudioAsset, apiUrl, cloudEnabled, isCloud, canvasBase, canvasDocument, createdProject,
     projectDocument, writeCloudCanvas, assetItem, cloudAssetId, signAssets, signedUrl,
     signCanvases, upload, buildAssetUrl, canUsePersonalSummary, getTrackingRequestHeaders, shouldCollectNow;
 `);
@@ -61,7 +62,7 @@ for (const [code, status, key] of [
       const toasts: string[][] = [];
       const state = {
         locale, jobs: [], requestConfirmation: async () => true,
-        getActiveCanvas: () => ({ projectId: 'p', id: 'c', nodes: [{ id: 'node' }] }),
+        getActiveCanvas: () => ({ projectId: 'p', id: 'c', nodes: [{ id: 'node', type: 'editor' }] }),
         pushToast: (...args: string[]) => toasts.push(args),
       };
       for (confirm of [false, true]) {

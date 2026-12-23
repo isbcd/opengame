@@ -11,6 +11,7 @@ import { StudioLandingHero } from './StudioLandingHero';
 import './skills.css';
 import './sceneDiscovery.css';
 import '../../../packages/design-system/studio/discovery.css';
+import { publicUrl } from '../utils/publicBase';
 
 /** Sound Studio home with its banner and audio template grid. */
 export function AudioStudioLanding({ destination, active, onPrompt, onCreate }: {
@@ -31,7 +32,7 @@ export function AudioStudioLanding({ destination, active, onPrompt, onCreate }: 
   const togglePlayback = (source?: string) => {
     const element = audio.current;
     if (!element || !source) return;
-    if (element.getAttribute('src') !== source) element.src = source;
+    if (element.getAttribute('src') !== publicUrl(source)) element.src = source;
     else if (!element.paused) { element.pause(); return; }
     void element.play().catch(() => {});
   };
@@ -51,7 +52,7 @@ export function AudioStudioLanding({ destination, active, onPrompt, onCreate }: 
       description={t('Create a voice, a soundtrack, an atmosphere.')}
       poster={soundStudioCover}
     >
-      <Button variant="ghost" className="om-button h-auto" data-primary="media" onClick={onCreate}>
+      <Button size="sm" variant="ghost" className="om-button h-auto" data-primary="media" onClick={onCreate}>
         <RemixIcon name="add-line" size={16} />{t('Generate audio')}
       </Button>
     </StudioLandingHero>
@@ -74,7 +75,7 @@ export function AudioStudioLanding({ destination, active, onPrompt, onCreate }: 
             </div>
             <div className="om-audio-card-prompt">
               <p className="om-muted"><span>{t('Audio prompt')}</span>{t(item.prompt)}</p>
-              <Button variant="ghost" className="om-button h-auto" onClick={() => onPrompt(t(item.prompt), item.kind === 'Sound effect' ? 'sfx' : item.scene.id === 'speech' ? 'speech' : 'music', item.modelId)}><RemixIcon name="add-line" size={15} />{t('Use prompt')}</Button>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => onPrompt(t(item.prompt), item.kind === 'Sound effect' ? 'sfx' : item.scene.id === 'speech' ? 'speech' : 'music', item.modelId)}><RemixIcon name="add-line" size={15} />{t('Use prompt')}</Button>
             </div>
           </article>;
         })}
