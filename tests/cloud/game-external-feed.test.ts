@@ -438,7 +438,8 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
       'utf8',
     );
 
-    const { app, authStore } = createOidcTestApi(runtimeRoot, { APP_DATA_DIR: runtimeRoot });
+    const config = { APP_DATA_DIR: runtimeRoot, PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test' };
+    const { app, authStore } = createOidcTestApi(runtimeRoot, config);
     const projectId = '10000000-0000-4000-8000-000000000001';
     const requestPage = (headers: Record<string, string>) => app.request(`/editor/${projectId}`, { headers });
     const us = { 'CF-IPCountry': 'us' };
@@ -451,10 +452,17 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
     ]));
     const guestHtml = await guestRes.text();
     assert.ok(!guestHtml.includes('data-motion-lane'));
-    const guestTag = guestRes.headers.get('etag');
-    assert.equal(guestTag, `"sha256:${createHash('sha256').update(guestHtml).digest('hex')}"`);
     assert.ok(guestHtml.includes('<script type="application/json" id="__OM_IP_COUNTRY__">"US"</script>'));
     assert.ok(guestHtml.includes('<script type="application/json" id="__OM_SOURCE_PRODUCT__">"opengame"</script>'));
+    const guestTag = guestRes.headers.get('etag') ?? '';
+    const guestDigest = createHash('sha256').update(guestHtml).digest('hex');
+    assert.match(guestTag, new RegExp(`^"sha256:${guestDigest}:[A-Za-z0-9_-]{43}"$`));
+    const enforcing = createOidcTestApi(runtimeRoot, { ...config, STUDIO_CSP_ENFORCE: 'true' });
+    const switched = await enforcing.app.request(`/editor/${projectId}`, { headers: { ...us, 'If-None-Match': guestTag } });
+    assert.equal(switched.status, 200);
+    assert.equal(await switched.text(), guestHtml);
+    assert.notEqual(switched.headers.get('etag'), guestTag);
+    assert.equal(switched.headers.get('content-security-policy'), guestRes.headers.get('content-security-policy-report-only'));
     assert.ok(guestHtml.includes('<meta name="cloud-features" content="gameStudio">'));
     assert.ok(guestHtml.includes('<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query">'));
     assert.ok(guestHtml.includes('<meta name="openmotion-auth" content="guest" data-one-tap="0" data-embedded-auth="0">'));
