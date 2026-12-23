@@ -1,0 +1,264 @@
+import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+
+export const LANDING_HOME_HANDOFF_DB = 'opendesign.home-studio-handoff.v1';
+export const LANDING_HOME_HANDOFF_STORE = 'drafts';
+export const LANDING_HOME_HANDOFF_POINTER_KEY = 'opendesign.home-studio-handoff-id';
+export const LANDING_HOME_HANDOFF_TTL_MS = 15 * 60 * 1000;
+
+export const LANDING_HOME_QUERY_PARAMS = [
+  'home_handoff',
+  'new_session',
+  'auto_send',
+  'source',
+  'model',
+  'ratio',
+  'duration',
+  'resolution',
+  'sampleRate',
+  'material',
+  'texture',
+  'quality',
+  'format',
+] as const;
+
+const VALID_MODES = new Set<NonNullable<SuperAgentHandoffPayload['mode']>>([
+  'game', 'design', 'website', 'motion', 'deck', 'image', 'media', 'audio',
+]);
+
+const MEDIA_PARAM_LABELS: ReadonlyArray<readonly [string, string]> = [
+  ['ratio', 'Aspect ratio'],
+  ['duration', 'Duration'],
+  ['resolution', 'Resolution'],
+  ['sampleRate', 'Sample rate'],
+  ['material', 'Material'],
+  ['texture', 'Texture'],
+  ['quality', 'Quality'],
+  ['format', 'Format'],
+];
+
+export interface StoredHandoffFile {
+  name: string;
+  type?: string;
+  lastModified?: number;
+  blob: Blob;
+}
+
+export interface LandingHomeHandoffRecord {
+  id: string;
+  createdAt: number;
+  prompt: string;
+  studio?: string;
+  mode?: SuperAgentHandoffPayload['mode'];
+  model?: string;
+  media?: Record<string, string>;
+  files?: StoredHandoffFile[];
+}
+
+export interface ConsumedLandingHomeHandoff {
+  id: string;
+  prompt: string;
+  studio?: string;
+  mode?: SuperAgentHandoffPayload['mode'];
+  model?: string;
+  media: Record<string, string>;
+  files: File[];
+}
+
+function readPointerId(): string | null {
+  try {
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { id?: unknown; createdAt?: unknown } | null;
+    if (!parsed || typeof parsed.id !== 'string' || !parsed.id.trim()) {
+      sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+      return null;
+    }
+    if (typeof parsed.createdAt === 'number' && Date.now() - parsed.createdAt > LANDING_HOME_HANDOFF_TTL_MS) {
+      sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+      return null;
+    }
+    return parsed.id.trim();
+  } catch {
+    return null;
+  }
+}
+
+export function clearLandingHomeHandoffPointer(): void {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+    }
+  } catch { /* ignore storage errors */ }
+}
+
+/**
+ * Detects a pending same-origin landing homepage handoff from either the URL
+ * (`?home_handoff=<id>`) or the same-tab `sessionStorage` pointer written right
+ * before sign-in.
+ */
+export function peekLandingHomeHandoffId(search: string): string | null {
+  try {
+    const params = new URLSearchParams(search);
+    const fromUrl = params.get('home_handoff')?.trim();
+    if (fromUrl) return fromUrl;
+  } catch { /* ignore malformed search */ }
+  return readPointerId();
+}
+
+function openHandoffDb(): Promise<IDBDatabase | null> {
+  return new Promise(resolve => {
+    try {
+      if (typeof indexedDB === 'undefined') {
+        resolve(null);
+        return;
+      }
+      const req = indexedDB.open(LANDING_HOME_HANDOFF_DB, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(LANDING_HOME_HANDOFF_STORE)) {
+          db.createObjectStore(LANDING_HOME_HANDOFF_STORE, { keyPath: 'id' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+      req.onblocked = () => resolve(null);
+    } catch {
+      resolve(null);
+    }
+  });
+}
+
+function normalizeMedia(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== 'object') return {};
+  const result: Record<string, string> = {};
+  for (const [key] of MEDIA_PARAM_LABELS) {
+    const value = (raw as Record<string, unknown>)[key];
+    if (typeof value === 'string' && value.trim()) {
+      result[key] = value.trim();
+    }
+  }
+  return result;
+}
+
+function reviveFiles(stored: unknown): File[] {
+  if (!Array.isArray(stored)) return [];
+  const files: File[] = [];
+  for (const entry of stored) {
+    if (!entry || typeof entry !== 'object') continue;
+    const rec = entry as Partial<StoredHandoffFile>;
+    if (!rec.blob || typeof rec.name !== 'string' || !rec.name) continue;
+    try {
+      if (typeof File !== 'undefined') {
+        files.push(new File([rec.blob], rec.name, {
+          type: typeof rec.type === 'string' ? rec.type : rec.blob.type,
+          lastModified: typeof rec.lastModified === 'number' ? rec.lastModified : Date.now(),
+        }));
+      }
+    } catch { /* skip unreadable blob */ }
+  }
+  return files;
+}
+
+/**
+ * Reads and immediately deletes a one-shot landing homepage handoff record from
+ * same-origin IndexedDB. Returns `null` if missing or expired.
+ */
+export async function consumeLandingHomeHandoff(id: string): Promise<ConsumedLandingHomeHandoff | null> {
+  clearLandingHomeHandoffPointer();
+  const trimmedId = id.trim();
+  if (!trimmedId) return null;
+  const db = await openHandoffDb();
+  if (!db) return null;
+  const record = await new Promise<LandingHomeHandoffRecord | null>(resolve => {
+    try {
+      const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readwrite');
+      const store = tx.objectStore(LANDING_HOME_HANDOFF_STORE);
+      let found: LandingHomeHandoffRecord | null = null;
+      const getReq = store.get(trimmedId);
+      getReq.onsuccess = () => {
+        found = (getReq.result as LandingHomeHandoffRecord | undefined) ?? null;
+        if (found) store.delete(trimmedId);
+      };
+      tx.oncomplete = () => {
+        db.close();
+        resolve(found);
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve(null);
+      };
+      tx.onabort = () => {
+        db.close();
+        resolve(null);
+      };
+    } catch {
+      try { db.close(); } catch { /* ignore */ }
+      resolve(null);
+    }
+  });
+  if (!record) return null;
+  if (typeof record.createdAt === 'number' && Date.now() - record.createdAt > LANDING_HOME_HANDOFF_TTL_MS) {
+    return null;
+  }
+  const prompt = typeof record.prompt === 'string' ? record.prompt.trim() : '';
+  const files = reviveFiles(record.files);
+  if (!prompt && files.length === 0) return null;
+  const mode = typeof record.mode === 'string' && VALID_MODES.has(record.mode as NonNullable<SuperAgentHandoffPayload['mode']>)
+    ? record.mode as NonNullable<SuperAgentHandoffPayload['mode']>
+    : undefined;
+  return {
+    id: record.id,
+    prompt,
+    ...(typeof record.studio === 'string' && record.studio.trim() ? { studio: record.studio.trim() } : {}),
+    ...(mode ? { mode } : {}),
+    ...(typeof record.model === 'string' && record.model.trim() ? { model: record.model.trim() } : {}),
+    media: normalizeMedia(record.media),
+    files,
+  };
+}
+
+export function buildLandingHomeHandoffPayload(
+  handoff: ConsumedLandingHomeHandoff,
+  attachments: SuperAgentResourceAttachment[],
+): SuperAgentHandoffPayload {
+  const contextTags: SuperAgentContextTag[] = [];
+  const instructionLines: string[] = [];
+
+  if (handoff.model) {
+    contextTags.push({
+      kind: 'param',
+      label: handoff.model,
+      source: 'explicit',
+      optionKey: 'model',
+    });
+    instructionLines.push(`Preferred model selected on landing page: ${handoff.model}`);
+  }
+  for (const [key, label] of MEDIA_PARAM_LABELS) {
+    const value = handoff.media[key];
+    if (!value) continue;
+    contextTags.push({
+      kind: 'param',
+      label: value,
+      source: 'explicit',
+      optionKey: key,
+    });
+    instructionLines.push(`${label}: ${value}`);
+  }
+
+  const hiddenInstructions = instructionLines.length > 0
+    ? `[Landing Home Composer Parameters]\n${instructionLines.join('\n')}`
+    : undefined;
+
+  return {
+    prompt: handoff.prompt,
+    ...(handoff.mode ? { mode: handoff.mode } : {}),
+    ...(attachments.length > 0 ? { attachments } : {}),
+    ...(contextTags.length > 0 ? { contextTags } : {}),
+    ...(hiddenInstructions ? { hiddenInstructions } : {}),
+    newChat: true,
+    autoSend: true,
+    requestId: handoff.id,
+  };
+}
