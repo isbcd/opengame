@@ -32,13 +32,14 @@ export function registerBatchSubmissionTests(fixture: () => {
       modality, mode: modality === 'video' ? 'text-to-video' : 'text-to-image', source: 'live' };
     const onError = vi.fn();
     const onCreated = vi.fn();
+    const setDraft = vi.fn();
     generate.mockReset().mockResolvedValue({ job: { id: 'new' } })
       .mockResolvedValueOnce({ job: { id: 'first' } })
       .mockRejectedValueOnce(Object.assign(new Error('Busy'), { status: 500, applied: false }))
       .mockRejectedValueOnce(Object.assign(new Error('Account'), { status: 409, code: 'DRAFT_OWNER_MISMATCH',
         current: { user: 'second', workspace: 'shared', label: 'Second' } }));
     try {
-      await act(async () => root.render(<AssetComposer {...props} onCreated={onCreated} onError={onError}
+      await act(async () => root.render(<AssetComposer {...props} setDraft={setDraft} onCreated={onCreated} onError={onError}
         draft={{ modality, prompt: 'Keep the scene', batchCount: 4, references: [] }}
         studio={{ catalog: { catalog: { models: [selected], status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
           chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination(modality === 'video' ? 'text-to-video' : 'text-to-image', selected.id) }} />));
@@ -49,10 +50,13 @@ export function registerBatchSubmissionTests(fixture: () => {
       expect(generate.mock.calls.every(([, bound]) => bound === original)).toBe(true);
       expect(document.querySelector('.hf-toast-viewport')?.textContent).toContain('charge its credits');
       expect(onCreated).toHaveBeenCalledTimes(2);
+      // Writing resolved defaults here would look like an edit and hide the confirmation.
+      expect(setDraft).not.toHaveBeenCalled();
       await click();
       expect(generate).toHaveBeenCalledTimes(6);
       expect(generate.mock.calls.slice(4).map(([, bound]) => bound.binding.owner.user)).toEqual(['second', 'second']);
       expect(onCreated).toHaveBeenCalledTimes(4);
+      expect(setDraft).toHaveBeenCalledOnce();
     } finally { capture.mockRestore(); }
   });
 
