@@ -379,7 +379,7 @@ function useStudioLandingHomeHandoff({
             completed.current = homeHandoffId;
             if (isGuestHandoffAuthorizedInCurrentTab(peeked.id)) event.report('read_failed');
             latestRef.current.onNotice?.(!isGuestHandoffAuthorizedInCurrentTab(peeked.id)
-              ? 'Your prompt could not be transferred.'
+              ? 'Your prompt could not be transferred. Resubmit it from the homepage.'
               : 'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.');
           };
           if (peeked.ownerKind === 'guest' && !isGuestHandoffAuthorizedInCurrentTab(peeked.id)) return explainGuestFailure();

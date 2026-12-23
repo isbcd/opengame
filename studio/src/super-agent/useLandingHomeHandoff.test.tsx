@@ -729,7 +729,7 @@ describe('useLandingHomeHandoff', () => {
       await act(async () => { controls.setEpoch(2); });
       await flush();
       const otherTab = scenario === 'other tab' || scenario === 'popup';
-      expect(mocks.notice).toHaveBeenCalledExactlyOnceWith(otherTab ? 'Your prompt could not be transferred.'
+      expect(mocks.notice).toHaveBeenCalledExactlyOnceWith(otherTab ? 'Your prompt could not be transferred. Resubmit it from the homepage.'
         : 'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.');
       expect(mocks.claimLandingHomeHandoff).toHaveBeenCalledTimes(otherTab ? 0 : 1);
       expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
