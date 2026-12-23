@@ -17,7 +17,7 @@ import { SILENT_LOGGER as logger } from './media-queue-test-helpers.ts';
 import { InMemoryStorage } from './worker-media-fixtures.ts';
 
 export async function testMissingDeliveries(t: TestContext, handle: DbHandle, auth: AuthContext,
-  old: QueueService, queues: QueueService, peer: QueueService, promotedUrl: string) {
+  old: QueueService, queues: QueueService, peer: QueueService, promotedUrl: string, oldUrl: string) {
   const { db, pool } = handle;
   const { workspaceId, userId } = auth;
   const sessionId = randomUUID(), projectId = randomUUID(), versionId = randomUUID();
@@ -293,7 +293,7 @@ export async function testMissingDeliveries(t: TestContext, handle: DbHandle, au
   await t.test('three active deliveries held across demotion cannot overwrite a failed export', async () => {
     const former = old.renderExport.opts.connection;
     assert.ok(former instanceof Redis);
-    const worker = new Worker(queue.name, null, { connection: former, autorun: false });
+    const worker = new Worker(queue.name, null, { connection: { url: oldUrl }, autorun: false });
     const held = [];
     try {
       for (let i = 0; i < 3; i++) {

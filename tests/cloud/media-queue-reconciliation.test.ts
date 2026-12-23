@@ -298,7 +298,7 @@ test('media dispatch after Redis promotion', { skip: !process.argv.includes('--d
         await pool.query("update jobs set state='cancelled' where workspace_id in ($1,$2)", [first, second]);
       });
 
-      await testMissingDeliveries(t, handle, auth, old, queues, peer, promotedUrl);
+      await testMissingDeliveries(t, handle, auth, old, queues, peer, promotedUrl, oldUrl);
 
       await t.test('a page of healthy records cannot hide a later missing job', async () => {
         const ids = Array.from({ length: MEDIA_RECONCILE_BATCH_SIZE + 1 }, () => randomUUID()).sort();
