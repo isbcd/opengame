@@ -5,19 +5,15 @@ export function cachedImport<T>(importer: (mode?: 'warm') => Promise<T>) {
   const load = (mode?: 'warm') => pending ??= importer(mode).catch(error => {
     // Vite records CSS as seen before loading it. Keep this rejection until
     // explicit navigation so a second hover cannot cache an unstyled page.
-    if (!styleUrl(error)) pending = undefined;
+    if (!error?.styleBatch) pending = undefined;
     throw error;
   });
   return Object.assign(load, {
     open: () => load().catch(async error => {
-      const url = styleUrl(error);
-      if (!url) throw error;
-      await import('../router/retryPageStyle').then(module => module.retryPageStyle(url));
+      const batch = error?.styleBatch;
+      if (!batch) throw error;
+      await import('../router/retryPageStyle').then(module => module.retryPageStyle(batch));
       return pending = importer();
     }),
   });
-}
-
-function styleUrl(error: unknown) {
-  return error instanceof Error && /^Unable to preload CSS for (.+)$/.exec(error.message)?.[1];
 }

@@ -23,10 +23,17 @@ async function integrationChunk() {
 }
 const guide = await integrationChunk();
 
-for (const scenario of ['motion', 'templates', 'game', 'recover', 'persistent']) {
+// Each number is the count of failed responses for [shared grid, page].
+const styles = {
+  healthy: [0, 0], recover: [0, 1], grid: [1, 0], both: [1, 1],
+  persistent: [0, 2], gridPersistent: [2, 0], partial: [1, 2], reverse: [2, 1], unavailable: [2, 2],
+  shared: [1, 1], pending: [1, 1],
+};
+for (const scenario of ['motion', 'templates', 'game', ...Object.keys(styles)]) {
   const motion = scenario === 'motion';
   const cloud = scenario !== 'game';
-  const stylesheet = scenario === 'recover' || scenario === 'persistent';
+  const stylesheet = styles[scenario];
+  const attempts = [0, 0];
   test(stylesheet ? `MCP stylesheet failure on hover: ${scenario}` : cloud ? `${scenario} does not fetch the full integration guide over an active draft` : 'Game retries the offline catalog without losing the Agent draft', async () => {
     const browser = await chromium.launch({ headless: true });
     const gate = Promise.withResolvers();
@@ -47,9 +54,12 @@ for (const scenario of ['motion', 'templates', 'game', 'recover', 'persistent'])
           documents++;
           return route.fulfill({ contentType: 'text/html', body: html });
         }
-        if (stylesheet && /\/McpConnectionPage-.*\.css$/.test(url.pathname)) {
-          requests.push(url.href);
-          if (requests.length === 1 || scenario === 'persistent') return route.fulfill({ status: 503, body: 'Unavailable' });
+        const style = url.pathname.match(/\/Mcp(ClientGrid|ConnectionPage)-.*\.css$/);
+        if (stylesheet && style) {
+          const index = Number(style[1] === 'ConnectionPage');
+          const count = ++attempts[index];
+          if (scenario === 'pending' && index === 1 && count === 1) await gate.promise;
+          if (count <= stylesheet[index]) return route.fulfill({ status: 503, body: 'Unavailable' });
         } else if (!stylesheet && (armed || cloud) && blocked(url.pathname)) {
           requests.push(url.href);
           if (!cloud && requests.length === 1) {
@@ -76,19 +86,32 @@ for (const scenario of ['motion', 'templates', 'game', 'recover', 'persistent'])
       armed = true;
       if (stylesheet) {
         const mcp = page.getByText('MCP', { exact: true }).first();
-        const failed = page.waitForResponse(response => response.status() === 503);
+        const grid = page.waitForResponse(response => /McpClientGrid-.*\.css$/.test(response.url()));
+        const privateRequest = page.waitForRequest(request => /McpConnectionPage-.*\.css$/.test(request.url()));
         await mcp.hover();
-        await failed;
-        await page.waitForLoadState('networkidle');
-        assert.equal(requests.length, 1);
+        await Promise.all([grid, privateRequest]);
+        if (scenario !== 'pending') await page.waitForLoadState('networkidle');
+        assert.deepEqual(attempts, [1, 1]);
         assert.equal(documents, 1);
         assert.equal(await editor.innerText(), draft);
+        if (scenario === 'shared') {
+          // Plugins consumes the grid, but must not retry MCP's private stylesheet.
+          await page.evaluate(() => {
+            history.pushState(null, '', '/plugins');
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          });
+          await page.locator('.om-plugins-page').waitFor();
+          assert.deepEqual(attempts, [2, 1]);
+          await page.goBack();
+          await editor.waitFor();
+        }
         await mcp.click();
+        gate.resolve();
         await page.locator('.om-mcp-page, .om-empty[role=alert]').first().waitFor();
         await page.waitForLoadState('networkidle');
-        assert.equal(requests.length, 2);
+        assert.deepEqual(attempts, stylesheet.map(count => count ? 2 : 1));
         assert.equal(documents, 1);
-        if (scenario === 'persistent') {
+        if (stylesheet.includes(2)) {
           assert.equal(await page.getByRole('button', { name: 'Retry', exact: true }).count(), 1);
           assert.equal(await page.locator('.om-mcp-page').count(), 0);
         } else {

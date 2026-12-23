@@ -131,6 +131,8 @@ export function bindVitePreloadErrorReload(
   const reload = () => attemptChunkReload(deps, onReloadInitiated);
   const onPreloadError = (event: Event) => {
     const error = (event as Event & { payload?: Error }).payload;
+    // The importer owns CSS recovery, including a shared rejection on direct open.
+    if (error instanceof Error && 'styleBatch' in error) return;
     if (warming && error && typeof error === "object") {
       // Vite emits this before rejecting import(). Let the caller identify the
       // actual rejection, even if another, required import failed concurrently.

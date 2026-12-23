@@ -92,7 +92,7 @@ describe('speculative downloads', () => {
   });
 });
 
-const retryStyle = vi.fn(async (_url: string) => {});
+const retryStyle = vi.fn(async (_batch: unknown) => {});
 vi.doMock('./retryPageStyle', () => ({ retryPageStyle: retryStyle }));
 
 const routes = Array.from(source.matchAll(/export const (Lazy\w+) = lazyPage\('([^']+)'/g),
@@ -104,7 +104,9 @@ it('includes each lazy page in the stylesheet recovery matrix', () => {
 
 it.each(routes)('defers failed %s CSS until explicit render', async (key, Page) => {
   const href = new URL('/' + key + '.css', location.href).href;
-  fail.mockClear().mockImplementationOnce(() => { throw new Error('Unable to preload CSS for ' + href); });
+  const reason = new Error('Unable to preload CSS for ' + href);
+  const styleBatch = [[{ status: 'rejected', reason }], {}];
+  fail.mockClear().mockImplementationOnce(() => { throw Object.assign(new Error(reason.message), { styleBatch }); });
   retryStyle.mockClear();
   preloadWorkspacePage(key);
   await vi.dynamicImportSettled();
@@ -114,6 +116,6 @@ it.each(routes)('defers failed %s CSS until explicit render', async (key, Page) 
   expect(retryStyle).not.toHaveBeenCalled();
   renderToString(createElement(Suspense, { fallback: null }, createElement(Page)));
   await vi.dynamicImportSettled();
-  expect(retryStyle).toHaveBeenCalledExactlyOnceWith(href);
+  expect(retryStyle).toHaveBeenCalledExactlyOnceWith(styleBatch);
   expect(fail).toHaveBeenCalledTimes(2);
 });
