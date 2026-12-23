@@ -14,7 +14,22 @@ type ProjectKind = ProjectMetadata['kind'];
 export type CloudRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
 export type CanvasRow = CloudCanvas & { id: string };
 export type ProjectRow = Pick<ProjectMetadata, 'id' | 'name' | 'createdAt'> &
-  Partial<Pick<ProjectMetadata, 'kind' | 'aspectRatio' | 'description' | 'tags' | 'totalCostUsd' | 'updatedAt' | 'activeCanvasId'>>;
+  Partial<
+    Pick<
+      ProjectMetadata,
+      | 'kind'
+      | 'aspectRatio'
+      | 'description'
+      | 'tags'
+      | 'totalCostUsd'
+      | 'updatedAt'
+      | 'activeCanvasId'
+      | 'visibility'
+      | 'isOwner'
+      | 'ownerName'
+      | 'ownerAvatarUrl'
+    >
+  >;
 
 const VALID_ASPECT_RATIOS = new Set<AspectRatio>(['9:16', '16:9', '1:1', '4:3', '3:4', '21:9']);
 const VALID_PROJECT_KINDS = new Set<ProjectKind>([

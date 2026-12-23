@@ -4,6 +4,7 @@ import { TV_PROJECT_ASPECT_RATIOS } from '../../../../../../packages/opentv-cont
 import { projectAssets } from '../assets/project-assets.ts';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { Amr } from '../../auth/amr.ts';
+import type { OpenTvPresenceStore } from '../../collab/presence.ts';
 import type { Media } from '../../pilot/media.ts';
 import type { Storage } from '../../storage/index.ts';
 import { canvases, selectCanvasNodeTake, type StitchQueueLike } from './canvases.ts';
@@ -53,6 +54,7 @@ export interface ProjectRouteOptions {
   env?: NodeJS.ProcessEnv;
   stitchQueue?: StitchQueueLike;
   amr?: Amr;
+  presence?: OpenTvPresenceStore;
 }
 
 function enrichTvProjectForActor<T extends { ownerMemberId?: string; ownerName?: string | null; ownerAvatarUrl?: string | null }>(
@@ -165,11 +167,43 @@ export function projects(
       RETURNING ${projectFields}`,
       [actor.workspaceId, projectId, visibility, actor.memberId, expectedVisibility ?? null],
     );
-    if (rows.length) return c.json({ project: enrichTvProjectForActor(rows[0], actor) });
+    if (rows.length) {
+      if (visibility === 'private') {
+        await opts.presence?.clear({ workspaceId: actor.workspaceId, projectId });
+      }
+      return c.json({ project: enrichTvProjectForActor(rows[0], actor) });
+    }
     return c.json(
       { error: 'visibility_conflict', currentVisibility: existing.rows[0].visibility },
       409,
     );
+  });
+
+  app.post('/:project/presence', async c => {
+    const projectId = c.req.param('project');
+    if (projectId === internalProjectId) return c.notFound();
+    const actor = c.get('actor');
+    const wsType = actor.workspaceType ?? 'personal';
+    const existing = await db.query<{ visibility: string }>(
+      `SELECT visibility FROM tv_projects
+      WHERE workspace_id = $1 AND project_id = $2
+        AND ${tvProjectReadableSql('', '$3', '$4')}`,
+      [actor.workspaceId, projectId, wsType, actor.memberId],
+    );
+    if (!existing.rows.length) return c.notFound();
+    if (wsType !== 'team' || existing.rows[0].visibility !== 'team' || !opts.presence) {
+      return c.json({ viewers: [] });
+    }
+    const viewers = await opts.presence.touch(
+      { workspaceId: actor.workspaceId, projectId },
+      {
+        userId: actor.memberId,
+        displayName: actor.displayName ?? '',
+        avatarUrl: actor.avatarUrl ?? null,
+        role: actor.role,
+      },
+    );
+    return c.json({ selfUserId: actor.memberId, viewers });
   });
 
   app.on(['PUT', 'PATCH'], '/:project', async c => {
@@ -334,6 +368,7 @@ export function projects(
         key,
       );
       await client.query('DELETE FROM tv_projects WHERE workspace_id = $1 AND project_id = $2', key);
+      await opts.presence?.clear({ workspaceId: actor.workspaceId, projectId });
       return c.body(null, 204);
     });
   });

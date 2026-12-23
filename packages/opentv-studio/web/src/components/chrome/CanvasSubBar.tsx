@@ -44,6 +44,7 @@ import { ConfirmDialog } from '../common/ConfirmDialog';
 import { OpenTvMark } from '../common/OpenTvMark';
 import { SelectDropdown } from '../common/SelectDropdown';
 import { RenameCanvasDialog } from './RenameCanvasDialog';
+import { TvProjectCollabControls } from './TvProjectCollabControls';
 import { LazyStyle } from '../common/LazyStyle';
 import canvasSubbarCss from './canvas-subbar.css?inline';
 
@@ -1035,6 +1036,8 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
             </div>
           </PopoverContent>
         </Popover>
+
+        <TvProjectCollabControls project={project} isZh={isZh} />
 
         {!hostChrome && (
           <Button
