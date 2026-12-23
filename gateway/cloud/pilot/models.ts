@@ -321,7 +321,11 @@ export async function listGrantedCloudModels(client: PilotClient, signal?: Abort
     const response = await observePilotRequest('list_models', () =>
       client.listModels(signal ? AbortSignal.any([signal, deadline]) : deadline),
     );
-    return normalizeModelList(response.models);
+    const models = normalizeModelList(response.models);
+    if (!Array.isArray(response.models) || (response.models.length > 0 && models.length === 0)) {
+      throw new Error('Invalid Pilot model catalog');
+    }
+    return models;
   } catch {
     throw new CloudTurnError(503, 'CLOUD_MODELS_UNAVAILABLE', 'Cloud models are temporarily unavailable. Try again in a moment.');
   }
