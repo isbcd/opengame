@@ -116,12 +116,37 @@ export async function spoolUpload(request: Request, dir: string, maxBytes: numbe
   return { files, fields, multipart };
 }
 
-export async function readExportMetadata(request: Request) {
+export async function readExportMetadata(request: Request, maxBytes: number = PROJECT_ARCHIVE_LIMITS.bytes) {
+  if (Number(request.headers.get('content-length')) > maxBytes) throw tooLarge();
   if (!request.body) return {};
   const stream = requestStream(request, archiveSignal() ?? request.signal);
-  stream.setEncoding('utf8');
+  const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+  let total = 0;
   let text = '';
-  for await (const chunk of stream) text += chunk;
+  let quoted = false;
+  let escaped = false;
+  let spacing = false;
+  for await (const chunk of stream) {
+    total += chunk.byteLength;
+    if (total > maxBytes) throw tooLarge();
+    // Keep a separator between tokens, but never retain runs of JSON padding.
+    const part = decoder.decode(chunk, { stream: true });
+    let start = 0;
+    for (let i = 0; i < part.length; i++) {
+      const ch = part[i];
+      if (!quoted && (ch === ' ' || ch === '\n' || ch === '\r' || ch === '\t')) {
+        if (!spacing) text += part.slice(start, i) + ' ';
+        spacing = true;
+        start = i + 1;
+        continue;
+      }
+      spacing = false;
+      if (!escaped && ch === '"') quoted = !quoted;
+      escaped = quoted && !escaped && ch === '\\';
+    }
+    text += part.slice(start);
+  }
+  text += decoder.decode();
   try {
     return JSON.parse(text);
   } catch (cause) {

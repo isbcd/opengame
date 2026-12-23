@@ -9,7 +9,7 @@ import { crc32, deflateRawSync } from 'node:zlib';
 import { readProjectZip } from '../../shared/project-zip.ts';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { ArchiveBudget, withArchiveBudget } from '../../src/services/archive-budget.ts';
-import { spoolUpload, withArchiveDirectory } from '../../src/services/archive-spool.ts';
+import { readExportMetadata, spoolUpload, withArchiveDirectory } from '../../src/services/archive-spool.ts';
 import { buildProjectZip, readSpoolZip, uploadProjectZip } from '../../src/services/archive-zip.ts';
 
 const previous = runtimeEnv.get('dataDir');
@@ -162,8 +162,26 @@ it('infers the original title from a large project marker', async () => {
   assert.equal(service['inferStandaloneTitle'](new Map([['project.json', Buffer.from(marker)]]), 'test.zip'), 'Original');
 });
 
+it('rejects oversized declared export bodies before reading', async () => {
+  const request = body(Buffer.from('{}'));
+  request.headers.set('content-length', '500000001');
+  await assert.rejects(readExportMetadata(request), { status: 413 });
+  assert.equal(request.bodyUsed, false);
+});
+
+it('counts raw bytes including padding and split UTF-8 in chunked exports', async () => {
+  const json = Buffer.from('["文  字"]   ');
+  await assert.rejects(readExportMetadata(body(json), json.length - 1), { status: 413 });
+  assert.deepEqual(await readExportMetadata(body(json), json.length), ['文  字']);
+});
+
+it('preserves escaped quotes across chunks and keeps invalid tokens separate', async () => {
+  const values = ['"  spaced  "', 'a   b'];
+  assert.deepEqual(await readExportMetadata(body(Buffer.from(JSON.stringify(values)))), values);
+  await assert.rejects(readExportMetadata(body(Buffer.from('[1   2]'))), { status: 400 });
+});
+
 it('accepts padded export JSON and large multipart text within the upload allowance', async () => {
-  const { readExportMetadata } = await import('../../src/services/archive-spool.ts');
   const pad = ' '.repeat(1024 * 1024 + 1);
   assert.deepEqual(await readExportMetadata(body(Buffer.from('{"all":true}' + pad))), { all: true });
   const form = new FormData();
@@ -184,27 +202,44 @@ it('cancels active transfers at the deadline and returns the reservation after c
   await assertReleased();
 });
 
-it('finishes the batch and replays its receipt after cancellation during the first project write', async () => {
+async function batchFixture() {
   const { ProjectArchiveService } = await import('../../src/services/project-archive-service.ts');
   const controller = new AbortController();
   const created: string[] = [];
   let receipt: Record<string, unknown> | undefined;
+  const failures = { renew: false, create: false, loseLease: false };
   const db = {
     select: () => ({ from: () => ({ where: () => receipt ? [receipt] : [] }) }),
     insert: () => ({
       values: (row: Record<string, unknown>) => ({
-        onConflictDoNothing: () => ({ returning: () => [receipt = row] }),
+        onConflictDoNothing: () => ({ returning: () => receipt ? [] : [receipt = row] }),
       }),
     }),
     update: () => ({
       set: (patch: Record<string, unknown>) => ({
-        where: () => ({ returning: () => [Object.assign(receipt!, patch)] }),
+        where: () => ({
+          returning: () => {
+            if (failures.loseLease && !patch.responsePayload && !patch.resourceId) {
+              receipt!.resourceId = 'another-owner';
+              receipt!.updatedAt = new Date(0);
+              failures.loseLease = false;
+              return [];
+            }
+            if (receipt?.resourceId === 'another-owner' && !patch.resourceId) return [];
+            if (failures.renew && !patch.responsePayload && !patch.resourceId && receipt?.state === 'pending') {
+              failures.renew = false;
+              throw new Error('renewal failed');
+            }
+            return [Object.assign(receipt!, structuredClone(patch))];
+          },
+        }),
       }),
     }),
     delete: () => ({ where: async () => { receipt = undefined; } }),
   };
   const workspace = {
     createProject: async (_ctx: unknown, { title }: { title: string }) => {
+      if (title === 'B' && failures.create) throw new Error('creation failed');
       created.push(title);
       if (created.length === 1) controller.abort();
       return { projectId: title, title };
@@ -219,15 +254,47 @@ it('finishes the batch and replays its receipt after cancellation during the fir
     ['B/index.html', Buffer.from('<html>B</html>')],
   ]));
   const run = () => service.importProjects(auth, { requestId: 'batch-retry', zipBytes });
+  return { run, controller, created, failures, state: () => receipt?.state };
+}
+
+it('resumes after repeated project creation failures without duplicating earlier projects', async () => {
+  const { run, created, failures } = await batchFixture();
+  failures.create = true;
+  await assert.rejects(run(), /creation failed/);
+  await assert.rejects(run(), /creation failed/);
+  failures.create = false;
+  assert.deepEqual((await run()).imported.map(entry => entry.title), ['A', 'B']);
+  assert.equal((await run()).replayed, true);
+  assert.deepEqual(created, ['A', 'B']);
+});
+
+it('retains progress when renewing the lease fails after the first write', async () => {
+  const { run, created, failures } = await batchFixture();
+  failures.renew = true;
+  await assert.rejects(run(), /renewal failed/);
+  assert.deepEqual((await run()).imported.map(entry => entry.title), ['A', 'B']);
+  assert.deepEqual(created, ['A', 'B']);
+});
+
+it('resumes from the saved project even when a lost lease prevents cleanup', async () => {
+  const { run, created, failures } = await batchFixture();
+  failures.loseLease = true;
+  await assert.rejects(run(), { status: 409 });
+  assert.deepEqual((await run()).imported.map(entry => entry.title), ['A', 'B']);
+  assert.deepEqual(created, ['A', 'B']);
+});
+
+it('finishes the batch and replays its receipt after cancellation during the first project write', async () => {
+  const { run, controller, created, state } = await batchFixture();
   const first = withArchiveBudget(run, controller.signal);
-  const nextArchive = withArchiveBudget(async () => receipt?.state);
+  const nextArchive = withArchiveBudget(async () => state());
   const [attempt] = await Promise.allSettled([first]);
   const stateAtRelease = await nextArchive;
   const second = await run();
   assert.deepEqual(created, ['A', 'B']);
   assert.equal(attempt.status, 'fulfilled');
   assert.equal(stateAtRelease, 'completed');
-  assert.equal(receipt?.state, 'completed');
+  assert.equal(state(), 'completed');
   assert.equal(second.replayed, true);
   await assertReleased();
 });
