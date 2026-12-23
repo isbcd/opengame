@@ -94,19 +94,22 @@ export function failureMessage(job: FailureCode, locale: Locale) {
 // The jobs menu discards older terminal jobs. Keep the latest outcome per node
 // separately so a large canvas cannot lose failure strips as other jobs finish.
 export function cloudFailures(workspace: string, signal: AbortSignal,
-  notify: (jobs: CloudJob[]) => boolean | undefined) {
+  notify: (jobs: CloudJob[], unconfirmed: boolean) => boolean | undefined,
+  isCurrent: (job: CloudJob) => boolean = () => true) {
   const key = JSON.stringify(['opentv-run-notices', workspace]);
   const pending = new Map<string, CloudJob[]>();
-  const seen = new Map<string, { time: number; notified: boolean }>();
+  // Older session records only know whether a notice was shown. Let them
+  // suppress another retry prompt but never suppress a first refresh warning.
+  const seen = new Map<string, { time: number; notified: boolean; unconfirmed?: boolean }>();
   const recent = 10 * 60_000;
   try {
     for (const [id, record] of JSON.parse(sessionStorage.getItem(key) ?? '[]')) {
       if (record?.time > Date.now() - recent) seen.set(id, record);
     }
   } catch { /* Storage is optional. */ }
-  function remember(id: string, notified: boolean) {
+  function remember(id: string, notified: boolean, unconfirmed = false) {
     seen.delete(id);
-    seen.set(id, { time: Date.now(), notified });
+    seen.set(id, { time: Date.now(), notified, unconfirmed });
     try {
       sessionStorage.setItem(key, JSON.stringify([...seen].slice(-500)));
     } catch { /* In-memory deduplication remains available. */ }
@@ -116,11 +119,13 @@ export function cloudFailures(workspace: string, signal: AbortSignal,
 
   const deferred = new Map<string, CloudJob[]>();
   function deliver(run: string, jobs: CloudJob[]) {
-    const result = notify(jobs);
+    const current = jobs.filter(isCurrent);
+    const unconfirmed = current.some(job => isUnconfirmedGeneration(job.errorCode));
+    const result = current.length ? notify(current, unconfirmed) : false;
     if (result === undefined) deferred.set(run, jobs);
     else {
       deferred.delete(run);
-      if (result) remember(run, true);
+      if (result) remember(run, true, unconfirmed);
     }
   }
 
@@ -137,7 +142,8 @@ export function cloudFailures(workspace: string, signal: AbortSignal,
       if (!recorded) remember(run, false);
       return true;
     }
-    if (job.status !== 'error' || job.cloudStatus === 'skipped_upstream_failed' || recorded?.notified) return true;
+    if (job.status !== 'error' || job.cloudStatus === 'skipped_upstream_failed') return true;
+    if (recorded?.notified && (recorded.unconfirmed || !isUnconfirmedGeneration(job.errorCode))) return true;
     if (!live && !recorded && !(Date.parse(job.runCreatedAt ?? '') >= Date.now() - recent)) return true;
 
     const batch = pending.get(run) ?? deferred.get(run);

@@ -54,12 +54,15 @@ before(async () => {
 });
 after(async () => browser?.close());
 
-async function fixture(t, data) {
+async function fixture(t, data, priorNotices) {
   const page = await browser.newPage();
   t.after(() => page.close());
   await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<div id="root"></div>' }));
   await page.goto('http://localhost/');
   if (data) await page.evaluate(value => { window.fixtureData = value; }, data);
+  if (priorNotices) await page.evaluate(records => {
+    sessionStorage.setItem(JSON.stringify(['opentv-run-notices', 'workspace']), JSON.stringify(records));
+  }, priorNotices);
   await page.addScriptTag({ type: 'module', content: script });
   await page.locator('img[alt="Previous result"]').waitFor({ state: 'attached' });
   return page;
@@ -414,3 +417,54 @@ for (const [locale, expected] of [['en-US', 'Result not confirmed. Refresh to ch
     assert.equal((await feedback(page)).strip, '');
   });
 }
+
+const retryMessage = 'Generation failed. Please try again.';
+const refreshMessage = 'Result not confirmed. Refresh to check before trying again.';
+
+for (const sameNode of [false, true]) {
+  for (const unknownFirst of [false, true]) {
+    test('late failures across aggregation windows ' + (sameNode ? 'on one node' : 'on separate nodes') +
+      (unknownFirst ? ' never downgrade a warning' : ' replace retry with refresh'), async t => {
+      const page = await fixture(t);
+      const sendFailure = async (id, nodeId, unknown) => {
+        await page.evaluate(props => window.send(props), {
+          id, nodeId, errorCode: unknown ? 'UPSTREAM_TASK_TIMEOUT' : 'invalid_request',
+        });
+        // Wait through a real aggregation window before delivering the next take.
+        return feedback(page);
+      };
+      const noticeId = () => page.evaluate(() => window.store.getState().toasts[0]?.id);
+      const first = await sendFailure('z', sameNode ? 'n' : 'other', unknownFirst);
+      assert.deepEqual(first.messages, [unknownFirst ? refreshMessage : retryMessage]);
+      const original = await noticeId();
+      const second = await sendFailure('m', 'n', !unknownFirst);
+      assert.deepEqual(second.messages, [refreshMessage]);
+      assert.equal(second.strip, sameNode || !unknownFirst ? refreshMessage : retryMessage);
+      const upgraded = await noticeId();
+      assert.equal(original === upgraded, unknownFirst);
+      // A smaller ID can replace the representative take without replacing the notice.
+      const third = await sendFailure('a', sameNode ? 'n' : 'another', true);
+      assert.deepEqual(third.messages, [refreshMessage]);
+      assert.equal(await noticeId(), upgraded);
+    });
+  }
+}
+
+test('legacy boolean notices allow one upgrade and the upgraded record survives a reload', async t => {
+  const record = [['r', { time: Date.now(), notified: true }]];
+  const page = await fixture(t, undefined, record);
+  await page.evaluate(() => window.send({ id: 'a', errorCode: 'invalid_request' }));
+  assert.deepEqual((await feedback(page)).messages, []);
+  await page.evaluate(() => window.send({ id: 'b', errorCode: 'UPSTREAM_TIMEOUT' }));
+  assert.deepEqual((await feedback(page)).messages, [refreshMessage]);
+  const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem(JSON.stringify(['opentv-run-notices', 'workspace']))));
+  const reload = await fixture(t, undefined, saved);
+  await reload.evaluate(() => {
+    window.send({ id: 'a', errorCode: 'invalid_request' });
+    window.send({ id: 'b', errorCode: 'UPSTREAM_TIMEOUT' });
+  });
+  assert.deepEqual(await feedback(reload), { messages: [], strip: refreshMessage });
+  const pending = await fixture(t, undefined, [['r', { time: Date.now(), notified: false }]]);
+  await pending.evaluate(() => window.send({ errorCode: 'invalid_request' }));
+  assert.deepEqual((await feedback(pending)).messages, [retryMessage]);
+});
