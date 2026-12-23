@@ -601,7 +601,10 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
 
     const readJob = async () => {
       const rows = await deps.db
-        .select()
+        .select({
+          id: jobs.id, state: jobs.state, stage: jobs.stage, progress: jobs.progress,
+          resultJson: jobs.resultJson, errorMessage: jobs.errorMessage,
+        })
         .from(jobs)
         .where(and(eq(jobs.workspaceId, auth.workspaceId), eq(jobs.id, jobId), isNull(jobs.deletedAt)));
       return rows[0];
@@ -637,7 +640,7 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
       const finish = () => { done = true; resolve(); };
       stream.onAbort(finish);
       const send = async (evt: Partial<JobProgressEvent>) => {
-        if (done || stream.aborted || (evt.workspaceId && evt.workspaceId !== auth.workspaceId)) return;
+        if (done || stream.aborted) return;
         const terminal = evt.state === 'completed' || evt.state === 'failed' || evt.state === 'cancelled';
         if (terminal) done = true;
         try {
@@ -656,9 +659,6 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
           if (terminal) resolve();
         }
       };
-      const unsubscribe = await deps.eventBus.subscribe(jobChannel(jobId), payload => {
-        void send(payload as Partial<JobProgressEvent>).catch(finish);
-      });
 
       // A lost final publication otherwise leaves a healthy HTTP stream open indefinitely.
       const recheck = async () => {
@@ -685,11 +685,31 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
         if (!checking) void recheck();
       }, 20_000);
 
+      // Subscription can stall during a reconnect. Neither recovery nor HTTP cleanup
+      // should wait for its acknowledgement. Release a late subscription as well.
+      const bus = deps.eventBus;
+      const listen = async () => {
+        if (!bus) return;
+        try {
+          const unsubscribe = await bus.subscribe(jobChannel(jobId), payload => {
+            const evt = payload as Partial<Omit<JobProgressEvent, 'state'>> & {
+              state?: JobProgressEvent['state'] | 'deleted';
+            };
+            if (!evt || evt.workspaceId !== auth.workspaceId || evt.jobId !== jobId) return;
+            if (evt.state === 'deleted') return finish();
+            void send({ ...evt, state: evt.state }).catch(finish);
+          });
+          await donePromise;
+          await unsubscribe().catch(() => {});
+        } catch {
+          if (!done) createLogger().warn('Media progress subscription failed. Using heartbeat checks.');
+        }
+      };
+      void listen();
       try {
         await donePromise;
       } finally {
         clearInterval(keepalive);
-        await unsubscribe().catch(() => {});
       }
     });
   });

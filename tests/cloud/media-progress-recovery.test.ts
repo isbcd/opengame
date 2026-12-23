@@ -7,7 +7,7 @@ import type { SQL } from 'drizzle-orm';
 import type { DisklessStudioDeps } from '../../src/studio/context.ts';
 import { createStudioMediaRoutes } from '../../src/studio/routes/media.ts';
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, mode: 'live' | 'pending' | 'failed' = 'live') {
   t.mock.timers.enable({ apis: ['setInterval'] });
   const id = randomUUID(), workspaceId = randomUUID();
   const row = { id, workspaceId, state: 'running', stage: 'saving', progress: 42 };
@@ -15,6 +15,7 @@ async function fixture(t: TestContext) {
   let read: () => Promise<unknown[]> = async () => [row];
   let publish!: (message: unknown) => void;
   const unsubscribe = t.mock.fn(async () => {});
+  const pending = Promise.withResolvers<typeof unsubscribe>();
   const deps = {
     resolveAuth: () => ({ workspaceId, scopes: ['projects:read'], role: 'owner' }),
     db: { select: () => ({ from: () => ({ where: (condition: SQL) => {
@@ -25,6 +26,8 @@ async function fixture(t: TestContext) {
     } }) }) },
     eventBus: { subscribe: async (_channel: string, listener: typeof publish) => {
       publish = listener;
+      if (mode === 'pending') return pending.promise;
+      if (mode === 'failed') throw new Error('subscription unavailable');
       return unsubscribe;
     } },
   } as unknown as DisklessStudioDeps;
@@ -45,7 +48,7 @@ async function fixture(t: TestContext) {
   const events = () => chunks.join('').split('\n').filter(line => line.startsWith('data: ')).map(line => JSON.parse(line.slice(6)));
   const tick = async () => { t.mock.timers.tick(20_000); await setImmediate(); };
   t.after(async () => { await reader.cancel(); await stream; });
-  return { id, workspaceId, queries, reader, unsubscribe, publish, events, tick, setRead(fn: typeof read) { read = fn; } };
+  return { id, workspaceId, pending, queries, reader, unsubscribe, publish, events, tick, setRead(fn: typeof read) { read = fn; } };
 }
 
 for (const state of ['completed', 'failed', 'cancelled']) {
@@ -71,7 +74,7 @@ it('keeps a single read in flight and lets a live terminal event win the race', 
   await f.tick();
   assert.equal(f.queries.length, 2);
   f.publish({ workspaceId: randomUUID(), state: 'failed' });
-  f.publish({ workspaceId: f.workspaceId, state: 'completed' });
+  f.publish({ workspaceId: f.workspaceId, jobId: f.id, state: 'completed' });
   pending.resolve([{ state: 'failed' }]);
   await setImmediate();
   assert.deepEqual(f.events().map(e => e.state), ['running', 'completed']);
@@ -103,5 +106,41 @@ it('stops checks on client disconnect and ignores late results', async t => {
   await f.tick();
   assert.equal(f.events().length, 1);
   assert.equal(f.queries.length, 2);
+  assert.equal(f.unsubscribe.mock.callCount(), 1);
+});
+
+it('drops publications with no workspace, no job, or a different workspace or job', async t => {
+  const f = await fixture(t);
+  for (const ids of [{ jobId: f.id }, { workspaceId: f.workspaceId },
+    { jobId: randomUUID(), workspaceId: f.workspaceId }, { jobId: f.id, workspaceId: randomUUID() }]) {
+    f.publish({ ...ids, state: 'failed' });
+  }
+  await setImmediate();
+  assert.equal(f.events().length, 1);
+  f.publish({ workspaceId: f.workspaceId, jobId: f.id, state: 'completed' });
+  await setImmediate();
+  assert.equal(f.events()[1].state, 'completed');
+});
+
+for (const mode of ['pending', 'failed'] as const) {
+  it(`recovers a terminal state even when subscription is ${mode}`, async t => {
+    const f = await fixture(t, mode);
+    f.setRead(async () => [{ state: 'completed' }]);
+    await f.tick();
+    assert.deepEqual(f.events().map(e => e.state), ['running', 'completed']);
+    f.pending.resolve(f.unsubscribe);
+    await f.tick();
+    assert.equal(f.queries.length, 2);
+    assert.equal(f.unsubscribe.mock.callCount(), mode === 'pending' ? 1 : 0);
+  });
+}
+
+it('closes on a matching deletion without sending deleted data', async t => {
+  const f = await fixture(t);
+  f.publish({ jobId: f.id, workspaceId: f.workspaceId, state: 'deleted', resultJson: { hidden: true } });
+  await setImmediate();
+  await f.tick();
+  assert.equal(f.events().length, 1);
+  assert.equal(f.queries.length, 1);
   assert.equal(f.unsubscribe.mock.callCount(), 1);
 });
