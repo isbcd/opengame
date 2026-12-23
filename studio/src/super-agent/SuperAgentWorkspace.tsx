@@ -2135,7 +2135,6 @@ export function SuperAgentWorkspace({
     // composer alone, while a first send that materializes this draft into its own chat keeps the same scope and
     // still clears the attachments it sent (OPEND-6641, OPEND-6676).
     const sendScopeKey = composerScopeRef.current.key;
-    const landingId = meta?.requestId ?? (!meta?.keepDraftAttachments ? draftSeed?.requestId : undefined);
     const scopeStillOwned = () => composerScopeRef.current.key === sendScopeKey;
     beginSending();
     try {
@@ -2206,7 +2205,8 @@ export function SuperAgentWorkspace({
         // A new conversation and its first message go in one request, so a failed send leaves no empty one.
         const created = await createChat({ ...init, ...(meta?.requestId ? { requestId: meta.requestId } : {}), turn: turnPayload });
         meta?.onTargetChat?.(created.id);
-        if (landingId) await landing?.finish(landingId);
+        if (meta?.requestId) await landing?.finish(meta.requestId);
+        else if (!meta?.keepDraftAttachments && draftSeed?.requestId) landing?.clear(draftSeed.requestId);
       }
       if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
       return true;
@@ -3605,10 +3605,7 @@ export function SuperAgentWorkspace({
     onNotice: message => showToast(t(message), 'error', 'feedback'),
     onExpired: () => showToast(t('This prompt expired. Return to the homepage and try again.'), 'error', 'feedback'),
   });
-  const openRuntimes = useCallback(() => {
-    openAgentRuntimesSettings();
-    onOpenAgentSettings();
-  }, [onOpenAgentSettings]);
+  const openRuntimes = useCallback(() => { openAgentRuntimesSettings(); onOpenAgentSettings(); }, [onOpenAgentSettings]);
 
   const agentStatus = useMemo(() => {
     if (isCloudOnly) {

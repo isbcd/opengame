@@ -452,7 +452,7 @@ describe('useLandingHomeHandoff', () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it.each(['prefill', 'edited', 'cleared', 'sent', 'queued', 'sending', 'confirmed', 'different user',
+  it.each(['prefill', 'edited', 'retyped', 'cleared', 'sent', 'queued', 'sending', 'confirmed', 'different user',
     'different workspace', 'logout', 'unknown', 'disabled', 'corrupt', 'reload before claim', 'legacy'])(
     'restores only a verified, unsent manual draft on %s', async scenario => {
       const id = 'restore';
@@ -487,7 +487,8 @@ describe('useLandingHomeHandoff', () => {
       expect(JSON.parse(storage.getItem(key) ?? 'null')).toMatchObject({ payload: { prompt, autoSend: false } });
       if (scenario === 'sending' || scenario === 'confirmed') expect(await landingSubmissionGuard(payload)!()).toBe(true);
       if (scenario === 'confirmed' || scenario === 'sent') await controls.onSent?.(id);
-      if (scenario === 'edited' || scenario === 'cleared') controls.onEdit?.({ requestId: id, prompt: scenario === 'edited' ? ' edited ' : '',
+      if (scenario === 'retyped') controls.onEdit?.({ requestId: id, prompt: '', attachments: [], busy: false, occupied: false });
+      if (['edited', 'retyped', 'cleared'].includes(scenario)) controls.onEdit?.({ requestId: id, prompt: scenario !== 'cleared' ? ' edited ' : '',
         attachments: [], busy: false, occupied: scenario === 'edited' });
       if (scenario === 'different user') mocks.readHostedAccountSummary.mockResolvedValue({ ...account, appUserId: 'other' });
       if (scenario === 'different workspace') mocks.readHostedAccountSummary.mockResolvedValue({ ...account, activeWorkspace: { id: 'other' } });
@@ -502,7 +503,7 @@ describe('useLandingHomeHandoff', () => {
         expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
         expect(storage.getItem(key) !== null).toBe(scenario === 'unknown');
       } else expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-        prompt: scenario === 'edited' ? ' edited ' : prompt, autoSend: false,
+        prompt: ['edited', 'retyped'].includes(scenario) ? ' edited ' : prompt, autoSend: false,
       }));
     },
   );

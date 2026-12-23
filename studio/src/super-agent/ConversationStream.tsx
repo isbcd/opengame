@@ -122,7 +122,7 @@ import type { AccountHandoffResume } from './useAccountHandoff';
 import type { SuperAgentTurnFeedbackSubmit } from './ExecutionTimeline';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { loadApprovalCardComponent, loadExecutionTimelineComponent } from './executionTimelinePreload';
-import { buildOptimisticDisplayChat, type SuperAgentPendingSubmission } from './optimisticHandoff';
+import { buildOptimisticDisplayChat, type SuperAgentDraftSeed, type SuperAgentPendingSubmission } from './optimisticHandoff';
 
 const LazyExecutionTimeline = preloadableLazyWithChunkReload(loadExecutionTimelineComponent);
 const LazyApprovalCard = preloadableLazyWithChunkReload(loadApprovalCardComponent);
@@ -161,7 +161,6 @@ import {
   type MediaPromptExtra,
   type ModeComposerOptions,
 } from './ModeComposerControls';
-import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
@@ -244,7 +243,8 @@ export function ConversationStream({
   routedChatId,
   composerScopeKey,
   draftStudio = null,
-  draftOwner, onLandingEditor,
+  draftOwner,
+  onLandingEditor,
   homeVisit = 0,
   conversations = [],
   activeArtifacts = [],
@@ -369,18 +369,7 @@ export function ConversationStream({
   activeViewerArtifactId?: string | null;
   counts: SuperAgentResourceCounts | null;
   attachments: SuperAgentResourceAttachment[];
-  draftSeed?: {
-    id: number;
-    text: string;
-    requestId?: string;
-    gameBriefRequestId?: string;
-    remix?: boolean;
-    hiddenInstructions?: string;
-    contextTags?: SuperAgentContextTag[];
-    mode?: SuperAgentCreationModeId;
-    designModule?: SuperAgentDesignModuleId;
-    motionOptions?: SuperAgentMotionHandoffOptions;
-  } | null;
+  draftSeed?: SuperAgentDraftSeed | null;
   gameTemplateSeed?: { id: number; game: GameCard } | null;
   agents: LocalAgent[];
   agentsLoaded?: boolean;

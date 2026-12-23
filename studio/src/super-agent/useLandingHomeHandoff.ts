@@ -462,5 +462,5 @@ function useStudioLandingHomeHandoff({
     if (url.searchParams.get('home_handoff') === requestId) replaceGameUrl(withoutSuperAgentPromptLink(url.href));
     await deleteLandingHomeHandoff(requestId);
   }, [clear]);
-  return { finish, onEditor };
+  return { finish, onEditor, clear };
 }

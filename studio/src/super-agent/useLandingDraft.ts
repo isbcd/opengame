@@ -43,7 +43,9 @@ function readDraft(): StoredDraft | null {
       typeof payload?.prompt === 'string' && payload.requestId && payload.autoSend === false &&
       (!payload.attachments || Array.isArray(payload.attachments))) return saved;
     storage?.removeItem(key);
-  } catch { /* An unreadable session must never populate the composer. */ }
+  } catch {
+    // fail-open: unreadable drafts cannot populate the composer.
+  }
   return null;
 }
 
@@ -54,7 +56,10 @@ function saveDraft(draft: StoredDraft) {
     const encoded = JSON.stringify(draft);
     storage.setItem(key, encoded);
     return storage.getItem(key) === encoded;
-  } catch { return false; }
+  } catch {
+    // fail-open: keep the original in IndexedDB for recovery.
+    return false;
+  }
 }
 
 function removeDraft(id?: string) {
@@ -107,19 +112,26 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       const draft = { owner, payload: { ...payload, autoSend: false }, revision: logoutRevision() };
       current.current = draft;
       return saveDraft(draft);
-    } catch { return false; }
+    } catch {
+      // fail-open: leave the original in IndexedDB if the logout marker is unavailable.
+      return false;
+    }
   }, []);
 
   const onEditor = useCallback((state: LandingEditor) => {
     editor.current = state;
     const draft = current.current;
     if (!draft || state.busy || !state.requestId || draft.payload.requestId !== state.requestId) return;
-    if (!state.prompt && !state.attachments.length) { clear(state.requestId); return; }
+    if (!state.prompt && !state.attachments.length) {
+      removeDraft(state.requestId);
+      draft.payload = { requestId: state.requestId, prompt: '', autoSend: false, newChat: true };
+      return;
+    }
     const { prompt, attachments } = state;
     if (draft.payload.prompt === prompt && draft.payload.attachments === attachments) return;
     draft.payload = { ...draft.payload, prompt, attachments };
     saveDraft(draft);
-  }, [clear]);
+  }, []);
 
   return { remember, clear, onEditor, editor };
 }
