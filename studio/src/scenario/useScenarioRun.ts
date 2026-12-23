@@ -429,17 +429,19 @@ export function useScenarioRun({
         if (conflict && err instanceof Error) err.message = conflict;
         if (submission?.unconfirmed && err instanceof Error) err.message = tRef.current('Could not update account');
         if (err instanceof ScenarioApiError && err.code === 'SCENARIO_CONFLICT') {
+          if (scope && !scope.current()) throw err;
           const current = runRef.current;
           if (current) {
             try {
               const latest = await scenarioClient.get(current.id);
-              if (mountedRef.current && runRef.current?.id === latest.run.id) {
+              if (mountedRef.current && runRef.current?.id === latest.run.id && (!scope || scope.current())) {
                 applyRun(latest.run, true);
               }
             } catch {
               // Ignore secondary refetch error; primary conflict still surfaces.
             }
           }
+          if (scope && !scope.current()) throw err;
           onToastRef.current(
             tRef.current('This workflow changed elsewhere. Showing the latest version.'),
             'error',

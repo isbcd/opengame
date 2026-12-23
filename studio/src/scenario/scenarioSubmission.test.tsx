@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
-import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetAccountSummaryCacheForTest } from '../motion/AccountSettings';
 import { chatHydration, hydrationCases } from '../motion/chatHydrationTestHarness';
 import { bindChatAccount } from '../motion/chatOwner';
@@ -18,16 +18,22 @@ vi.mock('../motion/useMediaCatalog', () => {
   return { useMediaCatalog: () => ({ catalog }) };
 });
 
+let unmount: (() => Promise<void>) | undefined;
+
 beforeEach(() => {
   clearScenarioListCache();
   resetAccountSummaryCacheForTest();
   setCachedCloudDisklessMode(true);
 });
 
-afterEach(() => {
-  setCachedCloudDisklessMode(null);
-  resetAccountSummaryCacheForTest();
-  setPrivateSwrIdentity(null);
+afterEach(async () => {
+  await unmount?.();
+  unmount = undefined;
+  act(() => {
+    setCachedCloudDisklessMode(null);
+    resetAccountSummaryCacheForTest();
+    setPrivateSwrIdentity(null);
+  });
   vi.restoreAllMocks();
 });
 
@@ -42,7 +48,7 @@ async function openGeneration(entry: Entry, draft = false) {
       onOpenMotionProject={vi.fn()} onOpenModelHub={vi.fn()} onOpenBlackFriday={vi.fn()}
       onOpenTemplateLibrary={vi.fn()} onOpenStudioScene={vi.fn()} onOpenProviders={vi.fn()} onOpenMcp={vi.fn()} />,
   );
-  onTestFinished(mounted.unmount);
+  unmount = mounted.unmount;
   const button = (name: string) => [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === name)!;
   if (entry !== 'media') {
     const tool = entry === 'quick' ? 'agent' : entry;
@@ -221,4 +227,20 @@ it.each(['renewal', 'sign-out', 'guest', 'local'])('handles %s while generating'
   });
   expect(document.body.textContent).not.toContain('The active workspace changed.');
   expect(document.body.textContent?.includes('Generation started')).toBe(change !== 'sign-out');
+});
+
+it('does not refresh the old workflow under a new account on a late version conflict', async () => {
+  publish('first');
+  const response = Promise.withResolvers<Response>();
+  serve(vi.fn(), async () => response.promise);
+  const click = await openGeneration('media');
+  await click();
+  vi.mocked(fetch).mockClear();
+  await act(async () => {
+    publish('second');
+    response.resolve(Response.json({ code: 'SCENARIO_CONFLICT', error: 'Version mismatch' }, { status: 409 }));
+  });
+  const reads = vi.mocked(fetch).mock.calls.filter(([, init]) => JSON.parse(String(init?.body ?? '{}')).arguments?.scenario?.command === 'get');
+  expect(reads).toHaveLength(0);
+  expect(document.body.textContent).not.toContain('Showing the latest version');
 });
