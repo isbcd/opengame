@@ -105,9 +105,12 @@ export async function reconcileMediaQueue(
       try {
         const job = await bounded(queue.getJob(jobId));
         if (job === undefined) return 'missing';
-        // Stalled redelivery safely skips a running PG row. Only after the owner's heartbeat
-        // expires and BullMQ finishes the stalled job can we close the abandoned claim.
-        if (row.state === 'running' && job.stalledCounter > 0 && job.finishedOn) return 'stalled';
+        // A failed claim release can also make an ordinary retry skip and finish.
+        // Check the live state again under the row lock before expiring the owner.
+        if (row.state === 'running') {
+          const state = await bounded(job.getState());
+          if (state === 'completed' || state === 'failed') return 'finished';
+        }
         return 'present';
       } catch (error) {
         // An isolated hash can be malformed. A timed-out or disconnected queue must stop the page.

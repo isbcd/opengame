@@ -308,6 +308,38 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       await job.remove();
     });
 
+    await t.test('a failed claim release expires after an ordinary retry finishes without a stall', async () => {
+      for (const outcome of ['completed', 'failed']) {
+        const id = await insert('loudness_normalize', { targetLufs: -16, blobScope: 'workspace', sha256: revision,
+          targetPath: 'assets/orphan.wav' }, projectId);
+        assert.equal((await sweep()).requeued, 1);
+        const token = randomUUID();
+        const job = await worker.getNextJob(token, { block: false });
+        assert.ok(job);
+        assert.equal(job.id, id);
+        const abandoned = await claimIngest(ingest, job.data, 'loudness_normalize');
+        assert.ok(abandoned);
+        clearInterval(abandoned.heartbeat);
+        const before = commands;
+        const skipped = await processMediaIngestJob(ingest, 'loudness_normalize', job.data);
+        assert.deepEqual(skipped, { jobId: id, skipped: true });
+        if (outcome === 'completed') await job.moveToCompleted(skipped, token, false);
+        else {
+          job.discard();
+          await job.moveToFailed(new Error('worker stopped'), token, false);
+        }
+        assert.equal(job.stalledCounter, 0);
+        assert.equal((await sweep()).scanned, 0);
+        await pool.query("update jobs set updated_at=now()-interval '11 minutes' where id=$1", [id]);
+        assert.equal((await sweep()).failed, 1);
+        assert.equal((await read(id)).state, 'failed');
+        assert.equal(await job.getState(), outcome);
+        assert.equal((await sweep()).scanned, 0);
+        assert.equal(commands, before);
+        await job.remove();
+      }
+    });
+
     await t.test('a stalled retry never repeats external work and an expired abandoned claim reaches failure', async () => {
       const id = await insert('queued', { kind: 'url', itemId: 'stalled', name: 'clip.png',
         targetPath: 'assets/clip.png', url: 'https://cdn.example.com/clip.png' }, projectId);
