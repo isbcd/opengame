@@ -14,14 +14,10 @@ const GiB = 1024 ** 3;
 export const scratchPrefix = 'om-wr-';
 
 // Shared volumes may still contain live attempts from either generation of workers.
-export function classifyRenderTempDir(name: string): 'shared' | 'legacy' | undefined {
-  if (name.startsWith('om-worker-render-') || name.startsWith('opengame-revision-') ||
-      name.startsWith('openmotion-game-chrome-') ||
-      (name.startsWith(scratchPrefix) && /^[a-zA-Z0-9]{6}$/.test(name.slice(scratchPrefix.length))) ||
-      /^(?:om-render|om-thumb|om-filmstrip|openmotion-trailer-frames|trailer-cover)-[a-zA-Z0-9]{6}$/.test(name)) {
-    return 'shared';
-  }
-  if (/^om-(?:render|thumb|filmstrip)-/.test(name)) return 'legacy';
+export function isRenderScratchDir(name: string): boolean {
+  return name.startsWith('om-worker-render-') ||
+    (name.startsWith(scratchPrefix) && /^[a-zA-Z0-9]{6}$/.test(name.slice(scratchPrefix.length))) ||
+    /^om-(?:render|thumb|filmstrip)-[a-zA-Z0-9]{6}$/.test(name);
 }
 
 export function createRenderRoot(base: string, kind: 'render' | 'thumb' | 'filmstrip') {
