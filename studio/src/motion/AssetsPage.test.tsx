@@ -1440,6 +1440,43 @@ it('hides the games row without games and offers Game Studio from the empty cate
   expect(url.searchParams.has('game')).toBe(false);
 });
 
+it('shows saved products in Workspace Assets and lets users reuse or delete them', async () => {
+  const { safeLocalStorage } = await import('../utils/safeStorage');
+  const { saveProduct } = await import('../scenario/productLibrary');
+  const { consumePendingAdsProductSelection } = await import('../scenario/productStore');
+  safeLocalStorage()?.clear();
+  saveProduct({
+    id: 'prod-1',
+    name: 'White Musk Lotion',
+    url: 'https://shop.example.com/musk',
+    description: 'Clean botanical body lotion',
+    images: [{ assetId: 'asset-p1', versionId: 'ver-p1', name: 'bottle.png' }],
+    createdAt: 100,
+  });
+  window.history.replaceState(null, '', '/?page=assets');
+  vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(900);
+  await render();
+
+  const productSection = container.querySelector('.om-asset-products')!;
+  expect(productSection).toBeTruthy();
+  expect(productSection.querySelector('h2')?.textContent).toBe('Products');
+  expect(productSection.textContent).toContain('White Musk Lotion');
+
+  await click('Products');
+  expect(button('Products').getAttribute('aria-current')).toBe('page');
+  expect(container.querySelector('[data-product-library-add]')).toBeTruthy();
+  expect(container.querySelector('[data-product-asset="prod-1"]')).toBeTruthy();
+
+  await click('Use in Marketing Studio');
+  expect(new URL(location.href).pathname).toBe('/studios/ads');
+  expect(consumePendingAdsProductSelection()?.id).toBe('prod-1');
+
+  window.history.replaceState(null, '', '/?page=assets');
+  await click('Delete product');
+  expect(container.textContent).toContain('No products yet');
+  safeLocalStorage()?.clear();
+});
+
 it('keeps the empty studio canvas model aligned with composer selection on Codex-only text-to-image and multi-ref drafts', async () => {
   const { sceneDestination, studioScenes } = await import('./creativeStudios');
   const { creationModels } = await import('./creationModels');
