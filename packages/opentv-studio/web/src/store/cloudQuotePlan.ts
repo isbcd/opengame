@@ -394,6 +394,7 @@ export interface ExecuteCloudQuoteRunDeps {
   pushToast: (message: string, tone: 'info' | 'success' | 'warning' | 'error') => void;
   applyOverrides?: (canvas: CanvasDocument, nodeId: string) => Promise<boolean>;
   prepareCanvas: (projectId: string, canvasId: string) => Promise<string | undefined>;
+  refreshRemoteCanvas?: (projectId: string, canvasId: string, discard?: boolean) => void;
   quoteBatch: (
     projectId: string,
     batch: CloudQuoteBatch,
@@ -495,6 +496,20 @@ export async function executeCloudQuoteRun(
         // fail-open: SSE or manual refresh can still reconcile job state
       }
       deps.pushToast(deps.copy.confirmUncertain, 'warning');
+      return;
+    }
+    if (error instanceof ApiError && error.status === 409) {
+      const { code } = extractBodyDetail(error.body);
+      if (code !== 'BATCH_ALREADY_CONFIRMED' && code !== 'QUOTE_EXPIRED') {
+        deps.refreshRemoteCanvas?.(projectId, canvasId, true);
+      }
+      deps.pushToast(
+        formatCloudQuoteError(error, deps.locale, {
+          changed: deps.copy.changed,
+          failed: confirmDispatched ? deps.copy.confirmUncertain : deps.copy.failed,
+        }),
+        'warning',
+      );
       return;
     }
     deps.pushToast(

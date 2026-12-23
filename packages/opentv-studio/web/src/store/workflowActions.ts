@@ -4,6 +4,7 @@ import type { StoreApi } from 'zustand';
 import { isWorkflowSource } from '@shared/node-validation';
 import { mediaLimitMessage } from '@shared/media-limit';
 import type { RunConfirmation } from '@shared/run-review';
+import { connectedSources, timelineSources } from '@shared/stitch-sources';
 import type { CanvasDocument, CanvasNodeData, ModelDescriptor, WorkflowJob } from '@shared/types';
 import type { ExpectedVideoSpecs, WorkflowScope } from '@shared/workflow-scope';
 import { isCloud } from '../api/cloud';
@@ -28,9 +29,47 @@ export interface WorkflowActionContext {
   workspaceFailure: (code: string | undefined, message: string) => string | undefined;
 }
 
-import { executeCloudQuoteRun } from './cloudQuotePlan';
+import { executeCloudQuoteRun, resolveCloudQuoteScope } from './cloudQuotePlan';
 
 const requestingQuote = new WeakSet<WorkflowActionContext>();
+
+async function stitchSingleEditor(
+  canvas: CanvasDocument,
+  state: AppState,
+  editorId: string,
+): Promise<boolean> {
+  // OPEND-8702: Pure 0-credit FFmpeg editor nodes must never pop up a paid quote confirmation
+  // modal or fail on quote expectedRevision 409; route directly through the stitch endpoint.
+  const targetNode = canvas.nodes.find((n) => n.id === editorId);
+  if (!targetNode || targetNode.type !== 'editor') return false;
+  const savedTimeline = targetNode.data.editorTimeline;
+  const plan = savedTimeline ? timelineSources(savedTimeline) : connectedSources(canvas, editorId);
+  if (plan.blocked) {
+    const exportCopy = getTranslations(state.locale).exportTask;
+    const { connectedStitchHint } = await import('../components/common/StitchNotice');
+    const reason = savedTimeline
+      ? exportCopy.timeline
+      : connectedStitchHint(
+          exportCopy,
+          'sources' in plan ? plan.sources.length : 0,
+          'missingNodes' in plan ? plan.missingNodes.length : 0,
+        );
+    state.pushToast(reason, 'warning');
+    return true;
+  }
+  if (savedTimeline) {
+    const { timelineStitchOptions } = await import('../components/workbenches/videoeditor/timelinePreflight');
+    await state.stitchCanvas(timelineStitchOptions(editorId, savedTimeline));
+  } else {
+    const connected = connectedSources(canvas, editorId);
+    await state.stitchCanvas({
+      nodeId: editorId,
+      clipPaths: connected.sources.map((a) => a.relativePath),
+      audioPaths: connected.audioAssets.map((a) => a.relativePath),
+    });
+  }
+  return true;
+}
 
 async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overrides?: Record<string, unknown>) {
   const get = ctx.store.getState;
@@ -38,18 +77,25 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
   const copy = getTranslations(state.locale).cloud;
   const canvas = state.getActiveCanvas();
   if (!canvas || ctx.signal.aborted || requestingQuote.has(ctx)) return;
+  const singleNodeId = 'nodeIds' in scope && scope.nodeIds.length === 1 ? scope.nodeIds[0] : undefined;
+  let validationTargetIds: string[] = [];
+  let validationTrigger: 'run_node' | 'run_workflow' = 'run_node';
+  if ('nodeIds' in scope) {
+    const resolved = resolveCloudSelectionBatch(canvas.nodes, scope.nodeIds);
+    if (resolved.kind === 'single-editor') {
+      if (await stitchSingleEditor(canvas, state, resolved.editorId)) return;
+    } else if (resolved.kind === 'quote') {
+      validationTargetIds = resolved.billableNodeIds;
+      validationTrigger = resolved.quoteNodeIds.length > 1 ? 'run_workflow' : 'run_node';
+    }
+  } else {
+    const initialPlan = resolveCloudQuoteScope(canvas, scope);
+    if (initialPlan.kind === 'ready' && initialPlan.nodeId) {
+      if (await stitchSingleEditor(canvas, state, initialPlan.nodeId)) return;
+    }
+  }
   requestingQuote.add(ctx);
   try {
-    const singleNodeId = 'nodeIds' in scope && scope.nodeIds.length === 1 ? scope.nodeIds[0] : undefined;
-    let validationTargetIds: string[] = [];
-    let validationTrigger: 'run_node' | 'run_workflow' = 'run_node';
-    if ('nodeIds' in scope) {
-      const resolved = resolveCloudSelectionBatch(canvas.nodes, scope.nodeIds);
-      if (resolved.kind === 'quote') {
-        validationTargetIds = resolved.billableNodeIds;
-        validationTrigger = resolved.quoteNodeIds.length > 1 ? 'run_workflow' : 'run_node';
-      }
-    }
     if (validationTargetIds.length > 0) {
       const { validateCanvasNodeInputs } = await import('./runPreflight');
       if (ctx.signal.aborted || !ctx.stillOnCanvas(canvas)) return;
@@ -106,6 +152,7 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
               }
             : undefined,
         prepareCanvas: (projectId, canvasId) => ctx.prepareCanvas(projectId, canvasId, 'run'),
+        refreshRemoteCanvas: ctx.refreshRemoteCanvas,
         quoteBatch: (projectId, batch, signal, approve) =>
           api.quoteBatch(projectId, batch, signal, approve),
         listJobs: (projectId) => api.listJobs(projectId),

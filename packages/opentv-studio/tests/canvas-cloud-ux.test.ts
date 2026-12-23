@@ -596,6 +596,39 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.equal(quoteCalls4, 0);
     assert.equal(toasts4.length, 1);
     assert.equal(toasts4[0].message, cloudEn.noRunnableNodes);
+
+    // 5. 409 REVISION_CONFLICT refreshes remote canvas and warns instead of leaving stale revision
+    const refreshed5: Array<{ projectId: string; canvasId: string; discard?: boolean }> = [];
+    const toasts5: Array<{ message: string; tone: string }> = [];
+    await executeCloudQuoteRun(
+      {
+        locale: 'en-US',
+        copy: cloudEn,
+        signal: new AbortController().signal,
+        getCanvas: () => canvas,
+        getJobs: () => [],
+        stillOnCanvas: () => true,
+        hasUnsavedChanges: () => false,
+        requestConfirmation: async () => true,
+        pushToast: (message, tone) => {
+          toasts5.push({ message, tone });
+        },
+        prepareCanvas: async () => '7',
+        refreshRemoteCanvas: (projectId, canvasId, discard) => {
+          refreshed5.push({ projectId, canvasId, discard });
+        },
+        quoteBatch: async () => {
+          throw new ApiError('HTTP 409', 409, { error: 'REVISION_CONFLICT' });
+        },
+        listJobs: async () => [],
+        updateJob: () => {},
+      },
+      { nodeIds: ['vid-1'] },
+    );
+    assert.deepEqual(refreshed5, [{ projectId: 'proj-1', canvasId: 'canvas-1', discard: true }]);
+    assert.equal(toasts5.length, 1);
+    assert.equal(toasts5[0].tone, 'warning');
+    assert.equal(toasts5[0].message, cloudEn.changed);
   });
 });
 
