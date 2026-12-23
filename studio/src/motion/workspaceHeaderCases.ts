@@ -13,18 +13,7 @@ interface HeaderFixture {
 }
 
 export function registerWorkspaceHeaderCases(getFixture: () => HeaderFixture) {
-  it.each([
-    [1280, 'Short Drama Studio', 'short_drama', 'nav_studio', 5, false],
-    [700, 'Short Drama Studio', 'short_drama', 'nav_studio', 9, false],
-    [700, '3D', '3d', 'nav_studio', 8, false],
-    [700, 'Nano Banana 3', 'nano3', 'open_external', 1, false],
-    [700, 'HappyWan', 'happywan', 'open_external', 2, true],
-  ] as const)('attributes visible rail impressions and clicks for %s px / %s', async (width, label, target, element, position, middle) => {
-    const { mount, click } = getFixture();
-    vi.stubGlobal('innerWidth', width);
-    const tracking = await import('./trackingV2');
-    const view = vi.spyOn(tracking, 'trackV2ElementViewed').mockReturnValue('queued');
-    const clicked = vi.spyOn(tracking, 'trackV2ElementClicked').mockReturnValue('queued');
+  function observeRail() {
     const observers = new Map<Element, (ratio: number) => void>();
     vi.stubGlobal('IntersectionObserver', class {
       constructor(private callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
@@ -34,7 +23,54 @@ export function registerWorkspaceHeaderCases(getFixture: () => HeaderFixture) {
       unobserve(node: Element) { observers.delete(node); }
       disconnect() {}
     });
+    return observers;
+  }
+
+  it('distinguishes the fifth studio after switching from desktop to the drawer', async () => {
+    const { mount, click } = getFixture();
+    const observers = observeRail();
+    const tracking = await import('./trackingV2');
+    const view = vi.spyOn(tracking, 'trackV2ElementViewed').mockReturnValue('queued');
+    const narrow = Object.assign(new EventTarget(), {
+      matches: false, media: '(max-width: 767px)', onchange: null, addListener() {}, removeListener() {},
+    });
+    const original = window.matchMedia.bind(window);
+    vi.spyOn(window, 'matchMedia').mockImplementation(query => query === narrow.media ? narrow : original(query));
+    vi.stubGlobal('innerWidth', 1280);
     history.replaceState(null, '', '/studios/game');
+    await mount();
+    const desktop = [...document.querySelectorAll<HTMLElement>('.om-app-sidebar-item')]
+      .find(node => node.textContent?.includes('Short Drama Studio'))!;
+    observers.get(desktop)!(1);
+    vi.stubGlobal('innerWidth', 700);
+    narrow.matches = true;
+    await act(async () => { narrow.dispatchEvent(new Event('change')); });
+    await click('Open sidebar');
+    const expand = [...document.querySelectorAll<HTMLButtonElement>('button.om-app-sidebar-item')]
+      .find(node => node.querySelector('.om-app-sidebar-item-label')?.textContent === 'Studios')!;
+    if (expand.getAttribute('aria-expanded') === 'false') await act(async () => expand.click());
+    const drawer = document.querySelectorAll('.om-app-sidebar-subitem-wrap .om-app-sidebar-subitem')[4]!;
+    observers.get(drawer)!(1);
+    const keys = view.mock.calls.filter(([props]) => props.element === 'nav_studio' && props.position === 5)
+      .map(([, ctx]) => ctx?.viewKey);
+    expect(keys).toEqual(['nav_studio_5_short_drama', 'nav_studio_5_shorts']);
+  });
+
+  it.each([
+    [1280, 'Short Drama Studio', 'short_drama', 'nav_studio', 5, false],
+    [700, 'Short Drama Studio', 'short_drama', 'nav_studio', 9, false],
+    [700, '3D', '3d', 'nav_studio', 8, false, '/studios/game'],
+    [700, '3D', '3d', 'nav_studio', 8, false, '/short-drama'],
+    [700, 'Nano Banana 3', 'nano3', 'open_external', 1, false],
+    [700, 'HappyWan', 'happywan', 'open_external', 2, true],
+  ] as const)('attributes visible rail impressions and clicks for %s px / %s (case %#)', async (width, label, target, element, position, middle, path = '/studios/game') => {
+    const { mount, click } = getFixture();
+    vi.stubGlobal('innerWidth', width);
+    const tracking = await import('./trackingV2');
+    const view = vi.spyOn(tracking, 'trackV2ElementViewed').mockReturnValue('queued');
+    const clicked = vi.spyOn(tracking, 'trackV2ElementClicked').mockReturnValue('queued');
+    const observers = observeRail();
+    history.replaceState(null, '', path);
     await mount();
     if (width === 700) await click('Open sidebar');
     const entry = [...document.querySelectorAll<HTMLElement>('.om-app-sidebar .om-app-sidebar-item')]
@@ -47,7 +83,9 @@ export function registerWorkspaceHeaderCases(getFixture: () => HeaderFixture) {
     expect(view).toHaveBeenCalledTimes(1);
     const props = view.mock.calls[0]![0];
     expect(props).toMatchObject({ area: 'workspace_rail', element, position });
-    expect(view.mock.calls[0]![1]).toMatchObject({ viewKey: `${element}_${position}` });
+    if (path === '/short-drama') expect(props).toMatchObject({ page: 'studio', scene: 'video' });
+    const key = element === 'nav_studio' ? `${element}_${position}_${target}` : `${element}_${position}`;
+    expect(view.mock.calls[0]![1]).toMatchObject({ viewKey: key });
     clicked.mockClear();
     const event = middle ? 'auxclick' : 'click';
     if (entry.tagName === 'A') entry.addEventListener(event, e => e.preventDefault(), { once: true });

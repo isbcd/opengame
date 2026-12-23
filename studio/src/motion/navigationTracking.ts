@@ -12,9 +12,10 @@ export function useNavigationViews(
 ) {
   return useMemo(() => {
     const refs = new Map<string, (node: HTMLElement | null) => void | (() => void)>();
-    return (element: NavElement, position?: number) => {
+    return (element: NavElement, position?: number, target?: string) => {
       if (!visible || suppressed) return undefined;
-      const viewKey = position ? `${element}_${position}` : element;
+      // The drawer and desktop rail can show different studios at the same position.
+      const viewKey = [element, position, target].filter(Boolean).join('_');
       const existing = refs.get(viewKey);
       if (existing) return existing;
       const ref = (node: HTMLElement | null) => {

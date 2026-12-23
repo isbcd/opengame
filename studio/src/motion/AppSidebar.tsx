@@ -973,7 +973,7 @@ export function AppSidebar({
       variant="plain"
       type="button"
       className="om-app-sidebar-item"
-      ref={navView('nav_studio', shortDramaPosition)}
+      ref={navView('nav_studio', shortDramaPosition, 'short_drama')}
       data-active={shortDramaActive || undefined}
       aria-current={shortDramaActive ? 'page' : undefined}
       onPointerEnter={() => scheduleCloseFlyout(70)}
@@ -1069,7 +1069,7 @@ export function AppSidebar({
                   <Button
                     variant="plain"
                     type="button"
-                    ref={navView('nav_studio', index + 1)}
+                    ref={navView('nav_studio', index + 1, studio.id)}
                     className="om-nav-item om-sidebar-studio-card"
                     aria-current={active ? 'page' : undefined}
                     onPointerEnter={() => prefetchStudioTarget(preloadTarget)}
@@ -1134,7 +1134,7 @@ export function AppSidebar({
   const studioItemProps = (studio: CreativeStudio, position: number, active: boolean) => {
     const preloadTarget = studio.surface === 'techniques' ? 'skills' : studio.id;
     return {
-      ref: navView('nav_studio', position),
+      ref: navView('nav_studio', position, studio.id),
       'data-active': active || undefined,
       'aria-current': active ? 'page' as const : undefined,
       onPointerEnter: () => {
