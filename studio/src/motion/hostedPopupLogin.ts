@@ -1,3 +1,4 @@
+import type { AuthProviders } from './EmbeddedAuthForm';
 import { claimHostedPopup, hostedPopupApi } from '../utils/hostedPopup';
 import { hostedPopupClient, socialProviders, type Provider } from '../api/hostedPopup';
 import { buildLoginUrl } from './accountLogin';
@@ -28,12 +29,16 @@ export function beginStudioLogin(options: Options) {
     options.cancel();
   };
   let current = () => !signal.aborted;
+  let emailSelected = false;
   const fallback = () => {
     if (!current()) return;
     abort();
     options.beforeRedirect();
     cancelAuthPendingIntent();
-    window.location.assign(buildLoginUrl(options.returnTo, options));
+    const login = new URL(buildLoginUrl(options.returnTo, options), location.origin);
+    // An interrupted email exchange must never silently adopt a different browser account.
+    if (emailSelected) login.searchParams.set('prompt', 'login');
+    window.location.assign(login.href);
   };
   try {
     if (!api) throw new Error('Login unavailable');
@@ -51,9 +56,15 @@ export function beginStudioLogin(options: Options) {
   }, { once: true });
 
   const client = hostedPopupClient(signal);
-  async function providers() {
+  async function providers(): Promise<AuthProviders> {
     const data = await client.providers();
     const providers = socialProviders.filter(p => Array.isArray(data.providers) && data.providers.includes(p));
+    const siteKey = data.turnstile?.siteKey;
+    if (Array.isArray(data.providers) && data.providers.includes('email') && data.turnstile?.enabled === true &&
+        typeof siteKey === 'string' && siteKey.trim()) {
+      return { providers: [...providers, 'email'], forgotPasswordUrl: new URL('/cloud/forgot-password', location.origin).href,
+        turnstile: { enabled: true, siteKey } };
+    }
     if (!providers.length) throw new Error('No providers');
     return { providers, turnstile: { enabled: false } };
   }
@@ -107,12 +118,22 @@ export function beginStudioLogin(options: Options) {
         options.disconnect();
         return;
       }
-      if (outcome.kind !== 'success' || (!outcome.verifiedViaSession && !await ready())) return fallback();
+      if (outcome.kind !== 'success' || (!outcome.verifiedViaSession && !await ready())) {
+        if (owns()) fallback();
+        return;
+      }
       if (owns()) await exchangeSession(undefined, id);
     } catch {
       if (owns()) fallback();
     }
   }
 
-  return { signal, current, abort, fallback, providers, popup, exchange: (expectedEmail: string) => exchangeSession(expectedEmail) };
+  // A disconnected provider may still finish after the user chooses email.
+  const chooseEmail = () => {
+    if (!current() || exchanging) return false;
+    emailSelected = true;
+    activeId = undefined;
+    return true;
+  };
+  return { signal, current, abort, fallback, providers, popup, chooseEmail, exchange: (expectedEmail: string) => exchangeSession(expectedEmail) };
 }

@@ -15,6 +15,7 @@ import { MotionGoogleOneTap } from './googleOneTap';
 import { startAmrSessionSync } from './amrSessionSync';
 import './EmbeddedLoginModal.css';
 import { hostedPopupApi } from '../utils/hostedPopup';
+import { directEmail } from '../api/directEmail';
 import { beginStudioLogin } from './hostedPopupLogin';
 import { publicUrl } from '../utils/publicBase';
 
@@ -69,7 +70,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const activeId = useRef<string | null>(null);
   const googleChallenge = useRef<string | null>(null);
   const returnTo = props.returnTo ?? currentReturnToPath();
-  const [direct, setDirect] = useState<ReturnType<typeof beginStudioLogin>>();
+  const [direct, setDirect] = useState<ReturnType<typeof beginStudioLogin> & ReturnType<typeof directEmail>>();
   const latest = useRef(props);
   latest.current = props;
   const saveForRedirect = useRef<() => void>(() => {});
@@ -99,9 +100,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         disconnect: () => setRedirecting(false),
         complete: () => (latest.current.onCompleted ?? latest.current.onClose)(),
       });
-      setDirect(attempt);
+      setDirect({ ...attempt, ...directEmail(attempt) });
       void attempt.providers().then(result => {
-        if (attempt.current()) setConfiguration({ ...result, embeddedEmailEnabled: false });
+        if (attempt.current()) setConfiguration({ ...result, embeddedEmailEnabled: result.providers.includes('email') });
       }).catch(attempt.fallback);
       return () => { closed.current = true; attempt.abort(); };
     }
@@ -209,9 +210,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           // Match hosted provider order without hiding or inventing configured methods.
           providers: (['google', 'github', 'apple', 'email'] as const).filter(provider =>
             configuration.providers.includes(provider) && (provider !== 'email' || configuration.embeddedEmailEnabled)),
-        }} transport={transport}
+        }} transport={direct?.transport ?? transport} onChallengeUnavailable={direct?.fallback}
           theme={theme} compact={!showcaseVisible}
-          onAuthenticated={authenticated}
+          onAuthenticated={direct?.finish ?? authenticated}
           onProvider={direct ? provider => { setRedirecting(true); void direct.popup(provider); } : hosted}
           onHostedRecovery={direct?.fallback ?? hosted}
           hostedRecoveryNotice={!configuration.embeddedEmailEnabled && configuration.providers.includes('email') ? t('Email sign-in continues on OpenDesign.') : undefined}

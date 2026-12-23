@@ -5942,7 +5942,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const document = config.APP_MERGED_SITE_PASSTHROUGH && publicOrigin === appOriginUrl.origin ? studioHtml : injectServerProductLibraryMeta(studioHtml, config);
       const bytes = Buffer.from(injectRuntimeCountry(renderMergedSiteDocument(document, config, c.req.raw), detectRequestCountry(c.req.raw)), 'utf8');
       const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
-      const documentSecurityHeaders = documentPolicy(publicOrigin, allowSameOriginEmbed);
+      const documentSecurityHeaders = documentPolicy(publicOrigin, allowSameOriginEmbed, Boolean(popupOrigin));
       const { payload: htmlPayload, encoding: activeHtmlEncoding, etag } = await encodeHtmlResponsePayload(
         bytes,
         c.req.header('accept-encoding'),

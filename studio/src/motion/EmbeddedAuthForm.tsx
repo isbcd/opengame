@@ -29,6 +29,7 @@ export type EmbeddedAuthFormProps = {
   hideGoogleFallback?: boolean;
   theme: 'light' | 'dark';
   compact: boolean;
+  onChallengeUnavailable?: () => void;
   hostedRecoveryNotice?: string;
 };
 
@@ -93,21 +94,26 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
   const profile = step === 'profile';
   const emailEnabled = providers.includes('email');
   const social = providers.filter(provider => provider !== 'email');
-  const locked = busy || restart;
+  const direct = Boolean(props.onChallengeUnavailable);
+  const [retryUntil, setRetryUntil] = useState(0);
+  const [retrySeconds, setRetrySeconds] = useState(0);
+  const locked = busy || restart || retrySeconds > 0;
   const missingToken = turnstile.enabled && !(turnstile.siteKey && token);
   const cooldown = (seconds: number) => {
     setDeadline(Date.now() + seconds * 1000);
     setRemaining(seconds);
   };
   useEffect(() => {
-    if (!deadline || !verifying) return;
+    if ((!deadline || !verifying) && !retryUntil) return;
     const timer = window.setInterval(() => {
       const seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       setRemaining(seconds);
-      if (!seconds) window.clearInterval(timer);
+      const retry = Math.max(0, Math.ceil((retryUntil - Date.now()) / 1000));
+      setRetrySeconds(retry);
+      if (!retry && (!verifying || !seconds)) window.clearInterval(timer);
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [deadline, verifying]);
+  }, [deadline, retryUntil, verifying]);
 
   const submit = async (resend: boolean) => {
     const challenged = initial || resend || step === 'password';
@@ -115,6 +121,11 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
       || (challenged && missingToken)) return;
     pending.current = true;
     setBusy(true);
+    if (direct) {
+      setPassword('');
+      setVisible(false);
+      setOtp('');
+    }
     setErrorCode('');
     const challenge = token && turnstile.enabled ? { turnstileToken: token } : {};
     if (challenged) {
@@ -144,8 +155,11 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
     } catch (failure) {
       const { code = 'AUTH_UNAVAILABLE', status, retryAfterSeconds } = failure as { code?: string; status?: number; retryAfterSeconds?: number };
       setErrorCode(code);
-      if (consumed.has(code) || (status && status >= 500)) setRestart(true);
-      if (retryAfterSeconds && verifying) cooldown(retryAfterSeconds);
+      if (consumed.has(code) || (status && status >= 500 && !(direct && code === 'TURNSTILE_FAILED'))) setRestart(true);
+      if (direct && status === 429 && retryAfterSeconds && !(resend && code === 'OTP_RATE_LIMITED')) {
+        setRetrySeconds(retryAfterSeconds);
+        setRetryUntil(Date.now() + retryAfterSeconds * 1000);
+      } else if (retryAfterSeconds && verifying) cooldown(retryAfterSeconds);
     } finally {
       setPassword('');
       setVisible(false);
@@ -178,7 +192,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
       </div>
       {emailEnabled && <div className="om-auth-divider">{t('or')}</div>}
     </>}
-    {emailEnabled && <form onSubmit={onSubmit}>
+    {emailEnabled && <form method={direct ? 'post' : undefined} onSubmit={onSubmit}>
       {initial ? <>
         <div className="om-auth-offer">{english
           ? <>Sign up with your work email for <strong>2× free credits.</strong></>
@@ -200,7 +214,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
         </Button>
       </>}
       {profile && needsName && <input className="om-field om-auth-control" aria-label={t(english ? 'Nickname' : 'Your name')} placeholder={t(english ? 'Nickname' : 'Your name')}
-        autoComplete="nickname" required pattern=".*\S.*" maxLength={128} value={name} disabled={locked} onChange={event => setName(event.target.value)} />}
+        autoComplete="nickname" required pattern=".*\S.*" maxLength={direct ? 100 : 128} value={name} disabled={locked} onChange={event => setName(event.target.value)} />}
       {(profile || step === 'password') && <>
         {!profile && <p>{t('Enter your password to continue.')}</p>}
         <div className="om-auth-password">
@@ -213,7 +227,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
         </div>
       </>}
       {turnstile.enabled && turnstile.siteKey && !profile && !busy && !restart &&
-        <EmbeddedTurnstile siteKey={turnstile.siteKey} resetKey={revision} theme={props.theme}
+        <EmbeddedTurnstile onUnavailable={props.onChallengeUnavailable} siteKey={turnstile.siteKey} resetKey={revision} theme={props.theme}
           appearance={initial ? 'always' : 'interaction-only'} onTokenChange={setToken} />}
       {error && <p id={errorId} role="alert"><span>{error}</span></p>}
       {showForgotPassword && <div className="om-auth-recovery-actions">
@@ -226,7 +240,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
       {restart && <Button type="button" variant="ghost" onClick={props.onRestart}>{t('Start again')}</Button>}
       <Button className="om-auth-control" type="submit" variant="primary" loading={busy}
         disabled={locked || ((!verifying && !profile) && missingToken)}>
-        {!busy && <RemixIcon name="login-box-line" size={16} />}{t(action)}
+        {!busy && <RemixIcon name="login-box-line" size={16} />}{t(action)}{retrySeconds > 0 && ` (${retrySeconds})`}
       </Button>
     </form>}
     <div className="om-auth-footer">

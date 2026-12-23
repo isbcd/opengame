@@ -1,0 +1,151 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+vi.mock('../utils/hostedPopup', () => ({ hostedPopupApi: 'https://id.example.test' }));
+
+const email = 'visitor@example.test';
+const start = { email, locale: 'en', turnstileToken: 'first', resend: false };
+const password = { email, password: 'fixture-password', turnstileToken: 'next' };
+const register = { kind: 'register', stage: 'verify', email, flowId: 'fixture-flow' };
+const profile = { kind: 'register', stage: 'profile', email, needsName: true };
+const known = { kind: 'password' };
+
+beforeEach(() => {
+  vi.resetModules();
+  vi.useFakeTimers();
+});
+afterEach(() => vi.useRealTimers());
+
+async function setup() {
+  const { directEmail } = await import('./directEmail');
+  const controller = new AbortController();
+  const attempt = { signal: controller.signal, current: vi.fn(() => true), chooseEmail: vi.fn(() => true),
+    exchange: vi.fn(async (_address: string) => {}), fallback: vi.fn() };
+  const fetcher = vi.fn<typeof fetch>();
+  const client = directEmail(attempt, fetcher);
+  return { ...client, ...attempt, fetcher, controller };
+}
+
+it('uses only the fixed credentialed endpoints and ignores the credential response body', async () => {
+  const { fetcher, transport, exchange, finish } = await setup();
+  const success = Response.json({});
+  fetcher.mockResolvedValueOnce(Response.json(known)).mockResolvedValueOnce(success);
+  await transport.start(start);
+  await finish();
+  expect(exchange).not.toHaveBeenCalled();
+  await transport.password(password);
+  await finish();
+  await finish();
+  expect(exchange).toHaveBeenCalledExactlyOnceWith(email);
+  expect(success.bodyUsed).toBe(false);
+  expect(fetcher.mock.calls.map(([url]) => url)).toEqual(['https://id.example.test/api/auth/email-flow/start',
+    'https://id.example.test/api/auth/sign-in/email']);
+  for (const [, options] of fetcher.mock.calls) {
+    expect(options).toMatchObject({ method: 'POST', cache: 'no-store', credentials: 'include', redirect: 'error', referrerPolicy: 'no-referrer' });
+  }
+});
+
+it('rejects duplicates, aborts requests and ignores a late successful completion', async () => {
+  const { fetcher, transport, controller, exchange, finish, fallback } = await setup();
+  const pending = Promise.withResolvers<Response>();
+  fetcher.mockResolvedValueOnce(Response.json(register)).mockResolvedValueOnce(Response.json(profile)).mockReturnValueOnce(pending.promise);
+  await transport.start(start);
+  await transport.verify({ otp: '123456' });
+  const done = transport.complete({ name: 'Visitor', password: password.password });
+  await expect(transport.complete({ password: password.password })).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' });
+  controller.abort();
+  expect(fetcher.mock.calls[2][1]?.signal?.aborted).toBe(true);
+  pending.resolve(Response.json({}));
+  await expect(done).rejects.toMatchObject({ code: 'AUTH_UNAVAILABLE' });
+  await finish();
+  expect(exchange).not.toHaveBeenCalled();
+  expect(fallback).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledTimes(3);
+});
+
+it('limits password attempts, clears no server state and never retries on its own', async () => {
+  const { fetcher, transport } = await setup();
+  fetcher.mockResolvedValueOnce(Response.json(known)).mockImplementation(async () => Response.json({ code: 'INVALID_EMAIL_OR_PASSWORD' }, { status: 401 }));
+  await transport.start(start);
+  for (let i = 0; i < 3; i++) await expect(transport.password(password)).rejects.toMatchObject({ status: 401 });
+  await expect(transport.password(password)).rejects.toMatchObject({ status: 429, retryAfterSeconds: 10 });
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  await expect(transport.password(password)).rejects.toMatchObject({ status: 401 });
+});
+
+it('shares the flow limit across steps and preserves the resend cooldown across dialog resets', async () => {
+  const { fetcher, transport } = await setup();
+  fetcher.mockResolvedValueOnce(Response.json(register)).mockImplementation(async () => Response.json({ code: 'INVALID_OTP' }, { status: 400 }));
+  await transport.start(start);
+  const next = await setup();
+  await expect(next.transport.start(start)).rejects.toMatchObject({ code: 'OTP_RATE_LIMITED', retryAfterSeconds: 60 });
+  expect(next.fetcher).not.toHaveBeenCalled();
+  for (let i = 0; i < 19; i++) await expect(transport.verify({ otp: '123456' })).rejects.toMatchObject({ code: 'INVALID_OTP' });
+  await expect(transport.verify({ otp: '123456' })).rejects.toMatchObject({ status: 429, retryAfterSeconds: 60 });
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(fetcher).toHaveBeenCalledTimes(20);
+  next.fetcher.mockResolvedValueOnce(Response.json(register));
+  await expect(next.transport.start(start)).resolves.toEqual({ kind: 'register' });
+});
+
+it.each(['start', 'password', 'verify', 'complete'] as const)('honors server delays at %s without exposing response text', async step => {
+  const { fetcher, transport, fallback } = await setup();
+  if (step !== 'start') {
+    fetcher.mockResolvedValueOnce(Response.json(step === 'password' ? known : register));
+    await transport.start(start);
+  }
+  if (step === 'complete') {
+    fetcher.mockResolvedValueOnce(Response.json(profile));
+    await transport.verify({ otp: '123456' });
+  }
+  fetcher.mockResolvedValueOnce(Response.json({ message: 'ignored', retryAfterSeconds: 7 }, { status: 429, headers: { 'retry-after': '9' } }));
+  const actions = { start: () => transport.start(start), password: () => transport.password(password),
+    verify: () => transport.verify({ otp: '123456' }), complete: () => transport.complete({ password: password.password }) };
+  await expect(actions[step]()).rejects.toEqual({ status: 429, retryAfterSeconds: 7, code: 'RATE_LIMITED' });
+  expect(fallback).not.toHaveBeenCalled();
+});
+
+it.each([{ ...register, email: 'other@example.test' }, { ...register, flowId: null }, { kind: 'unknown' }])(
+  'rejects inconsistent flow metadata and never starts an exchange', async response => {
+    const { fetcher, transport, exchange, finish, fallback } = await setup();
+    fetcher.mockResolvedValueOnce(Response.json(response));
+    await expect(transport.start(start)).rejects.toEqual({ code: 'AUTH_UNAVAILABLE' });
+    await finish();
+    expect(exchange).not.toHaveBeenCalled();
+    expect(fallback).toHaveBeenCalledOnce();
+  },
+);
+
+it('reduces flow responses to UI fields and never reads a successful registration body', async () => {
+  const { fetcher, transport, exchange, finish } = await setup();
+  const success = Response.json({ token: 'unused-response-field' });
+  fetcher.mockResolvedValueOnce(Response.json({ ...register, token: 'unused-response-field' }))
+    .mockResolvedValueOnce(Response.json({ ...profile, extra: 'unused-response-field' }))
+    .mockResolvedValueOnce(success);
+  expect(await transport.start(start)).toStrictEqual({ kind: 'register' });
+  expect(await transport.verify({ otp: '123456' })).toStrictEqual({ stage: 'profile', needsName: true });
+  await transport.complete({ name: 'Visitor', password: password.password });
+  expect(success.bodyUsed).toBe(false);
+  await finish();
+  expect(exchange).toHaveBeenCalledExactlyOnceWith(email);
+});
+
+it('rejects raw transport exceptions even when their code looks like an allowed error', async () => {
+  const { fetcher, transport, fallback } = await setup();
+  fetcher.mockRejectedValueOnce({ code: 'INVALID_OTP', message: 'unused-response-field' });
+  await expect(transport.start(start)).rejects.toStrictEqual({ code: 'AUTH_UNAVAILABLE' });
+  expect(fallback).toHaveBeenCalledOnce();
+});
+
+it('will not replay the password after AMR success, even if exchange fails', async () => {
+  const { fetcher, transport, exchange, finish } = await setup();
+  fetcher.mockResolvedValueOnce(Response.json(known)).mockResolvedValueOnce(Response.json({}));
+  exchange.mockRejectedValueOnce(new Error('Exchange failed'));
+  await transport.start(start);
+  await transport.password(password);
+  await expect(finish()).rejects.toEqual({ code: 'AUTH_UNAVAILABLE' });
+  await expect(transport.password(password)).rejects.toEqual({ code: 'AUTH_UNAVAILABLE' });
+  await finish();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(exchange).toHaveBeenCalledOnce();
+});

@@ -27,9 +27,12 @@ export function studioDocumentPolicies(config: AppConfig, options: Parameters<ty
   });
   const enforcing = policies(true);
   const reporting = policies(false);
-  return (publicOrigin: string, allowSameOriginEmbed: boolean) => {
+  const email = buildStudioDocumentSecurityHeaders({ ...common, enforce: true, directEmail: true });
+  return (publicOrigin: string, allowSameOriginEmbed: boolean, popupEnabled = false) => {
     const selected = studioCspEnforced(config, publicOrigin) ? enforcing : reporting;
-    return allowSameOriginEmbed ? selected.embedded : selected.standard;
+    if (allowSameOriginEmbed) return selected.embedded;
+    if (popupEnabled && selected === enforcing && publicOrigin === config.STUDIO_HOSTED_POPUP_ORIGIN) return email;
+    return selected.standard;
   };
 }
 
@@ -70,6 +73,7 @@ export function buildStudioDocumentSecurityHeaders(
     amrSessionSyncOrigin?: string | null;
     enforce?: boolean;
     embeddedAuth?: boolean;
+    directEmail?: boolean;
     allowSameOriginEmbed?: boolean;
     clarityEnabled?: boolean;
   } = {},
@@ -78,7 +82,9 @@ export function buildStudioDocumentSecurityHeaders(
   const storageOrigin = normalizeCspOrigin(options.storagePublicOrigin) ?? '';
   const extraFrames = parseStudioCspExtraFrameOrigins(options.extraFrameOrigins).origins;
   const amrSessionSyncOrigin = normalizeCspOrigin(options.amrSessionSyncOrigin) ?? '';
-  const challengeOrigin = options.embeddedAuth && options.enforce ? 'https://challenges.cloudflare.com' : '';
+  const challenge = 'https://challenges.cloudflare.com';
+  const challengeOrigin = options.embeddedAuth && options.enforce ? challenge : '';
+  const widgetOrigin = options.directEmail && options.enforce && !options.allowSameOriginEmbed ? challenge : challengeOrigin;
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
   const scriptSrc = uniqueSources([
     "'self'",
@@ -87,14 +93,14 @@ export function buildStudioDocumentSecurityHeaders(
     'https://accounts.google.com/gsi/client',
     'https://static.cloudflareinsights.com/beacon.min.js',
     'https://static.cloudflareinsights.com/beacon.min.js/',
-    challengeOrigin,
+    widgetOrigin,
     ...(options.clarityEnabled ? ['https://www.clarity.ms', 'https://scripts.clarity.ms'] : []),
   ]);
   const frameSrc = uniqueSources([
     "'self'",
     'blob:',
     'https://accounts.google.com/gsi/',
-    challengeOrigin,
+    widgetOrigin,
     normalizeStrictHttpsCspOrigin(normalizeCspOrigin(options.oidcIssuer)) ?? '',
     preview,
     // A published guide can fall back to sandboxed navigation when CORS blocks reads.

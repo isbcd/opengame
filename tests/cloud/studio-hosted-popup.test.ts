@@ -31,7 +31,7 @@ it('requires a single registered HTTPS passthrough site with enforced CSP and it
   assert.equal(parse({ STUDIO_HOSTED_POPUP_ORIGIN: undefined }).STUDIO_HOSTED_POPUP_ORIGIN, undefined);
 });
 
-it('keeps CSP unchanged on the selected top-level Studio document and partitions 304s', async t => {
+it('grants the challenge only on the selected top-level Studio document and partitions 304s', async t => {
   const root = await createMergedSiteTestRuntime();
   t.after(() => rm(root, { recursive: true, force: true }));
   const before = createMergedSiteTestApp(root, settings);
@@ -41,6 +41,8 @@ it('keeps CSP unchanged on the selected top-level Studio document and partitions
     ['/studio/agent?embed=1', merged, false], ['/studio/motion?preview=1', merged, false],
     ['/studio/game/', merged, true], ['/studio/game/?game=sample', merged, false],
     ['/studio/studios/unknown', merged, false], ['/studio/agent?share=1', merged, false],
+    ['/studio/agent?work=sample', merged, false], ['/studio/agent?page=play', merged, false],
+    ['/studio/agent?hostChrome=1', merged, false], ['/studio/agent?embed=0', merged, false],
     ['/studio/404', merged, false], ['/studio/no-such-page', merged, false],
     ['/studio/games/example/play', merged, false], ['/studio/preview/example', merged, false],
     ['/studio/agent', { ...merged, 'x-od-public-origin': other }, false],
@@ -56,8 +58,8 @@ it('keeps CSP unchanged on the selected top-level Studio document and partitions
     const policy = res.headers.get('content-security-policy') ?? '';
     const challenge = 'https://challenges.cloudflare.com';
     const changes = policy.split('; ').filter(value => value.includes(challenge)).map(value => value.split(' ')[0]);
-    assert.deepEqual(changes, [], path);
-    assert.equal(policy, old.headers.get('content-security-policy') ?? '');
+    assert.deepEqual(changes, direct ? ['script-src', 'frame-src'] : [], path);
+    assert.equal(policy.replaceAll(' ' + challenge, ''), old.headers.get('content-security-policy') ?? '', path);
     assert.equal(res.headers.get('content-security-policy-report-only'), old.headers.get('content-security-policy-report-only'));
     if (!direct) {
       assert.equal(body, await old.text());
