@@ -326,6 +326,11 @@ import { pgGamePublications, type GamePublicationStore } from '../services/game-
 import { fleetRetireWorkspace } from '../../gateway/cloud/shelf/retire.ts';
 import { createChannelsAndOdiWiring, type ChannelsOdiApiDeps, type ChannelsOdiApiServices, type CloudChannelBridgePort } from './channels-odi-wiring.ts';
 import {
+  createOwnerAmrIdentityResolver,
+  createOwnerPilotSession,
+  parseChannelPilotSessionKey,
+} from '../channels/cloud-runtime-helpers.ts';
+import {
   DEFAULT_GAME_RUNTIME_TRACERT_UPSTREAM,
   GAME_RUNTIME_ANALYTICS_RELAY_PATH,
   gameRequestContext,
@@ -774,6 +779,7 @@ export async function trailerRecordJobState(queue: Pick<ApiQueuesPort['renderExp
 }
 let activeCloudBridgeTrackingHooks: CloudTrackingBridgeHooks | undefined;
 let activeCloudBridgeAmrIdentity: Pick<AmrIdentityClient, 'lookupIdentity'> | undefined;
+let activeCloudBridgeAmrPilotAuth: AmrPilotAuthClient | undefined;
 
 const delegatedCloudBridgeTrackingHooks: CloudTrackingBridgeHooks = {
   onWorkCreated: (actor, event) => activeCloudBridgeTrackingHooks?.onWorkCreated(actor, event),
@@ -805,7 +811,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
     const moduleUrl = new URL('../../gateway/cloud-bridge.ts', import.meta.url).href;
     const bridgeModule = (await import(moduleUrl)) as CloudBridgeModule;
     const pilotTurnTokens = authStore && createPilotTurnTokenIssuer(authStore, config);
-    const amrPilotAuth = amrPilotAuthFromConfig(config);
+    const amrPilotAuth = activeCloudBridgeAmrPilotAuth ?? amrPilotAuthFromConfig(config);
     const cluster = clusterDeps
       ? createRedisSuperAgentCluster({
           redis: clusterDeps.redis,
@@ -822,16 +828,29 @@ export function loadCloudBridge(config: Pick<AppConfig,
       ...(clusterDeps?.rateLimiter ? { rateLimiter: clusterDeps.rateLimiter } : {}),
       ...(config.OPENGAME_INTERNAL_API_TOKEN && authStore && authCache
         ? {
-            pilotSession: (sessionKey: string, owner?: CloudDataOwner) =>
-              sessionKey.startsWith(PAT_PILOT_SESSION_PREFIX)
-                ? amrPilotPatSession(
-                    sessionKey.slice(PAT_PILOT_SESSION_PREFIX.length),
-                    authCache,
+            pilotSession: (sessionKey: string, owner?: CloudDataOwner) => {
+              if (sessionKey.startsWith(PAT_PILOT_SESSION_PREFIX)) {
+                return amrPilotPatSession(
+                  sessionKey.slice(PAT_PILOT_SESSION_PREFIX.length),
+                  authCache,
+                  authStore,
+                  amrPilotAuth,
+                  { patAuthEnabled: Boolean(config.PAT_AUTH_ENABLED) },
+                );
+              }
+              const channelOwner = parseChannelPilotSessionKey(sessionKey);
+              if (channelOwner) {
+                return createOwnerPilotSession(
+                  channelOwner,
+                  createOwnerAmrIdentityResolver({
                     authStore,
-                    amrPilotAuth,
-                    { patAuthEnabled: Boolean(config.PAT_AUTH_ENABLED) },
-                  )
-                : amrPilotSession(sessionKey, authCache, authStore, owner ? { workspaceId: owner.workspaceId } : undefined),
+                    authMode: config.AUTH_MODE,
+                    amrIdentity: activeCloudBridgeAmrIdentity,
+                  }),
+                );
+              }
+              return amrPilotSession(sessionKey, authCache, authStore, owner ? { workspaceId: owner.workspaceId } : undefined);
+            },
           }
         : {}),
       pilotTurnLimitMs: config.PILOT_TURN_TIMEOUT_MINUTES * 60_000,
@@ -3795,6 +3814,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
         )
       : undefined);
 
+  const bridgeAmrPilotAuth = amrPilotAuthFromConfig(
+    config,
+    lens.createFetch({ spanNamePrefix: 'amr-pilot-auth' }),
+  );
+  activeCloudBridgeAmrIdentity = amrIdentity;
+  activeCloudBridgeAmrPilotAuth = bridgeAmrPilotAuth;
+
   const channelsOdi = createChannelsAndOdiWiring({
     deps, config, internalServiceToken, amrIdentity, db, eventBus, defaultFetch: lens.createFetch({ spanNamePrefix: 'channels-odi' }),
     cloudBridgeEnabled: isCloudBridgeEnabled(config), loadBridge: () => loadCloudBridge(config, authStore, authCache, db),
@@ -3807,7 +3833,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
     mcpDispatcher, gameInteractions, gamePlay, gameSearch, ...channelsOdi.services,
   };
 
-  activeCloudBridgeAmrIdentity = amrIdentity;
   bindCloudBridgeMediaObserver({ enabled: config.MODEL_GATEWAY_MODE === 'opendesign' && config.AUTH_MODE === 'oidc', authStore, amrIdentity, gateway });
 
   const authDeps: AuthMiddlewareDeps = {
@@ -5634,10 +5659,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
   //     with one data directory per workspace and user. Without a data disk they return 503.
   // -------------------------------------------------------------------------
 
-  const bridgeAmrPilotAuth = amrPilotAuthFromConfig(
-    config,
-    lens.createFetch({ spanNamePrefix: 'amr-pilot-auth' }),
-  );
   const publicOriginForBridge = appOriginUrl.origin;
 
   const toCloudBridge = async (c: Context<AuthEnv>) => {

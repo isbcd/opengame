@@ -51,8 +51,11 @@ function extractErrorMeta(error: unknown): ExtractedErrorMeta {
   const details = rec.details && typeof rec.details === 'object' && !Array.isArray(rec.details)
     ? (rec.details as Record<string, unknown>)
     : undefined;
-  const code = firstString(details?.errorCode, rec.errorCode, details?.billingCode, rec.code);
   const httpStatus = firstFiniteNumber(details?.httpStatus, rec.httpStatus, rec.status);
+  const rawCode = firstString(details?.errorCode, rec.errorCode, details?.billingCode, rec.code);
+  const code = httpStatus === 401 && rawCode?.toUpperCase() === 'QUOTA_EXCEEDED'
+    ? 'BILLING_SERVICE_UNAUTHENTICATED'
+    : rawCode;
   const rawMessage = typeof rec.message === 'string' && rec.message.trim() ? rec.message.trim() : undefined;
   return {
     ...(code ? { code } : {}),

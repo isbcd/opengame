@@ -11,8 +11,11 @@
  * Strictly zero retries on 5xx responses and read timeouts.
  */
 import { randomUUID } from 'node:crypto';
+import { resolveNodeProductId, type ProductId } from '../../shared/product-identity.ts';
 import { RuntimeEnv, runtimeEnv, type EnvSource } from '../../shared/runtime-env.ts';
+import type { AmrWorkspaceRole } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
+import { buildAmrUpstreamHeaders } from '../services/amr-upstream-headers.ts';
 import type {
   PersonalAgentBrainHistoryTurn,
   PersonalAgentBrainPort,
@@ -20,7 +23,21 @@ import type {
   PersonalAgentBrainToolDef,
   PersonalAgentBrainTurnRequest,
   PersonalAgentBrainTurnResult,
+  PersonalAgentOwner,
 } from './types.ts';
+
+export const DEFAULT_CLOUD_LLM_MODEL = 'deepseek-v4.1-flash';
+const DEFAULT_MODEL_CACHE_TTL_MS = 5 * 60 * 1_000;
+const DEFAULT_MODEL_DISCOVERY_TIMEOUT_MS = 3_000;
+
+export type HttpLlmOwnerIdentity = {
+  appUserId: string;
+  externalWorkspaceId: string;
+  amrWorkspaceMemberId: string;
+  amrWorkspaceRole?: AmrWorkspaceRole;
+  amrWorkspaceLifecycleState?: string;
+  effectiveWriteAccess?: string;
+};
 
 export type PersonalAgentHttpLlmConfig = {
   provider: string;
@@ -30,15 +47,88 @@ export type PersonalAgentHttpLlmConfig = {
   model: string;
   authMode?: 'bearer' | 'internal-token';
   timeoutMs?: number;
+  pilotUrls?: string;
+  hasExplicitModel?: boolean;
 };
 
 export type HttpLlmBrainPortOptions = {
   /**
-   * When true, strictly enforces AMR Model Gateway routing (`authMode: 'internal-token'`)
+   * When true, strictly enforces AMR Link / Model Gateway routing (`authMode: 'internal-token'`)
    * and throws `CLOUD_LLM_DIRECT_KEY_FORBIDDEN` before any direct upstream call.
    */
   cloudMode?: boolean;
+  resolveOwnerIdentity?: (owner: PersonalAgentOwner) => Promise<HttpLlmOwnerIdentity | null>;
+  clientSource?: ProductId;
 };
+
+const pilotDefaultModelCache = new Map<string, { model: string; expiresAt: number }>();
+
+export function resetDefaultPilotModelCacheForTests(): void {
+  pilotDefaultModelCache.clear();
+}
+
+function firstPilotBaseUrl(pilotUrls?: string): string | null {
+  if (!pilotUrls) return null;
+  const first = pilotUrls
+    .split(',')
+    .map((entry) => entry.trim().replace(/\/+$/, ''))
+    .find((entry) => /^https?:\/\//i.test(entry));
+  return first ?? null;
+}
+
+/**
+ * Best-effort discovery of Pilot's default model from `GET ${firstPilotUrl}/v1/models`.
+ * Cached for 5 minutes with a short timeout; falls back to `DEFAULT_CLOUD_LLM_MODEL`.
+ */
+export async function discoverDefaultPilotModel(
+  pilotUrls: string | undefined,
+  fetcher: typeof fetch = fetch,
+  options?: { now?: () => number; timeoutMs?: number; ttlMs?: number },
+): Promise<string> {
+  const base = firstPilotBaseUrl(pilotUrls);
+  if (!base) return DEFAULT_CLOUD_LLM_MODEL;
+
+  const now = (options?.now ?? Date.now)();
+  const cached = pilotDefaultModelCache.get(base);
+  if (cached && cached.expiresAt > now) {
+    return cached.model;
+  }
+
+  const controller = new AbortController();
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_MODEL_DISCOVERY_TIMEOUT_MS;
+  const timer = setTimeout(() => controller.abort(new Error('Pilot model discovery timed out')), timeoutMs);
+  timer.unref?.();
+  try {
+    const res = await fetcher(`${base}/v1/models`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      return DEFAULT_CLOUD_LLM_MODEL;
+    }
+    const payload = (await res.json().catch(() => {
+      // fail-open: malformed Pilot /v1/models JSON falls back to DEFAULT_CLOUD_LLM_MODEL.
+      return null;
+    })) as { models?: unknown } | null;
+    const models = Array.isArray(payload?.models) ? payload.models : [];
+    const defaultEntry = models.find(
+      (item): item is { id?: unknown; default?: unknown } =>
+        Boolean(item && typeof item === 'object' && (item as { default?: unknown }).default === true),
+    );
+    const modelId = typeof defaultEntry?.id === 'string' && defaultEntry.id.trim()
+      ? defaultEntry.id.trim()
+      : DEFAULT_CLOUD_LLM_MODEL;
+    const ttlMs = options?.ttlMs ?? DEFAULT_MODEL_CACHE_TTL_MS;
+    pilotDefaultModelCache.set(base, { model: modelId, expiresAt: now + ttlMs });
+    return modelId;
+  } catch {
+    // fail-open: model discovery is best-effort and falls back to live default model ID.
+    return DEFAULT_CLOUD_LLM_MODEL;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 const MAX_TOOL_STEPS = 6;
 const REQUEST_TIMEOUT_MS = 45_000;
@@ -74,21 +164,26 @@ export function resolveEnvLlmConfig(
         { status: 400, details: { guardrail: 'cloud_llm_direct_key_forbidden', forbiddenKeys: directKeys } },
       );
     }
+    const linkBase = env.OPENDESIGN_LINK_URL?.trim();
     const amrBase = env.AMR_API_INTERNAL_URL?.trim();
-    if (!amrBase) return null;
+    const targetBase = linkBase || amrBase;
+    if (!targetBase) return null;
     const internalToken =
       env.OPENDESIGN_INTERNAL_API_TOKEN?.trim()
       || env[LEGACY_INTERNAL_TOKEN_ENV]?.trim()
       || env.AMR_INTERNAL_TOKEN?.trim()
       || env.OPENDESIGN_S2S_API_KEY?.trim()
       || '';
-    const cleanBase = amrBase.replace(/\/+$/, '');
+    const cleanBase = targetBase.replace(/\/+$/, '');
+    const explicitModel = env[PA_MODEL_ENV]?.trim();
     return {
       provider: 'amr-gateway',
       protocol: 'openai',
       baseUrl: cleanBase.endsWith('/v1') ? cleanBase : `${cleanBase}/v1`,
       apiKey: internalToken,
-      model: env[PA_MODEL_ENV]?.trim() || 'gpt-4.1-mini',
+      model: explicitModel || DEFAULT_CLOUD_LLM_MODEL,
+      hasExplicitModel: Boolean(explicitModel),
+      ...(env.PILOT_URLS?.trim() ? { pilotUrls: env.PILOT_URLS.trim() } : {}),
       authMode: 'internal-token',
     };
   }
@@ -228,12 +323,90 @@ async function postJson(
       parsed = {};
     }
     if (!res.ok) {
-      const msg = typeof parsed?.error?.message === 'string'
-        ? parsed.error.message
-        : typeof parsed?.error === 'string'
-          ? parsed.error
-          : `LLM HTTP ${res.status}`;
-      throw new Error(msg);
+      const errObj = parsed?.error && typeof parsed.error === 'object'
+        ? (parsed.error as Record<string, unknown>)
+        : undefined;
+      const upstreamCode = typeof errObj?.code === 'string'
+        ? errObj.code
+        : typeof parsed?.code === 'string'
+          ? parsed.code
+          : typeof parsed?.error === 'string'
+            ? parsed.error
+            : '';
+      const msg = typeof errObj?.message === 'string'
+        ? errObj.message
+        : typeof parsed?.message === 'string'
+          ? parsed.message
+          : typeof parsed?.error === 'string'
+            ? parsed.error
+            : `LLM HTTP ${res.status}`;
+      if (res.status === 402 || upstreamCode === 'insufficient_balance') {
+        throw new CloudError('QUOTA_EXCEEDED', msg, {
+          status: 402,
+          retryable: false,
+          details: {
+            errorCode: 'BILLING_INSUFFICIENT_CREDITS',
+            upstreamCode: upstreamCode || 'insufficient_balance',
+            httpStatus: 402,
+          },
+        });
+      }
+      if (res.status === 403 && upstreamCode === 'tier_model_not_entitled') {
+        throw new CloudError('FORBIDDEN', msg, {
+          status: 403,
+          retryable: false,
+          details: {
+            errorCode: 'MODEL_NOT_ENTITLED',
+            upstreamCode: 'tier_model_not_entitled',
+            httpStatus: 403,
+          },
+        });
+      }
+      if (
+        res.status === 401
+        || upstreamCode === 'invalid_internal_token'
+        || upstreamCode === 'missing_workspace_context'
+      ) {
+        throw new CloudError('UNAUTHORIZED', msg, {
+          status: 401,
+          retryable: false,
+          details: {
+            errorCode: 'CLOUD_MODEL_AUTH_FAILED',
+            upstreamCode: upstreamCode || 'unauthorized',
+            httpStatus: 401,
+          },
+        });
+      }
+      if (res.status === 429) {
+        throw new CloudError('RATE_LIMITED', msg, {
+          status: 429,
+          retryable: false,
+          details: {
+            errorCode: 'BILLING_RATE_LIMITED',
+            upstreamCode: upstreamCode || 'rate_limited',
+            httpStatus: 429,
+          },
+        });
+      }
+      if (res.status === 403) {
+        throw new CloudError('FORBIDDEN', msg, {
+          status: 403,
+          retryable: false,
+          details: {
+            errorCode: 'BILLING_WORKSPACE_FORBIDDEN',
+            upstreamCode: upstreamCode || 'forbidden',
+            httpStatus: 403,
+          },
+        });
+      }
+      throw new CloudError(res.status >= 500 ? 'SERVICE_UNAVAILABLE' : 'INVALID_ARGUMENT', msg, {
+        status: res.status,
+        retryable: false,
+        details: {
+          ...(upstreamCode ? { upstreamCode } : {}),
+          httpStatus: res.status,
+        },
+      });
     }
     return parsed;
   } finally {
@@ -245,8 +418,30 @@ function buildOpenAiHeaders(
   config: PersonalAgentHttpLlmConfig,
   owner: { workspaceId: string; ownerId: string },
   requestId: string,
+  ownerIdentity?: HttpLlmOwnerIdentity | null,
+  clientSource?: ProductId,
 ): Record<string, string> {
   if (config.authMode === 'internal-token') {
+    if (ownerIdentity?.externalWorkspaceId && ownerIdentity.amrWorkspaceMemberId) {
+      return buildAmrUpstreamHeaders(
+        {
+          internalToken: config.apiKey,
+          workspaceHeaderName: 'x-vela-workspace-id',
+          userHeaderName: 'x-vela-user-id',
+          clientSource: clientSource ?? resolveNodeProductId(),
+        },
+        {
+          workspaceId: owner.workspaceId,
+          externalWorkspaceId: ownerIdentity.externalWorkspaceId,
+          amrWorkspaceMemberId: ownerIdentity.amrWorkspaceMemberId,
+          amrWorkspaceRole: ownerIdentity.amrWorkspaceRole,
+          amrWorkspaceLifecycleState: ownerIdentity.amrWorkspaceLifecycleState,
+          appUserId: ownerIdentity.appUserId,
+          externalUserId: owner.ownerId,
+        },
+        { 'x-request-id': requestId },
+      );
+    }
     return {
       'x-internal-token': config.apiKey,
       'x-workspace-id': owner.workspaceId,
@@ -285,10 +480,12 @@ async function runOpenAiLoop(
   config: PersonalAgentHttpLlmConfig,
   req: PersonalAgentBrainTurnRequest,
   fetcher: typeof fetch,
+  ownerIdentity?: HttpLlmOwnerIdentity | null,
+  clientSource?: ProductId,
 ): Promise<PersonalAgentBrainTurnResult | null> {
   const url = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
   const requestId = req.requestId?.trim() || randomUUID();
-  const headers = buildOpenAiHeaders(config, req.owner, requestId);
+  const headers = buildOpenAiHeaders(config, req.owner, requestId, ownerIdentity, clientSource);
   const tools = req.tools.map((t: PersonalAgentBrainToolDef) => ({
     type: 'function',
     function: {
@@ -463,6 +660,8 @@ async function runSummarizeRequest(
   config: PersonalAgentHttpLlmConfig,
   req: PersonalAgentBrainSummarizeRequest,
   fetcher: typeof fetch,
+  ownerIdentity?: HttpLlmOwnerIdentity | null,
+  clientSource?: ProductId,
 ): Promise<string | null> {
   const maxTokens = Math.max(200, Math.min(2400, req.maxTokens ?? 1200));
   const { activeModel: model, timeoutMs } = resolveTurnExecParams(config, req);
@@ -519,7 +718,7 @@ async function runSummarizeRequest(
   }
   const url = `${config.baseUrl.replace(/\/+$/, '')}/chat/completions`;
   const requestId = req.requestId?.trim() || randomUUID();
-  const sumHeaders = buildOpenAiHeaders(config, req.owner, requestId);
+  const sumHeaders = buildOpenAiHeaders(config, req.owner, requestId, ownerIdentity, clientSource);
   const body = await postJson(
     fetcher,
     url,
@@ -553,6 +752,23 @@ function assertCloudGatewayCompliance(
   }
 }
 
+async function resolveEffectiveConfig(
+  config: PersonalAgentHttpLlmConfig,
+  preferredModel: string | undefined,
+  fetcher: typeof fetch,
+): Promise<PersonalAgentHttpLlmConfig> {
+  if (
+    config.authMode === 'internal-token'
+    && !preferredModel?.trim()
+    && !config.hasExplicitModel
+    && config.pilotUrls
+  ) {
+    const discovered = await discoverDefaultPilotModel(config.pilotUrls, fetcher);
+    return { ...config, model: discovered };
+  }
+  return config;
+}
+
 export function createHttpLlmBrainPort(
   resolveConfig: () => Promise<PersonalAgentHttpLlmConfig | null> | PersonalAgentHttpLlmConfig | null,
   fetcher: typeof fetch = fetch,
@@ -560,26 +776,36 @@ export function createHttpLlmBrainPort(
 ): PersonalAgentBrainPort {
   return {
     async runTurn(req: PersonalAgentBrainTurnRequest): Promise<PersonalAgentBrainTurnResult | null> {
-      const config = await resolveConfig();
-      if (!config || !config.apiKey || !config.baseUrl || !config.model) {
+      const baseConfig = await resolveConfig();
+      if (!baseConfig || !baseConfig.apiKey || !baseConfig.baseUrl || !baseConfig.model) {
         return null;
       }
-      assertCloudGatewayCompliance(config, options?.cloudMode);
+      assertCloudGatewayCompliance(baseConfig, options?.cloudMode);
+      const config = await resolveEffectiveConfig(baseConfig, req.preferredModel, fetcher);
+      const ownerIdentity =
+        config.authMode === 'internal-token' && options?.resolveOwnerIdentity
+          ? await options.resolveOwnerIdentity(req.owner)
+          : undefined;
       if (config.protocol === 'anthropic') {
         return runAnthropicLoop(config, req, fetcher);
       }
       if (config.protocol === 'google') {
         return runGoogleLoop(config, req, fetcher);
       }
-      return runOpenAiLoop(config, req, fetcher);
+      return runOpenAiLoop(config, req, fetcher, ownerIdentity, options?.clientSource);
     },
     async summarize(req: PersonalAgentBrainSummarizeRequest): Promise<string | null> {
-      const config = await resolveConfig();
-      if (!config || !config.apiKey || !config.baseUrl || !config.model) {
+      const baseConfig = await resolveConfig();
+      if (!baseConfig || !baseConfig.apiKey || !baseConfig.baseUrl || !baseConfig.model) {
         return null;
       }
-      assertCloudGatewayCompliance(config, options?.cloudMode);
-      return runSummarizeRequest(config, req, fetcher);
+      assertCloudGatewayCompliance(baseConfig, options?.cloudMode);
+      const config = await resolveEffectiveConfig(baseConfig, req.preferredModel, fetcher);
+      const ownerIdentity =
+        config.authMode === 'internal-token' && options?.resolveOwnerIdentity
+          ? await options.resolveOwnerIdentity(req.owner)
+          : undefined;
+      return runSummarizeRequest(config, req, fetcher, ownerIdentity, options?.clientSource);
     },
   };
 }

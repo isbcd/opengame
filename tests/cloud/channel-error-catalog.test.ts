@@ -526,3 +526,52 @@ test('router emits 0-token ATTACHMENT_UNSUPPORTED_IN_PHASE1 rich card for Feishu
   const cardJson = JSON.parse(String((sentPayload as { content?: string }).content ?? '{}')) as { schema?: string };
   assert.equal(cardJson.schema, '2.0');
 });
+
+test('cloud S2S/Pilot/billing 401 errors never misclassify as bot token errors or BILLING_DAILY_LIMIT_EXCEEDED', () => {
+  const platforms = ['discord', 'slack', 'feishu'] as const;
+  for (const platform of platforms) {
+    assert.equal(
+      classifyChannelError({ platform, httpStatus: 401, rawMessage: 'Sign in again to use cloud models.' }).code,
+      'AMR_SESSION_REQUIRED',
+    );
+    assert.equal(
+      classifyChannelError({ platform, httpStatus: 401, code: 'AMR_SESSION_REQUIRED', rawMessage: 'Unauthorized' }).code,
+      'AMR_SESSION_REQUIRED',
+    );
+    assert.equal(
+      classifyChannelError({ platform, httpStatus: 401, rawMessage: 'missing_workspace_context' }).code,
+      'CLOUD_MODEL_AUTH_FAILED',
+    );
+    assert.equal(
+      classifyChannelError({ platform, httpStatus: 401, rawMessage: 'invalid_internal_token' }).code,
+      'CLOUD_MODEL_AUTH_FAILED',
+    );
+    assert.equal(
+      classifyChannelError({ platform, httpStatus: 401, rawMessage: 'unauthenticated' }).code,
+      'BILLING_SERVICE_UNAUTHENTICATED',
+    );
+    assert.equal(
+      classifyChannelError({ platform, httpStatus: 401, code: 'QUOTA_EXCEEDED', rawMessage: 'unauthenticated' }).code,
+      'BILLING_SERVICE_UNAUTHENTICATED',
+    );
+    assert.equal(
+      classifyChannelError({ platform, httpStatus: 503, code: 'PILOT_AUTH_UNAVAILABLE' }).code,
+      'PILOT_AUTH_UNAVAILABLE',
+    );
+    assert.equal(
+      classifyChannelError({ platform, httpStatus: 403, code: 'tier_model_not_entitled' }).code,
+      'MODEL_NOT_ENTITLED',
+    );
+  }
+
+  // Error presenter receiving legacy QUOTA_EXCEEDED + status 401 presents BILLING_SERVICE_UNAUTHENTICATED
+  const outbound = buildChannelErrorOutbound({
+    platform: 'discord',
+    chatId: 'ch-1',
+    isZh: true,
+    error: new CloudError('QUOTA_EXCEEDED', 'unauthenticated', { status: 401 }),
+  });
+  assert.equal(outbound.contextMeta?.errorCode, 'BILLING_SERVICE_UNAUTHENTICATED');
+  assert.notEqual(outbound.contextMeta?.errorCode, 'DISCORD_INVALID_TOKEN');
+  assert.notEqual(outbound.contextMeta?.errorCode, 'BILLING_DAILY_LIMIT_EXCEEDED');
+});

@@ -35,6 +35,18 @@ const EXPLICIT_CODE_ALIASES: Readonly<Record<string, ChannelErrorCode>> = {
   insufficient_balance: 'BILLING_INSUFFICIENT_CREDITS',
   billing_workspace_forbidden: 'BILLING_WORKSPACE_FORBIDDEN',
   billing_forbidden: 'BILLING_WORKSPACE_FORBIDDEN',
+  workspace_billing_scope_forbidden: 'BILLING_WORKSPACE_FORBIDDEN',
+  workspace_billing_scope_locked: 'BILLING_WORKSPACE_FORBIDDEN',
+  workspace_billing_scope_not_supported: 'BILLING_WORKSPACE_FORBIDDEN',
+  billing_service_unauthenticated: 'BILLING_SERVICE_UNAUTHENTICATED',
+  unauthenticated: 'BILLING_SERVICE_UNAUTHENTICATED',
+  cloud_model_auth_failed: 'CLOUD_MODEL_AUTH_FAILED',
+  invalid_internal_token: 'CLOUD_MODEL_AUTH_FAILED',
+  missing_workspace_context: 'CLOUD_MODEL_AUTH_FAILED',
+  model_not_entitled: 'MODEL_NOT_ENTITLED',
+  tier_model_not_entitled: 'MODEL_NOT_ENTITLED',
+  amr_session_required: 'AMR_SESSION_REQUIRED',
+  pilot_auth_unavailable: 'PILOT_AUTH_UNAVAILABLE',
   billing_unavailable: 'BILLING_SERVICE_UNAVAILABLE',
   billing_service_unavailable: 'BILLING_SERVICE_UNAVAILABLE',
   pairing_required: 'PAIRING_REQUIRED',
@@ -75,6 +87,28 @@ type PatternRule = {
 };
 
 const PATTERN_RULES: readonly PatternRule[] = [
+  // Cloud S2S / Pilot / Link / AMR auth errors (must precede platform 401 bot-token checks)
+  {
+    code: 'AMR_SESSION_REQUIRED',
+    pattern: /amr_session_required|sign\s+in\s+again\s+to\s+use\s+cloud\s+models/i,
+  },
+  {
+    code: 'PILOT_AUTH_UNAVAILABLE',
+    pattern: /pilot_auth_unavailable|unable\s+to\s+(?:verify\s+your\s+cloud\s+session|authorize\s+the\s+cloud\s+agent)/i,
+  },
+  {
+    code: 'CLOUD_MODEL_AUTH_FAILED',
+    pattern: /cloud_model_auth_failed|invalid_internal_token|missing_workspace_context/i,
+  },
+  {
+    code: 'MODEL_NOT_ENTITLED',
+    pattern: /tier_model_not_entitled|model_not_entitled|model\s+(?:is\s+)?not\s+entitled/i,
+  },
+  {
+    code: 'BILLING_SERVICE_UNAUTHENTICATED',
+    pattern: /billing_service_unauthenticated|\bunauthenticated\b/i,
+  },
+
   // Feishu-specific errors (must precede generic credential/http status checks)
   {
     code: 'FEISHU_BOT_NOT_ENABLED',
@@ -255,6 +289,15 @@ function classifyByHttpStatus(
   if (httpStatus === 429) return 'RATE_LIMITED';
   if (httpStatus === 408 || httpStatus === 504) return 'TURN_TIMEOUT';
   if (httpStatus === 401) {
+    if (rawMessage && /sign\s+in\s+again|amr_session_required|cloud\s+session/i.test(rawMessage)) {
+      return 'AMR_SESSION_REQUIRED';
+    }
+    if (rawMessage && /invalid_internal_token|missing_workspace_context|cloud_model_auth_failed/i.test(rawMessage)) {
+      return 'CLOUD_MODEL_AUTH_FAILED';
+    }
+    if (rawMessage && /unauthenticated|billing/i.test(rawMessage)) {
+      return 'BILLING_SERVICE_UNAUTHENTICATED';
+    }
     if (platform === 'feishu') return 'FEISHU_INVALID_CREDENTIALS';
     if (platform === 'discord') return 'DISCORD_INVALID_TOKEN';
     if (platform === 'slack') return 'SLACK_BOT_TOKEN_INVALID';
@@ -282,8 +325,9 @@ export function classifyChannelError(input: ClassifyChannelErrorInput): Classifi
   };
 
   // 1. Explicit canonical code or known alias
+  // Guard: HTTP 401 with generic QUOTA_EXCEEDED must never present as BILLING_DAILY_LIMIT_EXCEEDED.
   const explicit = extractExplicitCode(input);
-  if (explicit) {
+  if (explicit && !(httpStatus === 401 && explicit === 'BILLING_DAILY_LIMIT_EXCEEDED')) {
     return { code: explicit, confidence: 'explicit', ...base };
   }
 

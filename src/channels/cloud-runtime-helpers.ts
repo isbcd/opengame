@@ -1,7 +1,9 @@
+import type { ProductId } from '../../shared/product-identity.ts';
 import type { AmrIdentityClient } from '../auth/amr-identity.ts';
+import type { AmrPilotSession } from '../auth/amr-pilot-auth.ts';
 import { resolveCloudPilotWriteAccess } from '../auth/cloud-pilot-session.ts';
 import type { AuthStore } from '../auth/store.ts';
-import type { AuthContext } from '../contracts/auth.ts';
+import type { AmrWorkspaceRole, AuthContext, EffectiveWriteAccess } from '../contracts/auth.ts';
 import { createAmrGatedBrainPort, type BillingPreflightBlockedEvent } from '../personal-agent/amr-billing.ts';
 import { createHttpLlmBrainPort, resolveEnvLlmConfig } from '../personal-agent/llm-client.ts';
 import type { PersonalAgentBrainPort } from '../personal-agent/types.ts';
@@ -10,18 +12,124 @@ import type { ChannelOwner, InboundChannelEvent } from './types.ts';
 
 const PA_MODEL_ENV = ['OPEN', 'MOTION_PERSONAL_AGENT_MODEL'].join('');
 
+export const CHANNEL_PILOT_SESSION_PREFIX = 'channel:';
+
+export type ResolvedOwnerAmrIdentity = {
+  appUserId: string;
+  externalWorkspaceId: string;
+  amrWorkspaceMemberId: string;
+  amrWorkspaceRole: AmrWorkspaceRole;
+  amrWorkspaceLifecycleState: string;
+  effectiveWriteAccess: EffectiveWriteAccess;
+};
+
+export type OwnerAmrIdentityResolver = (
+  owner: ChannelOwner,
+) => Promise<ResolvedOwnerAmrIdentity | null>;
+
+export type CreateOwnerAmrIdentityResolverOptions = {
+  authStore: Pick<AuthStore, 'findMembership'>;
+  amrIdentity?: Pick<AmrIdentityClient, 'lookupIdentity'>;
+  authMode?: AuthContext['authMode'];
+};
+
+/**
+ * Resolves a channel owner's canonical AMR identity tuple (`appUserId`, `externalWorkspaceId`,
+ * `amrWorkspaceMemberId`, role, lifecycle state, and `effectiveWriteAccess`) using local
+ * workspace membership and live `AmrIdentityClient.lookupIdentity`.
+ *
+ * Returns `null` when membership is missing, inactive, revoked, or lacks an AMR workspace mapping.
+ * Transport/5xx lookup failures propagate so callers fail closed with 503.
+ */
+export function createOwnerAmrIdentityResolver(
+  options: CreateOwnerAmrIdentityResolverOptions,
+): OwnerAmrIdentityResolver {
+  const { authStore, amrIdentity, authMode } = options;
+  return async (owner) => {
+    if (!amrIdentity) return null;
+    if (authMode && authMode !== 'oidc') return null;
+
+    const membership = await authStore.findMembership(owner.workspaceId, owner.ownerId);
+    if (!membership || !membership.user.oidcSub) return null;
+
+    const lookup = await amrIdentity.lookupIdentity(membership.user.oidcSub, {
+      externalWorkspaceId: membership.workspace.externalWorkspaceId ?? undefined,
+    });
+    if (lookup.kind !== 'ok' || !lookup.data.active || !lookup.data.workspace) {
+      return null;
+    }
+
+    const ws = lookup.data.workspace;
+    if (!lookup.data.appUserId || !ws.workspaceId || !ws.workspaceMemberId) {
+      return null;
+    }
+
+    return {
+      appUserId: lookup.data.appUserId,
+      externalWorkspaceId: ws.workspaceId,
+      amrWorkspaceMemberId: ws.workspaceMemberId,
+      amrWorkspaceRole: ws.role,
+      amrWorkspaceLifecycleState: ws.lifecycleState,
+      effectiveWriteAccess: ws.effectiveWriteAccess,
+    };
+  };
+}
+
+export function channelPilotSessionKey(owner: ChannelOwner): string {
+  return `${CHANNEL_PILOT_SESSION_PREFIX}${owner.workspaceId}:${owner.ownerId}`;
+}
+
+export function parseChannelPilotSessionKey(sessionKey: string): ChannelOwner | null {
+  if (!sessionKey.startsWith(CHANNEL_PILOT_SESSION_PREFIX)) return null;
+  const rest = sessionKey.slice(CHANNEL_PILOT_SESSION_PREFIX.length);
+  const sep = rest.indexOf(':');
+  if (sep <= 0 || sep >= rest.length - 1) return null;
+  const workspaceId = rest.slice(0, sep);
+  const ownerId = rest.slice(sep + 1);
+  if (!workspaceId || !ownerId || ownerId.includes(':')) return null;
+  return { workspaceId, ownerId };
+}
+
+/**
+ * Builds an owner-scoped `AmrPilotSession` for channel-triggered Super-Agent runs.
+ * Fails closed (`null`) when the owner's AMR membership is missing, inactive, or not writable.
+ * Lookup transport/5xx errors propagate so Pilot authorization returns 503 `PILOT_AUTH_UNAVAILABLE`.
+ */
+export function createOwnerPilotSession(
+  owner: ChannelOwner,
+  resolveOwnerIdentity: OwnerAmrIdentityResolver,
+): AmrPilotSession {
+  return {
+    key: channelPilotSessionKey(owner),
+    async readIdentity() {
+      const identity = await resolveOwnerIdentity(owner);
+      if (!identity || identity.effectiveWriteAccess !== 'writable') {
+        return null;
+      }
+      return {
+        actor: identity.appUserId,
+        workspace: identity.externalWorkspaceId,
+      };
+    },
+  };
+}
+
 export type CreateCloudAmrBrainPortOptions = {
   amrApiInternalUrl?: string;
+  linkUrl?: string;
+  pilotUrls?: string;
   internalToken?: string;
   model?: string;
+  clientSource?: ProductId;
+  resolveOwnerIdentity?: OwnerAmrIdentityResolver;
   fetchImpl?: typeof fetch;
   onPreflightBlocked?: (event: BillingPreflightBlockedEvent) => void;
 };
 
 /**
  * Shared cloud-mode Odi Brain factory used by both API wiring and `worker-channels`.
- * Delegates base URL normalization strictly to `resolveEnvLlmConfig` so both entrypoints
- * hit the canonical `${AMR_API_INTERNAL_URL}/v1/chat/completions` gateway contract.
+ * Routes billing preflight to `AMR_API_INTERNAL_URL` and LLM completions to
+ * `OPENDESIGN_LINK_URL` (falling back to `AMR_API_INTERNAL_URL` for local/fake-AMR tests).
  */
 export function createCloudAmrBrainPort(
   options: CreateCloudAmrBrainPortOptions,
@@ -33,6 +141,8 @@ export function createCloudAmrBrainPort(
   const resolvedConfig = resolveEnvLlmConfig({
     APP_DEPLOYMENT_MODE: 'cloud',
     AMR_API_INTERNAL_URL: amrBaseUrl,
+    ...(options.linkUrl?.trim() ? { OPENDESIGN_LINK_URL: options.linkUrl.trim() } : {}),
+    ...(options.pilotUrls?.trim() ? { PILOT_URLS: options.pilotUrls.trim() } : {}),
     OPENDESIGN_INTERNAL_API_TOKEN: internalToken,
     ...(options.model?.trim() ? { [PA_MODEL_ENV]: options.model.trim() } : {}),
   });
@@ -40,10 +150,15 @@ export function createCloudAmrBrainPort(
 
   const fetchImpl = options.fetchImpl ?? fetch;
   return createAmrGatedBrainPort({
-    inner: createHttpLlmBrainPort(() => resolvedConfig, fetchImpl, { cloudMode: true }),
+    inner: createHttpLlmBrainPort(() => resolvedConfig, fetchImpl, {
+      cloudMode: true,
+      ...(options.resolveOwnerIdentity ? { resolveOwnerIdentity: options.resolveOwnerIdentity } : {}),
+      ...(options.clientSource ? { clientSource: options.clientSource } : {}),
+    }),
     amrBaseUrl,
     internalToken,
     fetchImpl,
+    ...(options.resolveOwnerIdentity ? { resolveOwnerIdentity: options.resolveOwnerIdentity } : {}),
     onPreflightBlocked: options.onPreflightBlocked,
   });
 }

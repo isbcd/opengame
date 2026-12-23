@@ -1,6 +1,7 @@
 import type { Hono, MiddlewareHandler } from 'hono';
 import type { Redis } from 'ioredis';
 import type { AmrIdentityClient } from '../auth/amr-identity.ts';
+import type { AmrPilotSession } from '../auth/amr-pilot-auth.ts';
 import type { AuthEnv } from '../auth/middleware.ts';
 import type { AuthStore } from '../auth/store.ts';
 import {
@@ -11,6 +12,8 @@ import {
 } from '../channels/cloud-adapters.ts';
 import {
   createCloudAmrBrainPort,
+  createOwnerAmrIdentityResolver,
+  createOwnerPilotSession,
   createPgChannelActorAuthorizer,
 } from '../channels/cloud-runtime-helpers.ts';
 import { createTurnJobConsumerHandler } from '../channels/cloud-turn-job-bridge.ts';
@@ -58,6 +61,7 @@ export interface ChannelsOdiApiDeps {
   readonly channelFetch?: typeof fetch;
   readonly personalAgentStore?: PersonalAgentStorePort;
   readonly personalAgentBrain?: PersonalAgentBrainPort;
+  readonly resolveChannelSession?: (owner: { workspaceId: string; ownerId: string }, channelId: string) => AmrPilotSession | undefined;
 }
 
 export interface ChannelsOdiApiServices {
@@ -80,6 +84,8 @@ export type CreateChannelsAndOdiWiringInput = {
   config: ChannelCipherConfig & {
     AUTH_MODE: AuthContext['authMode'];
     AMR_API_INTERNAL_URL?: string;
+    OPENDESIGN_LINK_URL?: string;
+    PILOT_URLS?: string;
     PREVIEW_PUBLIC_ORIGIN?: string | null;
   };
   internalServiceToken?: string;
@@ -137,10 +143,22 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
       : createInMemoryCloudTurnJobPort()
   );
 
+  const ownerIdentityResolver = input.amrIdentity
+    ? createOwnerAmrIdentityResolver({
+        authStore: input.authStore,
+        authMode: config.AUTH_MODE,
+        amrIdentity: input.amrIdentity,
+      })
+    : undefined;
+
   const cloudChannelAdapters = createCloudChannelAdapters({
     cloudBridgeEnabled: input.cloudBridgeEnabled,
     loadBridge: input.loadBridge,
-    resolveChannelSession: () => undefined,
+    resolveChannelSession: deps.resolveChannelSession ?? (
+      ownerIdentityResolver
+        ? (owner) => createOwnerPilotSession(owner, ownerIdentityResolver)
+        : () => undefined
+    ),
     resolveTrackingActor: async () => undefined,
     authStore: input.authStore,
     authMode: config.AUTH_MODE,
@@ -162,7 +180,10 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
   const personalAgentStore = deps.personalAgentStore ?? createPgPersonalAgentStore(db);
   const personalAgentBrain: PersonalAgentBrainPort | undefined = deps.personalAgentBrain ?? createCloudAmrBrainPort({
     amrApiInternalUrl: config.AMR_API_INTERNAL_URL,
+    linkUrl: config.OPENDESIGN_LINK_URL,
+    pilotUrls: config.PILOT_URLS,
     internalToken: input.internalServiceToken,
+    resolveOwnerIdentity: ownerIdentityResolver,
     fetchImpl: channelFetch,
     onPreflightBlocked: (ev) => {
       logger.warn('Odi AMR billing preflight blocked', {
@@ -171,6 +192,7 @@ export function createChannelsAndOdiWiring(input: CreateChannelsAndOdiWiringInpu
         requestId: ev.requestId,
         status: ev.status,
         code: ev.code,
+        errorCode: ev.errorCode,
         reason: ev.reason,
       });
     },
