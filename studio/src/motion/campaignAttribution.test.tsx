@@ -100,6 +100,11 @@ it('keeps the incoming campaign and marketing attribution on the sidebar Upgrade
     for (const [key, value] of incoming) expect(query.get(key)).toBe(value);
     expect(query.has('access_token')).toBe(false);
   }
+  accountSummaryHook.account = { ...accountSummaryHook.account, billingUnavailable: true };
+  render(<PricingEntry trackingPage="explore" />);
+  const generic = params(container.querySelector<HTMLAnchorElement>('a')!.href);
+  expect(generic.has('od_campaign_id')).toBe(false);
+  expect(generic.get('utm_source')).toBe('qa_test');
 });
 
 it('reports one banner impression per page load and joins each claim click to its Pricing link', async () => {

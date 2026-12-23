@@ -140,6 +140,7 @@ export function buildCloudSubscriptionUrl(
     loginForGuest?: boolean;
     persistAuthContext?: boolean;
     billing?: 'plan' | 'recharge';
+    campaign?: boolean;
     recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
     billingCycle?: 'monthly' | 'yearly';
     placementId?: string;
@@ -167,6 +168,7 @@ export function buildCloudSubscriptionUrl(
     ...(attribution.templateId ? { template_id: attribution.templateId } : {}),
   });
   appendLandingAttribution(params);
+  if (options?.campaign === false) params.delete('od_campaign_id');
   appendV2CheckoutParams(params, {
     hookId: attribution.hookId,
     entryId: attribution.entryId,

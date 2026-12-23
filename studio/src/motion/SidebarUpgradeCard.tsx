@@ -130,11 +130,12 @@ export function SidebarUpgradeCard({
 
   const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const href = handoff
-    ? campaignPricingHref(locale, source, entryId, true, { ...binding, studioId: 'sidebar' })
+    ? campaignPricingHref(locale, source, entryId, true, { ...binding, campaign: isYearEndActive, studioId: 'sidebar' })
     : campaignPricingUrl(locale, source, entryId, {
         studioId: 'sidebar',
         modality: 'all',
         account,
+        campaign: isYearEndActive,
       });
 
   // Annual-first strategy:
@@ -301,11 +302,12 @@ export function SidebarUpgradeCard({
       ...templateTrackingIds(),
     });
     event.currentTarget.href = handoff
-      ? campaignPricingHref(locale, source, clickedEntryId, true, { ...binding, persistAuthContext: true, studioId: 'sidebar' })
+      ? campaignPricingHref(locale, source, clickedEntryId, true, { ...binding, campaign: isYearEndActive, persistAuthContext: true, studioId: 'sidebar' })
       : campaignPricingUrl(locale, source, clickedEntryId, {
           studioId: 'sidebar',
           modality: 'all',
           account,
+          campaign: isYearEndActive,
           ...(cloudWeb ? { persistAuthContext: true } : {}),
         });
     const report = (destination: UpgradeDestination) =>

@@ -136,6 +136,7 @@ it('withholds links on a 503 and only shows bound generic links on billing failu
     expect(params.get('expectedAppUserId')).toBe('one');
     expect(params.get('expectedExternalWorkspaceId')).toBe('first');
     expect(params.has('recommendedPlan')).toBe(false);
+    expect(params.has('od_campaign_id')).toBe(false);
   }
   await refresh();
   await resolve(summary('free'));
@@ -189,17 +190,21 @@ it('dismisses a pending gate without emitting an orphan click', async () => {
     (fields as { touchpoint_id?: string }).touchpoint_id === 'ye_11')).toEqual([]);
 });
 
-it('pairs each generic plan click with one neutral impression of the same entry', async () => {
-  await resolve(summary('cloud', 'one', 'first', true));
+it.each(['cloud', 'unknown'])('pairs generic %s clicks with neutral impressions and links', async plan => {
+  await resolve(summary(plan, 'one', 'first', plan === 'cloud'));
   await refresh();
-  await resolve(summary('cloud', 'one', 'first', true));
+  await resolve(summary(plan, 'one', 'first', plan === 'cloud'));
   expect(views()).toHaveLength(3);
   for (const link of links()) {
+    expect(new URL(link.href).searchParams.has('od_campaign_id')).toBe(false);
+    let clickedHref = '';
+    document.addEventListener('click', () => { clickedHref = link.href; }, { once: true });
     link.addEventListener('click', event => event.preventDefault(), { once: true });
     await act(async () => {
       link.click();
       await new Promise(resolve => setTimeout(resolve, 0));
     });
+    expect(new URL(clickedHref).searchParams.has('od_campaign_id')).toBe(false);
   }
   const clicks = vi.mocked(trackMotion).mock.calls.filter(([event]) => event === 'ui_click');
   expect(clicks).toHaveLength(3);
@@ -209,7 +214,7 @@ it('pairs each generic plan click with one neutral impression of the same entry'
     const matches = views().filter(([, view]) =>
       (view as { entry_id: string }).entry_id === entry_id);
     expect(matches).toHaveLength(1);
-    expect(matches[0][1]).toMatchObject({ touchpoint_id, plan_tier: 'unknown' });
+    expect(matches[0][1]).toMatchObject({ touchpoint_id, plan_tier: plan === 'cloud' ? 'unknown' : 'other' });
     expect(matches[0][1]).not.toHaveProperty('campaign_id');
     expect(matches[0][1]).not.toHaveProperty('offer_variant');
   }

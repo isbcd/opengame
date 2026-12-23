@@ -397,6 +397,8 @@ function publicCampaignPricingUrl(
     ...(templateId ? { template_id: templateId } : {}),
   });
   appendLandingAttribution(searchParams);
+  // An explicitly neutral entry must not inherit a stored landing campaign.
+  if ((campaignOverride ?? context?.campaign) === false && !context?.campaignId) searchParams.delete('od_campaign_id');
   appendV2CheckoutParams(searchParams, {
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
@@ -476,16 +478,9 @@ export function campaignPricingHref(
   source: CampaignEntrySource,
   entryId: string,
   useUpgradeHandoff: boolean,
-  signedInBinding?: PricingHandoffBinding & { persistAuthContext?: boolean; studioId?: string },
+  signedInBinding?: PricingHandoffBinding & Pick<CampaignPricingContext, 'persistAuthContext' | 'studioId' | 'campaign'>,
 ): string {
-  const directContext: CampaignPricingContext | undefined =
-    signedInBinding?.persistAuthContext || signedInBinding?.studioId
-      ? {
-          ...(signedInBinding.persistAuthContext ? { persistAuthContext: true } : {}),
-          ...(signedInBinding.studioId ? { studioId: signedInBinding.studioId } : {}),
-        }
-      : undefined;
-  const direct = publicCampaignPricingUrl(locale, source, entryId, directContext);
+  const direct = publicCampaignPricingUrl(locale, source, entryId, signedInBinding);
   return useUpgradeHandoff ? pricingHandoffUrl(locale, direct, signedInBinding) : direct;
 }
 

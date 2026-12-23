@@ -417,6 +417,7 @@ export function MonetizationGateModal() {
           target: 'r', entryId: resolvedEntryId, touchpoint: hookId, studioId: gate.studioId, modality: gate.modality,
         })
     : campaignPricingUrl(locale, source, resolvedEntryId, {
+        campaign,
         hookId,
         studioId: gate.studioId ?? 'unknown',
         modality: gate.modality ?? 'all',
@@ -432,7 +433,7 @@ export function MonetizationGateModal() {
         modality: gate.modality ?? 'all',
       }),
       account,
-      { requireAuth: true, persistAuthContext: false, ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}), ...(ready && gate.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
+      { requireAuth: true, campaign, persistAuthContext: false, ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}), ...(ready && gate.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
     )
     : pricingHref;
   const isUltraMediaQuota = isUltra && isMediaQuota;
@@ -520,7 +521,7 @@ export function MonetizationGateModal() {
           ...(activeTpl?.templateId ? { templateId: activeTpl.templateId } : {}),
         }),
         account,
-        { requireAuth: true, ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}), ...(ready && gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
+        { requireAuth: true, campaign, ...(resolvedRecommendedPlan ? { recommendedPlan: resolvedRecommendedPlan } : {}), ...(ready && gate?.billingCycle ? { billingCycle: gate.billingCycle } : {}) },
       );
       reportEntitlementModalClick(pageName, 'open_pricing', hookId, {
         ...(gate?.studioId ? { studio_id: gate.studioId } : {}),
@@ -536,6 +537,7 @@ export function MonetizationGateModal() {
       return;
     }
     event.currentTarget.href = campaignPricingUrl(locale, source, activeEntryId, {
+      campaign,
       ...activeTpl,
       hookId,
       studioId: gate?.studioId,
