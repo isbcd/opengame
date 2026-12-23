@@ -200,7 +200,11 @@ test('OPEND-8324: outputs recovery skips when design project is already mounted,
   assert.equal(isDesignOutputsRecoveryEligible({ ...tvTurn, presentedArtifactIds: new Set([tvCanvas.id]) }), false);
   assert.equal(isDesignOutputsRecoveryEligible({
     ...tvTurn,
-    chat: { ...tvTurn.chat, intent: 'chat' },
+    chat: {
+      ...tvTurn.chat,
+      intent: 'chat',
+      artifacts: [{ ...tvCanvas, url: '/opentv-app/projects/tv-1/canvas/c-1?cloud=1&embed=studio' }],
+    },
     turnArtifactIds: new Set([tvCanvas.id]),
   }), false);
   // A prior TV canvas or an ordinary web preview still permits recovery in a Design conversation.
