@@ -30,9 +30,12 @@ export function resolveFallbackCloudModel({
 }
 
 export function resolveSwitchFallbackMode(
-  lastTurn?: { assistantItems: readonly unknown[]; workItems: readonly unknown[]; artifacts: readonly unknown[] },
+  lastTurn?: { assistantItems: readonly SuperAgentMessage[]; workItems: readonly unknown[]; artifacts: readonly unknown[] },
 ): SwitchModelRetryMode {
-  return lastTurn && (lastTurn.assistantItems.length > 0 || lastTurn.workItems.length > 0 || lastTurn.artifacts.length > 0)
+  const hasVisibleAssistant = Boolean(lastTurn?.assistantItems.some(
+    item => Boolean(item.text.trim() || item.choiceCard || item.artifactIds?.length),
+  ));
+  return lastTurn && (hasVisibleAssistant || lastTurn.workItems.length > 0 || lastTurn.artifacts.length > 0)
     ? 'continue'
     : 'retry';
 }
