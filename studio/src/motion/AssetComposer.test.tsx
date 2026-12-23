@@ -4,6 +4,7 @@ import { act, useState, type ComponentProps } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { trackMotion } from './tracking';
+import { captureGuestComposerEvents } from './guestComposerTrackingTestUtils';
 import { loadReportingTransport } from './reporting';
 import { validProperties, uuid } from '../../../tracking/core';
 import { studioEvents } from '../../../tracking/events';
@@ -3564,6 +3565,7 @@ it('signs in a known cloud guest directly before account resolves, preserves pre
   setCloudAuthHint('guest');
   gatewayRequest.mockImplementation(() => new Promise(() => {}));
   try {
+    const events = captureGuestComposerEvents();
     const knownGuestStudio = {
       catalog: {
         catalog: { models: [flare], mode: 'opendesign' as const, status: { routes: {}, providers: [{ ...unifiedCloudProvider, available: false }], agents: [], capabilities: [] } },
@@ -3590,6 +3592,14 @@ it('signs in a known cloud guest directly before account resolves, preserves pre
     const loginUrl = new URL(String(assign.mock.calls[0]![0]), location.origin);
     expect(loginUrl.pathname).toBe('/auth/login');
     expect(loginUrl.searchParams.get('hook_id')).toBe('onboarding_signin');
+    expect(loginUrl.searchParams.get('entry_id')).toMatch(uuid);
+    expect(await events()).toMatchObject([{
+      event_name: 'element_clicked', studio: 'design', work_type: 'design',
+      properties: {
+        page: 'studio', area: 'composer', element: 'sign_in',
+        hook_id: 'onboarding_signin', entry_id: loginUrl.searchParams.get('entry_id'),
+      },
+    }]);
     expect(loginUrl.searchParams.get('studio')).toBe('design');
     expect(loginUrl.searchParams.get('work_type')).toBe('design');
     expect(modal).not.toHaveBeenCalled();
