@@ -1,10 +1,15 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { createServer, request as httpRequest, type IncomingMessage } from 'node:http';
 import { test, type TestContext } from 'node:test';
 import { createApp } from '../src/app.js';
+import { DesignAccessError } from '../src/auth/design-authorize.js';
+import { createProjectAccess } from '../src/auth/project-access.js';
+import { bindDesignTool } from '../src/auth/tools.js';
 import type { DesignAuthContext } from '../src/contracts/auth.js';
 import { CloudError } from '../src/contracts/errors.js';
+import { ExternalMcpError } from '../src/contracts/external-mcp.js';
 import type { Queryable, QueryResultRow, TransactionalDb } from '../src/db/types.js';
 import { handleProjectExport } from '../src/export/http.js';
 import { createSuperAgentInternalHandler } from '../src/internal/superagent-http.js';
@@ -19,7 +24,9 @@ import {
 import { handlePublicShareApiRequest, handlePublicShareRequest, managePublication } from '../src/share/http.js';
 import { createShareAuthService } from '../src/share-auth/service.js';
 import { ShelfError } from '../src/shelf/client.js';
+import { commitSnapshot } from '../src/write/agent-snapshot.js';
 import { handleWriteRequest } from '../src/write/http.js';
+import { closeMcpIncident, type FrozenRestore } from '../src/write/mcp-reconciliation.js';
 import { createMcpRequests } from '../src/write/mcp-requests.js';
 import { createSqlitePgDb } from './helpers/design-db.js';
 import { createMockAuthorizeDesign } from './helpers/fake-auth.js';
@@ -428,6 +435,357 @@ test('OPEND-8246: confirmed draft loss fires on MCP reconciliation/lost_authorit
     }),
     1,
   );
+});
+
+test('OPEND-8246: confirmed draft loss is recorded post-COMMIT and does not double-count on COMMIT failure', async t => {
+  // 1. Direct requests.fail COMMIT failure must not increment before COMMIT (tx rolls back).
+  {
+    const { db: baseDb, projectId } = await seedProject(t, 'proj-mcp-fail-commit-err');
+    const obs = createCloudObservability({ NODE_ENV: 'test' }, { accessLogs: false });
+    let failNextCommit = false;
+    const controlledDb: TransactionalDb = {
+      query: baseDb.query.bind(baseDb),
+      withTransaction(fn) {
+        return baseDb.withTransaction(async tx => {
+          const result = await fn(tx);
+          if (failNextCommit) {
+            failNextCommit = false;
+            throw Object.assign(new Error('serialization_failure'), { code: '40001' });
+          }
+          return result;
+        });
+      },
+    };
+    const requests = createMcpRequests(controlledDb, obs.metrics);
+    const binding = {
+      source: 'mcp' as const,
+      credentialKind: 'mcp' as const,
+      tool: 'design_write_entry' as const,
+      action: 'project.write' as const,
+      credentialId: 'cred-commit-fail',
+      credentialRevision: '1',
+      authUserId: 'auth-1',
+      appUserId: OWNER.appUserId,
+      workspaceId: OWNER.workspaceId,
+      workspaceMemberId: OWNER.workspaceMemberId,
+      projectId,
+    };
+
+    const claim = await requests.claim(binding, {
+      requestId: '22222222-2222-4222-8222-222222222222',
+      expectedRevision: '1',
+      path: 'index.html',
+      content: '<h1>orphan-commit-fail</h1>',
+    });
+    assert.equal(claim.state, 'acquired');
+
+    failNextCommit = true;
+    await assert.rejects(
+      () => requests.fail(claim.lease, { code: 'FORBIDDEN', outcome: 'committed', shelfRevision: '2' }),
+      /serialization_failure/,
+    );
+    const afterRollback = await baseDb.query<{ state: string }>(
+      'SELECT state FROM design_mcp_requests WHERE project_id = $1 AND request_id = $2',
+      [projectId, '22222222-2222-4222-8222-222222222222'],
+    );
+    assert.equal(afterRollback.rows[0]?.state, 'acquired');
+    assert.equal(
+      await metricValue(obs, 'opendesign_cloud_api_draft_loss_confirmed_total', {
+        reason: 'lost_authority',
+        stability_module: 'work_load',
+      }),
+      0,
+    );
+    assert.equal(
+      await metricValue(obs, 'opendesign_cloud_api_draft_loss_confirmed_total', {
+        reason: 'reconciliation_required',
+        stability_module: 'work_load',
+      }),
+      0,
+    );
+
+    // Retry succeeds and commits -> increments once.
+    await requests.fail(claim.lease, { code: 'FORBIDDEN', outcome: 'committed', shelfRevision: '2' });
+    assert.equal(
+      await metricValue(obs, 'opendesign_cloud_api_draft_loss_confirmed_total', {
+        reason: 'lost_authority',
+        stability_module: 'work_load',
+      }),
+      1,
+    );
+  }
+
+  // 2. commitSnapshot catching a requests.fail COMMIT failure must record reconciliation_required once (not twice).
+  {
+    const { db: baseDb, shelf, projectId } = await seedProject(t, 'proj-mcp-snapshot-commit-err');
+    const obs = createCloudObservability({ NODE_ENV: 'test' }, { accessLogs: false });
+    let failRequestsCommit = false;
+    const requestsDb: TransactionalDb = {
+      query: baseDb.query.bind(baseDb),
+      withTransaction(fn) {
+        return baseDb.withTransaction(async tx => {
+          const result = await fn(tx);
+          if (failRequestsCommit) {
+            failRequestsCommit = false;
+            throw Object.assign(new Error('serialization_failure'), { code: '40001' });
+          }
+          return result;
+        });
+      },
+    };
+    const requests = createMcpRequests(requestsDb, obs.metrics);
+    const binding = {
+      source: 'mcp' as const,
+      credentialKind: 'mcp' as const,
+      tool: 'design_write_entry' as const,
+      action: 'project.write' as const,
+      credentialId: 'cred-snap-fail',
+      credentialRevision: '1',
+      authUserId: 'auth-1',
+      appUserId: OWNER.appUserId,
+      workspaceId: OWNER.workspaceId,
+      workspaceMemberId: OWNER.workspaceMemberId,
+      projectId,
+    };
+
+    await assert.rejects(
+      () => commitSnapshot(
+        {
+          db: baseDb,
+          shelf: {
+            listFiles: shelf.listFiles.bind(shelf),
+            async commitEntry({ projectId: physical, requestId, baseRevision, path, content, beforePost }) {
+              await beforePost();
+              return shelf.commit({
+                projectId: physical,
+                requestId,
+                baseRevision,
+                puts: [{ path, data: Buffer.from(content, 'utf8') }],
+              });
+            },
+          },
+          bindTool: (actor, resolveCredential) => bindDesignTool({
+            resolveCredential,
+            resources: createProjectAccess(baseDb),
+            transactionResources: tx => createProjectAccess(tx),
+            authority: {
+              async membership() {
+                return {
+                  workspaceId: OWNER.workspaceId,
+                  workspaceType: OWNER.workspaceType,
+                  role: OWNER.role,
+                  appUserId: OWNER.appUserId,
+                  workspaceMemberId: OWNER.workspaceMemberId,
+                  membershipVersion: null,
+                  effectiveWriteAccess: 'writable',
+                };
+              },
+              async preflight() {
+                assert.fail('unexpected billing preflight');
+              },
+            },
+          }, actor),
+          credentials: {
+            async resolveCredential() {
+              return {
+                ...binding,
+                allows: req => 'projectId' in req && req.projectId === binding.projectId,
+                allowsTool: (source, name) => source === 'mcp' && name === binding.tool,
+              };
+            },
+            async lockForPublication() {
+              // Trigger lost-authority failure after Shelf commit, and force requests.fail COMMIT to fail.
+              failRequestsCommit = true;
+              throw new DesignAccessError('FORBIDDEN', 'Credential revoked');
+            },
+          },
+          requests,
+          metrics: obs.metrics,
+          async recordSuccess() {
+            assert.fail('unexpected recordSuccess');
+          },
+        },
+        binding,
+        {
+          requestId: '33333333-3333-4333-8333-333333333333',
+          expectedRevision: '1',
+          path: 'index.html',
+          content: '<h1>double-count-guard</h1>',
+        },
+      ),
+      error => error instanceof ExternalMcpError && error.failure.error.code === 'RECONCILIATION_REQUIRED',
+    );
+
+    assert.equal(
+      await metricValue(obs, 'opendesign_cloud_api_draft_loss_confirmed_total', {
+        reason: 'lost_authority',
+        stability_module: 'work_load',
+      }),
+      0,
+    );
+    assert.equal(
+      await metricValue(obs, 'opendesign_cloud_api_draft_loss_confirmed_total', {
+        reason: 'reconciliation_required',
+        stability_module: 'work_load',
+      }),
+      1,
+    );
+  }
+
+  // 3. closeMcpIncident COMMIT failure must not increment quarantined; succeeding commits once and retry stays idempotent.
+  {
+    const obs = createCloudObservability({ NODE_ENV: 'test' }, { accessLogs: false });
+    const shelf = createMemoryShelf();
+    const projectId = 'proj-mcp-close-commit-err';
+    const requestId = '44444444-4444-4444-8444-444444444444';
+    const requestKey = `mcp-v1-${createHash('sha256').update(JSON.stringify(['v1', projectId, requestId])).digest('hex')}`;
+    const entryContent = '<h1>orphan</h1>';
+    const entrySha256 = createHash('sha256').update(entryContent).digest('hex');
+
+    const created = await shelf.createProject({
+      title: 'Close Metrics Test',
+      requestId: 'init-close-metrics',
+      scopePath: 'team',
+      files: [{ path: 'index.html', data: '<!doctype html><h1>Base</h1>' }],
+    });
+    const baseManifest = (await shelf.listFiles({ projectId: created.projectId, revision: '1', recursive: true })).files;
+    // Revision 2: orphan MCP write; Revision 3: maintenance restore back to baseline.
+    await shelf.commit({
+      projectId: created.projectId,
+      requestId: requestKey,
+      baseRevision: '1',
+      puts: [{ path: 'index.html', data: Buffer.from(entryContent, 'utf8') }],
+    });
+    await shelf.commit({
+      projectId: created.projectId,
+      requestId: 'mcp-v1-restore-op-1',
+      baseRevision: '2',
+      puts: [{ path: 'index.html', data: Buffer.from('<!doctype html><h1>Base</h1>', 'utf8') }],
+    });
+
+    let persistedState: 'committed' | 'quarantined' = 'committed';
+    let failNextCommit = true;
+    const closeDb: TransactionalDb = {
+      async query<R extends QueryResultRow>() {
+        return { rows: [] as R[], rowCount: 0 };
+      },
+      async withTransaction(fn) {
+        let stagedState = persistedState;
+        const tx: Queryable = {
+          async query<R extends QueryResultRow>(sql: string) {
+            if (sql.startsWith('SET LOCAL lock_timeout')) return { rows: [] as R[], rowCount: null };
+            if (sql.includes('FROM design_projects')) {
+              return {
+                rows: [{
+                  project_id: projectId,
+                  workspace_id: OWNER.workspaceId,
+                  owner_app_user_id: OWNER.appUserId,
+                  owner_member_id: OWNER.workspaceMemberId,
+                  shelf_project_id: created.projectId,
+                  entry_path: 'index.html',
+                  head_revision: '3',
+                  current_version_id: 'ver-3',
+                  deleted_at: null,
+                  project_mode: 'editable',
+                }] as unknown as R[],
+                rowCount: 1,
+              };
+            }
+            if (sql.includes('SELECT * FROM design_mcp_requests')) {
+              return {
+                rows: [{
+                  project_id: projectId,
+                  request_key: requestKey,
+                  request_id: requestId,
+                  workspace_id: OWNER.workspaceId,
+                  app_user_id: OWNER.appUserId,
+                  workspace_member_id: OWNER.workspaceMemberId,
+                  shelf_project_id: created.projectId,
+                  entry_path: 'index.html',
+                  entry_sha256: entrySha256,
+                  expected_revision: '1',
+                  base_version_id: 'ver-1',
+                  design_version_id: 'ver-1',
+                  design_revision: '1',
+                  shelf_revision: '2',
+                  failure_code: 'FORBIDDEN',
+                  generation: '1',
+                  state: stagedState,
+                }] as unknown as R[],
+                rowCount: 1,
+              };
+            }
+            if (sql.includes('SELECT b.files_manifest')) {
+              return {
+                rows: [{ files_manifest: baseManifest }] as unknown as R[],
+                rowCount: 1,
+              };
+            }
+            if (sql.includes("UPDATE design_mcp_requests SET state='quarantined'")) {
+              if (stagedState !== 'committed') return { rows: [] as R[], rowCount: 0 };
+              stagedState = 'quarantined';
+              return { rows: [] as R[], rowCount: 1 };
+            }
+            throw new Error(`Unexpected SQL in closeMcpIncident test: ${sql}`);
+          },
+        };
+        const outcome = await fn(tx);
+        if (failNextCommit) {
+          failNextCommit = false;
+          throw Object.assign(new Error('serialization_failure'), { code: '40001' });
+        }
+        persistedState = stagedState;
+        return outcome;
+      },
+    };
+
+    const proof: FrozenRestore = {
+      operationId: 'mcp-v1-restore-op-1',
+      shelfProjectId: created.projectId,
+      requestKey,
+      generation: '1',
+      baseRevision: '1',
+      orphanRevision: '2',
+      restoredRevision: '3',
+      entrySha256,
+      frozen: true,
+      orphanIsolated: true,
+      replayDisabled: true,
+    };
+    const incident = { projectId, requestId, generation: '1' };
+
+    await assert.rejects(
+      () => closeMcpIncident(closeDb, shelf, incident, async () => proof, obs.metrics),
+      /serialization_failure/,
+    );
+    assert.equal(persistedState, 'committed');
+    assert.equal(
+      await metricValue(obs, 'opendesign_cloud_api_draft_loss_confirmed_total', {
+        reason: 'quarantined',
+        stability_module: 'work_load',
+      }),
+      0,
+    );
+
+    assert.equal(await closeMcpIncident(closeDb, shelf, incident, async () => proof, obs.metrics), 'closed');
+    assert.equal(
+      await metricValue(obs, 'opendesign_cloud_api_draft_loss_confirmed_total', {
+        reason: 'quarantined',
+        stability_module: 'work_load',
+      }),
+      1,
+    );
+
+    // Retry after closure returns already_closed without re-incrementing.
+    assert.equal(await closeMcpIncident(closeDb, shelf, incident, async () => proof, obs.metrics), 'already_closed');
+    assert.equal(
+      await metricValue(obs, 'opendesign_cloud_api_draft_loss_confirmed_total', {
+        reason: 'quarantined',
+        stability_module: 'work_load',
+      }),
+      1,
+    );
+  }
 });
 
 test('OPEND-8246: design export records HTML/ZIP success, mid-stream ZIP stream_error, and client_aborted', async t => {

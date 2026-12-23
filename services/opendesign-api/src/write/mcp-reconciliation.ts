@@ -60,7 +60,7 @@ function matchesBaseline(base: ManifestFileEntry[], actual: ManifestFileEntry[])
  */
 export async function closeMcpIncident(db: TransactionalDb, shelf: Shelf,
   { projectId, requestId, generation }: Incident, lookup: Lookup, metrics?: DesignBackendMetrics) {
-  return lockedProject(db, projectId, async (tx, project) => {
+  const outcome = await lockedProject<'already_closed' | 'closed'>(db, projectId, async (tx, project) => {
     const { rows: [row] } = await tx.query<RequestRow>(`SELECT * FROM design_mcp_requests
       WHERE project_id=$1 AND request_id=$2 FOR UPDATE`, [projectId, requestId]);
     if (!project || !row || row.generation !== generation) reconcile();
@@ -106,7 +106,10 @@ export async function closeMcpIncident(db: TransactionalDb, shelf: Shelf,
       WHERE project_id=$1 AND request_key=$2 AND generation=$3 AND state='committed'`,
     [projectId, row.request_key, generation, proof.operationId, project.current_version_id]);
     if (saved.rowCount !== 1) reconcile();
-    metrics?.recordDraftLossConfirmed('quarantined');
     return 'closed';
   });
+  if (outcome === 'closed') {
+    metrics?.recordDraftLossConfirmed('quarantined');
+  }
+  return outcome;
 }

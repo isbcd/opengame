@@ -241,10 +241,13 @@ export function createMcpRequests(db: TransactionalDb, metrics?: DesignBackendMe
         throw new CloudError('INVALID_ARGUMENT', 'Invalid Shelf revision');
       }
       const { projectId } = lease.binding;
-      await lockedProject(db, projectId, async (tx, project) => {
+      const reconciled = await lockedProject<{
+        reason: 'lost_authority' | 'reconciliation_required';
+        state: 'committed' | 'unknown';
+      } | null>(db, projectId, async (tx, project) => {
         const row = await request(tx, projectId, lease.key);
         if (!project || !row || !executing(row) || !matches(row, lease) || row.generation !== lease.generation ||
-            row.expires_at.getTime() !== lease.expiresAt.getTime()) return;
+            row.expires_at.getTime() !== lease.expiresAt.getTime()) return null;
         // A recovery that failed before POST says nothing about the original attempt.
         const release = outcome === 'not_applied' && row.state === 'acquired' &&
           project.head_revision === row.expected_revision && project.current_version_id === row.base_version_id &&
@@ -259,15 +262,19 @@ export function createMcpRequests(db: TransactionalDb, metrics?: DesignBackendMe
           WHERE project_id=$1 AND request_key=$2 AND generation=$3 AND state IN ('acquired','recovering')
           AND ($4 <> 'not_applied' OR expires_at > clock_timestamp())`,
         [projectId, lease.key, lease.generation, state, code, project.head_revision, project.current_version_id, shelf]);
-        if (saved.rowCount === 1 && !release) {
+        if (saved.rowCount === 1 && state !== 'not_applied') {
           const reason = state === 'committed' && lostAuthority({ ...row, failure_code: code })
             ? 'lost_authority'
             : 'reconciliation_required';
-          metrics?.recordDraftLossConfirmed(reason);
-          console.warn('External MCP write requires reconciliation', { projectId, requestId: lease.requestId,
-            generation: lease.generation, outcome: state, code });
+          return { reason, state };
         }
+        return null;
       });
+      if (reconciled) {
+        metrics?.recordDraftLossConfirmed(reconciled.reason);
+        console.warn('External MCP write requires reconciliation', { projectId, requestId: lease.requestId,
+          generation: lease.generation, outcome: reconciled.state, code });
+      }
     },
   };
 }
