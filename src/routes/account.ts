@@ -151,9 +151,8 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
         workspaceOverride(c.req.raw) !== null ||
         !c.req.header('content-type')?.startsWith('application/json')) return c.json({ ok: false }, 403);
     try {
-      const session = await deps.authStore.findActiveSessionByTokenHash(tokenHash);
-      if (!session || session.id !== auth.sessionId || session.workspaceId !== auth.workspaceId) return c.json({ ok: false }, 409);
-      const expected = { workspaceId: auth.workspaceId, revision: session.workspaceRevision };
+      const expected = c.get('sessionWorkspace');
+      if (!expected || expected.workspaceId !== auth.workspaceId) return c.json({ ok: false }, 409);
       let body: unknown;
       try { body = await c.req.json(); } catch { return c.json({ ok: false }, 400); }
       const member = await verifyWorkspaceSelection(
@@ -173,7 +172,8 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
 
   app.post('/workspaces/switch', async (c) => {
     const auth = getAuthContext(c);
-    if (auth.authMethod !== 'session_cookie' || !auth.sessionId) {
+    const expected = c.get('sessionWorkspace');
+    if (auth.authMethod !== 'session_cookie' || !auth.sessionId || !expected) {
       return c.json(
         {
           code: 'FORBIDDEN',
@@ -197,10 +197,12 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       );
     }
 
-    if (!await deps.authStore.updateSessionWorkspace(auth.sessionId, workspaceId)) {
-      return c.json({ ok: false, code: 'UNAUTHENTICATED' }, 401);
-    }
     const sessionTokenHash = c.get('sessionTokenHash');
+    if (!await deps.authStore.updateSessionWorkspace(auth.sessionId, workspaceId, expected)) {
+      const active = sessionTokenHash && await deps.authStore.findActiveSessionByTokenHash(sessionTokenHash);
+      if (!active || active.id !== auth.sessionId) return c.json({ ok: false, code: 'UNAUTHENTICATED' }, 401);
+      return c.json({ ok: false, code: 'WORKSPACE_CHANGED' }, 409);
+    }
     if (deps.cache && sessionTokenHash) {
       await invalidateWorkspaceSession(deps.cache, sessionTokenHash);
       const pilotCacheKey = amrPilotSessionCacheKey(sessionTokenHash);

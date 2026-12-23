@@ -35,7 +35,7 @@ import {
   resolveBrowserSession,
   verifyCsrfOrigin,
 } from './session.ts';
-import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore } from './store.ts';
+import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore, type SessionWorkspace } from './store.ts';
 
 export type AuthEnv = {
   Variables: {
@@ -44,6 +44,7 @@ export type AuthEnv = {
     previewAssetBase?: string;
     csrfTokenHash?: string;
     sessionTokenHash?: string;
+    sessionWorkspace?: SessionWorkspace;
   };
 };
 
@@ -403,6 +404,7 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
         const auth = await finalizeAuthContext(deps, resolved.auth, 'web');
         c.set('auth', auth);
         c.set('csrfTokenHash', resolved.csrfTokenHash);
+        c.set('sessionWorkspace', resolved.sessionWorkspace);
         c.set('sessionTokenHash', resolved.tokenHash);
         await next();
         return;
