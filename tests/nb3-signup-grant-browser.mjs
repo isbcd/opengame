@@ -1,5 +1,6 @@
 // Run after build:studio with node --test tests/nb3-signup-grant-browser.mjs.
 import assert from 'node:assert/strict';
+import gameManifest from '../packages/game/open-design.json' with { type: 'json' };
 import { runtimeProductTag } from '../shared/product-identity.ts';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -89,7 +90,7 @@ test('NB3 Lite submits with missing or unavailable billing only when live, witho
             return send({ assets: [], jobs: [], projects: [], conversations: [], items: [], sessions: [], agents: [], providers: [], total: 0 });
           }
           return send(html.replace('</head>',
-            runtimeProductTag('opengame') + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="session" data-one-tap="0"></head>'), 200, 'text/html');
+            runtimeProductTag(gameManifest.od.tracking.product) + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="session" data-one-tap="0"></head>'), 200, 'text/html');
         })().catch(() => { res.writeHead(500); res.end(); });
       });
       server.listen(0, '127.0.0.1');

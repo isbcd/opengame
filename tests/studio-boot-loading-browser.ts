@@ -5,6 +5,9 @@ import test from 'node:test';
 import puppeteer from 'puppeteer-core';
 import { createMergedSiteTestApp, MERGED_ORIGIN } from './cloud/merged-site-harness.ts';
 import { fileURLToPath } from 'node:url';
+import gameManifest from '../packages/game/open-design.json' with { type: 'json' };
+import { RUNTIME_CONFIG_GLOBAL_KEY } from '../packages/observability/config.ts';
+import { DESKTOP_BRIDGE_KEY } from '../studio/src/utils/legacyDesktopHost.ts';
 import { presenterScript } from '../studio/src/design/presenterScript.ts';
 import { videoEscapeScript } from '../studio/src/motion/xVideoEmbed.ts';
 import { guideBridgeScript } from '../shared/template-motion-guide-document.ts';
@@ -14,7 +17,7 @@ const buildDir = new URL('../studio/build/', import.meta.url);
 test('the built startup shell shows only the centered brand mark before Studio loads', { timeout: 60_000 }, async () => {
   const app = createMergedSiteTestApp(fileURLToPath(new URL('../../', buildDir)), {
     STUDIO_CSP_ENFORCE: 'true', APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN,
-    PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test', APP_PRODUCT: 'opengame',
+    PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test', APP_PRODUCT: gameManifest.od.tracking.product,
     SENTRY_WEB_DSN: 'https://public@example.test/123', SENTRY_ENVIRONMENT: 'staging',
   });
   const headers = { 'x-od-public-origin': MERGED_ORIGIN, 'cf-ipcountry': 'US' };
@@ -44,12 +47,12 @@ test('the built startup shell shows only the centered brand mark before Studio l
       const page = await browser.newPage();
       try {
         await page.setViewport({ width: 1200, height: 800 });
-        await page.evaluateOnNewDocument(preference => {
-          Object.assign(window, { __OPENMOTION_DESKTOP__: { getChromeState() {}, initialChrome: {
+        await page.evaluateOnNewDocument((preference, bridgeKey) => {
+          Object.assign(window, { [bridgeKey]: { getChromeState() {}, initialChrome: {
             platform: 'win32', titleBarStyle: 'hiddenOverlay', insetLeft: 0, insetRight: 138, titleBarHeight: 46,
           } } });
           localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme: preference }));
-        }, theme);
+        }, theme, DESKTOP_BRIDGE_KEY);
         // Exercise only the compiled HTML alone, without
         // any main JS/CSS chunks, remote hosts, account or project requests.
         await page.setRequestInterception(true);
@@ -76,16 +79,16 @@ test('the built startup shell shows only the centered brand mark before Studio l
         const sources = [...boot, presenterScript, videoEscapeScript, guideBridgeScript(false), guideBridgeScript(true)];
         const expected = sources.map(source => `'sha256-${createHash('sha256').update(source).digest('base64')}'`);
         assert.deepEqual(scripts.split(' ').filter(source => source.startsWith("'sha")), expected);
-        assert.deepEqual(await page.evaluate(() => {
+        assert.deepEqual(await page.evaluate(observabilityKey => {
           const runtime = window as unknown as Record<string, unknown>;
           return [
             document.querySelectorAll('.motion-loading-mark canvas').length,
             document.documentElement.style.getPropertyValue('--om-desktop-inset-right'),
             runtime.__OM_IP_COUNTRY__, runtime.__OM_SOURCE_PRODUCT__,
-            (runtime.__OPENMOTION_OBSERVABILITY__ as { environment: string }).environment,
-            Object.isFrozen(runtime.__OPENMOTION_OBSERVABILITY__),
+            (runtime[observabilityKey] as { environment: string }).environment,
+            Object.isFrozen(runtime[observabilityKey]),
           ];
-        }), [1, '138px', 'US', 'opengame', 'staging', true]);
+        }, RUNTIME_CONFIG_GLOBAL_KEY), [1, '138px', 'US', gameManifest.od.tracking.product, 'staging', true]);
         const state = await page.$eval('#root > .motion-loading', element => {
           const style = getComputedStyle(element);
           const box = element.getBoundingClientRect();

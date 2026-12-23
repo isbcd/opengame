@@ -5914,8 +5914,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const cloudFeaturesMeta = cloudBridgeEnabled
         ? `<meta name="cloud-features" content="${designStudioEnabled ? 'gameStudio,designStudio' : 'gameStudio'}">` : '';
       const previewOriginMeta = previewHostIsolationEnabled && previewOriginUrl
-        ? `<meta name="openmotion-preview-origin" content="${previewOriginUrl.origin}">`
-        : '';
+        ? `<meta name="openmotion-preview-origin" content="${previewOriginUrl.origin}">` : '';
       // Expose the browser request's auth hint (`guest` when OIDC has no session cookie or
       // Authorization header) and One Tap availability so Studio skips auth-only cold-load
       // fetches for guests without delaying sign-in transitions.
@@ -5932,8 +5931,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         : '';
       const routePreloadManifest = notFoundRoute ? null : await loadRoutePreloadManifest(studioBuildDir);
       const routePreloadHints = renderRoutePreloadHints(
-        routePreloadManifest,
-        notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
+        routePreloadManifest, notFoundRoute ? null : routePreloadKeyForPath(pathname, requestUrl.searchParams),
         renderedHtml,
         {
           acceptLanguage: c.req.header('accept-language'),
@@ -5952,8 +5950,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         c.req.header('accept-encoding'),
       );
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
-        ? { 'Origin-Agent-Cluster': '?1' }
-        : {};
+        ? { 'Origin-Agent-Cluster': '?1' } : {};
       const clearProbe = headOnly || hasValidBrowserSession === undefined
         ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
       const htmlCacheHeaders = {

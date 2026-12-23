@@ -1,5 +1,6 @@
 // Run after build:studio with node --test tests/studio-embedded-login-browser.mjs.
 import assert from 'node:assert/strict';
+import gameManifest from '../packages/game/open-design.json' with { type: 'json' };
 import { runtimeProductTag } from '../shared/product-identity.ts';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -86,7 +87,7 @@ test('Embedded email sign-in and registration preserve the document and drafts; 
           const redirect = location => { res.writeHead(302, { location }); res.end(); };
           if (pathname === '/explore' || pathname === '/studios/game' || pathname === '/') {
             return send(html.replace('</head>',
-              runtimeProductTag('opengame') + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0" data-embedded-auth="1"><meta name="cloud-features" content="gameStudio"></head>'),
+              runtimeProductTag(gameManifest.od.tracking.product) + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="' + (signedIn ? 'session' : 'guest') + '" data-one-tap="0" data-embedded-auth="1"><meta name="cloud-features" content="gameStudio"></head>'),
               'text/html', 200, buildStudioDocumentSecurityHeaders({ enforce: true, appOrigin: origin, embeddedAuth: true, scriptHashes }));
           }
           if (pathname.startsWith('/editor-assets/') || pathname.startsWith('/design-system/')) {
