@@ -6,7 +6,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { AuthContext } from '../src/contracts/auth.ts';
-import { isCloudError } from '../src/contracts/errors.ts';
+import { CloudError, isCloudError } from '../src/contracts/errors.ts';
 import type {
   ManagedSessionDetail,
   ManagedSessionSummary,
@@ -1112,4 +1112,34 @@ test('Odi Link Cloud LLM Gateway: prefers OPENDESIGN_LINK_URL, sends AMR 4-tuple
   } finally {
     resetDefaultPilotModelCacheForTests();
   }
+});
+
+test('personal-agent handleTurn rolls back user message when fatal brain error rejects turn (OPEND-8732)', async () => {
+  const store = createMemoryPersonalAgentStore();
+  const runtime = createPersonalAgentRuntime({
+    store,
+    sessions: createFakeSessions().port,
+    publicOrigin: 'https://app.example.test',
+    brain: {
+      async runTurn() {
+        throw new CloudError('UNAUTHORIZED', 'Billing service token rejected', {
+          status: 401,
+          retryable: false,
+          details: {
+            billingGate: 'amr_preflight',
+            errorCode: 'BILLING_SERVICE_UNAUTHENTICATED',
+            httpStatus: 401,
+          },
+        });
+      },
+    },
+  });
+
+  await assert.rejects(
+    () => runtime.handleTurn(OWNER, { text: 'TEST_WEB_ODI_01' }, { kind: 'web' }),
+    (err: unknown) => isCloudError(err) && err.status === 401 && err.details?.errorCode === 'BILLING_SERVICE_UNAUTHENTICATED',
+  );
+
+  const page = await store.listMessagesPage(OWNER, { limit: 20 });
+  assert.equal(page.messages.length, 0, 'fatal 401 must not leave an orphan user message persisted');
 });

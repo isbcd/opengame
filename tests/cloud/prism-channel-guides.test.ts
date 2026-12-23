@@ -136,16 +136,82 @@ test('loadPrismChannelSetupGuide parses live Prism publication, caches within TT
   assert.equal(second.publicationId, VALID_PUB_ID);
   assert.equal(fetchCount, 1);
 
-  // Missing platform inside a valid live publication returns guide: null with source: 'prism'.
+  // Missing platform inside a valid live publication falls back to bundled seed guide.
   const discord = await loadPrismChannelSetupGuide({
     platform: 'discord',
     locale: 'en-US',
     environment: 'prod',
     fetchImpl: mockFetch,
   });
-  assert.equal(discord.source, 'prism');
-  assert.equal(discord.guide, null);
+  assert.equal(discord.source, 'seed-fallback');
+  assert.ok(discord.guide);
+  assert.equal(discord.guide.modes[0].steps.filter((s) => Boolean(s.imageUrl)).length, 4);
   assert.equal(fetchCount, 1);
+});
+
+test('loadPrismChannelSetupGuide fills omitted zh-CN step images from defaultLocale or seed fallback', async () => {
+  const partialPub = {
+    resourceId: CHANNEL_SETUP_GUIDES_RESOURCE_ID,
+    environment: 'prod',
+    channel: 'default',
+    publicationId: VALID_PUB_ID,
+    defaultLocale: 'en-US',
+    content: {
+      'zh-CN': {
+        platforms: {
+          discord: {
+            title: 'Discord 指南',
+            summary: '中文步骤缺图回退测试',
+            modes: [
+              {
+                id: 'console',
+                label: 'Web 控制台',
+                steps: [
+                  { stepNumber: 1, title: '第一步', description: '无图，回退 en-US' },
+                  { stepNumber: 2, title: '第二步', description: '无图，回退 seed' },
+                ],
+              },
+            ],
+          },
+        },
+      },
+      'en-US': {
+        platforms: {
+          discord: {
+            title: 'Discord Guide',
+            summary: 'English fallback guide',
+            modes: [
+              {
+                id: 'console',
+                label: 'Web Console',
+                steps: [
+                  {
+                    stepNumber: 1,
+                    title: 'Step 1',
+                    description: 'Has en-US image',
+                    imageUrl: TRUSTED_IMG_PROD,
+                    imageAlt: 'English step 1 screenshot',
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    },
+  };
+  const result = await loadPrismChannelSetupGuide({
+    platform: 'discord',
+    locale: 'zh-CN',
+    environment: 'prod',
+    fetchImpl: async () => Response.json(partialPub),
+  });
+  assert.equal(result.source, 'prism');
+  assert.ok(result.guide);
+  const steps = result.guide.modes[0].steps;
+  assert.equal(steps[0].imageUrl, TRUSTED_IMG_PROD);
+  assert.equal(steps[0].imageAlt, 'English step 1 screenshot');
+  assert.ok(steps[1].imageUrl?.startsWith('https://r.open-design.ai/files/'));
 });
 
 test('loadPrismChannelSetupGuide falls back to seed guides on 404 or network errors', async () => {

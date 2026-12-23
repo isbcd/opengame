@@ -655,6 +655,20 @@ export function classifyAuthHttpError(
     return { kind: 'auth_unavailable', status: 503, message };
   }
   if (status === 401 && (errorCode === 'auth_required' || code === 'UNAUTHORIZED')) {
+    // Backend service-to-service auth failures (billing preflight / upstream LLM token)
+    // must NOT be presented as an expired user browser session.
+    const details =
+      payload.details && typeof payload.details === 'object' && !Array.isArray(payload.details)
+        ? (payload.details as Record<string, unknown>)
+        : undefined;
+    const detailErrorCode = typeof details?.errorCode === 'string' ? details.errorCode : undefined;
+    if (
+      detailErrorCode === 'BILLING_SERVICE_UNAUTHENTICATED'
+      || detailErrorCode === 'CLOUD_MODEL_AUTH_FAILED'
+      || details?.billingGate === 'amr_preflight'
+    ) {
+      return null;
+    }
     const serverSessionExpired =
       typeof payload.sessionExpired === 'boolean' ? payload.sessionExpired : undefined;
     const inferredExpired = /session expired|revoked/i.test(message);

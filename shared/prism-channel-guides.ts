@@ -119,7 +119,7 @@ function sanitizeCommand(raw: unknown): PrismChannelGuideCommand | null {
   };
 }
 
-function sanitizeStep(raw: unknown, index: number): PrismChannelGuideStep | null {
+function sanitizeStep(raw: unknown, index: number): { step: PrismChannelGuideStep; imageRejected: boolean } | null {
   if (!raw || typeof raw !== 'object') return null;
   const item = raw as Record<string, unknown>;
   if (typeof item.title !== 'string' || !item.title.trim()) return null;
@@ -127,7 +127,9 @@ function sanitizeStep(raw: unknown, index: number): PrismChannelGuideStep | null
   const stepNumber = typeof item.stepNumber === 'number' && Number.isFinite(item.stepNumber) && item.stepNumber > 0
     ? Math.floor(item.stepNumber)
     : index + 1;
+  const hasRawImageUrl = typeof item.imageUrl === 'string' && item.imageUrl.trim().length > 0;
   const imageUrl = sanitizeImageUrl(item.imageUrl);
+  const imageRejected = hasRawImageUrl && !imageUrl;
   const commands = Array.isArray(item.commands)
     ? item.commands.map(sanitizeCommand).filter((entry): entry is PrismChannelGuideCommand => entry !== null)
     : undefined;
@@ -135,36 +137,47 @@ function sanitizeStep(raw: unknown, index: number): PrismChannelGuideStep | null
     ? item.checklist.filter((entry): entry is string => typeof entry === 'string' && entry.trim().length > 0)
     : undefined;
   return {
-    stepNumber,
-    title: item.title.trim(),
-    description: item.description.trim(),
-    ...(typeof item.note === 'string' && item.note.trim() ? { note: item.note.trim() } : {}),
-    ...(imageUrl ? { imageUrl } : {}),
-    ...(imageUrl && typeof item.imageAlt === 'string' && item.imageAlt.trim() ? { imageAlt: item.imageAlt.trim() } : {}),
-    ...(commands && commands.length > 0 ? { commands } : {}),
-    ...(checklist && checklist.length > 0 ? { checklist } : {}),
+    imageRejected,
+    step: {
+      stepNumber,
+      title: item.title.trim(),
+      description: item.description.trim(),
+      ...(typeof item.note === 'string' && item.note.trim() ? { note: item.note.trim() } : {}),
+      ...(imageUrl ? { imageUrl } : {}),
+      ...(imageUrl && typeof item.imageAlt === 'string' && item.imageAlt.trim() ? { imageAlt: item.imageAlt.trim() } : {}),
+      ...(commands && commands.length > 0 ? { commands } : {}),
+      ...(checklist && checklist.length > 0 ? { checklist } : {}),
+    },
   };
 }
 
-function sanitizeGuide(raw: unknown): PrismPlatformSetupGuide | null {
+function sanitizeGuideWithMeta(raw: unknown): { guide: PrismPlatformSetupGuide; rejectedImageSteps: Set<string> } | null {
   if (!raw || typeof raw !== 'object') return null;
   const record = raw as Record<string, unknown>;
   if (typeof record.title !== 'string' || !record.title.trim()) return null;
   if (typeof record.summary !== 'string' || !record.summary.trim()) return null;
   if (!Array.isArray(record.modes)) return null;
   const modes: PrismChannelGuideMode[] = [];
+  const rejectedImageSteps = new Set<string>();
   for (const rawMode of record.modes) {
     if (!rawMode || typeof rawMode !== 'object') continue;
     const mode = rawMode as Record<string, unknown>;
     if (typeof mode.id !== 'string' || !mode.id.trim()) continue;
     if (typeof mode.label !== 'string' || !mode.label.trim()) continue;
     if (!Array.isArray(mode.steps)) continue;
-    const steps = mode.steps
-      .map((step, idx) => sanitizeStep(step, idx))
-      .filter((entry): entry is PrismChannelGuideStep => entry !== null);
+    const modeId = mode.id.trim();
+    const steps: PrismChannelGuideStep[] = [];
+    for (let idx = 0; idx < mode.steps.length; idx += 1) {
+      const parsed = sanitizeStep(mode.steps[idx], idx);
+      if (!parsed) continue;
+      if (parsed.imageRejected) {
+        rejectedImageSteps.add(`${modeId}:${parsed.step.stepNumber}`);
+      }
+      steps.push(parsed.step);
+    }
     if (steps.length === 0) continue;
     modes.push({
-      id: mode.id.trim(),
+      id: modeId,
       label: mode.label.trim(),
       ...(typeof mode.badge === 'string' && mode.badge.trim() ? { badge: mode.badge.trim() } : {}),
       ...(typeof mode.intro === 'string' && mode.intro.trim() ? { intro: mode.intro.trim() } : {}),
@@ -173,22 +186,65 @@ function sanitizeGuide(raw: unknown): PrismPlatformSetupGuide | null {
   }
   if (modes.length === 0) return null;
   return {
-    title: record.title.trim(),
-    summary: record.summary.trim(),
-    ...(typeof record.pitfallCallout === 'string' && record.pitfallCallout.trim()
-      ? { pitfallCallout: record.pitfallCallout.trim() }
-      : {}),
-    modes,
+    rejectedImageSteps,
+    guide: {
+      title: record.title.trim(),
+      summary: record.summary.trim(),
+      ...(typeof record.pitfallCallout === 'string' && record.pitfallCallout.trim()
+        ? { pitfallCallout: record.pitfallCallout.trim() }
+        : {}),
+      modes,
+    },
   };
 }
 
-function extractPlatformGuide(localePayload: unknown, platform: ChannelPlatform): PrismPlatformSetupGuide | null {
+function extractPlatformGuideWithMeta(
+  localePayload: unknown,
+  platform: ChannelPlatform,
+): { guide: PrismPlatformSetupGuide; rejectedImageSteps: Set<string> } | null {
   if (!localePayload || typeof localePayload !== 'object') return null;
   const record = localePayload as Record<string, unknown>;
   const platforms = record.platforms && typeof record.platforms === 'object'
     ? (record.platforms as Record<string, unknown>)
     : record;
-  return sanitizeGuide(platforms[platform]);
+  return sanitizeGuideWithMeta(platforms[platform]);
+}
+
+function mergeMissingStepImages(
+  guide: PrismPlatformSetupGuide,
+  fallbackGuide: PrismPlatformSetupGuide | null | undefined,
+  rejectedImageSteps?: ReadonlySet<string>,
+): PrismPlatformSetupGuide {
+  if (!fallbackGuide) return guide;
+  const fallbackByModeStep = new Map<string, { imageUrl: string; imageAlt?: string }>();
+  for (const mode of fallbackGuide.modes) {
+    for (const step of mode.steps) {
+      if (step.imageUrl) {
+        fallbackByModeStep.set(`${mode.id}:${step.stepNumber}`, {
+          imageUrl: step.imageUrl,
+          ...(step.imageAlt ? { imageAlt: step.imageAlt } : {}),
+        });
+      }
+    }
+  }
+  if (fallbackByModeStep.size === 0) return guide;
+  return {
+    ...guide,
+    modes: guide.modes.map((mode) => ({
+      ...mode,
+      steps: mode.steps.map((step) => {
+        const key = `${mode.id}:${step.stepNumber}`;
+        if (step.imageUrl || rejectedImageSteps?.has(key)) return step;
+        const fallback = fallbackByModeStep.get(key);
+        if (!fallback) return step;
+        return {
+          ...step,
+          imageUrl: fallback.imageUrl,
+          ...(step.imageAlt ? {} : fallback.imageAlt ? { imageAlt: fallback.imageAlt } : {}),
+        };
+      }),
+    })),
+  };
 }
 
 async function fetchGuidePublication(environment: 'dev' | 'prod', fetchImpl: typeof fetch): Promise<PrismGuidePublication> {
@@ -255,14 +311,23 @@ export async function loadPrismChannelSetupGuide(options: {
   const chosenLocale = available.length > 0
     ? catalogLocale(available, normalizedLocale, pub.defaultLocale || 'en-US')
     : normalizedLocale;
-  const guide = extractPlatformGuide(pub.content[chosenLocale], platform);
+  const defaultEntry = extractPlatformGuideWithMeta(pub.content[pub.defaultLocale || 'en-US'], platform);
+  const chosenEntry = extractPlatformGuideWithMeta(pub.content[chosenLocale], platform) ?? defaultEntry;
+  const seedGuide = SEED_GUIDES[normalizedLocale]?.[platform] ?? SEED_GUIDES['en-US']?.[platform] ?? null;
+  const guide = chosenEntry
+    ? mergeMissingStepImages(
+        mergeMissingStepImages(chosenEntry.guide, defaultEntry?.guide, chosenEntry.rejectedImageSteps),
+        seedGuide,
+        chosenEntry.rejectedImageSteps,
+      )
+    : seedGuide;
 
   return {
     platform,
     locale: normalizedLocale,
     resourceId: CHANNEL_SETUP_GUIDES_RESOURCE_ID,
-    source: 'prism',
-    publicationId: pub.publicationId,
+    source: chosenEntry ? 'prism' : 'seed-fallback',
+    ...(chosenEntry ? { publicationId: pub.publicationId } : {}),
     guide,
   };
 }
