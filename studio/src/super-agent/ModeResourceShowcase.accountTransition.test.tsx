@@ -424,7 +424,7 @@ it.each([
   const unsubscribe = subscribeEntitlementModal(modal);
   const render = async (mode: 'design' | 'motion' | null = 'design') => {
     await act(async () => root.render(
-      <I18nProvider initialLocale="en">
+      <I18nProvider initialLocale={prefix ? 'zh-CN' : 'en'}>
         <SuperAgentWorkspace active chatId={null} requestedMode={mode} requestedDesignModule={mode === 'design' ? 'prototype' : null}
           onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
           onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
@@ -444,11 +444,17 @@ it.each([
     await render();
     const api = prefix ? '/studio/_api/site' : '';
     expect(resourceRequests).toContain(api + designRoutes.catalogTemplates);
+    if (!text) {
+      await pick('Clean');
+      expect(editor().textContent).toBe(prefix
+        ? '请根据我的项目需求调整“Clean”模板。'
+        : 'Adapt the "Clean" template for my project.');
+    }
     if (text) await act(async () => {
       editor().focus();
       editor().dispatchEvent(new InputEvent('input', { inputType: 'insertText', data: text, bubbles: true }));
     });
-    expect(editor().textContent).toBe(text);
+    if (text) expect(editor().textContent).toBe(text);
     await pick('Soft');
     expect(chip()).toBe('Soft');
     const before = text || templates[0].examplePrompt;

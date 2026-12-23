@@ -7827,9 +7827,9 @@ function setupDesignStudioMocks({ assetLoadFailures = 0, extraVideoAssets = 0, a
   return { createdChats, turnBodies, designItems };
 }
 
-async function visitTemplateStudio(mode: 'design' | 'motion' | 'game', locale: 'en' | 'zh-CN' = 'en') {
+async function visitTemplateStudio(mode: 'design' | 'motion' | 'game') {
   await act(async () => root.render(
-    <I18nProvider initialLocale={locale}>
+    <I18nProvider initialLocale="en">
       <SuperAgentWorkspace
         active chatId={null} requestedMode={mode} requestedDesignModule={mode === 'design' ? 'prototype' : null}
         onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
@@ -7875,31 +7875,6 @@ it('restores the selected template and inline resources only in the originating 
   expect(selected()).toBeUndefined();
 });
 
-async function pickDesignTemplate(title: string) {
-  const card = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card')]
-    .find(button => button.textContent?.includes(title))!;
-  await act(async () => card.click());
-  await flush();
-}
-
-it('uses the localized template title prompt only while the prefill is untouched', async () => {
-  const { designItems } = setupDesignStudioMocks();
-  designItems.push({ ...designItems[0], id: 'soft', title: 'Soft', examplePrompt: '  ' });
-  await visitTemplateStudio('design', 'zh-CN');
-  const editor = getComposerEditor(container);
-  await pickDesignTemplate('Soft');
-  const fallback = '请根据我的项目需求调整“Soft”模板。';
-  expect(editor.textContent).toBe(fallback);
-  await pickDesignTemplate('Fintech Interactive Landing');
-  expect(editor.textContent).toBe('Build a fintech dashboard.');
-  await pickDesignTemplate('Soft');
-  expect(editor.textContent).toBe(fallback);
-  const edited = fallback + '保留标志。';
-  await typeInComposer(editor, edited, { clear: true });
-  await pickDesignTemplate('Fintech Interactive Landing');
-  expect(editor.textContent).toBe(edited);
-});
-
 it('keeps one Design Studio template selected and uses only the latest pick on Send', async () => {
   const { designItems, turnBodies } = setupDesignStudioMocks();
   designItems.push(
@@ -7912,26 +7887,32 @@ it('keeps one Design Studio template selected and uses only the latest pick on S
   try {
     await visitTemplateStudio('design');
     const draft = getComposerEditor(container);
+    const pick = async (title: string) => {
+      const card = [...container.querySelectorAll<HTMLButtonElement>('.om-sa-showcase-card')]
+        .find(button => button.textContent?.includes(title))!;
+      await act(async () => card.click());
+      await flush();
+    };
     const selected = () => container.querySelectorAll('.om-sa-showcase-card[aria-pressed="true"]');
     const chips = () => [...container.querySelectorAll('.om-sa-attachment-chip')].map(chip => chip.textContent);
-    await pickDesignTemplate('Fintech Interactive Landing');
+    await pick('Fintech Interactive Landing');
     expect(draft.textContent).toBe('Build a fintech dashboard.');
     expect(container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.disabled).toBe(false);
-    await pickDesignTemplate('Editorial');
+    await pick('Editorial');
     expect(draft.textContent).toBe('Make an editorial site.');
     await typeInComposer(draft, 'Keep my logo.', { clear: true });
-    await pickDesignTemplate('Soft');
+    await pick('Soft');
     expect(draft.textContent).toBe('Keep my logo.');
     expect(selected()).toHaveLength(1);
     expect(selected()[0].textContent).toContain('Soft');
     expect(chips()).toEqual(['Soft']);
-    await pickDesignTemplate('Soft');
+    await pick('Soft');
     expect(selected()).toHaveLength(0);
     expect(chips()).toEqual([]);
-    await pickDesignTemplate('Editorial');
+    await pick('Editorial');
     await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-chip-remove')!.click());
     expect(selected()).toHaveLength(0);
-    await pickDesignTemplate('Soft');
+    await pick('Soft');
     const mention = async (category: string, title: string) => {
       await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Attach workspace resources"]')!.click());
       await flush();
@@ -7949,7 +7930,7 @@ it('keeps one Design Studio template selected and uses only the latest pick on S
     expect(selected()).toHaveLength(1);
     expect(selected()[0].textContent).toContain('Fintech Interactive Landing');
     expect(draft.textContent).toContain('Fintech Interactive Landing');
-    await pickDesignTemplate('Editorial');
+    await pick('Editorial');
     expect(chips()).toEqual(['Editorial']);
     expect(draft.textContent).toContain('Keep my logo.');
     expect(draft.textContent).not.toContain('Fintech Interactive Landing');
