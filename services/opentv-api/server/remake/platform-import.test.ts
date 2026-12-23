@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { platformFailure, platformFormats } from './platform-import.ts';
+import { platformFailure, platformFailureDetail, platformFormats } from './platform-import.ts';
 import { platformTunnel } from './url-ingest.ts';
 
 test('the platform tunnel offers only a bounded, pinned DNS answer for TCP failover', async () => {
@@ -50,8 +50,30 @@ test('platform errors distinguish restrictions, transport and formats without fo
     ['[BiliBili] Connection reset by peer', 'VIDEO_NETWORK_ERROR'],
     ['[BiliBili] The read operation timed out', 'DOWNLOAD_TIMEOUT'],
     ['[Twitter] protected tweets', 'VIDEO_RESTRICTED'],
-    ['[Twitter] HTTP Error 429', 'VIDEO_RESTRICTED'],
+    ['[Twitter] HTTP Error 429', 'VIDEO_RATE_LIMITED'],
     ['Postprocessing: ffmpeg failed', 'MEDIA_PROCESSING_FAILED'],
     ['Unknown response', 'DOWNLOAD_FAILED'],
   ]) assert.equal(platformFailure('WARNING: log in for HD\nERROR: ' + message + ' https://cdn.invalid/?token=private'), expected);
+});
+
+test('uses the terminal error for both the status and the actionable category, never a cookie suggestion', () => {
+  for (const [reason, code] of [
+    ['HTTP Error 503: Service Unavailable', 'VIDEO_NETWORK_ERROR'],
+    ['Requested format is not available', 'VIDEO_FORMAT_UNAVAILABLE'],
+    ['HTTP Error 504: Gateway Timeout', 'DOWNLOAD_TIMEOUT'],
+    ['HTTP Error 404: Not Found', 'VIDEO_GONE'],
+    ['HTTP Error 429: Too Many Requests', 'VIDEO_RATE_LIMITED'],
+    ['HTTP Error 403: OpenTV URL blocked', 'UNSAFE_URL'],
+    ['HTTP Error 403: Forbidden', 'VIDEO_RESTRICTED'],
+    ['You must log in first', 'VIDEO_LOGIN_REQUIRED'],
+    ['HTTP Error 401: Unauthorized', 'VIDEO_LOGIN_REQUIRED'],
+    ['Unknown failure', 'DOWNLOAD_FAILED'],
+  ]) {
+    assert.equal(platformFailure('ERROR: ' + reason + '. Try --cookies https://cdn.invalid/timeout?token=secret'), code);
+  }
+  const detail = platformFailureDetail('WARNING: HTTP Error 429\nERROR: HTTP Error 503\n' +
+    'ERROR: [BiliBili] Unable to download API page: HTTP Error 412: Precondition Failed (code: -352)');
+  assert.deepEqual(detail, { code: 'VIDEO_RESTRICTED', step: 'api', upstreamStatus: 412, platformCode: -352 });
+  assert.equal(platformFailureDetail('ERROR: HTTP Error 403: OpenTV URL blocked').upstreamStatus, undefined);
+  assert.equal(platformFailureDetail('ERROR: Unable to download video data: HTTP Error 403').step, 'stream');
 });

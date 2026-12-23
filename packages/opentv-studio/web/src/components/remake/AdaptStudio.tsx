@@ -1293,6 +1293,8 @@ export function AdaptStudio() {
   const { min, max } = storyLimits;
   const invalidLink = sourceTab === 'link' && linkIssue !== null;
   const offerUpload = invalidLink && linkIssue !== 'invalid';
+  const canPickFile = sourceTab === 'upload' || offerUpload ||
+    (sourceTab === 'link' && Boolean(videoLink.error || analyzeError));
   const storyHint = storyLength === 0 ? formatCopy(t.minLength, { min })
     : storyLength < min ? formatCopy(t.remaining, { count: storyLength, remaining: min - storyLength })
     : storyLength > max ? formatCopy(t.over, { count: storyLength - max, max })
@@ -1905,7 +1907,7 @@ export function AdaptStudio() {
                 />
               )}
 
-              {(sourceTab === 'upload' || offerUpload) && (
+              {canPickFile && (
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -1913,7 +1915,7 @@ export function AdaptStudio() {
                   multiple
                   accept=".mp4,.mov,.webm,.m4v,.mkv"
                   onChange={(e) => {
-                    if (e.target.files?.length && offerUpload) changeSource('upload');
+                    if (e.target.files?.length && sourceTab === 'link') changeSource('upload');
                     addVideos(e.target.files);
                     e.target.value = '';
                   }}
@@ -2005,7 +2007,8 @@ export function AdaptStudio() {
               {videoLink.error && !reuseMatch && !videoLink.loading && !analyzing && (
                 <Alert variant="error"
                   description={t.linkErrors[videoLink.error as keyof typeof t.linkErrors] ?? t.linkErrors.DOWNLOAD_FAILED}
-                  action={<Button variant="secondary" size="sm" onClick={() => changeSource('upload')}>{t.kind.upload}</Button>} />
+                  action={<Button type="button" variant="secondary" size="sm" disabled={busy}
+                    onClick={() => fileInputRef.current?.click()}>{cloud.chooseLocal}</Button>} />
               )}
               {analyzeError && (
                 <Alert
@@ -2013,8 +2016,8 @@ export function AdaptStudio() {
                   description={analyzeError}
                   action={
                     sourceTab === 'link' ? (
-                      <Button variant="secondary" size="sm" onClick={() => changeSource('upload')}>
-                        {t.kind.upload}
+                      <Button type="button" variant="secondary" size="sm" disabled={busy} onClick={() => fileInputRef.current?.click()}>
+                        {cloud.chooseLocal}
                       </Button>
                     ) : undefined
                   }
