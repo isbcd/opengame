@@ -2,20 +2,26 @@ import { useCallback } from "react";
 import { chatHeaders, submissionConflict, type ChatOwner } from "../../../../shared/chat-submission";
 import { useI18n } from "../../i18n/I18n";
 import { useTaskSubmission } from "../../hooks/useTaskSubmission";
+import { runWithRequestTimeout } from "../../motion/requestTimeout";
 import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch } from "../../motion/swrCache";
 import { chatConflict } from "../../utils/chatConflict";
 import { buildProjectApiPath } from "../../utils/projectRouting";
 import { studioApiFetch } from "../../utils/studioApiFetch";
+
+const WRITE_CHECK_TIMEOUT_MS = 5_000;
 
 async function canRetry(projectId: string, account: ChatOwner, jobId?: string) {
   const action = jobId ? "archive&jobId=" + encodeURIComponent(jobId) : "render";
   try {
     const epoch = getPrivateStorageEpoch();
     const headers = await chatHeaders({ binding: { owner: account } });
-    const res = await studioApiFetch(buildProjectApiPath(projectId, "/renders?checkWrite=" + action), {
-      headers, cache: "no-store",
-    });
-    return res.ok && (await res.json()).canWrite === true && isCurrentPrivateStorageEpoch(epoch);
+    const allowed = await runWithRequestTimeout(async signal => {
+      const res = await studioApiFetch(buildProjectApiPath(projectId, "/renders?checkWrite=" + action), {
+        headers, cache: "no-store", signal,
+      });
+      return res.ok && (await res.json()).canWrite === true;
+    }, WRITE_CHECK_TIMEOUT_MS);
+    return allowed && isCurrentPrivateStorageEpoch(epoch);
   } catch {
     console.warn("Could not verify render write access for the current account");
     return false;

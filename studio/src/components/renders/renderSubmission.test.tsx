@@ -44,11 +44,11 @@ async function mount(action: typeof actions[number]) {
   const read = vi.fn(async () => summary());
   const post = vi.fn(async (_headers: Headers) => success());
   const wait = vi.fn(async () => {});
-  const access = vi.fn(async (_url: string, _headers: Headers) => Response.json({ canWrite: true }));
+  const access = vi.fn(async (_url: string, _headers: Headers, _signal?: AbortSignal | null) => Response.json({ canWrite: true }));
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url.includes("/account/summary")) return read();
     if (init?.method === "POST") return post(new Headers(init.headers));
-    if (url.includes("checkWrite=")) return access(url, new Headers(init?.headers));
+    if (url.includes("checkWrite=")) return access(url, new Headers(init?.headers), init?.signal);
     return Response.json({ renders: [] });
   });
   const onError = vi.fn();
@@ -69,6 +69,7 @@ async function mount(action: typeof actions[number]) {
   };
   return {
     read, post, wait, access,
+    busy: () => archive ? host.querySelector("button")!.disabled : queue.api().exportBusy,
     click: () => archive ? host.querySelector("button")!.click() : queue.api().startRender({ origin: action, engine: "server" }),
     error: () => archive ? onError.mock.calls[0]?.[0] : queue.api().actionError,
     results: () => archive ? updated.mock.calls.length : queue.api().jobs.length,
@@ -158,6 +159,48 @@ for (const action of actions) {
     await act(async () => { await page.click(); });
     expect(page.post).not.toHaveBeenCalled();
     expect(page.error()).toContain("Could not update account");
+  });
+}
+
+for (const action of ["export_panel", "save", "retry"] as const) {
+  it.each(["request", "body"])(action + " releases a stalled permission %s and ignores late approval", async phase => {
+    const page = await mount(action);
+    publish(first);
+    page.post.mockResolvedValueOnce(Response.json({ code: "DRAFT_OWNER_MISMATCH", current: second }, { status: 409 }));
+    // Deliberately ignore abort to verify that neither a late response nor its body can change the retry owner.
+    const pending = Promise.withResolvers<Response>();
+    const body = Promise.withResolvers<{ canWrite: boolean }>();
+    const response = Response.json({ canWrite: true });
+    const readBody = vi.spyOn(response, "json").mockReturnValue(body.promise);
+    page.access.mockReturnValueOnce(pending.promise);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await act(async () => { void page.click(); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_999); });
+      if (phase === "body") {
+        await act(async () => { pending.resolve(response); });
+        expect(readBody).toHaveBeenCalledOnce();
+      }
+      expect(page.busy()).toBe(true);
+      expect(page.error()).toBeFalsy();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(page.busy()).toBe(false);
+      expect(page.error()).toContain("Switch back");
+      expect(page.error()).toContain(second.label);
+      expect(page.access.mock.calls[0][2]?.aborted).toBe(true);
+      await act(async () => { pending.resolve(response); body.resolve({ canWrite: true }); });
+      expect(page.results()).toBe(0);
+      expect(page.error()).toContain("Switch back");
+      expect(page.post).toHaveBeenCalledOnce();
+      // The original account is back. Only this explicit click should succeed.
+      await act(async () => { await page.click(); });
+      expect(page.queued()).toBe(true);
+      expect(page.post).toHaveBeenCalledTimes(2);
+      expect(page.post.mock.calls[1][0].get("x-studio-draft-user-id")).toBe(first.user);
+      expect(page.access).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 }
 
