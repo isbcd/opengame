@@ -1,11 +1,11 @@
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
-import { safeSessionStorage } from '../utils/safeStorage';
 
-const LANDING_HOME_HANDOFF_DB = 'opendesign.home-studio-handoff.v1';
-const LANDING_HOME_HANDOFF_STORE = 'drafts';
+export const LANDING_HOME_HANDOFF_DB = 'opendesign.home-studio-handoff.v1';
+export const LANDING_HOME_HANDOFF_STORE = 'drafts';
 export const LANDING_HOME_HANDOFF_POINTER_KEY = 'opendesign.home-studio-handoff-id';
-const LANDING_HOME_HANDOFF_TTL_MS = 15 * 60 * 1000;
+export const LANDING_HOME_TAB_ID_KEY = 'opendesign.home-studio-tab-id';
+export const LANDING_HOME_HANDOFF_TTL_MS = 15 * 60 * 1000;
 
 export const LANDING_HOME_QUERY_PARAMS = [
   'home_handoff',
@@ -52,6 +52,8 @@ const MEDIA_PARAM_LABELS: ReadonlyArray<readonly [string, string]> = [
   ['format', 'Format'],
 ];
 
+export type LandingHandoffOwnerKind = 'authenticated' | 'guest' | 'unknown';
+
 export interface StoredHandoffFile {
   name: string;
   type?: string;
@@ -62,8 +64,10 @@ export interface StoredHandoffFile {
 export interface LandingHomeHandoffRecord {
   id: string;
   createdAt: number;
-  ownerKind?: 'authenticated' | 'guest';
+  ownerKind?: 'authenticated' | 'guest' | 'unknown';
   ownerAccountId?: string | null;
+  processingTabId?: string;
+  processingAt?: number;
   prompt: string;
   studio?: string;
   mode?: SuperAgentHandoffPayload['mode'];
@@ -74,7 +78,7 @@ export interface LandingHomeHandoffRecord {
 
 export interface ConsumedLandingHomeHandoff {
   id: string;
-  ownerKind: 'authenticated' | 'guest';
+  ownerKind: LandingHandoffOwnerKind;
   ownerAccountId: string | null;
   prompt: string;
   studio?: string;
@@ -84,55 +88,64 @@ export interface ConsumedLandingHomeHandoff {
   files: File[];
 }
 
-export type HandoffAccountMatch = 'match' | 'mismatch' | 'pending';
+export type HandoffAccountMatch = 'match' | 'mismatch' | 'pending' | 'unverified';
 
-export function extractUserIdFromSwrIdentity(identity: string | null | undefined): string | null {
-  if (typeof identity !== 'string') return null;
-  const trimmed = identity.trim();
-  if (!trimmed) return null;
-  const colonIdx = trimmed.indexOf(':');
-  const userPart = colonIdx >= 0 ? trimmed.slice(0, colonIdx).trim() : trimmed;
-  return userPart || null;
-}
-
-export function evaluateHandoffAccountMatch(
-  handoff: Pick<ConsumedLandingHomeHandoff, 'ownerKind' | 'ownerAccountId'>,
-  currentUserId: string | null,
-): HandoffAccountMatch {
-  if (handoff.ownerKind !== 'authenticated') return 'match';
-  if (!currentUserId) return 'pending';
-  if (!handoff.ownerAccountId || handoff.ownerAccountId !== currentUserId) return 'mismatch';
-  return 'match';
-}
+export type ClaimLandingHomeHandoffResult =
+  | { status: 'missing' }
+  | { status: 'claimed-by-other' }
+  | { status: 'claimed'; record: ConsumedLandingHomeHandoff; canAutoSend: boolean };
 
 function readPointerId(): string | null {
   try {
-    const storage = safeSessionStorage();
-    if (!storage) return null;
-    const raw = storage.getItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+    if (typeof sessionStorage === 'undefined') return null;
+    const raw = sessionStorage.getItem(LANDING_HOME_HANDOFF_POINTER_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { id?: unknown; createdAt?: unknown } | null;
     if (!parsed || typeof parsed.id !== 'string' || !parsed.id.trim()) {
-      storage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+      sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
       return null;
     }
     if (typeof parsed.createdAt === 'number' && Date.now() - parsed.createdAt > LANDING_HOME_HANDOFF_TTL_MS) {
-      storage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+      sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
       return null;
     }
     return parsed.id.trim();
   } catch {
-    // fail-open: unavailable or malformed session storage is treated as no pending handoff.
     return null;
   }
 }
 
+export function getOrCreateLandingTabId(): string {
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const existing = sessionStorage.getItem(LANDING_HOME_TAB_ID_KEY)?.trim();
+      if (existing) return existing;
+      const created = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      sessionStorage.setItem(LANDING_HOME_TAB_ID_KEY, created);
+      return created;
+    }
+  } catch { /* fallback below */ }
+  return `tab-${Date.now().toString(36)}`;
+}
+
+/**
+ * Guest handoffs may only auto-send inside the same browser tab that wrote the
+ * sessionStorage pointer before sign-in (prevents a copied link in another tab
+ * on a shared machine from auto-spending another user's credits).
+ */
+export function isGuestHandoffAuthorizedInCurrentTab(handoffId: string): boolean {
+  const pointer = readPointerId();
+  return Boolean(pointer && pointer === handoffId.trim());
+}
+
 export function clearLandingHomeHandoffPointer(): void {
   try {
-    safeSessionStorage()?.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
-  } catch {
-    // fail-open: clearing the optional pointer must not block one-shot handoff cleanup.
-  }
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+    }
+  } catch { /* ignore storage errors */ }
 }
 
 /**
@@ -145,10 +158,30 @@ export function peekLandingHomeHandoffId(search: string): string | null {
     const params = new URLSearchParams(search);
     const fromUrl = params.get('home_handoff')?.trim();
     if (fromUrl) return fromUrl;
-  } catch {
-    // fail-open: malformed query strings still fall back to the session pointer.
-  }
+  } catch { /* ignore malformed search */ }
   return readPointerId();
+}
+
+/**
+ * Compares the landing draft's owner against the authenticated Studio account's
+ * `appUserId` (never Studio's internal `user.id`).
+ * - Explicit `guest`: allowed (`'match'`).
+ * - Explicit `authenticated`: waits (`'pending'`) until `currentAppUserId` is loaded,
+ *   then requires exact equality with `ownerAccountId` (otherwise `'mismatch'`).
+ * - Missing/unrecognized `ownerKind`: `'unverified'` (prefill only, never auto-send).
+ */
+export function evaluateHandoffAccountMatch(
+  handoff: Pick<ConsumedLandingHomeHandoff, 'ownerKind' | 'ownerAccountId'>,
+  currentAppUserId: string | null | undefined,
+): HandoffAccountMatch {
+  if (handoff.ownerKind === 'guest') return 'match';
+  if (handoff.ownerKind === 'unknown') return 'unverified';
+  const normalizedCurrent = typeof currentAppUserId === 'string' && currentAppUserId.trim()
+    ? currentAppUserId.trim()
+    : null;
+  if (!normalizedCurrent) return 'pending';
+  if (!handoff.ownerAccountId || handoff.ownerAccountId !== normalizedCurrent) return 'mismatch';
+  return 'match';
 }
 
 function openHandoffDb(): Promise<IDBDatabase | null> {
@@ -201,53 +234,19 @@ function reviveFiles(stored: unknown): File[] {
         }));
       }
     } catch {
-      // fail-open: skip one unreadable stored blob while preserving the remaining attachments.
+      // fail-open: skip one unreadable stored blob while preserving remaining attachments.
     }
   }
   return files;
 }
 
-/**
- * Reads a landing homepage handoff record from same-origin IndexedDB without
- * deleting it yet. Call `deleteLandingHomeHandoff(id)` only after the handoff
- * is safely queued/prefilled or rejected on account mismatch.
- */
-export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandingHomeHandoff | null> {
-  const trimmedId = id.trim();
-  if (!trimmedId) return null;
-  const db = await openHandoffDb();
-  if (!db) return null;
-  const record = await new Promise<LandingHomeHandoffRecord | null>(resolve => {
-    try {
-      const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readonly');
-      const store = tx.objectStore(LANDING_HOME_HANDOFF_STORE);
-      let found: LandingHomeHandoffRecord | null = null;
-      const getReq = store.get(trimmedId);
-      getReq.onsuccess = () => {
-        found = (getReq.result as LandingHomeHandoffRecord | undefined) ?? null;
-      };
-      tx.oncomplete = () => {
-        db.close();
-        resolve(found);
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve(null);
-      };
-      tx.onabort = () => {
-        db.close();
-        resolve(null);
-      };
-    } catch {
-      try { db.close(); } catch { /* ignore */ }
-      resolve(null);
-    }
-  });
-  if (!record) return null;
-  if (typeof record.createdAt === 'number' && Date.now() - record.createdAt > LANDING_HOME_HANDOFF_TTL_MS) {
-    await deleteLandingHomeHandoff(trimmedId);
-    return null;
-  }
+function normalizeOwnerKind(raw: unknown): LandingHandoffOwnerKind {
+  if (raw === 'authenticated') return 'authenticated';
+  if (raw === 'guest') return 'guest';
+  return 'unknown';
+}
+
+function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHomeHandoff | null {
   const prompt = typeof record.prompt === 'string' ? record.prompt.trim() : '';
   const files = reviveFiles(record.files);
   if (!prompt && files.length === 0) return null;
@@ -257,7 +256,7 @@ export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandin
   const canonicalModel = normalizeLandingCloudModelId(record.model);
   return {
     id: record.id,
-    ownerKind: record.ownerKind === 'authenticated' ? 'authenticated' : 'guest',
+    ownerKind: normalizeOwnerKind(record.ownerKind),
     ownerAccountId: typeof record.ownerAccountId === 'string' && record.ownerAccountId.trim()
       ? record.ownerAccountId.trim()
       : null,
@@ -268,6 +267,104 @@ export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandin
     media: normalizeMedia(record.media),
     files,
   };
+}
+
+/**
+ * Peeks a landing handoff record without claiming or deleting it (used to verify
+ * account ownership before acquiring the cross-tab processing lock).
+ */
+export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandingHomeHandoff | null> {
+  const trimmedId = id.trim();
+  if (!trimmedId) return null;
+  const db = await openHandoffDb();
+  if (!db) return null;
+  const record = await new Promise<LandingHomeHandoffRecord | null>(resolve => {
+    try {
+      const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readonly');
+      let found: LandingHomeHandoffRecord | null = null;
+      const getReq = tx.objectStore(LANDING_HOME_HANDOFF_STORE).get(trimmedId);
+      getReq.onsuccess = () => {
+        found = (getReq.result as LandingHomeHandoffRecord | undefined) ?? null;
+      };
+      tx.oncomplete = () => { db.close(); resolve(found); };
+      tx.onerror = () => { db.close(); resolve(null); };
+      tx.onabort = () => { db.close(); resolve(null); };
+    } catch {
+      try { db.close(); } catch { /* ignore */ }
+      resolve(null);
+    }
+  });
+  if (!record) return null;
+  if (typeof record.createdAt === 'number' && Date.now() - record.createdAt > LANDING_HOME_HANDOFF_TTL_MS) {
+    await deleteLandingHomeHandoff(trimmedId);
+    return null;
+  }
+  return toConsumedRecord(record);
+}
+
+/**
+ * Atomically claims a handoff record in a single `readwrite` IndexedDB transaction:
+ * - First tab to claim marks `processingTabId = tabId` and gets `canAutoSend: true`.
+ * - A second tab opening the same link sees `processingTabId !== tabId` and gets
+ *   `claimed-by-other` so only one tab ever sends.
+ * - The same tab refreshing mid-upload sees `processingTabId === tabId` and gets
+ *   `canAutoSend: false` (prefill only, no duplicate send).
+ */
+export async function claimLandingHomeHandoff(
+  id: string,
+  tabId: string,
+): Promise<ClaimLandingHomeHandoffResult> {
+  const trimmedId = id.trim();
+  if (!trimmedId) return { status: 'missing' };
+  const db = await openHandoffDb();
+  if (!db) return { status: 'missing' };
+  return new Promise<ClaimLandingHomeHandoffResult>(resolve => {
+    let outcome: ClaimLandingHomeHandoffResult = { status: 'missing' };
+    try {
+      const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readwrite');
+      const store = tx.objectStore(LANDING_HOME_HANDOFF_STORE);
+      const getReq = store.get(trimmedId);
+      getReq.onsuccess = () => {
+        const raw = (getReq.result as LandingHomeHandoffRecord | undefined) ?? null;
+        if (!raw) {
+          outcome = { status: 'missing' };
+          return;
+        }
+        if (typeof raw.createdAt === 'number' && Date.now() - raw.createdAt > LANDING_HOME_HANDOFF_TTL_MS) {
+          store.delete(trimmedId);
+          outcome = { status: 'missing' };
+          return;
+        }
+        const parsed = toConsumedRecord(raw);
+        if (!parsed) {
+          store.delete(trimmedId);
+          outcome = { status: 'missing' };
+          return;
+        }
+        if (raw.processingTabId) {
+          if (raw.processingTabId !== tabId) {
+            outcome = { status: 'claimed-by-other' };
+            return;
+          }
+          // Same tab refreshed mid-processing: preserve content in composer without auto-sending again.
+          outcome = { status: 'claimed', record: parsed, canAutoSend: false };
+          return;
+        }
+        store.put({
+          ...raw,
+          processingTabId: tabId,
+          processingAt: Date.now(),
+        });
+        outcome = { status: 'claimed', record: parsed, canAutoSend: true };
+      };
+      tx.oncomplete = () => { db.close(); resolve(outcome); };
+      tx.onerror = () => { db.close(); resolve({ status: 'missing' }); };
+      tx.onabort = () => { db.close(); resolve({ status: 'missing' }); };
+    } catch {
+      try { db.close(); } catch { /* ignore */ }
+      resolve({ status: 'missing' });
+    }
+  });
 }
 
 export async function deleteLandingHomeHandoff(id: string): Promise<void> {

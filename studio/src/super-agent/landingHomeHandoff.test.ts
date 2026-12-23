@@ -5,11 +5,10 @@ import {
   buildLandingHomeHandoffPayload,
   clearLandingHomeHandoffPointer,
   evaluateHandoffAccountMatch,
-  extractUserIdFromSwrIdentity,
+  isGuestHandoffAuthorizedInCurrentTab,
   peekLandingHomeHandoffId,
 } from './landingHomeHandoff';
 import { withoutSuperAgentPromptLink } from './superAgentPromptLink';
-import { safeSessionStorage } from '../utils/safeStorage';
 
 describe('landingHomeHandoff', () => {
   afterEach(() => {
@@ -19,18 +18,18 @@ describe('landingHomeHandoff', () => {
   it('reads handoff ID from URL query or same-tab sessionStorage pointer and ignores expired pointers', () => {
     expect(peekLandingHomeHandoffId('?home_handoff=abc-123&auto_send=1')).toBe('abc-123');
 
-    safeSessionStorage()!.setItem(
+    sessionStorage.setItem(
       LANDING_HOME_HANDOFF_POINTER_KEY,
       JSON.stringify({ id: 'ptr-456', createdAt: Date.now() }),
     );
     expect(peekLandingHomeHandoffId('')).toBe('ptr-456');
 
-    safeSessionStorage()!.setItem(
+    sessionStorage.setItem(
       LANDING_HOME_HANDOFF_POINTER_KEY,
       JSON.stringify({ id: 'expired-789', createdAt: Date.now() - 20 * 60 * 1000 }),
     );
     expect(peekLandingHomeHandoffId('')).toBeNull();
-    expect(safeSessionStorage()!.getItem(LANDING_HOME_HANDOFF_POINTER_KEY)).toBeNull();
+    expect(sessionStorage.getItem(LANDING_HOME_HANDOFF_POINTER_KEY)).toBeNull();
   });
 
   it('builds an autoSend SuperAgentHandoffPayload carrying model, media parameters, and uploaded attachments', () => {
@@ -38,7 +37,7 @@ describe('landingHomeHandoff', () => {
       {
         id: 'handoff-uuid-1',
         ownerKind: 'authenticated',
-        ownerAccountId: 'user-a',
+        ownerAccountId: 'app-user-a',
         prompt: '给我生成一个圣诞节礼物卡片',
         studio: 'video',
         mode: 'media',
@@ -74,29 +73,33 @@ describe('landingHomeHandoff', () => {
     expect(payload.hiddenInstructions).toContain('Resolution: 1080p');
   });
 
-  it('blocks cross-account handoff and supports degrading autoSend to false for review', () => {
-    expect(extractUserIdFromSwrIdentity('user-a:ws-1')).toBe('user-a');
-    expect(extractUserIdFromSwrIdentity(null)).toBeNull();
-    expect(evaluateHandoffAccountMatch({ ownerKind: 'authenticated', ownerAccountId: 'user-a' }, 'user-a')).toBe('match');
-    expect(evaluateHandoffAccountMatch({ ownerKind: 'authenticated', ownerAccountId: 'user-a' }, 'user-b')).toBe('mismatch');
-    expect(evaluateHandoffAccountMatch({ ownerKind: 'authenticated', ownerAccountId: 'user-a' }, null)).toBe('pending');
-    expect(evaluateHandoffAccountMatch({ ownerKind: 'guest', ownerAccountId: null }, 'user-b')).toBe('match');
+  it('matches accounts strictly by appUserId, rejects missing ownerKind as unverified, and restricts guest auto-send to the originating tab', () => {
+    // Studio user.id ('studio-u1') differs from appUserId ('app-u1'); matching uses appUserId.
+    expect(
+      evaluateHandoffAccountMatch({ ownerKind: 'authenticated', ownerAccountId: 'app-u1' }, 'app-u1'),
+    ).toBe('match');
+    expect(
+      evaluateHandoffAccountMatch({ ownerKind: 'authenticated', ownerAccountId: 'app-u1' }, 'app-u2'),
+    ).toBe('mismatch');
+    expect(
+      evaluateHandoffAccountMatch({ ownerKind: 'authenticated', ownerAccountId: 'app-u1' }, null),
+    ).toBe('pending');
+    // Missing/unknown ownerKind is never treated as guest.
+    expect(
+      evaluateHandoffAccountMatch({ ownerKind: 'unknown', ownerAccountId: null }, 'app-u1'),
+    ).toBe('unverified');
+    expect(
+      evaluateHandoffAccountMatch({ ownerKind: 'guest', ownerAccountId: null }, 'app-u2'),
+    ).toBe('match');
 
-    const degraded = buildLandingHomeHandoffPayload(
-      {
-        id: 'handoff-uuid-2',
-        ownerKind: 'guest',
-        ownerAccountId: null,
-        prompt: '画一张海报',
-        model: 'unknown-model',
-        media: {},
-        files: [],
-      },
-      [],
-      { autoSend: false },
+    // Guest handoff is only authorized for auto-send in the tab whose sessionStorage pointer matches.
+    expect(isGuestHandoffAuthorizedInCurrentTab('guest-handoff-1')).toBe(false);
+    sessionStorage.setItem(
+      LANDING_HOME_HANDOFF_POINTER_KEY,
+      JSON.stringify({ id: 'guest-handoff-1', createdAt: Date.now() }),
     );
-    expect(degraded.autoSend).toBe(false);
-    expect(degraded.prompt).toBe('画一张海报');
+    expect(isGuestHandoffAuthorizedInCurrentTab('guest-handoff-1')).toBe(true);
+    expect(isGuestHandoffAuthorizedInCurrentTab('other-handoff-2')).toBe(false);
   });
 
   it('strips one-shot landing home handoff query parameters from the Studio URL while keeping unrelated params', () => {
