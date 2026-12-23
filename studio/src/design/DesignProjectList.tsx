@@ -1,4 +1,4 @@
-import { readPrivateView, subscribePrivateView } from '../motion/privateSession';
+import { isCurrentPrivateView, readPrivateView, subscribePrivateView } from '../motion/privateSession';
 import { isDeferredP2Error } from '../motion/p2Deferred';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Popover } from '@base-ui/react/popover';
@@ -307,12 +307,12 @@ function ProjectList({
     designClient.detectEditors().then(res => { if (Array.isArray(res?.editors)) setEditors(res.editors.filter(e => e.available)); }).catch(() => {});
   }, []);
 
-  const currentView = readPrivateView();
   const handleCreate = async (scen: DesignScenarioId) => {
+    const start = readPrivateView();
     setNewMenuOpen(false);
     try {
       const { project } = await designClient.createProject({ scenario: scen });
-      if (currentView !== readPrivateView()) return;
+      if (!isCurrentPrivateView(start)) return;
       if (onCreate) onCreate(project.id); else onOpen(project.id);
     } catch (err) {
       if (isDeferredP2Error(err)) {
@@ -328,12 +328,13 @@ function ProjectList({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
+    const start = readPrivateView();
     setImporting(true);
     try {
       const res = await designClient.importZipFile(file);
       showToast(t('Imported {count} design project(s)', { count: res.projects.length }), 'info', 'feedback');
       await load();
-      if (currentView === readPrivateView() && res.projects[0]) onOpen(res.projects[0].id);
+      if (isCurrentPrivateView(start) && res.projects[0]) onOpen(res.projects[0].id);
     } catch (err) {
       if (isDeferredP2Error(err)) {
         setDeferred(true);

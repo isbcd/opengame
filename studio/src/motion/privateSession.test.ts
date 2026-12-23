@@ -84,7 +84,7 @@ it('keeps checking a covered view every fifteen seconds and stops when the same 
   expect(readPrivateView()).toMatchObject({ masked: true, revision: 0 });
   network.mockResolvedValueOnce(me('one'));
   await vi.advanceTimersByTimeAsync(15000);
-  expect(readPrivateView()).toEqual({ masked: false, revision: 0, guest: false });
+  expect(readPrivateView()).toEqual({ owner: 'one', masked: false, revision: 0, guest: false });
   await vi.advanceTimersByTimeAsync(60000);
   expect(network).toHaveBeenCalledTimes(8);
 });
@@ -134,10 +134,10 @@ it('requires the business error code on the identity endpoint and ignores a supe
   verifyPrivateSession();
   stale.resolve(guest());
   await vi.advanceTimersByTimeAsync(1);
-  expect(readPrivateView()).toEqual({ masked: false, revision: 0, guest: false });
+  expect(readPrivateView()).toEqual({ owner: 'one', masked: false, revision: 0, guest: false });
   verifyPrivateSession();
   await vi.advanceTimersByTimeAsync(1);
-  expect(readPrivateView()).toEqual({ masked: false, revision: 1, guest: true });
+  expect(readPrivateView()).toEqual({ owner: null, masked: false, revision: 1, guest: true });
 });
 
 it('allows unlabelled data during deployment without inferring its owner from a marker', async () => {

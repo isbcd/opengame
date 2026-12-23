@@ -3,13 +3,16 @@ import { readPublicBase } from '../../../shared/public-base';
 import type { CloudSummaryApiResponse } from './cloudAccountTypes';
 
 export type Identity = CloudSummaryApiResponse & { activeWorkspaceId?: string };
-type View = { revision: number; masked: boolean; guest: boolean };
+type View = { owner?: string | null; revision: number; masked: boolean; guest: boolean };
 const listeners = new Set<() => void>();
 let view: View = { revision: 0, masked: false, guest: false };
 let check: ((explicit: boolean) => void) | undefined;
 
 export const privateSessionEnabled = () => Boolean(check);
 export const readPrivateView = () => view;
+export function isCurrentPrivateView(start: View) {
+  return !view.guest && start.revision === view.revision && (start.owner === undefined || start.owner === view.owner);
+}
 export function subscribePrivateView(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
@@ -19,7 +22,7 @@ export function verifyPrivateSession(explicit = false) {
 }
 
 function publish(next: View) {
-  if (view.revision === next.revision && view.masked === next.masked && view.guest === next.guest) return;
+  if (view.owner === next.owner && view.revision === next.revision && view.masked === next.masked && view.guest === next.guest) return;
   view = next;
   for (const listener of listeners) listener();
 }
@@ -45,7 +48,6 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
   const base = readPublicBase();
   if (!base) return () => {};
   const original = window.fetch;
-  let owner: string | null | undefined;
   let userId: string | undefined;
   let generation = 0;
   let sequence = 0;
@@ -57,15 +59,14 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
 
   async function confirm(response: Response, data: Identity, order: number, notice: number, guest: boolean) {
     const next = guest ? null : await identityOwner(response, data);
-    if (next === undefined || notice !== generation || order < confirmed && next !== owner) throw cancelled();
-    const changed = owner !== undefined && owner !== next;
+    if (next === undefined || notice !== generation || order < confirmed && next !== view.owner) throw cancelled();
+    const changed = view.owner !== undefined && view.owner !== next;
     // A workspace switch still rebinds SWR, but must not reset the same user's open project.
     const leaving = changed && (!userId || guest || data.user?.id !== userId);
     userId = guest ? undefined : data.user?.id;
     confirmed = Math.max(order, confirmed);
-    owner = next;
     clearTimeout(retry);
-    publish({ revision: view.revision + Number(leaving), masked: false, guest });
+    publish({ owner: next, revision: view.revision + Number(leaving), masked: false, guest });
     onIdentity(guest ? null : data, changed);
   }
 
@@ -117,16 +118,16 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     if (!label) return response;
     // A sibling can refresh the shared cache while identity verification is in flight.
     // Compare with the verified result before discarding a matching list response.
-    while (view.masked || controller && (notice !== generation || label !== owner)) {
+    while (view.masked || controller && (notice !== generation || label !== view.owner)) {
       if (view.masked) {
         await new Promise<void>(resolve => {
           const unsubscribe = subscribePrivateView(() => { unsubscribe(); resolve(); });
         });
       } else await pending;
     }
-    if (owner === undefined) owner = label;
+    if (view.owner === undefined) publish({ ...view, owner: label });
     // A response may cross the current verification, never an entire A → B → A cycle.
-    if (label === owner && view.revision <= revision + 1) return response;
+    if (label === view.owner && view.revision <= revision + 1) return response;
     if (retryRead && notice === generation && order > confirmed) {
       verifyPrivateSession();
       await pending;
@@ -134,7 +135,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     if (revision !== view.revision) throw cancelled();
     // First binding need not invalidate a mounted list. Repeat a read once, never a write.
     const method = init?.method ?? (input instanceof Request ? input.method : 'GET');
-    if (retryRead && owner && method.toUpperCase() === 'GET') return guarded(input, init, false);
+    if (retryRead && view.owner && method.toUpperCase() === 'GET') return guarded(input, init, false);
     throw cancelled();
   };
   window.fetch = guarded;
