@@ -38,6 +38,7 @@ const account = (id: string) => Response.json({
 const finish = vi.fn();
 let nextSummary: () => Promise<Response>;
 let current: string | null;
+let focusResponse: Promise<Response> | undefined;
 let recheck: Promise<void> | undefined;
 let dispose: () => void;
 let host: HTMLDivElement;
@@ -50,6 +51,7 @@ beforeEach(() => {
   setCachedCloudDisklessMode(true);
   setCloudAuthHint('guest');
   current = null;
+  focusResponse = undefined;
   recheck = undefined;
   popup.mockReset();
   vi.stubGlobal('IntersectionObserver', class { observe() {} unobserve() {} disconnect() {} });
@@ -58,6 +60,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
     const path = new URL(String(input), location.href).pathname;
     if (recheck && (path === '/auth/me' || path.endsWith('/account/summary'))) await recheck;
+    if (path === '/auth/me' && focusResponse) return focusResponse;
     if (path === '/auth/me') return current ? account(current) : Response.json({ errorCode: 'auth_required' }, { status: 401 });
     if (path.endsWith('/account/summary')) return nextSummary();
     if (path.endsWith('/begin')) return Response.json({
@@ -122,6 +125,66 @@ it('closes the dialog and finishes once when its summary confirms the guest sign
   expect(host.querySelector('dialog[open]')).toBeNull();
   expect(finish).toHaveBeenCalledTimes(1);
 });
+
+it.each([
+  ['first visit', 'focus first'], ['first visit', 'summary first'],
+  ['confirmed guest', 'focus first'], ['confirmed guest', 'summary first'],
+] as const)('finishes the same sign-in after focus (%s, %s)', async (initial, order) => {
+  if (initial === 'confirmed guest') await confirmGuest();
+  const summary = Promise.withResolvers<Response>();
+  const focus = Promise.withResolvers<Response>();
+  nextSummary = vi.fn().mockReturnValueOnce(summary.promise);
+  await login();
+  expect(nextSummary).toHaveBeenCalledOnce();
+  focusResponse = focus.promise;
+  const now = vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 500);
+  window.dispatchEvent(new Event('focus'));
+  now.mockRestore();
+  if (order === 'summary first') {
+    await act(async () => { summary.resolve(account('first')); });
+    expect(host.querySelector('dialog[open]')).not.toBeNull();
+    expect(host.querySelector('[role=alert]')).toBeNull();
+    expect(finish).not.toHaveBeenCalled();
+  }
+  await act(async () => {
+    focus.resolve(account('first'));
+    await vi.waitFor(() => expect(getPrivateSwrIdentity()).toBe('first:workspace'));
+    if (order === 'focus first') summary.resolve(account('first'));
+  });
+  expect(getHostedAccountState()).toBe('signed-in');
+  expect(host.querySelector('dialog[open]')).toBeNull();
+  expect(host.querySelector('[role=alert]')).toBeNull();
+  expect(finish).toHaveBeenCalledOnce();
+});
+
+it.each(['other account', 'other workspace', 'guest', 'failed check', 'session notice'] as const)(
+  'rejects the outstanding login summary after focus with %s', async scenario => {
+    const summary = Promise.withResolvers<Response>();
+    nextSummary = vi.fn(async () => account('first')).mockReturnValueOnce(summary.promise);
+    await login();
+    expect(nextSummary).toHaveBeenCalledOnce();
+    focusResponse = Promise.resolve(scenario === 'guest' ? Response.json({ errorCode: 'auth_required' }, { status: 401 })
+      : scenario === 'failed check' ? new Response(null, { status: 503 })
+      : scenario === 'other workspace' ? Response.json({ authenticated: true, user: { id: 'first' }, activeWorkspaceId: 'other' },
+        { headers: { 'X-Studio-Owner': 'other' } })
+      : account(scenario === 'other account' ? 'second' : 'first'));
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    if (scenario === 'session notice') {
+      await act(async () => {
+        notices.dispatchEvent(new MessageEvent('message', {
+          data: { type: 'od-session-changed', source: 'cloud', reason: 'login' },
+        }));
+      });
+    }
+    await act(async () => { summary.resolve(account('first')); });
+    expect(host.querySelector('dialog[open]')).not.toBeNull();
+    expect(host.querySelector('[role=alert]')).not.toBeNull();
+    expect(finish).not.toHaveBeenCalled();
+    if (scenario === 'guest') expect(readPrivateView().guest).toBe(true);
+    if (scenario === 'other account') expect(getPrivateSwrIdentity()).toBe('second:workspace');
+    if (scenario === 'other workspace') expect(getPrivateSwrIdentity()).toBe('first:other');
+  },
+);
 
 it('rejects the delayed login result after another tab confirms a different account', async () => {
   await confirmGuest();

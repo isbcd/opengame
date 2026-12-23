@@ -62,13 +62,23 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
   let sequence = 0;
   let confirmed = 0;
   let controller: AbortController | undefined;
-  let pending: Promise<void> | undefined;
+  let pending: Promise<{ owner: string | null; change: number | void } | undefined> | undefined;
+  let returnCheck: { from: number; to: number } | undefined;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let lastProbe = -Infinity;
 
-  async function confirm(response: Response, data: Identity, order: number, notice: number, guest: boolean) {
+  async function confirm(response: Response, data: Identity, order: number, notice: number, guest: boolean, refresh = false) {
     const next = guest ? null : await identityOwner(response, data);
-    if (next === undefined || notice !== generation || order < confirmed && next !== view.owner) throw cancelled();
+    if (next === undefined || order < confirmed && next !== view.owner) throw cancelled();
+    if (notice !== generation) {
+      // Only a tab return may bridge a pending refresh. Reuse its exact confirmation
+      // without publishing the older summary or accepting an intervening notice.
+      const focus = returnCheck;
+      if (!refresh || !next || focus?.from !== notice || focus.to !== generation) throw cancelled();
+      const result = await pending;
+      if (focus.to !== generation || result?.owner !== next || view.owner !== next) throw cancelled();
+      return result;
+    }
     const changed = view.owner !== undefined && view.owner !== next;
     // A workspace switch still rebinds SWR, but must not reset the same user's open project.
     const leaving = changed && (!userId || guest || data.user?.id !== userId);
@@ -76,7 +86,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     confirmed = Math.max(order, confirmed);
     clearTimeout(retry);
     publish({ owner: next, revision: view.revision + Number(leaving), masked: false, guest });
-    return onIdentity(guest ? null : data, changed);
+    return { owner: next, change: onIdentity(guest ? null : data, changed) };
   }
 
   async function probe(attempt: number, notice: number) {
@@ -88,7 +98,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
       const response = await original.call(window, '/auth/me', { cache: 'no-store', redirect: 'error', signal: current.signal });
       const data = await response.json();
       const guest = response.status === 401 && data?.errorCode === 'auth_required';
-      if (!current.signal.aborted && (guest || response.ok)) await confirm(response, data, order, notice, guest);
+      if (!current.signal.aborted && (guest || response.ok)) return await confirm(response, data, order, notice, guest);
     } catch {
       if (notice !== generation) return;
     } finally {
@@ -120,7 +130,8 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     if (!response.ok || response.redirected) return response;
     if (path === apiUrl('account/summary')) {
       const data = await response.clone().json();
-      const change = await confirm(response, data, order, notice, data?.authenticated === false && !data.user && (!data.state || data.state === 'signed-out'));
+      const guest = data?.authenticated === false && !data.user && (!data.state || data.state === 'signed-out');
+      const { change } = await confirm(response, data, order, notice, guest, url.searchParams.get('refresh') === 'true');
       if (typeof change === 'number') summaryChanges.set(response, change);
       return response;
     }
@@ -151,7 +162,11 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
   window.fetch = guarded;
   const onReturn = (event: Event) => {
     if (document.hidden) clearTimeout(retry);
-    else if (event.type !== 'focus' || performance.now() - lastProbe > 250) verifyPrivateSession();
+    else if (event.type !== 'focus' || performance.now() - lastProbe > 250) {
+      const from = generation;
+      verifyPrivateSession();
+      if (!view.masked && event.type !== 'online') returnCheck = { from, to: generation };
+    }
   };
   window.addEventListener('focus', onReturn);
   window.addEventListener('online', onReturn);
