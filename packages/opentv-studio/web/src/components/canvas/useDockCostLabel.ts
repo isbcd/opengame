@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { buildMediaEstimateRequest, isVideoConditionedEstimate } from '@shared/media-estimate';
+import { buildMediaEstimateRequest, draftImageCount, isVideoConditionedEstimate } from '@shared/media-estimate';
 import { computeEstimatedCostUsd, isLiteModelId, quoteModelGenerationCostUsd } from '@shared/model-presets';
 import { isLocalCodingAgentModel } from '@shared/local-agent-models';
 import { audioGenerationPrompt } from '@shared/node-validation';
 import type { CanvasDocument, CanvasNode, ModelDescriptor } from '@shared/types';
 import { api } from '@/api/client';
-import { savedDockQuote } from '@/store/cloudQuotePlan';
+import { cloudDockLabel, savedDockQuote } from '@/store/cloudQuotePlan';
 import { cloudScope, isCloud } from '@/api/cloud';
 import { tvMembership } from '@/i18n/tvMembership';
 import { apiFetch } from '@/api/transport';
@@ -34,8 +34,7 @@ function buildCloudEstimatePayload(
     (node.type === 'image' ? '1K' : node.type === 'video' ? '720p' : undefined);
   const aspectRatio = node.data.aspectRatio ?? ratio ?? '9:16';
   if (node.type === 'image') {
-    const inputImages = (node.data.inputAssets?.length ?? 0) +
-      (canvas?.edges.filter((e) => e.target === node.id).length ?? 0);
+    const inputImages = draftImageCount(node, canvas);
     return {
       model: model.id,
       nodeType: 'image',
@@ -230,10 +229,7 @@ export function useDockCostLabel({
   if ((cloud && (!catalogReady || !model)) || (lite && !isCloud() && model && !isLiteModelId(model.id))) return '';
   const { durationSec, resolution, batchCount } = node.data;
   const count = Math.max(1, Math.min(4, Math.round(batchCount ?? 1)));
-  if (total.saved) return total.credits === undefined ? '' : `⚡${total.credits}`;
-  if (isCloud() && media) {
-    return online?.credits === undefined ? '' : `${text.estimate} ⚡${online.credits * count}`;
-  }
+  if (isCloud() && media) return cloudDockLabel(total, online?.credits, count, text.estimate);
   if (online?.waived) {
     const prefix = count > 1 ? text.costEach : text.cost;
     return online.concurrency ? prefix + ' $0 · ' + text.concurrent(online.concurrency) : prefix + ' $0';

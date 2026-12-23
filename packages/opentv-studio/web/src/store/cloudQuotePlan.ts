@@ -27,6 +27,16 @@ export function savedDockQuote(canvas: CanvasDocument, node: CanvasNode) {
   return { canvasId: canvas.id, expectedRevision: canvas.revision, nodeId: node.id };
 }
 
+export function cloudDockLabel(
+  total: { saved: boolean; credits?: string },
+  unitCredits: number | undefined,
+  count: number,
+  estimate: string,
+): string {
+  if (total.saved) return total.credits === undefined ? '' : `⚡${total.credits}`;
+  return unitCredits === undefined ? '' : `${estimate} ⚡${unitCredits * count}`;
+}
+
 function isCompletedAndFresh(node: CanvasNode, staleIds: ReadonlySet<string>): boolean {
   if (node.data.status !== 'completed' || node.data.stale === true || staleIds.has(node.id)) {
     return false;

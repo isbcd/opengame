@@ -737,3 +737,24 @@ describe('Cloud generation dock', () => {
     }
   });
 });
+
+it('counts unique draft references without treating text edges or audio assets as images', async () => {
+  const { draftImageCount } = await import('../../opentv-shared/media-estimate.ts');
+  const ref = { id: 'a', relativePath: 'a.png', kind: 'image' as const, name: 'a', createdAt: '' };
+  const target = makeNode('target', 'image', { inputAssets: [ref, { ...ref, id: 'b', kind: 'audio' }] });
+  const source = makeNode('ref', 'image', { outputAssets: [ref, { ...ref, id: 'c', relativePath: 'c.png' }] });
+  const canvas = makeCanvas([source, target, makeNode('caption', 'text')], [
+    { id: 'a', source: 'ref', target: 'target' },
+    { id: 'b', source: 'caption', target: 'target' },
+  ]);
+  assert.equal(draftImageCount(target, canvas), 2);
+});
+
+it('uses saved batch totals verbatim and multiplies draft unit prices only once', async () => {
+  const { cloudDockLabel } = await import('../web/src/store/cloudQuotePlan.ts');
+  assert.equal(cloudDockLabel({ saved: true, credits: '40' }, 12, 4, 'Est.'), '⚡40');
+  assert.equal(cloudDockLabel({ saved: true, credits: '0' }, 12, 4, 'Est.'), '⚡0');
+  assert.equal(cloudDockLabel({ saved: true }, 12, 4, 'Est.'), '');
+  assert.equal(cloudDockLabel({ saved: false }, 12, 4, 'Est.'), 'Est. ⚡48');
+  assert.equal(cloudDockLabel({ saved: false }, 0, 4, '预估'), '预估 ⚡0');
+});
