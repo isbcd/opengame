@@ -60,7 +60,7 @@ export interface MyTvWorkspace {
   retry: () => void;
 }
 
-type TvSubFilter = 'all' | 'projects' | 'image' | 'video' | 'audio';
+type TvSubFilter = 'all' | 'projects' | 'image' | 'video' | 'audio' | 'script';
 
 function openTvStudioHome() {
   const target = new URL('/studios/tv', location.href);
@@ -406,7 +406,7 @@ function TvMediaAssetTile({
           ) : asset.kind === 'audio' ? (
             <RemixIcon name="music-2-line" size={30} />
           ) : (
-            <RemixIcon name="movie-line" size={30} />
+            <RemixIcon name={asset.kind === 'script' ? 'file-text-line' : 'movie-line'} size={30} />
           )}
         </span>
         <span className="om-asset-tile-caption">
@@ -524,7 +524,7 @@ export function TvAssetsGrid({
   }, [data.projects, visibilityFilter, query, sort, t]);
 
   const mediaAssets = useMemo(
-    () => (data.assets ?? []).filter(asset => asset.kind === 'image' || asset.kind === 'video' || asset.kind === 'audio'),
+    () => (data.assets ?? []).filter(asset => asset.kind === 'image' || asset.kind === 'video' || asset.kind === 'audio' || asset.kind === 'script'),
     [data.assets],
   );
 
@@ -536,7 +536,7 @@ export function TvAssetsGrid({
   const shownAssets = useMemo(() => {
     const base = mediaAssets.filter(asset => {
       if (visibilityFilter !== 'all' && !visibleProjectIds.has(asset.projectId)) return false;
-      if (subFilter === 'image' || subFilter === 'video' || subFilter === 'audio') {
+      if (subFilter !== 'all' && subFilter !== 'projects') {
         return asset.kind === subFilter;
       }
       return true;
@@ -576,6 +576,7 @@ export function TvAssetsGrid({
     image: mediaAssets.filter(a => a.kind === 'image').length,
     video: mediaAssets.filter(a => a.kind === 'video').length,
     audio: mediaAssets.filter(a => a.kind === 'audio').length,
+    script: mediaAssets.filter(a => a.kind === 'script').length,
   };
 
   const subTabs: Array<{ id: TvSubFilter; label: string; count?: number }> = [
@@ -584,6 +585,7 @@ export function TvAssetsGrid({
     { id: 'image', label: t('Images'), count: counts.image },
     { id: 'video', label: t('Videos'), count: counts.video },
     { id: 'audio', label: t('Audio'), count: counts.audio },
+    { id: 'script', label: t('TV script'), count: counts.script },
   ];
 
   const projectsHeading = t('TV projects');
@@ -722,7 +724,7 @@ export function TvAssetsGrid({
                         >
                           <span className="om-asset-list-thumb om-media-surface">
                             <RemixIcon
-                              name={asset.kind === 'image' ? 'image-line' : asset.kind === 'audio' ? 'music-2-line' : 'movie-line'}
+                              name={asset.kind === 'image' ? 'image-line' : asset.kind === 'audio' ? 'music-2-line' : asset.kind === 'script' ? 'file-text-line' : 'movie-line'}
                               size={18}
                             />
                           </span>
