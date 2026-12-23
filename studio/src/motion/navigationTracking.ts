@@ -2,7 +2,7 @@ import { useMemo } from 'react';
 import type { ResolvedV2RouteContext } from '../router/V2RouteContext';
 import { onTrackingV2Activated, trackV2ElementViewed } from './trackingV2';
 
-type NavElement = 'brand_logo' | 'new_task' | 'nav_item' | 'nav_mcp' | 'nav_explore' | 'nav_studio' | 'nav_media' | 'github_link';
+type NavElement = 'brand_logo' | 'new_task' | 'nav_item' | 'nav_mcp' | 'nav_explore' | 'nav_studio' | 'nav_media' | 'github_link' | 'open_external';
 
 /** Bind to the actual controls so clipped or collapsed navigation does not count as seen. */
 export function useNavigationViews(

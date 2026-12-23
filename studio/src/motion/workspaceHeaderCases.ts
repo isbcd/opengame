@@ -13,6 +13,52 @@ interface HeaderFixture {
 }
 
 export function registerWorkspaceHeaderCases(getFixture: () => HeaderFixture) {
+  it.each([
+    [1280, 'Short Drama Studio', 'short_drama', 'nav_studio', 5, false],
+    [700, 'Short Drama Studio', 'short_drama', 'nav_studio', 9, false],
+    [700, '3D', '3d', 'nav_studio', 8, false],
+    [700, 'Nano Banana 3', 'nano3', 'open_external', 1, false],
+    [700, 'HappyWan', 'happywan', 'open_external', 2, true],
+  ] as const)('attributes visible rail impressions and clicks for %s px / %s', async (width, label, target, element, position, middle) => {
+    const { mount, click } = getFixture();
+    vi.stubGlobal('innerWidth', width);
+    const tracking = await import('./trackingV2');
+    const view = vi.spyOn(tracking, 'trackV2ElementViewed').mockReturnValue('queued');
+    const clicked = vi.spyOn(tracking, 'trackV2ElementClicked').mockReturnValue('queued');
+    const observers = new Map<Element, (ratio: number) => void>();
+    vi.stubGlobal('IntersectionObserver', class {
+      constructor(private callback: (entries: Partial<IntersectionObserverEntry>[]) => void) {}
+      observe(node: Element) {
+        observers.set(node, ratio => this.callback([{ target: node, isIntersecting: ratio > 0, intersectionRatio: ratio }]));
+      }
+      unobserve(node: Element) { observers.delete(node); }
+      disconnect() {}
+    });
+    history.replaceState(null, '', '/studios/game');
+    await mount();
+    if (width === 700) await click('Open sidebar');
+    const entry = [...document.querySelectorAll<HTMLElement>('.om-app-sidebar .om-app-sidebar-item')]
+      .find(node => (node.getAttribute('aria-label') ?? node.querySelector('.om-app-sidebar-item-label')?.textContent) === label)!;
+    const expose = observers.get(entry)!;
+    view.mockClear();
+    expose(0.25);
+    expect(view).not.toHaveBeenCalled();
+    expose(1);
+    expect(view).toHaveBeenCalledTimes(1);
+    const props = view.mock.calls[0]![0];
+    expect(props).toMatchObject({ area: 'workspace_rail', element, position });
+    expect(view.mock.calls[0]![1]).toMatchObject({ viewKey: `${element}_${position}` });
+    clicked.mockClear();
+    const event = middle ? 'auxclick' : 'click';
+    if (entry.tagName === 'A') entry.addEventListener(event, e => e.preventDefault(), { once: true });
+    await act(async () => {
+      entry.dispatchEvent(new MouseEvent(event, { bubbles: true, cancelable: true, button: middle ? 1 : 0 }));
+    });
+    const clicks = clicked.mock.calls.map(([value]) => value).filter(value => value.element === element);
+    expect(clicks).toHaveLength(1);
+    expect(clicks[0]).toMatchObject({ ...props, nav_target: target });
+  });
+
   const pricingEntry = 'a[data-layout="sidebar"]';
   const pricingDrawer = '.om-app-sidebar-drawer';
   const sidebarPricing = () => document.querySelector<HTMLAnchorElement>(`.om-app-sidebar-upgrade ${pricingEntry}`);

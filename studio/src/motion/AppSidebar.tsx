@@ -865,21 +865,6 @@ export function AppSidebar({
     onAfterNavigate?.();
   };
 
-  const shortDramaEntry = onOpenShortDrama && (
-    <Button
-      variant="plain"
-      type="button"
-      className="om-app-sidebar-item"
-      data-active={shortDramaActive || undefined}
-      aria-current={shortDramaActive ? 'page' : undefined}
-      onPointerEnter={() => scheduleCloseFlyout(70)}
-      onClick={() => navigateAndClose(onOpenShortDrama)}
-    >
-      <SidebarHoverIcon name="drama-slate-line" filled={shortDramaActive} />
-      <span className="om-app-sidebar-item-label">{t('Short Drama Studio')}</span>
-    </Button>
-  );
-
   const mediaStudios = creativeStudios.filter((studio): studio is MediaStudio => studio.surface === 'media');
   const threeDStudio = creativeStudios.find(studio => studio.id === '3d');
   const orderedStudios = SIDEBAR_STUDIO_ORDER
@@ -980,6 +965,30 @@ export function AppSidebar({
 
   const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(trackingPage) });
   const navView = useNavigationViews(routeCtx, 'workspace_rail', visible);
+  // Reserve distinct impression positions after the existing studios, even when the drawer list is folded.
+  const threeDPosition = orderedStudios.length + 1;
+  const shortDramaPosition = workspaceOnly ? workspacePrimaryStudios.length + 1 : threeDPosition + (threeDStudio ? 1 : 0);
+  const shortDramaEntry = onOpenShortDrama && (
+    <Button
+      variant="plain"
+      type="button"
+      className="om-app-sidebar-item"
+      ref={navView('nav_studio', shortDramaPosition)}
+      data-active={shortDramaActive || undefined}
+      aria-current={shortDramaActive ? 'page' : undefined}
+      onPointerEnter={() => scheduleCloseFlyout(70)}
+      onClick={() => {
+        reportCreativeClick(trackingPage, 'creative_nav', 'nav_studio',
+          { navTarget: 'short-drama', studio: 'short-drama', inOverflow: false },
+          undefined, { rail: routeCtx, position: shortDramaPosition });
+        navigateAndClose(onOpenShortDrama);
+      }}
+    >
+      <SidebarHoverIcon name="drama-slate-line" filled={shortDramaActive} />
+      <span className="om-app-sidebar-item-label">{t('Short Drama Studio')}</span>
+    </Button>
+  );
+
   const onBrandClick = () => {
     if (!routeCtx.suppressed) trackV2ElementClicked({
       page: routeCtx.page, scene: routeCtx.scene, area: 'workspace_rail', element: 'brand_logo', nav_target: 'home',
@@ -1122,9 +1131,10 @@ export function AppSidebar({
     mcp: { label: 'Generate with Open Design MCP', className: 'om-creative-client-menu' },
   };
 
-  const studioItemProps = (studio: CreativeStudio, index: number, active: boolean) => {
+  const studioItemProps = (studio: CreativeStudio, position: number, active: boolean) => {
     const preloadTarget = studio.surface === 'techniques' ? 'skills' : studio.id;
     return {
+      ref: navView('nav_studio', position),
       'data-active': active || undefined,
       'aria-current': active ? 'page' as const : undefined,
       onPointerEnter: () => {
@@ -1133,7 +1143,7 @@ export function AppSidebar({
       },
       onFocus: () => prefetchStudioTarget(preloadTarget),
       onClick: () => {
-        reportCreativeClick(trackingPage, 'creative_nav', 'nav_studio', { navTarget: studio.id, studio: studio.id, inOverflow: false }, undefined, { rail: routeCtx, position: index + 1 });
+        reportCreativeClick(trackingPage, 'creative_nav', 'nav_studio', { navTarget: studio.id, studio: studio.id, inOverflow: false }, undefined, { rail: routeCtx, position });
         navigateAndClose(() => onChooseStudio(studio));
       },
     };
@@ -1390,10 +1400,9 @@ export function AppSidebar({
                     variant="plain"
                     type="button"
                     className="om-app-sidebar-item"
-                    ref={navView('nav_studio', index + 1)}
                     data-studio={studio.id}
                     data-badge={primaryStudioBadge(studio)}
-                    {...studioItemProps(studio, index, active)}
+                    {...studioItemProps(studio, index + 1, active)}
                   >
                     <SidebarHoverIcon name={WORKSPACE_STUDIO_ICONS[studio.id] ?? studio.icon} filled={active} />
                     <span className="om-app-sidebar-item-label">{t(studio.title)}</span>
@@ -1499,17 +1508,7 @@ export function AppSidebar({
                 variant="plain"
                 type="button"
                 className="om-app-sidebar-item"
-                data-active={isStudioActive(threeDStudio) || undefined}
-                aria-current={isStudioActive(threeDStudio) ? 'page' : undefined}
-                onPointerEnter={() => {
-                  scheduleCloseFlyout(70);
-                  prefetchStudioTarget('skills');
-                }}
-                onFocus={() => prefetchStudioTarget('skills')}
-                onClick={() => {
-                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_studio', { navTarget: '3d', studio: '3d', inOverflow: false });
-                  navigateAndClose(() => onChooseStudio(threeDStudio));
-                }}
+                {...studioItemProps(threeDStudio, threeDPosition, isStudioActive(threeDStudio))}
               >
                 <span className="om-app-sidebar-item-icon" aria-hidden="true">
                   <RemixIcon name="box-3-line" size={16} />
@@ -1583,9 +1582,8 @@ export function AppSidebar({
                       <Button
                         variant="plain"
                         type="button"
-                        ref={navView('nav_studio', index + 1)}
                         className="om-app-sidebar-item om-app-sidebar-subitem"
-                        {...studioItemProps(studio, index, active)}
+                        {...studioItemProps(studio, index + 1, active)}
                       >
                         <span className="om-app-sidebar-item-icon" aria-hidden="true">
                           <RemixIcon name={studio.icon} size={15} />
@@ -1630,20 +1628,22 @@ export function AppSidebar({
               const href = externalProductHref(link, locale);
               const hint = t('Open {value0} in a new tab', { value0: link.label });
               const hintId = `om-app-sidebar-external-hint-${link.id}-${inDrawer ? 'drawer' : 'rail'}`;
+              const position = index + 1;
               const reportExternalClick = () => {
                 reportCreativeClick(
                   trackingPage,
                   'creative_nav',
                   'open_external',
-                  { navTarget: link.id, position: index + 1, inOverflow: inDrawer },
+                  { navTarget: link.id, position, inOverflow: inDrawer },
                   undefined,
-                  { v2Only: true },
+                  { v2Only: true, rail: routeCtx, position },
                 );
               };
               return (
                 <a
                   key={link.id}
                   className="om-app-sidebar-item om-app-sidebar-external"
+                  ref={navView('open_external', position)}
                   data-external-product={link.id}
                   href={href}
                   target="_blank"
