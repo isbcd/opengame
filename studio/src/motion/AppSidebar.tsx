@@ -489,6 +489,8 @@ export type AppNavigationProps = {
   onOpenShortDrama?: () => void;
   cinemaActive?: boolean;
   shortDramaActive?: boolean;
+  workflowAppsActive?: boolean;
+  onOpenWorkflowApps?: () => void;
   scenarioActive?: ScenarioId | 'hub' | null;
   settings: SettingsSection | null;
   trackingPage: CreativePage;
@@ -580,10 +582,12 @@ export function AppSidebar({
   designActive,
   cinemaActive,
   shortDramaActive,
+  workflowAppsActive,
   scenarioActive,
   settings,
   trackingPage,
   onOpenShortDrama,
+  onOpenWorkflowApps,
   onNewTask, loginBonus,
   onOpenAgentStart,
   onSelectChat,
@@ -773,6 +777,7 @@ export function AppSidebar({
     designActive,
     cinemaActive,
     shortDramaActive,
+    workflowAppsActive,
     scenarioActive,
     destination,
     soundTab,
@@ -875,6 +880,25 @@ export function AppSidebar({
     >
       <SidebarHoverIcon name="drama-slate-line" filled={shortDramaActive} />
       <span className="om-app-sidebar-item-label">{t('Short Drama Studio')}</span>
+    </Button>
+  );
+
+  const workflowAppsEntry = onOpenWorkflowApps && (
+    <Button
+      variant="plain"
+      type="button"
+      className="om-app-sidebar-item"
+      data-active={workflowAppsActive || undefined}
+      aria-current={workflowAppsActive ? 'page' : undefined}
+      onPointerEnter={() => {
+        scheduleCloseFlyout(70);
+        preloadWorkspacePage('workflowApps');
+      }}
+      onFocus={() => preloadWorkspacePage('workflowApps')}
+      onClick={() => navigateAndClose(onOpenWorkflowApps)}
+    >
+      <SidebarHoverIcon name="clapperboard-line" filled={workflowAppsActive} />
+      <span className="om-app-sidebar-item-label">{t('Drama Ad Studio')}</span>
     </Button>
   );
 
@@ -1479,6 +1503,7 @@ export function AppSidebar({
                 );
               })}
               {shortDramaEntry}
+              {workflowAppsEntry}
             </div>
           )}
 
@@ -1681,6 +1706,7 @@ export function AppSidebar({
             )}
 
             {shortDramaEntry}
+            {workflowAppsEntry}
 
             <div
               className="om-app-sidebar-split"
@@ -1837,6 +1863,7 @@ export function AppCollapsedTopBar({
   designActive,
   cinemaActive,
   shortDramaActive,
+  workflowAppsActive,
   scenarioActive,
   soundTab,
   destination,
@@ -1854,6 +1881,7 @@ export function AppCollapsedTopBar({
   | 'designActive'
   | 'cinemaActive'
   | 'shortDramaActive'
+  | 'workflowAppsActive'
   | 'scenarioActive'
   | 'soundTab'
   | 'onOpenPage'
@@ -1903,13 +1931,16 @@ export function AppCollapsedTopBar({
     designActive,
     cinemaActive,
     shortDramaActive,
+    workflowAppsActive,
     scenarioActive,
     destination,
     soundTab,
     activeChatIntent,
   });
   const effectiveTitle = pageTitle ?? (underTopNav
-    ? activeStudioContext === 'game'
+    ? workflowAppsActive
+      ? t('Drama Ad Studio')
+      : activeStudioContext === 'game'
       ? t('Game Studio')
       : activeStudioContext === 'motion'
         ? t('Motion Studio')

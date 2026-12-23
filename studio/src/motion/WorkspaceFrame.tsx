@@ -1237,6 +1237,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     && !navPage.cinemaLanding
     && !navPage.scenario
     && !navPage.scenarioHub
+    && !navPage.workflowApps
     && !navPage.assets
     && !navSettings;
   const isBrowseFullWidth = !navPage.workspaceRail && (isExploreBrowseTemplateLibrary
@@ -1331,6 +1332,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     designActive: !navTemplatesPage && (Boolean(navPage.designScene) || navDesignWorkflow || (navSuperAgentActive && !navPage.superAgentChat && navPage.superAgentMode === 'design')),
     shortDramaActive: !navTemplatesPage && navPage.shortDrama,
     onOpenShortDrama: () => navigatePage({ shortDrama: true, templates: false }),
+    workflowAppsActive: !navTemplatesPage && Boolean(navPage.workflowApps),
+    onOpenWorkflowApps: () => navigatePage({ workflowApps: true, workflowAppSlug: 'drama-ad', templates: false }),
     cinemaActive: !navTemplatesPage && navPage.cinemaLanding,
     scenarioActive: !navTemplatesPage && !navSettings && !navDesignWorkflow
       ? (navPage.scenario ?? (navPage.scenarioHub ? 'hub' : null))
@@ -1373,7 +1376,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     {cloudWeb && <WorkspaceGoogleOneTap
       bfBannerVisible={bfBannerVisible}
       hostChrome={hostChrome}
-      stayOnPage={() => Boolean(editorActive || page.motion || page.shortDrama || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
+      stayOnPage={() => Boolean(editorActive || page.motion || page.shortDrama || page.gameId || page.superAgent || page.studio || page.designScene || page.designProject || page.specialty || page.cinemaLanding || page.scenario || page.scenarioHub || page.workflowApps || (page.explore && hasPreservedUnsavedDraft(null, readAuthPendingDraft())))}
       onPromptSettled={setOneTapSettled}
       showToast={navigationToast.showToast}
       dismissToast={navigationToast.dismissToast}

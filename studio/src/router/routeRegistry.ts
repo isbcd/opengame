@@ -20,6 +20,7 @@ export type WorkspaceRouteId =
   | 'design'
   | 'scenarios'
   | 'scenario'
+  | 'apps'
   | 'game'
   | 'skills'
   | 'plugins'
@@ -221,6 +222,13 @@ export const workspaceRouteRegistry: readonly WorkspaceRouteDefinition[] = [
     matches: page => Boolean(page.scenario),
   },
   {
+    id: 'apps',
+    keepAlive: false,
+    standalone: true,
+    trackingPage: 'creative_studio',
+    matches: page => Boolean(page.workflowApps),
+  },
+  {
     id: 'game',
     keepAlive: false,
     standalone: true,
@@ -305,6 +313,7 @@ export function isWorkspacePageOpen(page: WorkspacePage, templatesPage: boolean)
     || page.explore
     || page.scenarioHub
     || Boolean(page.scenario)
+    || Boolean(page.workflowApps)
     || page.assets
     || page.skills
     || page.plugins
@@ -324,6 +333,7 @@ export function resolveRouteArrival(page: WorkspacePage, templatesPage: boolean)
   if (page.superAgent && !page.settings) return 'agent';
   if (page.scenarioHub) return 'workflows';
   if (page.scenario) return 'workflow:' + page.scenario;
+  if (page.workflowApps) return page.workflowAppSlug ? 'app:' + page.workflowAppSlug : 'apps';
   if (page.specialty?.id === 'game' && !page.skills) return 'game';
   if (page.designProject) return 'design:project';
   if (page.designScene === 'projects') return 'design:projects';
@@ -657,6 +667,14 @@ export function resolveV2PageArrival(
     case 'scenario':
       return {
         arrivalKey: page.scenario ? `studio:scenario:${page.scenario}` : 'studio:scenarios',
+        page: 'studio',
+        scene: 'workflows',
+        studio: 'motion',
+        workType: 'motion',
+      };
+    case 'apps':
+      return {
+        arrivalKey: page.workflowAppSlug ? `studio:apps:${page.workflowAppSlug}` : 'studio:apps',
         page: 'studio',
         scene: 'workflows',
         studio: 'motion',

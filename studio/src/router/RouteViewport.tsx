@@ -44,6 +44,7 @@ import {
   LazyScenarioHub, LazyScenarioWorkspace,
   LazySettingsCenter,
   LazySkillsPage,
+  LazyWorkflowAppPage,
 } from './lazyPages';
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
@@ -608,6 +609,18 @@ export function RouteViewport({
                 onStartScenario={workflowsEnabled ? () => openScenario('design-full-chain', undefined, true, 'design') : undefined}
               />
             )}
+          </RouteSurface>
+        </div>
+      )}
+
+      {page.workflowApps && !templatesPage && (
+        <div className="om-assets-host om-route-surface" style={{ padding: 0 }}>
+          <RouteSurface>
+            <LazyWorkflowAppPage
+              slug={page.workflowAppSlug}
+              onSelectApp={nextSlug => navigatePage({ workflowApps: true, workflowAppSlug: nextSlug, templates: false })}
+              onBack={returnToExplore}
+            />
           </RouteSurface>
         </div>
       )}

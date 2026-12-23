@@ -45,6 +45,7 @@ export const SPA_ROUTE_PREFIXES = [
   '/audio',
   '/studios',
   '/scenarios',
+  '/apps',
   '/game',
   '/skills',
   '/plugins',
@@ -356,6 +357,10 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
         } else {
           query.set('page', 'scenarios');
         }
+        break;
+      case 'apps':
+        query.set('page', 'apps');
+        if (second && !query.has('appSlug')) query.set('appSlug', second);
         break;
       case 'game': {
         query.set('page', 'game');
