@@ -338,8 +338,10 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
     // A workspace selector cannot change the session against which a submission is checked.
     const selectedWorkspace = tagged ? null : requestedWorkspaceId;
     const dispatch = async (auth: AuthContext) => {
-      if (tagged && (user !== auth.userId || workspace !== auth.workspaceId ||
-        (state !== undefined && state !== 'owned' && state !== 'confirmed') ||
+      // Some Game hosts expose only a verified user. Never let an incomplete pair select a workspace.
+      const userOnly = state === 'user-only' && workspace === undefined;
+      if (tagged && (user !== auth.userId || (!userOnly && workspace !== auth.workspaceId) ||
+        (!userOnly && state !== undefined && state !== 'owned' && state !== 'confirmed') ||
         (requestedWorkspaceId !== null && requestedWorkspaceId !== auth.workspaceId))) {
         c.header('Cache-Control', 'private, no-store');
         return c.json({

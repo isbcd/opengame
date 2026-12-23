@@ -34,3 +34,18 @@ for (const basePath of ['/', '/studio']) {
     assert.deepEqual(received, [['user', 'first'], ['other', 'next']]);
   });
 }
+
+for (const basePath of ['/', '/studio']) {
+  test(basePath + ' pins a signed-in user even when the host omits the workspace', async t => {
+    const initial = signedIn();
+    delete initial.workspace;
+    const { state } = await mount(t, initial, { basePath });
+    const pending = captureChatSubmission();
+    const headers = await chatHeaders(pending);
+    assert.equal(headers['x-studio-draft-user-id'], 'user');
+    assert.equal(headers['x-studio-draft-workspace-id'], undefined);
+    state.change({ ...signedIn(), user: { id: 'other' } });
+    assert.deepEqual(await chatHeaders(pending), headers);
+    assert.equal((await chatHeaders(captureChatSubmission()))['x-studio-draft-user-id'], 'other');
+  });
+}

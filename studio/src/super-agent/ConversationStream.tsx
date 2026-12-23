@@ -2053,8 +2053,8 @@ export function ConversationStream({
     if (!canSubmit || submittingRef.current) return;
     submittingRef.current = true;
     const scopeAtStart = effectiveScopeKeyRef.current;
-    const original = draftSubmission.current ?? captureChatSubmission();
-    const submission = automatic ? original : manualSubmission(original);
+    const original = draftSubmission.current;
+    const submission = (automatic ? original : manualSubmission(original)) ?? captureChatSubmission();
     const submittedDraftRequest = pendingDraftRequestIdRef.current;
     pendingDraftRequestIdRef.current = null;
     const submittedBrief = pendingGameBrief.current;

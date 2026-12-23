@@ -6,6 +6,8 @@
  * Only real work is reported as done: the OpenDesign link (webPublishClient), browser-built
  * packages, and WeChat local-service actions (gateway/wechat-minigame.ts).
  */
+import { captureChatSubmission } from '../../motion/chatOwner';
+import { chatConflict } from '../chatConflict';
 import { useSyncExternalStore } from 'react';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { buildHostedChannelPackage, buildPlatformPackage, buildPlayablePackage, buildTaptapPackage, gamePackageFetch, formatBytes, gameSlug, taptapFolderName, type GamePackageResult, type GamePackageTarget } from './gamePackage';
@@ -736,7 +738,7 @@ export const gamePublishActions = {
    * When blocking errors occur on the first attempt, silently triggers a background Agent adaptation
    * without exposing manual fix buttons or polluting the user's conversation, then rebuilds once.
    */
-  async buildPackage(artifactId: string, options?: { allowAutoFix?: boolean; repairRevision?: string } | 'taptap' | 'taptap-store'): Promise<GamePackageResult | undefined> {
+  async buildPackage(artifactId: string, options?: { allowAutoFix?: boolean; repairRevision?: string } | 'taptap' | 'taptap-store', submission = captureChatSubmission()): Promise<GamePackageResult | undefined> {
     const session = sessions.get(artifactId);
     const platform = sessionPublishPlatform(session);
     const step = platform?.steps[session?.stepIndex ?? 0];
@@ -788,6 +790,7 @@ export const gamePublishActions = {
             ].join('\n');
         const maxPolls = target === 'openpaas' ? OPENPAAS_AUTO_FIX_MAX_POLLS : AUTO_FIX_MAX_POLLS;
         const started = await startBackgroundSuperAgentTask({
+          submission,
           title: `${SILENT_PUBLISH_CHAT_PREFIX}adapt:${session.gameId}`,
           prompt: say('Fix packaging issues for “{title}” ({name})', { title: session.gameTitle, name: targetName }),
           ...(getCachedCloudDisklessMode() ? {
@@ -877,8 +880,10 @@ export const gamePublishActions = {
         } else {
           finishAndRebuild(started.chat.state === 'waiting', started.chat);
         }
-      } catch {
+      } catch (error) {
         if (!isCurrent()) return;
+        const conflict = chatConflict(error, say);
+        if (conflict) fallbackPatch.package = { ...fallbackPatch.package, state: 'failed', error: conflict };
         update(artifactId, fallbackPatch);
       }
     };
@@ -966,6 +971,7 @@ export const gamePublishActions = {
     const session = sessions.get(artifactId);
     const pkg = session?.package;
     if (!session || pkg?.state !== 'ready') return;
+    const submission = captureChatSubmission();
     try {
       await resolveRemixOutputRevision(session.gameId, session.revision);
     } catch (error) {
@@ -976,7 +982,7 @@ export const gamePublishActions = {
     }
     if (sessions.get(artifactId)?.package !== pkg) return;
     if (pkg.remixVersion === getCopySyncedVersion(session.gameId)) return pkg.result;
-    return gamePublishActions.buildPackage(artifactId);
+    return gamePublishActions.buildPackage(artifactId, undefined, submission);
   },
   /** Navigates to any unlocked step (preserving progress, inputs, and clean built packages). */
   editStep(artifactId: string, stepIndex: number) {
@@ -1403,7 +1409,7 @@ export const gamePublishActions = {
    * package, or failed smoke test), automatically performs up to 2 targeted self-repair rounds before
    * surfacing a failure card.
    */
-  async portWechatGame(artifactId: string): Promise<boolean> {
+  async portWechatGame(artifactId: string, submission = captureChatSubmission()): Promise<boolean> {
     const initial = sessions.get(artifactId);
     if (!initial?.wechat || initial.platformId !== 'wechat' || initial.wechat.busyAction) return false;
     const run = platformRuns.get(artifactId);
@@ -1436,6 +1442,7 @@ export const gamePublishActions = {
       | { kind: 'fatal'; outcome: { timedOut?: boolean; waiting?: boolean; errorMessage?: string } }
     > => {
       const started = await startBackgroundSuperAgentTask({
+        submission,
         title: `${SILENT_PUBLISH_CHAT_PREFIX}wechat-port:${session.gameId}`,
         prompt: say('Port “{title}” to a WeChat Mini Game', { title: session.gameTitle }),
         hiddenInstructions: wechatPortInstructions(session),
@@ -1593,7 +1600,8 @@ export const gamePublishActions = {
         busyAction: undefined,
         portStatusKey: undefined,
         portStatusVars: undefined,
-        portFailure: diagnoseWechatPortFailure(sessions.get(artifactId)?.wechat?.status, {
+        actionError: chatConflict(error, say),
+        portFailure: chatConflict(error, say) ? undefined : diagnoseWechatPortFailure(sessions.get(artifactId)?.wechat?.status, {
           errorMessage: error instanceof Error ? error.message : String(error),
         }),
       });

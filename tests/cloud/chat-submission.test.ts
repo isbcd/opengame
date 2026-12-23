@@ -81,6 +81,16 @@ for (const mode of ['single', 'split', 'legacy'] as const) {
     assert.equal((await post(a, apiUrl('super-agent/chats'), owner)).status, 200);
     assert.deepEqual(calls, ['create task', 'charge']);
   });
+  it(mode + ' compares the known user for a host without a workspace', async () => {
+    const { a, b, post, calls } = await fixture(mode);
+    const path = apiUrl('super-agent/chats');
+    const owner = { 'x-studio-draft-state': 'user-only', 'x-studio-draft-user-id': a.user.id };
+    assert.equal((await post(b, path, owner)).status, 409);
+    assert.equal((await post(a, path, { ...owner, 'x-openmotion-workspace-id': 'other' })).status, 409);
+    assert.deepEqual(calls, []);
+    assert.equal((await post(a, path, owner)).status, 200);
+    assert.deepEqual(calls, ['create task', 'charge']);
+  });
   it(mode + ' keeps untagged writes from older Studio pages working', async () => {
     const { a, post } = await fixture(mode);
     assert.equal((await post(a, apiUrl('super-agent/chats'))).status, 200);

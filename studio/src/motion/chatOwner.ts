@@ -3,12 +3,19 @@ import { getCachedCloudDisklessMode, hasDocumentCloudAuthMeta, isKnownCloudGuest
 import { isDesktopApp } from '../utils/platformHost';
 import type { CloudAccountSummary } from './cloudAccountTypes';
 
-const owners = createChatOwners(async () => {
-  if (isKnownCloudGuest()) return;
+const owners = createChatOwners(async observed => {
   const { readHostedAccountSummary } = await import('./AccountSettings');
-  // Join startup hydration. A failed read may be transient, so retry the read, never the write.
-  const account = await readHostedAccountSummary(false, true)
-    .catch(() => readHostedAccountSummary(false, true));
+  let account: CloudAccountSummary;
+  try {
+    account = await readHostedAccountSummary(false, true);
+  } catch {
+    // A retry can refresh the account cache, but cannot prove who clicked before the failure.
+    const original = observed();
+    await readHostedAccountSummary(false, true).catch(() => {
+      console.warn('Could not refresh the account after a failed chat identity read');
+    });
+    return original;
+  }
   if (account?.state === 'signed-in' && account.userId && account.activeWorkspace?.id) {
     return { user: account.userId, workspace: account.activeWorkspace.id };
   }
@@ -22,5 +29,5 @@ export function bindChatAccount(account: CloudAccountSummary | null) {
 
 export function captureChatSubmission() {
   if (isDesktopApp() || !(getCachedCloudDisklessMode() || hasDocumentCloudAuthMeta())) return;
-  return owners.capture();
+  return owners.capture(isKnownCloudGuest());
 }
