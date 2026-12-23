@@ -1,3 +1,4 @@
+import { runtimeEnv } from '../../../shared/runtime-env.ts';
 import { createLogger } from '../../infra/logger.ts';
 import {
   previewBuildDuration, previewCacheOversize, previewDocumentBytes, previewFontFallback,
@@ -5,12 +6,6 @@ import {
 
 const PREVIEW_CACHE_TTL_MS = 10 * 60_000;
 const logger = createLogger();
-
-function configuredBuildLimit(): number {
-  const raw = process.env.PREVIEW_MAX_BUILDS ?? '2';
-  if (!/^[1-8]$/.test(raw)) throw new Error('PREVIEW_MAX_BUILDS must be an integer from 1 to 8');
-  return Number(raw);
-}
 
 type Result = PreviewDocument | null;
 interface Job {
@@ -41,7 +36,7 @@ export class PreviewDocumentCache {
   private warnAfter = 0;
   private active = 0;
 
-  constructor(maxBytes = 64 * 1024 * 1024, maxBuilds = configuredBuildLimit(), maxWaiting = 128) {
+  constructor(maxBytes = 64 * 1024 * 1024, maxBuilds = runtimeEnv.previewMaxBuilds(), maxWaiting = 128) {
     this.maxBytes = maxBytes;
     this.maxBuilds = maxBuilds;
     this.maxWaiting = maxWaiting;
@@ -50,15 +45,8 @@ export class PreviewDocumentCache {
   get(variant: string, revision: string, build: () => Promise<Result>, signal?: AbortSignal): Promise<Result> {
     if (signal?.aborted) return Promise.reject(signal.reason);
     const key = JSON.stringify([variant, revision]);
-    const hit = this.documents.get(key);
-    if (hit) {
-      this.documents.delete(key);
-      if (Date.now() < hit.expiresAt) {
-        this.documents.set(key, hit);
-        return Promise.resolve(hit.doc);
-      }
-      this.bytes -= hit.bytes;
-    }
+    const hit = this.lookup(key);
+    if (hit) return Promise.resolve(hit);
     let job = this.pending.get(key);
     if (!job) {
       if (this.active >= this.maxBuilds && this.waiting.size >= this.maxWaiting) throw new PreviewBuildBusy();
@@ -70,6 +58,32 @@ export class PreviewDocumentCache {
     }
     if (!this.waiting.has(job)) return job.result;
     return this.subscribe(key, job, signal);
+  }
+
+  /** Synchronous scene extraction shares the byte budget but needs no compiler slot. */
+  getScene(variant: string, master: PreviewDocument, file: string,
+    extract: (html: string, file: string) => string | null): Result {
+    const key = JSON.stringify([variant, master.revision, file]);
+    const hit = master.fontFallback ? undefined : this.lookup(key);
+    if (hit) return hit;
+    const html = extract(master.html, file);
+    if (html === null) return null;
+    const scene = { ...master, html };
+    if (!master.fontFallback) this.store(key, scene, Buffer.byteLength(html));
+    return scene;
+  }
+
+  private lookup(key: string): PreviewDocument | undefined {
+    const hit = this.documents.get(key);
+    if (hit) {
+      this.documents.delete(key);
+      if (Date.now() < hit.expiresAt) {
+        this.documents.set(key, hit);
+        return hit.doc;
+      }
+      this.bytes -= hit.bytes;
+    }
+    return undefined;
   }
 
   private subscribe(key: string, job: Job, signal?: AbortSignal): Promise<Result> {

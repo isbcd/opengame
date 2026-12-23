@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
+import { RuntimeEnv } from '../../shared/runtime-env.ts';
 import { PreviewBuildBusy, PreviewDocumentCache } from '../../src/studio/engine/preview-document-cache.ts';
 
 const doc = (revision: string, html = 'body') => ({ revision, html, templateBase: '/preview/' });
@@ -38,33 +39,28 @@ it('evicts least recently used documents by bytes and does not retain oversized 
 });
 
 it('bounds configured builds and frees a queued slot only after the last waiter aborts', async () => {
-  const previous = process.env.PREVIEW_MAX_BUILDS;
-  try {
-    for (const value of ['0', '-1', '1.5', '3abc', '999', '']) {
-      process.env.PREVIEW_MAX_BUILDS = value;
-      assert.throws(() => new PreviewDocumentCache(), /PREVIEW_MAX_BUILDS/);
-    }
-    process.env.PREVIEW_MAX_BUILDS = '1';
-    const cache = new PreviewDocumentCache(4096, undefined, 1);
-    const gate = Promise.withResolvers<ReturnType<typeof doc>>();
-    const active = cache.get('active', '1', () => gate.promise);
-    const a = new AbortController();
-    const b = new AbortController();
-    const first = cache.get('queued', '1', () => assert.fail(), a.signal);
-    const second = cache.get('queued', '1', () => assert.fail(), b.signal);
-    a.abort();
-    await assert.rejects(first, { name: 'AbortError' });
-    assert.throws(() => cache.get('next', '1', () => assert.fail()), PreviewBuildBusy);
-    b.abort();
-    const replacement = cache.get('queued', '1', async () => doc('1'));
-    await assert.rejects(second, { name: 'AbortError' });
-    gate.resolve(doc('1'));
-    await active;
-    assert.deepEqual(await replacement, doc('1'));
-  } finally {
-    if (previous === undefined) delete process.env.PREVIEW_MAX_BUILDS;
-    else process.env.PREVIEW_MAX_BUILDS = previous;
+  assert.equal(new RuntimeEnv({}).previewMaxBuilds(), 2);
+  for (const value of ['0', '-1', '1.5', '3abc', '9', '']) {
+    const env = new RuntimeEnv(RuntimeEnv.childEnv({ previewMaxBuilds: value }));
+    assert.throws(() => env.previewMaxBuilds(), /PREVIEW_MAX_BUILDS/);
   }
+  const env = new RuntimeEnv(RuntimeEnv.childEnv({ previewMaxBuilds: 1 }));
+  const cache = new PreviewDocumentCache(4096, env.previewMaxBuilds(), 1);
+  const gate = Promise.withResolvers<ReturnType<typeof doc>>();
+  const active = cache.get('active', '1', () => gate.promise);
+  const a = new AbortController();
+  const b = new AbortController();
+  const first = cache.get('queued', '1', () => assert.fail(), a.signal);
+  const second = cache.get('queued', '1', () => assert.fail(), b.signal);
+  a.abort();
+  await assert.rejects(first, { name: 'AbortError' });
+  assert.throws(() => cache.get('next', '1', () => assert.fail()), PreviewBuildBusy);
+  b.abort();
+  const replacement = cache.get('queued', '1', async () => doc('1'));
+  await assert.rejects(second, { name: 'AbortError' });
+  gate.resolve(doc('1'));
+  await active;
+  assert.deepEqual(await replacement, doc('1'));
 });
 
 it('retains healthy documents across minutes, isolates revisions and immediately retries fallback', async t => {
@@ -114,4 +110,20 @@ it('keeps a queued build for a remaining subscriber', async () => {
   await Promise.all(jobs);
   assert.deepEqual(await remaining, doc('1'));
   assert.equal(calls, 1);
+});
+
+it('extracts cached scenes at full capacity without recording compilation metrics', async () => {
+  const { previewBuildDuration, previewDocumentBytes } = await import('../../src/observability/metrics.ts');
+  const cache = new PreviewDocumentCache(4096, 1, 0);
+  const gate = Promise.withResolvers<ReturnType<typeof doc>>();
+  const active = cache.get('busy', '1', () => gate.promise);
+  const before = await Promise.all([previewBuildDuration.get(), previewDocumentBytes.get()]);
+  const master = doc('1');
+  const scene = cache.getScene('film', master, 'a.html', () => 'scene');
+  assert.deepEqual(scene, doc('1', 'scene'));
+  assert.equal(cache.getScene('film', master, 'a.html', () => assert.fail()), scene);
+  assert.equal(cache.getScene('film', doc('2'), 'a.html', () => null), null);
+  assert.deepEqual(await Promise.all([previewBuildDuration.get(), previewDocumentBytes.get()]), before);
+  gate.resolve(doc('1'));
+  await active;
 });

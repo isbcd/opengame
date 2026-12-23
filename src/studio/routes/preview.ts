@@ -297,10 +297,7 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
           ? { error: 'Entry composition index.html not found' }
           : { error: 'Sub-composition not found', path: compPath }, 404);
       }
-      const result = sceneFile ? await cache.get(variant + ':' + sceneFile, doc.revision, async () => {
-        const html = previewSceneFragment(doc.html, sceneFile);
-        return html === null ? null : { ...doc, html };
-      }, c.req.raw.signal) : doc;
+      const result = sceneFile ? cache.getScene(variant, doc, sceneFile, previewSceneFragment) : doc;
       if (!result) {
         c.header('Cache-Control', 'no-store');
         return c.json({ error: 'Scene is missing or cannot be isolated', path: sceneFile }, 404);
