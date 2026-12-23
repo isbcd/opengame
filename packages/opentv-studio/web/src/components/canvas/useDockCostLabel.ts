@@ -5,7 +5,6 @@ import {
 } from '@shared/media-estimate';
 import { computeEstimatedCostUsd, isLiteModelId, quoteModelGenerationCostUsd } from '@shared/model-presets';
 import { isLocalCodingAgentModel } from '@shared/local-agent-models';
-import { audioGenerationPrompt } from '@shared/node-validation';
 import type { CanvasDocument, CanvasNode, ModelDescriptor } from '@shared/types';
 import { api } from '@/api/client';
 import { extractApiErrorCode } from '@/api/apiError';
@@ -17,13 +16,41 @@ import { apiFetch } from '@/api/transport';
 import { useAppStore } from '@/store/useAppStore';
 import { canQuoteAudioModel } from './nodeModelAvailability';
 
+// Match the saved quote's text precedence and graph order, independently of the
+// generation prompt (which can combine local and upstream instructions).
+export function draftAudioQuoteText(node: CanvasNode, canvas?: CanvasDocument): string {
+  const trim = (value: unknown) => typeof value === 'string' ? value.trim() : '';
+  const { dialogueText, prompt, text } = node.data;
+  if ([dialogueText, prompt, text].some(trim) || !canvas) return trim(dialogueText ?? prompt ?? text);
+
+  const sources = new Map(canvas.nodes.map(source => [source.id, source]));
+  const parts: string[] = [];
+  for (const edge of canvas.edges) {
+    if (edge.target !== node.id) continue;
+    const source = sources.get(edge.source);
+    if (!source || !['text', 'script', 'director'].includes(source.type)) continue;
+    const data = source.data;
+    const direct = trim(data.outputText) || trim(data.prompt);
+    if (direct) {
+      parts.push(direct);
+    } else if (Array.isArray(data.scriptShots)) {
+      for (const shot of data.scriptShots) {
+        const line = trim(shot?.dialogue);
+        const fields = [trim(shot?.title), trim(shot?.visualPrompt) || trim(shot?.scene), line && `"${line}"`];
+        const content = fields.filter(Boolean).join(': ');
+        if (content) parts.push(content);
+      }
+    }
+  }
+  return trim(dialogueText ?? parts.join('\n'));
+}
+
 function buildCloudEstimatePayload(
   node: CanvasNode,
   model: ModelDescriptor | undefined,
   canvas?: CanvasDocument,
   ratio?: string,
   assets?: import('@shared/types').AssetRef[],
-  promptLength?: number,
 ): Record<string, unknown> | undefined {
   if (!model) return undefined;
   if (!isCloud()) {
@@ -45,8 +72,7 @@ function buildCloudEstimatePayload(
     };
   }
   if (node.type === 'audio') {
-    const dialogueText = audioGenerationPrompt(node, canvas).trim();
-    const chars = promptLength ?? Array.from(dialogueText).length;
+    const chars = Array.from(draftAudioQuoteText(node, canvas)).length;
     return {
       model: model.id,
       nodeType: 'audio',
@@ -103,20 +129,42 @@ function useSavedDockTotal(canvas: CanvasDocument | undefined, node: CanvasNode)
     if (!key) return;
     const requestKey = key;
     let active = true;
+    let expiresAt: number | undefined;
+    let resume: (() => void) | undefined;
     let timer = window.setTimeout(refresh, 150);
+    function expire() {
+      expiresAt = undefined;
+      setTotal(undefined);
+      void refresh();
+    }
+    function onVisibility() {
+      if (document.hidden) return;
+      if (expiresAt !== undefined && expiresAt <= Date.now()) {
+        // Background tabs may suspend the expiry timer.
+        window.clearTimeout(timer);
+        expire();
+      } else {
+        resume?.();
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibility);
     async function refresh(retried = false) {
+      if (document.hidden) {
+        resume = () => { void refresh(retried); };
+        return;
+      }
+      resume = undefined;
       const entry = request();
       if (!entry) return;
-      timer = window.setTimeout(() => {
-        setTotal(undefined);
-        void refresh();
-      }, entry.until - Date.now());
+      expiresAt = entry.until;
+      timer = window.setTimeout(expire, entry.until - Date.now());
       try {
         const credits = await entry.credits;
         if (active && entry.until > Date.now()) setTotal({ key: requestKey, credits });
       } catch (error) {
         if (!active || entry.until <= Date.now()) return;
         window.clearTimeout(timer);
+        expiresAt = undefined;
         if (!retried && error instanceof ApiError && error.status === 409 &&
             extractApiErrorCode(error.body) === 'REVISION_CONFLICT') {
           pendingRetry.current = { revision: entry.revision, run: () => { void refresh(true); } };
@@ -126,6 +174,7 @@ function useSavedDockTotal(canvas: CanvasDocument | undefined, node: CanvasNode)
     }
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', onVisibility);
       pendingRetry.current = undefined;
       window.clearTimeout(timer);
     };
@@ -137,7 +186,6 @@ function useMediaEstimate(
   node: CanvasNode,
   model: ModelDescriptor | undefined,
   canvas?: CanvasDocument,
-  promptLength?: number,
 ) {
   const scope = useAppStore(
     (state) => state.accountStatus?.accountScope ?? state.accountStatus?.workspaceId ?? (isCloud() ? cloudScope()?.id : undefined),
@@ -145,7 +193,7 @@ function useMediaEstimate(
   const projectId = useAppStore(state => state.activeProjectId);
   const ratio = useAppStore(state => state.getActiveProject()?.aspectRatio);
   const assets = useAppStore(state => (projectId ? state.projectAssets[projectId] : undefined));
-  const request = model && buildCloudEstimatePayload(node, model, canvas, ratio, assets, promptLength);
+  const request = model && buildCloudEstimatePayload(node, model, canvas, ratio, assets);
   const body = request && JSON.stringify(request);
   const identity = isCloud() ? JSON.stringify([cloudScope()?.generation, projectId, canvas?.id, node.id]) : '';
   const [quote, setQuote] = useState<{
@@ -255,7 +303,6 @@ export function useDockCostLabel({
     node,
     eligible && !total.saved ? model : undefined,
     canvas,
-    promptLength,
   );
   const text = tvMembership[useAppStore(s => s.locale)];
   if (blocked || node.type === 'editor') return '';

@@ -4,7 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CanvasDocument, CanvasNode, ModelDescriptor } from '../../../opentv-shared/types.ts';
 import { rememberCanvasBase } from '../../web/src/store/canvasBase.ts';
 import { ApiError } from '../../web/src/api/job-poll.ts';
-import { useDockCostLabel } from '../../web/src/components/canvas/useDockCostLabel.ts';
+import { resolveAudioEstimateTextForGraph } from '../../../../services/opentv-api/server/cloud/pilot/quotes.ts';
+import { prepareMediaEstimateSpec } from '../../../../services/opentv-api/server/cloud/pilot/media.ts';
+import { draftAudioQuoteText, useDockCostLabel } from '../../web/src/components/canvas/useDockCostLabel.ts';
 
 const mocks = vi.hoisted(() => ({
   preview: vi.fn(), estimate: vi.fn(),
@@ -49,6 +51,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -279,3 +282,83 @@ it.each([new ApiError('Other conflict', 409, { error: 'QUOTE_CHANGED' }), new Ap
     expect(mocks.preview).toHaveBeenCalledTimes(1);
     expect(container.textContent).toBe('');
   });
+
+function setVisibility(state: DocumentVisibilityState) {
+  vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state);
+  vi.spyOn(document, 'hidden', 'get').mockReturnValue(state === 'hidden');
+  act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+}
+
+it('expires a hidden price without polling and resumes only once when visible', async () => {
+  render(snapshot());
+  await tick();
+  expect(container.textContent).toBe('⚡40');
+  setVisibility('hidden');
+  await tick(95_000);
+  expect(mocks.preview).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toBe('');
+  const next = Promise.withResolvers<{ baselineCost: string }>();
+  mocks.preview.mockReturnValueOnce(next.promise);
+  setVisibility('visible');
+  setVisibility('visible');
+  await tick();
+  expect(mocks.preview).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toBe('');
+  await act(async () => next.resolve({ baselineCost: '54' }));
+  expect(container.textContent).toBe('⚡54');
+});
+
+it('defers an initially hidden request and keeps an unexpired price on a short tab switch', async () => {
+  setVisibility('hidden');
+  render(snapshot());
+  await tick(31_000);
+  expect(mocks.preview).not.toHaveBeenCalled();
+  setVisibility('visible');
+  await tick();
+  setVisibility('hidden');
+  await tick(1_000);
+  setVisibility('visible');
+  await tick();
+  expect(mocks.preview).toHaveBeenCalledTimes(1);
+  expect(container.textContent).toBe('⚡40');
+});
+
+it('clears a stale price on return even if the browser suspended its expiry timer', async () => {
+  render(snapshot());
+  await tick();
+  setVisibility('hidden');
+  vi.setSystemTime(Date.now() + 35_000);
+  setVisibility('visible');
+  expect(container.textContent).toBe('');
+  await tick();
+  expect(mocks.preview).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  [{ dialogueText: '  Hi 🌙 ', prompt: 'unused' }, 'Hi 🌙'],
+  [{ prompt: 'Local only' }, 'Local only'],
+  [{ text: 'Legacy text' }, 'Legacy text'],
+  [{}, 'First\nSecond\nShot: Forest: "Run"'],
+] as const)('counts the same speech text as a saved quote for %j', async (data, expected) => {
+  const audio = { ...image, type: 'audio' as const, data: { model: 'byteplus-tts', ...data } };
+  const nodes = [
+    audio,
+    { ...image, id: 'b', type: 'text', data: { prompt: 'Second' } },
+    { ...image, id: 'a', type: 'director', data: { outputText: 'First', prompt: 'unused' } },
+    { ...image, id: 's', type: 'script', data: { scriptShots: [{ title: 'Shot', scene: 'Forest', dialogue: 'Run' }] } },
+  ] as CanvasNode[];
+  const canvas = snapshot(nodes, '1', 'c', ['a', 'b', 's'].map(source => ({ id: source, source, target: 'n' })));
+  const upstream = resolveAudioEstimateTextForGraph(canvas, audio);
+  const saved: Record<string, unknown> = { ...audio.data, nodeType: 'audio', ...(upstream ? { prompt: upstream } : {}) };
+  const quote = prepareMediaEstimateSpec(saved, {});
+  const savedText = String(saved.dialogueText ?? saved.prompt ?? saved.text ?? '').trim();
+  expect(savedText).toBe(expected);
+  expect(draftAudioQuoteText(audio, canvas)).toBe(savedText);
+  expect(quote.amrBody?.input_characters).toBe(Array.from(expected).length);
+  render({ ...canvas });
+  await tick();
+  const body = JSON.parse(mocks.estimate.mock.calls[0][1].body);
+  expect(body.inputCharacters).toBe(quote.amrBody?.input_characters);
+  expect(body).not.toHaveProperty('dialogueText');
+  expect(body).not.toHaveProperty('prompt');
+});
