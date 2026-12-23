@@ -192,6 +192,13 @@ describe('Studio document policy per public origin', () => {
         const tag = current.headers.get('etag')!;
         assert.equal(current.status, 200);
         assert.equal(tag !== previous, enabled);
+        assert.match(current.headers.get('vary')!, /(?:^|, )Origin(?:,|$)/i);
+        if (enabled) {
+          const mismatch = await on.request(path, { headers: { ...headers, origin: 'null', 'if-none-match': tag } });
+          assert.equal(mismatch.status, 200);
+          assert.match(await mismatch.text(), /data-embedded-auth="0"/);
+          assert.doesNotMatch(mismatch.headers.get('content-security-policy')!, /challenges.cloudflare.com/);
+        }
         assert.ok((await current.text()).includes(`data-embedded-auth="${enabled ? 1 : 0}"`));
         const conditional = { headers: { ...headers, 'if-none-match': tag } };
         const cached = await on.request(path, conditional);
@@ -211,23 +218,116 @@ describe('Studio document policy per public origin', () => {
     }
   });
 
+  it('requires exactly one enforcement mode and preserves the other login prerequisites', () => {
+    const parse = (extra: NodeJS.ProcessEnv) => parseConfig({ ...MERGED_SITE_BASE_ENV, ...env, ...login, ...extra });
+    for (const flag of [undefined, 'false', 'true']) {
+      for (const site of [undefined, MERGED_ORIGIN, PUBLIC_ORIGIN]) {
+        const settings = { STUDIO_CSP_ENFORCE: flag, STUDIO_CSP_ENFORCE_ORIGIN: site };
+        if ((flag === 'true') === Boolean(site)) assert.throws(() => parse(settings), /INVALID_CONFIG/);
+        else assert.equal(parse(settings).AMR_EMBEDDED_AUTH_ENABLED, true);
+      }
+    }
+    const testCloud = { APP_DEPLOYMENT_MODE: 'cloud', APP_TRACKING_ENV: 'test', NODE_ENV: 'development' };
+    assert.equal(parse(testCloud).STUDIO_CSP_ENFORCE, true);
+    assert.equal(parse({ ...testCloud, STUDIO_CSP_ENFORCE_ORIGIN: MERGED_ORIGIN }).STUDIO_CSP_ENFORCE, false);
+    for (const invalid of [
+      { AUTH_MODE: 'dev' }, { AMR_EMBEDDED_AUTH_ORIGIN: undefined }, { AMR_EMBEDDED_AUTH_CLIENT_ID: undefined },
+      { AMR_EMBEDDED_AUTH_CLIENT_SECRET: undefined }, { TRUST_PROXY_HOPS: '0' }, { PREVIEW_PUBLIC_ORIGIN: MERGED_ORIGIN },
+      { OPENGAME_INTERNAL_API_TOKEN: undefined }, { OPENDESIGN_INTERNAL_API_TOKEN: undefined },
+      { STUDIO_CSP_ENFORCE_ORIGIN: 'https://unknown.example.test' }, { APP_MERGED_SITE_PASSTHROUGH: 'false' },
+    ]) assert.throws(() => parse({ STUDIO_CSP_ENFORCE_ORIGIN: MERGED_ORIGIN, ...invalid }), /INVALID_CONFIG/);
+  });
+
+  it('checks the original browser origin and the trusted site before starting embedded authentication', async t => {
+    const second = 'https://second.example.test';
+    const sites = { ...env, ...login, APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN + ',' + second };
+    const requests: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (input: URL, init: RequestInit) => {
+      assert.equal(input.pathname, '/api/internal/auth/embedded/v1/providers');
+      requests.push(JSON.parse(String(init.body)).expectedOrigin);
+      return Response.json({ providers: ['email'], turnstile: { enabled: false } });
+    });
+    const app = createMergedSiteTestApp(root, { ...sites, STUDIO_CSP_ENFORCE_ORIGIN: MERGED_ORIGIN });
+    const post = (path: string, headers: Record<string, string>, server = app) => server.request(path + 'auth/embedded/begin', {
+      method: 'POST', headers: { ...headers, 'x-forwarded-for': '192.0.2.1', 'content-type': 'application/json' }, body: '{}',
+    });
+    const invalid: Record<string, string>[] = [
+      {}, { host: gateway }, { ...legacy, 'x-forwarded-host': gateway, 'x-od-public-origin': MERGED_ORIGIN },
+      { ...merged, host: legacy.host }, { ...merged, 'x-forwarded-host': gateway + ',' + legacy.host },
+      { ...merged, 'x-od-public-origin': MERGED_ORIGIN + ',' + second },
+      { ...merged, 'x-od-public-origin': second }, { ...merged, origin: PUBLIC_ORIGIN }, { ...merged, origin: 'null' },
+      { ...merged, origin: second }, { 'x-forwarded-host': gateway, 'x-od-public-origin': MERGED_ORIGIN },
+    ];
+    for (const headers of invalid) {
+      const res = await app.request('/studio/', { headers });
+      assert.ok([200, 403].includes(res.status));
+      assert.doesNotMatch(await res.text(), /data-embedded-auth="1"/);
+      assert.doesNotMatch(res.headers.get('content-security-policy') ?? '', /challenges.cloudflare.com/);
+      const denied = await post('/studio/', { origin: MERGED_ORIGIN, ...headers });
+      assert.ok([403, 404].includes(denied.status));
+      assert.equal(denied.headers.has('set-cookie'), false);
+    }
+    assert.equal((await post('/studio/', merged)).status, 403);
+    assert.equal((await post('/', { ...legacy, origin: PUBLIC_ORIGIN })).status, 403);
+    assert.deepEqual(requests, []);
+    const allowed = await post('/studio/', { ...merged, origin: MERGED_ORIGIN });
+    assert.equal(allowed.status, 200);
+    assert.match(allowed.headers.get('set-cookie')!, /Path=\/studio\/auth/);
+    assert.deepEqual(requests, [MERGED_ORIGIN]);
+    const direct = createMergedSiteTestApp(root, { ...sites, STUDIO_CSP_ENFORCE_ORIGIN: PUBLIC_ORIGIN });
+    assert.equal((await post('/studio/', { ...merged, origin: MERGED_ORIGIN }, direct)).status, 403);
+    assert.equal((await post('/', { ...legacy, origin: PUBLIC_ORIGIN }, direct)).status, 200);
+    assert.deepEqual(requests, [MERGED_ORIGIN, PUBLIC_ORIGIN]);
+  });
+
+  it('keeps explicit One Tap on the selected site without changing background challenges', async t => {
+    const origins: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init);
+      assert.ok(request.url.endsWith('/one-tap/challenge'));
+      origins.push((await request.json()).expectedOrigin);
+      return Response.json({
+        challengeId: 'fixture-' + origins.length, nonce: 'fixture-nonce', clientId: 'fixture-client',
+        expiresAt: new Date(Date.now() + 300_000).toISOString(),
+      });
+    });
+    const app = createMergedSiteTestApp(root, {
+      ...env, ...login, STUDIO_CSP_ENFORCE_ORIGIN: MERGED_ORIGIN,
+      OPENDESIGN_ONE_TAP_INTERNAL_URL: 'https://idp.example.test', OPENDESIGN_ONE_TAP_INTERNAL_TOKEN: 'a'.repeat(32),
+    });
+    const challenge = (prefix: string, headers: Record<string, string>, explicit: boolean) =>
+      app.request(prefix + '/auth/one-tap/challenge', {
+        method: 'POST', headers: { ...headers, 'content-type': 'application/json', 'x-forwarded-for': '192.0.2.1' },
+        body: JSON.stringify({ explicit }),
+      });
+    const old = { ...legacy, origin: PUBLIC_ORIGIN };
+    assert.equal((await challenge('', old, true)).status, 409);
+    assert.equal((await challenge('/studio', { ...merged, origin: PUBLIC_ORIGIN }, true)).status, 409);
+    assert.deepEqual(origins, []);
+    assert.equal((await challenge('', old, false)).status, 200);
+    assert.equal((await challenge('/studio', { ...merged, origin: MERGED_ORIGIN }, true)).status, 200);
+    assert.deepEqual(origins, [PUBLIC_ORIGIN, MERGED_ORIGIN]);
+  });
+
   it('keeps legacy interactive and silent OIDC sign-in on the hosted path', async () => {
     const before = createMergedSiteTestApp(root, env);
-    const after = createMergedSiteTestApp(root, { ...env, STUDIO_CSP_ENFORCE_ORIGIN: MERGED_ORIGIN });
-    for (const silent of [false, true]) {
-      const path = '/auth/login?returnTo=%2Fagent' + (silent ? '&prompt=none' : '');
-      const headers = { ...legacy, cookie: 'om_embedded_attempt=stale' };
-      const baseline = await before.request(path, { headers });
-      const res = await after.request(path, { headers });
-      assert.equal(res.status, 302);
-      assert.equal(res.headers.get('location'), baseline.headers.get('location'));
-      const url = new URL(res.headers.get('location')!);
-      assert.equal(url.origin, 'https://idp.example.test');
-      assert.equal(url.searchParams.get('prompt'), silent ? 'none' : null);
-      assert.equal(url.searchParams.has('redirect_uri'), false);
-      const cookies = res.headers.getSetCookie();
-      assert.ok(cookies.some(value => value.startsWith(silent ? 'om_oidc_silent_' : 'om_oidc_tx=')));
-      assert.ok(cookies.every(value => !value.includes('/studio')));
+    const scoped = { ...env, STUDIO_CSP_ENFORCE_ORIGIN: MERGED_ORIGIN };
+    for (const after of [createMergedSiteTestApp(root, scoped), createMergedSiteTestApp(root, { ...scoped, ...login })]) {
+      for (const silent of [false, true]) {
+        const path = '/auth/login?returnTo=%2Fagent' + (silent ? '&prompt=none' : '');
+        const headers = { ...legacy, cookie: 'om_embedded_attempt=stale' };
+        const baseline = await before.request(path, { headers });
+        const res = await after.request(path, { headers });
+        assert.equal(res.status, 302);
+        assert.equal(res.headers.get('location'), baseline.headers.get('location'));
+        const url = new URL(res.headers.get('location')!);
+        assert.equal(url.origin, 'https://idp.example.test');
+        assert.equal(url.searchParams.get('prompt'), silent ? 'none' : null);
+        assert.equal(url.searchParams.has('redirect_uri'), false);
+        const cookies = res.headers.getSetCookie();
+        assert.ok(cookies.some(value => value.startsWith(silent ? 'om_oidc_silent_' : 'om_oidc_tx=')));
+        assert.ok(cookies.every(value => !value.includes('/studio')));
+      }
     }
   });
 

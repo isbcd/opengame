@@ -24,9 +24,8 @@ import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
 import { renderRoutePreloadHints, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
-import { configuredMergedSiteBase, mergedSiteAmrSignoutMeta, renderMergedSiteDocument, resolveMergedSiteBase } from '../infra/merged-site.ts';
+import { configuredMergedSiteBase, mergedSiteAmrSignoutMeta, renderMergedSiteDocument, resolveMergedSiteBase, studioDocumentOrigin } from '../infra/merged-site.ts';
 import { installMergedSite, mergedSiteBridgeRequest } from './merged-site-middleware.ts';
-import { studioDocumentOrigin } from '../infra/studio-request-origin.ts';
 import { mountLegacyHostHandoff } from '../auth/legacy-host-handoff.ts';
 import { stopPilotSessionsOnLogout } from '../auth/session-lineage.ts';
 import { localizeStudioDocument } from './studio-document-metadata.ts';
@@ -5957,7 +5956,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const htmlCacheHeaders = {
         ...(clearProbe ? { 'Set-Cookie': clearProbe } : {}),
         'Cache-Control': config.AUTH_MODE === 'oidc' ? 'private, no-cache' : 'no-cache',
-        Vary: page.vary,
+        Vary: config.AMR_EMBEDDED_AUTH_ENABLED && config.STUDIO_CSP_ENFORCE_ORIGIN ? page.vary + ', Origin' : page.vary,
       };
       if (!notFoundRoute && matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
         return page.finish(new Response(null, {

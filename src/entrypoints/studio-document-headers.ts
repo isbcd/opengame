@@ -24,6 +24,7 @@ export function studioDocumentPolicies(config: AppConfig, options: Parameters<ty
   const withLogin = embeddedAuthConfigured(config) ? policies(true, true) : enforcing;
   const reporting = policies(false);
   return (publicOrigin: string, allowSameOriginEmbed: boolean, embeddedAuth: boolean) => {
+    // Preserve the global policy even when a runtime dependency is temporarily unavailable.
     const enforced = embeddedAuth || config.STUDIO_CSP_ENFORCE ? withLogin : enforcing;
     const selected = studioCspEnforced(config, publicOrigin) ? enforced : reporting;
     return allowSameOriginEmbed ? selected.embedded : selected.standard;

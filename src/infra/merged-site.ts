@@ -6,6 +6,8 @@
  *
  * The trusted header's name and its check live only here so the platform contract can change in one place.
  */
+import type { HttpBindings } from '@hono/node-server';
+import type { Context } from 'hono';
 import type { IncomingMessage } from 'node:http';
 import { z } from 'zod';
 import { normalizeHostForOrigin, resolveIncomingRequestHost } from './request-host.ts';
@@ -117,15 +119,35 @@ export function validateMergedSiteConfig(config: MergedSiteConfig, productionClo
   return config.APP_MERGED_SITE_ORIGIN;
 }
 
+function hasSingleHost(incoming?: IncomingMessage): boolean {
+  if (!incoming?.rawHeaders) return true;
+  const hosts = incoming.rawHeaders.filter((name, i) => i % 2 === 0 && name.toLowerCase() === 'host');
+  return hosts.length === 1;
+}
+
 export function directApplicationHost(request: Request, expectedHost: string, incoming?: IncomingMessage): boolean {
-  if (request.headers.get('host') !== expectedHost) return false;
-  if (incoming?.rawHeaders) {
-    const hosts = incoming.rawHeaders.filter((name, i) => i % 2 === 0 && name.toLowerCase() === 'host');
-    if (hosts.length !== 1) return false;
-  }
+  if (request.headers.get('host') !== expectedHost || !hasSingleHost(incoming)) return false;
   const forwarded = request.headers.get('x-forwarded-host');
   return !request.headers.has(MERGED_SITE_ORIGIN_HEADER) &&
     (forwarded === null || forwarded === expectedHost);
+}
+
+/** A missing merged base alone does not identify the application listener in scoped mode. */
+export function studioDocumentOrigin(c: Context, app: URL, scoped: boolean): string | null {
+  const base: PublicBase | undefined = c.get('mergedSiteBase');
+  if (base) return base.origin;
+  const incoming = (c.env as Partial<HttpBindings> | undefined)?.incoming;
+  return !scoped || directApplicationHost(c.req.raw, app.host, incoming) ? app.origin : null;
+}
+
+export function matchesStudioOrigin(c: Context, publicOrigin: string): boolean {
+  const incoming = (c.env as Partial<HttpBindings> | undefined)?.incoming;
+  const host = c.req.header('host');
+  if (!host || host.includes(',') || !hasSingleHost(incoming)) return false;
+  const browserOrigin = c.get('mergedSiteBase') ? c.get('mergedSiteBrowserOrigin') : c.req.raw.headers.get('origin');
+  // Navigations normally omit Origin. State-changing requests must provide it.
+  return browserOrigin === publicOrigin ||
+    (browserOrigin === null && (c.req.method === 'GET' || c.req.method === 'HEAD'));
 }
 
 /** The build segment of public asset paths; it only has to change when the build does. */

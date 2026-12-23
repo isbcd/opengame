@@ -21,7 +21,7 @@ import { isUuid } from '../../shared/project-validation.ts';
 import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
 import { applyOAuthConsentSecurityHeaders, applyOAuthRedirectSecurityHeaders, storeOAuthConsentToken, verifyAndConsumeOAuthConsentToken } from './oauth-consent-security.ts';
 import { amrPilotAuthFromConfig, type AmrPilotAuthClient } from './amr-pilot-auth.ts';
-import { createEmbeddedAuthRoutes, embeddedAuthConfigured, embeddedAuthForRequest, EMBEDDED_AUTH_COOKIE, revokeEmbeddedAttempt } from './embedded-auth.ts';
+import { createEmbeddedAuthRoutes, embeddedAuthConfigured, embeddedAuthForRequest, EMBEDDED_AUTH_COOKIE, oneTapLoginMode, revokeEmbeddedAttempt } from './embedded-auth.ts';
 import { isAmrOneTapError, type AmrOneTapAttribution } from './amr-identity.ts';
 import { createAmrSessionFallbackRoutes, grantAmrSessionSyncQuota, revokeAmrSessionSyncQuota } from './amr-session-sync.ts';
 import { mountOneTapSessionRoutes } from './amr-session-sync-routes.ts';
@@ -1279,7 +1279,6 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       revokeOneTapBinding, isOneTapBindingRevoked, hasUserLoggedOutSince,
       sanitizeChallengeId: (raw) => sanitizeOptionalShortString(raw, 256),
     });
-    const explicitChallengeKey = oneTapExplicitChallengeKey;
     const oneTapRateLimit = createOneTapRateLimiter(
       deps.authRateLimiter,
       deps.config.TRUST_PROXY_HOPS,
@@ -1340,10 +1339,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         attemptId = sanitized;
       }
 
-      const embedded = embeddedAuthForRequest(deps.config, c);
-      const explicit = rawBody.explicit === true && embedded && Boolean(deps.cache);
-      const embeddedCookie = parseCookies(c.req.header('cookie'))[EMBEDDED_AUTH_COOKIE];
-      if (embedded && embeddedCookie && !explicit) {
+      const requested = rawBody.explicit === true && Boolean(deps.cache);
+      const mode = oneTapLoginMode(deps.config, c, requested, parseCookies(c.req.header('cookie')));
+      if (mode.blocked) {
         return c.json({ code: 'CHALLENGE_INVALID', message: 'An explicit sign-in is already in progress.' }, 409);
       }
 
@@ -1354,18 +1352,14 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
 
       try {
         const challenge = await amrIdentity.requestOneTapChallenge({
-          expectedOrigin,
+          expectedOrigin: mode.expectedOrigin ?? expectedOrigin,
           surface: 'motion_web',
           attemptId,
           browserBindingHash,
         });
 
-        if (explicit) {
-          await rememberExplicitOneTapChallenge(
-            deps.cache,
-            browserBindingHash,
-            ONETAP_CTX_TTL_SEC,
-          );
+        if (mode.explicit) {
+          await rememberExplicitOneTapChallenge(deps.cache, browserBindingHash, ONETAP_CTX_TTL_SEC);
         }
         await rememberIssuedOneTapBinding(
           deps.cache,
@@ -1482,10 +1476,9 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
           matchedCookiePath,
         );
       }
-      const explicit = Boolean(await deps.cache?.get(explicitChallengeKey(browserBindingHash)));
-      const embedded = embeddedAuthForRequest(deps.config, c);
-      if ((explicit && deps.config.STUDIO_CSP_ENFORCE_ORIGIN && !embedded) ||
-          (embedded && cookies[EMBEDDED_AUTH_COOKIE] && !explicit)) {
+      const explicit = Boolean(await deps.cache?.get(oneTapExplicitChallengeKey(browserBindingHash)));
+      const mode = oneTapLoginMode(deps.config, c, explicit, cookies);
+      if (mode.blocked) {
         c.header('Set-Cookie', clearCookie(matchedCookieName, secureCookie, matchedCookiePath));
         return c.json({ code: 'CHALLENGE_INVALID', message: 'An explicit sign-in is already in progress.' }, 409);
       }
@@ -1612,7 +1605,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
         const exchanged = await amrIdentity.exchangeOneTapCredential({
           challengeId,
           idToken,
-          expectedOrigin,
+          expectedOrigin: mode.expectedOrigin ?? expectedOrigin,
           surface: 'motion_web',
           browserBindingHash,
           attribution,
@@ -1742,7 +1735,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
             await revokeEmbeddedAttempt(deps.cache, cookies);
             // The original challenge may be near expiry. Keep the binding through account
             // confirmation so a cancellation after the response still invalidates the session.
-            await deps.cache!.set(explicitChallengeKey(browserBindingHash), '1', ONETAP_CTX_TTL_SEC);
+            await deps.cache!.set(oneTapExplicitChallengeKey(browserBindingHash), '1', ONETAP_CTX_TTL_SEC);
             if (await isOneTapBindingRevoked(browserBindingHash)) {
               await revokeBrowserSession(deps.store, { sessionId: session.sessionId });
               return c.json({ code: 'CHALLENGE_INVALID', message: 'Sign-in was canceled.' }, 409);

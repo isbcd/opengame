@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { hasIsolatedStudioContentOrigins, type AppConfig } from '../infra/config.ts';
-import { matchesStudioOrigin, studioDocumentOrigin } from '../infra/studio-request-origin.ts';
+import { matchesStudioOrigin, studioDocumentOrigin } from '../infra/merged-site.ts';
 import { normalizeStrictHttpsCspOrigin } from '../infra/studio-csp.ts';
 import { resolveTrustedClientIp, WindowedRateLimiter } from '../infra/request-rate-limit.ts';
 import type { AmrIdentityClient } from './amr-identity.ts';
@@ -39,6 +39,19 @@ export function embeddedAuthForRequest(config: AppConfig, c: Context, publicOrig
   if (!target) return true;
   const origin = publicOrigin ?? studioDocumentOrigin(c, new URL(config.APP_PUBLIC_ORIGIN), true);
   return origin === target && matchesStudioOrigin(c, target);
+}
+
+// Keep background One Tap independent of embedded login. An explicit challenge and
+// its exchange must agree on the site, even when they reach different replicas.
+export function oneTapLoginMode(config: AppConfig, c: Context, requested: boolean, cookies: Record<string, string>) {
+  const enabled = embeddedAuthForRequest(config, c);
+  const explicit = requested && enabled;
+  const outsideScope = requested && config.AMR_EMBEDDED_AUTH_ENABLED && config.STUDIO_CSP_ENFORCE_ORIGIN && !enabled;
+  return {
+    explicit,
+    blocked: Boolean(outsideScope || (enabled && cookies[COOKIE] && !explicit)),
+    expectedOrigin: explicit ? config.STUDIO_CSP_ENFORCE_ORIGIN : undefined,
+  };
 }
 
 export async function revokeEmbeddedAttempt(cache: AuthKeyValueCache | undefined, cookies: Record<string, string>): Promise<void> {
