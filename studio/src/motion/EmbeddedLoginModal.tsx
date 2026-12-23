@@ -8,6 +8,7 @@ import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, useAccountSummary } from './AccountSettings';
 import { clearGuestStudioAutoSubmit, currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { EmbeddedAuthForm, type EmbeddedAuthFormProps } from './EmbeddedAuthForm';
+import { stopExploreClarityForSignIn } from './exploreClarity';
 import { SignInShowcase } from './SignInShowcase';
 import { showcaseQuery } from './signInShowcaseLoader';
 import { useShownStudioTheme } from '../utils/studioTheme';
@@ -70,7 +71,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const returnTo = props.returnTo ?? currentReturnToPath();
   const supportsFedCM = typeof window !== 'undefined' && 'IdentityCredential' in window;
   useLayoutEffect(() => {
-    if (props.open && !dialog.current?.open) dialog.current?.showModal();
+    if (!props.open) return;
+    stopExploreClarityForSignIn();
+    if (!dialog.current?.open) dialog.current?.showModal();
   }, [props.open]);
   useEffect(() => {
     if (!props.open) return;

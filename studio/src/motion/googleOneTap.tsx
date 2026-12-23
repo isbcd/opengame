@@ -8,6 +8,7 @@ import { isDesktopApp } from '../utils/platformHost';
 import { optOutOfOdSilentSignIn, isOdSilentSignInOptedOut, useOdSilentSignInPending } from './odSilentSignIn';
 import type { CloudAccountSummary } from './AccountSettings';
 import { campaignPricingHref, newCampaignEntryId, productCampaignSource } from './campaignAttribution';
+import { authCaptureAttributes, canShowAuthForm } from '../../../packages/observability/auth-privacy';
 import { clearPrivateSwrCache } from './swrCache';
 import { clearGuestStudioAutoSubmit } from './authRecoveryStore';
 import { trackMotion } from './tracking';
@@ -268,8 +269,9 @@ export function syncOneTapAnchorPosition(bfBannerVisible: boolean): HTMLElement 
   if (!anchor) {
     anchor = document.createElement('div');
     anchor.id = ONETAP_ANCHOR_ID;
-    document.body.appendChild(anchor);
   }
+  if (canShowAuthForm(document)) anchor.setAttribute('data-clarity-mask', authCaptureAttributes['data-clarity-mask']);
+  if (!anchor.isConnected) document.body.appendChild(anchor);
   const topPx = bfBannerVisible
     ? ONETAP_ANCHOR_TOP_WITH_BANNER_PX
     : ONETAP_ANCHOR_TOP_WITHOUT_BANNER_PX;

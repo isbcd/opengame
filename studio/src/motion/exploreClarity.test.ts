@@ -41,24 +41,70 @@ afterEach(() => {
 });
 
 describe('Explore-only Microsoft Clarity controller (Plan A)', () => {
+  function explore(marker = 'data-embedded-auth="1"') {
+    vi.useFakeTimers();
+    Object.defineProperty(document, 'readyState', { configurable: true, value: 'complete' });
+    setLocationUrl('https://app.example.test/studio/explore');
+    mountTrackingConfig('og123456');
+    document.head.insertAdjacentHTML('beforeend', `<meta name="openmotion-auth" ${marker}>`);
+    return createExploreClarityController({ isTestMode: false });
+  }
+
   it.each(['data-embedded-auth="1"', 'data-hosted-popup-origin="https://accounts.example.test"'])(
-    'never schedules recording for a sign-in capable document (%s)', marker => {
-      vi.useFakeTimers();
-      Object.defineProperty(document, 'readyState', { configurable: true, value: 'complete' });
-      setLocationUrl('https://app.example.test/studio/explore');
-      mountTrackingConfig('og123456');
-      document.head.insertAdjacentHTML('beforeend', `<meta name="openmotion-auth" ${marker}>`);
-      const controller = createExploreClarityController({ isTestMode: false });
+    'records Explore until sign-in and stays stopped after navigation (%s)', marker => {
+      const controller = explore(marker);
       controller.sync(true);
-      expect(controller.getState().scheduled).toBe(false);
       vi.advanceTimersByTime(2000);
+      expect(document.querySelector('script[data-openmotion-clarity]')).not.toBeNull();
+      const active = vi.fn();
+      Object.assign(window, { clarity: active });
+      controller.stopForSignIn();
+      expect(active.mock.calls).toEqual([['stop']]);
       controller.sync(false);
-      controller.sync(true);
+      controller.sync(true, { locale: 'en' });
+      controller.stopForSignIn();
       vi.advanceTimersByTime(2000);
-      expect(document.querySelector('script[data-openmotion-clarity]')).toBeNull();
-      expect('clarity' in window).toBe(false);
+      expect(active).toHaveBeenCalledTimes(1);
+      expect(controller.getState().stopped).toBe(true);
     },
   );
+
+  it.each(['before Explore', 'before load', 'before idle'])('cancels scheduling on sign-in %s', when => {
+    const controller = explore();
+    if (when === 'before load') Object.defineProperty(document, 'readyState', { configurable: true, value: 'loading' });
+    if (when !== 'before Explore') controller.sync(true);
+    controller.stopForSignIn();
+    window.dispatchEvent(new Event('load'));
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    expect(controller.getState()).toEqual({ started: false, scheduled: false, stopped: true });
+    expect(document.querySelector('script[data-openmotion-clarity]')).toBeNull();
+  });
+
+  it('discards queued startup even if the removed tag finishes after sign-in', () => {
+    const controller = explore();
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    const { clarity } = window as unknown as { clarity: { q: unknown[][] } };
+    clarity.q.unshift(['start']);
+    controller.sync(false);
+    controller.stopForSignIn();
+    clarity.q.unshift(['start']);
+    expect(clarity.q).toEqual([]);
+    expect(document.querySelector('script[data-openmotion-clarity]')).toBeNull();
+  });
+
+  it('queues a stop for a pending SDK restart on a route change', () => {
+    const controller = explore();
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    const inactive = vi.fn();
+    const active = vi.fn(() => { Object.assign(window, { clarity: inactive }); });
+    Object.assign(window, { clarity: active });
+    controller.stopForSignIn();
+    expect(active.mock.calls).toEqual([['stop']]);
+    expect(inactive.mock.calls).toEqual([['stop']]);
+  });
 
   it('stays silent when clarityProjectId is unset, on loopback, on desktop, or under DNT', () => {
     vi.useFakeTimers();

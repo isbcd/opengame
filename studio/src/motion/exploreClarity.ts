@@ -1,4 +1,3 @@
-import { canShowAuthForm } from '../../../packages/observability/auth-privacy';
 import { useEffect } from 'react';
 import { studioPathname } from '../utils/publicBase';
 import {
@@ -73,6 +72,7 @@ function readRuntimeClarityProjectId(doc: Document): string | null {
 
 export interface ExploreClarityController {
   sync(active: boolean, meta?: ExploreClarityMeta): void;
+  stopForSignIn(): void;
   dispose(): void;
   getState(): { readonly started: boolean; readonly stopped: boolean; readonly scheduled: boolean };
 }
@@ -94,6 +94,9 @@ export function createExploreClarityController(
   let started = false;
   let stopped = false;
   let hasEnteredExplore = false;
+  let signInStopped = false;
+  let bootstrap: ClarityFn | undefined;
+  let tag: HTMLScriptElement | undefined;
   let cancelPending: (() => void) | null = null;
   let lastTagKey = '';
 
@@ -141,7 +144,7 @@ export function createExploreClarityController(
     projectId: string,
     meta?: ExploreClarityMeta,
   ) => {
-    if (started || stopped || canShowAuthForm(env.document)) return;
+    if (started || stopped) return;
     started = true;
 
     const win = env.window;
@@ -151,6 +154,7 @@ export function createExploreClarityController(
       const queueFn: ClarityFn = function (...args: unknown[]) {
         (queueFn.q = queueFn.q || []).push(args);
       };
+      bootstrap = queueFn;
       win.clarity = queueFn;
     }
 
@@ -159,6 +163,7 @@ export function createExploreClarityController(
 
     if (doc.querySelector(`script[${CLARITY_SCRIPT_DATA_ATTR}="1"]`)) return;
     const script = doc.createElement('script');
+    tag = script;
     script.async = true;
     script.setAttribute(CLARITY_SCRIPT_DATA_ATTR, '1');
     if ('fetchPriority' in script) {
@@ -192,8 +197,7 @@ export function createExploreClarityController(
         return;
       }
 
-      // Stopping a recorder cannot unload its script from the document.
-      if (!env || env.isTestMode || stopped || canShowAuthForm(env.document)) return;
+      if (!env || env.isTestMode || stopped) return;
       if ('__OPENMOTION_DESKTOP__' in env.window && env.window.__OPENMOTION_DESKTOP__) return;
       if (isLoopbackOrNonWebOrigin(env.window)) return;
       if (isPrivacyOptOut(env.window, env.navigator)) return;
@@ -257,6 +261,38 @@ export function createExploreClarityController(
       }
     },
 
+    stopForSignIn() {
+      if (signInStopped) return;
+      signInStopped = true;
+      stopped = true;
+      clearPendingSchedule();
+      const win = resolveEnv()?.window;
+      if (!started || !win?.clarity) return;
+      if (win.clarity === bootstrap) {
+        // Removing a script cannot cancel execution once the browser has fetched it.
+        // Discard queued calls and any late startup commands from the tag.
+        tag?.remove();
+        Object.defineProperty(bootstrap, 'q', { get: () => [], set: () => {} });
+        return;
+      }
+
+      const stopRecorder = () => {
+        try {
+          const current = win.clarity;
+          current?.('stop');
+          // The SDK installs a new queue on stop. A pending SPA restart drains it.
+          if (win.clarity !== current) win.clarity?.('stop');
+        } catch {
+          // Reporting must not interrupt opening the dialog.
+        }
+      };
+      stopRecorder();
+      // Clarity also registers a persistent page-cache restore listener.
+      win.addEventListener('pageshow', event => {
+        if (event.persisted) stopRecorder();
+      });
+    },
+
     dispose() {
       stop(resolveEnv());
     },
@@ -278,6 +314,10 @@ function getSharedExploreClarityController(): ExploreClarityController {
     sharedController = createExploreClarityController();
   }
   return sharedController;
+}
+
+export function stopExploreClarityForSignIn(): void {
+  getSharedExploreClarityController().stopForSignIn();
 }
 
 export function useExploreClarity(active: boolean, meta?: ExploreClarityMeta): void {
