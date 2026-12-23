@@ -3781,8 +3781,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       path.startsWith('/motion-api/') ||
       path.startsWith('/cloud-api/') ||
       path.startsWith('/api/') ||
-      path === '/mcp' ||
-      path.startsWith('/mcp/') ||
+      path === '/mcp' || path.startsWith('/mcp/') ||
       path.startsWith('/auth/') ||
       path.startsWith('/oauth/');
     if (!isAuditedRoute || path.startsWith('/api/health')) {
