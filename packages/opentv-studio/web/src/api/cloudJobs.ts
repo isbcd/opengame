@@ -95,7 +95,7 @@ export function normalizeWorkflowJob(job: WorkflowJob, nowIso = new Date().toISO
     validIsoString(meta.createdAt) ??
     nowIso;
   const finishedAt = isTerminal
-    ? (validIsoString(job.finishedAt) ?? nowIso)
+    ? (validIsoString(job.finishedAt) ?? validIsoString(meta.createdAt) ?? validIsoString(job.startedAt) ?? nowIso)
     : undefined;
   const progress =
     typeof job.progress === 'number' && Number.isFinite(job.progress)
@@ -168,7 +168,11 @@ export function workflowJob(row: JobRow, nowIso?: string): TaskQueueJob {
   const finished = TERMINAL_WORKFLOW_STATUSES.has(mappedStatus);
   const createdAt = validIsoString(row.createdAt) ?? validIsoString(row.runCreatedAt);
   const startedAt = validIsoString(row.startedAt) ?? createdAt ?? effectiveNow;
-  const finishedAt = finished ? (validIsoString(row.finishedAt) ?? effectiveNow) : undefined;
+  // Preserve server recency when `/generation/jobs` omits `finishedAt` so reload history
+  // never stamps older rows with later client clock times.
+  const finishedAt = finished
+    ? (validIsoString(row.finishedAt) ?? createdAt ?? validIsoString(row.startedAt) ?? effectiveNow)
+    : undefined;
   const sentinelStitch = isStitchSentinelNodeId(row.nodeId);
   const kind: WorkflowJob['kind'] = sentinelStitch ? 'stitch' : (row.kind ?? 'node');
   const nodeId = sentinelStitch ? undefined : (row.nodeId || undefined);

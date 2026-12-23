@@ -629,4 +629,234 @@ describe('OPEND-8766: Billing-safe retry batch collection & quote guard', () => 
     assert.equal(editorStitch.kind, 'stitch');
     assert.equal(editorStitch.nodeId, 'editor-1');
   });
+
+  it('PR #1812 regression 1: preserves server recency in finished-job history, relative time, and 200-cap retention when cloud rows omit finishedAt', () => {
+    const oldestRow: JobRow = {
+      id: 'j-old',
+      runId: 'run-old',
+      projectId: 'p-1',
+      canvasId: 'c-1',
+      nodeId: 'img-1',
+      status: 'succeeded',
+      createdAt: '2026-12-23T08:00:00.000Z',
+    };
+    const newestRow: JobRow = {
+      id: 'j-new',
+      runId: 'run-new',
+      projectId: 'p-1',
+      canvasId: 'c-1',
+      nodeId: 'img-1',
+      status: 'failed',
+      errorCode: 'rate_limited',
+      createdAt: '2026-12-23T11:30:00.000Z',
+    };
+
+    // Simulate mapping newest first, then oldest 2ms later without finishedAt.
+    const mappedNewest = workflowJob(newestRow, '2026-12-23T12:00:00.000Z');
+    const mappedOldest = workflowJob(oldestRow, '2026-12-23T12:00:00.002Z');
+    assert.equal(mappedNewest.finishedAt, '2026-12-23T11:30:00.000Z');
+    assert.equal(mappedOldest.finishedAt, '2026-12-23T08:00:00.000Z');
+
+    // Fill >200 historical jobs across a shared set of nodes where older rows are mapped after newer rows.
+    const rows: JobRow[] = [newestRow];
+    for (let i = 0; i < MAX_FINISHED_JOBS_RETAINED + 15; i += 1) {
+      const ts = new Date(Date.parse('2026-12-23T11:00:00.000Z') - i * 60_000).toISOString();
+      rows.push({
+        id: `j-hist-${i}`,
+        runId: `run-${i}`,
+        projectId: 'p-1',
+        canvasId: 'c-1',
+        nodeId: i === 0 ? 'img-1' : `other-${i % 10}`,
+        status: 'succeeded',
+        createdAt: ts,
+      });
+    }
+    const mapped = rows.map((row, idx) =>
+      workflowJob(row, new Date(Date.parse('2026-12-23T12:00:00.000Z') + idx * 5).toISOString()),
+    );
+    const hydrated = mergeJobSnapshot([], 'p-1', mapped, '2026-12-23T12:00:05.000Z');
+    assert.equal(hydrated.length, MAX_FINISHED_JOBS_RETAINED);
+    assert.equal(hydrated[0]?.id, 'j-new', 'newest server row must sort first and never be evicted');
+    assert.ok(!hydrated.some((j) => j.id === `j-hist-${MAX_FINISHED_JOBS_RETAINED + 14}`));
+
+    const img1 = makeNode('img-1', 'image');
+    const canvas = makeCanvas([img1]);
+    const projection = projectCanvasTaskState({
+      projectId: 'p-1',
+      canvasId: 'c-1',
+      canvas,
+      jobs: hydrated,
+      locale: 'en-US',
+    });
+    const model = buildQueueDisplayModel({
+      projectId: 'p-1',
+      activeCanvasId: 'c-1',
+      loadedCanvases: { 'p-1:c-1': canvas },
+      jobs: hydrated,
+      projection,
+      statusFilter: 'all',
+      mediaFilter: 'all',
+      resolveJobTitle: (j) => j.id,
+    });
+    // `j-new` is pinned as the active unresolved failure; remaining history rows sort strictly newest-first.
+    assert.equal(model.pinnedFailures[0]?.jobId, 'j-new');
+    assert.equal(model.filteredRows[0]?.job.id, 'j-hist-0');
+    assert.equal(model.filteredRows[1]?.job.id, 'j-hist-1');
+  });
+
+  it('PR #1812 regression 2: keeps same-run partial batch failures visible even when a sibling take completed after run createdAt', () => {
+    const img1 = makeNode('img-1', 'image', {
+      status: 'completed',
+      lastJobId: 'job-batch-ok',
+      outputAssets: [
+        {
+          id: 'asset-take-1',
+          kind: 'image',
+          name: 'take1.png',
+          relativePath: 'take1.png',
+          createdAt: '2026-12-23T10:00:15.000Z',
+        },
+      ],
+      takeHistory: [
+        {
+          id: 'take-1',
+          createdAt: '2026-12-23T10:00:15.000Z',
+        },
+      ],
+    });
+    const canvas = makeCanvas([img1]);
+
+    // Both jobs share the same runId and run-level createdAt (10:00:00), while take-1 wrote at 10:00:15.
+    const sameRunJobs = [
+      workflowJob({
+        id: 'job-batch-ok',
+        runId: 'run-batch-1',
+        projectId: 'p-1',
+        canvasId: 'c-1',
+        nodeId: 'img-1',
+        status: 'succeeded',
+        createdAt: '2026-12-23T10:00:00.000Z',
+      }),
+      workflowJob({
+        id: 'job-batch-fail',
+        runId: 'run-batch-1',
+        projectId: 'p-1',
+        canvasId: 'c-1',
+        nodeId: 'img-1',
+        status: 'failed',
+        errorCode: 'rate_limited',
+        createdAt: '2026-12-23T10:00:00.000Z',
+      }),
+    ];
+
+    const projection = projectCanvasTaskState({
+      projectId: 'p-1',
+      canvasId: 'c-1',
+      canvas,
+      jobs: sameRunJobs,
+      locale: 'en-US',
+    });
+    assert.equal(projection.nodeStates['img-1']?.effectiveStatus, 'error');
+    assert.equal(projection.nodeStates['img-1']?.failedJob?.id, 'job-batch-fail');
+    assert.equal(projection.nodeStates['img-1']?.hasPriorOutput, true);
+    assert.equal(projection.unresolvedFailedCount, 1);
+    assert.equal(projection.unresolvedFailures[0]?.jobId, 'job-batch-fail');
+
+    // Also holds even when node.data.lastJobId is absent on the canvas document.
+    const imgNoLastJob = makeNode('img-1', 'image', {
+      status: 'completed',
+      takeHistory: [{ id: 'take-1', createdAt: '2026-12-23T10:00:15.000Z' }],
+    });
+    const projNoLastJob = projectCanvasTaskState({
+      projectId: 'p-1',
+      canvasId: 'c-1',
+      canvas: makeCanvas([imgNoLastJob]),
+      jobs: sameRunJobs,
+      locale: 'en-US',
+    });
+    assert.equal(projNoLastJob.nodeStates['img-1']?.effectiveStatus, 'error');
+    assert.equal(projNoLastJob.unresolvedFailedCount, 1);
+  });
+
+  it('PR #1812 regression 3: shows Retry only on the unresolved failed job, never on older historical failed rows for the same node', () => {
+    const img1 = makeNode('img-1', 'image', { status: 'idle', model: 'opendesign:nano-banana-3', prompt: 'hero' });
+    const canvas = makeCanvas([img1]);
+    const jobs = [
+      workflowJob({
+        id: 'job-fail-old',
+        runId: 'run-1',
+        projectId: 'p-1',
+        canvasId: 'c-1',
+        nodeId: 'img-1',
+        status: 'failed',
+        errorMessage: 'Old failure',
+        createdAt: '2026-12-23T09:00:00.000Z',
+      }),
+      workflowJob({
+        id: 'job-fail-latest',
+        runId: 'run-2',
+        projectId: 'p-1',
+        canvasId: 'c-1',
+        nodeId: 'img-1',
+        status: 'failed',
+        errorMessage: 'Latest failure',
+        createdAt: '2026-12-23T10:00:00.000Z',
+      }),
+    ];
+    const projection = projectCanvasTaskState({
+      projectId: 'p-1',
+      canvasId: 'c-1',
+      canvas,
+      jobs,
+      locale: 'en-US',
+    });
+    const model = buildQueueDisplayModel({
+      projectId: 'p-1',
+      activeCanvasId: 'c-1',
+      loadedCanvases: { 'p-1:c-1': canvas },
+      jobs,
+      projection,
+      statusFilter: 'failed',
+      mediaFilter: 'all',
+      resolveJobTitle: (j) => j.id,
+    });
+    // Latest unresolved failure is pinned with Retry; older historical failed row stays in history without Retry.
+    assert.equal(model.pinnedFailures.length, 1);
+    assert.equal(model.pinnedFailures[0]?.jobId, 'job-fail-latest');
+    assert.equal(model.pinnedFailures[0]?.canRetry, true);
+    const oldRow = model.filteredRows.find((r) => r.job.id === 'job-fail-old');
+    assert.ok(oldRow, 'older historical failed row should remain visible in failed history');
+    assert.equal(oldRow.isUnresolvedFailure, false);
+    assert.equal(oldRow.canRetry, false);
+  });
+
+  it('PR #1812 regression 4: smooth progress never regresses from highWater=99 when raw progress becomes 100 or <= 1 while still running', () => {
+    const runningAt100 = makeJob({
+      status: 'running',
+      progress: 100,
+      startedAt: '2026-12-23T10:00:00.000Z',
+      runningStartedAt: '2026-12-23T10:00:00.000Z',
+    });
+    const res100 = computeSmoothProgress({
+      job: runningAt100,
+      mediaType: 'video',
+      nowMs: Date.parse('2026-12-23T10:00:10.000Z'),
+      highWater: 99,
+    });
+    assert.equal(res100.percent, 99);
+
+    const runningResetTo1 = makeJob({
+      status: 'running',
+      progress: 1,
+      startedAt: '2026-12-23T10:00:00.000Z',
+      runningStartedAt: '2026-12-23T10:00:00.000Z',
+    });
+    const resReset = computeSmoothProgress({
+      job: runningResetTo1,
+      mediaType: 'video',
+      nowMs: Date.parse('2026-12-23T10:00:10.000Z'),
+      highWater: 99,
+    });
+    assert.equal(resReset.percent, 99);
+  });
 });

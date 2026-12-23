@@ -646,7 +646,7 @@ export const TaskQueuePopover: React.FC<TaskQueuePopoverProps> = ({
                           type="button"
                           variant="plain"
                           className="otv-tq-retry-btn"
-                          data-testid={`queue-retry-node-${job.nodeId}`}
+                          data-testid={`queue-retry-job-${job.id}`}
                           disabled={isItemRetrying}
                           onClick={() => void handleRetrySingle(job.nodeId!)}
                         >

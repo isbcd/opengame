@@ -82,12 +82,24 @@ function nodeScopeKey(projectId: string, canvasId: string, nodeId: string): stri
   return `${projectId}\u0000${canvasId}\u0000${nodeId}`;
 }
 
+function terminalRecencyIso(job: TaskQueueJob): string {
+  const meta = getJobCloudMeta(job);
+  return job.finishedAt ?? meta.createdAt ?? job.startedAt;
+}
+
+function compareTerminalJobsNewestFirst(a: TaskQueueJob, b: TaskQueueJob): number {
+  const recencyDiff = compareIsoDesc(terminalRecencyIso(a), terminalRecencyIso(b));
+  if (recencyDiff !== 0) return recencyDiff;
+  const createdDiff = compareIsoDesc(
+    getJobCloudMeta(a).createdAt ?? a.startedAt,
+    getJobCloudMeta(b).createdAt ?? b.startedAt,
+  );
+  if (createdDiff !== 0) return createdDiff;
+  return a.id.localeCompare(b.id);
+}
+
 function retainFinishedJobs(finished: TaskQueueJob[]): TaskQueueJob[] {
-  const sorted = [...finished].sort((a, b) => {
-    const timeDiff = compareIsoDesc(a.finishedAt ?? a.startedAt, b.finishedAt ?? b.startedAt);
-    if (timeDiff !== 0) return timeDiff;
-    return a.id.localeCompare(b.id);
-  });
+  const sorted = [...finished].sort(compareTerminalJobsNewestFirst);
 
   if (sorted.length <= MAX_FINISHED_JOBS_RETAINED) return sorted;
 
@@ -113,11 +125,7 @@ function retainFinishedJobs(finished: TaskQueueJob[]): TaskQueueJob[] {
     result.push(job);
   }
 
-  return result.sort((a, b) => {
-    const timeDiff = compareIsoDesc(a.finishedAt ?? a.startedAt, b.finishedAt ?? b.startedAt);
-    if (timeDiff !== 0) return timeDiff;
-    return a.id.localeCompare(b.id);
-  });
+  return result.sort(compareTerminalJobsNewestFirst);
 }
 
 function mergeTwoJobVersions(
@@ -213,8 +221,15 @@ export function mergeJobUpdate(
       .map((j) => normalizeWorkflowJob(j, nowIso));
   }
 
-  const incoming = normalizeWorkflowJob(rawIncoming, nowIso);
-  const previousRaw = existingJobs.find((j) => j.id === incoming.id);
+  const previousRaw = existingJobs.find((j) => j.id === rawIncoming.id);
+  const incomingWithLiveFinish =
+    previousRaw &&
+    !previousRaw.finishedAt &&
+    TERMINAL_STATUSES.has(rawIncoming.status) &&
+    !rawIncoming.finishedAt
+      ? { ...rawIncoming, finishedAt: nowIso }
+      : rawIncoming;
+  const incoming = normalizeWorkflowJob(incomingWithLiveFinish, nowIso);
   const merged = previousRaw
     ? mergeTwoJobVersions(normalizeWorkflowJob(previousRaw, nowIso), incoming, nowIso)
     : incoming;
@@ -361,7 +376,9 @@ export function computeSmoothProgress(input: {
 
   const raw = typeof job.progress === 'number' && Number.isFinite(job.progress) ? job.progress : 0;
   const floorWater =
-    typeof highWater === 'number' && Number.isFinite(highWater) ? Math.max(1, Math.floor(highWater)) : 1;
+    typeof highWater === 'number' && Number.isFinite(highWater)
+      ? Math.min(99, Math.max(1, Math.floor(highWater)))
+      : 1;
 
   if (raw > 1 && raw < 100) {
     const pct = Math.min(99, Math.max(floorWater, Math.round(raw)));
@@ -376,7 +393,7 @@ export function computeSmoothProgress(input: {
   const tauMs = SMOOTH_PROGRESS_TAU_MS[mediaType] ?? SMOOTH_PROGRESS_TAU_MS.other;
   const eased = 1 + 94 * (1 - Math.exp(-elapsedMs / tauMs));
   const simulated = Math.min(95, Math.max(1, Math.floor(eased)));
-  const monotonic = Math.min(95, Math.max(floorWater, simulated));
+  const monotonic = Math.min(99, Math.max(floorWater, simulated));
   return { percent: monotonic, isSimulated: true, stage: 'running' };
 }
 
@@ -509,22 +526,45 @@ function isFailedJobSupersededByNodeOutput(
   nodeJobs: readonly TaskQueueJob[],
 ): boolean {
   const failedMeta = getJobCloudMeta(failedJob);
-  const failedServerTs = safeTimestampMs(failedMeta.createdAt ?? failedJob.finishedAt);
+  const failedServerTs = safeTimestampMs(failedMeta.createdAt ?? failedJob.finishedAt ?? failedJob.startedAt);
+  const failedRunId = failedMeta.runId;
 
-  // (1) If node.data.lastJobId points to a completed job in `nodeJobs` strictly newer than failedJob.
+  const sameRunSiblingExists = Boolean(
+    failedRunId &&
+      nodeJobs.some((j) => {
+        if (j.id === failedJob.id) return false;
+        return getJobCloudMeta(j).runId === failedRunId;
+      }),
+  );
+
+  // (1) If node.data.lastJobId points to a completed job in `nodeJobs` from a strictly newer run.
   const lastJobId = node.data.lastJobId;
-  if (lastJobId && lastJobId !== failedJob.id) {
-    const matchedLast = nodeJobs.find((j) => j.id === lastJobId && j.status === 'completed');
-    if (matchedLast) {
-      const lastMeta = getJobCloudMeta(matchedLast);
-      const lastTs = safeTimestampMs(lastMeta.createdAt ?? matchedLast.finishedAt ?? matchedLast.startedAt);
+  const matchedLastJob = lastJobId ? nodeJobs.find((j) => j.id === lastJobId) : undefined;
+  if (matchedLastJob) {
+    if (matchedLastJob.id === failedJob.id) return false;
+    const lastMeta = getJobCloudMeta(matchedLastJob);
+    // Never let a sibling job from the same batch run hide a partial batch failure.
+    if (failedRunId && lastMeta.runId && lastMeta.runId === failedRunId) {
+      return false;
+    }
+    if (matchedLastJob.status === 'completed') {
+      const lastTs = safeTimestampMs(lastMeta.createdAt ?? matchedLastJob.finishedAt ?? matchedLastJob.startedAt);
       if (lastTs > 0 && failedServerTs > 0 && lastTs > failedServerTs) {
         return true;
       }
     }
+    // `lastJobId` resolves to an older (or non-completed) known job; do not let older takes supersede.
+    return false;
   }
 
-  // (2) Server-to-server ISO comparison: latest take createdAt strictly newer than failedJob server createdAt.
+  // (2) Never let a same-run sibling take (whose `take.createdAt` is always after run-level `r.created_at`)
+  // supersede an active partial batch failure unless an unseen strictly newer `lastJobId` is present.
+  const hasUnseenNewLastJobId = Boolean(lastJobId && lastJobId !== failedJob.id && !matchedLastJob);
+  if (sameRunSiblingExists && !hasUnseenNewLastJobId) {
+    return false;
+  }
+
+  // (3) Server-to-server ISO comparison when canvas output arrived ahead of the jobs list refresh.
   const takes = node.data.takeHistory ?? [];
   if (takes.length > 0 && failedMeta.createdAt) {
     let newestTakeMs = 0;
@@ -1126,7 +1166,6 @@ export function buildQueueDisplayModel(input: BuildQueueDisplayModelInput): Queu
   const unresolvedFailedJobIds = new Set(
     projection.unresolvedFailures.filter((f) => !f.synthetic).map((f) => f.jobId),
   );
-  const unresolvedFailedNodeIds = new Set(projection.unresolvedFailures.map((f) => f.nodeId));
 
   const allEntries: QueueRowEntry[] = [];
   for (const job of projectJobs) {
@@ -1141,12 +1180,12 @@ export function buildQueueDisplayModel(input: BuildQueueDisplayModelInput): Queu
     const isUnresolvedFailure = unresolvedFailedJobIds.has(job.id);
     const nodeState = job.nodeId && isOnActiveCanvas ? projection.nodeStates[job.nodeId] : undefined;
     const canRetry = Boolean(
-      job.status === 'error' &&
+      isUnresolvedFailure &&
+        job.status === 'error' &&
         !isSkippedUpstreamJob(job) &&
         isOnActiveCanvas &&
         node &&
-        nodeState?.canRetry &&
-        unresolvedFailedNodeIds.has(node.id),
+        nodeState?.canRetry,
     );
 
     allEntries.push({
@@ -1179,10 +1218,7 @@ export function buildQueueDisplayModel(input: BuildQueueDisplayModelInput): Queu
       if (aAhead !== bAhead) return aAhead - bAhead;
       return compareIsoAsc(a.job.startedAt, b.job.startedAt) || a.key.localeCompare(b.key);
     }
-    return (
-      compareIsoDesc(a.job.finishedAt ?? a.job.startedAt, b.job.finishedAt ?? b.job.startedAt) ||
-      a.key.localeCompare(b.key)
-    );
+    return compareTerminalJobsNewestFirst(a.job, b.job);
   });
 
   const syntheticFailures = projection.unresolvedFailures.filter((f) => f.synthetic);
