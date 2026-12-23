@@ -277,11 +277,12 @@ export type CampaignPricingContext = {
   hookId?: EntitlementHookId;
   studioId?: string;
   modality?: MonetizationModality;
+  placementId?: string;
   gameId?: string;
   templateId?: string;
   recommendedPlan?: 'plus' | 'pro' | 'max' | 'ultra';
   billingCycle?: 'monthly' | 'yearly';
-  placementId?: string;
+  utmContent?: string;
   at?: Date;
   campaign?: boolean;
   campaignId?: string;
@@ -399,6 +400,9 @@ function publicCampaignPricingUrl(
   appendLandingAttribution(searchParams);
   // An explicitly neutral entry must not inherit a stored landing campaign.
   if ((campaignOverride ?? context?.campaign) === false && !context?.campaignId) searchParams.delete('od_campaign_id');
+  if (context?.utmContent?.trim() && !searchParams.has('utm_content')) {
+    searchParams.set('utm_content', context.utmContent.trim());
+  }
   appendV2CheckoutParams(searchParams, {
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
@@ -478,7 +482,8 @@ export function campaignPricingHref(
   source: CampaignEntrySource,
   entryId: string,
   useUpgradeHandoff: boolean,
-  signedInBinding?: PricingHandoffBinding & Pick<CampaignPricingContext, 'persistAuthContext' | 'studioId' | 'campaign'>,
+  signedInBinding?: PricingHandoffBinding & Pick<CampaignPricingContext,
+    'persistAuthContext' | 'studioId' | 'campaign' | 'placementId' | 'recommendedPlan' | 'billingCycle'>,
 ): string {
   const direct = publicCampaignPricingUrl(locale, source, entryId, signedInBinding);
   return useUpgradeHandoff ? pricingHandoffUrl(locale, direct, signedInBinding) : direct;
@@ -489,13 +494,20 @@ export function campaignPricingHref(
  * console plans dialog (`/dashboard?billing=plan`) with the same `od_entry_source`, `od_entry_id` (product-prefixed) and
  * `od_placement_id` this entry's Pricing link carries.
  */
-export function campaignPlansAttribution(source: CampaignEntrySource, entryId: string, context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'gameId' | 'templateId' | 'hookId'>) {
+export function campaignPlansAttribution(
+  source: CampaignEntrySource,
+  entryId: string,
+  context?: Pick<CampaignPricingContext, 'studioId' | 'modality' | 'placementId' | 'recommendedPlan' | 'billingCycle' | 'gameId' | 'templateId' | 'hookId'>,
+) {
   const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
   return {
     hookId: context?.hookId ?? entrySourceHookId[source],
     entryId,
     studioId: context?.studioId ?? defaultStudioForSource[source],
     modality: context?.modality ?? 'all',
+    ...(context?.placementId ? { placementId: context.placementId } : {}),
+    ...(context?.recommendedPlan ? { recommendedPlan: context.recommendedPlan } : {}),
+    ...(context?.billingCycle ? { billingCycle: context.billingCycle } : {}),
     ...(gameId ? { gameId } : {}),
     ...(templateId ? { templateId } : {}),
   };
