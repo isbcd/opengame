@@ -5901,6 +5901,7 @@ it.each(['game route', 'pinned bookmark', 'reskin tile'] as const)('copies the o
   let catalogCard = entry === 'pinned bookmark' ? { ...card, templatePublicationId: nextGamePublication } : card;
   const requests: { templatePublicationId: string; requestId: string }[] = [];
   const chatRequestIds: string[] = [];
+  const owners: (string | null)[] = [];
   let turn: { requestId: string; attachments: { kind: string; id: string }[] } | undefined;
   let chat: SuperAgentChat = { ...sampleChat, id: '4ae7bcbc-ae79-40bd-97d9-563f71df4794', state: 'idle', intent: 'game', messages: [], approvals: [], artifacts: [] };
   const fallback = globalThis.fetch;
@@ -5913,12 +5914,14 @@ it.each(['game route', 'pinned bookmark', 'reskin tile'] as const)('copies the o
     if (url === `/cloud-api/games/${copy.id}/card`) return Response.json(copy);
     if (url === `/cloud-api/games/${copy.id}/remix-state`) return Response.json(copy);
     if (url === `/cloud-api/games/${card.id}/remix`) {
+      owners.push(new Headers(init?.headers).get('x-studio-draft-user-id'));
       requests.push(JSON.parse(String(init?.body)));
       if (requests.length === 1) return Response.json({ error: 'Retry the copy' }, { status: 503 });
       return Response.json({ game: requests.length === 2 ? copy : { ...copy, id: 'second-trial-copy' }, agentInstruction: 'Edit the independent game.' });
     }
     if (url === `${SUPER_AGENT_API}/chats` && init?.method === 'POST') {
       const { initialArtifact, requestId } = JSON.parse(String(init.body));
+      owners.push(new Headers(init.headers).get('x-studio-draft-user-id'));
       chatRequestIds.push(requestId);
       if (chatRequestIds.length === 1) return Response.json({ error: 'Retry the chat' }, { status: 503 });
       chat = { ...chat, artifacts: [{ ...initialArtifact, createdAt: 1, updatedAt: 1 }] };
@@ -5957,10 +5960,12 @@ it.each(['game route', 'pinned bookmark', 'reskin tile'] as const)('copies the o
   expect(container.querySelector('.om-sa-viewer iframe')?.getAttribute('src')).toContain(`templatePublicationId=${firstGamePublication}`);
   expect(requests).toHaveLength(0);
   catalogCard = { ...card, templatePublicationId: nextGamePublication };
+  bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as Parameters<typeof bindChatAccount>[0]);
   await act(async () => { remixButton().click(); remixButton().click(); });
   expect(requests).toEqual([{ templatePublicationId: firstGamePublication, requestId: expect.any(String) }]);
   await act(async () => remixButton().click());
   await flush();
+  expect(owners).toEqual(['first', 'first', 'first']);
   expect(requests).toHaveLength(2);
   expect(requests[1]).toEqual(requests[0]);
   await act(async () => remixButton().click());

@@ -1,3 +1,4 @@
+import { submissionConflict } from '../../../shared/chat-submission';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { newMotionTarget } from '../utils/motionLane';
 import { useI18n } from '../i18n/I18n';
@@ -99,12 +100,13 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
     body = await readJsonObject(response);
   }
   const data = body.ok ? body.data : {};
+  const current = submissionConflict(response.status, data);
   const currentAccount = accountEpoch === getPrivateCacheEpoch();
   // Concurrent denied reads can arrive after the first 401 has already retired
   // the guest's cache. They still need to report their typed auth error to the
   // route's sign-in gate; they must not retire the current account again.
   const alreadyGuest = isKnownCloudGuest() || (!getCachedCloudDisklessMode() && !getPrivateSwrIdentity());
-  if (!publicCatalog && !currentAccount && !(response.status === 401 && alreadyGuest)) {
+  if (!current && !publicCatalog && !currentAccount && !(response.status === 401 && alreadyGuest)) {
     throw new DOMException('The active workspace changed.', 'AbortError');
   }
   if (!response.ok) {
@@ -117,6 +119,7 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
     const message = typeof data.error === 'string' && data.error.trim() ? data.error : typeof data.message === 'string' && data.message.trim() ? data.message : 'Workspace connection failed';
     const error: MotionApiError = new Error(message);
     error.status = response.status;
+    if (current) Object.assign(error, { current });
     if (typeof data.code === 'string') error.code = data.code;
     if (typeof data.errorCode === 'string') error.errorCode = data.errorCode;
     if (data.details && typeof data.details === 'object') {

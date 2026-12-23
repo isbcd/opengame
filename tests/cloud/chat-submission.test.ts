@@ -63,7 +63,9 @@ for (const mode of ['single', 'split', 'legacy'] as const) {
     const api = createMergedSiteTestApp(root, { ...env, APP_DATA_DIR: root }, store);
     const owner = { 'x-studio-draft-user-id': a.user.id, 'x-studio-draft-workspace-id': a.workspace.id };
     for (const path of [apiUrl('super-agent/chats'), apiUrl('super-agent/chats/id/turn'),
-      apiUrl('super-agent/chats/id/queue'), apiUrl('super-agent/chats/id/queue/item')]) {
+      apiUrl('super-agent/chats/id/queue'), apiUrl('super-agent/chats/id/queue/item'),
+      ...['/cloud-api', '/motion-api'].flatMap(prefix =>
+        ['/games', '/games/template/remix', '/games/copy/trailer'].map(path => prefix + path))]) {
       for (const current of [b, other]) {
         const actual = await post(current, path, owner, api);
         assert.equal(actual.status, 409, path + ' ' + actual.status);

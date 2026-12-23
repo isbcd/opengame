@@ -18,6 +18,7 @@ import { NearScreenIntersectionObserver } from '../hooks/intersectionObserverTes
 import { I18nProvider } from '../i18n/I18n';
 import * as gameCatalog from '../motion/game/gameCatalog';
 import * as gameCatalogRuntime from '../motion/game/gameCatalogRuntime';
+import { bindChatAccount } from '../motion/chatOwner';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { canPreScaffoldForEngine, ConversationStream, isExplicitNoCreateAdvisoryPrompt } from './ConversationStream';
 import type { SuperAgentCreationModeId } from './ModeComposerControls';
@@ -42,6 +43,7 @@ const flush = async () => {
 
 beforeEach(() => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+  bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as Parameters<typeof bindChatAccount>[0]);
   trackedEvents.length = 0;
   vi.stubGlobal('IntersectionObserver', NearScreenIntersectionObserver);
   container = document.body.appendChild(document.createElement('div'));
@@ -49,6 +51,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  bindChatAccount(null);
   if (root) act(() => { root!.unmount(); });
   root = null;
   container?.remove();
@@ -385,6 +388,48 @@ it.each([true, false])('copies the home racing template only on Send and restore
   } finally {
     setCachedCloudDisklessMode(null);
   }
+});
+
+it.each(['account', 'workspace'])('stops before chat and restores a template when the %s changes during lookup', async change => {
+  const template = gameCatalog.bundledGames.find(game => game.id === 'apex-drift-3d')!;
+  const posts: string[] = [];
+  const current = change === 'account'
+    ? { user: 'second', workspace: 'shared', label: 'Second' }
+    : { user: 'first', workspace: 'other', label: 'First' };
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/games/apex-drift-3d/card')) {
+      bindChatAccount({ state: 'signed-in', userId: current.user, activeWorkspace: { id: current.workspace } } as Parameters<typeof bindChatAccount>[0]);
+      return Response.json(template);
+    }
+    if (String(input).endsWith('/remix')) {
+      const headers = new Headers(init?.headers);
+      posts.push(headers.get('x-studio-draft-user-id') + '/' + headers.get('x-studio-draft-workspace-id'));
+      if (posts.length === 1) return Response.json({ current, code: change === 'account'
+        ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH' }, { status: 409 });
+      return Response.json({ game: { ...template, id: 'new-copy', source: 'mine' }, agentInstruction: 'Edit copy' });
+    }
+    return Response.json({ games: [] });
+  });
+  setCachedCloudDisklessMode(true);
+  try {
+    const { sends, errors } = renderHome('Keep my track.');
+    await flush();
+    await pickHomeCard('Apex Drift 3D game');
+    const editor = () => container!.querySelector('.om-sa-composer-editor')!.textContent;
+    const text = editor();
+    await clickSend();
+    expect(posts).toEqual(['first/shared']);
+    expect(sends).toEqual([]);
+    expect(editor()).toBe(text);
+    expect(container!.querySelector('.om-sa-game-remix-chip')).toBeTruthy();
+    expect(errors[0]).toContain(change === 'account' ? 'Second' : 'Refresh');
+    if (change === 'account') {
+      await clickSend();
+      expect(posts).toEqual(['first/shared', 'second/shared']);
+      expect(sends).toHaveLength(1);
+      expect(sends[0].meta?.submission).toMatchObject({ binding: { owner: { user: 'second' } } });
+    }
+  } finally { setCachedCloudDisklessMode(null); }
 });
 
 it('keeps the edited racing draft and retries the cloud lookup before making a single pinned copy', async () => {

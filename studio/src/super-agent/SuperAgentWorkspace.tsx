@@ -1,5 +1,6 @@
 import type { ChatSend, ChatQueueEdit, NewChat } from './chatSend';
 import type { ChatSubmission } from '../../../shared/chat-submission';
+import { useGameSubmission } from '../motion/game/useGameSubmission';
 import { captureChatSubmission } from '../motion/chatOwner';
 import { chatConflict } from '../utils/chatConflict';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
@@ -3174,7 +3175,8 @@ export function SuperAgentWorkspace({
   const remixInFlightRef = useRef(false);
   const remixedCopyIdRef = useRef<string | null>(null);
 
-  const handleRemixGame = useCallback(async (game: GameCard, overrides?: GameRemixOverrides): Promise<GameCard | null> => {
+  const gameSubmission = useGameSubmission();
+  const handleRemixGame = useCallback(async (game: GameCard, overrides?: GameRemixOverrides, submission = gameSubmission(game.id)): Promise<GameCard | null> => {
     if (game.multiplayer || isExternalEmbedRemixBlocked(game.id) || remixInFlightRef.current) return null;
     remixInFlightRef.current = true;
     try {
@@ -3184,7 +3186,7 @@ export function SuperAgentWorkspace({
       const selection = getRemixState().selections[game.id];
       const template = readRemixSpec(game);
       const customization = overrides ?? (selection && template ? buildRemixCustomization(template, selection) : undefined);
-      const created = await trialRemix.current.copy({ ready: true, ...(customization ? { customization } : {}) });
+      const created = await trialRemix.current.copy({ ready: true, ...(customization ? { customization } : {}) }, submission);
       trialRemix.current = null;
       if (!getCachedCloudDisklessMode()) {
         if (created.game.remixState) hydrateGameCopyFromServer(created.game);
@@ -3210,12 +3212,12 @@ export function SuperAgentWorkspace({
       return created.game;
     } catch (error) {
       reportGameCreate('remix', { error: error instanceof TypeError ? 'service_unavailable' : 'rejected' }, { source: game });
-      showToast(t('Could not remix template'), 'error');
+      if (!showConflict(error, submission)) showToast(t('Could not remix template'), 'error');
       return null;
     } finally {
       remixInFlightRef.current = false;
     }
-  }, [handlePlayGame, locale, showToast, t, updateGameRecord]);
+  }, [gameSubmission, handlePlayGame, locale, showConflict, showToast, t, updateGameRecord]);
 
   // A ready-made edit request about one game: that game is attached whatever the draft currently holds.
   const handleSendGamePrompt = async (artifact: SuperAgentArtifact, prompt: string) => {
@@ -3341,10 +3343,10 @@ export function SuperAgentWorkspace({
 
   const handleUseGameInAgent = useCallback(async (artifact: SuperAgentArtifact, publicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string, previewGame?: GameCard) => {
     if (isMultiplayerGameArtifact(artifact) || remixingTrial.current) return;
-    const submission = firstPrompt ? captureChatSubmission() : undefined;
     const { route } = composerScopeRef.current;
     const gameId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length).split('@')[0] : '');
     if (gameId && isExternalEmbedRemixBlocked(gameId)) return;
+    const submission = gameSubmission(gameId);
     let game: GameCard | null = previewGame
       ?? (gameId ? playedGamesRef.current.get(gameId) ?? getExternalPlayableGameById(gameId) ?? null : null)
       ?? communityGames.find(item => item.id === gameId) ?? null;
@@ -3372,7 +3374,8 @@ export function SuperAgentWorkspace({
         if (trialRemix.current?.game.id !== gameId || trialRemix.current.game.templatePublicationId !== pin) {
           trialRemix.current = gameRemixIntent({ id: gameId, templatePublicationId: pin });
         }
-        const created = await trialRemix.current.copy(overrides ? { ready: true, customization: overrides } : {});
+        const intent = trialRemix.current;
+        const created = await intent.copy(overrides ? { ready: true, customization: overrides } : {}, submission);
         const copy = created.game;
         const title = localizedGameTitle(copy, locale);
         rememberInstruction(copy.id, created.agentInstruction);
@@ -3381,7 +3384,7 @@ export function SuperAgentWorkspace({
           engine: selection.engine, model: selection.model !== 'default' ? selection.model : undefined,
           runtimeId: selection.runtimeId, permissionMode, title, intent: 'game', initialArtifact: toGameArtifact(copy, title),
           interactionTrack: 'direct', supportsChoiceCard: false,
-          requestId: trialRemix.current.requestId,
+          requestId: intent.requestId,
         }, submission);
         trialRemix.current = null;
         if (!stillViewing()) return;
@@ -3409,7 +3412,7 @@ export function SuperAgentWorkspace({
         return copy;
       } catch (error) {
         if (firstPrompt && (error as { current?: unknown })?.current) restoreRejectedText(route, error, submission, firstPrompt);
-        else showToast(error instanceof Error ? error.message : t('Could not remix template'), 'error', 'feedback');
+        else if (!showConflict(error, submission)) showToast(error instanceof Error ? error.message : t('Could not remix template'), 'error', 'feedback');
         return null;
       } finally {
         remixingTrial.current = false;
@@ -3420,7 +3423,7 @@ export function SuperAgentWorkspace({
       // The remix panel's "make it mine" passes the theme and numbers: that copies the template at once.
       // A plain 做同款 (no overrides) stages the template in the composer, like every other entry.
       if (!game.external && overrides) {
-        return handleRemixGame(game, overrides);
+        return handleRemixGame(game, overrides, submission);
       }
       setViewerExpanded(false);
       setGameTemplateSeed({ id: ++handoffSeqRef.current, game });
@@ -3439,7 +3442,7 @@ export function SuperAgentWorkspace({
         : [...prev, att].slice(0, 30),
     );
     showToast(t('Attached "{title}" to prompt', { title: att.title }), 'info', 'feedback');
-  }, [handleRemixGame, applyChatSnapshot, locale, onChatIdChange, permissionMode, restoreRejectedText, selection.engine, selection.model, selection.runtimeId, showToast, t]);
+  }, [gameSubmission, showConflict, handleRemixGame, applyChatSnapshot, locale, onChatIdChange, permissionMode, restoreRejectedText, selection.engine, selection.model, selection.runtimeId, showToast, t]);
 
   const externalMirrorGame = useMemo(() => {
     if (cloud || chatId || !requestedMineGame || requestedMineGame.source !== 'mine') return null;

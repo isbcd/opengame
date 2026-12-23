@@ -1,3 +1,4 @@
+import { chatHeaders, type ChatSubmission } from '../../../../shared/chat-submission';
 import { normalizeGameCatalog } from './gameCatalogValidation';
 import type { GameTrialRequest } from '../../../../shared/game-trial-request';
 import type { SelectRandomGameFeedResult } from '../../../../shared/game-trial-selection';
@@ -806,8 +807,9 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
   return {
     game,
     get requestId() { return requestId; },
-    copy(options: GameRemixOptions = {}) {
-      const signature = JSON.stringify(options);
+    async copy(options: GameRemixOptions = {}, submission?: ChatSubmission) {
+      if (submission) await chatHeaders(submission);
+      const signature = JSON.stringify([submission?.binding.owner, options]);
       if (signature !== previousOptions) {
         previousOptions = signature;
         result = undefined;
@@ -823,7 +825,7 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
             const card = await gameApi.cloudCard(id);
             if (typeof card?.templatePublicationId === 'string' && card.templatePublicationId) {
               publicationId = card.templatePublicationId;
-              resolvedPublicationId = publicationId;
+              if (previousOptions === callSignature) resolvedPublicationId = publicationId;
               if (!callRequestId) {
                 callRequestId = options.requestId ?? crypto.randomUUID();
                 if (previousOptions === callSignature) requestId = callRequestId;
@@ -832,7 +834,7 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
           }
           return gameApi.remix(
             id,
-            publicationId ? { ...options, templatePublicationId: publicationId, requestId: callRequestId } : options,
+            publicationId ? { ...options, templatePublicationId: publicationId, requestId: callRequestId } : options, submission,
           );
         })();
         result = pending;
@@ -842,6 +844,12 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
     },
   };
 }
+async function submitGame<T>(path: string, body: unknown, submission?: ChatSubmission) {
+  const init = json(body);
+  if (submission) init.headers = { ...init.headers, ...await chatHeaders(submission) };
+  return motionApi<T>(path, init);
+}
+
 const inflightGameCatalog = new Map<string, Promise<GameCatalog>>();
 
 export const gameApi = {
@@ -890,10 +898,11 @@ export const gameApi = {
       suppressAuthRecovery: true,
     });
   },
-  create: (brief: GameBrief) => motionApi<GameCreated>('/games', json({ ...brief, ...readV2ShareReferral() })),
+  create: (brief: GameBrief, submission?: ChatSubmission) =>
+    submitGame<GameCreated>('/games', { ...brief, ...readV2ShareReferral() }, submission),
   delete: (id: string) => motionApi<{ deleted: boolean; id: string; cancelledTrailer?: CancelledGameTrailer }>(`/games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  remix: (id: string, overrides?: GameRemixOptions) =>
-    motionApi<GameCreated>(`/games/${encodeURIComponent(id)}/remix`, json({ ...overrides, ...readV2ShareReferral() })),
+  remix: (id: string, overrides?: GameRemixOptions, submission?: ChatSubmission) =>
+    submitGame<GameCreated>(`/games/${encodeURIComponent(id)}/remix`, { ...overrides, ...readV2ShareReferral() }, submission),
   remixState: (id: string) => motionApi<GameCard>(`/games/${encodeURIComponent(id)}/remix-state`),
   saveRemixState: (id: string, customization: GameCustomization, expectedRevision?: string) =>
     motionApi<GameCard>(`/games/${encodeURIComponent(id)}/remix-state`, json({ customization, expectedRevision })),
@@ -934,7 +943,7 @@ export const gameApi = {
       },
     ),
   /** Start (or restart) the record-gameplay → compose → render trailer job; read its progress. */
-  startTrailer: (id: string) => motionApi<GameTrailer>(`/games/${encodeURIComponent(id)}/trailer`, json({})),
+  startTrailer: (id: string, submission?: ChatSubmission) => submitGame<GameTrailer>(`/games/${encodeURIComponent(id)}/trailer`, {}, submission),
   trailer: (id: string) => motionApi<GameTrailer>(`/games/${encodeURIComponent(id)}/trailer`),
   /** The full instruction for the user's Agent (game id, brief and steps), for any workspace draft. */
   handoff: (id: string) => motionApi<GameHandoff>(`/games/${encodeURIComponent(id)}/handoff`),

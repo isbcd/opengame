@@ -1,5 +1,5 @@
 import type { ChatSend, ChatQueueEdit } from './chatSend';
-import { takeWorkspaceRetry } from '../utils/chatConflict';
+import { chatConflict, takeWorkspaceRetry } from '../utils/chatConflict';
 import { subscribeAccountChanged } from '../gameHostBoundary/account';
 import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
 import { captureChatSubmission } from '../motion/chatOwner';
@@ -2228,7 +2228,7 @@ export function ConversationStream({
       // A new game's first send keeps one request ID across retries and sign-in, so it starts one conversation.
       let gameFirstSendId: string | undefined;
       if (canScaffoldGame) {
-        const firstSendKey = JSON.stringify([snapText.trim(), activeModeOptions, outgoingSegments, cappedAttachments]);
+        const firstSendKey = JSON.stringify([isLocalTemplateRemix && submission?.binding.owner, snapText.trim(), activeModeOptions, outgoingSegments, cappedAttachments]);
         if (submittedBrief?.text === snapText.trim()) firstSendRef.current = { key: firstSendKey, id: submittedBrief.requestId };
         gameFirstSendId = firstSendRequestId(firstSendRef, firstSendKey);
       }
@@ -2291,7 +2291,7 @@ export function ConversationStream({
             selectedRemix.current = gameRemixIntent(selectedTemplate);
           }
           const created = selectedTemplate && !selectedTemplate.external
-            ? await selectedRemix.current!.copy({ ...localRemixOverrides, requestId: firstSendId })
+            ? await selectedRemix.current!.copy({ ...localRemixOverrides, requestId: firstSendId }, submission)
             : await gameApi.create(
                 selectedTemplate?.external
                   ? {
@@ -2317,6 +2317,7 @@ export function ConversationStream({
                       playableAd: isPlayableAd(activeModeOptions),
                       requestId: firstSendId,
                     },
+                submission,
               );
           createdGameId = created.game.id;
           rememberInstruction(created.game.id, created.agentInstruction);
@@ -2432,6 +2433,8 @@ export function ConversationStream({
           }
           reportGameCreate(createRoute, { error: error instanceof TypeError ? 'service_unavailable' : 'rejected' }, trackedCreate);
           if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
+          const conflict = chatConflict(error, t, submission, snapText);
+          if (conflict) { onError(conflict); return; }
           if (selectedTemplate?.templatePublicationId) {
             onError(error instanceof Error ? error.message : t('Could not remix template'));
             return;

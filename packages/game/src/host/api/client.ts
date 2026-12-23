@@ -1,3 +1,4 @@
+import { submissionConflict } from '../../../../../shared/chat-submission.ts';
 import { accountGatewayRequest, reportAuthFailure } from '../../../../../studio/src/gameHostBoundary/account.ts';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../../../../../studio/src/motion/requestTimeout.ts';
 import type { GatewayStatus, Model } from '../../../../../shared/gateway.ts';
@@ -18,14 +19,15 @@ async function json<T>(endpoint: string, init: RequestInit, suppressAuthRecovery
     return {};
   });
   signal.throwIfAborted();
-  if (storage.generation() !== generation) throw new DOMException('Game account changed', 'AbortError');
+  const current = submissionConflict(response.status, data ?? {});
+  if (!current && storage.generation() !== generation) throw new DOMException('Game account changed', 'AbortError');
   if (response.ok) return data as T;
 
   const { status } = response;
   const code = data?.code ?? data?.error?.code;
   const message = typeof data?.error === 'string' ? data.error : data?.error?.message ?? data?.message;
   const error = Object.assign(new Error(message || `Game request failed (${status})`), {
-    status,
+    status, current,
     code: typeof code === 'string' && /^[a-z0-9_.-]{1,64}$/i.test(code) ? code : undefined,
     errorCode: data?.errorCode,
     sessionExpired: data?.sessionExpired,

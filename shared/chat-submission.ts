@@ -37,6 +37,12 @@ export function createChatOwners(resolve?: (observed: () => ChatOwner | undefine
   };
 }
 
+export function submissionConflict(status: number, data: { code?: unknown; current?: unknown }) {
+  if (status === 409 && (data.code === 'DRAFT_OWNER_MISMATCH' || data.code === 'DRAFT_WORKSPACE_MISMATCH')) {
+    return data.current;
+  }
+}
+
 export function manualSubmission(original: ChatSubmission | undefined) {
   if (original?.unconfirmed) return;
   return original?.retry ? { binding: { owner: original.retry } } : original;
