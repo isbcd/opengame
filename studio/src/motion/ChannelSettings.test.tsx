@@ -396,6 +396,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
 
     expect(container.textContent).toContain('PAIR-1111');
     expect(container.textContent).toContain('PAIR-2222');
+    expect(container.textContent).toContain('send it to this bot in DM');
 
     // Approve first pairing
     const firstRow = container.querySelectorAll('.om-channel-pairing-row')[0]!;
@@ -417,18 +418,19 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
 
-    // Create invite code -> displays Slack-safe bare pairing code (not a `/` command)
+    // Create invite code -> highlights the new code once inside the list (no duplicate top banner, no `/` command)
     const inviteBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-pairings-drawer button')).find(
-      (b) => b.textContent?.includes('Create invite code'),
+      (b) => b.textContent?.includes('New invite code'),
     );
     await act(async () => {
       inviteBtn!.click();
     });
     await flushMicrotasks();
-    const inviteBanner = container.querySelector('.om-channel-invite-banner');
-    expect(inviteBanner?.textContent).toContain('INV-9999');
-    expect(inviteBanner?.textContent).not.toContain('/claim');
-    expect(inviteBanner?.textContent).not.toContain('/join');
+    expect(container.querySelector('.om-channel-invite-banner')).toBeNull();
+    const freshRow = container.querySelector('.om-channel-pairing-row[data-fresh="true"]');
+    expect(freshRow?.textContent).toContain('INV-9999');
+    expect(freshRow?.textContent).not.toContain('/claim');
+    expect(freshRow?.textContent).not.toContain('/join');
 
     expect(calls).toContainEqual(
       expect.objectContaining({
@@ -445,9 +447,9 @@ describe('ChannelSettings pure-cloud channel management', () => {
       }),
     );
 
-    // Two-step revoke confirmation: clicking "Revoke channel" does NOT fire DELETE yet.
+    // Two-step remove confirmation: clicking "Remove" does NOT fire DELETE yet.
     const revokeBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-saved-actions button')).find(
-      (b) => b.textContent?.includes('Revoke channel'),
+      (b) => b.textContent?.includes('Remove'),
     );
     expect(revokeBtn).toBeDefined();
     await act(async () => {
@@ -455,9 +457,9 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     expect(calls.some((c) => c.method === 'DELETE')).toBe(false);
 
-    // Confirm revoke -> fires DELETE /motion-api/channels/ch_feishu_1 and removes card.
+    // Confirm remove -> fires DELETE /motion-api/channels/ch_feishu_1 and removes card.
     const confirmBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-revoke-confirm button')).find(
-      (b) => b.textContent?.includes('Confirm revoke'),
+      (b) => b.textContent?.includes('Confirm remove'),
     );
     expect(confirmBtn).toBeDefined();
     await act(async () => {
@@ -1161,11 +1163,11 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
 
-    // Saved card localizes default platform name and configured credential field labels.
+    // Saved card localizes default platform name and clean portal credential labels.
     const savedCard = container.querySelector('.om-channel-saved-card');
     expect(savedCard).not.toBeNull();
     expect(savedCard!.textContent).toContain('飞书 / Lark');
-    expect(savedCard!.textContent).toContain('应用密钥（App Secret）');
+    expect(savedCard!.textContent).toContain('App Secret');
     expect(savedCard!.textContent).not.toContain('appSecret');
 
     // Open Feishu editor -> Region switcher uses non-colliding 服务区域 (never 框选) and dynamically switches Feishu/Lark console link.
@@ -1186,7 +1188,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     await flushMicrotasks();
     const feishuConsoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
     expect(feishuConsoleLink?.getAttribute('href')).toBe('https://open.feishu.cn/app');
-    expect(feishuConsoleLink?.textContent).toContain('打开飞书开发者后台');
+    expect(feishuConsoleLink?.textContent).toContain('打开飞书开放平台');
 
     // Switch region to Lark -> dynamically updates console link to open.larksuite.com/app
     const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
@@ -1198,28 +1200,32 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     const larkConsoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
     expect(larkConsoleLink?.getAttribute('href')).toBe('https://open.larksuite.com/app');
-    expect(larkConsoleLink?.textContent).toContain('打开 Lark 开发者后台');
+    expect(larkConsoleLink?.textContent).toContain('打开 Lark 开放平台');
 
-    // Open pairings drawer -> Approve button renders 批准 (NEVER 确认执行), all 5 statuses localize, and code-only rows show Copy instead of Approve.
+    // Open pairings drawer -> clarifies "私聊此机器人", Approve renders 批准 (NEVER 确认执行), distinguishes 待审批 vs 待使用.
     const pairingsBtn = Array.from(savedCard!.querySelectorAll<HTMLButtonElement>('.om-channel-saved-actions button')).find(
-      (btn) => btn.textContent?.includes('配对管理'),
+      (btn) => btn.textContent?.includes('配对与邀请'),
     );
     await act(async () => {
       pairingsBtn!.click();
     });
     await flushMicrotasks();
+    expect(savedCard!.textContent).toContain('私聊此机器人');
     expect(savedCard!.textContent).toContain('批准');
     expect(savedCard!.textContent).not.toContain('确认执行');
     expect(savedCard!.textContent).toContain('协作者');
-    expect(savedCard!.textContent).toContain('待确认');
+    expect(savedCard!.textContent).toContain('待审批');
+    expect(savedCard!.textContent).toContain('待使用');
     expect(savedCard!.textContent).toContain('已通过');
     expect(savedCard!.textContent).toContain('已拒绝');
     expect(savedCard!.textContent).toContain('已使用');
     expect(savedCard!.textContent).toContain('已过期');
-    // Code-only pending invite (externalSenderId === null) shows Copy pairing code, not Approve/Reject.
+    // Code-only pending invite (externalSenderId === null) shows 待使用 + Copy, not Approve/Reject.
     const rows = savedCard!.querySelectorAll('.om-channel-pairing-row');
+    expect(rows[0]!.textContent).toContain('待审批');
     expect(rows[0]!.textContent).toContain('批准');
-    expect(rows[1]!.textContent).toContain('复制配对码');
+    expect(rows[1]!.textContent).toContain('待使用');
+    expect(rows[1]!.textContent).toContain('复制');
     expect(rows[1]!.textContent).not.toContain('批准');
   });
 
@@ -1291,7 +1297,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
       });
 
       const startBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-quick-connect button')).find(
-        (b) => b.textContent?.includes('Connect with Feishu (1-click)'),
+        (b) => b.textContent?.includes('Connect with Feishu'),
       );
       expect(startBtn).toBeDefined();
       await act(async () => {
@@ -1583,7 +1589,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
         (feishuCard.querySelector('button') as HTMLButtonElement).click();
       });
       const startBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-quick-connect button')).find(
-        (b) => b.textContent?.includes('Connect with Feishu (1-click)'),
+        (b) => b.textContent?.includes('Connect with Feishu'),
       )!;
       await act(async () => {
         startBtn.click();
@@ -1711,7 +1717,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
 
     const consoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
     expect(consoleLink?.getAttribute('href')).toBe('https://open.larksuite.com/app');
-    expect(consoleLink?.textContent).toContain('打开 Lark 开发者后台');
+    expect(consoleLink?.textContent).toContain('打开 Lark 开放平台');
 
     // Expand setup guide and switch to lark-cli tab -> command and copied text must adapt to --brand lark
     const guideToggle = editor.querySelector<HTMLButtonElement>('.om-channel-guide-toggle')!;
@@ -1856,8 +1862,8 @@ describe('ChannelSettings pure-cloud channel management', () => {
       });
       await flushMicrotasks();
 
-      expect(document.body.textContent).toContain('Lark 已连接并自动绑定你的账号');
-      expect(document.body.textContent).not.toContain('飞书已连接并自动绑定你的账号');
+      expect(document.body.textContent).toContain('Lark 已连接，已自动绑定你的账号');
+      expect(document.body.textContent).not.toContain('飞书已连接，已自动绑定你的账号');
     } finally {
       vi.useRealTimers();
     }

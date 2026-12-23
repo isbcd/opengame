@@ -222,8 +222,7 @@ export function FeishuQuickConnectCard({
     <div className="om-channel-quick-connect" data-phase={phase} data-domain={domain}>
       <div className="om-channel-quick-head">
         <div className="om-channel-quick-copy">
-          <strong>{isLark ? t('Quick connect with Lark') : t('Quick connect with Feishu')}</strong>
-          <p>{t('Creates a personal bot and links your account automatically — no manual console setup needed.')}</p>
+          <strong>{t('Auto-create a personal bot, no console setup')}</strong>
         </div>
         <div className="om-channel-region-segmented" role="radiogroup" aria-label={t('Service region')}>
           <Button
@@ -260,7 +259,7 @@ export function FeishuQuickConnectCard({
             onClick={() => void handleStart()}
           >
             <RemixIcon name="flashlight-line" size={14} />
-            <span>{isLark ? t('Connect with Lark (1-click)') : t('Connect with Feishu (1-click)')}</span>
+            <span>{isLark ? t('Connect with Lark') : t('Connect with Feishu')}</span>
           </Button>
         </div>
       )}
@@ -268,7 +267,7 @@ export function FeishuQuickConnectCard({
       {phase === 'starting' && (
         <div className="om-channel-quick-status" role="status">
           <RemixIcon name="loader-4-line" size={15} className="om-channel-spin" />
-          <span>{t('Preparing authorization…')}</span>
+          <span>{t('Generating QR code…')}</span>
         </div>
       )}
 
@@ -306,7 +305,7 @@ export function FeishuQuickConnectCard({
             </div>
             <div className="om-channel-quick-status" role="status">
               <RemixIcon name="loader-4-line" size={14} className="om-channel-spin" />
-              <span>{t('Scan the QR code or click Open above, then confirm authorization…')}</span>
+              <span>{t('Scan QR or open above to confirm…')}</span>
             </div>
             {session.userCode && (
               <p className="om-channel-quick-code">
@@ -323,9 +322,9 @@ export function FeishuQuickConnectCard({
           <div className="om-channel-quick-error-body">
             <p>
               {phase === 'expired'
-                ? t('Authorization expired. Start again to get a fresh QR code.')
+                ? t('QR code expired. Refresh to try again.')
                 : phase === 'denied'
-                  ? (errorMessage || t('Authorization was declined.'))
+                  ? (errorMessage || t('Authorization cancelled.'))
                   : (errorMessage || (isLark ? t('Could not complete Lark 1-click connect.') : t('Could not complete Feishu 1-click connect.')))}
             </p>
             <Button

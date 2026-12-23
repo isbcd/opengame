@@ -270,22 +270,20 @@
       "locales": {
         "zh-CN": {
           "title": "需要先完成配对绑定",
-          "summary": "为保护工作区安全，首次私聊机器人需通过配对码完成绑定或审批。",
+          "summary": "为保护工作区安全，首次私聊机器人需通过配对码绑定或等待批准。",
           "bullets": [
-            "在渠道设置页的“配对”抽屉中查看待审批请求",
-            "批准后即可直接向机器人发送任务指令",
-            "或在私聊中直接粘贴管理员生成的邀请码/配对码完成绑定（无需输入斜杠命令）"
+            "在渠道设置页的「配对与邀请」中批准待审批请求",
+            "或把生成的邀请码直接私聊发给此机器人完成绑定"
           ],
-          "hint": "访问 {{channelsUrl}} 管理配对请求。",
-          "actions": [{ "id": "channels", "label": "前往审批配对", "kind": "link", "url": "{{channelsUrl}}" }]
+          "hint": "访问 {{channelsUrl}} 管理配对与邀请。",
+          "actions": [{ "id": "channels", "label": "前往管理配对", "kind": "link", "url": "{{channelsUrl}}" }]
         },
         "en-US": {
           "title": "Pairing approval required",
-          "summary": "To keep your workspace secure, first-time direct messages require pairing with a one-time code or owner approval.",
+          "summary": "For workspace security, first-time direct messages require a pairing code or owner approval.",
           "bullets": [
-            "Open the Pairings drawer in Channel Settings to approve this sender",
-            "Once approved, you can message the bot directly",
-            "Workspace owners can also issue invite or pairing codes to paste directly in DM (no slash command needed)"
+            "Open Pairings & invites in Channel Settings to approve this sender",
+            "Or send an invite code directly to this bot in DM to join"
           ],
           "hint": "Manage pairings at {{channelsUrl}}.",
           "actions": [{ "id": "channels", "label": "Manage Pairings", "kind": "link", "url": "{{channelsUrl}}" }]
@@ -301,12 +299,12 @@
       "locales": {
         "zh-CN": {
           "title": "配对码或邀请码已失效",
-          "summary": "输入的配对码或邀请码已过期、已被使用或不存在。",
+          "summary": "该代码已过期、已被使用或不存在。",
           "bullets": [
-            "请在渠道设置页重新生成一个新的邀请码，然后在私聊中直接粘贴发送",
-            "确认复制时没有遗漏字符或多余空格"
+            "在渠道设置页重新生成一个邀请码，再私聊发给此机器人",
+            "检查复制时是否遗漏字符或多了空格"
           ],
-          "hint": "每个配对码仅能成功兑换一次。",
+          "hint": "每个代码仅限使用一次。",
           "actions": [{ "id": "channels", "label": "重新生成邀请码", "kind": "link", "url": "{{channelsUrl}}" }]
         },
         "en-US": {
@@ -416,9 +414,9 @@
           "title": "飞书 App ID 或 App Secret 无效",
           "summary": "无法使用当前凭据获取 tenant_access_token，请核对 App ID、App Secret 以及服务区域（飞书 / Lark）。",
           "bullets": [
-            "确认 App ID 以 cli_ 开头，且 App Secret 未包含多余空格或换行",
-            "确认“区域”选择正确：中国版选 Feishu，国际版选 Lark",
-            "如曾重置密钥，请复制最新 App Secret 重新保存"
+            "确认 App ID 以 cli_ 开头，App Secret 没有多余空格或换行",
+            "确认服务区域选择正确：国内选飞书，海外选 Lark",
+            "如曾重置密钥，请粘贴最新 App Secret 后重新保存"
           ],
           "guideStepHint": "console:step-1",
           "actions": [{ "id": "guide", "label": "查看配置指南", "kind": "guide" }]
@@ -621,7 +619,7 @@
           "bullets": [
             "打开 Slack App Dashboard → App Home",
             "启用 Show Tabs → Messages Tab，并勾选 Allow users to send Slash commands and messages from the messages tab",
-            "保存设置后重新在私聊中直接粘贴配对码完成绑定"
+            "保存后重新私聊此机器人发送配对码即可"
           ],
           "guideStepHint": "console:step-3",
           "actions": [

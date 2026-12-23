@@ -32,7 +32,6 @@ export type CloudPlatformConfig = {
   id: ChannelPlatform;
   name: string;
   transport: ChannelTransport;
-  summary: string;
   consoleUrl: string;
   consoleLabel: string;
   fields: readonly CloudFieldSpec[];
@@ -49,7 +48,7 @@ export function resolveConsoleLink(
   if (platform === 'feishu' && feishuDomain === 'lark') {
     return {
       url: LARK_CONSOLE_URL,
-      label: 'Open Lark Developer Console',
+      label: 'Open Lark Console',
     };
   }
   const spec = CLOUD_PLATFORM_BY_ID[platform];
@@ -68,12 +67,11 @@ export const CLOUD_PLATFORM_SPECS: readonly CloudPlatformConfig[] = [
     id: 'feishu',
     name: 'Feishu / Lark',
     transport: 'feishu_ws',
-    summary: 'One-click connect or link your own Feishu / Lark bot.',
     consoleUrl: FEISHU_CONSOLE_URL,
-    consoleLabel: 'Open Feishu Developer Console',
+    consoleLabel: 'Open Feishu Console',
     fields: [
       { key: 'appId', label: 'App ID', placeholder: 'cli_xxxxxxxxxxxxxxxx', secret: false },
-      { key: 'appSecret', label: 'App secret', placeholder: 'Paste App Secret', secret: true },
+      { key: 'appSecret', label: 'App Secret', placeholder: 'Paste App Secret', secret: true },
     ],
     setupSteps: [
       'Create a self-built app in Feishu Open Platform and enable Bot capability.',
@@ -85,33 +83,31 @@ export const CLOUD_PLATFORM_SPECS: readonly CloudPlatformConfig[] = [
     id: 'discord',
     name: 'Discord',
     transport: 'discord_gateway',
-    summary: 'Paste your Bot Token and invite the bot to your server in one click.',
     consoleUrl: 'https://discord.com/developers/applications',
     consoleLabel: 'Open Discord Developer Portal',
     fields: [
-      { key: 'botToken', label: 'Bot token', placeholder: 'Paste Discord Bot Token', secret: true },
+      { key: 'botToken', label: 'Bot Token', placeholder: 'Paste Discord Bot Token', secret: true },
     ],
     setupSteps: [
       'Create an application in Discord Developer Portal and open the Bot tab.',
       'Reset and copy the Bot Token, then paste it below and test connection.',
-      'Use the generated 1-click invite link to add the bot to your server and send your pairing code in DM.',
+      'Invite the bot to your server with the generated link, then send your pairing code to the bot in DM.',
     ],
   },
   {
     id: 'slack',
     name: 'Slack',
     transport: 'slack_socket_mode',
-    summary: 'Create a preconfigured Slack app in one click and paste both tokens.',
     consoleUrl: 'https://api.slack.com/apps',
     consoleLabel: 'Open Slack App Dashboard',
     fields: [
-      { key: 'botToken', label: 'Bot token', placeholder: 'xoxb-...', secret: true },
-      { key: 'appToken', label: 'App token', placeholder: 'xapp-...', secret: true },
+      { key: 'botToken', label: 'Bot Token', placeholder: 'xoxb-...', secret: true },
+      { key: 'appToken', label: 'App Token', placeholder: 'xapp-...', secret: true },
     ],
     setupSteps: [
-      'Use the 1-click Create Slack App button above to create a preconfigured Socket Mode app.',
+      'Click Create Slack App above to create a ready-to-use Socket Mode app.',
       'Generate an App-Level Token (connections:write) and install the app to copy the Bot Token (xoxb-).',
-      'Paste the Bot Token (xoxb-) and App Token (xapp-) below, save, then paste your pairing code in DM.',
+      'Paste both tokens below, save, then send your pairing code to this bot in DM.',
     ],
   },
 ];

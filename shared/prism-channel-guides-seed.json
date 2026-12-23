@@ -1,21 +1,21 @@
 {
   "zh-CN": {
     "feishu": {
-      "title": "飞书 / Lark 机器人接入指南",
-      "summary": "通过云端 WebSocket 长连接接入飞书自建应用，无需公网 IP 或 Webhook 回调地址。支持 Web 控制台图文步骤与 lark-cli 命令行两种方式。",
-      "pitfallCallout": "必看避坑顺序：先添加「机器人」能力（否则连接测试会报 app do not have bot）并开通权限、发布 1.0.0 版本；再回到本页「测试连接 → 保存配置」，让 OpenDesign 云端服务先建立长连接；最后才去飞书开启「使用长连接接收事件」并发布 1.0.1 版本。",
+      "title": "飞书 / Lark 手动配置步骤",
+      "summary": "无需公网服务器，按以下步骤在飞书开放平台完成自建应用配置。",
+      "pitfallCallout": "重要顺序：先添加「机器人」能力（否则测试会报 app do not have bot）、导入权限并发布 1.0.0；再回本页「测试连接 → 保存并连接」；最后回飞书开启「使用长连接接收事件」并发布 1.0.1。",
       "modes": [
         {
           "id": "console",
-          "label": "Web 控制台（图文）",
+          "label": "网页后台（图文）",
           "badge": "推荐",
-          "intro": "按以下 5 步在飞书开放平台完成自建应用创建、权限导入与长连接握手。",
+          "intro": "按以下 5 步在飞书开放平台创建应用、导入权限并开启长连接。",
           "steps": [
             {
               "stepNumber": 1,
-              "title": "创建企业自建应用并复制凭证",
-              "description": "在飞书开放平台创建企业自建应用，进入「凭证与基础信息」，复制 App ID 与 App Secret 准备填入下方表单。",
-              "note": "App Secret 请勿粘贴到群聊或提交到代码仓库；保存后将通过云端密钥加密存储。",
+              "title": "创建企业自建应用并复制密钥",
+              "description": "在飞书开放平台创建企业自建应用，进入「凭证与基础信息」，复制 App ID 与 App Secret 填入下方表单。",
+              "note": "请勿将 App Secret 发到群聊或提交到代码仓库；保存后会自动加密存储。",
               "imageUrl": "https://r.open-design.ai/files/0bdf787f236410f4b0e6fb122f86f1e96632808797b44c9117726a35b11d1d67",
               "imageAlt": "飞书开放平台凭证与基础信息页面截图",
               "checklist": [
@@ -35,8 +35,8 @@
             },
             {
               "stepNumber": 3,
-              "title": "开通 IM 消息与资源权限",
-              "description": "进入「权限管理」，点击上方「复制权限配置 JSON」并使用「批量导入」一次性开通所需租户权限。",
+              "title": "批量导入消息与文件权限",
+              "description": "进入「权限管理」，点击上方「复制权限 JSON」，使用「批量导入」一次性开通所需权限。",
               "note": "所需最小权限集合：im:message、im:message:send_as_bot、im:message.p2p_msg:readonly、im:message.group_at_msg:readonly、im:resource。",
               "imageUrl": "https://r.open-design.ai/files/abea18c3650fba5d5f9b1af27cfbf8e723193ce36bfc43366d65991fe16f0299",
               "imageAlt": "飞书开放平台权限管理批量导入截图",
@@ -50,26 +50,26 @@
             },
             {
               "stepNumber": 4,
-              "title": "发布首个版本，再回到本页测试并保存",
-              "description": "进入「版本管理与发布」，创建并发布 1.0.0 版本（确保可用范围包含测试成员）。然后回到本页填写 App ID / App Secret，点击「测试连接 → 保存配置」，让 OpenDesign 云端服务先连上飞书长连接。",
-              "note": "只有云端长连接在线后，飞书控制台下一步保存「使用长连接接收事件」才会握手成功。",
+              "title": "发布首个版本，再回本页测试并连接",
+              "description": "进入「版本管理与发布」，创建并发布 1.0.0 版本（确认可用范围包含自己）。然后回本页填写 App ID 和 App Secret，点击「测试连接」并「保存并连接」。",
+              "note": "先保存并连接上线，飞书后台下一步才能保存「使用长连接接收事件」。",
               "imageUrl": "https://r.open-design.ai/files/082d880cbd1a3aa7ce0de2e4909c57c73d11d12f68e48c3998319f51e4d7a5e7",
               "imageAlt": "飞书开放平台版本管理与发布页面截图",
               "checklist": [
-                "1.0.0 版本已审核通过或企业内自审发布",
-                "本页已完成「测试连接」并点击「保存配置」"
+                "1.0.0 版本已发布生效",
+                "本页已完成「测试连接」并点击「保存并连接」"
               ]
             },
             {
               "stepNumber": 5,
-              "title": "开启长连接事件与回调并在私聊发送配对码",
-              "description": "回到飞书「事件与回调」：将事件订阅方式设为「使用长连接接收事件」并添加 im.message.receive_v1；在回调配置中添加 card.action.trigger；再次发布小版本 1.0.1 使其生效，最后直接将本页保存后卡片上显示的一次性配对码粘贴发给机器人私聊即可完成绑定。",
+              "title": "开启长连接事件，并私聊此机器人发送配对码",
+              "description": "回到飞书「事件与回调」：事件订阅选「使用长连接接收事件」并添加 im.message.receive_v1；回调配置添加 card.action.trigger；发布 1.0.1 生效。最后把本页卡片上的配对码私聊发给此机器人，即可绑定。",
               "imageUrl": "https://r.open-design.ai/files/ac541c132c96e2a9bda207d3a8345a93b08fa6f8a951f5c70fe2f39a085b8c89",
               "imageAlt": "飞书开放平台事件与回调长连接配置截图",
               "checklist": [
                 "事件订阅方式已选「使用长连接接收事件」",
                 "已添加事件 im.message.receive_v1 与回调 card.action.trigger",
-                "已发布 1.0.1 小版本并在私聊直接发送一次性配对码完成绑定"
+                "已发布 1.0.1 并将配对码私聊发给此机器人完成绑定"
               ]
             }
           ]
@@ -109,11 +109,11 @@
             {
               "stepNumber": 3,
               "title": "开通机器人能力、导入权限并发布 1.0.0",
-              "description": "在飞书开放平台启用「机器人」能力，点击本页「复制权限配置 JSON」批量导入权限，发布 1.0.0 版本后回到本页点击「测试连接 → 保存配置」。",
+              "description": "在飞书开放平台启用「机器人」能力，点击本页「复制权限 JSON」批量导入权限，发布 1.0.0 后回到本页点击「测试连接 → 保存并连接」。",
               "checklist": [
                 "已启用机器人能力（避免 app do not have bot）",
                 "已导入 5 项 IM 最小权限并发布 1.0.0",
-                "已在本页完成测试连接并保存配置"
+                "已在本页完成测试连接并保存并连接"
               ]
             },
             {
@@ -133,20 +133,20 @@
       ]
     },
     "slack": {
-      "title": "Slack 机器人接入指南",
-      "summary": "通过云端 Socket Mode 长连接接入 Slack App，无需公网 IP 或 Events API Webhook。推荐点击上方一键创建按钮自动预填 App Manifest，或手动粘贴 JSON 导入权限与事件订阅。",
-      "pitfallCallout": "必看避坑清单：必须同时填写两种令牌——App-Level Token（xapp- 开头，需勾选 connections:write 权限）与 Bot User OAuth Token（xoxb- 开头）；并确认 App Home → Messages Tab 已开启且允许用户发送消息，否则私聊会被 Slack 拦截。",
+      "title": "Slack 配置步骤",
+      "summary": "推荐直接点上方「一键创建 Slack 应用」自动带入配置，无需手动勾选权限。",
+      "pitfallCallout": "注意：需要同时填两个令牌——App Token（xapp- 开头，带 connections:write 权限）和 Bot Token（xoxb- 开头）；并确认 App Home → Messages Tab 已开启，否则无法私聊机器人。",
       "modes": [
         {
           "id": "console",
-          "label": "Web 控制台（图文）",
+          "label": "网页后台（图文）",
           "badge": "推荐",
-          "intro": "按以下 5 步通过 Slack App Manifest JSON 完成应用创建、双令牌生成与 Socket Mode 配对。",
+          "intro": "按以下 5 步创建应用、生成两个令牌并完成绑定。",
           "steps": [
             {
               "stepNumber": 1,
-              "title": "创建新应用并选择粘贴 Manifest",
-              "description": "推荐直接点击本页上方「一键创建 Slack 应用（预填 Manifest）」按钮直接创建；也可打开 Slack App Dashboard，点击「Create New App」并选择「From a manifest」。",
+              "title": "一键创建 Slack 应用",
+              "description": "直接点击上方「一键创建 Slack 应用」按钮即可自动带入配置；也可手动打开 Slack 应用后台，点击「Create New App」选择「From a manifest」。",
               "imageUrl": "https://r.open-design.ai/files/13dba9eba751923729aabfaabcb0ac42f62a3bb475fc8d5e5c49ca87ee3ae6e6",
               "imageAlt": "Slack 创建应用并选择粘贴 Manifest 截图",
               "checklist": [
@@ -197,14 +197,14 @@
             },
             {
               "stepNumber": 5,
-              "title": "确认 Socket Mode 已开启并在私聊发送配对码",
-              "description": "在「Socket Mode」页面确认 Enable Socket Mode 处于开启状态。回到本页填入 xoxb- Bot Token 与 xapp- App Token，点击「测试连接 → 保存并连接」，然后直接将保存后卡片上显示的一次性配对码粘贴发给机器人私聊即可完成绑定（无需输入斜杠命令）。",
+              "title": "保存连接，并私聊此机器人发送配对码",
+              "description": "确认「Socket Mode」处于开启状态。回本页填入 Bot Token（xoxb-）与 App Token（xapp-），点「测试连接」并「保存并连接」，再将卡片上的配对码私聊发给此机器人即可绑定。",
               "imageUrl": "https://r.open-design.ai/files/fabead037aaa291f3df3e03c3ca9938e40a55bdc7dd19c41438681e9681cd9ab",
               "imageAlt": "Slack Socket Mode 确认开启及私聊配对截图",
               "checklist": [
                 "Enable Socket Mode 为 ON",
                 "本页已完成「测试连接」并点击「保存并连接」",
-                "已在私聊直接发送一次性配对码完成绑定"
+                "已将配对码私聊发给此机器人完成绑定"
               ]
             }
           ]
@@ -247,15 +247,15 @@
       ]
     },
     "discord": {
-      "title": "Discord 机器人接入指南",
-      "summary": "通过云端 Discord Gateway 长连接接入你的 Bot，无需公网 IP 或 Webhook 回调地址。只需创建应用、复制 Bot Token，测试或保存后即可使用本页生成的一键邀请链接将机器人加入服务器。",
-      "pitfallCallout": "提示：默认开启「群聊需 @Bot」时无需开启任何特权 Intent 即可在私聊与群聊 @ 场景正常使用。仅当你关闭「群聊需 @Bot」以读取群内全部消息时，才需在 Bot → Privileged Gateway Intents 中开启「Message Content Intent」（否则 Discord 会返回 4014 Disallowed Intents）。此外，发起私聊（DM）前，你必须与机器人至少同在一个 Discord 服务器中。",
+      "title": "Discord 配置步骤",
+      "summary": "创建应用并粘贴 Bot Token，测试或保存后点本页生成的「邀请入服」即可把机器人加入服务器。",
+      "pitfallCallout": "提示：默认开启「群聊需 @机器人 才回复」时，私聊与群内 @ 均无需任何特权开关。仅当关闭该选项以读取群内全部消息时，才需在 Bot 页面开启「Message Content Intent」（否则会返回 4014 错误）。另外，发起私聊前需与机器人至少同在一个服务器。",
       "modes": [
         {
           "id": "console",
-          "label": "Web 控制台（图文）",
+          "label": "网页后台（图文）",
           "badge": "推荐",
-          "intro": "按以下 4 步在 Discord Developer Portal 完成应用创建、Intent 开启、令牌获取与 OAuth2 邀请入服。",
+          "intro": "按以下 4 步创建应用、复制 Bot Token 并邀请机器人入服。",
           "steps": [
             {
               "stepNumber": 1,
@@ -283,27 +283,26 @@
             },
             {
               "stepNumber": 3,
-              "title": "重置并复制 Bot Token，在 OpenDesign 测试并保存",
-              "description": "仍在「Bot」页面，点击「Reset Token」生成并复制新的 Bot Token。回到本页将 Bot Token 填入表单，点击「测试连接 → 保存配置」。",
-              "note": "Bot Token 仅在重置后显示一次；请勿粘贴到群聊或提交到代码仓库，保存后将加密存储。",
+              "title": "重置并复制 Bot Token，回本页测试并连接",
+              "description": "在「Bot」页面点击「Reset Token」复制新的 Bot Token。回到本页填入表单，点击「测试连接」并「保存并连接」。",
+              "note": "Bot Token 重置后仅显示一次；请勿发到群聊或提交到代码仓库，保存后会自动加密存储。",
               "imageUrl": "https://r.open-design.ai/files/d97fa39050366f58a4bea415f84171877a55eb90b15dde8c974fa56efc9ce8f7",
               "imageAlt": "Discord Bot 页面重置并复制 Bot Token 截图",
               "checklist": [
                 "已通过 Reset Token 获取 Bot Token",
-                "已在本页完成「测试连接」并点击「保存配置」"
+                "已在本页完成「测试连接」并点击「保存并连接」"
               ]
             },
             {
               "stepNumber": 4,
-              "title": "一键邀请机器人入服并发送配对码",
-              "description": "在本页点击「测试连接」或保存渠道后，将自动生成一键邀请链接，点击即可将机器人加入你的服务器；也可以手动在「OAuth2 → URL Generator」中勾选 bot 与消息权限。入服后直接向机器人私聊发送保存后卡片上显示的配对码即可完成绑定。",
-              "note": "Discord 要求你与机器人至少共享一个服务器，才允许向机器人发送私聊（DM）。",
+              "title": "邀请机器人入服，并私聊此机器人发送配对码",
+              "description": "测试连接或保存后，点击本页生成的「邀请入服」即可把机器人加入你的服务器。入服后，把卡片上的配对码私聊发给此机器人即可完成绑定。",
+              "note": "Discord 要求你与机器人至少在同一个服务器里，才能给它发私聊。",
               "imageUrl": "https://r.open-design.ai/files/8182770ade0f4043796902267f6fa4dd65bb50a03883ec94af1eb67f2148440f",
               "imageAlt": "Discord OAuth2 URL Generator 勾选权限并邀请入服截图",
               "checklist": [
-                "Scopes 已勾选 bot",
-                "Bot Permissions 已勾选 Send Messages、Attach Files、Embed Links、Read Message History",
-                "已将机器人邀请至至少一个服务器并在私聊发送一次性配对码完成绑定"
+                "已点击「邀请入服」将机器人加入至少一个服务器",
+                "已将配对码私聊发给此机器人完成绑定"
               ]
             }
           ]
@@ -457,8 +456,8 @@
           "steps": [
             {
               "stepNumber": 1,
-              "title": "Create a new app from a manifest",
-              "description": "Click the 1-click Create Slack App (prefilled manifest) button above to create your app immediately, or open the Slack App Dashboard and choose From a manifest.",
+              "title": "Create a new app in one click",
+              "description": "Click Create Slack App above to prefill all permissions automatically, or open Slack App Dashboard and choose From a manifest.",
               "imageUrl": "https://r.open-design.ai/files/13dba9eba751923729aabfaabcb0ac42f62a3bb475fc8d5e5c49ca87ee3ae6e6",
               "imageAlt": "Slack create new app from manifest screenshot",
               "checklist": [
@@ -509,8 +508,8 @@
             },
             {
               "stepNumber": 5,
-              "title": "Confirm Socket Mode is ON and paste your pairing code in DM",
-              "description": "Open Socket Mode and verify Enable Socket Mode is toggled ON. Return here, paste your xoxb- Bot Token and xapp- App Token, click Test connection -> Save & connect, then paste the one-time pairing code shown on your saved channel card directly in DM to bind (no slash command needed).",
+              "title": "Confirm Socket Mode is ON and send your pairing code to this bot in DM",
+              "description": "Open Socket Mode and verify Enable Socket Mode is ON. Return here, paste both tokens, click Test connection -> Save & connect, then send the pairing code on your saved card to this bot in DM.",
               "imageUrl": "https://r.open-design.ai/files/fabead037aaa291f3df3e03c3ca9938e40a55bdc7dd19c41438681e9681cd9ab",
               "imageAlt": "Slack Socket Mode enabled confirmation and DM pairing screenshot",
               "checklist": [
