@@ -7,6 +7,7 @@ import { useGameSubmission } from './useGameSubmission';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createChatOwners, manualSubmission, type ChatSubmission } from '../../../../shared/chat-submission';
 import { apiUrl } from '../../../../shared/api-paths';
+import { AcceptedChatOutsideScope } from '../../utils/chatResponseScope';
 import { chatConflict } from '../../utils/chatConflict';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { gameApi, gameRemixIntent } from './gameCatalogRuntime';
@@ -170,7 +171,7 @@ for (const operation of ['create', 'remix', 'trailer'] as const) {
           if (cardLookup) card.resolve(Response.json({ ...template, templatePublicationId: 'published' }));
           response.resolve(Response.json({ id: 'success' }));
           if (keep) await expect(request).resolves.toEqual({ id: 'success' });
-          else if (delayed) await expect(request).rejects.toMatchObject({ name: 'AbortError' });
+          else if (delayed) await expect(request).rejects.toBeInstanceOf(AcceptedChatOutsideScope);
           else await expect(request).rejects.toMatchObject({ status: 409, code: 'DRAFT_OWNER_MISMATCH' });
         });
         expect(account.account?.userId).toBe(current);

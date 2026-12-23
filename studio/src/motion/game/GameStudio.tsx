@@ -1,3 +1,4 @@
+import { AcceptedChatOutsideScope } from '../../utils/chatResponseScope';
 import type { ChatSubmission } from '../../../../shared/chat-submission';
 import { chatConflict } from '../../utils/chatConflict';
 import { gameCreateKey, useGameSubmission } from './useGameSubmission';
@@ -791,6 +792,7 @@ export function GameStudio({
       reportGameCreate('brief', { game: created.game, handoff: started(created, { submission, userPrompt, explicitOptionKeys }) }, tracked); setPrompt('');
     }
     catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) return;
       reportGameCreate('brief', { error: createError(error) }, tracked);
       if (!handleActionError(error, { action: 'create', modality: 'all', onRetry: () => submit(submission) }, submission, prompt)) notifyCreateFailure(error);
     }
@@ -815,6 +817,7 @@ export function GameStudio({
       if (game.external) createRequest.current = null;
     }
     catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) return;
       reportGameCreate('remix', { error: createError(error) }, { source: game });
       if (!handleActionError(error, { action: 'remix', modality: 'all', gameId: game.id, onRetry: () => remix(game, submission) }, submission)) notifyCreateFailure(error);
     }
@@ -1518,6 +1521,7 @@ function GameProject({
       notify(t('Making the trailer. It takes a few minutes; you can keep playing.'), 'info');
     }
     catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) return;
       reportGameAction(regenerate ? 'regenerate_trailer' : 'start_trailer', 'failure', game);
       if (!onActionError(error, { action: 'trailer', modality: 'video', gameId: game.id, onRetry: () => startTrailer(regenerate, submission) }, submission)) {
         notify(t('The trailer could not be started: {reason}', { reason: (error as Error).message }), 'error');
