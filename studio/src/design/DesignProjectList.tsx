@@ -48,6 +48,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
   onCancelRename,
   onRestore,
   onDelete,
+  onThumbAuthExpired,
 }: {
   filtered: DesignProject[];
   compact: boolean;
@@ -62,6 +63,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
   onCancelRename: () => void;
   onRestore: (project: DesignProject) => void;
   onDelete: (project: DesignProject) => void;
+  onThumbAuthExpired?: () => void;
 }) {
   const { t } = useI18n();
   const shouldVirtualize = !compact && !loading && filtered.length > DEFAULT_VIRTUALIZE_THRESHOLD;
@@ -113,6 +115,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
           src={designPreviewHref(project, project.entry)}
           title={project.title}
           badge={scen ? t(scen.label) : project.scenario}
+          onAuthExpired={onThumbAuthExpired}
         />
         <div className="om-design-card-body">
           {isEditingTitle ? (
@@ -282,6 +285,11 @@ export function DesignProjectList({
     }
   }, [scenario, trashed, showToast, t]);
 
+  const thumbAuthRefreshRef = useRef({ count: 0, lastAt: 0 });
+  useEffect(() => {
+    thumbAuthRefreshRef.current = { count: 0, lastAt: 0 };
+  }, [scenario, trashed]);
+
   useEffect(() => { void load(); }, [load]);
   // Cloud thumbnails load from signed preview addresses that end after an hour; reload the list for new ones shortly
   // before they end, so a thumbnail that mounts later (scrolling a virtualized grid, returning to the tab) still loads.
@@ -290,10 +298,22 @@ export function DesignProjectList({
   useVisibilityPolling(
     async () => {
       const renewAfter = Math.min(...projectsRef.current.map(project => designPreviewRenewAfterMs(project.previewBase) ?? Infinity));
-      if (Number.isFinite(renewAfter) && Date.now() - loadedAt.current >= renewAfter) await load(true);
+      if (Number.isFinite(renewAfter) && Date.now() - loadedAt.current >= renewAfter) {
+        thumbAuthRefreshRef.current.lastAt = Date.now();
+        await load(true);
+      }
     },
     { enabled: !deferred && projects.some(project => project.previewBase), intervalMs: 60_000, immediate: true },
   );
+  const handleThumbAuthExpired = useCallback(() => {
+    const now = Date.now();
+    if (thumbAuthRefreshRef.current.count >= 2) return;
+    if (now - thumbAuthRefreshRef.current.lastAt < 10_000) return;
+    thumbAuthRefreshRef.current.count += 1;
+    thumbAuthRefreshRef.current.lastAt = now;
+    void load(true);
+  }, [load]);
+
   useEffect(() => {
     designClient.detectEditors().then(res => { if (Array.isArray(res?.editors)) setEditors(res.editors.filter(e => e.available)); }).catch(() => {});
   }, []);
@@ -546,6 +566,7 @@ export function DesignProjectList({
         onCancelRename={handleCancelRename}
         onRestore={handleRestore}
         onDelete={handleDelete}
+        onThumbAuthExpired={handleThumbAuthExpired}
       />}
       <Popover.Root
         handle={actionsHandle}

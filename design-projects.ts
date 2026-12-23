@@ -1749,6 +1749,21 @@ export class DesignProjects {
     return this.local;
   }
 
+  /**
+   * Mints a fresh signed preview href for a project file when an isolated preview base is configured
+   * (cloud mode), or returns null in local mode or when the project ID cannot be signed.
+   */
+  previewHrefFor(projectId: string, filePath = ''): string | null {
+    if (!this.previewBase) return null;
+    try {
+      const base = this.previewBase(projectId);
+      return base ? `${base}${filePath}` : null;
+    } catch {
+      // fail-open: non-UUID or malformed legacy project IDs cannot be signed; fall back to caller URL
+      return null;
+    }
+  }
+
   /** Refuses work that needs the person's own computer, which the cloud API cannot do. */
   private requireLocal(what: string): void {
     if (!this.local) throw new DesignError('UNSUPPORTED', `${what} is not available in the cloud yet`, 501);

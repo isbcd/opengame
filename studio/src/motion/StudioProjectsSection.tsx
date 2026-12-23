@@ -1,9 +1,10 @@
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { designPreviewHref, type DesignProject } from '../../../shared/design-project';
+import { designPreviewHref, designPreviewRenewAfterMs, type DesignProject } from '../../../shared/design-project';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
+import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n, type Translate } from '../i18n/I18n';
 import { Skeleton } from '../components/ui/Skeleton';
 import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
@@ -239,11 +240,48 @@ function useCloudProjectList<T>(
   };
 }
 
+const MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES = 2;
+const DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS = 10_000;
+
+function useBoundedThumbAuthRefresh(refresh: () => void, resetKey?: unknown): () => void {
+  const stateRef = useRef({ count: 0, lastAt: 0 });
+  useEffect(() => {
+    stateRef.current = { count: 0, lastAt: 0 };
+  }, [resetKey]);
+  return useCallback(() => {
+    const now = Date.now();
+    if (stateRef.current.count >= MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES) return;
+    if (now - stateRef.current.lastAt < DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS) return;
+    stateRef.current.count += 1;
+    stateRef.current.lastAt = now;
+    refresh();
+  }, [refresh]);
+}
+
 const loadMyDesignProjects = () =>
   designClient.listProjects().then(res => (Array.isArray(res.projects) ? res.projects : []));
 
 export function useMyDesignProjects(active: boolean, workspaceKey = ''): MyDesignProjects {
-  return useCloudProjectList(active, loadMyDesignProjects, workspaceKey);
+  const result = useCloudProjectList(active, loadMyDesignProjects, workspaceKey);
+  const loadedAtRef = useRef(0);
+  const projectsRef = useRef(result.projects);
+  if (projectsRef.current !== result.projects) {
+    projectsRef.current = result.projects;
+    if (result.projects) loadedAtRef.current = Date.now();
+  }
+  const hasSignedPreview = Boolean(result.projects?.some(project => project.previewBase));
+  useVisibilityPolling(
+    () => {
+      const list = projectsRef.current;
+      if (!list?.length) return;
+      const renewAfter = Math.min(...list.map(project => designPreviewRenewAfterMs(project.previewBase) ?? Infinity));
+      if (Number.isFinite(renewAfter) && Date.now() - loadedAtRef.current >= renewAfter) {
+        result.refresh();
+      }
+    },
+    { enabled: active && hasSignedPreview, intervalMs: 60_000, immediate: true, resetKey: workspaceKey },
+  );
+  return result;
 }
 
 export type MyMotionProjects = { projects: SavedProject[] | null; error: boolean; retry: () => void; refresh: () => void };
@@ -334,6 +372,7 @@ export function DesignProjectsGrid({
   active?: boolean;
 }) {
   const { t } = useI18n();
+  const handleThumbAuthExpired = useBoundedThumbAuthRefresh(data.refresh, data.projects?.length ?? 0);
   const shown = useMemo(() => {
     const base = (data.projects ?? []).filter(project => {
       const scenarioOk = !scenarioFilter
@@ -448,6 +487,7 @@ export function DesignProjectsGrid({
           currentUser={currentUser}
           actions={actions}
           active={active}
+          onAuthExpired={handleThumbAuthExpired}
           t={t}
         />
       ))}
@@ -600,6 +640,7 @@ function DesignProjectTile({
   currentUser,
   actions,
   active = true,
+  onAuthExpired,
   t,
 }: {
   project: DesignProject;
@@ -608,6 +649,7 @@ function DesignProjectTile({
   currentUser?: ProjectOwnerFallback | null;
   actions?: StudioProjectCardActions<DesignProject>;
   active?: boolean;
+  onAuthExpired?: () => void;
   t: Translate;
 }) {
   const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
@@ -625,6 +667,7 @@ function DesignProjectTile({
               active={active}
               viewport={project.scenario === 'deck' ? { width: 1280, height: 720 } : undefined}
               className="om-asset-design-thumb"
+              onAuthExpired={onAuthExpired}
             />
           ) : (
             <RiLayout2Line size={30} />
@@ -978,6 +1021,7 @@ export function DesignProjectsRow({
       .slice(0, 5),
     [data.projects],
   );
+  const handleThumbAuthExpired = useBoundedThumbAuthRefresh(data.refresh, data.projects?.length ?? 0);
   if (!items.length) return null;
   const heading = isZh ? '设计项目' : 'Design projects';
   return (
@@ -990,6 +1034,7 @@ export function DesignProjectsRow({
           readOnly={readOnly}
           currentUser={currentUser}
           actions={actions}
+          onAuthExpired={handleThumbAuthExpired}
           t={t}
         />
       ))}
