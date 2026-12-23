@@ -1,3 +1,7 @@
+import {
+  AUTH_PENDING_DRAFT_CHANGED_EVENT, STUDIO_DRAFT_CHANGED_EVENT, hasPersistedStudioDraft, readAuthPendingDraft,
+} from './authRecoveryStore';
+
 export const WORKSPACE_LOCK = 'om:workspace-session';
 let holds = 0;
 
@@ -24,8 +28,33 @@ export function idleWorkspaceRoute({ pathname, search, hash }: Pick<Location, 'p
   return [...query.keys()].every(key => ['mode', 'tab', 'view', 'lang', 'entry'].includes(key));
 }
 
+function hasStoredDraft() {
+  return hasPersistedStudioDraft() || Boolean(readAuthPendingDraft());
+}
+
+// A hidden composer can outlive its route. Keep its tab in the shared lock
+// until the last draft is consumed, including drafts restored on reload.
+export function guardStoredDrafts() {
+  let release: (() => void) | undefined;
+  const update = () => {
+    if (hasStoredDraft()) release ??= pinWorkspace();
+    else {
+      release?.();
+      release = undefined;
+    }
+  };
+  update();
+  window.addEventListener(STUDIO_DRAFT_CHANGED_EVENT, update);
+  window.addEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, update);
+  return () => {
+    window.removeEventListener(STUDIO_DRAFT_CHANGED_EVENT, update);
+    window.removeEventListener(AUTH_PENDING_DRAFT_CHANGED_EVENT, update);
+    release?.();
+  };
+}
+
 export function canChangeWorkspace() {
-  if (holds || !idleWorkspaceRoute(location)) return false;
+  if (holds || hasStoredDraft() || !idleWorkspaceRoute(location)) return false;
   // Private scope invalidation retires stored drafts. Do not initiate it while
   // there is unsent work, including work in a retained, hidden composer.
   if (Array.from(document.querySelectorAll('textarea, [contenteditable="true"]')).some(element =>

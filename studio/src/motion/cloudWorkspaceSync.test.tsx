@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { savePersistedStudioDraft, clearPersistedStudioDraft, saveAuthPendingDraft, clearAuthPendingDraft } from './authRecoveryStore';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import {
   markHostedAccountSignedOut, resetAccountSummaryCacheForTest, useAccountSummary,
@@ -276,4 +277,46 @@ it('serializes a rapid return to the original workspace behind an outstanding se
   expect(writes.map(([, init]) => JSON.parse(String(init?.body)).workspaceId)).toEqual(['team', 'personal']);
   expect(state.account?.activeWorkspace?.id).toBe(personal.id);
   expect(postMessage).not.toHaveBeenCalled();
+});
+
+it.each(['stored', 'pending'])('pins a %s draft until it is cleared on an idle route', async kind => {
+  await mount();
+  enableIdleTab();
+  if (kind === 'stored') savePersistedStudioDraft('image', { prompt: 'retain me' });
+  else saveAuthPendingDraft({ instruction: 'retain me', action: 'generic' });
+  respond(session, selectedTeam);
+  await send(event);
+  expect(requests).toHaveBeenCalledTimes(2);
+  expect(state.account?.activeWorkspace?.id).toBe(personal.id);
+  respond(session, selectedTeam, { ok: true, activeWorkspaceId: team.id }, selectedTeam, teamAccount);
+  await act(async () => {
+    if (kind === 'stored') clearPersistedStudioDraft('image');
+    else clearAuthPendingDraft();
+    await vi.advanceTimersByTimeAsync(60);
+  });
+  expect(state.account?.activeWorkspace?.id).toBe(team.id);
+});
+
+it('finishes an accepted session change when typing starts during the update', async () => {
+  await mount();
+  enableIdleTab();
+  const post = Promise.withResolvers<Response>();
+  respond(session, selectedTeam);
+  requests.mockReturnValueOnce(post.promise);
+  respond(selectedTeam, teamAccount);
+  await send(event);
+  const input = document.querySelector('textarea')!;
+  input.value = 'new text';
+  await act(async () => post.resolve(Response.json({ ok: true, activeWorkspaceId: team.id })));
+  expect(state.account?.activeWorkspace?.id).toBe(team.id);
+  expect(input.value).toBe('new text');
+});
+
+it('adopts the verified session from another tab without a second write', async () => {
+  await mount();
+  enableIdleTab();
+  respond({ ...session, activeWorkspaceId: team.id, workspaceMemberId: 'member-team' }, selectedTeam, teamAccount);
+  await send(event);
+  expect(requests.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
+  expect(state.account?.activeWorkspace?.id).toBe(team.id);
 });

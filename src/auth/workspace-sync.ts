@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AMR_WORKSPACE_ROLES, type AuthContext } from '../contracts/auth.ts';
-import { amrIdentityCacheKey, mapAmrRoleToMotionRole, type AmrIdentityClient } from './amr-identity.ts';
+import { amrIdentityCacheKey, type AmrIdentityClient } from './amr-identity.ts';
 import type { AuthKeyValueCache, AuthStore } from './store.ts';
 
 const id = z.string().min(1).max(256).refine(value => value === value.trim());
@@ -27,7 +27,7 @@ export async function verifyWorkspaceSelection(
   const member = await store.findMembership(matches[0].id, auth.userId);
   if (!member || member.user.id !== auth.userId || member.user.oidcSub !== input.userId ||
       member.user.appUserId !== input.appUserId || member.workspace.externalWorkspaceId !== input.workspaceId ||
-      member.workspace.workspaceType !== input.workspaceType || member.role !== mapAmrRoleToMotionRole(input.role)) return null;
+      member.workspace.workspaceType !== input.workspaceType) return null;
 
   const lookup = await client.lookupIdentity(member.user.oidcSub, { currentSelection: true });
   if (lookup.kind !== 'ok') return null;

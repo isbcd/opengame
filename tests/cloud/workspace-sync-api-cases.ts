@@ -40,7 +40,7 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
     const billing = t.mock.method(gateway, 'getBillingSummary');
     async function project(type: 'personal' | 'team') {
       const { user, workspace } = await authStore.projectAmrUserAndWorkspace({
-        oidcSub: 'subject', appUserId: 'actor', displayName: 'User', role: 'owner',
+        oidcSub: 'subject', appUserId: 'actor', displayName: 'User', role: type === 'team' ? 'viewer' : 'owner',
         externalWorkspaceId: type, workspaceName: 'Workspace', workspaceType: type,
       });
       pgClient.seed('workspaces', { id: workspace.id, slug: type, name: 'Workspace', owner_user_id: user.id,
@@ -64,6 +64,9 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
     assert.equal(oldProject.status, 201);
     const { projectId } = await oldProject.json();
     assert.equal((await queue('before-workspace-sync')).status, 202);
+    assert.equal((await queue('running-before-workspace-sync')).status, 202);
+    const running = pgClient.rows('jobs').filter(row => row.kind === 'media_generate')[1];
+    running.state = 'running';
     assert.equal((await sync({ userId: 'other' })).status, 409);
     assert.equal((await sync({ appUserId: 'other' })).status, 409);
     assert.equal((await sync({ activeWorkspaceId: 'other' })).status, 409);
@@ -94,9 +97,10 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
     assert.notEqual(projects[0].id, projectId);
     assert.equal((await queue('after-workspace-sync')).status, 202);
     const jobs = pgClient.rows('jobs').filter(row => row.kind === 'media_generate');
-    assert.deepEqual(jobs.map(row => row.workspace_id), [personal.workspaceId, team.workspaceId]);
-    assert.deepEqual(jobs.map(row => (row.input_payload as { externalWorkspaceId: string }).externalWorkspaceId), ['personal', 'team']);
+    assert.equal(jobs[1].state, 'running');
+    assert.deepEqual(jobs.map(row => row.workspace_id), [personal.workspaceId, personal.workspaceId, team.workspaceId]);
+    assert.deepEqual(jobs.map(row => (row.input_payload as { externalWorkspaceId: string }).externalWorkspaceId), ['personal', 'personal', 'team']);
     assert.deepEqual(enqueued.filter(entry => entry.queue === 'media-generate').map(entry =>
-      (entry.payload as { workspaceId: string }).workspaceId), [personal.workspaceId, team.workspaceId]);
+      (entry.payload as { workspaceId: string }).workspaceId), [personal.workspaceId, personal.workspaceId, team.workspaceId]);
   });
 }

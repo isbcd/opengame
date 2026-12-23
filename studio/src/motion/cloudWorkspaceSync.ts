@@ -1,4 +1,4 @@
-import { canChangeWorkspace, WORKSPACE_LOCK } from './workspaceEditGuard';
+import { guardStoredDrafts, canChangeWorkspace, WORKSPACE_LOCK } from './workspaceEditGuard';
 import { apiUrl } from '../../../shared/api-paths';
 import type { CloudAccountSummary, CloudSummaryApiResponse, CloudWorkspaceSummary } from './cloudAccountTypes';
 
@@ -66,6 +66,7 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
   } catch {
     return () => {};
   }
+  const stopDraftGuard = guardStoredDrafts();
   let controller: AbortController | undefined;
   let timer: number | undefined;
   let pending: number | undefined;
@@ -110,7 +111,11 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
     if (!switching && (selection.workspaceId !== account.activeWorkspace?.externalWorkspaceId ||
         selection.workspaceMemberId !== session.workspaceMemberId)) return;
 
-    if (switching) {
+    // A preceding tab may have completed the shared session update already.
+    // Only the first tab writes. Once the session moves, finish publishing the
+    // verified summary even if input arrives while the response is in flight.
+    if (target.id === session.activeWorkspaceId && selection.workspaceMemberId !== session.workspaceMemberId) return;
+    if (target.id !== session.activeWorkspaceId) {
       if (!exclusive || !canChangeWorkspace()) return;
       const { userId, appUserId, workspaceId, activeWorkspaceId, workspaceMemberId, workspaceType,
         memberStatus, role, lifecycleState } = selection;
@@ -141,8 +146,7 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
     if (!current() || raw.authenticated !== true || raw.authMethod !== 'session_cookie' ||
         raw.authMode !== 'oidc' || raw.user?.id !== account.userId || raw.user?.appUserId !== account.appUserId ||
         raw.activeWorkspace?.id !== target.id || raw.activeWorkspace.externalWorkspaceId !== selection.workspaceId ||
-        uniqueWorkspace(raw.workspaces ?? [], selection)?.id !== target.id || !raw.billing || raw.billing.unavailable ||
-        (switching && !canChangeWorkspace())) return;
+        uniqueWorkspace(raw.workspaces ?? [], selection)?.id !== target.id || !raw.billing || raw.billing.unavailable) return;
     refresh.commit(raw);
     if (latest?.selection === selection) latest.complete = true;
     pending = undefined;
@@ -193,6 +197,7 @@ export function watchCloudWorkspace(begin: () => Refresh | null) {
     controller?.abort();
     channel.onmessage = null;
     channel.close();
+    stopDraftGuard();
     window.removeEventListener('motion:workspace-idle', retry);
     window.removeEventListener('focus', retry);
     document.removeEventListener('visibilitychange', retry);
