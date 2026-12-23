@@ -57,7 +57,8 @@ function loadBundledCatalog(): Promise<BundledCatalog> {
   // retry once with a fresh URL, leaving the next interaction free to try again.
   const load = (): Promise<BundledCatalog> => {
     const url = new URL(catalogUrl, import.meta.url);
-    if (catalogAttempt++) url.searchParams.set('retry', String(catalogAttempt));
+    if (catalogAttempt > 0) url.searchParams.set('retry', String(catalogAttempt));
+    catalogAttempt++;
     return import(/* @vite-ignore */ url.href);
   };
   return catalogLoad ??= load().catch(load).catch(error => {

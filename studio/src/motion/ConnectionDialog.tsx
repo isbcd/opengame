@@ -6,13 +6,10 @@ import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { useEffect, useRef, type ComponentProps } from 'react';
 import { mountConnection } from '../../../web/connect';
 import connectionPage from '../../../web/connect.html?raw';
-import { TemplateLibraryDialog } from './TemplateLibraryDialog';
+import { TemplateLibraryDialog } from './TemplateLibraryOverlay';
 import { AgentConnectionDialog } from './AgentConnectionDialog';
 import { MotionIcon } from './icons';
 import { reportTemplateEvent } from './editorTracking';
-import '../../../packages/design-system/studio/mcp.css';
-import '../../../web/connect.css';
-import '../../../web/template-gallery.css';
 
 type Props = ComponentProps<typeof TemplateLibraryDialog> & { section?: 'setup' | 'templates' };
 

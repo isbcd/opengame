@@ -1,4 +1,4 @@
-import { defineConfig } from 'vite';
+import { defineConfig, normalizePath } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { build as esbuild } from 'esbuild';
@@ -321,7 +321,7 @@ export default defineConfig({
     enforce: 'pre',
     apply: 'build',
     load(id) {
-      const catalog = local('./src/motion/game/gameBundledCatalog.ts');
+      const catalog = normalizePath(local('./src/motion/game/gameBundledCatalog.ts'));
       if (id !== catalog + '?url') return null;
       const ref = this.emitFile({ type: 'chunk', id: catalog, preserveSignature: 'strict' });
       return `export default import.meta.ROLLUP_FILE_URL_${ref}`;

@@ -1,6 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { useMemo, useRef, useState } from 'react';
-import { isStreamableHttpTransport } from '../../../shared/integration';
+import { isStreamableHttpTransport } from '../../../shared/integration-info';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { AgentConnectionDialog } from './AgentConnectionDialog';

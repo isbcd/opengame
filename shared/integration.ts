@@ -9,8 +9,8 @@ import { templateGuideContinuationInstruction } from './template-guide.ts';
 import { workflowEntryGuide } from './workflow-entry.js';
 import { transcriptWorkflowPrompt } from './transcript-workflow.ts';
 import {
-  cloudInstallGuideUrl, guideUrl, isCloudIntegration, isStreamableHttpTransport,
-  setupGuideUrl, setupReadmeUrl, setupSkillUrl, supportsChatgptCloud, type PartialIntegrationHint,
+  isStreamableHttpTransport,
+  setupGuideUrl, setupReadmeUrl, setupSkillUrl, supportsChatgptCloud,
 } from './integration-info.ts';
 import type { ProductId } from './product-identity.ts';
 
@@ -122,21 +122,6 @@ export function buildCloudIntegrationInfo(options: {
     },
     tools: options.product === 'opengame' ? hostedOpenGameTools.map(({ name, description }) => ({ name, description })) : options.tools,
   };
-}
-
-/**
- * Resolves the machine-readable connection guide URL to place inside Agent prompts:
- * - Cloud Streamable HTTP deployments always point to `<ORIGIN>/install.md` (public Markdown).
- * - Legacy local stdio workspaces keep `<ORIGIN>/connect/guide?host=...`.
- */
-export function agentConnectionGuideUrl(
-  info: Pick<IntegrationInfo, 'previewUrl'> & PartialIntegrationHint,
-  host: IntegrationHost = 'mcp',
-): string {
-  if (isCloudIntegration(info)) {
-    return cloudInstallGuideUrl(info.previewUrl);
-  }
-  return guideUrl({ previewUrl: new URL(info.previewUrl).origin }, host);
 }
 
 function workspaceVerifyCall(info: IntegrationInfo | null) {

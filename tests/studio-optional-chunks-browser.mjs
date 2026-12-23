@@ -8,17 +8,19 @@ import { chromium } from 'playwright';
 const build = new URL('../studio/build/', import.meta.url);
 const origin = 'https://studio.test';
 
-for (const motion of [true, false]) {
-  test(motion ? 'Motion keeps new input when integration is unavailable' : 'Game retries the offline catalog without losing the Agent draft', async () => {
+for (const scenario of ['motion', 'templates', 'game']) {
+  const motion = scenario === 'motion';
+  const cloud = scenario !== 'game';
+  test(cloud ? `${scenario} does not fetch the full integration guide over an active draft` : 'Game retries the offline catalog without losing the Agent draft', async () => {
     const browser = await chromium.launch({ headless: true });
     const gate = Promise.withResolvers();
     try {
       const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 900 } });
       page.setDefaultTimeout(10_000);
-      const runtime = motion ? '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="guest">' : '';
+      const runtime = cloud ? '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="guest">' : '';
       const html = (await readFile(new URL('index.html', build), 'utf8')).replace('<head>',
         '<head><meta name="cloud-features" content="gameStudio,designStudio">' + runtime + '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script>');
-      const blocked = motion ? /\/integration-.*\.js$/ : /\/gameBundledCatalog-.*\.js$/;
+      const blocked = cloud ? /\/integration-.*\.js$/ : /\/gameBundledCatalog-.*\.js$/;
       const requests = [];
       let documents = 0;
       let armed = false;
@@ -40,7 +42,7 @@ for (const motion of [true, false]) {
           const root = url.pathname.startsWith('/design-system/') ? new URL('../packages/', import.meta.url) : build;
           return route.fulfill({ path: fileURLToPath(new URL(url.pathname.slice(1), root)) });
         }
-        return route.fulfill({ json: { authenticated: false, mode: motion ? 'cloud-diskless' : 'local', diskless: motion,
+        return route.fulfill({ json: { authenticated: false, mode: cloud ? 'cloud-diskless' : 'local', diskless: cloud,
           projects: [], games: [], agents: [], runtimes: [], tokens: [], preferences: {}, conversations: [], counts: {}, items: [], total: 0 } });
       });
       await page.goto(origin + '/agent', { waitUntil: 'commit' });
@@ -57,6 +59,16 @@ for (const motion of [true, false]) {
         await page.getByText('Motion Studio', { exact: true }).first().click();
         await page.getByText('Direct an editable Motion film', { exact: true }).first().waitFor();
         await editor.fill(draft);
+      } else if (cloud) {
+        gate.resolve();
+        await page.evaluate(() => {
+          history.pushState(null, '', '/agent?templates=1');
+          dispatchEvent(new PopStateEvent('popstate'));
+        });
+        await page.getByText('No templates available yet.', { exact: true }).first().waitFor();
+        assert.equal(documents, 1);
+        assert.equal(requests.length, 0);
+        return;
       } else {
         await page.locator('[data-tab-id=game]').first().click();
       }
@@ -67,7 +79,7 @@ for (const motion of [true, false]) {
       await page.waitForLoadState('networkidle');
       assert.equal(documents, 1);
       assert.equal(await editor.innerText(), draft);
-      if (motion) assert.equal(requests.length, 0);
+      if (cloud) assert.equal(requests.length, 0);
       else assert.equal(new Set(requests).size, 2, 'retry must bypass the failed module URL');
     } finally {
       gate.resolve();

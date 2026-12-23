@@ -252,7 +252,7 @@ describe("Studio entry shell dependency boundary", () => {
   });
 
   it("keeps the full integration guide out of Motion and template browsing", () => {
-    for (const page of ["MotionStudioPage", "TemplateLibraryDialog"]) {
+    for (const page of ["MotionStudioPage", "TemplateLibraryOverlay", "SkillsPage"]) {
       const graph = collectStaticImportGraph(path.resolve(studioSrcDir, "motion", page + ".tsx"));
       expect(graph.files.has(path.resolve(studioSrcDir, "../../shared/integration.ts")), page).toBe(false);
     }
