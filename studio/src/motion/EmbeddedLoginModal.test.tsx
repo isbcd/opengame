@@ -34,7 +34,7 @@ beforeEach(() => {
     return Response.json({ authenticated: true });
   });
   vi.stubGlobal('fetch', fetcher);
-  stopRecording.mockClear();
+  stopRecording.mockReset().mockReturnValue(true);
   confirmed.mockClear();
   google.mockClear();
 });
@@ -86,6 +86,15 @@ it('stops recording before showing the dialog or loading the first field', async
     stopRecording.mockReset();
     show.mockRestore();
   }
+});
+
+it('offers hosted sign-in without starting a form if recording could not stop', async () => {
+  stopRecording.mockReturnValue(false);
+  await render();
+  expect(host.querySelector('dialog [role="alert"]')).toBeTruthy();
+  expect(host.querySelector('dialog')?.textContent).toContain('Continue on OpenDesign');
+  expect(host.querySelector('input')).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
 });
 
 it('excludes the dialog itself when padding or backdrop clicks target it directly', async () => {

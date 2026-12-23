@@ -72,13 +72,60 @@ describe('Explore-only Microsoft Clarity controller (Plan A)', () => {
   it.each(['before Explore', 'before load', 'before idle'])('cancels scheduling on sign-in %s', when => {
     const controller = explore();
     if (when === 'before load') Object.defineProperty(document, 'readyState', { configurable: true, value: 'loading' });
-    if (when !== 'before Explore') controller.sync(true);
-    controller.stopForSignIn();
-    window.dispatchEvent(new Event('load'));
+    const remove = vi.spyOn(window, 'removeEventListener');
+    try {
+      if (when !== 'before Explore') controller.sync(true);
+      controller.stopForSignIn();
+      if (when === 'before load') expect(remove).toHaveBeenCalledWith('load', expect.any(Function));
+    } finally {
+      remove.mockRestore();
+    }
     controller.sync(true);
     vi.advanceTimersByTime(2000);
     expect(controller.getState()).toEqual({ started: false, scheduled: false, stopped: true });
     expect(document.querySelector('script[data-openmotion-clarity]')).toBeNull();
+  });
+
+  it.each(['sign-in', 'exit'])('reports a failed stop on %s without forwarding the error and retries synchronously', reason => {
+    const controller = explore();
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let recording = true;
+    const active = vi.fn((command: string) => {
+      if (command === 'stop') recording = false;
+    }).mockImplementationOnce(() => { throw new Error('private-fixture'); });
+    Object.assign(window, { clarity: active });
+    try {
+      if (reason === 'exit') controller.sync(false);
+      else controller.stopForSignIn();
+      expect(warn.mock.calls).toEqual([['[Clarity] stop failed']]);
+      expect(active.mock.calls).toEqual([['stop'], ['pause'], ['stop']]);
+      expect(recording).toBe(false);
+      controller.sync(true);
+      vi.advanceTimersByTime(2000);
+      expect(active).toHaveBeenCalledTimes(3);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('keeps embedded inputs blocked when recorder commands keep throwing', () => {
+    const controller = explore();
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const active = vi.fn(() => { throw new Error('private-fixture'); });
+    Object.assign(window, { clarity: active });
+    try {
+      expect(controller.stopForSignIn()).toBe(false);
+      controller.sync(true);
+      expect(controller.stopForSignIn()).toBe(false);
+      expect(active.mock.calls).toEqual([['stop'], ['pause'], ['stop']]);
+      expect(warn.mock.calls).toEqual([['[Clarity] stop failed'], ['[Clarity] pause failed'], ['[Clarity] stop failed']]);
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('discards queued startup even if the removed tag finishes after sign-in', () => {

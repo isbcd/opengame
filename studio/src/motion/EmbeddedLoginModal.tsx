@@ -47,6 +47,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const theme = useShownStudioTheme();
   const { account, error: accountError } = useAccountSummary();
   const dialog = useRef<HTMLDialogElement>(null);
+  const recordingBlocked = useRef(false);
   const [showcaseVisible, setShowcaseVisible] = useState(() => window.matchMedia?.(showcaseQuery).matches ?? false);
   useEffect(() => {
     const query = window.matchMedia?.(showcaseQuery);
@@ -72,11 +73,20 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const supportsFedCM = typeof window !== 'undefined' && 'IdentityCredential' in window;
   useLayoutEffect(() => {
     if (!props.open) return;
-    stopExploreClarityForSignIn();
+    const checkRecording = () => {
+      if (stopExploreClarityForSignIn()) return;
+      recordingBlocked.current = true;
+      setConfiguration(null);
+      setFailed(true);
+    };
+    checkRecording();
     if (!dialog.current?.open) dialog.current?.showModal();
+    window.addEventListener('pageshow', checkRecording);
+    return () => window.removeEventListener('pageshow', checkRecording);
   }, [props.open]);
   useEffect(() => {
     if (!props.open) return;
+    if (recordingBlocked.current) return;
     setConfiguration(null);
     setFailed(false);
     setGoogleError(false);
@@ -90,7 +100,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     googleChallenge.current = null;
     clearGuestStudioAutoSubmit();
     void request<Begin>('begin').then(result => {
-      if (disposed) { void request('cancel', {}, result.attemptId).catch(() => undefined); return; }
+      if (disposed || recordingBlocked.current) { void request('cancel', {}, result.attemptId).catch(() => undefined); return; }
       activeId.current = result.attemptId;
       setConfiguration(result);
     }).catch(() => { if (!disposed) setFailed(true); });

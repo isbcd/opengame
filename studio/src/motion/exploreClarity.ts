@@ -30,39 +30,45 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const CLARITY_SCRIPT_DATA_ATTR = 'data-openmotion-clarity';
 
 function isVitestOrTestMode(): boolean {
-  try {
-    return Boolean(
-      (import.meta as { env?: { MODE?: string; VITEST?: unknown } }).env?.MODE === 'test' ||
-        (import.meta as { env?: { VITEST?: unknown } }).env?.VITEST,
-    );
-  } catch {
-    return false;
-  }
+  const env = (import.meta as { env?: { MODE?: string; VITEST?: unknown } }).env;
+  return env?.MODE === 'test' || Boolean(env?.VITEST);
 }
 
-function isLoopbackOrNonWebOrigin(win: Window): boolean {
+function canRecord(win: ExploreClarityEnv['window'], nav: ExploreClarityEnv['navigator']): boolean {
   try {
     const { protocol, hostname } = win.location;
-    if (protocol !== 'https:' && protocol !== 'http:') return true;
-    return LOOPBACK_HOSTS.has(hostname.toLowerCase());
+    return (protocol === 'https:' || protocol === 'http:') &&
+      !LOOPBACK_HOSTS.has(hostname.toLowerCase()) &&
+      nav.doNotTrack !== '1' && win.doNotTrack !== '1' && nav.globalPrivacyControl !== true;
   } catch {
-    return true;
+    console.warn('[Clarity] recording eligibility unavailable');
+    return false;
   }
 }
 
-function isPrivacyOptOut(
-  win: ExploreClarityEnv['window'],
-  nav: ExploreClarityEnv['navigator'],
-): boolean {
+function recorderCommand(win: ExploreClarityEnv['window'], action: 'stop' | 'pause'): boolean {
   try {
-    return (
-      nav.doNotTrack === '1' ||
-      win.doNotTrack === '1' ||
-      nav.globalPrivacyControl === true
-    );
+    if (typeof win.clarity === 'function') {
+      win.clarity(action);
+      return true;
+    }
   } catch {
+    console.warn(`[Clarity] ${action} failed`);
     return false;
   }
+  console.warn('[Clarity] recorder unavailable');
+  return false;
+}
+
+function stopRecorder(win: ExploreClarityEnv['window'], guardRestart: boolean): boolean {
+  const current = win.clarity;
+  if (!recorderCommand(win, 'stop')) {
+    // Pause alone does not confirm a stop. Retry before allowing embedded inputs.
+    recorderCommand(win, 'pause');
+    if (!recorderCommand(win, 'stop')) return false;
+  }
+  // The SDK installs a new queue on stop. A pending SPA restart drains it.
+  return !guardRestart || win.clarity === current || recorderCommand(win, 'stop');
 }
 
 function readRuntimeClarityProjectId(doc: Document): string | null {
@@ -72,7 +78,7 @@ function readRuntimeClarityProjectId(doc: Document): string | null {
 
 export interface ExploreClarityController {
   sync(active: boolean, meta?: ExploreClarityMeta): void;
-  stopForSignIn(): void;
+  stopForSignIn(): boolean;
   dispose(): void;
   getState(): { readonly started: boolean; readonly stopped: boolean; readonly scheduled: boolean };
 }
@@ -94,7 +100,7 @@ export function createExploreClarityController(
   let started = false;
   let stopped = false;
   let hasEnteredExplore = false;
-  let signInStopped = false;
+  let signInStopped: boolean | undefined;
   let bootstrap: ClarityFn | undefined;
   let tag: HTMLScriptElement | undefined;
   let cancelPending: (() => void) | null = null;
@@ -179,14 +185,7 @@ export function createExploreClarityController(
     clearPendingSchedule();
     if (stopped || (!started && !hasEnteredExplore)) return;
     stopped = true;
-    if (!started) return;
-    try {
-      if (env && typeof env.window.clarity === 'function') {
-        env.window.clarity('stop');
-      }
-    } catch {
-      // Never throw across route transitions.
-    }
+    if (started && env) stopRecorder(env.window, false);
   };
 
   return {
@@ -199,8 +198,7 @@ export function createExploreClarityController(
 
       if (!env || env.isTestMode || stopped) return;
       if ('__OPENMOTION_DESKTOP__' in env.window && env.window.__OPENMOTION_DESKTOP__) return;
-      if (isLoopbackOrNonWebOrigin(env.window)) return;
-      if (isPrivacyOptOut(env.window, env.navigator)) return;
+      if (!canRecord(env.window, env.navigator)) return;
 
       const projectId = parseClarityProjectId(env.getProjectId?.());
       if (!projectId) return;
@@ -262,35 +260,26 @@ export function createExploreClarityController(
     },
 
     stopForSignIn() {
-      if (signInStopped) return;
-      signInStopped = true;
+      if (signInStopped !== undefined) return signInStopped;
       stopped = true;
       clearPendingSchedule();
       const win = resolveEnv()?.window;
-      if (!started || !win?.clarity) return;
-      if (win.clarity === bootstrap) {
+      if (!started) return true;
+      if (!win) return false;
+      if (bootstrap && win.clarity === bootstrap) {
         // Removing a script cannot cancel execution once the browser has fetched it.
         // Discard queued calls and any late startup commands from the tag.
         tag?.remove();
         Object.defineProperty(bootstrap, 'q', { get: () => [], set: () => {} });
-        return;
+        signInStopped = true;
+        return true;
       }
-
-      const stopRecorder = () => {
-        try {
-          const current = win.clarity;
-          current?.('stop');
-          // The SDK installs a new queue on stop. A pending SPA restart drains it.
-          if (win.clarity !== current) win.clarity?.('stop');
-        } catch {
-          // Reporting must not interrupt opening the dialog.
-        }
-      };
-      stopRecorder();
+      signInStopped = stopRecorder(win, true);
       // Clarity also registers a persistent page-cache restore listener.
       win.addEventListener('pageshow', event => {
-        if (event.persisted) stopRecorder();
+        if (event.persisted && !stopRecorder(win, true)) signInStopped = false;
       });
+      return signInStopped;
     },
 
     dispose() {
@@ -316,8 +305,8 @@ function getSharedExploreClarityController(): ExploreClarityController {
   return sharedController;
 }
 
-export function stopExploreClarityForSignIn(): void {
-  getSharedExploreClarityController().stopForSignIn();
+export function stopExploreClarityForSignIn(): boolean {
+  return getSharedExploreClarityController().stopForSignIn();
 }
 
 export function useExploreClarity(active: boolean, meta?: ExploreClarityMeta): void {
