@@ -80,12 +80,14 @@ async function run(browser, scenario) {
   // only when the client explicitly requested it, otherwise the normal stub succeeds.
   if (interaction) await page.addInitScript(value => { window.interaction = value; }, scenario);
   const simulateRedirect = scenario.endsWith('-redirect') && browser.browserType() === webkit;
+  let redirectMode;
+  if (scenario.endsWith('-redirect')) await page.exposeFunction('observeRedirect', mode => { redirectMode = mode; });
   if (scenario.endsWith('-redirect')) await page.addInitScript(({ endpoint, simulateRedirect }) => {
     const send = window.fetch;
-    window.fetch = (url, init) => {
+    window.fetch = async (url, init) => {
       if (String(url).split('?')[0].endsWith(endpoint)) {
         const mode = new Request(url, init).redirect;
-        sessionStorage.setItem('redirectMode', mode);
+        await window.observeRedirect(mode);
         if (simulateRedirect && mode === 'error') return Promise.reject(new TypeError('Redirect refused'));
       }
       return send(url, init);
@@ -110,7 +112,7 @@ async function run(browser, scenario) {
         <meta name="od-public-base" content="/studio" data-origin="${studio}" data-api="/studio" data-auth="/studio" data-assets="/studio">
         <meta name="auth-fixture" ${scenario === 'off' ? '' : 'data-hosted-popup-origin="' + api + '"'}>
         <textarea>my draft</textarea><main></main><script type="module" src="/app.js"></script>`);
-      if (path === '/motion-api/tracking') return route.fulfill({ json: {} });
+      if (path.endsWith('/tracking')) return route.fulfill({ json: {} });
       if (path === '/app.js') return route.fulfill({ contentType: 'text/javascript', body: outputFiles[0].text });
       if (path.startsWith('/auth/popup-error/')) {
         dismissals++;
@@ -266,12 +268,11 @@ async function run(browser, scenario) {
       await page.waitForURL('**/auth/login?*');
       assert.equal(redirects, 1);
       const stored = await page.evaluate('JSON.stringify(sessionStorage)');
-      if (scenario.endsWith('-redirect')) assert.equal(JSON.parse(stored).redirectMode, 'error');
+      if (scenario.endsWith('-redirect')) assert.equal(redirectMode, 'error');
       if (scenario === 'off') assert.deepEqual(requests, []);
       else if (interaction) {
-        const draft = Object.values(JSON.parse(stored)).map(value => {
-          try { return JSON.parse(value); } catch { return null; }
-        }).find(value => value?.action);
+        const pending = Object.entries(JSON.parse(stored)).find(([key]) => key.endsWith('.auth.pending-draft.v1'));
+        const draft = JSON.parse(pending?.[1] ?? 'null');
         if (scenario === 'favorite-draft') {
           assert.equal(draft?.instruction, 'existing text');
           assert.equal(draft.autoResume, false);
