@@ -6,6 +6,12 @@ import { jobs } from './schema/jobs.ts';
 
 export type RecoverableDelivery = 'export_render' | 'upload_commit' | 'url_fetch' | 'loudness_normalize' | 'freeze_frame';
 
+// Enable on API and workers only after every consumer enforces queuedDeliveryWhere.
+// Before rollback, disable on both and drain outstanding deliveries with guarded consumers.
+export function exportIngestRecoveryEnabled(): boolean {
+  return process.env.APP_EXPORT_INGEST_RECOVERY === '1';
+}
+
 /** Admission can SELECT this predicate after a lost reply. Only the worker's UPDATE consumes the claim. */
 export function queuedDeliveryWhere(name: RecoverableDelivery, job: { jobId: string; workspaceId: string }) {
   const operation = name === 'upload_commit' || name === 'url_fetch'

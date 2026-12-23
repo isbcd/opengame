@@ -12,7 +12,7 @@ import { reserveLibraryCapacity } from '../../src/services/library-quota-ledger.
 import { processMediaIngestJob, type MediaIngestDeps } from '../../src/workers/media-ingest.ts';
 import { reconcileMediaQueue } from '../../src/workers/media-queue-reconciliation.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
-import { queuedDeliveryWhere, type RecoverableDelivery } from '../../src/db/queued-delivery.ts';
+import { exportIngestRecoveryEnabled, queuedDeliveryWhere, type RecoverableDelivery } from '../../src/db/queued-delivery.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
 import type { DbHandle } from '../../src/db/client.ts';
 import type { QueueService } from '../../src/infra/queues.ts';
@@ -35,6 +35,12 @@ interface Fixture {
 
 export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixture) {
   const { handle: { db, pool }, queues, promotedUrl, workspaceId } = fixture;
+  const original = process.env.APP_EXPORT_INGEST_RECOVERY;
+  t.after(() => {
+    if (original === undefined) delete process.env.APP_EXPORT_INGEST_RECOVERY;
+    else process.env.APP_EXPORT_INGEST_RECOVERY = original;
+  });
+  process.env.APP_EXPORT_INGEST_RECOVERY = '1';
   const session = randomUUID(), projectId = randomUUID(), versionId = randomUUID();
   const storage = new InMemoryStorage();
   const html = '<html><body><div data-composition-id="main">Test</div></body></html>';
@@ -89,6 +95,11 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       assert.equal(await claimable('export_render', jobId), true);
       await fixture.old.enqueueRenderExport('export_render', payload);
       assert.equal(await queues.renderExport.getJob(jobId), undefined);
+      delete process.env.APP_EXPORT_INGEST_RECOVERY;
+      assert.equal(exportIngestRecoveryEnabled(), false);
+      assert.equal((await reconcileMediaQueue(db, queues.renderExport, logger)).scanned, 0);
+      assert.equal(await queues.renderExport.getJob(jobId), undefined);
+      process.env.APP_EXPORT_INGEST_RECOVERY = '1';
       const results = await Promise.all([queues, fixture.peer].map(q => reconcileMediaQueue(db, q.renderExport, logger)));
       assert.equal(results.reduce((count, r) => count + r.requeued, 0), 1);
       assert.equal((await reconcileMediaQueue(db, queues.renderExport, logger)).present, 1);
@@ -175,6 +186,25 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
   };
 
   try {
+    await t.test('mixed consumers receive no recovery deliveries until explicitly enabled', async () => {
+      const id = await insert('queued', { kind: 'url', itemId: 'old', url: 'https://example.org/input.png',
+        targetPath: 'assets/mixed.png', name: 'input.png' }, projectId);
+      const before = await read(id);
+      try {
+        for (const value of [undefined, '0', 'true', '']) {
+          if (value === undefined) delete process.env.APP_EXPORT_INGEST_RECOVERY;
+          else process.env.APP_EXPORT_INGEST_RECOVERY = value;
+          assert.equal(exportIngestRecoveryEnabled(), false);
+          assert.equal((await sweep()).scanned, 0);
+          assert.equal(await queue.getJob(id), undefined);
+          assert.deepEqual(await read(id), before);
+        }
+      } finally {
+        process.env.APP_EXPORT_INGEST_RECOVERY = '1';
+        await pool.query("update jobs set state='cancelled' where id=$1", [id]);
+      }
+    });
+
     await t.test('ten rounds of concurrent upload recovery commit exactly one ticket, hold and asset version', async () => {
       for (let round = 0; round < 10; round++) {
         const ticket = await assets.createUploadTicket(auth, {

@@ -2,6 +2,7 @@ import type { Queue } from 'bullmq';
 import { and, eq, isNull, lt, sql } from 'drizzle-orm';
 import { QUEUE_NAMES, resumeQueueJobId, retrySaveQueueJobId, type MediaGenerateJobName } from '../contracts/jobs.ts';
 import type { Database } from '../db/client.ts';
+import { exportIngestRecoveryEnabled } from '../db/queued-delivery.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import type { Logger } from '../infra/logger.ts';
 import { validateMediaGeneratePayload } from '../infra/queues.ts';
@@ -80,6 +81,7 @@ export async function reconcileMediaQueue(
   // Allow two 5-minute fetch windows for ingest, below the default 15-minute upload ticket TTL.
   const ageMs = render ? 60 * 60_000 : ingest ? 10 * 60_000 : DEFAULT_GENERATION_LOST_TIMEOUT_MS;
   const counts = { queue: queue.name, failed: 0, scanned: 0, present: 0, unreadable: 0, requeued: 0, skipped: 0, errors: 0 };
+  if ((render || ingest) && !exportIngestRecoveryEnabled()) return counts;
   const cursorKey = queue.toKey('reconcile-cursor');
   const eligible = and(
     eq(jobs.kind, kind),
