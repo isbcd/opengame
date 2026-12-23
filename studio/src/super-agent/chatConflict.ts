@@ -18,7 +18,9 @@ export function takeWorkspaceRetry() {
     writeStorage('session', storageKey, null);
     if (saved.user === owner.user && saved.workspace === owner.workspace && Date.now() < saved.expires &&
       typeof saved.text === 'string') return saved.text as string;
-  } catch { /* Storage may be disabled. */ }
+  } catch {
+    // fail-open: Storage is optional. Never replay a malformed draft.
+  }
 }
 
 export function chatConflict(error: unknown, t: Translate, submission?: ChatSubmission, text?: string) {
@@ -31,7 +33,9 @@ export function chatConflict(error: unknown, t: Translate, submission?: ChatSubm
         writeStorage('session', storageKey, JSON.stringify({
           user, workspace, text, route: currentReturnToPath(), expires: Date.now() + 15 * 60_000,
         }));
-      } catch { /* The live composer still owns the text. */ }
+      } catch {
+        // fail-open: The live composer still owns the text when storage is disabled.
+      }
     }
     return t('Your workspace changed. Refresh the page and send again.');
   }

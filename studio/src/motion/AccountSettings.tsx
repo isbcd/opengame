@@ -3,7 +3,7 @@ import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
 import { deferLogoutNavigation, motionLaneEnabled, redirectAfterLogout } from '../utils/motionLane';
-import type { CloudAccountSummary, CloudSummaryApiResponse } from './cloudAccountTypes';
+import type { CloudAccountSummary, CloudSummaryApiResponse, CloudSummaryEpochStamp } from './cloudAccountTypes';
 import { openExternalUrl } from '../utils/platformHost';
 import { newTrackingId } from './reporting';
 import { activeSignupGrant, defaultSignupGrantImageModel } from '../../../shared/signup-grant';
@@ -278,11 +278,6 @@ function subscribeHostedAccount(listener: () => void) {
 }
 const CLOUD_ACCOUNT_SUMMARY_FRESH_MS = 5_000;
 const CLOUD_BILLING_SUMMARY_FRESH_MS = 10_000;
-type CloudSummaryEpochStamp = {
-  accountEpoch: number;
-  billingEpoch: number;
-  isBilling: boolean;
-};
 type PendingCloudSummaryEntry = {
   promise: Promise<CloudSummaryApiResponse>;
   accountEpoch: number;

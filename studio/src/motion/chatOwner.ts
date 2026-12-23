@@ -7,7 +7,9 @@ const owners = createChatOwners(async () => {
   const { readHostedAccountSummary } = await import('./AccountSettings');
   // Join startup hydration. A failed read may be transient, so retry the read, never the write.
   const account = await readHostedAccountSummary(false, true)
-    .catch(() => readHostedAccountSummary(false, true)).catch(() => undefined);
+    .catch(() => readHostedAccountSummary(false, true)).catch(() => {
+      throw new Error('Could not update account');
+    });
   if (account?.state === 'signed-in' && account.userId && account.activeWorkspace?.id) {
     return { user: account.userId, workspace: account.activeWorkspace.id };
   }

@@ -1,3 +1,4 @@
+import type { ChatSend, ChatQueueEdit, NewChat } from './chatSend';
 import type { ChatSubmission } from '../../../shared/chat-submission';
 import { captureChatSubmission } from '../motion/chatOwner';
 import { chatConflict } from './chatConflict';
@@ -36,17 +37,11 @@ import {
   type SuperAgentActionCard,
   type SuperAgentArtifact,
   type SuperAgentChat,
-  type SuperAgentChoiceCardResponse,
   type SuperAgentDesignModuleId,
-  type SuperAgentEngine,
   type SuperAgentChatSummary,
-  type SuperAgentContextTag,
   type SuperAgentFileOperation,
-  type SuperAgentFollowUpMode,
   type SuperAgentIntent,
-  type SuperAgentInteractionTrack,
   type SuperAgentPermissionMode,
-  type SuperAgentPromptSegment,
   type SuperAgentResourceAttachment,
   type SuperAgentResourceCatalog,
   type SuperAgentTurnInput,
@@ -1817,16 +1812,7 @@ export function SuperAgentWorkspace({
    * another conversation or reset the blank task while the request ran, the new one only joins the list and the
    * newer task keeps the composer (OPEND-6676).
    */
-  const createChat = useCallback(async (init?: {
-    intent?: SuperAgentIntent;
-    title?: string;
-    initialArtifact?: Partial<SuperAgentArtifact>;
-    interactionTrack?: SuperAgentInteractionTrack;
-    supportsChoiceCard?: boolean;
-    /** Creating again with the same ID returns the same conversation. */
-    requestId?: string;
-    turn?: SuperAgentTurnInput;
-  }, submission?: ChatSubmission): Promise<SuperAgentChat> => {
+  const createChat = useCallback(async (init?: NewChat, submission?: ChatSubmission): Promise<SuperAgentChat> => {
     const routeAtRequest = routedChatIdRef.current;
     // The composer belongs to the conversation on screen and to its blank-draft generation, so a creation that
     // finishes after a task switch or a blank-task reset (`homeVisit` / New task) is not applied here.
@@ -2148,31 +2134,7 @@ export function SuperAgentWorkspace({
     ? 'default'
     : selection.model;
   const resumeRequestIds = useRef(new Map<string, string>());
-  const handleSend = async (
-    text: string,
-    meta?: {
-      submission?: ChatSubmission;
-      segments?: SuperAgentPromptSegment[];
-      hiddenInstructions?: string;
-      contextTags?: SuperAgentContextTag[];
-      mode?: SuperAgentCreationModeId;
-      workingDir?: string;
-      overrideAttachments?: SuperAgentResourceAttachment[];
-      initialArtifact?: Partial<SuperAgentArtifact>;
-      followUpBehavior?: SuperAgentFollowUpMode;
-      /** Reuse a caller-owned requestId so retries of the same logical send are deduplicated by the gateway. */
-      requestId?: string;
-      /** Told which conversation the message went to (the running one, or the one created for it). */
-      onTargetChat?: (chatId: string) => void;
-      /** Leave the composer's draft attachments untouched (system-initiated sends such as account resume). */
-      keepDraftAttachments?: boolean;
-      /** Run this turn on another Agent (recovery after a sign-in failure); the selection follows it. */
-      engine?: SuperAgentEngine;
-      interactionTrack?: SuperAgentInteractionTrack;
-      supportsChoiceCard?: boolean;
-      choiceCardResponse?: SuperAgentChoiceCardResponse;
-    },
-  ): Promise<boolean> => {
+  const handleSend: ChatSend = async (text, meta) => {
     // The composer's draft and attachments belong to the conversation on screen and to its blank-draft generation.
     // Once the user has opened another conversation or reset the blank task, a finished or failed send leaves that
     // composer alone, while a first send that materializes this draft into its own chat keeps the same scope and
@@ -2322,19 +2284,7 @@ export function SuperAgentWorkspace({
     }
   };
 
-  const handleUpdateQueued = async (
-    queueId: string,
-    patch: {
-      text: string;
-      segments?: SuperAgentPromptSegment[];
-      attachments: SuperAgentResourceAttachment[];
-      contextTags?: SuperAgentContextTag[];
-      hiddenInstructions?: string;
-      mode?: SuperAgentCreationModeId | null;
-      workingDir?: string;
-    },
-    submission?: ChatSubmission,
-  ): Promise<boolean> => {
+  const handleUpdateQueued: ChatQueueEdit = async (queueId, patch, submission) => {
     if (!activeChat) return false;
     beginSending();
     try {

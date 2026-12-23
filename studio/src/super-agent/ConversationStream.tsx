@@ -1,3 +1,4 @@
+import type { ChatSend, ChatQueueEdit } from './chatSend';
 import { takeWorkspaceRetry } from './chatConflict';
 import { subscribeAccountChanged } from '../gameHostBoundary/account';
 import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
@@ -33,7 +34,6 @@ import {
   type SuperAgentEngine,
   type SuperAgentFileOperation,
   type SuperAgentFollowUpMode,
-  type SuperAgentInteractionTrack,
   type SuperAgentPermissionMode,
   type SuperAgentPromptSegment,
   type SuperAgentQueuedMessage,
@@ -128,7 +128,7 @@ import type { AccountHandoffResume } from './useAccountHandoff';
 import type { SuperAgentTurnFeedbackSubmit } from './ExecutionTimeline';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { loadApprovalCardComponent, loadExecutionTimelineComponent } from './executionTimelinePreload';
-import { buildOptimisticDisplayChat, type SuperAgentPendingSubmission } from './optimisticHandoff';
+import { buildOptimisticDisplayChat, type SuperAgentPendingSubmission, type SuperAgentDraftSeed } from './optimisticHandoff';
 
 const LazyExecutionTimeline = preloadableLazyWithChunkReload(loadExecutionTimelineComponent);
 const LazyApprovalCard = preloadableLazyWithChunkReload(loadApprovalCardComponent);
@@ -169,7 +169,6 @@ import {
   type MediaPromptExtra,
   type ModeComposerOptions,
 } from './ModeComposerControls';
-import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
@@ -525,20 +524,7 @@ export function ConversationStream({
   activeViewerArtifactId?: string | null;
   counts: SuperAgentResourceCounts | null;
   attachments: SuperAgentResourceAttachment[];
-  draftSeed?: {
-    restoreOnly?: boolean;
-    submission?: ChatSubmission;
-    id: number;
-    text: string;
-    requestId?: string;
-    gameBriefRequestId?: string;
-    remix?: boolean;
-    hiddenInstructions?: string;
-    contextTags?: SuperAgentContextTag[];
-    mode?: SuperAgentCreationModeId;
-    designModule?: SuperAgentDesignModuleId;
-    motionOptions?: SuperAgentMotionHandoffOptions;
-  } | null;
+  draftSeed?: SuperAgentDraftSeed | null;
   gameTemplateSeed?: { id: number; game: GameCard } | null;
   agents: LocalAgent[];
   agentsLoaded?: boolean;
@@ -569,40 +555,8 @@ export function ConversationStream({
   onRenameChat: (title: string) => Promise<void> | void;
   onChangeSelection: (next: AgentSelection) => void;
   onChangePermissionMode: (next: SuperAgentPermissionMode) => void;
-  onSend: (
-    text: string,
-    meta?: {
-      submission?: ChatSubmission;
-      segments?: SuperAgentPromptSegment[];
-      hiddenInstructions?: string;
-      contextTags?: SuperAgentContextTag[];
-      mode?: SuperAgentCreationModeId;
-      workingDir?: string;
-      overrideAttachments?: SuperAgentResourceAttachment[];
-      initialArtifact?: Partial<SuperAgentArtifact>;
-      followUpBehavior?: SuperAgentFollowUpMode;
-      /** One ID for creating the game, the conversation and the first turn, so a resend finds all three again. */
-      requestId?: string;
-      keepDraftAttachments?: boolean;
-      engine?: SuperAgentEngine;
-      interactionTrack?: SuperAgentInteractionTrack;
-      supportsChoiceCard?: boolean;
-      choiceCardResponse?: SuperAgentChoiceCardResponse;
-    },
-  ) => Promise<boolean>;
-  onUpdateQueued?: (
-    queueId: string,
-    patch: {
-      text: string;
-      segments?: SuperAgentPromptSegment[];
-      attachments: SuperAgentResourceAttachment[];
-      contextTags?: SuperAgentContextTag[];
-      hiddenInstructions?: string;
-      mode?: SuperAgentCreationModeId | null;
-      workingDir?: string;
-    },
-    submission?: ChatSubmission,
-  ) => Promise<boolean>;
+  onSend: ChatSend;
+  onUpdateQueued?: ChatQueueEdit;
   onDeleteQueued?: (queueId: string) => Promise<void> | void;
   onSendQueuedNow?: (queueId: string) => Promise<void> | void;
   onStop: () => void;

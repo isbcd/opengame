@@ -1,3 +1,4 @@
+import type { NewChat } from './chatSend';
 import { chatHeaders, type ChatSubmission } from '../../../shared/chat-submission';
 import { captureChatSubmission } from '../motion/chatOwner';
 import type { BrowserScreenshotResult } from '../../../shared/browser';
@@ -9,13 +10,9 @@ import type {
   SuperAgentArtifact,
   SuperAgentChat,
   SuperAgentChatSummary,
-  SuperAgentEngine,
-  SuperAgentExternalHandoff,
   SuperAgentExternalTaskSummary,
   SuperAgentFeedbackReason,
   SuperAgentFeedbackScene,
-  SuperAgentIntent,
-  SuperAgentInteractionTrack,
   SuperAgentModeId,
   SuperAgentPermissionMode,
   SuperAgentPreferences,
@@ -387,25 +384,7 @@ export async function dismissExternalSuperAgentTask(studio: 'game', projectId: s
   return saRequest<{ dismissed: boolean }>(`/external-tasks/${encodeURIComponent(studio)}/${encodeURIComponent(projectId)}/dismiss`, 'POST');
 }
 
-export async function createSuperAgentChat(body: {
-  title?: string;
-  intent?: SuperAgentIntent;
-  initialArtifact?: Partial<SuperAgentArtifact>;
-  externalHandoff?: SuperAgentExternalHandoff;
-  runtimeId?: string;
-  engine?: SuperAgentEngine;
-  model?: string;
-  permissionMode?: SuperAgentPermissionMode;
-  interactionTrack?: SuperAgentInteractionTrack;
-  supportsChoiceCard?: boolean;
-  /** Creating again with the same ID returns the same conversation. */
-  requestId?: string;
-  /**
-   * The first message, started in the same request. If it cannot start, the conversation is not kept and the
-   * request fails with the turn's error (OPEND-6641).
-   */
-  turn?: SuperAgentTurnInput;
-} = {}, submission?: ChatSubmission) {
+export async function createSuperAgentChat(body: NewChat = {}, submission?: ChatSubmission) {
   invalidateChatListCache();
   let res: { conversation: SuperAgentChat; turnStarted?: boolean };
   try {

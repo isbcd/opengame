@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { apiUrl } from '../../../shared/api-paths';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { onTestFinished, afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -2824,26 +2825,9 @@ it('dispatches existing-chat handoffs only to the matching loaded conversation',
 
 /** Shared harness for a pending auto-send handoff whose chat creation resolves after a scope switch. */
 function setUpPendingAutoSendHandoffCreate() {
-  const otherChat: SuperAgentChat = {
-    ...sampleChat,
-    id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
-    title: 'Conversation opened while creating',
-    intent: 'game',
-    state: 'idle',
-    messages: [],
-    artifacts: [],
-    approvals: [],
-  };
-  const handoffChat: SuperAgentChat = {
-    ...sampleChat,
-    id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
-    title: 'Handoff conversation',
-    intent: 'game',
-    state: 'idle',
-    messages: [],
-    artifacts: [],
-    approvals: [],
-  };
+  const blank: SuperAgentChat = { ...sampleChat, intent: 'game', state: 'idle', messages: [], artifacts: [], approvals: [] };
+  const otherChat = { ...blank, id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', title: 'Conversation opened while creating' };
+  const handoffChat = { ...blank, id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', title: 'Handoff conversation' };
   const chatPath = `${SUPER_AGENT_API}/chats`;
   const onChatIdChange = vi.fn();
   const turns: Record<string, any>[] = [];
@@ -3306,7 +3290,7 @@ it('keeps the standalone TapTap preview and manual downloads with the new cloud 
   const fallback = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = String(input);
-    if (url.startsWith('/motion-api/account/summary')) {
+    if (url.startsWith(apiUrl('account/summary'))) {
       return Response.json({ authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'shared' } });
     }
     if (url.startsWith('/cloud-api/games?')) return Response.json({ games: [game], counts: { mine: 1 }, total: 1, nextOffset: null });
