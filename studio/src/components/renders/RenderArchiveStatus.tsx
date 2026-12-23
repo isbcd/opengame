@@ -1,3 +1,4 @@
+import { useRenderSubmission } from "./useRenderSubmission";
 import { useEffect, useState } from "react";
 import { Button } from "open-design-ui/button";
 import { RemixIcon } from "../../icons/RemixIcons";
@@ -28,6 +29,7 @@ export function RenderArchiveStatus({ jobId, archive, onError, onNavigate }: {
   onNavigate?: () => void;
 }) {
   const { t } = useI18n();
+  const capture = useRenderSubmission();
   const cloud = useCloudDisklessMode();
   const chrome = useOptionalWorkspaceChrome();
   const [current, setCurrent] = useState(archive ?? undefined);
@@ -44,13 +46,19 @@ export function RenderArchiveStatus({ jobId, archive, onError, onNavigate }: {
   if (!cloud || !checked) return null;
 
   const save = async () => {
+    const submission = capture(jobId);
     setSaving(true);
     try {
+      const headers = await submission.headers().catch(() => null);
+      if (!headers) return onError(submission.unavailable);
       const res = await fetch(`/motion-api/exports/${encodeURIComponent(jobId)}/archive`, {
-        method: "POST",
+        method: "POST", headers,
         credentials: "same-origin",
       });
-      const body = await res.json().catch(() => ({})) as { archive?: unknown };
+      const body = await res.json().catch(() => ({})) as { archive?: unknown; code?: string; current?: unknown };
+      const conflict = submission.conflict(res.status, body);
+      if (conflict) return onError(conflict);
+      if (!submission.current()) return;
       const next = res.ok ? readRenderArchive(body.archive) : undefined;
       if (!next) throw new Error("save failed");
       setCurrent(next);
@@ -58,7 +66,7 @@ export function RenderArchiveStatus({ jobId, archive, onError, onNavigate }: {
         window.dispatchEvent(new CustomEvent(RENDER_ARCHIVE_UPDATED_EVENT, { detail: { jobId, archive: next } }));
       }
     } catch {
-      onError("Could not save to Assets. Please try again.");
+      if (submission.current()) onError("Could not save to Assets. Please try again.");
     } finally {
       setSaving(false);
     }

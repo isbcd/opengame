@@ -58,7 +58,7 @@ export const StudioLeftPanels = memo(function StudioLeftPanels({
   onAddCompositionToTimeline,
 }: StudioLeftPanelsProps) {
   const mvp = useMvpEditor();
-  const { projectId, activeCompPath, renderQueue, waitForPendingDomEditSaves } = useStudioShellContext();
+  const { projectId, activeCompPath, renderQueue } = useStudioShellContext();
   const {
     compositions,
     assets,
@@ -91,11 +91,10 @@ export const StudioLeftPanels = memo(function StudioLeftPanels({
         useDockLayoutStore.getState().activatePanel("renders");
         return;
       }
-      await waitForPendingDomEditSaves();
       const { format, quality, fps, gpu } = getPersistedRenderSettings();
       await renderQueue.startRender({ composition: comp, format, quality, fps, gpu, origin: "composition_card" });
     },
-    [renderQueue, waitForPendingDomEditSaves],
+    [renderQueue],
   );
 
   const importFiles = async (files: FileList, dir?: string) => {

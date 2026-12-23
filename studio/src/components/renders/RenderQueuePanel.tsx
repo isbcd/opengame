@@ -17,7 +17,7 @@ import { useMotionBridgeGenerating } from "../../motion/superAgentMotionBridge";
  */
 /** `onClose` closes the surrounding Export dialog when a row takes the user to another page. */
 export const RenderQueuePanel = memo(function RenderQueuePanel({ onClose }: { onClose?: () => void } = {}) {
-  const { projectId, activeCompPath, compositionDimensions, waitForPendingDomEditSaves, renderQueue } =
+  const { projectId, activeCompPath, compositionDimensions, renderQueue } =
     useStudioShellContext();
   const [chosen, setChosen] = useState<{ projectId: string; path: string } | null>(null);
   const composition = chosen?.projectId === projectId ? chosen.path : activeCompPath || 'index.html';
@@ -56,7 +56,6 @@ export const RenderQueuePanel = memo(function RenderQueuePanel({ onClose }: { on
           onRecheckFfmpeg={renderQueue.recheckFfmpeg}
           onStartRender={async (format, quality, resolution, fps, gpu, gifLoop, engine) => {
             if (agentGenerating) return;
-            await waitForPendingDomEditSaves();
             // Use the explicit selected composition without changing the editor preview.
             await renderQueue.startRender({
               composition,

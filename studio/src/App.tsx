@@ -182,7 +182,6 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
   );
   const activeCompPathRef = useRef(activeCompPath);
   activeCompPathRef.current = activeCompPath;
-  const renderQueue = useStableHandlers(useRenderQueue(projectId, activeCompPathRef), projectId);
   const previewPersistenceResult = usePreviewPersistence({
     showToast,
     readOptionalProjectFile: fileManager.readOptionalProjectFile,
@@ -194,6 +193,9 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     invalidateHistoryCompositions,
   });
   const previewPersistence = useStableHandlers(previewPersistenceResult, projectId);
+  const renderQueue = useStableHandlers(useRenderQueue(
+    projectId, activeCompPathRef, previewPersistence.waitForPendingDomEditSaves, showToast,
+  ), projectId);
   const externalFileChanges = useStudioExternalFileChanges({
     projectId,
     previewIframeRef,
@@ -569,10 +571,8 @@ export function StudioApp({ readOnlyPreview = false, readOnlyPreviewReason, reso
     [handleAddAssetAtPlayhead, toolbarSession, timelineEditing.handleTimelineElementSplit, timelineEditing.handleSplitAtPlayhead, timelineEditing.handleTimelineElementResize],
   );
   const handleExport = useCallback(() => {
-    void previewPersistence
-      .waitForPendingDomEditSaves()
-      .then(() => renderQueue.startRender({ origin: "header" }));
-  }, [previewPersistence, renderQueue]);
+    void renderQueue.startRender({ origin: "header" });
+  }, [renderQueue]);
   const clearConsoleErrors = useCallback(() => setConsoleErrors(null), [setConsoleErrors]);
   const panels = useStudioSidePanels(
     {

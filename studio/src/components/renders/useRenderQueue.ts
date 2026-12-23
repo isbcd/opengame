@@ -1,3 +1,4 @@
+import { useRenderSubmission } from "./useRenderSubmission";
 import { classifyRenderFailure } from '../../../../shared/render-failure.ts';
 import { useEmptyPreview } from "../nle/useEmptyPreview";
 import { useMvpEditor } from "../../motion/StudioHost";
@@ -125,7 +126,10 @@ export function useRenderQueue(
   // threading the value through would rebuild every callback below on each
   // composition switch.
   activeCompPathRef: { current: string | null },
+  waitForPendingDomEditSaves?: () => Promise<void>,
+  showToast?: (message: string, tone: "error", presentation: "feedback") => void,
 ) {
+  const capture = useRenderSubmission();
   const mvp = useMvpEditor();
   const workspaceChrome = useOptionalWorkspaceChrome();
   const projectTitleRef = useRef<string | undefined>(undefined);
@@ -346,14 +350,32 @@ export function useRenderQueue(
     // fallow-ignore-next-line complexity
     async (opts: StartRenderOptions = {}) => {
       if (!projectId) return;
+      const openComposition =
+        !opts.composition || opts.composition === (activeCompPathRef.current || "index.html");
+      const requestedFormat = opts.format ?? "mp4";
+      const previewIframe = usePreviewIframeStore.getState().iframe;
+      const previewOrigin = isolatedPreviewOrigin();
+      // Browser export captures the mounted preview iframe and player store, so it
+      // can only render the currently open composition; other compositions always
+      // fall back to the server render pipeline.
+      const useBrowserEngine =
+        openComposition &&
+        (opts.engine === "browser" ||
+          (opts.engine === undefined &&
+            getBrowserExportEnabled() &&
+            isBrowserWebCodecsSupported() &&
+            !isPreviewExportBlockedByIsolation(previewIframe, previewOrigin) &&
+            (requestedFormat === "mp4" || requestedFormat === "webm")));
+
+      const submission = useBrowserEngine ? undefined : capture(JSON.stringify([projectId, opts.origin, opts.composition ?? activeCompPathRef.current]));
+      if (waitForPendingDomEditSaves) await waitForPendingDomEditSaves();
+      if (currentProject.current !== projectId) return;
       if (emptyComposition && (!opts.composition || opts.composition === activeCompPathRef.current)) {
         setActionError("No content to export. Add media first.");
         return;
       }
       const exportId = generateId();
       const player = usePlayerStore.getState();
-      const openComposition =
-        !opts.composition || opts.composition === (activeCompPathRef.current || "index.html");
       const timeline = openComposition && player.timelineReady;
       const tracked = { ...exportSettings(opts.origin, opts),
         video_duration_bucket: durationBucket(timeline ? player.duration : undefined), ...openTemplateFields() };
@@ -372,21 +394,6 @@ export function useRenderQueue(
           else if (pending) pending.reported = true;
         }
       };
-      const requestedFormat = opts.format ?? "mp4";
-      const previewIframe = usePreviewIframeStore.getState().iframe;
-      const previewOrigin = isolatedPreviewOrigin();
-      // Browser export captures the mounted preview iframe and player store, so it
-      // can only render the currently open composition; other compositions always
-      // fall back to the server render pipeline.
-      const useBrowserEngine =
-        openComposition &&
-        (opts.engine === "browser" ||
-          (opts.engine === undefined &&
-            getBrowserExportEnabled() &&
-            isBrowserWebCodecsSupported() &&
-            !isPreviewExportBlockedByIsolation(previewIframe, previewOrigin) &&
-            (requestedFormat === "mp4" || requestedFormat === "webm")));
-
       // The server would answer this with a 503 anyway. Refusing here keeps
       // the reason and the fix in the message, and keeps a control that
       // forgot to disable itself from producing a mystery failure.
@@ -434,6 +441,14 @@ export function useRenderQueue(
           return;
         }
       }
+      const notify = (message: string) => showToast ? showToast(message, "error", "feedback") : setActionError(message);
+      const headers = submission ? await submission.headers().catch(() => null) : {};
+      if (!headers) {
+        requestResult("rejected", "REQUEST_REJECTED");
+        notify(submission!.unavailable);
+        return;
+      }
+      if (currentProject.current !== projectId) return;
       const requestId = generateId();
       requestKey = requestId;
       trackedExports.current.set(requestId, { exportId, reported: false, settings: tracked });
@@ -631,6 +646,7 @@ export function useRenderQueue(
       }
       const keepUnconfirmedRequest = (cause: string,
         errorCode: Parameters<typeof reportExportRequest>[0]["error_code"] = "SERVER_UNREACHABLE") => {
+        if (!submission?.current()) return;
         requestResult("unknown", errorCode);
         const pendingJob: RenderJob = {
           id: `request-${requestId}`,
@@ -648,7 +664,7 @@ export function useRenderQueue(
       try {
         res = await studioApiFetch(buildProjectApiPath(projectId, `/render`), {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers: { "Content-Type": "application/json", ...headers },
           body: JSON.stringify(body),
         });
       } catch (err) {
@@ -658,13 +674,20 @@ export function useRenderQueue(
       if (currentProject.current !== projectId) return;
       if (!res.ok) {
         const refusal = await res.clone().json().catch(() => null);
+        const conflict = submission?.conflict(res.status, refusal);
+        if (conflict) {
+          requestResult("rejected", "REQUEST_REJECTED");
+          notify(conflict);
+          return;
+        }
+        if (!submission?.current()) return;
         if (["EXPORT_BUSY", "RENDER_BUSY"].includes(refusal?.code)) {
           requestResult("rejected", "REQUEST_REJECTED");
           await loadRenders();
-          setActionError("An export is already in progress. Check the original task.");
+          if (submission.current()) setActionError("An export is already in progress. Check the original task.");
           return;
         }
-        if (res.status === 409 && (await res.clone().json().catch(() => null))?.code === 'NATIVE_RUNTIME_NOT_READY') {
+        if (res.status === 409 && refusal?.code === 'NATIVE_RUNTIME_NOT_READY') {
           requestResult("rejected", "RUNTIME_NOT_READY");
           setActionError('Video components are not ready. Check preparation status.');
           recheckFfmpeg(false);
@@ -685,7 +708,7 @@ export function useRenderQueue(
           filename: "Export failed",
           createdAt: startTime,
         };
-        addSessionJob(failedJob, settings);
+        if (submission.current()) addSessionJob(failedJob, settings);
         return;
       }
       let receipt: { jobId?: unknown; filename?: string; createdAt?: number };
@@ -697,8 +720,8 @@ export function useRenderQueue(
         return;
       }
       const { jobId: nativeJobId, filename, createdAt } = receipt as { jobId: string; filename?: string; createdAt?: number };
+      if (!submission?.current() || currentProject.current !== projectId) return;
       requestResult("accepted");
-      if (currentProject.current !== projectId) return;
       const job: RenderJob = {
         nativeJobId,
         requestId,
@@ -716,7 +739,7 @@ export function useRenderQueue(
         setStartingProject(previous => previous === projectId ? null : previous);
       }
     },
-    [projectId, activeCompPathRef, addSessionJob, ffmpeg, ffmpegMissing, recheckFfmpeg, emptyComposition, loadRenders],
+    [capture, waitForPendingDomEditSaves, showToast, projectId, activeCompPathRef, addSessionJob, ffmpeg, ffmpegMissing, recheckFfmpeg, emptyComposition, loadRenders],
   );
 
   const cancelRender = useCallback(async (jobId: string) => {

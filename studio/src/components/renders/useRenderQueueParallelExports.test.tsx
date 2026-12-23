@@ -28,6 +28,7 @@ beforeEach(() => {
   vi.stubGlobal("EventSource", class { close() {} addEventListener() {} });
   fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
     const pathname = new URL(url, "http://localhost").pathname;
+    if (pathname.endsWith("/account/summary")) return json({ authenticated: true, user: { id: "alice" }, activeWorkspace: { id: "shared" } });
     if (pathname.endsWith("/renders")) return json({ renders: history });
     if (init?.method === "POST") {
       const body = JSON.parse(String(init.body));

@@ -56,6 +56,29 @@ async function fixture(mode: 'single' | 'split' | 'legacy') {
 }
 
 for (const mode of ['single', 'split', 'legacy'] as const) {
+  it(mode + ' checks render and archive aliases before a shared project can enqueue work', async t => {
+    const { a, b, other, post, calls, store, env } = await fixture(mode);
+    const root = await createMergedSiteTestRuntime();
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const api = createMergedSiteTestApp(root, { ...env, APP_DATA_DIR: root }, store);
+    const owner = { 'x-studio-draft-state': 'owned', 'x-studio-draft-user-id': a.user.id, 'x-studio-draft-workspace-id': a.workspace.id };
+    for (const path of ['/api/projects/shared/render', '/motion-api/projects/shared/render', '/motion-api/projects/shared/exports',
+      '/motion-api/exports/job/archive', '/motion-api/render/job/archive', '/api/exports/job/archive']) {
+      for (const current of [b, other]) {
+        const actual = await post(current, path, owner, api);
+        assert.equal(actual.status, 409, path);
+        const denial = await actual.json();
+        assert.equal(denial.code, current === b ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH');
+        assert.deepEqual(denial.current, { user: current.user.id, workspace: current.workspace.id, label: current.user.email });
+        assert.equal((await post(current, path, owner)).status, 409);
+      }
+      assert.deepEqual(calls.splice(0), []);
+      for (const headers of [owner, {}, { 'x-studio-draft-state': 'user-only', 'x-studio-draft-user-id': a.user.id }]) {
+        assert.equal((await post(a, path, headers)).status, 200);
+        assert.deepEqual(calls.splice(0), ['create task', 'charge']);
+      }
+    }
+  });
   it(mode + ' rejects stale Studio writes before task creation or billing, including in a shared workspace', async t => {
     const { a, b, other, post, calls, store, env } = await fixture(mode);
     const root = await createMergedSiteTestRuntime();
