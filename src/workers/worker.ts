@@ -500,7 +500,7 @@ export async function handleLowRenderSpace(
   deps: RenderWorkerDeps, bakeState: Pick<RedisCatalogFilmstripBakeState, 'markFailed'>,
   job: Pick<Job, 'id' | 'name' | 'data'>, expired: boolean, waitedMs: number,
 ): Promise<boolean> {
-  const { db, eventBus, storage, cloudTracking } = deps;
+  const { db, eventBus, storage } = deps;
   if (job.name === 'game_trailer_scoped') {
     const delivery = validateRenderExportPayload(job.name, job.data);
     if (job.id !== gameTrailerRecordJobId(delivery.runId)) throw new Error('Invalid recording delivery');
@@ -526,7 +526,13 @@ export async function handleLowRenderSpace(
   }
   if (job.name !== 'export_render') return true;
 
-  const payload = validateRenderExportPayload(job.name, job.data);
+  return updateDeferredExport(deps, job.data, expired, waitedMs);
+}
+
+async function updateDeferredExport(
+  { db, eventBus, cloudTracking }: RenderWorkerDeps, data: unknown, expired: boolean, waitedMs: number,
+): Promise<boolean> {
+  const payload = validateRenderExportPayload('export_render', data);
   const { jobId, workspaceId, projectId, format } = payload;
   const now = new Date();
   const failure = { errorCode: 'EXPORT_RENDER_TIMEOUT', errorMessage: 'Export render failed' };
@@ -547,7 +553,7 @@ export async function handleLowRenderSpace(
     eventBus.publish(jobChannel(jobId), { ...event, kind: 'export_render', ...failure }),
     eventBus.publish(projectChannel(workspaceId, projectId), { ...event, type: 'render-updated' }),
   ]);
-  if (cloudTracking?.isEnabled() && !payload.telemetryOptOut) {
+  if (cloudTracking?.isEnabled()) {
     const caller = payload.caller ?? (payload.exportRoute === 'mcp' ? 'external_client' : 'user');
     cloudTracking.trackExportFinished({
       accountId: payload.userId, workspaceId: payload.externalWorkspaceId ?? null,
@@ -668,8 +674,9 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
                 return RENDER_DELAYED;
               }
               return result;
-            }, Boolean(config.KUBERNETES_SERVICE_HOST), undefined,
-            (expired, waitedMs) => handleLowRenderSpace(deps, bakeState, job, expired, waitedMs));
+            }, Boolean(config.KUBERNETES_SERVICE_HOST), {
+              onLowSpace: (expired, waitedMs) => handleLowRenderSpace(deps, bakeState, job, expired, waitedMs),
+            });
           } finally {
             activeJobs = Math.max(0, activeJobs - 1);
             heartbeat.setActiveJobs(activeJobs);

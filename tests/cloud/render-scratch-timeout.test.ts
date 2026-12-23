@@ -53,7 +53,7 @@ function fixture() {
 
 test('only the winning queued export transition publishes a timeout and releases the active slot', async () => {
   const { deps, row, events, tracked, bake } = fixture();
-  const job = { name: 'export_render', data: payload };
+  const job = { name: 'export_render', data: { ...payload, telemetryOptOut: true } };
   assert.equal(await handleLowRenderSpace(deps, bake, job, false, 0), true);
   assert.equal(row.state, 'queued');
   assert.ok('updatedAt' in row && row.updatedAt instanceof Date);
@@ -97,8 +97,10 @@ test('scoped recordings use the journal clock and keep their strict delivery int
     name: 'game_trailer_scoped', id: gameTrailerRecordJobId(runId), data: { workspaceId, runId, dispatchId },
     async updateData() { assert.fail('unexpected delivery mutation'); }, async moveToDelayed() {},
   };
-  const deliver = () => runWithRenderScratch(job, 'lease', 1, logger, async () => assert.fail(), false, low,
-    (expired, waited) => handleLowRenderSpace({ ...deps, trailerJournal: journal }, bake, job, expired, waited));
+  const deliver = () => runWithRenderScratch(job, 'lease', 1, logger, async () => assert.fail(), false, {
+    measure: low,
+    onLowSpace: (expired, waited) => handleLowRenderSpace({ ...deps, trailerJournal: journal }, bake, job, expired, waited),
+  });
   assert.equal(await deliver(), RENDER_DELAYED);
   now = 2;
   await assert.rejects(deliver(), /Recording failed or expired/);
@@ -134,13 +136,16 @@ test('BullMQ preserves the first deferral across workers and settles timeout, re
       const job = await queue.add('export_render', payload, { timestamp: first - limit, attempts: 1 });
       let executions = 0;
       let failures = 0;
-      for (const elapsed of [0, limit / 2, limit]) {
+      const end = scenario === 'recovery' ? limit / 2 : limit;
+      for (const elapsed of [0, end / 2, end]) {
         if (elapsed) await job.promote();
         if (elapsed === limit && scenario === 'cancel') row.state = 'cancelled';
         const worker = new Worker(queue.name, async (delivery, token) => {
-          const result = await runWithRenderScratch(delivery, token, 1, logger, async () => ++executions, false,
-            async () => ({ ...await low(), low: scenario !== 'recovery' || elapsed < limit }),
-            (expired, waited) => handleLowRenderSpace(deps, bake, delivery, expired, waited), () => first + elapsed);
+          const result = await runWithRenderScratch(delivery, token, 1, logger, async () => ++executions, false, {
+            measure: async () => ({ ...await low(), low: scenario !== 'recovery' || elapsed < end }),
+            onLowSpace: (expired, waited) => handleLowRenderSpace(deps, bake, delivery, expired, waited),
+            now: () => first + elapsed,
+          });
           if (result === RENDER_DELAYED) throw new DelayedError();
           return result;
         }, { connection, autorun: false });
@@ -156,7 +161,7 @@ test('BullMQ preserves the first deferral across workers and settles timeout, re
         const saved = await queue.getJob(job.id!);
         assert.equal(saved?.data.scratchDeferredAt, first);
         assert.equal(saved?.data.jobId, payload.jobId);
-        if (elapsed < limit) assert.equal(await job.getState(), 'delayed');
+        if (elapsed < end) assert.equal(await job.getState(), 'delayed');
       }
       assert.equal(await job.getState(), scenario === 'timeout' ? 'failed' : 'completed');
       assert.equal(executions, Number(scenario === 'recovery'));

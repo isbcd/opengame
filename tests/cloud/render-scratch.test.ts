@@ -44,7 +44,7 @@ describe('Render worker scratch isolation', () => {
         delayed = true;
       },
     }, 'lease', 1, SILENT_LOGGER, async () => assert.fail('unexpected claim'), true,
-    async () => ({ available: 0, used: 123, free: 999, low: true }))), RENDER_DELAYED);
+    { measure: async () => ({ available: 0, used: 123, free: 999, low: true }) })), RENDER_DELAYED);
     assert.equal(delayed, true);
     assert.equal(await measureRenderDelivery(async () => RENDER_DELAYED), RENDER_DELAYED);
     const samples = async () => (await bullMqJobDurationSeconds.get()).values

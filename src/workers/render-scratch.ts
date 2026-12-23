@@ -58,8 +58,12 @@ const maxScratchWaitMs = 30 * 60_000;
 
 export async function runWithRenderScratch<T>(
   job: Pick<Job, 'name' | 'id' | 'moveToDelayed' | 'data' | 'updateData'>, token: string | undefined, activeJobs: number,
-  logger: Logger, runJob: (dir: string) => Promise<T>, inPod: boolean, measure = checkRenderSpace,
-  onLowSpace?: (expired: boolean, waitedMs: number) => Promise<boolean>, now = Date.now,
+  logger: Logger, runJob: (dir: string) => Promise<T>, inPod: boolean,
+  { measure = checkRenderSpace, onLowSpace, now = Date.now }: {
+    measure?: typeof checkRenderSpace;
+    onLowSpace?: (expired: boolean, waitedMs: number) => Promise<boolean>;
+    now?: () => number;
+  } = {},
 ): Promise<T | typeof RENDER_DELAYED | { skipped: true }> {
   const base = os.tmpdir();
   // Match the current render emptyDir budget without imposing it on local workers.
