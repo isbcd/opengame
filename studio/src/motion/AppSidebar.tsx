@@ -96,10 +96,7 @@ const LazyImageMegaMenu = lazyWithChunkReload(loadImageMegaMenu);
 const LazyVideoMegaMenu = lazyWithChunkReload(loadVideoMegaMenu);
 const LazyAudioNavMenu = lazyWithChunkReload(loadAudioNavMenu);
 
-class FlyoutErrorBoundary extends Component<
-  { children: ReactNode },
-  { hasError: boolean }
-> {
+class FlyoutErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
   state = { hasError: false };
   static getDerivedStateFromError() {
     return { hasError: true };
@@ -109,10 +106,7 @@ class FlyoutErrorBoundary extends Component<
   }
 }
 
-function FlyoutReadyFocus({
-  hostRef,
-  keyboardRef,
-}: {
+function FlyoutReadyFocus({ hostRef, keyboardRef }: {
   hostRef: RefObject<HTMLDivElement | null>;
   keyboardRef: RefObject<boolean>;
 }) {

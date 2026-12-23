@@ -87,6 +87,6 @@ describe('speculative downloads', () => {
     const Panel = preloadableLazyWithChunkReload(async () => fail(), {
       storage: { getItem: () => null, setItem: vi.fn() }, reload,
     });
-    await checkWarmup(() => { void Panel.preload().catch(() => {}); });
+    await checkWarmup(() => { void Panel.preload(); });
   });
 });
