@@ -2,7 +2,6 @@ import { mockDraftUpload, uploadDraftAttachment } from './workspaceDraftTestHelp
 import { loadWorkspaceSearchResults, workspaceMenuImports } from './workspaceFeatureImports';
 // @vitest-environment happy-dom
 import { skillCategories } from './skillCategories';
-import repositoryMedia from '../../../repository-media.json';
 import { skillSubmissionUrl } from './SkillSubmissionLink';
 import { act, useEffect } from 'react';
 import { gemini4Videos } from './gemini4Videos';
@@ -363,7 +362,9 @@ it('uses browser history across settings, reloads and new navigation branches', 
   await traverse(-1); await traverse(-1);
   expect(container.querySelector('[data-project]')?.getAttribute('data-project')).toBe(first);
   await traverse(1); expect(page().settings).toBe('mcp');
-  await accountAction('Help'); await traverse(1); expect(page().settings).toBe('help');
+  await click('Account menu');
+  const helpLink = document.querySelector<HTMLAnchorElement>('.om-account-menu a[href="https://open-design.ai/help/"]');
+  expect(helpLink?.target).toBe('_blank');
 });
 
 it('uses browser history between the template gallery, its preview and the originating page', async () => {
@@ -1224,9 +1225,9 @@ it('opens the design workflow directly while preserving the OpenAds game context
     await waitForMount(() => container.querySelector('[data-studio-view="design-full-chain"]'), 'design workflow');
 
     expect(page()).toMatchObject({ scenario: 'design-full-chain', scenarioEntry: 'design', scenarioRun: null });
-    // Design Studio stays highlighted while OpenAds does not double-highlight.
+    // Design Studio stays highlighted while Marketing Studio does not double-highlight.
     expect(button('Design Studio').getAttribute('aria-current')).toBe('page');
-    expect(button('OpenAds').getAttribute('aria-current')).toBeNull();
+    expect(button('Marketing Studio').getAttribute('aria-current')).toBeNull();
     expect(container.querySelector('.om-scenario-host')?.classList.contains('om-route-surface')).toBe(false);
     expect(container.querySelector('.om-ads-cat-bar')).toBeNull();
     const setupCard = container.querySelector('.om-ads-workspace[data-layout="focus"] .om-ads-inspector--clean');
@@ -1256,8 +1257,7 @@ it('opens Gemini 4 Community from its home model card and preserves the legacy /
   expect(page().explore).toBe(true);
 
   // Direct visits to the legacy /model-hub/gemini-4 URL still render the full HubVideoWall.
-  history.pushState(null, '', '/model-hub/gemini-4');
-  await act(async () => { window.dispatchEvent(new PopStateEvent('popstate')); });
+  await visitPath('/model-hub/gemini-4');
   expect(page()).toMatchObject({ explore: false, modelHub: 'gemini-4' });
   await waitForMount(() => container.querySelector('.om-model-hub-hero h1'), 'Gemini 4 hub');
   expect(container.querySelector('.om-model-hub-hero h1')?.textContent).toBe('Gemini 4 Neon');
@@ -1672,7 +1672,7 @@ const clickFromSidebar = async (label: string) => {
   await click(label);
 };
 
-const visitOpenAds = () => act(async () => { history.pushState(null, '', '/studios/ads'); window.dispatchEvent(new PopStateEvent('popstate')); });
+const visitPath = (path: string) => act(async () => { history.pushState(null, '', path); window.dispatchEvent(new PopStateEvent('popstate')); });
 
 it('lists primary destinations in the browse top bar and switches to the Super Agent studio sidebar in studios', async () => {
   history.replaceState(null, '', '/explore');
@@ -1680,9 +1680,8 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
   expect(topNav.querySelector('[data-studio="game"]')?.getAttribute('data-badge')).toBe('HOT');
-  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'OpenAds', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
-  const externalDestinations = [...topNav.querySelectorAll('a[data-external-product]')].map(node => node.getAttribute('aria-label'));
-  expect(externalDestinations).toEqual(['Nano Banana 3', 'HappyWan']);
+  expect(topDestinations).toEqual(['Explore', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video', 'Audio', 'Community', 'MCP', 'Plugins']);
+  expect(topNav.querySelector('a[data-external-product]')).toBeNull();
   expect(container.querySelector('.om-app-sidebar')).toBeNull();
 
   // Entering a studio replaces the browse top bar with the workspace sidebar.
@@ -1691,7 +1690,7 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   expect(button('Explore').querySelector('[data-brand="editor"]')?.getAttribute('aria-label')).toBe('OpenDesign');
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['Explore inspiration', 'Library', 'Game Studio', 'OpenAds', 'Motion Studio', 'Design Studio', 'Image', 'Video']);
+  expect(railDestinations).toEqual(['Explore inspiration', 'Library', 'MCP', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video']);
   expect([...railNav.querySelectorAll('[data-badge]')].map(node => [node.getAttribute('data-studio'), node.getAttribute('data-badge')]))
     .toEqual([['game', 'HOT']]);
   expect(railNav.querySelector('[data-studio="ads"] [data-variant="line"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-line');
@@ -1700,12 +1699,12 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   expect(createAction.querySelector('[data-variant="line"]')?.getAttribute('data-remix-icon')).toBe('sparkling-square-line');
   expect(createAction.querySelector('[data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('sparkling-square-fill');
 
-  // Switching to OpenAds from the workspace sidebar opens /studios/ads while keeping the sidebar docked.
-  await click('OpenAds');
+  // Switching to Marketing Studio from the workspace sidebar opens /studios/ads while keeping the sidebar docked.
+  await click('Marketing Studio');
   expect(location.pathname).toBe('/studios/ads');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
-  expect(button('OpenAds').getAttribute('aria-current')).toBe('page');
-  expect(button('OpenAds').querySelector('[data-filled="true"] [data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-fill');
+  expect(button('Marketing Studio').getAttribute('aria-current')).toBe('page');
+  expect(button('Marketing Studio').querySelector('[data-filled="true"] [data-variant="fill"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-fill');
   expect(button('Game Studio').getAttribute('aria-current')).toBeNull();
   expect(button('Game Studio').querySelector('[data-filled="true"]')).toBeNull();
 
@@ -1816,15 +1815,14 @@ it('localizes every top navigation destination and workspace rail label in Chine
   await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><MotionApp /></I18nProvider>));
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
   const topDestinations = [...topNav.querySelectorAll('button')].map(node => node.textContent?.trim());
-  expect(topDestinations).toEqual(['探索', '游戏工作室', '广告工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
-  const externalDestinations = [...topNav.querySelectorAll('a[data-external-product]')].map(node => [node.getAttribute('aria-label'), node.getAttribute('href')]);
-  expect(externalDestinations).toEqual([['Nano Banana 3', 'https://banana3.live/'], ['HappyWan', 'https://happywan4.live/zh']]);
+  expect(topDestinations).toEqual(['探索', '游戏工作室', '营销工作室', 'Motion 工作室', '设计工作室', '图片', '视频', '音频', '社区', 'MCP', '插件']);
+  expect(topNav.querySelector('a[data-external-product]')).toBeNull();
   await click('游戏工作室');
   expect(container.querySelector('.om-home-topnav')).toBeNull();
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railNav.querySelector('[role="group"][aria-label="素材生成"] h2')?.textContent).toBe('素材生成');
-  expect(railDestinations).toEqual(['灵感探索', '资产库', '游戏工作室', '广告工作室', 'Motion 工作室', '设计工作室', '图片', '视频']);
+  expect(railDestinations).toEqual(['灵感探索', '资产库', 'MCP', '游戏工作室', '营销工作室', 'Motion 工作室', '设计工作室', '图片', '视频']);
   expect(container.querySelector('.om-app-sidebar-tasks .om-sa-chat-empty')?.textContent).toBe('创作任务会记录在这里');
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('创作');
 });
@@ -2072,8 +2070,8 @@ it.each([
   expect(page()).toMatchObject({ studio: { landing: true, scene: { id: scene } }, specialty: null, skill: null });
   expect(location.pathname).toBe(`/create/${scene}`);
   expect(button(tab).getAttribute('aria-current')).toBe('page');
-  // The editor shows the top bar, which lists only the primary studios: nothing to double-highlight.
-  expect(button(title)).toBeUndefined();
+  // The editor top bar lists only primary studios, so the specialty studio is never double-highlighted.
+  expect([container.querySelector(`.om-home-topnav-links button[data-studio="${id}"]`), button(title)?.getAttribute('aria-current') ?? null]).toEqual([null, null]);
   await returnThroughBreadcrumb(title);
   expect(page()).toMatchObject({ specialty: { id }, studio: null, skill: null });
 });
@@ -2612,7 +2610,7 @@ it.each([
   ['/agent/review-chat', 'creative_studio', 1280, false],
   ['/studios/game', 'skills', 1280, false],
   ['/studios/game?game=community-omw-castle-valley', 'skills', 700, true],
-] as const)('keeps pricing in the sidebar on %s with source %s at %d px', async (url, trackingPage, width, drawer) => {
+] as const)('keeps top-right pricing, sidebar upgrade and download on %s with source %s at %d px', async (url, trackingPage, width, drawer) => {
   vi.stubGlobal('innerWidth', width);
   const { trackMotion } = await import('./tracking');
   const baseFetcher = fetcher.getMockImplementation()!;
@@ -2623,32 +2621,34 @@ it.each([
   history.replaceState(null, '', url);
   await mount();
 
+  const pricingContext = { page_name: trackingPage, hook_id: 'header_pricing' };
+  const expectPricingClick = async (link: HTMLAnchorElement) => {
+    vi.mocked(trackMotion).mockClear();
+    link.addEventListener('click', event => event.preventDefault(), { once: true });
+    await act(async () => link.click());
+    expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({ ...pricingContext, element: 'open_pricing' }));
+  };
+  const headers = container.querySelectorAll<HTMLAnchorElement>('[data-testid="stage-topbar-monetization"] a[data-layout="header"], .om-app-collapsed-bar a[data-layout="header"]');
+  expect(headers).toHaveLength(1);
+  await expectPricingClick(headers[0]!);
   if (drawer) {
     expect(document.querySelector(pricingEntry)).toBeNull();
     await click('Open sidebar');
-    expect(sidebarPricing()?.closest(pricingDrawer)).not.toBeNull();
+    expect(document.querySelector('[data-testid="sidebar-download-desktop"]')).not.toBeNull();
   } else {
-    expect(sidebarPricing()?.closest('.om-app-sidebar-slot')).not.toBeNull();
+    expect(container.querySelector('.om-app-sidebar-slot [data-testid="sidebar-download-desktop"]')).not.toBeNull();
   }
+  expect(sidebarPricing()!.closest(drawer ? pricingDrawer : '.om-app-sidebar-slot')).not.toBeNull();
   expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
   expect(sidebarPricing()?.textContent).toBe('Upgrade Now');
   expect(sidebarPricing()?.closest('section')?.textContent).toContain('Up to 60% off');
-
-  const link = sidebarPricing()!;
-  link.addEventListener('click', event => event.preventDefault());
-  await act(async () => link.click());
-  expect(trackMotion).toHaveBeenCalledWith('ui_click', expect.objectContaining({
-    page_name: trackingPage, hook_id: 'header_pricing', element: 'open_pricing',
-  }));
-
+  await expectPricingClick(sidebarPricing()!);
   if (drawer) {
     await click('Collapse sidebar');
     await waitForMount(() => !document.querySelector(pricingDrawer), 'closed sidebar drawer');
     if (trackingPage === 'explore') await click('Motion Studio');
     await act(async () => window.dispatchEvent(new Event('focus')));
-    expect(trackMotion).toHaveBeenCalledWith('entitlement_refresh_result', expect.objectContaining({
-      page_name: trackingPage, hook_id: 'header_pricing',
-    }));
+    expect(trackMotion).toHaveBeenCalledWith('entitlement_refresh_result', expect.objectContaining(pricingContext));
   }
 });
 
@@ -2663,16 +2663,18 @@ it('keeps only the sidebar toggle on the left when the creation home sidebar is 
   expect(container.querySelector('.om-app-collapsed-bar')).toBeNull();
 });
 
-it('reopens the desktop sidebar to reach pricing from a collapsed Agent conversation', async () => {
+it('keeps top-right pricing visible in both collapsed and expanded Agent conversation states', async () => {
   history.replaceState(null, '', '/agent/review-chat');
   localStorage.setItem('openmotion.app-sidebar.open', '0');
   await mount();
 
   expect(sidebarPricing()?.closest('[inert]')).not.toBeNull();
   expect(container.querySelector(`.om-app-collapsed-bar ${pricingEntry}`)).toBeNull();
+  expect(container.querySelector('.om-app-collapsed-bar a[data-layout="header"]')).not.toBeNull();
   await click('Open sidebar');
   expect(sidebarPricing()?.closest('[inert]')).toBeNull();
   expect(document.querySelectorAll(pricingEntry)).toHaveLength(1);
+  expect(container.querySelector('[data-testid="stage-topbar-monetization"] a[data-layout="header"]')).not.toBeNull();
 });
 
 it('opens Game Studio workspace search beside the attachment actions with the keyboard', async () => {
@@ -3210,12 +3212,12 @@ it('keeps separate drafts across workspace destinations and direct visits to Ope
     .find(card => card.textContent?.trim() === 'Slide deck')!.click());
   const design = await fill(0);
   expect(new Set([home, game, motion, design]).size).toBe(4);
-  await visitOpenAds();
-  const brief = () => container.querySelector<HTMLInputElement>('.om-fr-hero-command-bar input')!;
+  await visitPath('/studios/ads');
+  const brief = () => container.querySelector<HTMLTextAreaElement>('.om-fr-hero-command-bar textarea')!;
   await waitForMount(brief, 'OpenAds brief');
   expect(brief().value).toBe('');
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(brief(), 'Campaign for winter');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(brief(), 'Campaign for winter');
     brief().dispatchEvent(new Event('input', { bubbles: true }));
   });
   await click('Design Studio');
@@ -3225,7 +3227,7 @@ it('keeps separate drafts across workspace destinations and direct visits to Ope
   expect(editor().textContent).toBe(home);
   await click('Game Studio');
   expect(editor().textContent).toBe(game);
-  await visitOpenAds();
+  await visitPath('/studios/ads');
   expect(brief().value).toBe('Campaign for winter');
   await click('Motion Studio');
   expect(editor().textContent).toBe(motion);
@@ -3395,16 +3397,12 @@ it('omits both open-source labels and the license separator from the cloud Explo
   expect(container.querySelector('.om-capability-copyright')?.textContent).toBe('© 2026 Powerformer, Inc.');
 });
 
-it('exposes Nano Banana 3 and HappyWan external links after MCP', async () => {
+it('omits Nano Banana 3 and HappyWan external links from Explore top bar', async () => {
   localStorage.setItem('motion.studio.locale', 'en');
   await mount();
   await click('Explore');
   const topNav = container.querySelector('.om-home-topnav nav.om-home-topnav-links')!;
-  const nanoLink = topNav.querySelector<HTMLAnchorElement>('a[data-external-product="nano3"]')!;
-  const happyLink = topNav.querySelector<HTMLAnchorElement>('a[data-external-product="happywan"]')!;
-  expect(nanoLink.getAttribute('href')).toBe('https://banana3.live/');
-  expect(happyLink.getAttribute('href')).toBe('https://happywan4.live/');
-
+  expect(topNav.querySelector('a[data-external-product]')).toBeNull();
 });
 
 it.each([

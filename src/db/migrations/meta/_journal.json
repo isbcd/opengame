@@ -211,6 +211,34 @@
       "when": 1798012800000,
       "tag": "0029_workspace_library_shards",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798185600000,
+      "tag": "0030_auth_session_lineage",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1798272000000,
+      "tag": "0031_studio_products",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1798358400000,
+      "tag": "0032_reconcile_workspace_library_shards",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798444800000,
+      "tag": "0033_library_quota_ledger",
+      "breakpoints": true
     }
   ]
 }

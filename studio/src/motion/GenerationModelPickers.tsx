@@ -31,6 +31,7 @@ import videoVfxLiquid from './scene-art/video-vfx-liquid.webp';
 import videoVfxLiquidClip from './scene-art/video-vfx-liquid.mp4?url';
 import videoVfxFpv from './scene-art/video-vfx-fpv.webp';
 import videoVfxFpvClip from './scene-art/video-vfx-fpv.mp4?url';
+import { publicUrl } from '../utils/publicBase';
 
 interface HeroVisualSpec {
   poster: string;
@@ -140,7 +141,8 @@ export function GenerationModelPickers({ models, preferred, modelHeading, disabl
 /**
  * Studio creation: choose the provider, then one of its models. Providers needing setup keep their configuration action.
  */
-export function CreationModelPicker({ signupOffer, models, providers, selected, imageDock, providerHeading, providerNotice, modelHeading, disabled, onChoose, onLockedModelClick, onManageProviders, onConfigureProvider, accountPrompt, account: accountProp, hideProvider = false, suppressCampaign = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
+export function CreationModelPicker({ runnableModels, signupOffer, models, providers, selected, imageDock, providerHeading, providerNotice, modelHeading, disabled, onChoose, onLockedModelClick, onManageProviders, onConfigureProvider, accountPrompt, account: accountProp, hideProvider = false, suppressCampaign = false, appearance = 'standard', layout = 'default', active = true, popupClassName }: {
+  runnableModels?: readonly Model[];
   imageDock?: ImageDockSettings & {
     automatic?: Model;
     autoSelected: boolean;
@@ -201,6 +203,9 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
   };
 
   const modelTierState = (model?: Model): TierBadgeState => {
+    if (model && runnableModels && !runnableModels.includes(model)) {
+      return openDesignImageModelTier(model) === 'pro' ? { kind: 'pro', label: 'Pro / Max', locked: true } : { kind: 'plus', label: 'Plus', locked: true };
+    }
     if (!model || grantBadgeLabel(model, signupOffer)) return { kind: 'none', locked: false };
     if (signupOffer && model.provider === 'opendesign' && model.source !== 'live' && !signupGrantImageModel(signupOffer, model.modelId)) {
       return openDesignImageModelTier(model) === 'pro' ? { kind: 'pro', label: 'Pro / Max', locked: true } : { kind: 'plus', label: 'Plus', locked: true };
@@ -459,7 +464,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
                   if (pricingLinkTargetProps().target) {
                     void openExternalUrl(fallbackUrl);
                   } else {
-                    window.location.assign(fallbackUrl);
+                    window.location.assign(publicUrl(fallbackUrl));
                   }
                 });
                 return;
@@ -536,7 +541,7 @@ export function CreationModelPicker({ signupOffer, models, providers, selected, 
           <div className="om-hero-model-scrim" />
           <div className="om-hero-model-caption">
             <div className="om-hero-model-headline">
-              <span className="om-hero-model-dot" />
+              {runnableModels && selectedTierState.locked ? <RemixIcon name="lock-line" size={13} /> : <span className="om-hero-model-dot" />}
               <span className="om-hero-model-title">{selected ? label(selected) : t('Choose model')}</span>
             </div>
           </div>

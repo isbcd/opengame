@@ -17,6 +17,7 @@ import { buildLoginUrl, useAccountSummary } from './AccountSettings';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
 import { useOptionalWorkspaceChrome } from './WorkspaceChromeContext';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
+import { publicUrl } from '../utils/publicBase';
 
 export function CloudModelSettings({
   onClose,
@@ -182,7 +183,7 @@ export function ModelSettingsSignInGuide({ openAccount }: { openAccount?: () => 
       void startDesktopBrowserLogin({ loginUrl });
       return;
     }
-    window.location.assign(loginUrl);
+    window.location.assign(publicUrl(loginUrl));
   };
   return (
     <div className="om-empty om-asset-empty" data-guest-auth-guide="true">

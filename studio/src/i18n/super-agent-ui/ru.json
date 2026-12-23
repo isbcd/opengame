@@ -1248,6 +1248,7 @@
   "Building 3D scene…": "Построение 3D-сцены…",
   "Downloading 3D model…": "Загрузка 3D-модели…",
   "Downloading asset…": "Загрузка ресурса…",
+  "Generated · waiting to save…": "Сгенерировано · ожидание сохранения…",
   "Saving asset…": "Сохранение ресурса…",
   "Generating 3D model…": "Генерация 3D-модели…",
   "Generating video…": "Генерация видео…",
@@ -1535,5 +1536,16 @@
   "Generate scenario media": "Создать медиа сценария",
   "Submit transcription": "Отправить транскрипцию",
   "Run content batch (may generate paid media)": "Запустить пакет контента (может создать платные медиа)",
-  "Run or enable automation (may generate paid media)": "Запустить или включить автоматизацию (может создать платные медиа)"
+  "Run or enable automation (may generate paid media)": "Запустить или включить автоматизацию (может создать платные медиа)",
+  "Full-kit deliverables": "Полный набор материалов",
+  "Full kit ready": "Полный кит готов",
+  "Full-channel kit": "Омниканальный кит",
+  "{count} deliverables": "{count} материалов",
+  "Kit visual previews": "Визуальные превью набора",
+  "Previewing": "Просмотр",
+  "Download full kit (ZIP)": "Скачать весь кит (ZIP)",
+  "Downloading…": "Скачивание…",
+  "Preview kit": "Открыть набор",
+  "Full kit · {count} items": "Полный кит · {count} файла",
+  "Download ZIP": "Скачать ZIP"
 }

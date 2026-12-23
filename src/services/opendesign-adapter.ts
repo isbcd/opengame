@@ -9,31 +9,33 @@ import {
   streamMedia,
   type Fetcher,
 } from '../../gateway/network.ts';
-import {
-  OPEN_DESIGN_MEDIA_MODELS_PATH,
-} from '../../gateway/opendesign.ts';
-import { parseSignupGrant } from '../../shared/signup-grant.ts';
+import { OPEN_DESIGN_MEDIA_MODELS_PATH } from '../../gateway/opendesign.ts';
+import { parseErrorBody, signupRestrictionError } from './amr-error.ts';
+import { signupRestrictionMessage } from './signup-restriction.ts';
+import { signupGrantImageModel, parseSignupGrant, parseSignupGrantOffer, parseSignupGrantUsage, type SignupGrantOffer } from '../../shared/signup-grant.ts';
 import { currentProductId, type ProductId } from '../../shared/product-identity.ts';
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
-import {
-  parseSignupGrantOffer,
-  parseSignupGrantUsage,
-  type SignupGrantOffer,
-} from '../../shared/signup-grant.ts';
-import {
-  generationOptions,
-  resolveGenerationParameters,
-  validateGenerationOptions,
-} from '../../shared/generation-options.ts';
+import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../../shared/generation-options.ts';
+import { normalizeImageParameters } from './image-profile-compat.ts';
 import { buildAudioSubmitRequest } from './opendesign-audio-routing.ts';
 import { featureDeferredP2 } from '../contracts/errors.ts';
 import {
-  GatewayError,
+  buildObserveMediaTaskUrl,
+  OBSERVE_MEDIA_TIMEOUT_MS,
+  parseGatewayRetryAfterMs,
+  parseObservedMediaTaskBody,
+  readBodyRetryAfterMs,
+} from './opendesign-media-observer.ts';
+export { parseGatewayRetryAfterMs };
+import {
+  GatewayError, MissingSignupOptionsError,
   classifyGatewayError,
   type GatewayBillingSummary,
   type GatewayCallContext,
+  type GatewayMediaTaskEndpoint,
+  type GatewayObservedMediaTask,
   type GatewaySubmitInput,
   type GatewayTaskOutput,
   type GatewayTaskPollResult,
@@ -132,57 +134,6 @@ function normalizeCapabilities(row: Record<string, unknown>): Partial<Model> {
   };
 }
 
-function parseErrorBody(rawText: string): Record<string, unknown> {
-  try {
-    const parsed: unknown = JSON.parse(rawText);
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
-  } catch {
-    return {};
-  }
-}
-
-const MAX_RETRY_AFTER_PARSE_MS = 24 * 60 * 60_000;
-const RESET_INSTANT_RE = /\b(?:resets?(?:\s+at)?|try again after)\s+(\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:?\d{2}))/i;
-
-export function parseGatewayRetryAfterMs(headerValue: string | null | undefined, nowMs = Date.now()): number | undefined {
-  if (!headerValue) return undefined;
-  const trimmed = headerValue.trim();
-  if (!trimmed) return undefined;
-  if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
-    const sec = Number(trimmed);
-    if (!Number.isFinite(sec) || sec <= 0) return undefined;
-    return Math.min(MAX_RETRY_AFTER_PARSE_MS, Math.max(1, Math.round(sec * 1000)));
-  }
-  const dateMs = Date.parse(trimmed);
-  if (!Number.isFinite(dateMs)) return undefined;
-  const deltaMs = Math.round(dateMs - nowMs);
-  return deltaMs > 0 ? Math.min(MAX_RETRY_AFTER_PARSE_MS, deltaMs) : undefined;
-}
-
-function readBodyRetryAfterMs(body: Record<string, unknown>, error?: Record<string, unknown>, nowMs = Date.now()): number | undefined {
-  const rawMs = error?.retry_after_ms ?? error?.retryAfterMs ?? body.retry_after_ms ?? body.retryAfterMs;
-  if (typeof rawMs === 'number' && Number.isFinite(rawMs) && rawMs > 0) {
-    return Math.min(MAX_RETRY_AFTER_PARSE_MS, Math.round(rawMs));
-  }
-  const rawSec = error?.retry_after ?? body.retry_after;
-  if (typeof rawSec === 'number' && Number.isFinite(rawSec) && rawSec > 0) {
-    return Math.min(MAX_RETRY_AFTER_PARSE_MS, Math.round(rawSec * 1000));
-  }
-  const message = [error?.message, body.message, typeof body.error === 'string' ? body.error : undefined].find(
-    (item): item is string => typeof item === 'string' && item.trim().length > 0,
-  );
-  if (message) {
-    const match = RESET_INSTANT_RE.exec(message);
-    if (match?.[1]) {
-      const resetMs = Date.parse(match[1]);
-      if (Number.isFinite(resetMs) && resetMs > nowMs) {
-        return Math.min(MAX_RETRY_AFTER_PARSE_MS, Math.round(resetMs - nowMs));
-      }
-    }
-  }
-  return undefined;
-}
-
 function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: number) {
   const error = body.error && typeof body.error === 'object' && !Array.isArray(body.error)
     ? body.error as Record<string, unknown>
@@ -201,6 +152,8 @@ function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: nu
 }
 
 function httpGatewayError(status: number, body: Record<string, unknown> = {}, headerRetryAfterMs?: number): GatewayError {
+  const restriction = signupRestrictionError(status, body);
+  if (restriction) return restriction;
   const details = readErrorDetails(body, headerRetryAfterMs);
   const error = classifyGatewayError({
     ...details,
@@ -314,11 +267,11 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     return buildAmrUpstreamHeaders({ internalToken, workspaceHeaderName, userHeaderName, clientSource }, ctx, extra);
   }
 
-  private async requestJson(
+  private async requestJsonWithHeaders(
     url: string,
     init: RequestInit,
     timeoutMs = this.requestTimeoutMs,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<{ body: Record<string, unknown>; headers: Headers }> {
     const callerSignal = init.signal;
     const timeoutSignal = AbortSignal.timeout(timeoutMs);
     const signal = callerSignal
@@ -352,18 +305,22 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       throw httpGatewayError(response.status, parseErrorBody(rawText), parseGatewayRetryAfterMs(retryAfterHeader));
     }
 
-    if (!rawText.trim()) return {};
+    if (!rawText.trim()) return { body: {}, headers: response.headers };
     try {
       const parsed = JSON.parse(rawText) as unknown;
       if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('Expected JSON object');
       }
-      return parsed as Record<string, unknown>;
+      return { body: parsed as Record<string, unknown>, headers: response.headers };
     } catch {
       throw new GatewayError('provider_error', 'OpenDesign gateway returned invalid JSON', {
         status: response.status,
       });
     }
+  }
+
+  private async requestJson(url: string, init: RequestInit, timeoutMs = this.requestTimeoutMs): Promise<Record<string, unknown>> {
+    return (await this.requestJsonWithHeaders(url, init, timeoutMs)).body;
   }
 
   async listMediaModels(
@@ -735,7 +692,11 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     const hasInputs = input.inputs.length > 0;
     let resolved: Record<string, unknown>;
     try {
-      resolved = resolveGenerationParameters(modelForValidation, input.parameters, hasInputs);
+      resolved = resolveGenerationParameters(
+        modelForValidation,
+        normalizeImageParameters(modelForValidation, input.parameters, hasInputs),
+        input.inputs,
+      );
       validateGenerationOptions(modelForValidation, resolved, hasInputs);
     } catch (error) {
       if (error instanceof GatewayError) throw error;
@@ -773,7 +734,7 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       endpoint = '/videos/tasks';
       const videoImages = input.inputs.map((entry) => ({
         asset_id: entry.remoteAssetId,
-        role: entry.role ?? 'first_frame',
+        role: entry.role ?? (input.inputs.length === 1 ? 'first_frame' : 'reference'),
       }));
       payload = {
         ...resolved,
@@ -796,7 +757,11 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       }),
       body: JSON.stringify(payload),
       signal: ctx.signal,
-    }).catch((error: unknown) => {
+    }).catch(async (error: unknown) => {
+      if (error instanceof MissingSignupOptionsError) {
+        const offer = await this.getSignupGrantOffer(ctx.signal);
+        error.message = signupRestrictionMessage(signupGrantImageModel(offer, input.modelId)?.parameters);
+      }
       if (ctx.signal?.aborted || !isTimeoutErrorLike(error)) throw error;
       throw new GatewayError('upstream_timeout', undefined, { outcomeUnknown: true });
     });
@@ -926,6 +891,22 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
 
     throw new GatewayError('provider_error', `Unknown OpenDesign task status: ${status || '<empty>'}`);
+  }
+
+  async observeMediaTask(
+    ctx: GatewayCallContext,
+    input: { endpoint: GatewayMediaTaskEndpoint; remoteTaskId: string },
+  ): Promise<GatewayObservedMediaTask> {
+    const taskUrl = buildObserveMediaTaskUrl(this.apiUrl, input);
+    const timeoutMs = Math.min(this.requestTimeoutMs, OBSERVE_MEDIA_TIMEOUT_MS);
+    const { body, headers } = await this.requestJsonWithHeaders(
+      taskUrl,
+      { method: 'GET', headers: this.buildHeaders(ctx), signal: ctx.signal },
+      timeoutMs,
+    );
+    const retryAfterHeader = typeof headers?.get === 'function' ? headers.get('retry-after') : null;
+    const retryAfterMs = parseGatewayRetryAfterMs(retryAfterHeader) ?? readBodyRetryAfterMs(body);
+    return parseObservedMediaTaskBody(input.remoteTaskId, body, retryAfterMs);
   }
 
   /**

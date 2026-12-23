@@ -4,7 +4,7 @@ import { appendTextRevisions, commitTextEdits, type PendingTextRevision, type Te
 import { createHash, randomUUID } from 'node:crypto';
 import { isUtf8 } from 'node:buffer';
 import { and, asc, eq, gt, inArray, isNull, sql } from 'drizzle-orm';
-import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
+import { stampHfIdsInPlace } from '../../packages/edit-core/hf-ids.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { ProjectEvent } from '../contracts/events.ts';
