@@ -1,4 +1,11 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
+import type { AuthContext } from '../../src/contracts/auth.ts';
+import { parseConfig } from '../../src/infra/config.ts';
+import { createLogger } from '../../src/infra/logger.ts';
+import { AssetLibraryService } from '../../src/services/asset-library-service.ts';
+import { handleUploadCommitJob } from '../../src/workers/media-ingest.ts';
+import { FakeLibraryFileStore } from './fake-library-store.ts';
+import { InMemoryStorage } from './worker-media-fixtures.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
@@ -34,7 +41,7 @@ async function setup() {
   const workspaceId = randomUUID();
   await handle.pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES($1,$2,$2)', [userId, userId]);
   await handle.pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES($1,$2,$2,$3)', [workspaceId, workspaceId, userId]);
-  return { handle, workspaceId };
+  return { handle, workspaceId, userId };
 }
 
 test('with PostgreSQL, triggers keep the ledger in sync with the asset lifecycle', { skip: !connectionString }, async () => {
@@ -375,4 +382,122 @@ test('with PostgreSQL, reconcile reads one snapshot while triggers write concurr
     await handle.pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
     await handle.pool.end();
   }
+});
+
+async function directUploads(t: TestContext, enabled = true) {
+  const { handle, workspaceId, userId } = await setup();
+  const { pool, db } = handle;
+  t.after(async () => {
+    try {
+      await pool.query('DELETE FROM workspaces WHERE id=$1', [workspaceId]);
+      await pool.query('DELETE FROM users WHERE id=$1', [userId]);
+    } finally {
+      await handle.close();
+    }
+  });
+  const auth: AuthContext = {
+    workspaceId, userId, role: 'owner', scopes: ['assets:write'], authMode: 'dev', authMethod: 'dev_bypass',
+  };
+  const config = parseConfig({
+    APP_PRODUCT: 'opengame', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock',
+    DATABASE_URL: connectionString, REDIS_URL: 'redis://localhost',
+    LIBRARY_QUOTA_HARD_BLOCK_ENABLED: String(enabled),
+    LIBRARY_QUOTA_TIERS_GIB_JSON: JSON.stringify({ free: 100 / 2 ** 30, plus: 200 / 2 ** 30 }),
+  } as NodeJS.ProcessEnv);
+  const billing = { plan: 'free', calls: 0 };
+  const gateway = { getBillingSummary: async () => {
+    billing.calls++;
+    return { plan: billing.plan };
+  } };
+  const libraryQuota = createLibraryQuotaGuard({ db, config, gateway });
+  const library = new FakeLibraryFileStore();
+  const storage = new InMemoryStorage();
+  const service = new AssetLibraryService({
+    db, library, storage, libraryQuota, queues: { enqueueMediaIngest: async () => ({} as never) },
+  });
+  const prepare = async (byte: number) => {
+    const { uploadId, s3StagingKey } = await service.createUploadTicket(auth, {
+      filename: 'a.jpg', mimeType: 'image/jpeg', sizeBytes: 100,
+    });
+    await storage.putObject(s3StagingKey, Buffer.alloc(100, byte), 'image/jpeg');
+    const { jobId } = await service.confirmUploadTicket(auth, uploadId);
+    assert.ok(jobId);
+    const run = () => handleUploadCommitJob({
+      db, storage, library, libraryQuota, libraryQuotaHardBlockEnabled: enabled,
+      workerId: 'upload-worker', logger: createLogger(), eventBus: { publish: async () => 1 },
+      probeMedia: async () => ({ modality: 'image', mimeType: 'image/jpeg', extension: 'jpg', sizeBytes: 100 }),
+      generateThumbnailBuffer: async () => null,
+    }, { workspaceId, uploadId, jobId, purpose: 'library_asset', name: 'a.jpg' });
+    return { run, uploadId, key: 'upload:' + uploadId };
+  };
+  const usage = () => getLibraryUsage(db, workspaceId, 'free', libraryQuota.settings);
+  return { prepare, usage, pool, library, billing };
+}
+
+for (const state of ['expired', 'released', 'missing']) {
+  test(`direct upload checks the ledger after a competing commit (hold=${state})`, { skip: !connectionString }, async t => {
+    const { prepare, usage, pool, library, billing } = await directUploads(t);
+    billing.plan = 'plus';
+    const a = await prepare(1);
+    if (state === 'missing') {
+      await pool.query('DELETE FROM library_quota_reservations WHERE request_id=$1', [a.key]);
+    } else {
+      await pool.query('UPDATE library_quota_reservations SET state=$1 WHERE request_id=$2', [state, a.key]);
+    }
+    billing.plan = 'free';
+    const b = await prepare(2);
+    await b.run();
+    if (state !== 'missing') billing.plan = 'unknown';
+    await assert.rejects(a.run(), { code: 'LIBRARY_QUOTA_EXCEEDED' });
+    assert.equal((await usage()).usedBytes, 100);
+    assert.equal(library.files.size, 1);
+    assert.deepEqual([...library.files.values()][0].body, Buffer.alloc(100, 2));
+  });
+}
+
+for (const enabled of [true, false]) {
+  test(`direct upload rechecks after both deadlines pass during storage (enabled=${enabled})`, { skip: !connectionString }, async t => {
+    const { prepare, usage, pool, library, billing } = await directUploads(t, enabled);
+    const a = await prepare(1);
+    const put = library.putFile.bind(library);
+    library.putFile = async input => {
+      const receipt = await put(input);
+      library.putFile = put;
+      await pool.query('UPDATE upload_tickets SET expires_at=now() WHERE id=$1', [a.uploadId]);
+      await pool.query('UPDATE library_quota_reservations SET expires_at=now() WHERE request_id=$1', [a.key]);
+      await (await prepare(2)).run();
+      assert.equal(library.files.size, 2);
+      return receipt;
+    };
+    if (enabled) await assert.rejects(a.run(), { code: 'LIBRARY_QUOTA_EXCEEDED' });
+    else {
+      await a.run();
+      assert.equal(billing.calls, 0);
+    }
+    assert.equal((await usage()).usedBytes, enabled ? 100 : 200);
+    assert.equal(library.files.size, enabled ? 1 : 2);
+  });
+}
+
+test('direct upload keeps fail-open behavior without a known limit or reservation', { skip: !connectionString }, async t => {
+  const { prepare, usage, billing } = await directUploads(t);
+  billing.plan = 'unknown';
+  await (await prepare(1)).run();
+  assert.equal(billing.calls, 2);
+  assert.equal((await usage()).usedBytes, 100);
+});
+
+test('two expired direct uploads can commit only one copy at the workspace limit', { skip: !connectionString }, async t => {
+  const { prepare, usage, pool, library } = await directUploads(t);
+  const expire = (key: string) => pool.query('UPDATE library_quota_reservations SET expires_at=now() WHERE request_id=$1', [key]);
+  const a = await prepare(1);
+  await expire(a.key);
+  const b = await prepare(1);
+  await expire(b.key);
+  const outcomes = await Promise.allSettled([a.run(), b.run()]);
+  const failures = outcomes.filter(result => result.status === 'rejected');
+  assert.equal(failures.length, 1);
+  assert.equal(failures[0].reason.code, 'LIBRARY_QUOTA_EXCEEDED');
+  assert.equal((await usage()).usedBytes, 100);
+  assert.equal(library.files.size, 1);
 });
