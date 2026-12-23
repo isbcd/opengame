@@ -372,14 +372,15 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
       (!NON_PROD_CLOUD_TRACKING_ENVS.has(normalizedTrackingEnv) && !isExplicitNonProdNodeEnv)
     );
   const gameTestVerifier = gameTestConfig(env, config, isProductionCloud);
+  // Split-prefix mode can discard a multi-origin setting during validation.
+  if (config.STUDIO_CSP_ENFORCE_ORIGIN && config.APP_MERGED_SITE_ORIGIN && !config.APP_MERGED_SITE_PASSTHROUGH) {
+    throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE_ORIGIN requires passthrough for merged sites.');
+  }
   config.APP_MERGED_SITE_ORIGIN = validateMergedSiteConfig(config, isProductionCloud);
   if (config.STUDIO_CSP_ENFORCE_ORIGIN) {
     const origin = config.STUDIO_CSP_ENFORCE_ORIGIN;
     if (config.STUDIO_CSP_ENFORCE) {
       throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE_ORIGIN cannot be combined with STUDIO_CSP_ENFORCE=true.');
-    }
-    if (config.APP_MERGED_SITE_ORIGIN && !config.APP_MERGED_SITE_PASSTHROUGH) {
-      throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE_ORIGIN requires passthrough for merged sites.');
     }
     if (normalizeStrictHttpsCspOrigin(origin) !== origin ||
         (origin !== normalizeStrictHttpsCspOrigin(config.APP_PUBLIC_ORIGIN) &&

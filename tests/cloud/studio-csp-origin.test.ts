@@ -67,6 +67,10 @@ describe('Studio document policy per public origin', () => {
     ]) {
       assert.throws(() => parse({ STUDIO_CSP_ENFORCE_ORIGIN: origin }), /STUDIO_CSP_ENFORCE_ORIGIN/, origin);
     }
+    assert.throws(() => parse({
+      APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN + ',https://second.example.test',
+      APP_MERGED_SITE_PASSTHROUGH: 'false', STUDIO_CSP_ENFORCE_ORIGIN: PUBLIC_ORIGIN,
+    }), /STUDIO_CSP_ENFORCE_ORIGIN requires passthrough/);
     const scoped = { STUDIO_CSP_ENFORCE_ORIGIN: MERGED_ORIGIN };
     for (const invalid of [
       { APP_MERGED_SITE_PASSTHROUGH: 'false' }, { APP_MERGED_SITE_ORIGIN: undefined },
