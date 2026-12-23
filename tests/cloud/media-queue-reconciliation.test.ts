@@ -5,7 +5,8 @@ import { test } from 'node:test';
 import { Worker } from 'bullmq';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { MediaGenerateJobName } from '../../src/contracts/jobs.ts';
-import { createDbHandle } from '../../src/db/client.ts';
+import { renewDeliveryClaim } from '../../src/db/queued-delivery.ts';
+import { createDbHandle, type Database } from '../../src/db/client.ts';
 import { runMigrations } from '../../src/db/migrate.ts';
 import { createCloudMediaJobsPort } from '../../src/entrypoints/api.ts';
 import { QueueService, validateMediaGeneratePayload } from '../../src/infra/queues.ts';
@@ -19,6 +20,24 @@ import { testExportAndIngestRecovery } from './export-ingest-recovery-cases.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
 import { SILENT_LOGGER as logger } from './media-queue-test-helpers.ts';
 import { InMemoryStorage } from './worker-media-fixtures.ts';
+
+test('a slow heartbeat never queues a second renewal for the same claim', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const slow = Promise.withResolvers<void>();
+  let calls = 0;
+  const db = { update: () => ({ set: () => ({ where: () => { calls++; return slow.promise; } }) }) };
+  const timer = renewDeliveryClaim(db as unknown as Database, logger, randomUUID(), randomUUID());
+  try {
+    t.mock.timers.tick(180_000);
+    assert.equal(calls, 1);
+    slow.resolve();
+    await slow.promise;
+    t.mock.timers.tick(60_000);
+    assert.equal(calls, 2);
+  } finally {
+    clearInterval(timer);
+  }
+});
 
 test('all media workers register a single recurring recovery schedule', async () => {
   const schedules = new Map<string, { every: number; name: string; attempts: number }>();

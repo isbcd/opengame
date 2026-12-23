@@ -28,9 +28,21 @@ export function queuedDeliveryWhere(name: RecoverableDelivery, job: { jobId: str
 // Renew only the current claim. A crashed worker stops renewing, while long downloads and renders
 // stay fresh even when their progress is unchanged or the Redis primary has changed.
 export function renewDeliveryClaim(db: Database, logger: Logger, jobId: string, claimToken: string) {
-  return setInterval(() => {
-    void db.update(jobs).set(asUpdate(jobs, { updatedAt: sql`now()` }))
-      .where(and(eq(jobs.id, jobId), eq(jobs.claimToken, claimToken), eq(jobs.state, 'running'), isNull(jobs.deletedAt)))
-      .catch(() => logger.warn('Delivery heartbeat failed', { jobId }));
+  let pending = false;
+  let failures = 0;
+  let lastSuccess = Date.now();
+  return setInterval(async () => {
+    if (pending) return;
+    pending = true;
+    try {
+      await db.update(jobs).set(asUpdate(jobs, { updatedAt: sql`now()` }))
+        .where(and(eq(jobs.id, jobId), eq(jobs.claimToken, claimToken), eq(jobs.state, 'running'), isNull(jobs.deletedAt)));
+      lastSuccess = Date.now();
+      failures = 0;
+    } catch {
+      logger.warn('Delivery heartbeat failed', { jobId, failures: ++failures, lastSuccess });
+    } finally {
+      pending = false;
+    }
   }, 60_000).unref();
 }
