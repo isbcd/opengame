@@ -112,12 +112,13 @@ function ownedGamePane(status: GameCard['status'] = 'ready', deliveredShelfRevis
   return { ...pane, game, artifact, render, signedRevisions, frame, refresh };
 }
 
-it('loads pinned leaderboard details once for Game info and Remix', async () => {
+it.each([false, true])('loads pinned details once for Game info and Remix (CMS metadata: %s)', async (withMetadata) => {
   setCloudAuthHint('guest');
   onTestFinished(() => setCloudAuthHint(null));
   const pane = ownedGamePane('ready');
   const publication = 'fixture-publication';
   pane.game.source = 'template';
+  if (withMetadata) Object.assign(pane.game, { description: 'Gallery summary', controls: 'Tap' });
   pane.game.templatePublicationId = publication;
   pane.artifact.url = pane.game.playUrl + '?templatePublicationId=' + publication;
   const lookup = vi.spyOn(gameApi, 'lookup').mockResolvedValue({

@@ -1349,6 +1349,7 @@ function matchCurrentFeedGame(artifact: SuperAgentArtifact, game?: GameCard | nu
 }
 
 type GameArtifactMeta = {
+  hasPlayDetails?: boolean;
   game?: GameCard;
   trailerUrl: string | null;
   source: GameCard['source'] | null;
@@ -1413,6 +1414,7 @@ function GameProjectArtifactView({
   onCloseAnnotate,
   onNotify,
   gameMeta,
+  hasPlayDetails,
   previewBuild,
   onGameMeta,
   onBuildUpdateState,
@@ -1457,6 +1459,7 @@ function GameProjectArtifactView({
   onCloseAnnotate: () => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
   gameMeta: GameCard | null;
+  hasPlayDetails?: boolean;
   previewBuild: ReturnType<typeof getGamePreviewBuildState>;
   onGameMeta?: (meta: GameArtifactMeta) => void;
   onBuildUpdateState?: (state: { hasPendingUpdate: boolean; isOptimizing: boolean }) => void;
@@ -1559,6 +1562,7 @@ function GameProjectArtifactView({
       });
       return;
     }
+    if (trialPublication && hasPlayDetails && instantMeta?.templatePublicationId === trialPublication) return;
     if (instantMeta) {
       const trailerUrl = instantMeta.trailer?.status === 'ready' && instantMeta.trailer.videoUrl
         ? gameResourceUrl(instantMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
@@ -1576,8 +1580,6 @@ function GameProjectArtifactView({
         coverUrl: resolvePublishCoverUrl(instantMeta),
       });
       if (deliveryCard) return;
-      if (trialPublication && instantMeta.source === 'template' && instantMeta.templatePublicationId === trialPublication
-        && (instantMeta.description || instantMeta.controls || instantMeta.remix)) return;
     }
     let cancelled = false;
     let revoked: string | null = null;
@@ -1588,6 +1590,7 @@ function GameProjectArtifactView({
           ? gameResourceUrl(found.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
           : null;
         onGameMeta?.({
+          hasPlayDetails: Boolean(found),
           game: found ?? instantMeta ?? undefined,
           trailerUrl,
           source: found?.source ?? (bundledMatch ? 'template' : 'mine'),
@@ -5735,6 +5738,7 @@ export function ArtifactBrowserPane({
             onCloseAnnotate={() => setAnnotateActive(false)}
             onNotify={onNotify}
             gameMeta={gameSnapshot}
+            hasPlayDetails={gameMeta?.hasPlayDetails}
             previewBuild={previewBuild}
             onGameMeta={meta => setGameMetaEntry(previous => ({
               artifactId: activeArtifact.id,
