@@ -1280,8 +1280,9 @@ test('pilot turn: attachments are handed over to the game\'s project before the 
   assert.equal(failing.pilot.sends.length, 0);
   assert.equal(failing.record.remote?.activeInput, undefined);
 
-  // OPEND-8585 (Category B1): copying new attachments into a warm writable game remounts the game slot;
-  // fresh sessions and idempotent no-op handovers skip remount.
+  // OPEND-8585 (Category B1): copying new attachments into a mounted writable game remounts the game slot
+  // on both warm and fresh/restarted sessions (ensureSession mounts the game before handOver copies files),
+  // while idempotent no-op handovers skip remount.
   const warmCopied = setup({ session: { fresh: false, game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
   warmCopied.deps.attachments = {
     hasFiles: true,
@@ -1298,7 +1299,7 @@ test('pilot turn: attachments are handed over to the game\'s project before the 
     handOver: async () => ({ text: '', attachments: [image], copiedToShelf: true }),
   };
   assert.equal((await runPilotTurn(freshCopied.turn, turnInput, freshCopied.deps)).state, 'idle');
-  assert.ok(!freshCopied.calls.some(call => call.startsWith('remount-project:')));
+  assert.ok(freshCopied.calls.includes('remount-project:s-1:g-1:game-project-1:rw'));
 
   const warmNoop = setup({ session: { fresh: false, game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
   warmNoop.deps.attachments = {
@@ -1308,6 +1309,15 @@ test('pilot turn: attachments are handed over to the game\'s project before the 
   };
   assert.equal((await runPilotTurn(warmNoop.turn, turnInput, warmNoop.deps)).state, 'idle');
   assert.ok(!warmNoop.calls.some(call => call.startsWith('remount-project:')));
+
+  const freshNoop = setup({ session: { fresh: true, game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
+  freshNoop.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => { throw new Error('not used for writable game'); },
+    handOver: async () => ({ text: '', attachments: [image], copiedToShelf: false }),
+  };
+  assert.equal((await runPilotTurn(freshNoop.turn, turnInput, freshNoop.deps)).state, 'idle');
+  assert.ok(!freshNoop.calls.some(call => call.startsWith('remount-project:')));
 });
 
 test('pilot turn: without a game, the files go to the conversation\'s attachments project, mounted read-only after they are copied (OPEND-6562)', async () => {

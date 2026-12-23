@@ -1434,7 +1434,7 @@ export async function runPilotTurn(
       const writable = bound && (current.projects.find(item => item.studio === 'game' && item.projectId === bound.gameId)?.access ?? 'rw') === 'rw';
       if (bound?.shelfProjectId && writable) {
         const handed = await attachments.handOver({ shelfProjectId: bound.shelfProjectId, mountDir: projectMountPath(bound.gameId, 'rw') });
-        if (!current.fresh && handed.copiedToShelf) {
+        if (handed.copiedToShelf) {
           await sessions.remountProject?.(turn, current, {
             projectId: bound.gameId,
             shelfProjectId: bound.shelfProjectId,

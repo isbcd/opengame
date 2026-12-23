@@ -143,7 +143,7 @@ export interface PilotSessions {
   mountAttachments(turn: PilotTurn, session: PilotSession, shelfProjectId: string): Promise<void>;
   /**
    * Refreshes an already-mounted project slot with `remount: true` (never `force: true`) after a direct Shelf
-   * write such as copying turn attachments into a warm writable game project (OPEND-8585). Best-effort on
+   * write such as copying turn attachments into a mounted writable game project (OPEND-8585). Best-effort on
    * dirty-slot conflicts so uncommitted local sandbox edits are never overwritten.
    */
   remountProject?(
