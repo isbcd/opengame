@@ -234,7 +234,7 @@ it('puts the saved prompt back once and forgets it', async () => {
 it('keeps a live standalone prompt when embedded login completes in place', async () => {
   render('Live prompt', undefined, { key: 1 });
   await flush();
-  writeStorage('session', DRAFT_KEY, JSON.stringify({ text: 'Redirect backup' }));
+  saveGuestSendDraft({ text: 'Redirect backup' });
   cloudState.guest = false;
   const { onSend } = render(undefined, undefined, { key: 1 });
   await flush();
@@ -249,7 +249,7 @@ it('keeps a newer prompt when the shell recovers a redirect draft after mount', 
   try {
     render('New prompt while reconnecting', undefined, { key: 1 });
     await flush();
-    writeStorage('session', DRAFT_KEY, JSON.stringify({ text: 'Older redirect prompt' }));
+    saveGuestSendDraft({ text: 'Older redirect prompt' });
     ready.mockReturnValue(true);
     const { onSend } = render(undefined, undefined, { key: 1 });
     await flush();

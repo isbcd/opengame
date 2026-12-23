@@ -8,7 +8,8 @@ import { designRoutes } from '../../../shared/design-project';
 import { SUPER_AGENT_API } from '../../../shared/super-agent-shell';
 import type { SuperAgentResourceCatalog } from '../../../shared/super-agent';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
-import { startAccountLogin, startSignupGrantLogin } from '../motion/accountLogin';
+import { SidebarLoginBonusCard } from '../motion/SidebarLoginBonusCard';
+import { startAccountLogin } from '../motion/accountLogin';
 import { EntitlementModalHost, preloadEntitlementPromoModal } from '../motion/EntitlementModalHost';
 import { openEntitlementModal, subscribeEntitlementModal } from '../motion/entitlementModalBus';
 import { SuperAgentWorkspace } from './SuperAgentWorkspace';
@@ -373,9 +374,15 @@ it.each(['', '/studio'].flatMap(prefix =>
     description: '', entry: 'index.html', previewUrl: 'about:blank',
   }));
   let userId = '';
-  globalThis.fetch = vi.fn(async input => {
+  const submissions: string[] = [];
+  globalThis.fetch = vi.fn(async (input, init) => {
     const url = new URL(String(input), location.origin);
     resourceRequests.push(url.pathname);
+    if (init?.method === 'POST' && url.pathname.includes(SUPER_AGENT_API + '/chats')) submissions.push(url.pathname);
+    if (url.pathname.endsWith('/account/signup-grant-usage')) return Response.json({
+      enabled: true, defaultImageModelId: 'image',
+      models: [{ publicModelId: 'image', modelId: 'seedream-5.5', requestKind: 'image_generations' }],
+    });
     if (url.pathname.endsWith('/account/summary')) return Response.json({
       authenticated: Boolean(userId), user: userId ? { id: userId } : null, activeWorkspace: { id: 'workspace' },
     });
@@ -392,6 +399,7 @@ it.each(['', '/studio'].flatMap(prefix =>
     await act(async () => root.render(
       <I18nProvider initialLocale="en">
         {entry === 'modal' && <EntitlementModalHost />}
+        {entry === 'sidebar' && !userId && <SidebarLoginBonusCard guest oneTapSettled page="explore" />}
         <SuperAgentWorkspace active chatId={null} requestedMode={mode} requestedDesignModule={mode === 'design' ? 'prototype' : null}
           onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
           onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
@@ -430,7 +438,7 @@ it.each(['', '/studio'].flatMap(prefix =>
         expect(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
         await act(async () => document.querySelector<HTMLButtonElement>('.om-epm-cta')!.click());
       } else if (entry === 'sidebar') {
-        await startSignupGrantLogin('explore_grant_float_card', 'explore');
+        await act(async () => container.querySelector<HTMLButtonElement>('[data-testid="sidebar-login-bonus-card"] button')!.click());
       } else {
         await startAccountLogin({ hookId: 'header_signin', entryId: 'header' });
       }
@@ -439,14 +447,25 @@ it.each(['', '/studio'].flatMap(prefix =>
       expect(url.pathname).toBe((prefix ? '/studio/_api/game' : '') + '/auth/login');
       expect(url.searchParams.get('returnTo')).toBe('/design');
     }
-    expect(JSON.parse(readStorage('session', 'om:sa-guest-send-draft')!)).toMatchObject({ text: before, returnTo: '/design' });
+    expect(JSON.parse(readStorage('session', 'om:sa-guest-send-draft')!)).toMatchObject({
+      text: before, returnTo: '/design', modeOptions: { designScenario: 'prototype' },
+      attachments: [{ kind: 'design-template', id: 'soft' }],
+    });
     await act(async () => root.render(null));
     if (interrupted) history.replaceState(null, '', prefix + '/motion');
     setCloudAuthHint('authenticated');
     userId = 'first';
     setPrivateSwrIdentity({ userId, workspaceId: 'workspace' });
-    if (interrupted) {
-      await render('motion');
+    if (!interrupted) {
+      await render();
+      expect(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
+      expect(resourceRequests).toContain(api + SUPER_AGENT_API + '/resources');
+      expect(chip()).toBe('Soft');
+      expect(editor().textContent).toBe(before);
+      expect(submissions).toEqual([]);
+    }
+    if (interrupted || entry === 'sidebar') {
+      if (interrupted) await render('motion');
       expect.soft(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
       await act(async () => root.render(null));
       dispatchCloudSignOutAccountChanged();
@@ -462,13 +481,8 @@ it.each(['', '/studio'].flatMap(prefix =>
       expect.soft(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
       expect.soft(editor().textContent).toBe('');
       expect(chip()).toBeUndefined();
-      return;
+      expect(submissions).toEqual([]);
     }
-    await render();
-    expect(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
-    expect(resourceRequests).toContain(api + SUPER_AGENT_API + '/resources');
-    expect(chip()).toBe('Soft');
-    expect(editor().textContent).toBe(before);
   } finally {
     assign.mockRestore();
     unsubscribe();
