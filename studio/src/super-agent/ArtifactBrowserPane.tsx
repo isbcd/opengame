@@ -18,6 +18,7 @@ import { brandCatalogFile, type BrandCatalogEntry } from '../../../shared/brand-
 import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { BrandKit } from '../../../shared/brand-kit';
 import type { GameCard } from '../../../shared/game-contract';
+import { hasPlayDetails, lookupGameForPlay } from './gamePlayDetails';
 import type {
   BrowserColorScheme,
   BrowserConsoleEntry,
@@ -1348,12 +1349,7 @@ function matchCurrentFeedGame(artifact: SuperAgentArtifact, game?: GameCard | nu
   return !publication || game.templatePublicationId === publication ? game : null;
 }
 
-const gameTrailerUrl = (game?: GameCard | null) => game?.trailer?.status === 'ready' && game.trailer.videoUrl
-  ? gameResourceUrl(game.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
-  : null;
-
 type GameArtifactMeta = {
-  hasPlayDetails?: boolean;
   game?: GameCard;
   trailerUrl: string | null;
   source: GameCard['source'] | null;
@@ -1418,7 +1414,6 @@ function GameProjectArtifactView({
   onCloseAnnotate,
   onNotify,
   gameMeta,
-  hasPlayDetails,
   previewBuild,
   onGameMeta,
   onBuildUpdateState,
@@ -1463,7 +1458,6 @@ function GameProjectArtifactView({
   onCloseAnnotate: () => void;
   onNotify?: (message: string, tone?: 'info' | 'error') => void;
   gameMeta: GameCard | null;
-  hasPlayDetails?: boolean;
   previewBuild: ReturnType<typeof getGamePreviewBuildState>;
   onGameMeta?: (meta: GameArtifactMeta) => void;
   onBuildUpdateState?: (state: { hasPendingUpdate: boolean; isOptimizing: boolean }) => void;
@@ -1566,11 +1560,13 @@ function GameProjectArtifactView({
       });
       return;
     }
-    if (trialPublication && hasPlayDetails && instantMeta?.templatePublicationId === trialPublication) return;
     if (instantMeta) {
+      const trailerUrl = instantMeta.trailer?.status === 'ready' && instantMeta.trailer.videoUrl
+        ? gameResourceUrl(instantMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
+        : null;
       onGameMeta?.({
         game: instantMeta,
-        trailerUrl: gameTrailerUrl(instantMeta),
+        trailerUrl,
         source: instantMeta.source ?? (bundledMatch ? 'template' : 'mine'),
         multiplayer: instantMeta.multiplayer === true,
         orientation: instantMeta.orientation,
@@ -1581,16 +1577,19 @@ function GameProjectArtifactView({
         coverUrl: resolvePublishCoverUrl(instantMeta),
       });
       if (deliveryCard) return;
+      if (trialPublication && instantMeta.templatePublicationId === trialPublication && hasPlayDetails(instantMeta)) return;
     }
     let cancelled = false;
     let revoked: string | null = null;
-    void gameApi.lookup(projectId, trialPublication, true)
+    void lookupGameForPlay(projectId, trialPublication)
       .then(found => {
         if (cancelled) return;
+        const trailerUrl = found?.trailer?.status === 'ready' && found.trailer.videoUrl
+          ? gameResourceUrl(found.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
+          : null;
         onGameMeta?.({
-          hasPlayDetails: Boolean(found),
           game: found ?? instantMeta ?? undefined,
-          trailerUrl: gameTrailerUrl(found),
+          trailerUrl,
           source: found?.source ?? (bundledMatch ? 'template' : 'mine'),
           multiplayer: (found ?? bundledMatch)?.multiplayer === true,
           orientation: (found ?? bundledMatch)?.orientation,
@@ -1684,7 +1683,9 @@ function GameProjectArtifactView({
     };
   }, [projectId, isDraftOrFailed, isMultiplayer]);
 
-  const trailerUrl = gameTrailerUrl(gameMeta);
+  const trailerUrl = gameMeta?.trailer?.status === 'ready' && gameMeta.trailer.videoUrl
+    ? gameResourceUrl(gameMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
+    : null;
 
   const isExternalGame = !projectId && Boolean(artifact.url && /^https?:\/\//i.test(artifact.url));
   const nonEmbeddableExternal = Boolean(communityMatch?.external && !communityMatch.external.embeddable);
@@ -5734,7 +5735,6 @@ export function ArtifactBrowserPane({
             onCloseAnnotate={() => setAnnotateActive(false)}
             onNotify={onNotify}
             gameMeta={gameSnapshot}
-            hasPlayDetails={gameMeta?.hasPlayDetails}
             previewBuild={previewBuild}
             onGameMeta={meta => setGameMetaEntry(previous => ({
               artifactId: activeArtifact.id,

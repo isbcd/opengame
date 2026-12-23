@@ -866,11 +866,11 @@ export const gameApi = {
       if (inflightGameCatalog.get(localeKey) === run) inflightGameCatalog.delete(localeKey);
     });
   },
-  cloudCard: (id: string, signal?: AbortSignal) =>
-    motionApi<GameCard>(`/games/${encodeURIComponent(id)}/card`, { signal }),
+  cloudCard: (id: string, signal?: AbortSignal, playDetails = false) =>
+    motionApi<GameCard>(`/games/${encodeURIComponent(id)}/card${playDetails ? '?details=play' : ''}`, { signal }),
   lookup: async (id: string, templatePublicationId?: string, playDetails = false) => {
     if (templatePublicationId) return motionApi<GameCard>(`/games/${encodeURIComponent(id)}/card?templatePublicationId=${encodeURIComponent(templatePublicationId)}${playDetails ? '&details=play' : ''}`);
-    if (getCachedCloudDisklessMode()) return gameApi.cloudCard(id);
+    if (getCachedCloudDisklessMode()) return gameApi.cloudCard(id, undefined, playDetails);
     return (await gameApi.catalog()).games.find(game => game.id === id);
   },
   search: (
