@@ -308,6 +308,19 @@ it('propagates AbortError and blocks incomplete retries on non-Abort catalog fai
   }
 });
 
+it('replaces an outdated account notice when a second switch blocks the next click', async () => {
+  const { reportMediaError } = await import('./useMediaSubmission');
+  const { MediaNotice } = await import('./mediaBatch');
+  jobs = [job()];
+  await render();
+  await selectTask(jobs[0].prompt);
+  await act(async () => reportMediaError(composer.onError, new MediaNotice('First account confirmation')));
+  await act(async () => reportMediaError(composer.onError, new MediaNotice('Second account confirmation')));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(document.body.textContent).toContain('Second account confirmation');
+  expect(document.body.textContent).not.toContain('First account confirmation');
+});
+
 it.each(['onResume', 'onRetrySave'] as const)('pins the original task owner without a new charge on %s', async action => {
   const original = { binding: { owner: { user: 'first', workspace: 'shared' } } };
   vi.spyOn(await import('./chatOwner'), 'captureChatSubmission').mockReturnValue(original);

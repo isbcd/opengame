@@ -308,7 +308,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const uploadingRef = useRef(false);
   const [extendingVideoId, setExtendingVideoId] = useState<string | null>(null);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
-  const refresh = useCallback(() => setRevision(v => v + 1), []), onError = useCallback((message: string, presentation?: 'feedback') => toast.showToast(message, 'error', presentation), [toast.showToast]), onInfo = useCallback((message: string) => toast.showToast(message, 'info'), [toast.showToast]);
+  const refresh = useCallback(() => setRevision(v => v + 1), []);
+  const conflictToast = useRef<number | undefined>(undefined);
+  const onError = useCallback((message: string, presentation?: 'feedback') => {
+    if (presentation && conflictToast.current !== undefined) toast.dismissToast(conflictToast.current);
+    const id = toast.showToast(message, 'error', presentation);
+    if (presentation) conflictToast.current = id;
+  }, [toast.showToast, toast.dismissToast]);
+  const onInfo = useCallback((message: string) => toast.showToast(message, 'info'), [toast.showToast]);
   const missingVersion = t('Asset version unavailable');
   const clearPreview = useCallback(() => {
     selectionRequest.current++; assetReadRequest.current++; selectedAsset.current = undefined;
