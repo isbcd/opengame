@@ -486,7 +486,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
     const reviewPending = run.mode === 'confirm_turnaround' && ['queued', 'plan', 'turnaround', 'confirm_turnaround'].includes(run.currentStep);
     if (run.status === 'succeeded') setStageTab('delivery');
     else if (run.status === 'awaiting_confirmation' || reviewPending || run.currentStep === 'turnaround') setStageTab('cast');
-    else if (run.status === 'running' && run.currentStep === 'shots') setStageTab('shots');
+    else if (run.currentStep === 'shots') setStageTab('shots');
     else setStageTab('delivery');
     setStageOpen(true);
   }, []);
@@ -688,6 +688,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
         })),
       });
       applyRunChanges(res.runs, 'insert');
+      setQueueOpen(true);
       if (!stageOpen) setSelectedRunId(res.runs[0]?.runId ?? null);
       notify(
         t('Queued {count} script(s) into 24h cloud production ({batchId}). Safe to close this page.', {
@@ -1343,6 +1344,15 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                   ) : (
                     filteredRuns.map((run) => {
                       const pct = runProgressPercent(run);
+                      const isRunActive = run.status === 'running' || run.status === 'queued';
+                      const runShots = run.state.shots ?? [];
+                      const doneShots = runShots.filter((s) => s.status === 'succeeded').length;
+                      const stepProgressText =
+                        run.currentStep === 'shots' && runShots.length > 0
+                          ? `${stepLabel(run.currentStep)} (${doneShots}/${runShots.length})`
+                          : isRunActive
+                            ? `${stepLabel(run.currentStep)} · ${pct}%`
+                            : stepLabel(run.currentStep);
                       const barClass =
                         run.status === 'succeeded'
                           ? 'od-wa-q-bar-fill od-wa-q-bar-done'
@@ -1350,7 +1360,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                             ? 'od-wa-q-bar-fill od-wa-q-bar-review'
                             : run.status === 'failed' || run.status === 'cancelled'
                               ? 'od-wa-q-bar-fill od-wa-q-bar-err'
-                              : 'od-wa-q-bar-fill';
+                              : 'od-wa-q-bar-fill od-wa-q-bar-run';
                       return (
                         <Button
                           key={run.runId}
@@ -1376,11 +1386,16 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                               <span className={statusTagClass(run.status)}>{statusLabel(run.status)}</span>
                             </div>
                             <div className="od-wa-q-meta">
-                              {`${stepLabel(run.currentStep)} · ${runVideoModelLabel(run)}`}
+                              {`${stepProgressText} · ${runVideoModelLabel(run)}`}
                             </div>
                             <div className="od-wa-q-bar">
                               <div className={barClass} style={{ width: `${pct}%` }} />
                             </div>
+                            {run.status === 'failed' && run.errorMessage && (
+                              <div className="od-wa-q-err" title={run.errorMessage}>
+                                {run.errorMessage}
+                              </div>
+                            )}
                           </div>
                         </Button>
                       );
@@ -1769,10 +1784,50 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                       </strong>
                     </div>
 
+                    {(() => {
+                      const allShots = selectedRun.state.shots ?? [];
+                      const doneCount = allShots.filter((s) => s.status === 'succeeded').length;
+                      const busyCount = allShots.filter((s) => s.status === 'running' || s.status === 'pending').length;
+                      const errCount = allShots.filter((s) => s.status === 'failed').length;
+                      const pct = allShots.length > 0 ? Math.round((doneCount / allShots.length) * 100) : 0;
+                      const showBanner = allShots.length > 0 && (busyCount > 0 || errCount > 0 || selectedRun.status === 'failed');
+                      return showBanner ? (
+                        <div className="od-wa-shots-progress">
+                          <div className="od-wa-shots-progress-head">
+                            <span>
+                              {t('{done}/{total} clips ready', { done: doneCount, total: allShots.length })}
+                              {busyCount > 0 ? ` · ${t('{count} rendering', { count: busyCount })}` : ''}
+                              {errCount > 0 ? ` · ${t('{count} failed', { count: errCount })}` : ''}
+                            </span>
+                            <span className="od-wa-mono">{`${pct}%`}</span>
+                          </div>
+                          <div className="od-wa-q-bar">
+                            <div
+                              className={
+                                errCount > 0 && busyCount === 0
+                                  ? 'od-wa-q-bar-fill od-wa-q-bar-err'
+                                  : busyCount > 0
+                                    ? 'od-wa-q-bar-fill od-wa-q-bar-run'
+                                    : 'od-wa-q-bar-fill od-wa-q-bar-done'
+                              }
+                              style={{ width: `${Math.max(pct, busyCount > 0 ? 12 : errCount > 0 ? 100 : 0)}%` }}
+                            />
+                          </div>
+                          {selectedRun.errorMessage && (selectedRun.status === 'failed' || errCount > 0) && (
+                            <div className="od-wa-shot-banner-err">
+                              <RemixIcon name="error-warning-line" size={14} />
+                              <span>{selectedRun.errorMessage}</span>
+                            </div>
+                          )}
+                        </div>
+                      ) : null;
+                    })()}
+
                     <div className="od-wa-shots-grid">
                       {(selectedRun.state.shots ?? []).map((shot) => {
                         const isErr = shot.status === 'failed';
                         const isBusy = shot.status === 'running';
+                        const shotError = shot.error || (isErr ? selectedRun.errorMessage : null);
                         return (
                           <div
                             key={shot.slot}
@@ -1798,6 +1853,23 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                             </div>
                             {shot.camera && <div className="od-wa-shot-camera">{shot.camera}</div>}
                             <div className="od-wa-shot-line">{shot.dialogue}</div>
+                            {isBusy && (
+                              <div className="od-wa-shot-progress">
+                                <div className="od-wa-shot-progress-row">
+                                  <RemixIcon name="loader-4-line" size={12} className="od-wa-spin" />
+                                  <span>{t('Rendering in cloud...')}</span>
+                                </div>
+                                <div className="od-wa-q-bar">
+                                  <div className="od-wa-q-bar-fill od-wa-q-bar-run od-wa-bar-indeterminate" />
+                                </div>
+                              </div>
+                            )}
+                            {isErr && (
+                              <div className="od-wa-shot-err" role="alert">
+                                <RemixIcon name="error-warning-line" size={13} />
+                                <span>{shotError || t('Video generation failed')}</span>
+                              </div>
+                            )}
                             <div className="od-wa-shot-foot">
                               {shot.url ? (
                                 <a

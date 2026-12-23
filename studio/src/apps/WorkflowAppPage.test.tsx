@@ -200,13 +200,10 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     await act(async () => submit.click());
     const request = requests.mock.calls.find(([url, init]) => url === dramaRunsPath && init?.method === 'POST');
     expect(JSON.parse(String(request?.[1]?.body)).items).toMatchObject([{ script: dialogue }]);
-    expect(queue()).toBeNull();
-    expect(stage()).toBeNull();
-
-    await act(async () => button('24h Queue').click());
     expect(button('24h Queue').getAttribute('aria-expanded')).toBe('true');
     expect(queue()?.textContent).toContain('Approve all');
     expect(stage()).toBeNull();
+
     await act(async () => button('24h Queue').click());
     expect(queue()).toBeNull();
     expect(container.querySelector<HTMLTextAreaElement>('section[aria-label="Script Intake"] textarea')?.value).toBe(dialogue);
