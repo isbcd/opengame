@@ -23,6 +23,7 @@ import {
   type WorkflowAppVisibility,
 } from '../../shared/workflow-apps.ts';
 import type { AuthEnv } from '../auth/middleware.ts';
+import type { Model } from '../../shared/gateway.ts';
 import { assertWorkspaceWritable, hasMinRole, hasScope, type AuthContext } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import type { StoragePort } from '../contracts/storage.ts';
@@ -749,6 +750,7 @@ export interface MountWorkflowAppRoutesDeps {
   readonly authenticate: MiddlewareHandler<AuthEnv>;
   readonly db: Database;
   readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'>;
+  readonly listModels?: (auth: AuthContext) => Promise<readonly Model[]>;
   readonly storage?: Pick<StoragePort, 'putObject' | 'getObjectBuffer'>;
   readonly readAssetBytes?: WorkflowAppAssetByteReader;
   readonly concurrencyLimit?: number;
@@ -767,6 +769,7 @@ export function mountWorkflowAppRoutes(
   const runner = new WorkflowAppRunner({
     store,
     mediaJobs: deps.mediaJobs,
+    listModels: deps.listModels,
     storage: deps.storage,
     readAssetBytes: deps.readAssetBytes,
     llm: deps.llm,

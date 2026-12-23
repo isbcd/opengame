@@ -5123,6 +5123,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     authenticate: authWithWelcome,
     db,
     mediaJobs,
+    listModels: (auth) => gateway.listMediaModels(gatewayCallContextFromAuth(auth)),
     storage,
     logger,
     startBackgroundLoop: Boolean(deps.startWorkflowAppRunner),
