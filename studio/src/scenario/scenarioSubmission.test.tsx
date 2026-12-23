@@ -195,13 +195,13 @@ for (const change of ['user', 'workspace'] as const) {
   });
 }
 
-it('can start a blank draft from the draft menu after an account conflict', async () => {
+it.each(['user', 'workspace'] as const)('can start a blank draft from the draft menu after a %s conflict', async change => {
   publish('first');
   const next = { ...makeBaseRun('black-friday'), id: '22222222-2222-4222-8222-222222222222' };
   const writes: Record<string, unknown>[] = [];
-  serve(vi.fn(), async (command, init) => {
-    writes.push(JSON.parse(String(init.body)).arguments.scenario);
-    return command === 'create' ? Response.json({ run: next }) : mismatch('user');
+  serve(vi.fn(), async (_, init) => {
+    writes.push({ ...JSON.parse(String(init.body)).arguments.scenario, owner: owner(init) });
+    return writes.length === 1 ? mismatch(change) : Response.json({ run: next });
   });
   const click = await openGeneration('media');
   await click();
@@ -209,9 +209,16 @@ it('can start a blank draft from the draft menu after an account conflict', asyn
   const newDraft = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === 'New draft')!;
   await act(async () => newDraft.click());
   expect(writes.map(write => write.command)).toEqual(['generate', 'create']);
+  const target = change === 'user' ? ['second', 'shared'] : ['first', 'other'];
+  expect(writes[1].owner).toEqual(target);
   expect(writes[1]).not.toHaveProperty('brief');
   expect(document.querySelector('[data-run-id]')?.getAttribute('data-run-id')).toBe(next.id);
-  expect(document.querySelector<HTMLTextAreaElement>('#media-prompt-product-images')?.value).not.toBe('Tote photo');
+  const field = document.querySelector<HTMLTextAreaElement>('#media-prompt-product-images')!;
+  expect(field.value).not.toBe('Tote photo');
+  await act(async () => setFieldValue(field, 'Fresh prompt'));
+  const generate = [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Generate')!;
+  await act(async () => generate.click());
+  expect(writes[2]).toMatchObject({ command: 'generate', runId: next.id, prompt: 'Fresh prompt', owner: target });
 });
 
 it.each(['SCENARIO_CONFLICT', 'SERVICE_BUSY'])('preserves a %s response without offering account recovery', async code => {

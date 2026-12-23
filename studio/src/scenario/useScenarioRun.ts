@@ -142,7 +142,7 @@ export function useScenarioRun({
     signature: string;
     historyPayload?: Record<string, unknown>;
   }>());
-  const draftOwner = useRef<{ runId: string; owner: ChatOwner } | null>(null);
+  const draftOwner = useRef<{ runId: string; owner: ChatOwner; newDraftOwner?: ChatOwner } | null>(null);
   const busyCountsRef = useRef<Map<string, number>>(new Map());
   const syncInFlightRef = useRef(false);
   const refreshPromiseRef = useRef<Promise<void> | null>(null);
@@ -223,6 +223,9 @@ export function useScenarioRun({
   const startNewRun = useCallback((options?: { brief?: Record<string, string> }): Promise<ScenarioRun> => {
     if (newRunPromiseRef.current) return newRunPromiseRef.current;
     const intent = 'create-new-run';
+    // A conflict can offer the current account for a new blank draft, never the old run or its brief.
+    const original = draftOwner.current;
+    const owner = !options?.brief && original && original.runId === runRef.current?.id ? original.newDraftOwner : undefined;
     beginBusy(intent);
     const create = async () => {
       await briefSaveRef?.current?.();
@@ -231,7 +234,8 @@ export function useScenarioRun({
         ...(options?.brief ? { brief: options.brief } : {}),
         scenarioId,
         locale,
-      });
+      }, owner ? { binding: { owner } } : undefined);
+      draftOwner.current = owner ? { runId: res.run.id, owner } : null;
       createRequestIdRef.current = makeScenarioRequestId('create');
       intentRequestsRef.current.clear();
       ensurePromiseRef.current = null;
@@ -425,10 +429,12 @@ export function useScenarioRun({
         const signature = stableArgsSignature(command, args);
         const explicit = Boolean(requestId);
         // A receipt hashes the original revision along with the generation parameters.
-        const replay = !explicit && existing?.historyPayload;
-        if (!explicit) requestId = existing && (replay || existing.signature === signature)
-          ? existing.requestId : makeScenarioRequestId('mut');
-        const payload: Record<string, unknown> = replay || { ...args, runId: current.id, requestId };
+        const replay = explicit ? undefined : existing?.historyPayload;
+        if (!explicit) {
+          requestId = existing && (replay || existing.signature === signature)
+            ? existing.requestId : makeScenarioRequestId('mut');
+        }
+        const payload: Record<string, unknown> = replay ?? { ...args, runId: current.id, requestId };
         if (!COMMANDS_WITHOUT_REVISION.has(command) && payload.expectedRevision === undefined) {
           payload.expectedRevision = current.revision;
         }
@@ -438,6 +444,9 @@ export function useScenarioRun({
 
         const result = await scenarioRequest<T>(command, payload, submission);
         if (scope && !scope.current()) throw new AcceptedChatOutsideScope();
+        if (submission?.binding.owner && runRef.current?.id === current.id) {
+          draftOwner.current = { runId: current.id, owner: submission.binding.owner };
+        }
         forget();
         if (result && typeof result === 'object' && 'run' in result) {
           const nextRun = (result as { run?: ScenarioRun }).run;
@@ -453,7 +462,9 @@ export function useScenarioRun({
         if (submission && owner && err instanceof Error && submissionConflict(failure.status ?? 0, failure)) {
           const workspace = failure.code === 'DRAFT_WORKSPACE_MISMATCH';
           if (current) {
-            if (submission.binding.owner) draftOwner.current = { runId: current.id, owner: submission.binding.owner };
+            if (submission.binding.owner && current.id === runRef.current?.id) {
+              draftOwner.current = { runId: current.id, owner: submission.binding.owner, newDraftOwner: owner };
+            }
             err.message = workspace
               ? tRef.current('Your workspace changed. Switch back to the original workspace to continue, or start a new draft.')
               : tRef.current('You are signed in as {account}. Switch back to the original account to continue, or start a new draft.', { account: owner.label });
