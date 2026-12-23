@@ -49,10 +49,7 @@ import {
   injectTagsAtHeadStart,
   isFullHtmlDocument,
 } from '@hyperframes/core/compiler/html-document';
-import {
-  injectDeterministicFontFaces,
-} from '@hyperframes/core/fonts/embed';
-import { trackFontCacheWrites } from '../../infra/font-cache-activity.ts';
+import { preparePreviewFonts } from './preview-font-budget.ts';
 import {
   GSAP_BASE_URL_META,
   gsapCdnDist,
@@ -73,7 +70,7 @@ import {
   rewriteAssetPath,
   splitUrlSuffix,
 } from '@hyperframes/parsers/asset-paths';
-import { ensureHfIds } from '@hyperframes/parsers/hf-ids';
+import { ensureHfIds } from '../../../packages/edit-core/hf-ids.ts';
 import {
   STUDIO_MANUAL_EDITS_PATH,
   createStudioManualEditsRenderBodyScript,
@@ -118,6 +115,7 @@ export interface BundlePreviewOptions {
   readonly capture?: boolean;
   readonly variables?: Record<string, unknown> | null;
   readonly fontCssCache?: FontCssCachePort;
+  readonly onFontFallback?: () => void;
   readonly fetchImpl?: typeof fetch;
   /** Skip network Google Fonts injection (useful for deterministic offline unit tests). */
   readonly skipDeterministicFonts?: boolean;
@@ -643,18 +641,10 @@ export function createCachedFontFetch(
   };
 }
 
-async function applyDeterministicFonts(html: string, options: BundlePreviewOptions): Promise<string> {
-  if (options.skipDeterministicFonts) return html;
+async function applyDeterministicFonts(html: string, options: BundlePreviewOptions): Promise<{ html: string; tags?: string }> {
+  if (options.skipDeterministicFonts) return { html };
   const fetchImpl = createCachedFontFetch(options.fontCssCache, options.fetchImpl);
-  try {
-    return await trackFontCacheWrites(({ logger, wrapFetch }) => injectDeterministicFontFaces(html, {
-      allowSystemFontCapture: false, failClosedFontFetch: false,
-      fetchImpl: wrapFetch(fetchImpl),
-      logger,
-    }));
-  } catch {
-    return html;
-  }
+  return preparePreviewFonts(html, fetchImpl, Boolean(options.capture), options.onFontFallback);
 }
 
 // User code can sample timing once at startup. Rebinding the runtime alone cannot replay its effects.
@@ -1050,8 +1040,8 @@ export async function bundlePreviewInMemory(
 
   let html = document.toString();
   html = withPreviewBase(html, baseHref, options.apiPrefix);
-  html = await applyDeterministicFonts(html, options);
-  html = ensureHfIds(html);
+  const fonts = await applyDeterministicFonts(html, options);
+  html = ensureHfIds(fonts.html);
   html = await applyStudioPreviewAugmentations(html, project, entryFile, {
     capture: Boolean(options.capture),
     gsapBaseUrl,
@@ -1065,7 +1055,7 @@ export async function bundlePreviewInMemory(
     sceneManifest: true,
     htmlSources: htmlSources?.paths(),
   });
-  return html;
+  return fonts.tags ? insertBeforeCloseTag(html, 'head', fonts.tags) ?? html : html;
 }
 
 function rewriteSubCompDomPaths(doc: Document, compPath: string, project: VirtualProjectReader): void {
@@ -1174,8 +1164,8 @@ export async function buildSubCompositionHtmlInMemory(
   let html = `<!DOCTYPE html>\n${htmlOpen}\n<head>\n${headContent}\n</head>\n${bodyOpen}\n<script>window.__timelines=window.__timelines||{};</script>\n${rewrittenContent}\n</body>\n</html>`;
 
   html = withPreviewBase(html, baseHref, options.apiPrefix);
-  html = await applyDeterministicFonts(html, options);
-  html = ensureHfIds(html);
+  const fonts = await applyDeterministicFonts(html, options);
+  html = ensureHfIds(fonts.html);
   html = await applyStudioPreviewAugmentations(html, project, compPath, {
     capture: Boolean(options.capture),
     gsapBaseUrl,
@@ -1184,7 +1174,7 @@ export async function buildSubCompositionHtmlInMemory(
     studioOrigin: options.studioOrigin,
     htmlSources,
   });
-  return html;
+  return fonts.tags ? insertBeforeCloseTag(html, 'head', fonts.tags) ?? html : html;
 }
 
 export function previewEtag(

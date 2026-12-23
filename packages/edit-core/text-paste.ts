@@ -1,6 +1,6 @@
 import { isTextBearingTag } from './text-tag.ts';
 import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
-import { ensureHfIds } from '@hyperframes/parsers/hf-ids';
+import { ensureHfIds } from './hf-ids.ts';
 export type PlacementPeer = {
   track: number;
   authoredTrack?: number;

@@ -2,7 +2,7 @@ import type { GameCard } from '../../../shared/game-contract';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { motionSkills } from '../motion/skillCatalog';
 import type { ModeComposerOptions } from './ModeComposerControls';
-import type { SuperAgentCreationModeId } from './ModeResourceShowcase';
+import type { MotionGallerySelection, SuperAgentCreationModeId } from './ModeResourceShowcase';
 
 export type GuestSendDraft = {
   text: string;
@@ -10,6 +10,7 @@ export type GuestSendDraft = {
   gameTemplate: GameCard | null;
   attachments?: SuperAgentResourceAttachment[];
   projectStarterId?: string;
+  motionGallery?: MotionGallerySelection;
   modeId?: SuperAgentCreationModeId | null;
   modeOptions?: ModeComposerOptions;
   appliedMoneyDefaultPortrait?: boolean;
