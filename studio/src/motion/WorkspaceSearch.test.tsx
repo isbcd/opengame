@@ -143,7 +143,7 @@ it('finds a Studio by its localized or English name and opens the same destinati
     await act(async () => root.render(<I18nProvider initialLocale="zh-CN"><WorkspaceSearch destination={null}
       onSkill={noop} onAsset={noop} onStudio={onStudio} onScene={noop} onAccount={noop} onLibrary={noop} onCommunity={noop} />
     </I18nProvider>));
-    for (const term of ['营销', 'Marketing']) {
+    for (const term of ['营销', 'Marketing', 'ads']) {
       await act(async () => container.querySelector('button')!.click());
       const input = document.querySelector<HTMLInputElement>('.om-workspace-search input')!;
       await act(async () => {
@@ -157,7 +157,7 @@ it('finds a Studio by its localized or English name and opens the same destinati
       await act(async () => row!.click());
       expect(onStudio).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'ads' }));
     }
-    expect(onStudio).toHaveBeenCalledTimes(2);
+    expect(onStudio).toHaveBeenCalledTimes(3);
   } finally {
     await act(async () => root.unmount());
     container.remove();

@@ -1,4 +1,4 @@
-import { useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
+import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -750,7 +750,8 @@ export default function WorkspaceSearchResults({
     [coveredTemplates, t],
   );
 
-  const studioSearch = useMemo(() => prepareStudioSearchCatalog(t), [t]);
+  const openAdsEnabled = useCloudFeatureEnabled('openAds');
+  const studioSearch = useMemo(() => prepareStudioSearchCatalog(t, { openAdsEnabled }), [openAdsEnabled, t]);
 
   const indexedCommunities = useMemo(
     () => exploreCommunities.map(feed => ({
