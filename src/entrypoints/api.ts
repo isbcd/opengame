@@ -19,7 +19,7 @@ export { cloudDesignStudioEnabled, isolatedPreviewOrigin, resolveApiCorsAllowedO
 import { createTrailerDispatch, startTrailerCleanup } from '../services/trailer-dispatch.ts';
 import { createTrailerBroker, type ScopedRecording } from '../services/trailer-broker.ts';
 import { pgTrailerJournal } from '../services/trailer-journal.ts';
-import { TRAILER_ENDPOINT } from '../contracts/trailer-recording.ts';
+import { TRAILER_ENDPOINT, TRAILER_REQUEST_TIMEOUT_MS } from '../contracts/trailer-recording.ts';
 import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
@@ -6069,7 +6069,9 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     });
   resolvedLogger = logger;
 
-  const shutdown = new ShutdownCoordinator({ logger, timeoutMs: 30_000 });
+  const serveRecordings = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain';
+  const uploadGrace = serveRecordings && config.TRAILER_BROKER_PORT !== undefined ? TRAILER_REQUEST_TIMEOUT_MS : 0;
+  const shutdown = new ShutdownCoordinator({ logger, timeoutMs: 30_000 + uploadGrace });
 
   const dbHandle: DbHandle = createDbHandle({
     connectionString: config.DATABASE_URL,
@@ -6157,7 +6159,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     fontCacheMaxBytes: fontCache.maxBytes,
   });
   shutdown.register('scratch-disk-monitor', () => scratchDisk.stop());
-  const trailerRuntime = config.TRAILER_RECORDING_MODE === 'scoped' || config.TRAILER_RECORDING_MODE === 'drain'
+  const trailerRuntime = serveRecordings
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;
   const { app, recordingApp, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge } = createApiApp({

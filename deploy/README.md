@@ -142,26 +142,49 @@ The [optional API and worker stack](services.md) has its own Compose file and en
 
 ## Scoped trailer recording (optional, requires security approval)
 
-The tracked deployment defaults to `TRAILER_RECORDING_MODE=legacy`. The public
-16m ingress and the render sandbox's egress rules cannot support scoped recording.
-Before enabling it, obtain security approval and complete these steps in the deployment overlay.
+The default is `legacy`. In `drain` and `scoped`, omitting `TRAILER_BROKER_PORT`
+preserves the existing recording route on the main API port. **Set the port on
+every API replica before enabling scoped jobs.** ConfigMap keys alone do not
+populate the Deployments' explicit environment lists.
 
-1. Expose only POST `/internal/trailer-recording/{claim,read,submit,fail}` on a
-   private HTTPS listener backed by the API. Block this prefix on public catch-all
-   routes, including the tracked API ingress. Use a trusted certificate, no redirects,
-   and preserve Authorization, X-* headers and Content-Length. Never log bearer tokens.
-2. Allow worker-render egress only to that private listener on TCP 443 in addition
-   to the existing rules. Restrict the listener to render workers and permit its
-   controller to reach the API. Verify DNS, TLS and both policy directions.
-   Do not open general internet egress.
-3. Permit at least **256 MiB** on the private submit path at every proxy
-   (three 64 MiB clips plus a 64 MiB cover in one binary request). Size API memory
-   for concurrent uploads. Keep the public limit unchanged.
-4. Map `TRAILER_BROKER_ORIGIN` into the worker-render Deployment as a canonical
-   origin such as `https://trailers.internal.example.com` without a path or trailing
-   slash. Map `TRAILER_RECORDING_MODE` into the API Deployment. The manifests
-   use explicit env entries, so ConfigMap keys alone have no effect.
-   Roll out workers first, then all APIs in `drain` (serve existing scoped requests,
-   enqueue legacy jobs). Verify private connectivity, upload limits and public
-   denial before switching APIs to `scoped`. To roll back, return to `drain`
-   until scoped jobs finish before restoring `legacy` and removing private access.
+1. Set `TRAILER_BROKER_PORT` on the API to an unused TCP port (1–65535) distinct
+   from `PORT`. In `drain` and `scoped`, the API binds HTTP on IPv4 loopback
+   before opening the main listener. A bind error logs the address and fails
+   startup. The main router rejects the recording path. Health probes and
+   `/metrics` stay on the main port. Legacy mode opens no recording listener.
+2. Run a private HTTPS proxy in the API pod. Point its dedicated Service on
+   TCP 443 only at the proxy. Forward only POST requests to the four exact
+   paths `/internal/trailer-recording/{claim,read,submit,fail}` on
+   `127.0.0.1:$TRAILER_BROKER_PORT`. Reject other paths and methods. Keep
+   ordinary traffic on its existing route and block the prefix at public
+   ingress as well. Never expose the loopback port via a Service, host port
+   or public route. Avoid host networking and untrusted containers in the
+   same network namespace, since any local process can connect to loopback.
+3. Use a certificate valid for the private DNS name and a CA trusted by the
+   render worker. Mount the private key only in the proxy and plan rotation.
+   Restrict ingress on the proxy port to render workers and allow their egress
+   only to this listener in addition to existing destinations. Verify both
+   directions, including denial from other workloads. Keep storage permissions
+   unchanged. Set `TRAILER_BROKER_ORIGIN` on worker-render to the canonical
+   HTTPS origin without a path or trailing slash. Do not redirect requests.
+4. Preserve Authorization, X-* headers, Content-Length and binary bodies.
+   Exclude credentials, request bodies and recording headers from logs.
+   Allow at least **256 MiB** per private submit, budget memory for concurrent
+   uploads and account for the worker's 120-second request timeout. Keep
+   the public upload limit unchanged.
+
+Roll out compatible workers first, then all API pods with the port, proxy and
+`drain` mode. This accepts outstanding scoped requests while issuing legacy
+jobs. Verify private DNS, TLS, upload limits, proxy readiness and main-port
+denial on every replica before switching to `scoped`. Exclude old replicas
+from private routing. When replacing a pod, remove it from service and let
+the proxy finish outstanding uploads before signaling the API. Both API
+listeners stop accepting connections together on SIGTERM or SIGINT. The main
+listener retains its 5-second drain window. The private listener allows up to
+120 seconds for active requests. Set the pod termination grace period to cover
+proxy draining plus the API's 150-second shutdown budget in this mode.
+
+To roll back, retain the private port and proxy in `drain` until all scoped jobs
+finish. Restore `legacy` on all replicas before removing the private route,
+network grants and port setting. Removing only the port in `drain` or `scoped`
+would restore the recording route on the main listener.

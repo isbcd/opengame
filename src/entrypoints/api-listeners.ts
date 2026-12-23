@@ -1,4 +1,5 @@
 import { serve, type ServerType } from '@hono/node-server';
+import { TRAILER_REQUEST_TIMEOUT_MS } from '../contracts/trailer-recording.ts';
 import type { AppConfig } from '../infra/config.ts';
 import type { Logger } from '../infra/logger.ts';
 import { closeHttpServerWithDrain } from '../infra/shutdown.ts';
@@ -19,8 +20,12 @@ export async function listenApi(
   activeDrainTimeoutMs?: number,
 ) {
   const listeners: ServerType[] = [];
+  let broker: ServerType | undefined;
   const close = async () => {
-    await Promise.all(listeners.map(server => closeHttpServerWithDrain(server, { logger, activeDrainTimeoutMs })));
+    await Promise.all(listeners.map(server => closeHttpServerWithDrain(server, {
+      logger,
+      activeDrainTimeoutMs: activeDrainTimeoutMs ?? (server === broker ? TRAILER_REQUEST_TIMEOUT_MS : undefined),
+    })));
   };
   try {
     if (recording) {
@@ -28,7 +33,8 @@ export async function listenApi(
       if (!port || port === config.PORT) throw new Error('Invalid TRAILER_BROKER_PORT: expected a dedicated port');
       const hostname = '127.0.0.1';
       try {
-        listeners.push(await listen(recording, hostname, port));
+        broker = await listen(recording, hostname, port);
+        listeners.push(broker);
       } catch (error) {
         logger.error('Failed to bind trailer recording listener', { hostname, port, error });
         throw error;
