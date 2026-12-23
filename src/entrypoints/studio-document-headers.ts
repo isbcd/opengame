@@ -44,7 +44,6 @@ export function buildStudioDocumentSecurityHeaders(
     appOrigin?: string | null;
     previewOrigin?: string | null;
     storagePublicOrigin?: string | null;
-    scriptHashes?: readonly string[];
     extraFrameOrigins?: string | readonly string[] | null;
     oidcIssuer?: string | null;
     /** AMR API origin framed by the post-sign-in AMR session sync iframe (`/auth/amr-session/sync`). */
@@ -53,6 +52,7 @@ export function buildStudioDocumentSecurityHeaders(
     embeddedAuth?: boolean;
     allowSameOriginEmbed?: boolean;
     clarityEnabled?: boolean;
+    scriptHashes?: readonly string[];
   } = {},
 ): Record<string, string> {
   const preview = normalizeCspOrigin(options.previewOrigin) ?? '';
