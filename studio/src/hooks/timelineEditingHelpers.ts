@@ -1,4 +1,4 @@
-import { stampHfIdsInPlace } from "@hyperframes/parsers/hf-ids";
+import { stampHfIdsInPlace } from "../../../packages/edit-core/hf-ids.ts";
 import { isHtmlElement } from "@hyperframes/core/runtime/dom-realm";
 import { applyAuthoredTiming } from "@hyperframes/core/studio-preview-mark";
 import { syncPreservedPreviewTiming } from "../utils/previewAuthoredTiming";

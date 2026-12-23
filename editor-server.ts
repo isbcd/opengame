@@ -108,6 +108,7 @@ export async function serveEditorFile(url: URL, res: ServerResponse, req?: Incom
   else if (/^\/game-preview-drafts\/[a-z0-9-]+\.mp4$/.test(url.pathname)) relative = 'library/game-previews/' + path.posix.basename(url.pathname);
   else if (url.pathname === '/favicon.svg') relative = 'packages/design-system/brand/favicon.svg';
   else if (/^\/editor-assets\/[a-zA-Z0-9_.-]+$/.test(url.pathname)) relative = 'studio/build' + url.pathname;
+  else if (/^\/short-drama-preview\/(?:index\.html|opentv\.css|features\.js)$/.test(url.pathname)) relative = 'studio/build' + url.pathname;
   else if (/^\/motion-starters\/[a-z0-9-]+\.(?:jpg|webp|mp4)$/.test(url.pathname)
     || /^\/motion-hover\/[a-f0-9]{16}\.mp4$/.test(url.pathname)) relative = 'studio/build' + url.pathname;
   else if (/^\/guide-assets\/viewer\.(js|css)$/.test(url.pathname)) relative = 'studio/build' + url.pathname;

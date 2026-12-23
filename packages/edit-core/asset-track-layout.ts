@@ -1,4 +1,5 @@
-import { stampHfIdsInPlace, walkCompositionDescendants } from '@hyperframes/parsers/hf-ids';
+import { stampHfIdsInPlace } from './hf-ids.ts';
+import { walkCompositionDescendants } from '@hyperframes/parsers/hf-ids';
 import { findTargetElement, parseSourceDocument } from '@hyperframes/studio-server/source-mutation';
 import { applyPatchByTarget, readTagSnippetByTarget, type PatchTarget } from './source-patcher.ts';
 

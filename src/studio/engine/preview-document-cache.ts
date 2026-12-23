@@ -5,6 +5,7 @@ export interface PreviewDocument {
   readonly html: string;
   readonly revision: string;
   readonly templateBase: string;
+  readonly fontFallback?: boolean;
 }
 
 export class PreviewBuildBusy extends Error {}
@@ -42,7 +43,7 @@ export class PreviewDocumentCache {
     if (this.waiting.length >= this.maxWaiting && this.active >= this.maxBuilds) throw new PreviewBuildBusy();
 
     const result = this.run(build).then(doc => {
-      if (doc && doc.revision === revision) this.store(key, doc);
+      if (doc && !doc.fontFallback && doc.revision === revision) this.store(key, doc);
       return doc;
     }).finally(() => this.pending.delete(key));
     this.pending.set(key, result);
