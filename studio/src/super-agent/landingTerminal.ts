@@ -15,6 +15,8 @@ export function landingTerminal(id: string) {
   function report(code: ReasonCode, auto: AutoSend = 'skipped') {
     if (settled || (inspected && !rollout) || (!rollout && code !== 'not_found' && code !== 'read_failed')) return;
     settled = true;
+    // A draft that disappeared after the peek can already belong to the winning tab.
+    if (inspected && code === 'not_found') return;
     // Keep the draft key local. Missing records have no operation reference, so
     // retain an independent delivery key across reloads of the same tab.
     const key = 'om:studio:landing-terminal:' + id;

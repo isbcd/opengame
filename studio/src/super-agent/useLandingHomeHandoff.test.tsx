@@ -160,7 +160,7 @@ describe('useLandingHomeHandoff', () => {
     ['editor', 'restored', 'ok'], ['missing', 'failed', 'not_found'], ['expired', 'expired', 'expired'],
     ['owner', 'failed', 'owner_mismatch'], ['conflict', 'conflict', 'kept_existing'], ['storage', 'failed', 'save_failed'],
     ['claim read', 'failed', 'read_failed'], ['claim', 'failed', 'save_failed'], ['read', 'failed', 'read_failed'], ['guest', 'failed', 'read_failed'],
-    ['upload', 'failed', 'unknown'], ['other', '', ''], ['other owner', '', ''], ['legacy', '', ''],
+    ['upload', 'failed', 'unknown'], ['other', '', ''], ['consumed', '', ''], ['other owner', '', ''], ['legacy', '', ''],
   ])('reports the terminal state once without personal data for %s', async (scenario, result, reason_code) => {
     const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', send);
@@ -181,7 +181,8 @@ describe('useLandingHomeHandoff', () => {
     mocks.readHostedAccountSummary.mockResolvedValue(scenario === 'guest' ? { state: 'unavailable' } :
       { state: 'signed-in', appUserId: scenario.endsWith('owner') ? 'other' : 'private-account', activeWorkspace: { id: 'private-space' } });
     mocks.claimLandingHomeHandoff.mockResolvedValue({ record, canAutoSend: false, writeFailed: scenario === 'claim',
-      status: scenario === 'other' ? 'claimed-by-other' : scenario.startsWith('claim') ? 'unavailable' :
+      status: scenario === 'other' ? 'claimed-by-other' : scenario === 'consumed' ? 'missing' :
+        scenario.startsWith('claim') ? 'unavailable' :
         scenario === 'guest' ? 'unverified-guest' : 'claimed' });
     mocks.uploadSuperAgentFile.mockRejectedValue(new Error('offline'));
     if (scenario === 'storage') vi.stubGlobal('sessionStorage', null);
