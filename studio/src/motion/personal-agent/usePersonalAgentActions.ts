@@ -40,6 +40,7 @@ type UsePersonalAgentActionsArgs = {
   ) => PersonalAgentStateSnapshot;
   t: (key: string, params?: Record<string, string | number>) => string;
   showToast: (message: string, tone?: 'info' | 'error') => void;
+  onAuthRequired?: () => void;
   state: PersonalAgentStateSnapshot | null;
   setState: Dispatch<SetStateAction<PersonalAgentStateSnapshot | null>>;
   nameDraft: string;
@@ -87,6 +88,7 @@ export function usePersonalAgentActions({
   applySnapshot,
   t,
   showToast,
+  onAuthRequired,
   state,
   setState,
   nameDraft,
@@ -246,7 +248,12 @@ export function usePersonalAgentActions({
       }
       if (activeReply) setReplyTarget(activeReply);
       setReaction({ mood: 'concerned' });
-      showToast(err instanceof Error ? err.message : t('Failed to send message.'), 'error');
+      const status = (err as { status?: number } | null)?.status;
+      if (status === 401) {
+        onAuthRequired?.();
+      } else {
+        showToast(err instanceof Error ? err.message : t('Failed to send message.'), 'error');
+      }
     } finally {
       sendingRef.current = false;
       sendEpochRef.current += 1;
