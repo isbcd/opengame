@@ -129,6 +129,8 @@ export function useEditorAssetReadiness({
   fileTreeLoaded,
   unreachableProject,
   compositionMissing,
+  agentUpdating = false,
+  toasts,
   showToast,
   dismissToast,
   onReloadPreview,
@@ -137,6 +139,8 @@ export function useEditorAssetReadiness({
   fileTreeLoaded: boolean;
   unreachableProject: boolean;
   compositionMissing: boolean;
+  agentUpdating?: boolean;
+  toasts?: readonly { id: number; leaving?: boolean }[];
   showToast: ShowToastFn;
   dismissToast?: (id: number) => void;
   onReloadPreview?: () => void;
@@ -145,6 +149,8 @@ export function useEditorAssetReadiness({
   const active = useArtifactViewActive();
   const activeRef = useRef(active);
   activeRef.current = active;
+  const agentUpdatingRef = useRef(agentUpdating);
+  agentUpdatingRef.current = agentUpdating;
   const assetPhase = usePlayerStore((s) => s.assetReadinessPhase);
   const failed = usePlayerStore((s) => s.assetReadinessFailed);
   const skipped = usePlayerStore((s) => s.assetReadinessSkipped);
@@ -166,6 +172,9 @@ export function useEditorAssetReadiness({
   }, []);
 
   const reportedGenRef = useRef<number>(-1);
+  const agentTouchedGenRef = useRef<number>(-1);
+  const wasAgentUpdatingRef = useRef(agentUpdating);
+  const silentRetryInFlightRef = useRef(false);
   const retrySequenceRef = useRef(0);
   const failureToastIdRef = useRef<number | null>(null);
   const onReloadPreviewRef = useRef(onReloadPreview);
@@ -176,55 +185,76 @@ export function useEditorAssetReadiness({
       dismissToast?.(failureToastIdRef.current);
       failureToastIdRef.current = null;
     }
+    usePlayerStore.getState().setAssetFailureToastVisible(false);
   }, [dismissToast]);
 
   const notifyFailuresRef = useRef<(failures: readonly PreviewAssetFailure[], generation: number) => void>(
     () => {},
   );
 
-  const retryFailedAssets = useCallback(async () => {
-    const store = usePlayerStore.getState();
-    if (store.assetReadinessRetrying) return;
-    const currentFailed = store.assetReadinessFailed;
-    const gen = store.assetReadinessGeneration;
-    store.setAssetReadinessRetrying(true);
-    try {
-      if (projectId) {
-        thumbnailScheduler.retryFailed(projectId);
+  const runAssetRetry = useCallback(
+    async ({ silent = false }: { silent?: boolean } = {}) => {
+      const store = usePlayerStore.getState();
+      if (store.assetReadinessRetrying) return;
+      const currentFailed = store.assetReadinessFailed;
+      const gen = store.assetReadinessGeneration;
+      if (silent) {
+        silentRetryInFlightRef.current = true;
+        store.setAssetFailureSuppressed(true);
       }
-      if (!hasRetryFailedAssetsHandler() || hasNonDomRetryableFailure(currentFailed)) {
-        if (hasRetryFailedAssetsHandler()) {
-          await retryFailedPreviewAssets();
+      store.setAssetReadinessRetrying(true);
+      try {
+        if (projectId) {
+          thumbnailScheduler.retryFailed(projectId);
         }
-        const remainingAfterDomRetry = usePlayerStore.getState().assetReadinessFailed;
-        if (remainingAfterDomRetry.length === 0) {
-          dismissFailureToast();
-          if (activeRef.current) showToast(t("Assets reloaded"), "info", "feedback");
+        if (!hasRetryFailedAssetsHandler() || hasNonDomRetryableFailure(currentFailed)) {
+          if (hasRetryFailedAssetsHandler()) {
+            await retryFailedPreviewAssets();
+          }
+          const remainingAfterDomRetry = usePlayerStore.getState().assetReadinessFailed;
+          if (remainingAfterDomRetry.length === 0) {
+            dismissFailureToast();
+            if (!silent && activeRef.current) showToast(t("Assets reloaded"), "info", "feedback");
+            return;
+          }
+          if (onReloadPreviewRef.current && hasNonDomRetryableFailure(remainingAfterDomRetry)) {
+            dismissFailureToast();
+            onReloadPreviewRef.current();
+            return;
+          }
+          if (!agentUpdatingRef.current) {
+            notifyFailuresRef.current(remainingAfterDomRetry, gen);
+          }
           return;
         }
-        if (onReloadPreviewRef.current && hasNonDomRetryableFailure(remainingAfterDomRetry)) {
+        const remaining = await retryFailedPreviewAssets();
+        if (remaining.length === 0) {
           dismissFailureToast();
-          onReloadPreviewRef.current();
+          if (!silent && activeRef.current) showToast(t("Assets reloaded"), "info", "feedback");
           return;
         }
-        notifyFailuresRef.current(remainingAfterDomRetry, gen);
-        return;
+        if (!agentUpdatingRef.current) {
+          notifyFailuresRef.current(remaining, gen);
+        }
+      } finally {
+        const latestStore = usePlayerStore.getState();
+        latestStore.setAssetReadinessRetrying(false);
+        if (silent) {
+          silentRetryInFlightRef.current = false;
+          if (!agentUpdatingRef.current) {
+            latestStore.setAssetFailureSuppressed(false);
+          }
+        }
       }
-      const remaining = await retryFailedPreviewAssets();
-      if (remaining.length === 0) {
-        dismissFailureToast();
-        if (activeRef.current) showToast(t("Assets reloaded"), "info", "feedback");
-        return;
-      }
-      notifyFailuresRef.current(remaining, gen);
-    } finally {
-      usePlayerStore.getState().setAssetReadinessRetrying(false);
-    }
-  }, [dismissFailureToast, projectId, showToast, t]);
+    },
+    [dismissFailureToast, projectId, showToast, t],
+  );
+
+  const retryFailedAssets = useCallback(() => runAssetRetry({ silent: false }), [runAssetRetry]);
 
   const notifyFailures = useCallback(
     (failures: readonly PreviewAssetFailure[], generation: number) => {
-      if (!activeRef.current || failures.length === 0) return;
+      if (!activeRef.current || agentUpdatingRef.current || failures.length === 0) return;
       dismissFailureToast();
       const attemptKey = `asset-retry-${generation}-${++retrySequenceRef.current}`;
       failureToastIdRef.current = showToast(formatAssetFailureMessage(failures, t), "error", "feedback", {
@@ -232,16 +262,59 @@ export function useEditorAssetReadiness({
         label: t("Retry"),
         onClick: retryFailedAssets,
       });
+      usePlayerStore.getState().setAssetFailureToastVisible(true);
     },
     [dismissFailureToast, retryFailedAssets, showToast, t],
   );
   notifyFailuresRef.current = notifyFailures;
 
   useEffect(() => {
-    if (!active || suppress) {
+    if (!toasts || failureToastIdRef.current === null) return;
+    const stillVisible = toasts.some(
+      (item) => item.id === failureToastIdRef.current && !item.leaving,
+    );
+    if (!stillVisible) {
+      failureToastIdRef.current = null;
+      usePlayerStore.getState().setAssetFailureToastVisible(false);
+    }
+  }, [toasts]);
+
+  useEffect(() => {
+    const wasUpdating = wasAgentUpdatingRef.current;
+    wasAgentUpdatingRef.current = agentUpdating;
+    if (agentUpdating) {
+      agentTouchedGenRef.current = loadGeneration;
+      usePlayerStore.getState().setAssetFailureSuppressed(true);
+      dismissFailureToast();
+      return;
+    }
+    if (
+      wasUpdating &&
+      active &&
+      !suppress &&
+      !blocking &&
+      assetPhase === "ready" &&
+      failed.length > 0
+    ) {
+      agentTouchedGenRef.current = -1;
+      reportedGenRef.current = loadGeneration;
+      void runAssetRetry({ silent: true });
+      return;
+    }
+    if (!silentRetryInFlightRef.current) {
+      usePlayerStore.getState().setAssetFailureSuppressed(false);
+    }
+  }, [agentUpdating, active, suppress, blocking, assetPhase, failed, loadGeneration, dismissFailureToast, runAssetRetry]);
+
+  useEffect(() => () => {
+    usePlayerStore.getState().setAssetFailureSuppressed(false);
+  }, []);
+
+  useEffect(() => {
+    if (!active || suppress || agentUpdating || failed.length === 0) {
       dismissFailureToast();
     }
-  }, [active, suppress, dismissFailureToast]);
+  }, [active, suppress, agentUpdating, failed.length, dismissFailureToast]);
 
   useEffect(() => () => {
     dismissFailureToast();
@@ -261,6 +334,7 @@ export function useEditorAssetReadiness({
       !active ||
       suppress ||
       blocking ||
+      agentUpdating ||
       assetPhase !== "ready" ||
       failed.length === 0 ||
       reportedGenRef.current === loadGeneration
@@ -268,8 +342,13 @@ export function useEditorAssetReadiness({
       return;
     }
     reportedGenRef.current = loadGeneration;
+    if (agentTouchedGenRef.current === loadGeneration) {
+      agentTouchedGenRef.current = -1;
+      void runAssetRetry({ silent: true });
+      return;
+    }
     notifyFailures(failed, loadGeneration);
-  }, [active, suppress, blocking, assetPhase, failed, loadGeneration, notifyFailures]);
+  }, [active, suppress, blocking, agentUpdating, assetPhase, failed, loadGeneration, notifyFailures, runAssetRetry]);
 
   return {
     blocking,
