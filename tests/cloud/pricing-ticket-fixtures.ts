@@ -115,8 +115,8 @@ export function registerPricingTicketTests(makeFixture: (billingReturn: boolean)
           assert.equal(bound.status, 302, target.pathname);
           const expected = targetPath.startsWith('/zh/') ? targetPath : targetPath.replace(/^\/[^/]+\/pricing/, '/pricing');
           assert.equal(target.pathname, billingReturn ? '/dashboard' : expected);
-          const locale = !billingReturn && expected !== targetPath ? [targetPath.split('/')[1]] : [];
-          assert.deepEqual(target.searchParams.getAll('od_locale'), locale);
+          const locale = targetPath.match(/^\/([^/]+)\/pricing/)?.[1];
+          assert.deepEqual(target.searchParams.getAll('od_locale'), locale && (billingReturn || locale !== 'zh') ? [locale] : []);
           assert.equal(target.searchParams.get('od_entry_source'), source);
           assert.equal(target.searchParams.get('od_entry_id'), 'entry-pricing');
           assert.equal(target.searchParams.get('utm_source'), 'studio');
@@ -139,6 +139,22 @@ export function registerPricingTicketTests(makeFixture: (billingReturn: boolean)
       assert.equal((await app.request(retry.pathname + retry.search, { headers })).status, 503);
     });
   }
+
+  it('keeps attribution and workspace binding when the dashboard locale exceeds the ticket limit', async () => {
+    const { app, headers, tickets } = await makeFixture(true);
+    const hint = '&od_locale=pt-br';
+    const surface = '€'.repeat(100);
+    const fixed = '/dashboard?surface=' + encodeURIComponent(surface);
+    const suffix = '&billing=plan&workspaceId=ws_active';
+    for (const length of [1024, 1025]) {
+      const padding = 'x'.repeat(length - fixed.length - suffix.length - hint.length);
+      const params = new URLSearchParams({ targetPath: '/pt-br/pricing', surface: surface + padding, requireAuth: '1' });
+      const response = await app.request('/auth/upgrade-handoff?' + params, { headers });
+      assert.equal(response.status, 302);
+      const base = fixed + padding + suffix;
+      assert.equal(tickets.at(-1)!.targetPath, length === 1024 ? base + hint : base);
+    }
+  });
 
   it('drops only the added Pricing locale when it alone exceeds the AMR ticket limit', async () => {
     const { app, headers, tickets } = await makeFixture(false);

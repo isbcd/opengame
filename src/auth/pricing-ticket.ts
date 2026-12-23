@@ -13,14 +13,17 @@ export function isPublicPricingTargetPath(targetPath: string): boolean {
 
 const AMR_TARGET_PATH_LIMIT = 1024;
 
-export function normalizePricingTicket(target: URL): void {
-  // AMR accepts only the Chinese locale prefix. Other locales reach Pricing
-  // through the landing page's explicit language hint after workspace binding.
-  const prefix = LOCALIZED_PRICING_PREFIXES.find((path) =>
-    target.pathname === path || target.pathname.startsWith(path + '/'));
-  if (!prefix || prefix === '/zh/pricing') return;
+export function localizedPricingPrefix(pathname: string): string | undefined {
+  return LOCALIZED_PRICING_PREFIXES.find((path) =>
+    pathname === path || pathname.startsWith(path + '/'));
+}
 
-  target.pathname = '/pricing' + target.pathname.slice(prefix.length);
+export function normalizePricingTicket(target: URL, prefix: string): void {
+  // Dashboard has no locale prefix. Direct Pricing tickets can retain Chinese.
+  if (target.pathname !== '/dashboard') {
+    if (prefix === '/zh/pricing') return;
+    target.pathname = '/pricing' + target.pathname.slice(prefix.length);
+  }
   const baseLength = target.pathname.length + target.search.length;
   target.searchParams.set('od_locale', prefix.split('/')[1]!);
   // Never trade attribution or binding for a hint. Leave existing overflows to AMR.

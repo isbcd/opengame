@@ -4,7 +4,7 @@ import {
 } from './silent-signin.ts';
 import { updateAccountSwitch, type AccountSwitchAction } from '../../shared/account-switch.ts';
 import { redirectWithAccountSwitch, renderAuthPopupCallbackResponse, serializeScriptJson } from './browser-handoff.ts';
-import { isPublicPricingTargetPath, normalizePricingTicket } from './pricing-ticket.ts';
+import { isPublicPricingTargetPath, localizedPricingPrefix, normalizePricingTicket } from './pricing-ticket.ts';
 import { LOCALIZED_PRICING_PREFIXES } from '../../shared/pricing-locales.ts';
 import { LANDING_ATTRIBUTION_KEYS, sanitizeLandingAttributionValue } from '../../tracking/landing-attribution.ts';
 import { createHmac, randomUUID } from 'node:crypto';
@@ -1822,6 +1822,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       // A session in another tab may have appeared since Studio rendered this link.
       const ticketTarget = new URL(targetPath, 'https://example.invalid');
       const publicPricing = isPublicPricingTargetPath(targetPath);
+      const pricingPrefix = localizedPricingPrefix(ticketTarget.pathname);
       const campaign = billingReturnEnabled && publicPricing;
       if (campaign) {
         ticketTarget.pathname = '/dashboard';
@@ -2119,7 +2120,7 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       if (externalWorkspaceId) {
         ticketTarget.searchParams.set('workspaceId', externalWorkspaceId);
       }
-      if (publicPricing && !campaign) normalizePricingTicket(ticketTarget);
+      if (pricingPrefix) normalizePricingTicket(ticketTarget, pricingPrefix);
       const billingReturnTo = externalWorkspaceId && ['/dashboard', '/wallet', '/subscription'].includes(ticketTarget.pathname)
         ? publicBillingReturn(deps.config, c.req.raw, returnPage)
         : undefined;
