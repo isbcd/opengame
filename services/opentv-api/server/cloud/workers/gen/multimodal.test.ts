@@ -495,7 +495,8 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     assert.equal(h3Credits, 4000n);
     assert.equal(calls.at(-1)?.body?.resolution, '768p');
 
-    // TTS forwards input_characters count (AMR pricing/estimate schema) and maps missing-text 422 with detail
+    // TTS forwards input_characters count (AMR pricing/estimate schema), defaults cleanly when empty
+    // (for blank audio nodes or upstream LLM -> TTS wiring), and preserves 422 MEDIA_REQUEST_INVALID mapping.
     const ttsCredits = await pm.estimate(actor, {
       model: 'opendesign:byteplus-tts-2',
       nodeType: 'audio',
@@ -503,13 +504,16 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     });
     assert.equal(ttsCredits, 9n);
     assert.equal(calls.at(-1)?.body?.input_characters, 10);
+    const emptyTtsCredits = await pm.estimate(actor, { model: 'opendesign:byteplus-tts-2', nodeType: 'audio' });
+    assert.equal(emptyTtsCredits, 9n);
+    assert.equal(calls.at(-1)?.body?.input_characters, 100);
     await assert.rejects(
-      () => pm.estimate(actor, { model: 'opendesign:byteplus-tts-2', nodeType: 'audio' }),
+      () => pm.estimate(actor, { model: 'opendesign:minimax-h3', nodeType: 'video', resolution: '4K', durationSec: 5 }),
       (err: unknown) =>
         err instanceof Error
         && err.message === 'MEDIA_REQUEST_INVALID'
         && (err as { status?: number; detail?: string }).status === 422
-        && /input_characters is required/i.test((err as { detail?: string }).detail ?? ''),
+        && /unsupported resolution/i.test((err as { detail?: string }).detail ?? ''),
     );
 
     // Unsupported upstream model returns accurate 404 MEDIA_MODEL_NOT_FOUND instead of opaque 503 MEDIA_UNAVAILABLE
@@ -1896,5 +1900,172 @@ describe('OPEND-8361 generation recovery', () => {
     });
     assert.equal(res.status, 200, 'empty-body POST /generation/jobs/:id/cancel must not fail with 415');
     assert.deepEqual(await res.json(), { ok: true, id: 'job-123' });
+  });
+
+  it('supports image/video -> text multimodal dispatch, editor chaining/stills, empty outputText fallback, director prompt & image maxInputImages', async () => {
+    const comboGraph = {
+      nodes: [
+        {
+          id: 'img-static',
+          type: 'image' as const,
+          position: { x: 0, y: 0 },
+          data: {
+            label: 'Static Uploaded',
+            inputAssets: [{ id: 'a1', kind: 'image', relativePath: 'assets/hero.png' }],
+          },
+        },
+        {
+          id: 'scr-empty-out',
+          type: 'script' as const,
+          position: { x: 0, y: 100 },
+          data: { prompt: 'Rainy neon harbor', outputText: '' },
+        },
+        {
+          id: 'dir-1',
+          type: 'director' as const,
+          position: { x: 100, y: 100 },
+          data: { prompt: 'Wide anamorphic framing' },
+        },
+        {
+          id: 'note-1',
+          type: 'note' as const,
+          position: { x: 0, y: 200 },
+          data: { label: 'Sticky Note' },
+        },
+        {
+          id: 'txt-vision',
+          type: 'text' as const,
+          position: { x: 240, y: 0 },
+          data: { model: 'gemini-3.8-flash', prompt: 'Describe the colors in this image.' },
+        },
+        {
+          id: 'img-i2i',
+          type: 'image' as const,
+          position: { x: 240, y: 100 },
+          data: { model: 'opendesign:custom-cap2-img', mode: 'image-to-image', prompt: 'Refine scene' },
+        },
+        {
+          id: 'ed-stills',
+          type: 'editor' as const,
+          position: { x: 480, y: 0 },
+          data: { label: 'Stills Editor' },
+        },
+        {
+          id: 'ed-chain',
+          type: 'editor' as const,
+          position: { x: 720, y: 0 },
+          data: { label: 'Chained Editor' },
+        },
+        {
+          id: 'vid-from-ed',
+          type: 'video' as const,
+          position: { x: 720, y: 120 },
+          data: { model: 'opendesign:happywan', mode: 'video-to-video', prompt: 'Extend' },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'img-static', target: 'txt-vision', targetHandle: 'ref_image' },
+        { id: 'e2', source: 'scr-empty-out', target: 'img-i2i', targetHandle: 'prompt' },
+        { id: 'e3', source: 'dir-1', target: 'img-i2i', targetHandle: 'prompt' },
+        { id: 'e4', source: 'img-static', target: 'img-i2i', targetHandle: 'ref_image' },
+        { id: 'e5', source: 'img-static', target: 'ed-stills', targetHandle: 'ref_image' },
+        { id: 'e6', source: 'ed-stills', target: 'ed-chain', targetHandle: 'video' },
+        { id: 'e7', source: 'ed-stills', target: 'vid-from-ed', targetHandle: 'video' },
+      ],
+    };
+    const capCatalog = [
+      {
+        id: 'opendesign:custom-cap2-img',
+        name: 'Cap2',
+        displayName: 'Cap2',
+        providerId: 'opendesign-account' as const,
+        providerKind: 'opendesign-account' as const,
+        modality: 'image' as const,
+        categories: ['IMAGE'],
+        description: '',
+        supportedModes: ['text-to-image', 'image-to-image'],
+        capabilities: { edits: true, maxInputImages: 2 },
+        source: 'live' as const,
+      },
+    ];
+    const steps = planSteps(comboGraph as never, undefined, capCatalog);
+    const stepIds = steps.map(s => s.nodeId);
+    assert.ok(!stepIds.includes('img-static'), 'static uploaded image node without model must be skipped in whole-canvas plan');
+    assert.ok(!stepIds.includes('note-1'), 'note node must be skipped in whole-canvas plan');
+    assert.ok(stepIds.includes('txt-vision'));
+    assert.ok(stepIds.includes('ed-stills'), 'image -> editor must be renderable');
+    assert.ok(stepIds.includes('ed-chain'), 'editor -> editor must be renderable');
+    assert.ok(stepIds.includes('vid-from-ed'));
+
+    const visionStep = steps.find(s => s.nodeId === 'txt-vision')!;
+    assert.deepEqual(visionStep.mediaInputs, [{ sourceNodeId: 'img-static', role: 'reference', targetHandle: 'ref_image' }]);
+
+    const i2iStep = steps.find(s => s.nodeId === 'img-i2i')!;
+    assert.equal(i2iStep.maxInputImages, 2);
+    assert.equal(
+      JSON.parse(i2iStep.body).prompt,
+      'Rainy neon harbor\nWide anamorphic framing\nRefine scene',
+      'empty outputText must not erase prompt and director prompt must forward',
+    );
+
+    const edChainStep = steps.find(s => s.nodeId === 'ed-chain')!;
+    assert.deepEqual(edChainStep.editorInputs?.videoNodeIds, ['ed-stills']);
+    const vidFromEdStep = steps.find(s => s.nodeId === 'vid-from-ed')!;
+    assert.deepEqual(vidFromEdStep.mediaInputs, [{ sourceNodeId: 'ed-stills', role: 'video_ref', targetHandle: 'video' }]);
+
+    // Dispatch txt-vision: verify inline base64 data URL image_url attachment AND Layer 2 fallback on text-only 400
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+    const chatBodies: Array<Record<string, unknown>> = [];
+    const fVis = fixture('text');
+    fVis.order.node_id = 'txt-vision';
+    fVis.order.request_body_sha256 = digest(visionStep.body);
+    fVis.bus.load = async () => ({ sessionHash: 'hash', steps });
+    const apiVis = {
+      ...createAmr({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, async (_input, init) => {
+        chatBodies.push(JSON.parse(String(init?.body ?? '{}')));
+        if (chatBodies.length === 1) {
+          return Response.json({ error: { message: 'model does not support image_url content' } }, { status: 400 });
+        }
+        return Response.json({ choices: [{ message: { content: 'Fallback text description' } }] });
+      }),
+      membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+    };
+    const dbVis = {
+      query: async (sql: string) => {
+        if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) return { rows: [{ ...fVis.order }], rowCount: 1 };
+        if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
+        if (sql.includes('SELECT project_id, canvas_id FROM tv_dag_runs')) return { rows: [{ project_id: 'p1', canvas_id: 'c1' }], rowCount: 1 };
+        if (sql.includes('SELECT graph FROM tv_canvases')) return { rows: [{ graph: comboGraph }], rowCount: 1 };
+        if (sql.includes('SELECT status FROM tv_jobs')) return { rows: [{ status: 'submitting' }], rowCount: 1 };
+        if (sql.includes('SELECT r.project_id, r.canvas_id, j.node_id')) return { rows: [{ project_id: 'p1', canvas_id: 'c1', node_id: 'txt-vision' }], rowCount: 1 };
+        if (sql.includes("UPDATE tv_jobs SET status='submitting'")) { fVis.job.status = 'submitting'; return { rows: [{ job_id: 'job' }], rowCount: 1 }; }
+        if (sql.includes("UPDATE tv_jobs SET status=$3")) { fVis.job.status = 'succeeded'; return { rows: [], rowCount: 1 }; }
+        if (sql.includes('UPDATE tv_video_orders SET status=$2')) return { rows: [{ status: 'succeeded' }], rowCount: 1 };
+        if (sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...fVis.job }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({ query: (sql: string) => dbVis.query(sql), release: () => {} }),
+    } as unknown as Pool;
+    const readAssetCalls: string[] = [];
+    const servicesVis = {
+      bus: fVis.bus,
+      media: {
+        cancel: async () => {},
+        save: async () => ({ sha: 'a'.repeat(64), size: 1 }),
+        readAsset: async (_db: Pool, _ws: string, _proj: string, assetId: string) => {
+          readAssetCalls.push(assetId);
+          return { bytes: pngBytes, contentType: 'image/png' };
+        },
+      },
+    } as Services;
+    await dispatch(dbVis, apiVis, servicesVis, { workspaceId: 'ws', jobId: 'job' });
+    assert.deepEqual(readAssetCalls, ['assets/hero.png'], 'must preserve relativePath directory prefix and fall back to inputAssets');
+    assert.equal(chatBodies.length, 2, 'should first send multimodal image_url then fall back to text-only on vision 400');
+    const firstContent = (chatBodies[0].messages as Array<{ content: unknown }>)[0].content as Array<{ type: string; image_url?: { url: string } }>;
+    assert.equal(firstContent[0].type, 'text');
+    assert.equal(firstContent[1].type, 'image_url');
+    assert.match(firstContent[1].image_url!.url, /^data:image\/png;base64,/);
+    assert.equal((chatBodies[1].messages as Array<{ content: unknown }>)[0].content, 'Describe the colors in this image.');
+    assert.equal(fVis.job.status, 'succeeded');
   });
 });

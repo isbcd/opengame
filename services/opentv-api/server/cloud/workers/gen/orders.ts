@@ -253,6 +253,54 @@ async function loadCanvasGraph(
   return { projectId, canvasId, nodes };
 }
 
+const MAX_TEXT_MULTIMODAL_ATTACHMENTS = 4;
+const MAX_TEXT_IMAGE_BYTES = 8 * 1024 * 1024;
+const MAX_TEXT_VIDEO_BYTES = 6 * 1024 * 1024;
+
+function sniffAttachmentMimeType(bytes: Uint8Array, fallback: string): string {
+  if (bytes.byteLength >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+    return 'image/png';
+  }
+  if (bytes.byteLength >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    bytes.byteLength >= 12
+    && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46
+    && bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  if (bytes.byteLength >= 8 && bytes[4] === 0x66 && bytes[5] === 0x74 && bytes[6] === 0x79 && bytes[7] === 0x70) {
+    return 'video/mp4';
+  }
+  return fallback || 'image/png';
+}
+
+function stripChatMultimodalParts(bodyStr: string): string | null {
+  try {
+    const parsed = JSON.parse(bodyStr) as { messages?: Array<{ role?: string; content?: unknown }> };
+    if (!Array.isArray(parsed?.messages)) return null;
+    let stripped = false;
+    const nextMessages = parsed.messages.map(msg => {
+      if (!Array.isArray(msg?.content)) return msg;
+      const parts = msg.content as Array<{ type?: string; text?: string }>;
+      const hasNonText = parts.some(p => p && typeof p === 'object' && p.type !== 'text');
+      if (!hasNonText) return msg;
+      stripped = true;
+      const textOnly = parts
+        .filter(p => p && typeof p === 'object' && p.type === 'text' && typeof p.text === 'string')
+        .map(p => p.text!)
+        .join('\n');
+      return { ...msg, content: textOnly };
+    });
+    if (!stripped) return null;
+    return JSON.stringify({ ...parsed, messages: nextMessages });
+  } catch {
+    return null;
+  }
+}
+
 async function buildRuntimeMediaBody(
   db: Pool,
   api: Amr,
@@ -260,8 +308,10 @@ async function buildRuntimeMediaBody(
   order: Order,
   step: Step,
 ): Promise<{ body: string } | { failure: JobFailure }> {
-  const hasDynamicMedia = Boolean(step.mediaInputs?.length) && (step.modality === 'image' || step.modality === 'video');
-  const hasStaticMedia = Boolean(step.staticAssets?.length) && (step.modality === 'image' || step.modality === 'video');
+  const isMediaModality = step.modality === 'image' || step.modality === 'video';
+  const isTextMultimodal = step.modality === 'text';
+  const hasDynamicMedia = Boolean(step.mediaInputs?.length) && (isMediaModality || isTextMultimodal);
+  const hasStaticMedia = Boolean(step.staticAssets?.length) && (isMediaModality || isTextMultimodal);
   const hasDynamicPrompt = Boolean(
     step.promptSources?.sources.length
     && step.promptSources.sources.some(src => step.parents.includes(src.sourceNodeId)),
@@ -270,15 +320,16 @@ async function buildRuntimeMediaBody(
     return { body: step.body };
   }
 
-  const canUploadMedia = Boolean(services.media.readAsset && typeof api.uploadMedia === 'function');
-  const needsMedia = (hasDynamicMedia || hasStaticMedia) && canUploadMedia;
+  const canReadAsset = Boolean(services.media.readAsset);
+  const canUploadMedia = Boolean(canReadAsset && typeof api.uploadMedia === 'function');
+  const needsMedia = (hasDynamicMedia || hasStaticMedia) && (isTextMultimodal ? canReadAsset : canUploadMedia);
   if (!needsMedia && !hasDynamicPrompt) {
     return { body: step.body };
   }
 
   const canvas = await loadCanvasGraph(db, order.workspaceId, order);
   if (!canvas) {
-    if (hasDynamicMedia && canUploadMedia) {
+    if (hasDynamicMedia && (isTextMultimodal ? canReadAsset : canUploadMedia)) {
       return {
         failure: {
           code: 'MISSING_UPSTREAM_CANVAS',
@@ -365,11 +416,60 @@ async function buildRuntimeMediaBody(
 
   if (pendingAssets.length === 0) return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
 
+  // Multimodal text/script nodes (e.g. image -> text "Image to Prompt" or video -> text)
+  // embed bounded upstream media as inline base64 OpenAI `image_url` data URLs.
+  if (step.modality === 'text') {
+    const mediaParts: Array<{ type: 'image_url'; image_url: { url: string } }> = [];
+    for (const ref of pendingAssets.slice(0, MAX_TEXT_MULTIMODAL_ATTACHMENTS)) {
+      const assetData = await services.media.readAsset!(db, order.workspaceId, canvas.projectId, ref.assetId);
+      if (!assetData) {
+        return {
+          failure: {
+            code: 'UPSTREAM_ASSET_NOT_FOUND',
+            message: `Referenced asset "${ref.assetId}" was not found in project storage.`,
+          },
+        };
+      }
+      const maxBytes = ref.role === 'video_ref' ? MAX_TEXT_VIDEO_BYTES : MAX_TEXT_IMAGE_BYTES;
+      if (assetData.bytes.byteLength > maxBytes) continue;
+      const mime = sniffAttachmentMimeType(
+        assetData.bytes,
+        ref.role === 'video_ref' ? 'video/mp4' : assetData.contentType,
+      );
+      const dataUrl = `data:${mime};base64,${Buffer.from(assetData.bytes).toString('base64')}`;
+      mediaParts.push({ type: 'image_url', image_url: { url: dataUrl } });
+    }
+    if (mediaParts.length > 0 && Array.isArray(parsed.messages) && parsed.messages.length > 0) {
+      const first = parsed.messages[0] as { role?: unknown; content?: unknown } | undefined;
+      if (first && typeof first === 'object') {
+        const textPart = typeof first.content === 'string' ? first.content : '';
+        parsed.messages = [
+          {
+            ...first,
+            content: [
+              ...(textPart ? [{ type: 'text', text: textPart }] : []),
+              ...mediaParts,
+            ],
+          },
+          ...parsed.messages.slice(1),
+        ];
+        bodyMutated = true;
+      }
+    }
+    return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
+  }
+
   const uploadedImageIds: string[] = [];
   const uploadedVideoImages: Array<{ asset_id: string; role: CloudVideoImageRole; key: string }> = [];
   const uploadedVideos: Array<{ asset_id: string; role: string }> = [];
 
-  for (const ref of pendingAssets) {
+  // Respect dynamic catalog image edit limits before uploading unnecessary assets.
+  const effectivePending =
+    step.modality === 'image' && step.maxInputImages !== undefined
+      ? (step.maxInputImages <= 0 ? [] : pendingAssets.slice(0, step.maxInputImages))
+      : pendingAssets;
+
+  for (const ref of effectivePending) {
     const assetData = await services.media.readAsset!(db, order.workspaceId, canvas.projectId, ref.assetId);
     if (!assetData) {
       return {
@@ -395,7 +495,9 @@ async function buildRuntimeMediaBody(
   }
 
   if (step.modality === 'image' && uploadedImageIds.length > 0) {
-    parsed.images = uploadedImageIds;
+    parsed.images = step.maxInputImages !== undefined && step.maxInputImages > 0
+      ? uploadedImageIds.slice(0, step.maxInputImages)
+      : uploadedImageIds;
     bodyMutated = true;
   } else if (step.modality === 'video') {
     const reconciled = reconcileCloudVideoMediaInputs(uploadedVideoImages, uploadedVideos, {
@@ -885,9 +987,9 @@ async function send(
     return;
   }
   // Defense-in-depth Layer 2 (pre-billing, synchronous HTTP 400): if AMR's live published
-  // image output profiles or video input/parameter rules shifted ahead of our catalog cache,
-  // adapt once pre-billing and resubmit with a rotated idempotency key.
-  if ((modality === 'image' || modality === 'video') && response.status === 400) {
+  // image output profiles, video input/parameter rules, or text-only multimodal limits shifted
+  // ahead of our catalog cache, adapt once pre-billing and resubmit with a rotated idempotency key.
+  if ((modality === 'image' || modality === 'video' || modality === 'text') && response.status === 400) {
     let rawMessage = '';
     try {
       const parsed = await parseUpstreamErrorBody(response.clone());
@@ -895,14 +997,17 @@ async function send(
     } catch {
       // Ignore clone read issues and let normal persistResponse surface the original error.
     }
-    const adaptedBody = rawMessage
-      ? modality === 'image'
-        ? adaptImageBodyFromAmrProfileError(body, rawMessage)
-        : adaptVideoBodyFromAmrError(body, rawMessage)
-      : null;
+    const adaptedBody = modality === 'text'
+      ? (/image_url|multimodal|vision|image|video|content/i.test(rawMessage) ? stripChatMultimodalParts(body) : null)
+      : rawMessage
+        ? modality === 'image'
+          ? adaptImageBodyFromAmrProfileError(body, rawMessage)
+          : adaptVideoBodyFromAmrError(body, rawMessage)
+        : null;
     if (adaptedBody) {
       await response.body?.cancel().catch(() => {});
-      const adaptedKey = `${order.idempotency_key}:${modality === 'image' ? 'profile-adapt' : 'video-adapt'}`;
+      const suffix = modality === 'image' ? 'profile-adapt' : modality === 'video' ? 'video-adapt' : 'text-fallback';
+      const adaptedKey = `${order.idempotency_key}:${suffix}`;
       await saveReceiptRef(services, order, adaptedKey, adaptedBody);
       try {
         response = await api.submit(order, adaptedKey, adaptedBody, modality);

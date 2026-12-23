@@ -11,10 +11,16 @@ export function projectAssets(s: Sandbox, db: Pool, store: MediaObjects, scope: 
   return async (assetId: string, script = false) => {
     const cached = files.get(assetId);
     if (cached) return cached;
-    const ids = [workspaceId, projectId, assetId];
-    const { rows: [asset] } = await db.query('SELECT blob_sha256, remote_cdn_url FROM tv_project_assets ' +
-      'WHERE workspace_id = $1 AND project_id = $2 AND asset_id = $3', ids);
+    const extRe = /\.(png|jpe?g|webp|gif|mp4|webm|mov|mp3|wav|m4a|aac|ogg)$/i;
+    const normalized = assetId.replace(extRe, '');
+    const leaf = assetId.split('/').pop() ?? assetId;
+    const leafNormalized = leaf.replace(extRe, '');
+    const candidates = [...new Set([assetId, normalized, leaf, leafNormalized].filter(Boolean))];
+    const { rows: [asset] } = await db.query('SELECT asset_id, blob_sha256, remote_cdn_url FROM tv_project_assets ' +
+      'WHERE workspace_id = $1 AND project_id = $2 AND asset_id = ANY($3::text[]) LIMIT 1', [workspaceId, projectId, candidates]);
     if (!asset) throw new Error('Missing project asset');
+    const resolvedAssetId = asset.asset_id ?? assetId;
+    const ids = [workspaceId, projectId, resolvedAssetId];
     const name = 'input-' + files.size;
     let file: string;
     if (asset.blob_sha256) {
