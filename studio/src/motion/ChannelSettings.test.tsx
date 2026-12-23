@@ -1097,15 +1097,6 @@ describe('ChannelSettings pure-cloud channel management', () => {
           }
           return jsonResponse({ channels: [makeChannel({ name: 'Recovered Bot' })] });
         }
-  it('localizes Feishu editor Service region, saved default name, credential field labels, and pairing roles in zh-CN', async () => {
-    const channel = makeChannel({ name: 'Feishu / Lark' });
-    const pairing = makePairing({ externalSenderName: null, externalSenderId: null, role: 'collaborator' });
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (input: RequestInfo | URL) => {
-        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
-        if (url.endsWith(apiUrl('channels'))) return jsonResponse({ channels: [channel] });
-        if (url.includes('/pairings')) return jsonResponse({ pairings: [pairing] });
         return jsonResponse({});
       }),
     );
@@ -1190,6 +1181,29 @@ describe('ChannelSettings pure-cloud channel management', () => {
       img!.dispatchEvent(new Event('error'));
     });
     expect(container.querySelector('.om-channel-guide-thumb')).toBeNull();
+  });
+  it('localizes Feishu editor Service region, saved default name, credential field labels, and pairing roles in zh-CN', async () => {
+    const channel = makeChannel({ name: 'Feishu / Lark' });
+    const pairing = makePairing({ externalSenderName: null, externalSenderId: null, role: 'collaborator' });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith(apiUrl('channels'))) return jsonResponse({ channels: [channel] });
+        if (url.includes('/pairings')) return jsonResponse({ pairings: [pairing] });
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
     // Saved card localizes default platform name and configured credential field labels.
     const savedCard = container.querySelector('.om-channel-saved-card');
     expect(savedCard).not.toBeNull();

@@ -394,6 +394,8 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
       errorCode: 'auth_required',
       error: 'Authentication required',
     })).toMatchObject({ kind: 'auth_required', status: 401 });
+  });
+
   it('localizes recommended schedules, stock Odi persona, and platform labels in zh-CN while preserving custom persona', async () => {
     const stockSnap = makeSnapshot();
     stockSnap.profile.persona = DEFAULT_PERSONAL_AGENT_PERSONA;
