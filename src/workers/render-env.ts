@@ -1,4 +1,6 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { projectPath } from '../../shared/project-validation.ts';
+import { bundledGsap, needsProjectGsap, PROJECT_GSAP_PATH } from '../services/project-gsap.ts';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { isTemplateEntry } from '@hyperframes/core/compiler';
 import {
@@ -276,20 +278,24 @@ async function readOptionalUtf8(filePath: string): Promise<string | null> {
   }
 }
 
-/**
- * Read `.hyperframes/studio-manual-edits.json` and `.hyperframes/studio-motion.json`
- * from an ephemeral hydrated `/tmp` directory and inject their render runtime scripts into
- * the ephemeral copy of the target entry HTML file (never modifying PG or S3 snapshots).
- */
-export async function injectStudioRenderParityIntoHydratedDir(
+// Supply runtime dependencies and Studio edits only in the disposable render copy.
+export async function prepareHydratedRenderProject(
   projectDir: string,
-  compositionPath = 'index.html',
+  compositionPath: string,
+  files: readonly { path: string }[],
 ): Promise<{ injectedManualEdits: boolean; injectedStudioMotion: boolean }> {
   const normalizedComposition = compositionPath.replace(/^\/+/, '') || 'index.html';
   const entryFullPath = path.resolve(projectDir, normalizedComposition);
   const resolvedRoot = path.resolve(projectDir);
   if (entryFullPath !== resolvedRoot && !entryFullPath.startsWith(`${resolvedRoot}${path.sep}`)) {
     throw new Error(`INVALID_PATH: Composition path escapes hydrated render directory: ${compositionPath}`);
+  }
+
+  if (await needsProjectGsap(files, file =>
+    readFile(path.join(resolvedRoot, projectPath(file.path, true)), 'utf8'))) {
+    const target = path.join(resolvedRoot, PROJECT_GSAP_PATH);
+    await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+    await writeFile(target, bundledGsap(), { flag: 'wx', mode: 0o600 });
   }
 
   const [manualEditsJson, studioMotionJson] = await Promise.all([

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { it } from 'node:test';
 import { sha256Hex } from '../../src/studio/etag.ts';
 import { hydrateSnapshotFilesToDir } from '../../src/workers/render-export.ts';
+import { buildProjectApiPath } from '../../studio/src/utils/projectRouting.ts';
 import type { createStudioTestEnv } from './studio-diskless.test.ts';
 
 const asset = 'assets/gsap.min.js';
@@ -33,8 +34,11 @@ export function registerProjectGsapCases(createEnv: typeof createStudioTestEnv) 
 
   for (const [name, html, expected] of [
     ['entry', script(asset), 'bundled'],
+    ['absolute project path', script('/' + asset), 'bundled'],
     ['relative entry', script('./' + asset), 'bundled'],
     ['nested scene', '<template>' + script('../' + asset) + '</template>', 'bundled'],
+    ['nested traversal', script('../../' + asset), null],
+    ['nested sibling', script(asset), null],
     ['custom file', script(asset), 'original'],
     ['no reference', '<!--' + script(asset) + '--><script>const s = "assets/gsap.min.js"</script>', null],
     ['unrelated paths', ['../' + asset, 'other/' + asset, 'assets/GSAP.min.js', 'assets/%67sap.min.js',
@@ -42,9 +46,10 @@ export function registerProjectGsapCases(createEnv: typeof createStudioTestEnv) 
   ] as const) {
     it(`resolves GSAP consistently for preview and export without editing history: ${name}`, async t => {
       const env = createEnv();
-      const owner = name === 'nested scene' ? 'compositions/scene.html' : 'index.html';
+      const owner = name.startsWith('nested') ? 'compositions/scene.html' : 'index.html';
       const initialFiles = [{ path: owner, content: html }];
       const custom = 'window.gsap = { custom: true };';
+      if (name === 'nested sibling') initialFiles.push({ path: 'compositions/' + asset, content: custom });
       if (expected === 'original') initialFiles.push({ path: asset, content: custom });
       const { projectId } = await env.workspace.createProject(env.auth, { initialFiles });
       const history = structuredClone(env.pgClient.rows('project_version_files'));
@@ -55,7 +60,7 @@ export function registerProjectGsapCases(createEnv: typeof createStudioTestEnv) 
         projectDir, workspaceId: env.auth.workspaceId, storage: env.storage, compositionPath: owner,
         files: before, onlyReferencedMedia: true,
       });
-      const url = `/api/projects/${projectId}/preview/`;
+      const url = buildProjectApiPath(projectId, '/preview/');
       const response = await env.studioApp.request(url + asset);
       const target = path.join(projectDir, asset);
       if (expected === null) {

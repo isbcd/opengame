@@ -181,14 +181,8 @@ export function buildBlankProjectFiles(title: string, namingLanguage?: string | 
     null,
     2,
   ) + '\n';
-  const motionProjectJson = JSON.stringify(
-    {
-      title,
-      ...(namingLanguage ? { namingLanguage } : {}),
-    },
-    null,
-    2,
-  ) + '\n';
+  const metadata = { title, ...(namingLanguage ? { namingLanguage } : {}) };
+  const motionProjectJson = JSON.stringify(metadata, null, 2) + '\n';
   const motionAssetsJson = JSON.stringify({ assets: [] }, null, 2) + '\n';
 
   return [
@@ -370,10 +364,7 @@ export class WorkspaceService {
   async createProject(ctx: AuthContext, input: CreateProjectInput = {}): Promise<CreatedProjectResult> {
     assertValidUuid(ctx.workspaceId, 'workspaceId');
     const title = safeTitle(input.title, 'Untitled Project');
-    const initialFiles =
-      input.initialFiles && input.initialFiles.length > 0
-        ? [...input.initialFiles]
-        : buildBlankProjectFiles(title, input.namingLanguage);
+    const initialFiles = input.initialFiles?.length ? input.initialFiles : buildBlankProjectFiles(title, input.namingLanguage);
 
     interface PreparedInitFile {
       path: string;

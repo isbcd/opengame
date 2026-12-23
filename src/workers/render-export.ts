@@ -67,7 +67,6 @@ import {
   compThumbnailKey,
   exportKey,
 } from '../infra/storage.ts';
-import { bundledGsap, needsProjectGsap, PROJECT_GSAP_PATH } from '../services/project-gsap.ts';
 import { resolveBlobStorageKey } from '../services/project-files-service.ts';
 import type { BlobScope } from '../contracts/storage.ts';
 import type { QueueService } from '../infra/queues.ts';
@@ -76,7 +75,7 @@ import { mimeTypeForExportFormat } from '../services/export-service.ts';
 import {
   assertRenderSubprocessEnvClean,
   buildRenderSubprocessEnv,
-  injectStudioRenderParityIntoHydratedDir,
+  prepareHydratedRenderProject,
 } from './render-env.ts';
 import {
   processBakeCatalogFilmstripsJob,
@@ -737,15 +736,7 @@ export async function hydrateSnapshotFilesToDir(params: {
     hydratedCount = params.files.length;
   }
 
-  if (await needsProjectGsap(params.files, file =>
-    readFile(path.join(resolvedRoot, projectPath(file.path, true)), 'utf8'))) {
-    const target = path.join(resolvedRoot, PROJECT_GSAP_PATH);
-    await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
-    await writeFile(target, bundledGsap(), { flag: 'wx', mode: 0o600 });
-  }
-
-  // Inject studio manual edits & studio motion render parity scripts into the ephemeral HTML copy (#9 §6.3).
-  const parity = await injectStudioRenderParityIntoHydratedDir(resolvedRoot, params.compositionPath);
+  const parity = await prepareHydratedRenderProject(resolvedRoot, params.compositionPath, params.files);
 
   return {
     projectDir: resolvedRoot,
