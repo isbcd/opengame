@@ -298,7 +298,7 @@ export function createRuntimeMutations(deps: RuntimeMutationsDeps) {
       if (!target) {
         throw new CloudError('NOT_FOUND', 'Scheduled task not found.', { status: 404 });
       }
-      await executeScheduleLocked(workerSupportDeps, owner, target);
+      await executeScheduleLocked(workerSupportDeps, owner, target, { locale: opts?.locale });
       return deps.buildState(owner, { locked: true, locale: opts?.locale });
     });
   }

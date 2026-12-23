@@ -510,7 +510,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
                 <div className="om-channel-catalog-head">
                   <ChannelPlatformIcon platform={spec.id} size={20} badge badgeSize={36} />
                   <div className="om-channel-catalog-title">
-                    <h3>{spec.name}</h3>
+                    <h3>{t(spec.name)}</h3>
                     <span className="om-channel-transport-pill">{t(spec.transportLabel)}</span>
                   </div>
                 </div>
@@ -528,7 +528,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
                     onClick={() => openCreateForm(spec.id)}
                   >
                     <RemixIcon name="add-line" size={14} />
-                    <span>{t('Connect {name}', { name: spec.name })}</span>
+                    <span>{t('Connect {name}', { name: t(spec.name) })}</span>
                   </Button>
                 </div>
               </article>

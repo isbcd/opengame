@@ -189,7 +189,7 @@ export function PersonalAgentAboutView({
                 >
                   <span className="om-pa-ch-row-lead">
                     <ChannelPlatformIcon platform={spec.id} size={20} badge />
-                    <span className="om-pa-connector-name">{spec.name}</span>
+                    <span className="om-pa-connector-name">{t(spec.name)}</span>
                   </span>
                   <span className="om-pa-connector-cta" data-connected={count > 0 ? 'true' : undefined}>
                     {count > 0 ? (

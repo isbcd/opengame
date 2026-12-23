@@ -1,13 +1,74 @@
 import type { ChannelPlatform } from '../../../../shared/channels';
 import {
+  RECOMMENDED_SCHEDULE_PRESETS,
   resolvePersonalAgentIdentity,
+  type ManagedSessionState,
   type ManagedSessionSummary,
   type PersonalAgentActivityItem,
   type PersonalAgentMessage,
+  type PersonalAgentScheduledTask,
   type PersonalAgentStateSnapshot,
 } from '../../../../shared/personal-agent';
 import { navigateWorkspaceHistory } from '../../utils/workspaceHistory';
 import type { AgentExpression } from '../PersonalAgentAvatar';
+
+export const DEFAULT_STOCK_PERSONA_TEMPLATE = [
+  "I'm {name}, the Personal AI Creative Agent of OpenDesign (Open. by design) — the open-source full-stack AI-native creative suite.",
+  'I keep one continuous memory across Web, Desktop, MCP, and your connected messaging apps (Feishu / Lark, Discord, and Slack), coordinate parallel Work Agent tasks across Design Studio, Motion Studio & Audio, and Game Studio, and publish live share links when you are ready.',
+  'I reply in your language with concise, structured answers — one clear sentence when one is enough, and proactive suggestions when a project needs your call.',
+].join('\n\n');
+
+const PRESET_BY_ID = new Map(RECOMMENDED_SCHEDULE_PRESETS.map((preset) => [preset.id, preset]));
+
+function defaultScheduleLabelForCadence(cadence: PersonalAgentScheduledTask['cadence']): string {
+  if (cadence === 'once') return 'One-time';
+  if (cadence === 'hourly') return 'Every hour';
+  if (cadence === 'weekly') return 'Every week';
+  return 'Every day';
+}
+
+export function localizeScheduleLabel(
+  label: string,
+  t: (key: string, params?: Record<string, string | number>) => string,
+  options?: { presetId?: string; cadence?: PersonalAgentScheduledTask['cadence'] },
+): string {
+  const preset = options?.presetId ? PRESET_BY_ID.get(options.presetId) : undefined;
+  if (preset && label === preset.scheduleLabel) return t(preset.scheduleLabel);
+  if (options?.cadence && label === defaultScheduleLabelForCadence(options.cadence)) {
+    return t(label);
+  }
+  if (!options?.presetId && !options?.cadence) {
+    if (label === 'One-time' || label === 'Every hour' || label === 'Every day' || label === 'Every week') {
+      return t(label);
+    }
+  }
+  return label;
+}
+
+export function localizeScheduleTask(
+  item: Pick<PersonalAgentScheduledTask, 'presetId' | 'cadence' | 'title' | 'description' | 'scheduleLabel'>,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): { title: string; description: string; scheduleLabel: string } {
+  const preset = item.presetId ? PRESET_BY_ID.get(item.presetId) : undefined;
+  const title = preset && item.title === preset.title ? t(preset.title) : item.title;
+  const description = preset && item.description === preset.description ? t(preset.description) : item.description;
+  const scheduleLabel = localizeScheduleLabel(item.scheduleLabel, t, {
+    presetId: item.presetId,
+    cadence: item.cadence,
+  });
+  return { title, description, scheduleLabel };
+}
+
+export function sessionStateLabel(
+  state: ManagedSessionState,
+  t: (key: string, params?: Record<string, string | number>) => string,
+): string {
+  if (state === 'running') return t('Running');
+  if (state === 'waiting') return t('Waiting');
+  if (state === 'failed') return t('Failed');
+  if (state === 'cancelled') return t('Cancelled');
+  return t('Session idle');
+}
 
 export type MainView = 'chat' | 'briefs' | 'schedules' | 'about';
 
@@ -32,7 +93,7 @@ export function navigateInternal(path: string) {
   void navigateWorkspaceHistory(path);
 }
 
-export function formatMessageHoverTime(iso: string): string {
+export function formatMessageHoverTime(iso: string, locale?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
   const now = new Date();
@@ -40,9 +101,9 @@ export function formatMessageHoverTime(iso: string): string {
     && date.getMonth() === now.getMonth()
     && date.getDate() === now.getDate();
   if (sameDay) {
-    return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    return date.toLocaleTimeString(locale, { hour: 'numeric', minute: '2-digit' });
   }
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(locale, {
     month: 'short',
     day: 'numeric',
     hour: 'numeric',
@@ -50,10 +111,10 @@ export function formatMessageHoverTime(iso: string): string {
   });
 }
 
-export function formatMessageFullTime(iso: string): string {
+export function formatMessageFullTime(iso: string, locale?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString(undefined, {
+  return date.toLocaleString(locale, {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -99,7 +160,10 @@ export function shouldShowTimestamp(prev: PersonalAgentMessage | undefined, curr
   return b - a >= 10 * 60_000;
 }
 
-export function normalizeSnapshot(data: PersonalAgentStateSnapshot): PersonalAgentStateSnapshot {
+export function normalizeSnapshot(
+  data: PersonalAgentStateSnapshot,
+  t?: (key: string, params?: Record<string, string | number>) => string,
+): PersonalAgentStateSnapshot {
   const profile = { ...data.profile, ...resolvePersonalAgentIdentity(data.profile) };
   const sessions = Array.isArray(data.sessions) ? data.sessions : [];
   const activities = Array.isArray(data.activities) ? data.activities : [];
@@ -112,7 +176,9 @@ export function normalizeSnapshot(data: PersonalAgentStateSnapshot): PersonalAge
     && digest.startsWith(`${data.profile.name} is still getting to know you.`);
   const fallbackDigest = memories.length > 0
     ? memories.slice(0, 3).map((m) => m.content).join(' · ')
-    : `${profile.name} is still getting to know you. Chat naturally and I'll automatically remember what matters most.`;
+    : (t
+      ? t("{name} is still getting to know you. Chat naturally and I'll automatically remember what matters most.", { name: profile.name })
+      : `${profile.name} is still getting to know you. Chat naturally and I'll automatically remember what matters most.`);
   return {
     ...data,
     profile,

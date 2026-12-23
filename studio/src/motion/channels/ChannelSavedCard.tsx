@@ -35,6 +35,12 @@ export type ChannelSavedCardProps = {
   onCopyText: (text: string, feedback: string) => Promise<void>;
 };
 
+const PAIRING_ROLE_LABELS: Record<string, string> = {
+  owner: 'Owner',
+  collaborator: 'Collaborator',
+  member: 'Member',
+};
+
 export function ChannelSavedCard({
   channel,
   busy,
@@ -61,6 +67,8 @@ export function ChannelSavedCard({
   const { t } = useI18n();
   const spec = CLOUD_PLATFORM_BY_ID[channel.platform];
   const tone = statusTone(channel);
+  const displayChannelName = channel.name === spec.name ? t(spec.name) : channel.name;
+  const fieldLabelByKey = new Map<string, string>(spec.fields.map((field) => [field.key, field.label]));
 
   return (
     <article className="om-channel-saved-card" data-platform={channel.platform}>
@@ -69,7 +77,7 @@ export function ChannelSavedCard({
           <ChannelPlatformIcon platform={channel.platform} size={20} badge badgeSize={36} />
           <div className="om-channel-saved-copy">
             <div className="om-channel-saved-title-row">
-              <h3>{channel.name}</h3>
+              <h3>{displayChannelName}</h3>
               <span className="om-channel-status-pill" data-tone={tone}>
                 <span className="om-channel-status-dot" aria-hidden="true" />
                 <span>{t(statusLabel(tone))}</span>
@@ -98,14 +106,17 @@ export function ChannelSavedCard({
         <span className="om-channel-meta-label">{t('Configured credentials')}</span>
         <div className="om-channel-credential-chips">
           {channel.credentials.configuredFields.length > 0 ? (
-            channel.credentials.configuredFields.map((fieldKey) => (
-              <span key={fieldKey} className="om-channel-configured-pill">
-                <span>{fieldKey}</span>
-                {channel.credentials.hints?.[fieldKey] && (
-                  <code>{channel.credentials.hints[fieldKey]}</code>
-                )}
-              </span>
-            ))
+            channel.credentials.configuredFields.map((fieldKey) => {
+              const labelKey = fieldLabelByKey.get(fieldKey);
+              return (
+                <span key={fieldKey} className="om-channel-configured-pill">
+                  <span>{labelKey ? t(labelKey) : fieldKey}</span>
+                  {channel.credentials.hints?.[fieldKey] && (
+                    <code>{channel.credentials.hints[fieldKey]}</code>
+                  )}
+                </span>
+              );
+            })
           ) : (
             <span className="om-muted">{t('No credentials saved')}</span>
           )}
@@ -239,7 +250,7 @@ export function ChannelSavedCard({
                 className="om-channels-tonal-btn"
                 onClick={() => void onCopyText(lastInviteCode, t('Invite command copied'))}
               >
-                {t('Copy code')}
+                {t('Copy invite command')}
               </Button>
             </div>
           )}
@@ -261,7 +272,11 @@ export function ChannelSavedCard({
                     <div className="om-channel-pairing-copy">
                       <div className="om-channel-pairing-head">
                         <code>{pairing.code}</code>
-                        <span>{pairing.externalSenderName || pairing.externalSenderId || pairing.role}</span>
+                        <span>
+                          {pairing.externalSenderName
+                            || pairing.externalSenderId
+                            || (PAIRING_ROLE_LABELS[pairing.role] ? t(PAIRING_ROLE_LABELS[pairing.role]!) : pairing.role)}
+                        </span>
                         <span className="om-channel-pairing-status" data-status={pairing.status}>
                           {t(pairing.status)}
                         </span>
