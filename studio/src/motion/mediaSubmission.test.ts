@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
 import { createChatOwners } from '../../../shared/chat-submission';
+import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { assetRequest } from './assetClient';
 import { chatHydration, hydrationCases } from './chatHydrationTestHarness';
@@ -33,7 +34,7 @@ for (const action of ['generate', 'resume', 'retry_save', 'model']) {
     expect(accepted).toHaveBeenCalledTimes(page.rejected ? 0 : 1);
     if (page.rejected) expect(await result).toMatchObject({ status: 409, current: { label: 'Second' } });
     else if (test.change === 'same') expect(await result).toEqual({ job: { id: 'one' } });
-    else expect(await result).toMatchObject({ name: 'AbortError' });
+    else expect(await result).toBeInstanceOf(AcceptedChatOutsideScope);
   });
 }
 
@@ -49,7 +50,7 @@ it.each(['user', 'workspace', 'logout'])('keeps a late success out after leaving
     return Response.json({ job: {} });
   });
   try {
-    await expect(gatewayRequest('models/generate', 'POST', {}, { submission: owners.capture() })).rejects.toMatchObject({ name: 'AbortError' });
+    await expect(gatewayRequest('models/generate', 'POST', {}, { submission: owners.capture() })).rejects.toBeInstanceOf(AcceptedChatOutsideScope);
   } finally { setPrivateSwrIdentity(null); }
 });
 
@@ -66,4 +67,20 @@ it('fails closed without a click owner, never treats a busy response as a new ow
   expect(new Headers(fetch.mock.calls[0][1].headers).get('x-studio-draft-state')).toBe('user-only');
   await assetRequest({ action: 'list' }).catch(() => {});
   expect(new Headers(fetch.mock.calls[1][1].headers).has('x-studio-draft-state')).toBe(false);
+});
+
+it.each([409, 500])('keeps a stale %i failure distinct from an accepted submission', async status => {
+  setPrivateSwrIdentity({ userId: 'a', workspaceId: 'one' });
+  const owners = createChatOwners();
+  owners.update('a', 'one');
+  vi.stubGlobal('fetch', async () => {
+    setPrivateSwrIdentity({ userId: 'b', workspaceId: 'one' });
+    return Response.json({ code: 'BUSY', current: { user: 'b' } }, { status });
+  });
+  try {
+    const error = await assetRequest({ action: 'resume' }, owners.capture()).catch(reason => reason);
+    expect(error).toMatchObject({ status, code: 'BUSY' });
+    expect(error.current).toBeUndefined();
+    expect(error).not.toBeInstanceOf(AcceptedChatOutsideScope);
+  } finally { setPrivateSwrIdentity(null); }
 });

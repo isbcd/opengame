@@ -166,6 +166,11 @@ test('mounted clients route account operations to the host and isolate late tuni
       },
       request(url, init) {
         calls.push({ url, init });
+        if (url.endsWith('/phase1/call') && JSON.parse(init.body).arguments.action === 'generate') {
+          change();
+          const { status, code } = JSON.parse(init.body).arguments;
+          return Promise.resolve(Response.json({ code, current: { user: 'next' } }, { status }));
+        }
         if (url.endsWith('/tuning')) return Promise.resolve(Response.json(state));
         if (url.endsWith('/tuning/draft')) {
           assert.equal(init.method, 'PUT');
@@ -205,6 +210,14 @@ test('mounted clients route account operations to the host and isolate late tuni
   assert.equal(new Headers(calls.at(-1).init.headers).has('x-studio-draft-user-id'), false);
   await ui.assetRequest({ action: 'retry_save' }, { binding: { owner: { user: 'a' } } });
   assert.equal(new Headers(calls.at(-1).init.headers).get('x-studio-draft-state'), 'user-only');
+  const submit = (status, code, submission = { binding: { owner: { user: 'a' } } }) =>
+    ui.assetRequest({ action: 'generate', status, code }, submission);
+  await assert.rejects(submit(200), error => error instanceof ui.AcceptedChatOutsideScope);
+  await assert.rejects(submit(409, 'DRAFT_OWNER_MISMATCH'), error => error.current?.user === 'next');
+  for (const status of [409, 500]) {
+    await assert.rejects(submit(status, 'BUSY'), error => error.status === status && error.code === 'BUSY' && !error.current);
+  }
+  await assert.rejects(submit(200, undefined, null), error => error.name === 'AbortError' && !(error instanceof ui.AcceptedChatOutsideScope));
   await ui.motionApi('/games?limit=3', {}, 'one two');
   assert.equal(calls.at(-1).url, base + '/games?limit=3&projectId=one%20two');
   await assert.rejects(ui.webPublishClient.list(), ui.WebPublishApiError);
