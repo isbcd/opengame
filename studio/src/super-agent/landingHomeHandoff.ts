@@ -345,9 +345,7 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
     ownerAccountId: typeof record.ownerAccountId === 'string' && record.ownerAccountId.trim()
       ? record.ownerAccountId.trim()
       : null,
-    // Keep malformed explicit workspaces distinct from legacy drafts with no workspace.
-    ownerWorkspaceId: record.ownerWorkspaceId === undefined ? undefined :
-      typeof record.ownerWorkspaceId === 'string' ? record.ownerWorkspaceId : '',
+    ownerWorkspaceId: typeof record.ownerWorkspaceId === 'string' ? record.ownerWorkspaceId.trim() || undefined : undefined,
     rolloutAutoSend: isRolloutAutoSendEnabled(record.rollout),
     prompt,
     ...(typeof record.studio === 'string' && record.studio.trim() ? { studio: record.studio.trim() } : {}),

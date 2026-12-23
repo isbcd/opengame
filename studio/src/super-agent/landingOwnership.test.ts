@@ -16,7 +16,9 @@ async function seed(ownerKind: string, ownerWorkspaceId?: unknown) {
     open.onsuccess = () => {
       const tx = open.result.transaction('drafts', 'readwrite');
       tx.objectStore('drafts').put({ id: 'draft', ownerKind, ownerAccountId: ownerKind === 'guest' ? null : 'first',
-        ownerWorkspaceId, createdAt: Date.now(), prompt: 'original' });
+        ownerWorkspaceId, createdAt: Date.now(), prompt: 'original',
+        rollout: { flowId: 'landing-prompt-to-studio', variant: 'new', reason: 'bucket', revision: '1',
+          operationRef: '11111111-2222-4333-8444-555555555555', autoSend: true } });
       tx.oncomplete = () => { open.result.close(); resolve(); };
     };
   });
@@ -96,19 +98,23 @@ it('cannot grant automatic submission without a verified hosted identity', async
   expect(await claimLandingHomeHandoff('draft', 'tab', null)).toMatchObject({ status: 'claimed', canAutoSend: false });
 });
 
-it.each([undefined, 'original', 'other', '', 123, null])('checks the source workspace before first binding for %s', async ownerWorkspaceId => {
+it.each([undefined, '', '   ', 123, {}, null])('allows only prefill for a missing or invalid workspace %j', async ownerWorkspaceId => {
   await seed('authenticated', ownerWorkspaceId);
   const owner = { appUserId: 'first', workspaceId: 'original' };
-  if (ownerWorkspaceId !== undefined && ownerWorkspaceId !== owner.workspaceId) {
+  expect(await readLandingHomeHandoff('draft')).toMatchObject({ ownerWorkspaceId: undefined, rolloutAutoSend: true });
+  expect(await claimLandingHomeHandoff('draft', 'tab', owner, true)).toEqual({ status: 'bound' });
+  expect(await claimLandingHomeHandoff('draft', 'tab', owner))
+    .toMatchObject({ status: 'claimed', record: { prompt: 'original' }, canAutoSend: false });
+});
+
+it.each(['original', 'other'])('checks the source workspace before first binding for %s', async ownerWorkspaceId => {
+  await seed('authenticated', ownerWorkspaceId);
+  const owner = { appUserId: 'first', workspaceId: 'original' };
+  if (ownerWorkspaceId !== owner.workspaceId) {
     expect(await claimLandingHomeHandoff('draft', 'tab', owner, true)).toEqual({ status: 'mismatch' });
     expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toEqual({ status: 'mismatch' });
     expect(await readLandingHomeHandoff('draft')).toMatchObject({ prompt: 'original' });
-    if (ownerWorkspaceId === 'other') {
-      expect(await claimLandingHomeHandoff('draft', 'tab', { ...owner, workspaceId: 'other' }))
-        .toMatchObject({ status: 'claimed', canAutoSend: true });
-    }
-    return;
   }
-  expect(await claimLandingHomeHandoff('draft', 'tab', owner))
-    .toMatchObject({ status: 'claimed', canAutoSend: ownerWorkspaceId === owner.workspaceId });
+  expect(await claimLandingHomeHandoff('draft', 'tab', { ...owner, workspaceId: ownerWorkspaceId }))
+    .toMatchObject({ status: 'claimed', canAutoSend: true });
 });
