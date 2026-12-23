@@ -1,3 +1,5 @@
+import type { ChatSubmission } from '../../../shared/chat-submission';
+import { useMediaSubmission, AcceptedChatOutsideScope } from './useMediaSubmission';
 import { useHubModelMatch } from './useHubModelMatch';
 import { hasUnseenJobOutput } from './unseenJobOutput';
 import { communityDraftSource } from './seedanceTracking';
@@ -26,7 +28,7 @@ import { AssetTaskMenu } from './AssetTaskHistory';
 import { assetTasks, externalBalanceCards, newExternalBalanceFailures, rememberActiveJobs, isExternalBalanceFailure, hasSavedGeneration, type ListedGenerationJob, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
 import { peekCachedGateway } from './gatewayCache';
-import { assertRetryEpoch, buildRetryAssetRequest } from './videoSubmissionDefaults';
+import { buildRetryAssetRequest } from './videoSubmissionDefaults';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationCard } from './AssetCreationVisuals';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
@@ -509,19 +511,20 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     } catch (error) { tracking.reportAssetUpdate(changes, 'failure', modality); onError((error as Error).message); return false; }
   };
   const cancelJob = (job: GenerationJob) => { tracking.reportAssetsClick('asset_tasks', 'cancel_task', { modality: job.modality }); void assetRequest({ action: 'cancel', jobId: job.id }).then(() => setHistoryRetry(value => value + 1)).catch(error => onError(error.message)); };
+  const captureMedia = useMediaSubmission();
   const retrySave = async (job: GenerationJob) => {
     tracking.reportAssetsClick('asset_tasks', 'retry_save', { modality: job.modality });
     try {
-      const { job: next } = await assetRequest<{ job: GenerationJob }>({ action: 'retry_save', jobId: job.id, requestId: `save-${job.id}` });
+      const { job: next } = await captureMedia('retry_save:' + job.id).asset({ action: 'retry_save', jobId: job.id, requestId: `save-${job.id}` });
       knownJobs.current = mergeAssetJobs(knownJobs.current, [next]); setJobs(knownJobs.current);
-    } catch (error) { onError((error as Error).message.startsWith('SAVE_NOT_AVAILABLE:') ? t('The retained files are missing, changed or unreadable. Saving cannot be retried. No new generation was requested.') : (error as Error).message); }
+    } catch (error) { if (!(error instanceof AcceptedChatOutsideScope)) onError((error as Error).message.startsWith('SAVE_NOT_AVAILABLE:') ? t('The retained files are missing, changed or unreadable. Saving cannot be retried. No new generation was requested.') : (error as Error).message); }
   };
   const resumeJob = async (job: GenerationJob) => {
     tracking.reportAssetsClick('asset_tasks', 'resume_task', { modality: job.modality });
     try {
-      const { job: next } = await assetRequest<{ job: GenerationJob }>({ action: 'resume', jobId: job.id, requestId: `resume-${job.id}` });
+      const { job: next } = await captureMedia('resume:' + job.id).asset({ action: 'resume', jobId: job.id, requestId: `resume-${job.id}` });
       knownJobs.current = mergeAssetJobs(knownJobs.current, [next]); setJobs(knownJobs.current);
-    } catch (error) { onError((error as Error).message); }
+    } catch (error) { if (!(error instanceof AcceptedChatOutsideScope)) onError((error as Error).message); }
   };
   const registerGeneratedJob = (job: GenerationJob, { announce = true } = {}) => {
     knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
@@ -539,31 +542,15 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     refresh();
     if (announce) toast.showToast(t(studio ? 'Added to Generations' : 'Generation started. Track it in Tasks.'), 'info');
   };
-  const retryFailedJob = async (job: GenerationJob) => {
-    const accountEpoch = getPrivateCacheEpoch();
-    const request = await buildRetryAssetRequest(job, [...(studio?.catalog.catalog?.models ?? []), ...(peekCachedGateway()?.models ?? [])], getPrivateCacheEpoch, async () => {
+  const retryFailedJob = async (job: GenerationJob, original?: ChatSubmission) => {
+    const media = captureMedia(job.id, original);
+    const request = await media.prepare(() => buildRetryAssetRequest(job, [...(studio?.catalog.catalog?.models ?? []), ...(peekCachedGateway()?.models ?? [])], getPrivateCacheEpoch, async () => {
       const mod = await import('./gatewayClient');
       return typeof mod.loadGateway === 'function' ? (await mod.loadGateway()).models : undefined;
-    });
-    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch);
-    const { job: next } = await assetRequest<{ job: GenerationJob }>(request);
-    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch);
-    registerGeneratedJob(next);
-  };
-  const retryFailedSoundJob = async (job: GenerationJob) => {
-    const { job: next } = await assetRequest<{ job: GenerationJob }>({
-      action: 'generate',
-      requestId: crypto.randomUUID(),
-      modality: 'audio',
-      prompt: job.prompt,
-      model: job.model.id,
-      mode: job.model.mode,
-      parameters: job.parameters,
-      ...(job.capabilityId ? { capabilityId: job.capabilityId } : {}),
-      ...(job.capabilityOptions ? { capabilityOptions: job.capabilityOptions } : {}),
-      references: job.library?.references ?? [],
-    });
-    return next;
+    }));
+    media.assertCurrent();
+    const { job: next } = await media.asset(request);
+    if (media.current()) registerGeneratedJob(next);
   };
   const openReference = async (reference: { assetId: string; versionId: string }) => {
     const request = ++selectionRequest.current;
@@ -1234,7 +1221,6 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         onCancelJob={cancelJob}
         onRetrySave={retrySave}
         onResumeJob={resumeJob}
-        onRetryJob={retryFailedSoundJob}
         onViewJob={viewJob}
         onCreated={job => {
           knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));

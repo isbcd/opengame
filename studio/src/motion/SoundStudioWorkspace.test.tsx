@@ -411,6 +411,36 @@ describe('SoundStudioWorkspace', () => {
     };
   }
 
+  it('binds audio generation to the click and keeps the draft through a workspace conflict', async () => {
+    const submission = { binding: { owner: { user: 'first', workspace: 'shared' } } };
+    const { getDraft, onCreated } = await renderSound(makeStudio('music'), { initialPrompt: 'piano' });
+    const capture = vi.spyOn(await import('./chatOwner'), 'captureChatSubmission').mockReturnValue(submission);
+    assetRequestMock.mockRejectedValueOnce(Object.assign(new Error('Conflict'), { status: 409, code: 'DRAFT_WORKSPACE_MISMATCH',
+      current: { user: 'first', workspace: 'other', label: 'First' } }));
+    await act(async () => host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+    expect(capture).toHaveBeenCalledOnce();
+    expect(assetRequestMock.mock.calls.at(-1)?.[1]).toBe(submission);
+    expect(getDraft().prompt).toBe('piano');
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it('binds the standalone audio retry before handing it to the recovery callback', async () => {
+    const failed: GenerationJob = {
+      id: 'failed-sound', state: 'failed', phase: 'failed', modality: 'audio', prompt: 'Piano',
+      model: { ...accountMusic, provider: 'opendesign' }, parameters: {}, requestHash: 'failed',
+      assets: [], createdAt: Date.now(), updatedAt: Date.now(), errorCode: 'quota_exceeded', error: 'Quota exceeded',
+    };
+    const { updateState } = await renderSound(makeStudio('music'), { jobs: [{ ...failed, state: 'running', phase: 'generating' }] });
+    await updateState({ jobs: [failed] });
+    const original = { binding: { owner: { user: 'first', workspace: 'shared' } } };
+    const capture = vi.spyOn(await import('./chatOwner'), 'captureChatSubmission').mockReturnValue(original);
+    await act(async () => host.querySelector<HTMLButtonElement>('.om-sound-failed-row [data-monetization-gate]')!.click());
+    capture.mockReturnValue({ binding: { owner: { user: 'next', workspace: 'shared' } } });
+    await act(async () => { await getMonetizationGateSnapshot()?.onRecovered?.(); });
+    expect(assetRequestMock.mock.calls.at(-1)?.[1]).toBe(original);
+    closeMonetizationGate();
+  });
+
   it('keeps empty Music state lean with inline sample row, tags, duration presets and zero hero clutter', async () => {
     const studio = makeStudio('music');
     const { getDraft, onCreated } = await renderSound(studio, { assets: [] });
@@ -1376,7 +1406,7 @@ describe('SoundStudioWorkspace', () => {
       await renderSound(studio, options);
       expect(submit().disabled).toBe(false);
       await act(async () => submit().click());
-      expect(assetRequestMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: model.id }));
+      expect(assetRequestMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: model.id }), expect.objectContaining({ binding: expect.any(Object) }));
       expect(modal).not.toHaveBeenCalled();
 
       signedIn = false;
@@ -1462,7 +1492,7 @@ describe('SoundStudioWorkspace', () => {
       if (changed) expect(assetRequestMock).not.toHaveBeenCalled();
       else expect(assetRequestMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
         action: 'generate', modality: 'audio', prompt, model: accountMusic.id,
-      }));
+      }), expect.objectContaining({ binding: expect.any(Object) }));
       expect(hasPendingGuestStudioAutoSubmit('sound/music')).toBe(false);
     } finally {
       fetchSpy.mockRestore();
@@ -1533,7 +1563,7 @@ describe('SoundStudioWorkspace', () => {
         prompt,
         model: elevenSpeech.id,
         parameters: expect.objectContaining({ voice: nonDefaultVoice }),
-      }));
+      }), expect.objectContaining({ binding: expect.any(Object) }));
       expect(hasPendingGuestStudioAutoSubmit('sound/speech')).toBe(false);
     } finally {
       fetchSpy.mockRestore();
@@ -1576,7 +1606,7 @@ describe('SoundStudioWorkspace', () => {
         await act(async () => submit.click());
         expect(modal).not.toHaveBeenCalled();
         if (locked) expect(assetRequestMock).not.toHaveBeenCalled();
-        else expect(assetRequestMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: model.id }));
+        else expect(assetRequestMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ action: 'generate', model: model.id }), expect.objectContaining({ binding: expect.any(Object) }));
       } finally {
         unsubscribe();
         await act(async () => resetAccountSummaryCacheForTest());
@@ -1896,7 +1926,7 @@ describe('SoundStudioWorkspace', () => {
       action: 'generate',
       model: cloudEleven.id,
       parameters: expect.objectContaining({ voice: '21m00Tcm4TlvDq8ikWAM' }),
-    }));
+    }), expect.objectContaining({ binding: expect.any(Object) }));
 
     // 2. Recreating a historical custom-voice track keeps custom voice hidden and preserves other valid params (speed).
     assetRequestMock.mockClear();
@@ -1910,7 +1940,7 @@ describe('SoundStudioWorkspace', () => {
       model: cloudEleven.id,
       prompt: 'Recreate me cleanly.',
       parameters: expect.objectContaining({ voice: '21m00Tcm4TlvDq8ikWAM', speed: 1.1 }),
-    }));
+    }), expect.objectContaining({ binding: expect.any(Object) }));
 
     // 3. BytePlus TTS 2.0 also hides Custom voice ID while keeping Vivi selectable.
     await renderSound(cloudSpeechStudio(cloudByteplus.id), { assets: [], initialPrompt: '你好世界', locale: 'zh-CN' });

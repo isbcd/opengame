@@ -1,3 +1,4 @@
+import type { ChatSubmission } from '../../../shared/chat-submission';
 import './assets.css';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -22,7 +23,7 @@ import type { AssetDraft } from './AssetComposer';
 import type { StudioCreation } from './CreativeWorkspace';
 import { emptyParameters, type ParameterDraft } from './GenerationParameters';
 import { ResizablePane } from './ResizablePane';
-import { assetRequest } from './assetClient';
+import { useMediaSubmission } from './useMediaSubmission';
 import { FailureCardGateButton, resolveFailureCardGate } from './monetization/FailureCardGateButton';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
 import { SoundComposer, resolveSoundModels } from './SoundComposer';
@@ -478,7 +479,7 @@ export function SoundStudioWorkspace({
   onCancelJob: (job: GenerationJob) => void;
   onRetrySave: (job: GenerationJob) => Promise<void>;
   onResumeJob: (job: GenerationJob) => Promise<void>;
-  onRetryJob?: (job: GenerationJob) => Promise<GenerationJob | void>;
+  onRetryJob?: (job: GenerationJob, original?: ChatSubmission) => Promise<GenerationJob | void>;
   onViewJob: (job: GenerationJob) => void;
   onCreated: (job: GenerationJob) => void;
   onError: (message: string) => void;
@@ -943,13 +944,9 @@ export function SoundStudioWorkspace({
     onCreated(job);
   };
 
-  const retryFailedSoundJob = async (job: GenerationJob) => {
-    if (onRetryJob) {
-      const next = await onRetryJob(job);
-      if (next) handleCreated(next);
-      return;
-    }
-    const result = await assetRequest<{ job: GenerationJob }>({
+  const captureMedia = useMediaSubmission();
+  const retryFailedSoundJob = async (job: GenerationJob, original?: ChatSubmission) => {
+    const next = onRetryJob ? await onRetryJob(job, original) : (await captureMedia(job.id, original).asset({
       action: 'generate',
       requestId: crypto.randomUUID(),
       modality: 'audio',
@@ -960,8 +957,8 @@ export function SoundStudioWorkspace({
       ...(job.capabilityId ? { capabilityId: job.capabilityId } : {}),
       ...(job.capabilityOptions ? { capabilityOptions: job.capabilityOptions } : {}),
       references: job.library?.references ?? [],
-    });
-    handleCreated(result.job);
+    })).job;
+    if (next) handleCreated(next);
   };
 
   const clearAllFilters = () => {

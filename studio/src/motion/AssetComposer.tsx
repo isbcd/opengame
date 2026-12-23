@@ -1,3 +1,4 @@
+import { useMediaSubmission, AcceptedChatOutsideScope, type MediaSubmission } from './useMediaSubmission';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
@@ -21,7 +22,6 @@ import { Popover } from '../components/ui/Popover';
 import { Skeleton } from '../components/ui/Skeleton';
 import { RemixIcon } from '../icons/RemixIcons';
 import { gatewayRequest, type Modality } from './gatewayClient';
-import { assetRequest } from './assetClient';
 import { IconButton } from 'open-design-ui/icon-button';
 import { AssetTaskHistory } from './AssetTaskHistory';
 import type { AssetChatSummary, AssetTaskMode } from './assetTasks';
@@ -442,8 +442,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   }, [grantJob, refreshAccount]);
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
-  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  const submit = async (autoRetry = false) => {
+  const partial = useRef<{ key: string; remaining: number } | null>(null);
+  const captureMedia = useMediaSubmission();
+  const submitRef = useRef<(autoRetry?: MediaSubmission) => Promise<void>>(async () => {});
+  const submit = async (autoRetry?: MediaSubmission) => {
     if (exhaustedGrant) { openGrantPricing('quota_exhausted'); return; }
     if (!selected || accountNotIncluded || !promptReady || busy || uploadingReferences || invalidReferences || capabilityBlocked) return;
     // Recheck the absolute expiry at click time even when an idle tab hasn't rerendered.
@@ -451,6 +453,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       void refreshAccount(true).then(() => notifyProvidersChanged());
       return;
     }
+    const media = autoRetry ?? captureMedia();
     setSubmitError(null);
     setBusy(true);
     const jobScope = cloudWeb && selected.provider === 'opendesign' && selected.modelId === NB3_LITE_MODEL ? getPrivateSwrIdentity() : null;
@@ -518,44 +521,38 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         ...(draft.target ? { assetId: draft.target.asset.id, parentVersionId: draft.target.versionId } : {}),
         references: submittedReferences,
       };
-      const requestIds = Array.from({ length: runCount }, () => crypto.randomUUID());
+      const key = JSON.stringify([baseRequest, runCount]);
+      const remaining = partial.current?.key === key ? partial.current.remaining : runCount;
+      partial.current = null;
+      const requestIds = Array.from({ length: remaining }, () => crypto.randomUUID());
       if (!autoRetry && draft.modality === 'video') reportSeedanceRequests(requestIds, selected.modelId, sourceContext, v2Page, v2Scene, v2StudioCtx);
-      const createJob = (requestId: string) => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId });
-      if (runCount <= 1) {
-        const result = await createJob(requestIds[0]);
-        trackNb3GiftJob(result.job.id, jobScope);
+      const createJob = (requestId: string) => media.asset({ ...baseRequest, requestId });
+      const settled = await Promise.allSettled(requestIds.map(createJob));
+      const createdJobs = settled
+        .filter((item): item is PromiseFulfilledResult<{ job: GenerationJob }> => item.status === 'fulfilled')
+        .map(item => item.value.job);
+      const rejectedReasons = settled.flatMap(item =>
+        item.status === 'rejected' && !(item.reason instanceof AcceptedChatOutsideScope) ? [item.reason] : []);
+      if (rejectedReasons.length) partial.current = { key, remaining: rejectedReasons.length };
+      const conflict = rejectedReasons.find(reason => reason?.current);
+      if (!media.current() && !conflict) return;
+      const primaryFailure = conflict ?? rejectedReasons.find(reason => Boolean(detectMonetizationGateFromError(reason, { provider: selected.provider }))) ?? rejectedReasons[0];
+      if (createdJobs.length && media.current()) {
+        for (const job of createdJobs) trackNb3GiftJob(job.id, jobScope);
         if (mounted.current) {
-          // Keep the text-to-video ratio in the editor while the submitted video follows its first frame.
           setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
-          onCreated(result.job);
+          for (const job of createdJobs) onCreated(job);
+          if (primaryFailure) {
+            const gate = handleMonetizationGateError(
+              primaryFailure,
+              { pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, provider: selected.provider },
+            );
+            if (!gate) onError((primaryFailure as Error).message);
+          }
         }
         tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
-      } else {
-        const settled = await Promise.allSettled(requestIds.map(createJob));
-        const createdJobs = settled
-          .filter((item): item is PromiseFulfilledResult<{ job: GenerationJob }> => item.status === 'fulfilled')
-          .map(item => item.value.job);
-        const rejectedReasons = settled
-          .filter((item): item is PromiseRejectedResult => item.status === 'rejected')
-          .map(item => item.reason);
-        const primaryFailure = rejectedReasons.find(reason => Boolean(detectMonetizationGateFromError(reason, { provider: selected.provider }))) ?? rejectedReasons[0];
-        if (createdJobs.length > 0) {
-          for (const job of createdJobs) trackNb3GiftJob(job.id, jobScope);
-          if (mounted.current) {
-            setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
-            for (const job of createdJobs) onCreated(job);
-            if (primaryFailure) {
-              const gate = handleMonetizationGateError(
-                primaryFailure,
-                { pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, provider: selected.provider },
-              );
-              if (!gate) onError((primaryFailure as Error).message);
-            }
-          }
-          tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
-        } else if (primaryFailure) {
-          throw primaryFailure;
-        }
+      } else if (primaryFailure) {
+        throw primaryFailure;
       }
     } catch (error) {
       tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
@@ -569,7 +566,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           provider: selected.provider,
           onRecovered: () => {
             if (!mounted.current) return;
-            return submitRef.current(true);
+            return submitRef.current(media);
           },
         },
         { openModal: mounted.current },

@@ -308,6 +308,34 @@ it('propagates AbortError and blocks incomplete retries on non-Abort catalog fai
   }
 });
 
+it('binds each recovery action and pins regeneration before waiting for video metadata', async () => {
+  const original = { binding: { owner: { user: 'first', workspace: 'shared' } } };
+  const capture = vi.spyOn(await import('./chatOwner'), 'captureChatSubmission').mockReturnValue(original);
+  const failed = job('old', 20, 'failed');
+  jobs = [failed];
+  await render();
+  await selectTask(failed.prompt);
+  const calls: unknown[][] = [];
+  vi.mocked(assetRequest).mockImplementation(async (args, submission) => {
+    if (args.action === 'jobs') return { jobs };
+    if (args.action === 'list') return { assets: [], total: 0, nextOffset: null };
+    calls.push([args.action, submission]);
+    return { job: submitted };
+  });
+  await act(async () => composer.onResume!(failed));
+  await act(async () => composer.onRetrySave!(failed));
+  const catalog = Promise.withResolvers<Awaited<ReturnType<typeof loadGateway>>>();
+  vi.mocked(loadGateway).mockReturnValueOnce(catalog.promise);
+  const pending = composer.onRetryJob!({ ...failed, modality: 'video', model: { ...failed.model, modality: 'video', mode: 'text-to-video' },
+    parameters: { duration: 5, resolution: '720p', ratio: '16:9' } });
+  capture.mockReturnValue({ binding: { owner: { user: 'next', workspace: 'shared' } } });
+  await act(async () => {
+    catalog.resolve({ models: [], status: { agents: [], routes: {}, providers: [], capabilities: [] } });
+    await pending;
+  });
+  expect(calls).toEqual([['resume', original], ['retry_save', original], ['generate', original]]);
+});
+
 it('keeps a submitted task visible after closing the editor and resumes it beside the exact selected version', async () => {
   await render(); await click('Selected picture');
   await act(async () => container.querySelectorAll<HTMLButtonElement>('.om-asset-version')[1].click());

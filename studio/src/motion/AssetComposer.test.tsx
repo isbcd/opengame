@@ -1,3 +1,4 @@
+import { registerBatchSubmissionTests } from './fixtures/batchSubmissionTests';
 import { findMediaStudio, findTechniqueStudio } from '../../../shared/studio-catalog';
 // @vitest-environment happy-dom
 import { act, useState, type ComponentProps } from 'react';
@@ -797,7 +798,6 @@ async function renderFeature(scene: 'remove-background' | 'relight' | 'image-ble
 }
 const optionNames = () => [...document.querySelectorAll('[role="option"] strong')].map(node => node.textContent);
 const reference = (id: string) => ({ reference: { assetId: id, versionId: 'v1' }, name: id });
-
 const unifiedCloudProvider: ProviderState = {
   id: 'opendesign', label: 'OpenDesign', enabled: true, configured: true, available: true,
   credentialSource: 'environment', verification: 'verified', reason: 'Unified OpenDesign platform gateway',
@@ -3162,7 +3162,7 @@ it('hides Provider picker on unified cloud gateway and dispatches parallel batch
   expect(generate).toHaveBeenCalledTimes(2);
   expect(onCreated).toHaveBeenCalledTimes(2);
 });
-
+registerBatchSubmissionTests(() => ({ root, container, props, generate, unifiedCloudProvider }));
 it('shows reference thumbnails inside the Image composer between the mode tabs and prompt and supports typed @ mentions', async () => {
   const { mediaEditorDestination } = await import('./creativeStudios');
   const flare: Model = {
@@ -3665,14 +3665,14 @@ it('signs in a known cloud guest directly before account resolves, preserves pre
       prompt,
       model: flare.id,
       parameters: { quality: 'high' },
-    }));
+    }), expect.objectContaining({ binding: expect.any(Object) }));
     expect(generate).toHaveBeenNthCalledWith(2, expect.objectContaining({
       action: 'generate',
       modality: 'image',
       prompt,
       model: flare.id,
       parameters: { quality: 'high' },
-    }));
+    }), expect.objectContaining({ binding: expect.any(Object) }));
     expect(hasPendingGuestStudioAutoSubmit(draftKey)).toBe(false);
 
     // Switching scenes or navigating away in the SPA after an aborted redirect disarms auto-submit while preserving the draft.
@@ -3765,7 +3765,7 @@ it('persists and auto-submits a cloud library AI Create draft after direct sign-
       modality: 'image',
       prompt,
       model: model.id,
-    }));
+    }), expect.objectContaining({ binding: expect.any(Object) }));
     expect(hasPendingGuestStudioAutoSubmit('assets/create')).toBe(false);
   } finally {
     assign.mockRestore();

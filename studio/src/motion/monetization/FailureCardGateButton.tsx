@@ -1,3 +1,6 @@
+import type { ChatSubmission } from '../../../../shared/chat-submission';
+import { useStudioSubmission } from '../useStudioSubmission';
+import { AcceptedChatOutsideScope } from '../../utils/chatResponseScope';
 import { Button } from 'open-design-ui/button';
 import type { GenerationJob, Modality } from '../../../../shared/gateway';
 import { cleanBillingUrl } from '../../../../shared/product-identity';
@@ -59,10 +62,11 @@ export function FailureCardGateButton({
   fallbackModality?: Modality;
   variant?: 'plain' | 'ghost';
   className?: string;
-  onRetryJob?: (job: GenerationJob) => void | Promise<unknown>;
+  onRetryJob?: (job: GenerationJob, original?: ChatSubmission) => void | Promise<unknown>;
   onOpenBilling?: () => void;
 }) {
   const { t } = useI18n();
+  const capture = useStudioSubmission();
   const cloudWeb = useCloudWebMode();
   const chrome = useOptionalWorkspaceChrome();
   const openBilling = onOpenBilling ?? chrome?.openSubscriptionSettings ?? chrome?.openAccountSettings;
@@ -101,6 +105,8 @@ export function FailureCardGateButton({
           }
           return;
         }
+        const retry = onRetryJob && !isExternalBalanceFailure(job) ? onRetryJob : undefined;
+        const original = retry && capture(job.id);
         openMonetizationGate({
           ...gate,
           studioId: effectiveStudioId,
@@ -108,7 +114,10 @@ export function FailureCardGateButton({
           hookId,
           mediaFailure: true,
           // The external host owns resumption. A web retry could create a second paid job.
-          ...(onRetryJob && !isExternalBalanceFailure(job) ? { onRecovered: () => onRetryJob(job) } : {}),
+          ...(retry ? { onRecovered: async () => {
+            try { return await (original ? retry(job, original) : retry(job)); }
+            catch (error) { if (!(error instanceof AcceptedChatOutsideScope)) throw error; }
+          } } : {}),
         });
       }}
     >
