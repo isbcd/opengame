@@ -66,6 +66,7 @@ import { WorkspaceSearchTrigger } from './WorkspaceSearchTrigger';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import './appSidebar.css';
 import './appSidebarMotion.css';
+import { RiArrowDownSLine, RiArrowRightSLine, RiArrowRightUpLine, RiBox3Line, RiCheckboxBlankLine, RiCloseLine, RiDeleteBinLine, RiEditLine, RiEyeOffLine, RiGamepadLine, RiMore2Line, RiPlugLine, RiPokerDiamondsFill, RiPokerDiamondsLine, RiPuzzleLine, RiSideBarLine, RiStackLine, RiSubtractLine } from 'open-design-ui/icons';
 
 type SidebarFlyoutId = 'agent' | 'image' | 'video' | 'audio' | 'studios' | 'mcp';
 
@@ -317,20 +318,20 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
                 size="sm"
                 className="om-sa-chat-more"
                 aria-label={t('External game actions')}
-                icon={<RemixIcon name="more-2-line" size={14} />}
+                icon={<RiMore2Line size={14} />}
               />
             }
           >
             <MenuItem onClick={() => onSelectExternalGame?.(item.projectId)}>
               <span className="om-menu-label">
-                <RemixIcon name="gamepad-line" size={15} />
+                <RiGamepadLine size={15} />
                 {t('Open preview')}
               </span>
             </MenuItem>
             <MenuSeparator />
             <MenuItem onClick={() => void handleDismissExternal(item)}>
               <span className="om-menu-label">
-                <RemixIcon name="eye-off-line" size={15} />
+                <RiEyeOffLine size={15} />
                 {t('Hide from Tasks')}
               </span>
             </MenuItem>
@@ -423,13 +424,13 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
               size="sm"
               className="om-sa-chat-more"
               aria-label={t('Conversation actions')}
-              icon={<RemixIcon name="more-2-line" size={14} />}
+              icon={<RiMore2Line size={14} />}
             />
           }
         >
           <MenuItem onClick={() => void handleTogglePin(item.id, !item.pinned)}>
             <span className="om-menu-label">
-              <RemixIcon name={item.pinned ? 'poker-diamonds-fill' : 'poker-diamonds-line'} size={15} />
+              {item.pinned ? <RiPokerDiamondsFill size={15} /> : <RiPokerDiamondsLine size={15} />}
               {t(item.pinned ? 'Unpin conversation' : 'Pin conversation')}
             </span>
           </MenuItem>
@@ -440,14 +441,14 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
             }}
           >
             <span className="om-menu-label">
-              <RemixIcon name="edit-line" size={15} />
+              <RiEditLine size={15} />
               {t('Rename')}
             </span>
           </MenuItem>
           <MenuSeparator />
           <MenuItem onClick={() => setPendingDeleteTask({ id: item.id, title: item.title })}>
             <span className="om-menu-label om-sa-danger-label">
-              <RemixIcon name="delete-bin-line" size={15} />
+              <RiDeleteBinLine size={15} />
               {t('Delete conversation')}
             </span>
           </MenuItem>
@@ -574,7 +575,7 @@ export function DesktopWindowControls({ floating = false }: { floating?: boolean
         className="om-nav-item"
         aria-label={t('Minimize window')}
         onClick={() => void desktopBridge.windowMinimize()}
-        icon={<RemixIcon name="subtract-line" size={14} />}
+        icon={<RiSubtractLine size={14} />}
       />
       <IconButton
         variant="plain"
@@ -582,7 +583,7 @@ export function DesktopWindowControls({ floating = false }: { floating?: boolean
         className="om-nav-item"
         aria-label={t(desktopChrome!.maximized ? 'Restore window' : 'Maximize window')}
         onClick={() => void desktopBridge.windowToggleMaximize()}
-        icon={<RemixIcon name="checkbox-blank-line" size={12} />}
+        icon={<RiCheckboxBlankLine size={12} />}
       />
       <IconButton
         variant="plain"
@@ -590,7 +591,7 @@ export function DesktopWindowControls({ floating = false }: { floating?: boolean
         className="om-nav-item om-desktop-window-close"
         aria-label={t('Close window')}
         onClick={() => void desktopBridge.windowClose()}
-        icon={<RemixIcon name="close-line" size={14} />}
+        icon={<RiCloseLine size={14} />}
       />
     </div>
   ) : null;
@@ -1300,7 +1301,7 @@ export function AppSidebar({
         navigateAndClose(() => onOpenPage('mcp'));
       }}
     >
-      <span className="om-app-sidebar-item-icon" aria-hidden="true"><RemixIcon name="plug-line" size={16} /></span>
+      <span className="om-app-sidebar-item-icon" aria-hidden="true"><RiPlugLine size={16} /></span>
       <span className="om-app-sidebar-item-label">MCP</span>
     </Button>
   );
@@ -1381,7 +1382,7 @@ export function AppSidebar({
                   closeFlyoutNow();
                   onCollapse();
                 }}
-                icon={<RemixIcon name="side-bar-line" size={16} />}
+                icon={<RiSideBarLine size={16} />}
               />
             </Tooltip>
           </div>
@@ -1447,7 +1448,7 @@ export function AppSidebar({
                   closeFlyoutNow();
                   onCollapse();
                 }}
-                icon={<RemixIcon name="side-bar-line" size={16} />}
+                icon={<RiSideBarLine size={16} />}
               />
             </Tooltip>
           </div>
@@ -1519,7 +1520,7 @@ export function AppSidebar({
                 aria-controls={openFlyout === 'agent' ? 'om-sidebar-flyout-agent' : undefined}
                 onClick={event => toggleFlyoutClick('agent', event.currentTarget.parentElement, event.currentTarget, event.detail === 0)}
               >
-                <RemixIcon name="arrow-right-s-line" size={14} />
+                <RiArrowRightSLine size={14} />
               </Button>
             )}
           </div>
@@ -1696,7 +1697,7 @@ export function AppSidebar({
                       onFocus={() => preloadSidebarFlyoutMenu(kind)}
                       onClick={event => toggleFlyoutClick(kind, event.currentTarget.parentElement, event.currentTarget, event.detail === 0)}
                     >
-                      <RemixIcon name="arrow-right-s-line" size={14} />
+                      <RiArrowRightSLine size={14} />
                     </Button>
                   )}
                 </div>
@@ -1721,7 +1722,7 @@ export function AppSidebar({
                 }}
               >
                 <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                  <RemixIcon name="box-3-line" size={16} />
+                  <RiBox3Line size={16} />
                 </span>
                 <span className="om-app-sidebar-item-label">3D</span>
               </Button>
@@ -1740,15 +1741,10 @@ export function AppSidebar({
                 onClick={toggleStudios}
               >
                 <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                  <RemixIcon name="stack-line" size={16} />
+                  <RiStackLine size={16} />
                 </span>
                 <span className="om-app-sidebar-item-label">{t('Studios')}</span>
-                <RemixIcon
-                  name="arrow-down-s-line"
-                  size={14}
-                  className="om-app-sidebar-chevron"
-                  data-expanded={studiosExpanded || undefined}
-                />
+                <RiArrowDownSLine size={14} className="om-app-sidebar-chevron" data-expanded={studiosExpanded || undefined} />
               </Button>
             ) : (
               <div
@@ -1764,7 +1760,7 @@ export function AppSidebar({
                   onClick={toggleStudios}
                 >
                   <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                    <RemixIcon name="stack-line" size={16} />
+                    <RiStackLine size={16} />
                   </span>
                   <span className="om-app-sidebar-item-label">{t('Studios')}</span>
                 </Button>
@@ -1777,7 +1773,7 @@ export function AppSidebar({
                   aria-controls={openFlyout === 'studios' ? 'om-sidebar-flyout-studios' : undefined}
                   onClick={event => toggleFlyoutClick('studios', event.currentTarget.parentElement, event.currentTarget, event.detail === 0)}
                 >
-                  <RemixIcon name="arrow-right-s-line" size={14} />
+                  <RiArrowRightSLine size={14} />
                 </Button>
               </div>
             )}
@@ -1839,7 +1835,7 @@ export function AppSidebar({
                   aria-controls={openFlyout === 'mcp' ? 'om-sidebar-flyout-mcp' : undefined}
                   onClick={event => toggleFlyoutClick('mcp', event.currentTarget.parentElement, event.currentTarget, event.detail === 0)}
                 >
-                  <RemixIcon name="arrow-right-s-line" size={14} />
+                  <RiArrowRightSLine size={14} />
                 </Button>
               )}
             </div>
@@ -1857,7 +1853,7 @@ export function AppSidebar({
               }}
             >
               <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                <RemixIcon name="puzzle-line" size={16} />
+                <RiPuzzleLine size={16} />
               </span>
               <span className="om-app-sidebar-item-label">{t('Plugins')}</span>
             </Button>
@@ -1908,7 +1904,7 @@ export function AppSidebar({
                   </span>
                   <span className="om-app-sidebar-item-label" lang="en">{link.label}</span>
                   <span className="om-app-sidebar-external-arrow" aria-hidden="true">
-                    <RemixIcon name="arrow-right-up-line" size={12} />
+                    <RiArrowRightUpLine size={12} />
                   </span>
                   <span className="sr-only" id={hintId}>{hint}</span>
                 </a>
@@ -2072,7 +2068,7 @@ export function AppCollapsedTopBar({
           );
           onExpand();
         }}
-        icon={<RemixIcon name="side-bar-line" size={16} />}
+        icon={<RiSideBarLine size={16} />}
       />
     </Tooltip>
   );

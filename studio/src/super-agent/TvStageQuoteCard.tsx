@@ -11,7 +11,6 @@ import { directAttributedBillingUrl } from '../../../shared/product-identity';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
-import { Check, FilmSlate, RemixIcon, WarningIcon, X } from '../icons/RemixIcons';
 import { useAccountSummary, type CloudAccountSummary } from '../motion/AccountSettings';
 import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount } from '../motion/accountOffer';
 import { quotaShare } from '../motion/BalanceEntry';
@@ -43,6 +42,7 @@ import {
   type TvQuoteConfirmErrorKind,
   type TvStageQuoteCardData,
 } from './tvStageQuote';
+import { RiAlertLine, RiBankCardLine, RiCheckLine, RiClapperboardLine, RiCloseLine, RiFlashlightFill, RiInformationLine } from 'open-design-ui/icons';
 
 export const TV_QUOTE_CREDITS_PER_USD = 10_000;
 
@@ -525,6 +525,22 @@ export function TvStageQuoteCard({
   const inlineNodePreview = hasReadableLabels && pricedNodeDisplayNames.length > 0 && pricedNodeDisplayNames.length <= 3
     ? pricedNodeDisplayNames.join(' · ')
     : undefined;
+  const activeOverlapCount = card.activeNodeIds?.length ?? 0;
+  const completedOverlapCount = card.completedNodeIds?.length ?? 0;
+  const overlapWarning = state !== 'confirmed' && (activeOverlapCount > 0 || completedOverlapCount > 0)
+    ? (activeOverlapCount > 0 && completedOverlapCount > 0
+      ? t('Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.', {
+          active: activeOverlapCount,
+          completed: completedOverlapCount,
+        })
+      : activeOverlapCount > 0
+        ? t('Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.', {
+            active: activeOverlapCount,
+          })
+        : t('Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.', {
+            completed: completedOverlapCount,
+          }))
+    : undefined;
 
   if (state === 'dismissed') return null;
 
@@ -554,7 +570,7 @@ export function TvStageQuoteCard({
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
-              <RemixIcon name="bank-card-line" size={15} />
+              <RiBankCardLine size={15} />
             </span>
             <strong>{e07Title}</strong>
           </div>
@@ -565,7 +581,7 @@ export function TvStageQuoteCard({
           <p id={e07DescriptionId}>{e07Description}</p>
           {isTeamMemberBillingCard && (
             <div className="om-mg-status" data-tone="warn" role="status" data-testid="tv-quote-contact-owner">
-              <RemixIcon name="information-line" size={14} />
+              <RiInformationLine size={14} />
               <span>
                 {billingNotice.workspaceName
                   ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
@@ -594,7 +610,7 @@ export function TvStageQuoteCard({
           {!isTeamMemberBillingCard && showCampaignPromo && (
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
-                <RemixIcon name="flashlight-fill" size={12} />
+                <RiFlashlightFill size={12} />
                 <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
               </span>
               <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
@@ -748,7 +764,7 @@ export function TvStageQuoteCard({
     >
       <div className="om-sa-approval-head">
         <span className="om-sa-approval-icon" data-kind={isConfirmed ? 'confirmed' : 'generation'}>
-          {isConfirmed ? <Check size={16} aria-hidden="true" /> : <FilmSlate size={17} aria-hidden="true" />}
+          {isConfirmed ? <RiCheckLine size={16} aria-hidden="true" /> : <RiClapperboardLine size={17} aria-hidden="true" />}
         </span>
         <div className="om-sa-approval-copy">
           <div className="om-sa-approval-title-row">
@@ -761,9 +777,16 @@ export function TvStageQuoteCard({
         </div>
       </div>
 
+      {overlapWarning && !errorInfo && (
+        <div className="om-sa-tv-quote-error" role="alert">
+          <RiAlertLine size={14} aria-hidden="true" />
+          <span>{overlapWarning}</span>
+        </div>
+      )}
+
       {errorInfo && (
         <div className="om-sa-tv-quote-error" role="alert">
-          <WarningIcon size={14} aria-hidden="true" />
+          <RiAlertLine size={14} aria-hidden="true" />
           <span>{errorInfo.message}</span>
         </div>
       )}
@@ -817,7 +840,7 @@ export function TvStageQuoteCard({
               disabled={!workspaceId || state === 'confirming' || errorInfo?.kind === 'expired_or_conflict'}
               onClick={() => { void handleConfirm(); }}
             >
-              <Check size={15} aria-hidden="true" />
+              <RiCheckLine size={15} aria-hidden="true" />
               <span>{state === 'confirming' ? t('Confirming…') : t('Confirm & run')}</span>
             </Button>
             {(card.canvasArtifactId || (card.projectId && onFocusTvCanvasNodes)) && (
@@ -839,7 +862,7 @@ export function TvStageQuoteCard({
               disabled={state === 'confirming'}
               onClick={() => setState('dismissed')}
             >
-              <X size={14} aria-hidden="true" />
+              <RiCloseLine size={14} aria-hidden="true" />
               <span>{t('Cancel')}</span>
             </Button>
           </>
@@ -863,7 +886,7 @@ export function TvStageQuoteCard({
               data-quiet
               onClick={() => setState('dismissed')}
             >
-              <X size={14} aria-hidden="true" />
+              <RiCloseLine size={14} aria-hidden="true" />
               <span>{t('Cancel')}</span>
             </Button>
           </>

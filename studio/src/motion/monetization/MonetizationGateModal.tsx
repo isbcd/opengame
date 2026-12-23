@@ -38,6 +38,7 @@ import {
   type MonetizationGateRequest,
 } from './monetizationGateBus';
 import './monetizationGate.css';
+import { RiCheckLine, RiCheckboxCircleFill, RiCloseLine, RiErrorWarningLine, RiFlashlightFill, RiInformationLine, RiLoader4Line, RiRefreshLine } from 'open-design-ui/icons';
 
 const FAST_POLL_INTERVAL_MS = 5000;
 const SLOW_POLL_INTERVAL_MS = 15000;
@@ -897,7 +898,7 @@ export function MonetizationGateModal() {
             <div className="om-mg-head-end">
               <span className="om-mg-tag" data-tone={headerTag.tone}>{headerTag.label}</span>
               <Button variant="plain" type="button" className="om-mg-close" aria-label={t('Close')} onClick={() => handleDismiss('close_button')}>
-                <RemixIcon name="close-line" size={16} />
+                <RiCloseLine size={16} />
               </Button>
             </div>
           </header>
@@ -921,7 +922,7 @@ export function MonetizationGateModal() {
                 <p className="om-mg-perks-title">{perksTitle}</p>
                 <ul className="om-mg-perks-list">
                   {gatePerks.map(perk => (
-                    <li key={perk}><RemixIcon name="check-line" size={13} /><span>{perk}</span></li>
+                    <li key={perk}><RiCheckLine size={13} /><span>{perk}</span></li>
                   ))}
                 </ul>
               </div>
@@ -930,7 +931,7 @@ export function MonetizationGateModal() {
             {showCampaignPromo && (
               <div className="om-mg-promo" data-testid="monetization-gate-promo">
                 <span className="om-mg-promo-copy">
-                  <RemixIcon name="flashlight-fill" size={13} className="om-mg-promo-icon" />
+                  <RiFlashlightFill size={13} className="om-mg-promo-icon" />
                   <span>
                     {isMax
                       ? t('Year-End 60% off · Ultra from $200/mo')
@@ -943,7 +944,7 @@ export function MonetizationGateModal() {
 
             {isTeamMemberBillingBlocked && !recovered && (
               <div className="om-mg-status" data-tone="warn" role="status" data-testid="monetization-gate-contact-owner">
-                <RemixIcon name="information-line" size={15} />
+                <RiInformationLine size={15} />
                 <span>
                   {billingNotice.workspaceName
                     ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
@@ -954,14 +955,14 @@ export function MonetizationGateModal() {
 
             {recovered && !resumeError && (
               <div className="om-mg-status" data-tone="success" role="status" data-testid="monetization-gate-recovered">
-                <RemixIcon name="checkbox-circle-fill" size={15} />
+                <RiCheckboxCircleFill size={15} />
                 <span>{t('Plan updated! Returning to your workspace…')}</span>
               </div>
             )}
 
             {resumeError && (
               <div className="om-mg-status" data-tone="danger" role="alert" data-testid="monetization-gate-resume-error">
-                <RemixIcon name="error-warning-line" size={15} />
+                <RiErrorWarningLine size={15} />
                 <span>{resumeError}</span>
                 {gate.onRecovered && (
                   <Button
@@ -979,7 +980,7 @@ export function MonetizationGateModal() {
 
             {polling && !recovered && (
               <div className="om-mg-status" data-tone="accent" role="status" data-testid="monetization-gate-polling">
-                <RemixIcon name="loader-4-line" size={15} className="animate-spin motion-reduce:animate-none" />
+                <RiLoader4Line size={15} className="animate-spin motion-reduce:animate-none" />
                 <span>{t('Checking every 5s. Returning after checkout resumes automatically.')}</span>
                 <Button variant="plain" type="button" className="om-mg-inline-btn" disabled={checking} onClick={handleManualCheck}>
                   {t('Check now')}
@@ -989,7 +990,7 @@ export function MonetizationGateModal() {
 
             {pollTimedOut && !polling && !recovered && (
               <div className="om-mg-status" role="status" data-testid="monetization-gate-poll-timeout">
-                <RemixIcon name="refresh-line" size={15} />
+                <RiRefreshLine size={15} />
                 <span>{t('Auto-check paused. Click to recheck after checkout.')}</span>
                 <Button variant="plain" type="button" className="om-mg-inline-btn" disabled={checking} onClick={handleManualCheck}>
                   {t('Check now')}

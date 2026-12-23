@@ -4,7 +4,6 @@ import { OPENTV_API_PREFIX, OPENTV_WORKSPACE_HEADER } from '../../../../packages
 import { rankSearchResults } from '../../../../shared/fuzzy-search';
 import { readValidTvWorkspaceId } from '../../../../shared/tv-studio-host';
 import { useI18n, type Translate } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { isKnownCloudGuest } from '../../utils/cloudRuntime';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../../utils/workspaceHistory';
 import { browserRequest } from '../diagnosticRequests';
@@ -26,6 +25,7 @@ import {
 import { getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from '../swrCache';
 import '../assets.css';
 import '../studioProjects.css';
+import { RiArrowRightSLine, RiCheckLine, RiGroupLine, RiLockLine, RiMovieLine } from 'open-design-ui/icons';
 
 export interface TvProjectCard {
   id: string;
@@ -346,13 +346,13 @@ function TvProjectTile({
           ) : coverSrc && cover?.kind === 'video' ? (
             <video src={coverSrc} className="om-asset-tv-thumb" muted playsInline preload="metadata" />
           ) : (
-            <RemixIcon name="movie-line" size={30} />
+            <RiMovieLine size={30} />
           )}
           <ProjectCoverVisibilityBadge visibility={project.visibility} isTeamWorkspace={isTeamWorkspace} />
         </span>
         {canSelect && (
           <span className="om-asset-select-check" data-checked={isSelected || undefined} aria-hidden="true">
-            {isSelected && <RemixIcon name="check-line" size={13} />}
+            {isSelected && <RiCheckLine size={13} />}
           </span>
         )}
         <span className="om-asset-tile-caption">
@@ -426,7 +426,7 @@ export function TvProjectsRow({
         <h2 className="om-subtitle">{heading}</h2>
         <Button variant="plain" className="om-nav-item" data-compact onClick={onViewAll}>
           {t('View all')}
-          <RemixIcon name="arrow-right-s-line" size={14} />
+          <RiArrowRightSLine size={14} />
         </Button>
       </header>
       <div className="om-asset-grid">
@@ -507,7 +507,7 @@ export function TvAssetsGrid({
   if (shownProjects.length === 0) {
     return (
       <div className="om-empty om-asset-empty">
-        <RemixIcon name="movie-line" size={36} />
+        <RiMovieLine size={36} />
         <h2 className="om-subtitle">
           {query.trim() || visibilityFilter !== 'all'
             ? t('No matching TV projects')
@@ -536,7 +536,7 @@ export function TvAssetsGrid({
             <div key={project.id} className="om-asset-list-row om-card" role="listitem">
               <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => openTvProject(project.id)}>
                 <span className="om-asset-list-thumb om-media-surface">
-                  <RemixIcon name="movie-line" size={18} />
+                  <RiMovieLine size={18} />
                 </span>
                 <span className="om-asset-list-main">
                   <strong title={project.title}>{project.title}</strong>
@@ -551,7 +551,7 @@ export function TvAssetsGrid({
                 </span>
                 {isTeamWorkspace && (
                   <span className="om-asset-visibility-pill">
-                    <RemixIcon name={isTeamItem ? 'group-line' : 'lock-line'} size={12} />
+                    {isTeamItem ? <RiGroupLine size={12} /> : <RiLockLine size={12} />}
                     {isTeamItem ? t('Team') : t('Private')}
                   </span>
                 )}

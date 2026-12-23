@@ -6,7 +6,6 @@ import type { GameCard } from '../../../../shared/game-contract';
 import { rankSearchResults } from '../../../../shared/fuzzy-search';
 import { findTechniqueStudio } from '../../../../shared/studio-catalog';
 import { useI18n } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { Skeleton } from '../../components/ui/Skeleton';
 import {
   ASSET_WORKSPACE_NARROW_MAX_WIDTH,
@@ -140,6 +139,7 @@ export function useMyGames(active: boolean, workspaceKey = ''): MyGames {
 
 // Titles follow Game Studio: the game's own translation, 做同款 drafts and option-only drafts are shown readably.
 import { useGameTitle } from './useGameTitle';
+import { RiArrowRightSLine, RiCheckLine, RiErrorWarningLine, RiGamepadLine, RiGroupLine, RiLoader4Line, RiLockLine, RiSearchLine } from 'open-design-ui/icons';
 
 const statusLabels: Record<GameCard['status'], string> = { draft: 'Waiting for your Agent', building: 'Agent is running', ready: 'Ready to publish', failed: 'Not finished', published: 'Published' };
 
@@ -222,13 +222,13 @@ function GameAssetTile({
       }}
     >
       <span className="om-asset-preview om-media-surface" data-kind="game">
-        {cover ? <>{!loaded && <Skeleton className="om-asset-poster-skeleton" />}<img ref={imgRef} src={cover} alt="" loading="lazy" decoding="async" onLoad={() => setLoaded(true)} onError={() => setLoaded(true)} /></> : <RemixIcon name="gamepad-line" size={32} />}
-        <span className="om-asset-game-status" data-tone={game.status}>{game.status === 'building' && <RemixIcon name="loader-4-line" size={13} />}{t(statusLabels[game.status])}</span>
+        {cover ? <>{!loaded && <Skeleton className="om-asset-poster-skeleton" />}<img ref={imgRef} src={cover} alt="" loading="lazy" decoding="async" onLoad={() => setLoaded(true)} onError={() => setLoaded(true)} /></> : <RiGamepadLine size={32} />}
+        <span className="om-asset-game-status" data-tone={game.status}>{game.status === 'building' && <RiLoader4Line size={13} />}{t(statusLabels[game.status])}</span>
         <ProjectCoverVisibilityBadge visibility={game.visibility} isTeamWorkspace={isTeamWorkspace} />
       </span>
       {canSelect && (
         <span className="om-asset-select-check" data-checked={isSelected || undefined} aria-hidden="true">
-          {isSelected && <RemixIcon name="check-line" size={13} />}
+          {isSelected && <RiCheckLine size={13} />}
         </span>
       )}
       <span className="om-asset-tile-caption">
@@ -315,12 +315,12 @@ export function GameAssetsGrid({
     },
     [data.games, visibilityFilter, query, sort, title, t],
   );
-  if (data.error && !data.games) return <div className="om-empty"><RemixIcon name="error-warning-line" size={32} /><p>{t('Could not load games')}</p><Button size="sm" variant="ghost" className="om-button h-auto" onClick={data.retry}>{t('Retry')}</Button></div>;
+  if (data.error && !data.games) return <div className="om-empty"><RiErrorWarningLine size={32} /><p>{t('Could not load games')}</p><Button size="sm" variant="ghost" className="om-button h-auto" onClick={data.retry}>{t('Retry')}</Button></div>;
   if (!data.games) return <div className="om-asset-grid">{Array.from({ length: estimateGameRowColumns() }, (_, i) => <GameAssetTileSkeleton key={i} />)}</div>;
-  if (!data.games.length) return <div className="om-empty om-asset-empty"><RemixIcon name="gamepad-line" size={40} /><h2 className="om-subtitle">{t('No games yet')}</h2>
+  if (!data.games.length) return <div className="om-empty om-asset-empty"><RiGamepadLine size={40} /><h2 className="om-subtitle">{t('No games yet')}</h2>
     <p className="om-muted">{t('Games you make in Game Studio appear here, including drafts your Agent is still building.')}</p>
-    <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => { reportGameAssetClick('open_game_studio'); openGameStudio(); }}><RemixIcon name="gamepad-line" size={16} />{t('Go to Game Studio')}</Button></div>;
-  if (!shown.length) return <div className="om-empty om-asset-empty"><RemixIcon name="search-line" size={40} /><h2 className="om-subtitle">{t('No matching games')}</h2></div>;
+    <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={() => { reportGameAssetClick('open_game_studio'); openGameStudio(); }}><RiGamepadLine size={16} />{t('Go to Game Studio')}</Button></div>;
+  if (!shown.length) return <div className="om-empty om-asset-empty"><RiSearchLine size={40} /><h2 className="om-subtitle">{t('No matching games')}</h2></div>;
   if (viewMode === 'list') {
     return (
       <div className="om-asset-list" role="list" aria-label={t('Games')}>
@@ -333,7 +333,7 @@ export function GameAssetsGrid({
             <div key={game.id} className="om-asset-list-row om-card" role="listitem">
               <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => { reportGameAssetClick('open_game', game); openGameStudio(game.id); }}>
                 <span className="om-asset-list-thumb om-media-surface">
-                  <RemixIcon name="gamepad-line" size={18} />
+                  <RiGamepadLine size={18} />
                 </span>
                 <span className="om-asset-list-main">
                   <strong title={gameTitle}>{gameTitle}</strong>
@@ -348,7 +348,7 @@ export function GameAssetsGrid({
                 </span>
                 {isTeamWorkspace && (
                   <span className="om-asset-visibility-pill">
-                    <RemixIcon name={isTeamItem ? 'group-line' : 'lock-line'} size={12} />
+                    {isTeamItem ? <RiGroupLine size={12} /> : <RiLockLine size={12} />}
                     {isTeamItem ? t('Team') : t('Private')}
                   </span>
                 )}
@@ -456,7 +456,7 @@ export function GameAssetsRow({
   }
   return <section className="om-asset-games" aria-label={t('Games')}>
     <header className="om-asset-games-heading"><h2 className="om-subtitle">{t('Games')}</h2>
-      <Button variant="plain" className="om-nav-item" data-compact onClick={() => { reportGameAssetClick('view_all_games'); onViewAll(); }}>{t('View all')}<RemixIcon name="arrow-right-s-line" size={14} /></Button></header>
+      <Button variant="plain" className="om-nav-item" data-compact onClick={() => { reportGameAssetClick('view_all_games'); onViewAll(); }}>{t('View all')}<RiArrowRightSLine size={14} /></Button></header>
     <div ref={row} className="om-asset-grid">{data.games!.slice(0, columns).map(game => <GameAssetTile key={game.id} game={game} isTeamWorkspace={isTeamWorkspace} readOnly={readOnly} currentUser={currentUser} actions={actions} selection={selection} />)}</div>
   </section>;
 }

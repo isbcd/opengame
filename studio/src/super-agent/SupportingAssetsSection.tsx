@@ -40,6 +40,7 @@ import {
 import { isUncommittedMidTurnPilotMedia } from './imagePreviewReadiness';
 import { useLiveImageThumbRetry, useSupportingAssetDownload } from './supportingMediaHooks';
 import './liveMedia.css';
+import { RiArrowDownSLine, RiArrowLeftSLine, RiArrowRightSLine, RiBox3Line, RiCloseLine, RiDownload2Line, RiExternalLinkLine, RiFilmLine, RiFolderOpenLine, RiImageLine, RiLoader4Line, RiPauseFill, RiPlayFill } from 'open-design-ui/icons';
 export { formatLiveMediaStageLabel, resolveLiveMediaFailureReason };
 
 export type SupportingModalityFilter = 'all' | 'image' | '3d' | 'video' | 'audio';
@@ -272,7 +273,7 @@ function HorizontalVisualRail({
             aria-label={t('Scroll left')}
             title={t('Scroll left')}
             onClick={() => scrollRail(-1)}
-            icon={<RemixIcon name="arrow-left-s-line" size={16} />}
+            icon={<RiArrowLeftSLine size={16} />}
           />
         </>
       )}
@@ -286,7 +287,7 @@ function HorizontalVisualRail({
             aria-label={t('Scroll right')}
             title={t('Scroll right')}
             onClick={() => scrollRail(1)}
-            icon={<RemixIcon name="arrow-right-s-line" size={16} />}
+            icon={<RiArrowRightSLine size={16} />}
           />
         </>
       )}
@@ -480,7 +481,7 @@ function VisualAssetCard({
                   data-loading={modelThumbLoading || undefined}
                   aria-hidden="true"
                 >
-                  <RemixIcon name="box-3-line" size={26} />
+                  <RiBox3Line size={26} />
                 </span>
               )}
             </div>
@@ -517,7 +518,7 @@ function VisualAssetCard({
                 <VideoFrameThumbnail src={artifact.url} fallbackLabel={t('Video')} />
               </div>
               <span className="om-sa-visual-video-play" aria-hidden="true">
-                <RemixIcon name="play-fill" size={16} />
+                <RiPlayFill size={16} />
               </span>
               {typeof artifact.durationSec === 'number' && artifact.durationSec > 0 && (
                 <span className="om-sa-visual-duration-badge">
@@ -527,7 +528,7 @@ function VisualAssetCard({
             </>
           ) : (
             <div className="om-sa-visual-fallback" aria-hidden="true">
-              <RemixIcon name={isVideo ? 'film-line' : 'image-line'} size={22} />
+              {isVideo ? <RiFilmLine size={22} /> : <RiImageLine size={22} />}
             </div>
           )}
 
@@ -554,11 +555,7 @@ function VisualAssetCard({
               disabled={downloadBusy}
               onClick={() => void handleDownload()}
               icon={
-                <RemixIcon
-                  name={downloadBusy ? 'loader-4-line' : 'download-2-line'}
-                  size={13}
-                  className={downloadBusy ? 'om-sa-deliverable-spin' : undefined}
-                />
+                (downloadBusy ? <RiLoader4Line size={13} className={downloadBusy ? 'om-sa-deliverable-spin' : undefined} /> : <RiDownload2Line size={13} className={downloadBusy ? 'om-sa-deliverable-spin' : undefined} />)
               }
             />
           )}
@@ -569,7 +566,7 @@ function VisualAssetCard({
               aria-label={t('Open in Assets')}
               title={t('Open in Assets')}
               onClick={() => onOpenInAssets(artifact.assetId!, artifact.versionId)}
-              icon={<RemixIcon name="folder-open-line" size={13} />}
+              icon={<RiFolderOpenLine size={13} />}
             />
           )}
         </div>
@@ -803,11 +800,7 @@ function AudioAssetRow({
         aria-pressed={audio.playing}
         onClick={() => void audio.toggle()}
       >
-        <RemixIcon
-          name={audio.playing ? 'pause-fill' : 'play-fill'}
-          size={13}
-          className={!audio.playing ? 'om-sa-audio-play-glyph' : undefined}
-        />
+        {audio.playing ? <RiPauseFill size={13} className={!audio.playing ? 'om-sa-audio-play-glyph' : undefined} /> : <RiPlayFill size={13} className={!audio.playing ? 'om-sa-audio-play-glyph' : undefined} />}
       </Button>
 
       <Button
@@ -862,11 +855,7 @@ function AudioAssetRow({
               disabled={downloadBusy}
               onClick={() => void handleDownload()}
               icon={
-                <RemixIcon
-                  name={downloadBusy ? 'loader-4-line' : 'download-2-line'}
-                  size={13}
-                  className={downloadBusy ? 'om-sa-deliverable-spin' : undefined}
-                />
+                (downloadBusy ? <RiLoader4Line size={13} className={downloadBusy ? 'om-sa-deliverable-spin' : undefined} /> : <RiDownload2Line size={13} className={downloadBusy ? 'om-sa-deliverable-spin' : undefined} />)
               }
             />
           )}
@@ -877,7 +866,7 @@ function AudioAssetRow({
               aria-label={t('Open in Assets')}
               title={t('Open in Assets')}
               onClick={() => onOpenInAssets(artifact.assetId!, artifact.versionId)}
-              icon={<RemixIcon name="folder-open-line" size={13} />}
+              icon={<RiFolderOpenLine size={13} />}
             />
           )}
         </div>
@@ -1093,7 +1082,7 @@ export function SupportingAssetLightbox({
                     aria-label={t('Previous')}
                     title={t('Previous')}
                     onClick={goPrev}
-                    icon={<RemixIcon name="arrow-left-s-line" size={16} />}
+                    icon={<RiArrowLeftSLine size={16} />}
                   />
                   <span className="om-sa-lightbox-counter">
                     {currentIdx + 1} / {siblings.length}
@@ -1104,7 +1093,7 @@ export function SupportingAssetLightbox({
                     aria-label={t('Next')}
                     title={t('Next')}
                     onClick={goNext}
-                    icon={<RemixIcon name="arrow-right-s-line" size={16} />}
+                    icon={<RiArrowRightSLine size={16} />}
                   />
                 </div>
               )}
@@ -1116,11 +1105,7 @@ export function SupportingAssetLightbox({
                   disabled={downloadBusy}
                   onClick={() => void handleDownload()}
                 >
-                  <RemixIcon
-                    name={downloadBusy ? 'loader-4-line' : 'download-2-line'}
-                    size={13}
-                    className={downloadBusy ? 'om-sa-deliverable-spin' : undefined}
-                  />
+                  {downloadBusy ? <RiLoader4Line size={13} className={downloadBusy ? 'om-sa-deliverable-spin' : undefined} /> : <RiDownload2Line size={13} className={downloadBusy ? 'om-sa-deliverable-spin' : undefined} />}
                   <span>{t('Download')}</span>
                 </Button>
               )}
@@ -1134,7 +1119,7 @@ export function SupportingAssetLightbox({
                     onOpenInAssets(artifact.assetId!, artifact.versionId);
                   }}
                 >
-                  <RemixIcon name="folder-open-line" size={13} />
+                  <RiFolderOpenLine size={13} />
                   <span>{t('Open in Assets')}</span>
                 </Button>
               )}
@@ -1147,7 +1132,7 @@ export function SupportingAssetLightbox({
                   onOpenArtifactId(artifact.id);
                 }}
               >
-                <RemixIcon name="external-link-line" size={13} />
+                <RiExternalLinkLine size={13} />
                 <span>{t('Open in Viewer')}</span>
               </Button>
               <IconButton size="xs"
@@ -1156,7 +1141,7 @@ export function SupportingAssetLightbox({
                 aria-label={t('Close preview')}
                 title={t('Close preview')}
                 onClick={onClose}
-                icon={<RemixIcon name="close-line" size={16} />}
+                icon={<RiCloseLine size={16} />}
               />
             </div>
           </div>
@@ -1362,11 +1347,7 @@ function AudioFoldToggle({
           ? t('Collapse')
           : t('Show {count} more audio', { count: hiddenCount })}
       </span>
-      <RemixIcon
-        name="arrow-down-s-line"
-        size={14}
-        className={expanded ? 'om-sa-chevron-up' : undefined}
-      />
+      <RiArrowDownSLine size={14} className={expanded ? 'om-sa-chevron-up' : undefined} />
     </Button>
   );
 }

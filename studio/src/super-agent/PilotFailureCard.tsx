@@ -5,7 +5,6 @@ import type { AccountSummary } from '../../../shared/provider-directory';
 import type { SuperAgentPilotFailure } from '../../../shared/super-agent';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useAccountSummary, type CloudAccountSummary } from '../motion/AccountSettings';
 import { buildCloudSubscriptionUrl, getHostedSubscriptionAccount } from '../motion/accountOffer';
 import { quotaShare } from '../motion/BalanceEntry';
@@ -22,6 +21,7 @@ import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
+import { RiCheckboxCircleLine, RiErrorWarningLine, RiFlashlightLine, RiInformationLine } from 'open-design-ui/icons';
 
 const FAST_POLL_INTERVAL_MS = 5000;
 const SLOW_POLL_INTERVAL_MS = 15000;
@@ -423,7 +423,7 @@ export function PilotFailureCard({
         aria-label={resumedTitle}
       >
         <span className="om-sa-action-card-icon" aria-hidden="true">
-          <RemixIcon name="checkbox-circle-line" size={15} />
+          <RiCheckboxCircleLine size={15} />
         </span>
         <span className="om-sa-action-card-inline-text">{resumedTitle}</span>
       </div>
@@ -461,10 +461,7 @@ export function PilotFailureCard({
       <div className="om-sa-action-card-head">
         <div className="om-sa-action-card-title">
           <span className="om-sa-action-card-icon" aria-hidden="true">
-            <RemixIcon
-              name={readyToContinue ? 'checkbox-circle-line' : topUp ? 'error-warning-line' : 'flashlight-line'}
-              size={15}
-            />
+            {readyToContinue ? <RiCheckboxCircleLine size={15} /> : topUp ? <RiErrorWarningLine size={15} /> : <RiFlashlightLine size={15} />}
           </span>
           <strong>{title}</strong>
         </div>
@@ -483,7 +480,7 @@ export function PilotFailureCard({
           )}
           {!readyToContinue && isTeamMemberTopUp && (
             <div className="om-mg-status" data-tone="warn" role="status" data-testid="pilot-failure-contact-owner">
-              <RemixIcon name="information-line" size={14} />
+              <RiInformationLine size={14} />
               <span>
                 {billingNotice.workspaceName
                   ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
@@ -493,7 +490,7 @@ export function PilotFailureCard({
           )}
           {resumeError && (
             <div className="om-mg-status" data-tone="warn" role="alert">
-              <RemixIcon name="error-warning-line" size={14} />
+              <RiErrorWarningLine size={14} />
               <span>{resumeError}</span>
             </div>
           )}
