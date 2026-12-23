@@ -1,3 +1,4 @@
+import { cancelHostedPopup, hostedPopupApi, hostedPopupPending, subscribeHostedPopup } from '../utils/hostedPopup';
 import { beginLegacyHandoff } from '../utils/chunkLoadRecovery';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { dispatchPrivateAccountChanged } from './swrCache';
@@ -77,8 +78,9 @@ export function isOdSilentSignInOptedOut(): boolean {
   return flag === '1' || (motionLaneEnabled() && (flag === undefined || readStorage(LOGOUT_PENDING) !== null));
 }
 
-export function silentSignInFrameUrl(): string {
+export function silentSignInFrameUrl(popupId?: string): string {
   const params = new URLSearchParams({ returnTo: OD_SILENT_SIGNIN_COMPLETE_PATH, prompt: 'none', hook_id: 'silent_sync' });
+  if (popupId) params.set('returnTo', OD_SILENT_SIGNIN_COMPLETE_PATH + '?popup_id=' + encodeURIComponent(popupId));
   const deviceId = typeof window !== 'undefined' && !isBrowserTrackingSuppressed()
     ? getBrowserTrackingDeviceId()
     : undefined;
@@ -89,8 +91,9 @@ export function silentSignInFrameUrl(): string {
 
 /** Loads the silent sign-in in a hidden frame; settles when the frame finishes or the timeout elapses. */
 export const odSilentSignInFrame = {
-  run(url: string, timeoutMs: number): Promise<boolean> {
+  run(url: string, timeoutMs: number, signal?: AbortSignal, popupId?: string): Promise<boolean> {
     return new Promise(resolve => {
+      if (signal?.aborted) return resolve(false);
       const frame = document.createElement('iframe');
       frame.hidden = true;
       frame.tabIndex = -1;
@@ -98,15 +101,20 @@ export const odSilentSignInFrame = {
       frame.setAttribute('aria-hidden', 'true');
       let timer: number | undefined;
       const finish = (authenticated: boolean) => {
+        signal?.removeEventListener('abort', abort);
         window.clearTimeout(timer);
         frame.remove();
         resolve(authenticated);
       };
+      const abort = () => finish(false);
+      signal?.addEventListener('abort', abort, { once: true });
       // Redirect hops never fire `load`; it fires once the frame reaches the final landing (or an error) page.
       frame.addEventListener('load', () => {
         try {
           const location = frame.contentWindow?.location;
-          finish(location?.pathname === apiPath(OD_SILENT_SIGNIN_COMPLETE_PATH) && !new URLSearchParams(location.search).has('od_sso'));
+          const query = new URLSearchParams(location?.search);
+          finish(location?.pathname === apiPath(OD_SILENT_SIGNIN_COMPLETE_PATH) && !query.has('od_sso') &&
+            (!popupId || (location.origin === window.location.origin && query.get('popup_id') === popupId)));
         } catch {
           finish(false);
         }
@@ -207,6 +215,7 @@ async function startSilentSignInPageFallback(): Promise<void> {
 }
 
 function navigateToHandoff(passthrough: boolean): void {
+  if (hostedPopupPending()) return;
   const base = readPublicBase();
   const storage = safeSessionStorage();
   if (!base || !storage) return;
@@ -255,16 +264,24 @@ function navigateToHandoff(passthrough: boolean): void {
  * account again. Returns null when Studio should publish the signed-out state right away.
  */
 export function startOdSilentSignInIfEligible(): Promise<boolean> | null {
+  if (hostedPopupPending() || (hostedPopupApi && isEntitlementModalOpen())) return null;
   if (inflight) return inflight;
   if (initialResolutionHandled) return null;
   initialResolutionHandled = true;
   if (!isEligibleEnvironment() || isOdSilentSignInOptedOut() || (isEmbeddedAuthEnabled() && isEntitlementModalOpen())) return null;
   const returning = finishHandoff(false);
-  inflight = odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS).then(async authenticated => {
+  const controller = hostedPopupApi ? new AbortController() : null;
+  const unsubscribe = subscribeHostedPopup(() => { if (hostedPopupPending()) controller?.abort(); });
+  const frame = controller
+    ? odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS, controller.signal)
+    : odSilentSignInFrame.run(silentSignInFrameUrl(), OD_SILENT_SIGNIN_TIMEOUT_MS);
+  inflight = frame.then(async authenticated => {
+    if (controller?.signal.aborted || hostedPopupPending()) return false;
     // Recheck: another tab may have signed out while the frame ran.
     if (!authenticated && !returning && !isOdSilentSignInOptedOut()) await startSilentSignInPageFallback();
     return authenticated;
   }).finally(() => {
+    unsubscribe();
     inflight = null;
     notify();
   });
@@ -319,6 +336,7 @@ export function finishLaneLogout(pending: string | null): void {
 /** Sign-out must not immediately sign the user back in. */
 export function optOutOfOdSilentSignIn(): void {
   if (typeof window === 'undefined') return;
+  cancelHostedPopup();
   writeStorage(OD_SILENT_SIGNIN_OPT_OUT_KEY, '1');
 }
 

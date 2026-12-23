@@ -19,6 +19,7 @@ export type AuthPopupOutcome =
 
 export interface OpenAuthPopupOptions {
   /** Cancel only this caller's attempt, without affecting a replacement popup. */
+  readonly requireWindowSource?: boolean;
   readonly signal?: AbortSignal;
   /** Optional caller-supplied attempt correlation id (auto-generated when omitted). */
   readonly attemptId?: string;
@@ -213,6 +214,7 @@ export function openAuthPopup(
 
   const onMessage = (event: MessageEvent) => {
     if (event.origin !== expectedOrigin) return;
+    if (options.requireWindowSource && (!popupRef || event.source !== popupRef)) return;
     if (popupRef && event.source && event.source !== popupRef) return;
     if (motionLaneEnabled() && event.source && event.source === popupRef &&
         event.data?.type === 'om:account-switch-start' && event.data.attemptId === attemptId &&

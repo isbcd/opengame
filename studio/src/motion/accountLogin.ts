@@ -8,6 +8,8 @@ import { gatewayRequest } from './gatewayClient';
 import { isOdSilentSignInOptedOut } from './odSilentSignIn';
 import { isBrowserTrackingSuppressed } from './tracking';
 import { appendV2AuthHandoffParams } from './trackingV2';
+import { hostedPopupApi } from '../utils/hostedPopup';
+import { startHostedPopupLogin } from './hostedPopupLogin';
 import { publicUrl } from '../utils/publicBase';
 
 export function buildLoginUrl(
@@ -47,6 +49,10 @@ export function buildLoginUrl(
 export async function startAccountLogin(attribution: EntryAttribution & { workType?: string }): Promise<AccountSummary | undefined> {
   if (attribution.hookId !== 'studio_generate') clearGuestStudioAutoSubmit();
   const returnTo = currentReturnToPath();
+  if (hostedPopupApi && !isDesktopApp()) {
+    void startHostedPopupLogin(buildLoginUrl(returnTo, attribution));
+    return;
+  }
   if (!await resolvePendingCloudDisklessMode()) {
     return gatewayRequest<AccountSummary>('settings/account/login', 'POST', attribution);
   }

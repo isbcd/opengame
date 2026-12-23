@@ -2,14 +2,34 @@ import { prismGuideFiles } from '../../shared/template-motion-guide-document.ts'
 import { embeddedAuthConfigured } from '../auth/embedded-auth.ts';
 import type { AppConfig } from '../infra/config.ts';
 import { STUDIO_CSP_REPORT_PATH } from '../routes/csp-report.ts';
-import { DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS, normalizeStrictHttpsCspOrigin, parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
+import { isStudioHome } from '../../shared/merged-studio-path.ts';
+import { studioCspEnforced, DEFAULT_EMBEDDABLE_GAME_FRAME_ORIGINS, normalizeStrictHttpsCspOrigin, parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 
-export function studioAuthCspOptions(config: AppConfig) {
-  return {
-    enforce: config.STUDIO_CSP_ENFORCE,
+export function hostedPopupOrigin(config: AppConfig, publicOrigin: string, url: URL): string | null {
+  if (publicOrigin !== config.STUDIO_HOSTED_POPUP_ORIGIN || !studioCspEnforced(config, publicOrigin)) return null;
+  if (['embed', 'preview', 'hostChrome', 'share', 'play', 'game', 'work'].some(key => url.searchParams.has(key))) return null;
+  if (/^(?:404|preview|share|play|work)$/.test(url.searchParams.get('page') ?? '')) return null;
+  const home = isStudioHome(url.pathname.replace(/^\/studios\//, '/'));
+  return home || /^\/(?:index\.html|agent|explore|create|studios|settings|assets|editor(?:\/[a-zA-Z0-9_-]+)?)?\/?$/.test(url.pathname)
+    ? config.OPENDESIGN_API_URL : null;
+}
+
+export function studioDocumentPolicies(config: AppConfig, options: Parameters<typeof buildStudioDocumentSecurityHeaders>[0]) {
+  const common = {
+    ...options,
     embeddedAuth: embeddedAuthConfigured(config),
     // Silent OIDC login can run independently of embedded auth, including in report-only mode.
     oidcIssuer: config.AUTH_MODE === 'oidc' ? config.OIDC_ISSUER : null,
+  };
+  const policies = (enforce: boolean) => ({
+    standard: buildStudioDocumentSecurityHeaders({ ...common, enforce }),
+    embedded: buildStudioDocumentSecurityHeaders({ ...common, enforce, allowSameOriginEmbed: true }),
+  });
+  const enforcing = policies(true);
+  const reporting = policies(false);
+  return (publicOrigin: string, allowSameOriginEmbed: boolean) => {
+    const selected = studioCspEnforced(config, publicOrigin) ? enforcing : reporting;
+    return allowSameOriginEmbed ? selected.embedded : selected.standard;
   };
 }
 
