@@ -7,6 +7,7 @@ import { useFileManagerContextOptional } from "../contexts/FileManagerContext";
 import { usePanelLayoutContext } from "../contexts/PanelLayoutContext";
 import { trackStudioEvent } from "../utils/studioTelemetry";
 import { Button, buttonBase, buttonSizes, buttonVariants } from "open-design-ui/button";
+import { Divider } from "open-design-ui/divider";
 import { cn, Tooltip } from "./ui";
 import { warmStudioPanel } from "./studioPanelImports";
 import { ExportDialog } from "./renders/ExportDialog";
@@ -82,9 +83,7 @@ export const StudioHeader = memo(function StudioHeader({
       <div className="motion-header-leading flex items-center gap-3">
         {!host?.mvpEditor && (host?.brand ?? <HyperframesLogo />)}
         {host?.mvpEditor && host.headerActions}
-        {!host?.mvpEditor && <><span className="text-text-5 select-none" aria-hidden="true">
-          |
-        </span>
+        {!host?.mvpEditor && <><Divider orientation="vertical" className="h-3.5" aria-hidden="true" />
         <span className="text-step-11 font-medium text-text-1">{host?.projectLabel ?? projectId}</span></>}
       </div>
       {host?.mvpEditor && <div className="motion-header-project">{host.projectLabel}</div>}
@@ -116,7 +115,7 @@ export const StudioHeader = memo(function StudioHeader({
               className={cn(
                 buttonBase,
                 buttonVariants.ghost,
-                buttonSizes.md,
+                buttonSizes.sm,
                 "h-full rounded-none max-[1000px]:px-2",
                 capturing
                   ? "text-text-4 cursor-default"
