@@ -93,6 +93,15 @@ function sameHostedAccountIdentity(left: HostedAccountIdentity, right: HostedAcc
   return left.appUserId === right.appUserId && left.workspaceId === right.workspaceId;
 }
 
+function modelMatchesLandingChoice(id: string, label: string, wanted: string): boolean {
+  const normalizedId = id.trim().toLowerCase();
+  const normalizedLabel = label.trim().toLowerCase();
+  if (normalizedId === wanted || normalizedLabel === wanted) return true;
+  const separator = normalizedId.indexOf('/') >= 0 ? '/' : ':';
+  const providerSeparator = normalizedId.indexOf(separator);
+  return providerSeparator > 0 && normalizedId.slice(providerSeparator + 1) === wanted;
+}
+
 export function useLandingHomeHandoff({
   active,
   agents,
@@ -259,7 +268,7 @@ export function useLandingHomeHandoff({
             const availableAgents = latestRef.current.agents;
             const preferredAgent = availableAgents.find(item => item.id === liveSelection.engine);
             const matchModel = (agent: LocalAgent | undefined) => agent?.models?.find(
-              model => model.id.toLowerCase() === wanted || model.label.toLowerCase() === wanted,
+              model => modelMatchesLandingChoice(model.id, model.label, wanted),
             );
             const matched = matchModel(preferredAgent)
               ?? availableAgents.map(matchModel).find(Boolean);
@@ -282,7 +291,7 @@ export function useLandingHomeHandoff({
 
           // Keep the handoff bound to the signed-in account and workspace that accepted its files.
           // A confirmed identity change aborts the transfer; an inconclusive read keeps the
-          // draft available so a queued readiness retry can verify it before dispatching.
+          // draft available so a later readiness retry can verify it before dispatching.
           if (signedInIdentityBeforeUpload) {
             const accountAfterUpload = await readHostedAccountIdentity();
             if (accountAfterUpload.status === 'unavailable') {

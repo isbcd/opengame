@@ -121,7 +121,7 @@ describe('useLandingHomeHandoff', () => {
     container.remove();
   });
 
-  it('uses the cloud model catalog to switch models and auto-send once with the uploaded attachment', async () => {
+  it('resolves a provider-qualified cloud model and auto-sends once with the uploaded attachment', async () => {
     const file = new File(['img-bytes'], 'card.png', { type: 'image/png' });
     const record = {
       id: 'h-model-1',
@@ -163,7 +163,7 @@ describe('useLandingHomeHandoff', () => {
         installed: true,
         models: [
           { id: 'default', label: 'Default' },
-          { id: 'doubao-seedance-2-5-260628', label: 'Seedance 2.5' },
+          { id: 'bytedance/doubao-seedance-2-5-260628', label: 'Seedance 2.5' },
         ],
       } as unknown as LocalAgent,
     ];
@@ -203,7 +203,7 @@ describe('useLandingHomeHandoff', () => {
     });
     await flush(12);
 
-    expect(harness.latestModel).toBe('doubao-seedance-2-5-260628');
+    expect(harness.latestModel).toBe('bytedance/doubao-seedance-2-5-260628');
     expect(markModelPicked).toHaveBeenCalledTimes(1);
     expect(mocks.claimLandingHomeHandoff).toHaveBeenCalledTimes(1);
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
@@ -616,7 +616,7 @@ describe('useLandingHomeHandoff', () => {
     },
   );
 
-  it('preserves the draft after an inconclusive post-upload account read and dispatches on retry', async () => {
+  it('preserves the draft after an inconclusive post-upload account read and only prefills on retry', async () => {
     const record = {
       id: 'h-inconclusive-account-read',
       ownerKind: 'authenticated' as const,
@@ -629,7 +629,6 @@ describe('useLandingHomeHandoff', () => {
     };
     mocks.currentHref = `https://open-design.ai/studio/agent?home_handoff=${record.id}&auto_send=1`;
     let rejectSecondRead!: (reason: Error) => void;
-    let resolveThirdRead!: (value: unknown) => void;
     let accountReads = 0;
     const account = {
       state: 'signed-in',
@@ -643,13 +642,12 @@ describe('useLandingHomeHandoff', () => {
       if (accountReads === 2) {
         return new Promise((_, reject) => { rejectSecondRead = reject; });
       }
-      if (accountReads === 3) {
-        return new Promise(resolve => { resolveThirdRead = resolve; });
-      }
       return Promise.resolve(account);
     });
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
-    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+    mocks.claimLandingHomeHandoff
+      .mockResolvedValueOnce({ status: 'claimed', record, canAutoSend: true })
+      .mockResolvedValueOnce({ status: 'claimed', record, canAutoSend: false });
     mocks.uploadSuperAgentFile.mockResolvedValue({ id: 'att-retry', kind: 'file', title: 'retry.png' });
     mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -660,19 +658,12 @@ describe('useLandingHomeHandoff', () => {
     };
     const applyPendingHandoff = vi.fn();
     await act(async () => {
-      root.render(
-        <HandoffHarness
-          controls={controls}
-          applyPendingHandoff={applyPendingHandoff}
-          initialAgentsLoaded={false}
-        />,
-      );
+      root.render(<HandoffHarness controls={controls} applyPendingHandoff={applyPendingHandoff} />);
     });
     await flush(8);
     expect(rejectSecondRead).toBeTypeOf('function');
+    expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
 
-    await act(async () => { controls.setAgentsLoaded(true); });
-    await flush(4);
     await act(async () => { rejectSecondRead(new Error('account summary unavailable')); });
     await flush(8);
 
@@ -680,13 +671,13 @@ describe('useLandingHomeHandoff', () => {
     expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
 
-    await act(async () => { resolveThirdRead(account); });
+    await act(async () => { controls.setEpoch(2); });
     await flush(12);
 
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(2);
     expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
     const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
-    expect(dispatched.autoSend).toBe(true);
+    expect(dispatched.autoSend).toBe(false);
     expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledTimes(1);
     expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
     warn.mockRestore();
