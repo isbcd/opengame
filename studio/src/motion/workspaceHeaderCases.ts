@@ -13,6 +13,24 @@ interface HeaderFixture {
 }
 
 export function registerWorkspaceHeaderCases(getFixture: () => HeaderFixture) {
+  it('keeps the workspace sidebar when opening and returning from the Fable model hub', async () => {
+    const { container, mount, waitForMount } = getFixture();
+    history.replaceState(null, '', '/explore?entry=workspace');
+    await mount();
+    const card = () => container.querySelector<HTMLButtonElement>('.om-home-model[data-hub="fable-5-2"]');
+    await waitForMount(card, 'Fable card');
+    await act(async () => card()!.click());
+    expect(location.pathname + location.search).toBe('/model-hub/fable-5-2?entry=workspace');
+    expect(container.querySelector('.om-app-sidebar')).not.toBeNull();
+    expect(container.querySelector('.om-home-topnav')).toBeNull();
+    const back = () => container.querySelector<HTMLButtonElement>('.om-back-to-explore');
+    await waitForMount(back, 'Back to Explore');
+    await act(async () => back()!.click());
+    await waitForMount(() => location.pathname === '/explore', 'workspace Explore');
+    expect(location.search).toBe('?entry=workspace');
+    expect(container.querySelector('.om-home-topnav')).toBeNull();
+  });
+
   function observeRail() {
     const observers = new Map<Element, (ratio: number) => void>();
     vi.stubGlobal('IntersectionObserver', class {

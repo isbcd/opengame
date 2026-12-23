@@ -2384,6 +2384,8 @@ it('opens the Fable collection and games from home without a Game Studio banner'
   await act(async () => home.querySelector<HTMLButtonElement>('.om-home-model[data-hub="fable-5-2"]')!.click());
   expect(page().modelHub).toBe('fable-5-2');
   expect(location.pathname).toBe('/model-hub/fable-5-2');
+  expect(page().workspaceRail).toBeFalsy();
+  expect(container.querySelector('.om-home-topnav')).not.toBeNull();
   await traverse(-1);
   expect(page().explore).toBe(true);
   await act(async () => home.querySelector<HTMLButtonElement>('.om-fable-marquee-cta')!.click());
