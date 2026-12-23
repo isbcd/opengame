@@ -1,3 +1,4 @@
+import { SessionActions } from './SessionActions';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
@@ -771,7 +772,7 @@ export function ConversationStream({
   const isGameHeader = headerPresentation.intent === 'game';
   const isMotionHeader = activeMode?.id === 'motion' || (headerPresentation.intent === 'video' && !headerPresentation.isGeneratedVideo);
   const setSidebarTriggerHost = useOptionalWorkspaceChrome()?.setSidebarTriggerHost;
-  const sidebarTriggerHost = active && isMotionHeader && setSidebarTriggerHost && (
+  const sidebarTriggerHost = active && (routedChatId || chat || isMotionHeader) && setSidebarTriggerHost && (
     <span ref={setSidebarTriggerHost} className="om-sa-sidebar-trigger-host" />
   );
   const headerIntentIcon = !isGameHeader && (
@@ -3352,7 +3353,7 @@ export function ConversationStream({
           })()}
         </div>
 
-        {!(hasCreationLanding && isHomeComposer) && (
+        {(routedChatId || !(hasCreationLanding && isHomeComposer)) && (
           <div className="om-sa-stream-head-actions">
             <Tooltip label={artifactCount > 0 ? `${t('Artifact Viewer')} (${artifactCount})` : t('Artifact Viewer')}>
               <IconButton
@@ -3364,6 +3365,7 @@ export function ConversationStream({
                 icon={<RemixIcon name="layout-column-line" size={16} />}
               />
             </Tooltip>
+            <SessionActions />
           </div>
         )}
       </header>}

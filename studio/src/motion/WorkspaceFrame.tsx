@@ -59,6 +59,10 @@ import { trackMotion } from './tracking';
 import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
 import { ApplicationAccountMenu, WorkspaceUtilityActions } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
+import { HOME_COMMUNITY_PATH } from './homeRoutes';
+import { MediaTabsHost } from './MediaTabsHost';
+import { SessionActionsContext } from '../super-agent/SessionActions';
+import { PricingEntry } from './PricingEntry';
 import { HelpMenu, StageTopRightBar } from './AppsCornerEntries';
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
@@ -361,7 +365,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [narrow]);
   const [bfBannerShown, setBfBannerShown] = useMinuteCondition(shouldShowBlackFridayBanner);
   const exploreCampaign = useExploreCampaign(lastExplore.current);
-  const exploreShowsHero = exploreCampaign.showHero && page.explore && !templatesPage && !settings;
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
@@ -478,6 +481,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     window.addEventListener('keydown', key); return () => window.removeEventListener('keydown', key);
   }, [showProjectNavigation, editorActive, openSettings, toggleSidebar]);
   const cloudWeb = useCloudWebMode();
+  const [mediaTabsHost, setMediaTabsHost] = useState<HTMLDivElement | null>(null);
   const [sidebarTriggerHost, setSidebarTriggerHost] = useState<HTMLSpanElement | null>(null);
   const [oneTapSettled, setOneTapSettled] = useState(false);
   const [campaignModalOpen, setCampaignModalOpen] = useState(isMagi2ModalOpen);
@@ -904,6 +908,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       const target = {
         ...studioDestination(entry, keepCurrent ? page.studio!.scene.id : scenesForStudio(entry).find(scene => scene.modality === 'audio')?.id, keepCurrent ? page.studio!.model : null),
         mediaTab: true as const,
+        ...(dockWorkspaceRail ? { workspaceRail: true as const } : {}),
       };
       navigatePage({ studio: target, soundTab: keepCurrent ? page.soundTab ?? null : null, skill: null, settings: null, assets: false, skills: false, templates: false, ...lastExplore.current },
         false, mode);
@@ -1181,7 +1186,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   const navSuperAgentActive = navPage.superAgent && !navSettings && !navTemplatesPage;
   const helpInDrawer = narrow && navSuperAgentActive && (!navPage.superAgentMode || Boolean(navPage.superAgentChat));
   const navCurrentPage = navTemplatesPage || navPage.explore || ((Boolean(navPage.modelHub) || Boolean(navPage.modelOverview)) && !navSettings) || (navPage.skills && !navSettings) ? 'explore' : navStandaloneMcp ? 'mcp' : (navPage.plugins && !navSettings) ? 'plugins' : navSuperAgentActive ? 'agent' : null;
-  const navEditorRoute = !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
+  const navEditorRoute = !navStandaloneMcp && !navSettings && !isWorkspacePageOpen(navPage, navTemplatesPage);
   const navEditorActive = navEditorRoute && !navConnectionsOpen;
 
   const openNewAgentTask = useCallback(() => {
@@ -1261,6 +1266,9 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   }, [dockWorkspaceRail, appSidebarOpen, updateAppSidebarOpen]);
   const showCollapsedWorkspaceBar = dockWorkspaceRail && !appSidebarOpen;
   const showTopHeader = showMobileNavigation || showCollapsedWorkspaceBar;
+  const communityHeader = navPage.workspaceRail && routerLocation.pathname.replace(/\/$/, '') === HOME_COMMUNITY_PATH;
+  const mediaTabs = (isMediaToolPage || communityHeader) && !showHomeTopNav ? <div data-media-tabs ref={setMediaTabsHost} /> : null;
+  const sessionHeader = !hostChrome && navSuperAgentActive && Boolean(navPage.superAgentChat);
   const bfBannerVisible = !hostChrome && bfBannerShown;
   const desktopApp = isDesktopApp();
   useEffect(() => {
@@ -1451,17 +1459,16 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
             />}
             <div className="om-app-stage-body">
               {!hostChrome && !showTopHeader && !showHomeTopNav && <DesktopWindowControls floating />}
-              {!hostChrome && !showTopHeader && !showHomeTopNav && !editorRoute && <StageTopRightBar trackingPage={navTrackingPage}>
+              {!hostChrome && !showTopHeader && !showHomeTopNav && !editorRoute && !sessionHeader && <StageTopRightBar mediaTabs={mediaTabs} trackingPage={navTrackingPage}>
                 <ApplicationAccountMenu variant="header" settings={settings} openSettings={openSettings} trackingPage={navTrackingPage} />
               </StageTopRightBar>}
               {showTopHeader && (
                 <AppCollapsedTopBar
                   {...appNavProps}
+                  mediaTabs={mediaTabs}
                   underTopNav={showHomeTopNav}
-                  triggerHost={showCollapsedWorkspaceBar && navSuperAgentActive ? sidebarTriggerHost : null}
+                  triggerHost={(showCollapsedWorkspaceBar || sessionHeader) && navSuperAgentActive ? sidebarTriggerHost : null}
                   sidebarCollapsed={!appSidebarOpen || narrow}
-                  variant={exploreShowsHero && !showHomeTopNav ? 'overlay' : 'bar'}
-                  overDarkHero={exploreShowsHero && !showHomeTopNav}
                   onExpand={() => narrow ? setAppSidebarDrawerOpen(true) : updateAppSidebarOpen(true)}
                   pageTitle={collapsedPageTitle}
                 />
@@ -1504,6 +1511,13 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
           /></Suspense>
         </div>
       )}
+      <SessionActionsContext.Provider value={sessionHeader ? (
+        <div className="om-session-actions">
+          <PricingEntry trackingPage={navTrackingPage} layout="header" />
+          <ApplicationAccountMenu sessionLinks settings={settings} openSettings={openSettings} trackingPage={navTrackingPage} />
+        </div>
+      ) : null}>
+      <MediaTabsHost.Provider value={mediaTabsHost}>
       <RouteViewport
         page={page}
         projectId={projectId}
@@ -1550,6 +1564,8 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         returnToSuperAgent={returnToSuperAgent}
         selectAssetRoute={selectAssetRoute}
       />
+      </MediaTabsHost.Provider>
+      </SessionActionsContext.Provider>
       <OverlayLayer {...overlaySharedProps} placement="in-workspace" />
       {!cloudWeb && !hostChrome && (
         <SourceUpdateNotice

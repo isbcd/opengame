@@ -1,3 +1,4 @@
+import { SessionActions } from './SessionActions';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -5159,6 +5160,7 @@ export function ArtifactBrowserPane({
                   icon={<RemixIcon name="close-line" size={16} />}
                 />
               </Tooltip>
+              <SessionActions viewer />
             </div>
           </div>
 

@@ -19,6 +19,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCommunityLink } from './CommunityLink';
 import { HorizontalRail } from './HorizontalRail';
+import { McpClientGrid } from './McpClientGrid';
 import { McpClientAvatar } from './McpClientAvatar';
 import { McpDeveloperDrawer } from './McpDeveloperDrawer';
 import { McpFeatureCarousels } from './McpFeatureCarousels';
@@ -116,6 +117,7 @@ export function McpConnectionPage({
   const cloudWeb = useCloudWebMode();
   const hostedGame = cloudWeb && (info ? info.name === 'OpenGame' : currentProductId() === 'opengame');
   const loadingHostedSetup = hostedGame && !info && !failed;
+  const clientGridId = useId();
   const primaryClients = httpTransport || hostedGame ? clients : clients.filter(supportsLocalConnection);
   const [manualScenario, setManualScenario] = useState<{ id: string; text: string } | null>(null);
   const [localRoute, setLocalRoute] = useState(() => readWorkspacePage(location.search, location.hash, location.pathname));
@@ -645,6 +647,21 @@ export function McpConnectionPage({
           </section>
         </div>
       </div>
+
+      {!inSettings && (
+        <section className="om-mcp-products om-mcp-content" aria-labelledby={clientGridId}>
+          <h2 id={clientGridId}>{t('MCP supported products')}</h2>
+          <McpClientGrid
+            supportedClients={primaryClients.filter(item => item.id !== client.id)}
+            isHttpTransport={Boolean(httpTransport || hostedGame)}
+            onSelect={id => {
+              handleSelectPrimaryTab(id);
+              heading.current?.focus({ preventScroll: true });
+              page.current?.scrollTo({ top: 0 });
+            }}
+          />
+        </section>
+      )}
 
       {/* Main Content Container */}
       {hostedGame && <McpHostedGameFaq tools={availableCloudTools} onOpen={index => click('mcp_faq', 'faq_open', { faq_index: index })} />}
