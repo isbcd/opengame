@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
-import type { Model } from '../../../shared/gateway';
+import { hasFreeWalletMediaAccess, type Model } from '../../../shared/gateway';
+import type { AssetDraft } from './AssetComposer';
 import type { useCreationModels } from './useCreationModels';
 import type { useAccountSummary } from './AccountSettings';
 import type { useI18n } from '../i18n/I18n';
@@ -10,6 +11,39 @@ import { openExternalUrl } from '../utils/platformHost';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
 import { signupUsageState, signupGrantImageModel, signupImageParameters, SIGNUP_GRANT_LOW_BALANCE_USD } from '../../../shared/signup-grant';
+
+type FreeWalletGateway = Parameters<typeof hasFreeWalletMediaAccess>[0];
+type FreeWalletAccount = { plan?: string; hasWalletBalance?: boolean } | null | undefined;
+
+export function isNb3FreeView(input: {
+  cloudWeb: boolean;
+  hubId: string | undefined;
+  signedIn: boolean;
+  gateway: FreeWalletGateway;
+  account: FreeWalletAccount;
+}): boolean {
+  const freeWalletUnlocked = Boolean(
+    input.signedIn && (hasFreeWalletMediaAccess(input.gateway) || (input.account?.plan === 'free' && input.account?.hasWalletBalance === true)),
+  );
+  return Boolean(input.cloudWeb && input.hubId === 'nano-banana-3' && !freeWalletUnlocked && (
+    !input.signedIn || input.account?.plan === 'free' || input.account?.plan === 'go' || input.gateway?.mediaEntitlement === 'not-included'
+  ));
+}
+
+export function applySubmittedDraft(
+  current: AssetDraft,
+  draft: AssetDraft,
+  submitted: { model: string; parameters: Record<string, unknown> },
+  clearPrompt: boolean,
+): AssetDraft {
+  if (current === draft) {
+    return { ...current, ...(clearPrompt ? { prompt: '' } : {}), model: submitted.model, parameters: submitted.parameters, source: undefined };
+  }
+  if (clearPrompt && current.prompt === draft.prompt) {
+    return { ...current, prompt: '' };
+  }
+  return current;
+}
 
 type ComposerGrantOptions = Pick<ReturnType<typeof useCreationModels>, 'grant' | 'activeGrant'> & {
   account: ReturnType<typeof useAccountSummary>['account'];

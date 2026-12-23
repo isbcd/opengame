@@ -77,7 +77,7 @@ export function isDesignOutputsRecoveryEligible(input: {
       artifact.kind === 'design-project'
       || artifact.kind === 'game-project'
       || artifact.kind === 'motion-project'
-      || artifact.kind === 'tv-project'
+      || String(artifact.kind) === 'tv-project'
     ) {
       return false;
     }

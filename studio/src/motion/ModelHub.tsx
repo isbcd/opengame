@@ -22,7 +22,8 @@ import { yearEndFields } from './yearEndTracking';
 import { mediaLabels, sceneDestination, type StudioDestination } from './creativeStudios';
 import { hasOpenDesignPreviewForHub, selectModelForHub } from './creationModels';
 import type { GameCard } from '../../../shared/game-contract';
-import { hasFreeWalletMediaAccess, isModelRunnableOnProvider } from '../../../shared/gateway';
+import { isModelRunnableOnProvider } from '../../../shared/gateway';
+import { isNb3FreeView } from './useComposerGrant';
 import { isOpenDesignProvider } from './imageMenuModels';
 import type { AssetDraft } from './AssetComposer';
 import { FableModelHubView } from './FableModelHubView';
@@ -462,12 +463,7 @@ export function ModelHub({ id, backLabel, onExplore, onProvider, onOpenMcp, onMo
   };
 
   const eyebrowText = t(hub.eyebrow);
-  const freeWalletUnlocked = Boolean(
-    signedIn && (hasFreeWalletMediaAccess(gateway) || (account.account?.plan === 'free' && account.account?.hasWalletBalance === true)),
-  );
-  const nb3FreeView = cloudWeb && hub.id === 'nano-banana-3' && !freeWalletUnlocked && (
-    !signedIn || account.account?.plan === 'free' || account.account?.plan === 'go' || gateway?.mediaEntitlement === 'not-included'
-  );
+  const nb3FreeView = isNb3FreeView({ cloudWeb, hubId: hub.id, signedIn, gateway, account: account.account });
   const grant = account.account?.signupGrant;
   const grantState = account.error || account.account?.billingUnavailable || gateway?.signupGrantState === 'unknown'
     ? 'unknown' : signupGrantState(grant);
