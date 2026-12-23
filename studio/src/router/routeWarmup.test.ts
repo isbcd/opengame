@@ -55,7 +55,7 @@ describe('speculative downloads', () => {
     await checkWarmup(() => preloadWorkspacePage(key));
   });
 
-  it.each([...targets, 'image', 'audio', 'video'])('protects navigation intent for %s', async name => {
+  it.each([...pages.directPreloadTargets, ...targets, 'image', 'audio', 'video'])('protects navigation intent for %s', async name => {
     await checkWarmup(() => prefetchStudioTarget(name));
   });
 

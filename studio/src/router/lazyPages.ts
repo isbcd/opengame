@@ -154,26 +154,27 @@ export function resolveInitialRoutePreloadKey(pathname: string, search: string, 
   });
   switch (route.id) {
     case 'not-found': return 'notFound';
-    case 'explore': return 'explore';
+    case 'explore':
+    case 'assets':
+    case 'plugins':
+    case 'settings':
+    case 'mcp':
+    case 'motion':
+    case 'cinema':
+    case 'scenario':
     case 'agent':
+      return route.id;
     case 'game':
       // RouteViewport mounts LazySuperAgentWorkspace for both agent and game routes.
       return 'agent';
-    case 'assets': return 'assets';
     case 'skills':
       // RouteViewport renders LazyScenarioHub for the ads specialty and LazySkillsPage otherwise.
       return page.specialty?.id === 'ads' && !page.skills ? 'scenarioHub' : 'skills';
-    case 'plugins': return 'plugins';
     case 'design': return page.designProject ? 'designEditor' : 'design';
     case 'brand-kit': return 'brandKit';
-    case 'settings': return 'settings';
-    case 'mcp': return 'mcp';
-    case 'motion': return 'motion';
-    case 'cinema': return 'cinema';
     case 'model-hub': return 'modelHub';
     case 'model-overview': return 'modelOverview';
     case 'scenarios': return 'scenarioHub';
-    case 'scenario': return 'scenario';
     case 'studio': return 'creative';
     case 'short-drama':
     case 'templates':
@@ -211,21 +212,20 @@ export function preloadInitialRouteForLocation(pathname: string, search: string,
   preloadWorkspacePage(key);
 }
 
+export const directPreloadTargets = [
+  'explore', 'design', 'motion', 'cinema', 'agent', 'mcp', 'assets', 'settings', 'skills', 'plugins',
+] as const satisfies readonly LazyPageKey[];
+
 /** Map a top-bar studio or navigation id to its lazy chunk(s) and warm them. */
 export function preloadStudioRoute(target: string): void {
-  if (target === 'explore') { preloadWorkspacePage('explore'); return; }
-  if (target === 'design') { preloadWorkspacePage('design'); return; }
-  if (target === 'motion') { preloadWorkspacePage('motion'); return; }
-  if (target === 'cinema') { preloadWorkspacePage('cinema'); return; }
-  if (target === 'agent' || target === 'game') { preloadWorkspacePage('agent'); return; }
-  if (target === 'workflows') { preloadWorkspacePage('scenarioHub'); preloadWorkspacePage('scenario'); return; }
-  if (target === 'mcp') { preloadWorkspacePage('mcp'); return; }
-  if (target === 'assets') { preloadWorkspacePage('assets'); return; }
-  if (target === 'brand-kit') { preloadWorkspacePage('brandKit'); return; }
-  if (target === 'settings') { preloadWorkspacePage('settings'); return; }
-  if (target === 'skills') { preloadWorkspacePage('skills'); return; }
-  if (target === 'plugins') { preloadWorkspacePage('plugins'); return; }
-  preloadWorkspacePage('creative');
+  if (target === 'workflows') {
+    preloadWorkspacePage('scenarioHub');
+    preloadWorkspacePage('scenario');
+    return;
+  }
+  if (target === 'game') return preloadWorkspacePage('agent');
+  if (target === 'brand-kit') return preloadWorkspacePage('brandKit');
+  preloadWorkspacePage(directPreloadTargets.find(key => key === target) ?? 'creative');
 }
 
 /** Preload all lazy workspace page chunks (used by tests to avoid transform-time suspense races). */
