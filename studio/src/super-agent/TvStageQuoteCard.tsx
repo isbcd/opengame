@@ -279,7 +279,7 @@ export function TvStageQuoteCard({
 
       {overlapWarning && !errorInfo && (
         <div className="om-sa-tv-quote-error" role="alert">
-          <WarningIcon size={14} aria-hidden="true" />
+          <RiAlertLine size={14} aria-hidden="true" />
           <span>{overlapWarning}</span>
         </div>
       )}
