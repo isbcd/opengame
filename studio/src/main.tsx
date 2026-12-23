@@ -29,7 +29,7 @@ import { initializeDiagnostics, recordBrowserDiagnostic } from './motion/diagnos
 import { bindEmbeddedStudioTheme } from './utils/studioTheme';
 import { bindDesktopHost, notifyDesktopRendererReady } from './utils/platformHost';
 import { bootstrapStudioPairingFromHash } from './utils/localConnectBridge';
-import { warmCloudDisklessMode } from './utils/cloudRuntime';
+import { isKnownCloudGuest, warmCloudDisklessMode } from './utils/cloudRuntime';
 import { lazyWithChunkReload } from './utils/chunkReload';
 import { setActiveLocale } from './i18n/messages';
 import { parseLocalizedModelHubPath } from '../../shared/localized-model-hub';
@@ -40,7 +40,7 @@ import { installPrivateSession } from './motion/privateSession';
 import { acceptVerifiedSession } from './motion/AccountSettings';
 import { SessionLoading } from './motion/SessionLoading';
 
-const uninstallSession = installPrivateSession(acceptVerifiedSession);
+const uninstallSession = installPrivateSession(acceptVerifiedSession, isKnownCloudGuest);
 import.meta.hot?.dispose(uninstallSession);
 
 consumeBillingReturn(clearUpgradeIntent);

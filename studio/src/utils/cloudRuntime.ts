@@ -1,4 +1,3 @@
-import { readDocumentCloudAuthHint } from "./documentCloudAuth";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { isolatedPreviewOrigin } from "../player/lib/previewLease";
 import { dispatchPrivateAccountChanged, getPrivateCacheEpoch, isPrivateAccountSignOutDispatch, subscribePrivateCacheInvalidation, subscribeRemoteAccountChange } from "../motion/swrCache";
@@ -48,6 +47,15 @@ function notifyAuthHint(hint: CloudAuthHint): void {
 export function hasDocumentCloudAuthMeta(): boolean {
   if (typeof document === "undefined") return false;
   return Boolean(document.head?.querySelector('meta[name="openmotion-auth"]'));
+}
+
+function readDocumentCloudAuthHint(): CloudAuthHint {
+  if (typeof document === "undefined") return "unknown";
+  const content = document.head
+    ?.querySelector('meta[name="openmotion-auth"]')
+    ?.getAttribute("content");
+  if (content === "guest") return "guest";
+  return "unknown";
 }
 
 /** Current cloud auth hint: runtime transition state if set, otherwise the server-injected HTML meta tag. */

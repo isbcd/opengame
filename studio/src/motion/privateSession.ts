@@ -9,6 +9,9 @@ const listeners = new Set<() => void>();
 let view: View = { revision: 0, masked: false, guest: false };
 let check: ((explicit: boolean, denied: boolean) => void) | undefined;
 
+// Early draft handoff runs before React, so the shell supplies its guest hint at installation.
+let guestPage: (() => boolean) | undefined;
+export const isInitialGuestPage = () => guestPage?.() ?? false;
 export const privateSessionEnabled = () => Boolean(check);
 export const readPrivateView = () => view;
 export function subscribePrivateView(listener: () => void) {
@@ -49,9 +52,10 @@ async function identityOwner(response: Response, account: Identity): Promise<str
 }
 
 /** Install above public-base routing so callers keep using internal, same-origin Studio paths. */
-export function installPrivateSession(onResult: (result: SessionResult) => void) {
+export function installPrivateSession(onResult: (result: SessionResult) => void, isGuestPage?: () => boolean) {
   const base = readPublicBase();
   if (!base) return () => {};
+  guestPage = isGuestPage;
   const original = window.fetch;
   let owner: string | undefined;
   // A notice supersedes outstanding identity reads. Only a verified departure retires private work.
@@ -69,6 +73,7 @@ export function installPrivateSession(onResult: (result: SessionResult) => void)
     const leaving = changed && owner !== signedOut;
     if (owner !== next || account !== undefined) confirmed = Math.max(confirmed, order);
     owner = next;
+    guestPage = undefined;
     // Cache subscribers may start new requests synchronously. Stamp them with the new revision.
     publish(view.revision + Number(leaving), view.masked && account === undefined && !changed, next === signedOut);
     if (account !== undefined) {
@@ -186,6 +191,7 @@ export function installPrivateSession(onResult: (result: SessionResult) => void)
     document.removeEventListener('visibilitychange', onReturn);
     if (window.fetch === wrapped) window.fetch = original;
     check = undefined;
+    guestPage = undefined;
     publish(0, false, false);
   };
 }
