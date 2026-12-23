@@ -15,6 +15,7 @@ type ComposerGrantOptions = Pick<ReturnType<typeof useCreationModels>, 'grant' |
   account: ReturnType<typeof useAccountSummary>['account'];
   model?: Model;
   available: readonly Model[];
+  gatewayReady?: boolean;
   locale: ReturnType<typeof useI18n>['locale'];
   trackingPage: 'creative_studio' | 'assets';
   effectiveStudioId: string;
@@ -22,18 +23,22 @@ type ComposerGrantOptions = Pick<ReturnType<typeof useCreationModels>, 'grant' |
 };
 
 export function useComposerGrant({
-  grant, activeGrant, account, model, available, locale, trackingPage, effectiveStudioId, onError,
+  grant, activeGrant, account, model, available, gatewayReady = true, locale, trackingPage, effectiveStudioId, onError,
 }: ComposerGrantOptions) {
   const eligibleGrantModel = (model?: Model) => model?.provider === 'opendesign' && model.source === 'live'
     ? signupGrantImageModel(activeGrant, model.modelId) : undefined;
   const currentGrantModel = eligibleGrantModel(model);
   const hasGrantModel = available.some(model => Boolean(eligibleGrantModel(model)));
   const imageGrantState = grant && signupUsageState(grant);
-  // Ineligible workspaces have an empty grant catalog. Only a runnable model
-  // can replace the upgrade action, even when the API wallet has funds.
+  // Ineligible workspaces without spendable wallet funds have an empty catalog once
+  // the gateway resolves. Wait for gatewayReady and respect positive Free wallet balance
+  // so unlocked Free workspaces never flash Upgrade to Plus or fire exhausted telemetry.
   const exhaustedGrant = Boolean(grant?.enabled
     && (imageGrantState === 'exhausted' || imageGrantState === 'expired' || imageGrantState === 'none')
-    && account?.plan?.trim().toLowerCase() === 'free' && available.length === 0);
+    && account?.plan?.trim().toLowerCase() === 'free'
+    && account?.hasWalletBalance !== true
+    && gatewayReady
+    && available.length === 0);
   const [grantWarningEntryId] = useState(tracking.newTrackingId);
   const [grantExhaustedEntryId] = useState(tracking.newTrackingId);
   const openGrantPricing = (reason: 'insufficient_credits' | 'quota_exhausted' | 'plan_locked') => {

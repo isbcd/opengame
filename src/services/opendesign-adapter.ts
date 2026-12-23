@@ -12,7 +12,7 @@ import {
 import { OPEN_DESIGN_MEDIA_MODELS_PATH } from '../../gateway/opendesign.ts';
 import { parseErrorBody, signupRestrictionError } from './amr-error.ts';
 import { signupRestrictionMessage } from './signup-restriction.ts';
-import { signupGrantImageModel, parseSignupGrant, parseSignupGrantOffer, parseSignupGrantUsage, type SignupGrantOffer } from '../../shared/signup-grant.ts';
+import { activeSignupGrant, signupGrantImageModel, signupGrantState, parseSignupGrant, parseSignupGrantOffer, parseSignupGrantUsage, type SignupGrantOffer } from '../../shared/signup-grant.ts';
 import { currentProductId, type ProductId } from '../../shared/product-identity.ts';
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
@@ -1036,34 +1036,55 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
           headers: this.buildHeaders(ctx),
           signal: upstreamSignal,
         });
+        const parseFiniteNumeric = (value: unknown): number => {
+          if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+          if (typeof value === 'string') {
+            const trimmed = value.trim();
+            if (!trimmed) return NaN;
+            const parsed = Number(trimmed);
+            return Number.isFinite(parsed) ? parsed : NaN;
+          }
+          return NaN;
+        };
+        const numericString = (value: unknown): string | null => {
+          if (typeof value === 'number') return Number.isFinite(value) ? String(value) : null;
+          if (typeof value === 'string') {
+            const trimmed = value.trim();
+            return trimmed && Number.isFinite(Number(trimmed)) ? trimmed : null;
+          }
+          return null;
+        };
         const walletObj =
-          body.wallet && typeof body.wallet === 'object'
+          body.wallet && typeof body.wallet === 'object' && !Array.isArray(body.wallet)
             ? (body.wallet as Record<string, unknown>)
             : null;
-        const rawWalletBalance = walletObj?.balanceUsd ?? body.balanceUsd;
-        const rawBalance = body.totalAvailableCreditsUsd ?? rawWalletBalance;
-        const balanceStr =
-          typeof rawBalance === 'number' || typeof rawBalance === 'string'
-            ? String(rawBalance)
+        const balancesObj =
+          body.balances && typeof body.balances === 'object' && !Array.isArray(body.balances)
+            ? (body.balances as Record<string, unknown>)
             : null;
-        const numericBalance = balanceStr !== null ? Number(balanceStr) : NaN;
-        const walletBalanceStr =
-          typeof rawWalletBalance === 'number' || typeof rawWalletBalance === 'string'
-            ? String(rawWalletBalance)
-            : balanceStr;
+        const explicitWalletObjStr = numericString(walletObj?.balanceUsd);
+        const bodyBalanceStr = numericString(body.balanceUsd);
+        const totalCreditsStr = numericString(body.totalAvailableCreditsUsd);
+        const explicitWalletStr = explicitWalletObjStr ?? bodyBalanceStr;
+        const balanceStr = totalCreditsStr ?? explicitWalletStr;
+        const numericBalance = parseFiniteNumeric(balanceStr);
         const rawDebt =
           walletObj?.debtUsd ??
           body.debtUsd ??
           walletObj?.arrearsUsd ??
           body.arrearsUsd;
-        const debtNum =
-          typeof rawDebt === 'number' || typeof rawDebt === 'string' ? Number(rawDebt) : 0;
-        const numericWallet = walletBalanceStr !== null ? Number(walletBalanceStr) : NaN;
-        const postDebtWallet = Number.isFinite(numericWallet)
-          ? numericWallet - (Number.isFinite(debtNum) && debtNum > 0 ? debtNum : 0)
+        const debtNum = parseFiniteNumeric(rawDebt);
+        const positiveDebt = Number.isFinite(debtNum) && debtNum > 0 ? debtNum : 0;
+        const numericExplicitWallet = parseFiniteNumeric(explicitWalletStr);
+        const postDebtWallet = Number.isFinite(numericExplicitWallet)
+          ? numericExplicitWallet - positiveDebt
+          : NaN;
+        const numericRechargeCredits = parseFiniteNumeric(balancesObj?.rechargeCredits);
+        const postDebtRecharge = Number.isFinite(numericRechargeCredits)
+          ? numericRechargeCredits - positiveDebt
           : NaN;
         const tier = normalizePlanTier(body.membershipTier ?? body.plan, {
-          hasKnownBalance: balanceStr !== null,
+          hasKnownBalance: balanceStr !== null || Number.isFinite(numericRechargeCredits),
           subscriptionEntitlementStatus: body.subscriptionEntitlementStatus,
         });
         const rawInterval = [
@@ -1083,14 +1104,42 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
               ? 'month'
               : undefined;
         const signupGrant = parseSignupGrant(body.signupGrant);
-        const signupGrantUsage = ctx.appUserId && ctx.externalWorkspaceId ? parseSignupGrantUsage(body.signupGrantUsage) : undefined;
+        // Always parse raw signupGrantUsage for active-grant deduction even when the
+        // caller omitted workspace/user scope, so grant-only balances never look like wallet funds.
+        const rawSignupGrantUsage = parseSignupGrantUsage(body.signupGrantUsage);
+        const signupGrantUsage = ctx.appUserId && ctx.externalWorkspaceId ? rawSignupGrantUsage : undefined;
+        const activeUsage = activeSignupGrant(rawSignupGrantUsage);
+        const activeLegacyGrant = signupGrant && signupGrantState(signupGrant) === 'active' ? signupGrant : undefined;
+        const activeUsageUsd = activeUsage ? parseFiniteNumeric(activeUsage.balanceUsd) : NaN;
+        const activeLegacyUsd = activeLegacyGrant ? parseFiniteNumeric(activeLegacyGrant.remainingUsd) : NaN;
+        const activeGrantUsd = Math.max(
+          Number.isFinite(activeUsageUsd) ? activeUsageUsd : 0,
+          Number.isFinite(activeLegacyUsd) ? activeLegacyUsd : 0,
+        );
+        const hasDedicatedWalletObjBalance = explicitWalletObjStr !== null;
+        let hasWalletBalance: boolean | undefined;
+        if (hasDedicatedWalletObjBalance) {
+          hasWalletBalance = postDebtWallet > 0;
+        } else if (tier.plan === 'free' && Number.isFinite(postDebtRecharge)) {
+          hasWalletBalance = Number.isFinite(postDebtWallet)
+            ? postDebtWallet > 0 && postDebtRecharge > 0
+            : postDebtRecharge > 0;
+        } else if (Number.isFinite(postDebtWallet)) {
+          if (postDebtWallet <= 0) {
+            hasWalletBalance = false;
+          } else if (activeGrantUsd > 0) {
+            hasWalletBalance = postDebtWallet - activeGrantUsd > 1e-6;
+          } else {
+            hasWalletBalance = true;
+          }
+        }
         const summary: GatewayBillingSummary = {
           plan: tier.plan,
           mediaEntitlement: tier.mediaEntitlement,
           hasBalance: Number.isFinite(numericBalance) ? numericBalance > 0 : undefined,
           balanceUsd: balanceStr,
-          walletBalanceUsd: walletBalanceStr,
-          hasWalletBalance: Number.isFinite(postDebtWallet) ? postDebtWallet > 0 : undefined,
+          walletBalanceUsd: explicitWalletStr,
+          hasWalletBalance,
           ...(billingInterval ? { billingInterval } : {}),
           ...(signupGrant !== undefined ? { signupGrant } : {}),
           ...(signupGrantUsage ? { signupGrantUsage } : {}),

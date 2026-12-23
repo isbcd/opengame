@@ -12,7 +12,7 @@ import * as tracking from './pageTracking';
 import { Tooltip } from "../components/ui/Tooltip";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
-import { isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob, type Model } from '../../../shared/gateway';
+import { hasFreeWalletMediaAccess, isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob, type Model } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
 import { useI18n } from '../i18n/I18n';
 import { CreationModelPicker, GenerationModelPickers } from './GenerationModelPickers';
@@ -212,10 +212,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const nb3Model = (modelId ?? preferred?.id) === `opendesign:${NB3_LITE_MODEL}`
     || (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const nb3Provider = gateway?.status.providers.find(provider => provider.id === 'opendesign' && provider.credentialSource === 'environment');
+  const freeWalletUnlocked = hasFreeWalletMediaAccess(nb3Provider);
   // The catalog can arrive before the account summary. Keep preview rows tied to
   // the same executable set as submission, including live signup grants.
   const lockedPreview = previewCatalog && !selected ? preferred : undefined;
-  const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && (nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free'));
+  const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && !freeWalletUnlocked && (nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free'));
   const nb3Blocked = nb3FreeContext && !selected && (nb3Model || !modelId);
   const nb3FlagshipLocked = nb3Blocked && nb3Provider?.mediaEntitlement === 'not-included' && (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const grantState = nb3Provider?.signupGrantState === 'active' && Date.parse(nb3Provider.signupGrantExpiresAt ?? '') <= Date.now()
@@ -241,10 +242,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const {
     currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, openGrantTopUp, isLockedGrantParameter, showGrantWarning,
   } = useComposerGrant({
-    grant, activeGrant, account, model: selected ?? preferred, available, locale, trackingPage, effectiveStudioId, onError,
+    grant, activeGrant, account, model: selected ?? preferred, available, gatewayReady: Boolean(gateway), locale, trackingPage, effectiveStudioId, onError,
   });
   const showStudioBatch = !currentGrantModel && !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
-  const cloudMediaLocked = !hasGrantModel && !nb3Blocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
+  const cloudMediaLocked = !hasGrantModel && !nb3Blocked && !freeWalletUnlocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
     || (unifiedCloudOnly && !available.length && nb3Provider?.mediaEntitlement === 'not-included'));
   const cloudUpgradeNeeded = cloudMediaLocked && !studio?.guestPreview && !hostedGuest && !exhaustedGrant;
   const cloudModelsUnavailable = cloudFeatureUnavailable || cloudMediaLocked;
@@ -520,13 +521,22 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       };
       const requestIds = Array.from({ length: runCount }, () => crypto.randomUUID());
       if (!autoRetry && draft.modality === 'video') reportSeedanceRequests(requestIds, selected.modelId, sourceContext, v2Page, v2Scene, v2StudioCtx);
+      const clearPromptOnSubmit = imageWorkspace && !draft.target;
       const createJob = (requestId: string) => assetRequest<{ job: GenerationJob }>({ ...baseRequest, requestId });
       if (runCount <= 1) {
         const result = await createJob(requestIds[0]);
         trackNb3GiftJob(result.job.id, jobScope);
         if (mounted.current) {
           // Keep the text-to-video ratio in the editor while the submitted video follows its first frame.
-          setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
+          setDraft(current => {
+            if (current === draft) {
+              return { ...current, ...(clearPromptOnSubmit ? { prompt: '' } : {}), model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined };
+            }
+            if (clearPromptOnSubmit && current.prompt === draft.prompt) {
+              return { ...current, prompt: '' };
+            }
+            return current;
+          });
           onCreated(result.job);
         }
         tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
@@ -542,7 +552,16 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         if (createdJobs.length > 0) {
           for (const job of createdJobs) trackNb3GiftJob(job.id, jobScope);
           if (mounted.current) {
-            setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
+            const shouldClearPrompt = clearPromptOnSubmit && rejectedReasons.length === 0;
+            setDraft(current => {
+              if (current === draft) {
+                return { ...current, ...(shouldClearPrompt ? { prompt: '' } : {}), model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined };
+              }
+              if (shouldClearPrompt && current.prompt === draft.prompt) {
+                return { ...current, prompt: '' };
+              }
+              return current;
+            });
             for (const job of createdJobs) onCreated(job);
             if (primaryFailure) {
               const gate = handleMonetizationGateError(

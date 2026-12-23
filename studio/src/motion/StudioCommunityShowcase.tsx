@@ -1,3 +1,4 @@
+import { hasFreeWalletMediaAccess } from '../../../shared/gateway';
 import { NB3_LITE_MODEL, signupGrantState } from '../../../shared/signup-grant';
 import type { useMediaCatalog } from './useMediaCatalog';
 import './sceneDiscovery.css';
@@ -316,8 +317,11 @@ export function StudioCommunityShowcase({
   }, [visible, catalog, selectedHub, cases, onRemix, t]);
 
   const gateway = catalog?.status.providers.find(item => item.id === 'opendesign') ?? catalog?.status.providers[0];
+  const freeWalletUnlocked = Boolean(
+    signedIn && (hasFreeWalletMediaAccess(gateway) || (account.account?.plan === 'free' && account.account?.hasWalletBalance === true)),
+  );
   const nb3FreeView = Boolean(
-    cloudWeb && selectedHub?.id === 'nano-banana-3' && (
+    cloudWeb && selectedHub?.id === 'nano-banana-3' && !freeWalletUnlocked && (
       !signedIn || account.account?.plan === 'free' || account.account?.plan === 'go' || gateway?.mediaEntitlement === 'not-included'
     ),
   );
