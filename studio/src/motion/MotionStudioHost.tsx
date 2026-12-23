@@ -18,6 +18,7 @@ import { usePlayerStore } from '../player/store/playerStore';
 import { workspacePresentation } from '../../../shared/workspace-url';
 import { WorkspaceProject } from './WorkspaceProject';
 import { ProjectAgentAction } from './ProjectAgentAction';
+import { useArtifactViewActive } from './ArtifactViewState';
 import { ProjectPresenceBar, ProjectVisibilityControl } from './ProjectCollabControls';
 import { getSuperAgentMotionEmbedConfig, SA_MOTION_TOOLBAR_EVENT, type MotionToolbarHost } from './superAgentMotionBridge';
 import { WorkspaceSaveStatus } from './WorkspaceSaveStatus';
@@ -167,13 +168,14 @@ function WorkspaceHeaderActions() {
 
 function WorkspaceCollabActions() {
   const chrome = useOptionalWorkspaceChrome();
+  const active = useArtifactViewActive();
   const [busy, setBusy] = useState(false);
   const [optimisticVisibility, setOptimisticVisibility] = useState<'private' | 'team' | null>(null);
   const project = chrome?.workspace.projects.find(item => item.id === chrome.workspace.status?.projectId);
   useEffect(() => {
     setOptimisticVisibility(null);
   }, [project?.id, project?.visibility]);
-  if (!project) return null;
+  if (!project || !active) return null;
   const effectiveVisibility = optimisticVisibility ?? project.visibility;
   return (
     <div className="om-motion-collab-group">
@@ -181,6 +183,7 @@ function WorkspaceCollabActions() {
         kind="motion"
         projectId={project.id}
         visibility={effectiveVisibility}
+        enabled={active}
       />
       <ProjectVisibilityControl
         visibility={effectiveVisibility}
