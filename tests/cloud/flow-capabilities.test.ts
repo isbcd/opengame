@@ -20,9 +20,9 @@ test('anonymous clients receive only the built Studio manifest or an explicit un
     return res.json();
   };
   const manifest = studioManifest('a'.repeat(40));
-  assert.deepEqual(manifest, { schemaVersion: 1, site: 'studio', release: 'a'.repeat(40), capabilities: [landingPromptAgentCapability] });
+  assert.deepEqual(manifest, { schemaVersion: 1, site: 'studio', release: 'a'.repeat(40), capabilities: [] });
   for (const raw of [null, '{', '{}', JSON.stringify({ ...manifest, release: 'invalid' }),
-    JSON.stringify({ ...manifest, capabilities: [] })]) {
+    JSON.stringify({ ...manifest, capabilities: [landingPromptAgentCapability] })]) {
     if (raw !== null) await writeFile(file, raw);
     assert.deepEqual(await get(503), { code: 'FLOW_CAPABILITIES_UNAVAILABLE' });
   }

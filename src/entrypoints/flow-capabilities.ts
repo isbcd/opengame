@@ -6,7 +6,7 @@ import { apiUrl } from '../../shared/api-paths.ts';
 // its local capability catalog. This endpoint does not grant cross-origin access.
 export const capabilitiesPath = apiUrl('capabilities');
 export const landingPromptAgentCapability = 'studio:landing-prompt-agent@1';
-const capabilities: readonly string[] = [landingPromptAgentCapability];
+const capabilities: readonly string[] = [];
 
 export function studioManifest(release: string) {
   if (!/^[a-f0-9]{7,40}$/i.test(release)) throw new Error('Invalid Studio release');
