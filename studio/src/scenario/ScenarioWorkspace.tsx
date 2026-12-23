@@ -500,11 +500,11 @@ export function ScenarioWorkspace({
     writeSavedOutputsPanelPref(selectedRunId, true);
     onRoute({ run: selectedRunId, step: null }, false);
   }, [flushStudio, onRoute]);
-
+  const [newDraftId, setNewDraftId] = useState('');
   const handleNewRun = useCallback(async () => {
     if (!(await flushStudio())) return;
     try {
-      await startNewRun();
+      setNewDraftId((await startNewRun()).id);
       toast.showToast(t('Started a new draft'), 'info', 'feedback');
     } catch (err) {
       if (!isScenarioConflictError(err)) {
@@ -1508,7 +1508,7 @@ export function ScenarioWorkspace({
             ) : errorStateNode ? (
               errorStateNode
             ) : (
-              <div key={activeStep.id} className="om-scenario-step-frame" data-step-frame={activeStep.id}>
+              <div key={`${newDraftId}:${activeStep.id}`} className="om-scenario-step-frame" data-step-frame={activeStep.id}>
                 <header className="om-scenario-step-header">
                   <div className="om-scenario-step-header-row">
                     <div className="om-scenario-step-title-line">

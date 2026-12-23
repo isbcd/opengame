@@ -1,4 +1,4 @@
-import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
+import { manualSubmission, submissionConflict, type ChatOwner, type ChatSubmission } from '../../../shared/chat-submission';
 import { captureChatSubmission } from '../motion/chatOwner';
 import { chatConflict } from '../utils/chatConflict';
 import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
@@ -137,7 +137,12 @@ export function useScenarioRun({
   const ensurePromiseRef = useRef<Promise<ScenarioRun> | null>(null);
   const newRunPromiseRef = useRef<Promise<ScenarioRun> | null>(null);
   const createRequestIdRef = useRef<string>(makeScenarioRequestId('create'));
-  const intentRequestsRef = useRef<Map<string, { requestId: string; signature: string }>>(new Map());
+  const intentRequestsRef = useRef(new Map<string, {
+    requestId: string;
+    signature: string;
+    historyPayload?: Record<string, unknown>;
+  }>());
+  const draftOwner = useRef<{ runId: string; owner: ChatOwner } | null>(null);
   const busyCountsRef = useRef<Map<string, number>>(new Map());
   const syncInFlightRef = useRef(false);
   const refreshPromiseRef = useRef<Promise<void> | null>(null);
@@ -160,6 +165,15 @@ export function useScenarioRun({
 
   const applyRun = useCallback((next: ScenarioRun | null, detectNewPool = false) => {
     const prev = runRef.current;
+    if (next && intentRequestsRef.current.size) {
+      for (const [key, pending] of intentRequestsRef.current) {
+        const payload = pending.historyPayload;
+        if (payload?.runId !== next.id || typeof payload.stepId !== 'string') continue;
+        if (next.steps[payload.stepId]?.iterations.some(item => item.requestId === pending.requestId)) {
+          intentRequestsRef.current.delete(key);
+        }
+      }
+    }
     if (detectNewPool && prev && next && prev.id === next.id) {
       for (const [stepId, state] of Object.entries(next.steps)) {
         const current = state.iterations.find(item => item.id === state.activeIterationId) ?? state.iterations.at(-1);
@@ -336,6 +350,7 @@ export function useScenarioRun({
           scenarioId,
           locale,
         }, submission);
+        if (submission?.binding.owner) draftOwner.current = { runId: res.run.id, owner: submission.binding.owner };
         applyRun(res.run, false);
         onRunCreatedRef.current(res.run.id, true);
         return res.run;
@@ -379,43 +394,51 @@ export function useScenarioRun({
       command: ScenarioCommand,
       args: Record<string, unknown> = {},
     ): Promise<T> => {
-      // All three generation actions enter here synchronously, before any draft creation.
+      // Only a rejected create can move to another account on the next click.
       let submission: ChatSubmission | undefined;
       if (command === 'generate') {
-        const key = `${scenarioId}:${runRef.current?.id}:${intent}`;
+        const key = `${scenarioId}:${intent}`;
         const prior = lastGeneration.current;
-        submission = prior?.key === key && prior.submission?.retry
-          ? manualSubmission(prior.submission) : captureChatSubmission();
+        const pinned = draftOwner.current;
+        if (pinned && pinned.runId === runRef.current?.id) {
+          submission = { binding: { owner: pinned.owner } };
+        } else if (!runRef.current && prior?.key === key && prior.submission?.retry) {
+          submission = manualSubmission(prior.submission);
+        } else {
+          submission = captureChatSubmission();
+        }
         lastGeneration.current = { key, submission };
       }
       const scope = submission && captureChatResponseScope(submission);
+      const history = command === 'generate' && intent.startsWith('retry:');
+      let current: ScenarioRun | undefined;
+      let key = intent;
+      let requestId = typeof args.requestId === 'string' ? args.requestId : '';
+      const forget = () => {
+        if (intentRequestsRef.current.get(key)?.requestId === requestId) intentRequestsRef.current.delete(key);
+      };
       beginBusy(intent);
       try {
-        const current = await ensureRun(submission);
+        current = await ensureRun(submission);
+        if (history) key = `${current.id}:${intent}`;
+        const existing = intentRequestsRef.current.get(key);
         const signature = stableArgsSignature(command, args);
-        let requestId = typeof args.requestId === 'string' && args.requestId ? args.requestId : '';
-        if (!requestId) {
-          const existing = intentRequestsRef.current.get(intent);
-          if (existing && existing.signature === signature) {
-            requestId = existing.requestId;
-          } else {
-            requestId = makeScenarioRequestId('mut');
-            intentRequestsRef.current.set(intent, { requestId, signature });
-          }
-        }
-
-        const payload: Record<string, unknown> = {
-          ...args,
-          runId: current.id,
-          requestId,
-        };
+        const explicit = Boolean(requestId);
+        // A receipt hashes the original revision along with the generation parameters.
+        const replay = !explicit && existing?.historyPayload;
+        if (!explicit) requestId = existing && (replay || existing.signature === signature)
+          ? existing.requestId : makeScenarioRequestId('mut');
+        const payload: Record<string, unknown> = replay || { ...args, runId: current.id, requestId };
         if (!COMMANDS_WITHOUT_REVISION.has(command) && payload.expectedRevision === undefined) {
           payload.expectedRevision = current.revision;
+        }
+        if (!explicit) {
+          intentRequestsRef.current.set(key, { requestId, signature, historyPayload: history ? payload : undefined });
         }
 
         const result = await scenarioRequest<T>(command, payload, submission);
         if (scope && !scope.current()) throw new AcceptedChatOutsideScope();
-        intentRequestsRef.current.delete(intent);
+        forget();
         if (result && typeof result === 'object' && 'run' in result) {
           const nextRun = (result as { run?: ScenarioRun }).run;
           if (nextRun && nextRun.id === current.id && nextRun.id === runRef.current?.id && nextRun.revision >= runRef.current.revision) {
@@ -424,11 +447,26 @@ export function useScenarioRun({
         }
         return result;
       } catch (err) {
-        if (err instanceof AcceptedChatOutsideScope) intentRequestsRef.current.delete(intent);
-        const conflict = submission && chatConflict(err, tRef.current, submission);
-        if (conflict && err instanceof Error) err.message = conflict;
+        if (err instanceof AcceptedChatOutsideScope) forget();
+        const failure = err as { status?: number; code?: string; current?: ChatOwner & { label: string } };
+        const owner = failure?.current;
+        if (submission && owner && err instanceof Error && submissionConflict(failure.status ?? 0, failure)) {
+          const workspace = failure.code === 'DRAFT_WORKSPACE_MISMATCH';
+          if (current) {
+            if (submission.binding.owner) draftOwner.current = { runId: current.id, owner: submission.binding.owner };
+            err.message = workspace
+              ? tRef.current('Your workspace changed. Switch back to the original workspace to continue, or start a new draft.')
+              : tRef.current('You are signed in as {account}. Switch back to the original account to continue, or start a new draft.', { account: owner.label });
+          } else if (workspace) {
+            submission.retry = { user: owner.user, workspace: owner.workspace };
+            err.message = tRef.current('Your workspace changed. Sending again will use the current workspace and charge its credits.');
+          } else {
+            err.message = chatConflict(err, tRef.current, submission) ?? err.message;
+          }
+        }
         if (submission?.unconfirmed && err instanceof Error) err.message = tRef.current('Could not update account');
         if (err instanceof ScenarioApiError && err.code === 'SCENARIO_CONFLICT') {
+          if (history) forget();
           if (scope && !scope.current()) throw err;
           const current = runRef.current;
           if (current) {
@@ -448,7 +486,7 @@ export function useScenarioRun({
             'feedback',
           );
         } else if (err instanceof ScenarioApiError && err.code === 'INVALID_ARGUMENT') {
-          intentRequestsRef.current.delete(intent);
+          forget();
         }
         throw err;
       } finally {

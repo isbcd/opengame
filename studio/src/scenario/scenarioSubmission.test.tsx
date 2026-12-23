@@ -138,22 +138,80 @@ it('keeps the edited prompt without submitting when identity cannot be confirmed
   expect(document.body.textContent).toContain('Could not update account');
 });
 
-it.each(entries)('%s offers the current user only on another explicit click', async entry => {
-  const owners: (string | null)[] = [];
-  const read = async () => Response.json({ authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'shared' } });
-  serve(read, async (_command, init) => {
-    owners.push(new Headers(init.headers).get('x-studio-draft-user-id'));
-    if (owners.length === 1) return Response.json({
-      code: 'DRAFT_OWNER_MISMATCH', current: { user: 'second', label: 'Second', workspace: 'shared' },
-    }, { status: 409 });
-    return Response.json({ run });
+function mismatch(change: 'user' | 'workspace') {
+  return Response.json({
+    code: change === 'user' ? 'DRAFT_OWNER_MISMATCH' : 'DRAFT_WORKSPACE_MISMATCH',
+    current: { user: change === 'user' ? 'second' : 'first', workspace: change === 'user' ? 'shared' : 'other', label: 'Second' },
+  }, { status: 409 });
+}
+
+function owner(init: RequestInit) {
+  const headers = new Headers(init.headers);
+  return [headers.get('x-studio-draft-user-id'), headers.get('x-studio-draft-workspace-id')];
+}
+
+for (const change of ['user', 'workspace'] as const) {
+  it.each([...entries, 'draft'] as const)('%s keeps an existing draft with its original ' + change, async entry => {
+    publish('first');
+    const sent: unknown[] = [];
+    let switchedBack = false;
+    serve(vi.fn(), async (command, init) => {
+      if (command === 'create') return Response.json({ run });
+      sent.push([...owner(init), JSON.parse(String(init.body)).arguments.scenario.runId]);
+      return switchedBack ? Response.json({ run }) : mismatch(change);
+    });
+    const click = await openGeneration(entry === 'draft' ? 'media' : entry, entry === 'draft');
+    await click();
+    expect(sent).toEqual([['first', 'shared', run.id]]);
+    expect.soft(document.body.textContent).toContain(change === 'user' ? 'signed in as Second' : 'Your workspace changed');
+    expect.soft(document.body.textContent).toContain('Switch back to the original ' + (change === 'user' ? 'account' : 'workspace'));
+    expect.soft(document.body.textContent).toContain('start a new draft');
+    expect.soft(document.body.textContent).not.toContain('charge its credits');
+    await act(async () => change === 'user' ? publish('second') : publish('first', 'other'));
+    await click();
+    expect(sent).toEqual([['first', 'shared', run.id], ['first', 'shared', run.id]]);
+    switchedBack = true;
+    await act(async () => publish('first'));
+    await click();
+    expect(document.body.textContent).toContain('Generation started');
+    expect(sent.at(-1)).toEqual(['first', 'shared', run.id]);
   });
-  const click = await openGeneration(entry);
+
+  it('accepts a new ' + change + ' only after a rejected create and another manual click', async () => {
+    publish('first');
+    const sent: unknown[] = [];
+    serve(vi.fn(), async (command, init) => {
+      sent.push([command, ...owner(init)]);
+      return sent.length === 1 ? mismatch(change) : Response.json({ run });
+    });
+    const click = await openGeneration('media', true);
+    await click();
+    expect(sent).toEqual([['create', 'first', 'shared']]);
+    expect(document.body.textContent).toContain(change === 'user' ? 'Sending again will use this account' : 'Sending again will use the current workspace');
+    await click();
+    const target = change === 'user' ? ['second', 'shared'] : ['first', 'other'];
+    expect(sent.slice(1)).toEqual([['create', ...target], ['generate', ...target]]);
+    expect(document.body.textContent).toContain('Generation started');
+  });
+}
+
+it('can start a blank draft from the draft menu after an account conflict', async () => {
+  publish('first');
+  const next = { ...makeBaseRun('black-friday'), id: '22222222-2222-4222-8222-222222222222' };
+  const writes: Record<string, unknown>[] = [];
+  serve(vi.fn(), async (command, init) => {
+    writes.push(JSON.parse(String(init.body)).arguments.scenario);
+    return command === 'create' ? Response.json({ run: next }) : mismatch('user');
+  });
+  const click = await openGeneration('media');
   await click();
-  expect(owners).toEqual(['first']);
-  expect(document.body.textContent).toContain('signed in as Second');
-  await click();
-  expect(owners).toEqual(['first', 'second']);
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-scenario-run-switcher]')!.click());
+  const newDraft = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === 'New draft')!;
+  await act(async () => newDraft.click());
+  expect(writes.map(write => write.command)).toEqual(['generate', 'create']);
+  expect(writes[1]).not.toHaveProperty('brief');
+  expect(document.querySelector('[data-run-id]')?.getAttribute('data-run-id')).toBe(next.id);
+  expect(document.querySelector<HTMLTextAreaElement>('#media-prompt-product-images')?.value).not.toBe('Tote photo');
 });
 
 it.each(['SCENARIO_CONFLICT', 'SERVICE_BUSY'])('preserves a %s response without offering account recovery', async code => {
@@ -243,4 +301,47 @@ it('does not refresh the old workflow under a new account on a late version conf
   const reads = vi.mocked(fetch).mock.calls.filter(([, init]) => JSON.parse(String(init?.body ?? '{}')).arguments?.scenario?.command === 'get');
   expect(reads).toHaveLength(0);
   expect(document.body.textContent).not.toContain('Showing the latest version');
+});
+
+it.each([true, false])('reconciles lost history responses after focus (receipt visible: %s)', async confirmed => {
+  publish('first');
+  const shown = structuredClone(run);
+  const iterations = shown.steps['product-images'].iterations;
+  iterations.push({ ...iterations[0], id: 'other', number: 2 });
+  const requests: { requestId: string; expectedRevision: number }[] = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+    const args = JSON.parse(String(init?.body ?? '{}')).arguments?.scenario;
+    if (args?.command === 'generate') {
+      requests.push(args);
+      if (requests.length === 1) {
+        shown.revision++;
+        if (confirmed) iterations.push({ ...iterations[0], id: 'receipt', number: 3, requestId: args.requestId });
+        throw new TypeError('Response lost');
+      }
+    }
+    return Response.json({ runs: [], run: shown, models: [], status: { providers: [] } });
+  });
+  await openGeneration('history');
+  const retry = async (id: string) => {
+    const button = document.querySelector<HTMLButtonElement>(`[data-iteration-id="${id}"] .om-scenario-iter-error button`)!;
+    await act(async () => button.click());
+  };
+  await retry('failed');
+  await act(async () => { window.dispatchEvent(new Event('focus')); });
+  expect(requests).toHaveLength(1);
+  await retry('other');
+  await retry('failed');
+  await retry('failed');
+  expect(requests).toHaveLength(4);
+  const [lost, independent, replay, fresh] = requests;
+  expect(independent.requestId).not.toBe(lost.requestId);
+  expect(independent.expectedRevision).toBe(2);
+  if (confirmed) {
+    expect(replay.requestId).not.toBe(lost.requestId);
+    expect(replay.expectedRevision).toBe(2);
+  } else {
+    expect(replay).toEqual(lost);
+  }
+  expect(fresh.requestId).not.toBe(replay.requestId);
+  expect(fresh.expectedRevision).toBe(2);
 });
