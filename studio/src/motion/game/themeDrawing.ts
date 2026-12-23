@@ -2,9 +2,10 @@
 // (`remix.themeAi.parts`), each through the same asset-library generation the hero drawing uses, so every
 // picture is charged to the player's own account by the service. One shared style sentence keeps the set
 // consistent, and when the model takes references the first picture (the scene) steers the others.
-import { assetMediaUrl, type AssetReference } from '../../../../shared/asset-library';
-import { gameFetch } from '../../gameHostBoundary/api';
-import { drawingParameters, drawPicture, recoverPicture, resumePicture, heroPictureFrom, HeroDrawError, subjectNouns, takesReference, viewLines, type HeroDrawModel } from './heroDrawing';
+import type { AssetReference } from '../../../../shared/asset-library';
+import { AcceptedChatOutsideScope } from '../../utils/chatResponseScope';
+import { submissionConflict } from '../../../../shared/chat-submission';
+import { drawingParameters, drawPicture, readPicture, type DrawingOptions, recoverPicture, resumePicture, heroPictureFrom, HeroDrawError, subjectNouns, takesReference, viewLines, type HeroDrawModel } from './heroDrawing';
 import { isCutOut } from '../../../../shared/game-contract';
 export { isCutOut, partFit } from '../../../../shared/game-contract';
 import type { ThemeAiPart } from './gameSkins';
@@ -127,8 +128,8 @@ const ratioFor = (part: ThemeAiPart) => { const { width, height } = partSize(par
  * Draws every part not in `have`, the scene first (it becomes the style reference), then the rest side by side.
  * Reports progress after each picture. Pictures already drawn are kept on failure (ThemeDrawError.assets).
  */
-export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], description: string, options: {
-  signal?: AbortSignal; have?: Record<string, string>; reference?: AssetReference; onProgress?: (progress: ThemeProgress) => void;
+export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], description: string, options: DrawingOptions & {
+  have?: Record<string, string>; reference?: AssetReference; onProgress?: (progress: ThemeProgress) => void;
   /** Pictures the model already produced in an earlier attempt: read back, not drawn again. */
   saved?: Record<string, AssetReference>;
   /** Jobs whose picture was produced but not saved in an earlier attempt: saved, not drawn again. */
@@ -153,39 +154,37 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
     if (error.unsavedJobId) unsaved[asset] = error.unsavedJobId;
     if (error.runningJobId) running[asset] = error.runningJobId;
   };
-  const readBack = async (ref: AssetReference) => {
-    try {
-      const response = await gameFetch(assetMediaUrl(ref.assetId, ref.versionId));
-      if (!response.ok) throw new Error(String(response.status));
-      return { blob: await response.blob(), saved: ref };
-    } catch (error) {
-      throw new HeroDrawError('unreadable', error instanceof Error ? error.message : undefined, false, ref);
-    }
-  };
+  const { signal, submission, current } = options;
+  const drawingOptions = { signal, submission, current };
+  let blocked: unknown;
   const missing = parts.filter(part => !assets[part.asset]);
   const ordered = [...missing.filter(part => part.role === 'scene'), ...missing.filter(part => part.role !== 'scene')];
   const drawing = new Set<string>();
   const report = () => options.onProgress?.({ done: parts.length - parts.filter(part => !assets[part.asset]).length, total: parts.length, drawing: [...drawing] });
   const withReference = takesReference(model);
   const drawOne = async (part: ThemeAiPart) => {
+    if (current && !current()) throw new AcceptedChatOutsideScope();
     drawing.add(part.asset);
     report();
     const parameters = drawingParameters(model, { transparent: isCutOut(part), ratio: ratioFor(part) });
     const references = withReference && reference && part.role !== 'scene' ? [reference] : undefined;
     const request = (refs?: AssetReference[]) => drawPicture(model, themePartPrompt(part, description), {
-      signal: options.signal, parameters, references: refs, title: `${description.trim().slice(0, 40)} · ${part.asset}`,
+      ...drawingOptions, parameters, references: refs, title: `${description.trim().slice(0, 40)} · ${part.asset}`,
     });
     let picture: { blob: Blob; saved: AssetReference };
     try {
       const unsavedJob = unsaved[part.asset], runningJob = running[part.asset];
       // A job being recovered keeps its id until it is recovered: a failed check leaves it for the next retry.
-      picture = saved[part.asset] ? await readBack(saved[part.asset])
-        : unsavedJob ? await recoverPicture(unsavedJob, { signal: options.signal })
-          : runningJob ? await resumePicture(runningJob, { signal: options.signal })
+      picture = saved[part.asset] ? await readPicture(saved[part.asset], drawingOptions)
+        : unsavedJob ? await recoverPicture(unsavedJob, drawingOptions)
+          : runningJob ? await resumePicture(runningJob, drawingOptions)
             : await request(references);
       delete unsaved[part.asset];
       delete running[part.asset];
     } catch (error) {
+      const refusal = error as { status?: number; code?: string; current?: unknown };
+      if (error instanceof AcceptedChatOutsideScope) throw (blocked = error);
+      if (submissionConflict(refusal?.status ?? 0, refusal)) blocked ??= error;
       const recovering = Boolean(unsaved[part.asset] || running[part.asset]);
       // The service says the earlier job ended cancelled. Its worker may still be finishing a picture (and then mark
       // it unsaved), so the job is forgotten only once it has stayed unchanged for a while; then the next retry draws
@@ -203,7 +202,8 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
       // A provider failure on one picture is retried once (without the reference, which some providers reject)
       // before the theme is reported as unfinished, but only when the provider confirmed nothing was produced:
       // a picture that was drawn and then not saved, a refusal, a timeout or a stop is never drawn again here.
-      if (!(error instanceof HeroDrawError && error.reason === 'failed' && error.retrySafe) || options.signal?.aborted) throw error;
+      if (blocked || recovering || !(error instanceof HeroDrawError && error.reason === 'failed' && error.retrySafe) || signal?.aborted) throw error;
+      if (current && !current()) throw new AcceptedChatOutsideScope();
       try {
         picture = await request(undefined);
       } catch (second) {
@@ -223,7 +223,7 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
     if (first) await drawOne(first);
     const results = await Promise.allSettled(ordered.map(drawOne));
     const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-    if (failed) throw failed.reason;
+    if (blocked || failed) throw blocked ?? failed?.reason;
   } catch (error) {
     throw new ThemeDrawError(error, { ...assets }, reference, { ...saved }, { ...unsaved }, { ...running });
   }

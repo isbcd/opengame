@@ -65,3 +65,19 @@ describe('a picture job is never submitted twice', () => {
     expect(error.retrySafe).toBe(true);
   });
 });
+
+it('binds generation, polling, saving and file reads to the original drawing', async () => {
+  const { assetRequest } = await import('../assetClient');
+  const submission = { binding: { owner: { user: 'alice', workspace: 'space' } } };
+  const saved = { assetId: 'a1', versionId: 'v1' };
+  const fetch = vi.fn(async (_url: string, _init?: RequestInit) => new Response('png'));
+  vi.stubGlobal('fetch', fetch);
+  vi.mocked(assetRequest).mockClear();
+  service.answers = [() => job('running'), ...Array.from({ length: 3 }, () => () => job('completed', { libraryAssets: [saved] }))];
+  await drawPicture(model, 'hero', { submission });
+  await resumePicture('job-1', { submission });
+  await recoverPicture('job-1', { submission });
+  expect(vi.mocked(assetRequest).mock.calls.map(([args]) => args.action)).toEqual(['generate', 'status', 'status', 'retry_save']);
+  for (const [, owner] of vi.mocked(assetRequest).mock.calls) expect(owner).toBe(submission);
+  for (const [, init] of fetch.mock.calls) expect(new Headers(init?.headers).get('x-studio-draft-user-id')).toBe('alice');
+}, 10000);

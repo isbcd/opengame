@@ -226,3 +226,29 @@ describe('theme naming and prompts', () => {
     expect(themePartPrompt(parts[0], 'x')).toContain('underground cross-section');
   });
 });
+
+it('shares one submission through scene, concurrent parts, automatic redraw and recovery', async () => {
+  const hero = await import('./heroDrawing');
+  const submission = { binding: { owner: { user: 'alice' } } };
+  const options = { finish, submission };
+  for (const fn of [hero.drawPicture, hero.recoverPicture, hero.resumePicture]) vi.mocked(fn).mockClear();
+  calls.flaky.add('sky');
+  await drawTheme(model as never, parts, 'Night market', options);
+  await drawTheme(model as never, parts, 'Night market', {
+    ...options, have: { bg: 'done' }, unsaved: { sky: 'job-sky' }, running: { car: 'job-car' },
+  });
+  const draws = vi.mocked(hero.drawPicture).mock.calls;
+  expect(draws).toHaveLength(4);
+  for (const [, , opts] of draws) expect(opts?.submission).toBe(submission);
+  for (const fn of [hero.recoverPicture, hero.resumePicture]) expect(vi.mocked(fn).mock.calls[0][1]?.submission).toBe(submission);
+});
+
+it('never turns a failed retry_save into a new generation', async () => {
+  const hero = await import('./heroDrawing');
+  vi.mocked(hero.drawPicture).mockClear();
+  vi.mocked(hero.recoverPicture).mockRejectedValueOnce(new hero.HeroDrawError('failed', 'save failed', true));
+  await expect(drawTheme(model as never, parts, 'Night market', {
+    finish, have: { bg: 'done', car: 'done' }, unsaved: { sky: 'job-sky' },
+  })).rejects.toMatchObject({ unsaved: { sky: 'job-sky' } });
+  expect(hero.drawPicture).not.toHaveBeenCalled();
+});

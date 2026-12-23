@@ -1,3 +1,5 @@
+import { chatHeaders, submissionConflict, type ChatSubmission } from '../../../../shared/chat-submission';
+import { AcceptedChatOutsideScope } from '../../utils/chatResponseScope';
 // Draws a game hero with the account's image models, through the same asset-library generation the
 // Assets page uses (no film project needed). The picture comes back as a small transparent PNG data URL
 // that fits a postMessage to the game and browser storage.
@@ -158,6 +160,7 @@ export function clearEdgeBackground(image: ImageData, tolerance = 40) {
   }
 }
 
+export type DrawingOptions = { signal?: AbortSignal; submission?: ChatSubmission; current?: () => boolean };
 export type DrawnPicture = { blob: Blob; saved: AssetReference; jobId: string; durationMs: number };
 
 /**
@@ -165,8 +168,8 @@ export type DrawnPicture = { blob: Blob; saved: AssetReference; jobId: string; d
  * waits for it. Rejects with a HeroDrawError on failure, timeout or cancellation; a refusal from the service
  * (sign-in, plan, balance) is rethrown as it came.
  */
-export async function drawPicture(model: HeroDrawModel, prompt: string, options: {
-  signal?: AbortSignal; title?: string; parameters?: Record<string, unknown>; references?: AssetReference[];
+export async function drawPicture(model: HeroDrawModel, prompt: string, options: DrawingOptions & {
+  title?: string; parameters?: Record<string, unknown>; references?: AssetReference[];
 } = {}): Promise<DrawnPicture> {
   const startedAt = Date.now();
   if (options.signal?.aborted) throw new HeroDrawError('cancelled');
@@ -174,45 +177,49 @@ export async function drawPicture(model: HeroDrawModel, prompt: string, options:
     action: 'generate', requestId: crypto.randomUUID(), modality: 'image', prompt, model: model.id, mode: model.mode,
     parameters: options.parameters ?? drawingParameters(model), ...(options.title ? { name: options.title } : {}),
     ...(options.references?.length ? { references: options.references } : {}),
-  });
-  return finishJob(submitted.job, startedAt, options.signal);
+  }, options.submission);
+  return finishJob(submitted.job, startedAt, options);
 }
 
 /**
  * Saves a picture the model already produced but the service could not save (`savePending`), through the
  * service's own `retry_save`: no model request, nothing charged again.
  */
-export async function recoverPicture(jobId: string, options: { signal?: AbortSignal } = {}): Promise<DrawnPicture> {
+export async function recoverPicture(jobId: string, options: DrawingOptions = {}): Promise<DrawnPicture> {
   const startedAt = Date.now();
   if (options.signal?.aborted) throw new HeroDrawError('cancelled');
-  const saved = await assetRequest<{ job: GenerationJob }>({ action: 'retry_save', jobId, requestId: crypto.randomUUID() });
-  return finishJob(saved.job, startedAt, options.signal);
+  const saved = await assetRequest<{ job: GenerationJob }>({ action: 'retry_save', jobId, requestId: crypto.randomUUID() }, options.submission);
+  return finishJob(saved.job, startedAt, options);
 }
 
 /** Waits again on a job that was still running when an earlier wait timed out: no new model request. */
-export async function resumePicture(jobId: string, options: { signal?: AbortSignal } = {}): Promise<DrawnPicture> {
+export async function resumePicture(jobId: string, options: DrawingOptions = {}): Promise<DrawnPicture> {
   const startedAt = Date.now();
   if (options.signal?.aborted) throw new HeroDrawError('cancelled');
-  const current = await assetRequest<{ job: GenerationJob }>({ action: 'status', jobId });
-  return finishJob(current.job, startedAt, options.signal);
+  const current = await assetRequest<{ job: GenerationJob }>({ action: 'status', jobId }, options.submission);
+  return finishJob(current.job, startedAt, options);
 }
 
-async function finishJob(first: GenerationJob, startedAt: number, signal?: AbortSignal): Promise<DrawnPicture> {
+async function finishJob(first: GenerationJob, startedAt: number, options: DrawingOptions): Promise<DrawnPicture> {
+  const { signal, submission, current } = options;
   let job = first;
   while (job.state === 'queued' || job.state === 'running') {
+    if (current && !current()) throw new AcceptedChatOutsideScope();
     if (Date.now() - startedAt > HERO_DRAW_TIMEOUT_MS) throw new HeroDrawError('timeout', undefined, false, undefined, undefined, job.id);
     try {
       await sleep(POLL_MS, signal);
     } catch (error) {
-      void assetRequest({ action: 'cancel', jobId: job.id }).catch(() => undefined);
+      if (!current || current()) void assetRequest({ action: 'cancel', jobId: job.id }, submission).catch(() => undefined);
       throw error;
     }
+    if (current && !current()) throw new AcceptedChatOutsideScope();
     try {
-      job = (await assetRequest<{ job: GenerationJob }>({ action: 'status', jobId: job.id })).job;
+      job = (await assetRequest<{ job: GenerationJob }>({ action: 'status', jobId: job.id }, submission)).job;
     } catch (error) {
       // The job was accepted and may still finish and be charged: keep it, so a retry waits on it instead of
       // submitting another one.
-      throw new HeroDrawError('failed', error instanceof Error ? error.message : undefined, false, undefined, undefined, job.id);
+      if (error instanceof AcceptedChatOutsideScope) throw error;
+      throw Object.assign(new HeroDrawError('failed', error instanceof Error ? error.message : undefined, false, undefined, undefined, job.id), error);
     }
   }
   // A job cancelled after its picture was made but before it was saved still holds the picture: save it, do not redraw.
@@ -224,20 +231,38 @@ async function finishJob(first: GenerationJob, startedAt: number, signal?: Abort
   const saved = job.libraryAssets?.[0];
   if (!saved) throw new HeroDrawError('unreadable');
   const ref = { assetId: saved.assetId, versionId: saved.versionId };
-  // The picture exists (and was charged): any failure reading it back keeps its reference, so a retry reads it again.
+  return readPicture(ref, options, job.id, startedAt);
+}
+
+export async function readPicture(ref: AssetReference, { submission, current }: DrawingOptions, jobId = '', startedAt = Date.now()): Promise<DrawnPicture> {
+  const headers = await chatHeaders(submission);
+  if (current && !current()) throw new AcceptedChatOutsideScope();
   try {
-    const response = await gameFetch(assetMediaUrl(saved.assetId, saved.versionId));
-    if (!response.ok) throw new Error(String(response.status));
-    return { blob: await response.blob(), saved: ref, jobId: job.id, durationMs: Date.now() - startedAt };
+    const url = assetMediaUrl(ref.assetId, ref.versionId);
+    const response = await (submission ? gameFetch(url, { headers }) : gameFetch(url));
+    if (!response.ok) {
+      const data = response.status === 409 ? await response.json() : {};
+      const owner = submissionConflict(response.status, data ?? {});
+      if (owner) throw Object.assign(new Error(data.error), { status: 409, code: data.code, current: owner });
+      throw new Error(String(response.status));
+    }
+    const blob = await response.blob();
+    if (current && !current()) throw new AcceptedChatOutsideScope();
+    return { blob, saved: ref, jobId, durationMs: Date.now() - startedAt };
   } catch (error) {
-    throw new HeroDrawError('unreadable', error instanceof Error ? error.message : undefined, false, ref);
+    if (error instanceof AcceptedChatOutsideScope) throw error;
+    throw Object.assign(new HeroDrawError('unreadable', error instanceof Error ? error.message : undefined, false, ref), error);
   }
 }
 
-/** Submits one hero drawing and waits for it. Rejects with a HeroDrawError on failure, timeout or cancellation. */
-export async function drawHero(model: HeroDrawModel, prompt: string, options: { signal?: AbortSignal; title?: string } = {}): Promise<HeroDrawResult> {
+/** Recover the previous picture for this description before considering another generation. */
+export async function drawHero(model: HeroDrawModel, prompt: string, options: DrawingOptions & { title?: string; recovery?: HeroDrawError } = {}): Promise<HeroDrawResult> {
   const startedAt = Date.now();
-  const picture = await drawPicture(model, prompt, { ...options, parameters: drawingParameters(model) });
-  const hero = await heroPictureFrom(picture.blob);
+  const prior = options.recovery;
+  const picture = prior?.saved ? await readPicture(prior.saved, options)
+    : prior?.unsavedJobId ? await recoverPicture(prior.unsavedJobId, options)
+      : prior?.runningJobId ? await resumePicture(prior.runningJobId, options)
+        : await drawPicture(model, prompt, options);
+  const hero = await heroPictureFrom(picture.blob).catch(() => { throw new HeroDrawError('unreadable', undefined, false, picture.saved); });
   return { hero, model: model.id, jobId: picture.jobId, durationMs: Date.now() - startedAt };
 }

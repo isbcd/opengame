@@ -1,4 +1,6 @@
-import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateStorageInvalidation } from '../motion/swrCache';
+import { useDrawingSubmission } from '../motion/game/useDrawingSubmission';
+import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
+import { chatConflict } from '../utils/chatConflict';
 // "Draw a theme with AI" in the theme row of the remix panel. The player describes a theme in one sentence;
 // the account's image models draw every picture the template swaps for a theme (motion/game/themeDrawing.ts),
 // charged to the player's own account by the service. The account steps are the hero drawing's own
@@ -25,7 +27,7 @@ import { RemixGateCard, remixDrawGate, type RemixGate } from './GameRemixGate';
 export const THEME_POPOVER_AUTO_CLOSE_MS = 3000;
 const EXAMPLES = ['Cyberpunk night market', 'Candy volcano island', 'Ancient Egyptian tomb', 'Snowy North Pole workshop'];
 const PART_LABEL: Record<ThemeAiPart['role'], string> = { scene: 'scene', sky: 'sky', hero: 'hero', prop: 'prop' };
-type Failure = 'failed' | 'timeout' | 'no_model' | 'concurrency';
+type Failure = { message: string } | 'failed' | 'timeout' | 'no_model' | 'concurrency';
 
 export function GameThemeAiPicker({ gameId, template, selection, onChange, game, onOpenAccount, onOpenSettings, onAskAgent }: {
   gameId: string;
@@ -61,7 +63,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
 
   const runRef = useRef(0);
   const shownGameRef = useRef(gameId);
-  useEffect(() => subscribePrivateStorageInvalidation(() => {
+  const begin = useDrawingSubmission(gameId, () => {
     runRef.current++;
     abortRef.current?.abort();
     abortRef.current = null;
@@ -71,7 +73,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     setGate(null);
     setFailure(null);
     setJustDrawn(null);
-  }), []);
+  });
   // Leaving also invalidates an account check still on its way, so nothing is drawn for a panel that is gone.
   useEffect(() => () => { runRef.current += 1; abortRef.current?.abort(); }, []);
   // Moving to another game stops the drawing under way and forgets its card, error and pictures.
@@ -99,7 +101,11 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     return () => window.clearInterval(timer);
   }, [drawing]);
 
-  const start = useCallback(async (sentence: string) => {
+  const start = useCallback(async (sentence: string, resume = false) => {
+    if (partialRef.current?.prompt !== sentence) partialRef.current = null;
+    const draw = begin(sentence, resume || Boolean(partialRef.current));
+    if (!draw) return;
+    const { submission, current } = draw;
     setGate(null);
     setFailure(null);
     setJustDrawn(null);
@@ -107,8 +113,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     const askedFor = gameId;
     const run = ++runRef.current;
     const scope = captureStorageScope();
-    const storageEpoch = getPrivateStorageEpoch();
-    const stale = () => runRef.current !== run || !isCurrentPrivateStorageEpoch(storageEpoch);
+    const stale = () => runRef.current !== run;
     let setup: Awaited<ReturnType<typeof remixDrawGate>>;
     try { setup = await remixDrawGate(); } catch { if (!stale()) { setDrawing('idle'); setFailure('failed'); } return; }
     if (stale()) return;
@@ -131,24 +136,33 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     setDrawing('busy');
     try {
       const result = await drawTheme(model, parts, sentence, {
+        submission, current,
         signal: controller.signal, have: partial.assets, reference: partial.reference, saved: partial.saved, unsaved: partial.unsaved, running: partial.running,
-        onProgress: next => { if (!stale()) setProgress(next); },
+        onProgress: next => { if (!stale() && current()) setProgress(next); },
       });
-      if (controller.signal.aborted || stale()) return;
+      if (controller.signal.aborted || stale() || !current()) return;
       partialRef.current = null;
       const id = `${AI_THEME_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
       const thumb = await composeThemeThumb(parts, result.assets);
-      if (controller.signal.aborted || stale() || (scope && !scope.current())) return;
+      if (controller.signal.aborted || stale() || !current() || (scope && !scope.current())) return;
       const save = () => saveAiTheme({ id, templateId: template.id, name: themeName(sentence), prompt: sentence, assets: result.assets, ...(thumb ? { thumb, thumbFrom: 'pictures' as const } : {}), createdAt: Date.now() });
       const stored = scope ? await scope.commit(save) : save();
-      if (controller.signal.aborted || stale() || (scope && !scope.current())) return;
+      if (controller.signal.aborted || stale() || !current() || (scope && !scope.current())) return;
       setNotStored(!stored);
-      const { selection: current, onChange: change, gameId: shown } = latest.current;
-      if (shown === askedFor) change({ ...current, skinId: id });
+      const { selection: selected, onChange: change, gameId: shown } = latest.current;
+      if (shown === askedFor) change({ ...selected, skinId: id });
       setJustDrawn(themeName(sentence));
       reportGameRemixResult('theme_ai_generate', game, Date.now() - startedAtRef.current, 'success', model.id);
     } catch (error) {
       const cause = error instanceof ThemeDrawError ? error.cause : error;
+      if (stale()) return;
+      const conflict = chatConflict(cause, t, submission);
+      if (cause instanceof AcceptedChatOutsideScope || !current()) {
+        partialRef.current = null;
+        setProgress(null);
+        if (conflict) setFailure({ message: conflict });
+        return;
+      }
       // Keep what was drawn: the retry starts from it.
       if (error instanceof ThemeDrawError && partialRef.current === partial) {
         partial.assets = error.assets;
@@ -158,6 +172,8 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
         partial.running = error.running;
         if (!stale()) setProgress({ done: Object.keys(error.assets).length, total: parts.length, drawing: [] });
       }
+      if (![partial.assets, partial.saved, partial.unsaved, partial.running].some(items => Object.keys(items ?? {}).length)) partialRef.current = null;
+      if (conflict) { setFailure({ message: conflict }); return; }
       const reason = cause instanceof HeroDrawError ? cause.reason : 'failed';
       const stopped = reason === 'cancelled' || controller.signal.aborted;
       reportGameRemixResult('theme_ai_generate', game, Date.now() - startedAtRef.current, stopped ? 'unavailable' : 'failure', model.id);
@@ -176,10 +192,10 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
       if (abortRef.current === controller) abortRef.current = null;
       if (!stale()) setDrawing(current => (current === 'busy' ? 'idle' : current));
     }
-  }, [game, gameId, parts, template.id]);
+  }, [begin, game, gameId, parts, t, template.id]);
 
   const drawn = progress ? progress.done : 0;
-  const failureText = failure && t(failure === 'timeout' ? 'This is taking too long. Try again in a moment.'
+  const failureText = failure && typeof failure === 'object' ? failure.message : failure && t(failure === 'timeout' ? 'This is taking too long. Try again in a moment.'
     : failure === 'no_model' ? 'No image model is available. Check your account or model settings.'
       : failure === 'concurrency' ? 'Another picture is still being drawn. Try again when it finishes.'
         : 'Could not draw the whole theme.');
@@ -244,7 +260,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                 handoffKey={`game-remix-theme:${gameId}:${gate}:${gateRound}`}
                 onResume={() => {
                   reportGameRemixResult('theme_ai_sign_in', game);
-                  void start((partialRef.current?.prompt ?? prompt).trim());
+                  void start((partialRef.current?.prompt ?? prompt).trim(), true);
                 }}
                 onOpenSettings={onOpenSettings}
                 onOpenAccount={onOpenAccount}

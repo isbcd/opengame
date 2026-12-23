@@ -1,3 +1,6 @@
+import { useDrawingSubmission } from '../motion/game/useDrawingSubmission';
+import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
+import { chatConflict } from '../utils/chatConflict';
 // The hero row of the remix panel: the look's own hero, two ready-made ones, an upload, and "draw one
 // with AI". Ready-made and uploaded heroes swap in at once without an account. Drawing uses the account's
 // image models (motion/game/heroDrawing.ts) and the same account rules as media generation: when sign-in
@@ -22,7 +25,7 @@ export const HERO_AI_SECONDS = 40;
 export const HERO_POPOVER_AUTO_CLOSE_MS = 3000;
 const EXAMPLES = ['A corgi driving a tiny excavator', 'A robot miner with a glowing helmet', 'A panda in a hot-air balloon'];
 type Gate = RemixGate;
-type Failure = 'failed' | 'timeout' | 'no_model' | 'concurrency';
+type Failure = { message: string } | 'failed' | 'timeout' | 'no_model' | 'concurrency';
 
 export function GameHeroPicker({ gameId, template, selection, onChange, game, onOpenAccount, onOpenSettings, onAskAgent }: {
   /** The game whose bundle the hero pictures are read from. */
@@ -80,14 +83,14 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
   }, []);
   useEffect(() => { if (aiOpen) setMissed(false); }, [aiOpen]);
 
-  useEffect(() => () => abortRef.current?.abort(), []);
+  const recovery = useRef<{ prompt: string; error: HeroDrawError } | null>(null);
+  useEffect(() => () => { runRef.current++; abortRef.current?.abort(); }, []);
   // Each game gets its own drawings: moving to another game stops the one under way and forgets its card or
   // error, so nothing from it shows up later, here or after coming back.
   const runRef = useRef(0);
   const shownGameRef = useRef(gameId);
-  useEffect(() => {
-    if (shownGameRef.current === gameId) return;
-    shownGameRef.current = gameId;
+  const reset = useCallback(() => {
+    recovery.current = null;
     runRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
@@ -96,7 +99,13 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
     setFailure(null);
     setMissed(false);
     setJustDrawn(false);
-  }, [gameId]);
+  }, []);
+  const begin = useDrawingSubmission(gameId, reset);
+  useEffect(() => {
+    if (shownGameRef.current === gameId) return;
+    shownGameRef.current = gameId;
+    reset();
+  }, [gameId, reset]);
   // Once a drawing is under way the popover gets out of the way by itself; progress and the result show in the panel.
   useEffect(() => {
     if (drawing !== 'busy' || !aiOpen) return;
@@ -129,7 +138,11 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
     reveal();
   }, [reveal]);
 
-  const start = useCallback(async (sentence: string) => {
+  const start = useCallback(async (sentence: string, resume = false) => {
+    if (recovery.current?.prompt !== sentence) recovery.current = null;
+    const draw = begin(sentence, resume || Boolean(recovery.current));
+    if (!draw) return;
+    const { submission, current } = draw;
     setGate(null);
     setFailure(null);
     setJustDrawn(false);
@@ -154,14 +167,22 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
     setNow(Date.now());
     setDrawing('busy');
     try {
-      const result = await drawHero(model, heroPrompt(sentence, lookName, { view: template.heroAi?.view, subject: template.heroAi?.subject }), { signal: controller.signal, title: sentence.slice(0, 60) });
+      const result = await drawHero(model, heroPrompt(sentence, lookName, { view: template.heroAi?.view, subject: template.heroAi?.subject }), { submission, current, recovery: recovery.current?.error, signal: controller.signal, title: sentence.slice(0, 60) });
       // Stopped, or the player moved to another game: the drawing is not used.
-      if (controller.signal.aborted || stale()) return;
+      if (controller.signal.aborted || stale() || !current()) return;
+      recovery.current = null;
       addHeroToLibrary(template.id, result.hero, 'ai');
       setHero(result.hero, askedFor);
       setJustDrawn(true);
       reportGameRemixResult('hero_ai_generate', game, result.durationMs, 'success', result.model);
     } catch (error) {
+      if (stale() || error instanceof AcceptedChatOutsideScope) return;
+      if (current() && error instanceof HeroDrawError && (error.saved || error.unsavedJobId || error.runningJobId)) {
+        recovery.current = { prompt: sentence, error };
+      }
+      const conflict = chatConflict(error, t, submission);
+      if (conflict) { showFailure({ message: conflict }); return; }
+      if (!current()) return;
       const reason = error instanceof HeroDrawError ? error.reason : 'failed';
       const stopped = reason === 'cancelled' || controller.signal.aborted;
       reportGameRemixResult('hero_ai_generate', game, Date.now() - startedAtRef.current, stopped ? 'unavailable' : 'failure', model.id);
@@ -178,9 +199,9 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
       if (abortRef.current === controller) abortRef.current = null;
       if (!stale()) setDrawing(current => (current === 'busy' ? 'idle' : current));
     }
-  }, [game, gameId, look.ai, look.name, setHero, showFailure, showGate, t, template.heroAi?.subject, template.heroAi?.view, template.id]);
+  }, [begin, game, gameId, look.ai, look.name, setHero, showFailure, showGate, t, template.heroAi?.subject, template.heroAi?.view, template.id]);
 
-  const failureText = failure && t(failure === 'timeout' ? 'This is taking too long. Try again in a moment.'
+  const failureText = failure && typeof failure === 'object' ? failure.message : failure && t(failure === 'timeout' ? 'This is taking too long. Try again in a moment.'
     : failure === 'no_model' ? 'No image model is available. Check your account or model settings.'
       : failure === 'concurrency' ? 'Another drawing is still running. Try again when it finishes.'
         : 'Could not draw this hero. Try again.');
@@ -301,7 +322,7 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
                     handoffKey={`game-remix-hero:${gameId}:${gate}:${gateRound}`}
                     onResume={() => {
                       reportGameRemixResult('hero_ai_sign_in', game);
-                      void start(prompt.trim());
+                      void start(prompt.trim(), true);
                     }}
                     onOpenSettings={onOpenSettings}
                     onOpenAccount={onOpenAccount}
