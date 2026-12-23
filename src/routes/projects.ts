@@ -20,6 +20,7 @@ import { normalizeClientApp, sanitizeV2EntityId } from '../../tracking/v2/contra
 import { assertNoActiveMotionAgentTurn, PROJECT_AGENT_ACTIVE_MESSAGE } from '../studio/agent-turn-lock.ts';
 import type { V2Caller } from '../../tracking/v2/enums.ts';
 import type { WorkspaceService } from '../services/workspace-service.ts';
+import type { PresenceService } from '../services/presence-service.ts';
 import { assertAuthAccess } from '../studio/context.ts';
 import { infoInMemory } from '../studio/engine/inspect.ts';
 
@@ -46,6 +47,7 @@ export interface ProjectsRouterDeps {
   readonly authStore?: AuthStore;
   readonly cloudTracking?: CloudTrackingHandle;
   readonly workUsableMilestones?: WorkUsableMilestoneService;
+  readonly presence?: PresenceService;
   readonly resolveAuth?: (c: Context<{ Variables: ProductRouteVariables }>) => AuthContext | Promise<AuthContext>;
 }
 
@@ -316,6 +318,9 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
     );
     const body = (await c.req.json().catch(() => ({}))) as { visibility?: unknown };
     const project = await deps.workspace.updateProjectVisibility(auth, projectId, body.visibility);
+    if (project.visibility === 'private') {
+      await deps.presence?.clear({ workspaceId: auth.workspaceId, kind: 'motion', projectId });
+    }
     return c.json({ ok: true, project });
   });
 
@@ -370,7 +375,9 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
     const projectId = c.req.param('id');
     await assertNoActiveAgentTurn(auth, projectId);
     const body = (await c.req.json().catch(() => ({}))) as { requestId?: string };
-    return c.json(await deps.workspace.trashProject(auth, projectId, { requestId: body.requestId }));
+    const result = await deps.workspace.trashProject(auth, projectId, { requestId: body.requestId });
+    await deps.presence?.clear({ workspaceId: auth.workspaceId, kind: 'motion', projectId });
+    return c.json(result);
   });
 
   // POST /motion-api/projects/:id/restore — Restore project from trash.
@@ -461,7 +468,9 @@ export function createProjectsRouter(deps: ProjectsRouterDeps): Hono<{ Variables
     const projectId = c.req.param('id');
     await assertNoActiveAgentTurn(auth, projectId);
     const requestId = c.req.query('requestId') ?? c.req.header('x-request-id') ?? undefined;
-    return c.json(await deps.workspace.deleteProjectPermanently(auth, projectId, { requestId }));
+    const result = await deps.workspace.deleteProjectPermanently(auth, projectId, { requestId });
+    await deps.presence?.clear({ workspaceId: auth.workspaceId, kind: 'motion', projectId });
+    return c.json(result);
   });
 
   // GET & POST /motion-api/projects/:id/conversation — Project session conversation.
