@@ -91,5 +91,21 @@ it('takes the result of a repeated first beat without retiming the reaction, res
   }
   assert.ok(takePrompt([prev, { ...shot, timeJump: true }], 1, []).includes(shot.motionPrompt));
   const repeated = { ...shot, motionPrompt: shot.motionPrompt.replace('把箱子', '再次把箱子') };
-  assert.ok(takePrompt([prev, repeated], 1, []).includes(repeated.motionPrompt));
+  const prevRepeated = { ...prev, motionPrompt: prev.motionPrompt.replace('把箱子', '再次把箱子') };
+  assert.ok(takePrompt([prevRepeated, repeated], 1, []).includes(repeated.motionPrompt));
+});
+
+it('continues into the first section of a grouped take without editing later sections', () => {
+  const prev = { ...first, motionPrompt: '0–5秒：她进站。5–12秒：小钱放下车票。' };
+  const header = '全段第0–6秒（以下动作从本小节0秒算起）：';
+  const later = '\n全段第6–12秒（以下动作从本小节0秒算起）：侧面特写。换机位，状态接前一刻：她已背对车门。0–6秒：她伸手拿起车票。';
+  const motionPrompt = header + '0–2秒：小钱放下车票。2–6秒：她抬头。' + later;
+  const grouped = { ...next, motionPrompt, joinedDurations: [6, 6] };
+  const prompt = takePrompt([prev, grouped], 1, []);
+  assert.equal(prompt.match(/小钱放下车票/g)?.length, 1);
+  assert.match(prompt, /全段第0–6秒.*0–2秒：承接.*2–6秒：她抬头。/u);
+  assert.ok(prompt.includes(later));
+  const single = header + '0–6秒：小钱放下车票。' + later;
+  assert.ok(takePrompt([prev, { ...next, motionPrompt: single }], 1, []).includes(single));
+  assert.ok(takePrompt([prev, { ...next, motionPrompt, timeJump: true }], 1, []).includes(motionPrompt));
 });
