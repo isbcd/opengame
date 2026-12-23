@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
@@ -26,11 +27,16 @@ function assertAttribution(href, origin) {
   assert.equal(url.searchParams.has('unknown'), false);
 }
 
-test('signed-in Studio preserves landing attribution on upgrade links and API requests across a page reload', { timeout: 60_000 }, async () => {
+async function launchStudioBrowser() {
   const html = (await readFile(new URL('index.html', build), 'utf8')).replace('</head>',
     '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script><meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="session" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>');
   const browser = await chromium.launch({ executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'), headless: true });
+  return { html, browser };
+}
+
+test('signed-in Studio preserves landing attribution on upgrade links and API requests across a page reload', { timeout: 60_000 }, async () => {
+  const { html, browser } = await launchStudioBrowser();
   const assetRequests = [];
   let origin, storageOrigin;
   // Playwright does not intercept the destination of a followed redirect.
@@ -169,5 +175,77 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
     await browser.close();
     product.closeAllConnections(); storage.closeAllConnections();
     product.close(); storage.close();
+  }
+});
+
+test('resolving the plan preserves the account menu hit target across banner layouts', { timeout: 90_000 }, async () => {
+  const { html, browser } = await launchStudioBrowser();
+  const origin = 'https://studio.invalid';
+  try {
+    for (const locale of ['en-US', 'zh-CN']) {
+      for (const width of [390, 1440]) {
+        const mobile = width === 390;
+        const context = await browser.newContext({
+          locale, viewport: { width, height: mobile ? 844 : 940 }, hasTouch: mobile, serviceWorkers: 'block',
+        });
+        const summary = Promise.withResolvers();
+        try {
+          await context.addCookies([{ name: 'od_bf_yearend_modal_seen_cloud', value: '1', url: origin }]);
+          await context.route('**/*', async route => {
+            const url = new URL(route.request().url());
+            if (url.origin !== origin) return route.abort();
+            const pathname = url.pathname;
+            if (pathname === '/motion') return route.fulfill({ contentType: 'text/html', body: html });
+            if (pathname.startsWith('/editor-assets/') || pathname.startsWith('/design-system/')) {
+              const file = pathname.startsWith('/editor-assets/') ? new URL('.' + pathname, build)
+                : new URL(pathname.slice('/design-system/'.length), designSystem);
+              return route.fulfill({ path: fileURLToPath(file) }).catch(() => route.abort());
+            }
+            if (pathname.endsWith('/account/summary')) return route.fulfill({ json: await summary.promise });
+            return route.fulfill({ json: pathname === '/auth/session' ? { authenticated: true } : {
+              items: [], games: [], projects: [], sessions: [], agents: [], conversations: [], total: 0,
+            } });
+          });
+          const page = await context.newPage();
+          await page.clock.setFixedTime(new Date('2026-12-15T12:00:00Z'));
+          await page.goto(origin + '/motion', { waitUntil: 'domcontentloaded' });
+          const trigger = page.getByRole('button', { name: locale === 'zh-CN' ? '账户菜单' : 'Account menu', exact: true }).last();
+          const banner = page.locator('[data-bf-top-banner]');
+          await trigger.waitFor();
+          await banner.locator('[role=timer]').waitFor({ state: 'attached' });
+          await page.evaluate(() => document.fonts.ready);
+          assert.equal(await banner.evaluate(node => node.inert && getComputedStyle(node).visibility === 'hidden'), true);
+          const height = await banner.evaluate(node => node.getBoundingClientRect().height);
+          assert.ok(height > 0);
+          const before = await trigger.boundingBox();
+          const x = before.x + before.width / 2;
+          const y = before.y + before.height / 2;
+          const hitsMenu = () => trigger.evaluate((node, point) =>
+            node.contains(document.elementFromPoint(point.x, point.y)), { x, y });
+          assert.ok(await hitsMenu());
+          summary.resolve({
+            authenticated: true, authMode: 'oidc', user: { id: 'test', appUserId: 'usr_test' },
+            activeWorkspace: { id: 'workspace', externalWorkspaceId: 'ws_test' },
+            billing: { plan: 'pro', billingInterval: 'year' },
+          });
+          await banner.locator('a').waitFor();
+          assert.equal(await banner.evaluate(node => node.getBoundingClientRect().height), height);
+          // Ignore fractional transform rounding while comparing the actual hit box.
+          const after = await trigger.boundingBox();
+          for (const key of ['x', 'y', 'width', 'height']) {
+            assert.ok(Math.abs(before[key] - after[key]) < 0.5, `${locale} ${width} menu ${key}`);
+          }
+          assert.ok(await hitsMenu());
+          if (mobile) await page.touchscreen.tap(x, y);
+          else await page.mouse.click(x, y);
+          await page.locator('.om-account-menu').waitFor({ timeout: 5000 });
+        } finally {
+          summary.resolve({ authenticated: false });
+          await context.close();
+        }
+      }
+    }
+  } finally {
+    await browser.close();
   }
 });
