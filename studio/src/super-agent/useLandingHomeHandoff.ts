@@ -31,6 +31,7 @@ interface LandingHomeHandoffOptions {
   selection: AgentSelection;
   routedChatIdRef: { current: string | null };
   setSelection: Dispatch<SetStateAction<AgentSelection>>;
+  markModelPicked: () => void;
   onChatIdChange: (id: string | null, replace?: boolean, mode?: SuperAgentCreationModeId | null) => void;
   applyPendingHandoff: () => void;
 }
@@ -41,6 +42,16 @@ interface PendingModelDispatch {
   payload: SuperAgentHandoffPayload;
   urlHref: string;
 }
+
+interface HostedAccountIdentity {
+  appUserId: string | null;
+  workspaceId: string | null;
+}
+
+type HostedAccountRead =
+  | { status: 'signed-in'; identity: HostedAccountIdentity }
+  | { status: 'signed-out' }
+  | { status: 'unavailable' };
 
 async function uploadHandoffFiles(
   files: File[],
@@ -56,14 +67,30 @@ async function uploadHandoffFiles(
   return { attachments, failedCount };
 }
 
-async function fetchHostedAppUserId(): Promise<string | null> {
+async function readHostedAccountIdentity(): Promise<HostedAccountRead> {
   try {
     const account = await readHostedAccountSummary(false, true);
-    return account.state === 'signed-in' ? (account.appUserId ?? null) : null;
+    if (account.state === 'signed-in') {
+      return {
+        status: 'signed-in',
+        identity: {
+          appUserId: account.appUserId?.trim() || null,
+          workspaceId: account.activeWorkspace?.id?.trim() || null,
+        },
+      };
+    }
+    if (account.state === 'signed-out' || account.state === 'reauth-required') {
+      return { status: 'signed-out' };
+    }
+    return { status: 'unavailable' };
   } catch (error) {
     console.warn('[useLandingHomeHandoff] failed to read hosted account summary', error);
-    return null;
+    return { status: 'unavailable' };
   }
+}
+
+function sameHostedAccountIdentity(left: HostedAccountIdentity, right: HostedAccountIdentity): boolean {
+  return left.appUserId === right.appUserId && left.workspaceId === right.workspaceId;
 }
 
 export function useLandingHomeHandoff({
@@ -76,6 +103,7 @@ export function useLandingHomeHandoff({
   selection,
   routedChatIdRef,
   setSelection,
+  markModelPicked,
   onChatIdChange,
   applyPendingHandoff,
 }: LandingHomeHandoffOptions): void {
@@ -153,15 +181,26 @@ export function useLandingHomeHandoff({
           }
 
           let accountMatch: ReturnType<typeof evaluateHandoffAccountMatch> = 'match';
+          let signedInIdentityBeforeUpload: HostedAccountIdentity | null = null;
           if (getCachedCloudDisklessMode()) {
-            const currentAppUserId = await fetchHostedAppUserId();
-            accountMatch = evaluateHandoffAccountMatch(peeked, currentAppUserId);
-            if (accountMatch === 'pending') return;
-            if (accountMatch === 'mismatch') {
-              await deleteLandingHomeHandoff(homeHandoffId);
-              replaceGameUrl(withoutSuperAgentPromptLink(url.href));
-              completedOrSettled = true;
-              return;
+            if (peeked.ownerKind === 'authenticated') {
+              const currentAccount = await readHostedAccountIdentity();
+              if (currentAccount.status !== 'signed-in') return;
+              accountMatch = evaluateHandoffAccountMatch(peeked, currentAccount.identity.appUserId);
+              if (accountMatch === 'pending') return;
+              if (accountMatch === 'mismatch') {
+                await deleteLandingHomeHandoff(homeHandoffId);
+                replaceGameUrl(withoutSuperAgentPromptLink(url.href));
+                completedOrSettled = true;
+                return;
+              }
+              signedInIdentityBeforeUpload = currentAccount.identity;
+            } else if (peeked.ownerKind === 'guest') {
+              const currentAccount = await readHostedAccountIdentity();
+              if (currentAccount.status !== 'signed-in') return;
+              signedInIdentityBeforeUpload = currentAccount.identity;
+            } else {
+              accountMatch = 'unverified';
             }
           } else {
             accountMatch = peeked.ownerKind === 'unknown' ? 'unverified' : 'match';
@@ -172,7 +211,18 @@ export function useLandingHomeHandoff({
 
           // 3. Atomically claim in a single readwrite IndexedDB transaction (only 1 tab ever auto-sends).
           const claimed = await claimLandingHomeHandoff(homeHandoffId, tabId);
-          if (claimed.status === 'claimed-by-other' || claimed.status === 'missing') {
+          if (claimed.status === 'missing') {
+            await deleteLandingHomeHandoff(homeHandoffId);
+            replaceGameUrl(withoutSuperAgentPromptLink(url.href));
+            completedOrSettled = true;
+            if (fallbackLink) {
+              holdSuperAgentHandoff(fallbackLink);
+              if (routedChatIdRef.current) onChatIdChange(null, true, fallbackLink.mode ?? null);
+              else applyPendingHandoff();
+            }
+            return;
+          }
+          if (claimed.status === 'claimed-by-other') {
             replaceGameUrl(withoutSuperAgentPromptLink(url.href));
             completedOrSettled = true;
             return;
@@ -208,18 +258,23 @@ export function useLandingHomeHandoff({
             canAutoSend = false;
           }
 
-          // Re-verify appUserId after async uploads: only delete the draft on confirmed mismatch;
-          // on transient account-read failure keep the draft and degrade to manual review.
-          if (getCachedCloudDisklessMode() && record.ownerKind === 'authenticated') {
-            const appUserIdAfter = await fetchHostedAppUserId();
-            const postUploadMatch = evaluateHandoffAccountMatch(record, appUserIdAfter);
-            if (postUploadMatch === 'mismatch') {
+          // Keep the handoff bound to the signed-in account and workspace that accepted its files.
+          // A confirmed identity change aborts the transfer; an inconclusive read only disables auto-send.
+          if (signedInIdentityBeforeUpload) {
+            const accountAfterUpload = await readHostedAccountIdentity();
+            if (accountAfterUpload.status === 'signed-out') {
+              return;
+            }
+            if (accountAfterUpload.status === 'signed-in' && !sameHostedAccountIdentity(
+              signedInIdentityBeforeUpload,
+              accountAfterUpload.identity,
+            )) {
               await deleteLandingHomeHandoff(homeHandoffId);
               replaceGameUrl(withoutSuperAgentPromptLink(url.href));
               completedOrSettled = true;
               return;
             }
-            if (postUploadMatch !== 'match') {
+            if (accountAfterUpload.status === 'unavailable') {
               canAutoSend = false;
             }
           }
@@ -236,6 +291,7 @@ export function useLandingHomeHandoff({
               urlHref: url.href,
             };
             completedOrSettled = true;
+            markModelPicked();
             setSelection(prev => (prev.model === matchedModelId ? prev : { ...prev, model: matchedModelId }));
             return;
           }
@@ -264,5 +320,5 @@ export function useLandingHomeHandoff({
     holdSuperAgentHandoff(link);
     if (chatId) onChatIdChange(null, true, link.mode ?? null);
     else applyPendingHandoff();
-  }, [active, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, onChatIdChange, applyPendingHandoff, retryTick, routedChatIdRef, selection.engine, selection.model, setSelection]);
+  }, [active, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, markModelPicked, onChatIdChange, applyPendingHandoff, retryTick, routedChatIdRef, selection.engine, selection.model, setSelection]);
 }

@@ -3594,11 +3594,14 @@ export function SuperAgentWorkspace({
   };
 
   const agentsLoaded = agentDir !== null || runtimesDir !== null;
-  const handoffModelAgents = availableRuntimes.find(rt => rt.id === (selection.runtimeId ?? (isCloudOnly ? PILOT_RUNTIME_ID : undefined)))?.agents;
+  const handoffRuntimeId = selection.runtimeId ?? (isCloudOnly ? PILOT_RUNTIME_ID : undefined);
+  const handoffRuntime = availableRuntimes.find(runtime => runtime.id === handoffRuntimeId);
+  const markHandoffModelPicked = useCallback(() => { userPickedEngineRef.current = true; }, []);
   useLandingHomeHandoff({
-    active, agents: handoffModelAgents?.length ? handoffModelAgents : agents,
-    agentsLoaded: isCloudOnly ? runtimesDir !== null : agentsLoaded,
-    chatId, cloudAccountEpoch, cloudGuest, selection, routedChatIdRef, setSelection, onChatIdChange, applyPendingHandoff,
+    active, agents: handoffRuntime?.agents ?? (isCloudOnly ? [] : agents),
+    agentsLoaded: handoffRuntimeId ? runtimesDir !== null : agentDir !== null,
+    chatId, cloudAccountEpoch, cloudGuest, selection, routedChatIdRef, setSelection,
+    markModelPicked: markHandoffModelPicked, onChatIdChange, applyPendingHandoff,
   });
   const openRuntimes = useCallback(() => {
     openAgentRuntimesSettings();
