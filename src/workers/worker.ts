@@ -3,7 +3,8 @@ import { consumeScopedTrailer } from './scoped-trailer.ts';
 import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import os from 'node:os';
-import { DelayedError, Worker, type Job } from 'bullmq';
+import { DelayedError, type Worker, type Job } from 'bullmq';
+import { RedisWorker } from '../infra/redis-worker.ts';
 import { VERSION } from '../../shared/version.ts';
 import { WorkUsableMilestoneService } from '../services/work-usable-milestones.ts';
 import { createCloudTracking, type CloudTrackingHandle } from '../cloud-tracking.ts';
@@ -331,8 +332,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   const gcConn = createRedisClient(config.REDIS_URL, 'bullmq');
   const coordination = new RedisMediaQueueCoordinationStore(generateStateConn);
   const downloadSemaphore = createMediaDownloadSemaphore();
-
-  const mediaIngestWorker = new Worker(
+  const mediaIngestWorker = new RedisWorker(
     QUEUE_NAMES.mediaIngest,
     async (job: Job) =>
       runWorkerJobWithLens(lens, QUEUE_NAMES.mediaIngest, job, () =>
@@ -368,7 +368,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
   );
 
   const MEDIA_GENERATE_REQUEUED = Symbol('media-generate-requeued');
-  const mediaGenerateWorker = new Worker(
+  const mediaGenerateWorker = new RedisWorker(
     QUEUE_NAMES.mediaGenerate,
     async (job: Job, token?: string) => {
       let scheduledDelay = false;
@@ -417,7 +417,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     },
   );
 
-  const blobGcWorker = new Worker(
+  const blobGcWorker = new RedisWorker(
     QUEUE_NAMES.blobGc,
     async (job: Job) =>
       runWorkerJobWithLens(lens, QUEUE_NAMES.blobGc, job, () =>
@@ -558,7 +558,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
   let activeJobs = 0;
 
   const CATALOG_BAKE_YIELDED = Symbol('catalog-bake-yielded');
-  const renderWorker = new Worker(
+  const renderWorker = new RedisWorker(
     QUEUE_NAMES.renderExport,
     async (job: Job, token?: string) => {
       const execute = () =>

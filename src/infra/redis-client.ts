@@ -3,6 +3,13 @@ import { CONNECTION_CLOSED_ERROR_MSG, parseURL } from 'ioredis/built/utils/index
 
 export type RedisClientPurpose = 'command' | 'pubsub' | 'bullmq';
 
+// Only replies seen by ioredis qualify. A processor can throw an identically worded error.
+const demotions = new WeakSet<Error>();
+
+export function isDemotionReply(error: unknown): boolean {
+  return error instanceof Error && demotions.has(error);
+}
+
 export function buildRedisOptions(purpose: RedisClientPurpose): RedisOptions {
   return {
     // BullMQ requires unlimited retries for blocking connections.
@@ -10,7 +17,11 @@ export function buildRedisOptions(purpose: RedisClientPurpose): RedisOptions {
     enableReadyCheck: purpose !== 'bullmq',
     // Re-resolve the endpoint, but return the error to the caller. Returning 2 would replay the write.
     // ioredis exposes the RESP error code as the first space-delimited token.
-    reconnectOnError: error => error.message.split(' ', 1)[0] === 'READONLY',
+    reconnectOnError: error => {
+      if (error.message.split(' ', 1)[0] !== 'READONLY') return false;
+      demotions.add(error);
+      return true;
+    },
     autoResendUnfulfilledCommands: false,
   };
 }
