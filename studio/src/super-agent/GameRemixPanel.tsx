@@ -287,6 +287,7 @@ export type GameRemixPanelProps = {
   replayGuard?: ReturnType<typeof useGameReplayGuard>;
   // trial
   resumedAfterSignIn?: boolean;
+  makeMineError?: string;
   makeMineState?: 'idle' | 'busy' | 'error' | 'needs-sign-in';
   /** Keeps the trial as the player's own copy; `firstPrompt` is then sent to the copy's Agent. */
   onMakeMine?: (firstPrompt?: string) => void;
@@ -394,7 +395,7 @@ export function GameRemixPanel(props: GameRemixPanelProps) {
                 <span>{state === 'busy' ? t('Making your copy…') : t('Make this my game')}</span>
               </Button>
               {state === 'error'
-                ? <p className="om-remix-notice" data-tone="error" role="alert">{t('Could not make your copy. Try again.')}</p>
+                ? <p className="om-remix-notice" data-tone="error" role="alert">{props.makeMineError ?? t('Could not make your copy. Try again.')}</p>
                 : <p className="om-remix-hint">{t('Keeps this theme, hero and these numbers as your own game. About 3 seconds.')}</p>}
             </>
           )}

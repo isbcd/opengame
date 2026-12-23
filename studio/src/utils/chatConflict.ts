@@ -21,7 +21,7 @@ export function takeWorkspaceRetry() {
   }
 }
 
-export function chatConflict(error: unknown, t: Translate, submission?: ChatSubmission, text?: string) {
+export function chatConflict(error: unknown, t: Translate, submission?: ChatSubmission, text?: string, workspaceMessage?: string) {
   const conflict = error as { status?: number; code?: string; current?: ChatOwner & { label: string } };
   if (conflict?.status !== 409 || !conflict.current) return;
   const { user, workspace, label } = conflict.current;
@@ -35,7 +35,7 @@ export function chatConflict(error: unknown, t: Translate, submission?: ChatSubm
         // fail-open: The live composer still owns the text when storage is disabled.
       }
     }
-    return t('Your workspace changed. Refresh the page and send again.');
+    return workspaceMessage ?? t('Your workspace changed. Refresh the page and send again.');
   }
   if (conflict.code !== 'DRAFT_OWNER_MISMATCH') return;
   if (submission) submission.retry = submission.binding.owner?.workspace ? { user, workspace } : { user };

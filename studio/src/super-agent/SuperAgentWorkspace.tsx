@@ -80,7 +80,7 @@ import { useGameFeedController, useGameFeedPreload } from '../motion/game/gameFe
 import { useRequestedGameDeepLink } from './useRequestedGameDeepLink';
 import { isMultiplayerGameArtifact, localizedGameTitle, toGameArtifact, toGameResourceAttachment } from '../motion/game/gameSuperAgent';
 import { ORIGINAL_SKIN_ID, buildRemixCustomization, claimAgentEdit, clearAgentEdit, flushPendingRemixSaves, getRemixState, hydrateGameCopyFromServer, readRemixSpec, recordGameCopy, startAgentEdit } from '../motion/game/gameSkins';
-import type { GameRemixOverrides } from './GameRemixHost';
+import type { GameRemixFeedback, GameRemixOverrides } from './GameRemixHost';
 import { reportGameAction, reportGameClick, reportGameCreate, type LeaderboardOrigin } from '../motion/game/gameTracking';
 import { GameBuildWaitBanner, notifyBuildFinishedInBackground } from './GameBuildWait';
 import { buildWaitTitleFrom, findBuildWaitArtifact, finishedBuildPhase, readBuildWait, updateBuildWait, useBuildWait, writeBuildWait } from './buildWaitStore';
@@ -689,9 +689,9 @@ export function SuperAgentWorkspace({
   const chatOwner = useSyncExternalStore(subscribeSuperAgentCacheOwner, superAgentCacheOwner, () => 'local');
   const previousChatOwner = useRef(chatOwner);
   const { toasts, showToast, dismissToast } = useToast();
-  const showConflict = useCallback((error: unknown, submission?: ChatSubmission, text?: string) => {
-    const message = chatConflict(error, t, submission, text);
-    if (message) showToast(message, 'error', 'feedback');
+  const showConflict = useCallback((error: unknown, submission?: ChatSubmission, text?: string, feedback?: GameRemixFeedback) => {
+    const message = chatConflict(error, t, submission, text, feedback?.workspaceMessage);
+    if (message) { feedback?.onConflict(message); showToast(message, 'error', 'feedback'); }
     return Boolean(message);
   }, [showToast, t]);
   const { data: agentDir, refresh: refreshAgents } = useLocalAgents();
@@ -847,9 +847,9 @@ export function SuperAgentWorkspace({
   }, [externalGameRemixSeed]);
   const [pendingAutoSends, setPendingAutoSends] = useState<QueuedAutoSendHandoff[]>([]);
   // A conflict may return after account invalidation. Keep only the typed text in the same editor.
-  const restoreRejectedText = useCallback((route: number, error: unknown, submission: ChatSubmission | undefined, text: string, copy?: SuperAgentHandoffPayload) => {
+  const restoreRejectedText = useCallback((route: number, error: unknown, submission: ChatSubmission | undefined, text: string, copy?: SuperAgentHandoffPayload, feedback?: GameRemixFeedback) => {
     if (copy && copy.initialArtifact?.kind !== 'game-project') return;
-    if (composerScopeRef.current.route !== route || !showConflict(error, submission, text)) return;
+    if (composerScopeRef.current.route !== route || !showConflict(error, submission, text, feedback)) return;
     if (copy) setAttachments(items => items.filter(item => !copy.attachments?.includes(item)));
     setDraftSeed({ id: ++handoffSeqRef.current, text, submission, restoreOnly: true });
   }, [showConflict]);
@@ -3176,7 +3176,7 @@ export function SuperAgentWorkspace({
   const remixInFlightRef = useRef(false);
   const remixedCopyIdRef = useRef<string | null>(null);
   const gameSubmission = useGameSubmission();
-  const handleRemixGame = useCallback(async (game: GameCard, overrides?: GameRemixOverrides, submission = gameSubmission(game.id)): Promise<GameCard | null> => {
+  const handleRemixGame = useCallback(async (game: GameCard, overrides?: GameRemixOverrides, submission = gameSubmission(game.id), feedback?: GameRemixFeedback): Promise<GameCard | null> => {
     if (game.multiplayer || isExternalEmbedRemixBlocked(game.id) || remixInFlightRef.current) return null;
     remixInFlightRef.current = true;
     try {
@@ -3212,7 +3212,7 @@ export function SuperAgentWorkspace({
       return created.game;
     } catch (error) {
       reportGameCreate('remix', { error: error instanceof TypeError ? 'service_unavailable' : 'rejected' }, { source: game });
-      if (!showConflict(error, submission)) showToast(t('Could not remix template'), 'error');
+      if (!showConflict(error, submission, undefined, feedback)) showToast(t('Could not remix template'), 'error');
       return null;
     } finally {
       remixInFlightRef.current = false;
@@ -3341,7 +3341,7 @@ export function SuperAgentWorkspace({
     }
   }, [onOpenAccountSettings, onOpenModelSettings, onOpenProviderSettings]);
 
-  const handleUseGameInAgent = useCallback(async (artifact: SuperAgentArtifact, publicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string, previewGame?: GameCard) => {
+  const handleUseGameInAgent = useCallback(async (artifact: SuperAgentArtifact, publicationId?: string, overrides?: GameRemixOverrides, firstPrompt?: string, previewGame?: GameCard, feedback?: GameRemixFeedback) => {
     if (isMultiplayerGameArtifact(artifact) || remixingTrial.current) return;
     const { route } = composerScopeRef.current;
     const gameId = artifact.projectId || (artifact.id.startsWith('game:') ? artifact.id.slice('game:'.length).split('@')[0] : '');
@@ -3410,8 +3410,8 @@ export function SuperAgentWorkspace({
         if (!overrides) showToast(t('Remix - edit in the left input box'), 'info', 'feedback');
         return copy;
       } catch (error) {
-        if (firstPrompt && (error as { current?: unknown })?.current) restoreRejectedText(route, error, submission, firstPrompt);
-        else if (!showConflict(error, submission)) showToast(error instanceof Error ? error.message : t('Could not remix template'), 'error', 'feedback');
+        if (firstPrompt && (error as { current?: unknown })?.current) restoreRejectedText(route, error, submission, firstPrompt, undefined, feedback);
+        else if (!showConflict(error, submission, undefined, feedback)) showToast(error instanceof Error ? error.message : t('Could not remix template'), 'error', 'feedback');
         return null;
       } finally {
         remixingTrial.current = false;
@@ -3420,7 +3420,7 @@ export function SuperAgentWorkspace({
     if (game && game.source !== 'mine') {
       // The remix panel's "make it mine" passes the theme and numbers: that copies the template at once.
       // A plain 做同款 (no overrides) stages the template in the composer, like every other entry.
-      if (!game.external && overrides) return handleRemixGame(game, overrides, submission);
+      if (!game.external && overrides) return handleRemixGame(game, overrides, submission, feedback);
       setViewerExpanded(false);
       setGameTemplateSeed({ id: ++handoffSeqRef.current, game });
       showToast(t('Remix - edit in the left input box'), 'info', 'feedback');

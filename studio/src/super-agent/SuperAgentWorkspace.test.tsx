@@ -27,6 +27,7 @@ import {
   getModeComposerPlaceholder,
 } from './ModeComposerControls';
 import { SUPER_AGENT_MODES } from './ModeResourceShowcase';
+import { registerRemixConflictTests, setupTrialAccount } from './fixtures/remixConflictTests';
 import { registerChatSubmissionTests } from './fixtures/chatSubmissionTests';
 import { bindChatAccount } from '../motion/chatOwner';
 import { registerWorkspaceUploadTests } from './fixtures/workspaceUploadTests';
@@ -5826,15 +5827,7 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
 });
 
-function setupTrialAccount() {
-  setCachedCloudDisklessMode(true);
-  setCloudAuthHint('authenticated');
-  onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
-  const settings = window.happyDOM.settings;
-  const loadFrames = settings.enableIframePageLoading;
-  settings.enableIframePageLoading = false;
-  onTestFinished(() => { settings.enableIframePageLoading = loadFrames; });
-}
+registerRemixConflictTests(() => root);
 
 const firstGamePublication = '55555555-5555-4555-8555-555555555555';
 const nextGamePublication = '66666666-6666-4666-8666-666666666666';

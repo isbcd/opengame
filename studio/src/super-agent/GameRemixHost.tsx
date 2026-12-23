@@ -28,6 +28,7 @@ import { GameRemixPanel } from './GameRemixPanel';
 import { useGameReplayGuard } from './GameReplayGuard';
 
 export type GameRemixOverrides = GameCustomization;
+export type GameRemixFeedback = { workspaceMessage?: string; onConflict: (message: string) => void };
 
 /**
  * Plays a remix-aware game. The look and the numbers at load time travel in the URL; later number and
@@ -249,7 +250,7 @@ export function GameRemixHost({
   /** True when the game view is the feed stage with its side rail; the remix picture then goes inside it. */
   feedRail?: boolean;
   /** Copies the trial with these choices; `firstPrompt` is then sent to the new copy's conversation. */
-  onMakeMine?: (overrides: GameRemixOverrides, firstPrompt?: string) => void | Promise<GameCard | null | void>;
+  onMakeMine?: (overrides: GameRemixOverrides, firstPrompt: string | undefined, feedback: GameRemixFeedback) => void | Promise<GameCard | null | void>;
   onSendPrompt?: (prompt: string) => void | Promise<unknown>;
   onShare?: () => void;
   onSignIn?: () => void;
@@ -321,6 +322,7 @@ export function GameRemixHost({
   const replayBlocked = replayGuard.blocked;
   const [compare, setCompare] = useState<'mine' | 'original'>('mine');
   const [cleared, setCleared] = useState<GameRemixEvent | null>(null);
+  const [makeConflict, setMakeConflict] = useState<string>();
   const [makeState, setMakeState] = useState<'idle' | 'busy' | 'error'>('idle');
   const [resumed, setResumed] = useState(false);
   // Wide panes: game, then this panel, then the feed's side rail at the far right. Narrow windows or split
@@ -394,15 +396,20 @@ export function GameRemixHost({
   // `firstPrompt`: a request for the copy's Agent (AI drawing from the trial); across sign-in it waits with the pick.
   const runMakeMine = useCallback(async (firstPrompt?: string) => {
     if (!template || !selection || !onMakeMine || replayBlocked) return;
+    setMakeConflict(undefined);
     setMakeState('busy');
     setPendingMakeMine(null);
     try {
-      const created = await onMakeMine(buildRemixCustomization(template, selection), firstPrompt);
+      const created = await onMakeMine(buildRemixCustomization(template, selection), firstPrompt, {
+        workspaceMessage: isOriginalSelection(template, selection) ? undefined
+          : t('Your workspace changed. Refresh the page, then choose your theme and set your parameters again.'),
+        onConflict: setMakeConflict,
+      });
       setMakeState(created === null ? 'error' : 'idle');
     } catch {
       setMakeState('error');
     }
-  }, [onMakeMine, replayBlocked, selection, template]);
+  }, [onMakeMine, replayBlocked, selection, t, template]);
 
   // Sign-in finished while "make it mine" was waiting: continue with the same look and numbers.
   useEffect(() => {
@@ -559,6 +566,7 @@ export function GameRemixHost({
           }}
           resumedAfterSignIn={resumed && makeState !== 'error'}
           makeMineState={pendingHere && !signedIn ? 'needs-sign-in' : makeState}
+          makeMineError={makeConflict}
           onMakeMine={handleMakeMine}
           drawWithAgent={cloud}
           account={{ signedIn, onSignIn, onOpenCardSettings }}

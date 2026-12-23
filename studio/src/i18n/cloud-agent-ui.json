@@ -1,6 +1,7 @@
 {
   "zh-CN": {
     "Your workspace changed. Refresh the page and send again.": "工作空间已更换。请刷新页面后再次发送。",
+    "Your workspace changed. Refresh the page, then choose your theme and set your parameters again.": "工作空间已更换。请刷新页面，刷新后需重新选择主题并设置参数。",
     "You are now signed in as {account}. Sending again will use this account and charge its credits.": "当前账号是 {account}。再次发送会使用这个账号，并扣除它的积分。",
     "Cloud models": "云端模型",
     "Loading cloud models…": "正在加载云端模型…",
@@ -35,6 +36,7 @@
   },
   "ja": {
     "Your workspace changed. Refresh the page and send again.": "ワークスペースが変更されました。ページを更新してから再送信してください。",
+    "Your workspace changed. Refresh the page, then choose your theme and set your parameters again.": "ワークスペースが変更されました。ページを更新し、テーマを選び直してパラメーターを再設定してください。",
     "You are now signed in as {account}. Sending again will use this account and charge its credits.": "現在のアカウントは {account} です。再送信すると、このアカウントのクレジットが消費されます。",
     "Cloud models": "クラウドモデル",
     "Loading cloud models…": "クラウドモデルを読み込み中…",
@@ -69,6 +71,7 @@
   },
   "ko": {
     "Your workspace changed. Refresh the page and send again.": "워크스페이스가 변경되었습니다. 페이지를 새로 고친 후 다시 보내세요.",
+    "Your workspace changed. Refresh the page, then choose your theme and set your parameters again.": "워크스페이스가 변경되었습니다. 페이지를 새로 고친 후 테마를 다시 선택하고 매개변수를 다시 설정해 주세요.",
     "You are now signed in as {account}. Sending again will use this account and charge its credits.": "현재 {account} 계정으로 로그인했습니다. 다시 보내면 이 계정의 크레딧이 차감됩니다.",
     "Cloud models": "클라우드 모델",
     "Loading cloud models…": "클라우드 모델 불러오는 중…",
@@ -103,6 +106,7 @@
   },
   "de": {
     "Your workspace changed. Refresh the page and send again.": "Der Arbeitsbereich hat sich geändert. Lade die Seite neu und sende die Nachricht erneut.",
+    "Your workspace changed. Refresh the page, then choose your theme and set your parameters again.": "Der Arbeitsbereich hat sich geändert. Lade die Seite neu, wähle dein Design erneut aus und stelle die Parameter wieder ein.",
     "You are now signed in as {account}. Sending again will use this account and charge its credits.": "Du bist jetzt als {account} angemeldet. Beim erneuten Senden werden die Credits dieses Kontos verwendet.",
     "Cloud models": "Cloud-Modelle",
     "Loading cloud models…": "Cloud-Modelle werden geladen…",
@@ -137,6 +141,7 @@
   },
   "fr": {
     "Your workspace changed. Refresh the page and send again.": "Votre espace de travail a changé. Actualisez la page et renvoyez le message.",
+    "Your workspace changed. Refresh the page, then choose your theme and set your parameters again.": "Votre espace de travail a changé. Actualisez la page, puis sélectionnez à nouveau votre thème et réglez vos paramètres.",
     "You are now signed in as {account}. Sending again will use this account and charge its credits.": "Le compte actif est {account}. Un nouvel envoi utilisera ce compte et débitera ses crédits.",
     "Cloud models": "Modèles cloud",
     "Loading cloud models…": "Chargement des modèles cloud…",
@@ -171,6 +176,7 @@
   },
   "ru": {
     "Your workspace changed. Refresh the page and send again.": "Рабочее пространство изменилось. Обновите страницу и отправьте сообщение ещё раз.",
+    "Your workspace changed. Refresh the page, then choose your theme and set your parameters again.": "Рабочее пространство изменилось. Обновите страницу, затем заново выберите тему и задайте параметры.",
     "You are now signed in as {account}. Sending again will use this account and charge its credits.": "Текущий аккаунт — {account}. При повторной отправке будут списаны кредиты этого аккаунта.",
     "Cloud models": "Облачные модели",
     "Loading cloud models…": "Загрузка облачных моделей…",
@@ -205,6 +211,7 @@
   },
   "es": {
     "Your workspace changed. Refresh the page and send again.": "El espacio de trabajo ha cambiado. Actualiza la página y vuelve a enviar el mensaje.",
+    "Your workspace changed. Refresh the page, then choose your theme and set your parameters again.": "El espacio de trabajo ha cambiado. Actualiza la página y vuelve a elegir el tema y a configurar los parámetros.",
     "You are now signed in as {account}. Sending again will use this account and charge its credits.": "La cuenta activa es {account}. Si vuelves a enviar el mensaje, se usarán los créditos de esta cuenta.",
     "Cloud models": "Modelos en la nube",
     "Loading cloud models…": "Cargando modelos en la nube…",
@@ -239,6 +246,7 @@
   },
   "pt-BR": {
     "Your workspace changed. Refresh the page and send again.": "O espaço de trabalho mudou. Atualize a página e envie novamente.",
+    "Your workspace changed. Refresh the page, then choose your theme and set your parameters again.": "O espaço de trabalho mudou. Atualize a página, escolha o tema novamente e redefina os parâmetros.",
     "You are now signed in as {account}. Sending again will use this account and charge its credits.": "A conta atual é {account}. Se você enviar de novo, os créditos serão descontados dessa conta.",
     "Cloud models": "Modelos na nuvem",
     "Loading cloud models…": "Carregando modelos na nuvem…",
@@ -273,6 +281,7 @@
   },
   "it": {
     "Your workspace changed. Refresh the page and send again.": "Lo spazio di lavoro è cambiato. Aggiorna la pagina e invia di nuovo.",
+    "Your workspace changed. Refresh the page, then choose your theme and set your parameters again.": "Lo spazio di lavoro è cambiato. Aggiorna la pagina, poi scegli di nuovo il tema e reimposta i parametri.",
     "You are now signed in as {account}. Sending again will use this account and charge its credits.": "L’account attivo è {account}. Un nuovo invio utilizzerà questo account e ne consumerà i crediti.",
     "Cloud models": "Modelli cloud",
     "Loading cloud models…": "Caricamento dei modelli cloud…",
@@ -307,6 +316,7 @@
   },
   "tr": {
     "Your workspace changed. Refresh the page and send again.": "Çalışma alanınız değişti. Sayfayı yenileyip tekrar gönderin.",
+    "Your workspace changed. Refresh the page, then choose your theme and set your parameters again.": "Çalışma alanınız değişti. Sayfayı yenileyin, ardından temanızı tekrar seçin ve parametrelerinizi yeniden ayarlayın.",
     "You are now signed in as {account}. Sending again will use this account and charge its credits.": "Şu an {account} hesabıyla oturum açtınız. Tekrar gönderirseniz bu hesabın kredileri düşülür.",
     "Cloud models": "Bulut modelleri",
     "Loading cloud models…": "Bulut modelleri yükleniyor…",
