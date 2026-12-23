@@ -59,7 +59,7 @@ import {
   type QuoteMediaEstimator,
 } from '../pilot/quotes.ts';
 import { isRenderableEditorNode, orderKey } from '../workers/gen/plan.ts';
-import { publishJobSnapshots, transport, type Transport } from '../workers/gen/queue.ts';
+import { channel, publishJobSnapshots, transport, type Transport } from '../workers/gen/queue.ts';
 import {
   draftSchema as adaptDraftSchema,
   session as adaptSession,
