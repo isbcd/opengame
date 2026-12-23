@@ -29,7 +29,7 @@ const environment = 'data:text/javascript,' + encodeURIComponent(`
 const hooks = registerHooks({
   resolve(specifier, context, next) {
     if (context.parentURL === actions) return { url: fixture, shortCircuit: true };
-    if (context.parentURL === client && !specifier.endsWith('brand.ts')) {
+    if (context.parentURL === client && !specifier.endsWith('brand.ts') && !specifier.endsWith('public-base.ts')) {
       const url = ['./apiError', './job-poll', './cloudJobs'].includes(specifier)
         ? new URL(specifier + '.ts', client).href : environment;
       return { url, shortCircuit: true };
