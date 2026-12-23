@@ -553,6 +553,17 @@ it.each(['earlyOverlap', 'earlyLate', 'earlySwitch', 'initial503', 'earlySame'])
   },
 );
 
+it.each(['first', 'second'])('compares the first verified account with the scope at mount (%s)', async owner => {
+  const initial = Promise.withResolvers<unknown>();
+  request.mockReturnValueOnce(initial.promise);
+  await mountList();
+  const card = host.querySelector('article');
+  nextList = async () => cards('Next card');
+  await act(async () => initial.resolve(account(owner)));
+  expect(card?.isConnected).toBe(owner === 'first');
+  expect(host.textContent).toContain(owner === 'first' ? 'First card' : 'Next card');
+});
+
 it('earlyDraft discards unverified source on a switch without a prior shared scope', async () => {
   const initial = Promise.withResolvers<unknown>();
   request.mockReturnValue(initial.promise);

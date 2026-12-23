@@ -303,6 +303,41 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     expect(model.account?.userId).toBe('Bob');
   });
 
+  it('shares a denial probe across account readers and ignores it after a newer login', async () => {
+    const late = Promise.withResolvers<Response>();
+    probe.mockReturnValueOnce(late.promise);
+    request.mockRejectedValueOnce(Object.assign(new Error('Unauthorized'), { status: 401 }));
+    await vi.advanceTimersByTimeAsync(11_000);
+    const reads = [model.refresh(true, true), menu.refresh(true, true)];
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(request).toHaveBeenCalledOnce();
+    expect(probe).toHaveBeenCalledExactlyOnceWith(base ? '/studio/_api/game/auth/me' : '/auth/me',
+      expect.objectContaining({ cache: 'no-store', credentials: 'same-origin' }));
+    expectPreserved();
+    request.mockResolvedValueOnce(summary('Bob'));
+    await act(async () => { await model.refresh(true); });
+    expect(getPrivateSwrIdentity()).toBe('Bob:Bob');
+    await act(async () => { late.resolve(logout()); await Promise.all(reads); });
+    expect(model.account?.userId).toBe('Bob');
+    expect(getPrivateSwrIdentity()).toBe('Bob:Bob');
+  });
+
+  it('keeps drafts if the denial probe times out or returns an invalid guest response', async () => {
+    probe.mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce(Response.json({ errorCode: 'auth_required' }, { status: 503 }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }));
+    request.mockRejectedValue(Object.assign(new Error('Unauthorized'), { status: 401 }));
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await act(async () => {
+        const read = model.refresh(true);
+        await vi.advanceTimersByTimeAsync(16_000);
+        await read;
+      });
+      expectPreserved();
+    }
+    expect(probe).toHaveBeenCalledTimes(3);
+  });
+
   it('retires a menu summary started before a newer confirmation of the current owner', async () => {
     const old = Promise.withResolvers<unknown>();
     request.mockReturnValueOnce(old.promise);
