@@ -29,7 +29,7 @@ import { canonicalV2TurnId } from '../../../tracking/v2/contract.ts';
 import type { CloudDataOwner } from '../../../shared/cloud-data-dir.ts';
 import { PILOT_MODEL_AUTH_FAILED_MESSAGE } from '../../../shared/pilot-errors.ts';
 import { SUPER_AGENT_TURN_TIMEOUT_MS, isPaidGenerationPolicy, type PilotMediaPolicy, type SuperAgentChat, type SuperAgentPilotInput } from '../../../shared/super-agent.ts';
-import { withPilotFailureReason, type PilotTurnFailure } from './failure-reason.ts';
+import { pilotTerminalCode, withPilotFailureReason, type PilotTurnFailure } from './failure-reason.ts';
 import type { PilotTurnTokens } from '../../../src/auth/pilot-turn-token.ts';
 import type { PilotTurnTokenIssuer } from '../../../src/auth/pilot-turn-grants.ts';
 import { pilotTurnIdentity, type PilotTurnTokenAccess } from './turn-identity.ts';
@@ -280,17 +280,9 @@ function isUncertain(error: unknown): boolean {
 }
 
 function failedTurn(error: string, code?: string | null, inputErrorCode?: string): PilotTurnFailure {
-  // Keep Pilot's reason and recovery message intact even when the commit failure is nested.
-  if (code === 'shelf_commit_failed' || inputErrorCode === 'shelf_commit_failed') {
-    return withPilotFailureReason({ state: 'failed', error, terminalCode: 'SHELF_COMMIT_FAILED' }, code);
-  }
+  const terminalCode = pilotTerminalCode(code, inputErrorCode);
+  if (terminalCode) return withPilotFailureReason({ state: 'failed', error, terminalCode }, code);
   switch (code) {
-    case 'timeout':
-      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'TIMEOUT' }, code);
-    case 'interrupted':
-      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'INTERRUPTED' }, code);
-    case 'network':
-      return withPilotFailureReason({ state: 'failed', error, terminalCode: 'NETWORK_ERROR' }, code);
     case 'insufficient_balance':
     case 'quota_exceeded':
       return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.quotaExceeded, pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' } }, code);
