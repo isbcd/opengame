@@ -1861,7 +1861,8 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(followUp, /strictly mutually exclusive/);
   assert.match(followUp, /published `\{ aspect_ratio, resolution \}` combination/);
   assert.match(followUp, /at most ONCE/);
-  assert.match(followUp, /short 10–15s waits/);
+  assert.match(followUp, /short 8–12s waits/);
+  assert.match(followUp, /omit `requestId`/);
 
   const deckWithTpl = pilotDesignRuntimeGuidance({
     entryMode: 'slides',
