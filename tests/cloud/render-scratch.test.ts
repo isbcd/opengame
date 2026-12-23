@@ -37,7 +37,7 @@ describe('Render worker scratch isolation', () => {
   it('excludes low-space and catalog yields from duration while counting success and failure once', async () => {
     let delayed = false;
     assert.equal(await measureRenderDelivery(() => runWithRenderScratch({
-      name: 'export_render',
+      name: 'export_render', data: {}, async updateData() {},
       async moveToDelayed(time, token) {
         assert.ok(time > Date.now());
         assert.equal(token, 'lease');

@@ -1,5 +1,5 @@
 import os from 'node:os';
-import type { Job } from 'bullmq';
+import { UnrecoverableError, type Job } from 'bullmq';
 import { QUEUE_NAMES } from '../contracts/jobs.ts';
 import { runWithBullMqJobDuration } from '../observability/metrics.ts';
 import { execFile } from 'node:child_process';
@@ -54,20 +54,38 @@ export async function checkRenderSpace(base: string, logger: Logger, limit?: num
 
 export const RENDER_DELAYED = Symbol('render-delayed');
 
+const maxScratchWaitMs = 30 * 60_000;
+
 export async function runWithRenderScratch<T>(
-  job: Pick<Job, 'name' | 'id' | 'moveToDelayed'>, token: string | undefined, activeJobs: number,
+  job: Pick<Job, 'name' | 'id' | 'moveToDelayed' | 'data' | 'updateData'>, token: string | undefined, activeJobs: number,
   logger: Logger, runJob: (dir: string) => Promise<T>, inPod: boolean, measure = checkRenderSpace,
-): Promise<T | typeof RENDER_DELAYED> {
+  onLowSpace?: (expired: boolean, waitedMs: number) => Promise<boolean>, now = Date.now,
+): Promise<T | typeof RENDER_DELAYED | { skipped: true }> {
   const base = os.tmpdir();
   // Match the current render emptyDir budget without imposing it on local workers.
   const space = await measure(base, logger, inPod ? 10 * GiB : undefined);
   const context = { jobName: job.name, bullJobId: job.id, activeJobs, ...space };
+  // Scoped recordings have a strict delivery schema and a broker-owned expiry.
+  const scoped = job.name === 'game_trailer_scoped';
+  const first = scoped ? undefined : job.data.scratchDeferredAt;
+  const current = now();
+  const started = Number.isSafeInteger(first) ? first : current;
   if (space.low && token) {
-    logger.warn('Deferring render due to low scratch space', context);
-    await job.moveToDelayed(Date.now() + 30_000, token);
+    const waitedMs = Math.max(0, current - started);
+    const expired = !scoped && waitedMs >= maxScratchWaitMs;
+    if (onLowSpace && !await onLowSpace(expired, waitedMs)) return { skipped: true };
+    if (expired) {
+      logger.error('Render scratch space wait timed out', { ...context, waitedMs });
+      throw new UnrecoverableError('Export render failed');
+    }
+    if (!scoped && !Number.isSafeInteger(first)) {
+      await job.updateData({ ...job.data, scratchDeferredAt: started });
+    }
+    logger.warn('Deferring render due to low scratch space', { ...context, waitedMs });
+    await job.moveToDelayed(current + Math.min(30_000, maxScratchWaitMs - waitedMs), token);
     return RENDER_DELAYED;
   }
-  logger.info('Starting render with scratch space', context);
+  logger.info(Number.isSafeInteger(first) ? 'Starting render after scratch space recovered' : 'Starting render with scratch space', context);
   return withRenderScratch(base, logger, runJob);
 }
 
