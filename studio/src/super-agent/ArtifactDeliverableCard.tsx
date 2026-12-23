@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 import { downloadGameFile } from './gameDownload';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { gamePortalRoot } from '../gameHostBoundary/chrome';
@@ -27,10 +28,10 @@ import {
 } from 'open-design-ui/icons';
 import {
   DESIGN_PREVIEW_RENEW_MARGIN_MS,
-  DESIGN_PREVIEW_TOKEN_PREFIX,
   designPreviewHref,
   designPreviewRenewAfterMs,
   designRoutes,
+  parseDesignPreviewTokenClaims,
   type DesignExportFormat,
 } from '../../../shared/design-project';
 import { gameGenreLabels, type GameGenre } from '../../../shared/game-contract';
@@ -501,24 +502,9 @@ function ensureDesignPreviewCacheInvalidation(): void {
   });
 }
 
-/** Exposed for unit tests so module-level cloud preview cache stays isolated across cases. */
-export function resetCloudDesignPreviewCacheForTest(): void {
+/** Clears the module-level cloud design preview cache (test-only helper). */
+export function clearCachedCloudDesignPreviewUrlsForTest(): void {
   cachedCloudDesignPreviewUrls.clear();
-}
-
-function parseSignedPreviewExpMs(url?: string | null): number | null {
-  const segment = url?.match(/\/~t\/([^/?#]+)\//)?.[1];
-  if (!segment) return null;
-  try {
-    const token = decodeURIComponent(segment);
-    if (!token.startsWith(DESIGN_PREVIEW_TOKEN_PREFIX)) return null;
-    const payload = token.slice(DESIGN_PREVIEW_TOKEN_PREFIX.length).split('.')[0]!.replace(/-/g, '+').replace(/_/g, '/');
-    const claims = JSON.parse(atob(payload + '='.repeat((4 - (payload.length % 4)) % 4))) as { exp?: unknown };
-    return typeof claims.exp === 'number' && Number.isFinite(claims.exp) ? claims.exp * 1000 : null;
-  } catch {
-    // fail-open: malformed preview token cannot be trusted; caller re-signs via getProject
-    return null;
-  }
 }
 
 function appendPreviewRev(baseUrl: string, revision?: string): string {
@@ -596,7 +582,8 @@ function useDesignArtifactPreviewUrl(
       }
     }
     if (artifact.url && !rejectedUrlsRef.current.has(artifact.url)) {
-      const expMs = parseSignedPreviewExpMs(artifact.url);
+      const claims = parseDesignPreviewTokenClaims(artifact.url);
+      const expMs = claims ? claims.exp * 1000 : null;
       if (expMs !== null && expMs > now + DESIGN_PREVIEW_RENEW_MARGIN_MS) {
         const candidateUrl = appendPreviewRev(artifact.url, revision);
         if (!rejectedUrlsRef.current.has(candidateUrl)) {
@@ -621,6 +608,11 @@ function useDesignArtifactPreviewUrl(
   const resolutionRef = useRef(resolution);
   resolutionRef.current = resolution;
 
+  const commitResolution = useCallback((next: PreviewResolutionState) => {
+    resolutionRef.current = next;
+    setResolution(next);
+  }, []);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -634,7 +626,9 @@ function useDesignArtifactPreviewUrl(
   ) => {
     if (!enabled || !projectId || !cloud || !expectedScopeKey) return;
     if (isKnownCloudGuest()) {
-      setResolution(prev => (prev.scopeKey === expectedScopeKey ? { scopeKey: expectedScopeKey, preview: null, stopPolling: true } : prev));
+      if (resolutionRef.current.scopeKey === expectedScopeKey) {
+        commitResolution({ scopeKey: expectedScopeKey, preview: null, stopPolling: true });
+      }
       return;
     }
     if (inFlightRef.current?.scopeKey === expectedScopeKey) {
@@ -662,7 +656,7 @@ function useDesignArtifactPreviewUrl(
         }
         const nextUrl = appendPreviewRev(nextHref, res.project.revision || revision);
         rejectedUrlsRef.current.delete(nextUrl);
-        setResolution({
+        commitResolution({
           scopeKey: expectedScopeKey,
           preview: {
             url: nextUrl,
@@ -675,7 +669,7 @@ function useDesignArtifactPreviewUrl(
       } catch (error) {
         if (!mountedRef.current || scopeKeyRef.current !== expectedScopeKey) return;
         if (isPermanentDesignPreviewError(error)) {
-          setResolution({ scopeKey: expectedScopeKey, preview: null, stopPolling: true });
+          commitResolution({ scopeKey: expectedScopeKey, preview: null, stopPolling: true });
           return;
         }
         // fail-open: transient errors keep card compact without mounting an expired URL; polling applies backoff
@@ -696,16 +690,16 @@ function useDesignArtifactPreviewUrl(
     if (options.rethrowTransient && transientError) {
       throw transientError;
     }
-  }, [enabled, projectId, cloud, entry, revision]);
+  }, [enabled, projectId, cloud, entry, revision, commitResolution]);
 
   useEffect(() => {
     authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
     const sync = computeSync();
     const guest = cloud && isKnownCloudGuest();
-    setResolution({ scopeKey, preview: sync, stopPolling: guest });
+    commitResolution({ scopeKey, preview: sync, stopPolling: guest });
     if (!enabled || !projectId || !cloud || sync || guest) return;
     void fetchFreshPreview(scopeKey);
-  }, [enabled, projectId, cloud, scopeKey, computeSync, fetchFreshPreview]);
+  }, [enabled, projectId, cloud, scopeKey, computeSync, commitResolution, fetchFreshPreview]);
 
   useEffect(() => {
     if (!enabled || !cloud) return;
@@ -733,11 +727,9 @@ function useDesignArtifactPreviewUrl(
       const current = resolutionRef.current;
       if (current.scopeKey === scopeKey && isPreviewEntryFresh(current.preview)) return;
       cachedCloudDesignPreviewUrls.delete(projectId);
-      setResolution(prev => (
-        prev.scopeKey === scopeKey && !isPreviewEntryFresh(prev.preview)
-          ? { ...prev, preview: null }
-          : prev
-      ));
+      if (current.scopeKey === scopeKey && !isPreviewEntryFresh(current.preview)) {
+        commitResolution({ ...current, preview: null });
+      }
       await fetchFreshPreview(scopeKey, { rethrowTransient: true, resetAuthRetries: true });
     },
     {
@@ -763,16 +755,16 @@ function useDesignArtifactPreviewUrl(
       authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
     }
     if (authRetryStateRef.current.count >= MAX_DESIGN_PREVIEW_AUTH_RETRIES) {
-      setResolution({ scopeKey, preview: null, stopPolling: true });
+      commitResolution({ scopeKey, preview: null, stopPolling: true });
       return;
     }
     authRetryStateRef.current = {
       count: authRetryStateRef.current.count + 1,
       lastAttemptAt: now,
     };
-    setResolution({ scopeKey, preview: null, stopPolling: false });
+    commitResolution({ scopeKey, preview: null, stopPolling: false });
     void fetchFreshPreview(scopeKey);
-  }, [enabled, projectId, cloud, scopeKey, fetchFreshPreview]);
+  }, [enabled, projectId, cloud, scopeKey, commitResolution, fetchFreshPreview]);
 
   // Never render a stale URL from a previous scope, and never fall back to computeSync() once
   // the current scope has already expired or been invalidated (prevents clock-skew resurrection).
@@ -1108,7 +1100,7 @@ export function ArtifactDeliverableCard({
         });
         const fallback = `${safeFilenameSlug(artifact.title, artifact.projectId)}.${format}`;
         const filename = await triggerFetchDownload(
-          `/api/design/projects/${encodeURIComponent(artifact.projectId)}/export?${params.toString()}`,
+          apiPath(`/api/design/projects/${encodeURIComponent(artifact.projectId)}/export?${params.toString()}`),
           fallback,
         );
         onNotify?.(t('Exported {name}', { name: filename }), 'info');

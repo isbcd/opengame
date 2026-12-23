@@ -3,6 +3,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState, type React
 import { DeferredHomeTemplateGallery } from './DeferredHomeTemplateGallery';
 import type { AdsStudioDraft } from '../scenario/ScenarioHub';
 import { useCloudDisklessMode, usePrivateCacheEpoch } from '../utils/cloudRuntime';
+import { ShortDramaPreview } from './ShortDramaPreview';
 import type { GameCard } from '../../../shared/game-contract';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { ScenarioId } from '../../../shared/scenarios';
@@ -469,6 +470,12 @@ export function RouteViewport({
         </div>
       )}
 
+      {page.shortDrama && !templatesPage && !settings && (
+        <div className="om-explore-host om-route-surface">
+          <ShortDramaPreview locale={locale} title={t('Short Drama Studio')} />
+        </div>
+      )}
+
       {page.cinemaLanding && !templatesPage && !settings && (
         <div className="om-explore-host om-route-surface">
           <RouteSurface>
@@ -856,7 +863,7 @@ export function RouteViewport({
                     if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
                       const msg = timedOut
                         ? t('Upload timed out. Please retry with fewer or smaller files.')
-                        : t('Upload cancelled after leaving TV Studio');
+                        : t('Upload cancelled after leaving Short Drama Studio');
                       if (timedOut) showToast(msg, 'error');
                       return { ok: false, error: msg };
                     }
@@ -868,7 +875,7 @@ export function RouteViewport({
                       if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
                         const msg = timedOut
                           ? t('Upload timed out. Please retry with fewer or smaller files.')
-                          : t('Upload cancelled after leaving TV Studio');
+                          : t('Upload cancelled after leaving Short Drama Studio');
                         if (timedOut) showToast(msg, 'error');
                         return { ok: false, error: msg };
                       }
@@ -883,19 +890,19 @@ export function RouteViewport({
                 if (uploadController.signal.aborted || !tvStudioActiveRef.current) {
                   const msg = timedOut
                     ? t('Upload timed out. Please retry with fewer or smaller files.')
-                    : t('Upload cancelled after leaving TV Studio');
+                    : t('Upload cancelled after leaving Short Drama Studio');
                   if (timedOut) showToast(msg, 'error');
                   return { ok: false, error: msg };
                 }
 
-                const title = launch.title || prompt.slice(0, 48) || t('TV Studio');
+                const title = launch.title || prompt.slice(0, 48) || t('Short Drama Studio');
                 const attachments: SuperAgentResourceAttachment[] = [...uploadedAttachments];
                 if (tvProjectId) {
                   attachments.push({
                     id: tvProjectId,
                     kind: 'tv-project',
                     title,
-                    subtitle: 'TV Studio',
+                    subtitle: 'Short Drama Studio',
                   });
                 }
 
@@ -930,6 +937,7 @@ export function RouteViewport({
                   ...(attachments.length > 0 ? { attachments } : {}),
                   ...(contextTags.length > 0 ? { contextTags } : {}),
                   ...(launch.permissionMode ? { permissionMode: launch.permissionMode } : {}),
+                  ...(launch.modelId ? { modelId: launch.modelId } : {}),
                   interactionTrack: isZeroToOneWithoutAttachments ? 'creative-align' : 'direct',
                   supportsChoiceCard: isZeroToOneWithoutAttachments,
                   ...(hasTvCanvas

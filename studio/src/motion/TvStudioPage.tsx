@@ -1,4 +1,6 @@
+import { toPublic } from '../../../shared/public-base';
 import { useEffect, useMemo, useRef } from 'react';
+import { PILOT_RUNTIME_ID } from '../../../shared/agent-runtimes';
 import {
   bindTvHostSync,
   parseTvStudioCanvasSubPath,
@@ -6,11 +8,13 @@ import {
   readTvHostTheme,
   readValidTvWorkspaceId,
   toTvLocale,
+  type TvHostAgentModelsSync,
   type TvSuperAgentLaunchPayload,
 } from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
 import { useAccountSummary } from './AccountSettings';
-import { recordAuthReturnExpectation } from './authRecoveryStore';
+import { buildLoginUrl, navigateToHostedLogin } from './accountLogin';
+import { useAgentRuntimes } from './useAgentRuntimes';
 import './tvStudio.css';
 
 export type TvSuperAgentLaunch = TvSuperAgentLaunchPayload;
@@ -37,6 +41,37 @@ export function TvStudioPage({
 }: TvStudioPageProps) {
   const { locale, t } = useI18n();
   const { account } = useAccountSummary();
+  const { data: runtimesDir } = useAgentRuntimes();
+  const hostAgentModels = useMemo<TvHostAgentModelsSync | null>(() => {
+    const runtimes = runtimesDir?.runtimes;
+    if (!runtimes?.length) return null;
+    const pilotRuntime =
+      runtimes.find(rt => rt.id === PILOT_RUNTIME_ID && rt.status !== 'disabled')
+      ?? runtimes.find(rt => rt.status === 'online');
+    if (!pilotRuntime) return null;
+    const seen = new Set<string>();
+    const models: Array<{ id: string; label: string; provider?: string }> = [];
+    let defaultModelId: string | undefined;
+    for (const agent of pilotRuntime.agents ?? []) {
+      for (const m of agent.models ?? []) {
+        const id = typeof m.id === 'string' ? m.id.trim() : '';
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const slashIdx = id.indexOf('/');
+        const provider = slashIdx > 0 ? id.slice(0, slashIdx) : undefined;
+        models.push({
+          id,
+          label: (typeof m.label === 'string' && m.label.trim()) || id,
+          ...(provider ? { provider } : {}),
+        });
+        if (m.default && !defaultModelId) {
+          defaultModelId = id;
+        }
+      }
+    }
+    if (!models.length) return null;
+    return { models, defaultModelId: defaultModelId ?? models[0].id };
+  }, [runtimesDir]);
   const activeWorkspaceId = readValidTvWorkspaceId(
     account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
   );
@@ -62,13 +97,13 @@ export function TvStudioPage({
       locale: toTvLocale(locale),
       ...(activeWorkspaceId ? { workspaceId: activeWorkspaceId } : {}),
     });
-    return `/opentv-app${startPath === '/' ? '/' : startPath}?${params.toString()}`;
+    return toPublic(`/opentv-app${startPath === '/' ? '/' : startPath}?${params.toString()}`);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, []);
 
   useEffect(
-    () => bindTvHostSync(() => frameRef.current, locale, activeWorkspaceId, activeWriteAccess),
-    [locale, activeWorkspaceId, activeWriteAccess],
+    () => bindTvHostSync(() => frameRef.current, locale, activeWorkspaceId, activeWriteAccess, hostAgentModels),
+    [locale, activeWorkspaceId, activeWriteAccess, hostAgentModels],
   );
 
   // Exit any open project/canvas from the old workspace when the host switches workspaces.
@@ -140,8 +175,10 @@ export function TvStudioPage({
         if (activeRef.current) {
           const sub = typeof payload.returnPath === 'string' ? normalizeTvSubPath(payload.returnPath) : '/';
           const returnTo = sub === '/' ? '/studios/tv' : `/studios/tv${sub}`;
-          recordAuthReturnExpectation({ returnTo, entryType: 'tv' });
-          window.location.assign(`/auth/login?${new URLSearchParams({ returnTo }).toString()}`);
+          void navigateToHostedLogin(
+            buildLoginUrl(returnTo, { hookId: 'session_expired_401' }),
+            { returnTo, hookId: 'session_expired_401', entryType: 'tv' },
+          );
         }
         return;
       }
@@ -197,7 +234,7 @@ export function TvStudioPage({
     <iframe
       ref={frameRef}
       src={initialSrc}
-      title={t('TV Studio')}
+      title={t('Short Drama Studio')}
       className="om-tv-studio-frame"
       allow="clipboard-read; clipboard-write"
     />
