@@ -25,6 +25,13 @@ export const reference = z.strictObject({
 }).refine(x => [x.storyText, x.videoUrl, x.sampleId, x.blobSha256 ?? x.fileHash].filter(Boolean).length === 1
   && (!x.blobSha256 || !x.fileHash || x.fileHash === x.blobSha256) && (!x.endSec || x.endSec > (x.startSec ?? 0)));
 
+// Keep sharing parameters and signed media URLs out of titles and model input.
+function linkLabel(raw: string) {
+  const { hostname, pathname } = new URL(raw);
+  const id = /(?:^|\/)video\/(BV[a-zA-Z0-9]{10,16})(?:\/|$)/.exec(pathname)?.[1];
+  return (id ? hostname + ' · ' + id : hostname).slice(0, 256);
+}
+
 export async function source(input: z.infer<typeof reference>, platformScope?: string) {
   const sha = input.blobSha256 ?? input.fileHash;
   const sample = samples.find(s => s.id === input.sampleId);
@@ -50,7 +57,7 @@ export async function source(input: z.infer<typeof reference>, platformScope?: s
   const kind = sha ? 'upload' : sample ? 'sample' : url ? 'direct_url' : 'story_text';
   const key = scope + hash(JSON.stringify([kind, sha ?? sample?.id ?? url ?? input.storyText, input.startSec ?? 0, input.endSec]));
   return { kind, key, sha, videoUrl: url ?? sample?.videoUrl, storyText: input.storyText,
-    title: input.title ?? sample?.title ?? 'AdaptStudio', aspectRatio: input.aspectRatio ?? sample?.aspectRatio ?? '9:16' as const };
+    title: input.title ?? sample?.title ?? (url ? linkLabel(url) : input.storyText?.split(/\r?\n/, 1)[0]?.slice(0, 48) || 'AdaptStudio'), aspectRatio: input.aspectRatio ?? sample?.aspectRatio ?? '9:16' as const };
 }
 
 export type Reference = NonNullable<Awaited<ReturnType<typeof source>>>;
@@ -192,14 +199,14 @@ export async function session(
 ) {
   const { rows } = await db.query<Row>('SELECT ' + fields + ' AND s.source_id=$2 ORDER BY r.created_at DESC,r.run_id'
     + (lock ? ' FOR UPDATE OF s,r' : ''), [ws, id]);
-  const row = run ? rows.find(r => r.run_id === run) : rows[0];
+  const row = run ? rows.find(r => r.run_id === run) : rows.find(r => !isUnfinishedImport(r.status)) ?? rows[0];
   if (!row) return;
   const doc = read(row);
   const access = adaptAccessFor(row, doc, actor);
   if (access === 'hidden') return;
   const current = doc.runs[row.run_id] ?? {};
   const visibleRows = rows.filter(r => adaptAccessFor(r, doc, actor) !== 'hidden');
-  const runs = visibleRows.map(r => ({
+  const runs = visibleRows.filter(r => !isUnfinishedImport(r.status)).map(r => ({
     runId: r.run_id, projectId: r.project_id, status: r.status, createdAt: r.created_at,
     adaptedTitle: doc.runs[r.run_id]?.draft?.adaptedTitle ?? '', shotCount: doc.runs[r.run_id]?.draft?.shots?.length ?? 0,
   }));
@@ -207,17 +214,25 @@ export async function session(
     draft: current.draft ?? null, workflow: current.workflow ?? null, status: row.status, projectId: row.project_id } };
 }
 
+// Failed imports have a source row but no analysis. Keep the job for diagnostics,
+// without presenting its placeholder document as an older, reusable adaptation.
+export function isUnfinishedImport(status: string) {
+  return ['failed', 'cancelled', 'cancelling', 'queued', 'running'].includes(status);
+}
+
 export async function sessions(db: Pool | PoolClient, ws: string, key?: string, actor?: AdaptActorScope) {
   const { rows } = await db.query<Row>(`SELECT DISTINCT ON (s.source_id) ${fields}
-    AND ($2::text IS NULL OR s.source_key=$2) ORDER BY s.source_id,r.created_at DESC,r.run_id`, [ws, key]);
+    AND ($2::text IS NULL OR s.source_key=$2) ORDER BY s.source_id,
+      (r.status IN ('analyzed','drafted','ready')) DESC,r.created_at DESC,r.run_id`, [ws, key]);
   return rows.flatMap(row => {
     const doc = read(row);
     if (adaptAccessFor(row, doc, actor) === 'hidden') return [];
+    if (row.status === 'failed' || row.status === 'cancelled' || row.status === 'cancelling') return [];
     const run = doc.runs[row.run_id];
     return [{ analysisId: row.source_id, latestRunId: row.run_id, sourceTitle: doc.analysis.sourceTitle,
       sourceKind: doc.analysis.sourceKind, aspectRatio: doc.analysis.aspectRatio, projectId: row.project_id,
       adaptedTitle: run?.draft?.adaptedTitle, canvasId: run?.workflow?.canvasId, status: row.status,
-      runCount: Object.keys(doc.runs).length, updatedAt: doc.updatedAt,
+      runCount: Object.values(doc.runs).filter(r => r.draft || r.workflow).length, updatedAt: doc.updatedAt,
       stage: run?.workflow ? 'ready' : run?.draft ? 'drafted' : 'analyzed' }];
   }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }

@@ -2,6 +2,7 @@ import { normalizeDesignScenario, type DesignScenarioId } from '../../shared/des
 import { gamePropPalettes } from '../../shared/game-prop-palettes.ts';
 import type { GameRuntimeKitId } from '../../shared/game-runtime-kit.ts';
 import { gameTools } from '../../shared/game-tools.ts';
+import { inferGameCustomizeSubAction } from '../../shared/kernel-arg-normalization.ts';
 import {
   assertProjectWriteMetaFieldScope,
   getKernelTool,
@@ -11,9 +12,17 @@ import {
 } from '../../shared/opendesign-kernel-tools.ts';
 import { normalizeToolInput, validateInput } from '../../shared/phase1-tools.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
+import { normalizeArgument, recoverableTools } from './tool-arguments.ts';
 import { CloudError } from '../contracts/errors.ts';
 
 type Args = Record<string, unknown>;
+
+// Cloud Pilot defaults game-scoped calls to Game when the studio is omitted (OPEND-6489).
+export function isPilotGameTool(name: string, studio: unknown): boolean {
+  if (name === 'opendesign_catalog' || name === 'opendesign_asset_read' || name === 'opendesign_asset_write') return false;
+  if (name === 'opendesign_present') return studio === 'game';
+  return (studio ?? 'game') === 'game';
+}
 
 function buildScopedKernelTool(
   name: string,
@@ -26,12 +35,23 @@ function buildScopedKernelTool(
     projectIdRequired?: boolean;
     compactParams?: boolean;
     paramsProperties?: Args;
+    extraProperties?: Args;
     requiredExtra?: readonly string[];
   } = {},
 ): KernelToolDefinition {
   const tool = getKernelTool(name)!;
   const source = tool.inputSchema.properties as Args;
-  const properties: Args = Object.fromEntries(fields.map(key => [key, source[key]]));
+  const properties: Args = Object.fromEntries(
+    fields.map(key => {
+      if (source[key] === undefined) {
+        throw new Error(`Unknown base schema property "${key}" on kernel tool "${name}"`);
+      }
+      return [key, source[key]];
+    }),
+  );
+  if (options.extraProperties) {
+    Object.assign(properties, options.extraProperties);
+  }
   if (options.compactParams) {
     properties.params = { type: 'object', additionalProperties: true };
   } else if (options.paramsProperties && properties.params && typeof properties.params === 'object') {
@@ -136,6 +156,67 @@ export const PILOT_RESERVED_MEDIA_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Unambiguous `action -> studio` map for `opendesign_studio_action` in cloud Pilot turns.
+ * Single source of truth for both schema enum generation and deterministic studio inference.
+ */
+const PILOT_STUDIO_ACTION_OWNER: Readonly<Record<string, 'game' | 'motion' | 'tv'>> = Object.freeze({
+  capture_cover: 'game',
+  tune: 'game',
+  customize: 'game',
+  search_game_props: 'game',
+  import_game_prop: 'game',
+  trailer: 'game',
+  export: 'motion',
+  canvas: 'motion',
+  work_round: 'motion',
+  canvas_author: 'tv',
+  bind_node_asset: 'tv',
+  stage_produce: 'tv',
+  adapt_drama: 'tv',
+  sculta_3d: 'tv',
+  interactive_story: 'tv',
+});
+
+/**
+ * Unambiguous `verifier -> studio` map for `opendesign_verify` in cloud Pilot turns.
+ * Single source of truth for both schema enum generation and deterministic studio inference.
+ */
+const PILOT_VERIFIER_OWNER: Readonly<Record<string, 'game' | 'motion' | 'tv'>> = Object.freeze({
+  validate: 'game',
+  compliance: 'game',
+  lint: 'motion',
+  info: 'motion',
+  canvas_audit: 'tv',
+  interactive_audit: 'tv',
+});
+
+/**
+ * Deterministically infers `studio` when omitted on unified cloud Pilot tools whose
+ * selector (`action` on `opendesign_studio_action`, `verifier` on `opendesign_verify`)
+ * uniquely identifies a single studio. Never overrides an explicit `studio`, and leaves
+ * multi-studio project/file tools untouched.
+ */
+export function inferPilotToolStudio(name: string, rawArgs: Args): Args {
+  if (typeof rawArgs.studio === 'string' && rawArgs.studio.trim() !== '') return rawArgs;
+  if (name === 'opendesign_studio_action' && typeof rawArgs.action === 'string') {
+    const inferred = Object.hasOwn(PILOT_STUDIO_ACTION_OWNER, rawArgs.action)
+      ? PILOT_STUDIO_ACTION_OWNER[rawArgs.action]
+      : undefined;
+    return inferred ? { ...rawArgs, studio: inferred } : rawArgs;
+  }
+  if (name === 'opendesign_verify' && typeof rawArgs.verifier === 'string') {
+    const inferred = Object.hasOwn(PILOT_VERIFIER_OWNER, rawArgs.verifier)
+      ? PILOT_VERIFIER_OWNER[rawArgs.verifier]
+      : undefined;
+    return inferred ? { ...rawArgs, studio: inferred } : rawArgs;
+  }
+  if (name === 'opendesign_file_read' || name === 'opendesign_file_write') {
+    return { ...rawArgs, studio: 'motion' };
+  }
+  return rawArgs;
+}
+
+/**
  * Unified OpenDesign Kernel v2 tools exposed on every cloud Pilot turn.
  * Exposes all 11 cloud-safe workspace Kernel v2 tools (15 base tools minus the 4 Pilot-owned built-in media/job tools)
  * while strictly excluding Pilot-owned media/job tools, local-only automation, BYOK setup, host FS import, and sandbox-mounted file read/write.
@@ -143,7 +224,7 @@ export const PILOT_RESERVED_MEDIA_TOOL_NAMES: ReadonlySet<string> = new Set([
 export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   buildScopedKernelTool(
     'opendesign_catalog',
-    'Search or read templates, skills/styles, design systems, scenarios, craft references, and free 2D/3D/texture/audio game asset catalogs across Game, Design, Motion, and TV studios. Filter by studio, query, scenario, or category; action=get returns compact metadata/summaries by default (pass referencePath to inspect a specific file, or referencePath="original" for original-game evidence).',
+    'Search or read catalogs across studios. Studio->kind: Design=templates|skills|design_systems|scenarios|craft; Game=templates|skills|models_2d|models_3d|textures|audio; Motion=templates|skills; TV=templates|skills (use read_skill for TV playbooks). action=get returns compact metadata/summaries (pass referencePath to inspect a file, or "original" for original-game evidence).',
     ['id', 'query', 'scenario', 'category', 'referencePath', 'limit', 'cursor'],
     {
       kind: ['templates', 'skills', 'design_systems', 'scenarios', 'craft', 'models_2d', 'models_3d', 'textures', 'audio'],
@@ -157,17 +238,17 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_project_read',
-    'Read workspace projects without mutating state. Game: action=list lists mounted conversation games, action=get reads a mounted game and file inventory, action=versions returns current Shelf revision info. Design: action=get only, with projectId, returns the conversation mount and access. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions. TV: action=list lists projects, action=get returns <=250B compact summary or 1-hop neighborhood with nodeId.',
+    'Read workspace projects without mutating state. Game: action=list lists mounted conversation games, action=get reads a mounted game and file inventory, action=versions returns current Shelf revision info. Design: action=list lists mounted conversation design projects, action=get with projectId returns mount and access. Motion: action=list|get|versions lists projects, reads metadata/files/exportJobId/workId, or lists saved versions. TV: action=list lists projects, action=get returns <=250B compact summary or 1-hop neighborhood with nodeId.',
     ['canvasId', 'nodeId', 'sessionId', 'trashed', 'cursor', 'limit', 'exportJobId', 'workId', 'expectedRevision'],
     { action: ['get', 'list', 'versions'] },
     { studios: ['game', 'design', 'motion', 'tv'], projectIdRequired: false },
   ),
   buildScopedKernelTool(
     'opendesign_file_read',
-    'Read UTF-8 source files or list file inventory inside a workspace Motion project. Omit path to list files, or pass relative path with optional offset/length. Game and HTML files live directly under /workspace/projects/ instead.',
+    'Read UTF-8 source files or list file inventory inside a workspace Motion project (studio defaults to "motion"; pass projectId). Omit path to list files, or pass relative path with optional offset/length. Game and HTML files live directly under /workspace/projects/ instead.',
     ['path', 'offset', 'length'],
     {},
-    { studios: ['motion'], projectIdRequired: true },
+    { studios: ['motion'], projectIdRequired: true, requiredExtra: ['studio_optional'] },
   ),
   buildScopedKernelTool(
     'opendesign_asset_read',
@@ -178,10 +259,10 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_verify',
-    'Validate or inspect a project. Game: verifier=validate (optional params.selfTestReport) or verifier=compliance checks the mounted game revision; run browser playtests and window.__omGame.runSelfTests() in your sandbox Chromium, and logic.js in Node. Motion: verifier=info|lint inspects composition elements and tracks. TV: verifier=canvas_audit|interactive_audit runs read-only deterministic wiring or branching audits.',
+    'Validate or inspect a project (studio auto-inferred from verifier if omitted). Game: verifier=validate (optional params.selfTestReport) or verifier=compliance checks the mounted game revision; run browser playtests and window.__omGame.runSelfTests() in your sandbox Chromium, and logic.js in Node. Motion: verifier=info|lint inspects composition elements and tracks. TV: verifier=canvas_audit|interactive_audit runs read-only deterministic wiring or branching audits.',
     ['canvasId', 'params'],
-    { verifier: ['validate', 'compliance', 'lint', 'info', 'canvas_audit', 'interactive_audit'] },
-    { studios: ['game', 'motion', 'tv'], projectIdRequired: true },
+    { verifier: Object.keys(PILOT_VERIFIER_OWNER) },
+    { studios: ['game', 'motion', 'tv'], projectIdRequired: true, requiredExtra: ['studio_optional'] },
   ),
   buildScopedKernelTool(
     'opendesign_project_write',
@@ -220,62 +301,72 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_file_write',
-    'Write UTF-8 source files into a workspace Motion project with requestId, expectedRevision, and expectedVersionId concurrency locks. Edit Game and HTML files directly in their mounted /workspace/projects/ directory instead.',
+    'Write UTF-8 source files into a workspace Motion project (studio defaults to "motion"). Always pass projectId, expectedRevision, and expectedVersionId; omit requestId (auto-generated per payload) so follow-up edits never collide. Keep each write concise (<=12 KB); parallel writes to distinct files auto-coordinate. Edit Game and HTML files directly under /workspace/projects/ instead.',
     ['requestId', 'expectedRevision', 'expectedVersionId', 'files', 'summary', 'params'],
     { action: ['write'] },
     {
       studios: ['motion'],
       projectIdRequired: true,
-      requiredExtra: ['requestId', 'expectedRevision', 'expectedVersionId'],
+      requiredExtra: ['studio_optional', 'expectedRevision', 'expectedVersionId'],
     },
   ),
   buildScopedKernelTool(
     'opendesign_asset_write',
-    'Mutate workspace library assets without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import imports a library asset into Motion (assetId+params.projectId+requestId, optional params.versionId), registers mounted game/design assets (params.projectId + ASCII assets/ params.path/paths), indexes standalone _outputs media (params.source="conversation_outputs" + ASCII params.path="assets/<file>", no projectId), or imports public HTTPS media (params.url+requestId); action=acquire_catalog installs game-kit, 3D prop (optional params.palette), design-system (catalogId+params.projectId), or CC0 catalog items.',
+    'Mutate workspace library assets without paid generation. action=update renames, trashes/restores, or switches currentVersionId; action=import imports into Motion (assetId+params.projectId+requestId; TV nodes bind library assetId directly via opendesign_studio_action bind_node_asset), registers mounted game/design assets (params.projectId + ASCII assets/ params.path/paths), indexes _outputs media (params.source="conversation_outputs" + ASCII params.path="assets/<file>"), or imports HTTPS media (params.url+requestId); action=acquire_catalog installs game-kit, 3D prop (params.palette?), design-system (catalogId+params.projectId), or CC0 items.',
     ['requestId', 'assetId', 'kitId', 'operation', 'catalogId', 'dimension', 'name', 'params'],
     { action: ['import', 'update', 'acquire_catalog', 'brand_kit_write'] },
     { includeProjectId: false },
   ),
   buildScopedKernelTool(
     'opendesign_studio_action',
-    'Run studio actions. Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel), canvas (ratio/fit), work_round. TV: canvas_author (requestId+params.{expectedRevision,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), bind_node_asset (nodeId+assetId|blobSha256), stage_produce (dryRun quote or confirmed quoteId; nodeId/nodeIds), adapt_drama (list|get|build_workflow), sculta_3d, interactive_story.',
+    'Run studio actions (studio auto-inferred). Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel; omit requestId), canvas (ratio/fit), work_round. TV: canvas_author (params.{expectedRevision?,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), bind_node_asset (nodeId+assetId|uploadId|blobSha256), stage_produce (dryRun quote or quoteId; nodeId/nodeIds), adapt_drama, sculta_3d, interactive_story (params.subAction+story).',
     ['canvasId', 'requestId', 'params'],
     {
-      action: [
-        'capture_cover',
-        'tune',
-        'customize',
-        'search_game_props',
-        'import_game_prop',
-        'trailer',
-        'export',
-        'canvas',
-        'work_round',
-        'canvas_author',
-        'bind_node_asset',
-        'stage_produce',
-        'adapt_drama',
-        'sculta_3d',
-        'interactive_story',
-      ],
+      action: Object.keys(PILOT_STUDIO_ACTION_OWNER),
     },
     {
       studios: ['game', 'motion', 'tv'],
       projectIdRequired: false,
+      requiredExtra: ['studio_optional'],
+      extraProperties: {
+        expectedRevision: { type: 'string', minLength: 1, maxLength: 128 },
+        expectedVersionId: { type: 'string', minLength: 1, maxLength: 128 },
+      },
       paramsProperties: {
         canvasId: { type: 'string', minLength: 1, maxLength: 128 },
-        graph: { type: 'object', additionalProperties: true },
-        operations: { type: 'array', maxItems: 200, items: { type: 'object', additionalProperties: true } },
+        graph: {
+          type: 'object',
+          additionalProperties: true,
+          description: 'TV graph (new empty canvas): {aspectRatio?,nodes:[{id,type,data:{label,prompt,mode?,model?,durationSec?,role?,voiceId?}}],edges:[{source,target,targetHandle?:"first_frame"|"last_frame"|"ref_image"}]}; omit data.model on static uploaded-asset nodes',
+        },
+        operations: {
+          type: 'array',
+          maxItems: 200,
+          items: { type: 'object', additionalProperties: true },
+          description: 'TV ops: replace_graph|add_node({node})|update_node({nodeId,data})|delete_node({nodeId})|connect_nodes({edge})|disconnect_nodes({edgeId|source,target})',
+        },
         dryRun: { type: 'boolean' },
         quoteId: { type: 'string', minLength: 1, maxLength: 128 },
         batchId: { type: 'string', minLength: 1, maxLength: 128 },
         nodeId: { type: 'string', minLength: 1, maxLength: 128 },
         nodeIds: { type: 'array', maxItems: 100, items: { type: 'string', minLength: 1, maxLength: 128 } },
         assetId: { type: 'string', minLength: 1, maxLength: 128 },
+        uploadId: { type: 'string', minLength: 1, maxLength: 128, description: 'Chat attachment uploadId for TV bind_node_asset' },
         blobSha256: { type: 'string', minLength: 1, maxLength: 128 },
         title: { type: 'string', maxLength: 200 },
         aspectRatio: { type: 'string', maxLength: 16 },
-        story: { type: 'object', additionalProperties: true },
+        subAction: {
+          type: 'string',
+          minLength: 1,
+          maxLength: 64,
+          description: 'interactive_story: get|list|create|replace|update|link_node|import_canvas; adapt_drama: list|get|build_workflow',
+        },
+        storyId: { type: 'string', minLength: 1, maxLength: 128 },
+        story: {
+          type: 'object',
+          additionalProperties: true,
+          description: 'interactive_story create/replace: {startNodeId,nodes:[{id,title,role:"scene"|"branch"|"ending",choices?,ending?}]}',
+        },
       },
     },
   ),
@@ -451,7 +542,13 @@ export function pilotGameOperation(name: string, raw: Args) {
   }
   if (typeof projectId !== 'string') throw new ToolInputError('Pass the game as projectId.', 'projectId', 'missing');
   const gameId = projectId;
-  const options = { ...(params as Args), ...fields };
+  const nested = (params ?? {}) as Args;
+  for (const key of Object.keys(fields)) {
+    if (Object.hasOwn(nested, key) && nested[key] !== fields[key]) {
+      throw new ToolInputError(`Conflicting ${key} and params.${key}. Pass only ${key}.`, key, 'invalid_combination');
+    }
+  }
+  const options = { ...nested, ...fields };
   if (Object.hasOwn(options, 'id') || Object.hasOwn(options, 'projectId') || Object.hasOwn(options, 'studio')) {
     throw new ToolInputError('Pass the game identity as studio and projectId at the top level.', 'params', 'invalid_combination');
   }
@@ -478,6 +575,13 @@ export function pilotGameOperation(name: string, raw: Args) {
         }
         delete options.subAction;
         options.action = subAction;
+      } else if (action === 'customize') {
+        const subAction = options.subAction ?? options.action ?? inferGameCustomizeSubAction(options);
+        if (options.action !== undefined && options.action !== subAction) {
+          throw new ToolInputError('Conflicting customize sub-actions.', 'params', 'invalid_combination');
+        }
+        delete options.action;
+        if (subAction !== undefined) options.subAction = subAction;
       }
       break;
     case 'opendesign_publish':
@@ -486,8 +590,26 @@ export function pilotGameOperation(name: string, raw: Args) {
     default:
       throw new Error('No Pilot game operation for ' + name);
   }
+  const usesSubAction = name === 'opendesign_studio_action' && (action === 'tune' || action === 'trailer');
   const bridge = gameOperations.get('openmotion_game_' + operation)!;
-  const args = normalizeToolInput(bridge.inputSchema, { ...options, id: gameId });
-  validateInput(bridge.inputSchema, args);
+  // Bridge fields are flattened from params. Report failures at the caller's original path.
+  const recoverable = recoverableTools.has(name);
+  let args: Args;
+  try {
+    const bridgeInput = { ...options, id: gameId };
+    const normalized = recoverable
+      ? normalizeArgument(bridge.inputSchema, bridgeInput) as Args
+      : bridgeInput;
+    args = normalizeToolInput(bridge.inputSchema, normalized);
+    validateInput(bridge.inputSchema, args, 'arguments', 'arguments', undefined, recoverable ? 'input' : 'schema');
+  } catch (error) {
+    if (!(error instanceof ToolInputError) || !recoverable) throw error;
+    const rawMessage = error.message.replace(/^INVALID_ARGUMENT: /, '');
+    const key = error.invalid_field.split(/[.[]/)[0];
+    if (Object.hasOwn(fields, key)) throw error;
+    const path = key === 'id' ? 'projectId' : key === 'action' && usesSubAction ? 'params.subAction' : 'params.' + key;
+    const message = rawMessage.replace('arguments.' + key, () => 'arguments.' + path);
+    throw new ToolInputError(message, path + error.invalid_field.slice(key.length), error.validation_rule);
+  }
   return { bridge, args, result, gameId };
 }

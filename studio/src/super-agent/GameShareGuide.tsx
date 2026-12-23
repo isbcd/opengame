@@ -248,8 +248,8 @@ export function GameShareGuide({ gameId, eligible, children }: {
             </span>
             <IconButton
               variant="ghost"
-              size="sm"
-              className="om-sa-share-guide-close"
+              size="xs"
+              className="om-sa-share-guide-close size-ctl-sm"
               aria-label={t('Dismiss share tip')}
               onClick={() => {
                 if (isTrackingV2Protocol()) {

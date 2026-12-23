@@ -1,3 +1,4 @@
+import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from 'react';
@@ -34,9 +35,11 @@ import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } fro
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { SettingsDialog } from './settingsPrimitives';
+import { SidebarFooterLinks, TopBarRouterLink } from './AppsCornerEntries';
+import { PricingEntry } from './PricingEntry';
+import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { BetaBadge } from './BetaBadge';
-import { CommunityLink } from './CommunityLink';
 import {
   mediaLabels,
   mediaNavDestination,
@@ -52,12 +55,8 @@ import { trackV2ElementClicked } from './trackingV2';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
-import { FeedbackPopover } from './FeedbackPopover';
-import { GitHubLink } from './GitHubLink';
 import { McpClientAvatar } from './McpClientAvatar';
 import { mcpClients, supportsLocalConnection, type McpClient } from './mcpClients';
-import { PricingEntry } from './PricingEntry';
-import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import type { SoundTabId } from './soundTabs';
 import { SuperAgentNavMenu } from './SuperAgentNavMenu';
 import { useMediaCatalog } from './useMediaCatalog';
@@ -154,9 +153,10 @@ const WORKSPACE_STUDIO_ICONS: Partial<Record<string, string>> = {
   ads: 'ads-studio-line', motion: 'film-ai-line', design: 'pencil-ruler-2-line', tv: 'clapperboard-line',
 };
 
-/** Same studios, same order as the cloud sidebar. Design Studio and OpenAds stay routable but are not listed yet. */
+/** Same studios, same order as the cloud sidebar. Design Studio stays routable but is not listed yet. */
 const SIDEBAR_STUDIO_ORDER: readonly string[] = [
   'game',
+  'ads',
   'motion',
   'tv',
   'cinema',
@@ -494,10 +494,10 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
               {t('Delete "{title}"? This cannot be undone.', { title: pendingDeleteTask.title })}
             </p>
             <div className="om-asset-action-dialog-foot">
-              <Button type="button" variant="ghost" disabled={deletingTask} onClick={() => setPendingDeleteTask(null)}>
+              <Button size="sm" type="button" variant="ghost" disabled={deletingTask} onClick={() => setPendingDeleteTask(null)}>
                 {t('Cancel')}
               </Button>
-              <Button
+              <Button size="sm"
                 type="button"
                 variant="danger"
                 loading={deletingTask}
@@ -555,7 +555,7 @@ export type AppNavigationProps = {
   onOpenModelHub?: (id: string) => void;
   onOpenBrandKit?: (kitId?: string | null) => void;
   onOpenMcp?: () => void;
-  onNotify?: (message: string, tone?: 'info' | 'error') => void;
+  onNotify?: (message: string, tone?: 'info' | 'error') => void; loginBonus?: ReactNode;
 };
 
 export function DesktopWindowControls({ floating = false }: { floating?: boolean } = {}) {
@@ -742,7 +742,7 @@ export function AppSidebar({
   scenarioActive,
   settings,
   trackingPage,
-  onNewTask,
+  onNewTask, loginBonus,
   onOpenAgentStart,
   onSelectChat,
   onOpenPage,
@@ -766,7 +766,9 @@ export function AppSidebar({
   onAfterNavigate,
   onPricingCheckout,
   inDrawer = false,
+  showHelp = false,
   workspaceOnly = false,
+  showFooterAccount = false,
   visible = true,
 }: AppNavigationProps & {
   searchNavigation?: Partial<WorkspaceSearchProps>;
@@ -774,7 +776,9 @@ export function AppSidebar({
   onAfterNavigate?: () => void;
   onPricingCheckout?: (entryId: string) => void;
   inDrawer?: boolean;
+  showHelp?: boolean;
   workspaceOnly?: boolean;
+  showFooterAccount?: boolean;
   /** False while the docked sidebar is collapsed: it stays mounted (inert, zero width) but nothing in it is shown. */
   visible?: boolean;
 }) {
@@ -1056,13 +1060,13 @@ export function AppSidebar({
     if (studio.surface === 'editor') return motionActive;
     if (studio.id === 'design' && designActive) return true;
     if (studio.id === 'cinema' && cinemaActive) return true;
-    if (studio.id === 'ads' && Boolean(scenarioActive)) return true;
+    if (studio.id === 'ads' && Boolean(scenarioActive) && !designActive && !motionActive) return true;
     if (studio.id === 'game' && activeExternalMirrorId) return false;
     return (studio.id === destination?.studio.id && !destination?.landing && !destination?.mediaTab) || studio.id === specialty?.id;
   };
 
-  const workspacePrimaryStudios = (['game', 'motion', 'design', 'tv'] as const)
-    .filter(id => (gamesEnabled || id !== 'game') && (designEnabled || id !== 'design'))
+  const workspacePrimaryStudios = (['game', 'ads', 'motion', 'design', 'tv'] as const)
+    .filter(id => (gamesEnabled || id !== 'game') && (openAdsEnabled || id !== 'ads') && (designEnabled || id !== 'design'))
     .map(id => creativeStudios.find(studio => studio.id === id))
     .filter((studio): studio is CreativeStudio => Boolean(studio));
 
@@ -1084,8 +1088,7 @@ export function AppSidebar({
   const isWorkspaceStudioActive = (studio: CreativeStudio) => {
     if (isNewTaskActive || activeChatId || assetsOpen || settings || currentPage === 'mcp' || currentPage === 'plugins') return false;
     if (studio.id === 'game') return activeStudioContext === 'game' || Boolean(activeGameId && specialty?.id === 'game');
-    if (studio.id === 'motion') return activeStudioContext === 'motion';
-    if (studio.id === 'design') return activeStudioContext === 'design';
+    if (studio.id === 'ads' || studio.id === 'motion' || studio.id === 'design') return activeStudioContext === studio.id;
     if (studio.id === 'tv') return activeStudioContext === 'tv' || specialty?.id === 'tv';
     return isStudioActive(studio);
   };
@@ -1104,15 +1107,11 @@ export function AppSidebar({
     actions.onOpenGame?.(gameId);
     actions.onAfterNavigate?.();
   }, []);
-  const handleNewTaskFromList = useCallback(() => {
-    taskActionsRef.current.openContextNewTask();
-  }, []);
+  const handleNewTaskFromList = useCallback(() => taskActionsRef.current.openContextNewTask(), []);
   const handleNotifyFromList = useCallback((message: string, tone?: 'info' | 'error') => {
     taskActionsRef.current.onNotify?.(message, tone);
   }, []);
-  const handleTasksPointerEnter = useCallback(() => {
-    scheduleCloseFlyout(70);
-  }, [scheduleCloseFlyout]);
+  const handleTasksPointerEnter = useCallback(() => scheduleCloseFlyout(70), [scheduleCloseFlyout]);
 
   const modalityIcons: Record<Modality, string> = {
     image: 'image-line',
@@ -1287,6 +1286,25 @@ export function AppSidebar({
       )
     : null;
 
+  const renderMcpNavButton = (className: string, closeFlyoutOnEnter = false) => (
+    <Button
+      variant="plain"
+      type="button"
+      className={className}
+      data-active={currentPage === 'mcp' || settings === 'mcp' || undefined}
+      aria-current={currentPage === 'mcp' || settings === 'mcp' ? 'page' : undefined}
+      onPointerEnter={() => { if (closeFlyoutOnEnter) scheduleCloseFlyout(70); prefetchStudioTarget('mcp'); }}
+      onFocus={() => prefetchStudioTarget('mcp')}
+      onClick={() => {
+        reportCreativeClick(trackingPage, 'creative_nav', 'nav_mcp', { navTarget: 'mcp', inOverflow: false });
+        navigateAndClose(() => onOpenPage('mcp'));
+      }}
+    >
+      <span className="om-app-sidebar-item-icon" aria-hidden="true"><RemixIcon name="plug-line" size={16} /></span>
+      <span className="om-app-sidebar-item-label">MCP</span>
+    </Button>
+  );
+
   return (
     <aside
       ref={sidebarRef}
@@ -1344,7 +1362,7 @@ export function AppSidebar({
               {...searchNavigation}
             />
             <Tooltip label={t('Collapse sidebar')} side="bottom">
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 type="button"
                 className="motion-icon-button"
@@ -1410,7 +1428,7 @@ export function AppSidebar({
               {...searchNavigation}
             />
             <Tooltip label={t('Collapse sidebar')} side="bottom">
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 type="button"
                 className="motion-icon-button"
@@ -1569,6 +1587,7 @@ export function AppSidebar({
               <SidebarHoverIcon name="folder-open-line" filled={assetsOpen || settings === 'brand-kit'} />
               <span className="om-app-sidebar-item-label">{t('Library')}</span>
             </Button>
+            {workspaceOnly && renderMcpNavButton('om-app-sidebar-item', true)}
           </div>
 
           {workspaceOnly && (
@@ -1809,24 +1828,7 @@ export function AppSidebar({
               data-open={openFlyout === 'mcp' || undefined}
               onPointerEnter={event => scheduleOpenFlyout('mcp', event.currentTarget)}
             >
-              <Button
-                variant="plain"
-                type="button"
-                className="om-app-sidebar-item om-app-sidebar-split-main"
-                data-active={currentPage === 'mcp' || undefined}
-                aria-current={currentPage === 'mcp' ? 'page' : undefined}
-                onPointerEnter={() => prefetchStudioTarget('mcp')}
-                onFocus={() => prefetchStudioTarget('mcp')}
-                onClick={() => {
-                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_mcp', { navTarget: 'mcp', inOverflow: false });
-                  navigateAndClose(() => onOpenPage('mcp'));
-                }}
-              >
-                <span className="om-app-sidebar-item-icon" aria-hidden="true">
-                  <RemixIcon name="plug-line" size={16} />
-                </span>
-                <span className="om-app-sidebar-item-label">MCP</span>
-              </Button>
+              {renderMcpNavButton('om-app-sidebar-item om-app-sidebar-split-main')}
               {!inDrawer && (
                 <Button
                   variant="plain"
@@ -1917,71 +1919,44 @@ export function AppSidebar({
           )}
         </nav>
 
-        <SidebarTasksSection
-          conversations={conversations}
-          externalTasks={externalTasks}
-          loading={tasksLoading}
-          activeTaskId={currentPage === 'agent' ? activeChatId : null}
-          activeGameId={activeExternalMirrorId}
-          onSelectChat={handleSelectTask}
-          onSelectExternalGame={handleSelectExternalGame}
-          onNewTask={handleNewTaskFromList}
-          onNotify={handleNotifyFromList}
-          onPointerEnter={handleTasksPointerEnter}
-          renameTask={agentTasks?.rename}
-          togglePinTask={agentTasks?.togglePin}
-          removeTask={agentTasks?.remove}
-          dismissExternalTask={agentTasks?.dismissExternalTask}
-          prefetchTask={agentTasks?.prefetch}
-          taskResultRead={agentTasks?.taskResultRead}
-        />
+        <SectionErrorBoundary resetKey={currentPage}>
+          <SidebarTasksSection
+            conversations={conversations}
+            externalTasks={externalTasks}
+            loading={tasksLoading}
+            activeTaskId={currentPage === 'agent' ? activeChatId : null}
+            activeGameId={activeExternalMirrorId}
+            onSelectChat={handleSelectTask}
+            onSelectExternalGame={handleSelectExternalGame}
+            onNewTask={handleNewTaskFromList}
+            onNotify={handleNotifyFromList}
+            onPointerEnter={handleTasksPointerEnter}
+            renameTask={agentTasks?.rename}
+            togglePinTask={agentTasks?.togglePin}
+            removeTask={agentTasks?.remove}
+            dismissExternalTask={agentTasks?.dismissExternalTask}
+            prefetchTask={agentTasks?.prefetch}
+            taskResultRead={agentTasks?.taskResultRead}
+          />
+        </SectionErrorBoundary>
       </div>
 
-      <div
-        className="om-app-sidebar-upgrade"
-        data-monetization-safe-zone="sidebar"
-        onPointerEnter={() => scheduleCloseFlyout(70)}
-      >
-        <SidebarUpgradeCard
-          trackingPage={trackingPage}
-          onCheckout={onPricingCheckout}
-          visible={visible}
-          isCreatePage={isNewTaskActive}
-        />
+      {!inDrawer && loginBonus && <div className="om-app-sidebar-bonus" onPointerEnter={() => scheduleCloseFlyout(70)}>{loginBonus}</div>}
+      <div className="om-app-sidebar-upgrade" data-monetization-safe-zone="sidebar" onPointerEnter={() => scheduleCloseFlyout(70)}>
+        <SidebarUpgradeCard trackingPage={trackingPage} onCheckout={onPricingCheckout} visible={visible} isCreatePage={isNewTaskActive} />
       </div>
       <div className="om-app-sidebar-foot" onPointerEnter={() => scheduleCloseFlyout(70)}>
-        <div className="om-app-sidebar-foot-account">
-          <ApplicationAccountMenu
-            variant="sidebar"
-            settings={settings}
-            openSettings={section => navigateAndClose(() => openSettings(section))}
-            trackingPage={trackingPage}
-          />
-        </div>
-        <div className="om-app-sidebar-links">
-          {workspaceOnly && (
-            <Tooltip label={t('MCP · Connect Agent')} side="top">
-              <IconButton
-                variant="ghost"
-                type="button"
-                className="motion-icon-button"
-                aria-label="MCP"
-                data-active={currentPage === 'mcp' || settings === 'mcp' || undefined}
-                aria-current={currentPage === 'mcp' || settings === 'mcp' ? 'page' : undefined}
-                onPointerEnter={() => prefetchStudioTarget('mcp')}
-                onFocus={() => prefetchStudioTarget('mcp')}
-                onClick={() => {
-                  reportCreativeClick(trackingPage, 'creative_nav', 'nav_mcp', { navTarget: 'mcp', inOverflow: false });
-                  navigateAndClose(() => onOpenPage('mcp'));
-                }}
-                icon={<RemixIcon name="plug-line" size={16} />}
-              />
-            </Tooltip>
-          )}
-          <FeedbackPopover tooltipSide="top" triggerVariant="icon" />
-          <CommunityLink />
-          <GitHubLink />
-        </div>
+        {showFooterAccount && (
+          <div className="om-app-sidebar-foot-account">
+            <ApplicationAccountMenu
+              variant="sidebar"
+              settings={settings}
+              openSettings={section => navigateAndClose(() => openSettings(section))}
+              trackingPage={trackingPage}
+            />
+          </div>
+        )}
+        <SidebarFooterLinks trackingPage={trackingPage} showHelp={showHelp} />
       </div>
       {flyoutPortal}
     </aside>
@@ -2071,7 +2046,7 @@ export function AppCollapsedTopBar({
     activeChatIntent,
   });
   const studioTitles: Record<string, string> = {
-    game: 'Game Studio', motion: 'Motion Studio', design: 'Design Studio', tv: 'TV Studio', ads: 'OpenAds',
+    game: 'Game Studio', motion: 'Motion Studio', design: 'Design Studio', tv: 'TV Studio', ads: 'Marketing Studio',
   };
   const effectiveTitle = pageTitle ?? (underTopNav
     ? t((activeStudioContext && studioTitles[activeStudioContext]) || 'Workspace')
@@ -2079,7 +2054,7 @@ export function AppCollapsedTopBar({
 
   const expandButton = (
     <Tooltip label={t('Open sidebar')} side="bottom">
-      <IconButton
+      <IconButton size="xs"
         variant="ghost"
         type="button"
         className="motion-icon-button"
@@ -2139,10 +2114,8 @@ export function AppCollapsedTopBar({
           <div className={isOverlay ? 'om-app-overlay-cluster' : 'om-app-collapsed-actions'}>
             {sidebarCollapsed && (
               <div className="om-app-header-links">
-                <FeedbackPopover />
-                <CommunityLink />
+                <TopBarRouterLink trackingPage={trackingPage} />
                 <PricingEntry trackingPage={trackingPage} layout="header" />
-                <GitHubLink />
               </div>
             )}
             {sidebarCollapsed && (

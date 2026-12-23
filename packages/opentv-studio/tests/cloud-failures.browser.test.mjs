@@ -128,6 +128,9 @@ test('preserve structured recovery actions and distinguish input from output pol
     ['INSUFFICIENT_BALANCE', 'node-error-cta-insufficient_balance'],
     ['SESSION_EXPIRED', 'node-error-cta-auth_expired'],
     ['INPUT_POLICY_REJECTED', 'node-edit-rejected-input'],
+    ['InputAudioSensitiveContentDetected', 'node-edit-rejected-input'],
+    ['OutputTextSensitiveContentDetected', null],
+    ['OutputImageSensitiveContentDetected.PrivacyInformation', null],
     ['OUTPUT_POLICY_REJECTED', null],
   ]) {
     await page.evaluate(code => {
@@ -144,6 +147,17 @@ test('preserve structured recovery actions and distinguish input from output pol
     }
   }
 });
+
+for (const errorCode of ['rate_limit_exceeded', 'too_many_requests']) {
+  test(errorCode + ' uses a safe retry message on the node and toast', async t => {
+    const page = await fixture(t);
+    await page.evaluate(errorCode => window.send({ errorCode, errorMessage: 'private provider text' }), errorCode);
+    const { messages, strip } = await feedback(page);
+    assert.match(strip, /Too many requests/);
+    assert.doesNotMatch(strip, /private provider text/);
+    assert.deepEqual(messages, [strip]);
+  });
+}
 
 test('all Adapt jobs localize terminal codes and hide missing or unrecognized reasons', async t => {
   const page = await fixture(t);

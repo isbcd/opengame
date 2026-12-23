@@ -7,13 +7,29 @@ import type {
   ProjectMetadata,
 } from '../../../../../packages/opentv-shared/types.ts';
 import { cloudSignal } from './cloud.ts';
+import { canNodeCarryProjectAspectRatio } from '../utils/nodeParamVisibility.ts';
 
 type ProjectKind = ProjectMetadata['kind'];
 
 export type CloudRequest = <T>(path: string, init?: RequestInit) => Promise<T>;
 export type CanvasRow = CloudCanvas & { id: string };
 export type ProjectRow = Pick<ProjectMetadata, 'id' | 'name' | 'createdAt'> &
-  Partial<Pick<ProjectMetadata, 'kind' | 'aspectRatio' | 'description' | 'tags' | 'totalCostUsd' | 'updatedAt' | 'activeCanvasId'>>;
+  Partial<
+    Pick<
+      ProjectMetadata,
+      | 'kind'
+      | 'aspectRatio'
+      | 'description'
+      | 'tags'
+      | 'totalCostUsd'
+      | 'updatedAt'
+      | 'activeCanvasId'
+      | 'visibility'
+      | 'isOwner'
+      | 'ownerName'
+      | 'ownerAvatarUrl'
+    >
+  >;
 
 const VALID_ASPECT_RATIOS = new Set<AspectRatio>(['9:16', '16:9', '1:1', '4:3', '3:4', '21:9']);
 const VALID_PROJECT_KINDS = new Set<ProjectKind>([
@@ -56,6 +72,7 @@ function inferAspectRatioFromDocs(docs: CanvasDocument[]): AspectRatio | undefin
       return docRatio as AspectRatio;
     }
     for (const node of doc.nodes) {
+      if (!canNodeCarryProjectAspectRatio(node.type ?? node.data?.nodeType)) continue;
       const ratio = node.data?.aspectRatio;
       if (typeof ratio === 'string' && VALID_ASPECT_RATIOS.has(ratio as AspectRatio)) {
         return ratio as AspectRatio;

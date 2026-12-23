@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { describe, it } from 'node:test';
 import type { Pool } from 'pg';
 import { media as createPilotMedia, normalizeCloudMediaModel } from '../../pilot/media.ts';
@@ -8,9 +9,10 @@ import { Hono } from 'hono';
 import type { CloudEnv } from '../../auth/session.ts';
 import type { Storage } from '../../storage/index.ts';
 import { amr as createAmr, digest, type Amr } from '../../auth/amr.ts';
-import { dispatch, inspectDue, type Services } from './orders.ts';
+import { dispatch, inspectDue, recoverStaleEditorHandoffs, type Services } from './orders.ts';
+import { guardApiRequests } from '../../../request-guard.ts';
 import { buildCloudVideoBody, orderKey, planSteps, type Plan } from './plan.ts';
-import { advance, publishJobSnapshots, type Transport } from './queue.ts';
+import { advance, type Transport } from './queue.ts';
 
 describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', () => {
   it('plans image, video, audio (speech & music), and text steps with opendesign: prefix stripped and DAG dependencies preserved', () => {
@@ -79,6 +81,10 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
               { model: 'nano-banana-2', kind: 'image', display_name: 'Nano Banana 2', capabilities: { resolutions: ['1K', '2K'] } },
               { model: 'happywan', kind: 'video', display_name: 'HappyWan', capabilities: { resolutions: ['480p', '720p'], durations: [5, 10] } },
               { model: 'byteplus-tts-2', kind: 'audio_speech', display_name: 'BytePlus TTS 2' },
+              { model: 'hy-3d-3.6', kind: '3d', display_name: 'Hunyuan 3D 3.6' },
+              { model: 'future-mesh-gen', kind: 'mesh', display_name: 'Future Mesh Gen' },
+              { model: 'future-3d-ops', display_name: 'Future 3D Ops', operations: ['text_to_model', 'image_to_model'] },
+              { model: 'text-embedding-v4', kind: 'embedding', display_name: 'Embedding Model' },
             ],
           }),
           { status: 200, headers: { 'content-type': 'application/json' } },
@@ -101,6 +107,7 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     assert.ok(catalog.some(m => m.id === 'opendesign:happywan' && m.modality === 'video'));
     assert.ok(catalog.some(m => m.id === 'opendesign:byteplus-tts-2' && m.modality === 'audio'));
     assert.ok(catalog.some(m => m.modality === 'text'));
+    assert.equal(catalog.some(m => /hy-3d|future-mesh|future-3d|embedding/i.test(m.id)), false, 'non-2D/3D/mesh/embedding AMR models must NOT leak into the image catalog');
 
     const vidCredits = await pm.estimate(actor, {
       model: 'opendesign:happywan',
@@ -489,7 +496,8 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     assert.equal(h3Credits, 4000n);
     assert.equal(calls.at(-1)?.body?.resolution, '768p');
 
-    // TTS forwards input_characters count (AMR pricing/estimate schema) and maps missing-text 422 with detail
+    // TTS forwards input_characters count (AMR pricing/estimate schema), defaults cleanly when empty
+    // (for blank audio nodes or upstream LLM -> TTS wiring), and preserves 422 MEDIA_REQUEST_INVALID mapping.
     const ttsCredits = await pm.estimate(actor, {
       model: 'opendesign:byteplus-tts-2',
       nodeType: 'audio',
@@ -497,13 +505,16 @@ describe('Cloud Multimodal Generation Pipeline (Image / Video / Audio / Text)', 
     });
     assert.equal(ttsCredits, 9n);
     assert.equal(calls.at(-1)?.body?.input_characters, 10);
+    const emptyTtsCredits = await pm.estimate(actor, { model: 'opendesign:byteplus-tts-2', nodeType: 'audio' });
+    assert.equal(emptyTtsCredits, 9n);
+    assert.equal(calls.at(-1)?.body?.input_characters, 100);
     await assert.rejects(
-      () => pm.estimate(actor, { model: 'opendesign:byteplus-tts-2', nodeType: 'audio' }),
+      () => pm.estimate(actor, { model: 'opendesign:minimax-h3', nodeType: 'video', resolution: '4K', durationSec: 5 }),
       (err: unknown) =>
         err instanceof Error
         && err.message === 'MEDIA_REQUEST_INVALID'
         && (err as { status?: number; detail?: string }).status === 422
-        && /input_characters is required/i.test((err as { detail?: string }).detail ?? ''),
+        && /unsupported resolution/i.test((err as { detail?: string }).detail ?? ''),
     );
 
     // Unsupported upstream model returns accurate 404 MEDIA_MODEL_NOT_FOUND instead of opaque 503 MEDIA_UNAVAILABLE
@@ -1136,12 +1147,53 @@ describe('OPEND-8361 generation recovery', () => {
       membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
     });
     return {
-      job, order, outputs, calls, bus, canvas,
+      job, order, outputs, calls, bus, canvas, db, plan, ticket,
       send: (reply: () => Response) => dispatch(db, api(reply), services, ticket),
       inspect: (reply: () => Response) => inspectDue(db, api(reply), services),
       advance: () => advance(db, bus, 'ws', 'run'),
     };
   }
+
+  it('submits a quoted cast as references only and never rebinds them as first frames', async () => {
+    const bytes = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    const hash = createHash('sha256').update(bytes).digest('hex');
+    for (const scenario of ['ok', 'rejected', 'changed', 'missing-uploader'] as const) {
+      const f = fixture('video');
+      Object.assign(f.order, { project_id: 'p', canvas_id: 'c' });
+      const step = f.plan.steps[0];
+      step.staticAssets = [{ assetId: 'cast-x', role: 'reference', expectedSha256: hash }];
+      step.mode = 'reference-to-video';
+      step.maxInputImages = 3;
+      step.body = JSON.stringify({ model: 'fixed', ratio: '9:16', prompt: 'Move' });
+      f.order.request_body_sha256 = digest(step.body);
+      const db = { ...f.db, query: async (sql: string, params: unknown[]) => {
+        if (sql.includes('SELECT graph FROM tv_canvases')) return { rows: [{ graph: { nodes: [] } }] };
+        return f.db.query(sql, params);
+      } } as unknown as Pool;
+      const submitted: unknown[] = [];
+      const api = {
+        membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+        uploadMedia: scenario === 'missing-uploader' ? undefined : async () => 'uploaded-id',
+        submit: async (_actor: unknown, _key: string, body: string) => {
+          submitted.push(JSON.parse(body));
+          if (scenario === 'rejected') return Response.json({ error: { message: 'reference not supported' } }, { status: 400 });
+          return Response.json({ task_id: 'vwt_test', status: 'running' });
+        },
+      } as unknown as Amr;
+      const media = { readAsset: async (_db: Pool, ws: string, project: string, asset: string) => {
+        assert.deepEqual([ws, project, asset], ['ws', 'p', 'cast-x']);
+        return { bytes: scenario === 'changed' ? Uint8Array.from([...bytes, 1]) : bytes, contentType: 'image/png' };
+      } };
+      await dispatch(db, api, { bus: f.bus, media } as Services, f.ticket);
+      if (scenario === 'changed' || scenario === 'missing-uploader') {
+        assert.equal(f.job.status, 'failed');
+        assert.deepEqual(submitted, []);
+      } else {
+        assert.deepEqual(submitted, [{ ...JSON.parse(step.body), images: [{ asset_id: 'uploaded-id', role: 'reference' }] }]);
+        if (scenario === 'rejected') assert.equal(f.job.status, 'failed');
+      }
+    }
+  });
 
   it('joins text parts without serializing metadata, and fails on a missing or blank first choice', async () => {
     const parts = [{ type: 'text', text: 'One ' }, { type: 'reasoning', text: 'hidden' }, { type: 'text', text: 'two' }];
@@ -1455,7 +1507,7 @@ describe('OPEND-8361 generation recovery', () => {
       }),
     } as unknown as Amr;
 
-    for (let attempt = 1; attempt <= 3; attempt++) {
+    for (let attempt = 1; attempt <= 5; attempt++) {
       await inspectDue(db, busyApi, services, true);
       assert.equal(job.status, 'queued', `attempt ${attempt} should requeue on server_busy`);
       assert.equal(orders.length, attempt + 1);
@@ -1463,12 +1515,12 @@ describe('OPEND-8361 generation recovery', () => {
       assert.equal(orders[attempt].status, 'queued');
       assert.notEqual(orders[attempt].idempotency_key, orders[attempt - 1].idempotency_key);
       assert.equal(enqueued.length, attempt);
-      assert.ok(enqueued[attempt - 1].delay >= 3000);
+      assert.ok(enqueued[attempt - 1].delay >= 4000);
       orders[attempt].status = 'running';
       orders[attempt].task_id = `amr-busy-${attempt + 1}`;
       job.status = 'running';
     }
-    assert.equal(released, 3);
+    assert.equal(released, 5);
 
     await inspectDue(db, busyApi, services, true);
     assert.equal(job.status, 'failed');
@@ -1519,28 +1571,758 @@ describe('OPEND-8361 generation recovery', () => {
       false,
     );
     assert.equal(magiAlwaysAudio.generate_audio, undefined, 'magi-2 must omit generate_audio: false');
-  });
-});
 
-it('publishes committed media outcomes with the original run time on retry, failure and success', async () => {
-  for (const status of ['queued', 'failed', 'succeeded']) {
-    const job = {
-      id: 'stitch', runId: 'run', runCreatedAt: new Date(0), projectId: 'p', canvasId: 'c', nodeId: 'n',
-      status, errorCode: status === 'failed' ? 'MEDIA_STITCH_FAILED' : null,
-      errorMessage: status === 'succeeded' ? null : 'private media diagnostic #123',
+    const kling40I2v = buildCloudVideoBody(
+      'kling-4.0',
+      'slow dolly',
+      { aspectRatio: '16:9', durationSec: 4, resolution: '720p' },
+      true,
+    );
+    assert.equal(kling40I2v.ratio, undefined, 'any dynamic video model with first_frame omits explicit ratio without hardcoded allowlist');
+
+    const futureModelI2v = buildCloudVideoBody(
+      'future-brand-new-video-model-v9',
+      'slow dolly',
+      { aspectRatio: '9:16', durationSec: 5 },
+      true,
+    );
+    assert.equal(futureModelI2v.ratio, undefined, 'unseen future video models omit ratio when frame-anchored');
+    const futureModelT2v = buildCloudVideoBody(
+      'future-brand-new-video-model-v9',
+      'slow dolly',
+      { aspectRatio: '9:16', durationSec: 5 },
+      false,
+    );
+    assert.equal(futureModelT2v.ratio, '9:16', 'T2V preserves explicit aspectRatio when no frame is attached');
+  });
+
+  it('Layer 2 self-healing: retries pre-billing HTTP 400 unpublished output profile once with closest published image profile', async () => {
+    const f = fixture('image');
+    const stepBody = JSON.stringify({
+      model: 'seedream-5.0',
+      prompt: 'rain alley',
+      output: { aspect_ratio: '9:16', resolution: '1K' },
+    });
+    f.order.request_body_sha256 = digest(stepBody);
+    f.bus.load = async () => ({
+      sessionHash: 'hash',
+      steps: [{ nodeId: 'node', body: stepBody, parents: [], modality: 'image' }],
+    });
+    const submitted: Array<{ key: string | null; body: Record<string, unknown> }> = [];
+    const customApi = {
+      ...createAmr({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, async (_input, init) => {
+        const parsed = JSON.parse(String(init?.body ?? '{}'));
+        const headers = new Headers(init?.headers);
+        submitted.push({ key: headers.get('idempotency-key'), body: parsed });
+        if (submitted.length === 1) {
+          return new Response(
+            JSON.stringify({
+              error: {
+                code: 'invalid_request',
+                message:
+                  'unpublished output profile ({ aspect_ratio: "9:16", resolution: "1K" }) for model; supported { aspect_ratio, resolution } profiles: { aspect_ratio: "1:1", resolution: "2K" }, { aspect_ratio: "9:16", resolution: "2K" }',
+              },
+            }),
+            { status: 400, headers: { 'content-type': 'application/json' } },
+          );
+        }
+        return Response.json({
+          assets: [{ b64_json: Buffer.from('fake-png-bytes').toString('base64'), content_type: 'image/png' }],
+        });
+      }),
+      membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
     };
-    const db = { async query(sql: string, params: unknown[]) {
-      assert.match(sql, /r.created_at AS "runCreatedAt"/);
-      assert.deepEqual(params, ['workspace', ['stitch']]);
-      return { rows: [job] };
-    } } as unknown as Pool;
-    const events: string[] = [];
-    const bus = { async publish(_channel: string, message: string) {
-      events.push(message);
-      return 1;
-    } } as unknown as Transport['client'];
-    await publishJobSnapshots(db, bus, 'workspace', ['stitch']);
-    assert.equal(events.length, 1);
-    assert.deepEqual(JSON.parse(events[0]).payload.job, { ...job, errorMessage: null, runCreatedAt: new Date(0).toISOString() });
-  }
+
+    const savedBlobs: number[] = [];
+    const db = {
+      query: async (sql: string, args?: unknown[]) => {
+        if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) return { rows: [{ ...f.order }], rowCount: 1 };
+        if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
+        if (sql.includes('SELECT status FROM tv_jobs') || sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...f.job }], rowCount: 1 };
+        if (sql.includes("UPDATE tv_jobs SET status='submitting'")) f.job.status = 'submitting';
+        if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) f.order.status = 'submitting';
+        if (sql.includes('UPDATE tv_jobs SET status=$3, error_code')) {
+          Object.assign(f.job, { status: args?.[2], errorCode: args?.[3], errorMessage: args?.[4] });
+        }
+        if (sql.includes('SELECT r.project_id, r.canvas_id, j.node_id')) {
+          return { rows: [{ project_id: 'p', canvas_id: 'c', node_id: 'node' }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({
+        query: (sql: string, args?: unknown[]) => db.query(sql, args),
+        release() {},
+      }),
+    } as unknown as Pool;
+
+    await dispatch(
+      db,
+      customApi,
+      {
+        bus: f.bus,
+        media: {
+          cancel: async () => {},
+          save: async () => ({ sha: 'a'.repeat(64), size: 14 }),
+          saveBytes: async (_actor, bytes) => {
+            savedBlobs.push(bytes.byteLength);
+            return { sha: 'b'.repeat(64), size: bytes.byteLength };
+          },
+        },
+      },
+      { workspaceId: 'ws', jobId: 'job' },
+    );
+    assert.equal(submitted.length, 2, 'must retry once pre-billing with adapted profile');
+    assert.deepEqual(submitted[0].body.output, { aspect_ratio: '9:16', resolution: '1K' });
+    assert.deepEqual(submitted[1].body.output, { aspect_ratio: '9:16', resolution: '2K' });
+    assert.notEqual(submitted[1].key, submitted[0].key, 'must rotate idempotency key on adapted resubmit');
+    assert.equal(savedBlobs.length, 1);
+    assert.equal(f.job.status, 'succeeded');
+  });
+
+  it('recovers task_id from HTTP 409 request_state_unknown, tracks submitted body SHA for receipts, and exits 404 video_submission_not_found cleanly', async () => {
+    // 1. HTTP 409 request_state_unknown containing task_id immediately binds task_id & transitions to running
+    const boundTaskIds: string[] = [];
+    const f409 = fixture('video');
+    const db409 = {
+      query: async (sql: string, args: unknown[] = []) => {
+        if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) return { rows: [{ ...f409.order }], rowCount: 1 };
+        if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
+        if (sql.includes("UPDATE tv_jobs SET status='submitting'")) { f409.job.status = 'submitting'; return { rows: [{ job_id: 'job' }], rowCount: 1 }; }
+        if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) { f409.order.status = 'submitting'; return { rows: [], rowCount: 1 }; }
+        if (sql.includes('UPDATE tv_video_orders o SET task_id=$2')) {
+          boundTaskIds.push(String(args[1]));
+          f409.order.task_id = String(args[1]);
+          f409.job.status = 'running';
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...f409.job }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({ query: (sql: string, args?: unknown[]) => db409.query(sql, args), release: () => {} }),
+    } as unknown as Pool;
+    const api409 = {
+      ...createAmr({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, async () =>
+        Response.json({ error: { code: 'request_state_unknown', message: 'ambiguous submit', task_id: 'vwt_recovered_409' } }, { status: 409 }),
+      ),
+      membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+    };
+    await dispatch(db409, api409, { bus: f409.bus, media: {} } as Services, { workspaceId: 'ws', jobId: 'job' });
+    assert.deepEqual(boundTaskIds, ['vwt_recovered_409']);
+    assert.equal(f409.job.status, 'running');
+
+    // 2. Receipt lookup uses exact submitted body SHA stored in Redis after runtime media injection
+    const redisStore = new Map<string, string>();
+    const receiptUrls: string[] = [];
+    const fReceipt = fixture('video');
+    const stepBody = JSON.stringify({ model: 'happywan', prompt: 'dolly in', duration: 5 });
+    fReceipt.order.request_body_sha256 = digest(stepBody);
+    const runtimeBus = {
+      ...fReceipt.bus,
+      load: async () => ({
+        sessionHash: 'hash',
+        steps: [{
+          nodeId: 'node',
+          body: stepBody,
+          parents: [],
+          modality: 'video' as const,
+          mediaInputs: [{ sourceNodeId: 'img-1', role: 'first_frame' as const }],
+        }],
+      }),
+      client: {
+        publish: async () => 1,
+        set: async (k: string, v: string) => { redisStore.set(k, v); return 'OK'; },
+        get: async (k: string) => redisStore.get(k) ?? null,
+      },
+    } as unknown as Transport;
+    let callIdx = 0;
+    let submittedBodyText = '';
+    const apiReceipt = {
+      ...createAmr({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, async (input, init) => {
+        const url = String(input);
+        if (url.includes('/v1/media/uploads') && !url.includes('/commit')) {
+          return Response.json({ asset_id: 'amr_up_1', upload_url: 'https://upload.test/put' });
+        }
+        if (url.includes('upload.test/put') || url.includes('/commit')) {
+          return Response.json({ ok: true });
+        }
+        if (init?.method === 'POST') {
+          submittedBodyText = String(init.body ?? '');
+          return Response.json({ error: { code: 'request_state_unknown', message: 'pending' } }, { status: 409 });
+        }
+        receiptUrls.push(url);
+        callIdx += 1;
+        return Response.json({ error: { code: 'video_submission_not_found', message: 'video_submission_not_found' } }, { status: 404 });
+      }),
+      membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+    };
+    const dbReceipt = {
+      query: async (sql: string, args: unknown[] = []) => {
+        if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j') || sql.includes('WITH due AS')) {
+          return { rows: [{ ...fReceipt.order, prior_error_code: fReceipt.job.errorCode }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
+        if (sql.includes('SELECT graph FROM tv_canvases')) {
+          return { rows: [{ graph: { nodes: [{ id: 'img-1', data: { outputAssets: [{ id: 'a-img-1', kind: 'image' }] } }] } }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT project_id, canvas_id FROM tv_dag_runs')) {
+          return { rows: [{ project_id: 'p1', canvas_id: 'c1' }], rowCount: 1 };
+        }
+        if (sql.includes("UPDATE tv_jobs SET status='submitting'")) { fReceipt.job.status = 'submitting'; return { rows: [{ job_id: 'job' }], rowCount: 1 }; }
+        if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) { fReceipt.order.status = 'submitting'; return { rows: [], rowCount: 1 }; }
+        if (sql.includes('UPDATE tv_jobs SET error_code=$3')) {
+          Object.assign(fReceipt.job, { errorCode: args[2], errorMessage: args[3] });
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_jobs SET status=$3, error_code=$4')) {
+          Object.assign(fReceipt.job, { status: args[2], errorCode: args[3], errorMessage: args[4] });
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('SELECT status FROM tv_jobs') || sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...fReceipt.job }], rowCount: 1 };
+        if (sql.includes('UPDATE tv_video_orders SET status=$2, task_id=$3')) return { rows: [{ status: args[1] }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({ query: (sql: string, args?: unknown[]) => dbReceipt.query(sql, args), release: () => {} }),
+    } as unknown as Pool;
+    const servicesReceipt = {
+      bus: runtimeBus,
+      media: {
+        cancel: async () => {},
+        save: async () => ({ sha: 'a'.repeat(64), size: 3 }),
+        readAsset: async () => ({ bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), contentType: 'image/png' }),
+      },
+    } as Services;
+
+    await dispatch(dbReceipt, apiReceipt, servicesReceipt, { workspaceId: 'ws', jobId: 'job' });
+    assert.equal(fReceipt.job.status, 'submitting');
+    assert.equal(fReceipt.job.errorCode, 'request_state_unknown');
+    assert.notEqual(digest(submittedBodyText), fReceipt.order.request_body_sha256, 'runtime body includes uploaded image');
+
+    // First poll at 50s after request_state_unknown -> queries EXACT runtime body SHA, fails cleanly (no 15-min hang!)
+    fReceipt.order.uncertain_ms = 50_000;
+    await inspectDue(dbReceipt, apiReceipt, servicesReceipt);
+    assert.equal(callIdx, 1);
+    assert.ok(
+      receiptUrls[0].includes(`fingerprint=${digest(submittedBodyText)}`),
+      `receipt must query submitted body SHA ${digest(submittedBodyText)}, got ${receiptUrls[0]}`,
+    );
+    assert.equal(fReceipt.job.status, 'failed');
+    assert.equal(fReceipt.job.errorCode, 'video_submission_not_found');
+
+    // 3. Layer 2 video pre-billing HTTP 400 self-healing adapts mixed roles and succeeds with rotated key
+    const fVidAdapt = fixture('video');
+    const mixedStepBody = JSON.stringify({
+      model: 'magi-2',
+      prompt: 'pan',
+      ratio: '9:16',
+      images: [
+        { asset_id: 'amr_1', role: 'first_frame' },
+        { asset_id: 'amr_2', role: 'reference' },
+      ],
+    });
+    fVidAdapt.order.request_body_sha256 = digest(mixedStepBody);
+    fVidAdapt.bus.load = async () => ({
+      sessionHash: 'hash',
+      steps: [{ nodeId: 'node', body: mixedStepBody, parents: [], modality: 'video' }],
+    });
+    const vidSubmits: Array<{ key: string | null; body: Record<string, unknown> }> = [];
+    const apiVidAdapt = {
+      ...createAmr({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, async (_input, init) => {
+        const headers = new Headers(init?.headers);
+        vidSubmits.push({ key: headers.get('idempotency-key'), body: JSON.parse(String(init?.body ?? '{}')) });
+        if (vidSubmits.length === 1) {
+          return Response.json(
+            { error: { code: 'invalid_request', message: 'first_frame and last_frame cannot be combined with reference images, videos, or audios' } },
+            { status: 400 },
+          );
+        }
+        return Response.json({ task_id: 'vwt_adapted_1', status: 'queued' });
+      }),
+      membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+    };
+    const dbVidAdapt = {
+      query: async (sql: string, args: unknown[] = []) => {
+        if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) return { rows: [{ ...fVidAdapt.order }], rowCount: 1 };
+        if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
+        if (sql.includes("UPDATE tv_jobs SET status='submitting'")) { fVidAdapt.job.status = 'submitting'; return { rows: [{ job_id: 'job' }], rowCount: 1 }; }
+        if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) { fVidAdapt.order.status = 'submitting'; return { rows: [], rowCount: 1 }; }
+        if (sql.includes('UPDATE tv_video_orders o SET task_id=$2')) { fVidAdapt.order.task_id = String(args[1]); fVidAdapt.job.status = 'running'; return { rows: [], rowCount: 1 }; }
+        if (sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...fVidAdapt.job }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({ query: (sql: string, args?: unknown[]) => dbVidAdapt.query(sql, args), release: () => {} }),
+    } as unknown as Pool;
+    await dispatch(dbVidAdapt, apiVidAdapt, { bus: fVidAdapt.bus, media: {} } as Services, { workspaceId: 'ws', jobId: 'job' });
+    assert.equal(vidSubmits.length, 2, 'video Layer 2 should retry once pre-billing on mixed role 400');
+    assert.notEqual(vidSubmits[1].key, vidSubmits[0].key);
+    assert.deepEqual(vidSubmits[1].body.images, [
+      { asset_id: 'amr_1', role: 'reference' },
+      { asset_id: 'amr_2', role: 'reference' },
+    ]);
+    assert.equal(fVidAdapt.job.status, 'running');
+
+    // 4. Upstream text LLM node outputText is dynamically hydrated into downstream image/audio nodes at dispatch time
+    const llmGraph = {
+      nodes: [
+        { id: 'txt-llm', type: 'text' as const, position: { x: 0, y: 0 }, data: { model: 'gemini-3.8-flash', prompt: 'META INSTRUCTION: write a 10-word visual prompt' } },
+        { id: 'img-down', type: 'image' as const, position: { x: 240, y: 0 }, data: { model: 'nano-banana-3', prompt: 'cinematic lighting' } },
+        { id: 'aud-down', type: 'audio' as const, position: { x: 240, y: 200 }, data: { model: 'byteplus-tts-2', mode: 'text-to-speech', prompt: '' } },
+      ],
+      edges: [
+        { id: 'e-ti', source: 'txt-llm', target: 'img-down' },
+        { id: 'e-ta', source: 'txt-llm', target: 'aud-down' },
+      ],
+    };
+    const llmSteps = planSteps(llmGraph as never);
+    const imgDownStep = llmSteps.find(s => s.nodeId === 'img-down')!;
+    const audDownStep = llmSteps.find(s => s.nodeId === 'aud-down')!;
+    assert.ok(imgDownStep.promptSources, 'downstream image step must capture executable text parent promptSources');
+    assert.ok(audDownStep.promptSources, 'downstream audio step must capture executable text parent promptSources');
+
+    const liveCanvasAfterLlm = {
+      nodes: [
+        { id: 'txt-llm', type: 'text', data: { model: 'gemini-3.8-flash', prompt: 'META INSTRUCTION', outputText: 'Golden lighthouse beam sweeping over misty cliffs.' } },
+        { id: 'img-down', type: 'image', data: { model: 'nano-banana-3', prompt: 'cinematic lighting' } },
+        { id: 'aud-down', type: 'audio', data: { model: 'byteplus-tts-2', mode: 'text-to-speech', prompt: '' } },
+      ],
+      edges: llmGraph.edges,
+    };
+    const hydratedBodies: Array<Record<string, unknown>> = [];
+    for (const targetStep of [imgDownStep, audDownStep]) {
+      const fDyn = fixture(targetStep.modality as 'image' | 'audio');
+      fDyn.order.node_id = targetStep.nodeId;
+      fDyn.order.request_body_sha256 = digest(targetStep.body);
+      fDyn.bus.load = async () => ({ sessionHash: 'hash', steps: llmSteps });
+      const apiDyn = {
+        ...createAmr({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, async (_input, init) => {
+          hydratedBodies.push(JSON.parse(String(init?.body ?? '{}')));
+          return Response.json({ task_id: `t-${targetStep.nodeId}`, status: 'queued' });
+        }),
+        membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+      };
+      const dbDyn = {
+        query: async (sql: string) => {
+          if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) return { rows: [{ ...fDyn.order }], rowCount: 1 };
+          if (sql.includes('SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
+          if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
+          if (sql.includes('SELECT project_id, canvas_id FROM tv_dag_runs')) return { rows: [{ project_id: 'p1', canvas_id: 'c1' }], rowCount: 1 };
+          if (sql.includes('SELECT graph FROM tv_canvases')) return { rows: [{ graph: liveCanvasAfterLlm }], rowCount: 1 };
+          if (sql.includes("UPDATE tv_jobs SET status='submitting'")) { fDyn.job.status = 'submitting'; return { rows: [{ job_id: 'job' }], rowCount: 1 }; }
+          if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) { fDyn.order.status = 'submitting'; return { rows: [], rowCount: 1 }; }
+          if (sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...fDyn.job }], rowCount: 1 };
+          return { rows: [], rowCount: 1 };
+        },
+        connect: async () => ({ query: (sql: string) => dbDyn.query(sql), release: () => {} }),
+      } as unknown as Pool;
+      await dispatch(dbDyn, apiDyn, { bus: fDyn.bus, media: {} } as Services, { workspaceId: 'ws', jobId: 'job' });
+    }
+    assert.equal(hydratedBodies[0].prompt, 'Golden lighthouse beam sweeping over misty cliffs.\ncinematic lighting');
+    assert.deepEqual(hydratedBodies[1].parameters, { text: 'Golden lighthouse beam sweeping over misty cliffs.' });
+  });
+
+  it('recovers stale unclaimed media:% editor handoffs and permits empty-body POST /generation/jobs/:id/cancel', async () => {
+    let executedSql = '';
+    const mockDb = {
+      async query(sql: string) {
+        executedSql = sql;
+        return { rowCount: 2, rows: [] };
+      },
+    } as unknown as Pool;
+    const recovered = await recoverStaleEditorHandoffs(mockDb);
+    assert.equal(recovered, 2);
+    assert.match(executedSql, /j\.status\s*=\s*'queued'/i);
+    assert.match(executedSql, /o\.task_id\s+LIKE\s+'media:%'/i);
+    assert.match(executedSql, /SET\s+status\s*=\s*'queued',\s*task_id\s*=\s*NULL/i);
+
+    const app = new Hono();
+    app.use('/api/opentv/*', guardApiRequests(true, ['https://app.test']));
+    app.post('/api/opentv/generation/jobs/:id/cancel', c => c.json({ ok: true, id: c.req.param('id') }));
+    const res = await app.request('https://app.test/api/opentv/generation/jobs/job-123/cancel', {
+      method: 'POST',
+      headers: { Origin: 'https://app.test' },
+    });
+    assert.equal(res.status, 200, 'empty-body POST /generation/jobs/:id/cancel must not fail with 415');
+    assert.deepEqual(await res.json(), { ok: true, id: 'job-123' });
+  });
+
+  it('supports image/video -> text multimodal dispatch, editor chaining/stills, empty outputText fallback, director prompt & image maxInputImages', async () => {
+    const comboGraph = {
+      nodes: [
+        {
+          id: 'img-static',
+          type: 'image' as const,
+          position: { x: 0, y: 0 },
+          data: {
+            label: 'Static Uploaded',
+            inputAssets: [{ id: 'a1', kind: 'image', relativePath: 'assets/hero.png' }],
+          },
+        },
+        {
+          id: 'scr-empty-out',
+          type: 'script' as const,
+          position: { x: 0, y: 100 },
+          data: { prompt: 'Rainy neon harbor', outputText: '' },
+        },
+        {
+          id: 'dir-1',
+          type: 'director' as const,
+          position: { x: 100, y: 100 },
+          data: { prompt: 'Wide anamorphic framing' },
+        },
+        {
+          id: 'note-1',
+          type: 'note' as const,
+          position: { x: 0, y: 200 },
+          data: { label: 'Sticky Note' },
+        },
+        {
+          id: 'txt-vision',
+          type: 'text' as const,
+          position: { x: 240, y: 0 },
+          data: { model: 'gemini-3.8-flash', prompt: 'Describe the colors in this image.' },
+        },
+        {
+          id: 'img-i2i',
+          type: 'image' as const,
+          position: { x: 240, y: 100 },
+          data: { model: 'opendesign:custom-cap2-img', mode: 'image-to-image', prompt: 'Refine scene' },
+        },
+        {
+          id: 'ed-stills',
+          type: 'editor' as const,
+          position: { x: 480, y: 0 },
+          data: { label: 'Stills Editor' },
+        },
+        {
+          id: 'ed-chain',
+          type: 'editor' as const,
+          position: { x: 720, y: 0 },
+          data: { label: 'Chained Editor' },
+        },
+        {
+          id: 'vid-from-ed',
+          type: 'video' as const,
+          position: { x: 720, y: 120 },
+          data: { model: 'opendesign:happywan', mode: 'video-to-video', prompt: 'Extend' },
+        },
+      ],
+      edges: [
+        { id: 'e1', source: 'img-static', target: 'txt-vision', targetHandle: 'ref_image' },
+        { id: 'e2', source: 'scr-empty-out', target: 'img-i2i', targetHandle: 'prompt' },
+        { id: 'e3', source: 'dir-1', target: 'img-i2i', targetHandle: 'prompt' },
+        { id: 'e4', source: 'img-static', target: 'img-i2i', targetHandle: 'ref_image' },
+        { id: 'e5', source: 'img-static', target: 'ed-stills', targetHandle: 'ref_image' },
+        { id: 'e6', source: 'ed-stills', target: 'ed-chain', targetHandle: 'video' },
+        { id: 'e7', source: 'ed-stills', target: 'vid-from-ed', targetHandle: 'video' },
+      ],
+    };
+    const capCatalog = [
+      {
+        id: 'opendesign:custom-cap2-img',
+        name: 'Cap2',
+        displayName: 'Cap2',
+        providerId: 'opendesign-account' as const,
+        providerKind: 'opendesign-account' as const,
+        modality: 'image' as const,
+        categories: ['IMAGE'],
+        description: '',
+        supportedModes: ['text-to-image', 'image-to-image'],
+        capabilities: { edits: true, maxInputImages: 2 },
+        source: 'live' as const,
+      },
+    ];
+    const steps = planSteps(comboGraph as never, undefined, capCatalog);
+    const stepIds = steps.map(s => s.nodeId);
+    assert.ok(!stepIds.includes('img-static'), 'static uploaded image node without model must be skipped in whole-canvas plan');
+    assert.ok(!stepIds.includes('note-1'), 'note node must be skipped in whole-canvas plan');
+    assert.ok(stepIds.includes('txt-vision'));
+    assert.ok(stepIds.includes('ed-stills'), 'image -> editor must be renderable');
+    assert.ok(stepIds.includes('ed-chain'), 'editor -> editor must be renderable');
+    assert.ok(stepIds.includes('vid-from-ed'));
+
+    const visionStep = steps.find(s => s.nodeId === 'txt-vision')!;
+    assert.deepEqual(visionStep.mediaInputs, [{ sourceNodeId: 'img-static', role: 'reference', targetHandle: 'ref_image' }]);
+
+    const i2iStep = steps.find(s => s.nodeId === 'img-i2i')!;
+    assert.equal(i2iStep.maxInputImages, 2);
+    assert.equal(
+      JSON.parse(i2iStep.body).prompt,
+      'Rainy neon harbor\nWide anamorphic framing\nRefine scene',
+      'empty outputText must not erase prompt and director prompt must forward',
+    );
+
+    const edChainStep = steps.find(s => s.nodeId === 'ed-chain')!;
+    assert.deepEqual(edChainStep.editorInputs?.videoNodeIds, ['ed-stills']);
+    const vidFromEdStep = steps.find(s => s.nodeId === 'vid-from-ed')!;
+    assert.deepEqual(vidFromEdStep.mediaInputs, [{ sourceNodeId: 'ed-stills', role: 'video_ref', targetHandle: 'video' }]);
+
+    // Dispatch txt-vision: verify inline base64 data URL image_url attachment AND Layer 2 fallback on text-only 400
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+    const chatBodies: Array<Record<string, unknown>> = [];
+    const fVis = fixture('text');
+    fVis.order.node_id = 'txt-vision';
+    fVis.order.request_body_sha256 = digest(visionStep.body);
+    fVis.bus.load = async () => ({ sessionHash: 'hash', steps });
+    const apiVis = {
+      ...createAmr({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, async (_input, init) => {
+        chatBodies.push(JSON.parse(String(init?.body ?? '{}')));
+        if (chatBodies.length === 1) {
+          return Response.json({ error: { message: 'model does not support image_url content' } }, { status: 400 });
+        }
+        return Response.json({ choices: [{ message: { content: 'Fallback text description' } }] });
+      }),
+      membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+    };
+    const dbVis = {
+      query: async (sql: string) => {
+        if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) return { rows: [{ ...fVis.order }], rowCount: 1 };
+        if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
+        if (sql.includes('SELECT project_id, canvas_id FROM tv_dag_runs')) return { rows: [{ project_id: 'p1', canvas_id: 'c1' }], rowCount: 1 };
+        if (sql.includes('SELECT graph FROM tv_canvases')) return { rows: [{ graph: comboGraph }], rowCount: 1 };
+        if (sql.includes('SELECT status FROM tv_jobs')) return { rows: [{ status: 'submitting' }], rowCount: 1 };
+        if (sql.includes('SELECT r.project_id, r.canvas_id, j.node_id')) return { rows: [{ project_id: 'p1', canvas_id: 'c1', node_id: 'txt-vision' }], rowCount: 1 };
+        if (sql.includes("UPDATE tv_jobs SET status='submitting'")) { fVis.job.status = 'submitting'; return { rows: [{ job_id: 'job' }], rowCount: 1 }; }
+        if (sql.includes("UPDATE tv_jobs SET status=$3")) { fVis.job.status = 'succeeded'; return { rows: [], rowCount: 1 }; }
+        if (sql.includes('UPDATE tv_video_orders SET status=$2')) return { rows: [{ status: 'succeeded' }], rowCount: 1 };
+        if (sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...fVis.job }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({ query: (sql: string) => dbVis.query(sql), release: () => {} }),
+    } as unknown as Pool;
+    const readAssetCalls: string[] = [];
+    const servicesVis = {
+      bus: fVis.bus,
+      media: {
+        cancel: async () => {},
+        save: async () => ({ sha: 'a'.repeat(64), size: 1 }),
+        readAsset: async (_db: Pool, _ws: string, _proj: string, assetId: string) => {
+          readAssetCalls.push(assetId);
+          return { bytes: pngBytes, contentType: 'image/png' };
+        },
+      },
+    } as Services;
+    await dispatch(dbVis, apiVis, servicesVis, { workspaceId: 'ws', jobId: 'job' });
+    assert.deepEqual(readAssetCalls, ['assets/hero.png'], 'must preserve relativePath directory prefix and fall back to inputAssets');
+    assert.equal(chatBodies.length, 2, 'should first send multimodal image_url then fall back to text-only on vision 400');
+    const firstContent = (chatBodies[0].messages as Array<{ content: unknown }>)[0].content as Array<{ type: string; image_url?: { url: string } }>;
+    assert.equal(firstContent[0].type, 'text');
+    assert.equal(firstContent[1].type, 'image_url');
+    assert.match(firstContent[1].image_url!.url, /^data:image\/png;base64,/);
+    assert.equal((chatBodies[1].messages as Array<{ content: unknown }>)[0].content, 'Describe the colors in this image.');
+    assert.equal(fVis.job.status, 'succeeded');
+  });
+
+  it('caps persistent pre-billing HTTP 429 retries and fails permanent 429 quota errors immediately with surfaced AMR errorCode', async () => {
+    const step = {
+      nodeId: 'vid-429',
+      parents: [] as string[],
+      modality: 'video' as const,
+      body: JSON.stringify({ model: 'happywan', prompt: 'test', duration: 5 }),
+    };
+    const makeEnv = (keySuffix: string, responseFactory: () => Response) => {
+      const job = { status: 'queued', errorCode: null as string | null, errorMessage: null as string | null };
+      const order = {
+        workspaceId: 'ws-429',
+        job_id: `job-${keySuffix}`,
+        run_id: `run-${keySuffix}`,
+        node_id: 'vid-429',
+        order_seq: '1',
+        idempotency_key: `key-${keySuffix}`,
+        request_body_sha256: digest(step.body),
+        task_id: null as string | null,
+        status: 'queued',
+        modality: 'video' as const,
+        memberId: 'member-1',
+        role: 'editor',
+        wait: 0,
+      };
+      const redisCounts = new Map<string, number>();
+      const bus = {
+        client: {
+          incr: async (k: string) => {
+            const next = (redisCounts.get(k) ?? 0) + 1;
+            redisCounts.set(k, next);
+            return next;
+          },
+          expire: async () => 1,
+          del: async (k: string) => {
+            redisCounts.delete(k);
+            return 1;
+          },
+          publish: async () => 1,
+        },
+        load: async () => ({ sessionHash: 'sess-hash', steps: [step] }),
+        reserve: async () => true,
+        release: async () => 1,
+        enqueue: async () => {},
+      } as unknown as Services['bus'];
+      const db = {
+        query: async (sql: string, params: unknown[] = []) => {
+          if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) {
+            return job.status === 'queued' && order.status === 'queued' ? { rows: [{ ...order }], rowCount: 1 } : { rows: [], rowCount: 0 };
+          }
+          if (sql.includes('SELECT auth_user_id,app_user_id')) {
+            return { rows: [{ auth_user_id: 'auth-1', app_user_id: 'app-1' }], rowCount: 1 };
+          }
+          if (sql.includes("UPDATE tv_jobs SET status='submitting'")) {
+            job.status = 'submitting';
+            return { rows: [{ job_id: order.job_id }], rowCount: 1 };
+          }
+          if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) {
+            order.status = 'submitting';
+            return { rows: [], rowCount: 1 };
+          }
+          if (sql.includes("SET status=CASE WHEN status='cancelling'")) {
+            job.status = 'queued';
+            return { rows: [{ status: 'queued' }], rowCount: 1 };
+          }
+          if (sql.includes('UPDATE tv_video_orders SET status=$2,inspect_at=')) {
+            order.status = String(params[1]);
+            return { rows: [], rowCount: 1 };
+          }
+          if (sql.includes('SELECT status FROM tv_jobs WHERE workspace_id=$1 AND job_id=$2 FOR UPDATE')) {
+            return { rows: [{ status: job.status }], rowCount: 1 };
+          }
+          if (sql.includes('UPDATE tv_video_orders SET status=$2, task_id=$3')) {
+            order.status = String(params[1]);
+            return { rows: [{ status: order.status }], rowCount: 1 };
+          }
+          if (sql.includes('UPDATE tv_jobs SET status=$3, error_code=$4, error_message=$5')) {
+            job.status = String(params[2]);
+            job.errorCode = params[3] as string | null;
+            job.errorMessage = params[4] as string | null;
+            return { rows: [], rowCount: 1 };
+          }
+          return { rows: [], rowCount: 0 };
+        },
+        connect: async () => ({ query: (sql: string, params?: unknown[]) => db.query(sql, params), release: () => {} }),
+      } as unknown as Pool;
+      const api = createAmr({ AMR_API_INTERNAL_URL: 'https://amr.internal.test', AMR_INTERNAL_TOKEN: 'tok' }, async (input) => {
+        if (String(input).includes('/internal/identity/')) {
+          return Response.json({
+            active: true, status: 'active', authUserId: 'auth-1', appUserId: 'app-1',
+            workspace: { workspaceId: 'ws-429', workspaceMemberId: 'member-1', role: 'editor', lifecycleState: 'active', effectiveWriteAccess: 'writable' },
+          });
+        }
+        return responseFactory();
+      });
+      return { db, api, services: { bus, media: { cancel: async () => {}, save: async () => ({ sha: 'a'.repeat(64), size: 1 }) } } as Services, job, order };
+    };
+
+    // 1. Persistent retryable 429 retries 5 times then terminates cleanly on attempt 6 with surfaced error code
+    const persistent = makeEnv('persist', () => new Response(
+      JSON.stringify({ error: { code: 'rate_limit_exceeded', message: 'Upstream happywan rate limit exceeded.' } }),
+      { status: 429, headers: { 'content-type': 'application/json', 'retry-after': '5' } },
+    ));
+    for (let attempt = 1; attempt <= 5; attempt++) {
+      const delay = await dispatch(persistent.db, persistent.api, persistent.services, { workspaceId: 'ws-429', jobId: 'job-persist' });
+      assert.equal(delay, 5000, `attempt ${attempt} should yield retry delay`);
+      assert.equal(persistent.job.status, 'queued');
+    }
+    const finalDelay = await dispatch(persistent.db, persistent.api, persistent.services, { workspaceId: 'ws-429', jobId: 'job-persist' });
+    assert.equal(finalDelay, undefined, 'attempt 6 must stop retrying');
+    assert.equal(persistent.job.status, 'failed');
+    assert.equal(persistent.job.errorCode, 'rate_limit_exceeded');
+    assert.match(persistent.job.errorMessage ?? '', /rate limit exceeded/i);
+
+    // 2. Permanent 429 (quota_exceeded) fails on attempt 1 without requeueing
+    const permanent = makeEnv('perm', () => new Response(
+      JSON.stringify({ error: { code: 'quota_exceeded', message: 'Monthly video quota exhausted.' } }),
+      { status: 429, headers: { 'content-type': 'application/json' } },
+    ));
+    const permDelay = await dispatch(permanent.db, permanent.api, permanent.services, { workspaceId: 'ws-429', jobId: 'job-perm' });
+    assert.equal(permDelay, undefined);
+    assert.equal(permanent.job.status, 'failed');
+    assert.equal(permanent.job.errorCode, 'quota_exceeded');
+  });
+
+  it('times out stuck upstream async video tasks past the watchdog limit and uses video/mp4 fallback MIME on saveUrl (OPEND-8354)', async () => {
+    const fTimeout = fixture('video');
+    fTimeout.order.status = 'running';
+    fTimeout.order.task_id = 'vwt_stuck_1';
+    fTimeout.job.status = 'running';
+    let cancelledTaskId: string | null = null;
+    let releasedJob: string | null = null;
+    let recordedError: { code?: string; message?: string } = {};
+
+    const dbTimeout = {
+      query: async (sql: string, params?: unknown[]) => {
+        if (sql.includes('WITH due AS')) {
+          return { rows: [{ ...fTimeout.order, run_age_ms: 21 * 60_000 }], rowCount: 1 };
+        }
+        if (sql.includes('SELECT status FROM tv_jobs')) return { rows: [{ status: fTimeout.job.status }], rowCount: 1 };
+        if (sql.includes('UPDATE tv_video_orders SET status=$2')) {
+          fTimeout.order.status = String(params?.[1] ?? 'failed');
+          return { rows: [{ status: fTimeout.order.status }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_jobs SET status=$3, error_code=$4')) {
+          fTimeout.job.status = String(params?.[2] ?? 'failed');
+          recordedError = { code: String(params?.[3] ?? ''), message: String(params?.[4] ?? '') };
+          return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...fTimeout.job }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({ query: (sql: string, params?: unknown[]) => dbTimeout.query(sql, params), release: () => {} }),
+    } as unknown as Pool;
+
+    const servicesTimeout: Services = {
+      bus: {
+        ...fTimeout.bus,
+        release: async (_ws: string, job: string) => { releasedJob = job; return 1; },
+      },
+      media: {
+        cancel: async (_actor, taskId) => { cancelledTaskId = taskId; },
+        save: async () => ({ sha: 'a'.repeat(64), size: 1 }),
+      },
+    };
+    const apiStillRunning = createAmr(
+      { AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' },
+      async () => Response.json({ task_id: 'vwt_stuck_1', status: 'running' }),
+    );
+    await inspectDue(dbTimeout, apiStillRunning, servicesTimeout, true);
+    assert.equal(cancelledTaskId, 'vwt_stuck_1', 'watchdog should attempt best-effort upstream cancel');
+    assert.equal(fTimeout.job.status, 'failed');
+    assert.equal(recordedError.code, 'UPSTREAM_TASK_TIMEOUT');
+    assert.equal(releasedJob, 'job', 'watchdog failure must release workspace concurrency slot');
+
+    // Verify video saveUrl falls back to video/mp4 (not image/png) when upstream omits content_type
+    const fMime = fixture('video');
+    fMime.order.status = 'running';
+    fMime.order.task_id = 'vwt_url_1';
+    fMime.job.status = 'running';
+    let savedMime = '';
+    const dbMime = {
+      query: async (sql: string) => {
+        if (sql.includes('WITH due AS')) {
+          return { rows: [{ ...fMime.order, run_age_ms: 60_000 }], rowCount: 1 };
+        }
+        if (sql.includes('UPDATE tv_video_orders SET task_id=$2,inspect_at=')) return { rows: [], rowCount: 1 };
+        if (sql.includes('SELECT status FROM tv_jobs')) return { rows: [{ status: fMime.job.status }], rowCount: 1 };
+        if (sql.includes('UPDATE tv_video_orders SET status=$2')) return { rows: [{ status: 'succeeded' }], rowCount: 1 };
+        if (sql.includes('UPDATE tv_jobs SET status=$3, error_code=$4')) { fMime.job.status = 'succeeded'; return { rows: [], rowCount: 1 }; }
+        if (sql.includes('SELECT r.project_id, r.canvas_id, j.node_id')) return { rows: [{ project_id: 'p1', canvas_id: 'c1', node_id: 'vid-1' }], rowCount: 1 };
+        if (sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...fMime.job }], rowCount: 1 };
+        return { rows: [], rowCount: 1 };
+      },
+      connect: async () => ({ query: (sql: string) => dbMime.query(sql), release: () => {} }),
+    } as unknown as Pool;
+    const servicesMime: Services = {
+      bus: fMime.bus,
+      media: {
+        cancel: async () => {},
+        save: async () => ({ sha: 'a'.repeat(64), size: 1 }),
+        saveUrl: async (_actor, _url, contentType) => {
+          savedMime = contentType;
+          return { sha: 'b'.repeat(64), size: 2048 };
+        },
+      },
+    };
+    const apiSucceededUrl = createAmr(
+      { AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' },
+      async () => Response.json({ task_id: 'vwt_url_1', status: 'succeeded', assets: [{ url: 'https://cdn.example/out.mp4' }] }),
+    );
+    await inspectDue(dbMime, apiSucceededUrl, servicesMime, true);
+    assert.equal(savedMime, 'video/mp4', 'video saveUrl fallback contentType must be video/mp4');
+    assert.equal(fMime.job.status, 'succeeded');
+  });
 });

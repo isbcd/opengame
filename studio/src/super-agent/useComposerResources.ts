@@ -10,7 +10,7 @@ import { designSkillToAttachment, loadCloudMotionTemplatesForMention, loadPublic
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { useWorkspaceResourceList } from './useWorkspaceResourceList';
 import { designClient } from '../design/designClient';
-import { gameApi } from '../motion/game/gameCatalog';
+import { gameApi } from '../motion/game/gameCatalogRuntime';
 import { motionApi, type ProjectCatalog } from '../motion/useWorkspace';
 import { useAccountSummary } from '../motion/AccountSettings';
 

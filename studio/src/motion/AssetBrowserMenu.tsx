@@ -69,7 +69,7 @@ export function UploadPickerFilterBar<K extends string>({
         align="end"
         aria-label={t('Filter')}
         className="om-filter-menu om-upload-picker-menu"
-        trigger={<Button variant="secondary" icon={<RemixIcon name="filter-3-line" size={16} />}>{t('Filter')}</Button>}
+        trigger={<Button size="sm" variant="secondary" icon={<RemixIcon name="filter-3-line" size={16} />}>{t('Filter')}</Button>}
       >
         <MenuGroup>
           <MenuGroupLabel>{t('Sort')}</MenuGroupLabel>

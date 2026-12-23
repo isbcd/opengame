@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { Pool } from 'pg';
-import type { Transport } from '../../workers/gen/queue.ts';
+import { publishJobSnapshots, type Transport } from '../../workers/gen/queue.ts';
 import { processMedia } from '../../workers/media/jobs.ts';
 import { mediaConfig } from '../../workers/media/runtime.ts';
 import { generation } from '../generation/index.ts';
@@ -68,7 +68,8 @@ it('exposes a writer 524 as a scoped timeout only after a failed Adapt job is fo
 it('preserves only safe download errors through the media queue message boundary', async () => {
   const videoUrl = 'https://media.invalid/video.mp4?token=private';
   for (const [code, expected] of [['VIDEO_RESTRICTED', 'VIDEO_RESTRICTED'], ['DOWNLOAD_TIMEOUT', 'DOWNLOAD_TIMEOUT'],
-    ['ETIMEDOUT', 'DOWNLOAD_TIMEOUT'], ['unknown', 'DOWNLOAD_FAILED']]) {
+    ['ETIMEDOUT', 'DOWNLOAD_TIMEOUT'], ['unknown', 'DOWNLOAD_FAILED'], ['ECONNRESET', 'VIDEO_NETWORK_ERROR'],
+    ['VIDEO_FORMAT_UNAVAILABLE', 'VIDEO_FORMAT_UNAVAILABLE']]) {
     const { db, api, job, poll } = fixture();
     job.nodeId = 'adapt_analyze';
     api.media = async () => {
@@ -104,7 +105,52 @@ it('reports a provider payment refusal separately from a failed download', async
   assert.deepEqual(await poll('other'), { ...job, errorCode: 'GENERATION_FAILED' });
 });
 
-it('OPEND-8515: persists safe adapt download errorCode to tv_jobs so polling survives Redis misses and maps unrecognized URL failures to DOWNLOAD_FAILED', async () => {
+it('preserves processing and storage failures without disclosing URLs or queue error details', async t => {
+  const logs: unknown[][] = [];
+  t.mock.method(console, 'error', (...args: unknown[]) => { logs.push(args); });
+  const videoUrl = 'https://media.invalid/file.mp4?token=private';
+  const sourceId = 'media-12345678-1234-4123-8123-123456789012';
+  for (const [stage, code] of [['read', 'MEDIA_STORAGE_FAILED'], ['probe', 'MEDIA_PROCESSING_FAILED']]) {
+    const { db, api, job, poll } = fixture();
+    job.nodeId = 'adapt_analyze';
+    const sha = '0'.repeat(64);
+    const ref = stage === 'read' ? { sha, videoUrl: undefined } : { videoUrl, sha: undefined };
+    const store = { get: async () => { throw new Error(videoUrl); } } as unknown as Parameters<typeof processMedia>[1];
+    api.media = async () => {
+      await processMedia(db, store, mediaConfig({ FFPROBE_PATH: '/missing-probe-for-test' }), {
+        kind: 'adapt_analyze', workspaceId: 'ws', sourceId, videoUrl: ref.videoUrl, blobSha256: ref.sha,
+      }, false, async () => 'source.mp4');
+      throw new Error('Expected media failure');
+    };
+    await assert.rejects(execute(db, { ...ticket, kind: 'adapt_analyze', ref }, api), { message: code });
+    assert.deepEqual(await poll(), { ...job, errorCode: code });
+    assert.deepEqual(logs.find(args => args[0] === '[opentv-adapt-media-failed]' &&
+      (args[1] as { stage: string }).stage === stage)?.[1], { jobId: sourceId.slice(6), stage, code });
+  }
+  for (const upstreamStatus of [412, 'token=private', 700]) {
+    const { db } = fixture();
+    const fetchFile = async () => { throw Object.assign(new Error(videoUrl), { code: 'VIDEO_RESTRICTED', upstreamStatus }); };
+    await assert.rejects(processMedia(db, {} as Parameters<typeof processMedia>[1], mediaConfig({}),
+      { kind: 'adapt_analyze', workspaceId: 'ws', sourceId, videoUrl }, false, fetchFile), {
+      message: upstreamStatus === 412 ? 'VIDEO_RESTRICTED|download/unknown HTTP 412' : 'VIDEO_RESTRICTED',
+    });
+    assert.deepEqual(logs.at(-1), ['[opentv-adapt-media-failed]', {
+      jobId: sourceId.slice(6), stage: 'download', code: 'VIDEO_RESTRICTED',
+      ...(upstreamStatus === 412 ? { upstreamStatus, detail: 'download/unknown HTTP 412' } : {}),
+    }]);
+  }
+  assert.doesNotMatch(JSON.stringify(logs), /token|private|missing-probe-for-test|media\.invalid/);
+});
+
+it('reports an incomplete source timeline separately from failed media preparation', async () => {
+  const { db, api, job, poll } = fixture();
+  job.nodeId = 'adapt_analyze';
+  api.generate = async () => { throw new Error('INCOMPLETE_TIMELINE'); };
+  await assert.rejects(execute(db, { ...ticket, kind: 'adapt_analyze' }, api), { message: 'INCOMPLETE_TIMELINE' });
+  assert.deepEqual(await poll(), { ...job, errorCode: 'INCOMPLETE_TIMELINE' });
+});
+
+it('OPEND-8515: persists a safe media preparation error when the worker fails without identifying a stage', async () => {
   const { db, api, job, poll, client } = fixture();
   job.nodeId = 'adapt_analyze';
   const origConnect = db.connect.bind(db);
@@ -122,15 +168,15 @@ it('OPEND-8515: persists safe adapt download errorCode to tv_jobs so polling sur
     };
   };
   api.media = async () => {
-    throw new Error('unexpected yt-dlp crash');
+    throw new Error('unexpected queue crash');
   };
   await assert.rejects(
     execute(db, { ...ticket, kind: 'adapt_analyze', ref: { videoUrl: 'https://x.com/OpenAI/status/123', sha: undefined } }, api),
-    { message: 'DOWNLOAD_FAILED' },
+    { message: 'MEDIA_PREPARATION_FAILED' },
   );
-  // Even when Redis is completely unavailable, durable tv_jobs.error_code still surfaces DOWNLOAD_FAILED.
+  // The persistent code survives a Redis outage.
   client.get = async () => { throw new Error('Redis unavailable'); };
-  assert.deepEqual(await poll(), { ...job, errorCode: 'DOWNLOAD_FAILED' });
+  assert.deepEqual(await poll(), { ...job, errorCode: 'MEDIA_PREPARATION_FAILED' });
 
   // Safe internal adapt model rejections & malformed JSON/suggestions map cleanly to ADAPT_ANALYSIS_FAILED while private errors stay hidden.
   const f2 = fixture(500);
@@ -146,7 +192,6 @@ it('OPEND-8515: persists safe adapt download errorCode to tv_jobs so polling sur
 });
 
 it('returns a safe failure code on detail, list and progress for all generation and Adapt jobs', async () => {
-  const { publishJobSnapshots } = await import('../../workers/gen/queue.ts');
   for (const nodeId of ['image', 'video', 'audio', 'adapt_analyze', 'adapt_draft_script',
     'adapt_regenerate_suggestions', 'adapt_replan', 'adapt_revise_shot', 'adapt_cast_generate']) {
     const adapt = nodeId.startsWith('adapt_');
@@ -212,3 +257,62 @@ for (const path of ['jobs/job/cancel', 'projects/p/canvases/c/run']) {
     assert.deepEqual(result.jobs?.[0] ?? result, { ...job, errorMessage: null });
   });
 }
+
+it('keeps only validated download diagnostics through BullMQ, durable failure and polling', async t => {
+  t.mock.method(console, 'error', () => {});
+  for (const [reason, code, detail] of [
+    ['VIDEO_RESTRICTED|download/api HTTP 412 BILI -352', 'VIDEO_RESTRICTED', 'download/api HTTP 412 BILI -352'],
+    ['VIDEO_RATE_LIMITED|download/page HTTP 429', 'VIDEO_RATE_LIMITED', 'download/page HTTP 429'],
+    ['VIDEO_NETWORK_ERROR|download/stream HTTP 503', 'VIDEO_NETWORK_ERROR', 'download/stream HTTP 503'],
+    ['VIDEO_LOGIN_REQUIRED|download/resolver', 'VIDEO_LOGIN_REQUIRED', 'download/resolver'],
+    ['VIDEO_RANGE_TOO_LONG', 'VIDEO_RANGE_TOO_LONG', null],
+    ['VIDEO_RESTRICTED|download/api HTTP 412|private', 'MEDIA_PREPARATION_FAILED', null],
+    ['VIDEO_RESTRICTED|download/page BILI -999', 'MEDIA_PREPARATION_FAILED', null],
+    ['VIDEO_RESTRICTED|download/api HTTP 412\nsecret', 'MEDIA_PREPARATION_FAILED', null],
+    ['VIDEO_RESTRICTED|https://private.invalid', 'MEDIA_PREPARATION_FAILED', null],
+  ] as const) {
+    const { db, api, job, client, poll } = fixture();
+    job.nodeId = 'adapt_analyze';
+    const connect = db.connect.bind(db);
+    Object.assign(db, { connect: async () => {
+      const tx = await connect();
+      const query = tx.query.bind(tx);
+      return { release() {}, query(sql: string, params?: unknown[]) {
+        if (sql.includes('UPDATE tv_jobs SET status=CASE')) {
+          assert.match(sql, /error_message=.*\$4/);
+          Object.assign(job, { errorCode: params?.[2], errorMessage: params?.[3] });
+        }
+        return query(sql, params);
+      } };
+    } });
+    api.media = async () => { throw new Error(reason); };
+    api.generate = async () => assert.fail('A download failure cannot invoke a model');
+    await assert.rejects(execute(db, { ...ticket, kind: 'adapt_analyze',
+      ref: { videoUrl: 'https://www.bilibili.com/video/fixture', sha: undefined } }, api), { message: code });
+    client.get = async () => { throw new Error('Redis offline'); };
+    assert.deepEqual(await poll(), { ...job, errorCode: code, errorMessage: detail });
+  }
+});
+
+it('publishes committed media outcomes with the original run time on retry, failure and success', async () => {
+  for (const status of ['queued', 'failed', 'succeeded']) {
+    const job = {
+      id: 'stitch', runId: 'run', runCreatedAt: new Date(0), projectId: 'p', canvasId: 'c', nodeId: 'n',
+      status, errorCode: status === 'failed' ? 'MEDIA_STITCH_FAILED' : null,
+      errorMessage: status === 'succeeded' ? null : 'private media diagnostic #123',
+    };
+    const db = { async query(sql: string, params: unknown[]) {
+      assert.match(sql, /r.created_at AS "runCreatedAt"/);
+      assert.deepEqual(params, ['workspace', ['stitch']]);
+      return { rows: [job] };
+    } } as unknown as Pool;
+    const events: string[] = [];
+    const bus = { async publish(_channel: string, message: string) {
+      events.push(message);
+      return 1;
+    } } as unknown as Transport['client'];
+    await publishJobSnapshots(db, bus, 'workspace', ['stitch']);
+    assert.equal(events.length, 1);
+    assert.deepEqual(JSON.parse(events[0]).payload.job, { ...job, errorMessage: null, runCreatedAt: new Date(0).toISOString() });
+  }
+});

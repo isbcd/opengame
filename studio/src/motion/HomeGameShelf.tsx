@@ -11,7 +11,6 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { AssetHoverVideo } from './AssetHoverVideo';
 import { ExploreShelf } from './ExploreShelf';
 import {
-  bundledGames,
   communityGames,
   communityPostViews,
   coverUrl,
@@ -19,8 +18,9 @@ import {
   genreLabels,
   isMarketGame,
   isTopEarningGame,
+  loadBundledGames,
   styleLabels,
-} from './game/gameCatalog';
+} from './game/gameCatalogRuntime';
 import { buildGameLeaderboards, LEADERBOARD_IP_EXCLUDED } from './game/gameLeaderboardData';
 import { clearCommunityTabRequest } from './game/gameCommunityNavigation';
 import leaderboardTrophy from './game/art/leaderboard-trophy.webp';
@@ -574,7 +574,6 @@ export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active
   const limit = PAGE;
   useEffect(() => {
     let active = true;
-    const fallback = getCachedCloudDisklessMode() ? communityGames : [...communityGames, ...bundledGames];
     const updateCatalog = (entries: GameCard[]) => {
       if (!active) return;
       const byId = new Map<string, GameCard>();
@@ -583,10 +582,23 @@ export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active
       }
       setCatalog([...byId.values()]);
     };
+    const applyFallback = () => {
+      if (getCachedCloudDisklessMode()) {
+        updateCatalog(communityGames);
+        return;
+      }
+      void loadBundledGames()
+        .then(bundled => updateCatalog([...communityGames, ...bundled]))
+        .catch(() => updateCatalog(communityGames));
+    };
     void gameApi.catalog(locale).then(({ games, templateSource }) => {
-      updateCatalog(games.length || templateSource === 'prism' ? [...communityGames, ...games] : fallback);
+      if (games.length || templateSource === 'prism') {
+        updateCatalog([...communityGames, ...games]);
+      } else {
+        applyFallback();
+      }
     })
-      .catch(() => updateCatalog(fallback));
+      .catch(() => applyFallback());
     return () => { active = false; };
   }, [locale]);
 
@@ -667,7 +679,7 @@ export function HomeGameShelf({ active = true, onOpenGame, onOpenAll }: { active
         />
       ))}
     </div>
-    {catalog && matches.length > PAGE && <Button variant="ghost" className="om-button h-auto om-home-more" onClick={() => {
+    {catalog && matches.length > PAGE && <Button size="sm" variant="ghost" className="om-button h-auto om-home-more" onClick={() => {
       send('ui_click', { page_name: 'explore', area: 'explore_featured', element: 'open_studio', studio_id: 'game' });
       trackV2ElementClicked({ page: 'explore', area: 'game_gallery', element: 'cta_secondary', option_value: 'view_all' }, { studio: 'game' });
       onOpenAll();

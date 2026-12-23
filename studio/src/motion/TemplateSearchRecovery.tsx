@@ -157,7 +157,7 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
       <div><h3 id={formTitleId} className="om-media-detail-title">{t(mode === 'reference' ? 'Add your reference' : 'Describe your video')}</h3>
         <p className={styles.description}>{t('Copy the request, then paste it into the chat where you use OpenMotion and send it to start.')}</p></div>
       {props.home ? <IconButton variant="plain" type="button" className={`${styles.iconButton} ${styles.recoveryDismiss}`} onClick={back} aria-label={t('Close')} icon={<MotionIcon name="close" size={20} />} />
-        : <Button variant="ghost" type="button" className="om-button h-auto" onClick={back} disabled={copying}>{t('Back')}</Button>}
+        : <Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={back} disabled={copying}>{t('Back')}</Button>}
     </div>
     {mode === 'reference' && <>
       <div className={styles.recoveryActions} role="group" aria-label={t('Reference video')}>
@@ -171,7 +171,7 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
             event.currentTarget.value = '';
             if (file) void importVideo(file);
           }} />
-          <Button variant="ghost" type="button" className="om-button h-auto" disabled={copying || importing}
+          <Button size="sm" variant="ghost" type="button" className="om-button h-auto" disabled={copying || importing}
             aria-label={pickerLabel} aria-describedby={localVideo ? fileNameId : undefined} onClick={() => {
               tracking.reportRecoveryAction('choose_local_video', onActivity(), entry, 'local');
               filePicker.current?.click();
@@ -196,7 +196,7 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
     {manual?.query === query && <label className="om-label">{t('Creation instruction')}<span className={`om-field ${styles.recoveryField}`}><textarea readOnly value={manual.brief} rows={5} onFocus={event => event.target.select()} /></span></label>}
     <div className={styles.recoveryFooter}>
       <div className={styles.recoveryPrimary}>
-        <Button variant="ghost" type="submit" className="om-button h-auto" data-primary disabled={copying || !valid}>{t('Copy request')}<MotionIcon name="copy" size={16} /></Button>
+        <Button size="sm" variant="ghost" type="submit" className="om-button h-auto" data-primary disabled={copying || !valid}>{t('Copy request')}<MotionIcon name="copy" size={16} /></Button>
       </div>
       <div className={styles.resourceLinks}>
         <Button variant="plain" type="button" className={`om-text-link ${styles.repositoryLink}`} data-quiet disabled={copying} onClick={() => choose(mode === 'reference' ? 'describe' : 'reference')}>
@@ -207,7 +207,7 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
   </form>;
   if (props.home) return form;
   if (!props.visible) return null;
-  if (!props.expanded) return <div className={styles.recoveryTeaser}><Button variant="ghost" className="om-button h-auto" onClick={props.onExpand}>{t('Nothing suitable?')}</Button></div>;
+  if (!props.expanded) return <div className={styles.recoveryTeaser}><Button size="sm" variant="ghost" className="om-button h-auto" onClick={props.onExpand}>{t('Nothing suitable?')}</Button></div>;
   const title = t(reason === 'no_results' ? 'No templates match the current conditions.' : reason === 'catalog_empty' ? 'No templates available yet.' : 'Nothing suitable?');
   return <section ref={section} className={styles.searchRecovery} data-form={mode ? 'open' : undefined} aria-label={t('Find another starting point')}>
     <div className={styles.recoveryStatus}>
@@ -254,7 +254,7 @@ export function TemplateSearchRecovery(props: RequestCallbacks & (SearchRecovery
           <p className="om-muted">{t('Use a video link or local video to create an editable project.')}</p>
         </div>
         <div className={styles.recoveryPrimary}>
-          <Button variant="ghost" ref={start} className="om-button h-auto" data-primary onClick={() => choose('reference')}>
+          <Button size="sm" variant="ghost" ref={start} className="om-button h-auto" data-primary onClick={() => choose('reference')}>
             {t('Make a video from a reference')}<MotionIcon name="arrow-right" size={16} />
           </Button>
         </div>

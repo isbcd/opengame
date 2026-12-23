@@ -41,8 +41,12 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
     const { rows: [row] } = await cx.query(`SELECT graph, revision::text FROM tv_canvases
       WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 FOR UPDATE`, [ws, project, canvas]);
     if (!row) return { error: 'Canvas not found', code: 404 } as const;
-    if (!catalog && input.media && Array.isArray(row.graph?.nodes) && row.graph.nodes.some((n: CanvasNode) =>
-      (!node || n?.id === node) && isSpeechNode(n))) return null;
+    if (!catalog && input.media && Array.isArray(row.graph?.nodes) && row.graph.nodes.some((n: CanvasNode) => {
+      if (node && n?.id !== node) return false;
+      if (isSpeechNode(n)) return true;
+      const kind = String(n?.type ?? (n?.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
+      return kind === 'image' || kind === 'video' || kind === 'audio';
+    })) return null;
     const steps = planSteps(row.graph, node, catalog);
     const existing = await cx.query<JobView>(jobView + ` AND r.project_id=$2 AND r.canvas_id=$3
       AND j.node_id=ANY($4) AND j.status IN ('queued','running','submitting','cancelling')`,
@@ -67,16 +71,16 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
         const orderSeq = String(++seq);
         await cx.query(`INSERT INTO tv_jobs(workspace_id,job_id,run_id,node_id,amr_workspace_member_id,amr_workspace_role)
           VALUES ($1,$2,$3,$4,$5,$6)`, [ws, id, run, step.nodeId, memberId, role]);
-        await cx.query(`INSERT INTO tv_video_orders(workspace_id,job_id,project_id,canvas_id,node_id,order_seq,idempotency_key,request_body_sha256,quote_id,modality,status,inspect_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'queued',now())`, [ws, id, project, canvas, step.nodeId, orderSeq, orderKey(ws, id, orderSeq), digest(step.body), quoteId, step.modality ?? 'video']);
+        await cx.query(`INSERT INTO tv_video_orders(workspace_id,job_id,project_id,canvas_id,node_id,order_seq,idempotency_key,request_body_sha256,quote_id,modality,retry_reason,status,inspect_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'queued',now())`, [ws, id, project, canvas, step.nodeId, orderSeq, orderKey(ws, id, orderSeq), digest(step.body), quoteId, step.modality ?? 'video', i > 0 ? 'user_confirmed_regenerate' : null]);
       }
     }
     await bus.save(ws, run, { steps, sessionHash });
     return { jobs: (await cx.query<JobView>(jobView + ' AND j.run_id=$2', [ws, run])).rows };
   });
-  // Only speech needs a catalog lookup. Release locks while fetching and recheck the quote and canvas.
+  // Fetch live dynamic model capabilities/voices outside DB locks, then recheck the quote and canvas.
   const result = await stage() ?? await stage(await input.media!.catalog(actor));
-  if (!result) throw new Error('Missing speech catalog');
+  if (!result) throw new Error('Missing model catalog');
   if (result.jobs) await advance(db, bus, ws, result.jobs[0].runId);
   return result;
 }

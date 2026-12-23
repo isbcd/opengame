@@ -1,7 +1,8 @@
+import { studioRouterBasename } from './publicBase';
 import { mountedGameTarget } from '../../../shared/spa-routes';
 
 export function gameShellEnabled(): boolean {
-  return typeof document !== 'undefined' &&
+  return !studioRouterBasename() && typeof document !== 'undefined' &&
     !!document.head?.querySelector('meta[data-game-shell="1"]');
 }
 

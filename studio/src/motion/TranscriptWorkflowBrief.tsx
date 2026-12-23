@@ -82,7 +82,7 @@ export function TranscriptWorkflowBrief({ projectId, sourcePaths, transcript }: 
         <p className="mt-2 flex items-center gap-1.5 text-step-11 text-text-3"><RemixIcon name="volume-up-line" size={12} />{t('Original voice retained')}</p>
       </fieldset>
       <div className="border-t border-border pt-2">
-        <Button variant="ghost" size="sm" className="w-full justify-start" aria-expanded={more} onClick={() => setMore(!more)}><RemixIcon name="settings-3-line" size={14} />{t('More options')}<RemixIcon name={more ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} className="ml-auto" /></Button>
+        <Button variant="ghost" size="xs" className="w-full justify-start" aria-expanded={more} onClick={() => setMore(!more)}><RemixIcon name="settings-3-line" size={14} />{t('More options')}<RemixIcon name={more ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={14} className="ml-auto" /></Button>
         {more && <div className="mt-3 space-y-3">
           {field('Other platforms', otherPlatforms, setOtherPlatforms)}
           {field('Other subtitle languages', otherLanguages, setOtherLanguages)}
@@ -95,7 +95,7 @@ export function TranscriptWorkflowBrief({ projectId, sourcePaths, transcript }: 
     </div>
     <footer className="flex shrink-0 flex-col gap-2 border-t border-border p-4">
       <p className="line-clamp-2 text-step-11 text-text-3" role="status" title={`${platformSummary} / ${languageSummary}`}>{targets ? `${platformSummary} / ${languageSummary}` : t('Choose at least one platform')}</p>
-      <Button variant="primary" loading={busy} icon={<RemixIcon name="file-copy-line" size={14} />} disabled={!info || !targets || Boolean(shell.writeBlockedReason) || shell.renderQueue.isRendering} onClick={() => void copy()}>{t('Copy production brief')}</Button>
+      <Button size="sm" variant="primary" loading={busy} icon={<RemixIcon name="file-copy-line" size={14} />} disabled={!info || !targets || Boolean(shell.writeBlockedReason) || shell.renderQueue.isRendering} onClick={() => void copy()}>{t('Copy production brief')}</Button>
     </footer>
   </div>;
 }

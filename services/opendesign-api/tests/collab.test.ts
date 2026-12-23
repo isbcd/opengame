@@ -143,10 +143,10 @@ test('runtime comment permissions match PATCH and DELETE for authors, project ow
   const address = server.address();
   assert(address && typeof address === 'object');
   const url = `http://127.0.0.1:${address.port}/api/design/projects/${projectId}/comments`;
-  async function call(user: string, method: string, id = '', member = 'member-' + user) {
+  async function call(user: string, method: string, id = '', member = 'member-' + user, payload?: Record<string, unknown>) {
     const response = await fetch(url + (id ? '/' + id : '') + '?workspaceId=' + workspaceId, {
       method, headers: { 'x-test-user': user, 'x-test-member': member, 'content-type': 'application/json' },
-      ...((method === 'POST' || method === 'PATCH') && { body: JSON.stringify({ body: method }) }),
+      ...((method === 'POST' || method === 'PATCH') && { body: JSON.stringify(payload ?? { body: method }) }),
     });
     return { status: response.status, data: await response.json() };
   }
@@ -154,21 +154,30 @@ test('runtime comment permissions match PATCH and DELETE for authors, project ow
     const created = await call('bob', 'POST');
     assert.equal(created.status, 201);
     assert.equal(created.data.canManage, true);
+    assert.equal(created.data.canEdit, true);
     return created.data.commentId as string;
   }
-  async function check(user: string, id: string, allowed: boolean, member?: string) {
+  async function check(user: string, id: string, allowed: boolean, member?: string, canEditBody = allowed) {
     const listed = await call(user, 'GET', '', member);
     assert.equal(listed.status, 200);
     assert.equal(listed.data[0].canManage, allowed, user);
-    for (const method of ['PATCH', 'DELETE']) {
-      const result = await call(user, method, id, member);
-      assert.equal(result.status, allowed ? 200 : 403, user + ' ' + method);
-      if (!allowed) assert.equal(result.data.error.code, 'FORBIDDEN');
-      else if (method === 'PATCH') {
-        assert.equal(result.data.canManage, true);
-        assert.equal(result.data.body, 'PATCH');
-      } else assert.equal(result.data.commentId, id);
+    assert.equal(listed.data[0].canEdit, canEditBody, user + ' canEdit');
+    const bodyPatch = await call(user, 'PATCH', id, member, { body: 'PATCH' });
+    assert.equal(bodyPatch.status, canEditBody ? 200 : 403, user + ' PATCH body');
+    if (!canEditBody) assert.equal(bodyPatch.data.error.code, 'FORBIDDEN');
+    else {
+      assert.equal(bodyPatch.data.canManage, true);
+      assert.equal(bodyPatch.data.canEdit, true);
+      assert.equal(bodyPatch.data.body, 'PATCH');
     }
+    const statusPatch = await call(user, 'PATCH', id, member, { status: 'resolved' });
+    assert.equal(statusPatch.status, allowed ? 200 : 403, user + ' PATCH status');
+    if (!allowed) assert.equal(statusPatch.data.error.code, 'FORBIDDEN');
+    else assert.equal(statusPatch.data.status, 'resolved');
+    const deleted = await call(user, 'DELETE', id, member);
+    assert.equal(deleted.status, allowed ? 200 : 403, user + ' DELETE');
+    if (!allowed) assert.equal(deleted.data.error.code, 'FORBIDDEN');
+    else assert.equal(deleted.data.commentId, id);
   }
 
   await check('bob', await create(), true);
@@ -176,7 +185,8 @@ test('runtime comment permissions match PATCH and DELETE for authors, project ow
   await check('eve', id, false);
   await check('eve', id, false, 'member-bob');
   await check('bob', id, false, 'replacement-membership');
-  await check('alice', id, true);
+  // Project owner can change status and delete a teammate's comment, but cannot edit its body (ODC-80).
+  await check('alice', id, true, undefined, false);
   const restricted = await create();
   for (const role of ['owner', 'admin']) await check(role, restricted, false);
   frozen = true;
@@ -196,10 +206,13 @@ test('comment identity and management depend on the authenticated author and cur
   assert.equal(reply.authorMemberId, peer.workspaceMemberId);
   assert.equal(reply.authorAppUserId, peer.appUserId);
   assert.equal(reply.authorDisplayName, 'Name bob');
-  assert.deepEqual((await listComments(bob, project)).map(c => [c.body, c.canManage]),
-    [['First', false], ['Reply', true]]);
-  assert.ok((await listComments(owner, project)).every(c => c.canManage));
+  assert.deepEqual((await listComments(bob, project)).map(c => [c.body, c.canManage, c.canEdit]),
+    [['First', false, false], ['Reply', true, true]]);
+  assert.deepEqual((await listComments(owner, project)).map(c => [c.body, c.canManage, c.canEdit]),
+    [['First', true, true], ['Reply', true, false]]);
   await assert.rejects(updateComment(other, { ...ref, body: 'spoof' }), forbidden);
+  await assert.rejects(updateComment(owner, { ...ref, body: 'owner tamper' }), forbidden);
+  await assert.rejects(updateComment(owner, { ...ref, body: 'owner tamper', status: 'resolved' }), forbidden);
   await assert.rejects(deleteComment(bob, { ...ref, commentId: first.commentId }), forbidden);
   assert.equal((await updateComment(bob, { ...ref, body: 'Edited' })).body, 'Edited');
   assert.equal((await updateComment(owner, { ...ref, status: 'resolved' })).status, 'resolved');

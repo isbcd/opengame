@@ -25,6 +25,7 @@ import {
   type AuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
+import { publicUrl } from '../utils/publicBase';
 
 export * from './authRecoveryStore';
 
@@ -225,15 +226,15 @@ export function AuthRecoveryNotice({
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
           {isUnavailable ? (
-            <Button variant="ghost" className="om-button h-auto" data-primary onClick={handleRetry}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={handleRetry}>
               {t('Retry')}
             </Button>
           ) : (
-            <Button variant="ghost" className="om-button h-auto" data-primary onClick={handleSignIn}>
+            <Button size="sm" variant="ghost" className="om-button h-auto" data-primary onClick={handleSignIn}>
               {signInLabel}
             </Button>
           )}
-          <Button variant="ghost" className="om-button h-auto" onClick={handleDismiss}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={handleDismiss}>
             {t('Cancel')}
           </Button>
         </div>
@@ -260,10 +261,10 @@ export function AuthRecoveryNotice({
           <span>{t('Your saved input is ready to resume after signing in.')}</span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
-          <Button variant="ghost" className="om-button h-auto" data-primary disabled={resuming} onClick={() => void handleResumeDraft()}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" data-primary disabled={resuming} onClick={() => void handleResumeDraft()}>
             {t(resuming ? 'Resuming…' : 'Continue')}
           </Button>
-          <Button variant="ghost" className="om-button h-auto" disabled={resuming} onClick={handleDiscardDraft}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" disabled={resuming} onClick={handleDiscardDraft}>
             {t('Dismiss')}
           </Button>
         </div>

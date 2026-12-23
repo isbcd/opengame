@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { workflowJob, type JobRow } from '../../packages/opentv-studio/web/src/api/cloudJobs.ts';
-import { cloudFailures, failureMessage, latestNodeJobs } from '../../packages/opentv-studio/web/src/store/cloudFailures.ts';
+import { cloudErrorCode, cloudFailures, failureMessage, latestNodeJobs } from '../../packages/opentv-studio/web/src/store/cloudFailures.ts';
 
 function job(fields: Partial<JobRow> = {}) {
   return workflowJob({
@@ -151,3 +151,23 @@ test('a confirmed run survives clock skew without announcing other old runs', t 
   t.mock.timers.tick(300);
   assert.deepEqual(runs, ['run']);
 });
+
+for (const [errorCode, expected] of [
+  ['OutputTextSensitiveContentDetected', 'output_policy_rejected'],
+  ['OutputImageSensitiveContentDetected.PrivacyInformation', 'output_policy_rejected'],
+  ['InputAudioSensitiveContentDetected', 'input_policy_rejected'],
+  ['rate_limit_exceeded', 'rate_limited'],
+  ['too_many_requests', 'rate_limited'],
+  ['UPSTREAM_HTTP_429', 'rate_limited'],
+] as const) {
+  test('classifies ' + errorCode + ' from the code alone and only renders translated copy', () => {
+    const failed = job({ errorCode, errorMessage: 'Private vendor detail InputImageSensitiveContentDetected' });
+    assert.equal(cloudErrorCode(failed), expected);
+    for (const locale of ['en-US', 'zh-CN'] as const) {
+      const message = failureMessage(failed, locale);
+      assert.equal(message, failureMessage(job({ errorCode: expected }), locale));
+      assert.notEqual(message, failureMessage(job(), locale));
+      assert.doesNotMatch(message, /private|vendor|sensitivecontentdetected|rate_limit|too_many_requests/i);
+    }
+  });
+}

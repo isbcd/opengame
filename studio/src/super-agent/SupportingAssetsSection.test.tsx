@@ -3,15 +3,18 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { assetMediaUrl } from '../../../shared/asset-library';
 import type { SuperAgentArtifact, SuperAgentLiveMediaJob } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
+import { languages, translate } from '../i18n/messages';
 import {
   LiveMediaShelf,
   SupportingAssetsSection,
   clampSupportingVisualRatio,
+  formatLiveMediaStageLabel,
   formatSupportingAudioClock,
 } from './SupportingAssetsSection';
-import { resolveLiveMediaStudioId } from './ExecutionTimeline';
+import { resolveLiveMediaStudioId } from './chatStudioId';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 
 const mockUseModelThumbnail = vi.fn((_src?: string, _enabled?: boolean) => ({
@@ -614,5 +617,350 @@ describe('SupportingAssetsSection component', () => {
       if (heightDesc) Object.defineProperty(HTMLImageElement.prototype, 'naturalHeight', heightDesc);
       else delete (HTMLImageElement.prototype as Partial<HTMLImageElement>).naturalHeight;
     }
+  });
+
+  it('formats submitting, generating, queued, and remote_ready live media stages cleanly across all 10 non-English locales', () => {
+    const tEn = (key: string) => translate('en', key);
+    const tZh = (key: string) => translate('zh-CN', key);
+    const baseJob: SuperAgentLiveMediaJob = {
+      id: 'job-stage-1',
+      modality: 'audio',
+      capabilityId: 'music',
+      title: 'Battle BGM',
+      state: 'running',
+      stage: 'submitting',
+      startedAt: 1_000,
+      updatedAt: 1_000,
+    };
+
+    expect(formatLiveMediaStageLabel(tEn, baseJob)).toBe('Starting generation…');
+    expect(formatLiveMediaStageLabel(tZh, baseJob)).toBe('正在启动生成…');
+    expect(formatLiveMediaStageLabel(tEn, { ...baseJob, stage: 'generating' })).toBe('Generating music…');
+    expect(formatLiveMediaStageLabel(tEn, { ...baseJob, capabilityId: 'sound-effects', stage: 'generating' })).toBe('Generating sound effect…');
+    expect(formatLiveMediaStageLabel(tEn, { ...baseJob, state: 'queued', stage: 'queued' })).toBe('Queued…');
+    expect(formatLiveMediaStageLabel(tEn, { ...baseJob, state: 'queued', stage: 'queued_concurrency', queueReason: 'concurrency_limit' })).toBe('Queued · waiting for slot…');
+    expect(formatLiveMediaStageLabel(tEn, { ...baseJob, state: 'queued', stage: 'queued_busy', queueReason: 'server_busy' })).toBe('Service busy · retrying automatically…');
+    // Stale numeric progress must never pollute remote_ready stage copy.
+    expect(formatLiveMediaStageLabel(tEn, { ...baseJob, stage: 'remote_ready', progress: 85 })).toBe('Generated · waiting to save…');
+    expect(formatLiveMediaStageLabel(tZh, { ...baseJob, stage: 'remote_ready', progress: 85 })).toBe('已生成，等待写入工程…');
+
+    const requiredStageKeys = [
+      'Starting generation…',
+      'Generating music…',
+      'Generating sound effect…',
+      'Queued…',
+      'Queued · waiting for slot…',
+      'Service busy · retrying automatically…',
+      'Generated · waiting to save…',
+    ];
+    for (const { locale } of languages) {
+      if (locale === 'en') continue;
+      for (const key of requiredStageKeys) {
+        const localized = translate(locale, key);
+        expect(localized.trim(), `${locale}: ${key}`).not.toBe('');
+        expect(localized, `${locale}: ${key}`).not.toBe(key);
+      }
+    }
+  });
+
+  it('renders remote_ready visual and audio cards calmly with zero particle rAF, zero spinners, frozen elapsed duration, and rank ordering', async () => {
+    vi.useFakeTimers();
+    const baseTime = 1_700_000_000_000;
+    vi.setSystemTime(baseTime);
+
+    const jobs: SuperAgentLiveMediaJob[] = [
+      {
+        id: 'vis-superseded',
+        modality: 'image',
+        title: 'Superseded Art',
+        state: 'failed',
+        stage: 'failed',
+        superseded: true,
+        startedAt: baseTime - 40_000,
+        updatedAt: baseTime - 35_000,
+        finishedAt: baseTime - 35_000,
+      },
+      {
+        id: 'vis-completed',
+        modality: 'image',
+        title: 'Saved Sprite',
+        state: 'completed',
+        stage: 'completed',
+        artifactId: 'asset:saved:v1',
+        previewUrl: assetMediaUrl('saved', 'v1'),
+        startedAt: baseTime - 30_000,
+        updatedAt: baseTime - 20_000,
+        finishedAt: baseTime - 20_000,
+      },
+      {
+        id: 'vis-failed',
+        modality: 'image',
+        title: 'Failed Sprite',
+        state: 'failed',
+        stage: 'failed',
+        startedAt: baseTime - 25_000,
+        updatedAt: baseTime - 18_000,
+        finishedAt: baseTime - 18_000,
+      },
+      {
+        id: 'vis-remote-ready',
+        modality: 'image',
+        title: 'Ready On Remote',
+        state: 'running',
+        stage: 'remote_ready',
+        startedAt: baseTime - 15_000,
+        remoteCompletedAt: baseTime - 12_000,
+        updatedAt: baseTime - 12_000,
+      },
+      {
+        id: 'vis-submitting',
+        modality: 'image',
+        title: 'Starting Sprite',
+        state: 'running',
+        stage: 'submitting',
+        startedAt: baseTime - 2_000,
+        updatedAt: baseTime,
+      },
+      {
+        id: 'aud-remote-ready',
+        modality: 'audio',
+        capabilityId: 'music',
+        title: 'Boss BGM',
+        state: 'running',
+        stage: 'remote_ready',
+        startedAt: baseTime - 10_000,
+        remoteCompletedAt: baseTime - 6_000,
+        updatedAt: baseTime - 6_000,
+      },
+      {
+        id: 'aud-remote-ready-no-ts',
+        modality: 'audio',
+        capabilityId: 'sound-effects',
+        title: 'Jump SFX',
+        state: 'running',
+        stage: 'remote_ready',
+        startedAt: baseTime - 9_000,
+        updatedAt: baseTime - 5_000,
+      },
+      {
+        id: 'aud-active',
+        modality: 'audio',
+        capabilityId: 'sound-effects',
+        title: 'Coin SFX',
+        state: 'running',
+        stage: 'generating',
+        startedAt: baseTime - 3_000,
+        updatedAt: baseTime,
+      },
+    ];
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    try {
+      await act(async () => {
+        root!.render(
+          <I18nProvider initialLocale="zh-CN">
+            <LiveMediaShelf
+              jobs={jobs}
+              artifacts={[]}
+              onOpenArtifactId={vi.fn()}
+            />
+          </I18nProvider>,
+        );
+      });
+
+      // Visual rail priority order: active (0) -> remote_ready (1) -> failed (2) -> completed (3) -> superseded (4).
+      const visualCards = Array.from(container.querySelectorAll('.om-sa-visual-rail .om-sa-visual-card'));
+      expect(visualCards.map(el => el.querySelector('.om-sa-visual-card-title')?.textContent)).toEqual([
+        'Starting Sprite',
+        'Ready On Remote',
+        'Failed Sprite',
+        'Saved Sprite',
+        'Superseded Art',
+      ]);
+
+      // remote_ready visual card: calm static emblem, no particle canvas, frozen 3s elapsed badge.
+      const readyVisual = visualCards[1]!;
+      expect(readyVisual.getAttribute('data-live-state')).toBe('running');
+      expect(readyVisual.getAttribute('data-live-stage')).toBe('remote_ready');
+      expect(readyVisual.getAttribute('data-loading-scheme')).toBeNull();
+      expect(readyVisual.querySelector('canvas.om-sa-particles-canvas')).toBeNull();
+      expect(readyVisual.querySelector('.om-sa-spin')).toBeNull();
+      expect(readyVisual.querySelector('[data-remix-icon="checkbox-circle-line"]')).toBeTruthy();
+      expect(readyVisual.textContent).toContain('已生成，等待写入工程…');
+      expect(readyVisual.querySelector('.om-sa-live-media-timer')?.textContent).toBe('3s');
+
+      // Audio list priority order: active (0) -> remote_ready (1).
+      const audioRows = Array.from(container.querySelectorAll('.om-sa-audio-list .om-sa-audio-row'));
+      expect(audioRows.map(el => el.querySelector('.om-sa-audio-title')?.textContent)).toEqual([
+        'Coin SFX',
+        'Boss BGM',
+        'Jump SFX',
+      ]);
+
+      const readyAudioWithTs = audioRows[1]!;
+      expect(readyAudioWithTs.getAttribute('data-live-state')).toBe('running');
+      expect(readyAudioWithTs.getAttribute('data-live-stage')).toBe('remote_ready');
+      expect(readyAudioWithTs.getAttribute('data-loading-scheme')).toBeNull();
+      expect(readyAudioWithTs.querySelector('canvas.om-sa-particles-canvas')).toBeNull();
+      expect(readyAudioWithTs.querySelector('.om-sa-spin')).toBeNull();
+      expect(readyAudioWithTs.querySelector('[data-remix-icon="checkbox-circle-line"]')).toBeTruthy();
+      expect(readyAudioWithTs.textContent).toContain('已生成，等待写入工程…');
+      expect(readyAudioWithTs.querySelector('.om-sa-live-media-timer')?.textContent).toBe('4s');
+
+      // remote_ready without remoteCompletedAt hides the timer cleanly instead of ticking.
+      const readyAudioNoTs = audioRows[2]!;
+      expect(readyAudioNoTs.getAttribute('data-live-stage')).toBe('remote_ready');
+      expect(readyAudioNoTs.querySelector('.om-sa-live-media-timer')).toBeNull();
+
+      // Advancing wall clock by 10s updates active jobs, while remote_ready timers remain frozen.
+      await act(async () => {
+        vi.advanceTimersByTime(10_000);
+      });
+      expect(visualCards[0]!.querySelector('.om-sa-live-media-timer')?.textContent).toBe('12s');
+      expect(readyVisual.querySelector('.om-sa-live-media-timer')?.textContent).toBe('3s');
+      expect(audioRows[0]!.querySelector('.om-sa-live-media-timer')?.textContent).toBe('13s');
+      expect(readyAudioWithTs.querySelector('.om-sa-live-media-timer')?.textContent).toBe('4s');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps uncommitted mid-turn pilot-asset images in a quiet remote_ready state instead of a broken image fallback while still rendering committed library images (OPEND-8621)', async () => {
+    const midTurnUrl = '/cloud-api/super-agent/file-content?chatId=chat-8621&rootKey=workspace%3Achat-8621&path=assets%2Fwitch_sparks.png&raw=1&v=mjob_witch';
+    const libraryUrl = assetMediaUrl('lib-img-1', 'v1');
+    const jobs: SuperAgentLiveMediaJob[] = [
+      {
+        id: 'mjob_witch',
+        modality: 'image',
+        capabilityId: 'text-to-image',
+        title: 'witch_sparks',
+        state: 'completed',
+        stage: 'completed',
+        artifactId: 'pilot-asset:chat-8621:assets/witch_sparks.png',
+        previewUrl: midTurnUrl,
+        startedAt: 1000,
+        updatedAt: 5000,
+        finishedAt: 5000,
+      },
+      {
+        id: 'mjob_lib',
+        modality: 'image',
+        capabilityId: 'text-to-image',
+        title: 'Ready Sprite',
+        state: 'completed',
+        stage: 'completed',
+        artifactId: 'asset:lib-img-1:v1',
+        assetId: 'lib-img-1',
+        versionId: 'v1',
+        previewUrl: libraryUrl,
+        startedAt: 1000,
+        updatedAt: 4000,
+        finishedAt: 4000,
+      },
+    ];
+    const artifacts: SuperAgentArtifact[] = [
+      {
+        id: 'pilot-asset:chat-8621:assets/witch_sparks.png',
+        kind: 'asset-image',
+        title: 'witch_sparks',
+        filePath: 'assets/witch_sparks.png',
+        url: midTurnUrl,
+        previewUrl: midTurnUrl,
+        createdAt: 5000,
+        updatedAt: 5000,
+      },
+      {
+        id: 'asset:lib-img-1:v1',
+        kind: 'asset-image',
+        title: 'Ready Sprite',
+        assetId: 'lib-img-1',
+        versionId: 'v1',
+        url: libraryUrl,
+        previewUrl: libraryUrl,
+        createdAt: 4000,
+        updatedAt: 4000,
+      },
+    ];
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <LiveMediaShelf
+            jobs={jobs}
+            artifacts={artifacts}
+            onOpenArtifactId={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    // Uncommitted pilot-asset stays in quiet remote_ready state (no broken <img> or fallback icon).
+    const remoteReadyCard = container.querySelector('.om-sa-visual-card--live[data-live-stage="remote_ready"]');
+    expect(remoteReadyCard).not.toBeNull();
+    expect(remoteReadyCard?.textContent).toContain('witch_sparks');
+    expect(remoteReadyCard?.querySelector('img')).toBeNull();
+    expect(container.querySelector('.om-sa-visual-fallback')).toBeNull();
+
+    // Committed library asset renders its thumbnail immediately.
+    const completedImgs = Array.from(container.querySelectorAll<HTMLImageElement>('.om-sa-visual-card-img'));
+    expect(completedImgs).toHaveLength(1);
+    expect(completedImgs[0]?.getAttribute('src')).toBe(libraryUrl);
+  });
+
+  it('keeps a reused pilot-asset card with stale assetId/versionId and a mid-turn URL in remote_ready instead of rendering stale bytes (OPEND-8621)', async () => {
+    const midTurnUrl = '/cloud-api/super-agent/file-content?chatId=chat-8621&rootKey=workspace%3Achat-8621&path=assets%2Fwitch_sparks.png&raw=1&v=mjob_new';
+    const job: SuperAgentLiveMediaJob = {
+      id: 'mjob_new',
+      modality: 'image',
+      capabilityId: 'text-to-image',
+      title: 'witch_sparks',
+      state: 'completed',
+      stage: 'completed',
+      artifactId: 'pilot-asset:chat-8621:assets/witch_sparks.png',
+      previewUrl: midTurnUrl,
+      startedAt: 1000,
+      updatedAt: 5000,
+      finishedAt: 5000,
+    };
+    const reusedArtifact: SuperAgentArtifact = {
+      id: 'pilot-asset:chat-8621:assets/witch_sparks.png',
+      kind: 'asset-image',
+      title: 'witch_sparks',
+      filePath: 'assets/witch_sparks.png',
+      assetId: 'stale-asset',
+      versionId: 'stale-version',
+      url: midTurnUrl,
+      previewUrl: midTurnUrl,
+      createdAt: 5000,
+      updatedAt: 5000,
+    };
+
+    container = document.createElement('div');
+    document.body.appendChild(container);
+    root = createRoot(container);
+
+    await act(async () => {
+      root!.render(
+        <I18nProvider initialLocale="en">
+          <LiveMediaShelf
+            jobs={[job]}
+            artifacts={[reusedArtifact]}
+            onOpenArtifactId={vi.fn()}
+          />
+        </I18nProvider>,
+      );
+    });
+    await flush();
+
+    expect(container.querySelector('[data-live-stage="remote_ready"]')).not.toBeNull();
+    expect(container.querySelector('.om-sa-visual-card-img')).toBeNull();
   });
 });

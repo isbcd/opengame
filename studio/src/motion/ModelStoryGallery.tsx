@@ -64,7 +64,7 @@ export function StoryCard({ title, labels, featureLabel, description, poster, po
         { duration: 180, easing: 'cubic-bezier(.2, .8, .2, 1)' });
     }
   }
-  return <article className="om-story-item"><Button type="button" variant="ghost" className="om-scene-tile om-story-card h-auto whitespace-normal font-normal items-stretch justify-normal enabled:hover:bg-transparent enabled:active:scale-100" onClick={onClick} disabled={disabled}
+  return <article className="om-story-item"><Button size="sm" type="button" variant="ghost" className="om-scene-tile om-story-card h-auto whitespace-normal font-normal items-stretch justify-normal enabled:hover:bg-transparent enabled:active:scale-100" onClick={onClick} disabled={disabled}
     aria-labelledby={showCoverCredit ? titleId : undefined}
     onPointerEnter={tryGame ? followPointer : undefined} onPointerMove={tryGame ? followPointer : undefined}>
     <span ref={rank === 1 ? rankCover : undefined} className="om-scene-tile-art" style={{ objectPosition: position }}>

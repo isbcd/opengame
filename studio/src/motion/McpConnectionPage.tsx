@@ -109,7 +109,7 @@ export function McpConnectionPage({
   const { t, locale } = useI18n();
   const toast = useToast();
   const community = useCommunityLink();
-  const { info, failed, retry } = useIntegrationInfo();
+  const { info, setupHelpUrl, failed, retry } = useIntegrationInfo();
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const httpTransport = isStreamableHttpTransport(info?.transport) ? info.transport : null;
@@ -228,11 +228,11 @@ export function McpConnectionPage({
 
   const supported = supportsConnection(client, info);
   const language = locale === 'zh-CN' ? 'zh-CN' : 'en';
-  const prompt = setupPrompt(info, client.host, language, t).replace('MCP / CLI', agent);
-  const taskSetupPrompt = setupPrompt(info, client.host, language, t, { waitForBrief: false }).replace('MCP / CLI', agent);
+  const prompt = setupPrompt(info, client.host, language, t, { setupHelpUrl }).replace('MCP / CLI', agent);
+  const taskSetupPrompt = setupPrompt(info, client.host, language, t, { waitForBrief: false, setupHelpUrl }).replace('MCP / CLI', agent);
   const examplePrompt = supported
     ? taskSetupPrompt
-    : setupPrompt(info, 'mcp', language, t, { waitForBrief: false }).replace('MCP / CLI', t('your Agent'));
+    : setupPrompt(info, 'mcp', language, t, { waitForBrief: false, setupHelpUrl }).replace('MCP / CLI', t('your Agent'));
   const manual = info
     ? desktop
       ? claudeDesktopManualConnection(info, language)
@@ -490,7 +490,7 @@ export function McpConnectionPage({
                   ? 'ChatGPT Cloud requires a public HTTPS Streamable HTTP /mcp endpoint with OAuth 2.1 enabled. Use Codex, Claude Code, Cursor or DeepSeek Harness with this local HTTP endpoint, or deploy OpenMotion behind HTTPS.'
                   : 'ChatGPT cloud cannot connect to this local workspace. Choose a local Agent above.')}</p>
                 <pre className="om-code-block">{manual}</pre>
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button h-auto"
                   onClick={() => {
@@ -675,7 +675,7 @@ export function McpConnectionPage({
             <p className="om-muted">{t(matchedExample.description)}</p>
             <pre className="om-code-block">{capabilityPrompt(matchedExample)}</pre>
             <div className="om-control-row">
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 data-primary
@@ -684,7 +684,7 @@ export function McpConnectionPage({
                 <RemixIcon name="file-copy-line" size={15} aria-hidden="true" />
                 {t('Copy prompt')}
               </Button>
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 onClick={() => heading.current?.scrollIntoView({ block: 'start', behavior: 'smooth' })}

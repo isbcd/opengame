@@ -1,3 +1,4 @@
+import { contentPolicyCategory } from '../../../../../packages/opentv-shared/content-policy.ts';
 import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-limit.ts';
 import type { CloudJob } from '../api/cloudJobs.ts';
 import { cloudEn, cloudZh } from '../i18n/cloud.ts';
@@ -30,20 +31,15 @@ export function latestNodeJobs(jobs: CloudJob[]) {
 }
 
 export function cloudErrorCode(job: CloudJob) {
-  const code = typeof job.errorCode === 'string' ? job.errorCode.toLowerCase() : undefined;
+  const code = typeof job.errorCode === 'string' ? job.errorCode.trim().toLowerCase() : undefined;
+  const policy = contentPolicyCategory(code ?? '');
+  if (policy) return policy === 'content_policy' ? 'input_policy_rejected' : policy;
   switch (code) {
     case 'session_expired': return 'auth_expired';
-    case 'upstream_http_429': return 'rate_limited';
-    case 'input_policy':
-    case 'input_policy_rejected':
-    case 'inputimagesensitivecontentdetected':
-    case 'inputimagesensitivecontentdetected.privacyinformation':
-    case 'inputtextsensitivecontentdetected':
-    case 'content_policy': return 'input_policy_rejected';
-    case 'output_policy':
-    case 'output_policy_rejected':
-    case 'outputimagesensitivecontentdetected':
-    case 'outputvideosensitivecontentdetected': return 'output_policy_rejected';
+    case 'upstream_http_429':
+    case 'upstream_rate_limited':
+    case 'rate_limit_exceeded':
+    case 'too_many_requests': return 'rate_limited';
     default: return code;
   }
 }

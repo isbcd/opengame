@@ -31,11 +31,37 @@ import type {
   PilotProjectMountInput,
   SessionConfig,
   SessionMountSnapshot,
-  SessionSkillPackageConfig,
 } from '@powerformer-internal/pilot-sdk';
-import { MCP_HTTP_PATH } from '../../../shared/mcp-http.ts';
 import { runtimeEnv, type RuntimeEnv } from '../../../shared/runtime-env.ts';
 import type { SuperAgentChat, SuperAgentPilotMount, SuperAgentPilotSession } from '../../../shared/super-agent.ts';
+import {
+  CLOUD_PILOT_ENABLED_STUDIOS,
+  configuredPilotSkills,
+  DEFAULT_PILOT_SKILLS_RESOURCE_ID,
+  describePilotDefaultSkills,
+  effectivePilotSkills,
+  isEvalSkillOverrideAllowed,
+  isGameArchiveImportEnabled,
+  parseCreateEvalOptions,
+  pilotMcpUrl,
+  pilotSkillsKey,
+  serializeSessionSkillEntry,
+  type PilotSkills,
+} from './skills.ts';
+
+export {
+  CLOUD_PILOT_ENABLED_STUDIOS,
+  configuredPilotSkills,
+  DEFAULT_PILOT_SKILLS_RESOURCE_ID,
+  describePilotDefaultSkills,
+  effectivePilotSkills,
+  isEvalSkillOverrideAllowed,
+  isGameArchiveImportEnabled,
+  parseCreateEvalOptions,
+  pilotMcpUrl,
+  pilotSkillsKey,
+  type PilotSkills,
+};
 import { conversationDigest } from '../../conversation-digest.ts';
 import { observePilotRequest } from '../../../src/observability/gateway-metrics.ts';
 import { projectMountPath, type ProjectAccess } from '../../../shared/agent-projects.ts';
@@ -70,15 +96,6 @@ export type PilotSessionGame = { gameId: string; shelfProjectId?: string };
  */
 export const ATTACHMENTS_MOUNT = '_attachments';
 
-/** OpenDesign's generalized System Prompt + Skills package in Prism, pinned to one version per environment. */
-export type PilotSkills = SessionSkillPackageConfig;
-
-/** The Prism resource of OpenGame's Skills package, unless `APP_PILOT_SKILLS_RESOURCE_ID` names another. */
-export const DEFAULT_PILOT_SKILLS_RESOURCE_ID = '01306d95-1eac-45cd-a2f4-35759cd20c0d';
-
-/** Studios currently exposed to a cloud Pilot Agent turn (`src/mcp/pilot-game-kernel.ts` + `instructions.ts`). */
-export const CLOUD_PILOT_ENABLED_STUDIOS = ['game', 'design', 'motion'] as const;
-
 /** True when the cloud deployment has wired the independent OpenTV backend over Contract ②. */
 export function isCloudTvStudioEnabled(env: RuntimeEnv = runtimeEnv): boolean {
   const baseUrl = env.source.OPENTV_INTERNAL_BASE_URL?.trim();
@@ -92,52 +109,6 @@ export function enabledCloudPilotStudios(env: RuntimeEnv = runtimeEnv): Array<'g
     ? [...CLOUD_PILOT_ENABLED_STUDIOS, 'tv']
     : [...CLOUD_PILOT_ENABLED_STUDIOS];
 }
-
-export const VALID_PILOT_SKILLS_VERSION = /^[A-Za-z0-9._+-]{1,128}$/;
-
-/** True only when the deployment explicitly enables candidate Skills version overrides for strategy evaluations. */
-export function isEvalSkillOverrideAllowed(env: RuntimeEnv = runtimeEnv): boolean {
-  return env.bool('pilotAllowEvalSkillOverride', false);
-}
-
-/** True only when the deployment explicitly enables headless ZIP archive import in cloud mode. */
-export function isGameArchiveImportEnabled(env: RuntimeEnv = runtimeEnv): boolean {
-  return env.bool('gameArchiveImportEnabled', false);
-}
-
-/** The configured Skills package; none without a pinned `APP_PILOT_SKILLS_VERSION`. */
-export function configuredPilotSkills(env: RuntimeEnv = runtimeEnv): PilotSkills | undefined {
-  const version = env.get('pilotSkillsVersion');
-  return version ? { resourceId: env.get('pilotSkillsResourceId') ?? DEFAULT_PILOT_SKILLS_RESOURCE_ID, version } : undefined;
-}
-
-/** Resolves the effective Skills package for a conversation, applying a per-chat candidate version only when allowed. */
-export function effectivePilotSkills(
-  base: PilotSkills | undefined,
-  chat: Pick<SuperAgentChat, 'remote'>,
-  env: RuntimeEnv = runtimeEnv,
-): PilotSkills | undefined {
-  const override = chat.remote?.evalSkillsVersion;
-  if (override && VALID_PILOT_SKILLS_VERSION.test(override) && isEvalSkillOverrideAllowed(env)) {
-    return {
-      resourceId: base?.resourceId ?? env.get('pilotSkillsResourceId') ?? DEFAULT_PILOT_SKILLS_RESOURCE_ID,
-      version: override,
-    };
-  }
-  return base;
-}
-
-/** OpenGame's cloud MCP endpoint at the public origin; none without a valid public origin. */
-export function pilotMcpUrl(env: RuntimeEnv = runtimeEnv): string | undefined {
-  const origin = env.get('publicOrigin');
-  if (!origin) return undefined;
-  try {
-    return `${new URL(origin).origin}${MCP_HTTP_PATH}`;
-  } catch {
-    return undefined;
-  }
-}
-
 export type PilotSession = {
   sessionId: string;
   /**
@@ -170,6 +141,16 @@ export interface PilotSessions {
    * so later sessions of the conversation mount it too (OPEND-6562).
    */
   mountAttachments(turn: PilotTurn, session: PilotSession, shelfProjectId: string): Promise<void>;
+  /**
+   * Refreshes an already-mounted project slot with `remount: true` (never `force: true`) after a direct Shelf
+   * write such as copying turn attachments into a mounted writable game project (OPEND-8585). Best-effort on
+   * dirty-slot conflicts so uncommitted local sandbox edits are never overwritten.
+   */
+  remountProject?(
+    turn: PilotTurn,
+    session: PilotSession,
+    project: Pick<SuperAgentPilotMount, 'projectId' | 'shelfProjectId' | 'access'>,
+  ): Promise<void>;
 }
 
 export type PilotSessionErrorCode =
@@ -301,7 +282,7 @@ function sameMounts(a: readonly SuperAgentPilotMount[] | undefined, b: readonly 
 
 /** Whether the session was created with the current instructions and Skills package. */
 function currentSetup(record: SuperAgentPilotSession, skills: PilotSkills | undefined): boolean {
-  return record.instructionsVersion === PILOT_INSTRUCTIONS_VERSION && record.skillsVersion === skills?.version;
+  return record.instructionsVersion === PILOT_INSTRUCTIONS_VERSION && record.skillsVersion === pilotSkillsKey(skills);
 }
 
 /** Whether Pilot reports `mount` where the contract puts it. */
@@ -415,7 +396,7 @@ function sessionConfig(
     ...(mounts.length
       ? { projects: mounts.map(mount => ({ shelfProjectId: mount.shelfProjectId, name: mount.projectId, access: mount.access })) }
       : {}),
-    ...(skills ? { skills: [{ resourceId: skills.resourceId, version: skills.version }] } : {}),
+    ...(skills ? { skills: [serializeSessionSkillEntry(skills)] } : {}),
     ...(mcpUrl ? { mcp: { url: mcpUrl } } : {}),
   };
 }
@@ -665,6 +646,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
     for (let attempt = 0; ; attempt += 1) {
       deadline.throwIfAborted();
       const requestId = pilotSessionRequestId(chat.id, seq);
+      const skillsVersionKey = pilotSkillsKey(skills);
       const record: SuperAgentPilotSession = {
         seq,
         ...(game ? { gameId: game.gameId } : {}),
@@ -672,7 +654,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
         modelProvider: model.provider,
         modelId: model.id,
         instructionsVersion: PILOT_INSTRUCTIONS_VERSION,
-        ...(skills ? { skillsVersion: skills.version } : {}),
+        ...(skillsVersionKey ? { skillsVersion: skillsVersionKey } : {}),
         mounts,
         pendingRequestId: requestId,
       };
@@ -701,7 +683,7 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
           model: `${model.provider}/${model.id}`,
           gameId: game?.gameId ?? null,
           mounts: mounts.length,
-          skillsVersion: skills?.version ?? null,
+          skillsVersion: skillsVersionKey ?? null,
         });
         return { sessionId, fresh: true, ...(game ? { game } : {}), projects, ...(outputs ? { outputs: outputs.access } : {}) };
       } catch (error) {
@@ -847,6 +829,29 @@ export function createPilotSessions(deps: PilotSessionsDeps): PilotSessions {
       if (current && !current.mounts?.some(item => sameMount(item, mount))) {
         current.mounts = [...(current.mounts ?? []).filter(item => item.projectId !== ATTACHMENTS_MOUNT), mount];
         await deps.persist(turn);
+      }
+    },
+
+    async remountProject(turn, session, project) {
+      const client = requireClient();
+      const signal = turn.abortController?.signal;
+      const deadline = turnDeadline(turn);
+      try {
+        await mountSessionProject(client, session.sessionId, project, deadline, true);
+      } catch (error) {
+        signal?.throwIfAborted();
+        if (errorCode(error) === 'not_found' && await sessionGone(client, session.sessionId, deadline)) {
+          throw new PilotSessionError('session_missing', 'The cloud Agent no longer has this session.', { cause: error });
+        }
+        // Best-effort refresh: never pass force=true and never fail the turn if the slot has uncommitted local edits
+        // (409 mount_conflict / open_write_handles) or a transient remount error; Pilot's backstop handles recovery.
+        log('Pilot project remount skipped after attachment copy', {
+          chatId: turn.chat.id,
+          sessionId: session.sessionId,
+          projectId: project.projectId,
+          shelfProjectId: project.shelfProjectId,
+          code: errorCode(error) ?? null,
+        });
       }
     },
 

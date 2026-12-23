@@ -263,7 +263,7 @@ export function AgentAutomationCard({
           <h2 className="om-subtitle">{t('Batch Optimization & Triggers')}</h2>
           <span className="om-badge">MCP · Agent</span>
         </div>
-        <Button variant="ghost" className="om-button" onClick={() => void refreshAll()}>
+        <Button size="sm" variant="ghost" className="om-button" onClick={() => void refreshAll()}>
           <RemixIcon name="refresh-line" size={14} />
           {t('Refresh')}
         </Button>
@@ -296,7 +296,7 @@ export function AgentAutomationCard({
             aria-label={t('Batch items')}
           />
           <div>
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button"
               data-primary
@@ -331,7 +331,7 @@ export function AgentAutomationCard({
               </div>
               <div className="om-runtime-row-actions">
                 {batch.state === 'running' ? (
-                  <Button
+                  <Button size="sm"
                     variant="ghost"
                     className="om-button"
                     disabled={busyId === batch.id}
@@ -343,7 +343,7 @@ export function AgentAutomationCard({
                 ) : (
                   <>
                     {batch.counts.failed > 0 && (
-                      <Button
+                      <Button size="sm"
                         variant="ghost"
                         className="om-button"
                         disabled={busyId === batch.id}
@@ -353,7 +353,7 @@ export function AgentAutomationCard({
                         {t('Retry failed')}
                       </Button>
                     )}
-                    <Button
+                    <Button size="sm"
                       variant="ghost"
                       className="om-button"
                       disabled={busyId === batch.id}
@@ -404,7 +404,7 @@ export function AgentAutomationCard({
                 aria-label={t('Target MCP tool')}
               />
             </label>
-            <Button
+            <Button size="sm"
               variant="ghost"
               className="om-button"
               data-primary
@@ -440,7 +440,7 @@ export function AgentAutomationCard({
                 </div>
               </div>
               <div className="om-runtime-row-actions">
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button"
                   disabled={busyId === trigger.id}
@@ -449,7 +449,7 @@ export function AgentAutomationCard({
                   <RemixIcon name="play-fill" size={14} />
                   {t('Fire now')}
                 </Button>
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button"
                   disabled={busyId === trigger.id}

@@ -22,6 +22,7 @@ import { FirstExportUpsellBar } from "../../motion/monetization/FirstExportUpsel
 import { trackV2ElementClicked, trackV2ElementViewed } from "../../motion/trackingV2";
 import { copyTextToClipboard } from "../../utils/clipboard";
 import { normalizeHookId, sanitizeSnakeEnum, sanitizeV2EntityId } from "../../../../tracking/v2/contract.ts";
+import { publicUrl } from '../../utils/publicBase';
 
 const EXPORT_UPSELL_DISMISSED_KEY = 'openmotion.export-upsell.dismissed';
 function isExportUpsellDismissed(): boolean {
@@ -171,7 +172,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
       return;
     }
     if (tab) {
-      tab.location.href = fileSrc;
+      tab.location.href = publicUrl(fileSrc);
       finish({ outcome: 'success', file_status: fileStatus, delivery_status: 'opened' });
     } else {
       finish({ outcome: 'failure', file_status: fileStatus, delivery_status: 'popup_blocked' });
@@ -337,7 +338,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
         <div className="flex items-center gap-1.5 shrink-0">
           {isRendering ? (
             <Button
-              size="sm"
+              size="xs"
               variant="secondary"
               onClick={(e) => {
                 e.stopPropagation();
@@ -358,12 +359,12 @@ export const RenderQueueItem = memo(function RenderQueueItem({
               {t("Cancel")}</Button>
           ) : awaitingResult ? (
             <>
-              {onRecheck && <Button size="sm" variant="secondary" disabled={checking} onClick={onRecheck}>
+              {onRecheck && <Button size="xs" variant="secondary" disabled={checking} onClick={onRecheck}>
                 {t(checking ? 'Checking…' : 'Recheck')}
               </Button>}
               {job.status === 'unknown' && job.nativeJobId && !job.requestNotFound && (
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="ghost"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -386,7 +387,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
               )}
               {job.status === 'unknown' && job.requestNotFound && (
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="ghost"
                   onClick={(e) => {
                     e.stopPropagation();
@@ -400,7 +401,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
           ) : confirmingDelete ? (
             <>
               <Button
-                size="sm"
+                size="xs"
                 variant="danger"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -411,7 +412,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
               >
                 {t("Delete?")}</Button>
               <Button
-                size="sm"
+                size="xs"
                 variant="ghost"
                 onClick={(e) => {
                   e.stopPropagation();
@@ -425,7 +426,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
               {isComplete && (
                 <Tooltip label={t(canAccessFile ? 'Download' : checkingFile ? 'Checking file…' : 'Recheck the file before downloading')}>
                   <IconButton
-                    size="sm"
+                    size="xs" className="size-ctl-sm"
                     onClick={(event) => void handleDownload(event)}
                     disabled={!canAccessFile}
                     aria-label={t("Download {value0}", { value0: job.filename })}
@@ -437,7 +438,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
               )}
               <Tooltip label={t("Delete")}>
                 <IconButton
-                  size="sm"
+                  size="xs" className="size-ctl-sm"
                   onClick={(e) => {
                     e.stopPropagation();
                     setConfirmingDelete(true);
@@ -461,13 +462,13 @@ export const RenderQueueItem = memo(function RenderQueueItem({
             ? 'No active worker is attached. A new export keeps this unknown record.'
             : 'The export result is not confirmed. Recheck the original task.')}</p>
         <div className="flex flex-wrap gap-1.5 mt-1">
-          {job.requestNotFound && !job.nativeJobId && <Button size="sm" variant="secondary" onClick={() => {
+          {job.requestNotFound && !job.nativeJobId && <Button size="xs" variant="secondary" onClick={() => {
             const finish = beginStudioIo('reload_editor');
             finish({ outcome: 'unknown' });
             window.location.reload();
           }}>{t('Reload editor')}</Button>}
-          <Button size="sm" variant="ghost" onClick={() => void copyDiagnostic()}>{t('Copy diagnostics')}</Button>
-          <Button size="sm" variant="ghost" aria-expanded={showDiagnostic} aria-controls={diagnosticId} onClick={() => setShowDiagnostic(value => !value)}>{t(showDiagnostic ? 'Hide diagnostics' : 'Diagnostic information')}</Button>
+          <Button size="xs" variant="ghost" onClick={() => void copyDiagnostic()}>{t('Copy diagnostics')}</Button>
+          <Button size="xs" variant="ghost" aria-expanded={showDiagnostic} aria-controls={diagnosticId} onClick={() => setShowDiagnostic(value => !value)}>{t(showDiagnostic ? 'Hide diagnostics' : 'Diagnostic information')}</Button>
         </div>
         {showDiagnostic && <pre id={diagnosticId} tabIndex={0} aria-label={t('Diagnostic information')} className="mt-1 p-2 rounded-md bg-input text-step-11 text-text-3 whitespace-pre-wrap break-all max-h-40 overflow-auto">{diagnostic}</pre>}
       </div>}
@@ -479,13 +480,13 @@ export const RenderQueueItem = memo(function RenderQueueItem({
       />}
       {isComplete && (checkingFile || fileAccess === 'unavailable' || fileAccess === 'unknown') && <div className="mt-2 flex flex-wrap items-center gap-2">
         <p className="text-step-11 text-text-4">{t(checkingFile ? 'Checking file…' : fileAccess === 'unavailable' ? 'Export completed. The original file is currently unavailable; the record is kept.' : 'Export completed. File access could not be confirmed.')}</p>
-        <Button size="sm" variant="secondary" disabled={checkingFile} onClick={() => void handleRecheckFile()}>{t(checkingFile ? 'Checking file…' : 'Recheck file')}</Button>
+        <Button size="xs" variant="secondary" disabled={checkingFile} onClick={() => void handleRecheckFile()}>{t(checkingFile ? 'Checking file…' : 'Recheck file')}</Button>
       </div>}
       {isComplete && canAccessFile && !upsellDismissed && chrome && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md bg-input px-2.5 py-1.5 text-step-11 text-text-4">
           <div className="flex flex-wrap items-center gap-2">
             <span>{t('Make it ready to publish:')}</span>
-            <Button size="sm" variant="ghost" onClick={() => {
+            <Button size="xs" variant="ghost" onClick={() => {
               const entryId = upsellEntryIdRef.current;
               upsellEntryIdRef.current = newCampaignEntryId();
               trackV2ElementClicked(
@@ -514,7 +515,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
               chrome.openAssets();
               onClose?.();
             }}>{t('AI voiceover / BGM')}</Button>
-            <Button size="sm" variant="ghost" onClick={() => {
+            <Button size="xs" variant="ghost" onClick={() => {
               const entryId = upsellEntryIdRef.current;
               upsellEntryIdRef.current = newCampaignEntryId();
               trackV2ElementClicked(

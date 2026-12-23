@@ -111,7 +111,7 @@ export function PluginsPage({
           <section className="om-plugins-section" aria-labelledby="plugins-mcp-heading">
             <header className="om-plugins-section-header">
               <h2 id="plugins-mcp-heading">{t('MCP supported products')}</h2>
-              <Button variant="ghost" className="om-button h-auto" onClick={() => onOpenMcp()}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => onOpenMcp()}>
                 <RemixIcon name="plug-line" size={16} />
                 {t('Full MCP guide')}
                 <RemixIcon name="arrow-right-line" size={15} />
@@ -156,7 +156,7 @@ export function PluginsPage({
           <section className="om-plugins-section" aria-labelledby="plugins-skills-heading">
             <header className="om-plugins-section-header">
               <h2 id="plugins-skills-heading">{t('Featured skills')}</h2>
-              <Button variant="ghost" className="om-button h-auto" onClick={onOpenAllSkills}>
+              <Button size="sm" variant="ghost" className="om-button h-auto" onClick={onOpenAllSkills}>
                 <RemixIcon name="apps-2-line" size={16} />
                 {t('View all skills')}
                 <RemixIcon name="arrow-right-line" size={15} />

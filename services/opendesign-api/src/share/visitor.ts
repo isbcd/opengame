@@ -4,6 +4,7 @@ import { pipeline } from 'node:stream/promises';
 import type { DesignPublicationRecord, Queryable } from '../db/types.js';
 import { previewGuard } from '../preview-guard.js';
 import { ShelfError, type ShelfClient } from '../shelf/client.js';
+import type { DesignBackendMetrics, ShareStopSurface } from '../observability/metrics.js';
 import {
   SHARE_VIEWER_BRIDGE_RUNTIME_REVISION,
   shareViewerBridgeScript,
@@ -13,6 +14,7 @@ import { resolvePublicShareOrigin, resolveShareShellOrigin, type ShareOrigins } 
 interface VisitorDependencies extends ShareOrigins {
   db: Queryable;
   shelf: Pick<ShelfClient, 'readFileStream'>;
+  metrics?: DesignBackendMetrics;
 }
 
 const mime: Record<string, string> = {
@@ -232,6 +234,7 @@ export async function handlePublicShareRequest(req: IncomingMessage, res: Server
   res.setHeader('X-Content-Type-Options', 'nosniff');
   const controller = new AbortController();
   res.once('close', () => { if (!res.writableFinished) controller.abort(); });
+  let surface: ShareStopSurface = 'visitor';
   try {
     const previewOrigin = resolvePublicShareOrigin(deps);
     if (!previewGuard(previewOrigin)(req.headers.host ?? '')) return fail(res, 403, 'PREVIEW_ORIGIN_ISOLATED');
@@ -250,8 +253,12 @@ export async function handlePublicShareRequest(req: IncomingMessage, res: Server
 
     const viewer = /^\/s\/([\w-]{32})(\/meta)?$/.exec(path);
     const content = /^\/p\/([\w-]{32})\/v(\d+)\/(.+)$/.exec(path);
+    surface = content ? 'asset' : viewer?.[2] ? 'meta' : 'visitor';
     const token = viewer?.[1] ?? content?.[1];
-    if (!token) return fail(res, 404, 'PUBLICATION_NOT_FOUND');
+    if (!token) {
+      deps.metrics?.recordPublicShareAccess({ surface, outcome: 'not_found', failureCode: 'not_found' });
+      return fail(res, 404, 'PUBLICATION_NOT_FOUND');
+    }
 
     // When a dedicated interactive share shell host is configured, redirect preview-origin
     // `/s/:token` visits to the share shell host (without setting cookies or touching assets).
@@ -259,6 +266,7 @@ export async function handlePublicShareRequest(req: IncomingMessage, res: Server
       res.statusCode = 302;
       res.setHeader('Location', `${shareShellOrigin}/s/${token}`);
       res.end();
+      deps.metrics?.recordPublicShareAccess({ surface, outcome: 'success', failureCode: 'none' });
       return;
     }
 
@@ -268,30 +276,77 @@ export async function handlePublicShareRequest(req: IncomingMessage, res: Server
        FROM design_publications pub WHERE public_token = $1
          AND EXISTS (SELECT 1 FROM design_projects p WHERE p.project_id = pub.project_id
            AND p.workspace_id = pub.workspace_id AND p.deleted_at IS NULL)`, [token])).rows;
-    if (!row) return fail(res, 404, 'PUBLICATION_NOT_FOUND');
-    if (row.status === 'stopped') return fail(res, 410, 'PUBLICATION_STOPPED');
+    if (!row) {
+      deps.metrics?.recordPublicShareAccess({ surface, outcome: 'not_found', failureCode: 'not_found' });
+      return fail(res, 404, 'PUBLICATION_NOT_FOUND');
+    }
+    if (row.status === 'stopped') {
+      deps.metrics?.recordPublicShareAccess({
+        surface,
+        outcome: 'blocked_stopped',
+        failureCode: 'publication_stopped',
+      });
+      deps.metrics?.recordShareStopEnforcement({ surface, statusCode: 410 });
+      return fail(res, 410, 'PUBLICATION_STOPPED');
+    }
+    if (row.status !== 'active') {
+      deps.metrics?.recordShareStopEnforcement({ surface, statusCode: 200, outcome: 'leaked' });
+    }
     if (content) {
       const requestedGen = Number(content[2]);
       if (requestedGen !== row.generation || !('files_manifest' in row)) {
         if (commentBridge && Number.isInteger(requestedGen) && requestedGen > 0 && requestedGen < row.generation) {
+          deps.metrics?.recordPublicShareAccess({ surface, outcome: 'failed', failureCode: 'other' });
           return fail(res, 409, 'SHARE_GENERATION_MISMATCH');
         }
+        deps.metrics?.recordPublicShareAccess({ surface, outcome: 'not_found', failureCode: 'not_found' });
         return fail(res, 404, 'PUBLICATION_NOT_FOUND');
       }
-      return await asset(req, res, deps.shelf, row, content[3]!, frameAncestors, commentBridge, controller.signal);
+      await asset(req, res, deps.shelf, row, content[3]!, frameAncestors, commentBridge, controller.signal);
+      if (res.statusCode === 404) {
+        deps.metrics?.recordPublicShareAccess({ surface, outcome: 'not_found', failureCode: 'not_found' });
+      } else if (res.statusCode >= 500) {
+        deps.metrics?.recordPublicShareAccess({
+          surface,
+          outcome: 'failed',
+          failureCode: res.statusCode === 502 || res.statusCode === 503 ? 'shelf_unavailable' : 'internal_error',
+        });
+      } else if (res.statusCode >= 400) {
+        deps.metrics?.recordPublicShareAccess({ surface, outcome: 'failed', failureCode: 'other' });
+      } else {
+        deps.metrics?.recordPublicShareAccess({ surface, outcome: 'success', failureCode: 'none' });
+      }
+      return;
     }
     if (viewer?.[2]) {
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.end(JSON.stringify({
         title: row.title, entryPath: row.entry_path, generation: row.generation, publishedAt: row.published_at,
       }));
+      deps.metrics?.recordPublicShareAccess({ surface, outcome: 'success', failureCode: 'none' });
       return;
     }
     shell(res, row);
+    deps.metrics?.recordPublicShareAccess({ surface, outcome: 'success', failureCode: 'none' });
   } catch (error) {
     if (res.destroyed) return;
-    if (res.headersSent) return res.destroy();
-    if (error instanceof ShelfError && error.status === 404) return fail(res, 404, 'NOT_FOUND');
+    if (res.headersSent) {
+      deps.metrics?.recordPublicShareAccess({
+        surface,
+        outcome: 'failed',
+        failureCode: error instanceof ShelfError ? 'shelf_unavailable' : 'internal_error',
+      });
+      return res.destroy();
+    }
+    if (error instanceof ShelfError && error.status === 404) {
+      deps.metrics?.recordPublicShareAccess({ surface, outcome: 'not_found', failureCode: 'not_found' });
+      return fail(res, 404, 'NOT_FOUND');
+    }
+    deps.metrics?.recordPublicShareAccess({
+      surface,
+      outcome: 'failed',
+      failureCode: error instanceof ShelfError ? 'shelf_unavailable' : 'internal_error',
+    });
     fail(res, 503, 'SERVICE_UNAVAILABLE');
   }
 }

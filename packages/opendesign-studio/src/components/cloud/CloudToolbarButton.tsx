@@ -1,5 +1,5 @@
 import { createContext, useContext, type ComponentType, type ComponentPropsWithoutRef, type ReactElement, type ReactNode } from 'react';
-import { Button, type ButtonProps } from 'open-design-ui-tabs/button';
+import { Button, type ButtonProps } from 'open-design-ui/button';
 import { Input } from '../../shims/components';
 
 export interface CloudToolbarMenuProps {

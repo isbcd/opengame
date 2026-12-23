@@ -2,7 +2,7 @@
 import { createRoot, type Root } from 'react-dom/client';
 import { loadReportingTransport } from './reporting';
 import { findMediaStudio } from '../../../shared/studio-catalog';
-import { act, type ComponentProps } from 'react';
+import { act, useState, type ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { studioDestination } from './creativeStudios';
@@ -199,6 +199,13 @@ it.each([
       expect(submit.textContent).toContain('Upgrade to Plus');
       expect(container.textContent).not.toContain('Configure a provider or sign in to use media models.');
       expect(container.textContent).toContain(status === 'expired' || expiresAt ? 'Your signup gift has expired.' : 'No active signup gift remains.');
+      // ODC-145: Free $0 / exhausted grant must expose both Upgrade and Wallet Top-up exits while preserving draft.
+      const topUpBtn = container.querySelector<HTMLButtonElement>('[data-testid="grant-exhausted-topup"]');
+      expect(topUpBtn).not.toBeNull();
+      open.mockClear();
+      await act(async () => topUpBtn!.click());
+      expect(open).toHaveBeenCalledWith(expect.stringContaining('billing=recharge'), '_blank', 'noopener,noreferrer');
+      expect(container.querySelector('textarea')?.value).toBe(draft.prompt);
     }
   } finally {
     resetAccountSummaryCacheForTest();
@@ -265,5 +272,554 @@ it.each([
     resetAccountSummaryCacheForTest();
     setCachedCloudDisklessMode(null);
     open.mockRestore();
+  }
+});
+
+it.each([
+  ['free', 'text-to-image', 'image'],
+  ['go', 'image-edit', 'image'],
+  ['free', 'text-to-video', 'video'],
+  ['go', 'image-to-video', 'video'],
+] as const)('keeps %s previews locked in OpenGame %s before account hydration', async (plan, scene, modality) => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const gate = await import('./monetization/monetizationGateBus');
+  const clicks = vi.spyOn(await import('./trackingV2'), 'trackV2ElementClicked').mockReturnValue('disabled');
+  const balance = vi.spyOn(gate, 'openBalanceGate').mockImplementation(() => {});
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockReturnValue(new Promise(() => {}));
+  const image = modality === 'image';
+  const preview: Model = {
+    id: 'opendesign:preview', provider: 'opendesign', modelId: 'preview', label: 'Preview model', source: 'builtin',
+    modality, mode: image ? 'text-to-image' : 'text-to-video', supportsImageReference: true, maxInputImages: 1,
+    generationOptions: { delivery: 'provider', fields: [{ key: image ? 'quality' : 'ratio', label: image ? 'Quality' : 'Aspect ratio',
+      kind: 'choice', choices: (image ? ['medium', 'high'] : ['16:9', '4:3']).map(value => ({ value, label: value })) },
+      ...(image ? [{ key: 'background', label: 'Background', kind: 'choice' as const, choices: [{ value: 'opaque', label: 'Opaque' }] }] : []),
+    ] },
+  };
+  const provider: ProviderState = { ...unifiedCloudProvider, available: false, plan, mediaEntitlement: 'not-included' };
+  const chooseModel = vi.fn();
+  const draft = { modality, prompt: 'Ocean sunset', references: scene.startsWith('image-') ? [reference('source')] : [] };
+  try {
+    await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
+      catalog: { catalog: { mode: 'opendesign', models: [preview], status: { routes: {}, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+      chooseModel, remember: vi.fn(), destination: mediaEditorDestination(scene, preview.id),
+    }} />));
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+    const trigger = container.querySelector<HTMLButtonElement>(image ? '.om-image-settings-trigger' : 'button[aria-label="Generation model"]')!;
+    expect(trigger).toBeTruthy();
+    expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(true);
+    await act(async () => trigger.click());
+    const row = document.querySelector<HTMLButtonElement>('[role="option"][data-locked="true"]')!;
+    expect(row).toBeTruthy();
+    const options = document.querySelectorAll('[role="option"]');
+    expect(options.length).toBeGreaterThan(1);
+    expect([...options].every(option => option.getAttribute('data-locked') === 'true')).toBe(true);
+    await act(async () => row.click());
+    expect(balance).toHaveBeenCalledWith(expect.objectContaining({ hookId: 'model_picker_upgrade', modality }));
+    expect(clicks).toHaveBeenCalledWith(expect.objectContaining({
+      hook_id: 'model_switcher_gate', entry_id: balance.mock.calls[0][0]?.entryId,
+    }), expect.anything());
+    if (image) await openImageSettings();
+    else await act(async () => container.querySelector<HTMLButtonElement>('.om-video-param-strip')!.click());
+    const parameterChoice = () => [...document.querySelectorAll<HTMLButtonElement>('[role="group"] button')]
+      .find(button => button.textContent === (image ? 'Smart' : '4:3'))!;
+    const choice = parameterChoice();
+    expect(choice.dataset.locked).toBe('true');
+    expect(choice.querySelector('svg')).toBeTruthy();
+    await act(async () => choice.click());
+    expect(balance).toHaveBeenCalledTimes(2);
+    if (!image) {
+      await act(async () => container.querySelector<HTMLButtonElement>('.om-video-batch-stepper [aria-label="Next"]')!.click());
+      expect(balance).toHaveBeenCalledTimes(3);
+    }
+    expect(container.querySelector('textarea')?.value).toBe(draft.prompt);
+    expect(props.setDraft).not.toHaveBeenCalled();
+    expect(chooseModel).not.toHaveBeenCalled();
+    expect(generate).not.toHaveBeenCalled();
+
+    const included = { ...unifiedCloudProvider, plan: 'pro' };
+    await act(async () => root.render(<AssetComposer key="included" {...props} draft={draft} studio={{
+      catalog: { catalog: { mode: 'opendesign', models: [{ ...preview, source: 'live' }], status: { routes: {}, providers: [included], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+      chooseModel, remember: vi.fn(), destination: mediaEditorDestination(scene, preview.id),
+    }} />));
+    if (image) await openImageSettings();
+    else await act(async () => container.querySelector<HTMLButtonElement>('.om-video-param-strip')!.click());
+    expect(parameterChoice().dataset.locked).toBeUndefined();
+    balance.mockClear();
+    await act(async () => parameterChoice().click());
+    expect(balance).not.toHaveBeenCalled();
+  } finally {
+    clicks.mockRestore();
+    balance.mockRestore();
+    vi.unstubAllGlobals();
+    setCachedCloudDisklessMode(null);
+    resetAccountSummaryCacheForTest();
+  }
+});
+
+it.each([
+  ['free', 'relight', 'direction', 'left', 'Backlight', 'back'],
+  ['go', 'video-camera-control', 'movement', 'push-in', 'Orbit', 'orbit'],
+  ['free', 'video-multi-shot', 'shots', '3', '4 shots', '4'],
+] as const)('gates %s preview feature controls in %s until the model is runnable', async (plan, scene, key, initial, label, next) => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { mediaEditorDestination, supportsScene } = await import('./creativeStudios');
+  const { guestMediaCatalog } = await import('./guestMediaCatalog');
+  const gate = await import('./monetization/monetizationGateBus');
+  const balance = vi.spyOn(gate, 'openBalanceGate').mockImplementation(() => {});
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockReturnValue(new Promise(() => {}));
+  try {
+    const destination = mediaEditorDestination(scene);
+    const preview = guestMediaCatalog.models.find(model => supportsScene(model, destination.scene))!;
+    const field = scene === 'relight' ? 'relight' : 'videoChoices';
+    const draft: AssetDraft = {
+      modality: preview.modality, prompt: 'Ocean sunset', references: scene === 'relight' ? [reference('source')] : [],
+      [field]: { [key]: initial }, capabilityOptions: { [key]: initial },
+    };
+    const original = structuredClone(draft);
+    const render = (provider: ProviderState, models: Model[]) => act(async () => root.render(
+      <AssetComposer {...props} draft={draft} studio={{
+        destination: { ...destination, model: preview.id }, chooseModel: vi.fn(), remember: vi.fn(),
+        catalog: { catalog: { mode: 'opendesign', models, status: { routes: {}, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+      }} />,
+    ));
+    const changeFeature = async () => {
+      if (scene === 'relight') {
+        const trigger = container.querySelector<HTMLButtonElement>('.om-relight-trigger')!;
+        if (trigger.getAttribute('aria-expanded') !== 'true') await act(async () => trigger.click());
+      } else {
+        const control = scene === 'video-camera-control' ? 'Camera movement' : 'Shot count';
+        await act(async () => container.querySelector<HTMLElement>(`[role="combobox"][aria-label="${control}"]`)!.click());
+      }
+      const selector = scene === 'relight' ? '.om-relight-popover [role="group"] button' : '[data-slot="select-item"]';
+      const option = [...document.querySelectorAll<HTMLElement>(selector)].find(item => item.textContent === label)!;
+      await act(async () => option.click());
+    };
+
+    await render({ ...unifiedCloudProvider, plan, available: false, mediaEntitlement: 'not-included' }, []);
+    await changeFeature();
+    expect(balance).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ hookId: 'model_picker_upgrade', modality: draft.modality }));
+    expect(props.setDraft).not.toHaveBeenCalled();
+    expect(draft).toEqual(original);
+    expect(generate).not.toHaveBeenCalled();
+
+    balance.mockClear();
+    await render({ ...unifiedCloudProvider, plan: 'pro' }, [{ ...preview, source: 'live' }]);
+    await changeFeature();
+    expect(balance).not.toHaveBeenCalled();
+    expect(props.setDraft).toHaveBeenCalledOnce();
+    const [update] = vi.mocked(props.setDraft).mock.calls[0];
+    expect(typeof update === 'function' ? update(draft) : update).toEqual({
+      ...original, [field]: { [key]: next }, capabilityOptions: { [key]: next },
+    });
+  } finally {
+    balance.mockRestore();
+    vi.unstubAllGlobals();
+    setCachedCloudDisklessMode(null);
+    resetAccountSummaryCacheForTest();
+  }
+});
+
+it.each([
+  ['opengame', 'go', true],
+  ['opengame', 'plus', false],
+  ['openmotion', 'go', false],
+] as const)('preserves the live route in a partial %s %s catalog', async (product, plan, supplement) => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { guestMediaCatalog } = await import('./guestMediaCatalog');
+  const live: Model = { ...guestMediaCatalog.models.find(item => item.modality === 'image' && item.mode === 'text-to-image')!, source: 'live' };
+  const provider: ProviderState = {
+    ...unifiedCloudProvider, plan, mediaEntitlement: plan === 'go' ? 'not-included' : 'included', entitledModelIds: [live.id],
+  };
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', product);
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'partial' }, billing: { plan } });
+  try {
+    const models = [live];
+    await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'image', prompt: 'Sunset', references: [] }} studio={{
+      catalog: { catalog: { mode: 'opendesign', models, status: { routes: { image: live.id }, providers: [provider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
+      chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image', live.id),
+    }} />));
+    await openImageSettings();
+    expect(Boolean(document.querySelector('[role="option"][data-locked="true"]'))).toBe(supplement);
+    expect(document.querySelector('[role="option"][aria-selected="true"]')?.getAttribute('data-locked')).toBeNull();
+    expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')?.disabled).toBe(false);
+    expect(models).toEqual([live]);
+  } finally {
+    vi.unstubAllGlobals();
+    setCachedCloudDisklessMode(null);
+    resetAccountSummaryCacheForTest();
+  }
+});
+
+it.each(['free', 'go', 'pro'] as const)('keeps the Seedance 2.6 ratio for one reference image on %s', async plan => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { guestMediaCatalog } = await import('./guestMediaCatalog');
+  const id = 'opendesign:doubao-seedance-2-6-261215';
+  const model = guestMediaCatalog.models.find(item => item.id === id)!;
+  const locked = plan !== 'pro';
+  const provider: ProviderState = {
+    ...unifiedCloudProvider, plan, available: !locked, mediaEntitlement: locked ? 'not-included' : 'included',
+  };
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockReturnValue(new Promise(() => {}));
+  try {
+    const draft: AssetDraft = {
+      modality: 'video', prompt: 'Stone arch', parameters: { ratio: '9:16', duration: 10 },
+      references: [{ name: 'Reference', reference: { assetId: 'arch', versionId: 'v1', role: 'reference' } }],
+    };
+    await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
+      destination: mediaEditorDestination('text-to-video', id), chooseModel: vi.fn(), remember: vi.fn(),
+      catalog: { failed: false, retry: vi.fn(), catalog: {
+        mode: 'opendesign', models: locked ? [] : [{ ...model, source: 'live' }],
+        status: { providers: [provider], agents: [], capabilities: [], routes: {} },
+      } },
+    }} />));
+    expect(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.disabled).toBe(locked);
+    const summary = container.querySelector('.om-video-param-strip')!.textContent;
+    expect(summary).toContain('9:16');
+    expect(summary).not.toContain('Follows first frame');
+  } finally {
+    vi.unstubAllGlobals();
+    setCachedCloudDisklessMode(null);
+    resetAccountSummaryCacheForTest();
+  }
+});
+
+it.each(['ineligible', 'exhausted', 'expired'] as const)('unlocks /create/text-to-image for Free workspace with spendable wallet balance ($1.70) when signup grant is %s (OPEND-8625)', async (grantStatus) => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { generationOptions } = await import('../../../shared/generation-options');
+  const flareBase: Model = {
+    id: 'opendesign:gpt-image-2.6-flare', provider: 'opendesign', modelId: 'gpt-image-2.6-flare',
+    label: 'GPT Image 2.6 Flare', source: 'live', supportsImageReference: true, maxInputImages: 4, modality: 'image', mode: 'text-to-image',
+    nativeOptions: { quality: { values: ['low', 'medium', 'high'], default: 'medium' }, sizes: { values: ['1024x1024', '1536x1024'], default: '1024x1024' } },
+  };
+  const proBase: Model = {
+    id: 'opendesign:seedream-5.5', provider: 'opendesign', modelId: 'seedream-5.5',
+    label: 'Seedream 5.5', source: 'live', supportsImageReference: true, maxInputImages: 1, modality: 'image', mode: 'text-to-image',
+    nativeOptions: { sizes: { values: ['1K', '2K'], default: '1K' } },
+  };
+  const flare = { ...flareBase, generationOptions: generationOptions(flareBase) };
+  const proModel = { ...proBase, generationOptions: generationOptions(proBase) };
+  const destination = studioDestination(findMediaStudio('design')!, 'text-to-image');
+  const draft: AssetDraft = { modality: 'image', prompt: 'A blue cat in warm studio lighting', references: [] };
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockResolvedValue({
+    authenticated: true,
+    user: { id: 'free-wallet-user' },
+    billing: {
+      plan: 'free',
+      mediaEntitlement: 'not-included',
+      balanceUsd: '1.70',
+      walletBalanceUsd: '1.70',
+      hasBalance: true,
+      hasWalletBalance: true,
+      signupGrantUsage: {
+        enabled: true,
+        status: grantStatus,
+        balanceUsd: '0',
+        expiresAt: grantStatus === 'expired' ? '2020-01-01T00:00:00Z' : null,
+        defaultImageModelId: null,
+        models: [],
+      },
+    },
+  });
+  generate.mockResolvedValue({ job: { id: 'wallet-payg-job' } });
+  const freeWalletProvider: ProviderState = {
+    ...unifiedCloudProvider,
+    available: true,
+    plan: 'free',
+    mediaEntitlement: 'not-included',
+    hasBalance: true,
+    hasWalletBalance: true,
+    signupGrantState: grantStatus === 'ineligible' ? 'none' : grantStatus,
+    entitledModelIds: [],
+  };
+  try {
+    await act(async () => root.render(<AssetComposer {...props} draft={draft} studio={{
+      destination, remember: vi.fn(), chooseModel: vi.fn(), catalog: {
+        catalog: {
+          mode: 'opendesign',
+          models: [flare, proModel],
+          status: { routes: { image: flare.id }, providers: [freeWalletProvider], capabilities: [], agents: [] },
+        },
+        failed: false, retry: vi.fn(),
+      },
+    }} />));
+    const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    expect(submit.disabled).toBe(false);
+    expect(submit.textContent).not.toContain('Upgrade to Plus');
+    expect(container.textContent).not.toContain('No active signup gift remains.');
+    expect(container.textContent).not.toContain('Your signup gift has expired.');
+    expect(container.querySelector('[data-testid="grant-exhausted-topup"]')).toBeNull();
+    expect(container.querySelector('[data-testid="trial-low-upgrade-bar"]')).toBeNull();
+
+    // Models in picker must not show Plus / Pro / Max locks when unlocked by wallet balance.
+    await openImageSettings();
+    const modelOptions = [...document.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    expect(modelOptions.length).toBeGreaterThanOrEqual(2);
+    expect(modelOptions.every(option => option.dataset.locked !== 'true')).toBe(true);
+
+    await act(async () => submit.click());
+    expect(open).not.toHaveBeenCalled();
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(generate.mock.calls[0][0]).toMatchObject({ action: 'generate', modality: 'image', model: flare.id, prompt: draft.prompt });
+    expect(generate.mock.calls[0][0]).not.toHaveProperty('requireSignupGrant');
+  } finally {
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
+    open.mockRestore();
+  }
+});
+
+it('unlocks video and audio asset generation for Free workspace with positive wallet balance (OPEND-8625)', async () => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const { mediaEditorDestination } = await import('./creativeStudios');
+  const { resolveSoundModels } = await import('./SoundComposer');
+  const videoModel: Model = {
+    id: 'opendesign:wan-2.7', provider: 'opendesign', modelId: 'wan-2.7', label: 'Wan 2.7',
+    source: 'live', modality: 'video', mode: 'text-to-video',
+    generationOptions: { delivery: 'provider', fields: [{ key: 'ratio', label: 'Aspect ratio', kind: 'choice', choices: [{ value: '16:9', label: '16:9' }] }] },
+  };
+  const audioModel: Model = {
+    id: 'opendesign:elevenlabs-music-v2', provider: 'opendesign', modelId: 'elevenlabs-music-v2', label: 'ElevenLabs Music',
+    source: 'live', modality: 'audio', mode: 'text-to-audio', audioKind: 'music',
+  };
+  const freeWalletProvider: ProviderState = {
+    ...unifiedCloudProvider,
+    available: true,
+    plan: 'free',
+    mediaEntitlement: 'not-included',
+    hasBalance: true,
+    hasWalletBalance: true,
+    signupGrantState: 'none',
+    entitledModelIds: [],
+  };
+  vi.stubGlobal('__OM_SOURCE_PRODUCT__', 'opengame');
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockResolvedValue({
+    authenticated: true,
+    user: { id: 'free-wallet-av-user' },
+    billing: { plan: 'free', mediaEntitlement: 'not-included', balanceUsd: '1.70', walletBalanceUsd: '1.70', hasBalance: true, hasWalletBalance: true },
+  });
+  generate.mockResolvedValue({ job: { id: 'wallet-video-job' } });
+  try {
+    await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'video', prompt: 'Ocean waves', references: [] }} studio={{
+      destination: mediaEditorDestination('text-to-video'),
+      remember: vi.fn(),
+      chooseModel: vi.fn(),
+      catalog: {
+        catalog: { mode: 'opendesign', models: [videoModel], status: { routes: { video: videoModel.id }, providers: [freeWalletProvider], capabilities: [], agents: [] } },
+        failed: false, retry: vi.fn(),
+      },
+    }} />));
+    const submit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    expect(submit.disabled).toBe(false);
+    expect(container.querySelector('[data-testid="studio-free-gate"]')).toBeNull();
+    await act(async () => submit.click());
+    expect(generate).toHaveBeenCalledTimes(1);
+    expect(generate.mock.calls[0][0]).toMatchObject({ modality: 'video', model: videoModel.id });
+
+    // Shared audio resolver must also treat live audio models as runnable under Free wallet balance.
+    const soundDestination = studioDestination(findMediaStudio('sound')!, 'music');
+    const soundResolved = resolveSoundModels({
+      destination: soundDestination,
+      remember: vi.fn(),
+      chooseModel: vi.fn(),
+      catalog: {
+        catalog: { mode: 'opendesign', models: [audioModel], status: { routes: { audio: audioModel.id }, providers: [freeWalletProvider], capabilities: [], agents: [] } },
+        failed: false, retry: vi.fn(),
+      },
+    }, 'music');
+    expect(soundResolved.available.map(m => m.id)).toEqual([audioModel.id]);
+    expect(soundResolved.selected?.id).toBe(audioModel.id);
+  } finally {
+    vi.unstubAllGlobals();
+    setCachedCloudDisklessMode(null);
+    resetAccountSummaryCacheForTest();
+  }
+});
+
+it('clears the /create/text-to-image prompt after successful submit while preserving it on failure, block, or concurrent edit (OPEND-8626)', async () => {
+  const { resetAccountSummaryCacheForTest } = await import('./AccountSettings');
+  const { setCachedCloudDisklessMode } = await import('../utils/cloudRuntime');
+  const liveImage: Model = {
+    id: 'opendesign:gpt-image-2.6-flare', provider: 'opendesign', modelId: 'gpt-image-2.6-flare',
+    label: 'GPT Image 2.6 Flare', source: 'live', modality: 'image', mode: 'text-to-image',
+  };
+  const destination = studioDestination(findMediaStudio('design')!, 'text-to-image', liveImage.id);
+  const studioProp = {
+    destination,
+    remember: vi.fn(),
+    chooseModel: vi.fn(),
+    catalog: {
+      catalog: { mode: 'opendesign' as const, models: [liveImage], status: { routes: { image: liveImage.id }, providers: [unifiedCloudProvider], capabilities: [], agents: [] } },
+      failed: false,
+      retry: vi.fn(),
+    },
+  };
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'clear-user' }, billing: { plan: 'plus', mediaEntitlement: 'included', balanceUsd: '10', hasBalance: true } });
+
+  let latestDraft!: AssetDraft;
+  let updateDraft!: ComponentProps<typeof AssetComposer>['setDraft'];
+  function Harness({ initialPrompt }: { initialPrompt: string }) {
+    const [draft, setDraft] = useState<AssetDraft>({ modality: 'image', model: liveImage.id, prompt: initialPrompt, references: [] });
+    latestDraft = draft;
+    updateDraft = setDraft;
+    return <AssetComposer {...props} draft={draft} setDraft={setDraft} studio={studioProp} />;
+  }
+
+  try {
+    // 1. Successful submission clears the prompt so the user can type the next one immediately.
+    generate.mockResolvedValueOnce({ job: { id: 'cat-job-1' } });
+    await act(async () => root.render(<Harness initialPrompt="A blue cat" />));
+    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('A blue cat');
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+    expect(created).toHaveBeenCalledWith({ id: 'cat-job-1' });
+    expect(latestDraft.prompt).toBe('');
+    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('');
+
+    // 2. Failed submission preserves the prompt draft for retry.
+    generate.mockRejectedValueOnce(new Error('Upstream timeout'));
+    await act(async () => updateDraft(current => ({ ...current, prompt: 'Keep me on failure' })));
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+    expect(latestDraft.prompt).toBe('Keep me on failure');
+    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Keep me on failure');
+
+    // 3. Blocked submission (e.g. grant-restricted quality) preserves the prompt draft.
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    try {
+      const restrictedModel: Model = {
+        ...liveImage,
+        id: 'opendesign:signup-image',
+        modelId: 'signup-image',
+        nativeOptions: { quality: { values: ['low', 'medium', 'high'], default: 'high' }, sizes: { values: ['1024x1024'], default: '1024x1024' } },
+      };
+      const { generationOptions } = await import('../../../shared/generation-options');
+      const liveRestricted = { ...restrictedModel, generationOptions: generationOptions(restrictedModel) };
+      resetAccountSummaryCacheForTest();
+      gatewayRequest.mockResolvedValue({
+        authenticated: true,
+        user: { id: 'restricted-user' },
+        billing: {
+          plan: 'free',
+          mediaEntitlement: 'not-included',
+          balanceUsd: '0.05',
+          hasBalance: true,
+          hasWalletBalance: false,
+          signupGrantUsage: { ...hostedSignupOffer, status: 'active', balanceUsd: '0.05', expiresAt: null },
+        },
+      });
+      function BlockedHarness() {
+        const [draft, setDraft] = useState<AssetDraft>({
+          modality: 'image', model: liveRestricted.id, prompt: 'Keep me when blocked', parameters: { quality: 'high', size: '1024x1024' }, references: [],
+        });
+        latestDraft = draft;
+        return <AssetComposer {...props} draft={draft} setDraft={setDraft} studio={{
+          destination: studioDestination(findMediaStudio('design')!, 'text-to-image', liveRestricted.id),
+          remember: vi.fn(),
+          chooseModel: vi.fn(),
+          catalog: {
+            catalog: {
+              mode: 'opendesign',
+              models: [liveRestricted],
+              status: {
+                routes: { image: liveRestricted.id },
+                providers: [{ ...unifiedCloudProvider, plan: 'free', mediaEntitlement: 'not-included', hasWalletBalance: false }],
+                capabilities: [],
+                agents: [],
+              },
+            },
+            failed: false,
+            retry: vi.fn(),
+          },
+        }} />;
+      }
+      await act(async () => root.render(<BlockedHarness key="blocked" />));
+      await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(latestDraft.prompt).toBe('Keep me when blocked');
+      expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Keep me when blocked');
+    } finally {
+      open.mockRestore();
+    }
+
+    // 4. New edits typed while a submission is in-flight are not wiped when that earlier request resolves.
+    resetAccountSummaryCacheForTest();
+    gatewayRequest.mockResolvedValue({ authenticated: true, user: { id: 'clear-user' }, billing: { plan: 'plus', mediaEntitlement: 'included', balanceUsd: '10', hasBalance: true } });
+    await act(async () => root.render(<Harness key="inflight" initialPrompt="First prompt" />));
+    let resolveInFlight!: (value: unknown) => void;
+    generate.mockImplementationOnce(() => new Promise(done => { resolveInFlight = done; }));
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+    await act(async () => updateDraft(current => ({ ...current, prompt: 'Second prompt typed while waiting' })));
+    await act(async () => resolveInFlight({ job: { id: 'cat-job-2' } }));
+    expect(latestDraft.prompt).toBe('Second prompt typed while waiting');
+    expect(container.querySelector<HTMLTextAreaElement>('textarea')?.value).toBe('Second prompt typed while waiting');
+
+    // 5. Non-prompt edits made while submitting (e.g. changing size) still clear the submitted prompt while keeping the new parameters.
+    await act(async () => root.render(<Harness key="inflight-param" initialPrompt="Clear after param change" />));
+    let resolveParamInFlight!: (value: unknown) => void;
+    generate.mockImplementationOnce(() => new Promise(done => { resolveParamInFlight = done; }));
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+    await act(async () => updateDraft(current => ({ ...current, parameters: { ...current.parameters, aspect_ratio: '16:9' } })));
+    await act(async () => resolveParamInFlight({ job: { id: 'cat-job-3' } }));
+    expect(latestDraft.prompt).toBe('');
+    expect(latestDraft.parameters).toMatchObject({ aspect_ratio: '16:9' });
+
+    // 6. Free workspace with positive wallet balance does not flash Upgrade to Plus while catalog is still loading.
+    resetAccountSummaryCacheForTest();
+    gatewayRequest.mockResolvedValue({
+      authenticated: true,
+      user: { id: 'wallet-loading-user' },
+      billing: {
+        plan: 'free',
+        mediaEntitlement: 'not-included',
+        balanceUsd: '1.70',
+        walletBalanceUsd: '1.70',
+        hasBalance: true,
+        hasWalletBalance: true,
+        signupGrantUsage: { ...hostedSignupOffer, status: 'ineligible', balanceUsd: '0', expiresAt: null },
+      },
+    });
+    function LoadingWalletHarness() {
+      const [draft, setDraft] = useState<AssetDraft>({
+        modality: 'image', model: '', prompt: 'Waiting on catalog', parameters: {}, references: [],
+      });
+      return <AssetComposer {...props} draft={draft} setDraft={setDraft} studio={{
+        destination: studioDestination(findMediaStudio('design')!, 'text-to-image'),
+        remember: vi.fn(),
+        chooseModel: vi.fn(),
+        catalog: { catalog: undefined, failed: false, retry: vi.fn() },
+      }} />;
+    }
+    await act(async () => root.render(<LoadingWalletHarness key="loading-wallet" />));
+    const loadingSubmit = container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    expect(loadingSubmit.textContent).not.toContain('Upgrade to Plus');
+    expect(container.textContent).not.toContain('No active signup gift remains.');
+  } finally {
+    resetAccountSummaryCacheForTest();
+    setCachedCloudDisklessMode(null);
   }
 });

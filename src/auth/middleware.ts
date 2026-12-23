@@ -3,7 +3,7 @@ import { cloudMcpPostAuthorizationInstructions } from '../../shared/integration.
 import {
   hasMinRole,
   hasScope,
-  normalizeEffectiveWriteAccess,
+  resolveEffectiveWriteAccess,
   ROLE_RANK,
   type AuthContext,
   type AuthEntry,
@@ -47,6 +47,8 @@ import { intersectScopesWithRole, type AuthKeyValueCache, type AuthStore } from 
 export type AuthEnv = {
   Variables: {
     auth: AuthContext;
+    isSynthetic?: boolean;
+    previewStudioOrigin?: string;
     previewAssetBase?: string;
     csrfTokenHash?: string;
     sessionTokenHash?: string;
@@ -234,7 +236,10 @@ async function resolvePilotTurnAuth(
         // AMR has no viewer role, so the lower of the two roles counts.
         const amrRole = mapAmrRoleToMotionRole(lookup.data.workspace.role);
         if (ROLE_RANK[amrRole] < ROLE_RANK[role]) role = amrRole;
-        effectiveWriteAccess = normalizeEffectiveWriteAccess(lookup.data.workspace.effectiveWriteAccess);
+        effectiveWriteAccess = resolveEffectiveWriteAccess(
+          lookup.data.workspace.effectiveWriteAccess,
+          lookup.data.workspace.lifecycleState,
+        );
         if (effectiveWriteAccess !== 'writable') {
           writeAccessBlockedReason =
             effectiveWriteAccess === 'read_only' ? 'workspace_read_only' : 'workspace_write_access_unknown';

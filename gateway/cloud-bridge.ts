@@ -53,6 +53,11 @@ import { remixStateCustomization } from '../shared/game-remix-inject.ts';
 import { createPilotAuthorization } from './cloud/pilot/authorization.ts';
 import { setPilotCatalog, type PilotCatalog } from './cloud/pilot/catalog.ts';
 import { checkPilotDelivery } from './cloud/pilot/delivery.ts';
+import {
+  setPilotMediaTaskObserver,
+  type ObservedRemoteMediaTask,
+  type PilotMediaTaskObserver,
+} from './cloud/pilot/media-observer.ts';
 import { setLibraryAccess, type LibraryIndexInput, type LibraryVersionFile } from './cloud/shelf/library-index.ts';
 import {
   runWithMotionProjectScope,
@@ -188,6 +193,11 @@ export type CloudBridgeOptions = {
   trackingHooks?: CloudTrackingBridgeHooks;
   /** Resolves tracking actor identity for an owner during background Pilot turn recovery after restart. */
   resolveTrackingActor?: (owner: CloudDataOwner) => Promise<CloudTrackingBridgeActor | null | undefined>;
+  /** Observes an upstream AMR media task for live Cloud Pilot progress sync (OPEND-7941). */
+  observeMediaTask?: (
+    owner: CloudDataOwner,
+    input: Parameters<PilotMediaTaskObserver>[0],
+  ) => Promise<ObservedRemoteMediaTask | null>;
   /** Shared distributed rate limiter (Redis-backed in cloud) for game logic execution quotas across replicas. */
   rateLimiter?: RateLimitConsumer;
 };
@@ -282,6 +292,17 @@ export type CloudBridge = {
     claims: PilotTurnClaims,
     call: CloudAssetIndexCall,
   ): Promise<Record<string, unknown>>;
+  /** Reads raw bytes of an upload attached to the active Pilot conversation for TV node binding (OPEND-8595). */
+  readChatUploadBytes(
+    claims: PilotTurnClaims,
+    input: { uploadId: string; maxBytes?: number },
+  ): Promise<{
+    uploadId: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    bytes: Buffer;
+  }>;
   /**
    * Starts shutting down while requests keep being served: stops picking up other servers' conversation turns and
    * ends open conversation event streams so the HTTP server can drain. Call it before the server closes, `close()` after.
@@ -403,6 +424,10 @@ export async function createCloudBridge(
       const pilotWriteAccess = options.pilotWriteAccess;
       if (pilotWriteAccess) setPilotWriteAccess(store.directory, () => pilotWriteAccess(owner));
       if (options.cluster) superAgent.setSuperAgentCluster(store.directory, options.cluster.forOwner(owner));
+      if (options.observeMediaTask) {
+        const observe = options.observeMediaTask;
+        setPilotMediaTaskObserver(store.directory, input => observe(owner, input));
+      }
       if (pilotAuthorization && pilotSession) {
         superAgent.setSuperAgentPilotAccessResolver(
           store.directory,
@@ -805,6 +830,44 @@ export async function createCloudBridge(
       if (closing) throw new games.GameError('The server is shutting down', 503, 'SHUTTING_DOWN', false);
       return gameTools.indexGameAssets(claims, call);
     },
+    async readChatUploadBytes(claims, input) {
+      if (closing) {
+        throw new CloudError('SERVICE_UNAVAILABLE', 'The server is shutting down', { status: 503, applied: false });
+      }
+      const chatId = typeof claims?.chatId === 'string' ? claims.chatId.trim() : '';
+      if (!chatId) {
+        throw new CloudError('FORBIDDEN', 'Chat upload binding requires an active Pilot conversation.', {
+          status: 403,
+          applied: false,
+        });
+      }
+      const owner = { workspaceId: claims.workspaceId, userId: claims.userId };
+      if (!isCloudDataOwner(owner)) {
+        throw new CloudError('INVALID_ARGUMENT', 'Invalid workspace', { status: 400, applied: false });
+      }
+      const store = await storeFor(owner);
+      try {
+        return await superAgent.superAgentConversations(store).readChatUploadBytes(chatId, input.uploadId, input.maxBytes);
+      } catch (err) {
+        const status = typeof (err as { status?: unknown })?.status === 'number' ? ((err as { status: number }).status) : undefined;
+        const errCode = typeof (err as { code?: unknown })?.code === 'string' ? (err as { code: string }).code : undefined;
+        const message = err instanceof Error ? err.message : 'Failed to read chat upload.';
+        if (status === 403) {
+          throw new CloudError('FORBIDDEN', message, { status: 403, applied: false });
+        }
+        if (status === 404 || errCode === 'UPLOAD_NOT_FOUND') {
+          throw new CloudError('NOT_FOUND', message, { status: 404, applied: false });
+        }
+        if (status === 413) {
+          throw new CloudError('INVALID_ARGUMENT', message, { status: 413, applied: false });
+        }
+        console.warn('[cloud-bridge] Failed to read chat upload from storage', {
+          uploadId: input.uploadId,
+          error: message,
+        });
+        throw new CloudError('STORAGE_ERROR', 'Failed to read chat upload from storage.', { status: 503, applied: false });
+      }
+    },
     async stopPilotSession(sessionKey) {
       await stopLocalPilotSession(sessionKey);
       await options.cluster?.publishSessionRevoked(sessionKey).catch(() => {});
@@ -824,6 +887,9 @@ export async function createCloudBridge(
       await Promise.allSettled(
         [...stores.values()].map(store => superAgent.superAgentConversations(store).close()),
       );
+      for (const store of stores.values()) {
+        setPilotMediaTaskObserver(store.directory, undefined);
+      }
       await Promise.allSettled([
         releaseSessionRevoked?.(),
         releaseTurnDetached?.(),

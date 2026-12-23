@@ -27,9 +27,10 @@ import {
 } from './sanitize.js';
 import { createCloudSentryReporter, type CloudSentryTransport } from './sentry.js';
 import { createCloudTracertTracker } from './tracert.js';
+import { createDesignBackendMetrics, type DesignBackendMetrics } from './metrics.js';
 
 export { scrubCloudApiText, readCloudAnalyticsConfig };
-export type { CloudAnalyticsConfigResponse, CloudWebLensPublicConfig };
+export type { CloudAnalyticsConfigResponse, CloudWebLensPublicConfig, DesignBackendMetrics };
 
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version?: string };
 
@@ -218,6 +219,33 @@ export function normalizeHttpRoute(rawPath: string): string {
   if (/^\/api\/workspace\/members\/[^/]+$/.test(path)) {
     return '/api/workspace/members/:memberId';
   }
+  const INTERNAL_DESIGN_ACTIONS = new Set([
+    'projects/list',
+    'projects/get',
+    'projects/create',
+    'projects/save',
+    'projects/delete',
+    'projects/commit',
+    'projects/files/snapshot',
+    'projects/files/read',
+    'projects/versions/add',
+    'projects/versions/current',
+    'projects/comments/review',
+    'projects/comments/sync',
+    'projects/share-source',
+    'receipts/get',
+    'receipts/put',
+    'exports/save',
+    'exports/read',
+    'exports/latest',
+    'exports/remove-project',
+  ]);
+  if (path.startsWith('/api/internal/design/')) {
+    const action = path.slice('/api/internal/design/'.length);
+    return INTERNAL_DESIGN_ACTIONS.has(action)
+      ? `/api/internal/design/${action}`
+      : '/api/internal/design/:unmatched';
+  }
   if (path.startsWith('/api/workspaces/')) return '/api/workspaces/:workspaceId/:unmatched';
   if (path.startsWith('/auth/')) return '/auth/:unmatched';
   if (path.startsWith('/api/')) return '/api/:unmatched';
@@ -381,6 +409,7 @@ export interface CloudObservabilityOptions {
 export interface CloudObservability {
   readonly lens: NodeLensClient;
   readonly registry: promClient.Registry;
+  readonly metrics: DesignBackendMetrics;
   readonly tracertEnabled: boolean;
   readonly sentryEnabled: boolean;
   createFetch(options?: NodePropagatingFetchOptions): typeof fetch;
@@ -399,6 +428,10 @@ export function createCloudObservability(
   options: CloudObservabilityOptions = {},
 ): CloudObservability {
   const registry = new promClient.Registry();
+  const syntheticContext = new AsyncLocalStorage<boolean>();
+  const metrics = createDesignBackendMetrics(registry, {
+    isSynthetic: () => syntheticContext.getStore() === true,
+  });
   if (options.collectDefaultMetrics) {
     promClient.collectDefaultMetrics({ register: registry, prefix: `${METRIC_PREFIX}_` });
   }
@@ -616,7 +649,7 @@ export function createCloudObservability(
       res.once('finish', recordCompletion);
       res.once('close', recordCompletion);
 
-      Promise.resolve().then(run).catch(error => {
+      syntheticContext.run(synthetic, () => Promise.resolve().then(run)).catch(error => {
         captureError(error, { area: 'http', tags: { method, route } });
         if (!res.headersSent) {
           res.statusCode = 500;
@@ -713,6 +746,7 @@ export function createCloudObservability(
   return {
     lens: guardedLens,
     registry,
+    metrics,
     tracertEnabled: Boolean(tracertHandle),
     sentryEnabled: Boolean(sentryReporter),
     createFetch(fetchOptions) {

@@ -73,6 +73,15 @@ test('presentation documents and game template content skip product regressions'
     assert.equal(protectedOpenTv.studioMode, 'full', 'Protected PR targets must retain full Studio suite');
   }
   assert.equal(classifyChanges(['studio/src/motion/AppSidebar.tsx']).studioMode, 'changed', 'Targeted Studio component edit uses changed Vitest mode');
+  assert.equal(classifyChanges(['studio/src/i18n/design-ui.json']).studioMode, 'changed', 'Locale JSON edits keep fast changed Studio mode');
+  assert.equal(classifyChanges(['studio/src/i18n/design-ui.json']).opengameRuntime, false, 'Locale JSON edits skip OpenGame runtime regression');
+  assert.equal(classifyChanges(['shared/design-project.ts']).studioMode, 'full', 'High-fanout shared modules promote to sharded full Studio mode');
+  assert.equal(classifyChanges(['shared/design-project.ts']).opengameRuntime, true, 'Sharded full Studio mode retains runtime-core shard');
+  assert.equal(classifyChanges(['shared/tv-capabilities.ts']).studioMode, 'full', 'High-fanout shared/tv-capabilities.ts promotes to sharded full Studio mode');
+  assert.equal(classifyChanges(['shared/tv-capabilities.ts']).opengameRuntime, true, 'Full Studio mode never runs unsharded inside Source checks');
+  assert.equal(classifyChanges(['studio/src/i18n/I18n.tsx']).studioMode, 'full', 'Core I18n runtime edit promotes to sharded full Studio mode');
+  assert.equal(classifyChanges(['studio/src/i18n/I18n.tsx']).opengameRuntime, true, 'Core I18n runtime full Studio mode retains runtime-core shard');
+  assert.equal(classifyChanges(['shared/workspace-switch-guard.ts']).studioMode, 'changed', 'Small leaf shared/workspace-switch-guard.ts stays in fast changed mode');
   assert.equal(classifyChanges(['studio/vitest.config.ts']).studioMode, 'full', 'Vitest config edit forces full Studio suite');
   assert.equal(classifyChanges(['packages/design-system/tokens.css']).studioMode, 'full', 'Design system edit forces full Studio suite');
   assert.equal(classifyChanges([]).studioMode, 'full', 'Unknown diff must retain full Studio suite');
@@ -254,7 +263,7 @@ test('Windows installs only the locked public connector for forks and integratio
   assert.equal(installs.length, 2);
   const [privateInstall, publicInstall] = installs;
   const head = 'github.event.pull_request.head.repo.full_name';
-  const targets = ['main', 'cloud/main', 'pilot/mfe'];
+  const targets = ['main', 'cloud/main', 'pilot/mfe', 'feat/site-merge-1222', 'cloud/opendesign'];
   const privateGuard = [`${head} == github.repository`, ...targets.map(ref => `github.base_ref != '${ref}'`)].join(' && ');
   const publicGuard = [`${head} != github.repository`, ...targets.map(ref => `github.base_ref == '${ref}'`)].join(' || ');
   const guard = step => step.match(/^ *if: (.+)$/m)?.[1];
@@ -415,23 +424,40 @@ test('CI computes scope once without credentials and gates each full job before 
   assert.deepEqual(installEnv.match(/OPENGAME_NPM_REGISTRY: .+/g), [
     "OPENGAME_NPM_REGISTRY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.OPENGAME_NPM_REGISTRY || '' }}",
   ]);
-  const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'cloud/opendesign' || github.event.pull_request.base.ref == 'cloud/opentv' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)";
+  const trusted = "(github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/cloud/main')) || (github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || github.event.pull_request.base.ref == 'cloud/main' || github.event.pull_request.base.ref == 'cloud/opendesign' || github.event.pull_request.base.ref == 'cloud/opentv' || github.event.pull_request.base.ref == 'feat/opendesign-2-0-strategy' || github.event.pull_request.base.ref == 'pilot/mfe' || startsWith(github.event.pull_request.base.ref, 'feat/site-merge-') || startsWith(github.event.pull_request.head.ref, 'feat/site-merge-') || needs.policy.outputs.daily_sdk == 'true') && github.event.pull_request.head.repo.full_name == github.repository)";
   assert(checks.includes(`environment: &ci-environment\n      name: \${{ (${trusted}) && 'opengame-ci-npm' || 'opengame-ci-public' }}\n      deployment: false\n`));
   assert(checks.includes(`id: warp\n        if: ${trusted}\n`));
   // The environment and fetch step share the same condition on ready and synchronize.
   const access = new Script(trusted);
   const repository = 'nexu-io/opengame';
+  // GitHub's startsWith ignores case.
+  const startsWith = (value, prefix) => String(value).toLowerCase().startsWith(String(prefix).toLowerCase());
+  const needs = { policy: { outputs: { daily_sdk: '' } } };
   for (const action of ['ready_for_review', 'synchronize']) {
     for (const ref of ['pilot/mfe', 'cloud/opendesign', 'cloud/untrusted']) {
       for (const full_name of [repository, 'contributor/fork']) {
-        const pull_request = { base: { ref }, head: { repo: { full_name } }, draft: false };
+        const pull_request = { base: { ref }, head: { ref: 'topic', repo: { full_name } }, draft: false };
         const github = { repository, event_name: 'pull_request', event: { action, pull_request } };
         const needs = { policy: { outputs: { daily_sdk: 'false' } } };
-        assert.equal(access.runInNewContext({ github, needs }), full_name === repository && ref !== 'cloud/untrusted');
+        assert.equal(access.runInNewContext({ github, needs, startsWith }), full_name === repository && ref !== 'cloud/untrusted');
       }
     }
   }
-  assert.equal(access.runInNewContext({ github: { event_name: 'push', ref: 'refs/heads/cloud/opendesign' } }), false);
+  // Shared-site consolidation branches and PRs stacked on them; forks never qualify.
+  for (const [base, head, allowed] of [
+    ['feat/site-merge-1222', 'topic', true],
+    ['topic-under-review', 'feat/site-merge-mount-api-prefix', true],
+    ['feat/site-merge-mount-api-prefix', 'topic', true],
+    ['feat/other', 'topic', false],
+    ['feat/site-merge', 'feat/site-mergex', false],
+  ]) {
+    for (const full_name of [repository, 'contributor/fork']) {
+      const pull_request = { base: { ref: base }, head: { ref: head, repo: { full_name } }, draft: false };
+      const github = { repository, event_name: 'pull_request', event: { action: 'synchronize', pull_request } };
+      assert.equal(access.runInNewContext({ github, needs, startsWith }), allowed && full_name === repository, `${base} <- ${head} (${full_name})`);
+    }
+  }
+  assert.equal(access.runInNewContext({ github: { event_name: 'push', ref: 'refs/heads/cloud/opendesign' }, needs, startsWith }), false);
   for (const job of ['game', 'cloud', 'cloud-unit', 'platform-reliability', 'studio', 'distribution']) {
     const lane = jobBody(ci, job);
     assert(lane.includes('environment: *ci-environment') && lane.includes('- *warp-tarballs'), job);
@@ -576,7 +602,8 @@ test('OpenGame CI covers source and runtime regressions independently of OpenMot
   assert(policy.includes('node .github/scripts/ci-timing.mjs'));
   for (const job of ['checks', 'studio', 'distribution', 'cloud', 'cloud-unit']) {
     const lane = jobBody(ci, job);
-    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && 12 || "), `${job} missing 12m PR timeout safety cap`);
+    const cap = job === 'distribution' ? 20 : 12;
+    assert(lane.includes("timeout-minutes: ${{ github.event_name == 'pull_request' && " + cap + " || "), `${job} missing ${cap}m PR timeout safety cap`);
     assert(lane.includes("PR_BUDGET_SECONDS: '600'"), `${job} missing 600s PR budget`);
     assert(lane.includes('node .github/scripts/ci-timing.mjs'), `${job} missing ci-timing budget check`);
   }

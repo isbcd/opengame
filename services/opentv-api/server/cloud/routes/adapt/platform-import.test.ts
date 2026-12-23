@@ -30,7 +30,7 @@ function fixture(enabled?: boolean) {
     if (sql.includes('INSERT INTO tv_adapt_sources')) {
       rows.set(params[4], { source_id: params[1], source_text: params[5], run_id: '', status: 'queued' });
     }
-    if (sql.includes('SELECT DISTINCT ON')) return { rows: rows.has(params[1]) ? [rows.get(params[1])] : [] };
+    if (sql.includes('SELECT DISTINCT ON')) return { rows: params[1] == null ? [...rows.values()] : rows.has(params[1]) ? [rows.get(params[1])] : [] };
     const row = [...rows.values()].find(r => r.source_id === params[1]);
     if (sql.includes('FROM tv_adapt_sources')) return { rows: row ? [row] : [] };
     if (sql.includes('INSERT INTO tv_adapt_runs')) row!.run_id = params[2];
@@ -92,18 +92,39 @@ it('passes the platform URL to the Adapt worker and only reuses the same member 
   assert.equal((await post('analyze', input)).status, 202);
   assert.equal(tickets[0].ref?.videoUrl, url);
   assert.equal(tickets[0].kind, 'adapt_analyze');
-  assert.equal((await post('lookup', { ...input, videoUrl: url })).status, 200);
+  // A pending job can be resumed by analyze but must not be advertised as a completed analysis.
+  assert.equal((await post('lookup', { ...input, videoUrl: url })).status, 404);
   assert.equal((await post('lookup', { ...input, startSec: 5 })).status, 404);
   assert.equal((await (await post('analyze', input)).json()).jobId, tickets[0].jobId);
   assert.equal(tickets.length, 1);
   const [sourceKey] = rows.keys();
   assert.ok(sourceKey.length <= 256);
   assert.ok(!rows.get(sourceKey)!.source_text.includes(url));
+  const row = rows.get(sourceKey)!;
+  assert.equal(JSON.parse(row.source_text).analysis.sourceTitle, 'www.bilibili.com · BV1xx411c7mD');
+  assert.ok(!row.source_text.includes('?p=2'));
+  row.status = 'analyzed';
   assert.equal((await post('lookup', { sourceKey })).status, 200);
   assert.equal((await fixture().post('lookup', { sourceKey })).status, 404);
   actor.memberId = actor.appUserId = 'bob';
   assert.equal((await post('lookup', input)).status, 404);
   assert.equal((await post('lookup', { sourceKey })).status, 404);
   assert.equal((await post('analyze', input)).status, 202);
+  assert.equal(tickets.length, 2);
+});
+
+it('keeps failed or cancelled imports out of history, lookups and the legacy analysis screen', async t => {
+  fakeDns(t);
+  const { app, post, tickets, rows } = fixture(true);
+  await post('analyze', { videoUrl: url });
+  const [row] = rows.values();
+  for (const status of ['failed', 'cancelled', 'queued', 'running']) {
+    row.status = status;
+    assert.deepEqual(await (await app.request('/remake/adapt/sessions')).json(), { sessions: [] });
+    assert.equal((await post('lookup', { videoUrl: url })).status, 404);
+    assert.equal((await app.request('/remake/adapt/' + row.source_id)).status, 409);
+  }
+  row.status = 'failed';
+  assert.equal((await post('analyze', { videoUrl: url })).status, 202);
   assert.equal(tickets.length, 2);
 });

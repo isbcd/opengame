@@ -9,7 +9,7 @@ import { resolveSessionSecret, type CloudEnv } from '../../auth/session.ts';
 import { file } from '../assets/media.ts';
 import { body, digest, name, router, transaction } from '../projects/common.ts';
 import { failed, reserve, type Enqueue, type Services, type Ticket } from './jobs.ts';
-import { addRun, binding, draftSchema, initial, mediaUrl, reference, samples, save, session, sessions, source, validDraft } from './store.ts';
+import { addRun, binding, draftSchema, initial, isUnfinishedImport, mediaUrl, reference, samples, save, session, sessions, source, validDraft } from './store.ts';
 import { startQueue } from './worker.ts';
 import type { production } from './production.ts';
 import { build } from './workflow.ts';
@@ -61,7 +61,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
     try {
       await submitJob(ticket);
     } catch {
-      await failed(db, ticket, undefined, publish);
+      await failed(db, ticket, undefined, undefined, publish);
       return c.json({ error: 'queue_unavailable' }, 503);
     }
     return accepted(c, ticket);
@@ -107,14 +107,16 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
     return submit(c, await transaction(db, tx => reserve(tx, c.get('actor'), cookie(c), { kind: 'adapt_cast_generate', input })));
   });
 
-  studio.get('/sessions', async c => c.json({ sessions: await sessions(db, ws(c), undefined, c.get('actor')) }));
+  studio.get('/sessions', async c => c.json({
+    sessions: (await sessions(db, ws(c), undefined, c.get('actor'))).filter(row => !isUnfinishedImport(row.status)),
+  }));
   studio.post('/lookup', async c => {
     const input = await body(c, z.union([reference, z.strictObject({ sourceKey: name })]));
     const scope = platformScope(c);
     const key = 'sourceKey' in input ? input.sourceKey : (await source(input, scope))?.key;
     if (key?.startsWith('platform:') && (!scope || !key.startsWith(scope))) return c.json({ match: null }, 404);
     if (!key) return c.json({ code: 'EXTERNAL_SITE_UNSUPPORTED' }, 422);
-    const [match] = await sessions(db, ws(c), key, c.get('actor'));
+    const match = (await sessions(db, ws(c), key, c.get('actor'))).find(row => !isUnfinishedImport(row.status));
     return match ? c.json({ match }) : c.json({ match: null }, 404);
   });
   studio.post('/analyze', async c => {
@@ -161,6 +163,9 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
 
   studio.get('/:analysisId', async c => {
     const state = await session(db, ws(c), c.req.param('analysisId'), c.req.query('runId'), false, c.get('actor'));
+    if (state && isUnfinishedImport(state.row.status)) {
+      return c.json({ code: 'ADAPT_ANALYSIS_FAILED' }, 409);
+    }
     return state ? c.json({ ...state.detail, analysis: { ...state.detail.analysis, directorAvailable } }) : c.notFound();
   });
   studio.get('/:analysisId/runs/:runId/proposals/:jobId', async c => {
@@ -236,6 +241,7 @@ export function adapt(db: Pool, enqueue?: Enqueue, filming?: ReturnType<typeof p
         const state = await session(tx, ws(c), analysisId, input.runId, true, c.get('actor'));
         if (!state) return;
         if (state.access !== 'writable') return 'forbidden' as const;
+        if (isUnfinishedImport(state.row.status)) return 'conflict' as const;
         const { doc, detail } = state;
         let runId = detail.activeRunId;
         if ('draft' in input && input.draft) {

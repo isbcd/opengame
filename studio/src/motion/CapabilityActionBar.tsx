@@ -89,7 +89,7 @@ export function CapabilityActionBar({
       {directAction && (
         <Button
           variant="ghost"
-          size={compact ? 'sm' : 'md'}
+          size={compact ? 'xs' : 'sm'}
           type="button"
           className="om-button h-auto"
           data-primary={directAction.primary || undefined}
@@ -104,7 +104,7 @@ export function CapabilityActionBar({
       {showRunAgent && (
         <Button
           variant="ghost"
-          size={compact ? 'sm' : 'md'}
+          size={compact ? 'xs' : 'sm'}
           type="button"
           className="om-button h-auto"
           data-primary={!directAction?.primary && !showCopyMcp ? true : undefined}
@@ -118,7 +118,7 @@ export function CapabilityActionBar({
       {showCopyMcp && (
         <Button
           variant="ghost"
-          size={compact ? 'sm' : 'md'}
+          size={compact ? 'xs' : 'sm'}
           type="button"
           className="om-button h-auto"
           onClick={() => void handleCopyMcp()}

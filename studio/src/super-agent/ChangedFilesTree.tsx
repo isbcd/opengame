@@ -321,8 +321,8 @@ function ChangedTreeNodeList({
               {canOpenViewer && (
                 <IconButton
                   variant="ghost"
-                  size="sm"
-                  className="om-sa-file-copy-btn"
+                  size="xs"
+                  className="om-sa-file-copy-btn size-ctl-sm"
                   aria-label={t(opensAsset ? 'Open in Viewer' : 'Open in Code Viewer')}
                   title={t(opensAsset ? 'Open in Viewer' : 'Open in Code Viewer')}
                   onClick={() => onOpenFile?.(file)}
@@ -331,8 +331,8 @@ function ChangedTreeNodeList({
               )}
               <IconButton
                 variant="ghost"
-                size="sm"
-                className="om-sa-file-copy-btn"
+                size="xs"
+                className="om-sa-file-copy-btn size-ctl-sm"
                 aria-label={t('Copy path')}
                 title={t('Copy path')}
                 onClick={() => onCopyText(file.path)}

@@ -284,7 +284,7 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
                   </Button>
                 ))}
               </div>
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto om-remix-primary"
                 data-primary

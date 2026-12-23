@@ -11,6 +11,8 @@ import { promisify } from 'node:util';
 import type { SQL } from 'drizzle-orm';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import sharp from 'sharp';
+import { ShelfError } from '@powerformer-internal/shelf-sdk';
+import type { ShelfClient } from '../../gateway/cloud/shelf/client.ts';
 import { verificationBinaries } from '../../scripts/verify-export.ts';
 import { classifyMonetizationGateError } from '../../shared/monetization-gate.ts';
 import { computeProjectRevision } from '../../shared/project-validation.ts';
@@ -36,7 +38,16 @@ import type { Database } from '../../src/db/client.ts';
 import { AssetLibraryService } from '../../src/services/asset-library-service.ts';
 import { assets, assetVersions, uploadTickets, workspaceBlobs } from '../../src/db/schema/blobs-assets.ts';
 import { FAKE_LIBRARY_PROJECT, FakeLibraryFileStore } from './fake-library-store.ts';
-import { libraryStorageLimit } from '../../src/services/shelf-asset-store.ts';
+import { evalW, type Row } from './api-test-pg-where.ts';
+import {
+  deterministicUuid,
+  libraryStorageLimit,
+  readLibraryBuffer,
+  ShelfLibraryFileStore,
+  versionLocation,
+} from '../../src/services/shelf-asset-store.ts';
+import { buildSavePendingRetryJobId } from '../../src/workers/media-queue-policy.ts';
+import { retrySaveWorkspaceMediaJob } from '../../src/entrypoints/media-job-lifecycle.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
 import {
   projectFiles,
@@ -47,11 +58,9 @@ import {
 import { projects } from '../../src/db/schema/projects.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import {
-  buildImageThumbnailJobId,
   buildPreviewProxyJobId,
   buildShelfIndexJobId,
   buildWaveformPeaksJobId,
-  LIBRARY_COPY_JOB_OPTIONS,
   QueueService,
   validateMediaIngestPayload,
 } from '../../src/infra/queues.ts';
@@ -89,10 +98,17 @@ import {
 import { buildMediaWorkerFailureLogFields } from '../../src/workers/worker.ts';
 import {
   CLOUD_MEDIA_MODALITY_POLL_TIMEOUT_MS,
+  DEFAULT_SAVE_PENDING_RETRY_DELAYS_MS,
   processMediaGenerateJob,
   resolveCloudMediaPollTimeoutMs,
   type PlatformModelGateway,
 } from '../../src/workers/media-generate.ts';
+import { MediaJobCancelledError } from '../../src/workers/media-queue-policy.ts';
+import {
+  metricsRegistry,
+  recordMediaAssetPersist,
+  resetMetricsForTests,
+} from '../../src/observability/metrics.ts';
 import {
   AsyncSemaphore,
   type MediaIngestDeps,
@@ -113,21 +129,16 @@ import {
   handleMediaProbeJob,
   handleUploadCommitJob,
   handleShelfIndexJob,
-  handleLibraryCopyJob,
   handleLibraryMoveJob,
   handleUrlFetchJob,
   processMediaIngestJob,
   safePublicHttpsFetchToFile,
 } from '../../src/workers/media-ingest.ts';
 import { createFakeDb, InMemoryStorage, JID_A, PID_A, UID_A, WID_A } from './worker-media-fixtures.ts';
-
 const execFileAsync = promisify(execFile);
-
 const JID_B = '55555555-5555-4555-8555-555555555555';
 const SHA_A = 'a'.repeat(64);
-
 const SILENT_LOGGER = createLogger({ level: 'error', sink: () => {} });
-
 function crc32(buf: Buffer): number {
   let c = 0xffffffff;
   for (let i = 0; i < buf.length; i += 1) {
@@ -138,7 +149,6 @@ function crc32(buf: Buffer): number {
   }
   return (c ^ 0xffffffff) >>> 0;
 }
-
 function makePngChunk(type: string, data: Buffer): Buffer {
   const len = Buffer.alloc(4);
   len.writeUInt32BE(data.length, 0);
@@ -147,7 +157,6 @@ function makePngChunk(type: string, data: Buffer): Buffer {
   crcBuf.writeUInt32BE(crc32(Buffer.concat([typeBuf, data])), 0);
   return Buffer.concat([len, typeBuf, data, crcBuf]);
 }
-
 /** Build a valid PNG with an explicit SDR gAMA chunk so stripSdrPngColourTags actually transforms it. */
 async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   const basePng = await sharp({
@@ -155,7 +164,6 @@ async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   })
     .png()
     .toBuffer();
-
   // Insert gAMA chunk right after PNG signature (8 bytes) + IHDR chunk (25 bytes = 4 len + 4 type + 13 data + 4 crc).
   const gamaData = Buffer.alloc(4);
   gamaData.writeUInt32BE(45455, 0); // standard sRGB gamma 1/2.2
@@ -163,7 +171,6 @@ async function buildPngWithSdrGamaChunk(): Promise<Buffer> {
   const insertOffset = 8 + 25;
   return Buffer.concat([basePng.subarray(0, insertOffset), gamaChunk, basePng.subarray(insertOffset)]);
 }
-
 describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Reference CAS & /tmp cleanup', () => {
   it('streams staged PNG, strips SDR gAMA tag, writes the library file to Shelf BEFORE PG tx, deletes staging, and cleans /tmp', async () => {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-media-'));
@@ -172,11 +179,9 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
       const rawPng = await buildPngWithSdrGamaChunk();
       assert.ok(rawPng.includes(Buffer.from('gAMA', 'ascii')), 'Test fixture must contain gAMA chunk');
       const rawSha = createHash('sha256').update(rawPng).digest('hex');
-
       const stagingKey = uploadStagingKey(WID_A, UID_A);
       await storage.putObject(stagingKey, rawPng, 'image/png');
       storage.trace.length = 0;
-
       const published: Array<{ channel: string; payload: unknown }> = [];
       const orderTrace: string[] = [];
       const library = new FakeLibraryFileStore();
@@ -185,7 +190,6 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
         orderTrace.push(`shelf:put:${input.versionId}`);
         return libraryPut(input);
       };
-
       const ticketRow = {
         id: UID_A,
         workspaceId: WID_A,
@@ -209,12 +213,10 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
         error: null,
         expiresAt: new Date(Date.now() + 60_000),
       };
-
       const db = createFakeDb({
         selectQueue: [[ticketRow]],
         trace: orderTrace,
       });
-
       const result = await handleUploadCommitJob(
         {
           db,
@@ -249,10 +251,8 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
           name: 'Hero Photo',
         },
       );
-
       const finalSha = String(result.sha256);
       assert.notEqual(finalSha, rawSha, 'Stripping SDR gAMA chunk must change the recorded sha256');
-
       // The library file is in Shelf, without the gAMA chunk; nothing is written to the S3 blob store.
       const stored = library.bytesAt(`${result.assetId}/${result.versionId}/media.png`);
       assert.ok(stored);
@@ -261,7 +261,6 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
       assert.equal(storage.objects.has(workspaceBlobKey(WID_A, finalSha)), false);
       assert.equal(storage.objects.has(thumbnailKey(WID_A, finalSha, 'w320')), false);
       assert.equal(result.thumbnailKey, undefined);
-
       // Write-Before-Reference: the Shelf write happens before the PG transaction, and no CAS reference is taken.
       const shelfPutIdx = orderTrace.findIndex((entry) => entry.startsWith('shelf:put:'));
       const txBeginIdx = orderTrace.indexOf('db:tx:begin');
@@ -749,11 +748,8 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       };
 
       let capturedClaimToken = '';
-      const db = createFakeDb({
-        selectQueue: [
-          // Transaction fencing check: returns claimToken captured during claim update
-          [{ state: 'running', get claimToken() { return capturedClaimToken; } }],
-        ],
+      // Wait for claim token capture; prepend running-count check row.
+      const db = createFakeDb({ selectQueue: [[{ count: 0 }], [{ state: 'running', get claimToken() { return capturedClaimToken; } }]],
         onUpdate(table, values) {
           const v = values as Record<string, unknown>;
           if (table === jobs && typeof v.claimToken === 'string') {
@@ -926,7 +922,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       ) => {
         let claimToken = '';
         const db = createFakeDb({
-          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          selectQueue: [[{ count: 0 }], [{ state: 'running', get claimToken() { return claimToken; } }]],
           onUpdate(table, values) {
             const v = values as Record<string, unknown>;
             if (table === jobs && typeof v.claimToken === 'string') {
@@ -1499,7 +1495,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
           logger: SILENT_LOGGER,
           workerId: 'media-gen-diag',
           gateway: {
-            providerId: 'opendesign',
+            providerId: 'opendesign' as const,
             async listMediaModels() { return []; },
             async uploadReference() { return { remoteAssetId: 'r' }; },
             async submitTask() { throw new Error('unused'); },
@@ -1571,7 +1567,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
           logger: SILENT_LOGGER,
           workerId: 'media-gen-diag',
           gateway: {
-            providerId: 'opendesign',
+            providerId: 'opendesign' as const,
             async listMediaModels() { return []; },
             async uploadReference() { return { remoteAssetId: 'r' }; },
             async submitTask() { throw new Error('unused'); },
@@ -2193,23 +2189,18 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       ) => {
         let claimToken = '';
         const failedUpdates: Array<Record<string, unknown>> = [];
+        const jobName = options.name ?? 'generate_media';
+        const jobPayload =
+          jobName === 'resume_generation'
+            ? { jobId, workspaceId: WID_A, remoteId: options.remoteId! }
+            : { jobId, workspaceId: WID_A };
         const db = createFakeDb({
-          selectQueue: [[{ state: 'running', get claimToken() { return claimToken; } }]],
+          selectQueue: [...(jobName === 'generate_media' && !options.remoteId ? [[{ count: 0 }]] : []), [{ state: 'running', get claimToken() { return claimToken; } }]],
           onUpdate(table, values) {
             const v = values as Record<string, unknown>;
             if (table === jobs && typeof v.claimToken === 'string') {
               claimToken = v.claimToken;
-              return [
-                {
-                  id: jobId,
-                  workspaceId: WID_A,
-                  projectId: null,
-                  state: 'running',
-                  claimToken,
-                  remoteId: options.remoteId ?? null,
-                  inputPayload,
-                },
-              ];
+              return [{ id: jobId, workspaceId: WID_A, projectId: null, state: 'running', claimToken, remoteId: options.remoteId ?? null, inputPayload }];
             }
             if (table === jobs && v.state === 'failed') {
               failedUpdates.push(v);
@@ -2217,11 +2208,6 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
             return [{ id: jobId }];
           },
         });
-        const jobName = options.name ?? 'generate_media';
-        const jobPayload =
-          jobName === 'resume_generation'
-            ? { jobId, workspaceId: WID_A, remoteId: options.remoteId! }
-            : { jobId, workspaceId: WID_A };
         const result = await processMediaGenerateJob(
           {
             db,
@@ -3337,8 +3323,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
           throw new Error('not used');
         },
       };
-
-      const enqueued: Array<{ name: MediaIngestJobName; payload: MediaIngestPayloadMap[MediaIngestJobName] }> = [];
+      const enqueued: Array<{ name: MediaIngestJobName; payload: MediaIngestPayloadMap[MediaIngestJobName] }> = [], quotaGates: string[] = [];
       const importService = new CloudImportAssetsService({
         store,
         storage,
@@ -3354,6 +3339,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
           S3_PRESIGN_PUT_TTL_SEC: 900,
           ALLOW_DOH_FAKEIP_FALLBACK: false,
         },
+        libraryQuota: { gateUpload: async (_auth: unknown, uploadId: string) => { quotaGates.push(uploadId); } } as never,
         urlValidation: {
           resolveDns: true,
           dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }],
@@ -3412,7 +3398,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
             licenseBytes: licenseBytes.byteLength,
           },
         ],
-      });
+      }); assert.equal(quotaGates.length, 2, 'MCP prepare_upload routes project tickets through the quota gate');
 
       const imgTicket = ticketMap.get(prepared.tickets[0].ticketId)!;
       const fontTicket = ticketMap.get(prepared.tickets[1].ticketId)!;
@@ -3444,7 +3430,10 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
       assert.equal(enqueued.length, 3);
       assert.equal(enqueued[0].name, 'upload_commit');
       assert.equal(enqueued[1].name, 'upload_commit');
-      assert.equal(enqueued[2].name, 'url_fetch');
+      assert.equal(enqueued[2].name, 'url_fetch'); assert.equal(quotaGates.length, 3, 'MCP URL project imports reserve through the quota gate'); assert.equal(quotaGates[2], (enqueued[2].payload as { jobId: string }).jobId);
+      const blockedImport = new CloudImportAssetsService({ store, storage, queues: { enqueueMediaIngest: async () => ({}) as never }, config: { S3_PRESIGN_PUT_TTL_SEC: 900, ALLOW_DOH_FAKEIP_FALLBACK: false }, libraryQuota: { gateUpload: async () => { throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'full', { status: 413 }); } } as never, urlValidation: { resolveDns: true, dnsLookup: async () => [{ address: '93.184.216.34', family: 4 }] } });
+      const blocked = await blockedImport.importItems(auth, { projectId: PID_A, requestId: 'req-hard-block-url', items: [{ itemId: 'url-blocked', source: { kind: 'url', url: 'https://cdn.example.com/full.png' } }] });
+      assert.equal(blocked.status, 'failed'); assert.equal(blocked.items[0]?.error?.code, 'LIBRARY_QUOTA_EXCEEDED');
 
       const workerDeps = {
         db: statefulDb,
@@ -4597,7 +4586,7 @@ describe('worker-media: shelf_index (OPEND-6234)', () => {
       const shelf: NonNullable<MediaIngestDeps['shelf']> = {
         getLockState: async () => ({ locked: false }),
         list: async () => ({ revision: file.revision, entries: [{ kind: 'file', ...input.files[0] }] }),
-        stat: async ({ projectId, path }) => {
+        stat: async ({ projectId, path }: { projectId: string; path: string }) => {
           assert.deepEqual([projectId, path], [file.projectId, file.path]);
           return input.files[0];
         },
@@ -4944,6 +4933,7 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
     streamError?: Error;
     isFinalAttempt?: boolean;
     libraryFailure?: Error;
+    libraryQuotaLimitBytes?: number;
   }) {
     const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-archive-'));
     const storage = new InMemoryStorage();
@@ -5002,6 +4992,8 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
         }),
         applyBlobDeltas: async () => {},
         library,
+        libraryQuotaHardBlockEnabled: options.libraryQuotaLimitBytes !== undefined,
+        libraryQuotaLimitBytes: options.libraryQuotaLimitBytes,
       },
       { jobId: ARCHIVE_JOB, workspaceId: WID_A, exportJobId: EXPORT_JOB },
     );
@@ -5076,6 +5068,16 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
     } finally {
       await rm(ctx.tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it('permanently rejects an export archive that exceeds the hard library quota', async () => {
+    const ctx = await runArchive({ libraryQuotaLimitBytes: Buffer.from('rendered mp4 bytes').byteLength - 1, isFinalAttempt: false });
+    try {
+      await assert.rejects(() => ctx.run(), (err: unknown) => err instanceof Error && err.name === 'UnrecoverableError' && (err as { code?: string }).code === 'LIBRARY_QUOTA_EXCEEDED');
+      assert.deepEqual([ctx.updates.at(-1)?.state, ctx.updates.at(-1)?.errorCode], ['failed', 'LIBRARY_QUOTA_EXCEEDED']);
+      assert.equal(ctx.inserts.filter((entry) => entry.table === assetVersions).length, 0);
+      assert.equal(ctx.library.files.size, 0);
+    } finally { await rm(ctx.tmpRoot, { recursive: true, force: true }); }
   });
 
   it('records ASSET_TOO_LARGE when the streamed size check rejects an export with no recorded size', async () => {
@@ -5167,228 +5169,3003 @@ describe('worker-media: export_archive (OPEND-6767)', () => {
   });
 });
 
-describe('worker-media: project uploads join the workspace library (OPEND-6773)', () => {
-  const clip = Buffer.from('00000018667479706d703432000000006d70343269736f6d', 'hex');
-  const clipSha = createHash('sha256').update(clip).digest('hex');
-  const probeClip = async () => ({
-    modality: 'video' as const,
-    mimeType: 'video/mp4',
-    extension: 'mp4',
-    sizeBytes: clip.byteLength,
-    width: 640,
-    height: 360,
-    durationSec: 2,
-  });
-  const otherCopy = { assetId: '77777777-7777-4777-8777-777777777777', versionId: '88888888-8888-4888-8888-888888888888' };
+describe('OPEND-8245 savePending background 3-retry & asset persistence metrics', () => {
+  async function getMetricValue(
+    name: string,
+    expectedLabels: Record<string, string>,
+  ): Promise<number | undefined> {
+    const families = await metricsRegistry.getMetricsAsJSON();
+    const family = families.find((f) => f.name === name);
+    if (!family) return undefined;
+    const match = family.values.find((entry) =>
+      Object.entries(expectedLabels).every(([k, v]) => entry.labels[k] === v),
+    );
+    return match?.value;
+  }
 
-  it('queues a library copy of a committed project upload without touching the library itself', async () => {
-    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-project-library-'));
-    try {
-      const storage = new InMemoryStorage();
-      const stagingKey = uploadStagingKey(WID_A, UID_A);
-      await storage.putObject(stagingKey, clip, 'video/mp4');
-      const library = new FakeLibraryFileStore();
-      const queued: Array<{ name: string; payload: Record<string, unknown> }> = [];
-      const inserted: unknown[] = [];
-      const result = (await handleUploadCommitJob(
-        {
-          db: createFakeDb({
-            selectQueue: [
-              [
-                {
-                  id: UID_A,
-                  workspaceId: WID_A,
-                  userId: UID_A,
-                  purpose: 'project_asset',
-                  targetProjectId: PID_A,
-                  targetAssetId: null,
-                  targetPath: 'assets/clip.mp4',
-                  filename: 'clip.mp4',
-                  expectedMimeType: 'video/mp4',
-                  expectedModality: 'video',
-                  expectedSha256: clipSha,
-                  maxBytes: 1_000_000,
-                  s3StagingKey: stagingKey,
-                  licenseS3StagingKey: null,
-                  licenseFilename: null,
-                  licenseMaxBytes: null,
-                  state: 'uploaded',
-                  requestId: 'req-project-library',
-                  resultPayload: null,
-                  error: null,
-                  expiresAt: new Date(Date.now() + 60_000),
-                },
-              ],
-              [{ id: PID_A, trashed: false, currentVersionNumber: 1, currentHistorySeq: 1 }],
-              [],
-              [{ maxVer: 1 }],
-              [{ maxSeq: 1 }],
-              [{ id: '66666666-6666-4666-8666-666666666666' }],
-            ],
-            onInsert: (table, values) => {
-              inserted.push(table);
-              return [values];
-            },
-          }),
-          storage,
-          library,
-          queues: {
-            enqueueMediaIngest: (async (name: string, payload: Record<string, unknown>) => {
-              queued.push({ name, payload });
-              return undefined;
-            }) as unknown as QueueService['enqueueMediaIngest'],
+  function createStatefulJobDb(
+    initialJob: Record<string, unknown>,
+    hooks?: {
+      onJobUpdate?: (patch: Record<string, unknown>, jobRow: Record<string, unknown>, matched: boolean) => void;
+      onJobSelect?: (jobRow: Record<string, unknown>) => void;
+    },
+  ) {
+    const jobRow: Record<string, unknown> = { ...initialJob };
+    const insertedAssets: Array<Record<string, unknown>> = [];
+    const insertedVersions: Array<Record<string, unknown>> = [];
+    const pgDialect = new PgDialect();
+
+    const toSnakeRow = (record: Record<string, unknown>): Row => {
+      const out: Row = {};
+      for (const [k, v] of Object.entries(record)) {
+        const snake = k.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`);
+        out[snake] = v;
+        out[k] = v;
+      }
+      return out;
+    };
+
+    const matchesWhere = (record: Record<string, unknown>, whereExpr: SQL | undefined): boolean => {
+      if (!whereExpr) return true;
+      const compiled = pgDialect.sqlToQuery(whereExpr);
+      return evalW(toSnakeRow(record), compiled.sql, compiled.params);
+    };
+
+    const tx = {
+      select() {
+        return {
+          from(table: unknown) {
+            return {
+              where(whereExpr?: SQL) {
+                const limitFn = async () => {
+                  if (table === jobs) {
+                    return matchesWhere(jobRow, whereExpr) ? [{ ...jobRow }] : [];
+                  }
+                  if (table === assets) {
+                    return insertedAssets.filter((row) => matchesWhere(row, whereExpr));
+                  }
+                  if (table === assetVersions) {
+                    return insertedVersions.filter((row) => matchesWhere(row, whereExpr));
+                  }
+                  return [{ workspaceType: 'personal', ownerUserId: UID_A }];
+                };
+                return {
+                  for() {
+                    return { limit: limitFn };
+                  },
+                  limit: limitFn,
+                };
+              },
+            };
           },
-          eventBus: { publish: async () => 1 },
-          logger: SILENT_LOGGER,
-          workerId: 'media-project-library-1',
-          tmpBaseDir: tmpRoot,
-          probeMedia: probeClip,
-          applyBlobDeltas: async () => {},
-        },
-        {
-          jobId: JID_A,
-          workspaceId: WID_A,
-          uploadId: UID_A,
-          purpose: 'project_asset',
-          targetProjectId: PID_A,
-          targetPath: 'assets/clip.mp4',
-          name: 'Clip',
-        },
-      )) as Record<string, unknown>;
+        };
+      },
+      insert(table: unknown) {
+        return {
+          values(values: Record<string, unknown>) {
+            if (table === assets) insertedAssets.push({ ...values });
+            if (table === assetVersions) insertedVersions.push({ ...values });
+            return Promise.resolve([values]);
+          },
+        };
+      },
+      update(table: unknown) {
+        return {
+          set(patch: Record<string, unknown>) {
+            return {
+              where(whereExpr?: SQL) {
+                const apply = () => {
+                  if (table !== jobs) return [];
+                  const matched = matchesWhere(jobRow, whereExpr);
+                  if (matched) {
+                    Object.assign(jobRow, patch);
+                    if ('updatedAt' in patch && !(patch.updatedAt instanceof Date)) {
+                      jobRow.updatedAt = new Date();
+                    }
+                  }
+                  hooks?.onJobUpdate?.(patch, jobRow, matched);
+                  return matched ? [{ ...jobRow }] : [];
+                };
+                const result = apply();
+                return Object.assign(Promise.resolve(result), {
+                  returning: async () => result,
+                });
+              },
+            };
+          },
+        };
+      },
+    };
 
-      assert.equal(result.projectPath, 'assets/clip.mp4');
-      assert.ok(inserted.includes(projectFiles), 'the project file is committed');
-      assert.equal(inserted.includes(assets) || inserted.includes(assetVersions), false);
-      assert.deepEqual(library.trace, [], 'the upload never waits on Shelf');
-      assert.deepEqual(
-        queued.find((job) => job.name === 'library_copy')?.payload,
-        { workspaceId: WID_A, ownerUserId: UID_A, sha256: clipSha, sourceId: JID_A, name: 'Clip' },
-      );
-    } finally {
-      await rm(tmpRoot, { recursive: true, force: true });
-    }
-  });
+    const db = {
+      select() {
+        return {
+          from(table: unknown) {
+            return {
+              where(whereExpr?: SQL) {
+                const runSelect = async () => {
+                  if (table === assetVersions) {
+                    return insertedVersions.filter((row) => matchesWhere(row, whereExpr));
+                  }
+                  if (table === assets) {
+                    return insertedAssets.filter((row) => matchesWhere(row, whereExpr));
+                  }
+                  if (table === jobs) {
+                    hooks?.onJobSelect?.(jobRow);
+                    return matchesWhere(jobRow, whereExpr) ? [{ ...jobRow }] : [];
+                  }
+                  return [{ workspaceType: 'personal', ownerUserId: UID_A, projectId: FAKE_LIBRARY_PROJECT, shardProjectIds: [FAKE_LIBRARY_PROJECT] }];
+                };
+                return { limit: runSelect };
+              },
+            };
+          },
+        };
+      },
+      update(table: unknown) {
+        return {
+          set(patch: Record<string, unknown>) {
+            return {
+              where(whereExpr?: SQL) {
+                const apply = () => {
+                  if (table !== jobs) return [];
+                  const matched = matchesWhere(jobRow, whereExpr);
+                  if (matched) {
+                    Object.assign(jobRow, patch);
+                    if ('updatedAt' in patch && !(patch.updatedAt instanceof Date)) {
+                      jobRow.updatedAt = new Date();
+                    }
+                  }
+                  hooks?.onJobUpdate?.(patch, jobRow, matched);
+                  return matched ? [{ ...jobRow }] : [];
+                };
+                try {
+                  const result = apply();
+                  return Object.assign(Promise.resolve(result), {
+                    returning: async () => result,
+                  });
+                } catch (err) {
+                  const rejected = Promise.reject(err);
+                  // fail-open: silence unhandled rejection when caller awaits .returning() instead of the query promise directly.
+                  rejected.catch(() => {});
+                  return Object.assign(rejected, {
+                    returning: async () => {
+                      throw err;
+                    },
+                  });
+                }
+              },
+            };
+          },
+        };
+      },
+      transaction: async <T>(fn: (trx: typeof tx) => Promise<T>): Promise<T> => fn(tx),
+    };
 
-  const copy = async (options: {
-    selectQueue: unknown[][];
-    library?: FakeLibraryFileStore;
-    onInsert?: (table: unknown, values: unknown) => unknown[];
-    probeMedia?: () => Promise<Awaited<ReturnType<typeof probeClip>>>;
-    trace?: string[];
-  }) => {
-    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-library-copy-'));
+    return {
+      db: db as unknown as Database,
+      jobRow,
+      insertedAssets,
+      insertedVersions,
+    };
+  }
+
+  async function buildTestPng(): Promise<Buffer> {
+    return sharp({
+      create: { width: 8, height: 8, channels: 4, background: { r: 30, g: 120, b: 200, alpha: 1 } },
+    })
+      .png()
+      .toBuffer();
+  }
+
+  function createTrackingGateway(pngBytes: Buffer, remoteTaskId = 'mit_save_pending_1') {
+    let submitCalls = 0;
+    let pollCalls = 0;
+    const gateway: PlatformModelGateway = {
+      providerId: 'opendesign',
+      async listMediaModels() { return []; },
+      async uploadReference() { return { remoteAssetId: 'ref-1' }; },
+      async submitTask() {
+        submitCalls += 1;
+        return { remoteTaskId };
+      },
+      async pollTask() {
+        pollCalls += 1;
+        return {
+          remoteTaskId,
+          status: 'succeeded',
+          outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png' }],
+        };
+      },
+      async downloadOutput(_ctx, output) {
+        return new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(output.inlineBytes!));
+            controller.close();
+          },
+        });
+      },
+    };
+    return { gateway, getSubmitCalls: () => submitCalls, getPollCalls: () => pollCalls };
+  }
+
+  it('records outcome=succeeded and resets consecutive failures to 0 on first-attempt save success', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-ok-'));
     try {
-      const storage = new InMemoryStorage();
-      await storage.putObject(workspaceBlobKey(WID_A, clipSha), clip, 'video/mp4');
-      return await handleLibraryCopyJob(
+      recordMediaAssetPersist({
+        outcome: 'failed_exhausted',
+        failureCode: 'storage_failed',
+        product: 'opendesign',
+        surface: 'cloud',
+      });
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        1,
+      );
+
+      const jobId = randomUUID();
+      const pngBytes = await buildTestPng();
+      const { db, jobRow } = createStatefulJobDb({
+        id: jobId,
+        workspaceId: WID_A,
+        projectId: null,
+        kind: 'media_generate',
+        state: 'queued',
+        stage: 'queued',
+        remoteId: null,
+        savePending: false,
+        inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'sunset' },
+        resultJson: null,
+        createdAt: new Date(),
+      });
+      const { gateway, getSubmitCalls } = createTrackingGateway(pngBytes);
+      const scheduledRetries: Array<{ saveRetryCount: number; delayMs: number }> = [];
+
+      const result = await processMediaGenerateJob(
         {
-          db: createFakeDb({ selectQueue: options.selectQueue, onInsert: options.onInsert, trace: options.trace }),
-          storage,
-          library: options.library ?? new FakeLibraryFileStore(),
-          eventBus: { publish: async () => 1 },
+          db,
+          storage: new InMemoryStorage(),
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
           logger: SILENT_LOGGER,
-          workerId: 'media-library-copy-1',
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
           tmpBaseDir: tmpRoot,
-          probeMedia: options.probeMedia ?? probeClip,
-          applyBlobDeltas: async () => {},
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async ({ saveRetryCount, delayMs }) => {
+            scheduledRetries.push({ saveRetryCount, delayMs });
+          },
         },
-        { workspaceId: WID_A, sha256: clipSha, sourceId: JID_A, name: 'Clip' },
+        'generate_media',
+        { jobId, workspaceId: WID_A },
+      );
+
+      assert.equal(result.state, 'completed');
+      assert.equal(jobRow.state, 'completed');
+      assert.equal(jobRow.savePending, false);
+      assert.equal(getSubmitCalls(), 1);
+      assert.equal(scheduledRetries.length, 0);
+      assert.equal(
+        await getMetricValue('opengame_media_asset_persist_total', {
+          outcome: 'succeeded',
+          failure_code: 'none',
+          product: 'opendesign',
+          surface: 'cloud',
+          stability_module: 'multimodal',
+        }),
+        1,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        0,
       );
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }
-  };
-
-  it('copies the project bytes into Shelf and records them as a library upload version under a lock', async () => {
-    const library = new FakeLibraryFileStore();
-    const trace: string[] = [];
-    const inserted: Array<{ table: unknown; values: Record<string, unknown> }> = [];
-    const result = await copy({
-      library,
-      trace,
-      selectQueue: [[], []],
-      onInsert: (table, values) => {
-        inserted.push({ table, values: values as Record<string, unknown> });
-        return [values];
-      },
-    });
-
-    assert.ok(result.status === 'copied');
-    assert.deepEqual(library.bytesAt(`${result.assetId}/${result.versionId}/media.mp4`), clip);
-    const asset = inserted.find((entry) => entry.table === assets)?.values;
-    const version = inserted.find((entry) => entry.table === assetVersions)?.values;
-    assert.equal(asset?.id, result.assetId);
-    assert.equal(asset?.name, 'Clip');
-    assert.equal(asset?.modality, 'video');
-    assert.equal(version?.id, result.versionId);
-    assert.equal(version?.source, 'upload');
-    assert.equal(version?.sha256, clipSha);
-    assert.equal(version?.shelfProjectId, FAKE_LIBRARY_PROJECT);
-    assert.ok(trace.indexOf('db:execute') < trace.indexOf('db:insert'), 'the advisory lock is taken before inserting');
   });
 
-  it('reuses the current library version of the same content instead of adding a second asset', async () => {
-    const library = new FakeLibraryFileStore();
-    const result = await copy({ library, selectQueue: [[otherCopy]] });
+  it('retries savePending failures in the background up to recovery without re-invoking upstream generation', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-recover-'));
+    try {
+      const jobId = randomUUID();
+      const pngBytes = await buildTestPng();
+      const { db, jobRow } = createStatefulJobDb({
+        id: jobId,
+        workspaceId: WID_A,
+        projectId: null,
+        kind: 'media_generate',
+        state: 'queued',
+        stage: 'queued',
+        remoteId: null,
+        savePending: false,
+        inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'retry recover' },
+        resultJson: null,
+        createdAt: new Date(),
+      });
+      const { gateway, getSubmitCalls } = createTrackingGateway(pngBytes, 'mit_recover_1');
+      const library = new FakeLibraryFileStore();
+      let remainingPutFailures = 2;
+      const origPut = library.put.bind(library);
+      library.put = async (input) => {
+        if (remainingPutFailures > 0) {
+          remainingPutFailures -= 1;
+          throw new Error('Transient Shelf 503');
+        }
+        return origPut(input);
+      };
 
-    assert.deepEqual(result, { status: 'reused', ...otherCopy });
-    assert.deepEqual(library.trace, []);
-  });
-
-  it('removes its Shelf file when a concurrent upload of the same content recorded a copy first', async () => {
-    const library = new FakeLibraryFileStore();
-    const result = await copy({ library, selectQueue: [[], [otherCopy]] });
-
-    assert.deepEqual(result, { status: 'reused', ...otherCopy });
-    assert.equal(library.trace.filter((entry) => entry.startsWith('put:')).length, 1);
-    assert.equal(library.files.size, 0, 'the unrecorded copy is removed');
-  });
-
-  it('fails for a retry and keeps its Shelf file for that retry when the library transaction fails', async () => {
-    const library = new FakeLibraryFileStore();
-    await assert.rejects(
-      copy({
+      const scheduled: Array<{ jobId: string; workspaceId: string; saveRetryCount: number; delayMs: number }> = [];
+      const deps = {
+        db,
+        storage: new InMemoryStorage(),
         library,
-        selectQueue: [[], []],
-        onInsert: () => {
-          throw new Error('database unavailable');
+        eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+        logger: SILENT_LOGGER,
+        workerId: 'worker-media-1',
+        gateway,
+        product: 'opendesign',
+        surface: 'cloud',
+        pollIntervalMs: 1,
+        tmpBaseDir: tmpRoot,
+        generateThumbnailBuffer: async () => null,
+        scheduleSavePendingRetry: async (params: {
+          jobId: string;
+          workspaceId: string;
+          saveRetryCount: number;
+          delayMs: number;
+        }) => {
+          scheduled.push(params);
         },
-      }),
-      /database unavailable/,
-    );
-    assert.equal(library.files.size, 1, 'the retry writes the same version and records it');
-    assert.equal(library.trace.some((entry) => entry.startsWith('remove:')), false);
+      };
+
+      // Initial generate_media attempt hits Shelf 503 -> schedules background retry #1 (2000ms).
+      const firstRun = await processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A });
+      assert.equal(firstRun.state, 'requeued');
+      assert.equal(firstRun.saveRetryCount, 1);
+      assert.equal(firstRun.delayMs, DEFAULT_SAVE_PENDING_RETRY_DELAYS_MS[0]);
+      assert.equal(jobRow.state, 'queued');
+      assert.equal(jobRow.stage, 'saving');
+      assert.equal(jobRow.savePending, true);
+      assert.equal(jobRow.remoteId, 'mit_recover_1');
+      assert.equal(scheduled.length, 1);
+
+      // Background retry #1 fails again -> schedules background retry #2 (10000ms).
+      const secondRun = await processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+        saveRetryCount: scheduled[0].saveRetryCount,
+      });
+      assert.equal(secondRun.state, 'requeued');
+      assert.equal(secondRun.saveRetryCount, 2);
+      assert.equal(secondRun.delayMs, DEFAULT_SAVE_PENDING_RETRY_DELAYS_MS[1]);
+      assert.equal(scheduled.length, 2);
+
+      // Background retry #2 succeeds!
+      const thirdRun = await processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+        saveRetryCount: scheduled[1].saveRetryCount,
+      });
+      assert.equal(thirdRun.state, 'completed');
+      assert.equal(jobRow.state, 'completed');
+      assert.equal(jobRow.savePending, false);
+      // Critical invariant: upstream generation is NEVER re-invoked on savePending retries.
+      assert.equal(getSubmitCalls(), 1);
+
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_retries_total', {
+          attempt: '1',
+          outcome: 'scheduled',
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        1,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_retries_total', {
+          attempt: '1',
+          outcome: 'failed',
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        1,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_retries_total', {
+          attempt: '2',
+          outcome: 'scheduled',
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        1,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_retries_total', {
+          attempt: '2',
+          outcome: 'recovered',
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        1,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_asset_persist_total', {
+          outcome: 'retry_recovered',
+          failure_code: 'none',
+          product: 'opendesign',
+          surface: 'cloud',
+          stability_module: 'multimodal',
+        }),
+        1,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        0,
+      );
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
   });
 
-  it('gives library copies about an hour of retries', () => {
-    const { attempts, backoff } = LIBRARY_COPY_JOB_OPTIONS;
-    const totalWaitMs = Array.from({ length: attempts - 1 }, (_, retry) => backoff.delay * 2 ** retry).reduce((a, b) => a + b, 0);
-    assert.equal(backoff.type, 'exponential');
-    assert.ok(totalWaitMs >= 60 * 60 * 1000, `retries span ${totalWaitMs} ms`);
+  it('marks job terminal failed with savePending=true after 3 exhausted retries and remains compatible with manual retry_save_generation', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-exhaust-'));
+    try {
+      const jobId = randomUUID();
+      const pngBytes = await buildTestPng();
+      const { db, jobRow } = createStatefulJobDb({
+        id: jobId,
+        workspaceId: WID_A,
+        projectId: null,
+        kind: 'media_generate',
+        state: 'queued',
+        stage: 'queued',
+        remoteId: null,
+        savePending: false,
+        inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'exhaust retries' },
+        resultJson: null,
+        createdAt: new Date(),
+      });
+      const { gateway, getSubmitCalls } = createTrackingGateway(pngBytes, 'mit_exhaust_1');
+      const library = new FakeLibraryFileStore();
+      let failPuts = true;
+      const origPut = library.put.bind(library);
+      library.put = async (input) => {
+        if (failPuts) {
+          throw new Error('Persistent Shelf outage');
+        }
+        return origPut(input);
+      };
+
+      const scheduled: Array<{ saveRetryCount: number; delayMs: number }> = [];
+      const deps = {
+        db,
+        storage: new InMemoryStorage(),
+        library,
+        eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+        logger: SILENT_LOGGER,
+        workerId: 'worker-media-1',
+        gateway,
+        product: 'opendesign',
+        surface: 'cloud',
+        pollIntervalMs: 1,
+        tmpBaseDir: tmpRoot,
+        generateThumbnailBuffer: async () => null,
+        scheduleSavePendingRetry: async ({ saveRetryCount, delayMs }: { saveRetryCount: number; delayMs: number }) => {
+          scheduled.push({ saveRetryCount, delayMs });
+        },
+      };
+
+      // Initial attempt + retries 1 and 2 schedule retries 1, 2, 3 with default delays [2000, 10000, 30000].
+      await processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A });
+      await processMediaGenerateJob(deps, 'retry_save_generation', { jobId, workspaceId: WID_A, saveRetryCount: 1 });
+      await processMediaGenerateJob(deps, 'retry_save_generation', { jobId, workspaceId: WID_A, saveRetryCount: 2 });
+      assert.deepEqual(scheduled, [
+        { saveRetryCount: 1, delayMs: 2_000 },
+        { saveRetryCount: 2, delayMs: 10_000 },
+        { saveRetryCount: 3, delayMs: 30_000 },
+      ]);
+
+      // Retry #3 fails -> retries exhausted -> terminal failed with savePending=true.
+      await assert.rejects(() =>
+        processMediaGenerateJob(deps, 'retry_save_generation', { jobId, workspaceId: WID_A, saveRetryCount: 3 }),
+      );
+
+      assert.equal(jobRow.state, 'failed');
+      assert.equal(jobRow.stage, 'failed');
+      assert.equal(jobRow.failureStage, 'saving');
+      assert.equal(jobRow.savePending, true);
+      assert.ok(jobRow.terminalAt instanceof Date);
+      assert.equal(getSubmitCalls(), 1);
+
+      for (const attempt of ['1', '2', '3']) {
+        assert.equal(
+          await getMetricValue('opengame_media_save_pending_retries_total', {
+            attempt,
+            outcome: 'scheduled',
+            product: 'opendesign',
+            surface: 'cloud',
+          }),
+          1,
+        );
+        assert.equal(
+          await getMetricValue('opengame_media_save_pending_retries_total', {
+            attempt,
+            outcome: 'failed',
+            product: 'opendesign',
+            surface: 'cloud',
+          }),
+          1,
+        );
+      }
+      assert.equal(
+        await getMetricValue('opengame_media_asset_persist_total', {
+          outcome: 'failed_exhausted',
+          failure_code: 'storage_failed',
+          product: 'opendesign',
+          surface: 'cloud',
+          stability_module: 'multimodal',
+        }),
+        1,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        1,
+      );
+
+      // Manual retry_save_generation API compatibility: API resets state to queued & __savePendingRetryCount=0.
+      failPuts = false;
+      jobRow.state = 'queued';
+      jobRow.stage = 'saving';
+      jobRow.terminalAt = null;
+      const manualInput: Record<string, unknown> = {
+        ...(jobRow.inputPayload as Record<string, unknown>),
+        attemptNo: 2,
+        __savePendingRetryCount: 0,
+      };
+      delete manualInput.__savePendingRetryToken;
+      jobRow.inputPayload = manualInput;
+      const manualResult = await processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+      });
+      assert.equal(manualResult.state, 'completed');
+      assert.equal(jobRow.state, 'completed');
+      assert.equal(jobRow.savePending, false);
+      assert.equal(getSubmitCalls(), 1);
+      assert.equal(
+        await getMetricValue('opengame_media_asset_persist_total', {
+          outcome: 'retry_recovered',
+          failure_code: 'none',
+          product: 'opendesign',
+          surface: 'cloud',
+          stability_module: 'multimodal',
+        }),
+        1,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        0,
+      );
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
   });
 
-  it('fails for a retry, without recording anything, when Shelf rejects the write', async () => {
-    const library = new FakeLibraryFileStore();
-    library.failNextPut = new Error('shelf unavailable');
-    const inserted: unknown[] = [];
-    await assert.rejects(
-      copy({ library, selectQueue: [[], []], onInsert: (table, values) => (inserted.push(table), [values]) }),
-      /shelf unavailable/,
-    );
-    assert.deepEqual(inserted, []);
+  it('does not schedule savePending retries when a job is cancelled during save', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-cancel-'));
+    try {
+      const jobId = randomUUID();
+      const pngBytes = await buildTestPng();
+      const { db, jobRow } = createStatefulJobDb({
+        id: jobId,
+        workspaceId: WID_A,
+        projectId: null,
+        kind: 'media_generate',
+        state: 'queued',
+        stage: 'queued',
+        remoteId: null,
+        savePending: false,
+        inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'cancel save' },
+        resultJson: null,
+        createdAt: new Date(),
+      });
+      const { gateway } = createTrackingGateway(pngBytes, 'mit_cancel_1');
+      const library = new FakeLibraryFileStore();
+      library.failNextPut = new MediaJobCancelledError();
+      const scheduled: unknown[] = [];
+
+      await assert.rejects(() =>
+        processMediaGenerateJob(
+          {
+            db,
+            storage: new InMemoryStorage(),
+            library,
+            eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+            logger: SILENT_LOGGER,
+            workerId: 'worker-media-1',
+            gateway,
+            product: 'opendesign',
+            surface: 'cloud',
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            generateThumbnailBuffer: async () => null,
+            scheduleSavePendingRetry: async (params) => {
+              scheduled.push(params);
+            },
+          },
+          'generate_media',
+          { jobId, workspaceId: WID_A },
+        ),
+      );
+
+      assert.equal(scheduled.length, 0);
+      assert.equal(jobRow.state, 'cancelled');
+      assert.equal(jobRow.savePending, false);
+      assert.equal(
+        await getMetricValue('opengame_media_asset_persist_total', {
+          outcome: 'failed_exhausted',
+          failure_code: 'storage_failed',
+          product: 'opendesign',
+          surface: 'cloud',
+          stability_module: 'multimodal',
+        }),
+        undefined,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        undefined,
+      );
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
   });
 
-  it('skips files that are not image, video or audio', async () => {
-    const library = new FakeLibraryFileStore();
-    const result = await copy({
-      library,
-      selectQueue: [[]],
-      probeMedia: async () => {
-        throw new Error('not media');
-      },
-    });
+  it('excludes synthetic media jobs (is_synthetic=1) from persistence and retry Prometheus metrics', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-synthetic-'));
+    try {
+      const jobId = randomUUID();
+      const pngBytes = await buildTestPng();
+      const { db } = createStatefulJobDb({
+        id: jobId,
+        workspaceId: WID_A,
+        projectId: null,
+        kind: 'media_generate',
+        state: 'queued',
+        stage: 'queued',
+        remoteId: null,
+        savePending: false,
+        inputPayload: {
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'flux',
+          prompt: 'synthetic probe',
+          is_synthetic: 1,
+        },
+        resultJson: null,
+        createdAt: new Date(),
+      });
+      const { gateway } = createTrackingGateway(pngBytes, 'mit_synth_1');
+      const library = new FakeLibraryFileStore();
+      library.put = async () => {
+        throw new Error('Synthetic probe Shelf error');
+      };
 
-    assert.deepEqual(result, { status: 'skipped', reason: 'not_media' });
-    assert.deepEqual(library.trace, []);
+      const deps = {
+        db,
+        storage: new InMemoryStorage(),
+        library,
+        eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+        logger: SILENT_LOGGER,
+        workerId: 'worker-media-1',
+        gateway,
+        product: 'opendesign',
+        surface: 'cloud',
+        pollIntervalMs: 1,
+        tmpBaseDir: tmpRoot,
+        generateThumbnailBuffer: async () => null,
+        savePendingRetryDelaysMs: [10],
+        scheduleSavePendingRetry: async () => {},
+      };
+
+      await processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A });
+      await assert.rejects(() =>
+        processMediaGenerateJob(deps, 'retry_save_generation', { jobId, workspaceId: WID_A, saveRetryCount: 1 }),
+      );
+
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_retries_total', {
+          attempt: '1',
+          outcome: 'scheduled',
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        undefined,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_asset_persist_total', {
+          outcome: 'failed_exhausted',
+          failure_code: 'storage_failed',
+          product: 'opendesign',
+          surface: 'cloud',
+          stability_module: 'multimodal',
+        }),
+        undefined,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        undefined,
+      );
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('continues scheduling remaining retries if pollTask fails transiently during a retry_save_generation attempt', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-retry-poll-'));
+    try {
+      const jobId = randomUUID();
+      const pngBytes = await buildTestPng();
+      const { db, jobRow } = createStatefulJobDb({
+        id: jobId,
+        workspaceId: WID_A,
+        projectId: null,
+        kind: 'media_generate',
+        state: 'queued',
+        stage: 'saving',
+        remoteId: 'mit_retry_poll_1',
+        savePending: true,
+        inputPayload: {
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'flux',
+          prompt: 'retry poll transient',
+          __savePendingRetryCount: 1,
+        },
+        resultJson: null,
+        createdAt: new Date(),
+      });
+      let failPolls = true;
+      const gateway: PlatformModelGateway = {
+        providerId: 'opendesign',
+        async listMediaModels() { return []; },
+        async uploadReference() { return { remoteAssetId: 'ref-1' }; },
+        async submitTask() { throw new Error('submitTask must not be called on retry_save_generation'); },
+        async pollTask() {
+          if (failPolls) {
+            throw new GatewayError('upstream_error', 'Transient upstream 503', { status: 503, retryable: true });
+          }
+          return {
+            remoteTaskId: 'mit_retry_poll_1',
+            status: 'succeeded',
+            outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png' }],
+          };
+        },
+        async downloadOutput(_ctx, output) {
+          return new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array(output.inlineBytes!));
+              controller.close();
+            },
+          });
+        },
+      };
+      const scheduled: Array<{ saveRetryCount: number; delayMs: number }> = [];
+      const deps = {
+        db,
+        storage: new InMemoryStorage(),
+        library: new FakeLibraryFileStore(),
+        eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+        logger: SILENT_LOGGER,
+        workerId: 'worker-media-1',
+        gateway,
+        product: 'opendesign',
+        surface: 'cloud',
+        pollIntervalMs: 1,
+        tmpBaseDir: tmpRoot,
+        generateThumbnailBuffer: async () => null,
+        scheduleSavePendingRetry: async ({ saveRetryCount, delayMs }: { saveRetryCount: number; delayMs: number }) => {
+          scheduled.push({ saveRetryCount, delayMs });
+        },
+      };
+
+      // Retry attempt 1 hits transient pollTask 503 (currentStage='upstream') -> schedules retry attempt 2.
+      const firstRetry = await processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+        saveRetryCount: 1,
+      });
+      assert.equal(firstRetry.state, 'requeued');
+      assert.equal(firstRetry.saveRetryCount, 2);
+      assert.deepEqual(scheduled, [{ saveRetryCount: 2, delayMs: 10_000 }]);
+
+      // Retry attempt 2 recovers cleanly.
+      failPolls = false;
+      const secondRetry = await processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+        saveRetryCount: 2,
+      });
+      assert.equal(secondRetry.state, 'completed');
+      assert.equal(jobRow.state, 'completed');
+      assert.equal(jobRow.savePending, false);
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_retries_total', {
+          attempt: '1',
+          outcome: 'failed',
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        1,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_retries_total', {
+          attempt: '2',
+          outcome: 'scheduled',
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        1,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_retries_total', {
+          attempt: '2',
+          outcome: 'recovered',
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        1,
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_asset_persist_total', {
+          outcome: 'retry_recovered',
+          failure_code: 'none',
+          product: 'opendesign',
+          surface: 'cloud',
+          stability_module: 'multimodal',
+        }),
+        1,
+      );
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('resets an expired poll deadlineAt on automatic savePending recovery so retries poll and save instead of timing out 504', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-deadline-reset-'));
+    try {
+      const jobId = randomUUID();
+      const pngBytes = await buildTestPng();
+      const { db, jobRow } = createStatefulJobDb({
+        id: jobId,
+        workspaceId: WID_A,
+        projectId: null,
+        kind: 'media_generate',
+        state: 'queued',
+        stage: 'queued',
+        remoteId: null,
+        savePending: false,
+        deadlineAt: null,
+        inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'expired deadline recovery' },
+        resultJson: null,
+        createdAt: new Date(),
+      });
+      const { gateway, getSubmitCalls, getPollCalls } = createTrackingGateway(pngBytes, 'mit_deadline_reset_1');
+      const library = new FakeLibraryFileStore();
+      let failOnce = true;
+      const origPut = library.put.bind(library);
+      library.put = async (input) => {
+        if (failOnce) {
+          failOnce = false;
+          // Simulate original generation poll deadline having already expired by the time save fails.
+          jobRow.deadlineAt = new Date(Date.now() - 60_000);
+          throw new Error('Transient Shelf 503 near deadline');
+        }
+        return origPut(input);
+      };
+
+      const scheduled: Array<{ saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string; delayMs: number }> = [];
+      const deps = {
+        db,
+        storage: new InMemoryStorage(),
+        library,
+        eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+        logger: SILENT_LOGGER,
+        workerId: 'worker-media-1',
+        gateway,
+        product: 'opendesign',
+        surface: 'cloud',
+        pollIntervalMs: 1,
+        tmpBaseDir: tmpRoot,
+        generateThumbnailBuffer: async () => null,
+        scheduleSavePendingRetry: async (params: {
+          jobId: string;
+          workspaceId: string;
+          saveRetryCount: number;
+          saveRetryCycle?: number;
+          saveRetryToken?: string;
+          delayMs: number;
+        }) => {
+          scheduled.push(params);
+        },
+      };
+
+      const firstRun = await processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A });
+      assert.equal(firstRun.state, 'requeued');
+      assert.equal(jobRow.deadlineAt, null, 'automatic savePending requeue must clear expired deadlineAt');
+      assert.equal(scheduled.length, 1);
+
+      const retryRun = await processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+        saveRetryCount: scheduled[0].saveRetryCount,
+        saveRetryCycle: scheduled[0].saveRetryCycle,
+        saveRetryToken: scheduled[0].saveRetryToken,
+      });
+      assert.equal(retryRun.state, 'completed');
+      assert.equal(jobRow.state, 'completed');
+      assert.equal(jobRow.savePending, false);
+      assert.equal(getSubmitCalls(), 1);
+      assert.equal(getPollCalls(), 2, 'retry must actually enter the poll loop with a fresh deadline');
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('recovers from an ambiguous requeue DB commit without wedging the job and scopes rollback to the exact retry transition', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-ambiguous-requeue-'));
+    try {
+      const pngBytes = await buildTestPng();
+
+      // Case 1: PG commits running -> queued (clearing claimToken) then loses the reply -> worker verifies DB and still enqueues.
+      {
+        const jobId = randomUUID();
+        let throwAmbiguousOnce = true;
+        const { db, jobRow } = createStatefulJobDb(
+          {
+            id: jobId,
+            workspaceId: WID_A,
+            projectId: null,
+            kind: 'media_generate',
+            state: 'queued',
+            stage: 'queued',
+            remoteId: null,
+            savePending: false,
+            inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'ambiguous commit' },
+            resultJson: null,
+            createdAt: new Date(),
+          },
+          {
+            onJobUpdate(patch, _row, matched) {
+              if (matched && patch.state === 'queued' && patch.stage === 'saving' && throwAmbiguousOnce) {
+                throwAmbiguousOnce = false;
+                throw new Error('ECONNRESET: PG reply lost after COMMIT');
+              }
+            },
+          },
+        );
+        const { gateway } = createTrackingGateway(pngBytes, 'mit_ambig_1');
+        const library = new FakeLibraryFileStore();
+        let failFirstPut = true;
+        const origPut = library.put.bind(library);
+        library.put = async (input) => {
+          if (failFirstPut) {
+            failFirstPut = false;
+            throw new Error('Shelf 503');
+          }
+          return origPut(input);
+        };
+        const scheduled: Array<{ saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string }> = [];
+        const deps = {
+          db,
+          storage: new InMemoryStorage(),
+          library,
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async (params: {
+            saveRetryCount: number;
+            saveRetryCycle?: number;
+            saveRetryToken?: string;
+          }) => {
+            scheduled.push(params);
+          },
+        };
+
+        const run1 = await processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A });
+        assert.equal(run1.state, 'requeued');
+        assert.equal(scheduled.length, 1, 'must enqueue delayed retry after verifying ambiguous PG commit');
+        assert.equal(jobRow.state, 'queued');
+
+        const run2 = await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+          saveRetryCount: scheduled[0].saveRetryCount,
+          saveRetryCycle: scheduled[0].saveRetryCycle,
+          saveRetryToken: scheduled[0].saveRetryToken,
+        });
+        assert.equal(run2.state, 'completed');
+        assert.equal(jobRow.state, 'completed');
+      }
+
+      // Case 2: Ambiguous PG commit + enqueue failure -> scoped rollback reclaims and transitions to recoverable failed (savePending=true).
+      {
+        const jobId = randomUUID();
+        let throwAmbiguousOnce = true;
+        const { db, jobRow } = createStatefulJobDb(
+          {
+            id: jobId,
+            workspaceId: WID_A,
+            projectId: null,
+            kind: 'media_generate',
+            state: 'queued',
+            stage: 'queued',
+            remoteId: null,
+            savePending: false,
+            inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'ambiguous + enqueue fail' },
+            resultJson: null,
+            createdAt: new Date(),
+          },
+          {
+            onJobUpdate(patch, _row, matched) {
+              if (matched && patch.state === 'queued' && patch.stage === 'saving' && throwAmbiguousOnce) {
+                throwAmbiguousOnce = false;
+                throw new Error('ECONNRESET: PG reply lost after COMMIT');
+              }
+            },
+          },
+        );
+        const { gateway } = createTrackingGateway(pngBytes, 'mit_ambig_2');
+        const library = new FakeLibraryFileStore();
+        library.put = async () => {
+          throw new Error('Shelf 503');
+        };
+        await assert.rejects(
+          () =>
+            processMediaGenerateJob(
+              {
+                db,
+                storage: new InMemoryStorage(),
+                library,
+                eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+                logger: SILENT_LOGGER,
+                workerId: 'worker-media-1',
+                gateway,
+                product: 'opendesign',
+                surface: 'cloud',
+                pollIntervalMs: 1,
+                tmpBaseDir: tmpRoot,
+                generateThumbnailBuffer: async () => null,
+                scheduleSavePendingRetry: async () => {
+                  throw new Error('Redis enqueue timeout');
+                },
+              },
+              'generate_media',
+              { jobId, workspaceId: WID_A },
+            ),
+          /Shelf 503/,
+        );
+        assert.equal(jobRow.state, 'failed', 'must not leave row wedged in queued when enqueue fails after ambiguous commit');
+        assert.equal(jobRow.savePending, true, 'must stay recoverable via manual retry_save');
+        assert.equal(jobRow.failureStage, 'saving');
+      }
+
+      // Case 3: Attempt-scoped rollback must NOT clobber a newer queued attempt/cycle that replaced the row before enqueue failed.
+      {
+        const jobId = randomUUID();
+        const newerToken = randomUUID();
+        const { db, jobRow } = createStatefulJobDb({
+          id: jobId,
+          workspaceId: WID_A,
+          projectId: null,
+          kind: 'media_generate',
+          state: 'queued',
+          stage: 'queued',
+          remoteId: null,
+          savePending: false,
+          inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'scoped rollback' },
+          resultJson: null,
+          createdAt: new Date(),
+        });
+        const { gateway } = createTrackingGateway(pngBytes, 'mit_ambig_3');
+        const library = new FakeLibraryFileStore();
+        library.put = async () => {
+          throw new Error('Shelf 503');
+        };
+        await assert.rejects(
+          () =>
+            processMediaGenerateJob(
+              {
+                db,
+                storage: new InMemoryStorage(),
+                library,
+                eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+                logger: SILENT_LOGGER,
+                workerId: 'worker-media-1',
+                gateway,
+                product: 'opendesign',
+                surface: 'cloud',
+                pollIntervalMs: 1,
+                tmpBaseDir: tmpRoot,
+                generateThumbnailBuffer: async () => null,
+                scheduleSavePendingRetry: async () => {
+                  // Simulate a newer worker having already claimed attempt 1, failed, and requeued attempt 2 before this enqueue errored.
+                  jobRow.state = 'queued';
+                  jobRow.claimToken = null;
+                  jobRow.inputPayload = {
+                    ...(jobRow.inputPayload as Record<string, unknown>),
+                    attemptNo: 1,
+                    __savePendingRetryCount: 2,
+                    __savePendingRetryToken: newerToken,
+                  };
+                  throw new Error('Delayed enqueue timeout after newer attempt already moved forward');
+                },
+              },
+              'generate_media',
+              { jobId, workspaceId: WID_A },
+            ),
+          /Shelf 503/,
+        );
+        assert.equal(jobRow.state, 'queued', 'scoped rollback must NOT overwrite a newer queued attempt');
+        assert.equal((jobRow.inputPayload as Record<string, unknown>).__savePendingRetryCount, 2);
+        assert.equal((jobRow.inputPayload as Record<string, unknown>).__savePendingRetryToken, newerToken);
+      }
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('rejects stale retry_save_generation redelivery of attempt 1 after attempt 2 is queued without re-running or double-counting metrics', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-stale-delivery-'));
+    try {
+      const jobId = randomUUID();
+      const pngBytes = await buildTestPng();
+      const { db, jobRow } = createStatefulJobDb({
+        id: jobId,
+        workspaceId: WID_A,
+        projectId: null,
+        kind: 'media_generate',
+        state: 'queued',
+        stage: 'queued',
+        remoteId: null,
+        savePending: false,
+        inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'stale delivery guard' },
+        resultJson: null,
+        createdAt: new Date(),
+      });
+      const { gateway, getPollCalls } = createTrackingGateway(pngBytes, 'mit_stale_1');
+      const library = new FakeLibraryFileStore();
+      let remainingFailures = 2;
+      const origPut = library.put.bind(library);
+      library.put = async (input) => {
+        if (remainingFailures > 0) {
+          remainingFailures -= 1;
+          throw new Error('Transient Shelf 503');
+        }
+        return origPut(input);
+      };
+
+      const scheduled = new Map<
+        string,
+        { saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string; delayMs: number }
+      >();
+      const deps = {
+        db,
+        storage: new InMemoryStorage(),
+        library,
+        eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+        logger: SILENT_LOGGER,
+        workerId: 'worker-media-1',
+        gateway,
+        product: 'opendesign',
+        surface: 'cloud',
+        pollIntervalMs: 1,
+        tmpBaseDir: tmpRoot,
+        generateThumbnailBuffer: async () => null,
+        scheduleSavePendingRetry: async (params: {
+          jobId: string;
+          saveRetryCount: number;
+          saveRetryCycle?: number;
+          saveRetryToken?: string;
+          delayMs: number;
+        }) => {
+          const bullJobId = buildSavePendingRetryJobId(
+            params.jobId,
+            params.saveRetryCycle ?? 1,
+            params.saveRetryCount,
+          );
+          // Match BullMQ deterministic jobId deduplication in src/workers/worker.ts.
+          if (!scheduled.has(bullJobId)) {
+            scheduled.set(bullJobId, params);
+          }
+        },
+      };
+
+      // Initial attempt fails -> queues attempt 1.
+      const initial = await processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A });
+      assert.equal(initial.state, 'requeued');
+      assert.equal(scheduled.size, 1);
+      const retry1Entry = scheduled.get(buildSavePendingRetryJobId(jobId, 1, 1))!;
+
+      // Attempt 1 fails -> queues attempt 2.
+      const attempt1 = await processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+        saveRetryCount: retry1Entry.saveRetryCount,
+        saveRetryCycle: retry1Entry.saveRetryCycle,
+        saveRetryToken: retry1Entry.saveRetryToken,
+      });
+      assert.equal(attempt1.state, 'requeued');
+      assert.deepEqual(
+        [...scheduled.values()].map((s) => s.saveRetryCount),
+        [1, 2],
+      );
+      const retry2Entry = scheduled.get(buildSavePendingRetryJobId(jobId, 1, 2))!;
+      const pollsBeforeReplay = getPollCalls();
+
+      // Replay stale attempt 1 delivery (both with token and without token) and a stale manual retry while attempt 2 is queued.
+      const staleWithToken = await processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+        saveRetryCount: retry1Entry.saveRetryCount,
+        saveRetryCycle: retry1Entry.saveRetryCycle,
+        saveRetryToken: retry1Entry.saveRetryToken,
+      });
+      const staleLegacy = await processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+        saveRetryCount: 1,
+      });
+      const staleManual = await processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+      });
+      assert.equal(staleWithToken.skipped, true);
+      assert.equal(staleLegacy.skipped, true);
+      assert.equal(staleManual.skipped, true);
+      assert.equal(getPollCalls(), pollsBeforeReplay, 'stale deliveries must not poll upstream or execute');
+      assert.deepEqual(
+        [...scheduled.values()].map((s) => s.saveRetryCount),
+        [1, 2],
+        'stale deliveries must not produce duplicate schedule [1, 2, 2, 3]',
+      );
+      assert.equal(
+        await getMetricValue('opengame_media_save_pending_retries_total', {
+          attempt: '1',
+          outcome: 'failed',
+          product: 'opendesign',
+          surface: 'cloud',
+        }),
+        1,
+        'attempt 1 failure metric must not be double-counted on stale redelivery',
+      );
+
+      // Legitimate attempt 2 still runs and recovers cleanly!
+      const attempt2 = await processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+        saveRetryCount: retry2Entry.saveRetryCount,
+        saveRetryCycle: retry2Entry.saveRetryCycle,
+        saveRetryToken: retry2Entry.saveRetryToken,
+      });
+      assert.equal(attempt2.state, 'completed');
+      assert.equal(jobRow.state, 'completed');
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('accounts for retry metrics and preserves manual savePending recovery when pollTask returns failed status during retry_save_generation', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-poll-failed-status-'));
+    try {
+      const pngBytes = await buildTestPng();
+
+      // 1) Non-retryable returned poll status='failed': preserves savePending=true, records retry failed + persist exhausted, and allows manual retry_save.
+      {
+        const jobId = randomUUID();
+        const token1 = randomUUID();
+        const { db, jobRow } = createStatefulJobDb({
+          id: jobId,
+          workspaceId: WID_A,
+          projectId: null,
+          kind: 'media_generate',
+          state: 'queued',
+          stage: 'saving',
+          remoteId: 'mit_poll_fail_1',
+          savePending: true,
+          inputPayload: {
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'flux',
+            prompt: 'poll failed status',
+            attemptNo: 1,
+            __savePendingRetryCount: 1,
+            __savePendingRetryToken: token1,
+          },
+          resultJson: null,
+          createdAt: new Date(),
+        });
+        let pollMode: 'failed' | 'succeeded' = 'failed';
+        const gateway: PlatformModelGateway = {
+          providerId: 'opendesign',
+          async listMediaModels() { return []; },
+          async uploadReference() { return { remoteAssetId: 'ref-1' }; },
+          async submitTask() { throw new Error('must not re-submit'); },
+          async pollTask() {
+            if (pollMode === 'failed') {
+              return {
+                remoteTaskId: 'mit_poll_fail_1',
+                status: 'failed',
+                error: { code: 'UPSTREAM_ERR', message: 'Upstream returned failed status on poll', retryable: false },
+              };
+            }
+            return {
+              remoteTaskId: 'mit_poll_fail_1',
+              status: 'succeeded',
+              outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png' }],
+            };
+          },
+          async downloadOutput(_ctx, output) {
+            return new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array(output.inlineBytes!));
+                controller.close();
+              },
+            });
+          },
+        };
+        const scheduled: unknown[] = [];
+        const deps = {
+          db,
+          storage: new InMemoryStorage(),
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async (p: unknown) => {
+            scheduled.push(p);
+          },
+        };
+
+        await assert.rejects(
+          () =>
+            processMediaGenerateJob(deps, 'retry_save_generation', {
+              jobId,
+              workspaceId: WID_A,
+              saveRetryCount: 1,
+              saveRetryCycle: 1,
+              saveRetryToken: token1,
+            }),
+          /Upstream returned failed status on poll/,
+        );
+        assert.equal(scheduled.length, 0);
+        assert.equal(jobRow.state, 'failed');
+        assert.equal(jobRow.failureStage, 'saving');
+        assert.equal(jobRow.savePending, true, 'must preserve manual retry_save option on poll failed status');
+        assert.equal(
+          await getMetricValue('opengame_media_save_pending_retries_total', {
+            attempt: '1',
+            outcome: 'failed',
+            product: 'opendesign',
+            surface: 'cloud',
+          }),
+          1,
+        );
+        assert.equal(
+          await getMetricValue('opengame_media_asset_persist_total', {
+            outcome: 'failed_exhausted',
+            failure_code: 'upstream_error',
+            product: 'opendesign',
+            surface: 'cloud',
+            stability_module: 'multimodal',
+          }),
+          1,
+        );
+        assert.equal(
+          await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+            product: 'opendesign',
+            surface: 'cloud',
+          }),
+          1,
+        );
+
+        // Manual retry_save recovers once upstream poll returns succeeded again.
+        pollMode = 'succeeded';
+        jobRow.state = 'queued';
+        jobRow.stage = 'saving';
+        jobRow.terminalAt = null;
+        const manualPayload: Record<string, unknown> = {
+          ...(jobRow.inputPayload as Record<string, unknown>),
+          attemptNo: 2,
+          __savePendingRetryCount: 0,
+        };
+        delete manualPayload.__savePendingRetryToken;
+        jobRow.inputPayload = manualPayload;
+        const manual = await processMediaGenerateJob(deps, 'retry_save_generation', { jobId, workspaceId: WID_A });
+        assert.equal(manual.state, 'completed');
+        assert.equal(
+          await getMetricValue('opengame_media_save_pending_consecutive_failures', {
+            product: 'opendesign',
+            surface: 'cloud',
+          }),
+          0,
+        );
+      }
+
+      // 2) Retryable returned poll status='failed': schedules next background retry and records metrics properly.
+      resetMetricsForTests();
+      {
+        const jobId = randomUUID();
+        const token1 = randomUUID();
+        const { db, jobRow } = createStatefulJobDb({
+          id: jobId,
+          workspaceId: WID_A,
+          projectId: null,
+          kind: 'media_generate',
+          state: 'queued',
+          stage: 'saving',
+          remoteId: 'mit_poll_fail_retryable',
+          savePending: true,
+          inputPayload: {
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'flux',
+            prompt: 'poll retryable failed status',
+            attemptNo: 1,
+            __savePendingRetryCount: 1,
+            __savePendingRetryToken: token1,
+          },
+          resultJson: null,
+          createdAt: new Date(),
+        });
+        let failPollOnce = true;
+        const gateway: PlatformModelGateway = {
+          providerId: 'opendesign',
+          async listMediaModels() { return []; },
+          async uploadReference() { return { remoteAssetId: 'ref-1' }; },
+          async submitTask() { throw new Error('must not re-submit'); },
+          async pollTask() {
+            if (failPollOnce) {
+              failPollOnce = false;
+              return {
+                remoteTaskId: 'mit_poll_fail_retryable',
+                status: 'failed',
+                error: { code: 'UPSTREAM_TRANSIENT', message: 'Transient poll status failure', retryable: true },
+              };
+            }
+            return {
+              remoteTaskId: 'mit_poll_fail_retryable',
+              status: 'succeeded',
+              outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png' }],
+            };
+          },
+          async downloadOutput(_ctx, output) {
+            return new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array(output.inlineBytes!));
+                controller.close();
+              },
+            });
+          },
+        };
+        const scheduled: Array<{ saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string }> = [];
+        const deps = {
+          db,
+          storage: new InMemoryStorage(),
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async (p: { saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string }) => {
+            scheduled.push(p);
+          },
+        };
+
+        const retry1 = await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+          saveRetryCount: 1,
+          saveRetryCycle: 1,
+          saveRetryToken: token1,
+        });
+        assert.equal(retry1.state, 'requeued');
+        assert.equal(retry1.saveRetryCount, 2);
+        assert.equal(scheduled.length, 1);
+
+        const retry2 = await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+          saveRetryCount: scheduled[0].saveRetryCount,
+          saveRetryCycle: scheduled[0].saveRetryCycle,
+          saveRetryToken: scheduled[0].saveRetryToken,
+        });
+        assert.equal(retry2.state, 'completed');
+        assert.equal(jobRow.state, 'completed');
+        assert.equal(
+          await getMetricValue('opengame_media_save_pending_retries_total', {
+            attempt: '1',
+            outcome: 'failed',
+            product: 'opendesign',
+            surface: 'cloud',
+          }),
+          1,
+        );
+        assert.equal(
+          await getMetricValue('opengame_media_save_pending_retries_total', {
+            attempt: '2',
+            outcome: 'recovered',
+            product: 'opendesign',
+            surface: 'cloud',
+          }),
+          1,
+        );
+      }
+
+      // 3) Returned poll status='failed' during user cancellation (state='cancelling'): resolves cancelled with zero failure metrics.
+      resetMetricsForTests();
+      {
+        const jobId = randomUUID();
+        const token1 = randomUUID();
+        const { db, jobRow } = createStatefulJobDb({
+          id: jobId,
+          workspaceId: WID_A,
+          projectId: null,
+          kind: 'media_generate',
+          state: 'queued',
+          stage: 'saving',
+          remoteId: 'mit_poll_fail_cancel',
+          savePending: true,
+          inputPayload: {
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'flux',
+            prompt: 'poll failed cancel race',
+            attemptNo: 1,
+            __savePendingRetryCount: 1,
+            __savePendingRetryToken: token1,
+          },
+          resultJson: null,
+          createdAt: new Date(),
+        });
+        const gateway: PlatformModelGateway = {
+          providerId: 'opendesign',
+          async listMediaModels() { return []; },
+          async uploadReference() { return { remoteAssetId: 'ref-1' }; },
+          async submitTask() { throw new Error('must not re-submit'); },
+          async pollTask() {
+            jobRow.state = 'cancelling';
+            return {
+              remoteTaskId: 'mit_poll_fail_cancel',
+              status: 'failed',
+              error: { code: 'UPSTREAM_ERR', message: 'Failed after cancel', retryable: false },
+            };
+          },
+          async downloadOutput() {
+            throw new Error('unused');
+          },
+        };
+        const result = await processMediaGenerateJob(
+          {
+            db,
+            storage: new InMemoryStorage(),
+            library: new FakeLibraryFileStore(),
+            eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+            logger: SILENT_LOGGER,
+            workerId: 'worker-media-1',
+            gateway,
+            product: 'opendesign',
+            surface: 'cloud',
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            generateThumbnailBuffer: async () => null,
+            scheduleSavePendingRetry: async () => {},
+          },
+          'retry_save_generation',
+          { jobId, workspaceId: WID_A, saveRetryCount: 1, saveRetryCycle: 1, saveRetryToken: token1 },
+        );
+        assert.equal(result.state, 'cancelled');
+        assert.equal(jobRow.state, 'cancelled');
+        assert.equal(jobRow.savePending, false);
+        assert.equal(
+          await getMetricValue('opengame_media_asset_persist_total', {
+            outcome: 'failed_exhausted',
+            failure_code: 'upstream_error',
+            product: 'opendesign',
+            surface: 'cloud',
+            stability_module: 'multimodal',
+          }),
+          undefined,
+        );
+      }
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('cleans up uncommitted partial Shelf uploads when the second output fails on every attempt, without touching committed references', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-partial-cleanup-'));
+    try {
+      const pngBytes = await buildTestPng();
+
+      // 1) Multi-output job: output #0 uploads to Shelf, output #1 fails on every attempt -> zero leaked files in Shelf.
+      {
+        const jobId = randomUUID();
+        const { db, jobRow } = createStatefulJobDb({
+          id: jobId,
+          workspaceId: WID_A,
+          projectId: null,
+          kind: 'media_generate',
+          state: 'queued',
+          stage: 'queued',
+          remoteId: null,
+          savePending: false,
+          inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'two outputs partial fail' },
+          resultJson: null,
+          createdAt: new Date(),
+        });
+        const gateway: PlatformModelGateway = {
+          providerId: 'opendesign',
+          async listMediaModels() { return []; },
+          async uploadReference() { return { remoteAssetId: 'ref-1' }; },
+          async submitTask() { return { remoteTaskId: 'mit_two_outputs_1' }; },
+          async pollTask() {
+            return {
+              remoteTaskId: 'mit_two_outputs_1',
+              status: 'succeeded',
+              outputs: [
+                { inlineBytes: pngBytes, mimeType: 'image/png' },
+                { inlineBytes: pngBytes, mimeType: 'image/png' },
+              ],
+            };
+          },
+          async downloadOutput(_ctx, output) {
+            return new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array(output.inlineBytes!));
+                controller.close();
+              },
+            });
+          },
+        };
+        const library = new FakeLibraryFileStore();
+        const v1 = deterministicUuid(`${jobId}:version:1`);
+        const origPut = library.put.bind(library);
+        library.put = async (input) => {
+          if (input.versionId === v1) {
+            throw new Error('Shelf 503 on second output');
+          }
+          return origPut(input);
+        };
+        const scheduled: Array<{ saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string }> = [];
+        const deps = {
+          db,
+          storage: new InMemoryStorage(),
+          library,
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async (p: { saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string }) => {
+            scheduled.push(p);
+          },
+        };
+
+        await processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A });
+        assert.equal(library.files.size, 0, 'output #0 partial Shelf file must be cleaned up after initial failure');
+
+        for (let idx = 0; idx < 2; idx += 1) {
+          await processMediaGenerateJob(deps, 'retry_save_generation', {
+            jobId,
+            workspaceId: WID_A,
+            saveRetryCount: scheduled[idx].saveRetryCount,
+            saveRetryCycle: scheduled[idx].saveRetryCycle,
+            saveRetryToken: scheduled[idx].saveRetryToken,
+          });
+          assert.equal(library.files.size, 0, `output #0 partial Shelf file must not leak after retry #${idx + 1}`);
+        }
+
+        await assert.rejects(
+          () =>
+            processMediaGenerateJob(deps, 'retry_save_generation', {
+              jobId,
+              workspaceId: WID_A,
+              saveRetryCount: scheduled[2].saveRetryCount,
+              saveRetryCycle: scheduled[2].saveRetryCycle,
+              saveRetryToken: scheduled[2].saveRetryToken,
+            }),
+          /Shelf 503 on second output/,
+        );
+        assert.equal(jobRow.state, 'failed');
+        assert.equal(jobRow.savePending, true);
+        assert.equal(library.files.size, 0, 'zero uncommitted partial Shelf files may remain after retry exhaustion');
+        assert.ok(library.trace.some((entry) => entry.startsWith('remove:')), 'expected library.remove to clean partial uploads');
+      }
+
+      // 2) Committed-reference guard: if PG asset_versions already references output #0, cleanup must NOT delete it from Shelf.
+      {
+        const jobId = randomUUID();
+        const v0 = deterministicUuid(`${jobId}:version:0`);
+        const v1 = deterministicUuid(`${jobId}:version:1`);
+        const a0 = deterministicUuid(`${jobId}:asset:0`);
+        const { db, insertedVersions } = createStatefulJobDb({
+          id: jobId,
+          workspaceId: WID_A,
+          projectId: null,
+          kind: 'media_generate',
+          state: 'queued',
+          stage: 'queued',
+          remoteId: null,
+          savePending: false,
+          inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'committed ref guard' },
+          resultJson: null,
+          createdAt: new Date(),
+        });
+        // Simulate another worker having already committed output #0 in PG asset_versions.
+        insertedVersions.push({
+          id: v0,
+          workspaceId: WID_A,
+          assetId: a0,
+          shelfProjectId: FAKE_LIBRARY_PROJECT,
+          shelfPath: `${a0}/${v0}/media.png`,
+        });
+        const gateway: PlatformModelGateway = {
+          providerId: 'opendesign',
+          async listMediaModels() { return []; },
+          async uploadReference() { return { remoteAssetId: 'ref-1' }; },
+          async submitTask() { return { remoteTaskId: 'mit_committed_ref_1' }; },
+          async pollTask() {
+            return {
+              remoteTaskId: 'mit_committed_ref_1',
+              status: 'succeeded',
+              outputs: [
+                { inlineBytes: pngBytes, mimeType: 'image/png' },
+                { inlineBytes: pngBytes, mimeType: 'image/png' },
+              ],
+            };
+          },
+          async downloadOutput(_ctx, output) {
+            return new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array(output.inlineBytes!));
+                controller.close();
+              },
+            });
+          },
+        };
+        const library = new FakeLibraryFileStore();
+        const origPut = library.put.bind(library);
+        library.put = async (input) => {
+          if (input.versionId === v1) {
+            throw new Error('Shelf 503 on second output');
+          }
+          return origPut(input);
+        };
+
+        await processMediaGenerateJob(
+          {
+            db,
+            storage: new InMemoryStorage(),
+            library,
+            eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+            logger: SILENT_LOGGER,
+            workerId: 'worker-media-1',
+            gateway,
+            product: 'opendesign',
+            surface: 'cloud',
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            generateThumbnailBuffer: async () => null,
+            scheduleSavePendingRetry: async () => {},
+          },
+          'generate_media',
+          { jobId, workspaceId: WID_A },
+        );
+
+        assert.equal(library.files.size, 1, 'committed Shelf file referenced by asset_versions must NOT be removed');
+        assert.equal(
+          library.trace.some((entry) => entry.startsWith('remove:')),
+          false,
+          'library.remove must not be called for a committed asset_version',
+        );
+      }
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('guarantees savePending retry delivery on lost-reply + failed verification read and self-heals crash-after-commit-before-enqueue', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-delivery-guarantee-'));
+    try {
+      const pngBytes = await buildTestPng();
+
+      // 1) Lost reply + failed verification read when the requeue UPDATE actually committed:
+      // worker still enqueues deterministic retry delivery and leaves the committed queued row intact.
+      {
+        const jobId = randomUUID();
+        let lostReplyOnce = true;
+        let failVerifySelectOnce = true;
+        const { db, jobRow } = createStatefulJobDb(
+          {
+            id: jobId,
+            workspaceId: WID_A,
+            projectId: null,
+            kind: 'media_generate',
+            state: 'queued',
+            stage: 'queued',
+            remoteId: null,
+            savePending: false,
+            inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'lost reply + verify fail' },
+            resultJson: null,
+            createdAt: new Date(),
+          },
+          {
+            onJobUpdate(patch, _row, matched) {
+              if (matched && patch.state === 'queued' && patch.stage === 'saving' && lostReplyOnce) {
+                lostReplyOnce = false;
+                throw new Error('ECONNRESET: PG reply lost after COMMIT');
+              }
+            },
+            onJobSelect() {
+              if (!lostReplyOnce && failVerifySelectOnce) {
+                failVerifySelectOnce = false;
+                throw new Error('ETIMEDOUT: verification SELECT also failed');
+              }
+            },
+          },
+        );
+        const { gateway, getSubmitCalls } = createTrackingGateway(pngBytes, 'mit_lost_verify_1');
+        const library = new FakeLibraryFileStore();
+        let failFirstPut = true;
+        const origPut = library.put.bind(library);
+        library.put = async (input) => {
+          if (failFirstPut) {
+            failFirstPut = false;
+            throw new Error('Transient Shelf 503');
+          }
+          return origPut(input);
+        };
+        const scheduled: Array<{
+          bullJobId: string;
+          saveRetryCount: number;
+          saveRetryCycle?: number;
+          saveRetryToken?: string;
+        }> = [];
+        const deps = {
+          db,
+          storage: new InMemoryStorage(),
+          library,
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async (params: {
+            jobId: string;
+            saveRetryCount: number;
+            saveRetryCycle?: number;
+            saveRetryToken?: string;
+          }) => {
+            scheduled.push({
+              bullJobId: buildSavePendingRetryJobId(params.jobId, params.saveRetryCycle ?? 1, params.saveRetryCount),
+              saveRetryCount: params.saveRetryCount,
+              saveRetryCycle: params.saveRetryCycle,
+              saveRetryToken: params.saveRetryToken,
+            });
+          },
+        };
+
+        await assert.rejects(
+          () => processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A }),
+          /Transient Shelf 503/,
+        );
+        assert.equal(jobRow.state, 'queued', 'committed queued retry row must remain queued, not clobbered');
+        assert.equal(jobRow.claimToken, null);
+        assert.equal(jobRow.savePending, true);
+        assert.equal(scheduled.length, 1, 'must enqueue deterministic retry even when verification read fails');
+        assert.equal(scheduled[0].bullJobId, buildSavePendingRetryJobId(jobId, 1, 1));
+        assert.equal(scheduled[0].saveRetryCount, 1);
+
+        // The deterministically enqueued retry claims the queued row and finishes saving without re-submitting.
+        const recovered = await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+          saveRetryCount: scheduled[0].saveRetryCount,
+          saveRetryCycle: scheduled[0].saveRetryCycle,
+          saveRetryToken: scheduled[0].saveRetryToken,
+        });
+        assert.equal(recovered.state, 'completed');
+        assert.equal(jobRow.state, 'completed');
+        assert.equal(getSubmitCalls(), 1, 'upstream generation must never be re-submitted');
+      }
+
+      // 2) Lost reply + failed verification read when the requeue UPDATE actually rolled back:
+      // terminal fallback transitions running -> failed (savePending=true) and speculative BullMQ job skips safely.
+      {
+        const jobId = randomUUID();
+        let rolledBackOnce = true;
+        let failVerifySelectOnce = true;
+        const { db, jobRow } = createStatefulJobDb(
+          {
+            id: jobId,
+            workspaceId: WID_A,
+            projectId: null,
+            kind: 'media_generate',
+            state: 'queued',
+            stage: 'queued',
+            remoteId: null,
+            savePending: false,
+            inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'rollback + verify fail' },
+            resultJson: null,
+            createdAt: new Date(),
+          },
+          {
+            onJobUpdate(patch, row, matched) {
+              if (matched && patch.state === 'queued' && patch.stage === 'saving' && rolledBackOnce) {
+                rolledBackOnce = false;
+                // Simulate DB rollback by restoring the running row before throwing.
+                row.state = 'running';
+                row.stage = 'saving';
+                row.claimToken = (patch.inputPayload as Record<string, unknown>).__savePendingRetryToken;
+                const rolledInput: Record<string, unknown> = {
+                  ...(patch.inputPayload as Record<string, unknown>),
+                  __savePendingRetryCount: 0,
+                };
+                delete rolledInput.__savePendingRetryToken;
+                row.inputPayload = rolledInput;
+                throw new Error('PG serialization failure (rolled back)');
+              }
+            },
+            onJobSelect() {
+              if (!rolledBackOnce && failVerifySelectOnce) {
+                failVerifySelectOnce = false;
+                throw new Error('ETIMEDOUT: verification SELECT also failed');
+              }
+            },
+          },
+        );
+        const { gateway, getPollCalls } = createTrackingGateway(pngBytes, 'mit_rollback_verify_1');
+        const library = new FakeLibraryFileStore();
+        library.put = async () => {
+          throw new Error('Transient Shelf 503');
+        };
+        const scheduled: Array<{ saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string }> = [];
+        const deps = {
+          db,
+          storage: new InMemoryStorage(),
+          library,
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async (params: {
+            saveRetryCount: number;
+            saveRetryCycle?: number;
+            saveRetryToken?: string;
+          }) => {
+            scheduled.push(params);
+          },
+        };
+
+        await assert.rejects(
+          () => processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A }),
+          /Transient Shelf 503/,
+        );
+        assert.equal(jobRow.state, 'failed', 'rolled-back requeue must transition to recoverable failed state');
+        assert.equal(jobRow.savePending, true);
+        assert.equal(scheduled.length, 1);
+
+        const pollsBefore = getPollCalls();
+        const speculative = await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+          saveRetryCount: scheduled[0].saveRetryCount,
+          saveRetryCycle: scheduled[0].saveRetryCycle,
+          saveRetryToken: scheduled[0].saveRetryToken,
+        });
+        assert.equal(speculative.skipped, true, 'speculative BullMQ retry must skip safely when DB rolled back to failed');
+        assert.equal(getPollCalls(), pollsBefore);
+      }
+
+      // 3) Crash-after-commit-before-enqueue:
+      // (a) Redelivered attempt 1 sees persisted queued attempt 2 in DB -> re-enqueues missing attempt 2 -> recovers.
+      {
+        const jobId = randomUUID();
+        const token1 = randomUUID();
+        const token2 = randomUUID();
+        const { db, jobRow } = createStatefulJobDb({
+          id: jobId,
+          workspaceId: WID_A,
+          projectId: null,
+          kind: 'media_generate',
+          state: 'queued',
+          stage: 'saving',
+          remoteId: 'mit_crash_after_commit_2',
+          savePending: true,
+          claimToken: null,
+          inputPayload: {
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'flux',
+            prompt: 'crash after commit before enqueue (retry)',
+            attemptNo: 1,
+            __savePendingRetryCount: 2,
+            __savePendingRetryToken: token2,
+          },
+          resultJson: null,
+          createdAt: new Date(),
+        });
+        const { gateway, getSubmitCalls, getPollCalls } = createTrackingGateway(pngBytes, 'mit_crash_after_commit_2');
+        const scheduled: Array<{
+          bullJobId: string;
+          saveRetryCount: number;
+          saveRetryCycle?: number;
+          saveRetryToken?: string;
+        }> = [];
+        const deps = {
+          db,
+          storage: new InMemoryStorage(),
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async (params: {
+            jobId: string;
+            saveRetryCount: number;
+            saveRetryCycle?: number;
+            saveRetryToken?: string;
+          }) => {
+            scheduled.push({
+              bullJobId: buildSavePendingRetryJobId(params.jobId, params.saveRetryCycle ?? 1, params.saveRetryCount),
+              saveRetryCount: params.saveRetryCount,
+              saveRetryCycle: params.saveRetryCycle,
+              saveRetryToken: params.saveRetryToken,
+            });
+          },
+        };
+
+        // BullMQ redelivers attempt 1 after the worker crashed right after committing attempt 2 to PG.
+        const redelivered = await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+          saveRetryCount: 1,
+          saveRetryCycle: 1,
+          saveRetryToken: token1,
+        });
+        assert.equal(redelivered.skipped, true);
+        assert.equal(getPollCalls(), 0, 'skipped redelivery must not execute attempt 1');
+        assert.equal(scheduled.length, 1, 'skipped redelivery must enqueue missing persisted attempt 2');
+        assert.equal(scheduled[0].bullJobId, buildSavePendingRetryJobId(jobId, 1, 2));
+        assert.equal(scheduled[0].saveRetryCount, 2);
+        assert.equal(scheduled[0].saveRetryToken, token2);
+
+        const healed = await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+          saveRetryCount: scheduled[0].saveRetryCount,
+          saveRetryCycle: scheduled[0].saveRetryCycle,
+          saveRetryToken: scheduled[0].saveRetryToken,
+        });
+        assert.equal(healed.state, 'completed');
+        assert.equal(jobRow.state, 'completed');
+        assert.equal(getSubmitCalls(), 0);
+      }
+
+      // (b) Redelivered initial generate_media sees persisted queued attempt 1 -> does not steal it, enqueues attempt 1 -> recovers.
+      {
+        const jobId = randomUUID();
+        const token1 = randomUUID();
+        const { db, jobRow } = createStatefulJobDb({
+          id: jobId,
+          workspaceId: WID_A,
+          projectId: null,
+          kind: 'media_generate',
+          state: 'queued',
+          stage: 'saving',
+          remoteId: 'mit_crash_after_commit_1',
+          savePending: true,
+          claimToken: null,
+          inputPayload: {
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'flux',
+            prompt: 'crash after commit before enqueue (initial)',
+            attemptNo: 1,
+            __savePendingRetryCount: 1,
+            __savePendingRetryToken: token1,
+          },
+          resultJson: null,
+          createdAt: new Date(),
+        });
+        const { gateway, getSubmitCalls, getPollCalls } = createTrackingGateway(pngBytes, 'mit_crash_after_commit_1');
+        const scheduled: Array<{
+          bullJobId: string;
+          saveRetryCount: number;
+          saveRetryCycle?: number;
+          saveRetryToken?: string;
+        }> = [];
+        const deps = {
+          db,
+          storage: new InMemoryStorage(),
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async (params: {
+            jobId: string;
+            saveRetryCount: number;
+            saveRetryCycle?: number;
+            saveRetryToken?: string;
+          }) => {
+            scheduled.push({
+              bullJobId: buildSavePendingRetryJobId(params.jobId, params.saveRetryCycle ?? 1, params.saveRetryCount),
+              saveRetryCount: params.saveRetryCount,
+              saveRetryCycle: params.saveRetryCycle,
+              saveRetryToken: params.saveRetryToken,
+            });
+          },
+        };
+
+        const redeliveredInitial = await processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A });
+        assert.equal(redeliveredInitial.skipped, true);
+        assert.equal(getPollCalls(), 0);
+        assert.equal(scheduled.length, 1);
+        assert.equal(scheduled[0].bullJobId, buildSavePendingRetryJobId(jobId, 1, 1));
+        assert.equal(scheduled[0].saveRetryToken, token1);
+
+        const healed = await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+          saveRetryCount: scheduled[0].saveRetryCount,
+          saveRetryCycle: scheduled[0].saveRetryCycle,
+          saveRetryToken: scheduled[0].saveRetryToken,
+        });
+        assert.equal(healed.state, 'completed');
+        assert.equal(jobRow.state, 'completed');
+        assert.equal(getSubmitCalls(), 0);
+      }
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('uses fresh Shelf put/delete request IDs across retries so receipt replay and revision pruning never break reads and exhausted retries leave zero orphans', async () => {
+    resetMetricsForTests();
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-save-shelf-receipt-replay-'));
+    try {
+      const pngBytes = await buildTestPng();
+
+      /**
+       * Realistic Shelf client stub that replays prior commit receipts on duplicate `requestId`
+       * (without recreating deleted files), tracks per-revision snapshots, and throws ShelfError
+       * `not_found` for pruned revisions so `readRecordedShelfFile` falls back to HEAD.
+       */
+      function createReceiptReplayingShelf(options: { failCommitWhen?: (path: string) => boolean } = {}) {
+        const blobs = new Map<string, Buffer>();
+        const receipts = new Map<
+          string,
+          { revision: string; files: Array<{ path: string; etag: string; size: number }> }
+        >();
+        const headFiles = new Map<string, { body: Buffer; etag: string }>();
+        const snapshots = new Map<string, Map<string, { body: Buffer; etag: string }>>();
+        const prunedRevisions = new Set<string>();
+        const commitRequestIds: string[] = [];
+        let revSeq = 0;
+        let currentRevision = 'rev-0';
+
+        const readStreamToBuffer = async (body: Uint8Array | string | ReadableStream<Uint8Array>): Promise<Buffer> => {
+          if (typeof body === 'string') return Buffer.from(body);
+          if (body instanceof Uint8Array) return Buffer.from(body);
+          const chunks: Uint8Array[] = [];
+          const reader = body.getReader();
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              chunks.push(value);
+            }
+          } finally {
+            reader.releaseLock();
+          }
+          return Buffer.concat(chunks);
+        };
+
+        const client = {
+          async headBlob(input: { sha256: string }) {
+            return blobs.has(input.sha256);
+          },
+          async uploadBlob(input: { sha256: string; body: Uint8Array | string | ReadableStream<Uint8Array> }) {
+            blobs.set(input.sha256, await readStreamToBuffer(input.body));
+          },
+          async commit(input: {
+            projectId: string;
+            requestId: string;
+            puts?: Array<{ path: string; body: Uint8Array; contentType?: string }>;
+            wirePuts?: Array<{ path: string; blobSha256: string; contentType?: string }>;
+            deletes?: string[];
+          }) {
+            commitRequestIds.push(input.requestId);
+            const existing = receipts.get(input.requestId);
+            if (existing) {
+              // Exact Shelf idempotency behavior: replay original receipt without mutating HEAD.
+              return existing;
+            }
+            for (const p of input.wirePuts ?? []) {
+              if (options.failCommitWhen?.(p.path)) {
+                throw new ShelfError('unavailable', 'Transient Shelf 503 on second output', { status: 503 });
+              }
+            }
+            for (const p of input.puts ?? []) {
+              if (options.failCommitWhen?.(p.path)) {
+                throw new ShelfError('unavailable', 'Transient Shelf 503 on second output', { status: 503 });
+              }
+            }
+            const committedFiles: Array<{ path: string; etag: string; size: number }> = [];
+            for (const wp of input.wirePuts ?? []) {
+              const body = blobs.get(wp.blobSha256);
+              if (!body) throw new ShelfError('not_found', 'blob missing', { status: 404 });
+              const etag = `"sha256:${createHash('sha256').update(body).digest('hex').slice(0, 16)}"`;
+              headFiles.set(wp.path, { body: Buffer.from(body), etag });
+              committedFiles.push({ path: wp.path, etag, size: body.byteLength });
+            }
+            for (const p of input.puts ?? []) {
+              const body = Buffer.from(p.body);
+              const etag = `"sha256:${createHash('sha256').update(body).digest('hex').slice(0, 16)}"`;
+              headFiles.set(p.path, { body, etag });
+              committedFiles.push({ path: p.path, etag, size: body.byteLength });
+            }
+            for (const delPath of input.deletes ?? []) {
+              headFiles.delete(delPath);
+            }
+            currentRevision = `rev-${++revSeq}`;
+            snapshots.set(currentRevision, new Map(headFiles));
+            const receipt = { revision: currentRevision, files: committedFiles };
+            receipts.set(input.requestId, receipt);
+            return receipt;
+          },
+          async read(input: { projectId: string; path: string; revision?: string; range?: string }) {
+            if (input.revision && prunedRevisions.has(input.revision)) {
+              throw new ShelfError('not_found', 'revision not found', { status: 404 });
+            }
+            const table = input.revision ? snapshots.get(input.revision) : headFiles;
+            const entry = table?.get(input.path);
+            if (!entry) {
+              throw new ShelfError('not_found', 'file not found', { status: 404 });
+            }
+            const match = /^bytes=(\d+)-(\d+)$/.exec(input.range ?? '');
+            const slice = match ? entry.body.subarray(Number(match[1]), Number(match[2]) + 1) : entry.body;
+            return {
+              status: 'ok' as const,
+              body: slice,
+              revision: input.revision ?? currentRevision,
+              etag: entry.etag,
+            };
+          },
+        } as unknown as ShelfClient;
+
+        return {
+          client,
+          headFiles,
+          snapshots,
+          prunedRevisions,
+          commitRequestIds,
+        };
+      }
+
+      // 1) Fail-once second output with real ShelfLibraryFileStore + receipt replay + revision pruning:
+      // output 0 must be recreated on retry with a fresh requestId and remain readable after pruning earlier revisions.
+      {
+        const jobId = randomUUID();
+        const v0 = deterministicUuid(`${jobId}:version:0`);
+        const v1 = deterministicUuid(`${jobId}:version:1`);
+        const { db, jobRow, insertedVersions } = createStatefulJobDb({
+          id: jobId,
+          workspaceId: WID_A,
+          projectId: null,
+          kind: 'media_generate',
+          state: 'queued',
+          stage: 'queued',
+          remoteId: null,
+          savePending: false,
+          inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'fail-once second output' },
+          resultJson: null,
+          createdAt: new Date(),
+        });
+        let failSecondOutputOnce = true;
+        const shelf = createReceiptReplayingShelf({
+          failCommitWhen(filePath) {
+            if (filePath.includes(v1) && failSecondOutputOnce) {
+              failSecondOutputOnce = false;
+              return true;
+            }
+            return false;
+          },
+        });
+        const library = new ShelfLibraryFileStore({ db, client: () => shelf.client });
+        const gateway: PlatformModelGateway = {
+          providerId: 'opendesign',
+          async listMediaModels() { return []; },
+          async uploadReference() { return { remoteAssetId: 'ref-1' }; },
+          async submitTask() { return { remoteTaskId: 'mit_shelf_replay_1' }; },
+          async pollTask() {
+            return {
+              remoteTaskId: 'mit_shelf_replay_1',
+              status: 'succeeded',
+              outputs: [
+                { inlineBytes: pngBytes, mimeType: 'image/png' },
+                { inlineBytes: pngBytes, mimeType: 'image/png' },
+              ],
+            };
+          },
+          async downloadOutput(_ctx, output) {
+            return new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array(output.inlineBytes!));
+                controller.close();
+              },
+            });
+          },
+        };
+        const scheduled: Array<{ saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string }> = [];
+        const deps = {
+          db,
+          storage: new InMemoryStorage(),
+          library,
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async (p: { saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string }) => {
+            scheduled.push(p);
+          },
+        };
+
+        // Initial attempt uploads output 0 (rev-1), fails on output 1, and cleans up output 0 (rev-2).
+        const run1 = await processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A });
+        assert.equal(run1.state, 'requeued');
+        assert.equal(shelf.headFiles.size, 0, 'output 0 partial upload must be cleaned up before requeue');
+
+        // Retry #1 succeeds using fresh put requestIds (no stale receipt replay!).
+        const run2 = await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+          saveRetryCount: scheduled[0].saveRetryCount,
+          saveRetryCycle: scheduled[0].saveRetryCycle,
+          saveRetryToken: scheduled[0].saveRetryToken,
+        });
+        assert.equal(run2.state, 'completed');
+        assert.equal(jobRow.state, 'completed');
+        assert.equal(shelf.headFiles.size, 2, 'both outputs must exist in Shelf HEAD after retry completes');
+
+        // Verify distinct put requestIds were sent for output 0 across attempts.
+        const v0PutIds = shelf.commitRequestIds.filter((id) => id.startsWith(`og-library-put:${v0}:`));
+        assert.equal(new Set(v0PutIds).size, 2, 'retry must use a fresh Shelf put requestId for output 0');
+
+        // Prune the original revisions (rev-1, rev-2, and even output 0's recorded rev-3) and read via ShelfLibraryFileStore.
+        const committedV0 = insertedVersions.find((row) => row.id === v0)!;
+        const committedV1 = insertedVersions.find((row) => row.id === v1)!;
+        assert.ok(committedV0 && committedV1);
+        shelf.prunedRevisions.add('rev-1');
+        shelf.prunedRevisions.add('rev-2');
+        shelf.prunedRevisions.add(String(committedV0.shelfRevision));
+
+        const loc0 = versionLocation(committedV0 as unknown as Parameters<typeof versionLocation>[0])!;
+        const loc1 = versionLocation(committedV1 as unknown as Parameters<typeof versionLocation>[0])!;
+        assert.ok(loc0 && loc1);
+        const bytes0 = await readLibraryBuffer(library, loc0);
+        const bytes1 = await readLibraryBuffer(library, loc1);
+        assert.ok(bytes0.equals(pngBytes), 'output 0 must still be readable after original revisions are pruned');
+        assert.ok(bytes1.equals(pngBytes), 'output 1 must be readable');
+      }
+
+      // 2) Fail-every-attempt on output 1 leaves 0 orphan files in Shelf HEAD (even with delete receipt replay),
+      // and subsequent manual retry_save still recreates output 0 and reads cleanly after revision pruning.
+      {
+        const jobId = randomUUID();
+        const v0 = deterministicUuid(`${jobId}:version:0`);
+        const v1 = deterministicUuid(`${jobId}:version:1`);
+        const { db, jobRow, insertedVersions } = createStatefulJobDb({
+          id: jobId,
+          workspaceId: WID_A,
+          projectId: null,
+          kind: 'media_generate',
+          state: 'queued',
+          stage: 'queued',
+          remoteId: null,
+          savePending: false,
+          inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'fail every attempt then manual' },
+          resultJson: null,
+          createdAt: new Date(),
+        });
+        let blockSecondOutput = true;
+        const shelf = createReceiptReplayingShelf({
+          failCommitWhen(filePath) {
+            return blockSecondOutput && filePath.includes(v1);
+          },
+        });
+        const library = new ShelfLibraryFileStore({ db, client: () => shelf.client });
+        const gateway: PlatformModelGateway = {
+          providerId: 'opendesign',
+          async listMediaModels() { return []; },
+          async uploadReference() { return { remoteAssetId: 'ref-1' }; },
+          async submitTask() { return { remoteTaskId: 'mit_shelf_replay_2' }; },
+          async pollTask() {
+            return {
+              remoteTaskId: 'mit_shelf_replay_2',
+              status: 'succeeded',
+              outputs: [
+                { inlineBytes: pngBytes, mimeType: 'image/png' },
+                { inlineBytes: pngBytes, mimeType: 'image/png' },
+              ],
+            };
+          },
+          async downloadOutput(_ctx, output) {
+            return new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array(output.inlineBytes!));
+                controller.close();
+              },
+            });
+          },
+        };
+        const scheduled: Array<{ saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string }> = [];
+        const deps = {
+          db,
+          storage: new InMemoryStorage(),
+          library,
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async (p: { saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string }) => {
+            scheduled.push(p);
+          },
+        };
+
+        await processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A });
+        assert.equal(shelf.headFiles.size, 0);
+        for (let idx = 0; idx < 2; idx += 1) {
+          await processMediaGenerateJob(deps, 'retry_save_generation', {
+            jobId,
+            workspaceId: WID_A,
+            saveRetryCount: scheduled[idx].saveRetryCount,
+            saveRetryCycle: scheduled[idx].saveRetryCycle,
+            saveRetryToken: scheduled[idx].saveRetryToken,
+          });
+          assert.equal(shelf.headFiles.size, 0, `zero orphan files in Shelf HEAD after retry #${idx + 1}`);
+        }
+        await assert.rejects(
+          () =>
+            processMediaGenerateJob(deps, 'retry_save_generation', {
+              jobId,
+              workspaceId: WID_A,
+              saveRetryCount: scheduled[2].saveRetryCount,
+              saveRetryCycle: scheduled[2].saveRetryCycle,
+              saveRetryToken: scheduled[2].saveRetryToken,
+            }),
+          /Library files are temporarily unavailable|Transient Shelf 503/,
+        );
+        assert.equal(jobRow.state, 'failed');
+        assert.equal(jobRow.savePending, true);
+        assert.equal(shelf.headFiles.size, 0, 'zero orphan files in Shelf HEAD after retry exhaustion');
+
+        // Manual retry_save recovers once output 1 succeeds, and reading output 0 succeeds after pruning all old revisions.
+        blockSecondOutput = false;
+        jobRow.state = 'queued';
+        jobRow.stage = 'saving';
+        jobRow.claimToken = null;
+        jobRow.terminalAt = null;
+        const manualPayload: Record<string, unknown> = {
+          ...(jobRow.inputPayload as Record<string, unknown>),
+          attemptNo: 2,
+          __savePendingRetryCount: 0,
+        };
+        delete manualPayload.__savePendingRetryToken;
+        jobRow.inputPayload = manualPayload;
+
+        const manualResult = await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+        });
+        assert.equal(manualResult.state, 'completed');
+        assert.equal(shelf.headFiles.size, 2);
+
+        for (const rev of shelf.snapshots.keys()) {
+          shelf.prunedRevisions.add(rev);
+        }
+        const committedV0 = insertedVersions.find((row) => row.id === v0)!;
+        const loc0 = versionLocation(committedV0 as unknown as Parameters<typeof versionLocation>[0])!;
+        const bytes0 = await readLibraryBuffer(library, loc0);
+        assert.ok(bytes0.equals(pngBytes), 'manual retry_save output 0 must be readable after all historical revisions are pruned');
+      }
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('moves exact pending retry attempt to failed for manual retry_save when crash-recovery enqueue fails once', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'worker-media-8245-recovery-enqueue-fail-'));
+    try {
+      const pngBytes = await sharp({
+        create: { width: 8, height: 8, channels: 4, background: { r: 20, g: 120, b: 220, alpha: 1 } },
+      }).png().toBuffer();
+
+      const authCtx = {
+        userId: UID_A,
+        workspaceId: WID_A,
+        role: 'owner' as const,
+        authMethod: 'session_cookie' as const,
+        authMode: 'dev' as const,
+        scopes: [...PAT_SCOPES],
+      };
+
+      // Case 1: Attempt 1 committed attempt 2 to PG and exited before enqueue; recovery enqueue fails once.
+      // Exact pending attempt 2 moves to state='failed', savePending=true so manual retry_save accepts (200, not 409) and succeeds.
+      {
+        const jobId = randomUUID();
+        const { db, jobRow } = createStatefulJobDb({
+          id: jobId,
+          workspaceId: WID_A,
+          projectId: null,
+          kind: 'media_generate',
+          state: 'queued',
+          stage: 'saving',
+          remoteId: 'mit_recovery_enqueue_fail_1',
+          savePending: true,
+          claimToken: null,
+          workerId: null,
+          inputPayload: {
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'flux',
+            prompt: 'recovery enqueue fails once',
+            attemptNo: 1,
+            __savePendingRetryCount: 2,
+            __savePendingRetryToken: 'claim-attempt-1',
+          },
+          resultJson: null,
+          createdAt: new Date(),
+        });
+
+        const library = new FakeLibraryFileStore();
+        const gateway: PlatformModelGateway = {
+          providerId: 'opendesign',
+          async listMediaModels() { return []; },
+          async uploadReference() { return { remoteAssetId: 'ref-1' }; },
+          async submitTask() { throw new Error('must not re-submit generation'); },
+          async pollTask() {
+            return {
+              remoteTaskId: 'mit_recovery_enqueue_fail_1',
+              status: 'succeeded',
+              outputs: [{ inlineBytes: pngBytes, mimeType: 'image/png' }],
+            };
+          },
+          async downloadOutput(_ctx, output) {
+            return new ReadableStream({
+              start(controller) {
+                controller.enqueue(new Uint8Array(output.inlineBytes!));
+                controller.close();
+              },
+            });
+          },
+        };
+
+        const published: Array<Record<string, unknown>> = [];
+        let failRecoveryEnqueue = true;
+        const deps = {
+          db,
+          storage: new InMemoryStorage(),
+          library,
+          eventBus: {
+            publish: async (_ch: string, payload: unknown) => {
+              published.push(payload as Record<string, unknown>);
+              return 1;
+            },
+            subscribe: async () => async () => {},
+          },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway,
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async () => {
+            if (failRecoveryEnqueue) {
+              failRecoveryEnqueue = false;
+              throw new Error('Redis recovery enqueue unavailable');
+            }
+          },
+        };
+
+        // Old attempt 1 delivery is skipped, recovery enqueue fails once -> exact pending attempt moves to failed + savePending=true.
+        const skippedRes = await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+          saveRetryCount: 1,
+          saveRetryCycle: 1,
+          saveRetryToken: 'claim-attempt-0',
+        });
+        assert.deepEqual(skippedRes, { skipped: true, jobId });
+        assert.equal(jobRow.state, 'failed', 'wedged queued retry must move to failed when recovery enqueue fails');
+        assert.equal(jobRow.failureStage, 'saving');
+        assert.equal(jobRow.savePending, true);
+        assert.equal(jobRow.errorCode, 'RETRY_ENQUEUE_FAILED');
+        assert.equal(jobRow.claimToken, null);
+        assert.ok(published.some((e) => e.state === 'failed' && e.errorCode === 'RETRY_ENQUEUE_FAILED'));
+
+        // Manual retry_save immediately succeeds (200, NOT 409) and completes saving without re-submitting generation.
+        const manualEnqueued: Array<{ name: string; payload: Record<string, unknown> }> = [];
+        const retryRes = await retrySaveWorkspaceMediaJob(
+          {
+            db,
+            queues: {
+              enqueueMediaGenerate: (async (jobName: string, payload: unknown) => {
+                manualEnqueued.push({ name: jobName, payload: payload as Record<string, unknown> });
+                return { id: 'manual-job-1' };
+              }) as unknown as Parameters<typeof retrySaveWorkspaceMediaJob>[0]['queues']['enqueueMediaGenerate'],
+            },
+            eventBus: { publish: async () => 1 },
+            assertOAuthProjectAccess: async () => {},
+          },
+          authCtx,
+          jobId,
+          'manual-retry-req-1',
+        );
+        assert.ok(retryRes.job, 'manual retry_save must accept the failed savePending job');
+        assert.equal(manualEnqueued.length, 1);
+        assert.equal(jobRow.state, 'queued');
+
+        const manualRun = await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+        });
+        assert.equal(manualRun.state, 'completed');
+        assert.equal(jobRow.state, 'completed');
+        assert.equal(library.files.size, 1);
+      }
+
+      // Case 2: If another worker already claimed attempt 2 while recovery enqueue failed, scoped fallback must NOT clobber it.
+      {
+        const jobId = randomUUID();
+        const { db, jobRow } = createStatefulJobDb({
+          id: jobId,
+          workspaceId: WID_A,
+          projectId: null,
+          kind: 'media_generate',
+          state: 'queued',
+          stage: 'saving',
+          remoteId: 'mit_recovery_enqueue_fail_2',
+          savePending: true,
+          claimToken: null,
+          workerId: null,
+          inputPayload: {
+            modality: 'image',
+            mode: 'text-to-image',
+            modelId: 'flux',
+            prompt: 'concurrent claim during failed recovery enqueue',
+            attemptNo: 1,
+            __savePendingRetryCount: 2,
+            __savePendingRetryToken: 'claim-attempt-1',
+          },
+          resultJson: null,
+          createdAt: new Date(),
+        });
+
+        const deps = {
+          db,
+          storage: new InMemoryStorage(),
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'worker-media-1',
+          gateway: {
+            providerId: 'opendesign' as const,
+            async listMediaModels() { return []; },
+            async uploadReference() { return { remoteAssetId: 'ref-1' }; },
+            async submitTask() { throw new Error('unused'); },
+            async pollTask() { throw new Error('unused'); },
+            async downloadOutput() { throw new Error('unused'); },
+          },
+          product: 'opendesign',
+          surface: 'cloud',
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          generateThumbnailBuffer: async () => null,
+          scheduleSavePendingRetry: async () => {
+            // Simulate another worker claiming attempt 2 before the enqueue error triggers fallback UPDATE.
+            jobRow.state = 'running';
+            jobRow.claimToken = 'active-worker-2';
+            throw new Error('Redis timeout after peer claim');
+          },
+        };
+
+        await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+          saveRetryCount: 1,
+          saveRetryCycle: 1,
+          saveRetryToken: 'claim-attempt-0',
+        });
+        assert.equal(jobRow.state, 'running', 'scoped fallback must not overwrite an already-claimed attempt 2');
+        assert.equal(jobRow.claimToken, 'active-worker-2');
+      }
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('finishes partial Shelf cleanup before transitioning exhausted retries to failed so manual retry_save cannot race with late delete', async () => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'worker-media-8245-cleanup-before-failed-'));
+    try {
+      const pngBytes = await sharp({
+        create: { width: 8, height: 8, channels: 4, background: { r: 10, g: 180, b: 90, alpha: 1 } },
+      }).png().toBuffer();
+
+      const jobId = randomUUID();
+      const v0 = deterministicUuid(`${jobId}:version:0`);
+      const v1 = deterministicUuid(`${jobId}:version:1`);
+      const { db, jobRow } = createStatefulJobDb({
+        id: jobId,
+        workspaceId: WID_A,
+        projectId: null,
+        kind: 'media_generate',
+        state: 'queued',
+        stage: 'queued',
+        remoteId: null,
+        savePending: false,
+        inputPayload: { modality: 'image', mode: 'text-to-image', modelId: 'flux', prompt: 'pause cleanup on exhaustion' },
+        resultJson: null,
+        createdAt: new Date(),
+      });
+
+      const authCtx = {
+        userId: UID_A,
+        workspaceId: WID_A,
+        role: 'owner' as const,
+        authMethod: 'session_cookie' as const,
+        authMode: 'dev' as const,
+        scopes: [...PAT_SCOPES],
+      };
+      const baseLibrary = new FakeLibraryFileStore();
+      let blockSecondOutput = true;
+      let pauseNextRemove = false;
+      const removeStarted = Promise.withResolvers<void>();
+      const allowRemoveFinish = Promise.withResolvers<void>();
+      const statesObservedDuringRemove: string[] = [];
+      let totalRemoveCalls = 0;
+
+      const library: typeof baseLibrary = Object.assign(Object.create(Object.getPrototypeOf(baseLibrary)), baseLibrary, {
+        put: async (input: Parameters<typeof baseLibrary.put>[0]) => {
+          if (blockSecondOutput && input.versionId === v1) {
+            throw new ShelfError('unavailable', 'Transient Shelf 503 on second output', { status: 503 });
+          }
+          return baseLibrary.put(input);
+        },
+        remove: async (
+          workspaceIdArg: string,
+          location: { projectId: string; path: string; revision: string },
+        ) => {
+          totalRemoveCalls += 1;
+          statesObservedDuringRemove.push(String(jobRow.state));
+          if (pauseNextRemove) {
+            pauseNextRemove = false;
+            removeStarted.resolve();
+            await allowRemoveFinish.promise;
+          }
+          return baseLibrary.remove(workspaceIdArg, location);
+        },
+      });
+
+      const gateway: PlatformModelGateway = {
+        providerId: 'opendesign',
+        async listMediaModels() { return []; },
+        async uploadReference() { return { remoteAssetId: 'ref-1' }; },
+        async submitTask() { return { remoteTaskId: 'mit_cleanup_race_1' }; },
+        async pollTask() {
+          return {
+            remoteTaskId: 'mit_cleanup_race_1',
+            status: 'succeeded',
+            outputs: [
+              { inlineBytes: pngBytes, mimeType: 'image/png' },
+              { inlineBytes: pngBytes, mimeType: 'image/png' },
+            ],
+          };
+        },
+        async downloadOutput(_ctx, output) {
+          return new ReadableStream({
+            start(controller) {
+              controller.enqueue(new Uint8Array(output.inlineBytes!));
+              controller.close();
+            },
+          });
+        },
+      };
+
+      const scheduled: Array<{ saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string }> = [];
+      const deps = {
+        db,
+        storage: new InMemoryStorage(),
+        library,
+        eventBus: { publish: async () => 0, subscribe: async () => async () => {} },
+        logger: SILENT_LOGGER,
+        workerId: 'worker-media-1',
+        gateway,
+        product: 'opendesign',
+        surface: 'cloud',
+        pollIntervalMs: 1,
+        tmpBaseDir: tmpRoot,
+        generateThumbnailBuffer: async () => null,
+        scheduleSavePendingRetry: async (p: { saveRetryCount: number; saveRetryCycle?: number; saveRetryToken?: string }) => {
+          scheduled.push(p);
+        },
+      };
+
+      // Initial + retries #1 and #2 fail on output 1 and requeue cleanly.
+      await processMediaGenerateJob(deps, 'generate_media', { jobId, workspaceId: WID_A });
+      for (let idx = 0; idx < 2; idx += 1) {
+        await processMediaGenerateJob(deps, 'retry_save_generation', {
+          jobId,
+          workspaceId: WID_A,
+          saveRetryCount: scheduled[idx].saveRetryCount,
+          saveRetryCycle: scheduled[idx].saveRetryCycle,
+          saveRetryToken: scheduled[idx].saveRetryToken,
+        });
+      }
+
+      // On retry #3 (exhaustion), pause cleanup right after the asset_versions check.
+      pauseNextRemove = true;
+      const exhaustedPromise = processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+        saveRetryCount: scheduled[2].saveRetryCount,
+        saveRetryCycle: scheduled[2].saveRetryCycle,
+        saveRetryToken: scheduled[2].saveRetryToken,
+      });
+      await removeStarted.promise;
+
+      // While cleanup is paused, job must STILL be 'running' and manual retry_save MUST be rejected with 409.
+      assert.equal(jobRow.state, 'running', 'job must stay running until partial Shelf cleanup finishes');
+      await assert.rejects(
+        () =>
+          retrySaveWorkspaceMediaJob(
+            {
+              db,
+              queues: { enqueueMediaGenerate: (async () => ({ id: 'manual-job' })) as unknown as Parameters<typeof retrySaveWorkspaceMediaJob>[0]['queues']['enqueueMediaGenerate'] },
+              eventBus: { publish: async () => 1 },
+              assertOAuthProjectAccess: async () => {},
+            },
+            authCtx,
+            jobId,
+            'manual-too-early-1',
+          ),
+        (err: unknown) => err instanceof CloudError && err.status === 409,
+      );
+
+      // Resume cleanup -> exhaustion completes -> state becomes failed + savePending=true.
+      allowRemoveFinish.resolve();
+      await assert.rejects(() => exhaustedPromise, /Transient Shelf 503/);
+      assert.equal(jobRow.state, 'failed');
+      assert.equal(jobRow.savePending, true);
+      assert.equal(baseLibrary.files.size, 0);
+      assert.equal(totalRemoveCalls, 4, 'exactly one cleanup remove per failed attempt, none after failed state');
+      assert.ok(
+        statesObservedDuringRemove.every((s) => s === 'running'),
+        `every cleanup remove must run while job is still running (saw: ${statesObservedDuringRemove.join(',')})`,
+      );
+
+      // Now manual retry_save succeeds, commits both versions, and both Shelf files remain intact (no late delete).
+      blockSecondOutput = false;
+      await retrySaveWorkspaceMediaJob(
+        {
+          db,
+          queues: { enqueueMediaGenerate: (async () => ({ id: 'manual-job' })) as unknown as Parameters<typeof retrySaveWorkspaceMediaJob>[0]['queues']['enqueueMediaGenerate'] },
+          eventBus: { publish: async () => 1 },
+          assertOAuthProjectAccess: async () => {},
+        },
+        authCtx,
+        jobId,
+        'manual-after-cleanup-1',
+      );
+      const manualResult = await processMediaGenerateJob(deps, 'retry_save_generation', {
+        jobId,
+        workspaceId: WID_A,
+      });
+      assert.equal(manualResult.state, 'completed');
+      assert.equal(baseLibrary.files.size, 2, 'both committed files must remain intact in Shelf after manual save');
+      assert.equal(totalRemoveCalls, 4, 'no late cleanup remove may fire after manual save');
+      assert.ok(v0 !== v1);
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

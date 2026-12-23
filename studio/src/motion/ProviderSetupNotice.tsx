@@ -67,7 +67,7 @@ export function CloudEmptyModelsNotice({
       {t('Upgrade to Plus')}
       <RemixIcon name="external-link-line" size={14} />
     </a>
-    <Button type="button" variant="ghost" className="om-button h-auto" onClick={onOpenSubscription}>
+    <Button size="sm" type="button" variant="ghost" className="om-button h-auto" onClick={onOpenSubscription}>
       {t('Check account & plan')}
     </Button>
   </>;

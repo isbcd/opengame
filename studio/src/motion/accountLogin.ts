@@ -15,6 +15,7 @@ import { gatewayRequest } from './gatewayClient';
 import { isOdSilentSignInOptedOut } from './odSilentSignIn';
 import { isBrowserTrackingSuppressed } from './tracking';
 import { appendV2AuthHandoffParams } from './trackingV2';
+import { publicUrl } from '../utils/publicBase';
 
 export function buildLoginUrl(
   returnTo = currentReturnToPath(),
@@ -46,7 +47,8 @@ export function buildLoginUrl(
     studio: attribution?.studio ?? attribution?.studioId,
     workType: attribution?.workType,
   });
-  return `/auth/login?${params.toString()}`;
+  // Under the merged-site prefix the sign-in route lives below the auth prefix; returnTo stays an internal path.
+  return publicUrl(`/auth/login?${params.toString()}`);
 }
 
 export function navigateToHostedLogin(
@@ -89,7 +91,7 @@ export function navigateToHostedLogin(
     );
   }
   try {
-    window.location.assign(loginUrl);
+    window.location.assign(publicUrl(loginUrl));
     return Promise.resolve(true);
   } catch (error) {
     clearAuthReturnExpectation();
@@ -114,7 +116,7 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
     return;
   }
   try {
-    window.location.assign(loginUrl);
+    window.location.assign(publicUrl(loginUrl));
   } catch (error) {
     clearAuthReturnExpectation();
     throw error;

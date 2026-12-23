@@ -22,10 +22,26 @@ import { clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, read
 import { apiUrl } from '../../../shared/api-paths';
 import { getCachedCloudDisklessMode, isKnownCloudGuest, setCloudAuthHint, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { readV2ShareReferral } from './trackingV2';
+import { studioPathname, publicUrl } from '../utils/publicBase';
 
 const WORKSPACE_CATALOG_CACHE_KEY = 'workspace-catalog';
 
-export type SavedProject = { id: string; title: string; persistedTitle?: string; titleKey?: 'OpenMotion Sample Video' | null; templateId?: string; revision?: string; createdAt?: number; openedAt?: number; trashedAt?: number };
+export type SavedProject = {
+  id: string;
+  title: string;
+  persistedTitle?: string;
+  titleKey?: 'OpenMotion Sample Video' | null;
+  templateId?: string;
+  revision?: string;
+  visibility?: 'private' | 'team';
+  ownerUserId?: string | null;
+  ownerName?: string | null;
+  ownerAvatarUrl?: string | null;
+  isOwner?: boolean;
+  createdAt?: number;
+  openedAt?: number;
+  trashedAt?: number;
+};
 export type ActiveAgentTurn = { chatId: string; state: 'running' | 'waiting' };
 type Job = { id: string; state: 'pending' | 'running' | 'completed' | 'failed'; error?: string };
 export type WorkspaceStatus = { revision: string; projectId: string; projectTitle: string; exportJob: Job | null; activeAgentTurn?: ActiveAgentTurn | null; sessionId?: string;
@@ -142,8 +158,8 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
 export function navigateWorkspace(url: string, replace = false) {
   // A document navigation releases every old edit session, observer and upload handler.
   const target = preservePresentation(url, location.search);
-  if (replace) window.location.replace(target);
-  else window.location.assign(target);
+  if (replace) window.location.replace(publicUrl(target));
+  else window.location.assign(publicUrl(target));
 }
 const jsonBody = (body: unknown) => ({ headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 
@@ -332,8 +348,8 @@ export function useWorkspace(
       setCatalogLoaded(true);
       updateCatalog(catalog);
       const awaitingArtifact = sessionWithoutProject
-        && !isStandaloneSpaPath(location.pathname, location.search, location.hash)
-        && !isNotFoundSpaPath(location.pathname, location.search, location.hash);
+        && !isStandaloneSpaPath(studioPathname(), location.search, location.hash)
+        && !isNotFoundSpaPath(studioPathname(), location.search, location.hash);
       if (awaitingArtifact) {
         const saved = catalog.sessions?.find(item => item.id === sessionWithoutProject);
         const session = saved && availableSession(saved, new Set(catalog.projects.filter(project => project.trashedAt).map(project => project.id)));
@@ -476,7 +492,7 @@ export function useWorkspace(
       if (!path) { navigate('/'); return true; }
       if (path === '/projects' && !options?.instruction) {
         const target = newMotionTarget();
-        if (target) { location.assign(target); return true; }
+        if (target) { location.assign(publicUrl(target)); return true; }
       }
       // A supporting cloud server checks the source and activates the target in one request.
       if (route.existing && navigate !== navigateWorkspace && document.head.querySelector('meta[name="openmotion-runtime"][data-editor-open="1"]')) {
@@ -557,7 +573,7 @@ export function useWorkspace(
       await waitForSaves();
       if (!options.instruction && !templateId && mode === 'motion') {
         const target = newMotionTarget();
-        if (target) { location.assign(target); return true; }
+        if (target) { location.assign(publicUrl(target)); return true; }
       }
       const shareReferral = readV2ShareReferral();
       const created = await motionApi<{ sessionId: string; session: CreativeSession }>('/sessions', { method: 'POST', ...jsonBody({ ...options, ...shareReferral, id: pendingSession.current.id }) });
@@ -671,8 +687,9 @@ export function useWorkspace(
   ) => renameItem(id, title, 'projects', options), [renameItem]);
   const renameSession = useCallback((id: string, title: string) => renameItem(id, title, 'sessions'), [renameItem]);
   const clearError = useCallback(() => { setError(''); }, []);
+  const refreshCatalog = useCallback(() => { refreshWorkspaceCatalog.current?.(0); }, []);
   const activeProjects = useMemo(() => displayedProjects.filter(project => !project.trashedAt), [displayedProjects]);
   const trashedProjects = useMemo(() => displayedProjects.filter(project => Boolean(project.trashedAt)), [displayedProjects]);
   const currentSession = useMemo(() => visibleSessions.find(item => item.id === sessionId), [visibleSessions, sessionId]);
-  return { projects: activeProjects, activeProjectId, trashedProjects, sessions: visibleSessions, session: currentSession, status, authRequired, catalogLoaded, busy, actingRef: acting, navigationError, connectionError, error: error || connectionError, errorSource: error ? 'operation' as const : 'connection' as const, checkingConnection, retryConnection, open, followActiveProject, create, home, rename, startSession, openSession, createArtifact, renameSession, clearError };
+  return { projects: activeProjects, activeProjectId, trashedProjects, sessions: visibleSessions, session: currentSession, status, authRequired, catalogLoaded, busy, actingRef: acting, navigationError, connectionError, error: error || connectionError, errorSource: error ? 'operation' as const : 'connection' as const, checkingConnection, retryConnection, open, followActiveProject, create, home, rename, startSession, openSession, createArtifact, renameSession, clearError, refreshCatalog };
 }

@@ -150,7 +150,7 @@ function TemplatePreview({ template, selecting, busy, onClose, onAction, feedbac
   const [failed, setFailed] = useState(false);
   useEffect(() => { dialog.current?.showModal(); return () => dialog.current?.close(); }, []);
   return <dialog className="motion-template-dialog" ref={dialog} aria-labelledby="home-preview-title" onCancel={event => { event.preventDefault(); onClose(); }} onKeyDown={event => event.stopPropagation()}>
-    <header><h2 id="home-preview-title">{selected.title}</h2><IconButton variant="ghost" className="motion-icon-button" aria-label={t('Close preview')} onClick={onClose} icon={<MotionIcon name="close" />} /></header>
+    <header><h2 id="home-preview-title">{selected.title}</h2><IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Close preview')} onClick={onClose} icon={<MotionIcon name="close" />} /></header>
     <div className="motion-template-preview-stage">
       {selected.previewUrl ? <video key={selected.id} controls playsInline preload="metadata" poster={selected.posterUrl} src={selected.previewUrl} onError={() => setFailed(true)} aria-label={selected.title} /> : <img src={selected.posterUrl} alt={selected.title} />}
     </div>

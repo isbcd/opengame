@@ -1,5 +1,5 @@
 import { isCloud } from '@/api/cloud';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import RiAddLine from 'open-design-ui/icons/add-line';
 import RiClapperboardLine from 'open-design-ui/icons/clapperboard-line';
 import RiCloseLine from 'open-design-ui/icons/close-line';
@@ -29,7 +29,7 @@ export function ProjectsView() {
   const t = useI18n();
   const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
-  const { projects, busy, handleQuickNew } = useProjectActions();
+  const { projects, busy, readOnly, handleQuickNew } = useProjectActions();
   const projectsLoaded = useAppStore((s) => s.projectsLoaded);
   const updateProject = useAppStore((s) => s.updateProject);
   const deleteProject = useAppStore((s) => s.deleteProject);
@@ -49,6 +49,12 @@ export function ProjectsView() {
   const [renaming, setRenaming] = useState(false);
   const dragDepthRef = useRef(0);
   const fileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (isCloud()) {
+      void useAppStore.getState().refreshProjects();
+    }
+  }, []);
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget || deleting) return;
@@ -134,6 +140,7 @@ export function ProjectsView() {
         const files = Array.from(e.dataTransfer?.files ?? []);
         dragDepthRef.current = 0;
         setIsDragOver(false);
+        if (readOnly) return;
         if (files.length === 1 && isZipArchiveFile(files[0].name)) {
           e.preventDefault();
           e.stopPropagation();
@@ -201,7 +208,8 @@ export function ProjectsView() {
             data-testid="projects-new-btn"
             aria-description={t.app.newProject}
             icon={<RiAddLine size={14} aria-hidden="true" />}
-            disabled={busy}
+            disabled={busy || readOnly}
+            title={readOnly ? (isZh ? '当前工作区为只读状态，暂不支持新建项目' : 'This workspace is read-only') : undefined}
             onClick={() => {
               trackUiClick('project_create', 'create_blank', { page: 'projects', trigger: 'projects_new_btn' });
               void handleQuickNew();
@@ -281,7 +289,9 @@ export function ProjectsView() {
               <article key={p.id} data-testid={`project-card-${p.id}`} className="otv-card otv-project-card">
                 <Link
                   className="otv-project-open"
-                  to={buildWorkspacePath(p.id, 'canvas', p.activeCanvasId ?? p.canvases?.[0]?.id)}
+                  to={isCloud()
+                    ? buildWorkspacePath(p.id, 'canvas')
+                    : buildWorkspacePath(p.id, 'canvas', p.activeCanvasId ?? p.canvases?.[0]?.id)}
                   title={`${p.name}\n${p.rootDir}`}
                   aria-label={`${t.app.open} ${label}`}
                 >
@@ -318,11 +328,12 @@ export function ProjectsView() {
                     variant="ghost"
                     size="sm"
                     data-testid={`rename-project-btn-${p.id}`}
+                    disabled={readOnly}
                     onClick={() => {
                       setRenameTarget(p);
                       setRenameDraft(p.name);
                     }}
-                    title={isZh ? '重命名项目' : 'Rename project'}
+                    title={readOnly ? (isZh ? '当前工作区为只读状态' : 'This workspace is read-only') : (isZh ? '重命名项目' : 'Rename project')}
                     aria-label={`${isZh ? '重命名' : 'Rename'} ${label}`}
                     icon={<RiPencilLine size={13} aria-hidden="true" />}
                   />
@@ -331,8 +342,9 @@ export function ProjectsView() {
                     variant="ghost"
                     size="sm"
                     data-testid={`delete-project-btn-${p.id}`}
+                    disabled={readOnly}
                     onClick={() => setDeleteTarget(p)}
-                    title={t.app.delete}
+                    title={readOnly ? (isZh ? '当前工作区为只读状态' : 'This workspace is read-only') : t.app.delete}
                     aria-label={`${t.app.delete} ${label}`}
                     icon={<RiDeleteBinLine size={13} aria-hidden="true" />}
                   />

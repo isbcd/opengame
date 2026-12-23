@@ -239,6 +239,67 @@ test('Contract 2 OpenDesignHttpClient communicates over HTTP and maps revision c
         versionId: 'ver_1',
       });
     }
+    if (req.url === '/api/internal/design/projects/list') {
+      return send(200, {
+        projects: [
+          {
+            id: 'proj_team',
+            title: 'Team Deck',
+            scenario: 'deck',
+            entry: 'index.html',
+            createdAt: 1000,
+            updatedAt: 2000,
+            templateId: null,
+            designSystemId: null,
+            trashedAt: null,
+            shelfProjectId: 'shelf_team',
+            visibility: 'team',
+            writable: true,
+            ownerAppUserId: 'app_owner_1',
+            ownerMemberId: 'mem_owner_1',
+            isOwner: true,
+          },
+          {
+            id: 'proj_private',
+            title: 'Private Draft',
+            scenario: 'prototype',
+            entry: 'index.html',
+            createdAt: 1000,
+            updatedAt: 1500,
+            templateId: null,
+            designSystemId: null,
+            trashedAt: null,
+            shelfProjectId: 'shelf_private',
+            visibility: 'private',
+            writable: true,
+            ownerAppUserId: 'app_owner_1',
+            ownerMemberId: 'mem_owner_1',
+            isOwner: true,
+          },
+        ],
+      });
+    }
+    if (req.url === '/api/internal/design/projects/visibility') {
+      return send(200, {
+        project: {
+          id: body.projectId,
+          title: 'Team Deck',
+          scenario: 'deck',
+          entry: 'index.html',
+          createdAt: 1000,
+          updatedAt: 2500,
+          templateId: null,
+          designSystemId: null,
+          trashedAt: null,
+          shelfProjectId: 'shelf_team',
+          visibility: body.visibility,
+          writable: true,
+          ownerAppUserId: 'app_owner_1',
+          ownerMemberId: 'mem_owner_1',
+          isOwner: true,
+        },
+      });
+    }
     if (req.url === '/api/internal/design/projects/comments/sync') {
       return send(409, { error: { code: 'REVISION_CONFLICT', message: 'Stale comment' } });
     }
@@ -261,6 +322,20 @@ test('Contract 2 OpenDesignHttpClient communicates over HTTP and maps revision c
     const client = new OpenDesignHttpClient({
       baseUrl: `http://127.0.0.1:${addr.port}`,
       serviceToken: token,
+      authStore: {
+        findMembership: async () => null,
+        findUsersByAppUserIds: async () => [
+          {
+            id: 'u_1',
+            oidcSub: 'sub_1',
+            appUserId: 'app_owner_1',
+            email: 'alice@example.com',
+            displayName: 'Alice Designer',
+            avatarUrl: 'https://cdn.example.com/alice.png',
+            planTier: 'team',
+          },
+        ],
+      },
     });
     const stores = client.createStoresForOwner({ workspaceId: 'ws_1', userId: 'u_1' });
     const created = await stores.files.create(
@@ -279,6 +354,38 @@ test('Contract 2 OpenDesignHttpClient communicates over HTTP and maps revision c
       new Map([['index.html', Buffer.from('<h1>hi</h1>')]]),
     );
     assert.equal(created.shelfProjectId, 'shelf_remote_1');
+
+    const listed = await stores.records.list();
+    assert.deepEqual(
+      listed.map(item => ({
+        id: item.id,
+        visibility: item.visibility,
+        ownerName: item.ownerName,
+        ownerAvatarUrl: item.ownerAvatarUrl,
+        isOwner: item.isOwner,
+      })),
+      [
+        {
+          id: 'proj_team',
+          visibility: 'team',
+          ownerName: 'Alice Designer',
+          ownerAvatarUrl: 'https://cdn.example.com/alice.png',
+          isOwner: true,
+        },
+        {
+          id: 'proj_private',
+          visibility: 'private',
+          ownerName: 'Alice Designer',
+          ownerAvatarUrl: 'https://cdn.example.com/alice.png',
+          isOwner: true,
+        },
+      ],
+    );
+
+    const toggled = await stores.records.updateVisibility?.('proj_team', 'private');
+    assert.equal(toggled?.visibility, 'private');
+    assert.equal(toggled?.ownerName, 'Alice Designer');
+    assert.equal(toggled?.isOwner, true);
 
     // Stale commit maps 409 REVISION_CONFLICT -> VERSION_CONFLICT
     await assert.rejects(

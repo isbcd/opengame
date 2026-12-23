@@ -7,7 +7,7 @@ import { describe, it } from 'node:test';
 import sharp from 'sharp';
 import type { Database } from '../../src/db/client.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
-import { createLogger } from '../../src/infra/logger.ts';
+import { parseConfig } from '../../src/infra/config.ts';
 import { jobChannel } from '../../src/infra/redis.ts';
 import {
   classifyGatewayError,
@@ -18,173 +18,29 @@ import {
   parseGatewayRetryAfterMs,
 } from '../../src/services/opendesign-adapter.ts';
 import {
+  classifyMediaGenerationFailure,
   processMediaGenerateJob,
   type PlatformModelGateway,
 } from '../../src/workers/media-generate.ts';
+import {
+  DEFAULT_QUEUED_CAP_PER_WORKSPACE,
+  DEFAULT_RUNNING_CAP_PER_WORKSPACE,
+  DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS,
+  defaultMaxBusyQueueWindowMs,
+  resolveQueuedCapPerWorkspace,
+  resolveRunningCapPerWorkspace,
+} from '../../src/workers/media-queue-policy.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
-
-const WID = '11111111-1111-4111-8111-111111111111';
-const JID = '44444444-4444-4444-8444-444444444444';
-const AID = '77777777-7777-4777-8777-777777777777';
-const VID = '88888888-8888-4888-8888-888888888888';
-
-const SILENT_LOGGER = createLogger({ level: 'error', sink: () => {} });
-
-interface MutableJobRow {
-  id: string;
-  workspaceId: string;
-  projectId: string | null;
-  state: 'queued' | 'running' | 'cancelling' | 'completed' | 'failed' | 'cancelled';
-  stage: string | null;
-  progress: number;
-  claimToken: string | null;
-  workerId: string | null;
-  remoteId: string | null;
-  remoteTerminal: boolean;
-  savePending: boolean;
-  failureStage: string | null;
-  errorCode: string | null;
-  errorMessage: string | null;
-  inputPayload: Record<string, unknown>;
-  resultJson: Record<string, unknown> | null;
-  createdAt: Date;
-  updatedAt: Date;
-  startedAt: Date | null;
-  terminalAt: Date | null;
-}
-
-function createStatefulJobDb(options: {
-  row: MutableJobRow;
-  refRows?: unknown[];
-  concurrentCancelBeforeRequeue?: boolean;
-}) {
-  const row = options.row;
-  let sawClaim = false;
-  let triggeredCancelRace = false;
-
-  const makeSelect = () => {
-    let resolved: unknown[] | null = null;
-    const resolve = () => {
-      if (resolved === null) {
-        if (options.refRows && options.refRows.length > 0 && row.stage === 'uploading_refs') {
-          resolved = options.refRows;
-        } else {
-          resolved = [{ state: row.state, claimToken: row.claimToken }];
-        }
-      }
-      return resolved;
-    };
-    const chain = Object.assign(Promise.resolve().then(resolve), {
-      from: () => chain,
-      innerJoin: () => chain,
-      leftJoin: () => chain,
-      where: () => chain,
-      orderBy: () => chain,
-      limit: () => chain,
-      for: () => chain,
-    });
-    return chain;
-  };
-
-  const exec: Record<string, unknown> = {
-    select: () => makeSelect(),
-    execute: async () => [],
-    insert: () => ({
-      values(values: unknown) {
-        const result = Promise.resolve([values]);
-        const chain = Object.assign(result, {
-          onConflictDoUpdate: () => chain,
-          returning: () => result,
-        });
-        return chain;
-      },
-    }),
-    update: (table: unknown) => ({
-      set(values: unknown) {
-        const patch = values as Record<string, unknown>;
-        const apply = (): unknown[] => {
-          if (table !== jobs) return [{ id: row.id }];
-          // Initial atomic claim: WHERE state = 'queued'
-          if (patch.stage === 'claiming' && typeof patch.claimToken === 'string') {
-            if (row.state !== 'queued') return [];
-            sawClaim = true;
-            Object.assign(row, patch);
-            return [{ ...row }];
-          }
-          // Cooperative busy requeue CAS: WHERE state = 'running' AND claim_token = claimToken
-          if (patch.state === 'queued' && patch.stage === 'queued_busy') {
-            if (options.concurrentCancelBeforeRequeue && sawClaim && !triggeredCancelRace) {
-              triggeredCancelRace = true;
-              row.state = 'cancelling';
-              row.stage = 'cancelling';
-            }
-            if (row.state !== 'running') return [];
-            Object.assign(row, patch);
-            return [{ id: row.id }];
-          }
-          // Concurrent cancel finalization CAS: WHERE state = 'cancelling' AND claim_token = claimToken
-          if (patch.state === 'cancelled' && patch.stage === 'cancelled') {
-            if (row.state !== 'cancelling' && row.state !== 'running') return [];
-            Object.assign(row, patch);
-            return [{ id: row.id }];
-          }
-          Object.assign(row, patch);
-          return [{ ...row }];
-        };
-        let memo: unknown[] | null = null;
-        const run = () => {
-          if (memo === null) memo = apply();
-          return memo;
-        };
-        const result = Promise.resolve().then(run);
-        const chain = Object.assign(result, {
-          where: () => chain,
-          returning: () => result,
-        });
-        return chain;
-      },
-    }),
-    transaction: async <T>(fn: (tx: Database) => Promise<T>): Promise<T> => fn(exec as unknown as Database),
-  };
-
-  return exec as unknown as Database;
-}
-
-function makeJobRow(overrides: Partial<MutableJobRow> = {}): MutableJobRow {
-  const now = new Date();
-  return {
-    id: JID,
-    workspaceId: WID,
-    projectId: null,
-    state: 'queued',
-    stage: 'queued',
-    progress: 0,
-    claimToken: null,
-    workerId: null,
-    remoteId: null,
-    remoteTerminal: false,
-    savePending: false,
-    failureStage: null,
-    errorCode: null,
-    errorMessage: null,
-    inputPayload: {
-      modality: 'video',
-      mode: 'text-to-video',
-      modelId: 'happywan-lite',
-      prompt: 'Cinematic cyberpunk alley rain shot',
-      parameters: {},
-      assetName: 'Shot 5',
-      caller: 'own_agent',
-      appUserId: 'user-plan-free',
-    },
-    resultJson: null,
-    createdAt: now,
-    updatedAt: now,
-    startedAt: null,
-    terminalAt: null,
-    ...overrides,
-  };
-}
+import {
+  AID,
+  createStatefulJobDb,
+  JID,
+  makeJobRow,
+  type MutableJobRow,
+  SILENT_LOGGER,
+  VID,
+  WID,
+} from './media-queue-test-helpers.ts';
 
 describe('cloud media concurrency queueing & zero-double-billing invariants', () => {
   it('requeues pre-submit 429 concurrency limits without failing, caches uploaded reference IDs across requeues, and tracks terminal settlement once', async () => {
@@ -214,7 +70,7 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         async uploadReference(_ctx, input) {
           uploadCalls += 1;
           assert.equal(input.bytes.byteLength, pngBytes.byteLength);
-          return { remoteAssetId: 'amr_uploaded_ref_1', mimeType: input.mimeType };
+          return { remoteAssetId: 'amr_uploaded_ref_1', mimeType: input.mimeType } as never;
         },
         async submitTask(ctx, input) {
           submittedKeys.push(ctx.idempotencyKey ?? '');
@@ -340,7 +196,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         'progress stream announces concurrency_limit queue state',
       );
 
-      // Second wakeup after slot frees up: must reuse cached remoteAssetId without re-uploading 20MB reference.
       shouldThrottleSubmit = false;
       const secondWake = await processMediaGenerateJob(
         {
@@ -593,7 +448,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         assert.equal(row.state, 'failed', `${scenario.label}: row settles directly to failed`);
       }
 
-      // Remote poll with outcomeUnknown:true or model_limit_exceeded must ALSO fail fast with 0 delayJob & 0 extra submitTask.
       for (const pollError of [
         { code: 'tier_limit_exceeded', message: 'Ambiguous poll failure', outcomeUnknown: true },
         { code: 'model_limit_exceeded', upstreamCode: 'model_limit_exceeded', message: '5h window reached' },
@@ -643,7 +497,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         assert.equal(delayCalls, 0, `poll error ${pollError.code} (outcomeUnknown=${Boolean(pollError.outcomeUnknown)}) must never requeue`);
       }
 
-      // resume_generation & retry_save_generation must invoke submitTask 0 times and delayJob 0 times even on busy poll error.
       for (const jobKind of ['resume_generation', 'retry_save_generation'] as const) {
         let submitCalls = 0;
         let delayCalls = 0;
@@ -716,7 +569,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         async downloadOutput() { throw new Error('unused'); },
       };
 
-      // 1. User cancels concurrently while submitTask hits 429 -> CAS settles to cancelled, 0 delayJob calls, 0 failure events.
       const cancelRow = makeJobRow();
       const cancelDb = createStatefulJobDb({ row: cancelRow, concurrentCancelBeforeRequeue: true });
       let delayCalls = 0;
@@ -751,7 +603,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
       assert.equal(trackedCancel.length, 1);
       assert.equal(trackedCancel[0]?.outcome, 'cancelled');
 
-      // 2. Delayed wakeup after user already cancelled in queued_busy -> skipped cleanly with 0 submitTask calls.
       let postCancelSubmitCalls = 0;
       const skippedRes = await processMediaGenerateJob(
         {
@@ -778,7 +629,6 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
       assert.equal(skippedRes.skipped, true);
       assert.equal(postCancelSubmitCalls, 0);
 
-      // 3. Redis/BullMQ failure inside delayJob -> reclaims row and fails deterministically instead of stranding state='queued'.
       const rollbackRow = makeJobRow();
       const rollbackDb = createStatefulJobDb({ row: rollbackRow });
       await assert.rejects(
@@ -803,6 +653,240 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         /Concurrent|Concurrency full/,
       );
       assert.equal(rollbackRow.state, 'failed', 'failed delayJob must roll back to terminal failed instead of orphaned queued state');
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('splits Queued Cap (100) from active-claim Running Cap (12), yields without burning retries, and anchors wait window to busy start (OPEND-7848 & OPEND-7932)', async () => {
+    assert.equal(DEFAULT_QUEUED_CAP_PER_WORKSPACE, 100);
+    assert.equal(DEFAULT_RUNNING_CAP_PER_WORKSPACE, 12);
+    assert.equal(DEFAULT_VIDEO_BUSY_QUEUE_WINDOW_MS, 75 * 60_000);
+    assert.equal(resolveQueuedCapPerWorkspace({}), 100);
+    assert.equal(resolveRunningCapPerWorkspace({}), 12);
+    assert.equal(defaultMaxBusyQueueWindowMs('video', {}), 75 * 60_000);
+    assert.equal(defaultMaxBusyQueueWindowMs('image', {}), 30 * 60_000);
+    assert.equal(defaultMaxBusyQueueWindowMs('audio', { APP_MEDIA_BUSY_QUEUE_WINDOW_MS: '1800000' }), 30 * 60_000);
+    assert.equal(defaultMaxBusyQueueWindowMs('audio', { APP_MEDIA_BUSY_QUEUE_WINDOW_MS: '120000' }), 120_000);
+    assert.equal(resolveQueuedCapPerWorkspace({ APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: '96' }), 96);
+    assert.equal(resolveRunningCapPerWorkspace({ APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: '16' }), 16);
+    assert.equal(defaultMaxBusyQueueWindowMs('video', { APP_MEDIA_BUSY_QUEUE_WINDOW_MS: '2400000' }), 2_400_000);
+
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-running-cap-7848-'));
+    try {
+      const makeRunningCapDb = (runningCount: number, row: MutableJobRow) => {
+        const select = () => {
+          const chain = Object.assign(
+            Promise.resolve([{ count: runningCount }]),
+            {
+              from: (): unknown => chain,
+              where: (): unknown => chain,
+              limit: async () => [{ ...row }],
+              for: (): unknown => chain,
+            },
+          );
+          return chain;
+        };
+        const exec: Record<string, unknown> = {
+          execute: async () => [],
+          select,
+          update: (table: unknown) => ({
+            set: (patch: Record<string, unknown>) => ({
+              where: () => {
+                const apply = () => {
+                  if (table !== jobs) return [{ id: row.id }];
+                  if (patch.stage === 'claiming' && typeof patch.claimToken === 'string') {
+                    Object.assign(row, patch);
+                    return [{ ...row }];
+                  }
+                  if (patch.state === 'queued' && patch.stage === 'queued_busy') {
+                    Object.assign(row, patch);
+                    return [{ id: row.id }];
+                  }
+                  if (patch.state === 'failed') {
+                    Object.assign(row, patch);
+                    return [{ id: row.id }];
+                  }
+                  return [{ id: row.id }];
+                };
+                return Object.assign(Promise.resolve().then(apply), { returning: () => Promise.resolve().then(apply) });
+              },
+            }),
+          }),
+          transaction: async <T>(fn: (tx: Database) => Promise<T>) => fn(exec as unknown as Database),
+        };
+        return exec as unknown as Database;
+      };
+
+      const rowCap: MutableJobRow = {
+        id: JID,
+        workspaceId: WID,
+        projectId: null,
+        state: 'queued',
+        stage: 'queued',
+        progress: 0,
+        claimToken: null,
+        workerId: null,
+        remoteId: null,
+        remoteTerminal: false,
+        savePending: false,
+        failureStage: null,
+        errorCode: null,
+        errorMessage: null,
+        inputPayload: {
+          modality: 'video',
+          mode: 'text-to-video',
+          modelId: 'kling-2.6',
+          prompt: 'Queued 40m ago',
+          parameters: {},
+          assetName: 'Scene 1',
+        },
+        resultJson: null,
+        createdAt: new Date(Date.now() - 40 * 60_000),
+        updatedAt: new Date(),
+        deadlineAt: null,
+        startedAt: null,
+        terminalAt: null,
+      };
+
+      let submitCalls = 0;
+      const delays: number[] = [];
+      const capRes = await processMediaGenerateJob(
+        {
+          db: makeRunningCapDb(12, rowCap),
+          storage: {} as never,
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'w-cap-1',
+          gateway: {
+            providerId: 'opendesign',
+            async listMediaModels() { return []; },
+            async uploadReference() { return { remoteAssetId: 'r' }; },
+            async submitTask() { submitCalls += 1; return { remoteTaskId: 'unused' }; },
+            async pollTask() { throw new Error('unused'); },
+            async downloadOutput() { throw new Error('unused'); },
+          },
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          maxRunningPerWorkspace: 12,
+          delayJob: async (ms) => { delays.push(ms); },
+          busyBaseDelayMs: 50,
+          jitterUnit: () => 0.5,
+        },
+        'generate_media',
+        { jobId: JID, workspaceId: WID },
+      );
+
+      assert.equal(submitCalls, 0);
+      assert.equal(delays.length, 1);
+      assert.equal(capRes.state, 'requeued');
+      assert.equal(rowCap.inputPayload.__busyRequeueCount, 0, 'Running Cap yield must not burn upstream busy retries');
+      assert.equal(rowCap.inputPayload.__busyQueueReason, 'server_busy');
+      assert.equal(typeof rowCap.inputPayload.__busyWindowStartedAt, 'number');
+
+      const rowExpiredWindow: MutableJobRow = {
+        ...rowCap,
+        id: '55555555-5555-4555-8555-555555555555',
+        state: 'queued',
+        stage: 'queued_busy',
+        claimToken: null,
+        inputPayload: {
+          modality: 'video',
+          mode: 'text-to-video',
+          modelId: 'kling-2.6',
+          prompt: 'Expired busy window',
+          parameters: {},
+          assetName: 'Scene 2',
+          __busyRequeueCount: 1,
+          __busyWindowStartedAt: Date.now() - 76 * 60_000,
+        },
+      };
+      await assert.rejects(
+        processMediaGenerateJob(
+          {
+            db: makeRunningCapDb(12, rowExpiredWindow),
+            storage: {} as never,
+            library: new FakeLibraryFileStore(),
+            eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+            logger: SILENT_LOGGER,
+            workerId: 'w-cap-expired',
+            gateway: {
+              providerId: 'opendesign',
+              async listMediaModels() { return []; },
+              async uploadReference() { return { remoteAssetId: 'r' }; },
+              async submitTask() { return { remoteTaskId: 'unused' }; },
+              async pollTask() { throw new Error('unused'); },
+              async downloadOutput() { throw new Error('unused'); },
+            },
+            pollIntervalMs: 1,
+            tmpBaseDir: tmpRoot,
+            maxRunningPerWorkspace: 12,
+            delayJob: async () => {},
+          },
+          'generate_media',
+          { jobId: rowExpiredWindow.id, workspaceId: WID },
+        ),
+        /running media cap/i,
+      );
+
+      const rowDbBusy: MutableJobRow = {
+        ...rowCap,
+        id: '66666666-6666-4666-8666-666666666666',
+        state: 'queued',
+        stage: 'queued',
+        claimToken: null,
+        inputPayload: {
+          modality: 'image',
+          mode: 'text-to-image',
+          modelId: 'seedream-5.5',
+          prompt: 'DB transient',
+          parameters: {},
+          assetName: 'DB Retry',
+        },
+      };
+      const dbDelays: number[] = [];
+      const dbBusyRes = await processMediaGenerateJob(
+        {
+          db: makeRunningCapDb(0, rowDbBusy),
+          storage: {} as never,
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'w-db-busy',
+          gateway: {
+            providerId: 'opendesign',
+            async listMediaModels() { return []; },
+            async uploadReference() { return { remoteAssetId: 'r' }; },
+            async submitTask() {
+              throw new GatewayError('database_unavailable', 'Database temporarily unavailable', {
+                status: 503,
+                retryable: true,
+                retryAfterMs: 6_000,
+              });
+            },
+            async pollTask() { throw new Error('unused'); },
+            async downloadOutput() { throw new Error('unused'); },
+          },
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          delayJob: async (ms) => { dbDelays.push(ms); },
+          busyBaseDelayMs: 50,
+          jitterUnit: () => 0.5,
+        },
+        'generate_media',
+        { jobId: rowDbBusy.id, workspaceId: WID },
+      );
+      assert.equal(dbBusyRes.state, 'requeued');
+      assert.ok(dbDelays[0] >= 6_000, `Expected delay >= Retry-After 6000ms, got ${dbDelays[0]}`);
+      assert.equal(rowDbBusy.inputPayload.__busyRequeueCount, 1);
+      assert.equal(rowDbBusy.inputPayload.__busyQueueReason, 'server_busy');
+
+      assert.deepEqual(classifyMediaGenerationFailure('DATABASE_UNAVAILABLE', 'upstream'), {
+        failureStage: 'upstream',
+        failureCode: 'internal_error',
+        failureCategory: 'infra',
+      });
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }
@@ -869,5 +953,382 @@ describe('cloud media concurrency queueing & zero-double-billing invariants', ()
         return true;
       },
     );
+  });
+
+  it('atomically reserves active-claim Running Cap (12) slots across a 20-job burst without livelock and aligns config names (OPEND-7848 & OPEND-7932)', async () => {
+    const defaultCfg = parseConfig({
+      NODE_ENV: 'test',
+      AUTH_MODE: 'dev',
+      MODEL_GATEWAY_MODE: 'mock',
+      APP_DEPLOYMENT_MODE: 'cloud',
+      SESSION_SECRET: 's'.repeat(32),
+      DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:5432/opengame',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      S3_BUCKET: 'test-bucket',
+    });
+    assert.equal(defaultCfg.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE, 100);
+    assert.equal(defaultCfg.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE, 12);
+    assert.equal(defaultCfg.APP_MEDIA_BUSY_QUEUE_WINDOW_MS, 75 * 60_000);
+
+    const customCfg = parseConfig({
+      NODE_ENV: 'test',
+      AUTH_MODE: 'dev',
+      MODEL_GATEWAY_MODE: 'mock',
+      APP_DEPLOYMENT_MODE: 'cloud',
+      SESSION_SECRET: 's'.repeat(32),
+      DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:5432/opengame',
+      REDIS_URL: 'redis://127.0.0.1:6379',
+      S3_BUCKET: 'test-bucket',
+      APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: '96',
+      APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: '16',
+      APP_MEDIA_BUSY_QUEUE_WINDOW_MS: '2400000',
+    });
+    assert.equal(customCfg.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE, 96);
+    assert.equal(customCfg.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE, 16);
+    assert.equal(customCfg.APP_MEDIA_BUSY_QUEUE_WINDOW_MS, 2_400_000);
+    assert.equal(resolveQueuedCapPerWorkspace({ APP_MEDIA_QUEUED_CAP_PER_WORKSPACE: '5000' }), 100);
+    assert.equal(resolveRunningCapPerWorkspace({ APP_MEDIA_RUNNING_CAP_PER_WORKSPACE: '200' }), 12);
+
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-burst-cap-7848-'));
+    try {
+      const pngBytes = await sharp({
+        create: { width: 8, height: 8, channels: 4, background: { r: 20, g: 40, b: 200, alpha: 1 } },
+      }).png().toBuffer();
+
+      const burstRows = new Map<string, MutableJobRow>();
+      const stateHistory = new Map<string, string[]>();
+      const jobIds: string[] = [];
+      for (let i = 0; i < 20; i += 1) {
+        const id = `10000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`;
+        jobIds.push(id);
+        stateHistory.set(id, ['queued']);
+        burstRows.set(id, {
+          ...makeJobRow({
+            id,
+            inputPayload: {
+              modality: 'image',
+              mode: 'text-to-image',
+              modelId: 'seedream-5.5',
+              prompt: `Burst scene ${i}`,
+              parameters: {},
+              assetName: `Burst ${i}`,
+              caller: 'own_agent',
+            },
+          }),
+        });
+      }
+
+      let advisoryLockCalls = 0;
+      let peakActiveClaims = 0;
+      let lockQueue: Promise<void> = Promise.resolve();
+      const withWorkspaceTxLock = async <T>(fn: () => Promise<T>): Promise<T> => {
+        const prev = lockQueue;
+        let release!: () => void;
+        lockQueue = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        await prev;
+        try {
+          return await fn();
+        } finally {
+          release();
+        }
+      };
+
+      const makeBurstDbForJob = (targetJobId: string): Database => {
+        const countActiveClaimsExcludingSelf = (): number => {
+          let n = 0;
+          for (const entry of burstRows.values()) {
+            if (
+              entry.workspaceId === WID
+              && entry.state === 'running'
+              && entry.claimToken !== null
+              && entry.id !== targetJobId
+            ) {
+              n += 1;
+            }
+          }
+          return n;
+        };
+        const recordState = (row: MutableJobRow, nextState: unknown) => {
+          if (typeof nextState === 'string') {
+            stateHistory.get(row.id)?.push(nextState);
+          }
+        };
+        const exec: Record<string, unknown> = {
+          execute: async () => {
+            advisoryLockCalls += 1;
+            return [];
+          },
+          select: () => {
+            const target = burstRows.get(targetJobId)!;
+            const chain = Object.assign(
+              Promise.resolve([{ count: countActiveClaimsExcludingSelf() }]),
+              {
+                from: (): unknown => chain,
+                where: (): unknown => chain,
+                limit: async () => [{ ...target }],
+                for: (): unknown => chain,
+              },
+            );
+            return chain;
+          },
+          insert: () => ({
+            values: (values: unknown) => {
+              const res = Promise.resolve([values]);
+              const chain = Object.assign(res, { onConflictDoUpdate: () => chain, returning: () => res });
+              return chain;
+            },
+          }),
+          update: (table: unknown) => ({
+            set: (values: unknown) => ({
+              where: () => {
+                const apply = () => {
+                  if (table !== jobs) return [{ id: targetJobId }];
+                  const row = burstRows.get(targetJobId)!;
+                  const patch = values as Record<string, unknown>;
+                  if (patch.stage === 'claiming' && typeof patch.claimToken === 'string') {
+                    if (row.state !== 'queued' || countActiveClaimsExcludingSelf() >= 12) return [];
+                    Object.assign(row, patch);
+                    recordState(row, patch.state);
+                    const liveClaims = [...burstRows.values()].filter(
+                      (r) => r.state === 'running' && r.claimToken !== null,
+                    ).length;
+                    peakActiveClaims = Math.max(peakActiveClaims, liveClaims);
+                    return [{ ...row }];
+                  }
+                  if (patch.state === 'queued' && patch.stage === 'queued_busy') {
+                    if (row.state !== 'queued') return [];
+                    Object.assign(row, patch);
+                    recordState(row, 'queued_busy');
+                    return [{ id: row.id }];
+                  }
+                  Object.assign(row, patch);
+                  recordState(row, patch.state);
+                  return [{ id: row.id }];
+                };
+                const res = Promise.resolve().then(apply);
+                return Object.assign(res, { returning: () => res });
+              },
+            }),
+          }),
+          transaction: async <T>(fn: (tx: Database) => Promise<T>): Promise<T> =>
+            withWorkspaceTxLock(() => fn(exec as unknown as Database)),
+        };
+        return exec as unknown as Database;
+      };
+
+      let submitCount = 0;
+      const delayedJobs: string[] = [];
+      const burstResults = await Promise.all(
+        jobIds.map((jobId, idx) =>
+          processMediaGenerateJob(
+            {
+              db: makeBurstDbForJob(jobId),
+              storage: {
+                async putObject() {},
+                async getObjectStream() { throw new Error('unused'); },
+                async deleteObject() {},
+                async headObject() { return null; },
+              } as never,
+              library: new FakeLibraryFileStore(),
+              eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+              logger: SILENT_LOGGER,
+              workerId: `w-burst-${idx}`,
+              gateway: {
+                providerId: 'opendesign',
+                async listMediaModels() { return []; },
+                async uploadReference() { return { remoteAssetId: 'r' }; },
+                async submitTask(_ctx, input) {
+                  submitCount += 1;
+                  await new Promise((resolve) => setTimeout(resolve, 25));
+                  return { remoteTaskId: `remote-${input.jobId}` };
+                },
+                async pollTask(_ctx, input) {
+                  return {
+                    remoteTaskId: input.remoteTaskId,
+                    status: 'succeeded',
+                    outputs: [{ downloadUrl: `https://example.test/${input.remoteTaskId}.png`, mimeType: 'image/png', sizeBytes: pngBytes.byteLength }],
+                  };
+                },
+                async downloadOutput() {
+                  return new ReadableStream({
+                    start(controller) {
+                      controller.enqueue(new Uint8Array(pngBytes));
+                      controller.close();
+                    },
+                  });
+                },
+              },
+              pollIntervalMs: 1,
+              tmpBaseDir: tmpRoot,
+              maxRunningPerWorkspace: 12,
+              probeMedia: async () => ({
+                modality: 'image',
+                mimeType: 'image/png',
+                extension: 'png',
+                sizeBytes: pngBytes.byteLength,
+                width: 8,
+                height: 8,
+              }),
+              generateThumbnailBuffer: async () => pngBytes,
+              delayJob: async () => {
+                delayedJobs.push(jobId);
+              },
+              busyBaseDelayMs: 50,
+              jitterUnit: () => 0.5,
+            },
+            'generate_media',
+            { jobId, workspaceId: WID },
+          ),
+        ),
+      );
+
+      const claimedOrPolling = burstResults.filter((r) => r.state === 'completed' || r.state === 'polling');
+      const requeued = burstResults.filter((r) => r.state === 'requeued');
+      assert.equal(advisoryLockCalls, 20);
+      assert.equal(claimedOrPolling.length, 12, 'Exactly 12 burst jobs must acquire active-claim slots and submit');
+      assert.equal(requeued.length, 8, 'Remaining 8 burst jobs must yield via delayed requeue');
+      assert.equal(submitCount, 12);
+      assert.equal(delayedJobs.length, 8);
+      assert.equal(peakActiveClaims, 12, 'Live active worker claim count must never exceed 12');
+
+      for (const reqResult of requeued) {
+        const delayedId = String(reqResult.jobId);
+        const transitions = stateHistory.get(delayedId) ?? [];
+        assert.equal(
+          transitions.includes('running'),
+          false,
+          `Delayed burst job ${delayedId} must never flip to running before yielding`,
+        );
+        assert.equal(burstRows.get(delayedId)?.state, 'queued');
+        assert.equal(burstRows.get(delayedId)?.stage, 'queued_busy');
+      }
+
+      const wakeUpId = String(requeued[0].jobId);
+      const wakeRes = await processMediaGenerateJob(
+        {
+          db: makeBurstDbForJob(wakeUpId),
+          storage: {
+            async putObject() {},
+            async getObjectStream() { throw new Error('unused'); },
+            async deleteObject() {},
+            async headObject() { return null; },
+          } as never,
+          library: new FakeLibraryFileStore(),
+          eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'w-wakeup',
+          gateway: {
+            providerId: 'opendesign',
+            async listMediaModels() { return []; },
+            async uploadReference() { return { remoteAssetId: 'r' }; },
+            async submitTask(_ctx, input) { return { remoteTaskId: `remote-wake-${input.jobId}` }; },
+            async pollTask(_ctx, input) {
+              return {
+                remoteTaskId: input.remoteTaskId,
+                status: 'succeeded',
+                outputs: [{ downloadUrl: `https://example.test/${input.remoteTaskId}.png`, mimeType: 'image/png', sizeBytes: pngBytes.byteLength }],
+              };
+            },
+            async downloadOutput() {
+              return new ReadableStream({
+                start(controller) {
+                  controller.enqueue(new Uint8Array(pngBytes));
+                  controller.close();
+                },
+              });
+            },
+          },
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          maxRunningPerWorkspace: 12,
+          probeMedia: async () => ({
+            modality: 'image',
+            mimeType: 'image/png',
+            extension: 'png',
+            sizeBytes: pngBytes.byteLength,
+            width: 8,
+            height: 8,
+          }),
+          generateThumbnailBuffer: async () => pngBytes,
+          delayJob: async () => { throw new Error('Should not delay when slots are open'); },
+        },
+        'generate_media',
+        { jobId: wakeUpId, workspaceId: WID },
+      );
+      assert.equal(wakeRes.state, 'completed');
+    } finally {
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
+  });
+
+  it('starts busy window at first busy yield rather than attempt start when pre-busy upload/polling exceeds window', async (t) => {
+    const tmpRoot = await mkdtemp(path.join(os.tmpdir(), 'om-test-busy-window-start-'));
+    const t0 = 1_700_000_000_000;
+    t.mock.timers.enable({ apis: ['Date'], now: t0 });
+    try {
+      const pngBytes = await sharp({ create: { width: 8, height: 8, channels: 4, background: { r: 10, g: 20, b: 30, alpha: 1 } } }).png().toBuffer();
+      const library = new FakeLibraryFileStore();
+      const refLoc = await library.put({ workspaceId: WID, assetId: AID, versionId: VID, filename: 'ref.png', contentType: 'image/png', body: pngBytes });
+      const refSha = createHash('sha256').update(pngBytes).digest('hex');
+      const row = makeJobRow({
+        inputPayload: {
+          modality: 'video',
+          mode: 'text-to-video',
+          modelId: 'happywan-lite',
+          prompt: 'Long upload and poll before busy error',
+          parameters: {},
+          assetName: 'Long Video',
+          references: [{ assetId: AID, versionId: VID, sha256: refSha, mimeType: 'image/png', role: 'reference', location: refLoc }],
+        },
+      });
+      const db = createStatefulJobDb({
+        row,
+        refRows: [{ assetId: AID, versionId: VID, modality: 'image', mimeType: 'image/png', shelfProjectId: refLoc.projectId, shelfPath: refLoc.path, shelfEtag: refLoc.etag, s3Key: null }],
+      });
+      const delays: number[] = [];
+      const res = await processMediaGenerateJob(
+        {
+          db,
+          storage: { putObject: async () => {}, getObjectBuffer: async () => pngBytes } as never,
+          library,
+          eventBus: { publish: async () => 1, subscribe: async () => async () => {} },
+          logger: SILENT_LOGGER,
+          workerId: 'w-busy-window-start',
+          gateway: {
+            providerId: 'opendesign',
+            async listMediaModels() { return []; },
+            async uploadReference() { t.mock.timers.tick(25 * 60_000); return { remoteAssetId: 'amr_ref_slow' }; },
+            async submitTask() { return { remoteTaskId: 'amr_video_slow_busy' }; },
+            async pollTask() {
+              t.mock.timers.tick(6 * 60_000);
+              return { remoteTaskId: 'amr_video_slow_busy', status: 'failed', error: { code: 'tier_limit_exceeded', message: 'Upstream slot busy after polling', retryable: true, retryAfterMs: 30_000 } };
+            },
+            async downloadOutput() { throw new Error('unused'); },
+          },
+          pollIntervalMs: 1,
+          tmpBaseDir: tmpRoot,
+          maxBusyQueueWindowMs: 30 * 60_000,
+          delayJob: async (ms) => { delays.push(ms); },
+          busyBaseDelayMs: 50,
+          jitterUnit: () => 0.5,
+        },
+        'generate_media',
+        { jobId: JID, workspaceId: WID },
+      );
+      const firstYieldAt = t0 + 31 * 60_000;
+      assert.equal(res.state, 'requeued');
+      assert.equal(res.stage, 'queued_busy');
+      assert.equal(delays.length, 1);
+      assert.ok(delays[0] >= 30_000);
+      assert.equal(row.state, 'queued');
+      assert.equal(row.stage, 'queued_busy');
+      assert.equal(row.inputPayload.__busyWindowStartedAt, firstYieldAt);
+      assert.notEqual(row.inputPayload.__busyWindowStartedAt, t0);
+    } finally {
+      t.mock.timers.reset();
+      await rm(tmpRoot, { recursive: true, force: true });
+    }
   });
 });

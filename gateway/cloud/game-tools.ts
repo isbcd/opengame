@@ -141,6 +141,7 @@ type ProjectMounter = (
   owner: CloudDataOwner,
   claims: PilotTurnClaims,
   project: Pick<ChatProjectRecord, 'projectId' | 'shelfProjectId' | 'access'>,
+  options?: { remount?: boolean },
 ) => Promise<PilotProjectMount>;
 
 export type CloudGameToolsOptions = {
@@ -155,6 +156,8 @@ export type CloudGameToolsOptions = {
   revisionWaitMs?: number;
   /** How long a concurrent `create` waits for an in-flight `create` in the same turn before returning 503. */
   turnCreateWaitMs?: number;
+  /** Backoff before retrying once when dynamic mount/remount collides with a concurrent shell command (`mount_conflict`). */
+  mountConflictRetryMs?: number;
   /** Where revision snapshots are created; the system temporary directory by default. */
   tmpDir?: string;
 };
@@ -222,10 +225,86 @@ function shelfFailure(error: unknown, revision: string): unknown {
 
 export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameTools {
   const { storeFor, shelf, projects } = options;
-  const mountProject: ProjectMounter = options.mountProject ?? (async (owner, claims, project) =>
-    superAgentConversations(await storeFor(owner)).mountPilotProject(claims.chatId, claims.turnId, project));
+  const mountProject: ProjectMounter = options.mountProject ?? (async (owner, claims, project, mountOpts) =>
+    superAgentConversations(await storeFor(owner)).mountPilotProject(
+      claims.chatId,
+      claims.turnId,
+      project,
+      undefined,
+      Boolean(mountOpts?.remount),
+    ));
   const waitMs = options.revisionWaitMs ?? DEFAULT_REVISION_WAIT_MS;
   const turnCreateWaitMs = options.turnCreateWaitMs ?? DEFAULT_TURN_CREATE_WAIT_MS;
+  const mountConflictRetryMs = options.mountConflictRetryMs ?? 1_200;
+
+  async function mountWithConflictRetry(
+    owner: CloudDataOwner,
+    claims: PilotTurnClaims,
+    project: Pick<ChatProjectRecord, 'projectId' | 'shelfProjectId' | 'access'>,
+    mountOpts?: { remount?: boolean },
+  ): Promise<PilotProjectMount> {
+    try {
+      return await mountProject(owner, claims, project, mountOpts);
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      if (code !== 'mount_conflict') throw error;
+      if (mountConflictRetryMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, mountConflictRetryMs));
+      }
+      return await mountProject(owner, claims, project, mountOpts);
+    }
+  }
+
+  /**
+   * Refreshes the running Pilot sandbox mount after a server-side Shelf commit (e.g. applyDesignSystem,
+   * installRuntimeKits, importBuiltInProp, customize save, tune commit) so Pilot's FUSE mount and baseRevision
+   * stay synced with Shelf HEAD instead of hitting stale lockless mount failures on the next tool call
+   * (OPEND-8585, OPEND-8628).
+   *
+   * Strictly passes `{ remount: true }` without `force: true` so uncommitted local sandbox edits are never
+   * overwritten; treats remount refusal/failure as non-fatal because the Shelf commit is already durable.
+   */
+  async function remountAfterShelfCommit(
+    owner: CloudDataOwner,
+    claims: PilotTurnClaims,
+    project: Pick<ChatProjectRecord, 'projectId' | 'shelfProjectId' | 'access'>,
+    meta: { tool: string; prevRevision?: string; nextRevision?: string },
+  ): Promise<void> {
+    // Idempotent no-op writes (e.g. prop/kit already byte-identical in Shelf) do not advance Shelf HEAD.
+    if (meta.nextRevision && meta.prevRevision && meta.nextRevision === meta.prevRevision) {
+      return;
+    }
+    try {
+      await mountWithConflictRetry(owner, claims, project, { remount: true });
+    } catch (error) {
+      const code = (error as { code?: unknown } | null)?.code;
+      const msg = error instanceof Error ? error.message : String(error);
+      // Offline/synthetic unit tests or already-ended turns have no active Pilot session to remount.
+      if (
+        code === 'pilot_turn_ended'
+        || code === 'pilot_unavailable'
+        || code === 'ENOENT'
+        || code === 'not_found'
+        || code === 'CONVERSATION_NOT_FOUND'
+        || msg === 'CONVERSATION_NOT_FOUND'
+      ) {
+        return;
+      }
+      // Best-effort post-commit refresh: never drop a durable Shelf commit receipt or retry with force=true
+      // when Pilot refuses remount (e.g. 409 mount_conflict / open_write_handles on concurrent local edits).
+      console.warn('[cloud-game-tools] Post-commit Pilot remount skipped/failed; keeping committed Shelf result', {
+        chatId: claims.chatId,
+        turnId: claims.turnId,
+        projectId: project.projectId,
+        shelfProjectId: project.shelfProjectId ?? null,
+        tool: meta.tool,
+        prevRevision: meta.prevRevision ?? null,
+        nextRevision: meta.nextRevision ?? null,
+        code: typeof code === 'string' ? code : null,
+        error: msg,
+      });
+    }
+  }
   // Shelf-bound games only: the data directory argument is used for games kept on disk, never here.
   const bundles = shelf ? new GameBundleFiles(tmpdir(), shelf) : undefined;
 
@@ -286,7 +365,7 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
   ): Promise<{ path: string; writable: boolean }> {
     const record = await projects!.forOwner(owner).add(claims.chatId, project);
     try {
-      const mount = await mountProject(owner, claims, record);
+      const mount = await mountWithConflictRetry(owner, claims, record);
       return { path: mount.path, writable: mount.writable };
     } catch (error) {
       if (error instanceof PilotSessionError) {
@@ -731,6 +810,16 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         ...(expectedRevision ? { expectedRevision } : {}),
         source: 'agent',
       });
+      await remountAfterShelfCommit(
+        owner,
+        claims,
+        {
+          projectId: call.projectId,
+          shelfProjectId,
+          access: mounted.access,
+        },
+        { tool: 'apply_design_system', prevRevision: incomingRevision, nextRevision: applied.revision },
+      );
       return {
         studio: 'design',
         projectId: applied.project.id,
@@ -865,8 +954,26 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         const { searchGameProps } = await import('../game-prop-catalog.ts');
         return { ...await searchGameProps(call.args.query), revision };
       }
-      if (tool === 'import_game_prop') return games.importBuiltInProp(gameId, call.args.catalogId, call.args.palette, revision);
-      if (tool === 'install_runtime_kit') return games.installRuntimeKits(gameId, call.args.kitIds ?? call.args.catalogId, revision);
+      if (tool === 'import_game_prop') {
+        const res = await games.importBuiltInProp(gameId, call.args.catalogId, call.args.palette, revision);
+        await remountAfterShelfCommit(
+          owner,
+          claims,
+          { projectId: gameId, shelfProjectId: projectId, access: mounted.access },
+          { tool, prevRevision: revision, nextRevision: res.revision },
+        );
+        return res;
+      }
+      if (tool === 'install_runtime_kit') {
+        const res = await games.installRuntimeKits(gameId, call.args.kitIds ?? call.args.catalogId, revision);
+        await remountAfterShelfCommit(
+          owner,
+          claims,
+          { projectId: gameId, shelfProjectId: projectId, access: mounted.access },
+          { tool, prevRevision: revision, nextRevision: res.revision },
+        );
+        return res;
+      }
       if (tool === 'customize') {
         if (call.args.subAction === 'get') {
           const card = await games.getRemixState(gameId);
@@ -876,12 +983,29 @@ export function createCloudGameTools(options: CloudGameToolsOptions): CloudGameT
         if (call.args.subAction !== 'save' || call.args.shelfRevision !== revision) {
           throw fail('Save requires the current Shelf revision.', 409, 'revision_conflict');
         }
-        return games.updateRemixState(gameId, call.args.customization, revision);
+        const res = await games.updateRemixState(gameId, call.args.customization, revision);
+        await remountAfterShelfCommit(
+          owner,
+          claims,
+          { projectId: gameId, shelfProjectId: projectId, access: mounted.access },
+          { tool, prevRevision: revision, nextRevision: res.shelfRevision },
+        );
+        return res;
       }
       if (tool === 'tune') {
         const tuning = await shelfGameTuning(games, shelf!, projectId, revision);
         if (call.args.action === 'commit' && !call.args.patch) throw fail('Supply the tuning patch to commit', 400, 'invalid_patch');
-        return tuning.toolAction({ ...args, expectedRevision: revision } as Parameters<typeof tuning.toolAction>[0]);
+        const res = await tuning.toolAction({ ...args, expectedRevision: revision } as Parameters<typeof tuning.toolAction>[0]);
+        if (call.args.action === 'commit') {
+          const nextRevision = (res as { state?: { shelfRevision?: string } } | null)?.state?.shelfRevision;
+          await remountAfterShelfCommit(
+            owner,
+            claims,
+            { projectId: gameId, shelfProjectId: projectId, access: mounted.access },
+            { tool, prevRevision: revision, nextRevision },
+          );
+        }
+        return res;
       }
       if (tool === 'get') {
         const files = await listRevision(location, revision);

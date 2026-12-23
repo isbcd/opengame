@@ -43,13 +43,17 @@ export function readAgentTask(runId: string | null | undefined): AgentTask | nul
   return null;
 }
 
-function writeAgentTask(task: AgentTask): void {
+export function writeAgentTask(task: AgentTask): void {
   if (!task.runId) return;
   try {
     safeLocalStorage()?.setItem(KEY + task.runId, JSON.stringify(task));
   } catch {
     // fail-open: Persisting the task locator is optional when storage is full or restricted.
   }
+}
+
+export function isAgentTaskActive(task: AgentTask | null | undefined): boolean {
+  return task?.state === 'running' || task?.state === 'waiting';
 }
 
 function removeAgentTask(runId: string): void {

@@ -11,7 +11,8 @@ import { prepareSearchDocument, rankPreparedSearchResults, rankSearchResults } f
 import type { Modality } from '../../../shared/gateway';
 import { scenarioDefinitions } from '../../../shared/scenarios';
 import { creativeStudios, exploreCommunities, studioScenes } from '../../../shared/studio-catalog';
-import { superAgentIntentMeta, type SuperAgentChatSummary, type SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { superAgentIntentMeta } from '../../../shared/super-agent-shell';
+import type { SuperAgentChatSummary, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { formatTemplatePrompt } from '../../../shared/template-prompts';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -35,8 +36,7 @@ import { useCoveredTemplates } from './useCoveredTemplates';
 import { useMediaCatalog } from './useMediaCatalog';
 import type { DesignSceneTarget } from './workspacePageRouting';
 import {
-  defaultScopeForLocation,
-  designScenarioLabel,
+  defaultScopeForLocation, designScenarioLabel,
   formatRelativeSearchTime,
   POPULAR_SEARCH_TOPICS_EN,
   POPULAR_SEARCH_TOPICS_ZH,
@@ -1409,12 +1409,12 @@ export default function WorkspaceSearchResults({
       {query && (catalog.failed || (assets.result && !assets.result.assets)) && (
         <div className="om-command-retry-bar">
           {catalog.failed && (
-            <Button type="button" variant="ghost" className="om-button" onClick={catalog.retry}>
+            <Button size="sm" type="button" variant="ghost" className="om-button" onClick={catalog.retry}>
               {t('Retry loading models')}
             </Button>
           )}
           {assets.result && !assets.result.assets && (
-            <Button type="button" variant="ghost" className="om-button" onClick={assets.retry}>
+            <Button size="sm" type="button" variant="ghost" className="om-button" onClick={assets.retry}>
               {t('Retry loading assets')}
             </Button>
           )}
@@ -1423,7 +1423,7 @@ export default function WorkspaceSearchResults({
 
       {query && (offset > 0 || assets.result?.nextOffset != null) && (
         <div className="om-asset-pagination">
-          <Button
+          <Button size="sm"
             type="button"
             variant="ghost"
             className="om-button h-auto"
@@ -1433,7 +1433,7 @@ export default function WorkspaceSearchResults({
             {t('Previous')}
           </Button>
           <span className="om-muted">{Math.floor(offset / assetPageSize) + 1}</span>
-          <Button
+          <Button size="sm"
             type="button"
             variant="ghost"
             className="om-button h-auto"
@@ -1459,7 +1459,7 @@ export default function WorkspaceSearchResults({
                     key={skill.id}
                     type="button"
                     variant="secondary"
-                    size="sm"
+                    size="xs"
                     className="om-command-topic-chip"
                     onClick={() => {
                       tracking.reportCommandPaletteSelect({ kind: 'skill', id: skill.id }, index + 1, scope, searchIdRef.current, 'open', 'pointer');
@@ -1480,7 +1480,7 @@ export default function WorkspaceSearchResults({
                   key={topic}
                   type="button"
                   variant="secondary"
-                  size="sm"
+                  size="xs"
                   className="om-command-topic-chip"
                   onClick={() => {
                     tracking.reportCommandPaletteTopic(searchIdRef.current);
@@ -1498,7 +1498,7 @@ export default function WorkspaceSearchResults({
             <Button
               type="button"
               variant="primary"
-              size="sm"
+              size="xs"
               onClick={() => {
                 tracking.reportCommandPaletteAskAgent(searchIdRef.current);
                 choose(() => openNewSuperAgentChat(query));
@@ -1572,7 +1572,7 @@ export default function WorkspaceSearchResults({
                   <IconButton
                     type="button"
                     variant="ghost"
-                    size="sm"
+                    size="xs" className="size-ctl-sm"
                     aria-label={t('Clear query')}
                     onClick={() => {
                       applyInputImmediate('');

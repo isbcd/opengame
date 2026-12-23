@@ -545,7 +545,7 @@ export const EditorPreviewMonitor: React.FC<EditorPreviewMonitorProps> = ({
           <Button
             type="button"
             variant="primary"
-            size="xs"
+            size="sm"
             disabled={totalDuration <= 0}
             aria-label={playing ? (isZh ? '暂停' : 'Pause') : (isZh ? '播放' : 'Play')}
             title={isZh ? '播放 / 暂停 (Space)' : 'Play / Pause (Space)'}

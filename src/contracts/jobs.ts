@@ -291,9 +291,14 @@ export const resumeGenerationPayloadSchema = z.object({
   remoteId: z.string().min(1).max(200),
 });
 
+export const MAX_MEDIA_SAVE_PENDING_RETRIES = 10;
+
 export const retrySaveGenerationPayloadSchema = z.object({
   jobId: uuidSchema,
   workspaceId: uuidSchema,
+  saveRetryCount: z.number().int().min(0).max(MAX_MEDIA_SAVE_PENDING_RETRIES).optional(),
+  saveRetryCycle: z.number().int().min(1).optional(),
+  saveRetryToken: uuidSchema.optional(),
 });
 
 /**
@@ -344,6 +349,7 @@ export const exportRenderPayloadSchema = z.object({
   workId: uuidSchema.optional(),
   exportRoute: z.enum(['mcp', 'studio']).optional(),
   skipArchive: z.boolean().optional(),
+  isSynthetic: z.boolean().optional(),
   telemetryOptOut: z.boolean().optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   expected: z

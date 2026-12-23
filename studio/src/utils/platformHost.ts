@@ -1,5 +1,5 @@
 import * as legacyDesktop from './legacyDesktopHost';
-import { SUPER_AGENT_API } from '../../../shared/super-agent';
+import { SUPER_AGENT_API } from '../../../shared/super-agent-shell';
 export { getDesktopBridge, inferNavigatorDesktopPlatform, resolveInitialDesktopChrome } from './legacyDesktopHost';
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { setObservabilityContext } from '@openmotion/observability/browser';
@@ -25,11 +25,8 @@ import type {
   DesktopMenuAction,
   DesktopUpdateState,
 } from '../../../shared/platform-host';
-import {
-  getLocalConnectBridge,
-  getLocalConnectBridgeRevision,
-  subscribeLocalConnectBridge,
-} from './localConnectBridge';
+import { getLocalConnectBridge, getLocalConnectBridgeRevision, subscribeLocalConnectBridge } from './localConnectBridge';
+import { studioPathname, publicUrl } from './publicBase';
 
 declare global {
   interface Window {
@@ -854,7 +851,7 @@ export async function startDesktopBrowserLogin(
   const fallbackReturnTo =
     options?.returnTo ??
     (typeof window !== 'undefined'
-      ? `${window.location.pathname}${window.location.search}${window.location.hash}` || '/'
+      ? `${studioPathname()}${window.location.search}${window.location.hash}` || '/'
       : '/');
   const targetUrl =
     options?.loginUrl ?? `/auth/login?returnTo=${encodeURIComponent(fallbackReturnTo)}`;
@@ -912,7 +909,7 @@ export async function startDesktopBrowserLogin(
 
   if (typeof window !== 'undefined' && typeof window.location?.assign === 'function') {
     try {
-      window.location.assign(targetUrl);
+      window.location.assign(publicUrl(targetUrl));
       return { ok: true, mode: 'web-redirect', url: targetUrl };
     } catch (error) {
       return {

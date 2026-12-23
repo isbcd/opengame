@@ -56,6 +56,8 @@ import {
 import type { WorkspaceCollabContext } from '../../../packages/opendesign-studio/src/shims/contracts';
 import { OpenDesignToolbarProvider } from './openDesignToolbar';
 import { cloudExportMenuItems } from '../../../packages/opendesign-studio/src/components/FileViewer';
+import { buildSelectedFilesZipBlob } from '../../../packages/opendesign-studio/src/components/cloud/CloudDesignFilesView';
+import JSZip from 'jszip';
 
 const activeRoots: Array<{ root: Root; container: HTMLElement }> = [];
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -317,7 +319,32 @@ it('distinguishes an empty history from a load failure and retries when reopened
   expect(listVersions).toHaveBeenCalledTimes(2);
 });
 
-it('hides My Designs in the embedded catalog and keeps categories available while searching systems', async () => {
+it('opens recent editable projects in update order above the template catalog', async () => {
+  const onOpenProject = vi.fn();
+  const projects = Array.from({ length: 8 }, (_, i) => ({
+    projectId: String(i), title: 'Project ' + i, updatedAt: '2026-01-0' + (i + 1),
+    projectMode: i === 7 ? 'archived' : 'editable',
+  } as DesignProjectSummary));
+  const landing = (items: DesignProjectSummary[]) => (
+    <OpenDesignLocaleProvider locale="zh-CN">
+      <CloudDesignLanding catalogOnly hosted={false} pilotEnabled workspaceReadOnly={false}
+        client={{} as DesignCloudClient} templates={[]} systems={[]} projects={items}
+        create={vi.fn()} onOpenProject={onOpenProject} renderProject={() => null} />
+    </OpenDesignLocaleProvider>
+  );
+  const { container, root } = mount(landing(projects));
+  const all = () => container.querySelector('a[href="/assets?tab=design"]');
+  expect(all()?.textContent).toBe('全部');
+  expect(container.querySelector('h2')?.textContent).toBe('最近项目');
+  const cards = container.querySelectorAll<HTMLButtonElement>('section[aria-label="最近项目"] button');
+  expect(Array.from(cards, card => card.textContent)).toEqual([6, 5, 4, 3, 2, 1].map(i => 'Project ' + i));
+  await act(async () => cards[0]!.click());
+  expect(onOpenProject).toHaveBeenCalledWith(projects[6]);
+  await act(async () => root.render(landing(projects.slice(1))));
+  expect(all()).toBeNull();
+});
+
+it('hides My Designs and Trash in the embedded catalog and keeps categories available while searching systems', async () => {
   const { container } = mount(
     <OpenDesignLocaleProvider locale="zh-CN">
       <CloudDesignLanding
@@ -325,15 +352,18 @@ it('hides My Designs in the embedded catalog and keeps categories available whil
         client={{ buildTemplatePreviewUrl: () => 'about:blank' } as DesignCloudClient}
         templates={[{ templateId: 'mobile-app', title: 'Mobile demo', entryPath: 'index.html' }]}
         systems={[{ id: 'sample', name: 'Sample system', category: 'Brand', description: '', swatches: [], previewPages: [], readOnly: true }]}
-        projects={[]} create={vi.fn()} renderProject={() => null}
+        projects={[]} create={vi.fn()} onOpenProject={vi.fn()} renderProject={() => null}
+        renderTrashedProject={() => null}
       />
     </OpenDesignLocaleProvider>,
   );
   expect(container.querySelector('h2')?.textContent).toBe('探索模板');
   const filters = Array.from(container.querySelectorAll<HTMLButtonElement>('button[aria-pressed]'));
-  const systems = filters.at(-1)!;
-  expect(systems.textContent?.trim()).toBe('设计体系 1');
+  const [templates, systems] = filters;
+  expect(templates.textContent).toBe('探索模板');
+  expect(systems.textContent).toBe('设计体系');
   expect(filters.some(button => button.textContent?.includes('我的设计'))).toBe(false);
+  expect(filters.some(button => button.textContent?.includes('回收站'))).toBe(false);
   const category = () => Array.from(container.querySelectorAll('button[aria-pressed]'))
     .find(item => item.textContent?.startsWith('移动应用')) as HTMLButtonElement;
   const search = () => container.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -341,7 +371,7 @@ it('hides My Designs in the embedded catalog and keeps categories available whil
   expect(container.textContent).toContain('Mobile demo');
   await act(async () => systems.click());
   expect(systems.getAttribute('aria-pressed')).toBe('true');
-  expect(category().getAttribute('aria-pressed')).toBe('false');
+  expect(category()).toBeUndefined();
   expect(container.textContent).not.toContain('Mobile demo');
   expect(container.textContent).toContain('Sample system');
   expect(search().placeholder).toContain('品牌');
@@ -350,7 +380,7 @@ it('hides My Designs in the embedded catalog and keeps categories available whil
     search().dispatchEvent(new Event('input', { bubbles: true }));
   });
   expect(container.textContent).not.toContain('Sample system');
-  await act(async () => category().click());
+  await act(async () => templates.click());
   expect(systems.getAttribute('aria-pressed')).toBe('false');
   expect(search().value).toBe('');
   expect(category().getAttribute('aria-pressed')).toBe('true');
@@ -2019,6 +2049,85 @@ describe('OPEND-8427 / OPEND-8423 Comment sidebar tabs and inline editing', () =
 
     expect(container.querySelector('[data-testid="cloud-comment-thumb-cmt_open_1"]')).toBeNull();
   });
+
+  it('hides Edit for non-author project owners (canManage=true, canEdit=false) while keeping Resolve, Delete, and Send to AI (ODC-80)', async () => {
+    const teammateComment: DesignCommentRecord = {
+      commentId: 'cmt_teammate_1',
+      projectId: 'proj_cmt_2',
+      authorMemberId: 'mem_bob',
+      authorAppUserId: 'user_bob',
+      authorDisplayName: 'Bob',
+      filePath: 'index.html',
+      anchor: { selector: 'h1', label: 'Hero Title', position: { x: 10, y: 10, width: 100, height: 30 } },
+      body: 'Teammate feedback',
+      status: 'open',
+      shelfRevision: '1',
+      hasPreview: false,
+      createdAt: '2026-12-22T06:00:00.000Z',
+      updatedAt: '2026-12-22T06:00:00.000Z',
+      canManage: true,
+      canEdit: false,
+    };
+    const updateComment = vi.fn(async (_pid: string, _cid: string, patch: { body?: string; status?: 'open' | 'pending_review' | 'resolved' }) => ({
+      ...teammateComment,
+      status: patch.status ?? teammateComment.status,
+      body: patch.body ?? teammateComment.body,
+    }));
+    const deleteComment = vi.fn(async () => ({ commentId: 'cmt_teammate_1' }));
+    const mockClient = {
+      workspaceId: 'ws_1',
+      listComments: vi.fn(async () => [teammateComment]),
+      createComment: vi.fn(),
+      updateComment,
+      deleteComment,
+      batchUpdateCommentsStatus: vi.fn(),
+      buildCommentPreviewUrl: () => '/api/design/projects/proj_cmt_2/comments/cmt_teammate_1/preview',
+    } as unknown as DesignCloudClient;
+
+    let controllerRef: ReturnType<typeof useCloudComments> | undefined;
+    function OwnerHarness() {
+      const comments = useCloudComments({
+        client: mockClient,
+        projectId: 'proj_cmt_2',
+        canComment: true,
+        authorityKey: 'owner-k1',
+      });
+      controllerRef = comments;
+      return (
+        <OpenDesignLocaleProvider locale="en">
+          <CloudCommentStream
+            comments={comments}
+            workspaceId="ws_1"
+            projectId="proj_cmt_2"
+            headRevision="1"
+            canWrite
+          />
+        </OpenDesignLocaleProvider>
+      );
+    }
+
+    const { container } = mount(<OwnerHarness />);
+    await flushUi();
+
+    // Edit must NOT be rendered for a teammate's comment even though owner has canManage=true.
+    expect(container.querySelector('button[aria-label="Edit"]')).toBeNull();
+    // Resolve, Delete, and Send to AI remain available for project owner.
+    expect(container.querySelector('button[aria-label="Resolve"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Delete"]')).not.toBeNull();
+    expect(container.querySelector('button[aria-label="Send to AI"]')).not.toBeNull();
+
+    // Programmatic body save attempt is also blocked on the controller.
+    const blocked = await act(async () => controllerRef!.mutate('cmt_teammate_1', 'save', 'Tampered'));
+    expect(blocked).toBeNull();
+    expect(updateComment).not.toHaveBeenCalled();
+
+    // Status transition (Resolve) still succeeds.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="Resolve"]')!.click();
+    });
+    await flushUi();
+    expect(updateComment).toHaveBeenCalledWith('proj_cmt_2', 'cmt_teammate_1', { status: 'resolved' });
+  });
 });
 
 describe('OPEND-8490 & OPEND-8489 Design catalog SWR cache, Remix seed reuse, and adaptive personal polling', () => {
@@ -2141,5 +2250,360 @@ describe('OPEND-8490 & OPEND-8489 Design catalog SWR cache, Remix seed reuse, an
         scenario: 'marketing',
       }),
     ).toBe('prototype');
+  });
+});
+
+describe('ODC-179 project Design Files card grid and multi-select batch operations', () => {
+  it('displays categorized file cards with thumbnails, zips only selected files, and batch deletes after confirmation', async () => {
+    const projectId = 'proj_odc179_files';
+    let manifest = [
+      { path: 'index.html', sizeBytes: 120, blobSha256: '1'.repeat(64), contentType: 'text/html' },
+      { path: 'notes.md', sizeBytes: 64, blobSha256: '2'.repeat(64), contentType: 'text/markdown' },
+      { path: 'hero.png', sizeBytes: 2048, blobSha256: '3'.repeat(64), contentType: 'image/png' },
+      { path: 'styles.css', sizeBytes: 96, blobSha256: '4'.repeat(64), contentType: 'text/css' },
+    ];
+    const contents: Record<string, string> = {
+      'index.html': '<!doctype html><html><body><h1>Home</h1></body></html>',
+      'notes.md': '# Release Notes\n- Item A',
+      'hero.png': 'PNG_BYTES_MOCK',
+      'styles.css': 'body { margin: 0; }',
+    };
+    const snapshotPayloads: Array<{ deletes?: string[] }> = [];
+    let rev = 2;
+
+    const capabilities = {
+      canWrite: true, canComment: true, canFork: true, canRestoreVersion: true,
+      canExport: true, canPublish: true, canStopShare: true, canManageProject: true,
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
+      const method = (init?.method ?? 'GET').toUpperCase();
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId, workspaceId: 'ws_1', ownerMemberId: 'mem_1', visibility: 'team',
+          projectMode: 'editable', isOwner: true, title: 'Design Files Project', description: '',
+          templateId: null, entryPath: 'index.html', headRevision: String(rev), currentVersionId: `ver_${rev}`,
+          createdAt: '2026-12-22T00:00:00Z', updatedAt: '2026-12-22T12:00:00Z',
+          capabilities, filesManifest: manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: String(rev), currentVersionId: `ver_${rev}`,
+          updatedAt: '2026-12-22T12:00:00Z', capabilities, activeViewers: [], versionCount: 1, openCommentCount: 0,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'GET' && url.pathname === `/api/design/projects/${projectId}/file`) {
+        const filePath = url.searchParams.get('filePath') ?? '';
+        const body = contents[filePath] ?? '';
+        const ct = manifest.find(f => f.path === filePath)?.contentType ?? 'application/octet-stream';
+        return new Response(body, { status: 200, headers: { 'Content-Type': ct } });
+      }
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/snapshot`) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { deletes?: string[] };
+        snapshotPayloads.push(body);
+        const delSet = new Set(body.deletes ?? []);
+        manifest = manifest.filter(item => !delSet.has(item.path));
+        rev += 1;
+        return new Response(JSON.stringify({
+          applied: true,
+          idempotentReplay: false,
+          versionId: `ver_${rev}`,
+          revision: String(rev),
+          version: {
+            version_id: `ver_${rev}`,
+            shelf_revision: String(rev),
+            source: 'manual',
+            label: 'Delete files',
+            created_at: '2026-12-22T12:05:00Z',
+            files_manifest: manifest,
+          },
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (method === 'POST' && url.pathname === `/api/design/projects/${projectId}/preview-token`) {
+        return new Response(JSON.stringify({ code: 'PREVIEW_UNAVAILABLE' }), { status: 503 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    try {
+      const context: WorkspaceCollabContext = {
+        workspaceId: 'ws_1', workspaceName: 'Team', workspaceType: 'team',
+        workspaceMemberId: 'mem_1', role: 'owner', memberStatus: 'active',
+        lifecycleState: 'active', effectiveWriteAccess: 'writable',
+        permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+      };
+
+      const { container } = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignToolbarProvider>
+            <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+              <CloudWorkspace
+                context={context}
+                workspaceMemberId="mem_1"
+                pilotEnabled={false}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignToolbarProvider>
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      await flushUi();
+      await flushUi();
+
+      // Switch to Design Files overview tab.
+      const filesTab = container.querySelector<HTMLButtonElement>('[data-testid="cloud-mode-files"]')!;
+      expect(filesTab).not.toBeNull();
+      await act(async () => { filesTab.click(); });
+      await flushUi();
+      await flushUi();
+
+      // Verify categorized counts & rendered cards + thumbnails.
+      expect(container.querySelector('[data-testid="design-files-filter-all"]')?.textContent).toContain('4');
+      expect(container.querySelector('[data-testid="design-files-filter-page"]')?.textContent).toContain('1');
+      expect(container.querySelector('[data-testid="design-files-filter-doc"]')?.textContent).toContain('1');
+      expect(container.querySelector('[data-testid="design-files-filter-image"]')?.textContent).toContain('1');
+      expect(container.querySelector('[data-testid="design-files-filter-code"]')?.textContent).toContain('1');
+      expect(container.querySelectorAll('[data-testid="cloud-design-file-card"]')).toHaveLength(4);
+      const htmlCard = container.querySelector('[data-file-path="index.html"]')!;
+      expect(htmlCard.querySelector('iframe')).not.toBeNull();
+      const imgCard = container.querySelector('[data-file-path="hero.png"]')!;
+      expect(imgCard.querySelector('img')).not.toBeNull();
+
+      // Multi-select notes.md & styles.css -> verify batch bar wording and actions.
+      const notesCheck = container.querySelector<HTMLInputElement>('[data-testid="design-file-checkbox-notes.md"]')!;
+      const cssCheck = container.querySelector<HTMLInputElement>('[data-testid="design-file-checkbox-styles.css"]')!;
+      await act(async () => { notesCheck.click(); });
+      await act(async () => { cssCheck.click(); });
+      await flushUi();
+
+      const batchBar = container.querySelector('[data-testid="cloud-design-files-batch-bar"]')!;
+      expect(batchBar).not.toBeNull();
+      expect(batchBar.textContent).toContain('下载选中的 2 个文件为 ZIP');
+
+      // Verify ZIP builder includes ONLY the selected files.
+      const client = createDesignCloudClient('ws_1', undefined, 'mem_1');
+      const zipBlob = await buildSelectedFilesZipBlob(client, projectId, ['notes.md', 'styles.css']);
+      const loadedZip = await JSZip.loadAsync(await zipBlob.arrayBuffer());
+      expect(Object.keys(loadedZip.files).sort()).toEqual(['notes.md', 'styles.css']);
+      expect(await loadedZip.file('notes.md')!.async('string')).toContain('# Release Notes');
+
+      // Cancel selection clears selection & hides batch bar.
+      await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="cloud-design-files-batch-cancel"]')!.click(); });
+      await flushUi();
+      expect(container.querySelector('[data-testid="cloud-design-files-batch-bar"]')).toBeNull();
+
+      // Selecting ONLY protected entry file disables delete button.
+      await act(async () => { container.querySelector<HTMLInputElement>('[data-testid="design-file-checkbox-index.html"]')!.click(); });
+      await flushUi();
+      expect(container.querySelector<HTMLButtonElement>('[data-testid="cloud-design-files-batch-delete"]')!.disabled).toBe(true);
+      await act(async () => { container.querySelector<HTMLInputElement>('[data-testid="design-file-checkbox-index.html"]')!.click(); });
+
+      // Select notes.md -> Delete -> Cancel keeps file, Confirm deletes via saveSnapshot({ deletes }).
+      await act(async () => { container.querySelector<HTMLInputElement>('[data-testid="design-file-checkbox-notes.md"]')!.click(); });
+      await flushUi();
+      await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="cloud-design-files-batch-delete"]')!.click(); });
+      await flushUi();
+      expect(container.querySelector('[data-testid="cloud-design-files-delete-dialog"]')).not.toBeNull();
+
+      await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="cloud-design-files-delete-cancel"]')!.click(); });
+      await flushUi();
+      expect(snapshotPayloads).toHaveLength(0);
+      expect(container.querySelectorAll('[data-testid="cloud-design-file-card"]')).toHaveLength(4);
+
+      await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="cloud-design-files-batch-delete"]')!.click(); });
+      await flushUi();
+      await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="cloud-design-files-delete-confirm"]')!.click(); });
+      await flushUi();
+      await flushUi();
+
+      expect(snapshotPayloads).toHaveLength(1);
+      expect(snapshotPayloads[0]!.deletes).toEqual(['notes.md']);
+      expect(container.querySelectorAll('[data-testid="cloud-design-file-card"]')).toHaveLength(3);
+      expect(container.querySelector('[data-file-path="notes.md"]')).toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('hides batch delete and keeps batch download available in read-only or frozen workspaces', async () => {
+    const projectId = 'proj_odc179_readonly';
+    const manifest = [
+      { path: 'index.html', sizeBytes: 120, blobSha256: '1'.repeat(64), contentType: 'text/html' },
+      { path: 'notes.md', sizeBytes: 64, blobSha256: '2'.repeat(64), contentType: 'text/markdown' },
+    ];
+    const capabilities = {
+      canWrite: false, canComment: true, canFork: true, canRestoreVersion: false,
+      canExport: true, canPublish: false, canStopShare: false, canManageProject: false,
+    };
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'http://localhost');
+      if (url.pathname === `/api/design/projects/${projectId}`) {
+        return new Response(JSON.stringify({
+          projectId, workspaceId: 'ws_frozen', ownerMemberId: 'mem_1', visibility: 'team',
+          projectMode: 'editable', isOwner: false, title: 'Frozen Project', description: '',
+          templateId: null, entryPath: 'index.html', headRevision: '1', currentVersionId: 'ver_1',
+          createdAt: '2026-12-22T00:00:00Z', updatedAt: '2026-12-22T12:00:00Z',
+          capabilities, filesManifest: manifest,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname === `/api/design/projects/${projectId}/state`) {
+        return new Response(JSON.stringify({
+          projectId, headRevision: '1', currentVersionId: 'ver_1',
+          updatedAt: '2026-12-22T12:00:00Z', capabilities, activeViewers: [], versionCount: 1, openCommentCount: 0,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname === `/api/design/projects/${projectId}/comments`) {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname === `/api/design/projects/${projectId}/file`) {
+        return new Response('<h1>Frozen</h1>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    try {
+      const context: WorkspaceCollabContext = {
+        workspaceId: 'ws_frozen', workspaceName: 'Frozen Team', workspaceType: 'team',
+        workspaceMemberId: 'mem_viewer', role: 'viewer', memberStatus: 'active',
+        lifecycleState: 'frozen', effectiveWriteAccess: 'read_only',
+        permissions: { canShareProjects: false, canWriteSyncedFiles: false },
+      };
+
+      const { container } = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignToolbarProvider>
+            <OpenDesignRouterProvider route={{ kind: 'project', projectId, fileName: 'index.html' }} onNavigate={() => {}}>
+              <CloudWorkspace
+                context={context}
+                workspaceMemberId="mem_viewer"
+                pilotEnabled={false}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignToolbarProvider>
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      await flushUi();
+      await flushUi();
+
+      await act(async () => { container.querySelector<HTMLButtonElement>('[data-testid="cloud-mode-files"]')!.click(); });
+      await flushUi();
+      await act(async () => { container.querySelector<HTMLInputElement>('[data-testid="design-file-checkbox-notes.md"]')!.click(); });
+      await flushUi();
+
+      expect(container.querySelector('[data-testid="cloud-design-files-batch-delete"]')).toBeNull();
+      expect(container.querySelector('[data-testid="cloud-design-files-readonly-delete-hint"]')).not.toBeNull();
+      expect(container.querySelector<HTMLButtonElement>('[data-testid="cloud-design-files-batch-download"]')!.disabled).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it('hides the desktop-only import migration button and collapses catalogToolsHost when hideWorkspaceControls is set (OPEND-8619)', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, 'https://studio.test');
+      if (url.pathname === '/api/design/templates' || url.pathname === '/api/design/workspaces/ws_web_1/projects') {
+        return new Response(JSON.stringify([]), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.pathname === '/api/design/trash') {
+        return new Response(JSON.stringify({ projects: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } });
+    });
+
+    const toolsHost = document.createElement('div');
+    document.body.appendChild(toolsHost);
+
+    try {
+      const context: WorkspaceCollabContext = {
+        workspaceId: 'ws_web_1', workspaceName: 'Personal workspace', workspaceType: 'personal',
+        workspaceMemberId: 'mem_owner', role: 'owner', memberStatus: 'active',
+        lifecycleState: 'active', effectiveWriteAccess: 'writable',
+        permissions: { canShareProjects: true, canWriteSyncedFiles: true },
+      };
+
+      // Hosted Cloud Web `/design` (`catalogOnly` + `hideWorkspaceControls`): no desktop migration button, portal host stays empty.
+      const hostedCatalog = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignToolbarProvider>
+            <OpenDesignRouterProvider route={{ kind: 'home' }} onNavigate={() => {}}>
+              <CloudWorkspace
+                context={context}
+                authenticated
+                hideWorkspaceControls
+                catalogOnly
+                catalogToolsHost={toolsHost}
+                workspaceMemberId="mem_owner"
+                pilotEnabled={false}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignToolbarProvider>
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      expect(hostedCatalog.container.querySelector('[data-testid="open-desktop-migration-button"]')).toBeNull();
+      expect(toolsHost.querySelector('[data-testid="open-desktop-migration-button"]')).toBeNull();
+      expect(toolsHost.innerHTML).toBe('');
+
+      // Hosted Cloud Web `/design/projects` (`!catalogOnly` + `hideWorkspaceControls`): no desktop migration button.
+      const hostedFull = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignToolbarProvider>
+            <OpenDesignRouterProvider route={{ kind: 'home' }} onNavigate={() => {}}>
+              <CloudWorkspace
+                context={context}
+                authenticated
+                hideWorkspaceControls
+                workspaceMemberId="mem_owner"
+                pilotEnabled={false}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignToolbarProvider>
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      expect(hostedFull.container.querySelector('[data-testid="open-desktop-migration-button"]')).toBeNull();
+
+      // Standalone mode (`hideWorkspaceControls=false`): desktop migration button remains available.
+      const standalone = mount(
+        <OpenDesignLocaleProvider locale="zh-CN">
+          <OpenDesignToolbarProvider>
+            <OpenDesignRouterProvider route={{ kind: 'home' }} onNavigate={() => {}}>
+              <CloudWorkspace
+                context={context}
+                authenticated
+                workspaceMemberId="mem_owner"
+                pilotEnabled={false}
+                select={async () => {}}
+                logout={async () => {}}
+                refreshSession={async () => {}}
+              />
+            </OpenDesignRouterProvider>
+          </OpenDesignToolbarProvider>
+        </OpenDesignLocaleProvider>,
+      );
+      await flushUi();
+      expect(standalone.container.querySelector('[data-testid="open-desktop-migration-button"]')).not.toBeNull();
+    } finally {
+      toolsHost.remove();
+      fetchSpy.mockRestore();
+    }
   });
 });

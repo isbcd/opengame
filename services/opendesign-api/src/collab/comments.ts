@@ -26,10 +26,18 @@ function required<T>(row?: T): T {
   return row;
 }
 
+function isCommentAuthor(ctx: DesignAuthContext, row: DesignCommentRecord) {
+  return row.author_app_user_id === ctx.appUserId && row.author_member_id === ctx.workspaceMemberId;
+}
+
+function canEditCommentBody(ctx: DesignAuthContext, project: ProjectAccess, row: DesignCommentRecord) {
+  const caps = computeProjectCapabilities(ctx, project);
+  return caps.canComment && isCommentAuthor(ctx, row);
+}
+
 function canManageComment(ctx: DesignAuthContext, project: ProjectAccess, row: DesignCommentRecord) {
   const caps = computeProjectCapabilities(ctx, project);
-  const author = row.author_app_user_id === ctx.appUserId && row.author_member_id === ctx.workspaceMemberId;
-  return caps.canComment && (author || caps.canManageProject);
+  return caps.canComment && (isCommentAuthor(ctx, row) || caps.canManageProject);
 }
 
 function comment(
@@ -56,6 +64,7 @@ function comment(
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     canManage: canManageComment(ctx, project, row),
+    canEdit: canEditCommentBody(ctx, project, row),
   };
 }
 
@@ -155,16 +164,19 @@ async function manage(deps: CollabDeps, input: CommentRef, tx: Queryable) {
     expectedMemberId: actor.workspaceMemberId, commentId: input.commentId, commentAuthorMemberId: row.author_member_id,
   });
   if (context.appUserId !== actor.appUserId) throw new CloudError('FORBIDDEN', 'Comment actor changed');
-  return { context, project, headRevision: projectRow.head_revision };
+  return { context, project, row, headRevision: projectRow.head_revision };
 }
 
 export async function updateComment(deps: CollabDeps, input: CommentRef & {
   body?: string; status?: DesignCommentStatus;
 }) {
   return deps.db.withTransaction(async tx => {
-    const { context, project, headRevision } = await manage(deps, input, tx);
+    const { context, project, row, headRevision } = await manage(deps, input, tx);
     if (input.body === undefined && input.status === undefined) {
       throw new CloudError('INVALID_ARGUMENT', 'Comment changes required');
+    }
+    if (input.body !== undefined && !isCommentAuthor(context, row)) {
+      throw new CloudError('FORBIDDEN', 'Only the comment author can edit the comment body');
     }
     if (input.status !== undefined && !isDesignCommentStatus(input.status)) {
       throw new CloudError('INVALID_ARGUMENT', 'Invalid comment status');
