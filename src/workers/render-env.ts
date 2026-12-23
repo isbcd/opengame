@@ -288,8 +288,8 @@ export async function injectStudioRenderParityIntoHydratedDir(
   compositionPath: string,
   files: readonly { path: string }[],
 ): Promise<{ injectedManualEdits: boolean; injectedStudioMotion: boolean }> {
-  const normalizedComposition = compositionPath.replace(/^\/+/, '') || 'index.html';
-  const entryFullPath = path.resolve(projectDir, normalizedComposition);
+  const entry = compositionPath.replace(/^\/+/, '') || 'index.html';
+  const entryFullPath = path.resolve(projectDir, entry);
   const resolvedRoot = path.resolve(projectDir);
   if (entryFullPath !== resolvedRoot && !entryFullPath.startsWith(`${resolvedRoot}${path.sep}`)) {
     throw new Error(`INVALID_PATH: Composition path escapes hydrated render directory: ${compositionPath}`);
@@ -297,6 +297,10 @@ export async function injectStudioRenderParityIntoHydratedDir(
 
   // Read only validated HTML snapshot members. Never open arbitrary paths from markup.
   const htmlFiles = new Set(files.filter(file => /\.html?$/i.test(file.path)).map(file => projectPath(file.path, true)));
+  const normalizedComposition = path.relative(resolvedRoot, entryFullPath).split(path.sep).join('/');
+  if (!htmlFiles.has(normalizedComposition)) {
+    throw new Error(`INVALID_PATH: Composition is not an HTML snapshot member: ${compositionPath}`);
+  }
   const walk = compositionDepthWalk({ exists: file => htmlFiles.has(file) }, [normalizedComposition, 'index.html']);
   let step = walk.next();
   while (!step.done) {
