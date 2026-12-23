@@ -230,7 +230,7 @@ export type PilotResumeOutcome = PilotTurnOutcome | { state: 'unreachable' };
 export type PilotInputSettlement =
   /** `finalCursor` is the input's last event. */
   | { kind: 'completed'; finalCursor: string }
-  | { kind: 'failed'; reason: string }
+  | { kind: 'failed'; reason: string; errorCode?: string }
   | { kind: 'cancelled' }
   | { kind: 'running' }
   /** Pilot does not hold the input or its session. */
@@ -279,7 +279,11 @@ function isUncertain(error: unknown): boolean {
   return errorCode(error) === 'result_uncertain' || (error as { uncertain?: unknown } | null)?.uncertain === true;
 }
 
-function failedTurn(error: string, code?: string | null): PilotTurnFailure {
+function failedTurn(error: string, code?: string | null, inputErrorCode?: string): PilotTurnFailure {
+  // Keep Pilot's reason and recovery message intact even when the commit failure is nested.
+  if (code === 'shelf_commit_failed' || inputErrorCode === 'shelf_commit_failed') {
+    return withPilotFailureReason({ state: 'failed', error, terminalCode: 'SHELF_COMMIT_FAILED' }, code);
+  }
   switch (code) {
     case 'timeout':
       return withPilotFailureReason({ state: 'failed', error, terminalCode: 'TIMEOUT' }, code);
@@ -442,7 +446,10 @@ export async function settlePilotInput(
   switch (status.state) {
     case 'completed': return { kind: 'completed', finalCursor: status.finalCursor };
     case 'cancelled': return { kind: 'cancelled' };
-    case 'failed': return { kind: 'failed', reason: status.reason };
+    case 'failed': return {
+      kind: 'failed', reason: status.reason,
+      ...(status.error?.code ? { errorCode: status.error.code } : {}),
+    };
     case 'queued':
     case 'processing':
       return { kind: 'running' };
@@ -812,7 +819,7 @@ async function followToEnd(input: {
   log('Pilot did not complete the input', { chatId: chat.id, requestId: record.requestId, state: final.state, reason: final.reason });
   return final.state === 'cancelled'
     ? failedTurn(PILOT_MESSAGES.turnCancelled)
-    : failedTurn(pilotFailureMessage(final.reason, final.error?.retryable), final.reason);
+    : failedTurn(pilotFailureMessage(final.reason, final.error?.retryable), final.reason, final.error?.code);
 }
 
 function validMediaPolicy(policy: PilotMediaPolicy | undefined): PilotMediaPolicy {
@@ -1069,7 +1076,7 @@ export async function runPilotTurn(
       if (settled.kind === 'unreachable') return withPilotFailureReason({ state: 'failed', error: PILOT_MESSAGES.unavailable }, 'pilot_unavailable');
       if (settled.kind === 'running') return { state: 'failed', error: PILOT_MESSAGES.previousTurnRunning };
       deps.onEarlierInputSettled?.(settled.kind === 'failed'
-        ? failedTurn(pilotFailureMessage(settled.reason), settled.reason)
+        ? failedTurn(pilotFailureMessage(settled.reason), settled.reason, settled.errorCode)
         : { state: settled.kind === 'completed' ? 'idle' : 'cancelled' });
       // An input Pilot does not hold has no events to step over.
       await clearActiveInput(earlier.requestId, settled.kind === 'absent'

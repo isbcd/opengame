@@ -583,6 +583,7 @@ export const V2_TURN_FAILURE_CODES = [
   'context_overflow',
   'tool_execution_failed',
   'delivery_failed',
+  'shelf_commit_failed',
   'policy_blocked', 'input_policy_rejected', 'output_policy_rejected',
   'timeout',
   'internal_error',
