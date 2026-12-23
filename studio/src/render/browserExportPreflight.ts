@@ -1,3 +1,4 @@
+import { readPublicBase } from "../../../shared/public-base";
 import type { TimelineElement } from "../player/store/timelineElement";
 import { authoredSrcPath, resolveMediaPreviewUrl } from "../player/components/thumbnailUtils";
 import { projectCompositionPath } from "../utils/projectCompositionPath";
@@ -140,6 +141,8 @@ export function previewMatchesComposition(iframe: HTMLIFrameElement, projectId: 
   const source = readIframeCandidateUrl(iframe);
   if (!source || !URL.canParse(source, location.href)) return false;
   const url = new URL(source, location.href);
+  const base = readPublicBase();
+  if (base && url.pathname.startsWith(base.apiPrefix + "/")) url.pathname = url.pathname.slice(base.apiPrefix.length);
   const root = buildProjectApiPath(projectId, "/preview");
   if (url.pathname === root || url.pathname === root + "/") return composition === "index.html";
   return projectCompositionPath(url.href, projectId, url.origin) === composition;

@@ -8,6 +8,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { mountRenderQueue, renderPosts, startRenderAndReadBody, stubRenderFetch, type MountedQueue } from "./renderQueueTestHarness";
 import { buildProjectApiPath } from "../../utils/projectRouting";
+import { renderPublicBaseMeta, resetPublicBaseCache } from "../../../../shared/public-base";
+import { previewMatchesComposition } from "../../render/browserExportPreflight";
 import { setBrowserExportEnabled } from "./renderSettings";
 import { usePreviewIframeStore } from "../../player/store/previewIframeStore";
 import { usePlayerStore } from "../../player/store/playerStore";
@@ -221,5 +223,26 @@ it.each(["selection", "preview", "both", "neither"])("checks the clicked browser
   } else {
     expect(runIsolatedBrowserExportMock).not.toHaveBeenCalled();
     expect(notify).toHaveBeenCalledWith(expect.stringContaining("preview changed"), "error", "feedback");
+  }
+});
+
+it("recognizes the same composition behind the merged site's API prefix", () => {
+  const base = {
+    origin: location.origin, pagePrefix: "/studio", apiPrefix: "/studio/_api/site",
+    authPrefix: "/studio/_api/game", assetPrefix: "/studio-assets/game/local",
+  };
+  document.head.insertAdjacentHTML("beforeend", renderPublicBaseMeta(base));
+  resetPublicBaseCache();
+  try {
+    const iframe = document.createElement("iframe");
+    iframe.src = base.apiPrefix + buildProjectApiPath("demo", "/preview/comp/scene%201.html?revision=1");
+    expect(previewMatchesComposition(iframe, "demo", "scene 1.html")).toBe(true);
+    expect(previewMatchesComposition(iframe, "demo", "other.html")).toBe(false);
+    expect(previewMatchesComposition(iframe, "other", "scene 1.html")).toBe(false);
+    iframe.src = base.apiPrefix + buildProjectApiPath("demo", "/preview");
+    expect(previewMatchesComposition(iframe, "demo", "index.html")).toBe(true);
+  } finally {
+    document.querySelector('meta[name="od-public-base"]')?.remove();
+    resetPublicBaseCache();
   }
 });
