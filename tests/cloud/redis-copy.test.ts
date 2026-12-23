@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { it } from 'node:test';
 import { Redis } from 'ioredis';
-import { runtimeEnv } from '../shared/runtime-env.ts';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 
 function run(mode: string, from: string, to: string, failure?: string) {
   const result = spawnSync(process.execPath, ['scripts/redis-copy.mjs', mode], {
