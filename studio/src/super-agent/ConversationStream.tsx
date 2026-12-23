@@ -1,3 +1,7 @@
+import { takeWorkspaceRetry } from './chatConflict';
+import { subscribeAccountChanged } from '../gameHostBoundary/account';
+import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
+import { captureChatSubmission } from '../motion/chatOwner';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
@@ -285,6 +289,7 @@ const COMPOSER_MODES = (['research', 'visualization', 'coding', 'motion', 'audio
 export type DraftStudio = 'create' | 'game' | 'motion' | 'design';
 
 type ComposerDraft = ComposerSnapshot & {
+  submission?: ChatSubmission;
   attachments: SuperAgentResourceAttachment[];
   hiddenInstructions?: string;
   contextTags?: SuperAgentContextTag[];
@@ -521,6 +526,7 @@ export function ConversationStream({
   counts: SuperAgentResourceCounts | null;
   attachments: SuperAgentResourceAttachment[];
   draftSeed?: {
+    submission?: ChatSubmission;
     id: number;
     text: string;
     requestId?: string;
@@ -565,6 +571,7 @@ export function ConversationStream({
   onSend: (
     text: string,
     meta?: {
+      submission?: ChatSubmission;
       segments?: SuperAgentPromptSegment[];
       hiddenInstructions?: string;
       contextTags?: SuperAgentContextTag[];
@@ -593,6 +600,7 @@ export function ConversationStream({
       mode?: SuperAgentCreationModeId | null;
       workingDir?: string;
     },
+    submission?: ChatSubmission,
   ) => Promise<boolean>;
   onDeleteQueued?: (queueId: string) => Promise<void> | void;
   onSendQueuedNow?: (queueId: string) => Promise<void> | void;
@@ -889,6 +897,7 @@ export function ConversationStream({
   }, [selection.engine]);
 
   const appliedDraftSeedRef = useRef<number | null>(null);
+  const draftSubmission = useRef<ChatSubmission | undefined>(undefined);
   const pendingDraftRequestIdRef = useRef<{ text: string; requestId: string } | null>(null);
   const pendingGameBrief = useRef<{ text: string; requestId: string } | null>(null);
   const pendingHiddenInstructionsRef = useRef<string | undefined>(undefined);
@@ -930,6 +939,7 @@ export function ConversationStream({
   useEffect(() => {
     if (!draftSeed || appliedDraftSeedRef.current === draftSeed.id) return;
     appliedDraftSeedRef.current = draftSeed.id;
+    draftSubmission.current = draftSeed.submission;
     invalidatePendingUploads();
     pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId } : null;
     pendingGameBrief.current = draftSeed.gameBriefRequestId ? { text: draftSeed.text, requestId: draftSeed.gameBriefRequestId } : null;
@@ -1243,6 +1253,7 @@ export function ConversationStream({
 
   const captureComposerDraft = (content: ComposerSnapshot, resources: SuperAgentResourceAttachment[]): ComposerDraft => ({
     ...content,
+    submission: draftSubmission.current,
     attachments: resources,
     hiddenInstructions: pendingHiddenInstructionsRef.current,
     contextTags: pendingContextTagsRef.current,
@@ -1255,6 +1266,7 @@ export function ConversationStream({
   });
 
   const applyComposerDraft = (snapshot: ComposerDraft, resetHistory = false) => {
+    draftSubmission.current = snapshot.submission;
     setSelectedStarterId(snapshot.starterId);
     exampleDraftRef.current = snapshot.example;
     setText(snapshot.text);
@@ -1736,6 +1748,19 @@ export function ConversationStream({
     restoredStudioRef.current = false;
   });
 
+  useEffect(() => {
+    if (!active || draftSeed || cloudGuest) return;
+    const restore = () => {
+      if (composerRef.current?.getSnapshot().text || attachmentsRef.current.length) return;
+      const saved = takeWorkspaceRetry();
+      if (!saved) return;
+      setText(saved);
+      composerRef.current?.setPlainText(saved);
+    };
+    restore();
+    return subscribeAccountChanged(restore);
+  }, [active, cloudGuest, draftSeed, effectiveScopeKey]);
+
   // Back from the sign-in page started by the send button: put the guest's draft back once (OPEND-6277),
   // with its picked template and, for a prefilled "make a game based on …", the same replaceable example.
   // Authentication only restores the draft. The next Send must be an explicit user action.
@@ -2148,6 +2173,7 @@ export function ConversationStream({
     setMentionMenuOpen(false);
     setSelectedStarterId(null);
     autoSampleKeyRef.current = null;
+    draftSubmission.current = undefined;
     pendingHiddenInstructionsRef.current = undefined;
     pendingContextTagsRef.current = undefined;
     if (options?.clearAttachments) {
@@ -2177,10 +2203,12 @@ export function ConversationStream({
     applyComposerDraft(snapshot);
   };
 
-  const handleSubmit = async (overrideBehavior?: SuperAgentFollowUpMode) => {
+  const handleSubmit = async (overrideBehavior?: SuperAgentFollowUpMode, automatic = false) => {
     if (!canSubmit || submittingRef.current) return;
     submittingRef.current = true;
     const scopeAtStart = effectiveScopeKeyRef.current;
+    const original = draftSubmission.current ?? captureChatSubmission();
+    const submission = automatic ? original : manualSubmission(original);
     const submittedDraftRequest = pendingDraftRequestIdRef.current;
     pendingDraftRequestIdRef.current = null;
     const submittedBrief = pendingGameBrief.current;
@@ -2218,6 +2246,7 @@ export function ConversationStream({
       const draftSnapshot = {
         scopeKey: scopeAtStart,
         ...captureComposerDraft({ ...snap, text: snapText }, cappedAttachments),
+        submission,
       };
 
       // A one-click remix copy is attached to the composer: the next prompt edits that playable copy in place
@@ -2314,6 +2343,7 @@ export function ConversationStream({
         clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
         followRef.current = true;
         const ok = await onSend(trimmedInput || buildGameUserPrompt(remixCopy, locale), {
+          submission,
           ...(outgoingSegments ? { segments: outgoingSegments } : {}),
           ...(hiddenInstructions ? { hiddenInstructions } : {}),
           contextTags: buildGameContextTags(copyForInstructions, t, gameContextKeys, gameFormatLabel),
@@ -2514,6 +2544,7 @@ export function ConversationStream({
           followRef.current = true;
           gameScaffoldSent = true;
           const ok = await onSend(userVisiblePrompt, {
+            submission,
             ...(outgoingSegments ? { segments: outgoingSegments } : {}),
             hiddenInstructions,
             contextTags,
@@ -2783,7 +2814,7 @@ export function ConversationStream({
         };
         setEditingQueuedId(null);
         clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
-        const ok = await onUpdateQueued(targetQueuedId, patch);
+        const ok = await onUpdateQueued(targetQueuedId, patch, submission);
         if (!ok) {
           restoreComposerDraft({ ...draftSnapshot, editingQueuedId: targetQueuedId });
         }
@@ -2872,6 +2903,7 @@ export function ConversationStream({
       clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
       try {
         const ok = await onSend(outgoingBody, {
+          submission,
           ...(bodySegments ? { segments: bodySegments } : {}),
           overrideAttachments: outgoingAttachments,
           ...(effectiveHiddenInstructions ? { hiddenInstructions: effectiveHiddenInstructions } : {}),
@@ -2920,10 +2952,13 @@ export function ConversationStream({
       setMentionMenuOpen(true);
     },
     upload: files => runUploads({ files }, true),
-    submit: () => signInToSend ? startSignInToSend() : handleSubmit(),
+    submit: () => {
+      draftSubmission.current = handoff?.submission;
+      return signInToSend ? startSignInToSend() : handleSubmit(undefined, true);
+    },
   });
   const handleSubmitRef = useRef<() => Promise<void>>(async () => {});
-  handleSubmitRef.current = () => handleSubmit();
+  handleSubmitRef.current = () => handleSubmit(undefined, true);
   useEffect(() => {
     if (!active || chat) pendingGameBrief.current = null;
     const brief = pendingGameBrief.current;
@@ -3477,6 +3512,7 @@ export function ConversationStream({
                 focusModeComposer();
                 applyPickedPromptMeta(meta);
                 if (meta?.autoSend && !busy) {
+                  draftSubmission.current = captureChatSubmission();
                   setAutoSendPromptTick(value => value + 1);
                 }
               }}

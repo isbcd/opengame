@@ -6,6 +6,7 @@ import type { GameAccount } from './session.ts';
 
 // The mounted gateway does not serve model catalog requests.
 export const modelCatalogAvailable = false;
+export const captureChatSubmission = () => gameAccount().captureChatSubmission();
 
 function hint(account: GameAccount) {
   const { state } = account.read();

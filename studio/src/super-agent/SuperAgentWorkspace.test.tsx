@@ -25,6 +25,8 @@ import {
   getModeComposerPlaceholder,
 } from './ModeComposerControls';
 import { SUPER_AGENT_MODES } from './ModeResourceShowcase';
+import { registerChatSubmissionTests } from './fixtures/chatSubmissionTests';
+import { bindChatAccount } from '../motion/chatOwner';
 import { registerWorkspaceUploadTests } from './fixtures/workspaceUploadTests';
 import { ConversationStream } from './ConversationStream';
 import { ArtifactBrowserPane } from './ArtifactBrowserPane';
@@ -252,6 +254,8 @@ function serveFirstTurnInCreate(mock: typeof fetch): typeof fetch {
 
 beforeEach(() => {
   resetAccountHandoffSessions();
+  bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as Parameters<typeof bindChatAccount>[0]);
+  onTestFinished(() => bindChatAccount(null));
   container = document.createElement('div');
   document.body.appendChild(container);
   root = createRoot(container);
@@ -2891,6 +2895,8 @@ function setUpPendingAutoSendHandoffCreate() {
   };
 }
 
+registerChatSubmissionTests(() => container, getComposerEditor, setUpPendingAutoSendHandoffCreate);
+
 const pendingAutoSendArtifact = {
   id: 'handoff-artifact',
   kind: 'game-project' as const,
@@ -3280,6 +3286,8 @@ it('keeps the standalone TapTap preview and manual downloads with the new cloud 
   const shell = document.head.appendChild(Object.assign(document.createElement('meta'), { name: 'openmotion-runtime', content: 'cloud-diskless' }));
   setCloudAuthHint('authenticated');
   onTestFinished(() => { shell.remove(); setCloudAuthHint(null); });
+  setPrivateSwrIdentity({ userId: 'first', workspaceId: 'shared' });
+  onTestFinished(() => setPrivateSwrIdentity(null));
   resetGamePublishStore();
   clearSuperAgentCache();
   const game = {
@@ -3297,6 +3305,9 @@ it('keeps the standalone TapTap preview and manual downloads with the new cloud 
   const fallback = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const url = String(input);
+    if (url.startsWith('/motion-api/account/summary')) {
+      return Response.json({ authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'shared' } });
+    }
     if (url.startsWith('/cloud-api/games?')) return Response.json({ games: [game], counts: { mine: 1 }, total: 1, nextOffset: null });
     if (url === '/cloud-api/games') return Response.json({ games: [game] });
     if (url === '/cloud-api/games/cloud-taptap/card') return Response.json(game);

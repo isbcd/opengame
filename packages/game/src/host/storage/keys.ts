@@ -12,6 +12,7 @@ export const gameStorageConfig = {
 };
 const rules = [
   ...gameStorageConfig.legacyKeys,
+  { legacy: "om:sa-workspace-retry", key: "agent.workspace-retry", area: "session" },
   // Motion owns these migration claims. Game still needs its own runtime keys.
   { legacy: "om-game-sidebar", key: "sidebar", area: "local" },
   { legacy: "om-game-instructions", key: "instructions", area: "local" },
