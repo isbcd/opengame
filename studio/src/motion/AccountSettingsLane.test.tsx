@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { installMotionLane } from '../utils/motionLaneTestUtils';
+import { installMotionLane, simulateBrowserEvent } from '../utils/motionLaneTestUtils';
 import { resetPublicBaseCache } from '../../../shared/public-base';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -23,9 +23,6 @@ const storage = safeLocalStorage()!;
 beforeEach(installMotionLane);
 afterEach(() => { storage.clear(); document.body.innerHTML = ''; vi.clearAllMocks(); });
 
-function simulateBrowserEvent(target: EventTarget, event: Event) {
-  return target.dispatchEvent(event);
-}
 const canLeave = () => simulateBrowserEvent(window, new Event('beforeunload', { cancelable: true }));
 
 function installMergedAmrRuntime() {
