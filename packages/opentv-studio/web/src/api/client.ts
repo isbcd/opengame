@@ -309,6 +309,38 @@ export const api = {
     return unwrap<ProjectMetadata>(data, 'project');
   },
 
+  async updateProjectVisibility(
+    projectId: string,
+    visibility: 'private' | 'team',
+  ): Promise<ProjectMetadata> {
+    const data = await request<{ project?: ProjectMetadata }>(
+      `/projects/${encodeURIComponent(projectId)}/visibility`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ visibility }),
+      },
+    );
+    const project = data?.project;
+    return project ? projectDocument(project) : ({ id: projectId, visibility } as ProjectMetadata);
+  },
+
+  async heartbeatProjectPresence(
+    projectId: string,
+  ): Promise<{
+    selfUserId?: string;
+    viewers: Array<{
+      userId: string;
+      displayName: string;
+      avatarUrl?: string | null;
+      role?: 'owner' | 'admin' | 'editor' | 'member' | 'viewer';
+    }>;
+  }> {
+    return request(`/projects/${encodeURIComponent(projectId)}/presence`, {
+      method: 'POST',
+      body: '{}',
+    });
+  },
+
   async deleteProject(projectId: string): Promise<void> {
     await request(`/projects/${encodeURIComponent(projectId)}`, { method: 'DELETE' });
   },

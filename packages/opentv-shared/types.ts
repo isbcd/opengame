@@ -114,6 +114,10 @@ export interface ProjectMetadata {
   tags?: string[];
   adaptationMeta?: ProjectAdaptationMeta;
   sourceTemplateId?: string;
+  visibility?: 'private' | 'team';
+  isOwner?: boolean;
+  ownerName?: string | null;
+  ownerAvatarUrl?: string | null;
   createdAt: string;
   updatedAt: string;
 }

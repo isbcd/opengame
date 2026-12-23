@@ -21,6 +21,7 @@ import { useToast } from '../hooks/useToast';
 import { useI18n } from '../i18n/I18n';
 import { ResizablePane } from '../motion/ResizablePane';
 import { ReviewAnnotationGraphic } from '../motion/ReviewAnnotationGraphic';
+import { ProjectPresenceBar, ProjectVisibilityControl } from '../motion/ProjectCollabControls';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
@@ -376,6 +377,7 @@ export function DesignProjectEditor({
   const { project, versions, currentVersionId, comments, editors, loading, error, deferred, refresh, setProject, setComments } = useDesignProject(projectId);
 
   const [titleDraft, setTitleDraft] = useState('');
+  const [visibilityBusy, setVisibilityBusy] = useState(false);
   const [activeFile, setActiveFile] = useState<string>('');
   const [viewMode, setViewMode] = useState<'preview' | 'code'>(controlledViewMode ?? 'preview');
   const [viewportId, setViewportId] = useState<DesignViewportId>(controlledViewport ?? 'desktop');
@@ -1644,6 +1646,34 @@ export function DesignProjectEditor({
       </div>
       {deckControls}
       <div className="om-design-header-group" style={{ marginLeft: 'auto' }}>
+        <ProjectPresenceBar
+          kind="design"
+          projectId={project.id}
+          visibility={project.visibility}
+          filePath={activeFile || project.entry}
+        />
+        <ProjectVisibilityControl
+          visibility={project.visibility}
+          isOwner={project.isOwner !== false}
+          busy={visibilityBusy}
+          onChangeVisibility={async (next) => {
+            if (visibilityBusy) return;
+            setVisibilityBusy(true);
+            try {
+              const res = await designClient.updateProjectVisibility(project.id, next);
+              setProject({ ...project, visibility: res.project.visibility ?? next });
+              showToast(
+                next === 'team' ? t('Shared with team') : t('Set to private'),
+                'info',
+                'feedback',
+              );
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : t('Could not update visibility.'), 'error', 'feedback');
+            } finally {
+              setVisibilityBusy(false);
+            }
+          }}
+        />
         {annotationControls}
         {zoomControls}
         <Tooltip label={t('Comments')}>{commentsButton}</Tooltip>
@@ -1684,6 +1714,34 @@ export function DesignProjectEditor({
           </div>
 
           <div className="om-design-header-group">
+            <ProjectPresenceBar
+              kind="design"
+              projectId={project.id}
+              visibility={project.visibility}
+              filePath={activeFile || project.entry}
+            />
+            <ProjectVisibilityControl
+              visibility={project.visibility}
+              isOwner={project.isOwner !== false}
+              busy={visibilityBusy}
+              onChangeVisibility={async (next) => {
+                if (visibilityBusy) return;
+                setVisibilityBusy(true);
+                try {
+                  const res = await designClient.updateProjectVisibility(project.id, next);
+                  setProject({ ...project, visibility: res.project.visibility ?? next });
+                  showToast(
+                    next === 'team' ? t('Shared with team') : t('Set to private'),
+                    'info',
+                    'feedback',
+                  );
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : t('Could not update visibility.'), 'error', 'feedback');
+                } finally {
+                  setVisibilityBusy(false);
+                }
+              }}
+            />
             {/* Versions popover */}
             <Popover.Root modal={false} open={versionsOpen} onOpenChange={setVersionsOpen}>
               <Popover.Trigger render={

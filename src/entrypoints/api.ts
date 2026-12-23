@@ -449,6 +449,12 @@ import { renderCloudInstallGuide } from '../services/cloud-onboarding.ts';
 import { createProjectsRouter } from '../routes/projects.ts';
 import { createSessionsRouter } from '../routes/sessions.ts';
 import { AssetLibraryService } from '../services/asset-library-service.ts';
+import {
+  createPresenceService,
+  sanitizePresenceFilePath,
+  type PresenceProjectKind,
+  type PresenceService,
+} from '../services/presence-service.ts';
 import { AssetNamesService } from '../services/asset-names-service.ts';
 import { CatalogService } from '../services/catalog-service.ts';
 import { ExportService, type ExportJobRecord, type StartExportOptions } from '../services/export-service.ts';
@@ -945,6 +951,7 @@ export interface CreateApiAppDeps {
   readonly gameReplayStore?: Redis;
   readonly balanceCircuitRedis?: MediaBalanceCircuitRedis & Partial<McpRecoveryRedis>;
   readonly mcpRecovery?: McpRecoveryReporter;
+  readonly presence?: PresenceService;
   readonly authCache?: AuthKeyValueCache;
   readonly oidc?: OidcService;
   readonly amrIdentity?: AmrIdentityClient;
@@ -3511,6 +3518,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       : undefined;
   const mcpRecovery =
     deps.mcpRecovery ?? mcpRecoveryReporterFromConfig(config, { redis: mcpRecoveryRedis, logger });
+  const presence = deps.presence ?? createPresenceService();
   const mediaJobs = createCloudMediaJobsPort({
     db,
     queues,
@@ -5466,6 +5474,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       authStore,
       cloudTracking,
       workUsableMilestones,
+      presence,
     }),
   );
   app.route('/', createSessionsRouter({ workspace, catalog, exports: exportsService, cloudTracking, workUsableMilestones }));
@@ -5635,6 +5644,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
       if (!updated) {
         return c.json({ code: 'GAME_NOT_FOUND', error: 'Game not found or you cannot change its visibility.' }, 404);
       }
+      if (body.visibility === 'private') {
+        await presence.clear({ workspaceId: auth.workspaceId, kind: 'game', projectId: gameId });
+      }
       return c.json({ ok: true, game: updated }, 200);
     } catch (error) {
       if ((error as { status?: number })?.status === 400) {
@@ -5648,6 +5660,74 @@ export function createApiApp(deps: CreateApiAppDeps): {
   };
   app.patch('/motion-api/games/:id/visibility', authWithWelcome, handleGameVisibilityUpdate);
   app.patch('/cloud-api/games/:id/visibility', authWithWelcome, handleGameVisibilityUpdate);
+
+  const handlePresenceHeartbeat = async (c: Context) => {
+    const auth = getAuthContext(c);
+    if (!hasScope(auth, 'projects:read')) {
+      return c.json({ code: 'INSUFFICIENT_SCOPE', error: "Missing required scope 'projects:read'" }, 403);
+    }
+    const body = (await c.req.json().catch(() => null)) as {
+      kind?: unknown;
+      projectId?: unknown;
+      filePath?: unknown;
+    } | null;
+    const kind = body?.kind;
+    const projectId = typeof body?.projectId === 'string' ? body.projectId.trim() : '';
+    if ((kind !== 'design' && kind !== 'motion' && kind !== 'game') || !projectId) {
+      return c.json({ code: 'INVALID_ARGUMENT', error: "kind ('design'|'motion'|'game') and projectId are required." }, 400);
+    }
+    if (auth.workspaceType !== 'team') {
+      return c.json({ viewers: [] }, 200);
+    }
+    if (kind === 'motion') {
+      const project = await workspace.getProject(auth, projectId);
+      if (project.visibility !== 'team') return c.json({ viewers: [] }, 200);
+    } else if (kind === 'game') {
+      if (!cloudGameRecords) return c.json({ viewers: [] }, 200);
+      const game = await cloudGameRecords
+        .forOwner({ workspaceId: auth.workspaceId, userId: auth.userId })
+        .read(projectId);
+      if (!game) return c.json({ code: 'NOT_FOUND', error: 'Game not found.' }, 404);
+      if (game.visibility !== 'team') return c.json({ viewers: [] }, 200);
+    } else if (kind === 'design') {
+      if (!designStudioEnabled) return c.json({ viewers: [] }, 200);
+      const bridge = await loadCloudBridge(config, authStore, authCache, db);
+      const designSvc = (await bridge.designProjectsFor?.({
+        workspaceId: auth.workspaceId,
+        userId: auth.userId,
+      })) as { get?: (id: string) => Promise<{ visibility?: string } | null> } | null;
+      if (!designSvc?.get) return c.json({ viewers: [] }, 200);
+      try {
+        const project = await designSvc.get(projectId);
+        if (!project) return c.json({ code: 'NOT_FOUND', error: 'Design project not found.' }, 404);
+        if (project.visibility !== 'team') return c.json({ viewers: [] }, 200);
+      } catch (error) {
+        const code = (error as { code?: string })?.code;
+        if (code === 'NOT_FOUND') {
+          return c.json({ code: 'NOT_FOUND', error: 'Design project not found.' }, 404);
+        }
+        throw error;
+      }
+    }
+    const profile = await authStore.findUserById(auth.userId).catch(() => null);
+    const displayName =
+      profile?.displayName?.trim() ||
+      auth.email?.split('@')[0]?.trim() ||
+      '';
+    const viewers = await presence.touch(
+      { workspaceId: auth.workspaceId, kind: kind as PresenceProjectKind, projectId },
+      {
+        userId: auth.userId,
+        displayName,
+        avatarUrl: profile?.avatarUrl ?? null,
+        role: auth.role,
+        filePath: sanitizePresenceFilePath(body?.filePath),
+      },
+    );
+    return c.json({ selfUserId: auth.userId, viewers }, 200);
+  };
+  app.post('/motion-api/presence/heartbeat', authWithWelcome, handlePresenceHeartbeat);
+  app.post('/cloud-api/presence/heartbeat', authWithWelcome, handlePresenceHeartbeat);
   app.route('/motion-api/games', gamesRouter);
   app.route('/cloud-api/games', gamesRouter);
 
@@ -6015,9 +6095,24 @@ export function createApiApp(deps: CreateApiAppDeps): {
   // Design Studio without its storage (OPEND-6489).
   const CLOUD_DESIGN_ROUTE_RE = /^\/motion-api\/design\/(?:catalog\/.+|projects|exports\/[^/]+|projects\/[^/]+(?:\/(?:state|visibility|duplicate|trash|restore|versions|versions\/[^/]+\/restore|files\/.+|write|import-asset|comments|comments\/[^/]+|export|exports\/[^/]+))?)$/;
   app.all('/motion-api/design', authMiddleware, sendDeferredP2('design_studio'));
-  app.all('/motion-api/design/*', authMiddleware, async c => (
-    designStudioEnabled && CLOUD_DESIGN_ROUTE_RE.test(c.req.path) ? guardedCloudBridge(c) : sendDeferredP2('design_studio')(c)
-  ));
+  app.all('/motion-api/design/*', authMiddleware, async c => {
+    if (!designStudioEnabled || !CLOUD_DESIGN_ROUTE_RE.test(c.req.path)) {
+      return sendDeferredP2('design_studio')(c);
+    }
+    const res = await guardedCloudBridge(c);
+    if (c.req.method === 'PATCH') {
+      const visMatch = /^\/motion-api\/design\/projects\/([^/]+)\/visibility$/.exec(c.req.path);
+      if (visMatch) {
+        const auth = getAuthContext(c);
+        await presence.clear({
+          workspaceId: auth.workspaceId,
+          kind: 'design',
+          projectId: decodeURIComponent(visMatch[1]!),
+        });
+      }
+    }
+    return res;
+  });
   registerScenarioBundleRoutes(app, authMiddleware, scenarioStores, storage, config.SESSION_SECRET);
   app.all('/motion-api/scenarios', authMiddleware, (c) => c.json({ error: 'NOT_FOUND' }, 404));
   app.all('/motion-api/scenarios/*', authMiddleware, (c) => c.json({ error: 'NOT_FOUND' }, 404));
@@ -6564,6 +6659,8 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     ? createTrailerDispatch(broker, queues, eventBus, redisCmd)
     : undefined;
   const mcpRecovery = mcpRecoveryReporterFromConfig(config, { redis: redisCmd, eventBus, logger });
+  const presence = createPresenceService(redisCmd);
+  shutdown.register('presence', () => presence.close());
   const stopMcpRecoveryOutbox = mcpRecovery
     ? await mcpRecovery.startOutboxDrainer({ eventBus })
     : undefined;
@@ -6574,6 +6671,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     gameReplayStore,
     balanceCircuitRedis: redisCmd,
     mcpRecovery,
+    presence,
     starsCache: redisStarsCache(redisCache, operation => logger.warn('GitHub stars cache unavailable', { operation })),
     chatTickets: redisCmd,
     storage,

@@ -49,6 +49,7 @@ import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { Popover } from '../components/ui/Popover';
 import { MenuPanel } from '../components/ui/MenuPanel';
 import { WebPublishPopover } from '../components/WebPublishPopover';
+import { ProjectPresenceBar, ProjectVisibilityControl } from '../motion/ProjectCollabControls';
 import { gameSharePlayCounts, normalizeWebPublishStats } from '../components/webPublishStats';
 import { GameShareGuide, openGameShareFromRemix, shouldOfferShareGuide } from './GameShareGuide';
 import type { WebPublishStatusResponse } from '../../../shared/web-publish';
@@ -2971,6 +2972,8 @@ export function ArtifactBrowserPane({
   const effectivePreviewBrowserSessionId = previewBrowserSessionId || fallbackPreviewSessionIdRef.current;
   const [viewMode, setViewMode] = useState<'preview' | 'code' | 'trailer'>('preview');
   const [gameMetaEntry, setGameMetaEntry] = useState<(GameArtifactMeta & { artifactId: string; requestedPublication?: string }) | null>(null);
+  const [gameVisibilityOverride, setGameVisibilityOverride] = useState<{ gameId: string; visibility: 'private' | 'team' } | null>(null);
+  const [gameVisibilityBusy, setGameVisibilityBusy] = useState(false);
   const [shareStatusEntry, setShareStatusEntry] = useState<{
     artifactId: string;
     status: WebPublishStatusResponse | null;
@@ -4386,6 +4389,46 @@ export function ArtifactBrowserPane({
       && pendingDeployArtifactId !== activeArtifact?.id && localShareAutoOpenArtifactId !== activeArtifact?.id
       && sharePanelOpenArtifactId !== activeArtifact?.id,
   });
+  const activeGameVisibility =
+    activeGameProjectId && gameVisibilityOverride?.gameId === activeGameProjectId
+      ? gameVisibilityOverride.visibility
+      : gameMeta?.game?.visibility;
+
+  const gameCollabNode =
+    !showNewTab &&
+    activeArtifact?.kind === 'game-project' &&
+    activeGameProjectId &&
+    gameSource === 'mine' ? (
+      <div className="om-motion-collab-group">
+        <ProjectPresenceBar
+          kind="game"
+          projectId={activeGameProjectId}
+          visibility={activeGameVisibility}
+        />
+        <ProjectVisibilityControl
+          visibility={activeGameVisibility}
+          isOwner={gameMeta?.game?.isOwner !== false}
+          busy={gameVisibilityBusy}
+          onChangeVisibility={async (next) => {
+            if (gameVisibilityBusy) return;
+            setGameVisibilityBusy(true);
+            try {
+              await gameApi.updateVisibility(activeGameProjectId, next);
+              setGameVisibilityOverride({ gameId: activeGameProjectId, visibility: next });
+              onNotify?.(next === 'team' ? t('Shared with team') : t('Set to private'), 'info');
+            } catch (error) {
+              onNotify?.(
+                error instanceof Error ? error.message : t('Could not update visibility.'),
+                'error',
+              );
+            } finally {
+              setGameVisibilityBusy(false);
+            }
+          }}
+        />
+      </div>
+    ) : null;
+
   const sharePopoverNode = !hasTrialActionRail && sharePopoverCore ? (
     <GameShareGuide gameId={activeArtifact?.kind === 'game-project' ? activeGameProjectId ?? null : null} eligible={shareGuideEligible}>
       {sharePopoverCore}
@@ -5073,8 +5116,9 @@ export function ArtifactBrowserPane({
           annotateNode={linkOnly ? null : annotateButtonNode}
           screenshotNode={linkOnly || useGameAnnotationTools ? null : screenshotButtonNode}
           consoleNode={linkOnly ? null : consoleButtonNode}
-          extraToolsNode={tuningTriggerNode || motionToolsNode ? (
+          extraToolsNode={gameCollabNode || tuningTriggerNode || motionToolsNode ? (
             <>
+              {gameCollabNode}
               {tuningTriggerNode}
               {motionToolsNode}
             </>
@@ -5405,6 +5449,7 @@ export function ArtifactBrowserPane({
               )}
 
               {gameBuildStatusNode}
+              {gameCollabNode}
               {tuningTriggerNode}
 
               {sharePopoverNode && (hasModeSwitch || showViewportMenu || Boolean(remixButtonNode)) && (

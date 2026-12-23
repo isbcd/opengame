@@ -1946,6 +1946,26 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
 
   const wrapped = buildPilotInput({ text: 'Edit title', designGuidance: followUp });
   assert.match(wrapped, /<opendesign_design_runtime_guidance>[\s\S]*Fast follow-up edits[\s\S]*<\/opendesign_design_runtime_guidance>$/);
+
+  // OPEND-8685: Pre-selected prototype/design entryMode must declare Query Discovery > manual mode
+  // BEFORE the HTML Design project creation rule, and enforce the raster-vs-HTML image dual-route boundary.
+  const preselectedPrototype = pilotDesignRuntimeGuidance({
+    entryMode: 'design',
+    designScenario: 'prototype',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(preselectedPrototype);
+  const queryPrecedenceIdx = preselectedPrototype.indexOf('Query Discovery > manual composer selection');
+  const designCreateIdx = preselectedPrototype.indexOf('Create & mount a Design project FIRST (HARD RULE)');
+  assert.ok(queryPrecedenceIdx >= 0, 'Must emit Query Discovery > manual mode precedence rule');
+  assert.ok(designCreateIdx > queryPrecedenceIdx, 'Query precedence rule must appear BEFORE Design project creation rule');
+  assert.match(preselectedPrototype, /<option key="designScenario">/);
+  assert.match(preselectedPrototype, /NEVER create a `studio="design"` HTML project/);
+  assert.match(preselectedPrototype, /NEVER wrap a standalone requested poster\/image inside an HTML Design project/);
 });
 
 test('collectToolChangedFiles ignores failed or blocked out-of-workspace file writes', () => {
