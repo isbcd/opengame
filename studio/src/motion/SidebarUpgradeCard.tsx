@@ -120,13 +120,13 @@ export function SidebarUpgradeCard({
   const isYearEndActive = campaign && ready;
 
   useEffect(() => {
-    if (!ready || !isCreatePage || hidden || manuallyCollapsed || createMode !== 'pending') return;
+    if (!ready || !visible || !isCreatePage || hidden || manuallyCollapsed || createMode !== 'pending') return;
     const timer = window.setTimeout(() => {
       createCardMode = 'collapsed';
       setCreateMode(createCardMode);
     }, AUTO_COLLAPSE_DELAY_MS);
     return () => window.clearTimeout(timer);
-  }, [ready, isCreatePage, hidden, manuallyCollapsed, createMode]);
+  }, [ready, visible, isCreatePage, hidden, manuallyCollapsed, createMode]);
 
   const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const href = handoff

@@ -201,11 +201,18 @@ it('auto-collapses only on Create after 60 seconds and respects a manual expansi
 
   const pending = Promise.withResolvers<Response>();
   vi.stubGlobal('fetch', vi.fn(async () => (await pending.promise).clone()));
-  await render(create);
+  const hidden = <SidebarUpgradeCard trackingPage="home" isCreatePage visible={false} />;
+  await render(hidden);
   await advance(5_000);
   expect(container.querySelector('[data-upgrade-state="pending"]')).toBeTruthy();
   await act(async () => { pending.resolve(Response.json({ state: 'signed-out' })); });
+  await advance(60_000);
+  await render(create);
   expect(card()).toBe('false');
+  await advance(30_000);
+  await render(hidden);
+  await advance(60_000);
+  await render(create);
   await advance(59_999);
   expect(card()).toBe('false');
   await render(<SidebarUpgradeCard trackingPage="studio" />);
