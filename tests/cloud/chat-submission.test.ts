@@ -66,7 +66,12 @@ for (const mode of ['single', 'split', 'legacy'] as const) {
     const paths = [buildProjectApiPath('shared', '/render'), STUDIO_API_PREFIX + '/exports/job/archive',
       ...['/projects/shared/render', '/projects/shared/exports', '/exports/job/archive', '/render/job/archive']
         .map(path => LEGACY_API_PREFIX + path)];
+    const clients: Record<string, string>[] = [owner, {}, { 'x-studio-draft-state': 'user-only', 'x-studio-draft-user-id': a.user.id }];
+    // The auth middleware also guards unknown URLs. Verify each alias is actually registered.
+    const routes = api.routes.filter(route => route.method === 'POST').map(route =>
+      route.path.replace(/:projectId|:id/g, 'shared').replace(':jobId', 'job'));
     for (const path of paths) {
+      assert.ok(routes.includes(path), path);
       for (const current of [b, other]) {
         const actual = await post(current, path, owner, api);
         assert.equal(actual.status, 409, path);
@@ -76,7 +81,7 @@ for (const mode of ['single', 'split', 'legacy'] as const) {
         assert.equal((await post(current, path, owner)).status, 409);
       }
       assert.deepEqual(calls.splice(0), []);
-      for (const headers of [owner, {}, { 'x-studio-draft-state': 'user-only', 'x-studio-draft-user-id': a.user.id }]) {
+      for (const headers of clients) {
         assert.equal((await post(a, path, headers)).status, 200);
         assert.deepEqual(calls.splice(0), ['create task', 'charge']);
       }
