@@ -1,11 +1,11 @@
-import { blockWorkspaceWrites, workspaceBlocked, WORKSPACE_TRANSITION } from './workspaceTransition';
+import { blockWorkspaceWrites, confirmWorkspace, workspaceBlocked, WORKSPACE_TRANSITION } from './workspaceTransition';
 import { guardStoredDrafts, canChangeWorkspace, subscribeWorkspaceIdle, WORKSPACE_LOCK } from './workspaceEditGuard';
-import { safeLocalStorage } from '../utils/safeStorage';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { browserRequest } from './diagnosticRequests';
 import { subscribePrivateAccountChanged } from './swrCache';
 import { apiUrl } from '../../../shared/api-paths';
 import { HOST_WORKSPACE_PATH } from '../../../gateway/account-paths';
-import type { CloudAccountSummary, CloudWorkspaceSummary } from './cloudAccountTypes';
+import type { CloudAccountSummary, CloudSummaryApiResponse, CloudWorkspaceSummary } from './cloudAccountTypes';
 
 type StudioSession = {
   authenticated: boolean;
@@ -54,127 +54,154 @@ async function request<T>(url: string, signal: AbortSignal, body?: object): Prom
   return response.json();
 }
 
-// A notice invalidates the selection. Only a new document publishes the account.
+function selectedWorkspace(session: StudioSession, selection: CloudSelection) {
+  if (selection.userId !== session.authUserId || selection.appUserId !== session.user.appUserId ||
+      !identifier(selection.workspaceId) || selection.workspaceId !== selection.activeWorkspaceId ||
+      !Number.isSafeInteger(selection.activeWorkspaceVersion) || selection.activeWorkspaceVersion < 0 ||
+      !['personal', 'team'].includes(selection.workspaceType) || selection.memberStatus !== 'active' ||
+      !identifier(selection.workspaceMemberId) || selection.lifecycleState !== 'active' ||
+      !['owner', 'admin', 'member'].includes(selection.role)) return;
+  return uniqueWorkspace(session.workspaces, selection);
+}
+
 export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
   const local = safeLocalStorage();
-  if (location.protocol !== 'https:' || !navigator.locks || !local) return () => {};
+  if (location.protocol !== 'https:' || !navigator.locks || !local || !safeSessionStorage()) return () => {};
   const storage = local;
   let channel: BroadcastChannel;
   try { channel = new window.BroadcastChannel('od-auth-session'); } catch { return () => {}; }
   const stopDraftGuard = guardStoredDrafts();
   const lifetime = new AbortController();
   const { signal } = lifetime;
-  let pending = false;
+  let pending = workspaceBlocked();
+  let revision = 0;
   let running = false;
   let signingOut = false;
-  let rerun = false;
-  let reloading = false;
+  let navigating = false;
+  let preflight = false;
+  let retry: number | undefined;
+  let delay = 500;
+
+  function freeze() {
+    blockWorkspaceWrites();
+    if (canChangeWorkspace()) document.body.inert = true;
+  }
+
+  function resume() {
+    pending = false;
+    confirmWorkspace();
+    document.body.inert = false;
+  }
 
   function reload() {
-    blockWorkspaceWrites();
-    if (!canChangeWorkspace()) return;
-    reloading = true;
-    document.body.inert = true;
+    if (signal.aborted || !canChangeWorkspace()) return;
+    navigating = true;
+    // A cancelled navigation (including HTTP 204) leaves this document alive.
+    // Retry navigation, never use the timer to infer a successful switch.
+    retry = window.setTimeout(() => {
+      navigating = false;
+      run();
+    }, 3000);
     location.reload();
   }
 
   async function reconcile(exclusive: boolean) {
-    // A peer may have completed the POST, failed or closed while holding the lock.
-    if (workspaceBlocked()) {
-      if (!exclusive) return;
-      if (storage.getItem(WORKSPACE_TRANSITION)?.startsWith('pending:')) {
-        storage.setItem(WORKSPACE_TRANSITION, crypto.randomUUID());
-      }
-      return reload();
-    }
+    if (signal.aborted || (!pending && !workspaceBlocked())) return;
+    const idle = canChangeWorkspace();
     const owner = account();
-    if (!owner || signingOut || !pending) return;
+    if (!workspaceBlocked() && (!owner || !idle || !exclusive || signingOut)) return;
+    preflight = !workspaceBlocked();
+    freeze();
+    const start = revision;
     const read = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
-    const current = () => {
-      const active = account();
-      return !read.aborted && pending && !signingOut && active?.userId === owner.userId &&
-        active?.appUserId === owner.appUserId && active?.activeWorkspace?.id === owner.activeWorkspace?.id;
-    };
+    const current = () => !read.aborted && start === revision;
     const session = await request<StudioSession>('/auth/me', read);
     if (!current() || !session.authenticated || session.authMethod !== 'session_cookie' ||
-        session.authMode !== 'oidc' || session.user?.id !== owner.userId ||
-        session.user.appUserId !== owner.appUserId || !identifier(session.authUserId)) return;
-    if (session.activeWorkspaceId !== owner.activeWorkspace?.id) return reload();
-    if (!exclusive) return;
-    const candidate = async () => {
-      const selection = await request<CloudSelection>(HOST_WORKSPACE_PATH, read);
-      if (!current() || selection.userId !== session.authUserId || selection.appUserId !== session.user.appUserId ||
-          !identifier(selection.workspaceId) || selection.workspaceId !== selection.activeWorkspaceId ||
-          !Number.isSafeInteger(selection.activeWorkspaceVersion) || selection.activeWorkspaceVersion < 0 ||
-          !['personal', 'team'].includes(selection.workspaceType) || selection.memberStatus !== 'active' ||
-          !identifier(selection.workspaceMemberId) || selection.lifecycleState !== 'active' ||
-          !['owner', 'admin', 'member'].includes(selection.role)) return;
-      const target = uniqueWorkspace(session.workspaces, selection);
-      if (target) return { target, selection };
-    };
-    let next = await candidate();
-    if (!next || !canChangeWorkspace()) return;
-    let previousWorkspaceId = session.activeWorkspaceId;
-    if (next.target.id === previousWorkspaceId) {
-      pending = false;
-      return;
-    }
-    storage.setItem(WORKSPACE_TRANSITION, 'pending:' + crypto.randomUUID());
-    blockWorkspaceWrites();
-    document.body.inert = true;
-    try {
-      // The identity service has no version. A reversal may have happened while
-      // its last reply was in flight. Only follow a strictly newer selection.
-      while (next && next.target.id !== previousWorkspaceId && current()) {
-        const { userId, appUserId, workspaceId, activeWorkspaceId, workspaceMemberId, workspaceType,
-          memberStatus, role, lifecycleState, activeWorkspaceVersion } = next.selection;
+        session.authMode !== 'oidc' || !identifier(session.user?.id) || !identifier(session.user.appUserId) ||
+        !identifier(session.authUserId) || !identifier(session.activeWorkspaceId)) return;
+    const selection = await request<CloudSelection>(HOST_WORKSPACE_PATH, read);
+    const target = selectedWorkspace(session, selection);
+    if (!current() || !target) return;
+    const previousWorkspaceId = session.activeWorkspaceId;
+    const failure = JSON.stringify([session.user.id, previousWorkspaceId, target.id, selection.activeWorkspaceVersion]);
+    const marker = storage.getItem(WORKSPACE_TRANSITION);
+    // A failed switch may leave the old workspace active. Never retry the same
+    // failed selection in a peer or on boot, or move its draft to the target.
+    if (previousWorkspaceId !== target.id && !marker?.endsWith(':' + failure)) {
+      if (!exclusive || signingOut || !canChangeWorkspace() || !owner ||
+          owner.userId !== session.user.id || owner.appUserId !== session.user.appUserId) return;
+      const { userId, appUserId, workspaceId, activeWorkspaceId, workspaceMemberId, workspaceType,
+        memberStatus, role, lifecycleState } = selection;
+      const id = crypto.randomUUID();
+      preflight = false;
+      storage.setItem(WORKSPACE_TRANSITION, 'pending:' + id);
+      let switched = false;
+      try {
         const result = await request<{ ok: boolean; activeWorkspaceId: string }>(
           apiUrl('account/workspaces/sync'), read, { userId, appUserId, workspaceId, activeWorkspaceId,
             workspaceMemberId, workspaceType, memberStatus, role, lifecycleState, previousWorkspaceId });
-        if (!current() || !result.ok || result.activeWorkspaceId !== next.target.id) break;
-        previousWorkspaceId = next.target.id;
-        next = await candidate();
-        if (!next || next.selection.activeWorkspaceVersion <= activeWorkspaceVersion) break;
+        switched = result.ok === true && result.activeWorkspaceId === target.id;
+        if (switched && current()) {
+          const after = await request<CloudSelection>(HOST_WORKSPACE_PATH, read);
+          if (after.activeWorkspaceVersion > selection.activeWorkspaceVersion) revision++;
+        }
+      } finally {
+        storage.setItem(WORKSPACE_TRANSITION, switched ? id : id + ':' + failure);
+        if (start === revision || signingOut) reload();
       }
-    } finally {
-      pending = false;
-      // Even a lost response can mean the cookie was updated. Never unlock this document.
-      try { storage.setItem(WORKSPACE_TRANSITION, crypto.randomUUID()); }
-      finally { reload(); }
+      return;
     }
+    const summary = await request<CloudSummaryApiResponse>(apiUrl('account/summary'), read);
+    if (!current() || !summary.authenticated || summary.authMethod !== session.authMethod ||
+        summary.authMode !== session.authMode || summary.user?.id !== session.user.id ||
+        summary.user.appUserId !== session.user.appUserId || summary.activeWorkspace?.id !== previousWorkspaceId ||
+        !identifier(summary.activeWorkspace.externalWorkspaceId) ||
+        !session.workspaces.some(w => w.id === previousWorkspaceId &&
+          w.externalWorkspaceId === summary.activeWorkspace?.externalWorkspaceId)) return;
+    const active = account();
+    if (!active) {
+      window.dispatchEvent(new Event('motion:account-changed'));
+      return;
+    }
+    if (active.userId !== session.user.id || active.appUserId !== session.user.appUserId ||
+        active.activeWorkspace?.id !== previousWorkspaceId ||
+        active.activeWorkspace.externalWorkspaceId !== summary.activeWorkspace.externalWorkspaceId) return reload();
+    resume();
   }
 
   function run() {
-    if (reloading || signal.aborted || (!pending && !workspaceBlocked())) return;
-    const idle = canChangeWorkspace();
-    if (workspaceBlocked()) {
-      blockWorkspaceWrites();
-      if (idle) document.body.inert = true;
-    }
-    if (running) {
-      rerun = true;
-      return;
-    }
+    if (signal.aborted || navigating || running || (!pending && !workspaceBlocked())) return;
+    window.clearTimeout(retry);
+    if (workspaceBlocked()) freeze();
+    const start = revision;
     running = true;
-    void (idle ? navigator.locks.request(WORKSPACE_LOCK, { signal }, () => reconcile(true)) : reconcile(false))
+    // Serialize verification with writes, independently of draft locks. A tab
+    // which acquired a draft during preflight can still verify the old owner.
+    void navigator.locks.request(WORKSPACE_TRANSITION, { signal }, () =>
+      navigator.locks.request(WORKSPACE_LOCK, { signal, ifAvailable: true }, lock => reconcile(Boolean(lock))))
       .catch(() => {
-        if (!signal.aborted && !reloading) console.warn('Workspace refresh unavailable');
+        if (!signal.aborted && !navigating) console.warn('Workspace refresh unavailable');
       })
       .finally(() => {
         running = false;
-        if (rerun && !reloading) {
-          rerun = false;
-          run();
-        }
+        if (signal.aborted || navigating || (!pending && !workspaceBlocked())) return;
+        if (start !== revision) return run();
+        retry = window.setTimeout(run, delay);
+        delay = Math.min(delay * 2, 10_000);
       });
   }
+
   channel.onmessage = ({ data }) => {
     if (data?.type === 'workspace_changed' && Object.keys(data).length === 1 && !signingOut) {
+      revision++;
       pending = true;
+      delay = 500;
       run();
     } else if (data === 'changed' || data?.type === 'signing_out' || data?.type === 'signed_out') {
+      revision++;
       pending = false;
       signingOut = data?.type === 'signing_out';
+      if (preflight) resume();
     }
   };
   window.addEventListener('storage', event => {
@@ -182,14 +209,14 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
   }, { signal });
   const stopAccount = subscribePrivateAccountChanged(run);
   const stopIdle = subscribeWorkspaceIdle(run);
-  window.addEventListener('focus', run, { signal });
-  document.addEventListener('visibilitychange', run, { signal });
-  for (const event of ['scrollend', 'pause', 'ended', 'close', 'focusout']) {
+  for (const event of ['focus', 'online', 'pageshow']) window.addEventListener(event, run, { signal });
+  for (const event of ['visibilitychange', 'scrollend', 'pause', 'ended', 'close', 'focusout']) {
     document.addEventListener(event, run, { signal, capture: true });
   }
   run();
   return () => {
     lifetime.abort();
+    window.clearTimeout(retry);
     channel.close();
     stopAccount();
     stopIdle();

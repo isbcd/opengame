@@ -1,5 +1,5 @@
 import { apiUrl } from '../../../shared/api-paths';
-import { safeLocalStorage } from '../utils/safeStorage';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 
 // Each document keeps the generation it started with. A suspended tab must
 // reject writes even before its queued storage event runs.
@@ -7,18 +7,25 @@ export const WORKSPACE_TRANSITION = 'om:workspace-transition';
 function generation() {
   return safeLocalStorage()?.getItem(WORKSPACE_TRANSITION) ?? null;
 }
-const initial = generation();
-let blocked = false;
+let verified = generation();
+let blocked = Boolean(safeSessionStorage()?.getItem(WORKSPACE_TRANSITION) || verified?.startsWith('pending:'));
 const listeners = new Set<() => void>();
 
 export function workspaceBlocked() {
-  const latest = generation();
-  return blocked || (latest !== null && initial !== latest) || Boolean(initial?.startsWith('pending:'));
+  return blocked || generation() !== verified;
 }
 
 export function blockWorkspaceWrites() {
   if (blocked) return;
   blocked = true;
+  safeSessionStorage()?.setItem(WORKSPACE_TRANSITION, 'pending');
+  for (const notify of listeners) notify();
+}
+
+export function confirmWorkspace() {
+  verified = generation();
+  blocked = false;
+  safeSessionStorage()?.removeItem(WORKSPACE_TRANSITION);
   for (const notify of listeners) notify();
 }
 
@@ -40,6 +47,7 @@ function blockMutation(method: string, input: string | URL) {
 // Never enqueue a write for replay under a different owner. Reject it through
 // the caller's existing failed-request path. Authentication remains available.
 export function installWorkspaceWriteGuard() {
+  if (workspaceBlocked() && document.body) document.body.inert = true;
   const original = window.fetch;
   const open = XMLHttpRequest.prototype.open;
   const send = XMLHttpRequest.prototype.send;

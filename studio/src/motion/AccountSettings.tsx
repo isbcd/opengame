@@ -316,7 +316,10 @@ function invalidateCloudBillingSummary(): void {
 // The header, sidebar and settings share one listener and one notification channel.
 let workspaceSubscribers = 0;
 let stopWorkspaceSync: (() => void) | undefined;
+// Automatic switching requires the chat ownership boundary in this Studio build.
+const hasChatOwner = './chatOwner.ts' in import.meta.glob('./chatOwner*.ts');
 function subscribeWorkspaceSync() {
+  if (!hasChatOwner) return;
   workspaceSubscribers++;
   stopWorkspaceSync ??= watchCloudWorkspace(() => {
     const account = hostedAccountSummary;
