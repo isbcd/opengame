@@ -308,7 +308,20 @@ it('propagates AbortError and blocks incomplete retries on non-Abort catalog fai
   }
 });
 
-it.each(['onResume', 'onRetrySave'] as const)('shows the current account and preserves the action on %s', async action => {
+it('replaces an outdated account notice when a second switch blocks the next click', async () => {
+  const { reportMediaError } = await import('./useMediaSubmission');
+  const { MediaNotice } = await import('./mediaBatch');
+  jobs = [job()];
+  await render();
+  await selectTask(jobs[0].prompt);
+  await act(async () => reportMediaError(composer.onError, new MediaNotice('First account confirmation')));
+  await act(async () => reportMediaError(composer.onError, new MediaNotice('Second account confirmation')));
+  await act(async () => { await vi.advanceTimersByTimeAsync(250); });
+  expect(document.body.textContent).toContain('Second account confirmation');
+  expect(document.body.textContent).not.toContain('First account confirmation');
+});
+
+it.each(['onResume', 'onRetrySave'] as const)('pins the original task owner without a new charge on %s', async action => {
   const original = { binding: { owner: { user: 'first', workspace: 'shared' } } };
   vi.spyOn(await import('./chatOwner'), 'captureChatSubmission').mockReturnValue(original);
   const failed = job('old', 20, 'failed');
@@ -318,11 +331,14 @@ it.each(['onResume', 'onRetrySave'] as const)('shows the current account and pre
   const current = { user: 'second', workspace: 'shared', label: 'Second' };
   vi.mocked(assetRequest).mockRejectedValueOnce(Object.assign(new Error('Account'), { status: 409, code: 'DRAFT_OWNER_MISMATCH', current }));
   await act(async () => composer[action]!(failed));
-  expect(document.body.innerText || document.body.textContent).toContain('signed in as Second');
-  vi.mocked(assetRequest).mockResolvedValueOnce({ job: submitted });
+  const notice = document.body.innerText || document.body.textContent;
+  expect(notice).toContain('signed in as Second');
+  expect(notice).toContain('original account and workspace');
+  expect(notice).not.toContain('charge');
+  vi.mocked(assetRequest).mockClear().mockResolvedValueOnce({ job: submitted });
   await act(async () => composer[action]!(failed));
   expect(assetRequest).toHaveBeenCalledWith(expect.objectContaining({ action: action === 'onResume' ? 'resume' : 'retry_save' }),
-    expect.objectContaining({ binding: { owner: { user: 'second', workspace: 'shared' } } }));
+    expect.objectContaining({ binding: { owner: { user: 'first', workspace: 'shared' } } }));
 });
 
 it('binds each recovery action and pins regeneration before waiting for video metadata', async () => {

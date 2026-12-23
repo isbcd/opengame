@@ -1,5 +1,8 @@
 {
   "zh-CN": {
+    "Your workspace changed. Switch back to the original workspace to continue, or start a new draft.": "工作空间已更换。请切回原工作空间继续，或新建草稿。",
+    "You are signed in as {account}. Switch back to the original account and workspace to check this task.": "当前账号是 {account}。请切回原账号和工作空间查看原任务。",
+    "Some results are unconfirmed. Switch back to the original account and workspace to check them.": "部分结果尚未确认。请切回原账号和工作空间核对。",
     "Asset removed": "已移除",
     "Asset restored": "已恢复",
     "Undo": "撤销",
@@ -527,6 +530,9 @@
     "Character reference": "人物参考"
   },
   "ja": {
+    "Your workspace changed. Switch back to the original workspace to continue, or start a new draft.": "ワークスペースが変わりました。続けるには元のワークスペースに戻すか、新しい下書きを作成してください。",
+    "You are signed in as {account}. Switch back to the original account and workspace to check this task.": "現在のアカウントは {account} です。元のアカウントとワークスペースに戻って、このタスクを確認してください。",
+    "Some results are unconfirmed. Switch back to the original account and workspace to check them.": "一部の結果は未確認です。元のアカウントとワークスペースに戻って確認してください。",
     "Your creative tasks will appear here.": "作成したタスクがここに表示されます。",
     "Follows first frame": "最初のフレームに合わせる",
     "Aspect ratio follows the first frame.": "縦横比は最初のフレームに合わせます。",
@@ -1056,6 +1062,9 @@
     "Suspended silver cameras": "宙に吊るされたシルバーのコンパクトカメラ"
   },
   "ko": {
+    "Your workspace changed. Switch back to the original workspace to continue, or start a new draft.": "워크스페이스가 변경되었습니다. 계속하려면 원래 워크스페이스로 전환하거나 새 초안을 만드세요.",
+    "You are signed in as {account}. Switch back to the original account and workspace to check this task.": "현재 {account} 계정으로 로그인했습니다. 원래 계정과 워크스페이스로 돌아가 이 작업을 확인하세요.",
+    "Some results are unconfirmed. Switch back to the original account and workspace to check them.": "일부 결과가 확인되지 않았습니다. 원래 계정과 워크스페이스로 돌아가 확인하세요.",
     "Your creative tasks will appear here.": "생성한 작업이 여기에 표시됩니다.",
     "Follows first frame": "첫 프레임에 맞춤",
     "Aspect ratio follows the first frame.": "화면 비율은 첫 프레임을 따릅니다.",
@@ -1250,6 +1259,9 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "모델 제공업체의 처리 용량이 일시적으로 가득 찼습니다. 잠시 후 다시 시도하세요."
   },
   "de": {
+    "Your workspace changed. Switch back to the original workspace to continue, or start a new draft.": "Der Arbeitsbereich hat sich geändert. Wechseln Sie zurück zum ursprünglichen Arbeitsbereich, um fortzufahren, oder erstellen Sie einen neuen Entwurf.",
+    "You are signed in as {account}. Switch back to the original account and workspace to check this task.": "Du bist als {account} angemeldet. Wechsle zum ursprünglichen Konto und Arbeitsbereich zurück, um diese Aufgabe zu prüfen.",
+    "Some results are unconfirmed. Switch back to the original account and workspace to check them.": "Einige Ergebnisse sind noch unbestätigt. Wechsle zum ursprünglichen Konto und Arbeitsbereich zurück, um sie zu prüfen.",
     "Your creative tasks will appear here.": "Deine kreativen Aufgaben erscheinen hier.",
     "Follows first frame": "Wie das erste Bild",
     "Aspect ratio follows the first frame.": "Das Seitenverhältnis richtet sich nach dem ersten Bild.",
@@ -1444,6 +1456,9 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "Der Modellanbieter ist vorübergehend ausgelastet. Bitte warte einen Moment und versuche es erneut."
   },
   "fr": {
+    "Your workspace changed. Switch back to the original workspace to continue, or start a new draft.": "Vous avez changé d’espace de travail. Revenez à l’espace initial pour continuer ou créez un nouveau brouillon.",
+    "You are signed in as {account}. Switch back to the original account and workspace to check this task.": "Vous êtes connecté avec le compte {account}. Revenez au compte et à l’espace de travail d’origine pour vérifier cette tâche.",
+    "Some results are unconfirmed. Switch back to the original account and workspace to check them.": "Certains résultats restent à confirmer. Revenez au compte et à l’espace de travail d’origine pour les vérifier.",
     "Your creative tasks will appear here.": "Vos tâches de création apparaîtront ici.",
     "Follows first frame": "Selon la première image",
     "Aspect ratio follows the first frame.": "Le format suit celui de la première image.",
@@ -1638,6 +1653,9 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "Le fournisseur du modèle est temporairement saturé. Patientez un instant, puis réessayez."
   },
   "ru": {
+    "Your workspace changed. Switch back to the original workspace to continue, or start a new draft.": "Рабочее пространство изменилось. Чтобы продолжить, вернитесь в исходное рабочее пространство или создайте новый черновик.",
+    "You are signed in as {account}. Switch back to the original account and workspace to check this task.": "Вы вошли как {account}. Вернитесь в исходный аккаунт и рабочее пространство, чтобы проверить эту задачу.",
+    "Some results are unconfirmed. Switch back to the original account and workspace to check them.": "Некоторые результаты ещё не подтверждены. Вернитесь в исходный аккаунт и рабочее пространство, чтобы проверить их.",
     "Your creative tasks will appear here.": "Здесь появятся ваши творческие задачи.",
     "Follows first frame": "По первому кадру",
     "Aspect ratio follows the first frame.": "Соотношение сторон определяется первым кадром.",
@@ -1832,6 +1850,9 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "Провайдер модели временно перегружен. Подождите немного и попробуйте снова."
   },
   "es": {
+    "Your workspace changed. Switch back to the original workspace to continue, or start a new draft.": "Has cambiado de espacio de trabajo. Vuelve al espacio original para continuar o crea un borrador nuevo.",
+    "You are signed in as {account}. Switch back to the original account and workspace to check this task.": "Has iniciado sesión como {account}. Vuelve a la cuenta y al espacio de trabajo originales para consultar esta tarea.",
+    "Some results are unconfirmed. Switch back to the original account and workspace to check them.": "Algunos resultados siguen sin confirmarse. Vuelve a la cuenta y al espacio de trabajo originales para comprobarlos.",
     "Your creative tasks will appear here.": "Aquí aparecerán tus tareas creativas.",
     "Follows first frame": "Según el primer fotograma",
     "Aspect ratio follows the first frame.": "La relación de aspecto sigue al primer fotograma.",
@@ -2026,6 +2047,9 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "El proveedor del modelo está temporalmente al límite de su capacidad. Espera un momento e inténtalo de nuevo."
   },
   "pt-BR": {
+    "Your workspace changed. Switch back to the original workspace to continue, or start a new draft.": "O espaço de trabalho mudou. Volte ao espaço original para continuar ou crie um novo rascunho.",
+    "You are signed in as {account}. Switch back to the original account and workspace to check this task.": "Você está conectado como {account}. Volte à conta e ao espaço de trabalho originais para verificar esta tarefa.",
+    "Some results are unconfirmed. Switch back to the original account and workspace to check them.": "Alguns resultados ainda não foram confirmados. Volte à conta e ao espaço de trabalho originais para verificá-los.",
     "Your creative tasks will appear here.": "Suas tarefas criativas aparecerão aqui.",
     "Follows first frame": "Conforme o primeiro quadro",
     "Aspect ratio follows the first frame.": "A proporção segue o primeiro quadro.",
@@ -2232,6 +2256,9 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "O provedor do modelo está temporariamente na capacidade máxima. Aguarde um instante e tente novamente."
   },
   "it": {
+    "Your workspace changed. Switch back to the original workspace to continue, or start a new draft.": "L’area di lavoro è cambiata. Torna all’area di lavoro originale per continuare oppure crea una nuova bozza.",
+    "You are signed in as {account}. Switch back to the original account and workspace to check this task.": "Hai effettuato l’accesso come {account}. Torna all’account e all’area di lavoro originali per controllare questa attività.",
+    "Some results are unconfirmed. Switch back to the original account and workspace to check them.": "Alcuni risultati non sono ancora confermati. Torna all’account e all’area di lavoro originali per verificarli.",
     "Your creative tasks will appear here.": "Qui vedrai le tue attività creative.",
     "Follows first frame": "Come il primo fotogramma",
     "Aspect ratio follows the first frame.": "Le proporzioni seguono il primo fotogramma.",
@@ -2426,6 +2453,9 @@
     "The model provider is temporarily at capacity. Wait a moment, then try again.": "Il provider del modello è temporaneamente al massimo della capacità. Attendi un momento e riprova."
   },
   "tr": {
+    "Your workspace changed. Switch back to the original workspace to continue, or start a new draft.": "Çalışma alanınız değişti. Devam etmek için önceki çalışma alanına dönün veya yeni bir taslak oluşturun.",
+    "You are signed in as {account}. Switch back to the original account and workspace to check this task.": "{account} hesabıyla oturum açtınız. Bu görevi kontrol etmek için önceki hesabınıza ve çalışma alanınıza dönün.",
+    "Some results are unconfirmed. Switch back to the original account and workspace to check them.": "Bazı sonuçlar henüz doğrulanmadı. Kontrol etmek için önceki hesabınıza ve çalışma alanınıza dönün.",
     "Your creative tasks will appear here.": "Yaratıcı görevleriniz burada görünecek.",
     "Follows first frame": "İlk kareye göre",
     "Aspect ratio follows the first frame.": "En boy oranı ilk kareyi izler.",

@@ -1,6 +1,8 @@
 import { chatHeaders, submissionConflict, type ChatSubmission } from '../../../shared/chat-submission';
 import { useI18n } from '../i18n/I18n';
-import { chatConflict } from '../utils/chatConflict';
+import { useCallback, useRef } from 'react';
+import { useToast } from '../hooks/useToast';
+import { MediaNotice, mediaConflict, submitMediaBatch, type PendingBatch } from './mediaBatch';
 import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
 import { assetRequest } from './assetClient';
 import { generateAsset, type GenerateInput, type GenerationJob } from './gatewayClient';
@@ -11,20 +13,35 @@ import { useStudioSubmission } from '../hooks/useStudioSubmission';
 export function reportMediaError(report: (message: string, presentation?: 'feedback') => void, error: unknown) {
   if (error instanceof AcceptedChatOutsideScope) return;
   const failure = error as Error & { status: number; code?: string; current?: unknown };
-  if (submissionConflict(failure.status, failure)) report(failure.message, 'feedback');
+  if (error instanceof MediaNotice || submissionConflict(failure.status, failure)) report(failure.message, 'feedback');
   else report(failure.message);
 }
 
+export function useMediaToast() {
+  const { toasts, showToast, dismissToast } = useToast();
+  const conflictToast = useRef<number | undefined>(undefined);
+  const onError = useCallback((message: string, presentation?: 'feedback') => {
+    if (presentation && conflictToast.current !== undefined) dismissToast(conflictToast.current);
+    const id = showToast(message, 'error', presentation);
+    if (presentation) conflictToast.current = id;
+  }, [showToast, dismissToast]);
+  const onInfo = useCallback((message: string) => showToast(message, 'info'), [showToast]);
+  return { toasts, showToast, dismissToast, onError, onInfo };
+}
+
 export function useMediaSubmission() {
+  const pending = useRef<PendingBatch | null>(null);
+  const recoveries = useRef(new Map<string, ChatSubmission>());
   const capture = useStudioSubmission();
   const { t } = useI18n();
-  return (key = 'generate', original?: ChatSubmission) => {
-    const submission = original ?? capture(key);
+  return (key = 'generate', original?: ChatSubmission, recovery = false) => {
+    const submission = original ?? (recovery && recoveries.current.get(key) || capture(key));
     const scope = submission && captureChatResponseScope(submission);
     const epoch = getPrivateCacheEpoch();
     const current = () => scope ? scope.current() : epoch === getPrivateCacheEpoch();
     const fail = (error: unknown): never => {
-      const message = chatConflict(error, t, submission);
+      const message = mediaConflict(error as Error, t, submission, recovery);
+      if (recovery && message && submission) recoveries.current.set(key, submission);
       if (message && error instanceof Error) error.message = message;
       throw error;
     };
@@ -43,9 +60,15 @@ export function useMediaSubmission() {
     return {
       current, prepare, assertCurrent,
       model: (input: GenerateInput) => generateAsset(input, { submission, prepare, assertCurrent }).catch(fail),
+      batch: (input: Record<string, unknown>, count: number, onStart?: (ids: string[]) => void) =>
+        submitMediaBatch(pending, submission, t, input, count, onStart),
       asset: (args: Record<string, unknown>) => {
         type Result = { job: GenerationJob };
-        return (submission ? assetRequest<Result>(args, submission) : assetRequest<Result>(args)).catch(fail);
+        const request = submission ? assetRequest<Result>(args, submission) : assetRequest<Result>(args);
+        return request.then(result => {
+          if (recovery) recoveries.current.delete(key);
+          return result;
+        }, fail);
       },
     };
   };
