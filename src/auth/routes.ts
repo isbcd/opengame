@@ -1823,12 +1823,11 @@ export function createAuthRoutes(deps: AuthRoutesDeps): Hono<AuthEnv> {
       const ticketTarget = new URL(targetPath, 'https://example.invalid');
       const publicPricing = isPublicPricingTargetPath(targetPath);
       const pricingPrefix = localizedPricingPrefix(ticketTarget.pathname);
-      const campaign = billingReturnEnabled && publicPricing;
-      if (campaign) {
+      if (billingReturnEnabled && publicPricing) {
         ticketTarget.pathname = '/dashboard';
         ticketTarget.searchParams.set('billing', 'plan');
       }
-      const consoleTarget = campaign || !publicPricing;
+      const consoleTarget = billingReturnEnabled || !publicPricing;
       let externalWorkspaceId: string | null = null;
 
       const cookies = parseCookies(c.req.header('cookie'));
