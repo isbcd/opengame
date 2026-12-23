@@ -40,7 +40,7 @@ import { Menu, MenuItem } from '../components/ui/Menu';
 import { Tooltip } from '../components/ui/Tooltip';
 import { WebPublishPopover } from '../components/WebPublishPopover';
 import { resolveRemixOutputRevision } from '../motion/game/gameSkins';
-import { DesignApiError, designClient } from '../design/designClient';
+import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
@@ -543,11 +543,9 @@ function isPreviewEntryFresh(entry: ResolvedDesignPreviewState | null, now = Dat
 }
 
 function isPermanentDesignPreviewError(error: unknown): boolean {
-  const status = error instanceof DesignApiError
-    ? error.status
-    : error && typeof error === 'object' && 'status' in error
-      ? Number((error as { status?: unknown }).status)
-      : NaN;
+  const status = error && typeof error === 'object' && 'status' in error
+    ? Number((error as { status?: unknown }).status)
+    : NaN;
   return status === 401 || status === 403 || status === 404;
 }
 
