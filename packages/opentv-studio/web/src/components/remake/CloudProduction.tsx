@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
+import { quoteSpecCode } from '@shared/quote-spec';
 import type { AdaptWorkflowResult } from '@shared/remake-types';
 import { ApiError, cloudProduction, type FilmQuote, type FilmReview, type ProductionModel, type ProductionSnapshot } from '../../api/client';
 import { extractApiErrorCode } from '../../api/apiError';
@@ -81,7 +82,7 @@ function CheckFilm({ review, seek, shots, disabled, saved }: {
 export function CloudProduction({ source, run, workflow, openCanvas, openDraft, aspectRatio }: {
   source: string; run: string; aspectRatio: string; workflow: AdaptWorkflowResult; openCanvas: () => void; openDraft: () => void;
 }) {
-  const t = useI18n().cloud.film;
+  const { cloud: { film: t }, quoteSpec } = useI18n();
   const api = useMemo(() => cloudProduction(source, run), [source, run]);
   const [state, setState] = useState<ProductionSnapshot>();
   const [models, setModels] = useState<ProductionModel[]>([]);
@@ -296,6 +297,7 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
             <p className="adp-note">{workflow.shots[i]?.dialogue}</p>
             {shot.asset && (replacing === i ? <span role="status">{t.retaking(i + 1)}</span> :
               ['failed','cancelled'].includes(shot.status) && <span role="status">{t.retakeFailed}</span>)}
+            {shot.errorCode === quoteSpecCode && <p className="adp-prod-shot-err" role="alert">{quoteSpec(shot.errorMessage ?? '')}</p>}
             {shot.asset && (retake?.nodeId === shot.id && retake.asset === shot.asset ? <>
               <span className="adp-note">{t.retakeNotice}</span>
               {confirmation ?? <>

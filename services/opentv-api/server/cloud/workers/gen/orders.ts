@@ -241,12 +241,16 @@ function extractTaskIdFromUnknown409Text(rawText: string): string | null {
 
 async function extractAmrError(response: Response): Promise<JobFailure> {
   const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
-  if (response.status === 401) {
+  return upstreamFailure(response.status, rawCode, rawMessage);
+}
+
+function upstreamFailure(status: number, rawCode: unknown, rawMessage: string): JobFailure {
+  if (status === 401) {
     return { code: 'UPSTREAM_HTTP_401', message: 'The generation service could not authenticate upstream.' };
   }
   return {
-    code: typeof rawCode === 'string' && rawCode.trim() ? rawCode : `UPSTREAM_HTTP_${response.status}`,
-    message: rawMessage.trim() || `Upstream generation request failed (HTTP ${response.status}).`,
+    code: typeof rawCode === 'string' && rawCode.trim() ? rawCode : `UPSTREAM_HTTP_${status}`,
+    message: rawMessage.trim() || `Upstream generation request failed (HTTP ${status}).`,
   };
 }
 
@@ -1122,7 +1126,8 @@ async function send(
   // confirmed inputs or rotate the submission key after a pre-billing rejection.
   if (response.status === 400 && (order.quote_id || order.execution_id)) {
     const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
-    await finish(db, order, 'failed', null, services, { modality }, confirmedSpecFailure(rawCode, rawMessage), 'submit');
+    const failure = confirmedSpecFailure(rawCode, rawMessage) ?? upstreamFailure(response.status, rawCode, rawMessage);
+    await finish(db, order, 'failed', null, services, { modality }, failure, 'submit');
     return { jobId: order.job_id, submitted: false, rejected: 'upstream_rejected' };
   }
   // Retain one compatibility retry for legacy orders without a quote or protected portraits.

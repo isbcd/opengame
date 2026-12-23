@@ -1,33 +1,47 @@
+import { contentPolicyCategory } from '../../../../../../packages/opentv-shared/content-policy.ts';
 import { quoteSpecCode, quoteSpecMessage, validQuoteOption, type QuoteField } from '../../../../../../packages/opentv-shared/quote-spec.ts';
 import { parseAmrUnsupportedProfileError } from '../../pilot/model-capabilities.ts';
 import { isContentPolicyCode } from '../../metrics.ts';
 
-function rejectedField(detail: string): QuoteField {
-  if (/output[ _]profile/i.test(detail)) return 'profile';
-  if (/resolution|清晰度|分辨率/i.test(detail)) return 'resolution';
-  if (/generate_audio|\baudio\b|声音|音频/i.test(detail)) return 'audio';
-  if (/\bratios?\b|aspect_ratio|画面比例|宽高比/i.test(detail)) return 'ratio';
-  if (/duration|时长/i.test(detail)) return 'duration';
-  if (/quality|画质/i.test(detail)) return 'quality';
-  if (/reference|input[ _](?:images?|videos?)|image_url|first_frame|last_frame|multimodal|vision|\bedits?\b|参考素材/i.test(detail)) return 'references';
-  if (/count|number of outputs|生成数量/i.test(detail)) return 'count';
+function rejectedField(detail: string): QuoteField | undefined {
+  if (/output[ _]profile|输出规格/i.test(detail)) return 'profile';
+  if (/\bresolutions?\b|清晰度|分辨率/i.test(detail)) return 'resolution';
+  if (/generate[ _]audio|\baudio\b|声音|音频/i.test(detail)) return 'audio';
+  if (/\bratios?\b|aspect_ratio|比例|宽高比/i.test(detail)) return 'ratio';
+  if (/\bdurations?\b|时长/i.test(detail)) return 'duration';
+  if (/\bquality\b|画质/i.test(detail)) return 'quality';
+  if (/reference|input[ _](?:images?|videos?)|image_url|first_frame|last_frame|multimodal|vision|\bedits?\b|参考(?:图|视频|素材)/i.test(detail)) return 'references';
+  if (/\bcounts?\b|number of outputs|生成数量|输出数量/i.test(detail)) return 'count';
   if (/(?:images|videos) (?:not supported|unsupported)|does not support (?:images|videos)|at most \d+ images/i.test(detail)) return 'references';
-  return 'settings';
+}
+
+function normalizeOption(field: QuoteField, value: string) {
+  if (field === 'duration') return value.replace(/^(\d+)\s*(?:s|秒)?$/i, '$1s');
+  if (field === 'audio') {
+    if (/^(true|on|开|开启)$/i.test(value)) return 'On';
+    if (/^(false|off|关|关闭)$/i.test(value)) return 'Off';
+  }
+  return value;
 }
 
 export function confirmedSpecFailure(rawCode: unknown, message: string) {
   const code = typeof rawCode === 'string' ? rawCode : '';
-  if (isContentPolicyCode(code)) {
+  if (isContentPolicyCode(code) || contentPolicyCategory(message)) {
     return { code: 'CONTENT_POLICY_VIOLATION', message: 'Content blocked by safety checks.' };
   }
+  // An audio model or voice failure is not a rejected audio toggle.
+  const detail = (code + ' ' + message).replaceAll('_', ' ');
+  if (/insufficient (balance|credits?)|voice (?:id )?not found|model (?:is )?(?:disabled|unavailable|not found)|(?:prompt|text) too long|(?:word|character|token) count|余额不足|音色不存在|模型停用|文案过长/i.test(detail)) return;
+
   // Only accept an explicit supported list, never the rejected value or surrounding prose.
   const profiles = /\bsupported\s+\{\s*aspect_ratio\s*,\s*resolution\s*\}\s+profiles\s*:[^;\n]*/i.exec(message);
-  const list = /(?:\bsupported\s+|支持的)(resolutions?|(?:aspect[ _])?ratios?|durations?|quality|counts?|generate_audio|清晰度|分辨率|画面比例|宽高比)\s*[:：]\s*([^;；。\n]+)/i.exec(message);
-  const field = profiles ? 'profile' : rejectedField(list?.[1] ?? (message + ' ' + code));
+  const list = /(?:\bsupported\s+|支持的?\s*|可选)(resolutions?|(?:aspect[ _])?ratios?|durations?|quality|counts?|(?:generate_)?audio|清晰度|分辨率|(?:画面)?比例|宽高比|时长|声音(?:设置)?|音频|画质(?:档位)?|(?:生成|输出)数量)\s*[:：]\s*([^;；。\n]+)/i.exec(message);
+  const field = profiles ? 'profile' : rejectedField(list?.[1] ?? (message + ' ' + code.replaceAll('_', ' ')));
+  if (!field) return;
   const values = profiles
     ? parseAmrUnsupportedProfileError('unpublished output profile; ' + profiles[0]).map(p => p.aspect_ratio + ' / ' + p.resolution)
     : list
-      ? list[2].replace(/\.$/, '').split(/[,，、]/).map(value => value.trim())
+      ? list[2].replace(/\.$/, '').split(/[,，、/]/).map(value => normalizeOption(field, value.trim()))
       : [];
   const options = [...new Set(values.filter(value => validQuoteOption(field, value)))].slice(0, 6);
   return { code: quoteSpecCode, message: quoteSpecMessage(field, options) };

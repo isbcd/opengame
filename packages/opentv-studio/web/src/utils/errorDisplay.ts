@@ -22,6 +22,7 @@ export function registerTemplateMediaMessage(fn: TemplateMediaMessage) {
 }
 
 export type UserErrorCode =
+  | 'CONTENT_POLICY_VIOLATION'
   | typeof quoteSpecCode
   | 'insufficient_balance'
   | 'tier_limit_exceeded'
@@ -31,7 +32,7 @@ export type UserErrorCode =
 
 export interface FormatUserErrorOptions {
   batchWarning?: boolean;
-  errorCode?: UserErrorCode;
+  errorCode?: string;
   context?: 'node' | 'agent' | 'toast' | 'general';
 }
 
@@ -89,7 +90,7 @@ function hasCjk(text: string): boolean {
   return /[\u4e00-\u9fff]/.test(text);
 }
 
-function formatByErrorCode(code: UserErrorCode, raw: string, isZh: boolean): string {
+function formatByErrorCode(code: string, raw: string, isZh: boolean): string {
   if (code === 'insufficient_balance') {
     const credits = extractRequiredCredits(raw);
     if (credits) {
@@ -116,9 +117,10 @@ function formatByErrorCode(code: UserErrorCode, raw: string, isZh: boolean): str
       ? '同时运行的视频生成任务已达上限，请等待当前任务完成后重试'
       : 'Video generation concurrency limit reached. Wait for a running video to finish and try again.';
   }
-  return isZh
+  if (code === 'rate_limited') return isZh
     ? '当前生成请求较多，请稍候几秒再试（未扣费）'
     : 'Too many requests right now. Wait a few seconds and try again (not charged).';
+  return '';
 }
 
 const ZH_EXACT_FALLBACKS: Array<[RegExp, string]> = [
@@ -180,8 +182,17 @@ export function formatUserError(
 
   if (opts?.errorCode === quoteSpecCode) return quoteSpec[locale](raw);
   if (raw.startsWith(quoteSpecCode + ': ')) return quoteSpec[locale](raw.slice(quoteSpecCode.length + 2));
+  const policy = displayPolicy(raw) ?? (opts?.errorCode === 'CONTENT_POLICY_VIOLATION' ? 'content_policy' : undefined);
+  if (policy === 'output_policy_rejected') return outputPolicyNotice[locale];
+  if (policy) {
+    return isZh
+      ? '内容未通过审核，请修改提示词或更换参考图。'
+      : 'Content review failed. Edit the prompt or replace the reference image.';
+  }
+
   if (opts?.errorCode) {
-    return formatByErrorCode(opts.errorCode, raw, isZh);
+    const known = formatByErrorCode(opts.errorCode, raw, isZh);
+    if (known) return known;
   }
 
   if (!raw) {
@@ -360,15 +371,6 @@ export function formatUserError(
     return isZh
       ? '视频续写需要连接源视频，并选择支持续写的视频模型'
       : 'Video extension requires a source video and a model that supports extend mode.';
-  }
-
-  // 14. Content Safety / Moderation
-  const policy = displayPolicy(raw);
-  if (policy === 'output_policy_rejected') return outputPolicyNotice[locale];
-  if (policy) {
-    return isZh
-      ? '内容未通过审核，请修改提示词或更换参考图。'
-      : 'Content review failed. Edit the prompt or replace the reference image.';
   }
 
   // 15. Connector / Vela / OpenDesign Upload & Download

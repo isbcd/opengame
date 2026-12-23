@@ -416,7 +416,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
   lastCostUsd?: number;
   lastDurationMs?: number;
   errorMessage?: string;
-  errorCode?: 'QUOTE_SPEC_UNAVAILABLE' | 'insufficient_balance' | 'tier_limit_exceeded' | 'auth_expired' | 'rate_limited' | 'video_concurrency_limit_exceeded';
+  errorCode?: 'CONTENT_POLICY_VIOLATION' | 'QUOTE_SPEC_UNAVAILABLE' | 'insufficient_balance' | 'tier_limit_exceeded' | 'auth_expired' | 'rate_limited' | 'video_concurrency_limit_exceeded';
   autoCreateWorkflow?: boolean;
   takeHistory?: NodeTake[];
   /** Legacy mirror read by cloud `writeTake` (`COALESCE(takes, takeHistory)`); kept in sync on in-place fills. */

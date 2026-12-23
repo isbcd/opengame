@@ -1207,7 +1207,11 @@ describe('OPEND-8361 generation recovery', () => {
     ['image', { count: 3 }, 'invalid count', 'Output count', ''],
     ['text', { messages: [{ role: 'user', content: [{ type: 'text', text: 'abc' }, { type: 'image_url' }] }] },
       'image_url not supported', 'Reference media', ''],
-    ['video', {}, 'unable to process 720p', 'Generation settings', ''],
+    ['video', {}, 'supported durations: 5, 10, 0, 70, secret', 'Duration', '5s, 10s'],
+    ['video', {}, '支持的时长：5 秒、10秒、15', 'Duration', '5s, 10s, 15s'],
+    ['video', {}, '支持的声音设置：开、关、未知', 'Audio', 'On, Off'],
+    ['video', {}, 'supported generate_audio: on, off, true, false', 'Audio', 'On, Off'],
+    ['video', {}, '支持的比例：1:1、16:9', 'Aspect ratio', '1:1, 16:9'],
   ] as const) {
     it(`stops a confirmed ${modality} order after 400 for ${setting}: ${rejection.slice(0, 16)}`, async () => {
       const f = fixture(modality);
@@ -1227,6 +1231,28 @@ describe('OPEND-8361 generation recovery', () => {
       assert.equal(f.job.status, 'failed');
       assert.equal(f.job.errorCode, 'QUOTE_SPEC_UNAVAILABLE');
       assert.equal(f.job.errorMessage, setting + ' unavailable.' + (options ? ' Available options include ' + options + '.' : '') + ' Adjust the settings and request a new quote.');
+    });
+  }
+
+  for (const [code, message, policy] of [
+    ['CONTENT_POLICY_VIOLATION', 'blocked', true],
+    ['invalid_request', 'Input rejected by content moderation', true],
+    ['', '参考素材未通过内容审核', true],
+    ['invalid_request', 'Prompt too long'],
+    ['invalid_request', 'unable to process 720p'],
+    ['voice_not_found', 'Audio voice not found'],
+    ['model_disabled', 'Audio model disabled'],
+    ['insufficient_balance', 'Insufficient balance'],
+    ['invalid_request', 'Word count exceeds the maximum prompt length'],
+  ] as const) {
+    it(`preserves non-spec failures without retrying: ${message}`, async () => {
+      const f = fixture('video');
+      Object.assign(f.order, { quote_id: 'confirmed' });
+      await f.send(() => Response.json({ error: { code, message } }, { status: 400 }));
+      assert.equal(f.calls.length, 1);
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, policy ? 'CONTENT_POLICY_VIOLATION' : code);
+      assert.equal(f.job.errorMessage, policy ? 'Content blocked by safety checks.' : message);
     });
   }
 

@@ -21,7 +21,7 @@ export function validQuoteOption(field: QuoteField, value: string): boolean {
     case 'duration': return /^(?:[1-9]|[1-5]\d|60)s$/.test(value);
     case 'quality': return /^(?:low|medium|high|standard|hd)$/i.test(value);
     case 'count': return /^[1-4]$/.test(value);
-    case 'audio': return /^(?:true|false)$/.test(value);
+    case 'audio': return /^(?:true|false|On|Off)$/.test(value);
     default: return false;
   }
 }

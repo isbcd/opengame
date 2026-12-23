@@ -20,6 +20,7 @@ import {
   type TvInternalQuoteCard,
   type TvSuperAgentCanvasSummary,
 } from '../../../../../packages/opentv-contracts/index.ts';
+import { jobNotice } from './job-notice.ts';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import {
   createBlankStory,
@@ -3636,8 +3637,10 @@ export function internalSuperAgentRoutes(
       canvas_id: string;
       node_id: string;
       status: string;
+      error_code: string | null;
+      error_message: string | null;
     }>(
-      `SELECT j.job_id, j.run_id, r.project_id, r.canvas_id, j.node_id, j.status
+      `SELECT j.job_id, j.run_id, r.project_id, r.canvas_id, j.node_id, j.status, j.error_code, j.error_message
        FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
        WHERE r.workspace_id = $1 AND ($2::text IS NULL OR r.project_id = $2) AND ($3::text IS NULL OR j.run_id = $3)
          AND (
@@ -3659,6 +3662,7 @@ export function internalSuperAgentRoutes(
       canvasId: row.canvas_id,
       nodeId: row.node_id,
       status: row.status,
+      ...jobNotice(row),
     }));
     return c.json({ jobs });
   });
@@ -3675,8 +3679,10 @@ export function internalSuperAgentRoutes(
       canvas_id: string;
       node_id: string;
       status: string;
+      error_code: string | null;
+      error_message: string | null;
     }>(
-      `SELECT j.job_id, j.run_id, r.project_id, r.canvas_id, j.node_id, j.status
+      `SELECT j.job_id, j.run_id, r.project_id, r.canvas_id, j.node_id, j.status, j.error_code, j.error_message
        FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
        WHERE r.workspace_id = $1 AND j.job_id = $2
          AND (
@@ -3699,6 +3705,7 @@ export function internalSuperAgentRoutes(
       canvasId: row.canvas_id,
       nodeId: row.node_id,
       status: row.status,
+      ...jobNotice(row),
     } satisfies TvInternalJobRecord);
   });
 

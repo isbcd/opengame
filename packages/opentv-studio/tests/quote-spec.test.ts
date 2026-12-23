@@ -20,3 +20,27 @@ test('renders the rejected setting and only verified choices in every supported 
   }
   assert.equal(seen.size, 11);
 });
+
+test('policy codes, text-only rejections and unknown codes are not rate limits', () => {
+  for (const errorCode of ['CONTENT_POLICY_VIOLATION', 'invalid_request', undefined] as const) {
+    const raw = errorCode === 'CONTENT_POLICY_VIOLATION' ? 'blocked' : '内容审核未通过';
+    assert.match(formatUserError(raw, 'zh-CN', { errorCode }), /内容未通过审核/);
+    assert.match(formatUserError(raw, 'en-US', { errorCode }), /Content review failed/);
+  }
+  assert.equal(formatUserError('Voice not found', 'en-US', { errorCode: 'voice_not_found' }), 'Voice not found');
+  assert.match(formatUserError('', 'en-US', { errorCode: 'rate_limited' }), /Too many requests/);
+});
+
+test('audio choices and durations use human-readable units, including older saved messages', () => {
+  for (const locale of locales) {
+    const render = getTranslations(locale).quoteSpec;
+    const switches = render(quoteSpecMessage('audio', ['true', 'false']));
+    assert.doesNotMatch(switches, /true|false/);
+    assert.notEqual(switches, render(quoteSpecMessage('audio', [])));
+    if (locale === 'zh-CN') {
+      assert.match(switches, /开 \/ 关/);
+      assert.match(render(quoteSpecMessage('duration', ['5s'])), /5 秒/);
+    }
+    if (locale === 'en-US') assert.match(switches, /On \/ Off/);
+  }
+});

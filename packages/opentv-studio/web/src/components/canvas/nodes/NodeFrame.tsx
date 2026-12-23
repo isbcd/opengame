@@ -166,8 +166,8 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
   const errorMessage = tierFailure
     ? membership[locale].tierFailure
     : mediaLimitMessage(data.errorCode, isZh) ?? sanitizeUserErrorMessage(data.errorMessage, isZh);
-  const rejectedInput = isError && !data.errorCode && (nodeType === 'video' || nodeType === 'image') &&
-    !!errorMessage && isContentSafetyError(errorMessage);
+  const rejectedInput = isError && (nodeType === 'video' || nodeType === 'image') &&
+    (data.errorCode === 'CONTENT_POLICY_VIOLATION' || isContentSafetyError(errorMessage ?? ''));
   const hasOpenOrder = useAppStore(s => rejectedInput && nodeType === 'video' &&
     s.getActiveProject()?.videoOrders?.some(order => order.canvasId === s.activeCanvasId &&
       order.nodeId === id && (order.status === 'pending' || order.status === 'succeeded')));
@@ -542,11 +542,11 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
                   context: 'node',
                 });
         return (
-        <div role="alert" className="otv-node-error-strip nodrag" title={quoteError ?? localizeWorkflowSummary(errorMessage || errorSummary, locale)}>
+        <div role="alert" className="otv-node-error-strip nodrag" title={rejectedInput ? displayError : quoteError ?? localizeWorkflowSummary(errorMessage || errorSummary, locale)}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--od-space-6)' }}>
               <RiErrorWarningLine size={12} className="otv-node-error-icon" />
-              <span className="otv-node-error-summary" data-quote-error={quoteError ? true : undefined}>{displayError}</span>
+              <span className="otv-node-error-summary" data-quote-error={quoteError || rejectedInput ? true : undefined}>{displayError}</span>
             </div>
             {!!batchWarning && <span className="otv-batch-warning">{failureGuide[locale].batch(batchWarning)}</span>}
             {rejectedInput && !hasOpenOrder && (

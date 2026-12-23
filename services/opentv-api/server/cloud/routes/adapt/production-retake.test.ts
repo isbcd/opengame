@@ -109,15 +109,24 @@ it('binds the price to the reviewed take, submits once and changes films only af
     [{ assetId: 'cast-mei', role: 'reference', expectedSha256: portraitHash }]);
   assert.equal((await read()).film.asset, film);
   rows[0].status = 'failed';
+  assert.equal((await quote(card, 409)).error, 'ALREADY_CONFIRMED');
+  const errorMessage = 'Audio unavailable. Available options include On, Off. Adjust the settings and request a new quote.';
+  Object.assign(rows[0], { error_code: 'QUOTE_SPEC_UNAVAILABLE', error_message: errorMessage });
+  Object.assign(nodes[1].data, { status: 'error', lastJobId: rows[0].job_id, activeTakeIndex: 0,
+    takeHistory: [{ id: retake.asset, outputAssets: nodes[1].data.outputAssets }] });
   const failed = await read();
+  assert.equal(failed.shots?.[1].errorCode, 'QUOTE_SPEC_UNAVAILABLE');
+  assert.equal(failed.shots[1].errorMessage, errorMessage);
+  await quote({ batchId: randomUUID() }, 200);
   assert.equal(failed.shots[1].asset, retake.asset);
   assert.equal(failed.film.asset, film);
   assert.deepEqual(failed.review, review);
-  assert.equal((await quote(card, 409)).error, 'ALREADY_CONFIRMED');
+  assert.equal((await quote(card, 409)).error, 'QUOTE_CHANGED');
   assert.deepEqual(orders, ['shot-2']);
   assert.deepEqual(enqueued, [rows[0].job_id]);
   // Simulate the worker committing a new active take in the graph.
   rows[0].status = 'succeeded';
+  nodes[1].data.status = 'completed';
   nodes[1].data.outputAssets[0].id = rows[0].job_id;
   const changed = await read();
   assert.equal(changed.videoModel, 'base');
