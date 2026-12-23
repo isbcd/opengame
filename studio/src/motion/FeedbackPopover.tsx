@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent 
 import { Dialog } from '@base-ui/react/dialog';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Tooltip } from '../components/ui/Tooltip';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
@@ -230,15 +231,16 @@ export function FeedbackPopover({
                       })}
                     </div>
                     {source === 'other' && (
-                      <input
+                      <Input
+                        size="default"
                         type="text"
-                        className={`${styles.input} ${styles.otherInput}`}
+                        className={styles.otherInput}
                         disabled={submitting}
                         aria-label={copy.otherPlaceholder}
                         value={sourceOther}
                         maxLength={120}
                         placeholder={copy.otherPlaceholder}
-                        onChange={event => setSourceOther(event.target.value)}
+                        onValueChange={setSourceOther}
                       />
                     )}
                   </div>
@@ -250,15 +252,15 @@ export function FeedbackPopover({
                       </label>
                       <span className={styles.optional}>{copy.optionalTag}</span>
                     </div>
-                    <input
+                    <Input
                       id={contactId}
+                      size="default"
                       type="text"
-                      className={styles.input}
                       disabled={submitting}
                       value={contact}
                       maxLength={120}
                       placeholder={copy.contactPlaceholder}
-                      onChange={event => setContact(event.target.value)}
+                      onValueChange={setContact}
                     />
                   </div>
 

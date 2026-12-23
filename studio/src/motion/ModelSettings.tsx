@@ -1,6 +1,9 @@
 import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { CloudModelSettings } from './CloudModelSettings';
+import { Badge } from 'open-design-ui/badge';
+import { Divider } from 'open-design-ui/divider';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { send } from './reporting';
@@ -129,12 +132,12 @@ function LocalModelSettings({ onClose, openAccount, initialCategory = 'all', pro
     return <Tooltip label={`${item.label} · ${roleHint}`} wrap key={item.id}><Button variant="plain" aria-label={`${item.label} · ${roleHint}${providerListStatus(item) ? ` · ${t(providerListStatus(item) === 'available' ? 'Available' : 'Disabled')}` : ''}`} className="om-nav-item om-provider-item" data-status={providerListStatus(item)} onClick={() => select(item.id)} aria-current={item.id === selected ? 'page' : undefined}>
       <ProviderAvatar name={item.label} provider={item} /><span className="om-provider-item-name">{item.label}<small className="sr-only">{roleHint}</small></span>
       {official && <span className="om-badge om-official-badge">{t('Official')}</span>}
-      {providerListStatus(item) === 'available' ? <span className="om-status-dot" role="img" aria-label={t('Available')} /> : providerListStatus(item) === 'disabled' ? <span className="om-badge">{t('Disabled')}</span> : null}
+      {providerListStatus(item) === 'available' ? <Badge dot variant="success" size="sm" label={t('Available')} className="om-status-dot shrink-0" /> : providerListStatus(item) === 'disabled' ? <span className="om-badge">{t('Disabled')}</span> : null}
     </Button></Tooltip>;
   };
   return <section className="om-provider-settings" data-detail={detailOpen} aria-label={t('Model providers')}>
     <aside className="om-provider-list">
-      <div className="om-provider-search"><label className="om-field"><RemixIcon name="search-line" size={16} /><input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder={t('Search providers…')} aria-label={t('Search providers')} /></label>
+      <div className="om-provider-search"><Input size="default" type="search" prefix={<RemixIcon name="search-line" size={15} className="text-text-muted" />} value={query} onValueChange={setQuery} placeholder={t('Search providers…')} aria-label={t('Search providers')} />
         <Menu tooltip={t('Filter providers')} className="om-filter-menu" modal={false} aria-label={t('Filter providers')} trigger={<IconButton size="xs" variant="ghost" className="motion-icon-button" aria-label={t('Filter providers')} icon={<RemixIcon name="filter-3-line" size={17} />} />}>
           <MenuRadioGroup value={category} onValueChange={value => { tracking.reportSettingsClick('provider_list', 'provider_filter'); setCategory(String(value)); }}>{categories.map(item => <MenuRadioItem value={item.id} key={item.id}>{item.id === 'language' ? modelKindLabel('text', t, locale) : t(item.label)}</MenuRadioItem>)}</MenuRadioGroup><MenuSeparator /><div className="om-menu-caption">{t('Status')}</div><MenuRadioGroup value={status} onValueChange={value => setStatus(String(value))}>{[['all', 'All statuses'], ['enabled', 'Enabled'], ['disabled', 'Disabled'], ['configured', 'Configured'], ['unconfigured', 'Not configured']].map(([id, label]) => <MenuRadioItem key={id} value={id}>{t(label)}</MenuRadioItem>)}</MenuRadioGroup><MenuSeparator /><div className="om-menu-caption">{t('API protocol')}</div><MenuRadioGroup value={protocol} onValueChange={value => setProtocol(String(value))}>{[['all', 'All protocols'], ['openai', 'OpenAI compatible'], ['anthropic', 'Anthropic'], ['google', 'Google Gemini'], ['media', 'Media'], ['account', 'Your account'], ['agent', 'Local Agent']].map(([id, label]) => <MenuRadioItem key={id} value={id}>{t(label)}</MenuRadioItem>)}</MenuRadioGroup>
         </Menu>
@@ -145,7 +148,7 @@ function LocalModelSettings({ onClose, openAccount, initialCategory = 'all', pro
       <nav aria-label={t('Providers')} className="om-provider-items">
         {showSidebarGroups ? <>
           {officialProviders.map(renderProviderItem)}
-          <div className="om-provider-divider" role="separator" />
+          <Divider className="om-provider-divider my-1" />
           {otherProviders.map(renderProviderItem)}
         </> : providers.map(renderProviderItem)}
         {directory.data && !providers.length && <p className="om-empty om-muted">{t('No matching providers')}</p>}

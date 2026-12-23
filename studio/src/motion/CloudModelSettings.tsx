@@ -1,3 +1,4 @@
+import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
 import { useState, type MouseEvent } from 'react';
 import type { DirectoryModel, ProviderConnection } from '../../../shared/provider-directory';
@@ -106,15 +107,19 @@ export function CloudModelSettings({
           </header>
 
           {isMockGateway && (
-            <section className="om-card om-card-stack" role="status" data-mock-gateway="true">
-              <div className="om-settings-row">
-                <h2 className="om-subtitle">{t('Local Mock Models')}</h2>
-                <span className="om-badge" data-active="true">MODEL_GATEWAY_MODE=mock</span>
-              </div>
-              <p className="om-muted">
-                {t('Media generation returns deterministic local fixture assets (PNG image, MP4 video, WAV audio) without external API calls or billing. Configure MODEL_GATEWAY_MODE=opendesign with platform credentials for live models.')}
-              </p>
-            </section>
+            <Alert
+              variant="neutral"
+              role="status"
+              data-mock-gateway="true"
+              className="w-full"
+              title={
+                <span className="inline-flex items-center gap-2">
+                  <span>{t('Local Mock Models')}</span>
+                  <span className="om-badge" data-active="true">MODEL_GATEWAY_MODE=mock</span>
+                </span>
+              }
+              description={t('Media generation returns deterministic local fixture assets (PNG image, MP4 video, WAV audio) without external API calls or billing. Configure MODEL_GATEWAY_MODE=opendesign with platform credentials for live models.')}
+            />
           )}
 
           <GatewayStatusCard provider={provider} data={data} openAccount={models.length > 0 ? openAccount : undefined} />

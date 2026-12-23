@@ -23,6 +23,7 @@ import { startAccountLogin } from './accountLogin';
 import { announceOdSessionChange, bindStudioSignoutOwner, studioSignoutOwner, noteOdSessionAccount, signOutMergedSiteAmrSessionBeforeNavigation, subscribeMergedSessionChanges, type MergedSessionSource, type MergedSessionState } from './odSessionChannel';
 import { isDesktopApp } from '../utils/platformHost';
 export { buildLoginUrl } from './accountLogin';
+import { Avatar } from 'open-design-ui/avatar';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import * as tracking from './pageTracking';
@@ -1158,7 +1159,12 @@ export function AccountSettings({ subscription = false, openProviders, openFreeI
     )}
     {state.error ? <SettingsError retry={() => void state.refresh(true)} /> : !account ? <SettingsLoading /> : <>
       <div className="om-account-identity">
-        <span className={showGuestAvatar ? 'om-avatar om-account-guest-avatar' : 'om-avatar'}><RemixIcon name="user-3-line" size={showGuestAvatar ? 26 : 36} /></span>
+        <Avatar
+          size="xl"
+          variant="neutral"
+          className={showGuestAvatar ? 'om-avatar om-account-guest-avatar' : 'om-avatar'}
+          icon={<RemixIcon name="user-3-line" size={showGuestAvatar ? 26 : 36} />}
+        />
         <h1 className="om-title">{subscription ? t('Subscription & usage') : named ? name : email || t('Your OpenDesign account')}</h1>
         <p className="om-muted">{(subscription || named) && email ? email : t('Your creative workspace, connected.')}</p>
       </div>

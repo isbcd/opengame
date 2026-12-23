@@ -1,4 +1,5 @@
 import { hasUnseenJobOutput } from './unseenJobOutput';
+import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { trackV2ElementClicked } from './trackingV2';
@@ -1345,7 +1346,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       const studioHeadingTabs = studio && (hasGuide || hasCommunity) ? (
         <div className="om-choice-tabs" role="group" aria-label={t('Guide & assets')}>
           {hasGuide && <Button variant="plain" className="om-nav-item" aria-pressed={guide} onClick={() => selectStudioTab('guide')}>{t('How it works')}</Button>}
-          <Button variant="plain" className="om-nav-item" aria-pressed={!guide && !communityView} onClick={() => selectStudioTab('library')}>{t('Generations')}{activePlaceholderCount > 0 && <span className="om-badge om-tab-count" role="status">{activePlaceholderCount}</span>}</Button>
+          <Button variant="plain" className="om-nav-item" aria-pressed={!guide && !communityView} onClick={() => selectStudioTab('library')}>{t('Generations')}{activePlaceholderCount > 0 && <Badge count={activePlaceholderCount} size="sm" variant="inverted" className="om-tab-count" role="status" />}</Button>
           {hasCommunity && <Button variant="plain" className="om-nav-item" aria-pressed={communityView} onClick={() => selectStudioTab('community', communityHub)}>{t('Community', undefined, 'home nav')}</Button>}
         </div>
       ) : undefined;

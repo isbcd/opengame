@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { Menu, MenuGroup, MenuGroupLabel, MenuRadioGroup, MenuRadioItem, MenuSeparator } from '../components/ui/Menu';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -173,12 +174,15 @@ export function AssetGalleryToolbar({
     </div>
     <div className="om-asset-gallery-tools">
       {!hideSearch && (
-        <label className="om-field om-asset-search"><RemixIcon name="search-line" size={16} /><input
+        <Input
+          size="default"
           type="search"
+          className="om-asset-search"
+          prefix={<RemixIcon name="search-line" size={15} className="text-text-muted" />}
           aria-label={searchPlaceholder}
           placeholder={searchPlaceholder}
           value={query}
-          onChange={event => setQuery(event.currentTarget.value)}
+          onValueChange={setQuery}
           onBlur={event => setQuery(event.currentTarget.value)}
           onKeyDown={event => {
             if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
@@ -187,7 +191,7 @@ export function AssetGalleryToolbar({
             }
           }}
           maxLength={200}
-        /></label>
+        />
       )}
       {design && onDesignScenarioFilterChange && (
         <Menu
