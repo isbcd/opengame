@@ -414,6 +414,7 @@ function viewerChoiceKey(owner: string, chatId: string) {
 }
 
 import type { ActiveDesignProjectAccess } from '../opendesign/OpenDesignStudioSurface';
+import { RiCloseLine, RiDownload2Line } from 'open-design-ui/icons';
 const ArtifactBrowserPane = preloadableLazyWithChunkReload(() =>
   Promise.all([
     import('./ArtifactBrowserPane'),
@@ -1272,19 +1273,19 @@ export function SuperAgentWorkspace({
     () => openTabIds.some(id => viewerArtifacts.find(item => item.id === id)?.kind === 'game-project'),
     [openTabIds, viewerArtifacts],
   );
-  // Follow the active artifact kind so non-game creative artifacts (images, videos, designs,
-  // motion, files) never inherit Game Studio feed/topbar chrome from stale requestedMode or
-  // background game tabs (OPEND-8471), while keeping Game Studio tab-switcher chrome intact
-  // for web preview tabs opened inside Game Studio.
-  const isNonGameCreativeArtifact = Boolean(
-    currentViewerArtifact
-    && currentViewerArtifact.kind !== 'game-project'
-    && currentViewerArtifact.kind !== 'web',
-  );
+  // Follow the active artifact kind so non-game deliverable/studio artifacts (images, videos, designs, TV canvas)
+  // never inherit Game Studio feed/topbar chrome from stale requestedMode or background game tabs (OPEND-8471),
+  // while preserving GameStudioTopbar for web/catalog tabs opened via Game Studio's built-in browser switcher.
+  const isGameContext = requestedMode === 'game' || effectiveActiveChat?.intent === 'game' || hasOpenGameTab;
+  const keepsGameChrome =
+    !currentViewerArtifact
+    || currentViewerArtifact.kind === 'game-project'
+    || (currentViewerArtifact.kind === 'web' && !isTvCanvasArtifact(currentViewerArtifact) && isGameContext)
+    || (currentViewerArtifact.kind === 'model-catalog' && isGameContext);
   const viewerStudioMode: 'default' | 'game' =
-    isNonGameCreativeArtifact
-      ? 'default'
-      : (requestedMode === 'game' || effectiveActiveChat?.intent === 'game' || currentViewerArtifact?.kind === 'game-project' || hasOpenGameTab ? 'game' : 'default');
+    currentViewerArtifact?.kind === 'game-project'
+      ? 'game'
+      : (keepsGameChrome && isGameContext ? 'game' : 'default');
   // The opening tab sets the split and sidebar breakpoint for this viewer session.
   // Keep the layout responsive without letting subsequent tabs move the divider.
   const prefersStage = viewerStudioMode === 'game'
@@ -5204,6 +5205,10 @@ export function SuperAgentWorkspace({
                     flushSync(() => setViewerExpanded(false));
                     catalogComposerRef.current?.(id, prompt);
                   }}
+                  onFocusComposer={prompt => {
+                    flushSync(() => setViewerExpanded(false));
+                    catalogComposerRef.current?.(routedChatIdRef.current ?? '', prompt ?? '');
+                  }}
                   onOpenResource={item => void handleOpenResource(item)}
                   onToggleExpand={() => {
                     const expanded = !viewerExpanded;
@@ -5314,7 +5319,7 @@ export function SuperAgentWorkspace({
                 variant="plain"
                 aria-label={t('Close')}
                 onClick={() => setFeedbackOpen(false)}
-                icon={<RemixIcon name="close-line" size={16} />}
+                icon={<RiCloseLine size={16} />}
               />
             </div>
 
@@ -5375,7 +5380,7 @@ export function SuperAgentWorkspace({
                   className="om-sa-feedback-export-btn"
                   onClick={handleExportSessionLogs}
                 >
-                  <RemixIcon name="download-2-line" size={14} />
+                  <RiDownload2Line size={14} />
                   <span>{t('Download log ZIP')}</span>
                 </Button>
               )}

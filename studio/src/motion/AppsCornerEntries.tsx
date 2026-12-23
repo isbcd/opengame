@@ -1,9 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
-import RiBuildingLine from 'open-design-ui/icons/building-line';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Menu, MenuItem } from '../components/ui/Menu';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { isDesktopApp, openExternalUrl } from '../utils/platformHost';
 import { mapCreativePageToV2Page } from '../router/routeRegistry';
@@ -16,6 +14,7 @@ import { PricingEntry } from './PricingEntry';
 import { trackV2ElementClicked } from './trackingV2';
 import { openDesignLocalizedUrl, routerUrl } from './navigationUrls';
 import styles from './AppsCornerEntries.module.css';
+import { RiBookOpenLine, RiChat1Line, RiDownload2Line, RiExternalLinkLine, RiQuestionLine, RiBuildingLine } from 'open-design-ui/icons';
 
 function detectDesktopOs(): 'mac' | 'windows' | 'other' {
   if (typeof navigator === 'undefined') return 'other';
@@ -107,7 +106,7 @@ function SidebarDownloadDesktopLink({ trackingPage }: { trackingPage: CreativePa
         });
       }}
     >
-      <RemixIcon name="download-2-line" size={16} aria-hidden="true" />
+      <RiDownload2Line size={16} aria-hidden="true" />
       <span>{label}</span>
     </a>
   );
@@ -148,7 +147,7 @@ export function HelpMenu({ inDrawer = false }: { inDrawer?: boolean }) {
         className="om-selection-panel om-menu-panel"
         trigger={inDrawer ? (
           <Button variant="plain" type="button" className="om-app-sidebar-item">
-            <RemixIcon name="question-line" size={18} />
+            <RiQuestionLine size={18} />
             <span className="om-app-sidebar-item-label">{t('Help')}</span>
           </Button>
         ) : (
@@ -157,7 +156,7 @@ export function HelpMenu({ inDrawer = false }: { inDrawer?: boolean }) {
             type="button"
             className={styles.floatingHelpFab}
             aria-label={t('Help')}
-            icon={<RemixIcon name="question-line" size={18} />}
+            icon={<RiQuestionLine size={18} />}
           />
         )}
       >
@@ -171,9 +170,9 @@ export function HelpMenu({ inDrawer = false }: { inDrawer?: boolean }) {
           }}
         >
           <span className="om-menu-label">
-            <RemixIcon name="book-open-line" size={15} />
+            <RiBookOpenLine size={15} />
             {t('Help Center')}
-            <RemixIcon className="om-menu-external" name="external-link-line" size={13} />
+            <RiExternalLinkLine className="om-menu-external" size={13} />
           </span>
         </MenuItem>
         <MenuItem
@@ -188,7 +187,7 @@ export function HelpMenu({ inDrawer = false }: { inDrawer?: boolean }) {
           <span className="om-menu-label">
             <img src={community.icon} width={15} height={15} alt="" />
             {communityLabel}
-            <RemixIcon className="om-menu-external" name="external-link-line" size={13} />
+            <RiExternalLinkLine className="om-menu-external" size={13} />
           </span>
         </MenuItem>
         <MenuItem
@@ -202,7 +201,7 @@ export function HelpMenu({ inDrawer = false }: { inDrawer?: boolean }) {
           }}
         >
           <span className="om-menu-label">
-            <RemixIcon name="chat-1-line" size={15} />
+            <RiChat1Line size={15} />
             {supportLabel}
           </span>
         </MenuItem>

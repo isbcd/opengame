@@ -15,12 +15,14 @@ import { Divider } from 'open-design-ui/divider';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useNavigate } from 'react-router';
 import type { WorkflowTemplate } from '@shared/types';
-import { cloudEnabled } from '@/api/cloud';
+import { cloudEnabled, isCloud } from '@/api/cloud';
 import { productMediaUrl } from '@/api/transport';
 import { buildWorkspacePath } from '@/router/paths';
-import { useAppStore } from '@/store/useAppStore';
+import { hasUnsavedChanges } from '@/store/canvasSaves';
+import { confirmCanvasLeave, isCloudWorkspaceReadOnly, useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { markCanvasPendingTemplateLayout } from '../canvas/useTemplateAutoLayout';
+import { resolveMultiCanvasUiState } from '../chrome/multiCanvasPolicy';
 import { FloatingDrawerShell } from './FloatingDrawerShell';
 
 interface ToolItem {
@@ -68,12 +70,15 @@ function resolveTemplateCover(tpl: WorkflowTemplate): string {
 export const AllToolsDrawer: React.FC = () => {
   const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
+  const accountStatus = useAppStore((s) => s.accountStatus);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const workspaceReadOnly = isCloudWorkspaceReadOnly(accountStatus);
   const viewMode = useAppStore((s) => s.viewMode);
   const drawerPinned = useAppStore((s) => s.drawerPinned);
   const templates = useAppStore((s) => s.templates);
   const refreshTemplates = useAppStore((s) => s.refreshTemplates);
   const createCanvasFromTemplate = useAppStore((s) => s.createCanvasFromTemplate);
+  const createProjectFromTemplate = useAppStore((s) => s.createProjectFromTemplate);
   const deleteTemplate = useAppStore((s) => s.deleteTemplate);
   const addNode = useAppStore((s) => s.addNode);
   const connectNodes = useAppStore((s) => s.connectNodes);
@@ -312,7 +317,7 @@ export const AllToolsDrawer: React.FC = () => {
     const vid1 = addNode('video', {
       position: { x: 760, y: 80 },
       data: {
-        label: isZh ? '动态片段 1 (H3 $0.015/s)' : 'Motion Clip 1',
+        label: isZh ? (isCloud() ? '动态片段 1' : '动态片段 1 (H3 $0.015/s)') : 'Motion Clip 1',
         model: 'minimax/h3-developer/image-to-video',
         mode: 'image-to-video',
         durationSec: 5,
@@ -376,7 +381,13 @@ export const AllToolsDrawer: React.FC = () => {
         {
           id: 'upscale',
           title: isZh ? '高清放大' : 'HD Upscale',
-          desc: isZh ? '图片/视频画质超分重构 ($0.01)' : 'Image & video upscaling ($0.01)',
+          desc: isCloud()
+            ? isZh
+              ? '图片/视频画质超分重构'
+              : 'Image & video upscaling'
+            : isZh
+              ? '图片/视频画质超分重构 ($0.01)'
+              : 'Image & video upscaling ($0.01)',
           icon: <GenerationModeIcon mode="upscale" size={16} />,
           keywords: 'upscale hd 超分 放大',
           onClick: spawnUpscale,
@@ -392,7 +403,13 @@ export const AllToolsDrawer: React.FC = () => {
         {
           id: 'extend',
           title: isZh ? '视频续写' : 'Video Extend',
-          desc: isZh ? '延续镜头动作与景别扩展时长 (HappyWan)' : 'Extend shot seamlessly ($0.045/s)',
+          desc: isCloud()
+            ? isZh
+              ? '延续镜头动作与景别扩展时长'
+              : 'Extend shot motion and duration seamlessly'
+            : isZh
+              ? '延续镜头动作与景别扩展时长 (HappyWan)'
+              : 'Extend shot seamlessly ($0.045/s)',
           icon: <GenerationModeIcon mode="video-extend" size={16} />,
           keywords: 'extend video continue happywan 续写 延长 视频 原片',
           onClick: spawnVideoExtend,
@@ -400,7 +417,13 @@ export const AllToolsDrawer: React.FC = () => {
         {
           id: 'lipsync',
           title: isZh ? '口型同步 (Lip-Sync)' : 'Lip-Sync Dialogue',
-          desc: isZh ? '人物视频 + 配音音轨精准对口型 ($0.013)' : 'Sync mouth motion to speech ($0.013)',
+          desc: isCloud()
+            ? isZh
+              ? '人物视频 + 配音音轨精准对口型'
+              : 'Sync mouth motion to speech audio'
+            : isZh
+              ? '人物视频 + 配音音轨精准对口型 ($0.013)'
+              : 'Sync mouth motion to speech ($0.013)',
           icon: <GenerationModeIcon mode="lipsync" size={16} />,
           keywords: 'lipsync veed 口型 对口型 配音',
           onClick: spawnLipSync,
@@ -477,7 +500,13 @@ export const AllToolsDrawer: React.FC = () => {
         {
           id: 'short-drama',
           title: isZh ? '短剧一键成片' : 'One-Click Short Drama',
-          desc: isZh ? '剧本 -> 9:16 关键帧 -> H3 $0.015/s -> 配音合成' : '9:16 drama pipeline with 1/10-cost models',
+          desc: isCloud()
+            ? isZh
+              ? '剧本 -> 9:16 关键帧 -> 动态视频 -> 配音合成'
+              : 'Script -> 9:16 keyframes -> motion clips -> voiceover stitch'
+            : isZh
+              ? '剧本 -> 9:16 关键帧 -> H3 $0.015/s -> 配音合成'
+              : '9:16 drama pipeline with 1/10-cost models',
           icon: <RiMovieAiLine size={16} aria-hidden="true" />,
           keywords: 'short drama 9:16 短剧 成片',
           onClick: () => spawnDramaPipeline('short'),
@@ -621,16 +650,51 @@ export const AllToolsDrawer: React.FC = () => {
                               type="button"
                               variant="primary"
                               size="xs"
+                              disabled={workspaceReadOnly}
                               onClick={async () => {
-                                const created = await createCanvasFromTemplate(tpl.id, tpl.name);
-                                if (created && activeProjectId) {
-                                  markCanvasPendingTemplateLayout(activeProjectId, created.id);
+                                if (workspaceReadOnly) return;
+                                const { applyTemplateMode } = resolveMultiCanvasUiState(cloudEnabled('MultiCanvas'), 1);
+                                const closeDrawerIfNeeded = () => {
                                   if (
                                     !drawerPinned ||
                                     (tpl.id === 'tpl-comic-changan-16x9' && viewMode === 'canvas')
                                   ) {
                                     setActiveDrawer(null);
                                   }
+                                };
+                                if (applyTemplateMode === 'new-project') {
+                                  if (hasUnsavedChanges() && !(await confirmCanvasLeave())) return;
+                                  try {
+                                    const createdProject = await createProjectFromTemplate(tpl.id, tpl.name);
+                                    if (createdProject?.id) {
+                                      const targetCanvasId =
+                                        useAppStore.getState().activeCanvasId ??
+                                        createdProject.activeCanvasId ??
+                                        createdProject.canvases?.[0]?.id;
+                                      if (targetCanvasId) {
+                                        markCanvasPendingTemplateLayout(createdProject.id, targetCanvasId);
+                                      }
+                                      closeDrawerIfNeeded();
+                                      void navigate(buildWorkspacePath(createdProject.id, viewMode, targetCanvasId), {
+                                        state: { remixedTemplateId: tpl.id },
+                                      });
+                                    }
+                                  } catch (err) {
+                                    pushToast(
+                                      err instanceof Error
+                                        ? err.message
+                                        : isZh
+                                          ? '从模板创建项目失败，请重试'
+                                          : 'Failed to instantiate template',
+                                      'error',
+                                    );
+                                  }
+                                  return;
+                                }
+                                const created = await createCanvasFromTemplate(tpl.id, tpl.name);
+                                if (created && activeProjectId) {
+                                  markCanvasPendingTemplateLayout(activeProjectId, created.id);
+                                  closeDrawerIfNeeded();
                                   void navigate(buildWorkspacePath(activeProjectId, viewMode, created.id), {
                                     state: { remixedTemplateId: tpl.id },
                                   });

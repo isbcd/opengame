@@ -8,7 +8,6 @@
 import { Button } from 'open-design-ui/button';
 import { useEffect, useMemo, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
-import { Check, FilmSlate, WarningIcon, X } from '../icons/RemixIcons';
 import { useAccountSummary } from '../motion/AccountSettings';
 import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
 import {
@@ -21,6 +20,7 @@ import {
   type TvQuoteConfirmErrorKind,
   type TvStageQuoteCardData,
 } from './tvStageQuote';
+import { RiAlertLine, RiCheckLine, RiClapperboardLine, RiCloseLine } from 'open-design-ui/icons';
 
 export interface TvStageQuoteFocusPayload {
   projectId: string;
@@ -138,6 +138,22 @@ export function TvStageQuoteCard({
   const inlineNodePreview = hasReadableLabels && pricedNodeDisplayNames.length > 0 && pricedNodeDisplayNames.length <= 3
     ? pricedNodeDisplayNames.join(' · ')
     : undefined;
+  const activeOverlapCount = card.activeNodeIds?.length ?? 0;
+  const completedOverlapCount = card.completedNodeIds?.length ?? 0;
+  const overlapWarning = state !== 'confirmed' && (activeOverlapCount > 0 || completedOverlapCount > 0)
+    ? (activeOverlapCount > 0 && completedOverlapCount > 0
+      ? t('Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.', {
+          active: activeOverlapCount,
+          completed: completedOverlapCount,
+        })
+      : activeOverlapCount > 0
+        ? t('Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.', {
+            active: activeOverlapCount,
+          })
+        : t('Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.', {
+            completed: completedOverlapCount,
+          }))
+    : undefined;
 
   if (state === 'dismissed') return null;
 
@@ -248,7 +264,7 @@ export function TvStageQuoteCard({
     >
       <div className="om-sa-approval-head">
         <span className="om-sa-approval-icon" data-kind={isConfirmed ? 'confirmed' : 'generation'}>
-          {isConfirmed ? <Check size={16} aria-hidden="true" /> : <FilmSlate size={17} aria-hidden="true" />}
+          {isConfirmed ? <RiCheckLine size={16} aria-hidden="true" /> : <RiClapperboardLine size={17} aria-hidden="true" />}
         </span>
         <div className="om-sa-approval-copy">
           <div className="om-sa-approval-title-row">
@@ -261,9 +277,16 @@ export function TvStageQuoteCard({
         </div>
       </div>
 
+      {overlapWarning && !errorInfo && (
+        <div className="om-sa-tv-quote-error" role="alert">
+          <RiAlertLine size={14} aria-hidden="true" />
+          <span>{overlapWarning}</span>
+        </div>
+      )}
+
       {errorInfo && (
         <div className="om-sa-tv-quote-error" role="alert">
-          <WarningIcon size={14} aria-hidden="true" />
+          <RiAlertLine size={14} aria-hidden="true" />
           <span>{errorInfo.message}</span>
         </div>
       )}
@@ -317,7 +340,7 @@ export function TvStageQuoteCard({
               disabled={!workspaceId || state === 'confirming' || errorInfo?.kind === 'expired_or_conflict'}
               onClick={() => { void handleConfirm(); }}
             >
-              <Check size={15} aria-hidden="true" />
+              <RiCheckLine size={15} aria-hidden="true" />
               <span>{state === 'confirming' ? t('Confirming…') : t('Confirm & run')}</span>
             </Button>
             {(card.canvasArtifactId || (card.projectId && onFocusTvCanvasNodes)) && (
@@ -339,7 +362,7 @@ export function TvStageQuoteCard({
               disabled={state === 'confirming'}
               onClick={() => setState('dismissed')}
             >
-              <X size={14} aria-hidden="true" />
+              <RiCloseLine size={14} aria-hidden="true" />
               <span>{t('Cancel')}</span>
             </Button>
           </>
@@ -363,7 +386,7 @@ export function TvStageQuoteCard({
               data-quiet
               onClick={() => setState('dismissed')}
             >
-              <X size={14} aria-hidden="true" />
+              <RiCloseLine size={14} aria-hidden="true" />
               <span>{t('Cancel')}</span>
             </Button>
           </>

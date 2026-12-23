@@ -1,7 +1,12 @@
+import { toPublic } from '../../../shared/public-base';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
+import type { SuperAgentArtifact, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import {
   bindTvHostSync,
+  formatTvCanvasNodesContext,
   parseTvCanvasArtifactUrl,
+  parseTvCanvasAttachMessage,
+  parseTvSuperAgentLaunchMessage,
   postTvCanvasFocusNodes,
   readTvHostTheme,
   readValidTvWorkspaceId,
@@ -23,6 +28,9 @@ type TvCanvasArtifactViewProps = {
   title: string;
   reloadKey: number;
   workspaceId?: string | null;
+  artifact?: SuperAgentArtifact;
+  onAttachTvContext?: (attachment: SuperAgentResourceAttachment) => void;
+  onFocusComposer?: (prompt?: string) => void;
   pendingFocus?: PendingTvCanvasFocus | null;
   onConsumePendingFocus?: (nonce: number) => void;
 };
@@ -32,6 +40,9 @@ export function TvCanvasArtifactView({
   title,
   reloadKey,
   workspaceId,
+  artifact,
+  onAttachTvContext,
+  onFocusComposer,
   pendingFocus,
   onConsumePendingFocus,
 }: TvCanvasArtifactViewProps) {
@@ -45,6 +56,18 @@ export function TvCanvasArtifactView({
   const liveCanvasRef = useRef<{ projectId: string; canvasId: string } | null>(null);
   const lastUrlRef = useRef(url);
   const parsedTarget = useMemo(() => parseTvCanvasArtifactUrl(url), [url]);
+  const tRef = useRef(t);
+  tRef.current = t;
+  const urlRef = useRef(url);
+  urlRef.current = url;
+  const titleRef = useRef(title);
+  titleRef.current = title;
+  const artifactRef = useRef(artifact);
+  artifactRef.current = artifact;
+  const onAttachTvContextRef = useRef(onAttachTvContext);
+  onAttachTvContextRef.current = onAttachTvContext;
+  const onFocusComposerRef = useRef(onFocusComposer);
+  onFocusComposerRef.current = onFocusComposer;
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -91,7 +114,7 @@ export function TvCanvasArtifactView({
     if (effectiveWorkspaceId && !params.get('workspaceId')) {
       params.set('workspaceId', effectiveWorkspaceId);
     }
-    return `${pathname}?${params.toString()}`;
+    return toPublic(`${pathname}?${params.toString()}`);
     // Keep initial theme/locale locked in src; runtime updates flow via postMessage.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- initial mount URL only
   }, [url, reloadKey]);
@@ -104,6 +127,74 @@ export function TvCanvasArtifactView({
     () => bindTvHostSync(() => frameRef.current, locale, effectiveWorkspaceId),
     [locale, effectiveWorkspaceId],
   );
+
+  // Handle auth renewal, node-to-composer attachment, and AI Chat focus requests from the embedded canvas.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const replyAck = (handoffId: string | undefined, ok: boolean, error?: string) => {
+      if (!handoffId) return;
+      frameRef.current?.contentWindow?.postMessage(
+        {
+          type: 'opentv:super-agent-ack',
+          handoffId,
+          ok,
+          ...(error ? { error } : {}),
+        },
+        window.location.origin,
+      );
+    };
+
+    const handleMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.source !== frameRef.current?.contentWindow) return;
+      const payload = event.data as { type?: unknown } | null;
+      if (!payload || typeof payload !== 'object') return;
+
+      if (payload.type === 'opentv:auth-required') {
+        const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+        window.location.assign(`/auth/login?${new URLSearchParams({ returnTo }).toString()}`);
+        return;
+      }
+
+      const attachMsg = parseTvCanvasAttachMessage(payload);
+      if (attachMsg) {
+        const summary = formatTvCanvasNodesContext(attachMsg.nodes, {
+          multiTitle: tRef.current('{count} Canvas Nodes', { count: attachMsg.nodes.length }),
+          header: tRef.current('Selected TV Canvas nodes:'),
+        });
+        const currentArtifact = artifactRef.current;
+        const attachment: SuperAgentResourceAttachment = {
+          id: `tv-nodes:${attachMsg.projectId ?? 'canvas'}:${attachMsg.nodes.map(n => n.id).join(',')}`,
+          kind: 'browser-annotation',
+          title: summary.title,
+          subtitle: summary.subtitle,
+          ...(currentArtifact?.id ? { artifactId: currentArtifact.id } : {}),
+          annotation: {
+            mode: 'select',
+            pageUrl: urlRef.current,
+            pageTitle: titleRef.current || undefined,
+            comment: summary.comment,
+            ...(currentArtifact?.id ? { artifactId: currentArtifact.id } : {}),
+            ...(currentArtifact?.kind ? { artifactKind: currentArtifact.kind } : {}),
+            ...(attachMsg.projectId ? { projectId: attachMsg.projectId } : {}),
+          },
+        };
+        onAttachTvContextRef.current?.(attachment);
+        onFocusComposerRef.current?.();
+        replyAck(attachMsg.handoffId, true);
+        return;
+      }
+
+      const launchMsg = parseTvSuperAgentLaunchMessage(payload);
+      if (launchMsg) {
+        onFocusComposerRef.current?.(launchMsg.prompt || undefined);
+        replyAck(launchMsg.handoffId, true);
+      }
+    };
+
+    window.addEventListener('message', handleMessage);
+    return () => window.removeEventListener('message', handleMessage);
+  }, []);
 
   const flushPendingFocus = useCallback(() => {
     if (!pendingFocus || !loadedRef.current || !parsedTarget) return;

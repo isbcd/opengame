@@ -54,6 +54,124 @@ export function hasPricedModel(node: { type?: unknown; data?: Record<string, unk
   return !rawKind || GENERATABLE_QUOTED_NODE_TYPES.has(rawKind);
 }
 
+const EDITOR_MEDIA_ANCESTOR_KINDS = new Set(['image', 'video', 'audio']);
+
+export function isCanvasNodeCompleted(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
+  const data = node.data;
+  if (!data || data.stale === true) return false;
+  if (data.status === 'running' || data.status === 'queued' || data.status === 'error') return false;
+  if (data.status === 'completed') return true;
+  if (Array.isArray(data.outputAssets) && data.outputAssets.length > 0) return true;
+  return false;
+}
+
+/**
+ * Classifies `selectedIds` into currently in-flight (`activeNodeIds`), already completed
+ * non-stale (`completedNodeIds`), and still unfinished (`unfinishedNodeIds`) sets so
+ * dry-run quotes can avoid double-billing overlap (OPEND-8697).
+ */
+export function classifyNodeOverlap<T extends { id: string; type?: unknown; data?: Record<string, unknown> }>(
+  nodes: readonly T[],
+  selectedIds: ReadonlySet<string>,
+  activeJobNodeIds: ReadonlySet<string>,
+): {
+  activeNodeIds: string[];
+  completedNodeIds: string[];
+  unfinishedNodeIds: string[];
+} {
+  const activeNodeIds: string[] = [];
+  const completedNodeIds: string[] = [];
+  const unfinishedNodeIds: string[] = [];
+  for (const node of nodes) {
+    if (!selectedIds.has(node.id)) continue;
+    const status = typeof node.data?.status === 'string' ? node.data.status : '';
+    if (activeJobNodeIds.has(node.id) || status === 'running' || status === 'queued') {
+      activeNodeIds.push(node.id);
+    } else if (isCanvasNodeCompleted(node)) {
+      completedNodeIds.push(node.id);
+    } else {
+      unfinishedNodeIds.push(node.id);
+    }
+  }
+  return { activeNodeIds, completedNodeIds, unfinishedNodeIds };
+}
+
+export async function findActiveCanvasJobNodeIds(
+  db: Pool,
+  workspaceId: string,
+  projectId: string,
+  canvasId: string,
+): Promise<Set<string>> {
+  try {
+    const res = await db.query<{ node_id: string }>(
+      `SELECT DISTINCT j.node_id
+       FROM tv_jobs j
+       JOIN tv_dag_runs r ON r.workspace_id = j.workspace_id AND r.run_id = j.run_id
+       WHERE r.workspace_id = $1 AND r.project_id = $2 AND r.canvas_id = $3
+         AND j.status IN ('queued', 'running')`,
+      [workspaceId, projectId, canvasId],
+    );
+    const out = new Set<string>();
+    for (const row of res?.rows ?? []) {
+      if (typeof row?.node_id === 'string' && row.node_id) out.add(row.node_id);
+    }
+    return out;
+  } catch {
+    return new Set<string>();
+  }
+}
+
+/**
+ * Finds renderable `editor` nodes whose upstream media dependencies are all either already
+ * completed (non-stale) or included in `quotedNodeIds` (with at least one upstream media
+ * dependency produced by this batch). Aligns final-stage `stage_produce` batches with
+ * full-canvas runs so the final stitch runs automatically without a manual click (OPEND-8699).
+ */
+export function findAutoReadyEditorNodeIds(
+  graph: { nodes: readonly CanvasNode[]; edges?: readonly CanvasEdge[] },
+  quotedNodeIds: ReadonlySet<string>,
+  renderableEditorIds: ReadonlySet<string>,
+): string[] {
+  if (renderableEditorIds.size === 0 || quotedNodeIds.size === 0) return [];
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const incoming = new Map<string, string[]>();
+  for (const edge of graph.edges ?? []) {
+    if (!edge?.source || !edge?.target) continue;
+    const list = incoming.get(edge.target);
+    if (list) list.push(edge.source);
+    else incoming.set(edge.target, [edge.source]);
+  }
+  const autoReady: string[] = [];
+  for (const editorId of renderableEditorIds) {
+    if (quotedNodeIds.has(editorId)) continue;
+    const visited = new Set<string>([editorId]);
+    const queue = [...(incoming.get(editorId) ?? [])];
+    const mediaAncestors: CanvasNode[] = [];
+    while (queue.length > 0) {
+      const currId = queue.shift()!;
+      if (visited.has(currId)) continue;
+      visited.add(currId);
+      const currNode = byId.get(currId);
+      if (!currNode) continue;
+      const rawKind = String(currNode.type ?? (currNode.data as Record<string, unknown> | undefined)?.nodeType ?? '')
+        .trim()
+        .toLowerCase();
+      if (EDITOR_MEDIA_ANCESTOR_KINDS.has(rawKind) && hasPricedModel(currNode)) {
+        mediaAncestors.push(currNode);
+      }
+      for (const prev of incoming.get(currId) ?? []) {
+        if (!visited.has(prev)) queue.push(prev);
+      }
+    }
+    if (mediaAncestors.length === 0) continue;
+    if (!mediaAncestors.some((n) => quotedNodeIds.has(n.id))) continue;
+    if (mediaAncestors.every((n) => quotedNodeIds.has(n.id) || isCanvasNodeCompleted(n))) {
+      autoReady.push(editorId);
+    }
+  }
+  return autoReady;
+}
+
 export function canonicalQuoteNodeScope(
   nodeId: string | undefined,
   nodeIds: readonly string[] | undefined,
@@ -234,6 +352,7 @@ export function buildQuoteDisplayMetadata(
 export function selectQuotedNodes<T extends { id: string; data: Record<string, unknown> }>(
   nodes: readonly T[],
   nodeScope?: string,
+  renderableEditorIds?: ReadonlySet<string>,
 ): T[] {
   const scopedIds = parseQuoteNodeScope(nodeScope);
   if (scopedIds) {
@@ -258,7 +377,7 @@ export function selectQuotedNodes<T extends { id: string; data: Record<string, u
       const found = byId.get(requestedId);
       if (!found) {
         missingNodeIds.push(requestedId);
-      } else if (!hasPricedModel(found)) {
+      } else if (!hasPricedModel(found) && !renderableEditorIds?.has(requestedId)) {
         unpricedNodeIds.push(requestedId);
       }
     }
@@ -405,20 +524,56 @@ async function price(
   const renderableEditorIds = new Set(
     fullGraph.nodes.filter((n) => isRenderableEditorNode(fullGraph, n)).map((n) => n.id),
   );
-  const isSingleEditorTarget =
-    typeof input.nodeId === 'string' && !input.nodeIds && renderableEditorIds.has(input.nodeId);
-  const batchSelection = isSingleEditorTarget
-    ? {
-        nodeScope: input.nodeId,
-        selected: nodes.filter((n) => n.id === input.nodeId),
-        skippedNonBillableIds: [] as string[],
-      }
+  const allPricedIds = new Set(nodes.filter(hasPricedModel).map((n) => n.id));
+  const hasConflictingScope =
+    input.nodeId !== undefined &&
+    input.nodeIds !== undefined &&
+    !(input.nodeIds.length === 1 && input.nodeIds[0] === input.nodeId);
+  const requestedIds =
+    input.nodeIds !== undefined
+      ? input.nodeIds
+      : input.nodeId !== undefined
+        ? [input.nodeId]
+        : undefined;
+  const isFullCanvasEditorsOnly =
+    !requestedIds &&
+    allPricedIds.size === 0 &&
+    renderableEditorIds.size > 0 &&
+    renderableEditorIds.size <= TV_QUOTE_MAX_NODES;
+  const isExplicitEditorsOnly =
+    !hasConflictingScope &&
+    requestedIds !== undefined &&
+    requestedIds.length > 0 &&
+    requestedIds.length <= TV_QUOTE_MAX_NODES &&
+    requestedIds.every((requestedId) => renderableEditorIds.has(requestedId));
+  const isEditorOnlyBatch = isFullCanvasEditorsOnly || isExplicitEditorsOnly;
+
+  const batchSelection = isEditorOnlyBatch
+    ? (() => {
+        const allRunnableScopeIds = new Set([...allPricedIds, ...renderableEditorIds]);
+        const editorScope = isFullCanvasEditorsOnly
+          ? undefined
+          : canonicalQuoteNodeScope(input.nodeId, input.nodeIds, allRunnableScopeIds);
+        const editorSelected = editorScope
+          ? selectQuotedNodes(nodes, editorScope, renderableEditorIds)
+          : nodes.filter((n) => renderableEditorIds.has(n.id));
+        if (!editorScope && new Set(editorSelected.map((n) => n.id)).size !== editorSelected.length) {
+          throw new Denied(400, 'INVALID_BATCH', {
+            detail: 'INVALID_BATCH: Duplicate node IDs found in canvas batch.',
+          });
+        }
+        return {
+          nodeScope: editorScope,
+          selected: editorSelected,
+          skippedNonBillableIds: [] as string[],
+        };
+      })()
     : resolveQuoteBatchSelection(nodes, { nodeId: input.nodeId, nodeIds: input.nodeIds });
   const nodeScope = batchSelection.nodeScope;
   const rawSelected = batchSelection.selected;
   const skippedNonBillableIds = batchSelection.skippedNonBillableIds;
   const needsLegacyResolution =
-    !isSingleEditorTarget &&
+    !isEditorOnlyBatch &&
     rawSelected.some(
       (item) => typeof item.data?.model === 'string' && resolveKnownLegacyTemplateModelSlug(item.data.model) !== undefined,
     );
@@ -435,7 +590,7 @@ async function price(
   if (needsLegacyResolution) {
     await loadLiveCatalog();
   }
-  const selected = needsLegacyResolution
+  const pricedSelected = needsLegacyResolution
     ? rawSelected.map((item) => {
         if (typeof item.data?.model !== 'string') return item;
         const mapped = resolveKnownLegacyTemplateModelSlug(item.data.model, liveCatalog);
@@ -468,12 +623,12 @@ async function price(
     }
     return parts.length > 0 ? parts.join('\n') : undefined;
   };
-  const pricing = isSingleEditorTarget
+  const pricing = isEditorOnlyBatch
     ? {
-        costs: new Map<string, bigint>(selected.map((item) => [item.id, 0n])),
+        costs: new Map<string, bigint>(pricedSelected.map((item) => [item.id, 0n])),
         baseline: 0n,
       }
-    : await priceNodesWithDedup(selected, {
+    : await priceNodesWithDedup(pricedSelected, {
         getCacheKey: (item) => {
           const upstreamText = resolveAudioEstimateText(item);
           const payload = {
@@ -523,9 +678,19 @@ async function price(
         },
       });
   const { costs, baseline } = pricing;
+  const autoReadyEditors = nodeScope
+    ? findAutoReadyEditorNodeIds(fullGraph, new Set(costs.keys()), renderableEditorIds)
+    : [];
   const extraEditorNodeIds = !nodeScope
     ? [...renderableEditorIds].filter((editorId) => !costs.has(editorId))
-    : skippedNonBillableIds.filter((editorId) => renderableEditorIds.has(editorId) && !costs.has(editorId));
+    : [
+        ...new Set([
+          ...skippedNonBillableIds.filter((editorId) => renderableEditorIds.has(editorId) && !costs.has(editorId)),
+          ...autoReadyEditors,
+        ]),
+      ];
+  const activeJobNodeIds = await findActiveCanvasJobNodeIds(db, actor.workspaceId, project, input.canvasId);
+  const overlap = classifyNodeOverlap(nodes, new Set(costs.keys()), activeJobNodeIds);
   const inputFingerprint = fingerprint(
     project,
     {
@@ -538,7 +703,7 @@ async function price(
   );
   const signature = signQuoteCard(secret, actor, inputFingerprint, costs);
   const scopedIds = parseQuoteNodeScope(nodeScope);
-  const displayMeta = buildQuoteDisplayMetadata(nodes, selected);
+  const displayMeta = buildQuoteDisplayMetadata(nodes, pricedSelected);
   const card = {
     quoteId: inputFingerprint + signature,
     inputFingerprint,
@@ -552,6 +717,8 @@ async function price(
     pricedNodeIds: [...costs.keys()],
     totalCanvasNodeCount: displayMeta.totalCanvasNodeCount,
     ...(displayMeta.pricedNodeLabels ? { pricedNodeLabels: displayMeta.pricedNodeLabels } : {}),
+    ...(overlap.activeNodeIds.length > 0 ? { activeNodeIds: overlap.activeNodeIds } : {}),
+    ...(overlap.completedNodeIds.length > 0 ? { completedNodeIds: overlap.completedNodeIds } : {}),
   };
   return { card, costs, extraEditorNodeIds, graphText: canvas.graph as string, nodeScope };
 }

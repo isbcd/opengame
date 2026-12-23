@@ -15,7 +15,7 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
 import { wrapMarkdownDocument } from '../artifacts/markdown';
 import { buildStaticPreviewSrcDoc } from '../components/cloud/preview-stylesheets';
-import { workbenchHost } from '../platform/hosted-runtime';
+import { designApiPrefix } from '../platform/hosted-runtime';
 import { DesignCloudApiError, type DesignCloudClient } from '../providers/design-cloud-client';
 import { findRealTagOffset, HTML_TAG_PATTERNS } from './html-injection-points';
 import { buildImagePdfBlob, dataUrlToBytes, type PdfImagePage } from './pdf-writer';
@@ -248,13 +248,13 @@ export async function fetchSelfContainedExportHtml(
     );
     return wrapMarkdownForExport(md, opts.fallbackTitle || opts.filePath);
   }
-  const host = workbenchHost();
-  const baseUrl = host?.apiPrefix ? `${host.apiPrefix}/api/design` : '/api/design';
+  const baseUrl = designApiPrefix() + '/api/design';
   const params = new URLSearchParams({
     format: 'html',
     workspaceId: opts.client.workspaceId,
     filePath: opts.filePath,
   });
+  if (opts.client.workspaceMemberId) params.set('workspaceMemberId', opts.client.workspaceMemberId);
   if (opts.versionId) params.set('versionId', opts.versionId);
   const url = `${baseUrl}/projects/${encodeURIComponent(opts.projectId)}/export?${params.toString()}`;
   const response = await withTimeout(
@@ -773,7 +773,7 @@ export async function buildPptxBlobFromFrames(
 }
 
 /** One-click programmatic PDF download (multi-page slides for decks, paginated A4 for pages). */
-export async function exportProjectAsBrowserPdf(opts: CloudBrowserExportOptions): Promise<void> {
+export async function exportProjectAsBrowserPdf(opts: CloudBrowserExportOptions): Promise<string> {
   throwIfAborted(opts.signal);
   opts.onProgress?.({ done: 0, total: 1, phase: 'loading' });
   const html = await fetchSelfContainedExportHtml(opts);
@@ -795,11 +795,13 @@ export async function exportProjectAsBrowserPdf(opts: CloudBrowserExportOptions)
     title: opts.fallbackTitle,
     maxSidePt: capturedAsDeck ? 960 : 841.89,
   });
-  triggerBlobDownload(blob, `${sanitizeExportBaseName(opts.fallbackTitle, 'design')}.pdf`);
+  const filename = `${sanitizeExportBaseName(opts.fallbackTitle, 'design')}.pdf`;
+  triggerBlobDownload(blob, filename);
+  return filename;
 }
 
 /** One-click programmatic PPTX download for deck HTML projects (with embedded speaker notes). */
-export async function exportProjectAsBrowserPptx(opts: CloudBrowserExportOptions): Promise<void> {
+export async function exportProjectAsBrowserPptx(opts: CloudBrowserExportOptions): Promise<string> {
   throwIfAborted(opts.signal);
   opts.onProgress?.({ done: 0, total: 1, phase: 'loading' });
   const html = await fetchSelfContainedExportHtml(opts);
@@ -814,7 +816,9 @@ export async function exportProjectAsBrowserPptx(opts: CloudBrowserExportOptions
     title: opts.fallbackTitle,
     signal: opts.signal,
   });
-  triggerBlobDownload(blob, `${sanitizeExportBaseName(opts.fallbackTitle, 'presentation')}.pptx`);
+  const filename = `${sanitizeExportBaseName(opts.fallbackTitle, 'presentation')}.pptx`;
+  triggerBlobDownload(blob, filename);
+  return filename;
 }
 
 const PRINT_REVEAL_CSS = `
@@ -916,10 +920,13 @@ export function buildPrintableHtmlDocument(html: string, title: string, isDeck: 
  * Preserves selectable vector text, external fonts, and complex CSS filters.
  */
 export async function exportProjectAsPrintPdf(
-  opts: Pick<CloudBrowserExportOptions, 'client' | 'projectId' | 'filePath' | 'fallbackTitle' | 'versionId'>,
+  opts: Pick<CloudBrowserExportOptions, 'client' | 'projectId' | 'filePath' | 'fallbackTitle' | 'versionId'> & {
+    /** Optional blank window opened synchronously during the user's click gesture. */
+    targetWindow?: Window | null;
+  },
 ): Promise<{ ok: true } | { ok: false; reason: 'popup-blocked' }> {
   // Open the target window synchronously before the async fetch so popup blockers allow it.
-  const win = window.open('', '_blank');
+  const win = opts.targetWindow !== undefined ? opts.targetWindow : window.open('', '_blank');
   if (!win) {
     return { ok: false, reason: 'popup-blocked' };
   }

@@ -1,10 +1,10 @@
+import { apiPath } from '../../../../shared/public-base';
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { OPENTV_API_PREFIX, OPENTV_WORKSPACE_HEADER } from '../../../../packages/opentv-contracts';
 import { rankSearchResults } from '../../../../shared/fuzzy-search';
 import { readValidTvWorkspaceId } from '../../../../shared/tv-studio-host';
 import { useI18n, type Translate } from '../../i18n/I18n';
-import { RemixIcon } from '../../icons/RemixIcons';
 import { isKnownCloudGuest } from '../../utils/cloudRuntime';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../../utils/workspaceHistory';
 import { browserRequest } from '../diagnosticRequests';
@@ -25,6 +25,7 @@ import {
 import { getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from '../swrCache';
 import '../assets.css';
 import '../studioProjects.css';
+import { RiArrowRightSLine, RiFileTextLine, RiGroupLine, RiImageLine, RiLockLine, RiMovieLine, RiMusic2Line } from 'open-design-ui/icons';
 
 export interface TvProjectCard {
   id: string;
@@ -238,8 +239,8 @@ export function useMyTvWorkspace(
     const load = async () => {
       try {
         const [projRes, assetRes] = await Promise.all([
-          browserRequest(`${OPENTV_API_PREFIX}/projects`, { credentials: 'include', headers, signal: controller.signal }),
-          browserRequest(`${OPENTV_API_PREFIX}/assets`, { credentials: 'include', headers, signal: controller.signal }),
+          browserRequest(apiPath(`${OPENTV_API_PREFIX}/projects`), { credentials: 'include', headers, signal: controller.signal }),
+          browserRequest(apiPath(`${OPENTV_API_PREFIX}/assets`), { credentials: 'include', headers, signal: controller.signal }),
         ]);
         if (cancelled) return;
         if (projRes.status === 401 || projRes.status === 403 || projRes.status === 404) {
@@ -339,7 +340,7 @@ function TvProjectTile({
           ) : coverSrc && cover?.kind === 'video' ? (
             <video src={coverSrc} className="om-asset-tv-thumb" muted playsInline preload="metadata" />
           ) : (
-            <RemixIcon name="movie-line" size={30} />
+            <RiMovieLine size={30} />
           )}
           <ProjectCoverVisibilityBadge visibility={project.visibility} isTeamWorkspace={isTeamWorkspace} />
         </span>
@@ -380,6 +381,13 @@ function TvProjectTile({
   );
 }
 
+function TvAssetIcon({ kind, size }: { kind: TvMediaAssetCard['kind']; size: number }) {
+  if (kind === 'script') return <RiFileTextLine size={size} />;
+  if (kind === 'audio') return <RiMusic2Line size={size} />;
+  if (kind === 'image') return <RiImageLine size={size} />;
+  return <RiMovieLine size={size} />;
+}
+
 function TvMediaAssetTile({
   asset,
   t,
@@ -403,10 +411,8 @@ function TvMediaAssetTile({
             <img src={src} alt={asset.name} className="om-asset-tv-thumb" loading="lazy" decoding="async" />
           ) : src && asset.kind === 'video' ? (
             <video src={src} className="om-asset-tv-thumb" muted playsInline preload="metadata" />
-          ) : asset.kind === 'audio' ? (
-            <RemixIcon name="music-2-line" size={30} />
           ) : (
-            <RemixIcon name={asset.kind === 'script' ? 'file-text-line' : 'movie-line'} size={30} />
+            <TvAssetIcon kind={asset.kind} size={30} />
           )}
         </span>
         <span className="om-asset-tile-caption">
@@ -455,7 +461,7 @@ export function TvProjectsRow({
         <h2 className="om-subtitle">{heading}</h2>
         <Button variant="plain" className="om-nav-item" data-compact onClick={onViewAll}>
           {t('View all')}
-          <RemixIcon name="arrow-right-s-line" size={14} />
+          <RiArrowRightSLine size={14} />
         </Button>
       </header>
       <div className="om-asset-grid">
@@ -609,7 +615,7 @@ export function TvAssetsGrid({
 
       {!hasAny ? (
         <div className="om-empty om-asset-empty">
-          <RemixIcon name="movie-line" size={36} />
+          <RiMovieLine size={36} />
           <h2 className="om-subtitle">
             {query.trim()
               ? t('No matching TV projects or assets')
@@ -641,7 +647,7 @@ export function TvAssetsGrid({
                       <div key={project.id} className="om-asset-list-row om-card" role="listitem">
                         <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => openTvProject(project.id)}>
                           <span className="om-asset-list-thumb om-media-surface">
-                            <RemixIcon name="movie-line" size={18} />
+                            <RiMovieLine size={18} />
                           </span>
                           <span className="om-asset-list-main">
                             <strong title={project.title}>{project.title}</strong>
@@ -656,7 +662,7 @@ export function TvAssetsGrid({
                           </span>
                           {isTeamWorkspace && (
                             <span className="om-asset-visibility-pill">
-                              <RemixIcon name={isTeamItem ? 'group-line' : 'lock-line'} size={12} />
+                              {isTeamItem ? <RiGroupLine size={12} /> : <RiLockLine size={12} />}
                               {isTeamItem ? t('Team') : t('Private')}
                             </span>
                           )}
@@ -723,10 +729,7 @@ export function TvAssetsGrid({
                           onClick={() => openTvProject(asset.projectId, asset.canvasId)}
                         >
                           <span className="om-asset-list-thumb om-media-surface">
-                            <RemixIcon
-                              name={asset.kind === 'image' ? 'image-line' : asset.kind === 'audio' ? 'music-2-line' : asset.kind === 'script' ? 'file-text-line' : 'movie-line'}
-                              size={18}
-                            />
+                            <TvAssetIcon kind={asset.kind} size={18} />
                           </span>
                           <span className="om-asset-list-main">
                             <strong title={asset.name}>{asset.name}</strong>
