@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Button } from 'open-design-ui/button';
+import RiBuildingLine from 'open-design-ui/icons/building-line';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Menu, MenuItem } from '../components/ui/Menu';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -37,7 +38,7 @@ export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage 
       target="_blank"
       rel="noopener noreferrer"
       data-testid="topbar-router-link"
-      aria-label={t('Router')}
+      aria-label={t('Enterprise API')}
       onClick={event => {
         trackV2ElementClicked({
           page: routeCtx.page,
@@ -52,8 +53,8 @@ export function TopBarRouterLink({ trackingPage }: { trackingPage: CreativePage 
         }
       }}
     >
-      <RemixIcon name="route-line" size={14} />
-      <span>{t('Router')}</span>
+      <RiBuildingLine size={14} aria-hidden="true" />
+      <span>{t('Enterprise API')}</span>
     </a>
   );
 }

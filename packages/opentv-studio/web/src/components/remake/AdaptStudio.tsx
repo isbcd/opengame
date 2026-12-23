@@ -28,7 +28,7 @@ import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { useStore } from 'zustand';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import type {
   AdaptAnalysis,
   AdaptBeatStage,
@@ -828,6 +828,7 @@ export function AdaptStudio() {
   const refreshProjects = useAppStore((s) => s.refreshProjects);
 
   const rootRef = useRef<HTMLDivElement>(null);
+  const location = useLocation();
   const [boot] = useState<BootTarget | null>(readBootTarget);
   const [restoring, setRestoring] = useState(Boolean(boot));
 
@@ -1054,6 +1055,7 @@ export function AdaptStudio() {
     }
     if (request !== sessionRequestRef.current) return;
     setAnalysis(null);
+    setCustomDirection('');
     adoptDraft(null);
     setWorkflow(null);
     setRuns([]);
@@ -1089,7 +1091,12 @@ export function AdaptStudio() {
         if (disposed || outcome === 'superseded') return;
         if (outcome === 'failed') syncSessionUrl(null, null);
         setRestoring(false);
-        if (outcome !== 'opened' || !boot.fromUrl) return;
+        if (outcome !== 'opened' || !boot.fromUrl || disposed) return;
+        const direction = location.state?.adaptationDirection;
+        if (typeof direction === 'string' && direction.trim()) {
+          setCustomDirection(direction);
+          setUseCustomOnly(true);
+        }
         const pending = remakeApi.resumeDraft(boot.id, boot.runId);
         if (!pending) return;
         const request = sessionRequestRef.current;
