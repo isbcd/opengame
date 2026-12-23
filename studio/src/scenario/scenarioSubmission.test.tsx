@@ -310,7 +310,7 @@ it('does not refresh the old workflow under a new account on a late version conf
   expect(document.body.textContent).not.toContain('Showing the latest version');
 });
 
-it.each([true, false])('reconciles lost history responses after tab visibility is restored (receipt visible: %s)', async confirmed => {
+it.each([true, false])('reconciles lost history responses after focus (receipt visible: %s)', async confirmed => {
   publish('first');
   const shown = structuredClone(run);
   const iterations = shown.steps['product-images'].iterations;
@@ -328,13 +328,18 @@ it.each([true, false])('reconciles lost history responses after tab visibility i
     }
     return Response.json({ runs: [], run: shown, models: [], status: { providers: [] } });
   });
+  const listeners = vi.spyOn(window, 'addEventListener');
   await openGeneration('history');
   const retry = async (id: string) => {
     const button = document.querySelector<HTMLButtonElement>(`[data-iteration-id="${id}"] .om-scenario-iter-error button`)!;
     await act(async () => button.click());
   };
   await retry('failed');
-  await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+  const focus = listeners.mock.calls.find(([name]) => name === 'focus')![1];
+  await act(async () => {
+    if (typeof focus === 'function') focus(new Event('focus'));
+    else focus.handleEvent(new Event('focus'));
+  });
   expect(requests).toHaveLength(1);
   await retry('other');
   await retry('failed');
