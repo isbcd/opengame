@@ -613,6 +613,8 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
     if (!job) return c.notFound();
 
     return streamSSE(c, async (stream) => {
+      const request = c.req.raw.signal;
+      if (request.aborted || stream.aborted) return;
       await stream.writeSSE({
         event: 'progress',
         data: JSON.stringify({
@@ -625,7 +627,9 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
         }),
       });
 
+      // Hono does not replay an abort that occurred while the first frame was written.
       if (
+        stream.aborted || request.aborted ||
         job.state === 'completed' ||
         job.state === 'failed' ||
         job.state === 'cancelled' ||
@@ -638,7 +642,9 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
       let checking = false;
       const { promise: donePromise, resolve } = Promise.withResolvers<void>();
       const finish = () => { done = true; resolve(); };
+      const subscription = new AbortController();
       stream.onAbort(finish);
+      request.addEventListener('abort', finish, { once: true });
       const send = async (evt: Partial<JobProgressEvent>) => {
         if (done || stream.aborted) return;
         const terminal = evt.state === 'completed' || evt.state === 'failed' || evt.state === 'cancelled';
@@ -698,7 +704,7 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
             if (!evt || evt.workspaceId !== auth.workspaceId || evt.jobId !== jobId) return;
             if (evt.state === 'deleted') return finish();
             void send({ ...evt, state: evt.state }).catch(finish);
-          });
+          }, subscription.signal);
           await donePromise;
           await unsubscribe().catch(() => {});
         } catch {
@@ -710,6 +716,8 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
         await donePromise;
       } finally {
         clearInterval(keepalive);
+        request.removeEventListener('abort', finish);
+        subscription.abort();
       }
     });
   });

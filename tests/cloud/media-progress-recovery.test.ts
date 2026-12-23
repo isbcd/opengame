@@ -1,11 +1,18 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { Redis } from 'ioredis';
+import { RedisEventBus } from '../../src/infra/redis.ts';
 import { setImmediate } from 'node:timers/promises';
 import { it, type TestContext } from 'node:test';
 import { PgDialect } from 'drizzle-orm/pg-core';
 import type { SQL } from 'drizzle-orm';
 import type { DisklessStudioDeps } from '../../src/studio/context.ts';
 import { createStudioMediaRoutes } from '../../src/studio/routes/media.ts';
+
+function progressPath(app: ReturnType<typeof createStudioMediaRoutes>, id: string) {
+  const path = app.routes.find(route => route.path.endsWith('/media-jobs/:jobId/progress'))!.path;
+  return path.replace(':jobId', id);
+}
 
 async function fixture(t: TestContext, mode: 'live' | 'pending' | 'failed' = 'live') {
   t.mock.timers.enable({ apis: ['setInterval'] });
@@ -32,8 +39,7 @@ async function fixture(t: TestContext, mode: 'live' | 'pending' | 'failed' = 'li
     } },
   } as unknown as DisklessStudioDeps;
   const app = createStudioMediaRoutes(deps);
-  const path = app.routes.find(route => route.path.endsWith('/media-jobs/:jobId/progress'))!.path;
-  const response = await app.request(path.replace(':jobId', id));
+  const response = await app.request(progressPath(app, id));
   assert.equal(response.status, 200);
   const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
   const chunks: string[] = [];
@@ -144,3 +150,46 @@ it('closes on a matching deletion without sending deleted data', async t => {
   assert.equal(f.queries.length, 1);
   assert.equal(f.unsubscribe.mock.callCount(), 1);
 });
+
+for (const phase of ['before first frame', 'during first frame', 'before subscription ACK', 'after subscription ACK']) {
+  it(`releases media listeners and timers on disconnect ${phase}`, async t => {
+    const id = randomUUID(), workspaceId = randomUUID();
+    const ack = Promise.withResolvers<void>();
+    t.mock.method(Redis.prototype, 'connect', async () => {});
+    const subscribe = t.mock.method(Redis.prototype, 'subscribe', () => ack.promise);
+    const unsubscribe = t.mock.method(Redis.prototype, 'unsubscribe', async () => {});
+    t.mock.method(Redis.prototype, 'quit', async () => 'OK');
+    const eventBus = new RedisEventBus('redis://127.0.0.1');
+    t.after(() => eventBus.close());
+    const { channels } = eventBus as unknown as { channels: Map<string, unknown> };
+    const start = t.mock.method(globalThis, 'setInterval');
+    const stop = t.mock.method(globalThis, 'clearInterval');
+    t.after(() => { for (const call of start.mock.calls) clearInterval(call.result); });
+    const app = createStudioMediaRoutes({
+      resolveAuth: () => ({ workspaceId, scopes: ['projects:read'], role: 'owner' }),
+      db: { select: () => ({ from: () => ({ where: async () => [{ id, state: 'running' }] }) }) },
+      eventBus,
+    } as unknown as DisklessStudioDeps);
+    const controller = new AbortController();
+    if (phase === 'before first frame') controller.abort();
+    const response = await app.request(progressPath(app, id), { signal: controller.signal });
+    const early = phase.endsWith('first frame');
+    if (!early) {
+      if (phase === 'after subscription ACK') ack.resolve();
+      await setImmediate();
+      assert.equal(channels.size, 1);
+      assert.equal(start.mock.callCount(), 1);
+    }
+    await response.body!.cancel();
+    await setImmediate();
+    assert.equal(channels.size, 0);
+    assert.equal(subscribe.mock.callCount(), early ? 0 : 1);
+    assert.equal(unsubscribe.mock.callCount(), early ? 0 : 1);
+    assert.equal(start.mock.callCount(), early ? 0 : 1);
+    assert.deepEqual(stop.mock.calls.map(call => call.arguments[0]), start.mock.calls.map(call => call.result));
+    ack.resolve();
+    await setImmediate();
+    assert.equal(channels.size, 0);
+    assert.equal(unsubscribe.mock.callCount(), early ? 0 : 1);
+  });
+}

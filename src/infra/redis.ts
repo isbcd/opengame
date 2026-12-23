@@ -216,7 +216,8 @@ export class RedisEventBus {
     return observeDependencyOp('redis', 'publish', () => this.pub.publish(channel, serialized));
   }
 
-  async subscribe(channel: string, listener: EventBusListener): Promise<() => Promise<void>> {
+  async subscribe(channel: string, listener: EventBusListener, signal?: AbortSignal): Promise<() => Promise<void>> {
+    signal?.throwIfAborted();
     let bucket = this.channels.get(channel);
     if (!bucket) {
       bucket = {
@@ -227,15 +228,8 @@ export class RedisEventBus {
     }
     const listeners = bucket.listeners;
     listeners.set(listener, (listeners.get(listener) ?? 0) + 1);
-    try {
-      await bucket.ready;
-    } catch (error) {
-      if (this.channels.get(channel) === bucket) this.channels.delete(channel);
-      throw error;
-    }
-
     let released = false;
-    return async () => {
+    const release = async () => {
       if (released) return;
       released = true;
       const remaining = listeners.get(listener)! - 1;
@@ -248,6 +242,26 @@ export class RedisEventBus {
         await observeDependencyOp('redis', 'unsubscribe', () => this.sub.unsubscribe(channel));
       }
     };
+
+    // A disconnected HTTP stream cannot wait for a stalled SUBSCRIBE acknowledgement.
+    // Give up only its own lease and let other listeners continue waiting for the ACK.
+    const cancelled = signal && Promise.withResolvers<void>();
+    const cancel = () => cancelled?.resolve();
+    signal?.addEventListener('abort', cancel, { once: true });
+    try {
+      await (cancelled ? Promise.race([bucket.ready, cancelled.promise]) : bucket.ready);
+    } catch (error) {
+      if (this.channels.get(channel) === bucket) this.channels.delete(channel);
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', cancel);
+    }
+    if (signal?.aborted) {
+      // fail-open: the local listener is removed synchronously even if Redis is unavailable.
+      void release().catch(() => {});
+      signal.throwIfAborted();
+    }
+    return release;
   }
 
   /** Calls `listener` each time the subscriber connection is ready again after a disconnect. */
