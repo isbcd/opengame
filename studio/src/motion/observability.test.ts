@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiUrl } from '../../../shared/api-paths';
-import { BrowserClient } from '@sentry/react';
+import { BrowserClient, Scope } from '@sentry/react';
 import { createTransport, matchesTracePropagationTargets } from '@sentry/core';
 import {
   RUNTIME_CONFIG_GLOBAL_KEY,
@@ -123,12 +123,14 @@ describe('@openmotion/observability/browser', () => {
     });
     vi.mocked(sdk.init).mockReturnValueOnce(client);
     initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 1 } });
-    return { client, sent, options: vi.mocked(sdk.init).mock.calls[0][0]! };
+    return { sdk, client, sent, options: vi.mocked(sdk.init).mock.calls[0][0]! };
   }
 
   it.each([
     ["Read https://app.example.test/file#one'ZZfragment", 'Read /file'],
     ["Fetch https://app.example.test/item?q=one'two&state=ZZtail#ZZfrag", 'Fetch /item'],
+    ['Fetch /item?flag#ZZfrag', 'Fetch /item'],
+    ['Fetch /item?flag and https://app.example.test/help#ZZfrag', 'Fetch /item and /help'],
   ])('cleans URLs in serialized errors and subsequent breadcrumbs (%s)', async (message, expected) => {
     const { client, sent, options } = createRecordingClient();
     try {
@@ -147,9 +149,12 @@ describe('@openmotion/observability/browser', () => {
     }
   });
 
-  it('preserves business fields while cleaning requests and navigation', async () => {
+  it.each([
+    ['business fields', { filename: 'file#2.webp', from: 'tab#2', location: 'Rack #3', queryString: 'blue' }],
+    ['nested file paths', { filename: 'drafts/file#2.webp' }],
+    ['absolute file paths', { filename: '/drafts/file#2.webp' }],
+  ] as const)('preserves %s while cleaning requests and navigation', async (_, extra) => {
     const { client, sent } = createRecordingClient();
-    const extra = { filename: 'file#2.webp', from: 'tab#2', location: 'Rack #3', queryString: 'blue' };
     try {
       client.sendEvent({
         extra, request: { url: '/list?page=1', query_string: 'page=1' },
@@ -165,7 +170,41 @@ describe('@openmotion/observability/browser', () => {
     }
   });
 
-  it('retains distinct stack frame origins and source coordinates', async () => {
+  it.each(['fetch', 'xhr', 'http'])('cleans explicit URLs and %s queries through both send paths', async category => {
+    const { sdk, client, sent, options } = createRecordingClient();
+    const scope = new Scope();
+    vi.mocked(sdk.addBreadcrumb).mockImplementation(crumb => {
+      const accepted = options.beforeBreadcrumb!(crumb, {});
+      if (accepted) scope.addBreadcrumb(accepted);
+    });
+    vi.mocked(sdk.captureException).mockImplementation((error, context) => {
+      if (context && 'extra' in context && context.extra) scope.setExtras(context.extra);
+      return client.captureException(error, {}, scope);
+    });
+    const crumb = { category, data: { url: 'preview#ZZproductFetch', query_string: 'q=ZZproductCrumb' } };
+    const extra = {
+      url: 'preview#ZZproductRelative', other: { url: '?ZZproductFlag' },
+      filename: 'drafts/file#2.webp', queryString: 'blue',
+    };
+    try {
+      addObservabilityBreadcrumb(crumb);
+      captureBrowserException(new Error('ProductProbe'), { extra });
+      await client.flush();
+      client.sendEvent({ extra, breadcrumbs: [crumb] });
+      await client.flush();
+      expect(sent).toHaveLength(2);
+      for (const body of sent) {
+        const event = JSON.parse(body.split('\n')[2]);
+        expect.soft(event.extra).toEqual({ ...extra, url: 'preview', other: { url: '/' } });
+        expect.soft(event.breadcrumbs.at(-1).data).toEqual({ url: 'preview' });
+        expect.soft(body).not.toContain('ZZproduct');
+      }
+    } finally {
+      await client.close();
+    }
+  });
+
+  it.each(['', '?v=2#asset'])('retains distinct stack frame origins and coordinates (%s)', async suffix => {
     const { client, sent } = createRecordingClient();
     const frames = ['a', 'b'].map(host => {
       const source = `https://${host}.example.test/js/bundle.js`;
@@ -173,7 +212,7 @@ describe('@openmotion/observability/browser', () => {
     });
     try {
       client.sendEvent({ exception: { values: [{ stacktrace: {
-        frames: frames.map(frame => ({ ...frame, abs_path: frame.abs_path + '?v=2#asset' })),
+        frames: frames.map(frame => ({ ...frame, filename: frame.filename + suffix, abs_path: frame.abs_path + suffix })),
       } }] } });
       await client.flush();
       const event = JSON.parse(sent[0].split('\n')[2]);

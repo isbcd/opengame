@@ -1,51 +1,64 @@
 import type { Envelope } from '@sentry/core';
 
-// Apply the same request URL policy to raw attributes and serialized envelopes.
-const queryAttribute = /^(?:url\.(?:query|fragment)|http\.query)$/i;
-const urlAttribute = /^(?:url\.(?:full|original|path)|http\.(?:url|target))$/i;
+type Position = 'ordinary' | 'request' | 'headers' | 'stacktrace' | 'frames' | 'navigation' | 'http';
+type Policy = 'text' | 'path' | 'source' | 'verbatim' | 'omit';
 
-function cleanText(text: string, field: string, parent: string): string {
-  if (parent === 'frames' && (field === 'filename' || field === 'abs_path')) {
-    return text.split(/[?#]/, 1)[0];
+// Field names have different meanings in SDK records and application metadata.
+function fieldPolicy(position: Position, key: string): Policy {
+  if (/^(?:url\.(?:query|fragment)|http\.query)$/i.test(key)) return 'omit';
+  if (/^(?:url|url\.(?:full|original|path)|http\.(?:url|target))$/i.test(key)) return 'path';
+  if ((position === 'request' || position === 'http') && /^(?:query_string|queryString)$/i.test(key)) return 'omit';
+  if (position === 'navigation' && (key === 'from' || key === 'to')) return 'path';
+  if (position === 'headers' && /^(?:location|referer|referrer)$/i.test(key)) return 'path';
+  if (position === 'frames' && (key === 'filename' || key === 'abs_path')) return 'source';
+  return key === 'filename' ? 'verbatim' : 'text';
+}
+
+function childPosition(parent: Position, key: string, category: unknown): Position {
+  if (key === 'request' || key === 'headers' || key === 'stacktrace') return key;
+  if (parent === 'stacktrace' && key === 'frames') return 'frames';
+  if (key === 'data') {
+    if (category === 'navigation') return 'navigation';
+    if (category === 'fetch' || category === 'xhr' || category === 'http') return 'http';
   }
-  if (urlAttribute.test(field) ||
-      (parent === 'navigation' && (field === 'from' || field === 'to')) ||
-      (parent === 'headers' && /^(?:location|referer|referrer)$/i.test(field)) ||
-      (field === 'url' && (parent === 'request' || parent === 'data'))) {
-    const path = text.split(/[?#]/, 1)[0];
-    return path.replace(/^https?:\/\/[^/]+/i, '') || '/';
-  }
+  return 'ordinary';
+}
+
+function requestPath(url: string): string {
+  return url.split(/[?#]/, 1)[0].replace(/^(?:https?:)?\/\/[^/]+/i, '') || '/';
+}
+
+function cleanText(text: string, policy: Policy): string {
+  if (policy === 'verbatim') return text;
+  if (policy === 'source') return text.split(/[?#]/, 1)[0];
+  if (policy === 'path') return requestPath(text);
   if (!text.includes('?') && !text.includes('#')) return text;
-  return text.replace(/[^\s"<>]+/g, token => {
-    const end = token.search(/[?#]/);
-    if (end < 0) return token;
-    const path = token.slice(0, end);
-    if (!path.includes('/') && !/^[^#?]+\?[^=]+=/.test(token)) return token;
-    return path.replace(/^https?:\/\/[^/]+/i, '') || '/';
-  });
+  // Apostrophes are valid inside a URL, including after the query delimiter.
+  return text.replace(/https?:\/\/[^\s"<>]+|(?<![\w./])\/[^\s"<>]*/gi,
+    token => /[?#]/.test(token) ? requestPath(token) : token);
 }
 
 function cleanRequestUrls<T>(value: T): T {
-  function clean(input: unknown, field: string, parent: string, depth: number): unknown {
-    if (typeof input === 'string') return cleanText(input, field, parent);
+  function clean(input: unknown, position: Position, policy: Policy, depth: number): unknown {
+    if (typeof input === 'string') return cleanText(input, policy);
     if (typeof input === 'function') return undefined;
     if (!input || typeof input !== 'object') return input;
     if (depth > 24) return undefined;
     if (input instanceof URL) return input.pathname;
-    if (Array.isArray(input)) return input.map(item => clean(item, field, parent, depth + 1));
+    if (Array.isArray(input)) return input.map(item => clean(item, position, policy, depth + 1));
     if (input instanceof Date) return Date.prototype.toISOString.call(input);
     // Snapshot enumerable fields so later serialization cannot restore raw URLs
     // through a custom prototype or toJSON method.
     const entries = Object.entries(input);
-    const navigation = entries.some(([key, child]) => key === 'category' && child === 'navigation');
+    const category = entries.find(([key]) => key === 'category')?.[1];
     return Object.fromEntries(entries.flatMap(([key, child]) => {
-      if (queryAttribute.test(key) || (field === 'request' && /^(?:query_string|queryString)$/i.test(key))) return [];
-      const childField = navigation && key === 'data' ? 'navigation'
-        : key === 'value' && urlAttribute.test(field) ? field : key;
-      return [[key, clean(child, childField, field, depth + 1)]];
+      // Serialized span attributes wrap their raw value in a typed record.
+      const next = key === 'value' && policy === 'path' ? policy : fieldPolicy(position, key);
+      if (next === 'omit') return [];
+      return [[key, clean(child, childPosition(position, key, category), next, depth + 1)]];
     }));
   }
-  return clean(value, '', '', 0) as T;
+  return clean(value, 'ordinary', 'text', 0) as T;
 }
 
 // Include SDK callbacks and property access in the same failure boundary.
