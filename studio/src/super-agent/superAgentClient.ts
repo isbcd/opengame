@@ -1,6 +1,5 @@
 import type { NewChat } from './chatSend';
 import { chatHeaders, type ChatSubmission } from '../../../shared/chat-submission';
-import { captureChatSubmission } from '../motion/chatOwner';
 import type { BrowserScreenshotResult } from '../../../shared/browser';
 import type { PreviewKind } from '../../../shared/game-asset-preview';
 import { assetMediaUrl, assetVersion } from '../../../shared/asset-library';
@@ -503,12 +502,12 @@ export async function deleteSuperAgentQueuedMessage(id: string, queueId: string)
   return res;
 }
 
-export async function sendSuperAgentQueuedMessageNow(id: string, queueId: string) {
+export async function sendSuperAgentQueuedMessageNow(id: string, queueId: string, submission?: ChatSubmission) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(
     `/chats/${encodeURIComponent(id)}/queue/${encodeURIComponent(queueId)}/send`,
     'POST',
-    {}, undefined, captureChatSubmission(),
+    {}, undefined, submission,
   );
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
   return res;
@@ -526,13 +525,14 @@ export async function approveSuperAgentAction(
   approvalId: string,
   accepted: boolean,
   alwaysAllow = false,
+  submission?: ChatSubmission,
 ) {
   invalidateChatListCache();
   const res = await saRequest<{ conversation: SuperAgentChat }>(`/chats/${encodeURIComponent(id)}/approve`, 'POST', {
     approvalId,
     accepted,
     ...(alwaysAllow ? { alwaysAllow: true } : {}),
-  }, undefined, captureChatSubmission());
+  }, undefined, submission);
   if (res?.conversation) seedCachedSuperAgentChat(res.conversation);
   return res;
 }

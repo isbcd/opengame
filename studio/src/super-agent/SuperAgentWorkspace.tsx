@@ -2272,7 +2272,7 @@ export function SuperAgentWorkspace({
     if (!activeChat) return;
     beginSending();
     try {
-      const result = await approveSuperAgentAction(activeChat.id, approvalId, accepted, alwaysAllow);
+      const result = await approveSuperAgentAction(activeChat.id, approvalId, accepted, alwaysAllow, captureChatSubmission());
       if (accepted && alwaysAllow) {
         setPermissionMode('auto');
       }
@@ -2330,7 +2330,7 @@ export function SuperAgentWorkspace({
     if (!activeChat) return;
     beginSending();
     try {
-      const res = await sendSuperAgentQueuedMessageNow(activeChat.id, queueId);
+      const res = await sendSuperAgentQueuedMessageNow(activeChat.id, queueId, captureChatSubmission());
       applyChatSnapshot(res.conversation, false);
     } catch (error) {
       if (!showConflict(error)) showToast(error instanceof Error ? error.message : t('Could not send queued message'));
