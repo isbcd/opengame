@@ -11,7 +11,7 @@ import {
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
 import type { CanvasEdge, CanvasNode } from '../../../../../packages/opentv-shared/types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
-import { InvalidGraph, isRenderableEditorNode, isSpeechNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
+import { InvalidGraph, extractUpstreamPromptText, isRenderableEditorNode, isSpeechNode, orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
 import { advance, type Transport } from '../workers/gen/queue.ts';
 import { checkTvProjectAccess, tvProjectWritableSql } from '../routes/projects/common.ts';
 import { cookieHash, Denied, id, revision, router, sameSecret, transaction, verifyWriter } from './access.ts';
@@ -442,6 +442,25 @@ async function price(
     const mod = item.type === 'image' || item.type === 'video' || item.type === 'audio' ? item.type : undefined;
     return findCatalogModel(liveCatalog, bare, mod);
   };
+  const graphNodesById = new Map(fullGraph.nodes.map((n) => [n.id, n]));
+  const resolveAudioEstimateText = (item: { id: string; type?: string; data?: Record<string, unknown> }): string | undefined => {
+    const rawKind = String(item.type ?? item.data?.nodeType ?? '').trim().toLowerCase();
+    if (rawKind !== 'audio') return undefined;
+    const own = [item.data?.dialogueText, item.data?.prompt, item.data?.text]
+      .find((v): v is string => typeof v === 'string' && v.trim().length > 0);
+    if (own) return undefined;
+    const parts: string[] = [];
+    for (const edge of fullGraph.edges ?? []) {
+      if (edge?.target !== item.id) continue;
+      const src = graphNodesById.get(edge.source);
+      if (!src) continue;
+      const srcKind = String(src.type ?? (src.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
+      if (srcKind !== 'text' && srcKind !== 'script' && srcKind !== 'director') continue;
+      const text = extractUpstreamPromptText((src.data ?? {}) as Record<string, unknown>);
+      if (text) parts.push(text);
+    }
+    return parts.length > 0 ? parts.join('\n') : undefined;
+  };
   const pricing = isSingleEditorTarget
     ? {
         costs: new Map<string, bigint>(selected.map((item) => [item.id, 0n])),
@@ -449,9 +468,11 @@ async function price(
       }
     : await priceNodesWithDedup(selected, {
         getCacheKey: (item) => {
+          const upstreamText = resolveAudioEstimateText(item);
           const payload = {
             ...item.data,
             ...(item.type ? { nodeType: item.type } : {}),
+            ...(upstreamText ? { prompt: upstreamText } : {}),
           };
           const catalogEntry = catalogForNode(item);
           const prepared =
@@ -465,9 +486,11 @@ async function price(
           };
         },
         estimateUnit: async (item) => {
+          const upstreamText = resolveAudioEstimateText(item);
           const unitPayload = {
             ...item.data,
             ...(item.type ? { nodeType: item.type } : {}),
+            ...(upstreamText ? { prompt: upstreamText } : {}),
             batchCount: 1,
           };
           const callEstimate = (entry?: CloudCatalogModelEntry) =>
@@ -587,18 +610,36 @@ async function stageOrders(
   for (const step of steps) {
     const jobIds = byNode.get(step.nodeId);
     if (!jobIds?.length) continue;
-    for (const jobId of jobIds) {
+    for (let idx = 0; idx < jobIds.length; idx++) {
+      const jobId = jobIds[idx]!;
       const orderSeq = String(++seq);
-      const res = await client.query(
+      const retryReason = idx > 0 ? 'user_confirmed_regenerate' : null;
+      const bodyDigest = digest(step.body);
+      const key = orderKey(actor.workspaceId, jobId, orderSeq);
+      let res = await client.query(
         `INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
-           idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,modality,status,inspect_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',now())
+           idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,modality,retry_reason,status,inspect_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,'queued',now())
          ON CONFLICT DO NOTHING`,
         [
           actor.workspaceId, project, input.canvasId, step.nodeId, jobId, orderSeq,
-          orderKey(actor.workspaceId, jobId, orderSeq), digest(step.body), quote, runId, input.batchId, step.modality ?? 'video',
+          key, bodyDigest, quote, runId, input.batchId, step.modality ?? 'video', retryReason,
         ],
       );
+      // If a separate earlier run still holds an active order on the same (node_id, request_body_sha256),
+      // this newly confirmed quote/retake must still stage its own order instead of leaving an orphan queued job.
+      if (!res.rowCount && retryReason === null) {
+        res = await client.query(
+          `INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
+             idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,modality,retry_reason,status,inspect_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'user_confirmed_regenerate','queued',now())
+           ON CONFLICT DO NOTHING`,
+          [
+            actor.workspaceId, project, input.canvasId, step.nodeId, jobId, orderSeq,
+            key, bodyDigest, quote, runId, input.batchId, step.modality ?? 'video',
+          ],
+        );
+      }
       if (res.rowCount) inserted = true;
     }
   }

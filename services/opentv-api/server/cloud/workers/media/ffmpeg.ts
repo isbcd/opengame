@@ -4,15 +4,21 @@ import { captions, type Cue } from './captions.ts';
 import type { Sandbox } from './runtime.ts';
 
 // Never let an input select a playlist, concat script or network protocol.
-function input(s: Sandbox, file: string) {
-  return ['-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mov,matroska,webm,mp3,wav,flac,aac,ogg',
+const MEDIA_FORMAT_WHITELIST = 'mov,matroska,webm,mp3,wav,flac,aac,ogg,image2,png_pipe,jpeg_pipe,webp_pipe';
+const STILL_IMAGE_FORMAT_RE = /^(?:image2|png_pipe|jpeg_pipe|webp_pipe)(?:,|$)/i;
+const DEFAULT_STILL_CLIP_DURATION_SEC = 3;
+
+function input(s: Sandbox, file: string, extraBeforeInput: string[] = []) {
+  return [...extraBeforeInput, '-protocol_whitelist', 'file,pipe', '-format_whitelist', MEDIA_FORMAT_WHITELIST,
     '-threads', s.config.threads, '-i', file];
 }
 
-function ffmpeg(s: Sandbox, files: string[], args: string[]) {
+function ffmpeg(s: Sandbox, files: Array<string | { file: string; extraBeforeInput?: string[] }>, args: string[]) {
   const { ffmpeg, filterThreads } = s.config;
   return s.run(ffmpeg, ['-nostdin', '-v', 'error', '-xerror', '-filter_threads', filterThreads,
-    '-filter_complex_threads', filterThreads, ...files.flatMap(file => input(s, file)), ...args]);
+    '-filter_complex_threads', filterThreads,
+    ...files.flatMap(entry => typeof entry === 'string' ? input(s, entry) : input(s, entry.file, entry.extraBeforeInput)),
+    ...args]);
 }
 
 type Stream = { codec_type: string; width: number; height: number; duration?: string };
@@ -22,12 +28,19 @@ export async function probe(s: Sandbox, file: string) {
     'format=duration,format_name:stream=codec_type,width,height,duration', ...input(s, file)]));
   const video = (data.streams as Stream[]).find(stream => stream.codec_type === 'video');
   const hasAudio = (data.streams as Stream[]).some(stream => stream.codec_type === 'audio');
-  const duration = Number(video?.duration ?? data.format?.duration);
+  const format = String(data.format.format_name);
+  const rawDuration = Number(video?.duration ?? data.format?.duration);
+  const isImage = Boolean(
+    video
+    && !hasAudio
+    && (STILL_IMAGE_FORMAT_RE.test(format) || !Number.isFinite(rawDuration) || rawDuration <= 0),
+  );
+  const duration = isImage ? DEFAULT_STILL_CLIP_DURATION_SEC : rawDuration;
   if (!Number.isFinite(duration) || duration <= 0 || (!video && !hasAudio) ||
       (video && !(video.width > 0 && video.height > 0 && video.width * video.height <= 4096 * 2160))) {
     throw new Error('Invalid media');
   }
-  return { width: video?.width, height: video?.height, duration, hasAudio, format: String(data.format.format_name) };
+  return { width: video?.width, height: video?.height, duration, hasAudio, format, isImage };
 }
 
 type Probe = Awaited<ReturnType<typeof probe>>;
@@ -66,7 +79,12 @@ export async function stitch(s: Sandbox, clips: { file: string; info: Probe }[],
     filters.push('[video]ass=captions.ass' + (config.fontDir ? ':fontsdir=fonts' : '') + '[captioned]');
   }
   const file = join(dir, 'export.mp4');
-  await ffmpeg(s, [...clips.map(c => c.file), ...audio], ['-filter_complex', filters.join(';'),
+  const clipInputs = clips.map(c =>
+    c.info.isImage
+      ? { file: c.file, extraBeforeInput: ['-loop', '1', '-t', String(c.info.duration)] }
+      : c.file,
+  );
+  await ffmpeg(s, [...clipInputs, ...audio], ['-filter_complex', filters.join(';'),
     '-map', cues.length ? '[captioned]' : '[video]', '-map', audio.length ? '[mix]' : '[original]',
     '-map_metadata', '-1', '-t', String(duration), '-c:v', 'libx264', '-threads', config.threads,
     '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-movflags', '+faststart', file]);
@@ -80,7 +98,7 @@ export async function stitch(s: Sandbox, clips: { file: string; info: Probe }[],
 }
 
 export async function extractFrames(s: Sandbox, file: string, info: Probe, start = 0, end = info.duration) {
-  if (!info.width || !/^(mov|matroska)(,|$)/.test(info.format) || info.duration > s.config.maxDuration) {
+  if (!info.width || info.isImage || !/^(mov|matroska)(,|$)/.test(info.format) || info.duration > s.config.maxDuration) {
     throw new Error('Unsupported source video');
   }
   const sheet = join(s.dir, 'contact.jpg');

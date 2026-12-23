@@ -8617,14 +8617,33 @@ export class SuperAgentConversations {
       await this.indexPilotOutputs(active, outcome);
     }
     const stop = active.pilotStop;
+    const silentEmptyCapped =
+      outcome.state === 'idle'
+      && !stop
+      && isSilentEmptyCappedPilotTurn(active.chat, active.turnUserMessageId, active.turnArtifactIds);
+    const finalState: 'idle' | 'failed' | 'cancelled' = silentEmptyCapped ? 'failed' : outcome.state;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
-    const pilotReason = outcome.state === 'failed' ? pilotFailureReason(outcome) : undefined;
-    const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
+    const pilotReason = outcome.state === 'failed'
+      ? pilotFailureReason(outcome)
+      : silentEmptyCapped
+        ? 'empty_length_capped_turn'
+        : undefined;
+    const error = outcome.state === 'failed'
+      ? outcome.error
+      : silentEmptyCapped
+        ? 'The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.'
+        : outcome.state === 'cancelled'
+          ? stop?.error
+          : undefined;
     const failureCode = pilotFailure?.code ?? pilotReason;
     const failure = error !== undefined ? pilotFailureWithCode(error, failureCode) : undefined;
-    const pilotTerminalCode = outcome.state === 'failed' ? outcome.terminalCode : undefined;
-    if (outcome.state !== 'idle') preserveUnsettledWorkflowOutputsBaseline(this.store.directory, active.chat, active.turnUserMessageId, active.pilotRequestId);
-    await this.stop(active.chat.id, failure, outcome.state, {
+    const pilotTerminalCode = outcome.state === 'failed'
+      ? outcome.terminalCode
+      : silentEmptyCapped
+        ? 'EMPTY_LENGTH_CAPPED_TURN'
+        : undefined;
+    if (finalState !== 'idle') preserveUnsettledWorkflowOutputsBaseline(this.store.directory, active.chat, active.turnUserMessageId, active.pilotRequestId);
+    await this.stop(active.chat.id, failure, finalState, {
       ...stop?.options, pilotAnswered: true, pilotFailure, pilotReason, pilotTerminalCode,
     });
     if (!outputsIndexed) await this.indexPilotOutputs(active, outcome);
@@ -14153,6 +14172,31 @@ export class SuperAgentConversations {
       this.releaseRemoteMirrorIfUnused(id);
     }
   }
+}
+
+/**
+ * Detects a Pilot turn that exhausted a massive hidden reasoning/output token budget (`>= 16k` output tokens,
+ * e.g. `finish_reason: "length"` at 32k tokens) yet produced zero visible assistant text, zero tool events, and
+ * zero artifacts, so `endPilotTurn` surfaces a clear retryable failure instead of a silent blank `idle` chat
+ * (OPEND-8648).
+ */
+export function isSilentEmptyCappedPilotTurn(
+  chat: Pick<SuperAgentChat, 'messages' | 'lastTurnUsage'>,
+  turnUserMessageId: string | undefined,
+  turnArtifactIds?: ReadonlySet<string>,
+): boolean {
+  const outputTokens = chat.lastTurnUsage?.outputTokens;
+  if (typeof outputTokens !== 'number' || outputTokens < 16_000) return false;
+  if (turnArtifactIds && turnArtifactIds.size > 0) return false;
+  if (!turnUserMessageId) return false;
+  const userIdx = chat.messages.findIndex(item => item.id === turnUserMessageId);
+  if (userIdx === -1) return false;
+  for (let i = userIdx + 1; i < chat.messages.length; i += 1) {
+    const msg = chat.messages[i];
+    if (msg.role === 'tool') return false;
+    if (msg.role === 'assistant' && (msg.text.trim().length > 0 || Boolean(msg.choiceCard))) return false;
+  }
+  return true;
 }
 
 const services = new WeakMap<WorkspaceStore, SuperAgentConversations>();

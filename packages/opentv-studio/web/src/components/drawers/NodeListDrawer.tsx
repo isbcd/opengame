@@ -22,6 +22,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import type { CanvasNode, NodeType } from '@shared/types';
 import { displayNodeLabel } from '@/utils/nodeVisuals';
 import { api } from '@/api/client';
+import { cloudEnabled } from '@/api/cloud';
 import { useAppStore } from '@/store/useAppStore';
 import { FloatingDrawerShell } from './FloatingDrawerShell';
 
@@ -183,7 +184,9 @@ export const NodeListDrawer: React.FC = () => {
           <RiStackLine size={12} aria-hidden="true" />
           <span>{isZh ? '全部' : 'All'}</span>
         </Button>
-        {(Object.keys(typeLabels) as NodeType[]).map((t) => (
+        {(Object.keys(typeLabels) as NodeType[])
+          .filter((t) => t !== 'stage3d' || cloudEnabled('Sculta3D') || nodes.some((n) => n.type === 'stage3d'))
+          .map((t) => (
           <Button
             key={t}
             type="button"

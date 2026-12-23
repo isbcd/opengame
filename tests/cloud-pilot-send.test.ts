@@ -1854,10 +1854,14 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(followUp, /Fast follow-up edits/);
   assert.match(followUp, /do NOT call `prototype_verify` or launch headless Chromium/);
   assert.match(followUp, /never call `write`\/`read`\/`edit` on `\/tmp\/\*`/);
+  assert.match(followUp, /instead of `\/workspace\/projects\/_outputs\/`/);
+  assert.match(followUp, /Python has no `PIL` or `numpy`/);
   assert.match(followUp, /batch independent `write` calls for distinct files/);
   assert.doesNotMatch(followUp, /沙箱工作区正忙/);
   assert.match(followUp, /strictly mutually exclusive/);
+  assert.match(followUp, /published `\{ aspect_ratio, resolution \}` combination/);
   assert.match(followUp, /at most ONCE/);
+  assert.match(followUp, /short 10–15s waits/);
 
   const deckWithTpl = pilotDesignRuntimeGuidance({
     entryMode: 'slides',
