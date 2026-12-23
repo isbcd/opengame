@@ -504,6 +504,14 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
     return c.json({ run: updated }, 200);
   });
 
+  app.post('/:slug/runs/:runId/retry-stitch', async (c) => {
+    const auth = authorize(c, deps, true);
+    const updated = await deps.store.retryStitch(owner(auth), c.req.param('slug'), c.req.param('runId'));
+    if (!updated) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
+    deps.runner.nudge();
+    return c.json({ run: updated }, 200);
+  });
+
   app.post('/:slug/runs/:runId/reroll-cast', bodyLimit({ maxSize: 64 * 1024, onError: tooLarge }), async (c) => {
     const auth = authorize(c, deps, true);
     const body = await readOptionalJson(c);
@@ -519,6 +527,14 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
       c.req.param('runId'),
       adjustPrompt,
     );
+    if (!updated) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
+    deps.runner.nudge();
+    return c.json({ run: updated }, 200);
+  });
+
+  app.post('/:slug/runs/:runId/retry-stitch', async (c) => {
+    const auth = authorize(c, deps, true);
+    const updated = await deps.store.retryStitch(owner(auth), c.req.param('slug'), c.req.param('runId'));
     if (!updated) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
     deps.runner.nudge();
     return c.json({ run: updated }, 200);
@@ -543,6 +559,14 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
       adjustPrompt,
       videoModel || retryAllFailed ? { videoModel, retryAllFailed } : undefined,
     );
+    if (!updated) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
+    deps.runner.nudge();
+    return c.json({ run: updated }, 200);
+  });
+
+  app.post('/:slug/runs/:runId/retry-stitch', async (c) => {
+    const auth = authorize(c, deps, true);
+    const updated = await deps.store.retryStitch(owner(auth), c.req.param('slug'), c.req.param('runId'));
     if (!updated) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
     deps.runner.nudge();
     return c.json({ run: updated }, 200);
@@ -640,6 +664,7 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
       if (artifact.assetId && artifact.versionId && deps.readAssetBytes) {
         try {
           return await deps.readAssetBytes({
+            auth,
             workspaceId: run.workspaceId,
             assetId: artifact.assetId,
             versionId: artifact.versionId,
@@ -744,11 +769,35 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
       const bytes = await deps.storage.getObjectBuffer(artifact.storageKey);
       const ext = artifact.kind === 'video' ? 'mp4' : artifact.kind === 'image' ? 'png' : 'bin';
       const filename = sanitizeDownloadFilename(`${run.title}_${slot}`, ext);
+      const total = bytes.byteLength;
+      const rangeHeader = !download ? c.req.header('Range') : undefined;
+      if (rangeHeader && total > 0) {
+        const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+        if (match) {
+          const start = match[1] ? Number(match[1]) : Math.max(0, total - Number(match[2] || 0));
+          const end = match[2] ? Math.min(total - 1, Number(match[2])) : total - 1;
+          if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end < total) {
+            const slice = bytes.subarray(start, end + 1);
+            return new Response(new Uint8Array(slice), {
+              status: 206,
+              headers: {
+                'Content-Type': artifact.mimeType,
+                'Accept-Ranges': 'bytes',
+                'Content-Range': `bytes ${start}-${end}/${total}`,
+                'Content-Length': String(slice.byteLength),
+                'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(filename)}`,
+                'Cache-Control': 'private, no-store',
+              },
+            });
+          }
+        }
+      }
       return new Response(new Uint8Array(bytes), {
         status: 200,
         headers: {
           'Content-Type': artifact.mimeType,
-          'Content-Length': String(bytes.byteLength),
+          'Accept-Ranges': 'bytes',
+          'Content-Length': String(total),
           'Content-Disposition': `${download ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(filename)}`,
           'Cache-Control': 'private, no-store',
         },

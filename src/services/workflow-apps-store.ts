@@ -104,6 +104,7 @@ export interface WorkflowAppsStore {
       readonly retryAllFailed?: boolean;
     },
   ): Promise<WorkflowAppRunRecord | null>;
+  retryStitch(owner: CloudDataOwner, appSlug: string, runId: string): Promise<WorkflowAppRunRecord | null>;
   cancelRun(owner: CloudDataOwner, appSlug: string, runId: string): Promise<WorkflowAppRunRecord | null>;
 }
 
@@ -322,6 +323,30 @@ function buildRerollShotState(
       }
       return step;
     }),
+  };
+}
+
+function buildRetryStitchState(existing: WorkflowAppRunRecord): WorkflowAppRunState {
+  const shots = existing.state.shots ?? [];
+  if (shots.length === 0 || !shots.every((s) => s.status === 'succeeded')) {
+    throw new CloudError(
+      'VERSION_CONFLICT',
+      `Cannot retry stitch until all video clips have completed on run ${existing.runId}`,
+      { status: 409 },
+    );
+  }
+  const nextOutputs = { ...existing.state.outputs };
+  delete nextOutputs.final;
+  delete nextOutputs.rough_cut;
+  delete nextOutputs.clean;
+  return {
+    ...existing.state,
+    outputs: nextOutputs,
+    steps: existing.state.steps.map((step) =>
+      step.id === 'stitch'
+        ? { ...step, status: 'pending', finishedAt: undefined, error: undefined, summary: 'Retrying FFmpeg stitch' }
+        : step,
+    ),
   };
 }
 
@@ -657,6 +682,38 @@ export function createPgWorkflowAppsStore(db: Database): WorkflowAppsStore {
       return row ? toRunRecord(row) : null;
     },
 
+    async retryStitch(owner, appSlug, runId) {
+      const existing = await this.getRun(owner, appSlug, runId);
+      if (!existing) return null;
+      if (existing.status === 'cancelled') {
+        throw new CloudError('VERSION_CONFLICT', `Cannot retry stitch on cancelled run ${runId}`, { status: 409 });
+      }
+      const nextState = buildRetryStitchState(existing);
+      const [row] = await db
+        .update(workflowAppRuns)
+        .set(
+          asUpdate(workflowAppRuns, {
+            status: 'running',
+            currentStep: 'stitch',
+            state: nextState,
+            errorMessage: null,
+            leaseOwner: null,
+            leaseUntil: null,
+            updatedAtMs: Date.now(),
+            updatedAt: sql`now()`,
+          }),
+        )
+        .where(
+          and(
+            eq(workflowAppRuns.workspaceId, owner.workspaceId),
+            eq(workflowAppRuns.appSlug, appSlug),
+            eq(workflowAppRuns.runId, runId),
+          ),
+        )
+        .returning();
+      return row ? toRunRecord(row) : null;
+    },
+
     async cancelRun(owner, appSlug, runId) {
       const [row] = await db
         .update(workflowAppRuns)
@@ -951,6 +1008,28 @@ export function createMemoryWorkflowAppsStore(): WorkflowAppsStore {
           nowIso,
           Boolean(options?.retryAllFailed),
         ),
+        errorMessage: null,
+        updatedAtMs: nowMs,
+        updatedAt: nowIso,
+      };
+      entry.leaseOwner = null;
+      entry.leaseUntilMs = null;
+      return entry.run;
+    },
+
+    async retryStitch(owner, appSlug, runId) {
+      const entry = runRows.get(keyOf(owner.workspaceId, runId));
+      if (!entry || entry.run.appSlug !== appSlug) return null;
+      if (entry.run.status === 'cancelled') {
+        throw new CloudError('VERSION_CONFLICT', `Cannot retry stitch on cancelled run ${runId}`, { status: 409 });
+      }
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      entry.run = {
+        ...entry.run,
+        status: 'running',
+        currentStep: 'stitch',
+        state: buildRetryStitchState(entry.run),
         errorMessage: null,
         updatedAtMs: nowMs,
         updatedAt: nowIso,

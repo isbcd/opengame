@@ -473,5 +473,18 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(summaryPct).toBe('62%');
     const shotFills = Array.from(stage()!.querySelectorAll<HTMLElement>('.od-wa-shot-progress .od-wa-q-bar-fill'));
     expect(shotFills.map((el) => el.style.width)).toEqual(['62%', '25%']);
+    // Completed clip 1 renders an inline video preview right in the shot card
+    const shotVideo = stage()!.querySelector<HTMLVideoElement>('.od-wa-shot-preview video');
+    expect(shotVideo?.getAttribute('src')).toBe(workflowAssetContentPath('s1', 'v1'));
+
+    // Switching back to Delivery must NOT fall back to turnaround image on the Final Video tab
+    await act(async () => {
+      const deliveryTab = Array.from(stage()!.querySelectorAll<HTMLElement>('[role="tab"]')).find((el) =>
+        el.textContent?.includes('Delivery'),
+      );
+      expect(deliveryTab).toBeDefined();
+      deliveryTab!.click();
+    });
+    expect(stage()!.querySelector('.od-wa-cinema-viewport img')).toBeNull();
   });
 });

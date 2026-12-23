@@ -180,6 +180,17 @@ export async function rerollWorkflowAppShot(
   return data.run;
 }
 
+export async function retryWorkflowAppStitch(slug: string, runId: string): Promise<WorkflowAppRunRecord> {
+  const data = await requestJson<{ run: WorkflowAppRunRecord }>(
+    `/${encodeURIComponent(slug)}/runs/${encodeURIComponent(runId)}/retry-stitch`,
+    {
+      method: 'POST',
+      body: JSON.stringify({}),
+    },
+  );
+  return data.run;
+}
+
 export async function cloneWorkflowAppVariants(
   slug: string,
   runId: string,
