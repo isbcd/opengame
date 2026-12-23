@@ -109,7 +109,7 @@ describe('public base with a base', () => {
       assert.equal(assetPath(path, base), base.assetPrefix + path);
       assert.equal(assetPath(base.assetPrefix + path, base), base.assetPrefix + path);
     }
-    for (const path of ['/motion', '/motion/project', '/motion-api/x', '/motion-hovering/a.mp4', '/motion-starters-old/a.jpg']) {
+    for (const path of ['/motion', '/motion/project', `${MOTION_API}/x`, '/motion-hovering/a.mp4', '/motion-starters-old/a.jpg']) {
       assert.equal(isAssetPath(path), false);
     }
   });
