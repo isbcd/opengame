@@ -1,4 +1,7 @@
 // Offline, single logical database only. Stop all writers on both sides before either command.
+// Use a clean Node process with debug logging disabled. Confirm both write fences,
+// copy, then run a separate verify while still fenced. Writes after either final
+// sample are invisible. Keep the old side fenced when enabling the new writer.
 // Set REDIS_SOURCE_URL and REDIS_TARGET_URL in the environment, then run
 // node scripts/redis-copy.mjs copy --write  (empty target only, includes verification)
 // Supply independent REDIS_SOURCE_{RUN_ID,DB,ENGINE} and REDIS_TARGET_{RUN_ID,DB,ENGINE}
@@ -8,20 +11,17 @@
 // After any failure discard the partial target and retry into a fresh empty database.
 // Memory scales with the key names and largest individual value. No server configuration,
 // ACLs, subscriptions, or consumer activity clocks are transferred.
+import { createRequire } from 'node:module';
 import { setTimeout as delay } from 'node:timers/promises';
 import { runtimeEnv } from '../shared/runtime-env.ts';
 import { isDeepStrictEqual } from 'node:util';
-
-// Even library debug output could expose command arguments.
-delete runtimeEnv.source.DEBUG;
-const { Redis } = await import('ioredis');
 
 class Stop extends Error {}
 function requireCondition(ok, reason) {
   if (!ok) throw new Stop(reason);
 }
 
-function connect(raw) {
+function connect(Redis, raw) {
   const url = URL.parse(raw);
   requireCondition(url?.hostname && /^rediss?:$/.test(url.protocol) && !url.search && !url.hash &&
     /^\/?\d*$/.test(url.pathname), 'invalid connection settings');
@@ -271,8 +271,14 @@ async function run([mode = 'verify', flag, ...extra]) {
   const writing = mode === 'copy' && flag === '--write';
   requireCondition(!extra.length && (writing || (mode === 'verify' && flag === undefined)),
     'expected verify or copy --write');
-  const from = connect(runtimeEnv.source.REDIS_SOURCE_URL);
-  const to = connect(runtimeEnv.source.REDIS_TARGET_URL);
+  // A preload can cache enabled namespaces even after DEBUG is removed. Inspect
+  // the exact debug instance used by ioredis before reading either endpoint.
+  const debug = createRequire(import.meta.resolve('ioredis'))('debug');
+  const enabled = debug.disable();
+  requireCondition(!enabled, 'debug logging must be disabled');
+  const { Redis } = await import('ioredis');
+  const from = connect(Redis, runtimeEnv.source.REDIS_SOURCE_URL);
+  const to = connect(Redis, runtimeEnv.source.REDIS_TARGET_URL);
   try {
     const source = await open(from, 'SOURCE', writing);
     const target = await open(to, 'TARGET', writing);

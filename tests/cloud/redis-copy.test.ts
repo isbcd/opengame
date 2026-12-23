@@ -23,7 +23,7 @@ function invoke(args: string[], from: string, to: string, expected: Expected, fa
   const result = spawnSync(process.execPath, [...hook, 'scripts/redis-copy.mjs', ...args], {
     encoding: 'utf8', timeout: 15000,
     env: { NODE_EXTRA_CA_CERTS: runtimeEnv.source.NODE_EXTRA_CA_CERTS,
-      DEBUG: inject ? '' : 'ioredis:*', REDIS_SOURCE_URL: from, REDIS_TARGET_URL: to, ...expected },
+      REDIS_SOURCE_URL: from, REDIS_TARGET_URL: to, ...expected },
   });
   assert.equal(result.stderr.trim(), failure ?? '');
   assert.equal(result.status, failure ? 1 : 0);
@@ -38,8 +38,45 @@ it('rejects invalid settings and unsafe arguments without echoing input', () => 
   }
 });
 
+function checkPrivateFailure(endpoint: string, options: string[], debug: string, expected: string) {
+  const url = new URL(endpoint);
+  assert.equal(url.hostname, '127.0.0.1');
+  const marker = randomUUID();
+  url.username = 'fixture';
+  url.password = marker;
+  const result = spawnSync(process.execPath, [...options, 'scripts/redis-copy.mjs', 'verify'], {
+    encoding: 'utf8', timeout: 15000,
+    env: { DEBUG: debug, REDIS_SOURCE_URL: url.href, REDIS_TARGET_URL: endpoint },
+  });
+  // Never include the raw child output in assertion diagnostics, even on regression.
+  for (const output of [result.stdout, result.stderr]) {
+    assert.equal(output.includes(marker), false);
+    assert.equal(output.includes(url.hostname), false);
+  }
+  assert.equal(result.status, 1);
+  assert.ok(result.stdout === '' && result.stderr.trim() === expected);
+}
+
+for (const preload of ['debug', 'ioredis']) {
+  it(`refuses cached debug settings before connecting when ${preload} was preloaded`, () => {
+    const clear = `import { runtimeEnv } from '${import.meta.resolve('../../shared/runtime-env.ts')}';
+      delete runtimeEnv.source.DEBUG;`;
+    checkPrivateFailure('redis://127.0.0.1:1', [
+      '--import', preload, '--import', 'data:text/javascript,' + encodeURIComponent(clear),
+    ], 'ioredis:*', 'debug logging must be disabled');
+  });
+}
+
+it('refuses active debug logging without a preload', () => {
+  checkPrivateFailure('redis://127.0.0.1:1', [], 'ioredis:*', 'debug logging must be disabled');
+});
+
 // Opt in with two empty disposable loopback databases, Redis 7.4 then Valkey 8.1.
 const { REDIS_COPY_TEST_FROM: from, REDIS_COPY_TEST_TO: to } = runtimeEnv.source;
+it('keeps the endpoint and authentication arguments private on rejected AUTH', { skip: !from }, () => {
+  if (from) checkPrivateFailure(from, [], '', 'Redis operation failed');
+});
+
 it('round trips binary values, absolute expirations, stream history and pending deliveries', {
   skip: !from || !to,
 }, async t => {
