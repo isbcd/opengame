@@ -38,7 +38,7 @@ describe('landingHomeHandoff', () => {
         prompt: '给我生成一个圣诞节礼物卡片',
         studio: 'video',
         mode: 'media',
-        model: 'seedance-2.6',
+        model: 'seedance-2-5',
         media: { ratio: '16:9', duration: '10s', resolution: '1080p' },
         files: [],
       },
@@ -59,12 +59,12 @@ describe('landingHomeHandoff', () => {
     expect(payload.attachments).toHaveLength(1);
     expect(payload.attachments?.[0]?.title).toBe('gift-card.png');
     expect(payload.contextTags?.map(tag => `${tag.optionKey}:${tag.label}`)).toEqual([
-      'model:seedance-2.6',
+      'model:doubao-seedance-2-5-260628',
       'ratio:16:9',
       'duration:10s',
       'resolution:1080p',
     ]);
-    expect(payload.hiddenInstructions).toContain('Preferred model selected on landing page: seedance-2.6');
+    expect(payload.hiddenInstructions).toContain('Preferred model selected on landing page: doubao-seedance-2-5-260628');
     expect(payload.hiddenInstructions).toContain('Aspect ratio: 16:9');
     expect(payload.hiddenInstructions).toContain('Duration: 10s');
     expect(payload.hiddenInstructions).toContain('Resolution: 1080p');

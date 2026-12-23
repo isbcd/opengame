@@ -27,6 +27,20 @@ const VALID_MODES = new Set<NonNullable<SuperAgentHandoffPayload['mode']>>([
   'game', 'design', 'website', 'motion', 'deck', 'image', 'media', 'audio',
 ]);
 
+const CLOUD_MODEL_ID_ALIASES: Readonly<Record<string, string>> = {
+  'gpt-image-2-6-flare': 'gpt-image-2.6-flare',
+  'seedream-5-5': 'seedream-5.5',
+  'seedance-2-5': 'doubao-seedance-2-5-260628',
+  'wan-2-7': 'wan-2.7',
+};
+
+function normalizeLandingCloudModelId(model: unknown): string | undefined {
+  if (typeof model !== 'string') return undefined;
+  const trimmed = model.trim();
+  if (!trimmed) return undefined;
+  return CLOUD_MODEL_ID_ALIASES[trimmed] ?? trimmed;
+}
+
 const MEDIA_PARAM_LABELS: ReadonlyArray<readonly [string, string]> = [
   ['ratio', 'Aspect ratio'],
   ['duration', 'Duration'],
@@ -215,12 +229,13 @@ export async function consumeLandingHomeHandoff(id: string): Promise<ConsumedLan
   const mode = typeof record.mode === 'string' && VALID_MODES.has(record.mode as NonNullable<SuperAgentHandoffPayload['mode']>)
     ? record.mode as NonNullable<SuperAgentHandoffPayload['mode']>
     : undefined;
+  const canonicalModel = normalizeLandingCloudModelId(record.model);
   return {
     id: record.id,
     prompt,
     ...(typeof record.studio === 'string' && record.studio.trim() ? { studio: record.studio.trim() } : {}),
     ...(mode ? { mode } : {}),
-    ...(typeof record.model === 'string' && record.model.trim() ? { model: record.model.trim() } : {}),
+    ...(canonicalModel ? { model: canonicalModel } : {}),
     media: normalizeMedia(record.media),
     files,
   };
@@ -233,14 +248,15 @@ export function buildLandingHomeHandoffPayload(
   const contextTags: SuperAgentContextTag[] = [];
   const instructionLines: string[] = [];
 
-  if (handoff.model) {
+  const canonicalModel = normalizeLandingCloudModelId(handoff.model);
+  if (canonicalModel) {
     contextTags.push({
       kind: 'param',
-      label: handoff.model,
+      label: canonicalModel,
       source: 'explicit',
       optionKey: 'model',
     });
-    instructionLines.push(`Preferred model selected on landing page: ${handoff.model}`);
+    instructionLines.push(`Preferred model selected on landing page: ${canonicalModel}`);
   }
   for (const [key, label] of MEDIA_PARAM_LABELS) {
     const value = handoff.media[key];
