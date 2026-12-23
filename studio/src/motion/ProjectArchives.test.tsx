@@ -7,6 +7,7 @@ import { useProjectArchives, ProjectArchiveMenu } from './ProjectArchives';
 import { motionApi, type useWorkspace } from './useWorkspace';
 import { I18nProvider } from '../i18n/I18n';
 import { languages, translate } from '../i18n/messages';
+import { safeLocalStorage } from '../utils/safeStorage';
 import { PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
 import { dispatchPrivateAccountChanged, setPrivateSwrIdentity } from './swrCache';
 import messages from '../i18n/project-ui.json';
@@ -236,9 +237,11 @@ function deleteConfirmation() {
   return [...dialog.querySelectorAll('button')].find(element => element.textContent === 'Delete permanently')!;
 }
 
-function changeRemoteScope(scope: string) {
-  localStorage.setItem(PRIVATE_SCOPE_STORAGE_KEY, scope);
-  window.dispatchEvent(new StorageEvent('storage', { key: PRIVATE_SCOPE_STORAGE_KEY, storageArea: localStorage }));
+function changeRemoteScope(scope: string, target: EventTarget = window) {
+  const storage = safeLocalStorage()!;
+  const oldValue = storage.getItem(PRIVATE_SCOPE_STORAGE_KEY);
+  storage.setItem(PRIVATE_SCOPE_STORAGE_KEY, scope);
+  target.dispatchEvent(new StorageEvent('storage', { key: PRIVATE_SCOPE_STORAGE_KEY, storageArea: storage, oldValue, newValue: scope }));
 }
 
 it.each([
@@ -317,7 +320,7 @@ it('does not start deletion when the workspace changes while saves are pending',
 it('rejects a stale confirmation before the storage event reaches this tab', async () => {
   await openSelectedTrash();
   await act(async () => button('Delete permanently').click());
-  localStorage.setItem(PRIVATE_SCOPE_STORAGE_KEY, 'user-b:space-b');
+  safeLocalStorage()!.setItem(PRIVATE_SCOPE_STORAGE_KEY, 'user-b:space-b');
   await act(async () => deleteConfirmation().click());
   expect(motionApi).not.toHaveBeenCalled();
 });
