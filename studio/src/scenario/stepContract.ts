@@ -28,7 +28,10 @@ export type StepOutputPanelMeta = {
   version?: number;
 };
 
-export type BriefSaveRef = RefObject<(() => Promise<string | undefined> | undefined) | null>;
+export type BriefSaveRef = RefObject<{
+  (): Promise<string | undefined> | undefined;
+  isDirty(): boolean;
+} | null>;
 
 export type StepProps = {
   scenario: ScenarioDefinition;

@@ -11,10 +11,11 @@ import {
   type ScenarioId,
   type ScenarioStepDefinition,
 } from '../../../shared/scenarios';
-import type {
-  ScenarioCommand,
-  ScenarioRun,
-  ScenarioStepState,
+import {
+  isScenarioJobPending,
+  type ScenarioCommand,
+  type ScenarioRun,
+  type ScenarioStepState,
 } from '../../../shared/scenario-runs';
 import { ScenarioApiError, scenarioClient, scenarioRequest } from './scenarioClient';
 import type { BriefSaveRef, ScenarioRunApi } from './stepContract';
@@ -95,7 +96,8 @@ export type UseScenarioRunResult = ScenarioRunApi & {
   deferred: boolean;
   error: string | null;
   pendingJobs: number;
-  startNewRun: (options?: { brief?: Record<string, string> }) => Promise<ScenarioRun>;
+  isRetryPending(intent: string): boolean;
+  startNewRun: (options?: { brief?: Record<string, string>; submission?: ChatSubmission }) => Promise<ScenarioRun>;
   reload: () => void;
 };
 
@@ -141,8 +143,10 @@ export function useScenarioRun({
     requestId: string;
     signature: string;
     historyPayload?: Record<string, unknown>;
+    pending?: boolean;
   }>());
-  const draftOwner = useRef<{ runId: string; owner: ChatOwner; newDraftOwner?: ChatOwner } | null>(null);
+  const draftOwner = useRef<{ runId: string; owner: ChatOwner } | null>(null);
+  const blankDraftRetry = useRef<ChatSubmission | undefined>(undefined);
   const busyCountsRef = useRef<Map<string, number>>(new Map());
   const syncInFlightRef = useRef(false);
   const refreshPromiseRef = useRef<Promise<void> | null>(null);
@@ -169,9 +173,10 @@ export function useScenarioRun({
       for (const [key, pending] of intentRequestsRef.current) {
         const payload = pending.historyPayload;
         if (payload?.runId !== next.id || typeof payload.stepId !== 'string') continue;
-        if (next.steps[payload.stepId]?.iterations.some(item => item.requestId === pending.requestId)) {
-          intentRequestsRef.current.delete(key);
-        }
+        const receipt = next.steps[payload.stepId]?.iterations.find(item => item.requestId === pending.requestId);
+        if (!receipt) continue;
+        if (isScenarioJobPending(receipt.job?.state)) pending.pending = true;
+        else intentRequestsRef.current.delete(key);
       }
     }
     if (detectNewPool && prev && next && prev.id === next.id) {
@@ -220,12 +225,13 @@ export function useScenarioRun({
     ensurePromiseRef.current = null;
   }, [scenarioId]);
 
-  const startNewRun = useCallback((options?: { brief?: Record<string, string> }): Promise<ScenarioRun> => {
+  const startNewRun = useCallback<UseScenarioRunResult['startNewRun']>((options) => {
     if (newRunPromiseRef.current) return newRunPromiseRef.current;
     const intent = 'create-new-run';
-    // A conflict can offer the current account for a new blank draft, never the old run or its brief.
-    const original = draftOwner.current;
-    const owner = !options?.brief && original && original.runId === runRef.current?.id ? original.newDraftOwner : undefined;
+    // A later identity publication supersedes the account offered by the last conflict.
+    const click = options?.brief ? undefined : options?.submission ?? captureChatSubmission();
+    const offer = blankDraftRetry.current;
+    const submission = offer && offer.binding === click?.binding ? manualSubmission(offer) : click;
     beginBusy(intent);
     const create = async () => {
       await briefSaveRef?.current?.();
@@ -234,7 +240,9 @@ export function useScenarioRun({
         ...(options?.brief ? { brief: options.brief } : {}),
         scenarioId,
         locale,
-      }, owner ? { binding: { owner } } : undefined);
+      }, submission);
+      const owner = submission?.binding.owner;
+      blankDraftRetry.current = undefined;
       draftOwner.current = owner ? { runId: res.run.id, owner } : null;
       createRequestIdRef.current = makeScenarioRequestId('create');
       intentRequestsRef.current.clear();
@@ -244,7 +252,18 @@ export function useScenarioRun({
       onRunCreatedRef.current(res.run.id, false);
       return res.run;
     };
-    newRunPromiseRef.current = create().finally(() => {
+    newRunPromiseRef.current = create().catch((err: unknown) => {
+      const failure = err as { status?: number; code?: string; current?: ChatOwner & { label: string } };
+      const owner = failure?.current;
+      if (click && owner && err instanceof Error && submissionConflict(failure.status ?? 0, failure)) {
+        blankDraftRetry.current = { binding: click.binding, retry: owner };
+        err.message = failure.code === 'DRAFT_WORKSPACE_MISMATCH'
+          ? tRef.current('Your workspace changed. Select New draft again.')
+          : tRef.current('You are signed in as {account}. Select New draft again.', { account: owner.label });
+      }
+      if (submission?.unconfirmed && err instanceof Error) err.message = tRef.current('Could not update account');
+      throw err;
+    }).finally(() => {
       newRunPromiseRef.current = null;
       endBusy(intent);
     });
@@ -391,6 +410,9 @@ export function useScenarioRun({
     return options?.throwOnError ? promise : promise.catch(() => {});
   }, [applyRun]);
 
+  const isRetryPending = useCallback((intent: string) =>
+    intentRequestsRef.current.get(`${runRef.current?.id}:${intent}`)?.pending === true, []);
+
   const lastGeneration = useRef<{ key: string; submission?: ChatSubmission } | null>(null);
   const mutate = useCallback(
     async <T = { run: ScenarioRun }>(
@@ -399,7 +421,8 @@ export function useScenarioRun({
       args: Record<string, unknown> = {},
     ): Promise<T> => {
       // Only a rejected create can move to another account on the next click.
-      let submission: ChatSubmission | undefined;
+      const click = command === 'generate' ? captureChatSubmission() : undefined;
+      let submission = click;
       if (command === 'generate') {
         const key = `${scenarioId}:${intent}`;
         const prior = lastGeneration.current;
@@ -408,8 +431,6 @@ export function useScenarioRun({
           submission = { binding: { owner: pinned.owner } };
         } else if (!runRef.current && prior?.key === key && prior.submission?.retry) {
           submission = manualSubmission(prior.submission);
-        } else {
-          submission = captureChatSubmission();
         }
         lastGeneration.current = { key, submission };
       }
@@ -447,27 +468,38 @@ export function useScenarioRun({
         if (submission?.binding.owner && runRef.current?.id === current.id) {
           draftOwner.current = { runId: current.id, owner: submission.binding.owner };
         }
-        forget();
         if (result && typeof result === 'object' && 'run' in result) {
           const nextRun = (result as { run?: ScenarioRun }).run;
           if (nextRun && nextRun.id === current.id && nextRun.id === runRef.current?.id && nextRun.revision >= runRef.current.revision) {
             applyRun(nextRun, true);
           }
         }
+        if (!intentRequestsRef.current.get(key)?.pending) forget();
         return result;
       } catch (err) {
-        if (err instanceof AcceptedChatOutsideScope) forget();
         const failure = err as { status?: number; code?: string; current?: ChatOwner & { label: string } };
         const owner = failure?.current;
-        if (submission && owner && err instanceof Error && submissionConflict(failure.status ?? 0, failure)) {
+        const conflict = owner && submissionConflict(failure.status ?? 0, failure);
+        // Keep the original payload only while the history request's outcome is unknown.
+        if (err instanceof AcceptedChatOutsideScope || conflict ||
+          (err instanceof ScenarioApiError && (err.code === 'INVALID_ARGUMENT' ||
+            (history && (err.applied === false || err.code === 'SCENARIO_CONFLICT'))))) forget();
+        if (submission && owner && err instanceof Error && conflict) {
           const workspace = failure.code === 'DRAFT_WORKSPACE_MISMATCH';
           if (current) {
             if (submission.binding.owner && current.id === runRef.current?.id) {
-              draftOwner.current = { runId: current.id, owner: submission.binding.owner, newDraftOwner: owner };
+              draftOwner.current = { runId: current.id, owner: submission.binding.owner };
+              if (click) blankDraftRetry.current = { binding: click.binding, retry: owner };
             }
-            err.message = workspace
-              ? tRef.current('Your workspace changed. Switch back to the original workspace to continue, or start a new draft.')
-              : tRef.current('You are signed in as {account}. Switch back to the original account to continue, or start a new draft.', { account: owner.label });
+            if (briefSaveRef?.current?.isDirty()) {
+              err.message = workspace
+                ? tRef.current('Your workspace changed. Switch back to the original workspace to save your changes.')
+                : tRef.current('You are signed in as {account}. Switch back to the original account to save your changes.', { account: owner.label });
+            } else {
+              err.message = workspace
+                ? tRef.current('Your workspace changed. Switch back to the original workspace to continue, or start a new draft.')
+                : tRef.current('You are signed in as {account}. Switch back to the original account to continue, or start a new draft.', { account: owner.label });
+            }
           } else if (workspace) {
             submission.retry = { user: owner.user, workspace: owner.workspace };
             err.message = tRef.current('Your workspace changed. Sending again will use the current workspace and charge its credits.');
@@ -477,7 +509,6 @@ export function useScenarioRun({
         }
         if (submission?.unconfirmed && err instanceof Error) err.message = tRef.current('Could not update account');
         if (err instanceof ScenarioApiError && err.code === 'SCENARIO_CONFLICT') {
-          if (history) forget();
           if (scope && !scope.current()) throw err;
           const current = runRef.current;
           if (current) {
@@ -496,15 +527,13 @@ export function useScenarioRun({
             'error',
             'feedback',
           );
-        } else if (err instanceof ScenarioApiError && err.code === 'INVALID_ARGUMENT') {
-          forget();
         }
         throw err;
       } finally {
         endBusy(intent);
       }
     },
-    [applyRun, beginBusy, endBusy, ensureRun, scenarioId],
+    [applyRun, beginBusy, briefSaveRef, endBusy, ensureRun, scenarioId],
   );
 
   const pendingJobs = useMemo(() => countPendingJobs(run), [run]);
@@ -605,6 +634,7 @@ export function useScenarioRun({
     busy,
     ensureRun,
     mutate,
+    isRetryPending,
     refresh,
     startNewRun,
     reload,

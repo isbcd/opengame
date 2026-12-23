@@ -39,6 +39,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
+import { captureChatSubmission } from '../motion/chatOwner';
 import { chatConflict } from '../utils/chatConflict';
 import type { ChatSubmission } from '../../../shared/chat-submission';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
@@ -396,7 +397,7 @@ export function ScenarioWorkspace({
     resumeLatest: !designEntry && !seededEntry,
   });
 
-  const { scenario, run, loading, deferred, error, busy, ensureRun, mutate, refresh, startNewRun, reload } = runState;
+  const { scenario, run, loading, deferred, error, busy, ensureRun, mutate, isRetryPending, refresh, startNewRun, reload } = runState;
 
   const activeStep = useMemo(
     () =>
@@ -502,9 +503,10 @@ export function ScenarioWorkspace({
   }, [flushStudio, onRoute]);
   const [newDraftId, setNewDraftId] = useState('');
   const handleNewRun = useCallback(async () => {
+    const submission = captureChatSubmission();
     if (!(await flushStudio())) return;
     try {
-      setNewDraftId((await startNewRun()).id);
+      setNewDraftId((await startNewRun({ submission })).id);
       toast.showToast(t('Started a new draft'), 'info', 'feedback');
     } catch (err) {
       if (!isScenarioConflictError(err)) {
@@ -662,10 +664,15 @@ export function ScenarioWorkspace({
   const retryGenerationIteration = useCallback(
     async (stepId: string, stepState: ScenarioStepState, iteration: StepIteration) => {
       if (!iteration.job) return;
+      const intent = `retry:${stepId}:${iteration.id}`;
+      if (isRetryPending(intent)) {
+        toast.showToast(t('Generation is already in progress.'), 'info', 'feedback');
+        return;
+      }
       const settings = iteration.settings ?? {};
       const prompt = iteration.prompt ?? resolveStepPrompt(stepState);
       try {
-        await mutate(`retry:${stepId}:${iteration.id}`, 'generate', {
+        await mutate(intent, 'generate', {
           stepId,
           modality: iteration.job.modality,
           model: iteration.job.model,
@@ -680,7 +687,7 @@ export function ScenarioWorkspace({
         reportGenerationError(err, t, toast);
       }
     },
-    [mutate, t, toast],
+    [isRetryPending, mutate, t, toast],
   );
 
   const handleRetryStep = useCallback(

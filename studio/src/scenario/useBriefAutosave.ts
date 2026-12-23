@@ -67,7 +67,10 @@ export function useBriefAutosave(
 
   useEffect(() => {
     if (!briefSaveRef) return;
-    briefSaveRef.current = () => pending.current || (dirtyFields.current.size ? flushBrief() : undefined);
+    briefSaveRef.current = Object.assign(
+      () => pending.current || (dirtyFields.current.size ? flushBrief() : undefined),
+      { isDirty: () => dirtyFields.current.size > 0 },
+    );
     return () => { briefSaveRef.current = null; };
   }, [briefSaveRef, dirtyFields, flushBrief]);
 

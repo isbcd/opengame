@@ -195,6 +195,12 @@ for (const change of ['user', 'workspace'] as const) {
   });
 }
 
+async function selectNewDraft() {
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-scenario-run-switcher]')!.click());
+  const newDraft = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === 'New draft')!;
+  await act(async () => newDraft.click());
+}
+
 it.each(['user', 'workspace'] as const)('can start a blank draft from the draft menu after a %s conflict', async change => {
   publish('first');
   const next = { ...makeBaseRun('black-friday'), id: '22222222-2222-4222-8222-222222222222' };
@@ -205,9 +211,7 @@ it.each(['user', 'workspace'] as const)('can start a blank draft from the draft 
   });
   const click = await openGeneration('media');
   await click();
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-scenario-run-switcher]')!.click());
-  const newDraft = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.trim() === 'New draft')!;
-  await act(async () => newDraft.click());
+  await selectNewDraft();
   expect(writes.map(write => write.command)).toEqual(['generate', 'create']);
   const target = change === 'user' ? ['second', 'shared'] : ['first', 'other'];
   expect(writes[1].owner).toEqual(target);
@@ -310,6 +314,22 @@ it('does not refresh the old workflow under a new account on a late version conf
   expect(document.body.textContent).not.toContain('Showing the latest version');
 });
 
+async function retryHistory(id = 'failed') {
+  const button = document.querySelector<HTMLButtonElement>(`[data-iteration-id="${id}"] .om-scenario-iter-error button`)!;
+  await act(async () => button.click());
+}
+
+function observeFocus() {
+  const listeners = vi.spyOn(window, 'addEventListener');
+  return async () => {
+    const focus = listeners.mock.calls.find(([name]) => name === 'focus')![1];
+    await act(async () => {
+      if (typeof focus === 'function') focus(new Event('focus'));
+      else focus.handleEvent(new Event('focus'));
+    });
+  };
+}
+
 it.each([true, false])('reconciles lost history responses after focus (receipt visible: %s)', async confirmed => {
   publish('first');
   const shown = structuredClone(run);
@@ -328,22 +348,14 @@ it.each([true, false])('reconciles lost history responses after focus (receipt v
     }
     return Response.json({ runs: [], run: shown, models: [], status: { providers: [] } });
   });
-  const listeners = vi.spyOn(window, 'addEventListener');
+  const refreshTab = observeFocus();
   await openGeneration('history');
-  const retry = async (id: string) => {
-    const button = document.querySelector<HTMLButtonElement>(`[data-iteration-id="${id}"] .om-scenario-iter-error button`)!;
-    await act(async () => button.click());
-  };
-  await retry('failed');
-  const focus = listeners.mock.calls.find(([name]) => name === 'focus')![1];
-  await act(async () => {
-    if (typeof focus === 'function') focus(new Event('focus'));
-    else focus.handleEvent(new Event('focus'));
-  });
+  await retryHistory();
+  await refreshTab();
   expect(requests).toHaveLength(1);
-  await retry('other');
-  await retry('failed');
-  await retry('failed');
+  await retryHistory('other');
+  await retryHistory();
+  await retryHistory();
   expect(requests).toHaveLength(4);
   const [lost, independent, replay, fresh] = requests;
   expect(independent.requestId).not.toBe(lost.requestId);
@@ -356,4 +368,99 @@ it.each([true, false])('reconciles lost history responses after focus (receipt v
   }
   expect(fresh.requestId).not.toBe(replay.requestId);
   expect(fresh.expectedRevision).toBe(2);
+});
+
+it.each(['running', 'queued'] as const)('blocks another retry until the %s job fails', async state => {
+  publish('first');
+  const shown = structuredClone(run);
+  const items = shown.steps['product-images'].iterations;
+  const ids: string[] = [];
+  const refreshTab = observeFocus();
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+    const args = JSON.parse(String(init?.body ?? '{}')).arguments?.scenario;
+    if (args?.command === 'generate') {
+      ids.push(args.requestId);
+      if (ids.length === 1) {
+        shown.revision++;
+        items.push({ ...items[0], id: 'receipt', number: 2, requestId: args.requestId, job: { ...items[0].job!, state } });
+        if (state === 'queued') throw new TypeError('Response lost');
+      }
+    }
+    return Response.json({ runs: [], run: shown, models: [], status: { providers: [] } });
+  });
+  await openGeneration('history');
+  await retryHistory();
+  if (state === 'queued') await refreshTab();
+  await retryHistory();
+  expect(ids).toHaveLength(1);
+  expect(document.body.textContent).toContain('Generation is already in progress.');
+  items[1].job!.state = 'failed';
+  shown.revision++;
+  await refreshTab();
+  await retryHistory();
+  expect(ids).toHaveLength(2);
+  expect(ids[1]).not.toBe(ids[0]);
+});
+
+it.each(['user', 'workspace', 'busy'] as const)('retries a rejected history action at the refreshed revision after %s', async reason => {
+  publish('first');
+  const shown = structuredClone(run);
+  const writes: { expectedRevision: number; requestId: string }[] = [];
+  const refreshTab = observeFocus();
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+    const args = JSON.parse(String(init?.body ?? '{}')).arguments?.scenario;
+    if (args?.command === 'generate') {
+      writes.push(args);
+      if (writes.length === 1) {
+        shown.revision++;
+        return reason === 'busy'
+          ? Response.json({ error: 'SERVICE_BUSY: temporarily unavailable', applied: false }, { status: 409 })
+          : mismatch(reason);
+      }
+    }
+    return Response.json({ runs: [], run: shown, models: [], status: { providers: [] } });
+  });
+  await openGeneration('history');
+  await retryHistory();
+  await refreshTab();
+  await retryHistory();
+  expect(writes.map(write => write.expectedRevision)).toEqual([1, 2]);
+  expect(writes[1].requestId).not.toBe(writes[0].requestId);
+});
+
+it.each([true, false])('uses the latest account for a new blank draft (published: %s)', async published => {
+  publish('first');
+  const targets: (string | null)[][] = [];
+  const next = { ...makeBaseRun('black-friday'), id: '22222222-2222-4222-8222-222222222222' };
+  serve(vi.fn(), async (command, init) => {
+    if (command === 'generate') return mismatch('user');
+    targets.push(owner(init));
+    if (targets.at(-1)![0] !== 'third') return Response.json({
+      code: 'DRAFT_OWNER_MISMATCH', current: { user: 'third', workspace: 'new', label: 'Third' },
+    }, { status: 409 });
+    return Response.json({ run: next });
+  });
+  const click = await openGeneration('media');
+  await click();
+  if (published) await act(async () => publish('third', 'new'));
+  await selectNewDraft();
+  if (!published) {
+    expect(targets).toEqual([['second', 'shared']]);
+    expect(document.body.textContent).toContain('signed in as Third');
+    await selectNewDraft();
+  }
+  expect(targets.at(-1)).toEqual(['third', 'new']);
+  expect(document.querySelector('[data-run-id]')?.getAttribute('data-run-id')).toBe(next.id);
+});
+
+it.each(['user', 'workspace'] as const)('keeps unsaved brief edits and asks to switch back after a %s conflict', async change => {
+  publish('first');
+  serve(vi.fn(), async () => mismatch(change));
+  const click = await openGeneration('quick');
+  const field = document.querySelector<HTMLInputElement>('#brief-black-friday-productName')!;
+  await act(async () => setFieldValue(field, 'Unsaved edit'));
+  await click();
+  expect(document.body.textContent).toContain('to save your changes');
+  expect(document.body.textContent).not.toContain('start a new draft');
+  expect(field.value).toBe('Unsaved edit');
 });
