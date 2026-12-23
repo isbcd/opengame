@@ -4,6 +4,7 @@ import { writeFile } from 'node:fs/promises';
 import type { TestContext } from 'node:test';
 import { Worker } from 'bullmq';
 import sharp from 'sharp';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import type { MediaIngestJobName } from '../../src/contracts/jobs.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { AssetLibraryService } from '../../src/services/asset-library-service.ts';
@@ -35,12 +36,9 @@ interface Fixture {
 
 export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixture) {
   const { handle: { db, pool }, queues, promotedUrl, workspaceId } = fixture;
-  const original = process.env.APP_EXPORT_INGEST_RECOVERY;
-  t.after(() => {
-    if (original === undefined) delete process.env.APP_EXPORT_INGEST_RECOVERY;
-    else process.env.APP_EXPORT_INGEST_RECOVERY = original;
-  });
-  process.env.APP_EXPORT_INGEST_RECOVERY = '1';
+  const originalGate = runtimeEnv.raw('exportIngestRecovery');
+  t.after(() => runtimeEnv.set('exportIngestRecovery', originalGate));
+  runtimeEnv.set('exportIngestRecovery', '1');
   const session = randomUUID(), projectId = randomUUID(), versionId = randomUUID();
   const storage = new InMemoryStorage();
   const html = '<html><body><div data-composition-id="main">Test</div></body></html>';
@@ -95,11 +93,11 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       assert.equal(await claimable('export_render', jobId), true);
       await fixture.old.enqueueRenderExport('export_render', payload);
       assert.equal(await queues.renderExport.getJob(jobId), undefined);
-      delete process.env.APP_EXPORT_INGEST_RECOVERY;
+      runtimeEnv.set('exportIngestRecovery', undefined);
       assert.equal(exportIngestRecoveryEnabled(), false);
       assert.equal((await reconcileMediaQueue(db, queues.renderExport, logger)).scanned, 0);
       assert.equal(await queues.renderExport.getJob(jobId), undefined);
-      process.env.APP_EXPORT_INGEST_RECOVERY = '1';
+      runtimeEnv.set('exportIngestRecovery', '1');
       const results = await Promise.all([queues, fixture.peer].map(q => reconcileMediaQueue(db, q.renderExport, logger)));
       assert.equal(results.reduce((count, r) => count + r.requeued, 0), 1);
       assert.equal((await reconcileMediaQueue(db, queues.renderExport, logger)).present, 1);
@@ -192,15 +190,14 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       const before = await read(id);
       try {
         for (const value of [undefined, '0', 'true', '']) {
-          if (value === undefined) delete process.env.APP_EXPORT_INGEST_RECOVERY;
-          else process.env.APP_EXPORT_INGEST_RECOVERY = value;
+          runtimeEnv.set('exportIngestRecovery', value);
           assert.equal(exportIngestRecoveryEnabled(), false);
           assert.equal((await sweep()).scanned, 0);
           assert.equal(await queue.getJob(id), undefined);
           assert.deepEqual(await read(id), before);
         }
       } finally {
-        process.env.APP_EXPORT_INGEST_RECOVERY = '1';
+        runtimeEnv.set('exportIngestRecovery', '1');
         await pool.query("update jobs set state='cancelled' where id=$1", [id]);
       }
     });

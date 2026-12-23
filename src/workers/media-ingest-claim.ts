@@ -9,6 +9,8 @@ import { uploadStagingKey } from '../infra/storage.ts';
 import { jobChannel } from '../infra/redis.ts';
 import type { MediaIngestDeps } from './media-ingest.ts';
 
+export class LostIngestClaim extends Error {}
+
 type Identity = { jobId: string; workspaceId: string };
 
 export async function claimIngest(
@@ -36,7 +38,7 @@ export function ownsIngest(job: Identity, token: string) {
 export async function checkIngestClaim(db: DbExecutor, job: Identity, token: string) {
   const [owner] = await db.update(jobs).set(asUpdate(jobs, { updatedAt: new Date() }))
     .where(ownsIngest(job, token)).returning({ id: jobs.id });
-  if (!owner) throw new Error('COMMAND_CANCELLED');
+  if (!owner) throw new LostIngestClaim('COMMAND_CANCELLED');
 }
 
 // Keep slow uploads outside the transaction. Only the short server-side copy publishes
@@ -74,7 +76,7 @@ export async function completeIngest(db: DbExecutor, job: Identity, token: strin
   const [finished] = await db.update(jobs).set(asUpdate(jobs, {
     state: 'completed', stage: 'completed', progress: 100, resultJson, terminalAt: now, updatedAt: now,
   })).where(ownsIngest(job, token)).returning({ id: jobs.id });
-  if (!finished) throw new Error('COMMAND_CANCELLED');
+  if (!finished) throw new LostIngestClaim('COMMAND_CANCELLED');
 }
 
 export async function failStudioIngest(

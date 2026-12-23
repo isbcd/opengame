@@ -80,6 +80,7 @@ export const ENV = {
   shelfClientTimeoutMs: 'APP_SHELF_CLIENT_TIMEOUT_MS',
 
   // Media worker queue & concurrency caps (OPEND-7848)
+  exportIngestRecovery: 'APP_EXPORT_INGEST_RECOVERY',
   mediaQueuedCap: 'APP_MEDIA_QUEUED_CAP_PER_WORKSPACE',
   mediaRunningCap: 'APP_MEDIA_RUNNING_CAP_PER_WORKSPACE',
   mediaBusyQueueWindowMs: 'APP_MEDIA_BUSY_QUEUE_WINDOW_MS',

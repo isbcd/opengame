@@ -112,7 +112,7 @@ import {
 } from '../services/shelf-asset-store.ts';
 import { runMediaDecoder } from './media-decoder.ts';
 import { isInvalidMedia, isLibraryLimit, isPermanentArchiveFailure, rejectInvalidMedia, TerminalMediaJobError } from './media-job-failure.ts';
-import { checkIngestClaim, claimIngest, completeIngest, failStudioIngest, stageIngestObject } from './media-ingest-claim.ts';
+import { checkIngestClaim, claimIngest, completeIngest, failStudioIngest, LostIngestClaim, stageIngestObject } from './media-ingest-claim.ts';
 import { failMediaImport, isTransientStatus } from './media-import-failure.ts';
 export { TerminalMediaImportError } from './media-import-failure.ts';
 export const DEFAULT_MAX_REDIRECTS = 3;
@@ -1728,8 +1728,7 @@ async function promoteFileToLibraryOrProject(
       };
     }),
   ).finally(staged?.cleanup).catch(async (error: unknown) => {
-    const lost = params.claimToken && error instanceof Error && error.message === 'COMMAND_CANCELLED';
-    if (libraryLocation && libraryVersionId && (lost || (isCloudError(error) && error.code === 'LIBRARY_QUOTA_EXCEEDED'))) {
+    if (libraryLocation && libraryVersionId && (error instanceof LostIngestClaim || (isCloudError(error) && error.code === 'LIBRARY_QUOTA_EXCEEDED'))) {
       await requireLibrary(deps).remove(params.workspaceId, libraryLocation, libraryVersionId).catch(() => { /* fail-open: Shelf cleanup is best effort. */ });
     }
     throw error;

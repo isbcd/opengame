@@ -1,4 +1,5 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import type { Database } from './client.ts';
 import { asUpdate } from './helpers.ts';
 import type { Logger } from '../infra/logger.ts';
@@ -9,7 +10,7 @@ export type RecoverableDelivery = 'export_render' | 'upload_commit' | 'url_fetch
 // Enable on API and workers only after every consumer enforces queuedDeliveryWhere.
 // Before rollback, disable on both and drain outstanding deliveries with guarded consumers.
 export function exportIngestRecoveryEnabled(): boolean {
-  return process.env.APP_EXPORT_INGEST_RECOVERY === '1';
+  return runtimeEnv.raw('exportIngestRecovery') === '1';
 }
 
 /** Admission can SELECT this predicate after a lost reply. Only the worker's UPDATE consumes the claim. */
