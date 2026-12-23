@@ -1,11 +1,19 @@
-import { chatHeaders, type ChatSubmission } from '../../../shared/chat-submission';
+import { chatHeaders, submissionConflict, type ChatSubmission } from '../../../shared/chat-submission';
 import { useI18n } from '../i18n/I18n';
 import { chatConflict } from '../utils/chatConflict';
 import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
 import { assetRequest } from './assetClient';
-import { type GenerationJob } from './gatewayClient';
+import type { GenerationJob } from './gatewayClient';
 import { getPrivateCacheEpoch } from './swrCache';
 import { useStudioSubmission } from './useStudioSubmission';
+
+// Only localized owner conflicts can bypass the generic diagnostic filter.
+export function reportMediaError(report: (message: string, presentation?: 'feedback') => void, error: unknown) {
+  if (error instanceof AcceptedChatOutsideScope) return;
+  const failure = error as Error & { status: number; code?: string; current?: unknown };
+  if (submissionConflict(failure.status, failure)) report(failure.message, 'feedback');
+  else report(failure.message);
+}
 
 export function useMediaSubmission() {
   const capture = useStudioSubmission();

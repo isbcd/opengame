@@ -31,7 +31,7 @@ export function registerBatchSubmissionTests(fixture: () => {
       expect(generate).toHaveBeenCalledTimes(4);
       expect(capture).toHaveBeenCalledOnce();
       expect(generate.mock.calls.every(([, bound]) => bound === original)).toBe(true);
-      expect(onError).toHaveBeenCalledWith(expect.stringContaining('charge its credits'));
+      expect(onError).toHaveBeenCalledWith(expect.stringContaining('charge its credits'), 'feedback');
       expect(onCreated).toHaveBeenCalledTimes(2);
       await click();
       expect(generate).toHaveBeenCalledTimes(6);

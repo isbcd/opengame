@@ -1,5 +1,5 @@
 import type { ChatSubmission } from '../../../shared/chat-submission';
-import { useMediaSubmission, AcceptedChatOutsideScope } from './useMediaSubmission';
+import { reportMediaError, useMediaSubmission } from './useMediaSubmission';
 import { useHubModelMatch } from './useHubModelMatch';
 import { hasUnseenJobOutput } from './unseenJobOutput';
 import { communityDraftSource } from './seedanceTracking';
@@ -308,7 +308,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const uploadingRef = useRef(false);
   const [extendingVideoId, setExtendingVideoId] = useState<string | null>(null);
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
-  const refresh = useCallback(() => setRevision(v => v + 1), []), onError = useCallback((message: string) => toast.showToast(message), [toast.showToast]), onInfo = useCallback((message: string) => toast.showToast(message, 'info'), [toast.showToast]);
+  const refresh = useCallback(() => setRevision(v => v + 1), []), onError = useCallback((message: string, presentation?: 'feedback') => toast.showToast(message, 'error', presentation), [toast.showToast]), onInfo = useCallback((message: string) => toast.showToast(message, 'info'), [toast.showToast]);
   const missingVersion = t('Asset version unavailable');
   const clearPreview = useCallback(() => {
     selectionRequest.current++; assetReadRequest.current++; selectedAsset.current = undefined;
@@ -512,20 +512,19 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   };
   const cancelJob = (job: GenerationJob) => { tracking.reportAssetsClick('asset_tasks', 'cancel_task', { modality: job.modality }); void assetRequest({ action: 'cancel', jobId: job.id }).then(() => setHistoryRetry(value => value + 1)).catch(error => onError(error.message)); };
   const captureMedia = useMediaSubmission();
-  const retrySave = async (job: GenerationJob) => {
-    tracking.reportAssetsClick('asset_tasks', 'retry_save', { modality: job.modality });
+  const recoverJob = async (job: GenerationJob, action: 'retry_save' | 'resume') => {
+    tracking.reportAssetsClick('asset_tasks', action === 'resume' ? 'resume_task' : action, { modality: job.modality });
+    const requestId = (action === 'resume' ? 'resume-' : 'save-') + job.id;
     try {
-      const { job: next } = await captureMedia('retry_save:' + job.id).asset({ action: 'retry_save', jobId: job.id, requestId: `save-${job.id}` });
+      const { job: next } = await captureMedia(requestId).asset({ action, jobId: job.id, requestId });
       knownJobs.current = mergeAssetJobs(knownJobs.current, [next]); setJobs(knownJobs.current);
-    } catch (error) { if (!(error instanceof AcceptedChatOutsideScope)) onError((error as Error).message.startsWith('SAVE_NOT_AVAILABLE:') ? t('The retained files are missing, changed or unreadable. Saving cannot be retried. No new generation was requested.') : (error as Error).message); }
+    } catch (error) {
+      if (action === 'retry_save' && (error as Error).message.startsWith('SAVE_NOT_AVAILABLE:')) onError(t('The retained files are missing, changed or unreadable. Saving cannot be retried. No new generation was requested.'));
+      else reportMediaError(onError, error);
+    }
   };
-  const resumeJob = async (job: GenerationJob) => {
-    tracking.reportAssetsClick('asset_tasks', 'resume_task', { modality: job.modality });
-    try {
-      const { job: next } = await captureMedia('resume:' + job.id).asset({ action: 'resume', jobId: job.id, requestId: `resume-${job.id}` });
-      knownJobs.current = mergeAssetJobs(knownJobs.current, [next]); setJobs(knownJobs.current);
-    } catch (error) { if (!(error instanceof AcceptedChatOutsideScope)) onError((error as Error).message); }
-  };
+  const retrySave = (job: GenerationJob) => recoverJob(job, 'retry_save');
+  const resumeJob = (job: GenerationJob) => recoverJob(job, 'resume');
   const registerGeneratedJob = (job: GenerationJob, { announce = true } = {}) => {
     knownJobs.current = mergeAssetJobs(knownJobs.current, [job]); setJobs(knownJobs.current); setTaskIds(current => ({ ...current, direct: job.id }));
     setSessionJobIds(prev => prev.includes(job.id) ? prev : [...prev, job.id]);

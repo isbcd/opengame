@@ -1,4 +1,4 @@
-import { useMediaSubmission, AcceptedChatOutsideScope, type MediaSubmission } from './useMediaSubmission';
+import { reportMediaError, useMediaSubmission, AcceptedChatOutsideScope, type MediaSubmission } from './useMediaSubmission';
 import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -334,7 +334,7 @@ export function SoundComposer({
         },
         { openModal: mounted.current },
       );
-      if (!gate && mounted.current) onError((error as Error).message);
+      if (!gate && mounted.current) reportMediaError(onError, error);
     } finally {
       if (mounted.current) setBusy(false);
     }

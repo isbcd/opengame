@@ -10,7 +10,7 @@ import type { LibraryAsset } from '../../../shared/asset-library';
 import type { GenerationJob } from '../../../shared/gateway';
 import type { AssetChatSummary } from './assetTasks';
 
-vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string, values?: { count: number }) => text.replace('{count}', String(values?.count)), formatDate: () => 'Nov 15' }) }));
+vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ t: (text: string, values?: { count?: number; account?: string }) => text.replace('{count}', String(values?.count)).replace('{account}', String(values?.account)), formatDate: () => 'Nov 15' }) }));
 vi.mock('./ResizablePane', () => ({ ResizablePane: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock('./assetClient', () => ({ assetRequest: vi.fn(), uploadLibraryAsset: vi.fn() }));
 vi.mock('./gatewayClient', () => ({ gatewayRequest: vi.fn(), loadGateway: vi.fn() }));
@@ -306,6 +306,23 @@ it('propagates AbortError and blocks incomplete retries on non-Abort catalog fai
     clearGatewayCacheState();
     setPrivateSwrIdentity(null);
   }
+});
+
+it.each(['onResume', 'onRetrySave'] as const)('shows the current account and preserves the action on %s', async action => {
+  const original = { binding: { owner: { user: 'first', workspace: 'shared' } } };
+  vi.spyOn(await import('./chatOwner'), 'captureChatSubmission').mockReturnValue(original);
+  const failed = job('old', 20, 'failed');
+  jobs = [failed];
+  await render();
+  await selectTask(failed.prompt);
+  const current = { user: 'second', workspace: 'shared', label: 'Second' };
+  vi.mocked(assetRequest).mockRejectedValueOnce(Object.assign(new Error('Account'), { status: 409, code: 'DRAFT_OWNER_MISMATCH', current }));
+  await act(async () => composer[action]!(failed));
+  expect(document.body.innerText || document.body.textContent).toContain('signed in as Second');
+  vi.mocked(assetRequest).mockResolvedValueOnce({ job: submitted });
+  await act(async () => composer[action]!(failed));
+  expect(assetRequest).toHaveBeenCalledWith(expect.objectContaining({ action: action === 'onResume' ? 'resume' : 'retry_save' }),
+    expect.objectContaining({ binding: { owner: { user: 'second', workspace: 'shared' } } }));
 });
 
 it('binds each recovery action and pins regeneration before waiting for video metadata', async () => {

@@ -1,4 +1,4 @@
-import { useMediaSubmission, AcceptedChatOutsideScope, type MediaSubmission } from './useMediaSubmission';
+import { reportMediaError, useMediaSubmission, AcceptedChatOutsideScope, type MediaSubmission } from './useMediaSubmission';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
@@ -535,25 +535,26 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         item.status === 'rejected' && !(item.reason instanceof AcceptedChatOutsideScope) ? [item.reason] : []);
       if (rejectedReasons.length) partial.current = { key, remaining: rejectedReasons.length };
       const conflict = rejectedReasons.find(reason => reason?.current);
-      if (!media.current() && !conflict) return;
-      const primaryFailure = conflict ?? rejectedReasons.find(reason => Boolean(detectMonetizationGateFromError(reason, { provider: selected.provider }))) ?? rejectedReasons[0];
-      if (createdJobs.length && media.current()) {
-        for (const job of createdJobs) trackNb3GiftJob(job.id, jobScope);
-        if (mounted.current) {
-          setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
-          for (const job of createdJobs) onCreated(job);
-          if (primaryFailure) {
-            const gate = handleMonetizationGateError(
-              primaryFailure,
-              { pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, provider: selected.provider },
-            );
-            if (!gate) onError((primaryFailure as Error).message);
+      if (media.current()) {
+        const primaryFailure = conflict ?? rejectedReasons.find(reason => Boolean(detectMonetizationGateFromError(reason, { provider: selected.provider }))) ?? rejectedReasons[0];
+        if (createdJobs.length > 0) {
+          for (const job of createdJobs) trackNb3GiftJob(job.id, jobScope);
+          if (mounted.current) {
+            setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
+            for (const job of createdJobs) onCreated(job);
+            if (primaryFailure) {
+              const gate = handleMonetizationGateError(
+                primaryFailure,
+                { pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, provider: selected.provider },
+              );
+              if (!gate) reportMediaError(onError, primaryFailure);
+            }
           }
+          tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
+        } else if (primaryFailure) {
+          throw primaryFailure;
         }
-        tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
-      } else if (primaryFailure) {
-        throw primaryFailure;
-      }
+      } else if (conflict) throw conflict;
     } catch (error) {
       tracking.reportAssetGenerationSubmit(draft.modality, 'failure', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
       if (autoRetry) throw error;
@@ -574,7 +575,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       if (!gate && mounted.current) {
         const message = (error as Error).message;
         setSubmitError(message);
-        onError(message);
+        reportMediaError(onError, error);
       }
     } finally { if (mounted.current) setBusy(false); }
   };
