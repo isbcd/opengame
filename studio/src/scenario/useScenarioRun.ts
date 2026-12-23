@@ -418,8 +418,10 @@ export function useScenarioRun({
     return options?.throwOnError ? promise : promise.catch(() => {});
   }, [applyRun]);
 
-  const isRetryPending = useCallback((intent: string) =>
-    busyCountsRef.current.has(intent) || intentRequestsRef.current.get(`${runRef.current?.id}:${intent}`)?.pending === true, []);
+  const isRetryPending = useCallback((intent: string) => {
+    const request = intentRequestsRef.current.get(`${runRef.current?.id}:${intent}`);
+    return Boolean(request && (request.pending || busyCountsRef.current.has(intent)));
+  }, []);
 
   const lastGeneration = useRef<{ key: string; submission?: ChatSubmission } | null>(null);
   const mutate = useCallback(

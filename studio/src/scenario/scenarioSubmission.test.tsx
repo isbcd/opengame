@@ -478,3 +478,31 @@ it('does not issue a second request while a history retry is in flight', async (
   await act(async () => result.resolve(Response.json({ run })));
   expect(generate).toHaveBeenCalledOnce();
 });
+
+it('releases a rejected history request before its background refresh completes', async () => {
+  publish('first');
+  const refresh = Promise.withResolvers<Response>();
+  const writes: number[] = [];
+  const shown = structuredClone(run);
+  const refreshTab = observeFocus();
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+    const args = JSON.parse(String(init?.body ?? '{}')).arguments?.scenario;
+    if (args?.command === 'get' && writes.length === 2) return refresh.promise;
+    if (args?.command === 'generate') {
+      writes.push(args.expectedRevision);
+      if (writes.length === 1) {
+        shown.revision++;
+        throw new TypeError('Response lost');
+      }
+      if (writes.length === 2) return Response.json({ code: 'SCENARIO_CONFLICT' }, { status: 409 });
+    }
+    return Response.json({ runs: [], run: shown, models: [], status: { providers: [] } });
+  });
+  await openGeneration('history');
+  await retryHistory();
+  await refreshTab();
+  await retryHistory();
+  await retryHistory();
+  await act(async () => refresh.resolve(Response.json({ run: shown })));
+  expect(writes).toEqual([1, 1, 2]);
+});
