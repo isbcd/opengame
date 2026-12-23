@@ -1,5 +1,4 @@
 /* Application geometry; all presentation primitives come from the design system. */
-@import "./authRecoveryToast.css";
 .om-application { --om-project-navigation-width: 200px; display: flex; flex-direction: column; height: 100%; width: 100%; min-height: 0; overflow: hidden; }
 .om-app-header { position: relative; z-index: 30; container-type: inline-size; grid-column: 1 / -1; display: flex; align-items: center; gap: var(--motion-space-16); padding: 0 var(--motion-space-8); min-width: 0; }
 .om-application > .motion-workspace { grid-column: 1; width: auto; height: auto; margin: 0 var(--motion-space-4) var(--motion-space-4); }
