@@ -309,6 +309,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   const jobsTitle = totalRunningCount ? `${jobsLabel} (${totalRunningCount})` : jobsLabel;
   const anyPopoverOpen = canvasMenuOpen || jobsMenuOpen || saveTemplateOpen;
 
+  const paneEmbed = isStudioPaneEmbed();
   const showSyncInMore = moreMenuWidth <= SUBBAR_BP.COMPACT_ACTIONS && saveStatus !== 'error';
   const showUndoRedoInMore = moreMenuWidth <= SUBBAR_BP.COLLAPSE_UTILITIES;
   const showJobsInMore = moreMenuWidth <= SUBBAR_BP.ULTRA_NARROW && totalRunningCount === 0;
@@ -325,7 +326,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       <div className="otv-row2-inner">
       <LazyStyle id="canvas-subbar" css={canvasSubbarCss} />
       <div className="otv-row2-left">
-        {isStudioPaneEmbed() && (
+        {paneEmbed && (
           <IconButton
             type="button"
             variant="ghost"
@@ -338,7 +339,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
             }}
           />
         )}
-        {isCloud() && !isStudioPaneEmbed() && (
+        {isCloud() && !paneEmbed && (
           <Button
             type="button"
             variant="ghost"
@@ -367,7 +368,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
         </div>
         )}
 
-        {hostChrome && (
+        {hostChrome && !paneEmbed && (
           <div style={{ display: 'inline-flex', alignItems: 'center', gap: 'var(--od-space-4)' }}>
             <SelectDropdown
               size="xs"
@@ -572,7 +573,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
       </div>
 
       <div className="otv-row2-right">
-        {isCloud() && isStudioEmbed() && !isStudioPaneEmbed() && typeof window !== 'undefined' && window.self !== window.top && activeCanvasId && (
+        {isCloud() && isStudioEmbed() && !paneEmbed && typeof window !== 'undefined' && window.self !== window.top && activeCanvasId && (
           <Button
             type="button"
             variant="ghost"

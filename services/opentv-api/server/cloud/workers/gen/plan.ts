@@ -1,6 +1,7 @@
 import { mediaReferences } from './references.ts';
 import { Denied } from '../../pilot/access.ts';
 import type { Pool, PoolClient } from 'pg';
+import { isRenderableEditorNode } from '../../../../../../packages/opentv-shared/canvas-graph.ts';
 import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-shared/types.ts';
 import { TV_MAX_BATCH_COUNT } from '../../../../../../packages/opentv-contracts/quote-scope.ts';
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
@@ -384,23 +385,7 @@ function sortEditorSources(sources: string[], nodes: Map<string, CanvasNode>): s
   });
 }
 
-export function isRenderableEditorNode(
-  graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] },
-  node: CanvasNode,
-): boolean {
-  const data = (node.data ?? {}) as Record<string, unknown>;
-  const rawKind = String(node.type ?? data.nodeType ?? '').trim().toLowerCase();
-  if (rawKind !== 'editor') return false;
-  const nodeMap = new Map(graph.nodes.map(n => [n.id, n]));
-  for (const edge of graph.edges ?? []) {
-    if (edge?.target !== node.id) continue;
-    const src = nodeMap.get(edge.source);
-    if (!src) continue;
-    const srcKind = String(src.type ?? (src.data as Record<string, unknown>)?.nodeType ?? '').trim().toLowerCase();
-    if (VIDEO_SOURCE_KINDS.has(srcKind) || IMAGE_SOURCE_KINDS.has(srcKind)) return true;
-  }
-  return false;
-}
+export { isRenderableEditorNode };
 
 function audioKind(mode: string, model: string) {
   if (mode === 'text-to-sfx' || mode === 'sfx' || /sfx|sound[-_]?effect/i.test(model)) return 'sfx';

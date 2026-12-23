@@ -399,3 +399,108 @@ export function parseTvSuperAgentLaunchMessage(raw: unknown): TvSuperAgentLaunch
     ...(permissionMode ? { permissionMode } : {}),
   };
 }
+
+export type TvCanvasNodeRef = {
+  id: string;
+  type: string;
+  label: string;
+  prompt?: string;
+  model?: string;
+  status?: string;
+};
+
+export type TvCanvasAttachPayload = {
+  handoffId?: string;
+  projectId?: string;
+  canvasId?: string;
+  nodes: TvCanvasNodeRef[];
+};
+
+const MAX_TV_ATTACH_NODES = 20;
+
+/**
+ * Validates and normalizes an incoming `opentv:attach-nodes` postMessage payload
+ * sent from an embedded TV Canvas split-pane into the host SuperAgent composer.
+ */
+export function parseTvCanvasAttachMessage(raw: unknown): TvCanvasAttachPayload | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const payload = raw as Record<string, unknown>;
+  if (payload.type !== 'opentv:attach-nodes' || !Array.isArray(payload.nodes)) return null;
+
+  const nodes: TvCanvasNodeRef[] = [];
+  const seen = new Set<string>();
+  for (const item of payload.nodes) {
+    if (nodes.length >= MAX_TV_ATTACH_NODES) break;
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id.trim().slice(0, 128) : '';
+    const type = typeof rec.type === 'string' ? rec.type.trim().slice(0, 32) : '';
+    if (!id || !type || seen.has(id)) continue;
+    seen.add(id);
+    const label = typeof rec.label === 'string' && rec.label.trim()
+      ? rec.label.trim().slice(0, 120)
+      : id;
+    const prompt = typeof rec.prompt === 'string' && rec.prompt.trim()
+      ? rec.prompt.trim().slice(0, 240)
+      : undefined;
+    const model = typeof rec.model === 'string' && rec.model.trim()
+      ? rec.model.trim().slice(0, 120)
+      : undefined;
+    const status = typeof rec.status === 'string' && rec.status.trim()
+      ? rec.status.trim().slice(0, 32)
+      : undefined;
+    nodes.push({
+      id,
+      type,
+      label,
+      ...(prompt ? { prompt } : {}),
+      ...(model ? { model } : {}),
+      ...(status ? { status } : {}),
+    });
+  }
+  if (nodes.length === 0) return null;
+
+  const handoffId = typeof payload.handoffId === 'string' && payload.handoffId.trim()
+    ? payload.handoffId.trim().slice(0, 128)
+    : undefined;
+  const projectId = typeof payload.projectId === 'string' && payload.projectId.trim()
+    ? payload.projectId.trim().slice(0, 128)
+    : undefined;
+  const canvasId = typeof payload.canvasId === 'string' && payload.canvasId.trim()
+    ? payload.canvasId.trim().slice(0, 128)
+    : undefined;
+
+  return {
+    ...(handoffId ? { handoffId } : {}),
+    ...(projectId ? { projectId } : {}),
+    ...(canvasId ? { canvasId } : {}),
+    nodes,
+  };
+}
+
+export function formatTvCanvasNodesContext(
+  nodes: readonly TvCanvasNodeRef[],
+  labels?: {
+    multiTitle?: string;
+    header?: string;
+    moreSuffix?: string;
+  },
+): { title: string; subtitle: string; comment: string } {
+  const title = nodes.length === 1
+    ? nodes[0].label
+    : (labels?.multiTitle || `${nodes.length} Canvas Nodes`);
+  const extraCount = nodes.length > 3 ? nodes.length - 3 : 0;
+  const subtitle = nodes.slice(0, 3).map(n => n.label).join(', ')
+    + (extraCount > 0 ? (labels?.moreSuffix || ` +${extraCount}`) : '');
+  const lines = nodes.map(n => {
+    const meta = [n.type, n.model, n.status].filter(Boolean).join(', ');
+    const promptPart = n.prompt ? ` — "${n.prompt}"` : '';
+    return `- [${n.id}] ${n.label}${meta ? ` (${meta})` : ''}${promptPart}`;
+  });
+  const header = labels?.header || 'Selected TV Canvas nodes:';
+  return {
+    title,
+    subtitle,
+    comment: `${header}\n${lines.join('\n')}`,
+  };
+}

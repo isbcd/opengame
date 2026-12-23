@@ -70,7 +70,16 @@ export const cloudEn = {
   insufficientBalance: 'Insufficient credits. Add credits and try again.',
   invalidGraph: 'Check the canvas nodes and connections before trying again.',
   changed: 'The draft or quote changed. Review your canvas and request a new quote.',
-  selection: 'Choose one node or the whole canvas for a cloud quote.',
+  selection: 'Choose one or more nodes (up to 500), or run the whole canvas for a cloud quote.',
+  tooManyNodes: (count: number, max: number) =>
+    `Selected batch has ${count} priced nodes, exceeding the cloud limit of ${max}. Select a smaller subset to run in batches.`,
+  noRunnableNodes: 'No runnable nodes with a configured model were found in this selection.',
+  allCompletedConfirm: (count: number) =>
+    `All ${count} priced node(s) on this canvas are already completed and up to date.\nRe-run all ${count} node(s) anyway?`,
+  confirmUncertain:
+    'Could not verify confirmation. Check Jobs or refresh before running again to avoid duplicate charges.',
+  jobsRefreshFailed:
+    'Batch submitted, but Jobs could not refresh automatically. Open Jobs or refresh to view progress.',
   failed: 'The operation failed. Please try again.',
   token: 'Create token', revoke: 'Revoke', write: 'Allow changes', read: 'Read only',
   secret: 'Copy this token now. It will only be shown once.', publish: 'Publish isolated preview',
@@ -165,7 +174,14 @@ export const cloudZh = {
   insufficientBalance: '可用积分不足，请补充积分后重试。',
   invalidGraph: '请检查画布中的节点和连线后重试。',
   changed: '草稿或报价已变化，请检查画布并重新获取报价。',
-  selection: '云端报价支持单个节点或整张画布，请重新选择。',
+  selection: '云端支持单节点、框选多节点（最多 500 个）或整张画布报价运行。',
+  tooManyNodes: (count: number, max: number) =>
+    `本次待运行节点共 ${count} 个，超出云端单批 ${max} 个上限。请框选部分节点分批运行。`,
+  noRunnableNodes: '当前范围内没有可运行的计费节点，请先为节点配置生成模型。',
+  allCompletedConfirm: (count: number) =>
+    `画布上全部 ${count} 个计费节点均已完成且无上游变更。\n是否仍要重新运行全部 ${count} 个节点？`,
+  confirmUncertain: '未能确认提交结果，请先在「任务」列表或刷新画布查看运行状态，避免重复扣费。',
+  jobsRefreshFailed: '已提交本批次生成，但任务列表未能自动刷新，请打开「任务」或刷新查看进度。',
   failed: '操作失败，请重试。',
   token: '创建令牌', revoke: '吊销', write: '允许写入', read: '只读',
   secret: '令牌仅显示一次，请立即复制。', publish: '发布独立预览链接',

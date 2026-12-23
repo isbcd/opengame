@@ -2880,6 +2880,7 @@ export function ArtifactBrowserPane({
   onOpenArtifact,
   onModelCatalogAction,
   onAskAgent,
+  onFocusComposer,
   onOpenResource,
   onToggleExpand,
   onClosePane,
@@ -2929,6 +2930,7 @@ export function ArtifactBrowserPane({
   onOpenArtifact: (artifactId: string) => void;
   onModelCatalogAction?: (action: { query?: string } | { id: string }) => Promise<SuperAgentArtifact | void>;
   onAskAgent?: (conversationId: string, prompt: string) => void;
+  onFocusComposer?: (prompt?: string) => void;
   onOpenResource: (item: SuperAgentResourceAttachment) => void;
   onToggleExpand: () => void;
   onClosePane: () => void;
@@ -3954,7 +3956,12 @@ export function ArtifactBrowserPane({
 
   // Keep the horizontal session tab bar visible when entering a game trial feed inside a chat
   // that already holds non-game artifacts so the user can always return to image/video/design tabs (OPEND-8471).
-  const hasNonGameSessionTab = openTabs.some(tab => tab.kind !== 'game-project');
+  const hasNonGameSessionTab = openTabs.some(
+    tab =>
+      tab.kind !== 'game-project'
+      && tab.kind !== 'model-catalog'
+      && !(tab.kind === 'web' && !isTvCanvasArtifact(tab) && localPreviewArtifactIds?.has(tab.id)),
+  );
   const isGameStudio = (!embeddedEditors || studioMode === 'game')
     && !(embeddedEditors && chatId && hasTrialActionRail && hasNonGameSessionTab);
   const designFullscreen = expanded && activeArtifact?.kind === 'design-project';
@@ -5889,6 +5896,13 @@ export function ArtifactBrowserPane({
             url={activeArtifact.url}
             title={activeArtifact.title}
             reloadKey={reloadKey}
+            artifact={activeArtifact}
+            onAttachTvContext={
+              onAttachBrowserAnnotation
+                ? attachment => onAttachBrowserAnnotation(attachment, false, chatId)
+                : undefined
+            }
+            onFocusComposer={onFocusComposer}
             pendingFocus={pendingTvFocus}
             onConsumePendingFocus={onConsumePendingTvFocus}
           />
