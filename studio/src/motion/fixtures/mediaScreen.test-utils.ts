@@ -50,13 +50,33 @@ export async function verifyMediaScreen(host: HTMLElement, request: Mock, edit: 
     await submit(false, false, 2);
     await submit(false, false, 3);
     await submit(false, false, 1, true, true);
-    act(() => vi.advanceTimersByTime(32 + 499));
+    act(() => {
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersByTime(499);
+    });
     const before = request.mock.calls.length;
     await submit(false, Boolean(retry()));
     const button = generate();
     await act(async () => { button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
     act(() => vi.advanceTimersByTime(1));
-    await act(async () => { button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); });
+    await act(async () => {
+      button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }));
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+    expect(request).toHaveBeenCalledTimes(before);
+    // The browser can deliver a queued press after the deadline even though it started earlier.
+    await act(async () => {
+      const delayed = new PointerEvent('pointerdown', { bubbles: true });
+      Object.defineProperty(delayed, 'timeStamp', { value: performance.now() - 1 });
+      button.dispatchEvent(delayed);
+      button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+    });
+    expect(request).toHaveBeenCalledTimes(before);
+    await act(async () => {
+      button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true }));
+      button.click();
+    });
     expect(request).toHaveBeenCalledTimes(before);
     // A held key or a multi-click is not a new press even after the guard expires.
     await submit(false, false, 2, true);

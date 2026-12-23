@@ -25,13 +25,18 @@ function useConfirmationPress(visible?: PendingBatch) {
     };
   }, [visible]);
 
+  function ready(event: MediaTrigger) {
+    // A busy main thread can deliver a press that began before the deadline.
+    return performance.now() >= readyAt.current && event.timeStamp >= readyAt.current;
+  }
   function begin(event: PointerEvent<HTMLButtonElement> | KeyboardEvent<HTMLButtonElement>) {
-    pressed.current = performance.now() >= readyAt.current && !('repeat' in event && event.repeat) ? event.currentTarget : null;
+    if ('key' in event && event.key !== 'Enter' && event.key !== ' ') return;
+    pressed.current = ready(event) && !('repeat' in event && event.repeat) ? event.currentTarget : null;
   }
   function confirm(event?: MediaTrigger) {
     const button = pressed.current;
     pressed.current = null;
-    if (!event || performance.now() < readyAt.current) return false;
+    if (!event || !ready(event)) return false;
     return 'repeat' in event ? !event.repeat : event.detail <= 1 && button === event.currentTarget;
   }
   return { press: { onPointerDown: begin, onKeyDown: begin }, confirm };
