@@ -46,7 +46,7 @@ export function useInlinePortal(container: PortalContainer) {
 const SIDE_OFFSET = 6;
 const VIEWPORT_MARGIN = 8;
 
-const menuPopup = cn(popupSurface, "min-w-36 p-1 shadow-menu");
+const menuPopup = cn(popupSurface, "min-w-36 p-1 shadow-dropdown");
 
 /**
  * The one popup recipe every menu root renders: inline portal host, positioner, popup chrome,
