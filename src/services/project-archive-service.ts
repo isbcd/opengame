@@ -854,6 +854,8 @@ export class ProjectArchiveService {
         });
 
         const created = await this.workspace.createProject(ctx, {
+          // Replay the committed creation if the process exits before the batch checkpoint.
+          requestId: `archive-${canonicalInputHash({ requestId, index: i })}`,
           title: proj.title,
           templateId: proj.templateId,
           namingLanguage: proj.namingLanguage,

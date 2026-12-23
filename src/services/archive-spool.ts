@@ -116,39 +116,23 @@ export async function spoolUpload(request: Request, dir: string, maxBytes: numbe
   return { files, fields, multipart };
 }
 
-export async function readExportMetadata(request: Request, maxBytes: number = PROJECT_ARCHIVE_LIMITS.bytes) {
-  if (Number(request.headers.get('content-length')) > maxBytes) throw tooLarge();
+export async function readExportMetadata(request: Request) {
+  // A full selection of 100 UUIDs and their revisions takes about 15 KiB.
+  const maxBytes = 1024 * 1024;
+  const oversized = () => new CloudError('INVALID_ARGUMENT', 'Archive export JSON exceeds 1 MiB.', {
+    status: 413, applied: false,
+  });
+  if (Number(request.headers.get('content-length')) > maxBytes) throw oversized();
   if (!request.body) return {};
-  const stream = requestStream(request, archiveSignal() ?? request.signal);
-  const decoder = new TextDecoder('utf-8', { ignoreBOM: true });
+  const buffer = Buffer.allocUnsafe(maxBytes);
   let total = 0;
-  let text = '';
-  let quoted = false;
-  let escaped = false;
-  let spacing = false;
-  for await (const chunk of stream) {
+  for await (const chunk of requestStream(request, archiveSignal() ?? request.signal)) {
+    if (total + chunk.byteLength > maxBytes) throw oversized();
+    buffer.set(chunk, total);
     total += chunk.byteLength;
-    if (total > maxBytes) throw tooLarge();
-    // Keep a separator between tokens, but never retain runs of JSON padding.
-    const part = decoder.decode(chunk, { stream: true });
-    let start = 0;
-    for (let i = 0; i < part.length; i++) {
-      const ch = part[i];
-      if (!quoted && (ch === ' ' || ch === '\n' || ch === '\r' || ch === '\t')) {
-        if (!spacing) text += part.slice(start, i) + ' ';
-        spacing = true;
-        start = i + 1;
-        continue;
-      }
-      spacing = false;
-      if (!escaped && ch === '"') quoted = !quoted;
-      escaped = quoted && !escaped && ch === '\\';
-    }
-    text += part.slice(start);
   }
-  text += decoder.decode();
   try {
-    return JSON.parse(text);
+    return JSON.parse(buffer.toString('utf8', 0, total));
   } catch (cause) {
     throw new CloudError('INVALID_ARGUMENT', 'Invalid archive export JSON.', { status: 400, applied: false, cause });
   }

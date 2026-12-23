@@ -164,26 +164,23 @@ it('infers the original title from a large project marker', async () => {
 
 it('rejects oversized declared export bodies before reading', async () => {
   const request = body(Buffer.from('{}'));
-  request.headers.set('content-length', '500000001');
+  request.headers.set('content-length', String(1024 * 1024 + 1));
   await assert.rejects(readExportMetadata(request), { status: 413 });
   assert.equal(request.bodyUsed, false);
 });
 
-it('counts raw bytes including padding and split UTF-8 in chunked exports', async () => {
-  const json = Buffer.from('["文  字"]   ');
-  await assert.rejects(readExportMetadata(body(json), json.length - 1), { status: 413 });
-  assert.deepEqual(await readExportMetadata(body(json), json.length), ['文  字']);
+it('accepts a full export selection and bounds chunked UTF-8 JSON by bytes', async () => {
+  const projectIds = Array.from({ length: 100 }, () => crypto.randomUUID());
+  const expectedRevisions = Object.fromEntries(projectIds.map(id => [id, 'f'.repeat(64)]));
+  const input = { requestId: 'x'.repeat(100), projectIds, expectedRevisions, all: false };
+  const json = JSON.stringify(input).padEnd(1024 * 1024);
+  assert.deepEqual(await readExportMetadata(body(Buffer.from(json))), input);
+  const over = JSON.stringify({ ignored: '文'.repeat(350000) });
+  await assert.rejects(readExportMetadata(body(Buffer.from(over))), { status: 413 });
 });
 
-it('preserves escaped quotes across chunks and keeps invalid tokens separate', async () => {
-  const values = ['"  spaced  "', 'a   b'];
-  assert.deepEqual(await readExportMetadata(body(Buffer.from(JSON.stringify(values)))), values);
-  await assert.rejects(readExportMetadata(body(Buffer.from('[1   2]'))), { status: 400 });
-});
-
-it('accepts padded export JSON and large multipart text within the upload allowance', async () => {
+it('accepts large multipart text within the upload allowance', async () => {
   const pad = ' '.repeat(1024 * 1024 + 1);
-  assert.deepEqual(await readExportMetadata(body(Buffer.from('{"all":true}' + pad))), { all: true });
   const form = new FormData();
   form.set('requestId', pad + 'archive');
   await withArchiveDirectory(async dir => {
@@ -207,7 +204,8 @@ async function batchFixture() {
   const controller = new AbortController();
   const created: string[] = [];
   let receipt: Record<string, unknown> | undefined;
-  const failures = { renew: false, create: false, loseLease: false };
+  const failures = { renew: false, create: false, loseLease: false, afterCommit: false };
+  const committed = new Map<string, string>();
   const db = {
     select: () => ({ from: () => ({ where: () => receipt ? [receipt] : [] }) }),
     insert: () => ({
@@ -238,9 +236,12 @@ async function batchFixture() {
     delete: () => ({ where: async () => { receipt = undefined; } }),
   };
   const workspace = {
-    createProject: async (_ctx: unknown, { title }: { title: string }) => {
+    createProject: async (_ctx: unknown, { title, requestId }: { title: string; requestId?: string }) => {
+      if (requestId && committed.has(requestId)) return { projectId: committed.get(requestId), title };
       if (title === 'B' && failures.create) throw new Error('creation failed');
       created.push(title);
+      if (requestId) committed.set(requestId, title);
+      if (failures.afterCommit) throw new Error('lost response after commit');
       if (created.length === 1) controller.abort();
       return { projectId: title, title };
     },
@@ -253,9 +254,18 @@ async function batchFixture() {
     ['A/index.html', Buffer.from('<html>A</html>')],
     ['B/index.html', Buffer.from('<html>B</html>')],
   ]));
-  const run = () => service.importProjects(auth, { requestId: 'batch-retry', zipBytes });
+  const run = () => service.importProjects(auth, { requestId: 'x'.repeat(100), zipBytes });
   return { run, controller, created, failures, state: () => receipt?.state };
 }
+
+it('reuses the same creation ID after a commit without a batch checkpoint', async () => {
+  const { run, created, failures } = await batchFixture();
+  failures.afterCommit = true;
+  await assert.rejects(run(), /lost response/);
+  failures.afterCommit = false;
+  assert.deepEqual((await run()).imported.map(entry => entry.projectId), ['A', 'B']);
+  assert.deepEqual(created, ['A', 'B']);
+});
 
 it('resumes after repeated project creation failures without duplicating earlier projects', async () => {
   const { run, created, failures } = await batchFixture();
