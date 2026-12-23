@@ -111,7 +111,7 @@ export type MediaGenerationCancelPhase = typeof mediaGenerationCancelPhases[numb
 export const mediaGenerationCancelSources = ['studio', 'mcp', 'unknown'] as const;
 export type MediaGenerationCancelSource = typeof mediaGenerationCancelSources[number];
 export const mediaGenerationUpstreamErrorCodes = [
-  'unauthorized', 'invalid_request', 'tier_model_not_entitled', 'tier_request_kind_not_entitled',
+  'unauthorized', 'invalid_request', 'tier_model_not_entitled', 'signup_grant_restricted', 'tier_request_kind_not_entitled',
   'model_access_denied', 'insufficient_balance', 'tier_limit_exceeded', 'video_concurrency_limit_exceeded', 'provider_error',
   'provider_concurrency_exceeded', 'upstream_rate_limited', 'upstream_capacity_unavailable', 'server_busy',
   'upstream_request_failed', 'upstream_error',

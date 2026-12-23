@@ -1243,6 +1243,7 @@
   "Building 3D scene…": "3B sahne oluşturuluyor…",
   "Downloading 3D model…": "3B model indiriliyor…",
   "Downloading asset…": "Varlık indiriliyor…",
+  "Generated · waiting to save…": "Üretildi · kaydedilmeyi bekliyor…",
   "Saving asset…": "Varlık kaydediliyor…",
   "Generating 3D model…": "3B model üretiliyor…",
   "Generating video…": "Video üretiliyor…",
@@ -1541,5 +1542,6 @@
   "Downloading…": "İndiriliyor…",
   "Preview kit": "Kiti önizle",
   "Full kit · {count} items": "Tam kit · {count} öğe",
-  "Download ZIP": "ZIP indir"
+  "Download ZIP": "ZIP indir",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} indirildi ({included} dahil, {failed} başarısız)"
 }

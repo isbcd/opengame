@@ -100,7 +100,7 @@ async function prepareSteps(queue: Queue, steps: Step[]) {
   // Input received during compilation belongs to the next delivery.
   const count = Math.min(queue.waiting.length, MAX_ORDERED_TEXT_EDITS);
   const { createTextPatch } = await import('../../../shared/create-text-patch');
-  const { stampHfIdsInPlace } = await import('@hyperframes/parsers/hf-ids');
+  const { stampHfIdsInPlace } = await import('../../../packages/edit-core/hf-ids.ts');
   const drafts = new Map<string, DraftSource>();
   const producers = new Map<string, string>();
   let retainedChars = 0;

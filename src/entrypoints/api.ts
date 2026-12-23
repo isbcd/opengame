@@ -3,12 +3,14 @@ import { accountPaths, modelPaths, phaseOneCallPath } from '../../gateway/accoun
 import {
   admitWorkspaceMediaGeneration,
   cancelWorkspaceMediaJob,
+  findWorkspaceMediaRequest,
   resumeWorkspaceMediaJob,
   retrySaveWorkspaceMediaJob,
 } from './media-job-lifecycle.ts';
-import { resolveGenerationModeAndModel, serializeJob } from './media-job-response.ts';
+import { resolveGenerationModeAndModel, serializeJob, serializeListedJob } from './media-job-response.ts';
 import { sanitizeTelemetryIdentifier } from '../services/media-job-telemetry.ts';
-import { appendVary, buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
+import { createPageRollout } from './legacy-page-rollout.ts';
+import { buildCompressedStaticResponse, encodeHtmlResponsePayload } from './static-compression.ts';
 import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
 import { runCloudScenario, registerScenarioBundleRoutes } from './cloud-scenarios.ts';
 import { createCloudLibraryBridge, createDelegatedScenarioStores, type CloudLibraryBridge } from '../services/cloud-scenario-bridge.ts';
@@ -21,12 +23,12 @@ import { TRAILER_ENDPOINT } from '../contracts/trailer-recording.ts';
 import { motionGuidePreview } from '../routes/motion-guide-preview.ts';
 import { connectReplayStore, installGameBoundary } from '../auth/game-test/boundary.ts';
 import { serveDesignCatalog } from '../../shared/design-catalog-http.ts';
-import {
-  renderRoutePreloadHints,
-  routePreloadKeyForPath,
-  type RoutePreloadManifest,
-} from './route-preloads.ts';
-import { injectCloudPageMetadata } from '../../packages/design-system/metadata.js';
+import { renderRoutePreloadHints, routePreloadKeyForPath, type RoutePreloadManifest } from './route-preloads.ts';
+import { configuredMergedSiteBase, mergedSiteAmrSignoutMeta, renderMergedSiteDocument, resolveMergedSiteBase } from '../infra/merged-site.ts';
+import { installMergedSite, mergedSiteBridgeRequest } from './merged-site-middleware.ts';
+import { mountLegacyHostHandoff } from '../auth/legacy-host-handoff.ts';
+import { stopPilotSessionsOnLogout } from '../auth/session-lineage.ts';
+import { localizeStudioDocument } from './studio-document-metadata.ts';
 import { LocalPublishApprovalStore, PublishApprovals, publishApprovalPath, type PublishApprovalStore } from '../../shared/publish-approval.ts';
 import { publishApprovalRoutes } from '../routes/publish-approval.ts';
 import { parseWebMcpTrackingReport } from '../routes/webmcp-tracking.ts';
@@ -35,7 +37,7 @@ import { set3dSpendBudgetStore } from '../../shared/spend-3d-budget.ts';
 import { RedisSpend3dBudgetStore } from '../services/spend-3d-budget-store.ts';
 import { pickGameTrials } from '../../gateway/game-trial-feed.ts';
 import { CatalogUnavailableError, configureModelCatalogCursorSecret, readBuiltInKitPreview, searchModels } from '../../gateway/model-catalog-search.ts';
-import { signupGrantImageModel, signupImageParameters, signupUsageState } from '../../shared/signup-grant.ts';
+import { signupGrantImageModel, signupUsageState, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { isGameTrialRequest } from '../../shared/game-trial-request.ts';
 import { ToolInputError } from '../../shared/tool-input-error.ts';
 import { projectSourceReadUrl } from '../../shared/project-source-url.ts';
@@ -53,6 +55,10 @@ import {
   type CloudTrackingHandle,
   type CloudTrackingOptions,
 } from '../cloud-tracking.ts';
+import {
+  forwardCloudBridgeExportFinished,
+  forwardCloudBridgeGenerationFinished,
+} from '../services/cloud-bridge-tracking-hooks.ts';
 import { validHostContext } from '../../tracking/host.ts';
 import type { MediaGenerationEntrySurface } from '../../tracking/tool-fields.ts';
 import {
@@ -90,7 +96,7 @@ import { publicDesignFiles, resolveDesignSystemFile } from '../../packages/desig
 import { injectRuntimeConfigIntoHtml } from '../../packages/observability/config.ts';
 import { studioWebObservability } from '../infra/web-sentry-build.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../../shared/tracking-runtime-config.ts';
-import { detectRequestCountry, injectRuntimeCountry, studioCountryVary } from '../../shared/runtime-country.ts';
+import { detectRequestCountry, injectRuntimeCountry } from '../../shared/runtime-country.ts';
 import { commitProjectEdit } from '../services/project-edit.ts';
 import type { CanvasFit, CanvasRatio } from '../../shared/composition-canvas.ts';
 import type { AudioKind } from '../../shared/audio-kind.ts';
@@ -114,7 +120,6 @@ import { MAX_GENERATION_PROMPT_LENGTH } from '../../shared/asset-limits.ts';
 import { assetMediaUrl } from '../../shared/asset-library.ts';
 import { modelCapabilities } from '../../shared/model-capabilities.ts';
 import type { Model } from '../../shared/gateway.ts';
-import { generationOptions } from '../../shared/generation-options.ts';
 import { buildCapabilityParameters, checkCapabilityGenerateInput, findCapability } from '../../shared/capability-registry.ts';
 import { cloudProjectArchiveDownloadInstructions } from '../../shared/project-archive.ts';
 import { isUuid, validateStableRequestId } from '../../shared/project-validation.ts';
@@ -124,7 +129,6 @@ import { runMediaGenerationPreflight } from '../services/media-preflight-guidanc
 import { VERSION } from '../../shared/version.ts';
 import { createStarsHandler, redisStarsCache } from '../services/github-stars.ts';
 import type { StarsCache } from '../../shared/github-stars.ts';
-import { injectLocalizedModelHubSeo, parseLocalizedModelHubPath } from '../../shared/localized-model-hub.ts';
 import { editorProjectIdFromPath, isEditorSpaPath, isNotFoundSpaPath } from '../../shared/spa-routes.ts';
 import {
   providerSettingsPreview,
@@ -176,7 +180,6 @@ import {
   amrPilotPatCacheKey,
   amrPilotPatSessionKey,
   DEFAULT_PAT_AMR_PILOT_TTL_SEC,
-  hasActiveBrowserSessionToken,
   isMutatingMethod,
   parseCookies,
   PAT_PILOT_SESSION_PREFIX,
@@ -383,7 +386,7 @@ import {
 import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
 import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
-import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin } from './studio-document-headers.ts';
+import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioAuthCspOptions } from './studio-document-headers.ts';
 import { missingStudioBuildAssetResponse } from './studio-build-assets.ts';
 export { buildStudioDocumentSecurityHeaders };
 import {
@@ -399,6 +402,9 @@ import {
   type McpToolCallMeta,
 } from '../mcp/index.ts';
 import { createAccountRoutes } from '../routes/account.ts';
+import { matchesIfNoneMatch, resolveSafeSubpath } from './api-static-helpers.ts';
+import { createLibraryUsageRoutes } from '../routes/library-usage.ts';
+import { createLibraryQuotaGuard, settleLibraryQuotaReservation } from '../services/library-quota-ledger.ts';
 /** The cloud game calls of a Pilot turn, as the MCP dispatcher makes them; kept here so the strict cloud type check
  * does not follow the bridge into `gateway/`. */
 type PilotGamesPort = NonNullable<McpDomainPorts['pilotGames']>;
@@ -408,6 +414,7 @@ type CloudDesignCreateCall = Parameters<NonNullable<PilotGamesPort['createDesign
 import { createArchivesRouter, emitMotionArchiveExportFinished } from '../routes/archives.ts';
 import { mountCloudBridgeRoutes } from '../routes/cloud-bridge.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
+import { injectServerProductLibraryMeta, mountStudioProductRoutes } from '../routes/studio-products.ts';
 import { createCatalogRoutes } from '../routes/catalog.ts';
 import { createExportRoutes } from '../routes/exports.ts';
 import { createModelRoutes, type MediaJobPort, type MediaJobSubmissionContext } from '../routes/models.ts';
@@ -420,6 +427,7 @@ import { AssetNamesService } from '../services/asset-names-service.ts';
 import { CatalogService } from '../services/catalog-service.ts';
 import { ExportService, type ExportJobRecord, type StartExportOptions } from '../services/export-service.ts';
 import { createPlatformModelGateway, gatewayCallContextFromAuth, type PlatformModelGateway } from '../services/model-gateway.ts';
+import { bindCloudBridgeMediaObserver, delegatedCloudBridgeMediaObserver, type CloudBridgeMediaObserver } from '../services/cloud-media-observer.ts';
 import { ProjectArchiveService } from '../services/project-archive-service.ts';
 import { createOrCloneProject } from '../services/project-creation.ts';
 import {
@@ -606,26 +614,22 @@ interface CloudBridgeModule {
     scenarios?: ScenarioStoresByOwner;
     trackingHooks?: CloudTrackingBridgeHooks;
     resolveTrackingActor?: (owner: CloudDataOwner) => Promise<CloudTrackingBridgeActor | null | undefined>;
+    observeMediaTask?: CloudBridgeMediaObserver;
     trailerServices?: CloudTrailerServices;
     rateLimiter?: RateLimitConsumer;
   }): Promise<CloudBridge>;
 }
 
-/**
- * Resolves the Cloud Tracking v2 actor for an owner from authoritative membership records so
- * background Pilot turn recovery after a process restart emits `turn_finished` with accurate identity.
- */
 export async function resolveCloudTrackingActorForOwner(
   authStore: Pick<AuthStore, 'findMembership'>,
   owner: CloudDataOwner,
 ): Promise<CloudTrackingBridgeActor | null> {
   const membership = await authStore.findMembership(owner.workspaceId, owner.userId).catch(() => null);
   if (!membership) return null;
-  const workspaceType = membership.workspace.workspaceType === 'team' ? 'team' : 'personal';
   return {
     accountId: membership.user.appUserId ?? owner.userId,
     externalWorkspaceId: membership.workspace.externalWorkspaceId ?? null,
-    workspaceType,
+    workspaceType: membership.workspace.workspaceType === 'team' ? 'team' : 'personal',
     email: membership.user.email ?? null,
     caller: 'user',
   };
@@ -742,6 +746,7 @@ const delegatedCloudBridgeTrackingHooks: CloudTrackingBridgeHooks = {
   onTurnFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onTurnFinished(actor, event),
   onFeedbackSubmitted: (actor, event) => activeCloudBridgeTrackingHooks?.onFeedbackSubmitted(actor, event),
   onGenerationFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onGenerationFinished?.(actor, event),
+  onExportFinished: (actor, event) => activeCloudBridgeTrackingHooks?.onExportFinished?.(actor, event),
 };
 /** The catalog and runtime root the MCP Skill and template tools read; the cloud bridge checks attachments against them. */
 let cloudMotionCatalog: MotionAttachmentCatalogSource | undefined;
@@ -792,6 +797,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
         : {}),
       pilotTurnLimitMs: config.PILOT_TURN_TIMEOUT_MINUTES * 60_000,
       trackingHooks: delegatedCloudBridgeTrackingHooks,
+      observeMediaTask: delegatedCloudBridgeMediaObserver,
       ...(authStore
         ? {
             resolveTrackingActor: (owner: CloudDataOwner) => resolveCloudTrackingActorForOwner(authStore, owner),
@@ -942,34 +948,6 @@ export interface ApiServerHandle {
 // ---------------------------------------------------------------------------
 // Read-Only Static Asset Helpers (Design System, Studio SPA, MCP UI, GSAP)
 // ---------------------------------------------------------------------------
-
-function resolveSafeSubpath(rootDir: string, relativePath: string): string | null {
-  const cleaned = relativePath.replace(/^\/+/, '');
-  if (!cleaned || cleaned.includes('\\') || /[\x00-\x1f]/.test(cleaned)) {
-    return null;
-  }
-  const parts = cleaned.split('/');
-  if (parts.some((p) => !p || p === '.' || p === '..')) {
-    return null;
-  }
-  const resolvedRoot = path.resolve(rootDir);
-  const resolvedTarget = path.resolve(resolvedRoot, cleaned);
-  if (resolvedTarget !== resolvedRoot && !resolvedTarget.startsWith(resolvedRoot + path.sep)) {
-    return null;
-  }
-  return resolvedTarget;
-}
-
-function matchesIfNoneMatch(headerValue: string | null | undefined, etag: string): boolean {
-  if (!headerValue) return false;
-  const trimmed = headerValue.trim();
-  if (trimmed === '*') return true;
-  const normalizedTarget = etag.replace(/^W\//i, '');
-  return trimmed.split(',').some((candidate) => {
-    const token = candidate.trim();
-    return token === etag || token.replace(/^W\//i, '') === normalizedTarget;
-  });
-}
 
 async function readStaticResponse(
   filePath: string,
@@ -1134,8 +1112,15 @@ function createCloudMediaJobsPort(deps: {
         applied: false,
       });
     }
+    const hasRequestId = typeof input.requestId === 'string' && input.requestId.trim() !== '';
+    const requestId = hasRequestId ? validateStableRequestId(input.requestId) : randomUUID();
+    const findExisting = () => findWorkspaceMediaRequest(deps.db, auth.workspaceId, requestId);
+    // A cooldown blocks new submissions, not a lookup of an accepted request.
+    // Keep payload validation below so a reused ID cannot mask a conflict.
+    const blocked = await isMediaBalanceCircuitOpen(auth.workspaceId, { redis: deps.balanceCircuitRedis });
+    const prior = blocked && hasRequestId ? await findExisting() : undefined;
     const actorUserId = auth.appUserId ?? auth.userId;
-    if (await isMediaBalanceCircuitOpen(auth.workspaceId, { redis: deps.balanceCircuitRedis })) {
+    if (blocked && prior?.idempotencyKey !== requestId) {
       const guidance = buildCloudBalanceLowGuidance({
         modality,
         entrySurface: context?.entrySurface ?? (auth.entry === 'mcp' ? 'mcp_assets_use' : 'studio'),
@@ -1179,10 +1164,6 @@ function createCloudMediaJobsPort(deps: {
     }
     const { modelProvider, modelId: telemetryModelId } = splitCloudModelIdentity(rawModel);
 
-    const requestId =
-      typeof input.requestId === 'string' && input.requestId.trim()
-        ? validateStableRequestId(input.requestId)
-        : randomUUID();
     const chatId =
       sanitizeV2EntityId(typeof input.chatId === 'string' ? input.chatId : undefined) ??
       auth.pilotTurn?.chatId;
@@ -1290,19 +1271,7 @@ function createCloudMediaJobsPort(deps: {
       )
       .digest('hex');
 
-    // Check existing idempotency key first
-    const [existing] = await deps.db
-      .select()
-      .from(jobs)
-      .where(
-        and(
-          eq(jobs.workspaceId, auth.workspaceId),
-          eq(jobs.kind, 'media_generate'),
-          eq(jobs.idempotencyKey, requestId),
-        ),
-      )
-      .limit(1);
-
+    const existing = prior ?? await findExisting();
     if (existing) {
       if (existing.requestHash && existing.requestHash !== requestHash) {
         throw new CloudError(
@@ -1368,10 +1337,13 @@ function createCloudMediaJobsPort(deps: {
       modelId,
       matchedCatalogModel,
     });
+    // Pre-billing library capacity gate (OPEND-8106). Replays returned above; retry_save/resume never reach here.
     // Only caller-supplied restrictions belong in the request hash. Freeze
     // automatic funding on the new job, after replaying any accepted request.
     let signupGrantModelIds: string[] | undefined;
-    if (auth.entry === 'mcp' && modality === 'image' && !rawRefs.length && !editTarget) {
+    let activeGrantRule: SignupGrantModel | undefined;
+    if ((auth.entry === 'mcp' || grantOnly) && modality === 'image' && !rawRefs.length && !editTarget
+      && !(Array.isArray(parameters.images) && parameters.images.length)) {
       const billing = await deps.gateway.getBillingSummary?.(gatewayCallContextFromAuth(auth), { refresh: true });
       if (billing && !billing.unavailable && billing.hasBalance === true) {
         await clearMediaBalanceCircuit(auth.workspaceId, { redis: deps.balanceCircuitRedis });
@@ -1384,19 +1356,10 @@ function createCloudMediaJobsPort(deps: {
         const useSignupCredit = grantOnly || (billing?.plan === 'free' && !billing.unavailable
           && billing.mediaEntitlement === 'not-included');
         if (state === 'active' && useSignupCredit) {
-          const options = modelForValidation.generationOptions ?? generationOptions(modelForValidation);
-          const resolution = options?.fields.find(field => field.key === 'resolution');
-          const eligible = signupImageParameters(rule, parameters, Boolean(resolution));
-          if (eligible) {
-            grantOnly = true;
-            parameters = eligible;
-          } else if (grantOnly) {
-            throw new CloudError('FORBIDDEN', 'These settings are not covered by signup credit.', {
-              status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
-            });
-          }
+          grantOnly = true;
+          activeGrantRule = rule;
         }
-        if (billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
+        if (auth.entry === 'mcp' && billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
           && (state === 'exhausted' || state === 'expired')) {
           throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
             status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
@@ -1425,6 +1388,7 @@ function createCloudMediaJobsPort(deps: {
     parameters = runMediaGenerationPreflight({
       modelForValidation, matchedCatalogModel, catalogModels, parameters, prompt, resolvedRefs,
       requireSignupGrant: grantOnly, signupGrantModelIds,
+      signup: activeGrantRule && { rule: activeGrantRule, consoleUrl: deps.consoleUrl },
       tracking: {
         cloudTracking: deps.cloudTracking, actorUserId, externalWorkspaceId: auth.externalWorkspaceId ?? null,
         workspaceType: auth.workspaceType ?? 'personal', email: auth.email ?? null, studio: v2Studio, workType: v2WorkType,
@@ -1436,6 +1400,10 @@ function createCloudMediaJobsPort(deps: {
 
     const queuedCap = resolveQueuedCapPerWorkspace(undefined, deps.queuedCapPerWorkspace);
     const jobId = randomUUID();
+    const generationReserved = await deps.assets.libraryQuota.reserveGeneration(gatewayCallContextFromAuth(auth), jobId, modality);
+    const releaseGeneration = () => generationReserved
+      ? settleLibraryQuotaReservation(deps.db, auth.workspaceId, `generation:${jobId}`, 'released')
+      : Promise.resolve();
     const inputPayload: Record<string, unknown> = {
       ...(grantOnly ? { requireSignupGrant: true } : {}),
       modality,
@@ -1473,22 +1441,31 @@ function createCloudMediaJobsPort(deps: {
         : {}),
     };
 
-    const admission = await admitWorkspaceMediaGeneration({
-      db: deps.db,
-      workspaceId: auth.workspaceId,
-      jobId,
-      projectId,
-      requestId,
-      requestHash,
-      inputPayload,
-      maxActiveGenerations: queuedCap,
-    });
+    let admission: Awaited<ReturnType<typeof admitWorkspaceMediaGeneration>>;
+    try {
+      admission = await admitWorkspaceMediaGeneration({
+        db: deps.db,
+        workspaceId: auth.workspaceId,
+        jobId,
+        projectId,
+        requestId,
+        requestHash,
+        inputPayload,
+        maxActiveGenerations: queuedCap,
+      });
+    } catch (error) {
+      // fail-open: preserve the admission error if reservation cleanup fails.
+      await releaseGeneration().catch(() => {});
+      throw error;
+    }
 
     if (admission.replayedRow) {
+      await releaseGeneration();
       return { job: serializeJob(admission.replayedRow), replayed: true };
     }
 
     if (!admission.insertedRow) {
+      await releaseGeneration();
       try {
         const safeModelId = sanitizeTelemetryIdentifier(telemetryModelId || modelId, 'unknown', 128);
         const safeProvider = sanitizeTelemetryIdentifier(modelProvider, 'opendesign_gateway', 64);
@@ -1547,6 +1524,7 @@ function createCloudMediaJobsPort(deps: {
         { priority: enqueuePriority },
       );
     } catch (error) {
+      await releaseGeneration();
       await deps.db
         .update(jobs)
         .set(
@@ -1668,7 +1646,7 @@ function createCloudMediaJobsPort(deps: {
       .offset(offset);
 
     return {
-      jobs: rows.map(serializeJob),
+      jobs: rows.map(row => serializeListedJob(row, auth)),
       total: rows.length,
       offset,
       limit,
@@ -1698,6 +1676,7 @@ function createCloudMediaJobsPort(deps: {
     queues: deps.queues,
     eventBus: deps.eventBus,
     cloudTracking: deps.cloudTracking,
+    libraryQuotaHardBlockEnabled: deps.assets.libraryQuota.settings.hardBlockEnabled,
     assertOAuthProjectAccess: async (auth: AuthContext, projectId: string) => {
       await loadProjectOrThrow(deps.db, auth.workspaceId, projectId, { allowTrashed: true, auth });
     },
@@ -3306,42 +3285,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
         },
       );
     },
-    onGenerationFinished(actor, event) {
-      cloudTracking.trackGenerationFinished(
-        {
-          accountId: actor.accountId,
-          workspaceId: actor.externalWorkspaceId,
-          workspaceType: actor.workspaceType,
-          email: actor.email ?? null,
-          studio: event.studio,
-          workType: event.workType,
-          surface: event.surface ?? (event.caller === 'external_client' ? 'external_mcp' : 'cloud_web'),
-          traceId: event.traceId ?? actor.traceId ?? event.turnId ?? event.generationId,
-        },
-        {
-          generation_id: event.generationId,
-          attempt_no: event.attemptNo,
-          modality: event.modality,
-          model_id: event.modelId,
-          model_provider: event.modelProvider,
-          ...(event.capabilityId ? { capability_id: event.capabilityId } : {}),
-          billing_route: event.billingRoute,
-          caller: event.caller,
-          ...(event.clientApp ? { client_app: event.clientApp } : {}),
-          outcome: event.outcome,
-          ...(event.failureStage ? { failure_stage: event.failureStage } : {}),
-          ...(event.failureCode ? { failure_code: event.failureCode } : {}),
-          ...(event.failureCategory ? { failure_category: event.failureCategory } : {}),
-          ...(event.upstreamErrorCode ? { upstream_error_code: event.upstreamErrorCode } : {}),
-          duration_ms: event.durationMs,
-          ...(event.queueMs !== undefined ? { queue_ms: event.queueMs } : {}),
-          ...(event.workId ? { work_id: event.workId } : {}),
-          ...(event.chatId ? { chat_id: event.chatId } : {}),
-          ...(event.turnId ? { turn_id: event.turnId } : {}),
-        },
-        event.occurredAt ? { occurredAt: event.occurredAt } : undefined,
-      );
-    },
+    onGenerationFinished: (actor, event) => forwardCloudBridgeGenerationFinished(cloudTracking, actor, event),
+    onExportFinished: (actor, event) => forwardCloudBridgeExportFinished(cloudTracking, actor, event),
   };
 
   const assetNames = new AssetNamesService({ db, files });
@@ -3355,6 +3300,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     library,
     presignPutTtlSec: config.S3_PRESIGN_PUT_TTL_SEC,
+    libraryQuota: createLibraryQuotaGuard({ db, gateway, config, logger }),
   });
   cloudLibraryIndexer = assets;
   cloudMotionCatalog = { catalog, runtimeRoot };
@@ -3365,6 +3311,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     eventBus,
     presignGetTtlSec: config.S3_PRESIGN_GET_TTL_SEC,
     cloudTracking,
+    libraryQuota: assets.libraryQuota,
   });
   cloudTrailerServices = {
     scopedRecording: config.TRAILER_RECORDING_MODE === 'scoped' ? deps.trailerRuntime?.scoped : undefined,
@@ -3384,6 +3331,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     queues,
     eventBus,
     config,
+    libraryQuota: assets.libraryQuota,
   });
   const mediaJobs = createCloudMediaJobsPort({ db, queues, eventBus, assets, gateway, cloudTracking, consoleUrl: config.OPENDESIGN_CONSOLE_URL, queuedCapPerWorkspace: config.APP_MEDIA_QUEUED_CAP_PER_WORKSPACE, balanceCircuitRedis: deps.balanceCircuitRedis });
 
@@ -3651,6 +3599,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         )
       : undefined);
   activeCloudBridgeAmrIdentity = amrIdentity;
+  bindCloudBridgeMediaObserver({ enabled: config.MODEL_GATEWAY_MODE === 'opendesign' && config.AUTH_MODE === 'oidc', authStore, amrIdentity, gateway });
 
   const authDeps: AuthMiddlewareDeps = {
     config,
@@ -3725,9 +3674,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
+    ...studioAuthCspOptions(config),
     amrSessionSyncOrigin: amrSessionSyncFrameOrigin(config),
-    enforce: config.STUDIO_CSP_ENFORCE,
-    embeddedAuth: embeddedAuthConfigured(config),
     clarityEnabled: Boolean(cloudTracking.browserConfig().clarityProjectId),
   };
   const studioDocumentSecurityHeaders = buildStudioDocumentSecurityHeaders(studioDocumentSecurityHeaderOptions);
@@ -3765,6 +3713,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   };
 
   const app = new Hono<AuthEnv>();
+  installMergedSite(app, config);
   installGameBoundary(app, {
     config: config.gameTestVerifier, redis: deps.gameReplayStore, store: authStore, amr: amrIdentity,
     bridge: isCloudBridgeEnabled(config) ? () => loadCloudBridge(config, authStore, authCache) : undefined,
@@ -4072,7 +4021,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const workspaceId = isAssetLease(pathCredential)
         ? await resolveAssetWorkspace(authCache, projectId, pathCredential)
         : signed?.wid;
-      if (!workspaceId || !credential) {
+      const parent = signed?.studioOrigin ? configuredMergedSiteBase(config, signed.studioOrigin) : null;
+      if (!workspaceId || !credential || (signed?.studioOrigin && !parent)) {
         return applyIsolatedPreviewHeaders(
           c.json(
             {
@@ -4088,6 +4038,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
         );
       }
 
+      if (parent) c.set('previewStudioOrigin', parent.origin);
       c.set('previewAssetBase', previewAssetBase(previewOriginUrl.origin, projectId, signed?.assetLease ?? credential));
       c.set('auth', buildPreviewAuthContext({ wid: workspaceId, pid: projectId }, config.AUTH_MODE));
       previewHostRequests.add(c.req.raw);
@@ -4268,14 +4219,14 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.get('/motion-api/github-stars', respondGithubStars);
 
   // Preserve legacy `/super-agent` bookmarks from OpenMotion by redirecting to `/agent`.
-  app.get('/super-agent', (c) => {
-    const reqUrl = new URL(c.req.url);
-    return c.redirect(`/agent${reqUrl.search}`, 301);
-  });
-  app.get('/super-agent/*', (c) => {
+  const preparePage = createPageRollout(config, authStore, authCache);
+  app.on('GET', ['/super-agent', '/super-agent/*'], async (c) => {
+    const page = await preparePage(c, true);
+    if (page.redirect) return page.redirect;
     const reqUrl = new URL(c.req.url);
     const suffix = reqUrl.pathname.slice('/super-agent'.length);
-    return c.redirect(`/agent${suffix}${reqUrl.search}`, 301);
+    // A cached alias could bypass later rollout or rollback decisions.
+    return page.finish(c.redirect(`/agent${suffix}${reqUrl.search}`, page.eligible ? 302 : 301));
   });
 
   // -------------------------------------------------------------------------
@@ -4287,15 +4238,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
       c.json({ code: 'EXTERNAL_AGENT_UNAVAILABLE', error: externalAgentUnavailable }, 404));
   }
 
+  mountLegacyHostHandoff(app, authDeps);
   app.route('/', createAuthRoutes({
     ...authDeps, motionLane,
     authRateLimiter: requestRateLimiter,
     cloudTracking,
-    onBrowserLogout: async sessionKey => {
-      if (config.OPENGAME_INTERNAL_API_TOKEN && cloudBridge) {
-        await (await cloudBridge).stopPilotSession(sessionKey);
-      }
-    },
+    onBrowserLogout: stopPilotSessionsOnLogout(() => (config.OPENGAME_INTERNAL_API_TOKEN ? cloudBridge : null), config.APP_MERGED_SITE_ORIGIN ? authStore : undefined),
     onPatRevoked: async tokenId => {
       await authCache.del(amrPilotPatCacheKey(tokenId)).catch(() => {});
       if (config.OPENGAME_INTERNAL_API_TOKEN && cloudBridge) {
@@ -5165,6 +5113,8 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/', createSessionsRouter({ workspace, catalog, exports: exportsService, cloudTracking, workUsableMilestones }));
   app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
+  mountStudioProductRoutes(app, { config, authenticate: authWithWelcome, db });
+  app.route('/', createLibraryUsageRoutes({ db, guard: assets.libraryQuota, auth: authWithWelcome }));
   app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
   app.route(
     modelPaths.root,
@@ -5342,7 +5292,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     }
     await lens.startSpan('cloud-bridge.handle', async (span) => {
       await bridge.handleRequest(
-        incoming,
+        mergedSiteBridgeRequest(config, c.req.raw, incoming),
         outgoing,
         { workspaceId: auth.workspaceId, userId: auth.userId },
         session,
@@ -5744,6 +5694,12 @@ export function createApiApp(deps: CreateApiAppDeps): {
   //    `/api/runtime.js`, `/api/vendor/*`, `/__hyperframes_config` remain readable.
   // -------------------------------------------------------------------------
 
+  // Bind both issuance paths to the gateway-validated parent, never a caller-supplied origin.
+  const signStudioPreview = (request: Request, workspaceId: string, projectId: string, assetLease?: string) =>
+    signPreviewToken({
+      workspaceId, projectId, assetLease, ttlSec: config.PREVIEW_TOKEN_TTL_SEC,
+      studioOrigin: resolveMergedSiteBase(config, request)?.origin,
+    }, previewTokenSecret);
   app.use('/api/projects/*', authWithWelcome);
   if (previewHostIsolationEnabled && previewOriginUrl) {
     app.use('/api/projects/:id/*', async (c, next) => {
@@ -5769,9 +5725,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       if (!hasScope(auth, 'projects:read')) return c.json({ error: 'Project read access required.' }, 403);
       const projectId = c.req.param('id');
       await workspace.getProject(auth, projectId, { allowTrashed: true });
-      const signed = signPreviewToken({
-        workspaceId: auth.workspaceId, projectId, ttlSec: config.PREVIEW_TOKEN_TTL_SEC,
-      }, previewTokenSecret);
+      const signed = signStudioPreview(c.req.raw, auth.workspaceId, projectId);
       const target = new URL(source.pathname + source.search, previewOriginUrl.origin);
       target.searchParams.set(PREVIEW_TOKEN_QUERY_PARAM, signed.token);
       c.header('Cache-Control', 'no-store');
@@ -5818,15 +5772,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     } else if (requested !== undefined) {
       return c.json({ error: 'Invalid preview asset lease.' }, 400);
     }
-    const signed = signPreviewToken(
-      {
-        workspaceId: auth.workspaceId,
-        assetLease,
-        projectId,
-        ttlSec: config.PREVIEW_TOKEN_TTL_SEC,
-      },
-      previewTokenSecret,
-    );
+    const signed = signStudioPreview(c.req.raw, auth.workspaceId, projectId, assetLease);
     const previewOrigin = previewOriginUrl ? previewOriginUrl.origin : null;
     const targetOrigin = previewOrigin ?? appOriginUrl.origin;
     const previewUrl = `${targetOrigin}/api/projects/${encodeURIComponent(projectId)}/preview?${PREVIEW_TOKEN_QUERY_PARAM}=${encodeURIComponent(signed.token)}`;
@@ -5936,15 +5882,19 @@ export function createApiApp(deps: CreateApiAppDeps): {
 
     const notFoundRoute = isNotFoundSpaPath(pathname, requestUrl.search);
 
+    const page = await preparePage(c);
+    if (page.redirect) return page.redirect;
+
     // SPA index.html fallback for client-side routes, with runtime observability config injected when enabled.
     // Unknown routes still serve the Studio shell so the browser renders the dedicated 404 page,
     // while returning an authentic HTTP 404 status code.
     try {
       const rawHtml = await readFile(path.join(studioBuildDir, 'index.html'), 'utf8');
-      const modelHubLocale = parseLocalizedModelHubPath(pathname)?.locale;
-      const localizedHtml = injectLocalizedModelHubSeo(rawHtml, pathname, config.APP_PUBLIC_ORIGIN);
+      const localizedHtml = localizeStudioDocument(
+        rawHtml, pathname, config.APP_PUBLIC_ORIGIN, c.req.header('accept-language'),
+      );
       const renderedHtml = injectTrackingRuntimeConfigIntoHtml(
-        injectRuntimeConfigIntoHtml(injectCloudPageMetadata(localizedHtml, modelHubLocale), browserObservabilityConfig),
+        injectRuntimeConfigIntoHtml(localizedHtml, browserObservabilityConfig),
         cloudTracking.browserConfig(),
       );
       const preconnectHints = [
@@ -5968,24 +5918,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
       // Authorization header) and One Tap availability so Studio skips auth-only cold-load
       // fetches for guests without delaying sign-in transitions.
       // Validate the selected browser session before including authenticated editor preloads.
-      const hasAuthHeader = c.req.header('authorization') !== undefined;
-      const browserCookies = parseCookies(c.req.header('cookie'));
-      const rawSessionCookie = readBrowserSessionToken(browserCookies);
-      const hasValidBrowserSession = rawSessionCookie
-        ? await hasActiveBrowserSessionToken(authStore, rawSessionCookie, {
-            authMode: config.AUTH_MODE,
-            cache: authCache,
-          })
-        : false;
-      const cloudAuthState = config.AUTH_MODE === 'dev'
-        ? 'dev'
-        : (hasAuthHeader || hasValidBrowserSession ? 'session' : 'guest');
-      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity ? '1' : '0'}">`;
+      const { cookies: browserCookies, hasSession: hasValidBrowserSession, cloudAuthState } = page;
+      const authMeta = `<meta name="openmotion-auth" content="${cloudAuthState}" data-one-tap="${oneTapEnabled ? '1' : '0'}" data-embedded-auth="${embeddedAuthConfigured(config) && authDeps.cache?.getdel && authDeps.amrIdentity ? '1' : '0'}"${mergedSiteAmrSignoutMeta(config, c.req.raw)}>`;
       // Only a direct, explicit project open needs the editor inventory and root source.
       // The normal authenticated GETs consume these navigation-scoped browser preloads.
       const projectId = editorProjectIdFromPath(pathname) ?? requestUrl.searchParams.get('project');
       const sessionId = requestUrl.searchParams.get('session');
-      const projectHints = cloudAuthState !== 'guest' && isEditorSpaPath(pathname, requestUrl.search) && isUuid(projectId)
+      const projectHints = (cloudAuthState === 'session' || cloudAuthState === 'dev') && isEditorSpaPath(pathname, requestUrl.search) && isUuid(projectId)
         && (!sessionId || isUuid(sessionId)) && requestUrl.searchParams.get('templates') !== '1'
         ? `<link rel="preload" as="fetch" crossorigin data-editor-bootstrap href="/api/projects/${projectId}?view=editor" fetchpriority="high"><link rel="preload" as="fetch" crossorigin data-editor-bootstrap href="${projectSourceReadUrl(projectId, 'index.html')}">`
         : '';
@@ -6003,7 +5942,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
       const studioHtml = renderedHtml.replace('</head>',
         `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
-      const bytes = Buffer.from(injectRuntimeCountry(studioHtml, detectRequestCountry(c.req.raw)), 'utf8');
+      const legacyDocument = config.APP_MERGED_SITE_PASSTHROUGH && !resolveMergedSiteBase(config, c.req.raw);
+      const document = legacyDocument ? studioHtml : injectServerProductLibraryMeta(studioHtml, config);
+      const bytes = Buffer.from(injectRuntimeCountry(renderMergedSiteDocument(document, config, c.req.raw), detectRequestCountry(c.req.raw)), 'utf8');
       const { payload: htmlPayload, encoding: activeHtmlEncoding, etag } = await encodeHtmlResponsePayload(
         bytes,
         c.req.header('accept-encoding'),
@@ -6011,20 +5952,19 @@ export function createApiApp(deps: CreateApiAppDeps): {
       const originAgentClusterHeaders: Record<string, string> = previewHostIsolationEnabled
         ? { 'Origin-Agent-Cluster': '?1' }
         : {};
-      const clearProbe = headOnly ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
-      const baseHtmlVary = config.AUTH_MODE === 'oidc' ? `Cookie, Authorization, ${studioCountryVary}` : studioCountryVary;
-      const htmlVary = appendVary(appendVary(baseHtmlVary, 'Accept-Language'), 'Accept-Encoding');
+      const clearProbe = headOnly || hasValidBrowserSession === undefined
+        ? undefined : finishOidcProbe(config, browserCookies, hasValidBrowserSession);
       const htmlCacheHeaders = {
         ...(clearProbe ? { 'Set-Cookie': clearProbe } : {}),
         'Cache-Control': config.AUTH_MODE === 'oidc' ? 'private, no-cache' : 'no-cache',
-        Vary: htmlVary,
+        Vary: page.vary,
       };
       const allowSameOriginEmbed = !notFoundRoute && requestUrl.searchParams.get('embed') === '1';
       const documentSecurityHeaders = allowSameOriginEmbed
         ? studioEmbeddedDocumentSecurityHeaders
         : studioDocumentSecurityHeaders;
       if (!notFoundRoute && matchesIfNoneMatch(c.req.header('if-none-match'), etag)) {
-        return new Response(null, {
+        return page.finish(new Response(null, {
           status: 304,
           headers: {
             ...documentSecurityHeaders,
@@ -6033,9 +5973,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
             'X-Content-Type-Options': 'nosniff',
             ...originAgentClusterHeaders,
           },
-        });
+        }));
       }
-      return new Response(headOnly ? null : new Uint8Array(htmlPayload), {
+      return page.finish(new Response(headOnly ? null : new Uint8Array(htmlPayload), {
         status: notFoundRoute ? 404 : 200,
         headers: {
           ...documentSecurityHeaders,
@@ -6047,22 +5987,22 @@ export function createApiApp(deps: CreateApiAppDeps): {
           'X-Content-Type-Options': 'nosniff',
           ...originAgentClusterHeaders,
         },
-      });
+      }));
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
 
     if (notFoundRoute) {
-      return new Response('Page not found.', {
+      return page.finish(new Response('Page not found.', {
         status: 404,
         headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-      });
+      }));
     }
 
-    return new Response('OpenMotion Studio has not been built yet. Run npm run build:studio.', {
+    return page.finish(new Response('OpenMotion Studio has not been built yet. Run npm run build:studio.', {
       status: 503,
       headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-    });
+    }));
   });
 
   return {

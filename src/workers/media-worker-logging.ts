@@ -10,13 +10,17 @@ import type { RedisEventBus } from '../infra/redis.ts';
 import { instrumentBullMqWorker } from '../observability/metrics.ts';
 import { finalizeStalledMediaGenerateRow } from '../services/media-job-telemetry.ts';
 import { GatewayError } from '../services/model-gateway.ts';
-import { TerminalMediaImportError } from './media-import-failure.ts';
+import { TerminalMediaJobError } from './media-job-failure.ts';
+
+type FailedJob = Pick<Job, 'id' | 'name'> & { data?: unknown };
 
 export function buildMediaWorkerFailureLogFields(
   queue: string,
-  job: Pick<Job, 'id' | 'name'> | undefined,
+  job: FailedJob | undefined,
   error: unknown,
 ): Record<string, unknown> {
+  const payload = extractTraceCarrier(job?.data).payload as { jobId?: unknown; requestId?: unknown } | null;
+  const errorCode = error instanceof Error && 'code' in error ? error.code : undefined;
   const upstreamErrorCode =
     error instanceof GatewayError && typeof error.upstreamCode === 'string'
       ? sanitizeV2UpstreamErrorCode(error.upstreamCode)
@@ -25,6 +29,9 @@ export function buildMediaWorkerFailureLogFields(
     queue,
     bullJobId: job?.id,
     jobName: job?.name,
+    jobId: typeof payload?.jobId === 'string' ? payload.jobId : job?.id,
+    requestId: typeof payload?.requestId === 'string' ? payload.requestId : job?.id,
+    ...(typeof errorCode === 'string' ? { errorCode } : {}),
     ...(upstreamErrorCode ? { upstreamErrorCode } : {}),
     error,
   };
@@ -33,11 +40,12 @@ export function buildMediaWorkerFailureLogFields(
 export function logMediaWorkerFailure(
   logger: Logger,
   queue: string,
-  job: Pick<Job, 'id' | 'name'> | undefined,
+  job: FailedJob | undefined,
   error: unknown,
 ): void {
-  const terminal = error instanceof TerminalMediaImportError;
+  const terminal = error instanceof TerminalMediaJobError;
   const fields = buildMediaWorkerFailureLogFields(queue, job, terminal ? error.cause : error);
+  if (terminal && error.code) fields.errorCode = error.code;
   const level = terminal && error.rejected ? 'warn' : 'error';
   logger[level]('Media worker job failed', fields);
 }

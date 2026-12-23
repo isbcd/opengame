@@ -1246,6 +1246,7 @@
   "Building 3D scene…": "3D-Szene wird erstellt…",
   "Downloading 3D model…": "3D-Modell wird heruntergeladen…",
   "Downloading asset…": "Asset wird heruntergeladen…",
+  "Generated · waiting to save…": "Generiert · wartet aufs Speichern…",
   "Saving asset…": "Asset wird gespeichert…",
   "Generating 3D model…": "3D-Modell wird generiert…",
   "Generating video…": "Video wird generiert…",
@@ -1547,5 +1548,6 @@
   "Downloading…": "Wird heruntergeladen…",
   "Preview kit": "Kit ansehen",
   "Full kit · {count} items": "Komplett-Kit · {count} Elemente",
-  "Download ZIP": "ZIP laden"
+  "Download ZIP": "ZIP laden",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} heruntergeladen ({included} enthalten, {failed} fehlgeschlagen)"
 }

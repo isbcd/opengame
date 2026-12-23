@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { studioPathname } from '../utils/publicBase';
 import {
   parseClarityProjectId,
   readTrackingRuntimeConfigFromDocument,
@@ -279,7 +280,7 @@ function getSharedExploreClarityController(): ExploreClarityController {
 
 export function useExploreClarity(active: boolean, meta?: ExploreClarityMeta): void {
   const locale = meta?.locale;
-  const pathname = meta?.pathname;
+  const pathname = meta?.pathname === undefined ? undefined : studioPathname(meta.pathname);
   useEffect(() => {
     getSharedExploreClarityController().sync(active, { locale, pathname });
   }, [active, locale, pathname]);

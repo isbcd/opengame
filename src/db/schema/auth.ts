@@ -94,10 +94,17 @@ export const authSessions = pgTable(
     revokedAt: timestamp('revoked_at', { withTimezone: true }),
     lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    /**
+     * Sign-in lineage (merged-site hand-off): the id of the application-host session a merged-host session was handed
+     * off from, also set on that root itself. Sessions sharing it are one sign-in and are revoked together. Null for
+     * every session outside a hand-off, which is all of them while the merged site is off.
+     */
+    lineageRoot: uuid('lineage_root'),
   },
   (t) => [
     index('idx_auth_sessions_user').on(t.userId),
     index('idx_auth_sessions_expires').on(t.expiresAt).where(sql`${t.revokedAt} IS NULL`),
+    index('idx_auth_sessions_lineage_root').on(t.lineageRoot).where(sql`${t.lineageRoot} IS NOT NULL`),
   ],
 );
 

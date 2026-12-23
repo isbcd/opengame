@@ -21,6 +21,8 @@ import { EditorOpeningGateHost, SuspenseOpeningGateMarker } from './editorOpenin
 import { RecoveryScreen } from '../components/RecoveryScreen';
 import { RemixIcon } from '../icons/RemixIcons';
 import { trackMotion } from './tracking';
+import { trackV2WorkLoadFinished } from './trackingV2';
+import { sanitizeV2EntityId } from '../../../tracking/v2/contract.ts';
 import { writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { editorProjectIdFromPath, isNotFoundSpaPath, isStandaloneSpaPath } from '../../../shared/spa-routes';
 import { StudioRouterProvider } from '../router/createAppRouter';
@@ -28,6 +30,7 @@ import { peekCachedGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
 import { readWorkspacePage, unresolvedCreateSceneId } from './workspacePageRouting';
 import { installUpgradeIntentResume } from './upgradeIntent';
+import { publicUrl, studioHref } from '../utils/publicBase';
 
 const noPendingSaves = async () => {};
 const LazyArtifactViewer = lazyWithChunkReload(() =>
@@ -109,7 +112,7 @@ function MotionAppContent() {
   const [loadingLayout, setLoadingLayout] = useState<EditorLoadingLayout | null>(null);
   const onNavigate = useCallback((targetHref?: string, opened?: WorkspaceRoute) => {
     setLoadingLayout(getCachedCloudDisklessMode() ? null : readEditorLoadingLayout(surface.current));
-    const target = targetHref ? new URL(targetHref, location.origin) : new URL(location.href);
+    const target = new URL(studioHref(targetHref ? new URL(targetHref, location.origin).href : location.href));
     const nextPage = readWorkspacePage(target.search, target.hash, target.pathname);
     setReady(opened ?? null);
     setRouteError(null);
@@ -126,14 +129,56 @@ function MotionAppContent() {
     const embedded = new URLSearchParams(location.search).get('embed') === '1';
     if (ready || libraryOnly) void trackMotion('page_view', { page_name: 'studio', view_id: view.current.id, embedded, has_project: Boolean(ready?.artifact) });
     if (routeError && routeError.kind !== 'auth_required') {
+      const durationMs = Math.min(86_400_000, Math.max(0, Math.round(performance.now() - view.current.started)));
       void trackMotion('studio_load_result', {
         load_id: view.current.id,
         outcome: 'failure',
         embedded,
-        duration_ms: Math.min(86_400_000, Math.round(performance.now() - view.current.started)),
+        duration_ms: durationMs,
       });
     }
   }, [projectId, sessionId, ready, routeError, libraryOnly]);
+  const v2RouteAttemptKey = `${projectId ?? ''}:${sessionId ?? ''}:${attempt}`;
+  const v2RouteLoadRef = useRef<{
+    key: string;
+    loadId: string;
+    started: number;
+    reported: boolean;
+  }>({ key: v2RouteAttemptKey, loadId: crypto.randomUUID(), started: performance.now(), reported: false });
+  const v2LastReportedRouteErrorRef = useRef<MotionRouteError | null>(null);
+  if (v2RouteLoadRef.current.key !== v2RouteAttemptKey) {
+    v2RouteLoadRef.current = {
+      key: v2RouteAttemptKey,
+      loadId: crypto.randomUUID(),
+      started: performance.now(),
+      reported: false,
+    };
+  }
+  useEffect(() => {
+    if (!routeError || routeError.kind === 'auth_required' || settingsPage || libraryOnly) return;
+    const currentAttempt = v2RouteLoadRef.current;
+    if (currentAttempt.reported || routeError === v2LastReportedRouteErrorRef.current) return;
+    const v2WorkId = sanitizeV2EntityId(projectId);
+    if (!v2WorkId) return;
+    currentAttempt.reported = true;
+    v2LastReportedRouteErrorRef.current = routeError;
+    const durationMs = Math.min(86_400_000, Math.max(0, Math.round(performance.now() - currentAttempt.started)));
+    const failureCode = routeError.kind === 'workspace_not_found' ? 'not_found' : 'network_error';
+    const failureCategory = routeError.kind === 'workspace_not_found' ? 'user' : 'upstream';
+    trackV2WorkLoadFinished(
+      {
+        load_id: currentAttempt.loadId,
+        work_id: v2WorkId,
+        load_scene: 'studio_preview',
+        is_owner_view: true,
+        outcome: 'failure',
+        failure_code: failureCode,
+        failure_category: failureCategory,
+        duration_ms: durationMs,
+      },
+      { studio: 'motion', workType: 'motion', traceId: currentAttempt.loadId },
+    );
+  }, [v2RouteAttemptKey, projectId, routeError, settingsPage, libraryOnly]);
   const settingsPageRef = useRef(settingsPage);
   settingsPageRef.current = settingsPage;
   useEffect(() => {
@@ -188,7 +233,7 @@ function MotionAppContent() {
     setRoute(previous => (previous.projectId === staleId ? { ...previous, projectId: null } : previous));
     setReady(previous => (previous?.artifact?.projectId === staleId ? null : previous));
     if (typeof window === 'undefined') return;
-    const url = new URL(location.href);
+    const url = new URL(studioHref());
     if (!isStandaloneSpaPath(url.pathname, url.search, url.hash) && !isNotFoundSpaPath(url.pathname, url.search, url.hash)) {
       return;
     }
@@ -252,7 +297,7 @@ function ProjectAuthRequiredScreen({ sessionExpired }: { sessionExpired: boolean
       void startDesktopBrowserLogin({ loginUrl });
       return;
     }
-    window.location.assign(loginUrl);
+    window.location.assign(publicUrl(loginUrl));
   };
   return (
     <>

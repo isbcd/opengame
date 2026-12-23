@@ -1243,6 +1243,7 @@
   "Building 3D scene…": "3Dシーンを構築中…",
   "Downloading 3D model…": "3Dモデルをダウンロード中…",
   "Downloading asset…": "アセットをダウンロード中…",
+  "Generated · waiting to save…": "生成完了・保存待機中…",
   "Saving asset…": "アセットを保存中…",
   "Generating 3D model…": "3Dモデルを生成中…",
   "Generating video…": "動画を生成中…",
@@ -1541,5 +1542,6 @@
   "Downloading…": "ダウンロード中…",
   "Preview kit": "キットをプレビュー",
   "Full kit · {count} items": "フルキット · {count} 件",
-  "Download ZIP": "ZIP を保存"
+  "Download ZIP": "ZIP を保存",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} をダウンロードしました（{included} 件成功、{failed} 件失敗）"
 }
