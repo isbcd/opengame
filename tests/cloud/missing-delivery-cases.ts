@@ -39,7 +39,9 @@ export async function testMissingDeliveries(t: TestContext, handle: DbHandle, au
     const app = createStudioRenderRoutes({ db, queues: service, resolveAuth: async () => ({
       ...auth, scopes: ['exports:write', 'projects:read'],
     }) } as unknown as Parameters<typeof createStudioRenderRoutes>[0]);
-    const response = await app.request('/api/projects/' + projectId + '/render', {
+    const route = app.routes.find(r => r.method === 'POST' && r.path.endsWith('/:id/render'));
+    assert.ok(route);
+    const response = await app.request(route.path.replace(':id', projectId), {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId, format: 'mov' }),
     });
     assert.equal(response.status, 200);
@@ -99,6 +101,7 @@ export async function testMissingDeliveries(t: TestContext, handle: DbHandle, au
     assert.ok(previous);
     assert.equal((await processExportRenderJob(deps, previous.data)).skipped, true);
     assert.deepEqual(await read(id), failed);
+    await previous.remove();
     const worker = new Worker(queue.name, null, { connection: { url: promotedUrl }, autorun: false });
     try {
       const token = randomUUID();
@@ -113,6 +116,39 @@ export async function testMissingDeliveries(t: TestContext, handle: DbHandle, au
     } finally {
       await worker.close();
     }
+  });
+
+  await t.test('a producer that enqueues after the deadline cannot revive a failed export', async () => {
+    const entered = Promise.withResolvers<string>();
+    const release = Promise.withResolvers<void>();
+    const delayed = Object.create(queues) as QueueService;
+    delayed.enqueueRenderExport = async (name, data, options) => {
+      assert.ok('jobId' in data && typeof data.jobId === 'string');
+      entered.resolve(data.jobId);
+      await release.promise;
+      return queues.enqueueRenderExport(name, data, options);
+    };
+    const request = randomUUID();
+    const response = post(delayed, request);
+    const id = await entered.promise;
+    try {
+      assert.equal((await sweep()).scanned, 0);
+      await pool.query("update jobs set updated_at=now()-interval '61 minutes' where id=$1", [id]);
+      assert.equal((await sweep()).failed, 1);
+    } finally {
+      release.resolve();
+    }
+    const failed = await read(id);
+    assert.equal(failed.state, 'failed');
+    assert.equal((await response).id, id);
+    const job = await queue.getJob(id);
+    assert.ok(job);
+    const before = renders;
+    assert.equal((await processExportRenderJob(deps, job.data)).skipped, true);
+    assert.equal(renders, before);
+    assert.deepEqual(await read(id), failed);
+    assert.equal((await post(queues, request)).state, 'failed');
+    await job.remove();
   });
 
   await t.test('ten concurrent scans and claims always leave exactly one winner', async () => {
@@ -188,19 +224,24 @@ export async function testMissingDeliveries(t: TestContext, handle: DbHandle, au
     }
     const before = await Promise.all(ids.map(read));
     const warnings: unknown[] = [];
-    const scan = (service = queues) => reconcileMediaQueue(db, service.mediaIngest, {
+    const now = Date.now();
+    const scan = (round: number, service = queues) => reconcileMediaQueue(db, service.mediaIngest, {
       ...logger, warn(message, fields) {
-        if (message === 'Missing ingest delivery requires review') warnings.push(fields);
+        if (message === 'Missing ingest deliveries require review') warnings.push(fields);
       },
-    });
-    const result = await scan();
+    }, undefined, now + round * 60_000);
+    const result = await scan(0);
     assert.equal(result.scanned, 4);
-    assert.equal(result.missingIngest, 4);
-    assert.equal(result.failed + result.requeued, 0);
-    assert.equal((await scan(peer)).missingIngest, 4);
+    assert.equal(result.missingIngest, 0);
+    assert.equal((await scan(0, peer)).missingIngest, 0);
+    assert.equal((await scan(2)).missingIngest, 0, 'a missed tick breaks the sequence');
+    assert.deepEqual(warnings, []);
+    assert.equal((await scan(3, peer)).missingIngest, 4);
+    assert.equal((await scan(4)).missingIngest, 4);
     assert.equal(warnings.length, 4);
-    for (const id of ids.slice(0, 4)) assert.ok(warnings.some(item =>
-      JSON.stringify(item) === JSON.stringify({ workspaceId, jobId: id })));
+    for (const type of ['url_fetch', 'upload_commit', 'freeze_frame', 'loudness_normalize']) {
+      assert.ok(warnings.some(item => JSON.stringify(item) === JSON.stringify({ type, count: 1 })));
+    }
     const retry = await queues.mediaIngest.add('url_fetch', {}, { jobId: ids[0], attempts: 3, backoff: 60_000 });
     const worker = new Worker(queues.mediaIngest.name, null, { connection: { url: promotedUrl }, autorun: false });
     try {
@@ -209,7 +250,9 @@ export async function testMissingDeliveries(t: TestContext, handle: DbHandle, au
       assert.ok(job);
       await job.moveToFailed(new Error('transient'), token, false);
       assert.equal(await retry.getState(), 'delayed');
-      assert.equal((await scan()).present, 1);
+      const delayed = await scan(5);
+      assert.equal(delayed.present, 1);
+      assert.equal(delayed.missingIngest, 3);
       assert.deepEqual(await Promise.all(ids.map(read)), before);
     } finally { await worker.close(); }
   });
@@ -232,14 +275,43 @@ export async function testMissingDeliveries(t: TestContext, handle: DbHandle, au
     await redis.call('CLIENT', 'PAUSE', '2300', 'ALL');
     assert.equal((await sweep()).errors, 1);
     assert.deepEqual(await read(bad), before);
+    assert.equal((await sweep()).failed, 1);
+  });
+
+  await t.test('three active deliveries held across demotion cannot overwrite a failed export', async () => {
     const former = old.renderExport.opts.connection;
     assert.ok(former instanceof Redis);
-    await former.replicaof('replica', 6379);
-    assert.equal((await former.role())[0], 'slave');
-    const onReplica = await reconcileMediaQueue(db, old.renderExport, logger);
-    assert.equal(onReplica.failed, 0);
-    assert.equal(onReplica.errors, 1);
-    assert.deepEqual(await read(bad), before);
-    assert.equal((await sweep()).failed, 1);
+    const worker = new Worker(queue.name, null, { connection: former, autorun: false });
+    const held = [];
+    try {
+      for (let i = 0; i < 3; i++) {
+        const { id } = await post(old, randomUUID());
+        const job = await worker.getNextJob(randomUUID(), { block: false });
+        assert.ok(job);
+        assert.equal(job.id, id);
+        assert.equal(await job.getState(), 'active');
+        held.push({ id, data: job.data });
+        await pool.query("update jobs set updated_at=now()-interval '61 minutes' where id=$1", [id]);
+      }
+      await former.replicaof('replica', 6379);
+      await redis.set('demotion-barrier', '1');
+      assert.equal(await redis.wait(1, 15_000), 1);
+      assert.equal(await former.get('demotion-barrier'), '1');
+      assert.equal((await former.role())[0], 'slave');
+      const onReplica = await reconcileMediaQueue(db, old.renderExport, logger);
+      assert.equal(onReplica.failed, 0);
+      assert.equal(onReplica.errors, 1);
+      const before = renders;
+      assert.equal((await sweep()).failed, 3);
+      for (const { id, data } of held) {
+        assert.equal(await old.renderExport.getJob(id), undefined);
+        assert.equal(await queue.getJob(id), undefined);
+        const failed = await read(id);
+        assert.equal(failed.state, 'failed');
+        assert.equal((await processExportRenderJob(deps, data)).skipped, true);
+        assert.deepEqual(await read(id), failed);
+      }
+      assert.equal(renders, before);
+    } finally { await worker.close(); }
   });
 }
