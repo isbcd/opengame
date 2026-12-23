@@ -372,10 +372,10 @@ function viewerChoiceKey(owner: string, chatId: string) {
   return `motion.super-agent.viewer-choice.${owner}.${chatId}`;
 }
 
-const ArtifactBrowserPane = preloadableLazyWithChunkReload(mode =>
+const ArtifactBrowserPane = preloadableLazyWithChunkReload(() =>
   Promise.all([
     import('./ArtifactBrowserPane'),
-    ensureActiveLocaleNamespaces(['design', 'editor'], mode).catch(() => {}),
+    ensureActiveLocaleNamespaces(['design', 'editor']).catch(() => {}),
   ]).then(([m]) => ({ default: m.ArtifactBrowserPane })),
 );
 

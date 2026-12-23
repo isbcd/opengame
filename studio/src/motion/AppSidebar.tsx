@@ -1,4 +1,3 @@
-import { warmModule } from '../utils/chunkLoadRecovery';
 import { workspaceSearchTargets } from './workspaceSearchTargets';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
@@ -98,7 +97,10 @@ const LazyImageMegaMenu = lazyWithChunkReload(loadImageMegaMenu);
 const LazyVideoMegaMenu = lazyWithChunkReload(loadVideoMegaMenu);
 const LazyAudioNavMenu = lazyWithChunkReload(loadAudioNavMenu);
 
-class FlyoutErrorBoundary extends Component<{ children: ReactNode }, { hasError: boolean }> {
+class FlyoutErrorBoundary extends Component<
+  { children: ReactNode },
+  { hasError: boolean }
+> {
   state = { hasError: false };
   static getDerivedStateFromError() {
     return { hasError: true };
@@ -108,7 +110,10 @@ class FlyoutErrorBoundary extends Component<{ children: ReactNode }, { hasError:
   }
 }
 
-function FlyoutReadyFocus({ hostRef, keyboardRef }: {
+function FlyoutReadyFocus({
+  hostRef,
+  keyboardRef,
+}: {
   hostRef: RefObject<HTMLDivElement | null>;
   keyboardRef: RefObject<boolean>;
 }) {
@@ -129,12 +134,9 @@ function FlyoutReadyFocus({ hostRef, keyboardRef }: {
 }
 
 function preloadSidebarFlyoutMenu(id: SidebarFlyoutId): void {
-  if (id === 'image') void warmModule(loadImageMegaMenu);
-  else if (id === 'video') void warmModule(loadVideoMegaMenu);
-  else if (id === 'audio') void warmModule(() => {
-    void ensureActiveLocaleNamespaces(['assets'], 'warm');
-    return loadAudioNavMenuModule();
-  });
+  if (id === 'image') void loadImageMegaMenu().catch(() => {});
+  else if (id === 'video') void loadVideoMegaMenu().catch(() => {});
+  else if (id === 'audio') void loadAudioNavMenu().catch(() => {});
 }
 
 /** Preload lazy sidebar flyout menus (used by tests alongside `preloadAllWorkspaceSurfaces`). */

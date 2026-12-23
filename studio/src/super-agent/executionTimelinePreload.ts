@@ -13,17 +13,17 @@ function importExecutionTimelineChunk(): Promise<typeof import('./ExecutionTimel
   return pendingTimelineModule;
 }
 
-function loadExecutionTimelineModule(mode?: 'warm'): Promise<typeof import('./ExecutionTimeline')> {
+function loadExecutionTimelineModule(): Promise<typeof import('./ExecutionTimeline')> {
   return Promise.all([
     importExecutionTimelineChunk(),
-    (mode ? ensureActiveLocaleNamespaces(['assets'], mode) : ensureActiveLocaleNamespaces(['assets'])).catch(() => {
+    ensureActiveLocaleNamespaces(['assets']).catch(() => {
       // fail-open: fall back to bundled English strings if the optional locale chunk fails to load.
     }),
   ]).then(([module]) => module);
 }
 
-export function loadExecutionTimelineComponent(mode?: 'warm') {
-  return loadExecutionTimelineModule(mode).then(module => ({ default: module.ExecutionTimeline }));
+export function loadExecutionTimelineComponent() {
+  return loadExecutionTimelineModule().then(module => ({ default: module.ExecutionTimeline }));
 }
 
 export function loadApprovalCardComponent() {
@@ -32,5 +32,5 @@ export function loadApprovalCardComponent() {
 
 export function preloadExecutionTimeline(): void {
   void warmModule(importExecutionTimelineChunk);
-  void warmModule(() => ensureActiveLocaleNamespaces(['assets'], 'warm'));
+  void warmModule(() => ensureActiveLocaleNamespaces(['assets']));
 }

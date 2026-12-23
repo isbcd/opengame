@@ -1,4 +1,3 @@
-import { warmModule } from '../utils/chunkLoadRecovery';
 import { readWorkspacePage } from './workspacePageRouting';
 import { resolveNavTrackingPage, resolveV2PageArrival } from '../router/routeRegistry';
 import { useEffect, useRef, useState } from 'react';
@@ -40,7 +39,9 @@ function loadEntitlementPromoModal(): Promise<EntitlementPromoModalComponent> {
 /** Warms the lazy entitlement modal chunk & stylesheet off the critical path so the first click opens immediately. */
 export function preloadEntitlementPromoModal(): Promise<void> {
   if (typeof window === 'undefined') return Promise.resolve();
-  return warmModule(loadEntitlementPromoModal);
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  if (connection?.saveData) return Promise.resolve();
+  return loadEntitlementPromoModal().then(() => undefined, () => undefined);
 }
 
 /**

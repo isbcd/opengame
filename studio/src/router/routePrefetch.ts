@@ -1,4 +1,3 @@
-import { warmModule } from '../utils/chunkLoadRecovery';
 import { prefetchDesignScene } from '../design/designClient';
 import { prefetchAssetHistory, prefetchAssetList } from '../motion/assetClient';
 import { prefetchGateway } from '../motion/gatewayClient';
@@ -45,7 +44,7 @@ export function prefetchStudioTarget(target: string): void {
   }
   if (target === 'workflows') {
     if (!isKnownCloudGuest()) {
-      void warmModule(() => import('../scenario/scenarioClient').then(mod => mod.prefetchScenarioHub()));
+      void import('../scenario/scenarioClient').then(mod => mod.prefetchScenarioHub()).catch(() => {});
     }
     return;
   }

@@ -23,18 +23,10 @@ async function integrationChunk() {
 }
 const guide = await integrationChunk();
 
-// Each number is the count of failed responses for [shared grid, page].
-const styles = {
-  healthy: [0, 0], recover: [0, 1], grid: [1, 0], both: [1, 1],
-  persistent: [0, 2], gridPersistent: [2, 0], partial: [1, 2], reverse: [2, 1], unavailable: [2, 2],
-  shared: [1, 1], pending: [1, 1],
-};
-for (const scenario of ['motion', 'templates', 'game', ...Object.keys(styles)]) {
+for (const scenario of ['motion', 'templates', 'game']) {
   const motion = scenario === 'motion';
   const cloud = scenario !== 'game';
-  const stylesheet = styles[scenario];
-  const attempts = [0, 0];
-  test(stylesheet ? `MCP stylesheet failure on hover: ${scenario}` : cloud ? `${scenario} does not fetch the full integration guide over an active draft` : 'Game retries the offline catalog without losing the Agent draft', async () => {
+  test(cloud ? `${scenario} does not fetch the full integration guide over an active draft` : 'Game retries the offline catalog without losing the Agent draft', async () => {
     const browser = await chromium.launch({ headless: true });
     const gate = Promise.withResolvers();
     try {
@@ -54,13 +46,7 @@ for (const scenario of ['motion', 'templates', 'game', ...Object.keys(styles)]) 
           documents++;
           return route.fulfill({ contentType: 'text/html', body: html });
         }
-        const style = url.pathname.match(/\/Mcp(ClientGrid|ConnectionPage)-.*\.css$/);
-        if (stylesheet && style) {
-          const index = Number(style[1] === 'ConnectionPage');
-          const count = ++attempts[index];
-          if (scenario === 'pending' && index === 1 && count === 1) await gate.promise;
-          if (count <= stylesheet[index]) return route.fulfill({ status: 503, body: 'Unavailable' });
-        } else if (!stylesheet && (armed || cloud) && blocked(url.pathname)) {
+        if ((armed || cloud) && blocked(url.pathname)) {
           requests.push(url.href);
           if (!cloud && requests.length === 1) {
             await gate.promise;
@@ -84,43 +70,6 @@ for (const scenario of ['motion', 'templates', 'game', ...Object.keys(styles)]) 
       const draft = motion ? 'new-motion-draft' : 'draft-game';
       if (!motion) await editor.fill(draft);
       armed = true;
-      if (stylesheet) {
-        const mcp = page.getByText('MCP', { exact: true }).first();
-        const grid = page.waitForResponse(response => /McpClientGrid-.*\.css$/.test(response.url()));
-        const privateRequest = page.waitForRequest(request => /McpConnectionPage-.*\.css$/.test(request.url()));
-        await mcp.hover();
-        await Promise.all([grid, privateRequest]);
-        if (scenario !== 'pending') await page.waitForLoadState('networkidle');
-        assert.deepEqual(attempts, [1, 1]);
-        assert.equal(documents, 1);
-        assert.equal(await editor.innerText(), draft);
-        if (scenario === 'shared') {
-          // Plugins consumes the grid, but must not retry MCP's private stylesheet.
-          await page.evaluate(() => {
-            history.pushState(null, '', '/plugins');
-            history.pushState(null, '', '/agent');
-            history.back();
-          });
-          await page.locator('.om-plugins-page').waitFor();
-          assert.deepEqual(attempts, [2, 1]);
-          await page.goBack();
-          await editor.waitFor();
-        }
-        await mcp.click();
-        gate.resolve();
-        await page.locator('.om-mcp-page, .om-empty[role=alert]').first().waitFor();
-        await page.waitForLoadState('networkidle');
-        assert.deepEqual(attempts, stylesheet.map(count => count ? 2 : 1));
-        assert.equal(documents, 1);
-        if (stylesheet.includes(2)) {
-          assert.equal(await page.getByRole('button', { name: 'Retry', exact: true }).count(), 1);
-          assert.equal(await page.locator('.om-mcp-page').count(), 0);
-        } else {
-          assert.equal(await page.locator('.om-mcp-page').evaluate(node => getComputedStyle(node).overflowY), 'auto');
-          assert.equal(await page.locator('.om-mcp-content').first().evaluate(node => getComputedStyle(node).paddingLeft), '36px');
-        }
-        return;
-      }
       if (motion) {
         await page.getByText('Motion Studio', { exact: true }).first().click();
         await page.getByText('Direct an editable Motion film', { exact: true }).first().waitFor();

@@ -1,4 +1,3 @@
-import { warmModule } from '../utils/chunkLoadRecovery';
 import { knownMessageDeltas, legacyZhReverse } from 'virtual:openmotion-i18n/meta';
 import {
   I18N_NAMESPACES,
@@ -239,7 +238,6 @@ function loadSingleNamespace(locale: NonEnglishLocale, namespace: I18nNamespace)
 export function ensureLocaleNamespaces(
   locale: Locale,
   namespaces: readonly I18nNamespace[] = ['core'],
-  mode?: 'warm',
 ): Promise<void> {
   const unique = new Set<I18nNamespace>(['core']);
   for (const ns of namespaces) {
@@ -254,15 +252,15 @@ export function ensureLocaleNamespaces(
   const tasks: Promise<void>[] = [];
   for (const ns of unique) {
     if (!loadedNamespaces[locale]?.has(ns)) {
-      tasks.push(mode === 'warm' ? warmModule(() => loadSingleNamespace(locale, ns)) : loadSingleNamespace(locale, ns));
+      tasks.push(loadSingleNamespace(locale, ns));
     }
   }
   return tasks.length ? Promise.all(tasks).then(() => undefined) : Promise.resolve();
 }
 
 /** Warm route-scoped namespaces for the currently active UI locale. */
-export function ensureActiveLocaleNamespaces(namespaces: readonly I18nNamespace[], mode?: 'warm'): Promise<void> {
-  return ensureLocaleNamespaces(activeLocale, namespaces, mode);
+export function ensureActiveLocaleNamespaces(namespaces: readonly I18nNamespace[]): Promise<void> {
+  return ensureLocaleNamespaces(activeLocale, namespaces);
 }
 
 /** Load every namespace for `locale` (full dictionary; preserves legacy callers and tests). */

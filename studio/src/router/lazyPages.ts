@@ -1,4 +1,3 @@
-import { warmModule } from '../utils/chunkLoadRecovery';
 import type { ComponentType } from 'react';
 import { ensureActiveLocaleNamespaces, type I18nNamespace } from '../i18n/messages';
 import { readWorkspacePage } from '../motion/workspacePageRouting';
@@ -36,55 +35,29 @@ export const LAZY_PAGE_MODULE_PATHS = [
   'motion/MobileEditorDesktopGuide.tsx',
 ] as const;
 
-const pageNamespaces: Record<LazyPageKey, readonly I18nNamespace[]> = {
-  explore: ['skills', 'design'],
-  agent: ['super-agent', 'game', 'settings'],
-  motion: ['assets', 'skills'],
-  cinema: ['assets', 'skills'],
-  creative: ['assets', 'game', 'super-agent'],
-  design: ['design'],
-  designEditor: ['design', 'super-agent'],
-  scenarioHub: ['scenario'],
-  scenario: ['scenario', 'assets'],
-  game: ['game', 'super-agent'],
-  assets: ['assets', 'game', 'super-agent'],
-  skills: ['skills', 'assets'],
-  plugins: ['mcp', 'skills', 'settings', 'assets'],
-  modelOverview: ['model-hub'],
-  modelHub: ['model-hub', 'game'],
-  settings: ['settings', 'super-agent'],
-  mcp: ['mcp', 'settings'],
-  brandKit: ['settings'],
-  notFound: [],
-  desktopUpdate: ['settings'],
-  mobileEditorGuide: ['editor'],
-  connectionDialog: ['mcp', 'settings'],
-};
-
-// Source-path index for the locale audit. The browser needs only the route keys.
 export const LAZY_PAGE_I18N_MANIFEST: Record<typeof LAZY_PAGE_MODULE_PATHS[number], readonly I18nNamespace[]> = {
-  'motion/ExploreStudios.tsx': pageNamespaces.explore,
-  'super-agent/SuperAgentWorkspace.tsx': pageNamespaces.agent,
-  'motion/MotionStudioPage.tsx': pageNamespaces.motion,
-  'motion/CinemaStudioPage.tsx': pageNamespaces.cinema,
-  'motion/CreativeWorkspace.tsx': pageNamespaces.creative,
-  'design/scenes/DesignScenePage.tsx': pageNamespaces.design,
-  'design/DesignProjectEditor.tsx': pageNamespaces.designEditor,
-  'scenario/ScenarioHub.tsx': pageNamespaces.scenarioHub,
-  'scenario/ScenarioWorkspace.tsx': pageNamespaces.scenario,
-  'motion/game/GameStudio.tsx': pageNamespaces.game,
-  'motion/AssetsPage.tsx': pageNamespaces.assets,
-  'motion/SkillsPage.tsx': pageNamespaces.skills,
-  'motion/PluginsPage.tsx': pageNamespaces.plugins,
-  'motion/ModelOverview.tsx': pageNamespaces.modelOverview,
-  'motion/ModelHub.tsx': pageNamespaces.modelHub,
-  'motion/SettingsCenter.tsx': pageNamespaces.settings,
-  'motion/McpConnectionPage.tsx': pageNamespaces.mcp,
-  'motion/BrandKitPage.tsx': pageNamespaces.brandKit,
-  'motion/NotFoundPage.tsx': pageNamespaces.notFound,
-  'motion/DesktopUpdatePrompt.tsx': pageNamespaces.desktopUpdate,
-  'motion/MobileEditorDesktopGuide.tsx': pageNamespaces.mobileEditorGuide,
-  'motion/TemplateLibraryOverlay.tsx': pageNamespaces.connectionDialog,
+  'motion/ExploreStudios.tsx': ['skills', 'design'],
+  'super-agent/SuperAgentWorkspace.tsx': ['super-agent', 'game', 'settings'],
+  'motion/MotionStudioPage.tsx': ['assets', 'skills'],
+  'motion/CinemaStudioPage.tsx': ['assets', 'skills'],
+  'motion/CreativeWorkspace.tsx': ['assets', 'game', 'super-agent'],
+  'design/scenes/DesignScenePage.tsx': ['design'],
+  'design/DesignProjectEditor.tsx': ['design', 'super-agent'],
+  'scenario/ScenarioHub.tsx': ['scenario'],
+  'scenario/ScenarioWorkspace.tsx': ['scenario', 'assets'],
+  'motion/game/GameStudio.tsx': ['game', 'super-agent'],
+  'motion/AssetsPage.tsx': ['assets', 'game', 'super-agent'],
+  'motion/SkillsPage.tsx': ['skills', 'assets'],
+  'motion/PluginsPage.tsx': ['mcp', 'skills', 'settings', 'assets'],
+  'motion/ModelOverview.tsx': ['model-hub'],
+  'motion/ModelHub.tsx': ['model-hub', 'game'],
+  'motion/SettingsCenter.tsx': ['settings', 'super-agent'],
+  'motion/McpConnectionPage.tsx': ['mcp', 'settings'],
+  'motion/BrandKitPage.tsx': ['settings'],
+  'motion/NotFoundPage.tsx': [],
+  'motion/DesktopUpdatePrompt.tsx': ['settings'],
+  'motion/MobileEditorDesktopGuide.tsx': ['editor'],
+  'motion/TemplateLibraryOverlay.tsx': ['mcp', 'settings'],
 };
 
 export type LazyPageKey =
@@ -112,31 +85,44 @@ export type LazyPageKey =
   | 'notFound';
 
 const preloaders = new Map<LazyPageKey, () => Promise<unknown>>();
+const pageI18nNamespaces = new Map<LazyPageKey, readonly I18nNamespace[]>();
+
+function shouldSkipPrefetch(): boolean {
+  const connection = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection;
+  return Boolean(connection?.saveData);
+}
 
 function lazyPage<T extends ComponentType<any>>(
   key: LazyPageKey,
-  importer: (() => Promise<{ default: T }>) | ReturnType<typeof cachedPageImport<{ default: T }>>,
+  importer: () => Promise<{ default: T }>,
+  namespaces: readonly I18nNamespace[] = [],
 ) {
-  const loadModule = 'open' in importer ? importer : cachedPageImport(importer);
-  const namespaces = pageNamespaces[key];
-  // Guard independent imports separately. A Promise.all rejection only identifies
-  // the first failed download, and locale failures are optional on render.
-  preloaders.set(key, () => warmModule(() => Promise.all([
-    loadModule(),
-    namespaces.length && ensureActiveLocaleNamespaces(namespaces, 'warm'),
-  ])));
-  return lazyWithChunkReload(async () => {
-    const [page] = await Promise.all([
-      loadModule.open(),
-      namespaces.length && ensureActiveLocaleNamespaces(namespaces).catch(() => {}),
-    ]);
-    return page;
-  });
+  let pending: Promise<{ default: T }> | null = null;
+  if (namespaces.length) pageI18nNamespaces.set(key, namespaces);
+  const load = () => {
+    // Load the active locale's route namespace in parallel with the route JS chunk
+    // so first paint of every lazy route is localized without waiting for an extra RTT.
+    const localePromise = namespaces.length
+      ? ensureActiveLocaleNamespaces(namespaces).catch(() => {})
+      : Promise.resolve();
+    if (!pending) {
+      pending = importer().catch(error => {
+        pending = null;
+        throw error;
+      });
+    }
+    return Promise.all([pending, localePromise]).then(([module]) => module);
+  };
+  preloaders.set(key, load);
+  return lazyWithChunkReload(load);
 }
 
 /** Warm a single lazy page chunk on user navigation intent (hover / focus). */
 export function preloadWorkspacePage(key: LazyPageKey): void {
-  void preloaders.get(key)?.();
+  if (shouldSkipPrefetch()) return;
+  const load = preloaders.get(key);
+  if (!load) return;
+  void load().catch(() => {});
 }
 
 /**
@@ -154,27 +140,26 @@ export function resolveInitialRoutePreloadKey(pathname: string, search: string, 
   });
   switch (route.id) {
     case 'not-found': return 'notFound';
-    case 'explore':
-    case 'assets':
-    case 'plugins':
-    case 'settings':
-    case 'mcp':
-    case 'motion':
-    case 'cinema':
-    case 'scenario':
+    case 'explore': return 'explore';
     case 'agent':
-      return route.id;
     case 'game':
       // RouteViewport mounts LazySuperAgentWorkspace for both agent and game routes.
       return 'agent';
+    case 'assets': return 'assets';
     case 'skills':
       // RouteViewport renders LazyScenarioHub for the ads specialty and LazySkillsPage otherwise.
       return page.specialty?.id === 'ads' && !page.skills ? 'scenarioHub' : 'skills';
+    case 'plugins': return 'plugins';
     case 'design': return page.designProject ? 'designEditor' : 'design';
     case 'brand-kit': return 'brandKit';
+    case 'settings': return 'settings';
+    case 'mcp': return 'mcp';
+    case 'motion': return 'motion';
+    case 'cinema': return 'cinema';
     case 'model-hub': return 'modelHub';
     case 'model-overview': return 'modelOverview';
     case 'scenarios': return 'scenarioHub';
+    case 'scenario': return 'scenario';
     case 'studio': return 'creative';
     case 'short-drama':
     case 'templates':
@@ -192,7 +177,7 @@ export const EDITOR_I18N_NAMESPACES: readonly I18nNamespace[] = ['editor', 'sett
  */
 export function resolveInitialI18nNamespaces(pathname: string, search: string, hash = ''): readonly I18nNamespace[] {
   const key = resolveInitialRoutePreloadKey(pathname, search, hash);
-  if (key) return pageNamespaces[key];
+  if (key) return pageI18nNamespaces.get(key) ?? [];
   const page = readWorkspacePage(search, hash, pathname);
   const route = resolveActiveWorkspaceRoute(page, {
     templatesPage: page.templates,
@@ -209,23 +194,25 @@ export function resolveInitialI18nNamespaces(pathname: string, search: string, h
 export function preloadInitialRouteForLocation(pathname: string, search: string, hash = ''): void {
   const key = resolveInitialRoutePreloadKey(pathname, search, hash);
   if (!key) return;
-  preloadWorkspacePage(key);
+  const load = preloaders.get(key);
+  if (load) void load().catch(() => {});
 }
-
-export const directPreloadTargets = [
-  'explore', 'design', 'motion', 'cinema', 'agent', 'mcp', 'assets', 'settings', 'skills', 'plugins',
-] as const satisfies readonly LazyPageKey[];
 
 /** Map a top-bar studio or navigation id to its lazy chunk(s) and warm them. */
 export function preloadStudioRoute(target: string): void {
-  if (target === 'workflows') {
-    preloadWorkspacePage('scenarioHub');
-    preloadWorkspacePage('scenario');
-    return;
-  }
-  if (target === 'game') return preloadWorkspacePage('agent');
-  if (target === 'brand-kit') return preloadWorkspacePage('brandKit');
-  preloadWorkspacePage(directPreloadTargets.find(key => key === target) ?? 'creative');
+  if (target === 'explore') { preloadWorkspacePage('explore'); return; }
+  if (target === 'design') { preloadWorkspacePage('design'); return; }
+  if (target === 'motion') { preloadWorkspacePage('motion'); return; }
+  if (target === 'cinema') { preloadWorkspacePage('cinema'); return; }
+  if (target === 'agent' || target === 'game') { preloadWorkspacePage('agent'); return; }
+  if (target === 'workflows') { preloadWorkspacePage('scenarioHub'); preloadWorkspacePage('scenario'); return; }
+  if (target === 'mcp') { preloadWorkspacePage('mcp'); return; }
+  if (target === 'assets') { preloadWorkspacePage('assets'); return; }
+  if (target === 'brand-kit') { preloadWorkspacePage('brandKit'); return; }
+  if (target === 'settings') { preloadWorkspacePage('settings'); return; }
+  if (target === 'skills') { preloadWorkspacePage('skills'); return; }
+  if (target === 'plugins') { preloadWorkspacePage('plugins'); return; }
+  preloadWorkspacePage('creative');
 }
 
 /** Preload all lazy workspace page chunks (used by tests to avoid transform-time suspense races). */
@@ -233,67 +220,86 @@ export function preloadAllWorkspacePages(): Promise<unknown[]> {
   return Promise.all(Array.from(preloaders.values(), load => load()));
 }
 
-export const LazyExploreStudios = lazyPage('explore', loadExplorePage);
+export const LazyExploreStudios = lazyPage('explore', loadExplorePage, LAZY_PAGE_I18N_MANIFEST['motion/ExploreStudios.tsx']);
 
-export const LazySuperAgentWorkspace = lazyPage('agent', loadSuperAgentPage);
+export const LazySuperAgentWorkspace = lazyPage('agent', loadSuperAgentPage, LAZY_PAGE_I18N_MANIFEST['super-agent/SuperAgentWorkspace.tsx']);
 
 export const LazyMotionStudioPage = lazyPage('motion', () =>
-  import('../motion/MotionStudioPage').then(module => ({ default: module.MotionStudioPage })));
+  import('../motion/MotionStudioPage').then(module => ({ default: module.MotionStudioPage })),
+LAZY_PAGE_I18N_MANIFEST['motion/MotionStudioPage.tsx']);
 
 export const LazyCinemaStudioPage = lazyPage('cinema', () =>
-  import('../motion/CinemaStudioPage').then(module => ({ default: module.CinemaStudioPage })));
+  import('../motion/CinemaStudioPage').then(module => ({ default: module.CinemaStudioPage })),
+LAZY_PAGE_I18N_MANIFEST['motion/CinemaStudioPage.tsx']);
 
 export const LazyCreativeWorkspace = lazyPage('creative', () =>
-  import('../motion/CreativeWorkspace').then(module => ({ default: module.CreativeWorkspace })));
+  import('../motion/CreativeWorkspace').then(module => ({ default: module.CreativeWorkspace })),
+LAZY_PAGE_I18N_MANIFEST['motion/CreativeWorkspace.tsx']);
 
 export const LazyDesignScenePage = lazyPage('design', () =>
-  import('../design/scenes/DesignScenePage').then(module => ({ default: module.DesignScenePage })));
+  import('../design/scenes/DesignScenePage').then(module => ({ default: module.DesignScenePage })),
+LAZY_PAGE_I18N_MANIFEST['design/scenes/DesignScenePage.tsx']);
 
 export const LazyDesignProjectEditor = lazyPage('designEditor', () =>
-  import('../design/DesignProjectEditor').then(module => ({ default: module.DesignProjectEditor })));
+  import('../design/DesignProjectEditor').then(module => ({ default: module.DesignProjectEditor })),
+LAZY_PAGE_I18N_MANIFEST['design/DesignProjectEditor.tsx']);
 
 export const LazyScenarioHub = lazyPage('scenarioHub', () =>
-  import('../scenario/ScenarioHub').then(module => ({ default: module.ScenarioHub })));
+  import('../scenario/ScenarioHub').then(module => ({ default: module.ScenarioHub })),
+LAZY_PAGE_I18N_MANIFEST['scenario/ScenarioHub.tsx']);
 
 export const LazyScenarioWorkspace = lazyPage('scenario', () =>
-  import('../scenario/ScenarioWorkspace').then(module => ({ default: module.ScenarioWorkspace })));
+  import('../scenario/ScenarioWorkspace').then(module => ({ default: module.ScenarioWorkspace })),
+LAZY_PAGE_I18N_MANIFEST['scenario/ScenarioWorkspace.tsx']);
 
 export const LazyGameStudio = lazyPage('game', () =>
-  import('../motion/game/GameStudio').then(module => ({ default: module.GameStudio })));
+  import('../motion/game/GameStudio').then(module => ({ default: module.GameStudio })),
+LAZY_PAGE_I18N_MANIFEST['motion/game/GameStudio.tsx']);
 
 export const LazyAssetsPage = lazyPage('assets', () =>
-  import('../motion/AssetsPage').then(module => ({ default: module.AssetsPage })));
+  import('../motion/AssetsPage').then(module => ({ default: module.AssetsPage })),
+LAZY_PAGE_I18N_MANIFEST['motion/AssetsPage.tsx']);
 
 export const LazySkillsPage = lazyPage('skills', () =>
-  import('../motion/SkillsPage').then(module => ({ default: module.SkillsPage })));
+  import('../motion/SkillsPage').then(module => ({ default: module.SkillsPage })),
+LAZY_PAGE_I18N_MANIFEST['motion/SkillsPage.tsx']);
 
 export const LazyPluginsPage = lazyPage('plugins', () =>
-  import('../motion/PluginsPage').then(module => ({ default: module.PluginsPage })));
+  import('../motion/PluginsPage').then(module => ({ default: module.PluginsPage })),
+LAZY_PAGE_I18N_MANIFEST['motion/PluginsPage.tsx']);
 
 export const LazyModelOverview = lazyPage('modelOverview', () =>
-  import('../motion/ModelOverview').then(module => ({ default: module.ModelOverview })));
+  import('../motion/ModelOverview').then(module => ({ default: module.ModelOverview })),
+LAZY_PAGE_I18N_MANIFEST['motion/ModelOverview.tsx']);
 
 export const LazyModelHub = lazyPage('modelHub', () =>
-  import('../motion/ModelHub').then(module => ({ default: module.ModelHub })));
+  import('../motion/ModelHub').then(module => ({ default: module.ModelHub })),
+LAZY_PAGE_I18N_MANIFEST['motion/ModelHub.tsx']);
 
 export const LazySettingsCenter = lazyPage('settings', () =>
-  import('../motion/SettingsCenter').then(module => ({ default: module.SettingsCenter })));
+  import('../motion/SettingsCenter').then(module => ({ default: module.SettingsCenter })),
+LAZY_PAGE_I18N_MANIFEST['motion/SettingsCenter.tsx']);
 
 export const LazyMcpConnectionPage = lazyPage('mcp', () =>
-  import('../motion/McpConnectionPage').then(module => ({ default: module.McpConnectionPage })));
+  import('../motion/McpConnectionPage').then(module => ({ default: module.McpConnectionPage })),
+LAZY_PAGE_I18N_MANIFEST['motion/McpConnectionPage.tsx']);
 
 export const LazyBrandKitPage = lazyPage('brandKit', () =>
-  import('../motion/BrandKitPage').then(module => ({ default: module.BrandKitPage })));
+  import('../motion/BrandKitPage').then(module => ({ default: module.BrandKitPage })),
+LAZY_PAGE_I18N_MANIFEST['motion/BrandKitPage.tsx']);
 
 export const LazyTemplateLibraryDialog = lazyPage('connectionDialog', () =>
-  import('../motion/TemplateLibraryOverlay').then(module => ({ default: module.TemplateLibraryDialog })));
+  import('../motion/TemplateLibraryOverlay').then(module => ({ default: module.TemplateLibraryDialog })),
+LAZY_PAGE_I18N_MANIFEST['motion/TemplateLibraryOverlay.tsx']);
 
 export const LazyNotFoundPage = lazyPage('notFound', () =>
   import('../motion/NotFoundPage').then(module => ({ default: module.NotFoundPage })),
 );
 
 export const LazyDesktopUpdatePrompt = lazyPage('desktopUpdate', () =>
-  import('../motion/DesktopUpdatePrompt').then(module => ({ default: module.DesktopUpdatePrompt })));
+  import('../motion/DesktopUpdatePrompt').then(module => ({ default: module.DesktopUpdatePrompt })),
+LAZY_PAGE_I18N_MANIFEST['motion/DesktopUpdatePrompt.tsx']);
 
 export const LazyMobileEditorDesktopGuide = lazyPage('mobileEditorGuide', () =>
-  import('../motion/MobileEditorDesktopGuide').then(module => ({ default: module.MobileEditorDesktopGuide })));
+  import('../motion/MobileEditorDesktopGuide').then(module => ({ default: module.MobileEditorDesktopGuide })),
+LAZY_PAGE_I18N_MANIFEST['motion/MobileEditorDesktopGuide.tsx']);

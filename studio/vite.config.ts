@@ -315,28 +315,6 @@ export default defineConfig({
   root: local('./'),
   experimental: { renderBuiltUrl: renderStudioBuiltUrl },
   plugins: [{
-    // Vite 6 marks CSS as seen before load and throws only the first rejection.
-    // Keep the actual promises across imports and give each importer its own
-    // settled batch. Fail the build if the pinned helper changes shape.
-    name: 'studio-stylesheet-recovery',
-    apply: 'build',
-    enforce: 'pre',
-    transform(source, id) {
-      if (id !== '\0vite/preload-helper.js') return;
-      const changes = [
-        ['if (dep in seen) return;', 'if (dep in seen) return seen[dep];'],
-        ['return new Promise(', 'return seen[dep] = new Promise('],
-        ['promise = allSettled2(', 'promise = Promise.allSettled('],
-        ['handlePreloadError(item.reason);',
-          'handlePreloadError(Object.assign(new Error(item.reason.message), { styleBatch: [res, seen] }));'],
-      ] as const;
-      for (const [before, after] of changes) {
-        if (source.split(before).length !== 2) this.error('Unexpected Vite preload helper: ' + before);
-        source = source.replace(before, after);
-      }
-      return { code: source, map: null };
-    },
-  }, {
     // A native import lets this optional catalog fail without Vite's page recovery.
     // Emit the compiled module URL, not the raw TypeScript asset returned by ?url.
     name: 'bundled-game-catalog-url',

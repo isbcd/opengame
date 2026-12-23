@@ -10,6 +10,6 @@ export function initialLandingPage({ pathname, search, hash }: Pick<Location, 'p
   }
   if (query.has('page')) return null;
   if (/^\/explore(?:\/[\w-]+)?\/?$/.test(pathname)) return 'explore';
-  if (/^\/agent(?:\/[^/]+)?\/?$/.test(pathname) || /^(?:\/studios)?\/game\/?$/.test(pathname)) return 'agent';
+  if (/^\/agent(?:\/[^/]+)?\/?$/.test(pathname) || /^\/studios\/game\/?$/.test(pathname)) return 'agent';
   return null;
 }

@@ -1,4 +1,3 @@
-import { cachedImport } from "./cachedImport";
 import { createElement, useState, type ComponentProps, type ComponentType } from "react";
 import { lazyWithChunkReload } from "./chunkReload";
 
@@ -6,11 +5,11 @@ import { lazyWithChunkReload } from "./chunkReload";
  * finished. Render the ready view synchronously, or use normal Suspense + recovery. */
 export function preloadableComponent<T extends ComponentType<any>>(importer: () => Promise<{ default: T }>) {
   let ready: T | undefined;
-  const load = cachedImport(() => importer().then(module => {
+  const load = () => importer().then(module => {
     ready = module.default;
     return module;
-  }));
-  const Lazy = lazyWithChunkReload(load.open);
+  });
+  const Lazy = lazyWithChunkReload(load);
   function Component(props: ComponentProps<T>) {
     // Keep the same component type for the lifetime of an open panel.
     const [View] = useState(() => ready ?? Lazy);
