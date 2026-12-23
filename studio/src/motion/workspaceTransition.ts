@@ -1,26 +1,18 @@
-// The cookie is shared. A tab waiting for its turn in Web Locks must stop
-// mutations as soon as the first tab starts changing the session.
+// Each document keeps the generation it started with. A suspended tab must
+// reject writes even before its queued storage event runs.
 export const WORKSPACE_TRANSITION = 'om:workspace-transition';
-let uncertain = false;
-const listeners = new Set<() => void>();
-
-export function subscribeWorkspaceTransition(listener: () => void) {
-  listeners.add(listener);
-  return () => { listeners.delete(listener); };
-}
-
-export function workspaceUncertain() {
-  return uncertain;
-}
-
-export function markWorkspaceUncertain(value: boolean) {
-  if (value === uncertain) return;
-  uncertain = value;
-  for (const listener of listeners) listener();
-}
-
-export function currentWorkspaceTransition() {
+function generation() {
   try { return localStorage.getItem(WORKSPACE_TRANSITION); } catch { return null; }
+}
+const initial = generation();
+let blocked = false;
+
+export function workspaceBlocked() {
+  return blocked || initial !== generation() || Boolean(initial?.startsWith('pending:'));
+}
+
+export function blockWorkspaceWrites() {
+  blocked = true;
 }
 
 function blockMutation(method: string, input: string | URL) {
@@ -30,7 +22,7 @@ function blockMutation(method: string, input: string | URL) {
   const path = url.pathname.replace(/^\/studio(?:\/_api\/(?:game|site))?\//, '/');
   if (!/^\/(?:motion-api|cloud-api|design-api|api)\//.test(path) ||
       path === '/motion-api/account/workspaces/sync') return false;
-  return uncertain || Boolean(currentWorkspaceTransition());
+  return workspaceBlocked();
 }
 
 // Never enqueue a write for replay under a different owner. Reject it through

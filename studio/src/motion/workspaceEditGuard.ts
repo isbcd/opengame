@@ -60,6 +60,9 @@ export function guardStoredDrafts() {
 
 export function canChangeWorkspace() {
   if (holds || hasStoredDraft() || !idleWorkspaceRoute(location)) return false;
+  if (document.querySelector('iframe, [data-playing="true"], [role="dialog"]') ||
+      Array.from(document.querySelectorAll<HTMLMediaElement>('video,audio')).some(media => !media.paused && !media.ended) ||
+      Array.from(document.querySelectorAll('*')).some(node => node.scrollTop || node.scrollLeft)) return false;
   // Private scope invalidation retires stored drafts. Do not initiate it while
   // there is unsent work, including work in a retained, hidden composer.
   if (Array.from(document.querySelectorAll('textarea, [contenteditable="true"]')).some(element =>

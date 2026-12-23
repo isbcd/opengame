@@ -96,7 +96,9 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
     const me = await app.request('/auth/me', { headers });
     assert.equal((await me.json()).activeWorkspaceId, team.workspaceId);
     assert.equal((await sync()).status, 409);
-    assert.equal(await authStore.updateSessionWorkspace(session.sessionId, personal.workspaceId, personal.workspaceId), false);
+    assert.equal(await authStore.updateSessionWorkspace(session.sessionId, personal.workspaceId, {
+      workspaceId: personal.workspaceId, revision: 0,
+    }), false);
     const summary = await app.request('/motion-api/account/summary?refresh=true', { headers });
     assert.equal((await summary.json()).activeWorkspace.id, team.workspaceId);
     const context = billing.mock.calls.at(-1)!.arguments[0];

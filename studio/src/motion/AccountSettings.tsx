@@ -261,10 +261,6 @@ function publishHostedAccount(value: CloudAccountSummary | null) {
     if (!motionLaneEnabled()) resetOdSilentSignInAfterSignIn();
     noteOdSessionAccount(value.userId);
   }
-  updateHostedSummary(value);
-}
-
-function updateHostedSummary(value: CloudAccountSummary | null) {
   hostedAccountSummary = value;
   setHostedSubscriptionAccount(value);
   for (const listener of hostedAccountListeners) listener();
@@ -316,7 +312,7 @@ function invalidateCloudBillingSummary(): void {
   recentCloudBillingSummary = null;
   cloudBillingEpoch++;
 }
-// The header, sidebar and settings share one listener and one generation of reads.
+// The header, sidebar and settings share one listener and one notification channel.
 let workspaceSubscribers = 0;
 let stopWorkspaceSync: (() => void) | undefined;
 function subscribeWorkspaceSync() {
@@ -326,29 +322,7 @@ function subscribeWorkspaceSync() {
     if (account?.state !== 'signed-in' || account.authMode !== 'oidc' || account.authMethod !== 'session_cookie' ||
         !account.userId || !account.appUserId || !account.activeWorkspace?.externalWorkspaceId ||
         isKnownCloudGuest() || pendingGameLogout()) return null;
-    const generation = hostedAccountChange;
-    invalidateCloudAccountSummary();
-    invalidateCloudBillingSummary();
-    const epoch = cloudAccountEpoch;
-    return {
-      account,
-      generation,
-      current: () => generation === hostedAccountChange && epoch === cloudAccountEpoch &&
-        account === hostedAccountSummary && !isKnownCloudGuest() && !pendingGameLogout(),
-      commit(raw) {
-        invalidateCloudAccountSummary();
-        invalidateCloudBillingSummary();
-        recordFreshCloudSummary(raw, true);
-        const value = normalizeAccountSummary(raw);
-        const changed = setPrivateSwrIdentity({ userId: value.userId, workspaceId: value.activeWorkspace?.id });
-        updateHostedSummary(value);
-        if (changed) {
-          const event = new Event('motion:account-changed');
-          verifiedSummaryEvents.add(event);
-          dispatchPrivateAccountChanged(false, true, event);
-        }
-      },
-    };
+    return account;
   });
   return () => {
     if (--workspaceSubscribers === 0) {

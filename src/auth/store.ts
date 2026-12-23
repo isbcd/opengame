@@ -127,6 +127,7 @@ export interface AuthSessionRecord {
   id: string;
   userId: string;
   workspaceId: string;
+  workspaceRevision: number;
   tokenHash: string;
   csrfTokenHash: string;
   expiresAt: Date;
@@ -276,7 +277,7 @@ export interface AuthStore {
   }): Promise<AuthSessionRecord>;
   findActiveSessionByTokenHash(tokenHash: string): Promise<AuthSessionRecord | null>;
   touchSession(sessionId: string): Promise<void>;
-  updateSessionWorkspace(sessionId: string, workspaceId: string, expectedWorkspaceId?: string): Promise<boolean>;
+  updateSessionWorkspace(sessionId: string, workspaceId: string, expected?: { workspaceId: string; revision: number }): Promise<boolean>;
   revokeSessionById(sessionId: string): Promise<boolean>;
   revokeSessionByTokenHash(tokenHash: string): Promise<boolean>;
   readonly sessionLineage?: SessionLineageStore; // merged-site sign-in lineage; absent where sessions cannot be linked
@@ -662,6 +663,7 @@ export class InMemoryAuthStore implements AuthStore {
     const record: AuthSessionRecord = {
       id: randomUUID(),
       userId: input.userId,
+      workspaceRevision: 0,
       workspaceId: input.workspaceId,
       tokenHash: input.tokenHash,
       csrfTokenHash: input.csrfTokenHash,
@@ -689,10 +691,11 @@ export class InMemoryAuthStore implements AuthStore {
     if (s) s.lastSeenAt = new Date();
   }
 
-  async updateSessionWorkspace(sessionId: string, workspaceId: string, expectedWorkspaceId?: string): Promise<boolean> {
+  async updateSessionWorkspace(sessionId: string, workspaceId: string, expected?: { workspaceId: string; revision: number }): Promise<boolean> {
     const s = this.sessions.get(sessionId);
     if (!s || s.revokedAt || s.expiresAt.getTime() <= Date.now() ||
-        (expectedWorkspaceId && s.workspaceId !== expectedWorkspaceId)) return false;
+        (expected && (s.workspaceId !== expected.workspaceId || s.workspaceRevision !== expected.revision))) return false;
+    s.workspaceRevision++;
     s.workspaceId = workspaceId;
     s.lastSeenAt = new Date();
     return true;
@@ -1453,13 +1456,16 @@ export function createPgAuthStore(db: Database): AuthStore {
     },
     sessionLineage: pgSessionLineageStore(db),
 
-    async updateSessionWorkspace(sessionId, workspaceId, expectedWorkspaceId) {
+    async updateSessionWorkspace(sessionId, workspaceId, expected) {
       const rows = await db
         .update(authSessions)
-        .set(asUpdate(authSessions, { workspaceId, lastSeenAt: sql`now()` }))
+        .set(asUpdate(authSessions, {
+          workspaceId, workspaceRevision: sql`${authSessions.workspaceRevision} + 1`, lastSeenAt: sql`now()`,
+        }))
         .where(and(eq(authSessions.id, sessionId), isNull(authSessions.revokedAt),
           gt(authSessions.expiresAt, sql`now()`),
-          expectedWorkspaceId ? eq(authSessions.workspaceId, expectedWorkspaceId) : undefined))
+          expected && eq(authSessions.workspaceId, expected.workspaceId),
+          expected && eq(authSessions.workspaceRevision, expected.revision)))
         .returning({ id: authSessions.id });
       return rows.length > 0;
     },

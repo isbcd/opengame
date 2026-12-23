@@ -9,7 +9,7 @@ import { verifyWorkspaceSelection } from '../auth/workspace-sync.ts';
 import { amrPilotIdentitySchema } from '../auth/amr-pilot-auth.ts';
 import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import { buildOAuth21Config } from '../auth/oauth21.ts';
-import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC, invalidateWorkspaceSession, workspaceRevisionKey } from '../auth/session.ts';
+import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC, invalidateWorkspaceSession } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
 import type { Logger } from '../infra/logger.ts';
 import { isCloudError } from '../contracts/errors.ts';
@@ -151,14 +151,15 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
         c.req.header('x-openmotion-workspace-id') !== undefined ||
         !c.req.header('content-type')?.startsWith('application/json')) return c.json({ ok: false }, 403);
     try {
-      const revision = await deps.cache?.get(workspaceRevisionKey(tokenHash));
+      const session = await deps.authStore.findActiveSessionByTokenHash(tokenHash);
+      if (!session || session.id !== auth.sessionId || session.workspaceId !== auth.workspaceId) return c.json({ ok: false }, 409);
+      const expected = { workspaceId: auth.workspaceId, revision: session.workspaceRevision };
       const member = await verifyWorkspaceSelection(
         await c.req.json().catch(() => null), auth, deps.authStore, deps.amrIdentity, deps.cache,
       );
-      if (!member || revision !== await deps.cache?.get(workspaceRevisionKey(tokenHash)) ||
-          c.req.raw.signal.aborted) return c.json({ ok: false }, 409);
-      if (auth.workspaceId !== member.workspace.id && !await deps.authStore.updateSessionWorkspace(
-        auth.sessionId, member.workspace.id, auth.workspaceId,
+      if (!member || c.req.raw.signal.aborted) return c.json({ ok: false }, 409);
+      if (!await deps.authStore.updateSessionWorkspace(
+        auth.sessionId, member.workspace.id, expected,
       )) return c.json({ ok: false }, 409);
       // Pilot resolves the workspace from the active DB membership on each request.
       if (deps.cache) await invalidateWorkspaceSession(deps.cache, tokenHash);

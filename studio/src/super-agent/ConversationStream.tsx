@@ -11,7 +11,7 @@ import { getGameRoot } from '../gameHostBoundary/chrome';
 import { captureStorageScope, readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode, type Ref } from 'react';
+import { Suspense, useCallback, useContext, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID, type AgentRuntimeInfo } from '../../../shared/agent-runtimes';
 import { designRoutes, findDesignScenario } from '../../../shared/design-project';
 import { designClient } from '../design/designClient';
@@ -170,7 +170,6 @@ import {
 import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
-import { subscribeWorkspaceTransition, workspaceUncertain } from '../motion/workspaceTransition';
 import { getPrivateSwrIdentity } from '../motion/swrCache';
 import { startAccountLogin } from '../motion/accountLogin';
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
@@ -1158,9 +1157,7 @@ export function ConversationStream({
     request: typeof pendingDraftRequestIdRef.current;
     firstSend: typeof firstSendRef.current;
   }>());
-  const workspaceDrafts = useRef(new Map<string, typeof studioDrafts.current>());
-  const scope = getPrivateSwrIdentity();
-  const previousDraft = useRef({ draftStudio, draftOwner, effectiveScopeKey, attachments, scope });
+  const previousDraft = useRef({ draftStudio, draftOwner, effectiveScopeKey, attachments });
   type HomeStarter = {
     mode: SuperAgentCreationModeId;
     designModule?: SuperAgentDesignModuleId | null;
@@ -1180,18 +1177,14 @@ export function ConversationStream({
   // previous commit, since a new handoff can supply its own resources with the route.
   useLayoutEffect(() => {
     const previous = previousDraft.current;
-    previousDraft.current = { draftStudio, draftOwner, effectiveScopeKey, attachments, scope };
+    previousDraft.current = { draftStudio, draftOwner, effectiveScopeKey, attachments };
     if (previous.effectiveScopeKey === effectiveScopeKey) return;
-    let drafts = studioDrafts.current;
+    const drafts = studioDrafts.current;
     const starter = pendingStarter.current;
     pendingStarter.current = null;
-    const leaving = previous.draftOwner !== draftOwner;
-    const sameAccount = previous.scope && scope && previous.scope !== scope &&
-      previous.scope.split(':')[0] === scope.split(':')[0];
-    if (leaving && !sameAccount) {
-      workspaceDrafts.current.clear();
+    if (previous.draftOwner !== draftOwner) {
       drafts.clear();
-    } else if (!leaving && previous.draftStudio === draftStudio) {
+    } else if (previous.draftStudio === draftStudio) {
       return;
     } else if (previous.draftStudio) {
       const content = composerRef.current?.getSnapshot() ?? { text, segments, mentions: inlineMentions };
@@ -1201,13 +1194,6 @@ export function ConversationStream({
         request: pendingDraftRequestIdRef.current,
         firstSend: firstSendRef.current,
       });
-    }
-    // Input can arrive after the conditional POST. Preserve its structured
-    // editor snapshot in this tab only, under the outgoing verified scope.
-    if (leaving && sameAccount && previous.scope && scope) {
-      workspaceDrafts.current.set(previous.scope, drafts);
-      drafts = studioDrafts.current = workspaceDrafts.current.get(scope) ?? new Map();
-      workspaceDrafts.current.delete(scope);
     }
     const saved = draftStudio ? drafts.get(draftStudio) : undefined;
     if (draftStudio) drafts.delete(draftStudio);
@@ -1357,8 +1343,7 @@ export function ConversationStream({
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;
-  const switchingWorkspace = useSyncExternalStore(subscribeWorkspaceTransition, workspaceUncertain, () => false);
-  const canSubmit = !switchingWorkspace && !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !effectivePendingSubmission && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
+  const canSubmit = !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !effectivePendingSubmission && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const guestSignInIntentRef = useRef<string | null>(null);
   const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, starterTemplate?.id, cloneUrl]);
