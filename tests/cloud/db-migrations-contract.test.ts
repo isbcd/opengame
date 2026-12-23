@@ -206,6 +206,33 @@ it('accepts only one concurrent workspace selection per revision in PostgreSQL',
   }
 });
 
+it('checks cached membership against session revocation and expiry in PostgreSQL', { skip: !ONLINE_DB_URL }, async () => {
+  await runMigrations({ connectionString: ONLINE_DB_URL! });
+  const handle = createDbHandle({ connectionString: ONLINE_DB_URL! });
+  try {
+    const store = createPgAuthStore(handle.db);
+    const id = randomUUID();
+    const { user, workspace } = await store.projectAmrUserAndWorkspace({
+      oidcSub: id, appUserId: id, displayName: 'Owner', role: 'owner',
+      externalWorkspaceId: id, workspaceName: 'Personal', workspaceType: 'personal',
+    });
+    const ids = { userId: user.id, workspaceId: workspace.id };
+    const revoked = await createBrowserSession(store, ids);
+    const expired = await createBrowserSession(store, ids);
+    const lookup = (sessionId: string) => store.findMembership(workspace.id, user.id, {
+      id: sessionId, workspaceId: workspace.id, workspaceRevision: 0,
+    });
+    assert.ok(await lookup(revoked.sessionId));
+    await store.revokeSessionById(revoked.sessionId);
+    await handle.pool.query('UPDATE auth_sessions SET expires_at = clock_timestamp() WHERE id = $1', [expired.sessionId]);
+    assert.equal(await lookup(revoked.sessionId), null);
+    assert.equal(await lookup(expired.sessionId), null);
+    assert.ok(await store.findMembership(workspace.id, user.id));
+  } finally {
+    await handle.close();
+  }
+});
+
 it('rechecks expiry after waiting for the session row lock', { skip: !ONLINE_DB_URL }, async t => {
   await runMigrations({ connectionString: ONLINE_DB_URL! });
   const handle = createDbHandle({ connectionString: ONLINE_DB_URL!, max: 3 });

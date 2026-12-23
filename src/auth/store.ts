@@ -621,7 +621,8 @@ export class InMemoryAuthStore implements AuthStore {
   async findMembership(workspaceId: string, userId: string, cached?: CachedWorkspace): Promise<MembershipResolution | null> {
     if (cached) {
       const session = this.sessions.get(cached.id);
-      if (!session || session.userId !== userId || session.workspaceId !== cached.workspaceId ||
+      if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now() ||
+          session.userId !== userId || session.workspaceId !== cached.workspaceId ||
           session.workspaceRevision !== cached.workspaceRevision) return null;
     }
     const role = this.memberships.get(`${workspaceId}:${userId}`);

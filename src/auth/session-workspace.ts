@@ -29,6 +29,8 @@ export function matchesCachedWorkspace(db: Database, userId: string, cached: Cac
   return exists(db.select({ id: authSessions.id }).from(authSessions).where(and(
     eq(authSessions.id, cached.id),
     eq(authSessions.userId, userId),
+    isNull(authSessions.revokedAt),
+    gt(authSessions.expiresAt, sql`clock_timestamp()`),
     eq(authSessions.workspaceId, cached.workspaceId),
     eq(authSessions.workspaceRevision, cached.workspaceRevision),
   )));

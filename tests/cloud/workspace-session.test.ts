@@ -37,7 +37,7 @@ async function fixture() {
     return (await response.json()).activeWorkspaceId;
   };
   const current = () => store.findActiveSessionByTokenHash(session.tokenHash);
-  return { config, store, cache, session, personal, team, select, me, current };
+  return { config, store, cache, session, personal, team, select, me, current, app, headers };
 }
 
 function pauseOnce() {
@@ -117,6 +117,30 @@ it('does not report a successful switch for a session revoked before the update'
   });
 });
 
+it('rejects a revoked cached session before and after cache writes recover', async () => {
+  const { store, cache, session, team, select, me, app, headers } = await fixture();
+  await me();
+  const set = cache.set.bind(cache);
+  const del = cache.del.bind(cache);
+  cache.set = cache.del = async () => { throw new Error('Read only'); };
+  const update = store.updateSessionWorkspace.bind(store);
+  store.updateSessionWorkspace = async (...args) => {
+    await store.revokeSessionById(session.sessionId);
+    return update(...args);
+  };
+  assert.equal((await select(team.id)).status, 401);
+  const checkReads = async () => {
+    assert.ok(await cache.get(sessionCacheKey(session.tokenHash)));
+    assert.equal((await app.request('/auth/me', { headers })).status, 401);
+    assert.equal((await app.request('/account/workspaces', { headers })).status, 401);
+  };
+  await checkReads();
+  cache.set = set;
+  cache.del = del;
+  await checkReads();
+  assert.equal((await select(team.id)).status, 401);
+});
+
 it('keeps the legacy switch request and response across a round trip with warm caches', async () => {
   const { team, personal, select, me, current } = await fixture();
   assert.equal(await me(), personal.id);
@@ -132,9 +156,11 @@ it('keeps the legacy switch request and response across a round trip with warm c
 });
 
 it('rejects a cached session that expires before the switch', async () => {
-  const { store, session, team, select, me } = await fixture();
+  const { store, session, team, select, me, app, headers } = await fixture();
   await me();
   store.sessions.get(session.sessionId)!.expiresAt = new Date(Date.now() - 1);
+  assert.equal((await app.request('/auth/me', { headers })).status, 401);
+  assert.equal((await app.request('/account/workspaces', { headers })).status, 401);
   const response = await select(team.id);
   assert.equal(response.status, 401);
   const body = await response.json();
