@@ -36,3 +36,62 @@ it('evicts least recently used documents by bytes and does not retain oversized 
   assert.deepEqual(await cache.get('b', 'b', async () => large), large);
   assert.deepEqual(await cache.get('b', 'b', async () => null), null);
 });
+
+it('bounds configured builds and frees a queued slot only after the last waiter aborts', async () => {
+  const previous = process.env.PREVIEW_MAX_BUILDS;
+  try {
+    for (const value of ['0', '-1', '1.5', '3abc', '999', '']) {
+      process.env.PREVIEW_MAX_BUILDS = value;
+      assert.throws(() => new PreviewDocumentCache(), /PREVIEW_MAX_BUILDS/);
+    }
+    process.env.PREVIEW_MAX_BUILDS = '1';
+    const cache = new PreviewDocumentCache(4096, undefined, 1);
+    const gate = Promise.withResolvers<ReturnType<typeof doc>>();
+    const active = cache.get('active', '1', () => gate.promise);
+    const a = new AbortController();
+    const b = new AbortController();
+    const first = cache.get('queued', '1', () => assert.fail(), a.signal);
+    const second = cache.get('queued', '1', () => assert.fail(), b.signal);
+    a.abort();
+    await assert.rejects(first, { name: 'AbortError' });
+    assert.throws(() => cache.get('next', '1', () => assert.fail()), PreviewBuildBusy);
+    b.abort();
+    const replacement = cache.get('queued', '1', async () => doc('1'));
+    await assert.rejects(second, { name: 'AbortError' });
+    gate.resolve(doc('1'));
+    await active;
+    assert.deepEqual(await replacement, doc('1'));
+  } finally {
+    if (previous === undefined) delete process.env.PREVIEW_MAX_BUILDS;
+    else process.env.PREVIEW_MAX_BUILDS = previous;
+  }
+});
+
+it('retains healthy documents across minutes, isolates revisions and immediately retries fallback', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+  const cache = new PreviewDocumentCache();
+  await cache.get('a', '1', async () => doc('1'));
+  t.mock.timers.tick(120_000);
+  await cache.get('a', '1', () => assert.fail());
+  const fallback = { ...doc('2'), fontFallback: true };
+  assert.equal(await cache.get('a', '2', async () => fallback), fallback);
+  assert.deepEqual(await cache.get('a', '2', async () => doc('2')), doc('2'));
+});
+
+it('counts every oversized document but limits warnings and omits identifiers', async t => {
+  const { metricsRegistry } = await import('../../src/observability/metrics.ts');
+  const cache = new PreviewDocumentCache(300);
+  const write = t.mock.method(process.stderr, 'write', () => true);
+  metricsRegistry.resetMetrics();
+  for (let i = 0; i < 2; i++) await cache.get('private-key', 'a', async () => doc('a', '大'.repeat(100)));
+  await cache.get('other', 'a', async () => ({ ...doc('a'), fontFallback: true }));
+  assert.equal(write.mock.callCount(), 1);
+  const line = String(write.mock.calls[0].arguments[0]);
+  assert.equal(JSON.parse(line).level, 'warn');
+  assert.doesNotMatch(line, /private-key/);
+  const metrics = await metricsRegistry.metrics();
+  assert.match(metrics, /opengame_preview_cache_oversize_total 2\n/);
+  assert.match(metrics, /opengame_preview_font_fallback_total 1\n/);
+  assert.match(metrics, /opengame_preview_document_bytes_sum 604\n/);
+  assert.match(metrics, /opengame_preview_build_duration_seconds_count 3\n/);
+});

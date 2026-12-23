@@ -264,7 +264,7 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
         c.header('ETag', expectedTag);
         return c.body(null, 304);
       }
-      const doc = await cache.get(variant + project.revision, project.revision, async () => {
+      const doc = await cache.get(variant, project.revision, async () => {
         const virtual = await deps.files.loadVirtualProject(auth, projectId);
         // Use a stable, grant-free base for this project and build variant. Scene
         // fingerprints must not change when a different scene advances the revision.
@@ -290,17 +290,17 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
           ? await bundlePreviewInMemory(virtual, options)
           : await buildSubCompositionHtmlInMemory(virtual, compPath, options);
         return html === null ? null : { html, templateBase, revision: virtual.revision, fontFallback };
-      });
+      }, c.req.raw.signal);
       if (!doc) {
         c.header('Cache-Control', 'no-store');
         return c.json(compPath === undefined
           ? { error: 'Entry composition index.html not found' }
           : { error: 'Sub-composition not found', path: compPath }, 404);
       }
-      const result = sceneFile ? await cache.get(variant + doc.revision + ':' + sceneFile, doc.revision, async () => {
+      const result = sceneFile ? await cache.get(variant + ':' + sceneFile, doc.revision, async () => {
         const html = previewSceneFragment(doc.html, sceneFile);
         return html === null ? null : { ...doc, html };
-      }) : doc;
+      }, c.req.raw.signal) : doc;
       if (!result) {
         c.header('Cache-Control', 'no-store');
         return c.json({ error: 'Scene is missing or cannot be isolated', path: sceneFile }, 404);
@@ -311,6 +311,7 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
       c.header('Content-Type', sceneFile ? 'text/plain; charset=utf-8' : 'text/html; charset=utf-8');
       return c.body(assetBase ? result.html.replaceAll(result.templateBase, () => assetBase) : result.html, 200);
     } catch (error) {
+      if (c.req.raw.signal.aborted) return c.body(null, 499);
       if (error instanceof PreviewBuildBusy) {
         const retryAfterSeconds = 1;
         c.header('Cache-Control', 'no-store');
