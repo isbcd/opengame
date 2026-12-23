@@ -228,7 +228,7 @@ export function MonetizationGateModal() {
   const exposedGate = useRef<MonetizationGateRequest | null>(null);
   useEffect(() => {
     if (!gate) exposedGate.current = null;
-    if (!gate || !ready || exposedGate.current === gate) return;
+    if (!gate || readiness === 'pending' || exposedGate.current === gate) return;
     exposedGate.current = gate;
     const hookId = gate.hookId ?? (gate.reason === 'plan_not_included' ? 'studio_free_gate' : defaultGateHookId(gate.kind));
     const currentRoute = routeCtxRef.current;
@@ -259,7 +259,7 @@ export function MonetizationGateModal() {
       entry_id: effectiveEntryId,
       ...yearEndFields('ye_11', { account, campaign }),
     });
-  }, [gate, ready, account, campaign]);
+  }, [gate, readiness, account, campaign]);
 
   const runOnRecovered = useCallback(async (target: MonetizationGateRequest) => {
     const scheduleClose = () => {
@@ -452,6 +452,10 @@ export function MonetizationGateModal() {
   }
 
   function handleDismiss(method: 'close_button' | 'backdrop' | 'escape_key' = 'close_button') {
+    if (exposedGate.current !== gate) {
+      closeMonetizationGate();
+      return;
+    }
     const activeEntryId = resolvedEntryIdRef.current;
     reportEntitlementModalClick(pageName, 'close_modal', hookId, {
       ...(gate?.studioId ? { studio_id: gate.studioId } : {}),

@@ -91,6 +91,11 @@ afterEach(() => {
 
 it('keeps pending offers inert and exposes each resolved offer once across background refreshes', async () => {
   const slot = host.querySelector<HTMLElement>('[data-upgrade-state="pending"]')!;
+  const banner = host.querySelector<HTMLElement>('[data-bf-top-banner]')!;
+  expect(banner.hasAttribute('inert')).toBe(true);
+  expect(banner.style.visibility).toBe('hidden');
+  expect(banner.querySelector('a,button,[tabindex]')).toBeNull();
+  expect(banner.hasAttribute('data-tracert-expo')).toBe(false);
   expect(slot.textContent).toBe('');
   expect(slot.querySelector('a,button,[tabindex]')).toBeNull();
   slot.focus();
@@ -104,6 +109,8 @@ it('keeps pending offers inert and exposes each resolved offer once across backg
   await resolve(summary());
   expectBound('one', 'first');
   expect(currentPlan()).toContain('Pro');
+  expect(host.querySelector('[data-bf-top-banner]')).toBe(banner);
+  expect(banner.hasAttribute('inert')).toBe(false);
   expect(host.querySelector('[data-strategy="annual-pro"]')).toBeTruthy();
   await refresh();
   expectBound('one', 'first');
@@ -115,12 +122,15 @@ it('keeps pending offers inert and exposes each resolved offer once across backg
 
 it('withholds links on a 503 and only shows bound generic links on billing failure until retry', async () => {
   await resolve(new Response(null, { status: 503 }));
+  expect(host.querySelector('[data-bf-top-banner]')).toBeNull();
+  expect(views()).toHaveLength(0);
   expect(links()).toHaveLength(0);
   await refresh();
   await resolve(summary('cloud', 'one', 'first', true));
   expect(links().map(link => link.textContent)).toEqual(['View plans', 'View plans', 'View plans']);
   expect(currentPlan()).toBe('—');
-  expect(views()).toHaveLength(0);
+  expect(views()).toHaveLength(3);
+  expect(host.querySelector('[data-bf-top-banner]')).toBeNull();
   for (const link of links()) {
     const params = new URL(link.href).searchParams;
     expect(params.get('expectedAppUserId')).toBe('one');
@@ -131,7 +141,8 @@ it('withholds links on a 503 and only shows bound generic links on billing failu
   await resolve(summary('free'));
   expectBound('one', 'first');
   expect(host.querySelector('[data-strategy="non-annual-free"]')).toBeTruthy();
-  expect(views()).toHaveLength(4);
+  // The existing dialog stays open. The other three surfaces present new offers.
+  expect(views()).toHaveLength(6);
 });
 
 it.each([['two', 'first'], ['one', 'second']])('drops all prior links immediately on scope change to %s / %s', async (user, workspace) => {
@@ -168,4 +179,38 @@ it('never offers a checkout with only a partial hosted identity', async () => {
   await resolve(summary('pro', 'one', ''));
   expect(links()).toHaveLength(0);
   expect(views()).toHaveLength(0);
+});
+
+it('dismisses a pending gate without emitting an orphan click', async () => {
+  await act(async () => document.querySelector<HTMLButtonElement>('.om-mg-secondary')!.click());
+  expect(document.querySelector('.om-mg-secondary')).toBeNull();
+  await resolve(summary());
+  expect(vi.mocked(trackMotion).mock.calls.filter(([, fields]) =>
+    (fields as { touchpoint_id?: string }).touchpoint_id === 'ye_11')).toEqual([]);
+});
+
+it('pairs each generic plan click with one neutral impression of the same entry', async () => {
+  await resolve(summary('cloud', 'one', 'first', true));
+  await refresh();
+  await resolve(summary('cloud', 'one', 'first', true));
+  expect(views()).toHaveLength(3);
+  for (const link of links()) {
+    link.addEventListener('click', event => event.preventDefault(), { once: true });
+    await act(async () => {
+      link.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+  }
+  const clicks = vi.mocked(trackMotion).mock.calls.filter(([event]) => event === 'ui_click');
+  expect(clicks).toHaveLength(3);
+  for (const [, fields] of clicks) {
+    const { entry_id, touchpoint_id } = fields as { entry_id: string; touchpoint_id: string };
+    expect(entry_id).toBeTruthy();
+    const matches = views().filter(([, view]) =>
+      (view as { entry_id: string }).entry_id === entry_id);
+    expect(matches).toHaveLength(1);
+    expect(matches[0][1]).toMatchObject({ touchpoint_id, plan_tier: 'unknown' });
+    expect(matches[0][1]).not.toHaveProperty('campaign_id');
+    expect(matches[0][1]).not.toHaveProperty('offer_variant');
+  }
 });

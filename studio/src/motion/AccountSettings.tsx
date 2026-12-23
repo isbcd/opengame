@@ -251,7 +251,7 @@ const DEFAULT_CLOUD_GUEST_ACCOUNT: CloudAccountSummary = Object.freeze({
 let hostedAccountSummary: CloudAccountSummary | null = null;
 let hostedAccountChange = 0;
 let pendingMergedSessionSignOut: { source: MergedSessionSource | null; consumed: boolean } | null = null;
-const hostedAccountListeners = new Set<() => void>();
+const hostedAccountListeners = new Set<(initialReadFailed?: boolean) => void>();
 function publishHostedAccount(value: CloudAccountSummary | null) {
   if (value !== null) pendingMergedSessionSignOut = null;
   if (value !== null) bindStudioSignoutOwner(value.state === 'signed-in' ? value.appUserId : null);
@@ -264,7 +264,7 @@ function publishHostedAccount(value: CloudAccountSummary | null) {
   setHostedSubscriptionAccount(value);
   for (const listener of hostedAccountListeners) listener();
 }
-function subscribeHostedAccount(listener: () => void) {
+function subscribeHostedAccount(listener: (initialReadFailed?: boolean) => void) {
   hostedAccountListeners.add(listener);
   return () => {
     hostedAccountListeners.delete(listener);
@@ -711,7 +711,10 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const eager = options?.eager ?? true;
   const [localAccount, setLocalAccount] = useState<CloudAccountSummary | null>(null), [error, setError] = useState(false);
   const hostedAccount = useSyncExternalStore(
-    subscribeHostedAccount,
+    useCallback((notify: () => void) => subscribeHostedAccount(initialReadFailed => {
+      if (cloud && initialReadFailed) setError(true);
+      notify();
+    }), [cloud]),
     () => hostedAccountSummary ?? (cloud && cloudGuest ? DEFAULT_CLOUD_GUEST_ACCOUNT : null),
     () => null,
   );
@@ -804,6 +807,11 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         setPrivateSwrIdentity(null);
         setAccount(DEFAULT_CLOUD_GUEST_ACCOUNT);
         return DEFAULT_CLOUD_GUEST_ACCOUNT;
+      }
+      // A gate billing read can supersede the initial chrome request. Its failure
+      // must also settle mounted subscribers that are still waiting for identity.
+      if (cloud && !hostedAccountSummary && stamp.isBilling) {
+        for (const listener of hostedAccountListeners) listener(true);
       }
       setError(true);
     } finally {

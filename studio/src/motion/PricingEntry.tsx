@@ -54,7 +54,7 @@ export function PricingEntry({
   const yearEnd = yearEndFields('ye_02', { account, campaign: showCampaignOffer, ...(showCampaignOffer && isMax ? { targetTier: 'ultra' as const } : {}) });
   // Waits for the account read, so one mount reports one exposure with the viewer's plan (v1 and v2, one entry_id).
   // Keyed by entry: the entry a click rotates in is shown, so it is an exposure of its own.
-  const afterExposure = useYearEndExposure(!routeCtx.suppressed && readiness === 'ready', yearEndExposureKey(yearEnd, entryId), () => {
+  const afterExposure = useYearEndExposure(!routeCtx.suppressed && readiness !== 'pending', yearEndExposureKey(yearEnd, `${readiness}|${entryId}`), () => {
     reportYearEndView(trackingPage, 'header', 'pricing_entry', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId });
     reportYearEndViewV2(layout === 'sidebar' ? 'sidebar_card' : 'pricing_entry', routeCtx.page, entryId, {}, templateTrackingIds());
   });
@@ -92,12 +92,8 @@ export function PricingEntry({
     });
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, productCampaignSource('header_pricing'), clickedEntryId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
-    // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
-    window.setTimeout(() => {
-      const rotate = () => setEntryId(newCampaignEntryId());
-      if (readiness === 'ready') afterExposure(rotate);
-      else rotate();
-    }, 0);
+    // The next visible entry receives its own exposure and click id.
+    window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
   }
 
   return (
