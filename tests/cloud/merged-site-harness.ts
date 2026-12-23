@@ -58,7 +58,13 @@ export async function createMergedSiteTestRuntime(): Promise<string> {
   return runtimeRoot;
 }
 
-export function createMergedSiteTestApp(runtimeRoot: string, env: Record<string, string | undefined> = {}, authStore?: AuthStore, authCache?: AuthKeyValueCache, observability?: Pick<CreateApiAppDeps, 'lens' | 'logger'>) {
+export function createMergedSiteTestApp(
+  runtimeRoot: string,
+  env: Record<string, string | undefined> = {},
+  authStore?: AuthStore,
+  authCache?: AuthKeyValueCache,
+  observability?: Pick<CreateApiAppDeps, 'lens' | 'logger'>,
+) {
   const eventBus = { publish: async () => {}, subscribe: () => () => {}, checkHealth: async () => true };
   return createApiApp({
     ...observability,

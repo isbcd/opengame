@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import { test, type TestContext } from 'node:test';
 import { HTTPException } from 'hono/http-exception';
+import { STUDIO_CSP_REPORT_PATH } from '../../src/routes/csp-report.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { createCloudNodeLens } from '../../src/infra/node-lens.ts';
@@ -24,11 +25,12 @@ async function fixture(t: TestContext, merged = false) {
   return { app, capture, unhandled: () => logs.filter(line => line.includes('Unhandled API error')) };
 }
 
+const trackingPath = ['', 'motion-api', 'tracking'].join('/');
 for (const [path, kib] of [
-  ['/api/security/csp-report', 33],
-  ['/studio/api/security/csp-report', 33],
-  ['/motion-api/tracking', 65],
-  ['/motion-api/tracking/webmcp', 3],
+  [STUDIO_CSP_REPORT_PATH, 33],
+  ['/studio' + STUDIO_CSP_REPORT_PATH, 33],
+  [trackingPath, 65],
+  [trackingPath + '/webmcp', 3],
   ['/cloud-api/tracking/webmcp', 3],
 ] as const) {
   test(`oversized POST ${path} returns 413 without reporting a server error`, async t => {
