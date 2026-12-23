@@ -461,6 +461,25 @@ for (const [locale, expected] of [['en-US', 'Result not confirmed. Refresh to ch
 const retryMessage = 'Generation failed. Please try again.';
 const refreshMessage = 'Result not confirmed. Refresh to check before trying again.';
 
+test('unconfirmed canvas warnings last 6000 ms while ordinary warnings last 4200 ms', async t => {
+  const page = await fixture(t);
+  const now = Date.now();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(now + 10000);
+  await page.evaluate(() => window.send({ errorCode: 'GENERATION_RESULT_UNCONFIRMED' }));
+  await page.clock.runFor(200); // Flush the batch before timing both notices.
+  await page.evaluate(() => window.store.getState().pushToast('Check your selection', 'warning'));
+  const messages = () => page.evaluate(() => window.store.getState().toasts.map(toast => toast.message));
+  await page.clock.runFor(4199);
+  assert.equal((await messages()).length, 2);
+  await page.clock.runFor(1);
+  assert.deepEqual(await messages(), [refreshMessage]);
+  await page.clock.runFor(1799);
+  assert.deepEqual(await messages(), [refreshMessage]);
+  await page.clock.runFor(1);
+  assert.deepEqual(await messages(), []);
+});
+
 for (const sameNode of [false, true]) {
   for (const unknownFirst of [false, true]) {
     test('late failures across aggregation windows ' + (sameNode ? 'on one node' : 'on separate nodes') +

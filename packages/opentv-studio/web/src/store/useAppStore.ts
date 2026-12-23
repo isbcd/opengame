@@ -1778,7 +1778,7 @@ function createAppStore(
     if (previous) store.getState().dismissToast(previous.id);
     store.setState((state) => ({ toasts: [...state.toasts, { id, kind, message: displayMessage, billing, canvasFailure }] }));
     if (billing) return;
-    const duration = kind === 'error' ? 6000 : kind === 'success' ? 2600 : 4200;
+    const duration = kind === 'error' || (kind === 'warning' && canvasFailure) ? 6000 : kind === 'success' ? 2600 : 4200;
     toastTimers.set(id, window.setTimeout(() => store.getState().dismissToast(id), duration));
   }
 
