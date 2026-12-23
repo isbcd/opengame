@@ -128,7 +128,7 @@ import { isHostChromeMode } from '../utils/hostChrome';
 import { clearUploadPreviewUrl } from '../utils/uploadPreviewCache';
 import { sanitizeUserErrorMessage } from '@shared/media-limit';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
-import type { WorkflowErrors } from './runPreflight';
+import type { WorkflowErrors, RunInputFocus } from './runPreflight';
 import type { WorkflowActionContext } from './workflowActions';
 
 export type { ThemeMode };
@@ -160,7 +160,7 @@ export type ModalState =
   | { kind: 'missing-assets'; items: MissingArchiveAsset[] }
   | { kind: 'sculta-3d'; initialAssetPath?: string }
   | { kind: 'director-3d'; nodeId: string }
-  | { kind: 'video-editor'; nodeId: string }
+  | { kind: 'video-editor'; nodeId: string; initialTimeline?: CanvasNodeData['editorTimeline'] }
   | { kind: 'provider-setup'; pendingAction?: ProviderSetupPendingAction };
 
 export interface RefreshTemplatesResult {
@@ -760,6 +760,8 @@ export interface AppState extends ConfirmationState {
   projectAssets: Record<string, AssetItem[]>;
   canvasMediaHealth: Record<string, MediaHealthMap>;
   allAssets: AssetItem[];
+  allAssetsLoading: boolean;
+  allAssetsLoaded: boolean;
   userPresets: MaterialPreset[];
 
   providers: ProviderConfig[];
@@ -789,6 +791,7 @@ export interface AppState extends ConfirmationState {
   activeSessionId: Record<string, string>;
   agentTasks: AgentTaskSummary[];
   focusNodeId: string | null;
+  runInputFocus?: RunInputFocus;
   workflowErrors?: WorkflowErrors;
   locateWorkflowError: (next?: boolean) => void;
   dismissWorkflowErrors: () => void;
@@ -890,6 +893,7 @@ export interface AppState extends ConfirmationState {
     opts?: { silentError?: boolean },
   ) => Promise<{ ok: boolean; activeCanvasId: string | null; cancelled?: boolean; error?: string }>;
   getActiveCanvas: () => CanvasDocument | undefined;
+  stillOnCanvas: WorkflowActionContext['stillOnCanvas'];
   getActiveProject: () => ProjectMetadata | undefined;
 
   setNodes: (nodes: CanvasNode[], persist?: boolean, recordHistory?: boolean) => void;
@@ -1105,7 +1109,7 @@ export interface AppState extends ConfirmationState {
     hookId?: OpenTvHookId,
   ) => void;
   openDirector3D: (nodeId: string) => void;
-  openVideoEditor: (nodeId: string) => void;
+  openVideoEditor: (nodeId: string, initialTimeline?: CanvasNodeData['editorTimeline']) => void;
   closeModal: () => void;
 
   pushToast: (message: string, kind?: ToastItem['kind'], billing?: LinkBilling) => void;
@@ -1130,6 +1134,14 @@ interface StoreHost {
 export const canOpenExport = (state: AppState) => Boolean(state.getActiveCanvas()?.nodes.length);
 export const showPricing = (state: AppState) => !isCloud() && (state.standalone
   ? state.runtimeConfig.featureFlags.pricingPageEnabled : state.billing.available);
+export function isCloudWorkspaceReadOnly(accountStatus: AccountStatus | null | undefined): boolean {
+  if (!isCloud()) return false;
+  if (accountStatus?.writable === false) return true;
+  if (accountStatus?.effectiveWriteAccess === 'read_only') return true;
+  if ((accountStatus?.workspaceRole ?? '').trim().toLowerCase() === 'viewer') return true;
+  return false;
+}
+
 export const showAccountAction = (state: AppState) => state.accountStatus?.signedIn ? state.canLogout : state.canLogin;
 export const planLabel = (state: AppState) =>
   state.standalone ? state.accountStatus?.plan ?? state.accountStatus?.billing?.planTier
@@ -1245,6 +1257,7 @@ function createAppStore(
   let accountLifetime = new AbortController();
   let setupLifetime = new AbortController();
   const sessionLoadSeq = new Map<string, number>();
+  let allAssetsSeq = 0;
 
   function bumpSessionLoadSeq(key: string): number {
     const next = (sessionLoadSeq.get(key) ?? 0) + 1;
@@ -1368,10 +1381,8 @@ function createAppStore(
     return false;
   }
 
-  function stillOnCanvas(doc?: CanvasDocument) {
-    if (signal.aborted || !doc) return false;
-    return matchesSavedCanvas(acknowledged, doc, store.getState().getActiveCanvas());
-  }
+  const stillOnCanvas = (doc?: CanvasDocument) =>
+    !!doc && !signal.aborted && matchesSavedCanvas(acknowledged, doc, store.getState().getActiveCanvas());
 
   async function runExpandedWorkflow(nodeId?: string) {
     const canvas = store.getState().getActiveCanvas();
@@ -1754,6 +1765,8 @@ function createAppStore(
   projectAssets: {},
   canvasMediaHealth: {},
   allAssets: [],
+  allAssetsLoading: false,
+  allAssetsLoaded: false,
   userPresets: readStoredPresets(preferences),
 
   providers: [],
@@ -1839,8 +1852,56 @@ function createAppStore(
         } else {
           // The features request has already verified the OIDC cookie and membership.
           const wsId = cloudScope()?.id;
-          set({ accountStatus: { mode: 'opendesign', signedIn: true, connectorInstalled: false,
-            workspaceId: wsId, accountScope: wsId, checkedAt: new Date().toISOString() }, canLogin: false, canLogout: false });
+          set((state) => ({
+            accountStatus: {
+              mode: 'opendesign',
+              signedIn: true,
+              connectorInstalled: false,
+              workspaceId: wsId,
+              accountScope: wsId,
+              ...(state.accountStatus?.workspaceId === wsId && state.accountStatus?.effectiveWriteAccess
+                ? {
+                    effectiveWriteAccess: state.accountStatus.effectiveWriteAccess,
+                    writable: state.accountStatus.writable,
+                  }
+                : {}),
+              checkedAt: new Date().toISOString(),
+            },
+            canLogin: false,
+            canLogout: false,
+          }));
+          void api.getAccountStatus().then((live) => {
+            if (signal.aborted || !live) return;
+            set((state) => {
+              const prev = state.accountStatus;
+              const nextWritable =
+                typeof live.writable === 'boolean'
+                  ? live.writable
+                  : live.effectiveWriteAccess
+                    ? live.effectiveWriteAccess === 'writable'
+                    : prev?.writable;
+              const nextEffectiveWriteAccess =
+                live.effectiveWriteAccess ??
+                (typeof nextWritable === 'boolean' ? (nextWritable ? 'writable' : 'read_only') : prev?.effectiveWriteAccess);
+              return {
+                accountStatus: {
+                  ...prev,
+                  ...live,
+                  mode: live.mode ?? prev?.mode ?? 'opendesign',
+                  signedIn: live.signedIn ?? true,
+                  connectorInstalled: live.connectorInstalled ?? prev?.connectorInstalled ?? false,
+                  workspaceId: live.workspaceId ?? prev?.workspaceId ?? wsId,
+                  accountScope: live.accountScope ?? live.workspaceId ?? prev?.accountScope ?? wsId,
+                  ...(nextWritable !== undefined ? { writable: nextWritable } : {}),
+                  ...(nextEffectiveWriteAccess ? { effectiveWriteAccess: nextEffectiveWriteAccess } : {}),
+                  checkedAt: new Date().toISOString(),
+                },
+              };
+            });
+          }).catch((error) => {
+            // fail-open for status hydration: server write routes still enforce 403 read_only
+            console.warn('[opentv] Failed to hydrate cloud account write access', error);
+          });
         }
         if (!mountedBuild) {
           void initWebTracking({
@@ -2465,6 +2526,7 @@ function createAppStore(
     }
   },
 
+  stillOnCanvas,
   getActiveCanvas: () => {
     const { activeProjectId, activeCanvasId, canvases } = get();
     if (!activeProjectId || !activeCanvasId) return undefined;
@@ -2856,7 +2918,7 @@ function createAppStore(
     set((state) => ({
       canvases: {
         ...state.canvases,
-        [key]: { ...current, nodes: nextNodes, edges: nextEdges, updatedAt: nowIso },
+        [key]: { ...current, nodes: nextNodes, edges: nextEdges, updatedAt: persist ? nowIso : current.updatedAt },
       },
       ...(nextEdges !== current.edges
         ? { selectedEdgeIds: state.selectedEdgeIds.filter((id) => validEdgeIds.has(id)) }
@@ -3432,7 +3494,7 @@ function createAppStore(
     if (!await flushBeforeMutation(activeProjectId, activeCanvasId)) return undefined;
     const { silentToast, ...stitchOpts } = opts ?? {};
     try {
-      const res = await api.stitchCanvas(activeProjectId, activeCanvasId, opts ? stitchOpts : undefined, onSubmitted);
+      const res = await api.stitchCanvas(activeProjectId, activeCanvasId, opts ? stitchOpts : undefined, onSubmitted, get().locale);
       if (res.canvas) {
         applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
       }
@@ -3845,11 +3907,27 @@ function createAppStore(
   },
 
   refreshAllAssets: async () => {
+    const seq = ++allAssetsSeq;
+    set({ allAssetsLoading: true });
     try {
       const assets = await api.listAssets();
-      set({ allAssets: assets });
-    } catch {
-      // fallback: aggregate across known projects
+      if (!signal.aborted && seq === allAssetsSeq) {
+        set({ allAssets: assets, allAssetsLoading: false, allAssetsLoaded: true });
+      }
+    } catch (err) {
+      if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        if (!signal.aborted && seq === allAssetsSeq) {
+          set({ allAssetsLoading: false });
+        }
+        return;
+      }
+      if (isCloud()) {
+        if (!signal.aborted && seq === allAssetsSeq) {
+          set({ allAssetsLoading: false });
+        }
+        return;
+      }
+      // fallback: aggregate across known local projects
       const { projects } = get();
       const collected: AssetItem[] = [];
       for (const proj of projects.slice(0, 12)) {
@@ -3860,7 +3938,9 @@ function createAppStore(
           // ignore
         }
       }
-      set({ allAssets: collected });
+      if (!signal.aborted && seq === allAssetsSeq) {
+        set({ allAssets: collected, allAssetsLoading: false, allAssetsLoaded: true });
+      }
     }
   },
 
@@ -4880,7 +4960,7 @@ function createAppStore(
     navigateApp(buildWorkspacePath(projectId, get().viewMode, targetCanvasId));
   },
 
-  requestFocusNode: (nodeId) => set({ focusNodeId: nodeId }),
+  requestFocusNode: (nodeId) => set({ focusNodeId: nodeId, runInputFocus: undefined }),
 
   locateWorkflowError: (next = false) => {
     const errors = get().workflowErrors;
@@ -5032,9 +5112,9 @@ function createAppStore(
     trackUiClick('overlay', 'open_modal', { modal_kind: 'director-3d' });
     set({ modal: { kind: 'director-3d', nodeId } });
   },
-  openVideoEditor: (nodeId) => {
+  openVideoEditor: (nodeId, initialTimeline) => {
     trackUiClick('overlay', 'open_modal', { modal_kind: 'video-editor' });
-    set({ modal: { kind: 'video-editor', nodeId } });
+    set({ modal: { kind: 'video-editor', nodeId, initialTimeline } });
   },
   closeModal: () => set({ modal: null }),
 

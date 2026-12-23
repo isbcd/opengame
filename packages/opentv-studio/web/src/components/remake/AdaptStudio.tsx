@@ -104,13 +104,6 @@ const POSTER_STILLS = [
 const ACTIVE_SESSION_KEY = 'opentv_adapt_active_id';
 const LOOKUP_DEBOUNCE_MS = 450;
 
-const reviewReason = {
-  truncated: '复核结果被截断',
-  timeout: '自动复核超时',
-  malformed: '自动复核结果无法读取',
-  provider: '复核服务暂不可用',
-};
-
 const STAGE_LABEL: Record<AdaptBeatStage, string> = {
   hook: '黄金钩子',
   setup: '建立局势',
@@ -1359,8 +1352,10 @@ export function AdaptStudio() {
       if (result.reused) {
         // Hosted links skip lookup on paste. Offer the same reuse or fresh
         // analysis choice only after the explicit submission hits the cache.
-        if (platform && sourceTab === 'link' && link && lookupKey && !force) {
-          const hit = await remakeApi.lookupAdaptSource({ videoUrl: link }).catch(() => null);
+        const legacy = isCloud() && res.sourceKind !== 'story' && (res.evidence?.version ?? 0) < 2;
+        if ((platform || legacy) && lookupKey && !force) {
+          const target = lookupTarget?.body ?? (link ? { videoUrl: link } : null);
+          const hit = target && await remakeApi.lookupAdaptSource(target).catch(() => null);
           if (hit?.match?.analysisId === res.id) {
             setLookup({ key: lookupKey, match: hit.match });
             return;
@@ -1390,7 +1385,7 @@ export function AdaptStudio() {
         pushToast(formatCopy(t.success, { people: res.characters.length, ideas: res.suggestions.length }), 'success');
       }
     } catch (err) {
-      const fallback = sourceTab === 'link' ? t.linkErrors.DOWNLOAD_FAILED : t.failed;
+      const fallback = isCloud() ? t.linkErrors.ADAPT_ANALYSIS_FAILED : sourceTab === 'link' ? t.linkErrors.DOWNLOAD_FAILED : t.failed;
       setAnalyzeError(remakeErrorMessage(err, fallback, t.linkErrors));
     } finally {
       setAnalyzing(false);
@@ -1970,7 +1965,7 @@ export function AdaptStudio() {
                 <Alert
                   variant="neutral"
                   data-testid="adapt-reuse-hint"
-                  description={formatCopy(t.reused, { title: reuseMatch.sourceTitle })}
+                  description={formatCopy(t.reused, { title: reuseMatch.adaptedTitle || reuseMatch.sourceTitle })}
                   action={
                     <span className="adp-row">
                       {clearDraftButton}
@@ -2091,7 +2086,7 @@ export function AdaptStudio() {
                 const fallback = defaultProjectCover(index);
                 return {
                   id: item.analysisId,
-                  name: item.sourceTitle || t.untitled,
+                  name: item.adaptedTitle || (item.sourceTitle === 'AdaptStudio' ? t.kind[item.sourceKind] : item.sourceTitle) || t.untitled,
                   updatedAt: item.updatedAt,
                   sources: item.coverUrl ? [item.coverUrl, fallback] : [fallback],
                   details: [t.kind[item.sourceKind], item.aspectRatio, versions, latest].filter(Boolean).join(' · '),
@@ -2228,26 +2223,19 @@ export function AdaptStudio() {
               <p className="adp-lead-text">{analysis.logline}</p>
               {evidence && (
                 <div className="adp-note" data-testid="adapt-selection">
-                  原片 {sourceClock(evidence.sourceDurationSec)} ·
-                  {evidence.sourceDurationSec - (analysis.durationSec ?? 0) > 0.1 ? ' 分析区间 ' : ' 全片分析 '}
-                  {evidence.ranges.map(r => sourceClock(r.startSec) + '–' + sourceClock(r.endSec)).join('、')}
-                  {' · '}{evidence.audioSent ? '画面与原声' : '仅画面'}
-                  {evidence.captionCount > 0 && '及字幕'}
-                  {evidence.audioFallback && <div>
-                    {{
-                      unavailable: '当前未检测到可用的音画模型', 'no-track': '原片没有音轨',
-                      failed: '本次音画分析未成功', timeout: '音画分析超时',
-                      incomplete: '音画分析未能得到完整时间轴', truncated: '音画分析结果被截断',
-                    }[evidence.audioFallback]}
-                    {evidence.captionCount ? '，已依据画面和可辨字幕拆解。' : '，已依据画面拆解。'}
-                    {evidence.audioFallback !== 'no-track' && '请核对人物对白，可在改编方向里补充关键信息。'}
-                  </div>}
+                  {cloud.film.source} {sourceClock(evidence.sourceDurationSec)} · {cloud.film.range}{' '}
+                  {evidence.ranges.map(r => sourceClock(r.startSec) + '–' + sourceClock(r.endSec)).join(', ')}
+                  {' · '}{evidence.audioSent ? cloud.film.withAudio : cloud.film.withoutAudio}
+                  {evidence.coverageMode === 'frames' && evidence.frameCount > 0 && ' · ' + cloud.film.frames(evidence.frameCount)}
+                  {evidence.captionCount > 0 && ' · ' + cloud.film.captions}
+                  {!evidence.audioSent && <div>{cloud.film.visualOnly}</div>}
+                  {isCloud() && evidence.version < 2 && <div>{cloud.film.legacyCoverage}</div>}
                   {evidence.adaptationFocus && <div>改编建议 · {evidence.adaptationFocus}</div>}
                   {evidence.selectionReason && <div>{evidence.selectionReason}</div>}
                 </div>
               )}
               {!evidence && analysis.sourceKind !== 'story' && (
-                <p className="adp-note">这是旧版拆解，可能未覆盖完整原片。重新拆解可分析完整原片。</p>
+                <p className="adp-note">{cloud.film.legacyCoverage}</p>
               )}
             </div>
 
@@ -2611,7 +2599,9 @@ export function AdaptStudio() {
           {!workflow && (draft.directorStatus === 'unavailable' || draft.directorStatus === 'rejected') &&
             <Alert variant="neutral" description={cloud.film.directFallback} />}
           {!workflow && (draft.initialReview === 'invalid' || draft.initialReview === 'unavailable') && (
-            <Alert variant="neutral" description={`${draft.initialReviewReason ? reviewReason[draft.initialReviewReason] : '自动复核未完成'}，已保留初稿。开拍前请检查分镜衔接和台词时长。`} />
+            <Alert variant="neutral" description={cloud.film.checkDraft(
+              draft.initialReviewReason && cloud.film.scriptFailure[draft.initialReviewReason], draft.initialReviewShot,
+            )} />
           )}
           {workflow && draft.runId && (
             <Alert

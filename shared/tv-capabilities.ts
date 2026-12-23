@@ -453,6 +453,7 @@ export const FORBIDDEN_TV_OUTPUT_SLOT_KEYS: ReadonlySet<string> = new Set([
   'outputs',
   'outputText',
   'takeHistory',
+  'takes',
   'activeTakeIndex',
   'activeTakeId',
   'lastJobId',

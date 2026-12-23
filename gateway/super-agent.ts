@@ -5079,6 +5079,84 @@ export class SuperAgentConversations {
     };
   }
 
+  /**
+   * Reads raw bytes of a conversation-attached upload (`uploadId`) for same-conversation S2S ingestion
+   * (e.g. TV `bind_node_asset`). Enforces strict lowercase `chatId` ownership: rejects missing `chatId`,
+   * uploads bound to another conversation, and unbound uploads not attached to `chatId`'s message history.
+   */
+  async readChatUploadBytes(
+    chatId: string,
+    uploadId: string,
+    maxBytes = 50 * 1024 * 1024,
+  ): Promise<{
+    uploadId: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    bytes: Buffer;
+  }> {
+    const normalizedChatId = typeof chatId === 'string' ? chatId.trim().toLowerCase() : '';
+    if (!normalizedChatId || !isSuperAgentId(normalizedChatId)) {
+      throw new CloudTurnError(403, 'UPLOAD_CHAT_REQUIRED', 'Chat upload binding requires an active Pilot conversation.');
+    }
+    const normalizedUploadId = typeof uploadId === 'string' ? uploadId.trim().toLowerCase() : '';
+    if (!normalizedUploadId || !isSuperAgentId(normalizedUploadId)) {
+      throw new CloudTurnError(404, 'UPLOAD_NOT_FOUND', 'Uploaded file was not found in this workspace.');
+    }
+    const meta = await this.uploadMeta(normalizedUploadId);
+    if (!meta) {
+      throw new CloudTurnError(404, 'UPLOAD_NOT_FOUND', 'Uploaded file was not found in this workspace.');
+    }
+    if (meta.chatId) {
+      if (meta.chatId.toLowerCase() !== normalizedChatId) {
+        throw new CloudTurnError(
+          403,
+          'ATTACHMENT_CHAT_MISMATCH',
+          'Uploaded file belongs to another conversation and cannot be bound here.',
+        );
+      }
+    } else {
+      const chat = await this.get(normalizedChatId).catch(() => null);
+      const attachedInChat = Boolean(
+        chat?.messages?.some(msg =>
+          msg.attachments?.some(
+            att => att.kind === 'file' && att.rootKey === 'upload' && att.id?.toLowerCase() === normalizedUploadId,
+          ),
+        ),
+      );
+      if (!attachedInChat) {
+        throw new CloudTurnError(
+          403,
+          'ATTACHMENT_CHAT_MISMATCH',
+          'Uploaded file is not attached to this conversation.',
+        );
+      }
+    }
+    const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.min(50 * 1024 * 1024, Math.floor(maxBytes)) : 50 * 1024 * 1024;
+    if (meta.sizeBytes > limit) {
+      throw new CloudTurnError(413, 'UPLOAD_TOO_LARGE', `Uploaded file exceeds the ${limit}-byte limit.`);
+    }
+    let buffer: Buffer;
+    try {
+      buffer = await this.uploadStore(meta).read(uploadFile(meta), uploadLocation(meta));
+    } catch (err) {
+      if (err instanceof Error && err.message === 'UPLOAD_NOT_FOUND') {
+        throw new CloudTurnError(404, 'UPLOAD_NOT_FOUND', 'Uploaded file was not found in storage.');
+      }
+      throw err;
+    }
+    if (buffer.byteLength > limit) {
+      throw new CloudTurnError(413, 'UPLOAD_TOO_LARGE', `Uploaded file exceeds the ${limit}-byte limit.`);
+    }
+    return {
+      uploadId: meta.id,
+      filename: meta.name || path.basename(meta.relativePath || 'upload.bin'),
+      mimeType: meta.mimeType,
+      sizeBytes: buffer.byteLength,
+      bytes: buffer,
+    };
+  }
+
   async buildReferencedConversationsContext(
     attachments: SuperAgentResourceAttachment[],
     currentChatId: string,
@@ -8448,7 +8526,7 @@ export class SuperAgentConversations {
       copyToGame: async (projectId, files) => {
         const shelf = this.shelfAttachmentStore();
         if (!shelf) throw new CloudTurnError(503, 'attachments_unavailable', ATTACHMENT_MESSAGES.unavailable);
-        await shelf.copyToGame(projectId, files);
+        return shelf.copyToGame(projectId, files);
       },
       hasGame: async gameId => {
         try {
@@ -8617,14 +8695,33 @@ export class SuperAgentConversations {
       await this.indexPilotOutputs(active, outcome);
     }
     const stop = active.pilotStop;
+    const silentEmptyCapped =
+      outcome.state === 'idle'
+      && !stop
+      && isSilentEmptyCappedPilotTurn(active.chat, active.turnUserMessageId, active.turnArtifactIds);
+    const finalState: 'idle' | 'failed' | 'cancelled' = silentEmptyCapped ? 'failed' : outcome.state;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
-    const pilotReason = outcome.state === 'failed' ? pilotFailureReason(outcome) : undefined;
-    const error = outcome.state === 'failed' ? outcome.error : outcome.state === 'cancelled' ? stop?.error : undefined;
+    const pilotReason = outcome.state === 'failed'
+      ? pilotFailureReason(outcome)
+      : silentEmptyCapped
+        ? 'empty_length_capped_turn'
+        : undefined;
+    const error = outcome.state === 'failed'
+      ? outcome.error
+      : silentEmptyCapped
+        ? 'The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.'
+        : outcome.state === 'cancelled'
+          ? stop?.error
+          : undefined;
     const failureCode = pilotFailure?.code ?? pilotReason;
     const failure = error !== undefined ? pilotFailureWithCode(error, failureCode) : undefined;
-    const pilotTerminalCode = outcome.state === 'failed' ? outcome.terminalCode : undefined;
-    if (outcome.state !== 'idle') preserveUnsettledWorkflowOutputsBaseline(this.store.directory, active.chat, active.turnUserMessageId, active.pilotRequestId);
-    await this.stop(active.chat.id, failure, outcome.state, {
+    const pilotTerminalCode = outcome.state === 'failed'
+      ? outcome.terminalCode
+      : silentEmptyCapped
+        ? 'EMPTY_LENGTH_CAPPED_TURN'
+        : undefined;
+    if (finalState !== 'idle') preserveUnsettledWorkflowOutputsBaseline(this.store.directory, active.chat, active.turnUserMessageId, active.pilotRequestId);
+    await this.stop(active.chat.id, failure, finalState, {
       ...stop?.options, pilotAnswered: true, pilotFailure, pilotReason, pilotTerminalCode,
     });
     if (!outputsIndexed) await this.indexPilotOutputs(active, outcome);
@@ -14100,6 +14197,7 @@ export class SuperAgentConversations {
     turnId: string,
     project: Pick<ChatProjectRecord, 'projectId' | 'shelfProjectId' | 'access'>,
     signal?: AbortSignal,
+    remount = false,
   ): Promise<PilotProjectMount> {
     const chat = await this.get(chatId);
     const input = chat.remote?.activeInput;
@@ -14109,7 +14207,7 @@ export class SuperAgentConversations {
     }
     const client = createPilotClient(process.env, { getTicket: async () => stored.grant.token });
     if (!client) throw Object.assign(new Error('The cloud Agent is not configured.'), { status: 503, code: 'pilot_unavailable' });
-    return mountSessionProject(client, chat.threadId, project, signal);
+    return mountSessionProject(client, chat.threadId, project, signal, remount);
   }
 
   async stopPilotSession(sessionKey: string): Promise<void> {
@@ -14152,6 +14250,31 @@ export class SuperAgentConversations {
       this.releaseRemoteMirrorIfUnused(id);
     }
   }
+}
+
+/**
+ * Detects a Pilot turn that exhausted a massive hidden reasoning/output token budget (`>= 16k` output tokens,
+ * e.g. `finish_reason: "length"` at 32k tokens) yet produced zero visible assistant text, zero tool events, and
+ * zero artifacts, so `endPilotTurn` surfaces a clear retryable failure instead of a silent blank `idle` chat
+ * (OPEND-8648).
+ */
+export function isSilentEmptyCappedPilotTurn(
+  chat: Pick<SuperAgentChat, 'messages' | 'lastTurnUsage'>,
+  turnUserMessageId: string | undefined,
+  turnArtifactIds?: ReadonlySet<string>,
+): boolean {
+  const outputTokens = chat.lastTurnUsage?.outputTokens;
+  if (typeof outputTokens !== 'number' || outputTokens < 16_000) return false;
+  if (turnArtifactIds && turnArtifactIds.size > 0) return false;
+  if (!turnUserMessageId) return false;
+  const userIdx = chat.messages.findIndex(item => item.id === turnUserMessageId);
+  if (userIdx === -1) return false;
+  for (let i = userIdx + 1; i < chat.messages.length; i += 1) {
+    const msg = chat.messages[i];
+    if (msg.role === 'tool') return false;
+    if (msg.role === 'assistant' && (msg.text.trim().length > 0 || Boolean(msg.choiceCard))) return false;
+  }
+  return true;
 }
 
 const services = new WeakMap<WorkspaceStore, SuperAgentConversations>();

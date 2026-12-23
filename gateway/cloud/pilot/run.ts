@@ -1433,7 +1433,15 @@ export async function runPilotTurn(
       const bound = current.game;
       const writable = bound && (current.projects.find(item => item.studio === 'game' && item.projectId === bound.gameId)?.access ?? 'rw') === 'rw';
       if (bound?.shelfProjectId && writable) {
-        return attachments.handOver({ shelfProjectId: bound.shelfProjectId, mountDir: projectMountPath(bound.gameId, 'rw') });
+        const handed = await attachments.handOver({ shelfProjectId: bound.shelfProjectId, mountDir: projectMountPath(bound.gameId, 'rw') });
+        if (handed.copiedToShelf) {
+          await sessions.remountProject?.(turn, current, {
+            projectId: bound.gameId,
+            shelfProjectId: bound.shelfProjectId,
+            access: 'rw',
+          });
+        }
+        return handed;
       }
       if (!attachments.hasFiles) return attachments.handOver(undefined);
       const shelfProjectId = await attachments.conversationProject();
@@ -1465,6 +1473,8 @@ export async function runPilotTurn(
         ...(designScenario ? { designScenario } : {}),
         hasWritableDesignProject: designMounts.some(item => item.access === 'rw'),
         hasReadOnlyDesignProject: designMounts.some(item => item.access === 'ro'),
+        hasGameProject: Boolean(current.game) || current.projects.some(item => item.studio === 'game'),
+        hasPublishInstructions: Boolean(publishInstructions),
         activeDesignAccess: activeDesignRecord?.access,
         activeDesignProjectId: activeDesignRecord?.projectId,
         activeDesignTitle: activeDesignRecord ? context.activeTitle : undefined,

@@ -175,6 +175,35 @@ test('OPEND-8324: outputs recovery skips when design project is already mounted,
     false,
   );
 
+  // Neutral homepage super-agent without mounted projects is eligible (OPEND-8627),
+  // while TV artifacts opt out cleanly.
+  assert.equal(
+    isDesignOutputsRecoveryEligible({
+      chat: { ...baseChat, intent: 'chat' },
+      mountedProjects: [],
+    }),
+    true,
+  );
+  assert.equal(
+    isDesignOutputsRecoveryEligible({
+      chat: {
+        ...baseChat,
+        intent: 'chat',
+        artifacts: [{
+          id: 'tv:1',
+          kind: 'web',
+          title: 'TV',
+          url: '/opentv-app/projects/tv-1/canvas/c-1?cloud=1&embed=studio',
+          createdAt: 1,
+          updatedAt: 1,
+        }],
+      },
+      mountedProjects: [],
+      turnArtifactIds: new Set(['tv:1']),
+    }),
+    false,
+  );
+
   // Game mode -> ineligible
   assert.equal(
     isDesignOutputsRecoveryEligible({

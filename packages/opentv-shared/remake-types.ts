@@ -200,7 +200,8 @@ export interface AdaptDraft {
   logline: string;
   modelUsed: string;
   /** First-draft review only. Later user edits aren't automatically reviewed. */
-  initialReviewReason?: 'truncated' | 'timeout' | 'malformed' | 'provider';
+  initialReviewReason?: 'truncated' | 'timeout' | 'malformed' | 'provider' | 'timing' | 'evidence' | 'structure' | 'continuity';
+  initialReviewShot?: number;
   initialReview?: 'passed' | 'revised' | 'invalid' | 'unavailable';
   characters: AdaptedCharacterSpec[];
   scenes: AdaptedSceneSpec[];
@@ -248,6 +249,8 @@ export interface AdaptRunSummary {
   createdAt: string;
   updatedAt: string;
 }
+
+export type FilmReviewFailure = 'timeline' | 'media' | 'size' | 'model' | 'credits' | 'invalid' | 'timeout';
 
 export interface AdaptSessionSummary {
   analysisId: string;

@@ -42,6 +42,8 @@ it('keeps original timing after an unsupported review edit and never retries a p
   const result = await directDraft(context, {}, [option], 'writer', false, async phase =>
     phase === 'write' ? raw : { edits: [{ index: 1, evidence: '不存在', issue: '无依据', patch: { camera: '全景' } }] });
   assert.equal(result.initialReview, 'invalid');
+  assert.equal(result.initialReviewReason, 'evidence');
+  assert.equal(result.initialReviewShot, 1);
   assert.equal(result.shots[0].camera, '跟拍');
   let calls = 0;
   await assert.rejects(directDraft(context, {}, [option], 'writer', false, async () => {

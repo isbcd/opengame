@@ -427,3 +427,265 @@
   margin-inline-start: auto;
   justify-content: flex-end;
 }
+
+/* OpenTV SubBar collaboration presence stack & visibility control */
+.otv-collab-group {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-6);
+  flex-shrink: 0;
+}
+
+.otv-presence-container {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  isolation: isolate;
+}
+
+.otv-presence-trigger {
+  display: inline-flex;
+  align-items: center;
+  height: var(--od-control-sm);
+  padding: 0 var(--od-space-6);
+  border: 0;
+  border-radius: var(--otv-radius-pill);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.otv-presence-trigger:hover,
+.otv-presence-trigger[aria-expanded='true'] {
+  background: var(--otv-hover);
+}
+
+.otv-presence-avatar,
+.otv-presence-overflow {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  margin-inline-start: -6px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--otv-text-1);
+  background: color-mix(in srgb, var(--otv-text-1) 18%, var(--otv-surface-2));
+  box-shadow: 0 0 0 2px var(--otv-shell-bg);
+  user-select: none;
+}
+
+.otv-presence-avatar:first-child {
+  margin-inline-start: 0;
+}
+
+.otv-presence-avatar[data-role='owner'],
+.otv-presence-row-avatar[data-role='owner'] {
+  background: color-mix(in srgb, var(--otv-gold) 36%, var(--otv-surface-2));
+}
+
+.otv-presence-avatar[data-role='admin'],
+.otv-presence-row-avatar[data-role='admin'] {
+  background: color-mix(in srgb, var(--otv-danger) 32%, var(--otv-surface-2));
+}
+
+.otv-presence-avatar[data-role='editor'],
+.otv-presence-row-avatar[data-role='editor'] {
+  background: color-mix(in srgb, var(--otv-accent) 26%, var(--otv-surface-2));
+}
+
+.otv-presence-avatar[data-self='true']::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: -1px;
+  inset-block-end: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 2px solid var(--otv-shell-bg);
+  background: var(--otv-accent);
+}
+
+.otv-presence-avatar-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 50%;
+  display: block;
+}
+
+.otv-presence-overflow {
+  background: var(--otv-surface-2);
+  color: var(--otv-text-2);
+  border: 1px solid var(--otv-border-subtle);
+}
+
+.otv-presence-popover {
+  width: min(304px, calc(100vw - 24px));
+  padding: var(--od-space-12);
+  border: 1px solid var(--otv-border);
+  border-radius: var(--otv-radius-md);
+  background: var(--otv-elevated);
+  box-shadow: var(--otv-shadow-lg, 0 18px 40px color-mix(in srgb, var(--otv-bg) 55%, transparent));
+  color: var(--otv-text-1);
+}
+
+.otv-presence-popover-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--od-space-8);
+  padding-bottom: var(--od-space-8);
+  border-bottom: 1px solid var(--otv-border-subtle);
+}
+
+.otv-presence-popover-header strong {
+  font-size: var(--od-text-sm);
+  font-weight: var(--od-weight-semibold);
+}
+
+.otv-presence-popover-header span {
+  font-size: var(--od-text-xs);
+  color: var(--otv-text-3);
+}
+
+.otv-presence-list {
+  display: grid;
+  gap: var(--od-space-4);
+  margin: 0;
+  padding: var(--od-space-8) 0 0;
+  list-style: none;
+}
+
+.otv-presence-row {
+  display: flex;
+  align-items: center;
+  gap: var(--od-space-10);
+  min-width: 0;
+  padding: var(--od-space-6);
+  border-radius: var(--otv-radius-sm);
+}
+
+.otv-presence-row:hover {
+  background: var(--otv-hover);
+}
+
+.otv-presence-row-avatar {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--otv-text-1) 18%, var(--otv-surface-2));
+  color: var(--otv-text-1);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.otv-presence-online-dot {
+  position: absolute;
+  inset-inline-end: -1px;
+  inset-block-end: -1px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--otv-accent);
+  box-shadow: 0 0 0 2px var(--otv-elevated);
+}
+
+.otv-presence-row-text {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.otv-presence-row-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-6);
+  min-width: 0;
+  font-size: var(--od-text-sm);
+}
+
+.otv-presence-row-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--od-weight-medium);
+}
+
+.otv-presence-self-tag,
+.otv-presence-role-tag {
+  flex-shrink: 0;
+  padding: 1px var(--od-space-6);
+  border-radius: var(--otv-radius-pill);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.otv-presence-self-tag {
+  background: var(--otv-accent-soft);
+  color: var(--otv-accent);
+}
+
+.otv-presence-role-tag {
+  background: var(--otv-surface-2);
+  color: var(--otv-text-3);
+  border: 1px solid var(--otv-border-subtle);
+}
+
+.otv-presence-row-activity {
+  font-size: var(--od-text-xs);
+  color: var(--otv-text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.otv-visibility-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--od-space-4);
+  height: var(--od-control-sm);
+  padding: 0 var(--od-space-8);
+  border-radius: var(--otv-radius-pill);
+  border: 1px solid var(--otv-border-subtle);
+  background: var(--otv-surface-2);
+  color: var(--otv-text-2);
+  font-size: var(--od-text-xs);
+  font-weight: var(--od-weight-medium);
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.otv-visibility-pill[data-readonly='true'] {
+  cursor: default;
+}
+
+.otv-visibility-pill:not([data-readonly='true']):hover {
+  border-color: var(--otv-border);
+  color: var(--otv-text-1);
+}
+
+.otv-visibility-pill[data-visibility='team'] {
+  border-color: color-mix(in srgb, var(--otv-accent) 36%, var(--otv-border-subtle));
+  background: color-mix(in srgb, var(--otv-accent) 10%, var(--otv-surface-2));
+  color: var(--otv-text-1);
+}
+
+.otv-visibility-item-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--od-space-10);
+  width: 100%;
+}

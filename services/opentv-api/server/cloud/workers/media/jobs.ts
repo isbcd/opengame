@@ -13,6 +13,26 @@ import type { MediaObjects } from './objects.ts';
 import { withSandbox, type MediaConfig } from './runtime.ts';
 import { build, render, sculta } from './sculta.ts';
 
+type AdaptStage = 'download' | 'probe' | 'frames' | 'encode' | 'read' | 'write' | 'publish';
+
+async function prepare<T>(sourceId: string, stage: AdaptStage, signal: AbortSignal, work: () => Promise<T>) {
+  try {
+    return await work();
+  } catch (error) {
+    const code = stage === 'download' ? downloadCode(error, signal)
+      : stage === 'read' || stage === 'write' || stage === 'publish' ? 'MEDIA_STORAGE_FAILED'
+      : error instanceof Error && ['Invalid media', 'Unsupported source video', 'Invalid source range'].includes(error.message)
+        ? 'INVALID_MEDIA' : 'MEDIA_PROCESSING_FAILED';
+    // The queue source key is generated from the job UUID. Never log arbitrary IDs, URLs or tool output.
+    const jobId = /^media-([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i.exec(sourceId)?.[1];
+    const status = error instanceof Error && 'upstreamStatus' in error ? error.upstreamStatus : undefined;
+    const upstream = stage === 'download' && typeof status === 'number' && Number.isInteger(status) &&
+      status >= 400 && status <= 599 ? { upstreamStatus: status } : {};
+    console.error('[opentv-adapt-media-failed]', { jobId, stage, code, ...upstream });
+    throw new Error(code);
+  }
+}
+
 const id = z.string().min(1).max(256);
 const workspaceId = id.regex(/^[\w-]+$/);
 const scope = { workspaceId, projectId: id, jobId: id };
@@ -55,35 +75,36 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
     return await withSandbox(config, async s => {
       const outputs: Record<string, Output> = {};
       async function output(name: string, file: string, contentType: string) {
-        const ref = await store.put(s, ws, file, contentType);
+        const put = () => store.put(s, ws, file, contentType);
+        const ref = job.kind === 'adapt_analyze' ? await prepare(job.sourceId, 'write', s.signal, put) : await put();
         outputs[name] = binding ? { ...ref, assetId: randomUUID() } : ref;
       }
       let metadata;
       if (job.kind === 'adapt_analyze') {
         if (!!job.videoUrl === !!job.blobSha256) throw new Error('Expected one Adapt source');
-        let file: string;
-        if (job.blobSha256) {
+        const stage = <T>(name: AdaptStage, work: () => Promise<T>) => prepare(job.sourceId, name, s.signal, work);
+        const { blobSha256, videoUrl } = job;
+        const file = blobSha256 ? await stage('read', async () => {
           const source = await db.query('SELECT size_bytes FROM tv_workspace_blobs WHERE workspace_id = $1 AND sha256 = $2',
-            [ws, job.blobSha256]);
+            [ws, blobSha256]);
           if (!source.rowCount) throw new Error('Unknown Adapt source');
-          file = await store.get(s, ws, job.blobSha256, 'source');
-        } else {
-          file = await downloadAdaptSource(s, job.videoUrl!, fetchFile).catch(error => {
-            throw new Error(downloadCode(error, s.signal));
-          });
-        }
-        metadata = await probe(s, file).catch(error => {
-          if (error instanceof Error && error.message === 'Invalid media') throw new Error('INVALID_MEDIA');
-          throw error;
-        });
+          return store.get(s, ws, blobSha256, 'source');
+        }) : await stage('download', () => downloadAdaptSource(s, videoUrl!, fetchFile));
+        const info = await stage('probe', () => probe(s, file));
+        metadata = info;
         const offset = job.startSec ?? 0;
-        const until = Math.min(job.endSec ?? metadata.duration, metadata.duration);
-        if (offset >= until) throw new Error('Invalid source range');
-        const { sheet, frames } = await extractFrames(s, file, metadata, offset, until);
+        const until = Math.min(job.endSec ?? info.duration, info.duration);
+        const { sheet, frames } = await stage('frames', async () => {
+          if (offset >= until) throw new Error('Invalid source range');
+          return extractFrames(s, file, info, offset, until);
+        });
         if (job.readVideo) {
           for (const [i, { start, end }] of readerWindows(until - offset).entries()) {
-            const clip = await encodeWindow(s, file, offset + start, offset + end);
-            if ((await stat(clip)).size > 6 * 1024 ** 2) throw new Error('Reader clip too large');
+            const clip = await stage('encode', async () => {
+              const fileName = await encodeWindow(s, file, offset + start, offset + end);
+              if ((await stat(fileName)).size > 6 * 1024 ** 2) throw new Error('Reader clip too large');
+              return fileName;
+            });
             await output('reader-' + i + '.mp4', clip, 'video/mp4');
           }
         }
@@ -124,7 +145,8 @@ export async function processMedia(db: Pool, store: MediaObjects, config: MediaC
       }
       s.signal.throwIfAborted();
       const sourceId = job.kind === 'adapt_analyze' ? job.sourceId : undefined;
-      const updatedCanvas = await publish(db, ws, outputs, binding, sourceId);
+      const save = () => publish(db, ws, outputs, binding, sourceId);
+      const updatedCanvas = sourceId ? await prepare(sourceId, 'publish', s.signal, save) : await save();
       // Migration 0003 stores status only. BullMQ carries the result manifest to consumers.
       return { workspaceId: ws, jobId, sourceId, outputs, metadata, ...(updatedCanvas ? { updatedCanvas } : {}) };
     });

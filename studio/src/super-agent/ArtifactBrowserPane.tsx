@@ -13,6 +13,8 @@ import { GameAssetPreview } from '../motion/gameAssetPreview';
 import { apiRelativePath, apiUrl } from '../../../shared/api-paths';
 import { detectGameAssetPreview } from '../../../shared/game-asset-preview';
 import { isMediaArtifact } from './assetPresentation';
+import { ImageArtifactView } from './ImageArtifactView';
+import { isUncommittedMidTurnPilotMedia, resolveViewerMediaUrl } from './imagePreviewReadiness';
 import { resolveMotionExportDownloadUrl, resolveMotionExportPlayUrl } from './motionExportUrls';
 import { brandCatalogFile, type BrandCatalogEntry } from '../../../shared/brand-catalog';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
@@ -47,6 +49,7 @@ import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { Popover } from '../components/ui/Popover';
 import { MenuPanel } from '../components/ui/MenuPanel';
 import { WebPublishPopover } from '../components/WebPublishPopover';
+import { ProjectPresenceBar, ProjectVisibilityControl } from '../motion/ProjectCollabControls';
 import { gameSharePlayCounts, normalizeWebPublishStats } from '../components/webPublishStats';
 import { GameShareGuide, openGameShareFromRemix, shouldOfferShareGuide } from './GameShareGuide';
 import type { WebPublishStatusResponse } from '../../../shared/web-publish';
@@ -2791,68 +2794,6 @@ function WorkspaceFileArtifactView({
   );
 }
 
-function ImageArtifactView({ url, title }: { url: string; title: string }) {
-  const { t } = useI18n();
-  const [zoom, setZoom] = useState(1);
-  const [failed, setFailed] = useState(false);
-
-  useEffect(() => {
-    setFailed(false);
-    setZoom(1);
-  }, [url]);
-
-  return (
-    <div className="om-sa-media-stage" data-kind="image">
-      <div className="om-sa-zoom-bar">
-        <IconButton
-          variant="ghost"
-          className="motion-icon-button"
-          aria-label={t('Zoom out')}
-          disabled={zoom <= 0.25}
-          onClick={() => setZoom(v => Math.max(0.25, Number((v - 0.25).toFixed(2))))}
-          icon={<RemixIcon name="zoom-out-line" size={15} />}
-        />
-        <Button
-          variant="plain"
-          type="button"
-          className="om-sa-zoom-readout"
-          onClick={() => setZoom(1)}
-          title={t('Reset zoom')}
-        >
-          {Math.round(zoom * 100)}%
-        </Button>
-        <IconButton
-          variant="ghost"
-          className="motion-icon-button"
-          aria-label={t('Zoom in')}
-          disabled={zoom >= 3}
-          onClick={() => setZoom(v => Math.min(3, Number((v + 0.25).toFixed(2))))}
-          icon={<RemixIcon name="zoom-in-line" size={15} />}
-        />
-      </div>
-
-      <div className="om-sa-image-checkerboard">
-        {failed ? (
-          <div className="om-empty om-sa-viewer-empty" role="alert">
-            <RemixIcon name="error-warning-line" size={24} />
-            <p>{t('Could not load image preview')}</p>
-            <Button variant="ghost" className="om-button h-auto" onClick={() => setFailed(false)}>
-              {t('Retry')}
-            </Button>
-          </div>
-        ) : (
-          <img
-            src={url}
-            alt={title}
-            style={{ transform: `scale(${zoom})` }}
-            onError={() => setFailed(true)}
-          />
-        )}
-      </div>
-    </div>
-  );
-}
-
 function mapCloudGameSearchToResources(
   projects: readonly GameSearchProjectItem[],
   templates: readonly GameSearchTemplateItem[],
@@ -3031,6 +2972,8 @@ export function ArtifactBrowserPane({
   const effectivePreviewBrowserSessionId = previewBrowserSessionId || fallbackPreviewSessionIdRef.current;
   const [viewMode, setViewMode] = useState<'preview' | 'code' | 'trailer'>('preview');
   const [gameMetaEntry, setGameMetaEntry] = useState<(GameArtifactMeta & { artifactId: string; requestedPublication?: string }) | null>(null);
+  const [gameVisibilityOverride, setGameVisibilityOverride] = useState<{ gameId: string; visibility: 'private' | 'team' } | null>(null);
+  const [gameVisibilityBusy, setGameVisibilityBusy] = useState(false);
   const [shareStatusEntry, setShareStatusEntry] = useState<{
     artifactId: string;
     status: WebPublishStatusResponse | null;
@@ -3998,8 +3941,7 @@ export function ArtifactBrowserPane({
     : undefined;
 
   const resolvedMediaUrl = activeArtifact && isMediaArtifact(activeArtifact.kind)
-    ? activeArtifact.url ? gameResourceUrl(activeArtifact.url)
-      : activeArtifact.assetId && activeArtifact.versionId ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId) : undefined
+    ? resolveViewerMediaUrl(activeArtifact) ?? undefined
     : undefined;
   const motionExportPlayUrl = activeArtifact?.kind === 'motion-export'
     ? resolveMotionExportPlayUrl(activeArtifact, cloud)
@@ -4447,6 +4389,46 @@ export function ArtifactBrowserPane({
       && pendingDeployArtifactId !== activeArtifact?.id && localShareAutoOpenArtifactId !== activeArtifact?.id
       && sharePanelOpenArtifactId !== activeArtifact?.id,
   });
+  const activeGameVisibility =
+    activeGameProjectId && gameVisibilityOverride?.gameId === activeGameProjectId
+      ? gameVisibilityOverride.visibility
+      : gameMeta?.game?.visibility;
+
+  const gameCollabNode =
+    !showNewTab &&
+    activeArtifact?.kind === 'game-project' &&
+    activeGameProjectId &&
+    gameSource === 'mine' ? (
+      <div className="om-motion-collab-group">
+        <ProjectPresenceBar
+          kind="game"
+          projectId={activeGameProjectId}
+          visibility={activeGameVisibility}
+        />
+        <ProjectVisibilityControl
+          visibility={activeGameVisibility}
+          isOwner={gameMeta?.game?.isOwner !== false}
+          busy={gameVisibilityBusy}
+          onChangeVisibility={async (next) => {
+            if (gameVisibilityBusy) return;
+            setGameVisibilityBusy(true);
+            try {
+              await gameApi.updateVisibility(activeGameProjectId, next);
+              setGameVisibilityOverride({ gameId: activeGameProjectId, visibility: next });
+              onNotify?.(next === 'team' ? t('Shared with team') : t('Set to private'), 'info');
+            } catch (error) {
+              onNotify?.(
+                error instanceof Error ? error.message : t('Could not update visibility.'),
+                'error',
+              );
+            } finally {
+              setGameVisibilityBusy(false);
+            }
+          }}
+        />
+      </div>
+    ) : null;
+
   const sharePopoverNode = !hasTrialActionRail && sharePopoverCore ? (
     <GameShareGuide gameId={activeArtifact?.kind === 'game-project' ? activeGameProjectId ?? null : null} eligible={shareGuideEligible}>
       {sharePopoverCore}
@@ -5134,8 +5116,9 @@ export function ArtifactBrowserPane({
           annotateNode={linkOnly ? null : annotateButtonNode}
           screenshotNode={linkOnly || useGameAnnotationTools ? null : screenshotButtonNode}
           consoleNode={linkOnly ? null : consoleButtonNode}
-          extraToolsNode={tuningTriggerNode || motionToolsNode ? (
+          extraToolsNode={gameCollabNode || tuningTriggerNode || motionToolsNode ? (
             <>
+              {gameCollabNode}
               {tuningTriggerNode}
               {motionToolsNode}
             </>
@@ -5466,6 +5449,7 @@ export function ArtifactBrowserPane({
               )}
 
               {gameBuildStatusNode}
+              {gameCollabNode}
               {tuningTriggerNode}
 
               {sharePopoverNode && (hasModeSwitch || showViewportMenu || Boolean(remixButtonNode)) && (
@@ -5786,7 +5770,17 @@ export function ArtifactBrowserPane({
             active={active}
           />
         ) : activeArtifact.kind === 'asset-image' && resolvedMediaUrl ? (
-          <ImageArtifactView url={resolvedMediaUrl} title={activeArtifact.title} />
+          <ImageArtifactView
+            url={resolvedMediaUrl}
+            fallbackUrl={
+              activeArtifact.assetId && activeArtifact.versionId
+                ? assetMediaUrl(activeArtifact.assetId, activeArtifact.versionId)
+                : undefined
+            }
+            title={activeArtifact.title}
+            pending={isUncommittedMidTurnPilotMedia(activeArtifact, Boolean(chatRunning))}
+            chatRunning={Boolean(chatRunning)}
+          />
         ) : activeArtifact.kind === 'asset-video' && resolvedMediaUrl ? (
           <div className="om-sa-media-stage" data-kind="video">
             <ManagedMediaElement kind="video" src={resolvedMediaUrl} />

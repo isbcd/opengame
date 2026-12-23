@@ -3,13 +3,19 @@
 const downloads = new Set([
   'DOWNLOAD_FAILED', 'DOWNLOAD_TIMEOUT', 'VIDEO_RESTRICTED', 'VIDEO_GONE', 'VIDEO_UNSUPPORTED',
   'MEDIA_TOO_LARGE', 'UNSAFE_URL', 'YT_DLP_REQUIRED', 'INVALID_MEDIA',
+  'VIDEO_FORMAT_UNAVAILABLE', 'VIDEO_NETWORK_ERROR', 'MEDIA_PROCESSING_FAILED',
 ]);
+
+const mediaFailures = new Set(['MEDIA_STORAGE_FAILED', 'MEDIA_PREPARATION_FAILED', 'INCOMPLETE_TIMELINE']);
 
 export function downloadCode(error: unknown, signal: AbortSignal) {
   const code = error instanceof Error && 'code' in error ? error.code : undefined;
   if (typeof code === 'string' && downloads.has(code)) return code;
   if (signal.reason?.name === 'TimeoutError' || code === 'ETIMEDOUT' ||
       (error instanceof Error && error.name === 'TimeoutError')) return 'DOWNLOAD_TIMEOUT';
+  if (typeof code === 'string' && /^(?:ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|ECONNREFUSED|ECONNRESET)$/.test(code)) {
+    return 'VIDEO_NETWORK_ERROR';
+  }
   if (error instanceof Error) {
     if (error.message === 'EXTERNAL_SITE_UNSUPPORTED') return 'VIDEO_UNSUPPORTED';
     if (error.message === 'Media too large') return 'MEDIA_TOO_LARGE';
@@ -30,7 +36,8 @@ const ADAPT_FAILURE_MESSAGES = new Set([
 
 export function adaptErrorCode(value: unknown) {
   if (typeof value !== 'string') return undefined;
-  if (value === 'MODEL_TIMEOUT' || value === 'INSUFFICIENT_BALANCE' || value === 'ADAPT_ANALYSIS_FAILED' || downloads.has(value)) {
+  if (value === 'MODEL_TIMEOUT' || value === 'INSUFFICIENT_BALANCE' || value === 'ADAPT_ANALYSIS_FAILED' ||
+      downloads.has(value) || mediaFailures.has(value)) {
     return value;
   }
   if (ADAPT_FAILURE_MESSAGES.has(value)) return 'ADAPT_ANALYSIS_FAILED';

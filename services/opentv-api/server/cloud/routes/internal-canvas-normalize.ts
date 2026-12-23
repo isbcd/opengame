@@ -97,19 +97,44 @@ const AUTHOR_OP_ALIASES: Record<string, string> = {
   edit_node: 'update_node',
   modify_node: 'update_node',
   set_node: 'update_node',
+  update_node_data: 'update_node',
+  patch_node_data: 'update_node',
+  set_node_data: 'update_node',
+  upsert_node: 'update_node',
+  replace_node: 'update_node',
   update: 'update_node',
   create_node: 'add_node',
   insert_node: 'add_node',
+  new_node: 'add_node',
   remove_node: 'delete_node',
   add_edge: 'connect_nodes',
   create_edge: 'connect_nodes',
+  insert_edge: 'connect_nodes',
+  add_connection: 'connect_nodes',
+  connect_node: 'connect_nodes',
   link_nodes: 'connect_nodes',
+  link: 'connect_nodes',
   connect: 'connect_nodes',
   remove_edge: 'disconnect_nodes',
   delete_edge: 'disconnect_nodes',
+  delete_connection: 'disconnect_nodes',
+  remove_connection: 'disconnect_nodes',
   unlink_nodes: 'disconnect_nodes',
+  unlink: 'disconnect_nodes',
   disconnect: 'disconnect_nodes',
+  set_graph: 'replace_graph',
+  update_graph: 'replace_graph',
+  put_graph: 'replace_graph',
+  save_graph: 'replace_graph',
 };
+
+function normalizeOpToken(raw: string): string {
+  return raw
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[\s-]+/g, '_')
+    .toLowerCase();
+}
 
 const FIRST_LAST_FRAME_MODES = new Set([
   'first-last-frame',
@@ -137,12 +162,33 @@ export function normalizeCanonicalNodeType(rawType: unknown, data: Record<string
   return mapped ?? 'text';
 }
 
+export function normalizePositiveDurationSeconds(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    return Math.max(1, Math.round(value));
+  }
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.max(1, Math.round(parsed));
+      }
+    }
+  }
+  return undefined;
+}
+
 export function normalizeNodeDataFields(
   rawData: Record<string, unknown>,
   nodeId: string,
   nodeType?: string,
 ): Record<string, unknown> {
   const data: Record<string, unknown> = { ...rawData };
+  for (const [key, val] of Object.entries(data)) {
+    if (val === null) {
+      delete data[key];
+    }
+  }
   if (typeof data.label !== 'string' || !data.label.trim()) {
     const alias = [data.title, data.name].find(v => typeof v === 'string' && v.trim()) as string | undefined;
     if (alias) {
@@ -163,13 +209,15 @@ export function normalizeNodeDataFields(
   if ((typeof data.model !== 'string' || !data.model.trim()) && typeof data.modelId === 'string' && data.modelId.trim()) {
     data.model = data.modelId.trim();
   }
-  if (
-    typeof data.durationSec !== 'number'
-    && typeof data.duration === 'number'
-    && Number.isFinite(data.duration)
-    && data.duration > 0
-  ) {
-    data.durationSec = Math.max(1, Math.round(data.duration));
+  const normalizedDurationSec = normalizePositiveDurationSeconds(data.durationSec);
+  const normalizedDurationAlias = normalizePositiveDurationSeconds(data.duration);
+  if (normalizedDurationSec !== undefined) {
+    data.durationSec = normalizedDurationSec;
+  } else if (data.durationSec === undefined && normalizedDurationAlias !== undefined) {
+    data.durationSec = normalizedDurationAlias;
+  }
+  if (normalizedDurationAlias !== undefined) {
+    data.duration = normalizedDurationAlias;
   }
   return data;
 }
@@ -217,6 +265,9 @@ function preprocessAuthorNode(rawNode: unknown): unknown {
   if (next.type !== undefined && typeof next.type !== 'string') {
     delete next.type;
   }
+  if (next.position === null) {
+    delete next.position;
+  }
   return next;
 }
 
@@ -248,6 +299,11 @@ function preprocessAuthorEdge(rawEdge: unknown): unknown {
     ...(sourceHandle !== undefined ? { sourceHandle } : {}),
     ...(targetHandle !== undefined ? { targetHandle } : {}),
   };
+  for (const optionalKey of ['id', 'sourceHandle', 'targetHandle', 'label']) {
+    if (cleaned[optionalKey] === null) {
+      delete cleaned[optionalKey];
+    }
+  }
   for (const aliasKey of ['from', 'fromNodeId', 'fromId', 'sourceNodeId', 'to', 'toNodeId', 'toId', 'targetNodeId', 'fromHandle', 'toHandle']) {
     delete cleaned[aliasKey];
   }
@@ -257,11 +313,25 @@ function preprocessAuthorEdge(rawEdge: unknown): unknown {
 function preprocessAuthorGraph(rawGraph: unknown): unknown {
   if (!rawGraph || typeof rawGraph !== 'object' || Array.isArray(rawGraph)) return rawGraph;
   const rec = rawGraph as Record<string, unknown>;
-  return {
+  const cleaned: Record<string, unknown> = {
     ...rec,
     ...(Array.isArray(rec.nodes) ? { nodes: rec.nodes.map(preprocessAuthorNode) } : {}),
     ...(Array.isArray(rec.edges) ? { edges: rec.edges.map(preprocessAuthorEdge) } : {}),
   };
+  for (const optionalKey of ['aspectRatio', 'targetDurationSec', 'maxDurationSec', 'consistencyLock']) {
+    if (cleaned[optionalKey] === null) {
+      delete cleaned[optionalKey];
+    }
+  }
+  const normTargetDur = normalizePositiveDurationSeconds(cleaned.targetDurationSec);
+  if (typeof cleaned.targetDurationSec === 'string' && normTargetDur !== undefined) {
+    cleaned.targetDurationSec = normTargetDur;
+  }
+  const normMaxDur = normalizePositiveDurationSeconds(cleaned.maxDurationSec);
+  if (typeof cleaned.maxDurationSec === 'string' && normMaxDur !== undefined) {
+    cleaned.maxDurationSec = normMaxDur;
+  }
+  return cleaned;
 }
 
 function preprocessAuthorOperation(rawOp: unknown): unknown {
@@ -272,12 +342,12 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
   let rawOpName = '';
   if (hasExplicitOp) {
     opSourceKey = 'op';
-    rawOpName = (rawRec.op as string).trim().toLowerCase();
+    rawOpName = normalizeOpToken(rawRec.op as string);
   } else if (typeof rawRec.action === 'string' && rawRec.action.trim()) {
     opSourceKey = 'action';
-    rawOpName = rawRec.action.trim().toLowerCase();
+    rawOpName = normalizeOpToken(rawRec.action);
   } else if (typeof rawRec.type === 'string' && rawRec.type.trim()) {
-    const candidate = rawRec.type.trim().toLowerCase();
+    const candidate = normalizeOpToken(rawRec.type);
     if (CANONICAL_AUTHOR_OPS.has(candidate) || Object.hasOwn(AUTHOR_OP_ALIASES, candidate)) {
       opSourceKey = 'type';
       rawOpName = candidate;
@@ -299,7 +369,7 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
       : rawRec;
   const op = rec.op;
   if (op === 'replace_graph' && rec.graph) {
-    return { ...rec, graph: preprocessAuthorGraph(rec.graph) };
+    return { op: 'replace_graph', graph: preprocessAuthorGraph(rec.graph) };
   }
   if (op === 'add_node') {
     if (rec.node) {
@@ -342,17 +412,24 @@ function preprocessAuthorOperation(rawOp: unknown): unknown {
       if (rec[key] !== undefined && patch[key] === undefined) patch[key] = rec[key];
       if (nodeObj?.[key] !== undefined && patch[key] === undefined) patch[key] = nodeObj[key];
     }
-    if (nodeId && Object.keys(patch).length > 0) {
+    const position =
+      (nodeObj?.position && typeof nodeObj.position === 'object' && !Array.isArray(nodeObj.position)
+        ? nodeObj.position
+        : rec.position && typeof rec.position === 'object' && !Array.isArray(rec.position)
+          ? rec.position
+          : undefined);
+    if (nodeId && (Object.keys(patch).length > 0 || position)) {
       return {
         op: 'update_node',
         nodeId,
-        data: patch,
-        ...(nodeObj?.position ? { node: { id: nodeId, position: nodeObj.position, data: {} } } : {}),
+        ...(Object.keys(patch).length > 0 ? { data: patch } : {}),
+        ...(position ? { node: { id: nodeId, position, data: {} } } : {}),
       };
     }
   }
-  if (op === 'delete_node' && !rec.nodeId && typeof rec.id === 'string') {
-    return { op: 'delete_node', nodeId: rec.id };
+  if (op === 'delete_node') {
+    const targetId = [rec.nodeId, rec.id, rec.node_id].find(v => typeof v === 'string' && v.trim()) as string | undefined;
+    if (targetId) return { op: 'delete_node', nodeId: targetId };
   }
   if (op === 'connect_nodes') {
     const rawEdge = rec.edge && typeof rec.edge === 'object' && !Array.isArray(rec.edge)

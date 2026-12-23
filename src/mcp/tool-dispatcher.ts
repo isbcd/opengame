@@ -256,6 +256,16 @@ export interface McpDomainPorts {
       claims: PilotTurnClaims,
       call: CloudAssetIndexCall,
     ): Promise<Record<string, unknown>>;
+    readChatUploadBytes?(
+      claims: PilotTurnClaims,
+      input: { uploadId: string; maxBytes?: number },
+    ): Promise<{
+      uploadId: string;
+      filename: string;
+      mimeType: string;
+      sizeBytes: number;
+      bytes: Buffer;
+    }>;
   };
   /** In-repo OpenTV cloud bridge port (`studio === 'tv'`, Contract ② `/api/internal/opentv/*`). */
   pilotTv?: PilotTvPort;
@@ -708,17 +718,33 @@ export class McpToolDispatcher {
           const tvInput = normalizeTvKernelArgs(argsObj);
           validateInput(definition.inputSchema, tvInput);
           accepted = true;
+          const readAssetBytes = this.ports.assets?.readAssetBytes;
+          const readChatUploadBytes = this.ports.pilotGames?.readChatUploadBytes;
           const { result: rawResult, workId } = await dispatchPilotTvTool(
             name,
             tvInput,
             ctx.auth,
             this.ports.pilotTv,
-            this.ports.assets?.readAssetBytes
-              ? {
-                  readWorkspaceAssetBytes: (authCtx, input) =>
-                    this.ports.assets!.readAssetBytes!(authCtx, input),
-                }
-              : undefined,
+            {
+              ...(readAssetBytes
+                ? {
+                    readWorkspaceAssetBytes: (authCtx, input) => readAssetBytes(authCtx, input),
+                  }
+                : {}),
+              ...(readChatUploadBytes
+                ? {
+                    readChatUploadBytes: (_authCtx, input) => {
+                      if (!claims?.chatId?.trim()) {
+                        throw new CloudError('FORBIDDEN', 'Chat upload binding requires an active Pilot conversation.', {
+                          status: 403,
+                          applied: false,
+                        });
+                      }
+                      return readChatUploadBytes(claims, input);
+                    },
+                  }
+                : {}),
+            },
           );
           const result = publicToolResult(rawResult) as Record<string, unknown>;
           emitToolFinished('success', workId ? { workId } : undefined);
@@ -1079,7 +1105,10 @@ export class McpToolDispatcher {
     };
 
     try {
-      if (inputSchema) argsObj = normalizeToolArguments(name, inputSchema, rawArgs);
+      if (inputSchema) {
+        const normalized = normalizeToolArguments(name, inputSchema, rawArgs);
+        argsObj = pilotTurn ? inferPilotToolStudio(name, normalized) : normalized;
+      }
       return await runWithMcpToolTimeout(
         name,
         argsObj,
@@ -1413,7 +1442,7 @@ export class McpToolDispatcher {
         ? {
             plan: billing.plan,
             mediaEntitlement: billing.mediaEntitlement,
-            ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
+            ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}), ...(billing.hasWalletBalance !== undefined ? { hasWalletBalance: billing.hasWalletBalance } : {}),
             ...(billing.unavailable ? { unavailable: true } : {}),
             ...(billing.signupGrantUsage ? { signupGrantUsage: billing.signupGrantUsage } : {}),
             ...(billing.signupGrant !== undefined ? { signupGrant: billing.signupGrant } : {}),

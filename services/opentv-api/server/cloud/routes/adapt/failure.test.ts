@@ -68,7 +68,8 @@ it('exposes a writer 524 as a scoped timeout only after a failed Adapt job is fo
 it('preserves only safe download errors through the media queue message boundary', async () => {
   const videoUrl = 'https://media.invalid/video.mp4?token=private';
   for (const [code, expected] of [['VIDEO_RESTRICTED', 'VIDEO_RESTRICTED'], ['DOWNLOAD_TIMEOUT', 'DOWNLOAD_TIMEOUT'],
-    ['ETIMEDOUT', 'DOWNLOAD_TIMEOUT'], ['unknown', 'DOWNLOAD_FAILED']]) {
+    ['ETIMEDOUT', 'DOWNLOAD_TIMEOUT'], ['unknown', 'DOWNLOAD_FAILED'], ['ECONNRESET', 'VIDEO_NETWORK_ERROR'],
+    ['VIDEO_FORMAT_UNAVAILABLE', 'VIDEO_FORMAT_UNAVAILABLE']]) {
     const { db, api, job, poll } = fixture();
     job.nodeId = 'adapt_analyze';
     api.media = async () => {
@@ -104,7 +105,50 @@ it('reports a provider payment refusal separately from a failed download', async
   assert.deepEqual(await poll('other'), job);
 });
 
-it('OPEND-8515: persists safe adapt download errorCode to tv_jobs so polling survives Redis misses and maps unrecognized URL failures to DOWNLOAD_FAILED', async () => {
+it('preserves processing and storage failures without disclosing URLs or queue error details', async t => {
+  const logs: unknown[][] = [];
+  t.mock.method(console, 'error', (...args: unknown[]) => { logs.push(args); });
+  const videoUrl = 'https://media.invalid/file.mp4?token=private';
+  const sourceId = 'media-12345678-1234-4123-8123-123456789012';
+  for (const [stage, code] of [['read', 'MEDIA_STORAGE_FAILED'], ['probe', 'MEDIA_PROCESSING_FAILED']]) {
+    const { db, api, job, poll } = fixture();
+    job.nodeId = 'adapt_analyze';
+    const sha = '0'.repeat(64);
+    const ref = stage === 'read' ? { sha, videoUrl: undefined } : { videoUrl, sha: undefined };
+    const store = { get: async () => { throw new Error(videoUrl); } } as unknown as Parameters<typeof processMedia>[1];
+    api.media = async () => {
+      await processMedia(db, store, mediaConfig({ FFPROBE_PATH: '/missing-probe-for-test' }), {
+        kind: 'adapt_analyze', workspaceId: 'ws', sourceId, videoUrl: ref.videoUrl, blobSha256: ref.sha,
+      }, false, async () => 'source.mp4');
+      throw new Error('Expected media failure');
+    };
+    await assert.rejects(execute(db, { ...ticket, kind: 'adapt_analyze', ref }, api), { message: code });
+    assert.deepEqual(await poll(), { ...job, errorCode: code });
+    assert.deepEqual(logs.find(args => args[0] === '[opentv-adapt-media-failed]' &&
+      (args[1] as { stage: string }).stage === stage)?.[1], { jobId: sourceId.slice(6), stage, code });
+  }
+  for (const upstreamStatus of [412, 'token=private', 700]) {
+    const { db } = fixture();
+    const fetchFile = async () => { throw Object.assign(new Error(videoUrl), { code: 'VIDEO_RESTRICTED', upstreamStatus }); };
+    await assert.rejects(processMedia(db, {} as Parameters<typeof processMedia>[1], mediaConfig({}),
+      { kind: 'adapt_analyze', workspaceId: 'ws', sourceId, videoUrl }, false, fetchFile), { message: 'VIDEO_RESTRICTED' });
+    assert.deepEqual(logs.at(-1), ['[opentv-adapt-media-failed]', {
+      jobId: sourceId.slice(6), stage: 'download', code: 'VIDEO_RESTRICTED',
+      ...(upstreamStatus === 412 ? { upstreamStatus } : {}),
+    }]);
+  }
+  assert.doesNotMatch(JSON.stringify(logs), /token|private|missing-probe-for-test|media\.invalid/);
+});
+
+it('reports an incomplete source timeline separately from failed media preparation', async () => {
+  const { db, api, job, poll } = fixture();
+  job.nodeId = 'adapt_analyze';
+  api.generate = async () => { throw new Error('INCOMPLETE_TIMELINE'); };
+  await assert.rejects(execute(db, { ...ticket, kind: 'adapt_analyze' }, api), { message: 'INCOMPLETE_TIMELINE' });
+  assert.deepEqual(await poll(), { ...job, errorCode: 'INCOMPLETE_TIMELINE' });
+});
+
+it('OPEND-8515: persists a safe media preparation error when the worker fails without identifying a stage', async () => {
   const { db, api, job, poll, client } = fixture();
   job.nodeId = 'adapt_analyze';
   const origConnect = db.connect.bind(db);
@@ -122,15 +166,15 @@ it('OPEND-8515: persists safe adapt download errorCode to tv_jobs so polling sur
     };
   };
   api.media = async () => {
-    throw new Error('unexpected yt-dlp crash');
+    throw new Error('unexpected queue crash');
   };
   await assert.rejects(
     execute(db, { ...ticket, kind: 'adapt_analyze', ref: { videoUrl: 'https://x.com/OpenAI/status/123', sha: undefined } }, api),
-    { message: 'DOWNLOAD_FAILED' },
+    { message: 'MEDIA_PREPARATION_FAILED' },
   );
-  // Even when Redis is completely unavailable, durable tv_jobs.error_code still surfaces DOWNLOAD_FAILED.
+  // The persistent code survives a Redis outage.
   client.get = async () => { throw new Error('Redis unavailable'); };
-  assert.deepEqual(await poll(), { ...job, errorCode: 'DOWNLOAD_FAILED' });
+  assert.deepEqual(await poll(), { ...job, errorCode: 'MEDIA_PREPARATION_FAILED' });
 
   // Safe internal adapt model rejections & malformed JSON/suggestions map cleanly to ADAPT_ANALYSIS_FAILED while private errors stay hidden.
   const f2 = fixture(500);

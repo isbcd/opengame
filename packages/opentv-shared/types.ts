@@ -114,6 +114,10 @@ export interface ProjectMetadata {
   tags?: string[];
   adaptationMeta?: ProjectAdaptationMeta;
   sourceTemplateId?: string;
+  visibility?: 'private' | 'team';
+  isOwner?: boolean;
+  ownerName?: string | null;
+  ownerAvatarUrl?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -408,6 +412,7 @@ export interface CanvasNodeData extends Record<string, unknown> {
   outputAssets?: AssetRef[];
   outputText?: string;
   lastJobId?: string;
+  batchWarning?: number;
   lastCostUsd?: number;
   lastDurationMs?: number;
   errorMessage?: string;
@@ -805,6 +810,8 @@ export interface AccountStatus {
   workspaceName?: string;
   workspaceType?: OpenDesignWorkspaceType;
   workspaceRole?: string;
+  writable?: boolean;
+  effectiveWriteAccess?: 'writable' | 'read_only' | 'unknown';
   activeWorkspace?: OpenDesignWorkspaceSummary;
   /** An available fallback is only a proposal until the user selects it. */
   workspaceConfirmationRequired?: boolean;
@@ -1034,6 +1041,8 @@ export interface AgentSession {
 }
 
 export interface WorkflowJob {
+  nodeFailures?: import('./workflow-scope.ts').NodeFailure[];
+  batchWarning?: number;
   workflowJobId?: string;
   videoDispatch?: { status: 'submitting' | 'stopped'; workspaceId?: string };
   videoTask?: Pick<VideoOrder, 'taskId' | 'workspaceId' | 'status' | 'actualCostUsd'>;

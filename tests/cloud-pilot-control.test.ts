@@ -5446,3 +5446,46 @@ test('OPEND-6402: queued cloud messages follow the latest switched model across 
     assert.equal(afterQ3.queuedMessages?.length ?? 0, 0);
   });
 }));
+
+test('OPEND-8648: isSilentEmptyCappedPilotTurn catches 32k-token silent blank turns without affecting normal or mock idle turns', async () => {
+  const { isSilentEmptyCappedPilotTurn } = await import('../gateway/super-agent.ts');
+  const u1 = { id: 'u-1', role: 'user' as const, text: 'Build a 3D WebGL tourbillon', createdAt: 1 };
+
+  // Model exhausted 32,000 output tokens in hidden reasoning with zero assistant text, tools, or artifacts -> true
+  assert.equal(
+    isSilentEmptyCappedPilotTurn({ messages: [u1], lastTurnUsage: { inputTokens: 12362, outputTokens: 32000, totalTokens: 48458 } }, 'u-1', new Set()),
+    true,
+  );
+  // Mock / zero-usage empty completion -> false
+  assert.equal(
+    isSilentEmptyCappedPilotTurn({ messages: [u1], lastTurnUsage: undefined }, 'u-1', new Set()),
+    false,
+  );
+  // Non-empty assistant reply -> false
+  assert.equal(
+    isSilentEmptyCappedPilotTurn(
+      { messages: [u1, { id: 'a-1', role: 'assistant', text: 'Done', createdAt: 2 }], lastTurnUsage: { outputTokens: 32000 } },
+      'u-1',
+      new Set(),
+    ),
+    false,
+  );
+  // Tool call happened -> false
+  assert.equal(
+    isSilentEmptyCappedPilotTurn(
+      { messages: [u1, { id: 't-1', role: 'tool', text: 'write', createdAt: 2 }], lastTurnUsage: { outputTokens: 32000 } },
+      'u-1',
+      new Set(),
+    ),
+    false,
+  );
+  // Artifact produced -> false
+  assert.equal(
+    isSilentEmptyCappedPilotTurn(
+      { messages: [u1], lastTurnUsage: { outputTokens: 32000 } },
+      'u-1',
+      new Set(['design:p1']),
+    ),
+    false,
+  );
+});

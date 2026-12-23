@@ -6,6 +6,7 @@ import { adaptErrorCode, adaptErrorKey, tryHint } from '../../adapt-errors.ts';
 import { digest } from '../../auth/amr.ts';
 import { register, type Output } from '../../workers/media/db.ts';
 import { transaction } from '../projects/common.ts';
+import { checkedBeats, selection, type SourceInfo } from './analysis-clock.ts';
 import { draftSchema, mediaUrl, save, session, validDraft, type Reference } from './store.ts';
 import { takePrompt } from './workflow.ts';
 
@@ -25,9 +26,10 @@ export interface Ticket {
 export type Enqueue = (ticket: Ticket) => Promise<void>;
 export interface Services {
   recordFailure?: (key: string, code: string) => Promise<unknown>;
-  media: (ticket: Ticket) => Promise<Record<string, Output> & { source?: Output & { duration?: number; hasAudio?: boolean } }>;
+  media: (ticket: Ticket) => Promise<Record<string, Output> & { source?: Output & SourceInfo }>;
   authorize: (ticket: Ticket) => Promise<WorkspaceActor>;
-  generate: (ticket: Ticket, actor: WorkspaceActor, data: object, sheet?: string, clips?: string[]) => Promise<Record<string, unknown>>;
+  generate: (ticket: Ticket, actor: WorkspaceActor, data: object, sheet?: string, clips?: string[],
+    clock?: ReturnType<typeof selection>) => Promise<Record<string, unknown>>;
   cast: (ticket: Ticket, actor: WorkspaceActor) => Promise<Output>;
 }
 
@@ -153,24 +155,28 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
   try {
     const state = analysisId ? await session(db, ws, analysisId, runId) : undefined;
     if (analysisId && !state) throw new Error('Missing source');
-    let source: { duration?: number; hasAudio?: boolean } | undefined;
+    let clock: ReturnType<typeof selection> | undefined;
     if (ref && (ref.videoUrl || ref.sha)) {
       let outputs: Awaited<ReturnType<Services['media']>>;
       try {
         outputs = await services.media(ticket);
       } catch (err) {
-        // Ensure external URL ingest failures always carry a safe, localized errorCode (OPEND-8515).
-        const msg = err instanceof Error ? err.message : undefined;
-        const safeMediaCode = adaptErrorCode(msg);
-        if (safeMediaCode) throw err;
-        if (ref.videoUrl) throw new Error('DOWNLOAD_FAILED');
-        throw err;
+        // Queue failures also cover storage, decoding and frame extraction.
+        // Never guess a download failure from the source type or forward raw worker text.
+        const code = adaptErrorCode(err instanceof Error ? err.message : undefined);
+        throw new Error(code ?? 'MEDIA_PREPARATION_FAILED');
       }
-      source = outputs.source;
+      if (kind === 'adapt_analyze') {
+        clock = selection(outputs.source ?? {}, ticket.input, Object.keys(outputs).filter(n => n.startsWith('frame-')).length);
+      }
       await transaction(db, async tx => {
         const current = await session(tx, ws, analysisId!, runId, true);
         if (!current) throw new Error('Missing source');
         Object.assign(current.doc.media, await attachMedia(tx, ticket, outputs));
+        if (clock?.aspectRatio) {
+          current.doc.analysis.aspectRatio = clock.aspectRatio;
+          state!.doc.analysis.aspectRatio = clock.aspectRatio;
+        }
         await save(tx, ws, current.doc);
         Object.assign(state!.doc.media, current.doc.media);
       });
@@ -184,18 +190,20 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
     const result = cast ? {} : await services.generate(ticket, actor, {
       storyText: state?.doc.storyText, analysis: state?.doc.analysis, draft: state?.detail.draft, request: ticket.input,
     }, state?.doc.media['contact.jpg'], Object.entries(state?.doc.media ?? {})
-      .filter(([name]) => /^reader-[0-5]\.mp4$/.test(name)).sort().map(([, sha]) => sha));
-    if (kind === 'adapt_analyze' && source?.duration) {
+      .filter(([name]) => /^reader-[0-5]\.mp4$/.test(name)).sort().map(([, sha]) => sha), clock);
+    if (clock) {
+      // Validate outside the provider fallback chain. A bad timeline must never
+      // cause another billable request or become a reusable successful analysis.
+      const { startSec, endSec, durationSec, hasAudio, sourceDurationSec } = clock;
+      result.beats = checkedBeats(result.beats, durationSec);
       const video = result.coverageMode === 'video' || result.coverageMode === 'chapters';
-      const audioSent = video && !!source.hasAudio;
-      const startSec = Number(ticket.input.startSec ?? 0);
-      const endSec = Math.min(Number(ticket.input.endSec ?? source.duration), source.duration);
-      result.durationSec = endSec - startSec;
+      const audioSent = video && hasAudio;
+      result.durationSec = durationSec;
       result.evidence = {
-        version: 1, sourceDurationSec: source.duration, ranges: [{ startSec, endSec }],
+        version: 2, sourceDurationSec, ranges: [{ startSec, endSec }],
         coverageMode: result.coverageMode, videoReader: video ? result.modelUsed : undefined,
-        audioSent, audioFallback: audioSent ? undefined : source.hasAudio ? 'unavailable' : 'no-track',
-        reviewCount: 0, captionCount: 0, frameCount: video ? 0 : Object.keys(state?.doc.media ?? {}).filter(n => n.startsWith('frame-')).length,
+        audioSent, audioFallback: audioSent ? undefined : hasAudio ? result.audioFallback ?? 'unavailable' : 'no-track',
+        reviewCount: 0, captionCount: 0, frameCount: video ? 0 : clock.frameTimes?.length ?? 0,
       };
     }
     await transaction(db, async tx => {
