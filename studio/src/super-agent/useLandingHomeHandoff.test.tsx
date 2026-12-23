@@ -158,6 +158,7 @@ describe('useLandingHomeHandoff', () => {
 
   it.each([
     ['editor', 'restored', 'ok'], ['missing', 'failed', 'not_found'], ['expired', 'expired', 'expired'],
+    ['first snapshot', 'failed', 'save_failed'],
     ['owner', 'failed', 'owner_mismatch'], ['conflict', 'conflict', 'kept_existing'], ['storage', 'failed', 'save_failed'],
     ['claim read', 'failed', 'read_failed'], ['claim', 'failed', 'save_failed'], ['read', 'failed', 'read_failed'], ['guest', 'failed', 'read_failed'],
     ['upload', 'failed', 'unknown'], ['other', '', ''], ['consumed', '', ''], ['other owner', '', ''], ['legacy', '', ''],
@@ -196,6 +197,20 @@ describe('useLandingHomeHandoff', () => {
     await act(async () => root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />));
     await flush();
     if (scenario === 'editor') expect(send).not.toHaveBeenCalled();
+    if (scenario === 'first snapshot') {
+      const storage = safeSessionStorage()!;
+      const key = 'om:studio:landing-draft:v1';
+      expect(JSON.parse(storage.getItem(key)!).payload.prompt).toBe(record.prompt);
+      expect(send).not.toHaveBeenCalled();
+      expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ autoSend: false }));
+      vi.stubGlobal('sessionStorage', null);
+      edit('changed');
+      expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('Your prompt was not saved. Copy it before leaving this page.');
+      expect(send).toHaveBeenCalledTimes(1);
+      vi.stubGlobal('sessionStorage', storage);
+      edit('changed');
+      expect(JSON.parse(storage.getItem(key)!).payload.prompt).toBe('changed');
+    }
     edit(record.prompt);
     edit(record.prompt);
     await act(async () => controls.setEpoch(2));
@@ -1285,31 +1300,9 @@ describe('useLandingHomeHandoff', () => {
     mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
 
     const applyPendingHandoff = vi.fn();
-    function Harness() {
-      const [selection, setSelection] = useState<AgentSelection>({
-        engine: 'pilot',
-        model: 'default',
-        reasoning: 'default',
-      });
-      const routedChatIdRef = useRef<string | null>(null);
-      useLandingHomeHandoff({
-        active: true,
-        agents: [],
-        agentsLoaded: true,
-        chatId: null,
-        cloudGuest: false,
-        cloudAccountEpoch: 1,
-        selection,
-        routedChatIdRef,
-        setSelection,
-        markModelPicked: vi.fn(),
-        onChatIdChange: vi.fn(),
-        applyPendingHandoff,
-      });
-      return null;
-    }
-
-    await act(async () => { root.render(<Harness />); });
+    await act(async () => {
+      root.render(<HandoffHarness controls={{} as HandoffHarnessControls} applyPendingHandoff={applyPendingHandoff} />);
+    });
     await flush(10);
 
     expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();

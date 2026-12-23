@@ -522,8 +522,10 @@ function useStudioLandingHomeHandoff({
     await deleteLandingHomeHandoff(requestId);
   }, [clear]);
   const trackEditor = useCallback((state: Parameters<typeof onEditor>[0]) => {
-    onEditor(state);
-    if (state.occupied && !state.busy && state.requestId === latestTerminal.current?.id) latestTerminal.current?.event.edited();
+    const saved = onEditor(state);
+    if (saved !== undefined && state.occupied && state.requestId === latestTerminal.current?.id) {
+      latestTerminal.current?.event.edited(saved);
+    }
   }, [onEditor]);
   return { finish, onEditor: trackEditor, clear };
 }

@@ -21,7 +21,7 @@ it.each(['sent', 'failed', 'unknown', 'skipped', 'timeout', 'hide'] as const)('w
   const terminal = landingTerminal('draft');
   terminal.observe(rollout);
   terminal.expectEditor();
-  if (status === 'skipped') terminal.edited();
+  if (status === 'skipped') terminal.edited(true);
   else {
     const listen = vi.spyOn(window, 'addEventListener');
     const finish = terminal.sending();
@@ -35,7 +35,7 @@ it.each(['sent', 'failed', 'unknown', 'skipped', 'timeout', 'hide'] as const)('w
     else finish(status);
     finish('sent');
   }
-  terminal.edited();
+  terminal.edited(true);
   expect(send).toHaveBeenCalledTimes(1);
   expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({
     result: 'restored', reason_code: 'ok', auto_send: ['timeout', 'hide'].includes(status) ? 'unknown' : status,

@@ -59,6 +59,6 @@ export function landingTerminal(id: string) {
   return { observe, report, sending,
     get settled() { return settled; },
     expectEditor() { waiting = true; },
-    edited() { if (waiting) report('ok'); },
+    edited(saved: boolean) { if (waiting) report(saved ? 'ok' : 'save_failed'); },
   };
 }

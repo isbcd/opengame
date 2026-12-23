@@ -161,9 +161,9 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       return;
     }
     const { prompt, attachments } = state;
-    if (!failed.current && draft.payload.prompt === prompt && draft.payload.attachments === attachments) return;
+    if (!failed.current && draft.payload.prompt === prompt && draft.payload.attachments === attachments) return true;
     draft.payload = { ...draft.payload, prompt, attachments };
-    persist(draft);
+    return persist(draft);
   }, [persist]);
 
   return { remember, clear, onEditor, keepExisting };
