@@ -157,8 +157,9 @@ export function SidebarUpgradeCard({
   });
   if (hidden) return null;
   if (readiness === 'pending') {
+    const pendingClassName = collapsed ? `${styles.card} ${styles.cardCollapsed}` : styles.card;
     return (
-      <section className={collapsed ? `${styles.card} ${styles.cardCollapsed}` : styles.card}
+      <section className={pendingClassName}
         data-upgrade-state="pending" aria-hidden="true" inert style={{ visibility: 'hidden' }}>
         {!collapsed && <>
           <span className={styles.title}><br /></span>
