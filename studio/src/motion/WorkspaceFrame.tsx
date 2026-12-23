@@ -1356,8 +1356,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     onChooseStudio: chooseStudio,
     onOpenScenario: workflowsEnabled ? (id, runId) => openScenario(id, runId) : undefined,
     onOpenScenarioHub: workflowsEnabled ? () => openScenarioHub() : undefined,
-    workflowAppsActive: Boolean(navPage.workflowApps && !navSettings && !navTemplatesPage),
-    onOpenWorkflowApp: (slug = 'drama-ad') => navigatePage({ workflowApps: true, workflowAppSlug: slug, templates: false, settings: null }),
     openSettings,
     openAsset,
     onCommunity: feed => navigatePage({ explore: true, workspaceRail: dockWorkspaceRail, community: feed.id, medium: null, templates: false }),

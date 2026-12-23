@@ -533,7 +533,6 @@ export type AppNavigationProps = {
   designActive?: boolean;
   cinemaActive?: boolean;
   scenarioActive?: ScenarioId | 'hub' | null;
-  workflowAppsActive?: boolean;
   settings: SettingsSection | null;
   trackingPage: CreativePage;
   onNewTask: () => void;
@@ -545,7 +544,6 @@ export type AppNavigationProps = {
   onChooseStudio: (studio: CreativeStudio, kind?: Modality) => void;
   onOpenScenario?: (id: ScenarioId, runId?: string) => void;
   onOpenScenarioHub?: () => void;
-  onOpenWorkflowApp?: (slug?: string) => void;
   openSettings: (section: SettingsSection) => void;
   openAsset: (assetId: string, version: string) => void;
   onCommunity: (community: ExploreCommunity) => void;
@@ -742,7 +740,6 @@ export function AppSidebar({
   designActive,
   cinemaActive,
   scenarioActive,
-  workflowAppsActive,
   settings,
   trackingPage,
   onNewTask, loginBonus,
@@ -754,7 +751,6 @@ export function AppSidebar({
   onChooseStudio,
   onOpenScenario,
   onOpenScenarioHub,
-  onOpenWorkflowApp,
   openSettings,
   openAsset,
   onCommunity,
@@ -1625,25 +1621,6 @@ export function AppSidebar({
                   </Button>
                 );
               })}
-              {onOpenWorkflowApp && (
-                <Button
-                  variant="plain"
-                  type="button"
-                  className="om-app-sidebar-item"
-                  data-studio="drama-ad"
-                  data-active={workflowAppsActive || undefined}
-                  aria-current={workflowAppsActive ? 'page' : undefined}
-                  onPointerEnter={() => {
-                    scheduleCloseFlyout(70);
-                    prefetchStudioTarget('apps');
-                  }}
-                  onFocus={() => prefetchStudioTarget('apps')}
-                  onClick={() => navigateAndClose(() => onOpenWorkflowApp('drama-ad'))}
-                >
-                  <SidebarHoverIcon name="clapperboard-line" filled={Boolean(workflowAppsActive)} />
-                  <span className="om-app-sidebar-item-label">{t('Drama Ad Workbench')}</span>
-                </Button>
-              )}
             </div>
           )}
 
