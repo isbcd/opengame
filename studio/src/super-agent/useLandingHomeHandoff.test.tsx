@@ -551,7 +551,8 @@ describe('useLandingHomeHandoff', () => {
         await flush();
       }
       if (scenario === 'offline') {
-        await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+        await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
         expect(reads).toBe(3);
         expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
       }

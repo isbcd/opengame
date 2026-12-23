@@ -96,7 +96,8 @@ it.each(['503', 'offline', 'timeout', 'database', 'recovered', 'navigated', 'swi
   },
 );
 
-it.each(['recovery', 'failure', 'repeated refresh', 'stale confirmation', 'account switch'])(
+it.each(['recovery', 'failure', 'repeated refresh', 'stale confirmation', 'account switch',
+  'slow failures', 'late success', 'late draft', 'slow success', 'slow catalog', 'slow upload'])(
   'bounds landing retries across account epochs on %s', async scenario => {
     vi.useFakeTimers();
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -120,6 +121,24 @@ it.each(['recovery', 'failure', 'repeated refresh', 'stale confirmation', 'accou
     });
     mocks.claim.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
     mocks.account.mockRejectedValue(new Error('unavailable'));
+    const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    if (scenario === 'late draft') {
+      mocks.read.mockResolvedValueOnce('unavailable').mockImplementationOnce(async () => { await wait(3000); return record; });
+      mocks.account.mockResolvedValue(owner);
+    }
+    if (scenario === 'slow failures') mocks.account.mockImplementation(async () => { await wait(430); throw Error('503'); });
+    if (scenario === 'late success' || scenario === 'slow success') {
+      if (scenario === 'late success') mocks.account.mockRejectedValueOnce(new Error('503'));
+      mocks.account.mockImplementationOnce(async () => { await wait(3000); return owner; }).mockResolvedValue(owner);
+    }
+    if (scenario === 'slow catalog' || scenario === 'slow upload') {
+      mocks.account.mockRejectedValueOnce(new Error('503')).mockResolvedValue(owner);
+      if (scenario === 'slow catalog') Object.assign(record, { model: 'unavailable' });
+      else {
+        Object.assign(record, { files: [new File(['data'], 'file.txt')] });
+        mocks.upload.mockImplementation(async () => { await wait(3000); return { id: 'file', kind: 'file', title: 'file.txt' }; });
+      }
+    }
     const notice = vi.fn();
     const controls = {} as HandoffHarnessControls;
     const root = createRoot(document.createElement('div'));
@@ -132,11 +151,44 @@ it.each(['recovery', 'failure', 'repeated refresh', 'stale confirmation', 'accou
       await flush();
     };
     try {
-      await act(async () => root.render(<LandingHarness controls={controls} onNotice={notice} applyPendingHandoff={vi.fn()} />));
+      await act(async () => root.render(<LandingHarness controls={controls} initialAgentsLoaded={scenario !== 'slow catalog'}
+        onNotice={notice} applyPendingHandoff={vi.fn()} />));
       await flush();
+      if (scenario === 'slow failures' || scenario === 'late success' || scenario === 'late draft') {
+        if (scenario === 'slow failures') {
+          for (let epoch = 2; epoch <= 16; epoch++) {
+            await advance(200);
+            await refresh(epoch);
+          }
+        } else {
+          await advance(1000);
+          await advance(1000);
+        }
+        expect(notice).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledTimes(1);
+        await advance(5000);
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(notice).toHaveBeenCalledTimes(1);
+        expect(JSON.parse(send.mock.calls[0][1].body)).toMatchObject({ result: 'failed', reason_code: 'read_failed', auto_send: 'skipped' });
+        expect(mocks.upload).not.toHaveBeenCalled();
+        expect(mocks.remove).not.toHaveBeenCalled();
+        expect(mocks.hold).not.toHaveBeenCalled();
+        return;
+      }
+      if (scenario.startsWith('slow ')) {
+        await advance(1000);
+        await advance(3200);
+        if (scenario === 'slow catalog') await act(async () => controls.setAgentsLoaded(true));
+        await flush();
+        expect(notice).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+        expect(mocks.hold).toHaveBeenCalledTimes(1);
+        return;
+      }
       if (scenario === 'stale confirmation') {
         await advance(1000);
         expect(finishCheck).toBeDefined();
+        mocks.account.mockResolvedValue(owner);
       } else await advance(400);
       if (scenario === 'account switch') mocks.account.mockResolvedValue({ ...owner, appUserId: 'second' });
       await refresh(2);
@@ -152,7 +204,7 @@ it.each(['recovery', 'failure', 'repeated refresh', 'stale confirmation', 'accou
       await advance(600);
       expect(send).not.toHaveBeenCalled();
       expect(notice).not.toHaveBeenCalled();
-      expect(mocks.account).toHaveBeenCalledTimes(scenario === 'stale confirmation' ? 3 : 2);
+      expect(mocks.account).toHaveBeenCalledTimes(scenario === 'stale confirmation' ? 4 : 2);
       if (scenario === 'recovery' || scenario === 'stale confirmation') {
         mocks.account.mockResolvedValue(owner);
         await advance(400);
