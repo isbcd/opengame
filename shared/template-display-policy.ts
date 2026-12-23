@@ -18,7 +18,7 @@ export type CoverLocale = 'global' | 'zh-CN';
  *
  * Entries upgraded to clean English key art should be removed from this map (or marked `'global'`).
  */
-export const COVER_LOCALE_BY_GAME_ID: Readonly<Record<string, CoverLocale>> = {
+const COVER_LOCALE_BY_GAME_ID: Readonly<Record<string, CoverLocale>> = {
   // Static community cover still contains prominent Chinese UI text ("星陨战纪 / 开始对战");
   // excluded from homepage spotlight slots and demoted in non-ZH locales until replaced with global art.
   'community-starfall-moba': 'zh-CN',
@@ -29,26 +29,26 @@ export const COVER_LOCALE_BY_GAME_ID: Readonly<Record<string, CoverLocale>> = {
  * bare debug HUD screenshots, or text-heavy menu captures). They remain searchable and directly
  * playable by ID/link, but are excluded from homepage spotlight rails and demoted out of first-fold browse.
  */
-export const LOW_VISUAL_COVER_GAME_IDS: ReadonlySet<string> = new Set([
+const LOW_VISUAL_COVER_GAME_IDS: ReadonlySet<string> = new Set([
   'community-tennis-go-wild',
   'community-rambo-dino',
   'community-i-would-have-gotten-away',
 ]);
 
 /** Default stride for interleaving visual, locale-appropriate community hits into official templates (3 official : 1 community). */
-export const COMMUNITY_INTERLEAVE_STRIDE = 3;
+const COMMUNITY_INTERLEAVE_STRIDE = 3;
 
-export function isZhLocale(locale?: string | null): boolean {
+function isZhLocale(locale?: string | null): boolean {
   const normalized = locale?.trim().toLowerCase() ?? '';
   return normalized === 'zh' || normalized.startsWith('zh-');
 }
 
-export function gameCoverLocale(game: Pick<GameCard, 'id'> & { coverLocale?: CoverLocale }): CoverLocale {
+function gameCoverLocale(game: Pick<GameCard, 'id'> & { coverLocale?: CoverLocale }): CoverLocale {
   return game.coverLocale ?? COVER_LOCALE_BY_GAME_ID[game.id] ?? 'global';
 }
 
 /** Returns true when a card's cover text matches the viewer's locale (global covers match every locale). */
-export function isCoverLocaleEligible(
+function isCoverLocaleEligible(
   game: Pick<GameCard, 'id'> & { coverLocale?: CoverLocale },
   locale?: string | null,
 ): boolean {
@@ -70,7 +70,7 @@ export function isHomepageEligibleGame(
 }
 
 /** Interleave primary and secondary lists at a fixed stride while preserving relative order inside each group. */
-export function interleaveByStride<T>(primary: readonly T[], secondary: readonly T[], stride: number): T[] {
+function interleaveByStride<T>(primary: readonly T[], secondary: readonly T[], stride: number): T[] {
   if (!primary.length) return [...secondary];
   if (!secondary.length) return [...primary];
   const step = Math.max(1, Math.floor(stride));

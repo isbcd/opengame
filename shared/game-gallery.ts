@@ -50,7 +50,7 @@ export function isTopEarningGame(game: Pick<GameCard, 'tags' | 'badges'>): boole
 }
 
 /** Spreads portrait games through the list (one after every two landscape games) so both orientations show up together. */
-export function interleavePortrait(list: GameCard[]): GameCard[] {
+function interleavePortrait(list: GameCard[]): GameCard[] {
   const portrait = list.filter(game => game.orientation === 'portrait');
   const others = list.filter(game => game.orientation !== 'portrait');
   if (!portrait.length || !others.length) return list;
