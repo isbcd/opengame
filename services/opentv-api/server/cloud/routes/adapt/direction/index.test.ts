@@ -127,3 +127,73 @@ it('carries the completed action through both explicit and automatic joins witho
     assert.deepEqual(joined.lines?.[1], { ...b.lines[0], startSec: 8, endSec: 10 });
   }
 });
+
+it('plans an exact runtime from the live model durations, retaining fixed model and shot count constraints', async () => {
+  const sparse = { ...option, durations: [4,9] };
+  assert.deepEqual(chooseProfile([sparse], '9:16', undefined, 30).plan, [4,4,4,9,9]);
+  assert.deepEqual(chooseProfile([{ ...option, durations: [5,10,30] }], '9:16', undefined, 30, 1).plan, [30]);
+  const limited = { ...option, durations: [4,8] };
+  const alternate = { ...option, model: 'alternate' };
+  assert.equal(chooseProfile([limited, alternate], '9:16', undefined, 30).model, 'alternate');
+  for (const input of [{ videoModelMode: 'fixed', videoModel: limited.model }, { shotCount: 2 }]) {
+    await assert.rejects(directDraft(context, { targetDurationSec: 30, ...input }, [limited, alternate],
+      'writer', false, async () => assert.fail('no paid request for an impossible combination')),
+    { message: 'ADAPT_TARGET_DURATION_UNSUPPORTED' });
+  }
+});
+
+function draftSeconds(...seconds: number[]) {
+  return { ...raw, shots: seconds.map((durationSec, i) => ({ ...take, takeId: 't' + i, handoff: 'reset', durationSec })) };
+}
+
+it('rewrites a 60-second proposal for a 30-second request without scaling shots or treating source runtime as the target', async () => {
+  const calls: string[] = [];
+  const generated = draftSeconds(10,10,10,10,10,10);
+  const result = await directDraft({ analysis: { durationSec: 197 } }, { targetDurationSec: 30 },
+    [{ ...option, durations: [7,10,11,12] }], 'writer', false, async (phase, system, user) => {
+      calls.push(phase);
+      if (phase === 'review') return { edits: [] };
+      if (phase === 'repair') {
+        assert.match(system, /初稿合计 60 秒.*恰好 30 秒/);
+        assert.match(system, /10\+10\+10=30/);
+        return draftSeconds(7,11,12);
+      }
+      assert.doesNotMatch(system, /全片合计不超过 60|无需拍满/);
+      const data = JSON.parse(user);
+      assert.equal(data.referenceAnalysis.durationSec, 197);
+      assert.equal(data.productionBudget.targetDurationSec, 30);
+      assert.equal(data.productionBudget.maxTotalSeconds, 30);
+      assert.deepEqual(data.productionBudget.suggestedTakeSeconds, [10,10,10]);
+      return generated;
+    });
+  assert.deepEqual(calls, ['write','repair','review']);
+  assert.equal(result.targetDurationSec, 30);
+  assert.deepEqual(result.shots.map(s => s.durationSec), [7,11,12]);
+  assert.deepEqual(generated.shots.map(s => s.durationSec), [10,10,10,10,10,10]);
+});
+
+it('never publishes a wrong runtime, an unsupported take or a wrong explicit take count after a failed repair', async () => {
+  for (const durations of [[10,10], [8,12,10], [10,10,5,5]]) {
+    const calls: string[] = [];
+    await assert.rejects(directDraft(context, { targetDurationSec: 30, shotCount: 3 }, [option], 'writer', true, async phase => {
+      calls.push(phase);
+      return draftSeconds(...durations);
+    }), { message: 'ADAPT_TARGET_DURATION_MISMATCH' });
+    assert.deepEqual(calls, ['write','repair']);
+  }
+});
+
+it('keeps the 60-second ceiling and flexible pacing when no duration was requested', async () => {
+  for (const seconds of [[10,5], [10,10,10,10,10,10]]) {
+    const result = await directDraft(context, {}, [option], 'writer', false, async (phase, _system, user) => {
+      if (phase === 'review') return { edits: [] };
+      assert.equal(phase, 'write');
+      assert.deepEqual(JSON.parse(user).productionBudget, { allowedTakeSeconds: [5,10], maxTotalSeconds: 60 });
+      return draftSeconds(...seconds);
+    });
+    assert.equal(result.targetDurationSec, undefined);
+    assert.deepEqual(result.shots.map(s => s.durationSec), seconds);
+  }
+  await assert.rejects(directDraft(context, {}, [option], 'writer', false,
+    async () => draftSeconds(10,10,10,10,10,10,5)), /Invalid shooting plan/);
+});

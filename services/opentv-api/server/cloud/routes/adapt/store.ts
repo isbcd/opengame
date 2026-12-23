@@ -5,6 +5,7 @@ import { cloudPrefix, type WorkspaceActor } from '../../../../../../packages/ope
 import { requiresPlatformResolver } from '../../../../../../packages/opentv-shared/remake-link.ts';
 import { digest as hash } from '../../auth/amr.ts';
 import { resolvePublicUrl } from '../../workers/media/url.ts';
+import { durationTarget } from './direction/duration.ts';
 import { digest, name } from '../projects/common.ts';
 
 const samplesBase = 'https://raw.githubusercontent.com/nexu-io/opentv/d8864bf05e897e85b7be1308882c36206ff6cb0e/examples/';
@@ -17,6 +18,7 @@ export const samples = ([
 }));
 
 export const reference = z.strictObject({
+  targetDurationSec: durationTarget.optional(),
   locale: z.enum(['zh-CN', 'en-US', 'ja-JP', 'ko-KR']).optional(),
   blobSha256: digest.optional(), fileHash: digest.optional(), storyText: z.string().trim().min(1).max(15000).optional(),
   videoUrl: z.string().trim().min(1).max(8192).optional(), sampleId: name.optional(),
@@ -62,7 +64,20 @@ export async function source(input: z.infer<typeof reference>, platformScope?: s
 
 export type Reference = NonNullable<Awaited<ReturnType<typeof source>>>;
 export const binding = z.object({ analysisId: name, runId: name.optional() });
+// Keep only validated writing choices, never a caller's draft, secrets or
+// upload details. The reference runtime and the requested runtime are distinct.
+export const scriptOptions = z.object({
+  targetDurationSec: durationTarget.optional(), videoModel: name.optional(),
+  suggestionId: name.optional(), customDirection: z.string().max(8192).optional(),
+  targetStyle: name.optional(), shotCount: z.union([z.literal('auto'), z.int().min(1).max(300)]).optional(),
+  aspectRatio: z.enum(['9:16','16:9','1:1']).optional(), useCustomOnly: z.boolean().optional(),
+  videoModelMode: z.enum(['auto','fixed']).optional(), directorPass: z.boolean().optional(),
+});
+export type ScriptOptions = z.infer<typeof scriptOptions>;
+
 export const draftSchema = z.looseObject({
+  targetDurationSec: durationTarget.optional(),
+  allowedTakeSeconds: z.array(durationTarget).min(1).max(60).optional(),
   ...binding.shape, recommendedVideoModel: name.optional(), revision: z.int().positive().optional(), adaptedTitle: name.optional(),
   characters: z.array(z.looseObject({ libraryItemId: name.optional(), photoUrl: z.string().optional() })).max(8).optional(),
   aspectRatio: z.enum(['9:16','16:9','1:1']).optional(),
@@ -78,6 +93,10 @@ export const draftSchema = z.looseObject({
 });
 export type Draft = z.infer<typeof draftSchema>;
 type Run = {
+  targetDurationSec?: number;
+  // Failed and pending requests must not change the approved draft or its
+  // budget. Only an exact retry on this run can inherit these private fields.
+  pendingScript?: { jobId: string; pilot: boolean; request: ScriptOptions };
   draft?: Draft;
   workflow?: Record<string, unknown>;
   proposals?: { jobId: string; proposal: { summary: string; action: string; prompt: string } }[];
@@ -92,7 +111,7 @@ export interface Document {
   visibility?: 'private' | 'team';
   storyText?: string;
   analysisJobId?: string;
-  pilotJobs?: { jobId: string; runId: string; requestHash: string; turnHash: string }[];
+  pilotJobs?: { jobId: string; runId: string; requestHash: string; turnHash: string; targetDurationSec?: number }[];
   analysis: Record<string, unknown> & { id: string; sourceTitle: string; sourceKind: string; aspectRatio: '9:16' | '16:9' | '1:1' };
   media: Record<string, string>;
   runs: Record<string, Run>;
@@ -211,7 +230,9 @@ export async function session(
     runId: r.run_id, projectId: r.project_id, status: r.status, createdAt: r.created_at,
     adaptedTitle: doc.runs[r.run_id]?.draft?.adaptedTitle ?? '', shotCount: doc.runs[r.run_id]?.draft?.shots?.length ?? 0,
   }));
-  return { doc, row, access, detail: { analysis: doc.analysis, activeRunId: row.run_id, runs,
+  const targetDurationSec = current.draft ? current.draft.targetDurationSec
+    : current.pendingScript?.request.targetDurationSec ?? current.targetDurationSec;
+  return { doc, row, access, detail: { analysis: doc.analysis, activeRunId: row.run_id, runs, targetDurationSec,
     draft: current.draft ?? null, workflow: current.workflow ?? null, status: row.status, projectId: row.project_id } };
 }
 
@@ -238,11 +259,12 @@ export async function sessions(db: Pool | PoolClient, ws: string, key?: string, 
   }).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
-export async function addRun(tx: PoolClient, ws: string, doc: Document, draft?: Draft) {
+export async function addRun(tx: PoolClient, ws: string, doc: Document, draft?: Draft, targetDurationSec?: number) {
   const runId = randomUUID();
-  doc.runs[runId] = draft ? { draft: { ...draft, runId, revision: 1 } } : {};
+  const reusedAnalysis = targetDurationSec && Object.keys(doc.runs).length > 0;
+  doc.runs[runId] = draft ? { draft: { ...draft, runId, revision: 1 } } : { targetDurationSec };
   await tx.query(`INSERT INTO tv_adapt_runs(workspace_id,source_id,run_id,status) VALUES ($1,$2,$3,$4)`,
-    [ws, doc.analysis.id, runId, draft ? 'drafted' : 'queued']);
+    [ws, doc.analysis.id, runId, draft ? 'drafted' : reusedAnalysis ? 'analyzed' : 'queued']);
   await save(tx, ws, doc);
   return runId;
 }

@@ -18,6 +18,8 @@ import {
 } from '../../gateway/cloud/pilot/tv-canvas-summary.ts';
 import { checkSkillsV2, EXPECTED_SKILLS_V2 } from '../../scripts/check-skills-v2.ts';
 import { CLOUD_SKILLS, frontMatterValue } from '../../scripts/upload-cloud-skills.ts';
+import { adaptationTurnGuidance } from '../../gateway/cloud/pilot/tv-adaptation.ts';
+import type { SuperAgentMessage } from '../../shared/super-agent.ts';
 import { RuntimeEnv } from '../../shared/runtime-env.ts';
 import {
   resolveTvAdvancedCapabilities,
@@ -316,5 +318,51 @@ describe('TV Studio SuperAgent Strategy (L1 / L2 / L3 / L4)', () => {
 
     // Full skills-v2 validator passes end-to-end
     await checkSkillsV2({ quiet: true });
+  });
+});
+
+describe('TV adaptation routing', () => {
+  const user = (text: string): SuperAgentMessage => ({ id: 'u', role: 'user', text, createdAt: 1 });
+  const analysis = (order: string): SuperAgentMessage => ({
+    id: 'a', role: 'tool', text: '', createdAt: 0,
+    toolEvent: {
+      callId: 'a', tool: 'mcp__opendesign__opendesign_studio_action', label: '', status: 'completed',
+      outputPreview: JSON.stringify({
+        studio: 'tv', action: 'adapt_drama', analysisId: 'analysis', runId: 'run', phase: 'analysis',
+        status: 'succeeded', directionOrder: order, analysis: { logline: 'story'.repeat(750) },
+      }).slice(0, 2400) + '…',
+    },
+  });
+
+  it('routes supplied stories without commandeering template, canvas or original briefs', () => {
+    const source = user('帮我把这个故事改编成短剧。十年后她回到小镇。');
+    for (const mode of ['tv', 'super-agent']) {
+      assert.match(adaptationTurnGuidance(mode, [source], source)!, /storyText/);
+      for (const text of ['帮我新建一个空白画布。', '想一个职场反转短剧', '挑一个亲情短剧模板']) {
+        const other = user(text);
+        assert.equal(adaptationTurnGuidance(mode, [other], other), undefined);
+      }
+    }
+    assert.equal(adaptationTurnGuidance('motion', [source], source), undefined);
+  });
+
+  it('anchors a typed choice to the card despite a clipped result and a conflicting assistant reply', () => {
+    const previous = analysis('id-3,choice-7,unrelated');
+    const commentary: SuperAgentMessage = { id: 'b', role: 'assistant', text: '第二个 id-3', createdAt: 1 };
+    for (const text of ['就第二个吧，先写一集，半分钟就行。', '选2', 'option 2']) {
+      const turn = user(text);
+      const result = adaptationTurnGuidance('tv', [previous, commentary, turn], turn)!;
+      assert.match(result, /"suggestionId":"choice-7"/);
+      assert.match(result, /targetDurationSec/);
+      assert.doesNotMatch(result, /id-3|unrelated/);
+    }
+    for (const text of ['第二个是什么意思？', '第二个，和第三个有什么区别', '不要第二个', '2分钟', '第一集',
+      '第二个，先别写', '第二个，不要写剧本', '第二个，为什么适合我', '2, or 3', '选2，改用第一个吧']) {
+      const turn = user(text);
+      assert.doesNotMatch(adaptationTurnGuidance('tv', [previous, turn], turn)!, /"subAction":"draft_script"/);
+    }
+    const turn = user('2');
+    assert.doesNotMatch(adaptationTurnGuidance('tv', [analysis('a,unsafe injection,c'), turn], turn)!, /unsafe/);
+    assert.equal(adaptationTurnGuidance('tv', [previous, { ...user('新任务'), id: 'new' }, turn], turn), undefined);
   });
 });

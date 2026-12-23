@@ -53,7 +53,7 @@ const STAGE_LABEL_KEYS: Record<string, string> = {
 
 function formatCreditCount(raw: string, formatNumber: (n: number) => string): string {
   const num = Number(raw);
-  return Number.isFinite(num) ? formatNumber(num) : raw;
+  return Number.isSafeInteger(num) ? formatNumber(num) : raw;
 }
 
 export function TvStageQuoteCard({
@@ -108,7 +108,16 @@ export function TvStageQuoteCard({
     return card.pricedNodeIds;
   }, [card.nodeId, card.nodeIds, card.pricedNodeIds]);
 
-  const creditsLabel = formatCreditCount(card.baselineCost, formatNumber);
+  const credits = formatCreditCount(card.baselineCost, formatNumber);
+  // A clipped preview with no cap falls back to "0" and cannot be confirmed here.
+  // Only quote a known amount, never reconstruct it from a percentage.
+  const hasRetakeCap = typeof card.retakeCap === 'string' && /^\d+$/.test(card.retakeCap)
+    && (card.canConfirmInChat || !/^0+$/.test(card.retakeCap));
+  const estimate = hasRetakeCap
+    ? t('Base estimate of {credits} credits, plus up to {retakeCap} credits for retakes.', {
+        credits, retakeCap: formatCreditCount(card.retakeCap, formatNumber),
+      })
+    : t('Base estimate of {credits} credits.', { credits });
   const stageKey = card.stage ? STAGE_LABEL_KEYS[card.stage.toLowerCase()] : undefined;
   const stageBadge = stageKey ? t(stageKey) : undefined;
   const nodeCount = focusNodeIds.length;
@@ -208,30 +217,18 @@ export function TvStageQuoteCard({
   const summaryText = isConfirmed
     ? (isPartial
       ? (remainingNodes !== undefined && remainingNodes > 0
-        ? t('Confirmed {count} of {total} nodes ({credits} credits). Watch progress on the right TV canvas; {remaining} remaining workflow nodes have not started yet.', {
+        ? t('Confirmed {count} of {total} nodes. The remaining {remaining} nodes have not started yet.', {
             count: nodeCount,
             total: totalCanvasNodes!,
-            credits: creditsLabel,
             remaining: remainingNodes,
           })
-        : t('Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.', {
-            count: nodeCount,
-            credits: creditsLabel,
-          }))
-      : t('Confirmed ({credits} credits). Follow live node progress directly on the right TV canvas.', { credits: creditsLabel }))
+        : t('Confirmed {count} nodes in this stage. Other nodes have not started yet.', { count: nodeCount }))
+      : t('Confirmed. Follow progress on the right TV canvas.'))
     : card.canConfirmInChat
-      ? (isPartial && totalCanvasNodes !== undefined
-        ? t('Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.', {
-            credits: creditsLabel,
-            count: nodeCount,
-            total: totalCanvasNodes,
-            retakeCapPercent: card.retakeCapPercent ?? 20,
-          })
-        : t('Estimated {credits} credits (includes up to {retakeCapPercent}% retake buffer). Confirmed nodes start running directly on the right canvas.', {
-            credits: creditsLabel,
-            retakeCapPercent: card.retakeCapPercent ?? 20,
-          }))
-      : t('Estimated {credits} credits. Open the TV canvas to review the full node list and confirm.', { credits: creditsLabel });
+      ? (isPartial
+        ? t('Only this stage will run. Other nodes will wait until you continue.')
+        : t('After confirmation, nodes start running on the right canvas.'))
+      : t('Open the TV canvas to review the full node list and confirm.');
 
   const handleContinueRemaining = () => {
     if (!onContinueTvWorkflow || continueDisabled) return;
@@ -257,7 +254,7 @@ export function TvStageQuoteCard({
               {targetBadge}
             </span>
           </div>
-          <p className="om-sa-approval-summary">{summaryText}</p>
+          <p className="om-sa-approval-summary">{estimate} {summaryText}</p>
         </div>
       </div>
 

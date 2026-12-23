@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-import { I18nProvider } from '../i18n/I18n';
+import { ensureLocaleNamespaces, I18nProvider } from '../i18n/I18n';
 import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
 import { TvStageQuoteCard } from './TvStageQuoteCard';
 import { resetTvQuoteConfirmationCacheForTest, type TvStageQuoteCardData } from './tvStageQuote';
@@ -53,6 +53,38 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     vi.restoreAllMocks();
     resetTvQuoteConfirmationCacheForTest();
     closeMonetizationGate();
+  });
+
+  it.each([true, false])('separates the quoted base and additional retake cap in Chinese (partial=%s)', async partial => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('', { status: 404 }));
+    await ensureLocaleNamespaces('zh-CN', ['super-agent']);
+    const card = makeCard({
+      baselineCost: '20400', retakeCap: '4080', retakeCapPercent: 20, totalCanvasNodeCount: partial ? 7 : 2,
+      nodeIds: partial ? ['char_luli', 'char_suyao'] : undefined, stage: undefined,
+    });
+    await act(async () => {
+      root.render(<I18nProvider initialLocale="zh-CN"><TvStageQuoteCard card={card} /></I18nProvider>);
+    });
+    const summary = container.querySelector('.om-sa-approval-summary')?.textContent;
+    expect(summary).toContain('基础预估 20,400 积分，重拍额度上限另计 4,080 积分。');
+    expect(summary).toContain(partial ? '仅运行本阶段' : '确认后，节点将在右侧画布开始运行');
+    expect(summary).not.toMatch(/20%|已扣|24,480/);
+    expect(fetchSpy.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
+  });
+
+  it('uses the actual retake cap, not a percentage, and never infers a missing cap from a clipped preview', async () => {
+    const render = async (retakeCap: string) => {
+      await act(async () => {
+        root.render(<I18nProvider initialLocale="en">
+          <TvStageQuoteCard card={makeCard({ retakeCap, canConfirmInChat: false })} />
+        </I18nProvider>);
+      });
+      return container.querySelector('.om-sa-approval-summary')?.textContent;
+    };
+    expect(await render('365')).toContain('Base estimate of 2,352 credits, plus up to 365 credits for retakes.');
+    for (const cap of ['0', '', 'invalid']) {
+      expect(await render(cap)).toBe('Base estimate of 2,352 credits. Open the TV canvas to review the full node list and confirm.');
+    }
   });
 
   it('confirms a TV stage quote against same-origin /confirm and focuses confirmed nodes on canvas', async () => {
@@ -107,6 +139,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     });
     expect(container.querySelector('.om-sa-tv-quote')?.getAttribute('data-tv-quote-state')).toBe('confirmed');
     expect(container.textContent).toContain('TV canvas stage running');
+    expect(container.textContent).toContain('Base estimate of 2,352 credits, plus up to 470 credits for retakes.');
   });
 
   it('syncs already-confirmed status on mount via GET /api/opentv/quotes/:quoteId', async () => {
@@ -247,6 +280,7 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
               pricedNodeLabels: { 'n-char-linye': '主角三视图 · 侦探林夜' },
               totalCanvasNodeCount: 10,
               baselineCost: '0',
+              retakeCap: '0',
             })}
             isLatest
             onContinueTvWorkflow={onContinue}
@@ -258,8 +292,8 @@ describe('TvStageQuoteCard (OPEND-8429)', () => {
     expect(container.textContent).toContain('Partial stage · 1/10 nodes');
     expect(container.textContent).toContain('Included nodes (1): 主角三视图 · 侦探林夜');
     expect(container.querySelector('.om-sa-approval-pre')?.textContent).toBe('主角三视图 · 侦探林夜');
-    expect(container.textContent).toContain('Confirmed 1 of 10 nodes (0 credits)');
-    expect(container.textContent).toContain('9 remaining workflow nodes have not started yet');
+    expect(container.textContent).toContain('Base estimate of 0 credits, plus up to 0 credits for retakes.');
+    expect(container.textContent).toContain('Confirmed 1 of 10 nodes. The remaining 9 nodes have not started yet.');
 
     const continueBtn = [...container.querySelectorAll('button')].find((b) =>
       b.textContent?.includes('Continue remaining nodes'),

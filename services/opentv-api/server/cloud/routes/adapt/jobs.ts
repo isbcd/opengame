@@ -8,8 +8,9 @@ import type { CloudEnv } from '../../auth/session.ts';
 import { register, type Output } from '../../workers/media/db.ts';
 import { transaction } from '../projects/common.ts';
 import { checkedBeats, selection, type SourceInfo } from './analysis-clock.ts';
-import { draftSchema, mediaUrl, save, session, validDraft, type Reference } from './store.ts';
+import { draftSchema, mediaUrl, save, session, validDraft, type Document, type Reference } from './store.ts';
 import { takePrompt } from './workflow.ts';
+import { durationMismatch, fitsDuration } from './direction/duration.ts';
 
 export type Kind = 'adapt_analyze' | 'adapt_regenerate_suggestions' | 'adapt_draft_script'
   | 'adapt_replan' | 'adapt_revise_shot' | 'adapt_cast_generate';
@@ -114,6 +115,14 @@ const staging = z.object({
   visualPrompt: z.string().max(8192).optional(), camera: z.string().max(1024).optional(),
 });
 
+function checkScriptRequest(doc: Document, ticket: Ticket) {
+  if (!ticket.runId || !['adapt_draft_script', 'adapt_replan'].includes(ticket.kind)) return;
+  const pending = doc.runs[ticket.runId]?.pendingScript;
+  if (!pending) return;
+  if (pending.request.targetDurationSec !== ticket.input.targetDurationSec) throw new Error(durationMismatch);
+  if (pending.jobId !== ticket.jobId) throw new Error('Draft changed during generation');
+}
+
 async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, unknown>) {
   const { workspaceId: ws, analysisId, runId, kind, revision } = ticket;
   const state = await session(tx, ws, analysisId!, runId, true);
@@ -150,7 +159,10 @@ async function complete(tx: PoolClient, ticket: Ticket, result: Record<string, u
       return;
     }
     if (detail.workflow) throw new Error('Workflow already built');
-    const draft = draftSchema.parse({ ...result, analysisId, runId, revision: (revision ?? 0) + 1 });
+    checkScriptRequest(doc, ticket);
+    const draft = draftSchema.parse({ ...result, analysisId, runId,
+      targetDurationSec: ticket.input.targetDurationSec, revision: (revision ?? 0) + 1 });
+    if (!fitsDuration(draft.shots, draft.targetDurationSec, draft.allowedTakeSeconds)) throw new Error(durationMismatch);
     if (!draft.shots?.length || !await validDraft(tx, ws, doc, runId, draft)) throw new Error('Invalid generated draft');
     doc.runs[runId] = { draft };
   }
@@ -186,6 +198,7 @@ export async function execute(db: Pool, ticket: Ticket, services: Services) {
   try {
     const state = analysisId ? await session(db, ws, analysisId, runId) : undefined;
     if (analysisId && !state) throw new Error('Missing source');
+    if (state) checkScriptRequest(state.doc, ticket);
     let clock: ReturnType<typeof selection> | undefined;
     if (ref && (ref.videoUrl || ref.sha)) {
       // An agent turn can sit in the queue. Recheck before media access as

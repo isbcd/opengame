@@ -2598,8 +2598,8 @@ describe('Super Agent short-drama conversation', () => {
   it('routes a source, decision, script and canvas through the same TV tool without production', async () => {
     const called: string[] = [];
     const requests: Record<string, unknown>[] = [];
-    const analysis = { id: ids.analysisId, sourceTitle: '演示', logline: '情节'.repeat(1800) };
-    const draft = { ...ids, revision: 3, shots: [{ index: 1 }] };
+    const analysis = { id: ids.analysisId, sourceTitle: '演示', logline: '情节'.repeat(1800), suggestions: [{ id: 'q' }, { id: 'r' }] };
+    const draft = { ...ids, revision: 3, shots: [{ index: 1, durationSec: 12 }, { index: 2, durationSec: 18 }] };
     const port = createHttpPilotTvPort({
       baseUrl: 'https://tv.internal', serviceToken: 'service',
       fetchImpl: async (url, init) => {
@@ -2636,15 +2636,24 @@ describe('Super Agent short-drama conversation', () => {
     const done = await send({ subAction: 'status', ...ids, jobId: start.jobId });
     assert.match(JSON.stringify(done).slice(0, 300), /"phase":"analysis"/);
     assert.equal(done.runId, ids.runId);
+    assert.equal(done.directionOrder, 'q,r');
     const resume = await send({ subAction: 'get', analysisId: ids.analysisId });
     assert.equal(resume.runId, ids.runId);
     assert.equal(resume.status, 'succeeded');
-    const writing = await send({ subAction: 'draft_script', ...ids, customDirection: '从妹妹的角度重写' });
+    const writing = await send({ subAction: 'draft_script', ...ids, customDirection: '从妹妹的角度重写', targetDurationSec: 30 });
+    assert.equal(requests[3].targetDurationSec, 30);
     assert.equal(requests[3].customDirection, '从妹妹的角度重写');
     const ready = await send({ subAction: 'status', ...ids, jobId: writing.jobId });
     assert.match(JSON.stringify(ready).slice(0, 300), /"phase":"draft","revision":3/);
-    const canvas = await send({ subAction: 'build_workflow', ...ids });
+    assert.match(String(ready.nextStep), /60 seconds per episode/);
+    assert.match(String(ready.nextStep), /expectedDraftRevision/);
+    const canvas = await send({ subAction: 'build_workflow', ...ids, expectedDraftRevision: ready.revision });
+    assert.equal(requests[5].expectedDraftRevision, 3);
+    assert.equal(canvas.nextStep, undefined);
     assert.equal(canvas.phase, 'workflow');
+    assert.equal(ready.savedDurationSec, 30);
+    assert.equal(canvas.savedDurationSec, ready.savedDurationSec);
+    assert.equal(canvas.revision, ready.revision);
     assert.equal(canvas.canvasId, 'canvas-1');
     assert.equal(canvas.embedPath, '/opentv-app/projects/proj-1/canvas/canvas-1?cloud=1&embed=studio');
     assert.deepEqual(called, ['analyze', 'status', 'get', 'draft_script', 'status', 'build_workflow']);

@@ -5,6 +5,7 @@ import type { PoolClient } from 'pg';
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { planSteps } from '../../workers/gen/plan.ts';
 import { createProject } from '../projects/templates.ts';
+import { durationMismatch, durationUnsupported, fitsDuration } from './direction/duration.ts';
 import { motionAtCut } from './direction/continuity.ts';
 import { mediaUrl, save, type Document, type Draft } from './store.ts';
 
@@ -64,7 +65,11 @@ export async function build(tx: PoolClient, actor: WorkspaceActor, doc: Document
   const adaptedTitle = draft.adaptedTitle ?? doc.analysis.sourceTitle;
   const model = draft.videoModelMode === 'auto' && draft.recommendedVideoModel
     ? draft.recommendedVideoModel : videoModel || draft.recommendedVideoModel || 'auto';
+  const target = doc.runs[run]?.draft?.targetDurationSec ?? doc.runs[run]?.targetDurationSec ?? draft.targetDurationSec;
+  const profile = doc.runs[run]?.draft;
+  if (target && profile?.allowedTakeSeconds && model !== profile.recommendedVideoModel) throw new Denied(409, durationUnsupported);
   const shots = shootingShots(draft.shots ?? []);
+  if (!fitsDuration(shots, target, profile?.allowedTakeSeconds)) throw new Denied(409, durationMismatch);
   const nodes = shots.map((shot, i) => ({
     id: 'shot-' + (i + 1), type: 'video' as const, position: { x: 360 * i, y: 0 },
     data: {

@@ -1,4 +1,5 @@
 import { normalizeOpenMotionToolName, type SuperAgentMessage } from '../../../shared/super-agent';
+import { parseTvAdaptationPreview as preview, parseTvAdaptationSelection } from '../../../shared/tv-adaptation-handoff';
 
 type Row = Record<string, unknown>;
 const record = (value: unknown): Row | undefined =>
@@ -9,11 +10,13 @@ const id = (value: unknown) => /^[\w-]{1,128}$/.test(text(value)) ? text(value) 
 
 type Phase = 'analysis' | 'draft';
 type Reference = { analysisId: string; runId: string; phase: Phase; revision?: number };
-type Failure = 'upload' | 'failed' | 'cancelled';
+type Failure = 'upload' | 'failed' | 'cancelled' | 'durationUnsupported' | 'durationMismatch';
 
 function failure(data: Row): Failure {
   if (data.status === 'cancelled') return 'cancelled';
   const code = text(data.errorCode ?? record(data.error)?.code);
+  if (code === 'ADAPT_TARGET_DURATION_UNSUPPORTED') return 'durationUnsupported';
+  if (code === 'ADAPT_TARGET_DURATION_MISMATCH') return 'durationMismatch';
   return /^VIDEO_(RESTRICTED|LOGIN_REQUIRED|GONE|RATE_LIMITED|NETWORK_ERROR|UNSUPPORTED|FORMAT_UNAVAILABLE)$/.test(code)
     ? 'upload' : 'failed';
 }
@@ -41,9 +44,15 @@ function story(data: Row, ref: Reference) {
     const action = [text(scene.visibleAction), text(scene.reaction)].filter(Boolean).join(' ');
     return {
       title: text(draft ? scene.title : scene.timeRange),
+      durationSec: draft && typeof scene.durationSec === 'number' && Number.isFinite(scene.durationSec) && scene.durationSec > 0
+        ? scene.durationSec : undefined,
       description: draft ? lines.join(' ') || text(scene.dialogue) || text(scene.motionPrompt) : text(scene.summary) || action,
     };
   }).filter(scene => scene.title || scene.description);
+  // Never show a requested duration or a partial sum as the actual script length.
+  const durationSec = draft && Array.isArray(source.shots) && source.shots.length === scenes.length &&
+    scenes.every(scene => scene.durationSec !== undefined)
+    ? scenes.reduce((sum, scene) => sum + scene.durationSec!, 0) : undefined;
   const directions = draft ? [] : rows(source.suggestions).flatMap((item, i) => {
     const title = text(item.title);
     const suggestionId = id(item.id);
@@ -52,31 +61,40 @@ function story(data: Row, ref: Reference) {
   const logline = text(source.logline);
   if (draft ? !scenes.length : !logline && !cast.length && !scenes.length && !directions.length) return;
   const revision = typeof source.revision === 'number' && Number.isSafeInteger(source.revision) ? source.revision : undefined;
-  return { title: text(draft ? source.adaptedTitle : source.sourceTitle), logline, cast, edges, scenes, directions, revision };
+  return { title: text(draft ? source.adaptedTitle : source.sourceTitle), logline, cast, edges, scenes, durationSec, directions, revision };
 }
 
 type Story = NonNullable<ReturnType<typeof story>>;
 export type TvAdaptation = Reference & { story?: Story; jobId?: string; failure?: Failure };
 
-// Gateway previews cut off inside the first large object. Parse the ordered scalar
-// envelope only, so a nested model-generated field cannot impersonate a tool result.
-function preview(raw: string): Row | undefined {
-  if (!raw.includes('"adapt_drama"')) return;
-  try {
-    if (raw.endsWith('…')) {
-      const boundary = raw.search(/,\s*"\w+"\s*:\s*[\[{]/);
-      if (boundary < 0) return;
-      return record(JSON.parse(raw.slice(0, boundary) + '}'));
-    }
-    return record(JSON.parse(raw));
-  } catch {
-    return;
-  }
-}
-
 function phaseForJob(kind: unknown): Phase | undefined {
   if (kind === 'adapt_draft_script' || kind === 'adapt_replan') return 'draft';
   if (kind === 'adapt_analyze' || kind === 'adapt_regenerate_suggestions') return 'analysis';
+}
+
+/** Only the current user turn can request the full episode. Never infer it from an assistant's reply. */
+export function requestsTvEpisodeEstimate(
+  user: SuperAgentMessage | undefined,
+  workItems: readonly SuperAgentMessage[],
+  canvas: { projectId?: string; canvasId: string },
+): boolean {
+  if (user?.role !== 'user') return false;
+  const selection = parseTvAdaptationSelection(user.hiddenInstructions);
+  if (selection?.subAction === 'build_workflow') {
+    return workItems.some(({ toolEvent: event }) => {
+      if (event?.status !== 'completed' ||
+          !['opendesign_studio_action', 'adapt_drama'].includes(normalizeOpenMotionToolName(event.tool))) return false;
+      const result = preview(event.outputPreview?.trim() ?? '');
+      return result?.studio === 'tv' && result.action === 'adapt_drama' && result.subAction === 'build_workflow' &&
+        result.status === 'succeeded' && result.analysisId === selection.analysisId && result.runId === selection.runId &&
+        result.projectId === canvas.projectId && result.canvasId === canvas.canvasId;
+    });
+  }
+  // A resumed adaptation can start in a new chat without a workflow handoff.
+  // Mixed, negative, or per-shot requests retain normal latest-quote behavior.
+  const query = user.text;
+  return /整集|完整一集|\b(?:whole|full|entire) episode\b/i.test(query)
+    && !/镜|片段|部分|只|单独|不是|不要|不用|别算|\b(?:shot[s]?|only|just|not|instead|part|except)\b/i.test(query);
 }
 
 export function extractTurnTvAdaptations(messages: readonly SuperAgentMessage[]): TvAdaptation[] {

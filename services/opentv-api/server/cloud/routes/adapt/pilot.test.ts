@@ -39,9 +39,15 @@ function setup(platform = false) {
     }
     if (sql.includes('SELECT DISTINCT ON')) return { rows: id == null ? [...sources.values()] : [sources.get(id)].filter(Boolean) };
     if (sql.includes('FROM tv_adapt_sources')) return { rows: row ? [row] : [] };
-    if (sql.includes('INSERT INTO tv_adapt_runs')) row!.run_id = args[2];
+    if (sql.includes('INSERT INTO tv_adapt_runs')) {
+      row!.run_id = args[2];
+      row!.status = args[3];
+    }
     if (sql.includes('UPDATE tv_adapt_sources')) row!.source_text = args[2];
-    if (sql.includes('UPDATE tv_adapt_runs SET status=$4')) (row ?? [...sources.values()].find(r => r.run_id === id))!.status = args[3];
+    if (sql.includes('UPDATE tv_adapt_runs SET status=$4')) {
+      const run = (row ?? [...sources.values()].find(r => r.run_id === id))!;
+      if (!sql.includes("AND status='queued'") || run.status === 'queued') run.status = args[3];
+    }
     if (sql.includes('INSERT INTO tv_auth_sessions')) grants.set(args[0], args.slice(1));
     if (sql.includes('DELETE FROM tv_auth_sessions')) grants.delete(id);
     if (sql.includes('INSERT INTO tv_workspace_blobs')) blobs.add(id);
@@ -261,4 +267,188 @@ it('keeps the browser editor able to submit its own draft without a Pilot versio
   });
   assert.equal(response.status, 201);
   assert.equal((await response.json()).workflow.shots[0].motionPrompt, 'From the editor.');
+});
+
+const onRetry = { 'x-od-pilot-turn-id': 'og-turn:chat-id:retry' };
+function scriptResult(...durations: number[]) {
+  return { recommendedVideoModel: 'fixed-model', videoModelMode: 'fixed', allowedTakeSeconds: [5,10,15,20],
+    shots: durations.map((durationSec, i) => ({ index: i + 1, durationSec, motionPrompt: 'Action ' + i })) };
+}
+
+it('preserves a 30-second user budget and selected direction across failed jobs, saving and building only 30 seconds', async () => {
+  const { post, tickets, complete } = setup();
+  const story = { storyText: 'A visitor arrives.' };
+  for (const targetDurationSec of [0, 61, 30.5, '30']) {
+    assert.equal((await post('analyze', { ...story, targetDurationSec })).status, 400);
+  }
+  const analysis = await (await post('analyze', { ...story, targetDurationSec: 30 })).json();
+  assert.equal(analysis.targetDurationSec, 30);
+  await complete(tickets[0], { durationSec: 197, suggestions: [{ id: 's1' }] });
+  const { analysisId, runId } = analysis;
+  const bound = { analysisId, runId };
+  const direction = { suggestionId: 's1', targetStyle: 'real', shotCount: 3,
+    customDirection: 'A comedy at a station', videoModelMode: 'fixed', videoModel: 'fixed-model' };
+  const queued = await (await post('draft_script', { ...bound, ...direction })).json();
+  assert.equal(queued.targetDurationSec, 30);
+  await assert.rejects(complete(tickets[1], scriptResult(20,20,20)), { message: 'ADAPT_TARGET_DURATION_MISMATCH' });
+  const failure = await (await post('status', queued)).json();
+  assert.equal(failure.targetDurationSec, 30);
+  assert.equal(failure.errorCode, 'ADAPT_TARGET_DURATION_MISMATCH');
+  assert.equal((await post('build_workflow', bound)).status, 409);
+  const retry = await (await post('draft_script', { ...bound, suggestionId: 's1' }, onRetry)).json();
+  assert.notEqual(retry.jobId, queued.jobId);
+  assert.deepEqual(tickets[2].input, { ...bound, ...direction, targetDurationSec: 30 });
+  await complete(tickets[2], scriptResult(10,10,10));
+  const detail = await (await post('get', bound)).json();
+  assert.equal(detail.analysis.durationSec, 197);
+  assert.equal(detail.targetDurationSec, 30);
+  assert.equal(detail.draft.targetDurationSec, 30);
+  assert.equal((await post('build_workflow', { ...bound, targetDurationSec: 60 })).status, 409);
+  const response = await post('build_workflow', { ...bound, expectedDraftRevision: 1 });
+  assert.equal(response.status, 201);
+  const built = await response.json();
+  assert.equal(built.targetDurationSec, 30);
+  assert.deepEqual(built.workflow.shots.map((s: { durationSec: number }) => s.durationSec), [10,10,10]);
+  assert.equal(built.workflow.videoModel, 'fixed-model');
+  const version = await (await post('analyze', { ...story, targetDurationSec: 15 })).json();
+  assert.equal(version.analysisId, analysisId);
+  assert.notEqual(version.runId, runId);
+  assert.equal(version.targetDurationSec, 15);
+  assert.equal(version.draft, null);
+  assert.equal(tickets.length, 3);
+});
+
+it('uses the latest explicit target on replan, refusing an earlier result that arrives late', async () => {
+  const { post, tickets, complete } = setup();
+  const { analysisId, runId } = await (await post('analyze', { storyText: 'A late train' })).json();
+  await complete(tickets[0], { suggestions: [] });
+  const bound = { analysisId, runId };
+  await post('draft_script', { ...bound, targetDurationSec: 30, customDirection: 'A thriller' });
+  await post('draft_script', { ...bound, targetDurationSec: 15, customDirection: 'A comedy' });
+  await assert.rejects(complete(tickets[1], scriptResult(10,10,10)), { message: 'ADAPT_TARGET_DURATION_MISMATCH' });
+  await complete(tickets[2], scriptResult(10,5));
+  const res = await post('replan', { ...bound, customDirection: 'A musical' }, onRetry);
+  assert.equal(res.status, 202);
+  assert.equal(tickets[3].input.targetDurationSec, 15);
+  assert.equal(tickets[3].input.customDirection, 'A musical');
+  await complete(tickets[3], scriptResult(5,5,5));
+  const detail = await (await post('get', bound)).json();
+  assert.equal(detail.draft.revision, 2);
+  assert.equal(detail.draft.targetDurationSec, 15);
+});
+
+it('rejects invalid edited timing and edited model durations before saving a targeted draft or building a canvas', async () => {
+  const { actor, db, post, tickets, complete } = setup();
+  const { analysisId, runId } = await (await post('analyze', { storyText: 'A visitor' })).json();
+  await complete(tickets[0], { suggestions: [] });
+  const bound = { analysisId, runId };
+  await post('draft_script', { ...bound, targetDurationSec: 30 });
+  await complete(tickets[1], scriptResult(15,15));
+  const browser = router();
+  browser.use('*', async (c, next) => {
+    c.set('actor', actor);
+    c.set('sessionSecret', 'browser-test');
+    await next();
+  });
+  browser.route('/', adapt(db, async () => assert.fail('unexpected job')));
+  const valid = scriptResult(15,15).shots;
+  for (const edit of [
+    { shots: valid, targetDurationSec: 60 },
+    { shots: valid, recommendedVideoModel: 'other-model' },
+    { shots: [{ index: 1, durationSec: 60 }] },
+    { shots: [{ index: 1, durationSec: 14.5 }, { index: 2, durationSec: 15.5 }] },
+    { shots: [{ index: 1, durationSec: 14 }, { index: 2, durationSec: 16 }], allowedTakeSeconds: [14,16] },
+    { shots: [{ ...valid[0], joinedDurations: [10,10] }, valid[1]] },
+    { shots: [{ ...valid[0], lines: [{ speakerName: 'A', text: 'Hi', startSec: 1, endSec: 16 }] }, valid[1]] },
+  ]) {
+    const draft = { ...bound, revision: 1, ...edit };
+    for (const [method, path, body] of [
+      ['PATCH', '/adapt/' + analysisId + '/draft', draft],
+      ['POST', '/adapt/build-workflow', { ...bound, draft }],
+    ] as const) {
+      const response = await browser.request(path, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      assert.equal(response.status, 409);
+    }
+  }
+  assert.equal((await (await post('get', bound)).json()).draft.revision, 1);
+});
+
+it('isolates replacement directions, new versions and late results even for the same runtime', async () => {
+  const { db, post, tickets, complete } = setup();
+  const { analysisId, runId } = await (await post('analyze', { storyText: 'The train' })).json();
+  await complete(tickets[0], { suggestions: [{ id: 's1' }, { id: 's2' }] });
+  const bound = { analysisId, runId, targetDurationSec: 30 };
+  const old = { ...bound, suggestionId: 's1', customDirection: 'Old story', useCustomOnly: true,
+    videoModel: 'old', videoModelMode: 'fixed' };
+  await post('draft_script', old);
+  await failed(db, tickets[1], 'MODEL_TIMEOUT');
+  await post('draft_script', { ...bound, suggestionId: 's2' }, onRetry);
+  assert.deepEqual(tickets[2].input, { ...bound, suggestionId: 's2' });
+  await post('draft_script', { ...old, suggestionId: 's2' }, onRetry);
+  await assert.rejects(complete(tickets[2], scriptResult(15,15)), { message: 'Draft changed during generation' });
+  await failed(db, tickets[3], 'MODEL_TIMEOUT');
+  const fresh = { ...bound, suggestionId: 's2', customDirection: 'New story' };
+  await post('draft_script', fresh, onRetry);
+  assert.deepEqual(tickets[4].input, fresh);
+  await complete(tickets[4], scriptResult(10,10,10));
+  await post('replan', old);
+  await failed(db, tickets[5], 'MODEL_TIMEOUT');
+  const next = { analysisId, targetDurationSec: 30, suggestionId: 's1' };
+  const version = await (await post('draft_script', next, onRetry)).json();
+  assert.notEqual(version.runId, runId);
+  assert.deepEqual(tickets[6].input, next);
+});
+
+it('does not retarget an active analysis, a saved draft after a failed replan, or a completed canvas', async () => {
+  const { post, tickets, complete } = setup();
+  const source = { storyText: 'The train', targetDurationSec: 30 };
+  const analysis = await (await post('analyze', source)).json();
+  const { analysisId, runId } = analysis;
+  const bound = { analysisId, runId };
+  assert.equal((await post('analyze', { ...source, targetDurationSec: 15 }, onRetry)).status, 409);
+  assert.equal((await (await post('status', analysis)).json()).targetDurationSec, 30);
+  assert.equal(tickets.length, 1);
+  await complete(tickets[0], { suggestions: [] });
+  await post('draft_script', bound);
+  await complete(tickets[1], scriptResult(15,15));
+  const original = await (await post('get', bound)).json();
+  const shorter = { ...bound, targetDurationSec: 15 };
+  const changed = await (await post('replan', shorter)).json();
+  await assert.rejects(complete(tickets[2], scriptResult(15,15)), { message: 'ADAPT_TARGET_DURATION_MISMATCH' });
+  assert.equal((await (await post('status', changed)).json()).targetDurationSec, 15);
+  const saved = await (await post('get', bound)).json();
+  assert.equal(saved.targetDurationSec, 30);
+  assert.deepEqual(saved.draft, original.draft);
+  const built = await (await post('build_workflow', { ...bound, expectedDraftRevision: 1 })).json();
+  assert.equal(built.workflow.targetDurationSec, 30);
+  assert.equal((await post('replan', shorter, onRetry)).status, 409);
+  assert.equal((await post('draft_script', shorter, onRetry)).status, 409);
+  assert.deepEqual((await (await post('get', bound)).json()).workflow, built.workflow);
+  assert.equal(tickets.length, 3);
+});
+
+it('keeps the ordinary browser writer independent of a failed Pilot request on the same source', async () => {
+  const { actor, db, post, tickets, complete } = setup();
+  const { analysisId, runId } = await (await post('analyze', { storyText: 'A visitor' })).json();
+  await complete(tickets[0], { suggestions: [{ id: 's1' }] });
+  const bound = { analysisId, runId, suggestionId: 's1' };
+  await post('draft_script', { ...bound, targetDurationSec: 30, customDirection: 'A musical', useCustomOnly: true });
+  await failed(db, tickets[1], 'MODEL_TIMEOUT');
+  const browser = router();
+  browser.use('*', async (c, next) => {
+    c.set('actor', actor);
+    c.set('sessionSecret', 'browser-test');
+    await next();
+  });
+  browser.route('/', adapt(db, async ticket => { tickets.push(ticket); }));
+  const response = await browser.request('/adapt/draft-script', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(bound),
+  });
+  assert.equal(response.status, 202);
+  assert.deepEqual(tickets[2].input, bound);
+  await complete(tickets[2], scriptResult(20,20,20));
+  const saved = await (await post('get', bound)).json();
+  assert.equal(saved.targetDurationSec, undefined);
+  assert.equal(saved.draft.targetDurationSec, undefined);
+  assert.equal(saved.draft.shots.length, 3);
 });

@@ -16,7 +16,7 @@ type Props = {
 type ReadResult = Exclude<Awaited<ReturnType<typeof readTvAdaptation>>, 'pending'> | 'unavailable';
 
 export function TvAdaptationCard({ card, disabled, poll = true, onContinue }: Props) {
-  const { t } = useI18n();
+  const { t, formatNumber } = useI18n();
   const { analysisId, runId, phase, revision, jobId } = card;
   const needsRead = !card.story && !card.failure;
   const shouldRead = needsRead && (!jobId || poll);
@@ -67,14 +67,20 @@ export function TvAdaptationCard({ card, disabled, poll = true, onContinue }: Pr
   if ('failure' in resolved && resolved.failure) {
     return (
       <p className="om-sa-approval-summary" role="status">
-        {resolved.failure === 'upload' ? t('I couldn’t open the link. Attach a video file to continue.')
-          : resolved.failure === 'cancelled' ? t('Cancelled') : t('Adaptation failed. Ask me to try again.')}
+        {{
+          upload: t('I couldn’t open the link. Attach a video file to continue.'),
+          cancelled: t('Cancelled'),
+          durationUnsupported: t('This model cannot fit the requested duration. Choose a different duration or model.'),
+          durationMismatch: t('The script did not match the requested duration. Ask me to try again.'),
+          failed: t('Adaptation failed. Ask me to try again.'),
+        }[resolved.failure]}
       </p>
     );
   }
   const story = 'story' in resolved && resolved.story;
   if (!story) return null;
   const draft = phase === 'draft';
+  const duration = (seconds?: number) => seconds ? formatNumber(seconds, { style: 'unit', unit: 'second' }) : '';
   const estimate = t('Build this script on the TV canvas and show me the estimate.');
   return (
     <section className="om-sa-approval om-sa-tv-adaptation">
@@ -103,10 +109,13 @@ export function TvAdaptationCard({ card, disabled, poll = true, onContinue }: Pr
       )}
       {story.scenes.length > 0 && (
         <details className="om-sa-approval-details">
-          <summary>{draft ? t('Shot list') : t('Story beats')} ({story.scenes.length})</summary>
+          <summary>
+            {draft ? t('Shot list') : t('Story beats')} ({story.scenes.length})
+            {story.durationSec && ' · ' + duration(story.durationSec)}
+          </summary>
           <ol>
             {story.scenes.map((scene, index) => (
-              <li key={index}><strong>{scene.title}</strong> {scene.description}</li>
+              <li key={index}><strong>{[scene.title, duration(scene.durationSec)].filter(Boolean).join(' · ')}</strong> {scene.description}</li>
             ))}
           </ol>
         </details>

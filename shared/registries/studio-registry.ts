@@ -721,7 +721,7 @@ const tvStudioSpec: StudioSpec = {
     },
     adapt_drama: {
       id: 'adapt_drama',
-      summary: 'Adapt a short drama in TV chat. Pilot analyze accepts one videoUrl (public platform links subject to TV access), uploadId, staged blobSha256 or storyText. Poll status with jobId, analysisId and runId. Use get to resume. Show relationships and ask direction before draft_script, then build_workflow on the approved draft. Paid media requires a separate quote.',
+      summary: 'Adapt a short drama in TV chat. Pilot analyze accepts one videoUrl (public platform links subject to TV access), uploadId, staged blobSha256 or storyText. Poll status with jobId, analysisId and runId. Use get to resume. Show relationships and ask direction before draft_script. Carry requested output length in targetDurationSec. Use build_workflow on the approved draft revision. Paid media requires a separate quote.',
       readOnly: false,
       readOnlySubActions: ['get', 'list', 'status'],
       schemaMode: 'on_demand',
@@ -744,6 +744,7 @@ const tvStudioSpec: StudioSpec = {
           storyText: { type: 'string', minLength: 1, maxLength: 15000 },
           title: { type: 'string', minLength: 1, maxLength: 120 },
           aspectRatio: { enum: ['9:16', '16:9', '1:1'] },
+          targetDurationSec: { type: 'integer', minimum: 1, maximum: 60, description: 'Requested episode duration in seconds, independent of source length. Preserve on retries.' },
           customDirection: { type: 'string', maxLength: 8192 },
           shotCount: { anyOf: [{ type: 'integer', minimum: 1, maximum: 300 }, { const: 'auto' }] },
           suggestionId: shortId,

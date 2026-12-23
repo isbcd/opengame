@@ -1,0 +1,64 @@
+import { normalizeOpenMotionToolName, type SuperAgentMessage } from '../../../shared/super-agent.ts';
+import { parseTvAdaptationPreview, tvAdaptationGuidance, tvAdaptationSelection } from '../../../shared/tv-adaptation-handoff.ts';
+
+// A direct request has no launch payload. Supply routing guidance only, never
+// a source, an instruction to execute a write or an inferred user approval.
+function mentionsAdaptation(text: string) {
+  return /改编|改編|复刻|復刻|翻拍|改拍|改成.{0,12}短[剧劇]|\b(?:adapt|remake|retell)\b|リメイク|翻案|각색|리메이크/iu.test(text);
+}
+
+function lastResult(messages: readonly SuperAgentMessage[], current: SuperAgentMessage) {
+  for (let i = messages.findLastIndex(m => m.id === current.id) - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (message.role === 'user') break;
+    const event = message.toolEvent;
+    if (!event || !['opendesign_studio_action', 'adapt_drama'].includes(normalizeOpenMotionToolName(event.tool))) continue;
+    if (event.status !== 'completed') return;
+    const result = parseTvAdaptationPreview(event.outputPreview?.trim() ?? '');
+    if (result?.studio === 'tv' && result.action === 'adapt_drama') return result;
+    return;
+  }
+}
+
+// Bind an unambiguous leading ordinal to the same saved ID as a button click.
+// Free-form edits, comparisons and multiple choices stay with the Agent.
+function selectedDirection(text: string, order: unknown) {
+  if (typeof order !== 'string' || order.length > 1024) return;
+  const [choice, ...tail] = text.trim().split(/[，,。.!！]/u);
+  const match = /^(?:就|选|選|我要|我选|选择|我選|我想要)?\s*(?:第\s*|(?:option|direction)\s+)?([1-9一二三四五六七八九])\s*(?:个方向|个|個|种|号|號|方向|方案)?(?:吧|就行)?$/iu.exec(choice.trim());
+  if (!match) return;
+  // Be conservative when the number is followed by more than just a choice.
+  const rest = tail.join(' ').trim();
+  if (rest && /[?？]|第\s*[1-9一二三四五六七八九]\s*(?:个|個|种|号|號|方向|方案)|[不别別]|算了|为什么|比較|比较|区别|\b(?:instead|not|or|why)\b/iu.test(rest)) return;
+  const number = Number(match[1]) || '一二三四五六七八九'.indexOf(match[1]) + 1;
+  return order.split(',')[number - 1] || undefined;
+}
+
+export function adaptationTurnGuidance(
+  entryMode: string,
+  messages: readonly SuperAgentMessage[],
+  current?: SuperAgentMessage,
+) {
+  if (!current) return;
+  const selected = tvAdaptationGuidance(current.hiddenInstructions);
+  if (selected) return selected;
+  if (entryMode !== 'tv' && entryMode !== 'super-agent') return;
+
+  const last = lastResult(messages, current);
+  if (last) {
+    if (last.phase === 'analysis' && last.status === 'succeeded' &&
+        typeof last.analysisId === 'string' && typeof last.runId === 'string') {
+      const suggestionId = selectedDirection(current.text, last.directionOrder);
+      if (suggestionId) {
+        const guidance = tvAdaptationGuidance(tvAdaptationSelection({
+          subAction: 'draft_script', analysisId: last.analysisId, runId: last.runId, suggestionId,
+        }));
+        if (guidance) return 'Only if the user is selecting this option for drafting, follow the card mapping below. For questions, edits or a new task, honor the latest message instead.\n' + guidance;
+      }
+    }
+    return 'If continuing the TV adaptation, use the same analysisId and runId. For a direction choice call adapt_drama draft_script with suggestionId and any user requirements, including targetDurationSec for output seconds. Keep these on retry. Review only the returned shots and savedDurationSec. Save changes via the tool before claiming them. Build only the approved saved revision. Ignore this guidance for a new task.';
+  }
+  if (mentionsAdaptation(current.text)) {
+    return 'If the user asks to turn a supplied story, script or video into a short drama, start with opendesign_studio_action(studio="tv", action="adapt_drama", params.subAction="analyze"). Use storyText for a written source, videoUrl for a link, uploadId for an attachment. Omit targetDurationSec unless the user specified output seconds. Poll status with the returned jobId, analysisId, runId and waitMs=10000. The card lists directions. Show relationships, then ask the user to choose from the card without repeating or reordering choices. Skip template selection and project creation. Do not apply this to original briefs, other media, questions or negated requests.';
+  }
+}

@@ -116,6 +116,34 @@ describe('TV adaptation in Super Agent', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
   });
 
+  it('shows timed shots and sums only a complete draft, ignoring a requested target or untimed rows', async () => {
+    const draftResult = { ...envelope, phase: 'draft', revision: 3 };
+    const shots = [{ title: 'Garden', durationSec: 6 }, { title: 'Letter', durationSec: 8 }];
+    await render({ ...draftResult, draft: { ...draft, targetDurationSec: 30, shots } });
+    expect(container.querySelector('summary')?.textContent).toBe('Shot list (2) · 14 sec');
+    expect([...container.querySelectorAll('li strong')].map(el => el.textContent)).toEqual(['Garden · 6 sec', 'Letter · 8 sec']);
+    await render({ ...draftResult, draft: { ...draft, shots: [...shots, { title: 'Exit', durationSec: -1 }] } });
+    expect(container.querySelector('summary')?.textContent).toBe('Shot list (3)');
+    expect(container.querySelector('li:last-child strong')?.textContent).toBe('Exit');
+    await render({ ...envelope, analysis: { ...analysis, beats: [{ summary: 'Prologue', durationSec: 6 }] } });
+    expect(container.querySelector('summary')?.textContent).toBe('Story beats (1)');
+  });
+
+  it('distinguishes unavailable model durations from a script that failed the duration check', async () => {
+    const failed = { ...envelope, subAction: 'status', phase: undefined, kind: 'adapt_draft_script', status: 'failed' };
+    await render({ ...failed, errorCode: 'ADAPT_TARGET_DURATION_UNSUPPORTED' });
+    expect(container.textContent).toContain('Choose a different duration or model.');
+    expect(container.querySelector('button')).toBeNull();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({
+      id: 'job-1', projectId: 'adapt-studio', nodeId: 'adapt_draft_script', status: 'failed',
+      errorCode: 'ADAPT_TARGET_DURATION_MISMATCH',
+    }));
+    await render({ ...failed, status: 'queued', jobId: 'job-1' });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain('The script did not match the requested duration.');
+    expect(container.querySelector('button')).toBeNull();
+  });
+
   it('checks a paused job, reads its completed session once and never retries an inaccessible video', async () => {
     const pending = { ...envelope, subAction: 'status', jobId: 'job-1', status: 'running' };
     const snapshot = { id: pending.jobId, projectId: 'adapt-studio', nodeId: 'adapt_analyze' };

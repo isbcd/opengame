@@ -1873,6 +1873,17 @@ export async function dispatchPilotTvTool(
         const workId = typeof workflow.projectId === 'string' ? workflow.projectId : undefined;
         const canvasId = typeof workflow.canvasId === 'string' ? workflow.canvasId : undefined;
         const phase = workId && canvasId ? 'workflow' : adapted.draft ? 'draft' : adapted.analysis ? 'analysis' : undefined;
+        const script = phase === 'workflow' ? workflow : isPlainRecord(adapted.draft) ? adapted.draft : undefined;
+        const durations = Array.isArray(script?.shots)
+          ? script.shots.map(shot => isPlainRecord(shot) ? shot.durationSec : undefined)
+          : [];
+        const savedDurationSec = durations.length && durations.every((n): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0)
+          ? durations.reduce((total, seconds) => total + seconds, 0) : undefined;
+        const suggestions = phase === 'analysis' && isPlainRecord(adapted.analysis) ? adapted.analysis.suggestions : undefined;
+        // Preserve card positions, even when a legacy suggestion has no usable ID.
+        const directionOrder = Array.isArray(suggestions) ? suggestions.map(item =>
+          isPlainRecord(item) && typeof item.id === 'string' && /^[\w-]{1,128}$/.test(item.id) ? item.id : '',
+        ).join(',') : undefined;
         // Timeline previews are clipped. Put the identifiers before the potentially long screenplay.
         return {
           workId: workId || projectId || undefined,
@@ -1881,7 +1892,14 @@ export async function dispatchPilotTvTool(
             analysisId: adapted.analysisId ?? input.analysisId,
             runId: adapted.runId ?? adapted.activeRunId ?? input.runId,
             jobId: adapted.jobId, kind: adapted.kind, status: adapted.status, phase,
-            revision: isPlainRecord(adapted.draft) ? adapted.draft.revision : undefined,
+            revision: script?.revision,
+            savedDurationSec, directionOrder,
+            ...(directionOrder && {
+              nextStep: 'The direction card already lists the saved options. Ask the user to choose from the card. Do not repeat, reorder, rename or add options. For a numeric reply use the corresponding suggestionId in directionOrder (one-based).',
+            }),
+            ...(phase === 'draft' && adapted.status === 'succeeded' && {
+              nextStep: 'Review the saved shots and savedDurationSec. Do not offer durations above the targetDurationSec schema maximum of 60 seconds per episode. After approval call build_workflow with expectedDraftRevision set to this revision.',
+            }),
             ...(workId && canvasId ? { projectId: workId, canvasId, embedPath: buildTvEmbedPath(workId, canvasId) } : {}),
             ...adapted,
           },

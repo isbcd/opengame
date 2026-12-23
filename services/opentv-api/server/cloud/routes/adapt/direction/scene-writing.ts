@@ -2,11 +2,12 @@ import { MAX_EPISODE_SEC } from '../../../../../../../packages/opentv-shared/ada
 import { dialogueText, lineProblem, prepareSceneDialogue, speechUnits, type SceneLine } from '../../../../../../../packages/opentv-shared/scene-dialogue.ts';
 
 // A generation segment may contain several camera setups and speaking turns.
-export function sceneWritingDirection(maxSeconds: number): string {
+export function sceneWritingDirection(maxSeconds: number, target?: number): string {
   const limit = Number.isFinite(maxSeconds) && maxSeconds > 0
     ? `每段最多 ${Math.min(maxSeconds, MAX_EPISODE_SEC)} 秒`
     : '每段按当前模型可拍时长安排';
-  return `真人整场拍摄。先推演一场完整的戏，再按表演需要决定生成几段、各拍多久。${limit}，全片合计不超过 ${MAX_EPISODE_SEC} 秒，讲完即收。换景要有动机。
+  const runtime = target ? '全片合计恰好 ' + target + ' 秒' : '全片合计不超过 ' + MAX_EPISODE_SEC + ' 秒，讲完即收';
+  return `真人整场拍摄。先推演一场完整的戏，再按表演需要决定生成几段、各拍多久。${limit}，${runtime}。换景要有动机。
 按用户方向找到最值得演的矛盾和观众最后应感到的变化。从角色正在做的事切入，用阻力迫使他选择。让人看清触发行动、谁看见或听见了什么、因此怎样回应，最后让决定的后果落到画面上。删去不改变局面的支线。
 先按角色走一遍，再沿摄影机的视线看一遍。核对人物掌握的信息、道具去向和动作后果，关键变化需让观众看见或听见。同场跨段保持演员面貌、服装、声线和空间方位。多人互动时写明谁向谁说话、谁把物品交给谁，切镜后保持对象一致。关键数字或文字影响因果时，用人物自然反应或对白传达其含义，避免仅靠道具小字交代反转。跟拍、转焦或切换机位要跟上表演。
 比较合拍和独立拍。相互依赖的动作、交接或对话反应尽量连续拍。若遮挡会丢失关键信息、调度难兼顾或需要独立节奏，允许同场分拍。切点接住上一动作的速度、视线和持物状态，避免重演。

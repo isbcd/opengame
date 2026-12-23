@@ -69,10 +69,11 @@ async function status(c: Context, db: Pool, actor: WorkspaceActor, { jobId, anal
     : state.doc.pilotJobs?.some(entry => entry.jobId === jobId && entry.runId === runId))) {
     return c.json({ error: 'ADAPT_JOB_NOT_FOUND' }, 404);
   }
-  const result = { jobId, analysisId, runId, kind: job.node_id };
+  const pendingTarget = state.doc.pilotJobs?.find(entry => entry.jobId === jobId)?.targetDurationSec;
+  const result = { jobId, analysisId, runId, kind: job.node_id, targetDurationSec: pendingTarget ?? state.detail.targetDurationSec };
   switch (job.status) {
     case 'succeeded': return c.json({
-      ...state.detail, analysis: { ...state.detail.analysis, directorAvailable }, ...result, runStatus: state.detail.status, status: 'succeeded',
+      ...result, ...state.detail, analysis: { ...state.detail.analysis, directorAvailable }, runStatus: state.detail.status, status: 'succeeded',
     });
     case 'queued':
     case 'cancelled': return c.json({ ...result, status: job.status });
@@ -153,7 +154,7 @@ export function pilotAdapt(db: Pool, options: PilotAdaptOptions, storage?: Stora
     }
     if (response.ok && action === 'build_workflow') {
       const { workflow } = await response.json();
-      return c.json({ workflow, analysisId, runId: workflow.runId, status: 'succeeded' }, response.status === 201 ? 201 : 200);
+      return c.json({ workflow, analysisId, runId: workflow.runId, targetDurationSec: workflow.targetDurationSec, status: 'succeeded' }, response.status === 201 ? 201 : 200);
     }
     return response;
   }

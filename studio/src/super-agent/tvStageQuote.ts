@@ -3,6 +3,7 @@
  * staged quote cards returned by `stage_produce(dryRun=true)` inside SuperAgent turns.
  */
 import type { SuperAgentArtifact, SuperAgentMessage, SuperAgentToolEvent } from '../../../shared/super-agent';
+import { requestsTvEpisodeEstimate } from './tvAdaptation';
 import {
   parseTvCanvasArtifactUrl,
   readValidTvWorkspaceId,
@@ -412,19 +413,49 @@ export function collectExecutedTvQuoteIds(messages: readonly SuperAgentMessage[]
   return executed;
 }
 
-/** Extracts deduplicated TV stage quote cards for a turn, keeping only the latest per `(canvasId, batchId)`. */
+/** Check a per-shot breakdown against the original signed quote. Never merge scopes or synthesize a price. */
+function matchesEpisodeBreakdown([full, ...shots]: TvStageQuoteCardData[]): boolean {
+  if (!full || full.nodeId || full.nodeIds || !full.canConfirmInChat || full.alreadyExecutedInChat ||
+      shots.length < 2 || shots.length !== full.totalCanvasNodeCount || shots.length !== full.pricedNodeIds.length) return false;
+  const remaining = new Set(full.pricedNodeIds);
+  let total = 0n;
+  for (const shot of shots) {
+    if (!shot.canConfirmInChat || shot.alreadyExecutedInChat || shot.canvasWorkspaceId !== full.canvasWorkspaceId ||
+        shot.projectId !== full.projectId || shot.canvasId !== full.canvasId || shot.expectedRevision !== full.expectedRevision ||
+        shot.batchId !== full.batchId || shot.stage !== full.stage || shot.totalCanvasNodeCount !== full.totalCanvasNodeCount ||
+        !shot.nodeId || !/^shot-[1-9]\d*$/.test(shot.nodeId) || shot.pricedNodeIds.length !== 1 ||
+        shot.pricedNodeIds[0] !== shot.nodeId || !remaining.delete(shot.nodeId)) return false;
+    total += BigInt(shot.baselineCost);
+  }
+  return total === BigInt(full.baselineCost);
+}
+
+/** Keep the latest per scope unless an explicit episode estimate was followed by its exact breakdown. */
 export function extractTurnTvStageQuotes(
   workItems: readonly SuperAgentMessage[],
   artifacts: readonly SuperAgentArtifact[] | undefined,
   executedQuoteIds: ReadonlySet<string>,
+  user?: SuperAgentMessage,
 ): TvStageQuoteCardData[] {
   const byScope = new Map<string, TvStageQuoteCardData>();
+  let breakdown: TvStageQuoteCardData[] = [];
   for (const item of workItems) {
     const parsed = parseTvStageQuoteFromToolEvent(item.toolEvent, artifacts, executedQuoteIds);
-    if (!parsed) continue;
+    if (!parsed) {
+      if (item.toolEvent && ['opendesign_studio_action', 'stage_produce', 'adapt_drama'].includes(normalizeToolName(item.toolEvent.tool))) {
+        breakdown = [];
+      }
+      continue;
+    }
     const scopeKey = `${parsed.canvasId}:${parsed.batchId || parsed.id}`;
     byScope.delete(scopeKey);
     byScope.set(scopeKey, parsed);
+    if (!parsed.nodeId) breakdown = [parsed];
+    else if (breakdown.length) breakdown.push(parsed);
+  }
+  const full = breakdown[0];
+  if (full && matchesEpisodeBreakdown(breakdown) && requestsTvEpisodeEstimate(user, workItems, full)) {
+    byScope.set(`${full.canvasId}:${full.batchId}`, full);
   }
   return [...byScope.values()];
 }
