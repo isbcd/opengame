@@ -8,6 +8,15 @@ import { assetRequest, deleteLibraryAssetVersion, importLibraryAssetFromUrl } fr
 import * as tracking from './pageTracking';
 
 type ToastAction = { key: string; label: string; onClick: () => void };
+export type BulkStudioProjectKind = 'design' | 'motion' | 'game' | 'tv';
+
+function parseBulkProjectSelectionId(
+  id: string,
+): { kind: BulkStudioProjectKind; projectId: string } | null {
+  const match = /^(design|motion|game|tv):(.+)$/.exec(id);
+  if (!match) return null;
+  return { kind: match[1] as BulkStudioProjectKind, projectId: match[2] };
+}
 
 export function useAssetsLibraryActions({
   studio,
@@ -18,6 +27,9 @@ export function useAssetsLibraryActions({
   tvView = false,
   workspaceReadOnly,
   visibleAssets,
+  selectableIds,
+  onBulkRemoveProject,
+  onAfterBulkRemoveProjects,
   selected,
   selectedAssetRef,
   versionId,
@@ -42,6 +54,9 @@ export function useAssetsLibraryActions({
   tvView?: boolean;
   workspaceReadOnly: boolean;
   visibleAssets: LibraryAsset[];
+  selectableIds?: string[];
+  onBulkRemoveProject?: (kind: BulkStudioProjectKind, projectId: string) => Promise<void>;
+  onAfterBulkRemoveProjects?: (kinds: ReadonlySet<BulkStudioProjectKind>) => void;
   selected: LibraryAsset | undefined;
   selectedAssetRef: MutableRefObject<LibraryAsset | undefined>;
   versionId: string;
@@ -82,6 +97,11 @@ export function useAssetsLibraryActions({
     [kind, visibleAssets],
   );
 
+  const effectiveSelectableIds = useMemo(
+    () => selectableIds ?? visibleAssets.map(item => item.id),
+    [selectableIds, visibleAssets],
+  );
+
   useEffect(() => {
     if (workspaceReadOnly) {
       setBulkSelecting(false);
@@ -100,36 +120,50 @@ export function useAssetsLibraryActions({
       setBulkDeleteMode(null);
       return;
     }
-    const validIds = new Set(visibleAssets.map(item => item.id));
+    const validIds = new Set(effectiveSelectableIds);
     setBulkSelectedIds(prev => prev.filter(id => validIds.has(id)));
-    if (visibleAssets.length === 0) setBulkSelecting(false);
-  }, [workspaceReadOnly, kind, gamesView, designView, motionView, tvView, visibleAssets]);
+    if (effectiveSelectableIds.length === 0) setBulkSelecting(false);
+  }, [workspaceReadOnly, kind, gamesView, designView, motionView, tvView, effectiveSelectableIds]);
 
   useEffect(() => {
     setBulkSelectedIds([]);
     setBulkDeleteMode(null);
   }, [kind]);
 
-  const toggleBulkSelect = useCallback((asset: LibraryAsset) => {
+  const toggleBulkSelectId = useCallback((id: string) => {
     if (workspaceReadOnly) return;
     setBulkSelectedIds(prev => (
-      prev.includes(asset.id)
-        ? prev.filter(id => id !== asset.id)
-        : [...prev, asset.id]
+      prev.includes(id)
+        ? prev.filter(item => item !== id)
+        : [...prev, id]
     ));
   }, [workspaceReadOnly]);
+
+  const toggleBulkSelect = useCallback((asset: LibraryAsset) => {
+    toggleBulkSelectId(asset.id);
+  }, [toggleBulkSelectId]);
 
   const runBulkTrashOrRestore = async (trashed: boolean) => {
     if (workspaceReadOnly || !bulkSelectedIds.length || bulkActionBusy) return;
     setBulkActionBusy(true);
     let succeeded = 0;
     let failed = 0;
+    let touchedAssets = false;
+    const touchedProjects = new Set<BulkStudioProjectKind>();
     try {
-      for (const assetId of bulkSelectedIds) {
+      for (const selectionId of bulkSelectedIds) {
+        const parsedProject = trashed ? parseBulkProjectSelectionId(selectionId) : null;
         try {
-          await assetRequest({ action: 'update', assetId, changes: { trashed } });
-          succeeded++;
-          if (selectedAssetRef.current?.id === assetId) closePreview();
+          if (parsedProject && onBulkRemoveProject) {
+            await onBulkRemoveProject(parsedProject.kind, parsedProject.projectId);
+            touchedProjects.add(parsedProject.kind);
+            succeeded++;
+          } else if (!parsedProject) {
+            await assetRequest({ action: 'update', assetId: selectionId, changes: { trashed } });
+            touchedAssets = true;
+            succeeded++;
+            if (selectedAssetRef.current?.id === selectionId) closePreview();
+          }
         } catch {
           failed++;
         }
@@ -146,7 +180,8 @@ export function useAssetsLibraryActions({
       } else if (failed > 0) {
         onError(t('Bulk action failed. Please try again.'));
       }
-      refresh();
+      if (touchedAssets) refresh();
+      if (touchedProjects.size > 0) onAfterBulkRemoveProjects?.(touchedProjects);
     } finally {
       setBulkActionBusy(false);
     }
@@ -380,6 +415,7 @@ export function useAssetsLibraryActions({
     bulkActionBusy,
     trashAssets,
     toggleBulkSelect,
+    toggleBulkSelectId,
     runBulkTrashOrRestore,
     libraryCardActions,
     submitRename,

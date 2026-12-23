@@ -1602,5 +1602,13 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "已确认本阶段 {count} 个节点（{credits} 积分），画布其余工作流节点尚未启动；效果满意后可点击下方继续生成。",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "本阶段预计消耗 {credits} 积分（仅运行 {count}/{total} 个节点，含最高 {retakeCapPercent}% 重拍缓冲）；其余节点将在你继续后生成。",
   "Continue remaining nodes": "继续生成剩余节点",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "当前 TV 画布阶段已确认启动。请检查画布进度，并为剩余未生成的节点发起下一阶段（或剩余全部节点）的报价与生成。"
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "当前 TV 画布阶段已确认启动。请检查画布进度，并为剩余未生成的节点发起下一阶段（或剩余全部节点）的报价与生成。",
+  "Balance topped up": "余额已到账",
+  "Your credits are ready. Continue sending your request.": "额度已补充，点击下方按钮继续生成。",
+  "Continue sending": "继续发送",
+  "Continuing your request…": "正在继续发送…",
+  "After topping up, return here to continue.": "充值完成后返回此页即可继续。",
+  "Checking balance…": "正在检查余额…",
+  "Ready": "已就绪",
+  "No error details returned. Try again or switch model.": "未返回具体原因，请重试或切换模型"
 }

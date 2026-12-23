@@ -1608,5 +1608,13 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "{count} nós confirmados nesta etapa ({credits} créditos). Os demais nós do fluxo no canvas ainda não começaram; quando estiver satisfeito, continue abaixo.",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Estimativa de {credits} créditos apenas para esta etapa ({count}/{total} nós; inclui até {retakeCapPercent}% de margem para regravações). Os nós restantes aguardarão até você continuar.",
   "Continue remaining nodes": "Continuar nós restantes",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "A etapa atual do canvas de TV foi iniciada. Verifique o progresso e faça o orçamento/gere os nós restantes ainda não concluídos neste fluxo."
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "A etapa atual do canvas de TV foi iniciada. Verifique o progresso e faça o orçamento/gere os nós restantes ainda não concluídos neste fluxo.",
+  "Balance topped up": "Saldo recarregado",
+  "Your credits are ready. Continue sending your request.": "Seus créditos estão prontos. Continue enviando sua solicitação.",
+  "Continue sending": "Continuar enviando",
+  "Continuing your request…": "Continuando sua solicitação…",
+  "After topping up, return here to continue.": "Após recarregar, volte aqui para continuar.",
+  "Checking balance…": "Verificando saldo…",
+  "Ready": "Pronto",
+  "No error details returned. Try again or switch model.": "Nenhum detalhe de erro retornado. Tente novamente ou troque o modelo."
 }

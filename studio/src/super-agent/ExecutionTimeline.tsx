@@ -2519,7 +2519,7 @@ export function ExecutionTimeline({
   onOpenInAssets?: (assetId: string, versionId?: string) => void;
   onOpenInBrandKit?: (kitId?: string) => void;
   onApprove: (approvalId: string, accepted: boolean, alwaysAllow?: boolean) => void;
-  onContinue?: () => void;
+  onContinue?: () => void | boolean | Promise<unknown>;
   onChooseModel?: () => void;
   onSubmitChoiceCard?: (submission: SuperAgentChoiceCardSubmit) => Promise<boolean> | boolean;
   onChoiceCardDraftChange?: (draft: SuperAgentChoiceCardDraft | null) => void;
@@ -2527,7 +2527,7 @@ export function ExecutionTimeline({
   agentRecovery?: SuperAgentAuthRecovery;
   onSignInAgent?: () => void;
   onSwitchAgent?: (engineId: string) => void;
-  onRetryTurn?: () => void;
+  onRetryTurn?: () => void | boolean | Promise<unknown>;
   renderTurnFooter?: (turnIndex: number, isLastTurn: boolean) => ReactNode;
 }) {
   const { t, locale } = useI18n();
@@ -3229,6 +3229,8 @@ export function ExecutionTimeline({
           failure={pilotFailure}
           message={chat.error}
           onChooseModel={onChooseModel}
+          onResume={onRetryTurn ?? onContinue}
+          resumeDisabled={continueDisabled || busy || sending}
         />
       )}
 

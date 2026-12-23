@@ -3767,7 +3767,7 @@ export function ConversationStream({
               agentRecovery={authRecovery}
               onSignInAgent={signInTarget ? () => setSignInAgentId(signInTarget.id) : undefined}
               onSwitchAgent={engineId => void resendFailedTurn(engineId)}
-              onRetryTurn={() => void resendFailedTurn()}
+              onRetryTurn={() => resendFailedTurn()}
             />
             <SuspenseMountSignal onMount={scrollTimelineToBottom} />
           </Suspense>

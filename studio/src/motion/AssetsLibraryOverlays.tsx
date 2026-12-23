@@ -257,18 +257,21 @@ export function AssetsBulkActionBar({
   kind,
   workspaceReadOnly,
   visibleAssets,
+  selectableIds,
   actions,
   onExitTrash,
 }: {
   kind: string;
   workspaceReadOnly: boolean;
   visibleAssets: LibraryAsset[];
+  selectableIds?: string[];
   actions: LibraryActions;
   onExitTrash: () => void;
 }) {
   const { t } = useI18n();
   const { bulkSelecting, bulkSelectedIds, bulkActionBusy } = actions;
-  const showBar = (!workspaceReadOnly && bulkSelecting && visibleAssets.length > 0) || kind === 'trash';
+  const allSelectableIds = selectableIds ?? visibleAssets.map(item => item.id);
+  const showBar = (!workspaceReadOnly && bulkSelecting && allSelectableIds.length > 0) || kind === 'trash';
   if (!showBar) return null;
 
   return (
@@ -284,7 +287,7 @@ export function AssetsBulkActionBar({
             {t('Back to assets')}
           </Button>
         )}
-        {!workspaceReadOnly && visibleAssets.length > 0 && (!bulkSelecting ? (
+        {!workspaceReadOnly && allSelectableIds.length > 0 && (!bulkSelecting ? (
           <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => actions.setBulkSelecting(true)}>
             <RemixIcon name="checkbox-circle-line" size={15} />
             {t('Select')}
@@ -297,9 +300,9 @@ export function AssetsBulkActionBar({
             <Button size="sm"
               variant="ghost"
               className="om-button h-auto"
-              onClick={() => actions.setBulkSelectedIds(bulkSelectedIds.length === visibleAssets.length ? [] : visibleAssets.map(item => item.id))}
+              onClick={() => actions.setBulkSelectedIds(bulkSelectedIds.length === allSelectableIds.length ? [] : allSelectableIds)}
             >
-              {bulkSelectedIds.length === visibleAssets.length ? t('Deselect all') : t('Select all')}
+              {bulkSelectedIds.length === allSelectableIds.length ? t('Deselect all') : t('Select all')}
             </Button>
             <span className="om-muted">{t('{count} selected', { count: bulkSelectedIds.length })}</span>
           </>

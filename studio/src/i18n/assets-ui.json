@@ -605,7 +605,10 @@
     "Design project deleted permanently": "已彻底删除设计项目",
     "Failed to delete design project.": "删除设计项目失败",
     "Delete design project permanently": "彻底删除设计项目",
-    "Permanently delete design project \"{title}\"? This action cannot be undone.": "确定要彻底删除设计项目「{title}」吗？此操作无法撤销。"
+    "Permanently delete design project \"{title}\"? This action cannot be undone.": "确定要彻底删除设计项目「{title}」吗？此操作无法撤销。",
+    "Could not load TV projects": "无法加载 TV 项目",
+    "No matching TV projects": "未找到匹配的 TV 项目",
+    "No TV projects yet": "暂无 TV 项目"
   },
   "ja": {
     "Your creative tasks will appear here.": "作成したタスクがここに表示されます。",
@@ -1215,7 +1218,10 @@
     "Design project deleted permanently": "デザインプロジェクトを完全に削除しました",
     "Failed to delete design project.": "デザインプロジェクトの削除に失敗しました",
     "Delete design project permanently": "デザインプロジェクトを完全に削除",
-    "Permanently delete design project \"{title}\"? This action cannot be undone.": "デザインプロジェクト「{title}」を完全に削除しますか？この操作は取り消せません。"
+    "Permanently delete design project \"{title}\"? This action cannot be undone.": "デザインプロジェクト「{title}」を完全に削除しますか？この操作は取り消せません。",
+    "Could not load TV projects": "TV プロジェクトを読み込めませんでした",
+    "No matching TV projects": "一致する TV プロジェクトがありません",
+    "No TV projects yet": "TV プロジェクトはまだありません"
   },
   "ko": {
     "Your creative tasks will appear here.": "생성한 작업이 여기에 표시됩니다.",
@@ -1490,7 +1496,10 @@
     "Design project deleted permanently": "디자인 프로젝트를 영구 삭제했습니다",
     "Failed to delete design project.": "디자인 프로젝트 삭제에 실패했습니다",
     "Delete design project permanently": "디자인 프로젝트 영구 삭제",
-    "Permanently delete design project \"{title}\"? This action cannot be undone.": "디자인 프로젝트 \"{title}\"을(를) 영구 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다."
+    "Permanently delete design project \"{title}\"? This action cannot be undone.": "디자인 프로젝트 \"{title}\"을(를) 영구 삭제하시겠습니까? 이 작업은 되돌릴 수 없습니다.",
+    "Could not load TV projects": "TV 프로젝트를 불러오지 못했습니다",
+    "No matching TV projects": "일치하는 TV 프로젝트가 없습니다",
+    "No TV projects yet": "아직 TV 프로젝트가 없습니다"
   },
   "de": {
     "Your creative tasks will appear here.": "Deine kreativen Aufgaben erscheinen hier.",
@@ -1765,7 +1774,10 @@
     "Design project deleted permanently": "Designprojekt endgültig gelöscht",
     "Failed to delete design project.": "Designprojekt konnte nicht gelöscht werden.",
     "Delete design project permanently": "Designprojekt endgültig löschen",
-    "Permanently delete design project \"{title}\"? This action cannot be undone.": "Designprojekt \"{title}\" endgültig löschen? Diese Aktion kann nicht rückgängig gemacht werden."
+    "Permanently delete design project \"{title}\"? This action cannot be undone.": "Designprojekt \"{title}\" endgültig löschen? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "Could not load TV projects": "TV-Projekte konnten nicht geladen werden",
+    "No matching TV projects": "Keine passenden TV-Projekte",
+    "No TV projects yet": "Noch keine TV-Projekte"
   },
   "fr": {
     "Your creative tasks will appear here.": "Vos tâches de création apparaîtront ici.",
@@ -2040,7 +2052,10 @@
     "Design project deleted permanently": "Projet de design supprimé définitivement",
     "Failed to delete design project.": "Échec de la suppression du projet de design.",
     "Delete design project permanently": "Supprimer définitivement le projet de design",
-    "Permanently delete design project \"{title}\"? This action cannot be undone.": "Supprimer définitivement le projet de design « {title} » ? Cette action est irréversible."
+    "Permanently delete design project \"{title}\"? This action cannot be undone.": "Supprimer définitivement le projet de design « {title} » ? Cette action est irréversible.",
+    "Could not load TV projects": "Impossible de charger les projets TV",
+    "No matching TV projects": "Aucun projet TV correspondant",
+    "No TV projects yet": "Aucun projet TV pour le moment"
   },
   "ru": {
     "Your creative tasks will appear here.": "Здесь появятся ваши творческие задачи.",
@@ -2315,7 +2330,10 @@
     "Design project deleted permanently": "Дизайн-проект удалён навсегда",
     "Failed to delete design project.": "Не удалось удалить дизайн-проект.",
     "Delete design project permanently": "Удалить дизайн-проект навсегда",
-    "Permanently delete design project \"{title}\"? This action cannot be undone.": "Удалить дизайн-проект «{title}» навсегда? Это действие нельзя отменить."
+    "Permanently delete design project \"{title}\"? This action cannot be undone.": "Удалить дизайн-проект «{title}» навсегда? Это действие нельзя отменить.",
+    "Could not load TV projects": "Не удалось загрузить TV-проекты",
+    "No matching TV projects": "Подходящих TV-проектов не найдено",
+    "No TV projects yet": "Пока нет TV-проектов"
   },
   "es": {
     "Your creative tasks will appear here.": "Aquí aparecerán tus tareas creativas.",
@@ -2590,7 +2608,10 @@
     "Design project deleted permanently": "Proyecto de diseño eliminado permanentemente",
     "Failed to delete design project.": "No se pudo eliminar el proyecto de diseño.",
     "Delete design project permanently": "Eliminar proyecto de diseño permanentemente",
-    "Permanently delete design project \"{title}\"? This action cannot be undone.": "¿Eliminar permanentemente el proyecto de diseño \"{title}\"? Esta acción no se puede deshacer."
+    "Permanently delete design project \"{title}\"? This action cannot be undone.": "¿Eliminar permanentemente el proyecto de diseño \"{title}\"? Esta acción no se puede deshacer.",
+    "Could not load TV projects": "No se pudieron cargar los proyectos de TV",
+    "No matching TV projects": "No hay proyectos de TV coincidentes",
+    "No TV projects yet": "Aún no hay proyectos de TV"
   },
   "pt-BR": {
     "Your creative tasks will appear here.": "Suas tarefas criativas aparecerão aqui.",
@@ -2877,7 +2898,10 @@
     "Design project deleted permanently": "Projeto de design excluído permanentemente",
     "Failed to delete design project.": "Falha ao excluir o projeto de design.",
     "Delete design project permanently": "Excluir projeto de design permanentemente",
-    "Permanently delete design project \"{title}\"? This action cannot be undone.": "Excluir permanentemente o projeto de design \"{title}\"? Esta ação não pode ser desfeita."
+    "Permanently delete design project \"{title}\"? This action cannot be undone.": "Excluir permanentemente o projeto de design \"{title}\"? Esta ação não pode ser desfeita.",
+    "Could not load TV projects": "Não foi possível carregar os projetos de TV",
+    "No matching TV projects": "Nenhum projeto de TV correspondente",
+    "No TV projects yet": "Ainda não há projetos de TV"
   },
   "it": {
     "Your creative tasks will appear here.": "Qui vedrai le tue attività creative.",
@@ -3152,7 +3176,10 @@
     "Design project deleted permanently": "Progetto di design eliminato definitivamente",
     "Failed to delete design project.": "Impossibile eliminare il progetto di design.",
     "Delete design project permanently": "Elimina definitivamente il progetto di design",
-    "Permanently delete design project \"{title}\"? This action cannot be undone.": "Eliminare definitivamente il progetto di design \"{title}\"? Questa azione non può essere annullata."
+    "Permanently delete design project \"{title}\"? This action cannot be undone.": "Eliminare definitivamente il progetto di design \"{title}\"? Questa azione non può essere annullata.",
+    "Could not load TV projects": "Impossibile caricare i progetti TV",
+    "No matching TV projects": "Nessun progetto TV corrispondente",
+    "No TV projects yet": "Nessun progetto TV ancora"
   },
   "tr": {
     "Your creative tasks will appear here.": "Yaratıcı görevleriniz burada görünecek.",
@@ -3427,6 +3454,9 @@
     "Design project deleted permanently": "Tasarım projesi kalıcı olarak silindi",
     "Failed to delete design project.": "Tasarım projesi silinemedi.",
     "Delete design project permanently": "Tasarım projesini kalıcı olarak sil",
-    "Permanently delete design project \"{title}\"? This action cannot be undone.": "\"{title}\" tasarım projesi kalıcı olarak silinsin mi? Bu işlem geri alınamaz."
+    "Permanently delete design project \"{title}\"? This action cannot be undone.": "\"{title}\" tasarım projesi kalıcı olarak silinsin mi? Bu işlem geri alınamaz.",
+    "Could not load TV projects": "TV projeleri yüklenemedi",
+    "No matching TV projects": "Eşleşen TV projesi yok",
+    "No TV projects yet": "Henüz TV projesi yok"
   }
 }

@@ -99,15 +99,23 @@ it.each([
   const card = container.querySelector('.om-sa-action-card');
   expect(card?.textContent).toContain('An opaque failure message');
   expect(container.querySelector('.om-sa-error-card')).toBeNull();
-  const buttons = [...card!.querySelectorAll('button')];
-  expect(buttons.map(button => button.textContent)).toEqual([secondary, primary]);
-  buttons[0]!.click();
+  const controls = [...card!.querySelectorAll<HTMLElement>('button, a')];
+  expect(controls.map(control => control.textContent)).toEqual([secondary, primary]);
+  controls[0]!.click();
   expect(openSubscriptionSettings).toHaveBeenCalledOnce();
-  buttons[1]!.click();
   const topUp = pilotFailure.guidance === 'top_up';
+  if (topUp) {
+    const link = controls[1] as HTMLAnchorElement;
+    expect(link.tagName).toBe('A');
+    expect(link.target).toBe('_blank');
+    expect(link.getAttribute('href')).toBeTruthy();
+  }
+  await act(async () => {
+    controls[1]!.click();
+  });
   expect(onChooseModel).toHaveBeenCalledTimes(topUp ? 0 : 1);
-  expect(getMonetizationGateSnapshot()?.reason).toBe(topUp ? 'insufficient_balance' : undefined);
-  expect(getMonetizationGateSnapshot()?.onRecovered).toBeUndefined();
+  // Clicking Top up credits jumps straight to billing without stacking a second balance modal.
+  expect(getMonetizationGateSnapshot()).toBeNull();
 });
 
 it.each(['An ordinary pause', 'A temporary network error'])('keeps Continue usable for %s', async error => {

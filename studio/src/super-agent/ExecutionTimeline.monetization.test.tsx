@@ -4,8 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SuperAgentChat } from '../../../shared/super-agent';
 import { I18nProvider } from '../i18n/I18n';
+import * as accountSettings from '../motion/AccountSettings';
 import { setHostedSubscriptionAccount } from '../motion/accountOffer';
-import { closeMonetizationGate, getMonetizationGateSnapshot } from '../motion/monetization/monetizationGateBus';
+import * as entitlementModalBus from '../motion/entitlementModalBus';
+import { closeMonetizationGate, getMonetizationGateSnapshot, openBalanceGate } from '../motion/monetization/monetizationGateBus';
 import * as trackingV2 from '../motion/trackingV2';
 import { V2RouteContext } from '../router/V2RouteContext';
 import { ExecutionTimeline, GateActionCard } from './ExecutionTimeline';
@@ -98,32 +100,30 @@ describe('monetization gate card tracking and studio attribution', () => {
       { studio: 'design' },
     );
 
-    // Manual CTA click on PilotFailureCard tracks click with real studio and opens modal with the same entry_id.
-    const btn = Array.from(container!.querySelectorAll<HTMLButtonElement>('button'))
-      .find(b => b.textContent?.includes('Top up credits'));
-    expect(btn).toBeDefined();
+    // Manual CTA click on PilotFailureCard tracks click with real studio and jumps straight to billing
+    // without opening a second MonetizationGateModal.
+    const topUpLink = Array.from(container!.querySelectorAll<HTMLAnchorElement>('a'))
+      .find(a => a.textContent?.includes('Top up credits'));
+    expect(topUpLink).toBeDefined();
+    expect(topUpLink!.target).toBe('_blank');
+    const firstEntryId = (viewSpy.mock.calls[0]?.[0] as { entry_id?: string } | undefined)?.entry_id;
+    expect(topUpLink!.href).toContain(firstEntryId!);
     await act(async () => {
-      btn!.click();
+      topUpLink!.click();
     });
-    const gate = getMonetizationGateSnapshot();
-    expect(gate).not.toBeNull();
-    expect(gate?.kind).toBe('balance');
-    expect(gate?.reason).toBe('insufficient_balance');
-    expect(gate?.studioId).toBe('design');
-    expect(gate?.hookId).toBe('failure_card_topup');
+    expect(getMonetizationGateSnapshot()).toBeNull();
     expect(clickSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         page: 'chat',
         area: 'entitlement_gate',
         element: 'recharge',
         hook_id: 'insufficient_balance_gate',
-        entry_id: gate?.entryId,
+        entry_id: firstEntryId,
       }),
       { studio: 'design' },
     );
 
     // Switching directly to another failed chat remounts PilotFailureCard and reports a fresh exposure.
-    const firstEntryId = (viewSpy.mock.calls[0]?.[0] as { entry_id?: string } | undefined)?.entry_id;
     const nextChat: SuperAgentChat = { ...chat, id: 'chat-pilot-quota-2', updatedAt: 300 };
     await act(async () => {
       root!.render(
@@ -308,5 +308,118 @@ describe('monetization gate card tracking and studio attribution', () => {
     expect(container!.querySelector('[data-testid="pilot-failure-contact-owner"]')?.textContent).toContain('Alpha Studio');
     expect(container!.querySelector('[data-testid="pilot-failure-check-balance"]')).not.toBeNull();
     expect(container!.textContent).not.toContain('Top up credits');
+  });
+
+  it('jumps straight to cloud recharge URL without stacking a modal, then switches to Continue sending after top-up return', async () => {
+    vi.spyOn(entitlementModalBus, 'useCloudWebMode').mockReturnValue(true);
+    setHostedSubscriptionAccount({
+      state: 'signed-in',
+      authMode: 'oidc',
+      appUserId: 'usr_123',
+      activeWorkspace: {
+        externalWorkspaceId: 'ws_personal',
+        workspaceType: 'personal',
+        role: 'owner',
+        name: 'Personal',
+      },
+    });
+    let currentAccount = {
+      state: 'signed-in' as const,
+      plan: 'free',
+      balance: '0.00',
+      consoleUrl: 'https://open-design.ai',
+    };
+    const refreshMock = vi.fn(async () => currentAccount);
+    vi.spyOn(accountSettings, 'useAccountSummary').mockImplementation(() => ({
+      account: currentAccount,
+      loading: false,
+      refresh: refreshMock,
+    } as ReturnType<typeof accountSettings.useAccountSummary>));
+
+    const onRetryTurn = vi.fn(async () => true);
+    const chat: SuperAgentChat = {
+      id: 'chat-pilot-recharge-resume',
+      title: 'Drift race',
+      engine: 'codex',
+      model: 'default',
+      reasoning: 'default',
+      permissionMode: 'on-request',
+      state: 'failed',
+      error: 'Your cloud model balance or plan quota is used up. Top up or upgrade your plan, then try again.',
+      pilotFailure: { code: 'quota_exceeded', canContinue: false, guidance: 'top_up' },
+      createdAt: 100,
+      updatedAt: 200,
+      artifacts: [],
+      approvals: [],
+      messages: [
+        { id: 'u1', role: 'user', text: 'Make a 3D drift racer', createdAt: 100 },
+      ],
+    };
+    const gameRouteCtx = {
+      arrival: { page: 'chat' as const, studio: 'game' as const, workType: 'game' as const },
+      suppressed: false,
+    };
+
+    await render(
+      <V2RouteContext.Provider value={gameRouteCtx}>
+        <ExecutionTimeline
+          chat={chat}
+          busy={false}
+          sending={false}
+          onContinue={vi.fn()}
+          onRetryTurn={onRetryTurn}
+          onOpenArtifactId={vi.fn()}
+          onPreviewAttachment={vi.fn()}
+          onCopyText={vi.fn()}
+          onApprove={vi.fn()}
+        />
+      </V2RouteContext.Provider>,
+    );
+
+    const card = container!.querySelector('.om-sa-pilot-failure-card');
+    expect(card).not.toBeNull();
+    expect(card!.getAttribute('data-paid')).toBe('true');
+    expect(card!.querySelector('.om-sa-action-card-tag[data-tone="warn"]')?.textContent).toBe('Credits required');
+
+    // Even if a stray balance gate modal was open, clicking Top up credits closes it and jumps directly.
+    openBalanceGate({ reason: 'insufficient_balance', hookId: 'failure_card_topup' });
+    const topUpLink = card!.querySelector<HTMLAnchorElement>('a[data-primary]');
+    expect(topUpLink).not.toBeNull();
+    expect(topUpLink!.href).toContain('/auth/upgrade-handoff');
+    expect(topUpLink!.href).toContain('billing=recharge');
+    expect(topUpLink!.href).toContain('od_entry_source=failure_card_topup');
+
+    await act(async () => {
+      topUpLink!.click();
+    });
+    expect(getMonetizationGateSnapshot()).toBeNull();
+
+    // Returning to the tab WITHOUT topping up keeps the card in top-up state (no false positive).
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(container!.querySelector('[data-testid="pilot-failure-continue"]')).toBeNull();
+    expect(container!.querySelector('a[data-primary]')?.textContent).toContain('Top up credits');
+
+    // After topping up ($0.00 -> $10.00) and returning to the tab, card flips to ready + Continue sending.
+    currentAccount = { ...currentAccount, balance: '10.00' };
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5_000);
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    const continueBtn = container!.querySelector<HTMLButtonElement>('[data-testid="pilot-failure-continue"]');
+    expect(continueBtn).not.toBeNull();
+    expect(continueBtn!.textContent).toBe('Continue sending');
+    expect(container!.textContent).toContain('Balance topped up');
+    expect(container!.querySelector('.om-sa-action-card-tag[data-tone="done"]')?.textContent).toBe('Ready');
+
+    // Clicking Continue sending invokes onRetryTurn once (idempotent against rapid double-click) and collapses to status row.
+    await act(async () => {
+      continueBtn!.click();
+      continueBtn!.click();
+    });
+    expect(onRetryTurn).toHaveBeenCalledTimes(1);
+    expect(container!.querySelector('.om-sa-action-card-inline')?.textContent).toContain('Continuing your request…');
   });
 });

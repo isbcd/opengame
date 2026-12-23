@@ -1602,5 +1602,13 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "このステージの {count} ノードを確認しました（{credits} クレジット）。キャンバスの残りのノードはまだ開始されていません。結果に問題なければ下から続行してください。",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "このステージのみの推定コストは {credits} クレジットです（{count}/{total} ノード、最大 {retakeCapPercent}% のリテイク余裕を含む）。残りのノードは続行するまで待機します。",
   "Continue remaining nodes": "残りのノードを続行",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "現在の TV キャンバスステージを開始しました。進捗を確認し、このワークフローの未生成ノードの見積もりと生成を進めてください。"
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "現在の TV キャンバスステージを開始しました。進捗を確認し、このワークフローの未生成ノードの見積もりと生成を進めてください。",
+  "Balance topped up": "残高がチャージされました",
+  "Your credits are ready. Continue sending your request.": "クレジットの準備ができました。下のボタンから続けて送信できます。",
+  "Continue sending": "続けて送信",
+  "Continuing your request…": "リクエストを続けて送信中…",
+  "After topping up, return here to continue.": "チャージ完了後、このページに戻ると続行できます。",
+  "Checking balance…": "残高を確認中…",
+  "Ready": "準備完了",
+  "No error details returned. Try again or switch model.": "エラー詳細が返されませんでした。再試行するかモデルを切り替えてください。"
 }

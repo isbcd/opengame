@@ -1602,5 +1602,13 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "Bu aşamadaki {count} düğüm onaylandı ({credits} kredi). Tuvaldeki kalan iş akışı düğümleri henüz başlamadı; memnun kaldığınızda aşağıdan devam edin.",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Yalnızca bu aşama için tahmini {credits} kredi ({count}/{total} düğüm; en fazla %{retakeCapPercent} yeniden çekim payı dahil). Kalan düğümler siz devam edene kadar bekler.",
   "Continue remaining nodes": "Kalan düğümlerle devam et",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Mevcut TV tuval aşaması başlatıldı. Lütfen ilerlemeyi kontrol edin ve bu iş akışındaki kalan tamamlanmamış düğümler için teklif/üretim başlatın."
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Mevcut TV tuval aşaması başlatıldı. Lütfen ilerlemeyi kontrol edin ve bu iş akışındaki kalan tamamlanmamış düğümler için teklif/üretim başlatın.",
+  "Balance topped up": "Bakiye yüklendi",
+  "Your credits are ready. Continue sending your request.": "Kredileriniz hazır. İsteğinizi göndermeye devam edin.",
+  "Continue sending": "Göndermeye devam et",
+  "Continuing your request…": "İsteğiniz sürdürülüyor…",
+  "After topping up, return here to continue.": "Yükleme tamamlandıktan sonra devam etmek için buraya dönün.",
+  "Checking balance…": "Bakiye kontrol ediliyor…",
+  "Ready": "Hazır",
+  "No error details returned. Try again or switch model.": "Hata ayrıntısı döndürülmedi. Tekrar deneyin veya modeli değiştirin."
 }

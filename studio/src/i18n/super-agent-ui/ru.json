@@ -1607,5 +1607,13 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "Подтверждено {count} узлов этого этапа ({credits} кредитов). Остальные узлы холста ещё не запущены; если результат устраивает, продолжите ниже.",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Оценка {credits} кредитов только для этого этапа ({count}/{total} узлов; включая до {retakeCapPercent}% запаса на пересъёмку). Остальные узлы подождут, пока вы не продолжите.",
   "Continue remaining nodes": "Продолжить остальные узлы",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Текущий этап TV-холста запущен. Проверьте прогресс и подготовьте расчёт/генерацию для оставшихся незавершённых узлов этого сценария."
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "Текущий этап TV-холста запущен. Проверьте прогресс и подготовьте расчёт/генерацию для оставшихся незавершённых узлов этого сценария.",
+  "Balance topped up": "Баланс пополнен",
+  "Your credits are ready. Continue sending your request.": "Кредиты готовы. Нажмите ниже, чтобы продолжить отправку запроса.",
+  "Continue sending": "Продолжить отправку",
+  "Continuing your request…": "Продолжаем ваш запрос…",
+  "After topping up, return here to continue.": "После пополнения вернитесь сюда, чтобы продолжить.",
+  "Checking balance…": "Проверка баланса…",
+  "Ready": "Готово",
+  "No error details returned. Try again or switch model.": "Подробности ошибки не получены. Повторите попытку или смените модель."
 }
