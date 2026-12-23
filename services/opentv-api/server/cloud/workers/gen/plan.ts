@@ -40,6 +40,17 @@ export interface StepEditorInputs {
   subtitles?: StepSubtitleCue[];
 }
 
+export interface StepPromptSourceRef {
+  sourceNodeId: string;
+  fallbackText: string;
+}
+
+export interface StepPromptSources {
+  sources: StepPromptSourceRef[];
+  ownPrompt: string;
+  targetField: 'prompt' | 'audio_text' | 'audio_prompt' | 'chat_user';
+}
+
 export interface Step {
   nodeId: string;
   parents: string[];
@@ -50,6 +61,7 @@ export interface Step {
   batchCount?: number;
   mediaInputs?: StepMediaInput[];
   staticAssets?: StepStaticAsset[];
+  promptSources?: StepPromptSources;
   editorInputs?: StepEditorInputs;
 }
 
@@ -474,6 +486,8 @@ export function planSteps(
     const mediaInputs: StepMediaInput[] = [];
     const seenMediaKeys = new Set<string>();
     const seenPromptSources = new Set<string>();
+    const promptSourceRefs: StepPromptSourceRef[] = [];
+    let hasExecutableTextSource = false;
     let assignedFirstFrame = false;
 
     for (const edge of edges) {
@@ -495,7 +509,12 @@ export function planSteps(
             && handle !== 'prompt'
             && handle !== 'text';
           if (!skipFullScriptForAudio) {
-            prompts.push(String(srcData.outputText ?? srcData.prompt ?? ''));
+            const fallbackText = String(srcData.outputText ?? srcData.prompt ?? '');
+            prompts.push(fallbackText);
+            promptSourceRefs.push({ sourceNodeId: source, fallbackText });
+            if (typeof srcData.model === 'string' && srcData.model.trim().length > 0) {
+              hasExecutableTextSource = true;
+            }
           }
         }
         if (!target && steps.some(s => s.nodeId === source) && !parents.includes(source)) {
@@ -548,6 +567,11 @@ export function planSteps(
       ...(staticAssets.length > 0 ? { staticAssets } : {}),
     };
 
+    const promptSourcesFor = (targetField: StepPromptSources['targetField']): { promptSources?: StepPromptSources } =>
+      hasExecutableTextSource && promptSourceRefs.length > 0
+        ? { promptSources: { sources: promptSourceRefs, ownPrompt, targetField } }
+        : {};
+
     if (rawKind === 'image') {
       const requestedAspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
       const requestedResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
@@ -559,7 +583,7 @@ export function planSteps(
         prompt: joinedPrompt,
         output,
       });
-      steps.push({ nodeId: id, parents, body, modality: 'image', ...batchMeta, ...mediaMeta });
+      steps.push({ nodeId: id, parents, body, modality: 'image', ...batchMeta, ...mediaMeta, ...promptSourcesFor('prompt') });
       return;
     }
 
@@ -582,7 +606,14 @@ export function planSteps(
               voice: speechVoice(bareModel, data.voiceId ?? data.voice, catalog),
               parameters: { text: joinedPrompt },
             });
-      steps.push({ nodeId: id, parents, body, modality: 'audio', ...batchMeta });
+      steps.push({
+        nodeId: id,
+        parents,
+        body,
+        modality: 'audio',
+        ...batchMeta,
+        ...promptSourcesFor(kind === 'music' ? 'audio_prompt' : 'audio_text'),
+      });
       return;
     }
 
@@ -591,7 +622,7 @@ export function planSteps(
         model: bareModel,
         messages: [{ role: 'user', content: joinedPrompt }],
       });
-      steps.push({ nodeId: id, parents, body, modality: 'text' });
+      steps.push({ nodeId: id, parents, body, modality: 'text', ...promptSourcesFor('chat_user') });
       return;
     }
 
@@ -645,6 +676,7 @@ export function planSteps(
       ...(maxInputImages !== undefined ? { maxInputImages } : {}),
       ...batchMeta,
       ...finalMediaMeta,
+      ...promptSourcesFor('prompt'),
     });
   }
   if (target) visit(target);

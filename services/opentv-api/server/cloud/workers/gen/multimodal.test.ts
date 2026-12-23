@@ -1784,5 +1784,63 @@ describe('OPEND-8361 generation recovery', () => {
       { asset_id: 'amr_2', role: 'reference' },
     ]);
     assert.equal(fVidAdapt.job.status, 'running');
+
+    // 4. Upstream text LLM node outputText is dynamically hydrated into downstream image/audio nodes at dispatch time
+    const llmGraph = {
+      nodes: [
+        { id: 'txt-llm', type: 'text' as const, position: { x: 0, y: 0 }, data: { model: 'gemini-3.8-flash', prompt: 'META INSTRUCTION: write a 10-word visual prompt' } },
+        { id: 'img-down', type: 'image' as const, position: { x: 240, y: 0 }, data: { model: 'nano-banana-3', prompt: 'cinematic lighting' } },
+        { id: 'aud-down', type: 'audio' as const, position: { x: 240, y: 200 }, data: { model: 'byteplus-tts-2', mode: 'text-to-speech', prompt: '' } },
+      ],
+      edges: [
+        { id: 'e-ti', source: 'txt-llm', target: 'img-down' },
+        { id: 'e-ta', source: 'txt-llm', target: 'aud-down' },
+      ],
+    };
+    const llmSteps = planSteps(llmGraph as never);
+    const imgDownStep = llmSteps.find(s => s.nodeId === 'img-down')!;
+    const audDownStep = llmSteps.find(s => s.nodeId === 'aud-down')!;
+    assert.ok(imgDownStep.promptSources, 'downstream image step must capture executable text parent promptSources');
+    assert.ok(audDownStep.promptSources, 'downstream audio step must capture executable text parent promptSources');
+
+    const liveCanvasAfterLlm = {
+      nodes: [
+        { id: 'txt-llm', type: 'text', data: { model: 'gemini-3.8-flash', prompt: 'META INSTRUCTION', outputText: 'Golden lighthouse beam sweeping over misty cliffs.' } },
+        { id: 'img-down', type: 'image', data: { model: 'nano-banana-3', prompt: 'cinematic lighting' } },
+        { id: 'aud-down', type: 'audio', data: { model: 'byteplus-tts-2', mode: 'text-to-speech', prompt: '' } },
+      ],
+      edges: llmGraph.edges,
+    };
+    const hydratedBodies: Array<Record<string, unknown>> = [];
+    for (const targetStep of [imgDownStep, audDownStep]) {
+      const fDyn = fixture(targetStep.modality as 'image' | 'audio');
+      fDyn.order.node_id = targetStep.nodeId;
+      fDyn.order.request_body_sha256 = digest(targetStep.body);
+      fDyn.bus.load = async () => ({ sessionHash: 'hash', steps: llmSteps });
+      const apiDyn = {
+        ...createAmr({ AMR_API_INTERNAL_URL: 'https://amr.test', AMR_INTERNAL_TOKEN: 'token' }, async (_input, init) => {
+          hydratedBodies.push(JSON.parse(String(init?.body ?? '{}')));
+          return Response.json({ task_id: `t-${targetStep.nodeId}`, status: 'queued' });
+        }),
+        membership: async () => ({ workspaceId: 'ws', memberId: 'member', role: 'member', appUserId: 'app', writable: true }),
+      };
+      const dbDyn = {
+        query: async (sql: string) => {
+          if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) return { rows: [{ ...fDyn.order }], rowCount: 1 };
+          if (sql.includes('SELECT 1 FROM tv_jobs WHERE workspace_id=$1 AND run_id=$2')) return { rows: [{ '?column?': 1 }], rowCount: 1 };
+          if (sql.includes('SELECT auth_user_id,app_user_id')) return { rows: [{ auth_user_id: 'user', app_user_id: 'app' }], rowCount: 1 };
+          if (sql.includes('SELECT project_id, canvas_id FROM tv_dag_runs')) return { rows: [{ project_id: 'p1', canvas_id: 'c1' }], rowCount: 1 };
+          if (sql.includes('SELECT graph FROM tv_canvases')) return { rows: [{ graph: liveCanvasAfterLlm }], rowCount: 1 };
+          if (sql.includes("UPDATE tv_jobs SET status='submitting'")) { fDyn.job.status = 'submitting'; return { rows: [{ job_id: 'job' }], rowCount: 1 }; }
+          if (sql.includes("UPDATE tv_video_orders SET status='submitting'")) { fDyn.order.status = 'submitting'; return { rows: [], rowCount: 1 }; }
+          if (sql.includes('SELECT j.job_id AS id')) return { rows: [{ ...fDyn.job }], rowCount: 1 };
+          return { rows: [], rowCount: 1 };
+        },
+        connect: async () => ({ query: (sql: string) => dbDyn.query(sql), release: () => {} }),
+      } as unknown as Pool;
+      await dispatch(dbDyn, apiDyn, { bus: fDyn.bus, media: {} } as Services, { workspaceId: 'ws', jobId: 'job' });
+    }
+    assert.equal(hydratedBodies[0].prompt, 'Golden lighthouse beam sweeping over misty cliffs.\ncinematic lighting');
+    assert.deepEqual(hydratedBodies[1].parameters, { text: 'Golden lighthouse beam sweeping over misty cliffs.' });
   });
 });

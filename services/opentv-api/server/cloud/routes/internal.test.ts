@@ -2274,7 +2274,20 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
               { key: 'trust', defaultValue: '2' },
             ],
             nodes: [
-              { id: 's1', title: 'Door', role: 'main', choices: [{ id: 'c1', label: 'Open', targetNodeId: 'e1' }] },
+              {
+                id: 's1',
+                title: 'Door',
+                role: 'main',
+                choices: [
+                  {
+                    id: 'c1',
+                    label: 'Open',
+                    targetNodeId: 'e1',
+                    condition: { variable: 'alert', op: '>=', value: 0 },
+                    effects: [{ key: 'trust', op: '+=', delta: 1 }],
+                  },
+                ],
+              },
               { id: 'e1', title: 'End', role: 'ending', choices: [], ending: { id: 'end1', title: 'Safe', kind: 'good' } },
             ],
           },
@@ -2282,7 +2295,12 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       }),
     });
     assert.equal(res.status, 201);
-    const body = (await res.json()) as { story: { variables: Array<Record<string, unknown>> } };
+    const body = (await res.json()) as {
+      story: {
+        variables: Array<Record<string, unknown>>;
+        nodes: Array<{ choices: Array<{ condition?: { mode: string; clauses: Array<Record<string, unknown>> }; effects?: Array<Record<string, unknown>> }> }>;
+      };
+    };
     assert.deepEqual(
       body.story.variables.map(v => ({ id: v.id, name: v.name, type: v.type, initialValue: v.initialValue })),
       [
@@ -2291,5 +2309,12 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
         { id: 'trust', name: 'trust', type: 'number', initialValue: 2 },
       ],
     );
+    assert.deepEqual(body.story.nodes[0].choices[0].condition, {
+      mode: 'all',
+      clauses: [{ variableId: 'alert', op: 'gte', value: 0 }],
+    });
+    assert.deepEqual(body.story.nodes[0].choices[0].effects, [
+      { variableId: 'trust', op: 'add', value: 1 },
+    ]);
   });
 });

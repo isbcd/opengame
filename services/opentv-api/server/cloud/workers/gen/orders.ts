@@ -258,18 +258,25 @@ async function buildRuntimeMediaBody(
   order: Order,
   step: Step,
 ): Promise<{ body: string } | { failure: JobFailure }> {
-  const hasDynamic = Boolean(step.mediaInputs?.length);
-  const hasStatic = Boolean(step.staticAssets?.length);
-  if ((!hasDynamic && !hasStatic) || (step.modality !== 'image' && step.modality !== 'video')) {
+  const hasDynamicMedia = Boolean(step.mediaInputs?.length) && (step.modality === 'image' || step.modality === 'video');
+  const hasStaticMedia = Boolean(step.staticAssets?.length) && (step.modality === 'image' || step.modality === 'video');
+  const hasDynamicPrompt = Boolean(
+    step.promptSources?.sources.length
+    && step.promptSources.sources.some(src => step.parents.includes(src.sourceNodeId)),
+  );
+  if (!hasDynamicMedia && !hasStaticMedia && !hasDynamicPrompt) {
     return { body: step.body };
   }
-  if (!services.media.readAsset || typeof api.uploadMedia !== 'function') {
+
+  const canUploadMedia = Boolean(services.media.readAsset && typeof api.uploadMedia === 'function');
+  const needsMedia = (hasDynamicMedia || hasStaticMedia) && canUploadMedia;
+  if (!needsMedia && !hasDynamicPrompt) {
     return { body: step.body };
   }
 
   const canvas = await loadCanvasGraph(db, order.workspaceId, order);
   if (!canvas) {
-    if (hasDynamic) {
+    if (hasDynamicMedia && canUploadMedia) {
       return {
         failure: {
           code: 'MISSING_UPSTREAM_CANVAS',
@@ -278,6 +285,54 @@ async function buildRuntimeMediaBody(
       };
     }
     return { body: step.body };
+  }
+
+  const parsed = JSON.parse(step.body) as Record<string, unknown>;
+  let bodyMutated = false;
+
+  // Hydrate freshly generated upstream text/script LLM outputText after parent text steps finish.
+  if (hasDynamicPrompt && step.promptSources) {
+    const resolvedParts: string[] = [];
+    for (const src of step.promptSources.sources) {
+      const srcData = canvas.nodes.get(src.sourceNodeId);
+      const liveOutput = typeof srcData?.outputText === 'string' && srcData.outputText.trim()
+        ? srcData.outputText.trim()
+        : undefined;
+      const piece = liveOutput ?? src.fallbackText;
+      if (piece) resolvedParts.push(piece);
+    }
+    if (step.promptSources.ownPrompt) resolvedParts.push(step.promptSources.ownPrompt);
+    const hydratedPrompt = resolvedParts.filter(Boolean).join('\n');
+    if (hydratedPrompt) {
+      if (step.promptSources.targetField === 'prompt') {
+        parsed.prompt = hydratedPrompt;
+        bodyMutated = true;
+      } else if (step.promptSources.targetField === 'audio_text') {
+        const params = parsed.parameters && typeof parsed.parameters === 'object'
+          ? { ...(parsed.parameters as Record<string, unknown>) }
+          : {};
+        params.text = hydratedPrompt;
+        parsed.parameters = params;
+        bodyMutated = true;
+      } else if (step.promptSources.targetField === 'audio_prompt') {
+        const params = parsed.parameters && typeof parsed.parameters === 'object'
+          ? { ...(parsed.parameters as Record<string, unknown>) }
+          : {};
+        params.prompt = hydratedPrompt;
+        parsed.parameters = params;
+        bodyMutated = true;
+      } else if (step.promptSources.targetField === 'chat_user' && Array.isArray(parsed.messages) && parsed.messages.length > 0) {
+        const first = parsed.messages[0];
+        if (first && typeof first === 'object') {
+          parsed.messages = [{ ...(first as Record<string, unknown>), content: hydratedPrompt }, ...parsed.messages.slice(1)];
+          bodyMutated = true;
+        }
+      }
+    }
+  }
+
+  if (!needsMedia) {
+    return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
   }
 
   const pendingAssets: Array<{ assetId: string; role: 'first_frame' | 'last_frame' | 'reference' | 'video_ref'; slot: string }> = [];
@@ -306,14 +361,14 @@ async function buildRuntimeMediaBody(
     addRef(item.assetId, item.role, `static-${idx}-${item.role}`);
   }
 
-  if (pendingAssets.length === 0) return { body: step.body };
+  if (pendingAssets.length === 0) return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
 
   const uploadedImageIds: string[] = [];
   const uploadedVideoImages: Array<{ asset_id: string; role: CloudVideoImageRole; key: string }> = [];
   const uploadedVideos: Array<{ asset_id: string; role: string }> = [];
 
   for (const ref of pendingAssets) {
-    const assetData = await services.media.readAsset(db, order.workspaceId, canvas.projectId, ref.assetId);
+    const assetData = await services.media.readAsset!(db, order.workspaceId, canvas.projectId, ref.assetId);
     if (!assetData) {
       return {
         failure: {
@@ -337,9 +392,9 @@ async function buildRuntimeMediaBody(
     }
   }
 
-  const parsed = JSON.parse(step.body) as Record<string, unknown>;
   if (step.modality === 'image' && uploadedImageIds.length > 0) {
     parsed.images = uploadedImageIds;
+    bodyMutated = true;
   } else if (step.modality === 'video') {
     const reconciled = reconcileCloudVideoMediaInputs(uploadedVideoImages, uploadedVideos, {
       mode: step.mode,
@@ -351,10 +406,14 @@ async function buildRuntimeMediaBody(
       if (reconciled.hasFrameInput && followsFirstFrameRatio(modelId)) {
         delete parsed.ratio;
       }
+      bodyMutated = true;
     }
-    if (reconciled.videos.length > 0) parsed.videos = reconciled.videos;
+    if (reconciled.videos.length > 0) {
+      parsed.videos = reconciled.videos;
+      bodyMutated = true;
+    }
   }
-  return { body: JSON.stringify(parsed) };
+  return { body: bodyMutated ? JSON.stringify(parsed) : step.body };
 }
 
 async function requeueTransientOrder(
