@@ -1547,5 +1547,6 @@
   "Downloading…": "Скачивание…",
   "Preview kit": "Открыть набор",
   "Full kit · {count} items": "Полный кит · {count} файла",
-  "Download ZIP": "Скачать ZIP"
+  "Download ZIP": "Скачать ZIP",
+  "Downloaded {name} ({included} included, {failed} failed)": "Скачано: {name} (включено: {included}, ошибок: {failed})"
 }

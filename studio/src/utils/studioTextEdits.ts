@@ -430,7 +430,7 @@ interface TextEditOptions {
 export async function commitTextEdits(project: string, edits: (TextEditSource & { version: string | null })[],
   { label = 'Edit file', history, installComponent, dependencies: readVersions, beatAssets }: TextEditOptions = {}) {
   const { createTextPatch } = await import('../../../shared/create-text-patch');
-  const { stampHfIdsInPlace } = await import('@hyperframes/parsers/hf-ids');
+  const { stampHfIdsInPlace } = await import('../../../packages/edit-core/hf-ids.ts');
   const versions: Record<string, string> = Object.fromEntries(edits.flatMap(file => file.version === null ? [] : [[file.path, file.version]]));
   const changed = edits.filter(file => file.after !== file.before);
   const files = changed.map(file => {
