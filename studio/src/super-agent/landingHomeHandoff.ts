@@ -426,7 +426,6 @@ export async function claimLandingHomeHandoff(
         }
         const parsed = toConsumedRecord(raw);
         if (!parsed) {
-          store.delete(trimmedId);
           outcome = { status: 'missing' };
           return;
         }
