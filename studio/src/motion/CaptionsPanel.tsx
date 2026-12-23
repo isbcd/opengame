@@ -38,9 +38,11 @@ function CaptionControls() {
   const epoch = useCaptionWorkspace(s => s.epoch);
   const [mode, setMode] = useState<'auto' | 'manual' | 'style'>(() => transcriptServiceAvailable ? 'auto' : 'manual');
   const initialMode = useRef(false);
+  const chosePanelForClip = useRef(false);
   const chooseMode = (next: typeof mode) => {
     // A newer user action supersedes selection waiting for a created clip to load.
     pendingClip.current = undefined;
+    chosePanelForClip.current = true;
     initialMode.current = true;
     setMode(next);
   };
@@ -72,10 +74,17 @@ function CaptionControls() {
   }, [loading, failed, tracks, target]);
   useEffect(() => { if (visible && selection?.transcriptId) { setMode('style'); setSource(selection.transcriptId); setTarget(tracks.some(track => track.id === selection.transcriptId) ? selection.transcriptId : 'new'); } }, [visible, selection?.nonce]);
   useEffect(() => { if (current) { setSettings(current.settings); setSource(current.id); } }, [target, current?.id]);
-  useEffect(() => { if (visible && selectedTrackId && !pendingClip.current) { setMode('style'); setTarget(selectedTrackId); } }, [visible, selectedTrackId]);
+  // Track metadata may arrive after the user has already started typing for this clip.
+  useEffect(() => { chosePanelForClip.current = false; }, [selectedId]);
+  useEffect(() => {
+    if (!visible || !selectedTrackId || pendingClip.current || chosePanelForClip.current) return;
+    setMode('style');
+    setTarget(selectedTrackId);
+  }, [visible, selectedId, selectedTrackId]);
   useEffect(() => {
     if (!visible || !request || request.compositionPath !== (shell.activeCompPath || 'index.html') || appliedRequest.current === request.nonce) return;
     appliedRequest.current = request.nonce; initialMode.current = true;
+    chosePanelForClip.current = request.mode !== 'style';
     pendingTrack.current = request.trackId;
     pendingClip.current = request.selectClip ? request.trackId : undefined;
     setMode(!transcriptServiceAvailable && request.mode === 'auto' ? 'manual' : request.mode);
