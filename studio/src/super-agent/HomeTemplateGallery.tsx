@@ -379,7 +379,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   function group(id: Category): Group {
     if (id === 'game') {
       const list = !browseGames ? featuredGames : cloud ? games.page.games
-        : applyGameGalleryDisplayPolicy([...communityGames, ...localGames], locale).filter(game =>
+        : (needle ? [...communityGames, ...localGames] : applyGameGalleryDisplayPolicy([...communityGames, ...localGames], locale)).filter(game =>
             matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
       return {
         count: list.length, pending: games.pending,

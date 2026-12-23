@@ -96,6 +96,7 @@ export function partitionGameGalleryByDisplayPolicy<
   games: readonly T[],
   locale?: string | null,
   stride = COMMUNITY_INTERLEAVE_STRIDE,
+  transformPool?: (pool: T[]) => T[],
 ): { eligible: T[]; demoted: T[] } {
   const officialPrimary: T[] = [];
   const officialDemoted: T[] = [];
@@ -114,8 +115,11 @@ export function partitionGameGalleryByDisplayPolicy<
     }
   }
 
+  const balancedOfficial = transformPool ? transformPool(officialPrimary) : officialPrimary;
+  const balancedCommunity = transformPool ? transformPool(communityFeatured) : communityFeatured;
+
   return {
-    eligible: interleaveByStride(officialPrimary, communityFeatured, stride),
+    eligible: interleaveByStride(balancedOfficial, balancedCommunity, stride),
     demoted: [...officialDemoted, ...communityDemoted],
   };
 }

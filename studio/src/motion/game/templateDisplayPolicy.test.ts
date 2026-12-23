@@ -179,4 +179,32 @@ describe('template display policy guardrails', () => {
     }));
     expect(firstPage.games[0]?.id).toBe('portrait-1');
   });
+
+  it('balances orientations inside official and community pools before interleaving so 3:1 official-first stride holds', () => {
+    const official = [
+      makeCard('catch-goose-3d', { orientation: 'portrait' }),
+      makeCard('plants-vs-zombies', { orientation: 'landscape' }),
+      makeCard('screw-puzzle', { orientation: 'portrait' }),
+      makeCard('dream-kitchen-chef', { orientation: 'landscape' }),
+      makeCard('billiards-3d-pro', { orientation: 'landscape' }),
+      makeCard('gold-miner', { orientation: 'landscape' }),
+    ];
+    const community = [
+      makeCommunity('community-little-prince'),
+      makeCommunity('community-turbo-kart'),
+    ].map(card => ({ ...card, orientation: 'landscape' as const }));
+
+    const ordered = orderGameGalleryDefault([...community, ...official], 'en');
+    // First 3 slots stay strictly official (balanced 2 landscape + 1 portrait); first community card lands at slot 4.
+    expect(ordered.slice(0, 8).map(g => g.id)).toEqual([
+      'plants-vs-zombies',
+      'dream-kitchen-chef',
+      'catch-goose-3d',
+      'community-little-prince',
+      'billiards-3d-pro',
+      'gold-miner',
+      'screw-puzzle',
+      'community-turbo-kart',
+    ]);
+  });
 });

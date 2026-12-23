@@ -63,13 +63,14 @@ function interleavePortrait(list: GameCard[]): GameCard[] {
 }
 
 /**
- * Default relevance ordering for game galleries: apply display-policy guardrails first,
- * balance orientations strictly within the eligible tier, then append demoted cards at the tail
- * so a demoted landscape card can never leap ahead of eligible portrait templates.
+ * Default relevance ordering for game galleries: partition by display-policy guardrails,
+ * balance orientations inside the official and community pools before applying the 3:1
+ * official-first stride, then append demoted cards at the tail so neither community nor
+ * demoted landscape cards can displace top official templates.
  */
 export function orderGameGalleryDefault(list: readonly GameCard[], locale?: string | null): GameCard[] {
-  const { eligible, demoted } = partitionGameGalleryByDisplayPolicy(list, locale);
-  return [...interleavePortrait(eligible), ...demoted];
+  const { eligible, demoted } = partitionGameGalleryByDisplayPolicy(list, locale, undefined, interleavePortrait);
+  return [...eligible, ...demoted];
 }
 
 export type GameHeroCover = Pick<GameCard, 'id' | 'cover' | 'tags' | 'badges'>;
