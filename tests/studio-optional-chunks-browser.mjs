@@ -98,7 +98,8 @@ for (const scenario of ['motion', 'templates', 'game', ...Object.keys(styles)]) 
           // Plugins consumes the grid, but must not retry MCP's private stylesheet.
           await page.evaluate(() => {
             history.pushState(null, '', '/plugins');
-            window.dispatchEvent(new PopStateEvent('popstate'));
+            history.pushState(null, '', '/agent');
+            history.back();
           });
           await page.locator('.om-plugins-page').waitFor();
           assert.deepEqual(attempts, [2, 1]);
