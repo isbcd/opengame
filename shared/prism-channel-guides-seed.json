@@ -197,14 +197,14 @@
             },
             {
               "stepNumber": 5,
-              "title": "确认 Socket Mode 已开启并完成 /claim 配对",
-              "description": "在「Socket Mode」页面确认 Enable Socket Mode 处于开启状态。回到本页填入 xoxb- Bot Token 与 xapp- App Token，点击「测试连接 → 保存并连接」，最后私聊机器人发送 /claim 完成配对。",
+              "title": "确认 Socket Mode 已开启并在私聊发送配对码",
+              "description": "在「Socket Mode」页面确认 Enable Socket Mode 处于开启状态。回到本页填入 xoxb- Bot Token 与 xapp- App Token，点击「测试连接 → 保存并连接」，然后直接将保存后卡片上显示的一次性配对码粘贴发给机器人私聊即可完成绑定（无需输入斜杠命令）。",
               "imageUrl": "https://r.open-design.ai/files/fabead037aaa291f3df3e03c3ca9938e40a55bdc7dd19c41438681e9681cd9ab",
-              "imageAlt": "Slack Socket Mode 确认开启及私聊 /claim 配对截图",
+              "imageAlt": "Slack Socket Mode 确认开启及私聊配对截图",
               "checklist": [
                 "Enable Socket Mode 为 ON",
                 "本页已完成「测试连接」并点击「保存并连接」",
-                "已在私聊发送 /claim 完成配对"
+                "已在私聊直接发送一次性配对码完成绑定"
               ]
             }
           ]
@@ -239,7 +239,7 @@
               "checklist": [
                 "Bot Token 以 xoxb- 开头",
                 "App-Level Token 以 xapp- 开头并含 connections:write",
-                "在私聊发送 /claim 完成首次配对"
+                "在私聊直接发送保存后卡片上的一次性配对码完成绑定"
               ]
             }
           ]
@@ -303,7 +303,7 @@
               "checklist": [
                 "Scopes 已勾选 bot",
                 "Bot Permissions 已勾选 Send Messages、Attach Files、Embed Links、Read Message History",
-                "已将机器人邀请至至少一个服务器并在私聊发送 /claim 完成配对"
+                "已将机器人邀请至至少一个服务器并在私聊发送一次性配对码完成绑定"
               ]
             }
           ]
@@ -509,14 +509,14 @@
             },
             {
               "stepNumber": 5,
-              "title": "Confirm Socket Mode is ON and send /claim in DM",
-              "description": "Open Socket Mode and verify Enable Socket Mode is toggled ON. Return here, paste your xoxb- Bot Token and xapp- App Token, click Test connection -> Save & connect, then DM the bot /claim to pair.",
+              "title": "Confirm Socket Mode is ON and paste your pairing code in DM",
+              "description": "Open Socket Mode and verify Enable Socket Mode is toggled ON. Return here, paste your xoxb- Bot Token and xapp- App Token, click Test connection -> Save & connect, then paste the one-time pairing code shown on your saved channel card directly in DM to bind (no slash command needed).",
               "imageUrl": "https://r.open-design.ai/files/fabead037aaa291f3df3e03c3ca9938e40a55bdc7dd19c41438681e9681cd9ab",
-              "imageAlt": "Slack Socket Mode enabled confirmation and DM /claim pairing screenshot",
+              "imageAlt": "Slack Socket Mode enabled confirmation and DM pairing screenshot",
               "checklist": [
                 "Enable Socket Mode is ON",
                 "Tested connection and saved the channel on this page",
-                "Sent /claim in DM to complete pairing"
+                "Pasted the one-time pairing code directly in DM to bind"
               ]
             }
           ]
@@ -551,7 +551,7 @@
               "checklist": [
                 "Bot Token starts with xoxb-",
                 "App-Level Token starts with xapp- with connections:write",
-                "Send /claim in DM to pair your account"
+                "Paste the one-time pairing code from your saved channel card in DM to bind"
               ]
             }
           ]
@@ -615,7 +615,7 @@
               "checklist": [
                 "Selected the bot scope",
                 "Granted Send Messages, Attach Files, Embed Links, and Read Message History",
-                "Invited the bot to at least one server and sent /claim in DM"
+                "Invited the bot to at least one server and pasted the one-time pairing code in DM"
               ]
             }
           ]

@@ -63,7 +63,7 @@ test('channel follow-up preserves an active chat when start rejects it as busy',
   const result = await bridge.runChannelSuperAgentTurn(
     { workspaceId: '11111111-1111-4111-8111-111111111111', userId: '22222222-2222-4222-8222-222222222222' },
     undefined,
-    { chatId: 'chat-active', title: 'Follow up', text: 'status', requestId: 'req-active', interactionTrack: 'direct', supportsChoiceCard: false },
+    { chatId: 'chat-active', title: 'Follow up', text: 'status', requestId: 'req-active' },
   );
   assert.equal(result.chatId, 'chat-active');
   assert.equal(createCalls, 0);

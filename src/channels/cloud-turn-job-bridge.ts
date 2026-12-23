@@ -369,7 +369,7 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
   const waitForTerminalTurn = async (
     owner: ChannelOwner,
     initial: ChannelSuperAgentTurnResult,
-    heartbeat: () => Promise<void> | undefined,
+    heartbeat: () => Promise<unknown> | undefined,
   ): Promise<ChannelSuperAgentTurnResult> => {
     if (initial.state !== 'running') return initial;
     const deadline = Date.now() + DEFAULT_ASYNC_JOB_WATCH_TIMEOUT_MS;

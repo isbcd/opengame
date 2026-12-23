@@ -58,15 +58,24 @@ export async function handleJoinOrClaimCommand(params: {
   }
 
   const pairing = await store.findPairingByCode(channel.id, code);
-  // Only owner-issued one-time claim codes (no externalSenderId) or collaborator invites can be redeemed in chat.
-  // Inbound sender-initiated pairing_requests (externalSenderId set) require approval in Studio.
-  const isClaimableOwnerCode = pairing?.kind === 'pairing_request' && !pairing.externalSenderId;
-  const allowedKind = parsed.command === 'claim'
-    ? (isClaimableOwnerCode || pairing?.kind === 'collaborator_invite')
-    : pairing?.kind === 'collaborator_invite';
+  const latestBeforeClaim = (await store.getByIdPublic(channel.id)) ?? channel;
+  const existingCollaborators = latestBeforeClaim.config.collaboratorSenders ?? [];
+  const hasExistingOwner = latestBeforeClaim.config.allowedSenders.some(
+    (senderId) => !existingCollaborators.includes(senderId),
+  );
+  // Only owner-issued one-time claim codes (no externalSenderId, and no owner bound yet)
+  // or collaborator invites can be redeemed in chat. Inbound sender-initiated pairing_requests
+  // (externalSenderId set) always require approval in Studio.
+  const isClaimableOwnerCode = pairing?.kind === 'pairing_request'
+    && !pairing.externalSenderId
+    && !hasExistingOwner;
+  const allowedKind = isClaimableOwnerCode || pairing?.kind === 'collaborator_invite';
   if (!pairing || !allowedKind || pairing.status !== 'pending' || Date.parse(pairing.expiresAt) <= Date.now()) {
     const isExpired = Boolean(pairing && Date.parse(pairing.expiresAt) <= Date.now());
-    if (pairing && pairing.status === 'pending' && isExpired) {
+    const isSupersededOwnerCode = Boolean(
+      pairing?.kind === 'pairing_request' && !pairing.externalSenderId && hasExistingOwner,
+    );
+    if (pairing && pairing.status === 'pending' && (isExpired || isSupersededOwnerCode)) {
       await store.updatePairingStatus(channel.id, pairing.id, 'expired');
     }
     const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{

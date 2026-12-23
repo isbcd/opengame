@@ -116,6 +116,61 @@ export function createChannelService(deps: ChannelServiceDeps) {
     }
   };
 
+  const OWNER_CLAIM_PAIRING_SCAN_LIMIT = 100;
+  const CREATE_BOT_PROBE_TIMEOUT_MS = 3_000;
+
+  async function probeInitialBotIdentity(
+    draft: DecryptedChannel,
+  ): Promise<DecryptedChannel['botIdentity']> {
+    // Resolve Discord botId eagerly on create so the 1-click server invite link renders immediately on the saved card.
+    if (draft.platform !== 'discord' || !draft.credentials.botToken) {
+      return null;
+    }
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const probe = await Promise.race([
+        getChannelAdapter('discord').testConnection(draft, fetchImpl),
+        new Promise<null>((resolve) => {
+          timer = setTimeout(() => resolve(null), CREATE_BOT_PROBE_TIMEOUT_MS);
+          if (typeof (timer as unknown as { unref?: () => void }).unref === 'function') {
+            (timer as unknown as { unref: () => void }).unref();
+          }
+        }),
+      ]);
+      return probe && probe.ok && probe.botIdentity ? probe.botIdentity : null;
+    } catch {
+      // fail-open: gateway READY will populate botIdentity on connect if initial probe fails.
+      return null;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+
+  async function expireUnboundOwnerClaimCodes(channelId: string): Promise<void> {
+    if (typeof store.listPairings !== 'function' || typeof store.updatePairingStatus !== 'function') {
+      return;
+    }
+    try {
+      const pairings = await store.listPairings(channelId, OWNER_CLAIM_PAIRING_SCAN_LIMIT);
+      const stale = pairings.filter(
+        (p) =>
+          p.kind === 'pairing_request'
+          && p.role === 'owner'
+          && !p.externalSenderId
+          && p.status === 'pending',
+      );
+      await Promise.all(
+        stale.map((p) =>
+          store.updatePairingStatus(channelId, p.id, 'expired').catch(() => {
+            // fail-open: router also blocks owner claim codes once an owner is bound.
+          }),
+        ),
+      );
+    } catch {
+      // fail-open: router also enforces single-owner claim guard.
+    }
+  }
+
   async function findActiveOwnerClaimCode(channel: DecryptedChannel): Promise<ChannelOwnerClaimCode | null> {
     if (
       channel.config.accessPolicy !== 'pairing'
@@ -125,7 +180,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
       return null;
     }
     try {
-      const pairings = await store.listPairings(channel.id, 10);
+      const pairings = await store.listPairings(channel.id, OWNER_CLAIM_PAIRING_SCAN_LIMIT);
       const now = Date.now();
       const active = pairings.find(
         (p) =>
@@ -173,6 +228,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
     coordinator,
     fetchImpl,
     summarizeChannel,
+    findActiveOwnerClaimCode,
     ensureOwnerClaimCode,
   };
 
@@ -241,8 +297,32 @@ export function createChannelService(deps: ChannelServiceDeps) {
       const credentials = sanitizeCredentials(input.credentials);
       const enabled = typeof input.enabled === 'boolean' ? input.enabled : true;
 
+      const channelId = randomUUID();
+      const nowIso = new Date().toISOString();
+      const initialBotIdentity = await probeInitialBotIdentity({
+        id: channelId,
+        workspaceId: owner.workspaceId,
+        ownerId: owner.ownerId,
+        platform: input.platform,
+        name,
+        enabled,
+        transport,
+        config,
+        credentialsKeyVersion: 1,
+        credentialsEncrypted: '',
+        webhookSecretHash: null,
+        botIdentity: null,
+        status: 'disconnected',
+        lastError: null,
+        lastConnectedAt: null,
+        lastEventAt: null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        credentials,
+      });
+
       const created = await store.create({
-        id: randomUUID(),
+        id: channelId,
         workspaceId: owner.workspaceId,
         ownerId: owner.ownerId,
         platform: input.platform,
@@ -252,7 +332,7 @@ export function createChannelService(deps: ChannelServiceDeps) {
         config,
         credentials,
         webhookSecretHash: null,
-        botIdentity: null,
+        botIdentity: initialBotIdentity,
       });
 
       const ownerClaim = await ensureOwnerClaimCode(created);
@@ -289,9 +369,23 @@ export function createChannelService(deps: ChannelServiceDeps) {
       });
       if (!updated) throw new CloudError('NOT_FOUND', 'Channel not found.', { status: 404 });
 
+      if (updated.config.accessPolicy !== 'pairing' || updated.config.allowedSenders.length > 0) {
+        await expireUnboundOwnerClaimCodes(updated.id);
+      }
+
+      let ownerClaim = await findActiveOwnerClaimCode(updated);
+      if (
+        !ownerClaim
+        && current.config.accessPolicy !== 'pairing'
+        && updated.config.accessPolicy === 'pairing'
+        && updated.config.allowedSenders.length === 0
+      ) {
+        ownerClaim = await ensureOwnerClaimCode(updated);
+      }
+
       await coordinator.publishSync({ channelId: updated.id, action: updated.enabled ? 'reload' : 'stop' });
       return {
-        channel: summarizeChannel(updated),
+        channel: summarizeChannel(updated, ownerClaim),
       };
     },
 
@@ -450,10 +544,14 @@ export function createChannelService(deps: ChannelServiceDeps) {
           },
         });
         if (saved) updatedChannel = saved;
+        if (promoteToOwner) {
+          await expireUnboundOwnerClaimCodes(updatedChannel.id);
+        }
       }
+      const ownerClaim = await findActiveOwnerClaimCode(updatedChannel);
       return {
         pairing: updatedPairing ?? { ...pairing, status: nextStatus },
-        channel: summarizeChannel(updatedChannel),
+        channel: summarizeChannel(updatedChannel, ownerClaim),
       };
     },
   };

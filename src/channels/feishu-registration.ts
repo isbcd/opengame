@@ -41,10 +41,14 @@ const MIN_SESSION_TTL_SEC = 60;
 const MAX_SESSION_TTL_SEC = 3600;
 const DEFAULT_SESSION_TTL_SEC = 600;
 const COMPLETED_RETENTION_MS = 60_000;
-const POLL_LOCK_TTL_MS = 15_000;
+// Must exceed UPSTREAM_TIMEOUT_MS + BOT_PROBE_TIMEOUT_MS + persistence headroom.
+const POLL_LOCK_TTL_MS = 35_000;
 const UPSTREAM_TIMEOUT_MS = 15_000;
 const BOT_PROBE_TIMEOUT_MS = 5_000;
 const MAX_MEMORY_SESSIONS = 500;
+
+const REDIS_UNLOCK_SCRIPT =
+  'if redis.call("GET", KEYS[1]) == ARGV[1] then return redis.call("DEL", KEYS[1]) else return 0 end';
 
 export type PendingFeishuRegistrationSession = {
   registrationId: string;
@@ -67,13 +71,13 @@ export type FeishuRegistrationStorePort = {
   save: (session: PendingFeishuRegistrationSession, ttlMs: number) => Promise<void>;
   get: (registrationId: string) => Promise<PendingFeishuRegistrationSession | null>;
   delete: (registrationId: string) => Promise<void>;
-  acquireLock: (registrationId: string, ttlMs?: number) => Promise<boolean>;
-  releaseLock: (registrationId: string) => Promise<void>;
+  acquireLock: (registrationId: string, ttlMs?: number) => Promise<string | null>;
+  releaseLock: (registrationId: string, token: string) => Promise<void>;
 };
 
 export function createMemoryFeishuRegistrationStore(): FeishuRegistrationStorePort {
   const sessions = new Map<string, { data: PendingFeishuRegistrationSession; expireAt: number }>();
-  const locks = new Map<string, number>();
+  const locks = new Map<string, { token: string; expireAt: number }>();
 
   const prune = (now: number) => {
     for (const [id, entry] of sessions.entries()) {
@@ -84,8 +88,8 @@ export function createMemoryFeishuRegistrationStore(): FeishuRegistrationStorePo
       if (!oldest) break;
       sessions.delete(oldest);
     }
-    for (const [id, exp] of locks.entries()) {
-      if (exp <= now) locks.delete(id);
+    for (const [id, entry] of locks.entries()) {
+      if (entry.expireAt <= now) locks.delete(id);
     }
   };
 
@@ -116,13 +120,17 @@ export function createMemoryFeishuRegistrationStore(): FeishuRegistrationStorePo
     async acquireLock(registrationId, ttlMs = POLL_LOCK_TTL_MS) {
       const now = Date.now();
       const existing = locks.get(registrationId);
-      if (existing && existing > now) return false;
-      locks.set(registrationId, now + Math.max(1_000, ttlMs));
-      return true;
+      if (existing && existing.expireAt > now) return null;
+      const token = randomUUID();
+      locks.set(registrationId, { token, expireAt: now + Math.max(1_000, ttlMs) });
+      return token;
     },
 
-    async releaseLock(registrationId) {
-      locks.delete(registrationId);
+    async releaseLock(registrationId, token) {
+      const existing = locks.get(registrationId);
+      if (existing && existing.token === token) {
+        locks.delete(registrationId);
+      }
     },
   };
 }
@@ -154,12 +162,13 @@ export function createRedisFeishuRegistrationStore(redis: ChannelRedisLike): Fei
     },
 
     async acquireLock(registrationId, ttlMs = POLL_LOCK_TTL_MS) {
-      const res = await redis.set(lockKey(registrationId), '1', 'PX', Math.max(1_000, Math.floor(ttlMs)), 'NX');
-      return res === 'OK';
+      const token = randomUUID();
+      const res = await redis.set(lockKey(registrationId), token, 'PX', Math.max(1_000, Math.floor(ttlMs)), 'NX');
+      return res === 'OK' ? token : null;
     },
 
-    async releaseLock(registrationId) {
-      await redis.del(lockKey(registrationId)).catch(() => {
+    async releaseLock(registrationId, token) {
+      await redis.eval(REDIS_UNLOCK_SCRIPT, 1, lockKey(registrationId), token).catch(() => {
         // fail-open: lock expires automatically via Redis TTL.
       });
     },
@@ -226,6 +235,7 @@ export type FeishuRegistrationServiceDeps = {
   coordinator: ChannelCoordinatorPort;
   fetchImpl: typeof fetch;
   summarizeChannel: (channel: DecryptedChannel, ownerClaimCode?: ChannelOwnerClaimCode | null) => ChannelSummary;
+  findActiveOwnerClaimCode: (channel: DecryptedChannel) => Promise<ChannelOwnerClaimCode | null>;
   ensureOwnerClaimCode: (channel: DecryptedChannel) => Promise<ChannelOwnerClaimCode | null>;
 };
 
@@ -322,9 +332,10 @@ export async function pollFeishuAppRegistration(
   if (initialSession.completedChannelId) {
     const existing = await deps.channelStore.getByOwner(owner, initialSession.completedChannelId);
     if (existing) {
+      const ownerClaimCode = initialSession.autoBoundOwner ? null : await deps.findActiveOwnerClaimCode(existing);
       return {
         status: 'completed',
-        channel: deps.summarizeChannel(existing),
+        channel: deps.summarizeChannel(existing, ownerClaimCode),
         autoBoundOwner: Boolean(initialSession.autoBoundOwner),
       };
     }
@@ -337,8 +348,8 @@ export async function pollFeishuAppRegistration(
     return { status: 'expired' };
   }
 
-  const locked = await deps.registrationStore.acquireLock(registrationId, POLL_LOCK_TTL_MS);
-  if (!locked) {
+  const lockToken = await deps.registrationStore.acquireLock(registrationId, POLL_LOCK_TTL_MS);
+  if (!lockToken) {
     // Another concurrent poll for this registrationId is already in flight.
     return {
       status: 'pending',
@@ -360,9 +371,10 @@ export async function pollFeishuAppRegistration(
     if (session.completedChannelId) {
       const existing = await deps.channelStore.getByOwner(owner, session.completedChannelId);
       if (existing) {
+        const ownerClaimCode = session.autoBoundOwner ? null : await deps.findActiveOwnerClaimCode(existing);
         return {
           status: 'completed',
-          channel: deps.summarizeChannel(existing),
+          channel: deps.summarizeChannel(existing, ownerClaimCode),
           autoBoundOwner: Boolean(session.autoBoundOwner),
         };
       }
@@ -431,7 +443,12 @@ export async function pollFeishuAppRegistration(
     const userInfo = (data.user_info && typeof data.user_info === 'object' && !Array.isArray(data.user_info))
       ? (data.user_info as Record<string, unknown>)
       : null;
-    const openId = typeof userInfo?.open_id === 'string' ? userInfo.open_id.trim() : '';
+    const rawOpenId = typeof userInfo?.open_id === 'string'
+      ? userInfo.open_id
+      : typeof data.open_id === 'string'
+        ? data.open_id
+        : '';
+    const openId = rawOpenId.trim();
     const resolvedDomain = resolveTenantBrandDomain(userInfo?.tenant_brand ?? data.tenant_brand, session.domain);
 
     const allowedSenders = openId ? [openId] : [];
@@ -525,6 +542,6 @@ export async function pollFeishuAppRegistration(
       autoBoundOwner: Boolean(openId),
     };
   } finally {
-    await deps.registrationStore.releaseLock(registrationId);
+    await deps.registrationStore.releaseLock(registrationId, lockToken);
   }
 }

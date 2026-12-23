@@ -189,13 +189,13 @@ export function ChannelEditorForm({
                 <span>{t('Copy permissions JSON')}</span>
               </Button>
             )}
-            {discordInviteUrl && (
+            {discordInviteUrl && !(testResult?.ok && testResult.botIdentity?.botId) && (
               <>
                 <a
                   href={discordInviteUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="om-channels-primary-btn om-channel-link-btn"
+                  className="om-channels-tonal-btn om-channel-link-btn"
                 >
                   <RemixIcon name="external-link-line" size={13} />
                   <span>{t('Invite bot to Discord server')}</span>
@@ -408,11 +408,20 @@ export function ChannelEditorForm({
                         href={discordInviteUrl}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="om-channels-primary-btn om-channel-link-btn"
+                        className="om-channels-tonal-btn om-channel-link-btn"
                       >
                         <RemixIcon name="external-link-line" size={13} />
                         <span>{t('Invite bot to Discord server')}</span>
                       </a>
+                      <Button
+                        variant="plain"
+                        type="button"
+                        className="om-channels-tonal-btn"
+                        onClick={() => void onCopyText(discordInviteUrl, t('Invite link copied'))}
+                      >
+                        <RemixIcon name="file-copy-line" size={13} />
+                        <span>{t('Copy invite link')}</span>
+                      </Button>
                     </div>
                   )}
                 </div>

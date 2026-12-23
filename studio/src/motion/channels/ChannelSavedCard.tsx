@@ -288,9 +288,10 @@ export function ChannelSavedCard({
                 variant="plain"
                 type="button"
                 className="om-channels-tonal-btn"
-                onClick={() => void onCopyText(lastInviteCode, t('Invite command copied'))}
+                onClick={() => void onCopyText(lastInviteCode, t('Pairing code copied'))}
               >
-                {t('Copy invite command')}
+                <RemixIcon name="file-copy-line" size={13} />
+                <span>{t('Copy pairing code')}</span>
               </Button>
             </div>
           )}

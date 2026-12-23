@@ -433,9 +433,9 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
         {},
       );
       if (!mountedRef.current) return;
-      const command = created.joinCommand
-        || (created.pairing?.code ? `/claim ${created.pairing.code}` : (created.code ? `/claim ${created.code}` : null));
-      setLastInviteCode(command);
+      // Prefer the bare pairing/invite code so users can paste it directly into DM (including Slack without `/` interception).
+      const inviteToken = created.pairing?.code || created.code || created.joinCommand || null;
+      setLastInviteCode(inviteToken);
       toast.showToast(t('Invite code created'), 'info');
       await loadPairings(channelId);
     } catch (err) {
