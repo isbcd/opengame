@@ -101,6 +101,9 @@ describe('Game interaction Option B popup sign-in & in-place auto-resume', () =>
     const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
       const parsed = new URL(url, window.location.origin);
+      if (parsed.pathname === '/auth/me' && !signedIn) {
+        return Response.json({ errorCode: 'auth_required' }, { status: 401 });
+      }
       if (parsed.pathname.endsWith('/account/summary')) {
         if (!signedIn) {
           return Response.json({ code: 'UNAUTHORIZED', error: 'Sign in required' }, { status: 401 });
@@ -176,7 +179,7 @@ describe('Game interaction Option B popup sign-in & in-place auto-resume', () =>
     renderTree();
     await flush();
 
-    // Eager account summary confirmed guest state -> clicking Like opens EntitlementPromoModal
+    // Once the session probe confirms a guest, clicking Like opens EntitlementPromoModal
     // immediately without sending a doomed 401 reaction POST.
     const likeBtn = host.querySelector<HTMLButtonElement>('button[data-variant="like"]')!;
     act(() => likeBtn.click());
