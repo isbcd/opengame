@@ -69,6 +69,64 @@ test('channel follow-up preserves an active chat when start rejects it as busy',
   assert.equal(createCalls, 0);
 });
 
+test('running direct turns persist the chat before polling and clear heartbeat on poll failure', async () => {
+  const port = createInMemoryCloudTurnJobPort();
+  const events: string[] = [];
+  const originalSetInterval = globalThis.setInterval;
+  const originalClearInterval = globalThis.clearInterval;
+  let cleared = false;
+  globalThis.setInterval = ((callback: () => void) => ({ callback })) as never;
+  globalThis.clearInterval = (() => { cleared = true; }) as never;
+  try {
+    const handler = createTurnJobConsumerHandler({
+      turnJobs: port,
+      routerDeps: {
+        store: {
+          upsertSession: async (input: { superAgentChatId: string }) => {
+            events.push(`persist:${input.superAgentChatId}`);
+            return {};
+          },
+        } as never,
+        coordinator: createLocalChannelCoordinator(),
+        runner: {} as never,
+        publicOrigin: 'https://cloud.example.test',
+      },
+      runner: {
+        runTurn: async () => ({ chatId: 'chat-running', state: 'running', assistantText: '', artifacts: [], approvals: [] }),
+        getChat: async () => {
+          events.push('poll');
+          throw new Error('worker unavailable');
+        },
+      } as never,
+      sessions: {} as never,
+    });
+    const job = await port.submit({
+      idempotencyKey: 'running-direct-1',
+      workspaceId: 'ws-1',
+      channelId: 'ch-1',
+      payload: {
+        kind: 'run_turn',
+        owner: { workspaceId: 'ws-1', ownerId: 'owner-1' },
+        input: {
+          channelId: 'ch-1',
+          title: 'Running task',
+          text: 'continue',
+          requestId: 'running-direct-1',
+          inboundContext: {
+            platform: 'feishu', chatId: 'external-1', threadKey: 'external-1', senderId: 'sender-1', chatType: 'dm',
+          },
+        },
+      },
+    });
+    await handler(job);
+    assert.deepEqual(events, ['persist:chat-running', 'poll']);
+    assert.equal(cleared, true);
+  } finally {
+    globalThis.setInterval = originalSetInterval;
+    globalThis.clearInterval = originalClearInterval;
+  }
+});
+
 test('worker encryption startup is fail-closed', () => {
   assert.throws(() => validateChannelsWorkerEncryptionKey({}), /ENCRYPTION_KEY/);
   validateChannelsWorkerEncryptionKey({ CHANNEL_CREDENTIAL_ENCRYPTION_KEY: 'v2:' + 'x'.repeat(32) });
