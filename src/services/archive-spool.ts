@@ -9,8 +9,7 @@ import { pipeline } from 'node:stream/promises';
 import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { PROJECT_ARCHIVE_LIMITS } from '../../shared/project-archive.ts';
 import { CloudError } from '../contracts/errors.ts';
-
-export const metadataLimit = 1024 * 1024;
+import { archiveSignal, uploadReservation } from './archive-budget.ts';
 
 export async function withArchiveDirectory<T>(work: (dir: string) => Promise<T>): Promise<T> {
   // The cloud data volume has more scratch space than the system temporary volume.
@@ -26,35 +25,44 @@ export async function withArchiveDirectory<T>(work: (dir: string) => Promise<T>)
 
 export type SpoolFile = { path: string; name: string; type: string; byteLength: number; sha256: string };
 
-function tooLarge() {
-  return new CloudError('INVALID_ARGUMENT', 'Upload exceeds 500 MB (500000000 bytes)', {
-    status: 413, applied: false,
-  });
+class UploadLimitError extends CloudError {
+  override toJSON() {
+    return { error: this.message, maxBytes: PROJECT_ARCHIVE_LIMITS.bytes };
+  }
+}
+
+function tooLarge(assetUpload: boolean) {
+  const options = { status: 413, applied: false } as const;
+  return assetUpload
+    ? new UploadLimitError('INVALID_ARGUMENT', 'Upload exceeds 500 MB (500000000 bytes)', options)
+    : new CloudError('INVALID_ARGUMENT', 'Project archive exceeds 500 MB limit.', options);
 }
 
 function invalidForm() {
   return new CloudError('INVALID_ARGUMENT', 'Invalid multipart form.', { status: 400, applied: false });
 }
 
-function requestStream(request: Request) {
+function requestStream(request: Request, signal: AbortSignal) {
   if (!request.body) return Readable.from([]);
   const body = request.body as import('node:stream/web').ReadableStream<Uint8Array>;
-  return Readable.fromWeb(body, { signal: request.signal });
+  return Readable.fromWeb(body, { signal });
 }
 
-export async function spoolUpload(request: Request, dir: string, maxBytes: number = PROJECT_ARCHIVE_LIMITS.bytes) {
-  if (Number(request.headers.get('content-length')) > maxBytes) throw tooLarge();
+export async function spoolUpload(request: Request, dir: string, assetLimit?: number) {
+  const maxBytes = assetLimit ?? PROJECT_ARCHIVE_LIMITS.bytes;
+  if (Number(request.headers.get('content-length')) > maxBytes) throw tooLarge(assetLimit !== undefined);
+  const reserved = uploadReservation(request, maxBytes);
   const type = request.headers.get('content-type') ?? '';
   const multipart = /^multipart\/form-data\b/i.test(type);
   const fields = new Map<string, string>();
   const files: SpoolFile[] = [];
-  const signal = request.signal;
-  const source = requestStream(request);
+  const signal = archiveSignal() ?? request.signal;
+  const source = requestStream(request, signal);
   let total = 0;
   const counter = new Transform({
     transform(chunk, _, done) {
       total += chunk.length;
-      done(total > maxBytes ? tooLarge() : null, chunk);
+      done(total > reserved ? tooLarge(assetLimit !== undefined) : null, chunk);
     },
   });
   async function save(input: Readable, name: string, mime: string) {
@@ -80,7 +88,7 @@ export async function spoolUpload(request: Request, dir: string, maxBytes: numbe
 
   let parser: BusboyInstance;
   try {
-    parser = new Busboy({ headers: { 'content-type': type }, limits: { fieldSize: metadataLimit } });
+    parser = new Busboy({ headers: { 'content-type': type }, limits: { fieldSize: maxBytes } });
   } catch {
     source.destroy();
     throw invalidForm();
@@ -112,6 +120,7 @@ export async function spoolUpload(request: Request, dir: string, maxBytes: numbe
     await pipeline(source, counter, parser, { signal });
   } catch (error) {
     for (const stream of active) stream.destroy();
+    signal.throwIfAborted();
     throw failure ?? (error instanceof CloudError ? error : invalidForm());
   } finally {
     await Promise.all(writes);
@@ -122,18 +131,13 @@ export async function spoolUpload(request: Request, dir: string, maxBytes: numbe
 
 export async function readExportMetadata(request: Request) {
   if (!request.body) return {};
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of requestStream(request)) {
-    size += chunk.length;
-    if (size > metadataLimit) {
-      throw new CloudError('INVALID_ARGUMENT', 'Archive request exceeds 1 MiB.', { status: 413, applied: false });
-    }
-    chunks.push(chunk);
-  }
+  const stream = requestStream(request, archiveSignal() ?? request.signal);
+  stream.setEncoding('utf8');
+  let text = '';
+  for await (const chunk of stream) text += chunk;
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  } catch {
-    return {};
+    return JSON.parse(text);
+  } catch (cause) {
+    throw new CloudError('INVALID_ARGUMENT', 'Invalid archive export JSON.', { status: 400, applied: false, cause });
   }
 }

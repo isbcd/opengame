@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { archiveSignal, withArchiveBudget } from './archive-budget.ts';
-import { metadataLimit, type SpoolFile } from './archive-spool.ts';
+import type { SpoolFile } from './archive-spool.ts';
 import { readSpoolZip, uploadProjectZip } from './archive-zip.ts';
 import { and, eq, lt } from 'drizzle-orm';
 import type { AuthContext } from '../contracts/auth.ts';
@@ -57,7 +57,7 @@ export interface ArchiveExportInput {
   readonly expectedRevisions?: Readonly<Record<string, string>>;
 }
 
-export interface ArchiveExportedProjectEntry {
+interface ArchiveExportedProjectEntry {
   readonly projectId: string;
   readonly title: string;
   readonly folder: string;
@@ -83,7 +83,7 @@ export interface ArchiveImportInput {
   readonly filename?: string;
 }
 
-export interface ArchiveImportedProjectEntry {
+interface ArchiveImportedProjectEntry {
   readonly projectId: string;
   readonly sessionId: string;
   readonly title: string;
@@ -166,7 +166,9 @@ async function validateZipProjectInMemory(projectTitle: string, files: ReadonlyM
   });
 
   // Verify HTML/composition parsing works cleanly without local disk.
+  archiveSignal()?.throwIfAborted();
   await lintProjectInMemory(virtual);
+  archiveSignal()?.throwIfAborted();
 }
 
 export class ProjectArchiveService {
@@ -241,10 +243,7 @@ export class ProjectArchiveService {
       const metaKey = assertTenantScopedKey(workspaceId, archiveMetaKey(workspaceId, archiveId));
       const { stream } = await this.storage.getObjectStream(metaKey);
       const chunks: Buffer[] = [];
-      let size = 0;
       for await (const chunk of stream) {
-        size += chunk.length;
-        if (size > metadataLimit) return null;
         chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
       }
       const parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown;
@@ -460,6 +459,7 @@ export class ProjectArchiveService {
             row.blobScope,
             row.sha256,
             remainingBudget,
+            archiveSignal(),
           ).catch(error => {
             aborted = true;
             throw error;
@@ -539,7 +539,7 @@ export class ProjectArchiveService {
       'utf8',
     );
     const metaKey = assertTenantScopedKey(ctx.workspaceId, archiveMetaKey(ctx.workspaceId, archiveId));
-    await this.storage.putObject(metaKey, metaBytes, 'application/json', metaBytes.byteLength);
+    await this.storage.putObject(metaKey, metaBytes, 'application/json', metaBytes.byteLength, archiveSignal());
 
     const filename =
       exportedEntries.length === 1
@@ -845,6 +845,7 @@ export class ProjectArchiveService {
           };
         });
 
+        archiveSignal()?.throwIfAborted();
         const created = await this.workspace.createProject(ctx, {
           title: proj.title,
           templateId: proj.templateId,
@@ -988,7 +989,7 @@ export class ProjectArchiveService {
       throw new CloudError('NOT_FOUND', `Project archive '${archiveId}' not found`, { status: 404, applied: false });
     }
     const s3Key = assertTenantScopedKey(ctx.workspaceId, archiveKey(ctx.workspaceId, archiveId));
-    return withArchiveBudget(() => this.storage.getObjectBuffer(s3Key, PROJECT_ARCHIVE_LIMITS.bytes));
+    return withArchiveBudget(() => this.storage.getObjectBuffer(s3Key, PROJECT_ARCHIVE_LIMITS.bytes, archiveSignal()));
   }
 
   /** Generate a short-lived tenant-scoped Presigned GET URL for downloading a ZIP archive. */
@@ -1028,9 +1029,6 @@ export class ProjectArchiveService {
   }> {
     const manifestBuf = rawFiles.get(ARCHIVE_MANIFEST_NAME);
     if (manifestBuf) {
-      if (manifestBuf.length > metadataLimit) {
-        throw new CloudError('INVALID_ARGUMENT', 'Archive manifest exceeds 1 MiB.', { status: 413, applied: false });
-      }
       let manifest: ArchiveManifest;
       try {
         manifest = JSON.parse(manifestBuf.toString('utf8')) as ArchiveManifest;
@@ -1100,7 +1098,7 @@ export class ProjectArchiveService {
   private inferStandaloneTitle(files: ReadonlyMap<string, Buffer>, fallback?: string): string {
     for (const marker of ['motion-project.json', 'hyperframes.json', 'project.json', 'meta.json']) {
       const buf = files.get(marker);
-      if (!buf || buf.length > metadataLimit) continue;
+      if (!buf) continue;
       try {
         const parsed = JSON.parse(buf.toString('utf8')) as { title?: unknown; name?: unknown };
         const candidate = typeof parsed.title === 'string' ? parsed.title : typeof parsed.name === 'string' ? parsed.name : null;

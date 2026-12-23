@@ -8,21 +8,27 @@ export class ArchiveBudget {
   private available: number;
   private readonly waiters: Waiter[] = [];
   private readonly timeout: number;
+  private readonly activeTimeout: number;
 
-  constructor(capacity: number, timeout = 30_000) {
+  constructor(capacity: number, timeout = 30_000, activeTimeout = 10 * 60_000) {
+    this.activeTimeout = activeTimeout;
     this.available = capacity;
     this.timeout = timeout;
   }
 
   private drain() {
-    while (this.waiters.length && this.waiters[0].bytes <= this.available) {
-      const next = this.waiters.shift()!;
+    // FIFO among requests that fit. A queued large archive cannot block the
+    // headroom reserved for normal asset uploads.
+    while (this.waiters.length) {
+      const index = this.waiters.findIndex(waiter => waiter.bytes <= this.available);
+      if (index < 0) break;
+      const [next] = this.waiters.splice(index, 1);
       this.available -= next.bytes;
       next.grant();
     }
   }
 
-  async run<T>(bytes: number, signal: AbortSignal | undefined, work: () => Promise<T>): Promise<T> {
+  async run<T>(bytes: number, signal: AbortSignal | undefined, work: (active: AbortSignal) => Promise<T>): Promise<T> {
     signal?.throwIfAborted();
     await new Promise<void>((resolve, reject) => {
       const cleanup = () => {
@@ -43,10 +49,20 @@ export class ArchiveBudget {
       this.waiters.push(waiter);
       this.drain();
     });
+    const deadline = new AbortController();
+    const active = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+    const timer = setTimeout(() => deadline.abort(new CloudError(
+      'SERVICE_UNAVAILABLE', 'Archive processing timed out. Retry with the same request ID.',
+      { status: 503, applied: 'unknown', retryable: true },
+    )), this.activeTimeout);
     try {
-      signal?.throwIfAborted();
-      return await work();
+      active.throwIfAborted();
+      return await work(active);
+    } catch (error) {
+      active.throwIfAborted();
+      throw error;
     } finally {
+      clearTimeout(timer);
       this.available += bytes;
       this.drain();
     }
@@ -55,14 +71,20 @@ export class ArchiveBudget {
 
 // A small compressed body can expand to the full limit. Reserve that amount even
 // for unknown lengths and tool calls, leaving room for storage and lint buffers.
-const budget = new ArchiveBudget(PROJECT_ARCHIVE_LIMITS.bytes);
+const MiB = 1024 * 1024;
+const budget = new ArchiveBudget(PROJECT_ARCHIVE_LIMITS.bytes + 16 * MiB);
 const current = new AsyncLocalStorage<{ active: boolean; signal?: AbortSignal }>();
 
-export function withArchiveBudget<T>(work: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+export function uploadReservation(request: Request, limit: number) {
+  const value = request.headers.get('content-length');
+  return value && /^\d+$/.test(value) ? Math.min(limit, Number(value)) : limit;
+}
+
+export function withArchiveBudget<T>(work: () => Promise<T>, signal?: AbortSignal, bytes: number = PROJECT_ARCHIVE_LIMITS.bytes): Promise<T> {
   // HTTP acquires before parsing. The same service is also called directly by tools.
   if (current.getStore()?.active) return work();
-  return budget.run(PROJECT_ARCHIVE_LIMITS.bytes, signal, async () => {
-    const lease = { active: true, signal };
+  return budget.run(Math.max(MiB, bytes), signal, async active => {
+    const lease = { active: true, signal: active };
     try {
       return await current.run(lease, work);
     } finally {

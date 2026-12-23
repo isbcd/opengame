@@ -1,5 +1,5 @@
 import { readFile as readUpload } from 'node:fs/promises';
-import { withArchiveBudget } from '../../services/archive-budget.ts';
+import { archiveSignal, uploadReservation, withArchiveBudget } from '../../services/archive-budget.ts';
 import { spoolUpload, withArchiveDirectory } from '../../services/archive-spool.ts';
 import { ORDERED_TEXT_EDITS_HEADER } from '../../../shared/ordered-text-edits.ts';
 import { commitOrderedTextEdits } from '../../services/ordered-text-edits.ts';
@@ -597,10 +597,10 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
     );
   });
 
-  // POST /api/projects/:id/upload — Multipart asset upload directly to S3 CAS (zero local disk).
+  // POST /api/projects/:id/upload — Stage multipart assets before committing them to S3 CAS.
   app.post(
     '/api/projects/:id/upload',
-    (c, next) => withArchiveBudget(next, c.req.raw.signal),
+    (c, next) => withArchiveBudget(next, c.req.raw.signal, uploadReservation(c.req.raw, MAX_ASSET_BYTES)),
     async (c) => {
       const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
       const projectId = c.req.param('id');
@@ -611,7 +611,7 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
         const upload = await spoolUpload(c.req.raw, dir, MAX_ASSET_BYTES);
         const files = [];
         for (const file of upload.files) {
-          files.push({ ...file, data: await readUpload(file.path, { signal: c.req.raw.signal }) });
+          files.push({ ...file, data: await readUpload(file.path, { signal: archiveSignal() }) });
         }
         return { ...upload, files };
       });
@@ -680,6 +680,7 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
         });
       }
 
+      archiveSignal()?.throwIfAborted();
       const committed = await deps.files.commitChanges(auth, {
         projectId,
         ops,

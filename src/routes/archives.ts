@@ -19,7 +19,7 @@ import { normalizeClientApp, sanitizeV2EntityId } from '../../tracking/v2/contra
 import type { V2Caller } from '../../tracking/v2/enums.ts';
 import { assertAuthAccess } from '../studio/context.ts';
 import { PRESIGNED_REDIRECT_HEADERS, buildContentDisposition } from '../studio/etag.ts';
-import type { ProductRouteVariables } from './projects.ts';
+import { handleProjectRouteError, type ProductRouteVariables } from './projects.ts';
 
 export interface ArchivesRouterDeps {
   readonly archives: ProjectArchiveService;
@@ -115,15 +115,7 @@ async function requireAuth(
 export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables: ProductRouteVariables }> {
   const app = new Hono<{ Variables: ProductRouteVariables }>();
 
-  app.onError((err, c) => {
-    if (isCloudError(err)) {
-      return c.json(err.toJSON(), err.status as 400);
-    }
-    return c.json(
-      { code: 'INTERNAL_ERROR', error: err instanceof Error ? err.message : 'Internal server error' },
-      500,
-    );
-  });
+  app.onError(handleProjectRouteError);
 
   // POST /motion-api/project-archives/export — Export workspace projects to S3 ZIP archive.
   app.post('/motion-api/project-archives/export', (c, next) => withArchiveBudget(next, c.req.raw.signal), async (c) => {

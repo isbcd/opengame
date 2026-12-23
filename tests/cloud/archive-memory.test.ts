@@ -144,3 +144,90 @@ it('rejects interrupted multipart forms and cleans partially written files', asy
   await assert.rejects(unpack(request));
   await assertReleased();
 });
+
+it('accepts valid padded manifests above one MiB', async () => {
+  const { ProjectArchiveService } = await import('../../src/services/project-archive-service.ts');
+  const service = Object.create(ProjectArchiveService.prototype) as InstanceType<typeof ProjectArchiveService>;
+  const manifest = '{"projects":[{"folder":"x","title":"x"}]}' + ' '.repeat(1024 * 1024);
+  const projects = service['extractProjectsFromZip'](new Map([
+    ['openmotion-projects.json', Buffer.from(manifest)], ['x/index.html', Buffer.from('index')],
+  ]));
+  assert.equal(projects[0].title, 'x');
+});
+
+it('infers the original title from a large project marker', async () => {
+  const { ProjectArchiveService } = await import('../../src/services/project-archive-service.ts');
+  const service = Object.create(ProjectArchiveService.prototype) as InstanceType<typeof ProjectArchiveService>;
+  const marker = JSON.stringify({ title: 'Original', pad: ' '.repeat(1024 * 1024) });
+  assert.equal(service['inferStandaloneTitle'](new Map([['project.json', Buffer.from(marker)]]), 'test.zip'), 'Original');
+});
+
+it('admits a small upload while a full archive owns the large allocation and another waits', async () => {
+  const hold = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const owner = withArchiveBudget(async () => { started.resolve(); await hold.promise; });
+  await started.promise;
+  const queued = withArchiveBudget(async () => {});
+  try {
+    await withArchiveBudget(async () => {}, AbortSignal.timeout(200), 1024);
+  } finally {
+    hold.resolve();
+    await Promise.all([owner, queued]);
+  }
+});
+
+it('accepts padded export JSON and large multipart text within the upload allowance', async () => {
+  const { readExportMetadata } = await import('../../src/services/archive-spool.ts');
+  const pad = ' '.repeat(1024 * 1024 + 1);
+  assert.deepEqual(await readExportMetadata(body(Buffer.from('{"all":true}' + pad))), { all: true });
+  const form = new FormData();
+  form.set('directory', pad + 'assets');
+  await withArchiveDirectory(async dir => {
+    const upload = await spoolUpload(new Request('http://localhost', { method: 'POST', body: form }), dir);
+    assert.equal(upload.fields.get('directory')?.trim(), 'assets');
+  });
+});
+
+it('cancels active transfers at the deadline and returns the reservation after cleanup', async () => {
+  const budget = new ArchiveBudget(10, 1000, 25);
+  const stalled = budget.run(10, undefined, signal => unpack(new Request('http://localhost', {
+    method: 'POST', body: new ReadableStream(), duplex: 'half', signal,
+  } as RequestInit)));
+  await assert.rejects(stalled, { status: 503, retryable: true });
+  await budget.run(10, undefined, async () => {});
+  await assertReleased();
+});
+
+it('keeps the Studio upload limit response and admits small multipart transfers behind large work', async () => {
+  const { createStudioFilesRoutes } = await import('../../src/studio/routes/files.ts');
+  const { handleStudioError } = await import('../../src/studio/context.ts');
+  const app = createStudioFilesRoutes({
+    resolveAuth: () => ({ role: 'editor', scopes: ['projects:write'], effectiveWriteAccess: 'writable' }),
+    files: { commitChanges: async () => ({ revision: '1' }) },
+  } as unknown as Parameters<typeof createStudioFilesRoutes>[0]);
+  app.onError((error, c) => handleStudioError(c, error));
+  const url = 'http://localhost/api/projects/demo/upload';
+  const large = await app.request(url, { method: 'POST', headers: { 'Content-Length': '500000001' } });
+  assert.equal(large.status, 413);
+  assert.deepEqual(await large.json(), { error: 'Upload exceeds 500 MB (500000000 bytes)', maxBytes: 500000000 });
+  const form = new FormData();
+  form.append('file', new Blob(['data']), 'small.txt');
+  const raw = new Request(url, { method: 'POST', body: form });
+  const data = await raw.arrayBuffer();
+  raw.headers.set('content-length', String(data.byteLength));
+  const hold = Promise.withResolvers<void>();
+  const owner = withArchiveBudget(() => hold.promise);
+  try {
+    const response = await app.request(url, {
+      method: 'POST', headers: raw.headers, body: data, signal: AbortSignal.timeout(1000),
+    });
+    assert.equal(response.status, 201);
+    raw.headers.set('content-length', '1');
+    const mismatch = await app.request(url, { method: 'POST', headers: raw.headers, body: data });
+    assert.equal(mismatch.status, 413);
+  } finally {
+    hold.resolve();
+    await owner;
+  }
+  await assertReleased();
+});
