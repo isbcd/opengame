@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildTvCanvasArtifactUrl,
+  formatTvCanvasNodesContext,
   isAllowedTvHandoffFile,
   isRemoteWebArtifact,
   isTvCanvasArtifact,
+  parseTvCanvasAttachMessage,
   parseTvStudioCanvasSubPath,
   parseTvSuperAgentLaunchMessage,
   tightenHandoffPermissionMode,
@@ -49,6 +51,44 @@ describe('tvStudioHost', () => {
     expect(tightenHandoffPermissionMode('auto', 'on-request')).toBe('on-request');
     expect(TV_HANDOFF_MAX_TOTAL_BYTES).toBe(100 * 1024 * 1024);
     expect(TV_HANDOFF_UPLOAD_TIMEOUT_MS).toBeLessThan(60_000);
+  });
+
+  it('validates opentv:attach-nodes payloads, deduplicates node IDs, and formats context summaries', () => {
+    expect(parseTvCanvasAttachMessage(null)).toBeNull();
+    expect(parseTvCanvasAttachMessage({ type: 'opentv:attach-nodes', nodes: [] })).toBeNull();
+
+    const parsed = parseTvCanvasAttachMessage({
+      type: 'opentv:attach-nodes',
+      handoffId: 'hoff-9',
+      projectId: 'proj-9',
+      canvasId: 'canvas-9',
+      nodes: [
+        { id: 'n1', type: 'image', label: 'Hero Frame', model: 'nano-banana-3', prompt: 'Rainy neon street' },
+        { id: 'n1', type: 'image', label: 'Duplicate' },
+        { id: 'n2', type: 'video', label: 'Action Cut', status: 'completed' },
+      ],
+    });
+    expect(parsed).toEqual({
+      handoffId: 'hoff-9',
+      projectId: 'proj-9',
+      canvasId: 'canvas-9',
+      nodes: [
+        { id: 'n1', type: 'image', label: 'Hero Frame', model: 'nano-banana-3', prompt: 'Rainy neon street' },
+        { id: 'n2', type: 'video', label: 'Action Cut', status: 'completed' },
+      ],
+    });
+
+    const multi = formatTvCanvasNodesContext(parsed!.nodes, {
+      multiTitle: '2 Canvas Nodes',
+      header: 'Selected TV Canvas nodes:',
+    });
+    expect(multi.title).toBe('2 Canvas Nodes');
+    expect(multi.comment).toContain('Hero Frame');
+    expect(multi.comment).toContain('Action Cut');
+
+    const enSingle = formatTvCanvasNodesContext([parsed!.nodes[0]]);
+    expect(enSingle.title).toBe('Hero Frame');
+    expect(enSingle.comment).toContain('Rainy neon street');
   });
 
   it('parses TV studio canvas/storyboard subpaths while ignoring hub, remake, and interactive routes', () => {
