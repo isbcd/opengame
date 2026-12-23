@@ -1,6 +1,11 @@
 import { act } from 'react';
 import { expect, it, vi, type Mock } from 'vitest';
 
+export function pressButton(button: HTMLButtonElement, detail = 1, pointerType = 'mouse') {
+  button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType }));
+  button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
+}
+
 export async function verifyMediaScreen(host: HTMLElement, request: Mock, edit: (text: string) => Promise<void>, keyboard = false) {
   const conflict = Object.assign(new Error('Changed'), { status: 409, code: 'DRAFT_OWNER_MISMATCH',
     current: { user: 'second', workspace: 'two', label: 'Second' } });
@@ -8,16 +13,18 @@ export async function verifyMediaScreen(host: HTMLElement, request: Mock, edit: 
     .mockReturnValue({ binding: { owner: { user: 'first', workspace: 'one' } } });
   const screen = () => document.querySelector('.hf-toast-viewport')?.textContent ?? '';
   const retry = () => [...host.querySelectorAll<HTMLButtonElement>('.om-composer-submit-error button')].find(b => b.textContent === 'Retry');
-  const submit = async (send: boolean, viaRetry = false) => {
+  const generate = () => host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+  const submit = async (send: boolean, viaRetry = false, detail = 1, repeat = false, touch = false) => {
     const owner = screen().includes('Second') ? 'second' : 'first';
     const before = request.mock.calls.length;
     await act(async () => {
-      if (viaRetry) retry()!.click();
-      else if (keyboard) host.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
-      else host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click();
+      if (viaRetry) pressButton(retry()!, detail);
+      else if (keyboard) host.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, repeat }));
+      else pressButton(generate(), detail, touch ? 'touch' : 'mouse');
     });
     expect(request.mock.calls.slice(before).map(([, bound]) => bound.binding.owner.user)).toEqual(send ? [owner] : []);
   };
+  vi.useFakeTimers();
   try {
     const late = Promise.withResolvers<never>();
     request.mockImplementationOnce(() => late.promise).mockRejectedValueOnce(Object.assign(new Error('Busy'), { status: 503, applied: false }));
@@ -39,11 +46,29 @@ export async function verifyMediaScreen(host: HTMLElement, request: Mock, edit: 
     expect(screen()).not.toContain('Second');
     await submit(false);
     expect(screen()).toContain('Second');
+    // A double or triple click may arrive before the portal's first paint.
+    await submit(false, false, 2);
+    await submit(false, false, 3);
+    await submit(false, false, 1, true, true);
+    act(() => vi.advanceTimersByTime(32 + 499));
+    const before = request.mock.calls.length;
+    await submit(false, Boolean(retry()));
+    const button = generate();
+    await act(async () => { button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); });
+    act(() => vi.advanceTimersByTime(1));
+    await act(async () => { button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })); });
+    expect(request).toHaveBeenCalledTimes(before);
+    // A held key or a multi-click is not a new press even after the guard expires.
+    await submit(false, false, 2, true);
+    await submit(false, false, 3, true);
+    expect(screen()).toContain('Second');
     await submit(true, Boolean(retry()));
     expect(screen()).toContain('Second');
-    await submit(true);
+    await submit(false);
+    act(() => vi.advanceTimersByTime(600));
+    await submit(true, false, 1, false, true);
     expect(screen()).not.toContain('Second');
-  } finally { capture.mockRestore(); }
+  } finally { vi.useRealTimers(); capture.mockRestore(); }
 }
 
 export function registerMusicScreenTests(

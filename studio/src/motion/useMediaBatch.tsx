@@ -1,10 +1,41 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { useI18n } from '../i18n/I18n';
 import type { CloudAccountSummary } from './cloudAccountTypes';
 import { mediaBatchClick, type PendingBatch } from './mediaBatch';
 
 export type MediaBatch = ReturnType<typeof mediaBatchClick>;
+
+export type MediaTrigger = MouseEvent<HTMLButtonElement> | KeyboardEvent;
+const CONFIRMATION_DELAY_MS = 500;
+
+function useConfirmationPress(visible?: PendingBatch) {
+  const readyAt = useRef(Infinity);
+  const pressed = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    if (!visible) return;
+    // The first callback precedes paint. Count the guard interval from the next frame.
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => { readyAt.current = performance.now() + CONFIRMATION_DELAY_MS; });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      readyAt.current = Infinity;
+      pressed.current = null;
+    };
+  }, [visible]);
+
+  function begin(event: PointerEvent<HTMLButtonElement> | KeyboardEvent<HTMLButtonElement>) {
+    pressed.current = performance.now() >= readyAt.current && !('repeat' in event && event.repeat) ? event.currentTarget : null;
+  }
+  function confirm(event?: MediaTrigger) {
+    const button = pressed.current;
+    pressed.current = null;
+    if (!event || performance.now() < readyAt.current) return false;
+    return 'repeat' in event ? !event.repeat : event.detail <= 1 && button === event.currentTarget;
+  }
+  return { press: { onPointerDown: begin, onKeyDown: begin }, confirm };
+}
 
 export function useMediaBatch(account: CloudAccountSummary | null | undefined, inputs: unknown[]) {
   const { t } = useI18n();
@@ -18,11 +49,12 @@ export function useMediaBatch(account: CloudAccountSummary | null | undefined, i
   const visible = shown?.revision === revision ? shown.batch : undefined;
   const notice = visible?.step.notice;
   const dismiss = () => setShown(undefined);
-  const captureMedia = () => mediaBatchClick(pending, t, account, undefined, {
-    visible, current: () => live.current === revision,
+  const { press, confirm } = useConfirmationPress(visible);
+  const captureMedia = (event?: MediaTrigger) => mediaBatchClick(pending, t, account, undefined, {
+    visible, confirmed: confirm(event), current: () => live.current === revision,
     show: batch => setShown(batch ? { batch, revision } : undefined),
   });
   const toast = notice && <StudioToastViewport dismissToast={dismiss}
     toasts={[{ id: 0, tone: 'error', presentation: 'feedback', message: notice, dismissible: true }]} />;
-  return { captureMedia, notice, toast, dismiss };
+  return { captureMedia, press, notice, toast, dismiss };
 }

@@ -26,7 +26,7 @@ export function mediaConflict(error: CloudApiError, t: Translate, submission?: C
 export function mediaBatchClick(
   pending: { current: PendingBatch | null }, t: Translate, account?: CloudAccountSummary | null,
   capture: () => ChatSubmission | undefined = captureChatSubmission,
-  display?: { visible?: PendingBatch; show: (batch: PendingBatch | null) => void; current: () => boolean },
+  display?: { visible?: PendingBatch; confirmed: boolean; show: (batch: PendingBatch | null) => void; current: () => boolean },
 ) {
   let click: { key: string; submission?: ChatSubmission; current: () => boolean } | undefined;
   return {
@@ -42,10 +42,10 @@ export function mediaBatchClick(
           display.show(previous ? pending.current : null);
           throw new MediaNotice(display.visible.step.notice);
         }
-        if (display && previous?.notice && !display.visible) {
+        if (display && previous?.notice && (!display.visible || !display.confirmed)) {
           const owner = previous.owner;
           if (owner && (owner.user !== account?.userId || (owner.workspace && owner.workspace !== account.activeWorkspace?.id))) {
-            display.show(pending.current);
+            if (!display.visible) display.show(pending.current);
             throw new MediaNotice(previous.notice);
           }
         }

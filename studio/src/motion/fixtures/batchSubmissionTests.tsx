@@ -1,4 +1,4 @@
-import { verifyMediaScreen } from './mediaScreen.test-utils';
+import { pressButton, verifyMediaScreen } from './mediaScreen.test-utils';
 import { act, type ComponentProps } from 'react';
 import type { Root } from 'react-dom/client';
 import { expect, it, vi, type Mock } from 'vitest';
@@ -43,7 +43,8 @@ export function registerBatchSubmissionTests(fixture: () => {
         draft={{ modality, prompt: 'Keep the scene', batchCount: 4, references: [] }}
         studio={{ catalog: { catalog: { models: [selected], status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
           chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination(modality === 'video' ? 'text-to-video' : 'text-to-image', selected.id) }} />));
-      const click = () => act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+      vi.useFakeTimers();
+      const click = () => act(async () => { pressButton(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!); });
       await click();
       expect(generate).toHaveBeenCalledTimes(4);
       expect(capture).toHaveBeenCalledOnce();
@@ -52,12 +53,13 @@ export function registerBatchSubmissionTests(fixture: () => {
       expect(onCreated).toHaveBeenCalledTimes(2);
       // Writing resolved defaults here would look like an edit and hide the confirmation.
       expect(setDraft).not.toHaveBeenCalled();
+      act(() => vi.advanceTimersByTime(600));
       await click();
       expect(generate).toHaveBeenCalledTimes(6);
       expect(generate.mock.calls.slice(4).map(([, bound]) => bound.binding.owner.user)).toEqual(['second', 'second']);
       expect(onCreated).toHaveBeenCalledTimes(4);
       expect(setDraft).toHaveBeenCalledOnce();
-    } finally { capture.mockRestore(); }
+    } finally { vi.useRealTimers(); capture.mockRestore(); }
   });
 
   it.each(['two conflicts', 'lost response', 'mixed', 'workspace'])('preserves the displayed owner and unresolved item IDs after %s', async scenario => {
@@ -81,7 +83,8 @@ export function registerBatchSubmissionTests(fixture: () => {
         draft={{ modality: 'image', prompt: 'Same request', batchCount: 4, references: [] }}
         studio={{ catalog: { catalog: { models: [model], status: { routes: {}, providers: [unifiedCloudProvider], agents: [], capabilities: [] } }, failed: false, retry: vi.fn() },
           chooseModel: vi.fn(), remember: vi.fn(), destination: mediaEditorDestination('text-to-image', model.id) }} />));
-      const click = () => act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
+      vi.useFakeTimers();
+      const click = () => act(async () => { pressButton(container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!); });
       await click();
       const notice = document.querySelector('.hf-toast-viewport')?.textContent;
       if (scenario === 'workspace') {
@@ -89,6 +92,7 @@ export function registerBatchSubmissionTests(fixture: () => {
         expect(notice).not.toContain('Refresh');
         return;
       }
+      act(() => vi.advanceTimersByTime(600));
       await click();
       const retried = generate.mock.calls.slice(4);
       if (scenario === 'lost response') {
@@ -97,6 +101,6 @@ export function registerBatchSubmissionTests(fixture: () => {
         expect(retried.map(([, owner]) => owner.binding.owner.user)).toEqual(scenario === 'mixed' ? ['first', 'first'] : ['second', 'second']);
         if (scenario === 'mixed') expect(notice).toContain('original account and workspace');
       }
-    } finally { capture.mockRestore(); }
+    } finally { vi.useRealTimers(); capture.mockRestore(); }
   });
 }

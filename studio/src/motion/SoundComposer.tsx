@@ -1,5 +1,5 @@
 import { reportMediaError, AcceptedChatOutsideScope } from './useMediaSubmission';
-import { useMediaBatch, type MediaBatch } from './useMediaBatch';
+import { useMediaBatch, type MediaBatch, type MediaTrigger } from './useMediaBatch';
 import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -276,11 +276,11 @@ export function SoundComposer({
   const cjkLocale = locale === 'zh-CN' || locale === 'ja';
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
-  const { captureMedia, toast } = useMediaBatch(account, [active, effectiveTab, selected?.id, activeCapability?.id, draft.prompt, draft.references, parameters, capabilityOptions]);
+  const { captureMedia, press, toast } = useMediaBatch(account, [active, effectiveTab, selected?.id, activeCapability?.id, draft.prompt, draft.references, parameters, capabilityOptions]);
   const submitRef = useRef<(autoRetry?: MediaBatch) => Promise<void>>(async () => {});
-  const submit = async (autoRetry?: MediaBatch) => {
+  const submit = async (autoRetry?: MediaBatch, event?: MediaTrigger) => {
     if (!selected || accountNotIncluded || !promptReady || promptTooLong || !referencesReady || busy) return;
-    const media = autoRetry ?? captureMedia();
+    const media = autoRetry ?? captureMedia(event);
     setBusy(true);
     const studioContext = { studio: studio.destination.studio.id, scene: effectiveTab, model: selected.id, ...(activeCapability ? { capabilityId: activeCapability.id } : {}) };
     try {
@@ -403,10 +403,10 @@ export function SoundComposer({
     };
   }, [soundDraftKey]);
 
-  const submitOrSignIn = async () => {
+  const submitOrSignIn = async (event: MediaTrigger) => {
     if (!cloudGuestSubmit) {
       if (cloudFreeUpgradeSubmit) openEntitlementModal({ mode: 'upgrade', hookId: 'studio_free_gate' });
-      else await submit();
+      else await submit(undefined, event);
       return;
     }
     if (signInInFlightRef.current || busy) return;
@@ -641,7 +641,7 @@ export function SoundComposer({
             onKeyDown={event => {
               if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && canSubmit) {
                 event.preventDefault();
-                void submitOrSignIn();
+                void submitOrSignIn(event);
               }
             }}
           />
@@ -989,7 +989,7 @@ export function SoundComposer({
           className="om-button om-creation-submit-button"
           data-primary
           disabled={!canSubmit}
-          onClick={() => void submitOrSignIn()}
+          {...press} onClick={event => void submitOrSignIn(event)}
         >
           <RemixIcon
             name={busy ? 'loader-4-line' : 'sparkling-fill'}

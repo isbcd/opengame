@@ -1,5 +1,5 @@
 import { reportMediaError } from './useMediaSubmission';
-import { useMediaBatch, type MediaBatch } from './useMediaBatch';
+import { useMediaBatch, type MediaBatch, type MediaTrigger } from './useMediaBatch';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
@@ -443,13 +443,13 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   }, [grantJob, refreshAccount]);
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
-  const { captureMedia, notice, toast, dismiss } = useMediaBatch(account, [
+  const { captureMedia, press, notice, toast, dismiss } = useMediaBatch(account, [
     active, mode, scene?.id, selected?.id, activeCapability?.id, draft.modality, draft.prompt, draft.relight, draft.videoChoices,
     submittedReferences, mergedCapabilityOptions, parameters, batchCount, draft.target?.asset.id, draft.target?.versionId,
   ]);
   const submitError = notice ?? failure;
   const submitRef = useRef<(autoRetry?: MediaBatch) => Promise<void>>(async () => {});
-  const submit = async (autoRetry?: MediaBatch) => {
+  const submit = async (autoRetry?: MediaBatch, event?: MediaTrigger) => {
     if (exhaustedGrant) { openGrantPricing('quota_exhausted'); return; }
     if (!selected || accountNotIncluded || !promptReady || busy || uploadingReferences || invalidReferences || capabilityBlocked) return;
     // Recheck the absolute expiry at click time even when an idle tab hasn't rerendered.
@@ -457,7 +457,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       void refreshAccount(true).then(() => notifyProvidersChanged());
       return;
     }
-    const media = autoRetry ?? captureMedia();
+    const media = autoRetry ?? captureMedia(event);
     setSubmitError(null);
     setBusy(true);
     const jobScope = cloudWeb && selected.provider === 'opendesign' && selected.modelId === NB3_LITE_MODEL ? getPrivateSwrIdentity() : null;
@@ -1087,7 +1087,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : exhaustedGrant ? { disabled: busy, onClick: () => openGrantPricing('quota_exhausted') }
     : hostedGuest
     ? { disabled: busy || uploadingReferences, onClick: () => void signInToGenerate() }
-    : { disabled: busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, onClick: () => void submit() };
+    : { disabled: busy || uploadingReferences || !selected || accountNotIncluded || !promptReady || invalidReferences || capabilityBlocked, ...press, onClick: (event: MediaTrigger) => void submit(undefined, event) };
   const generateLabel = t(guestGrantSignup && hostedGuest ? 'Sign in for free images'
     : exhaustedGrant ? 'Upgrade to Plus'
     : !hostedGuest && busy ? 'Submitting your idea…' : featureRule?.actionLabel ?? kind.action);
@@ -1469,7 +1469,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         <p>{submitError}</p>
       </div>
       <div className="om-composer-submit-error-actions">
-        <Button variant="plain" className="om-nav-item" disabled={busy} onClick={() => void submit()}>{t('Retry')}</Button>
+        <Button variant="plain" className="om-nav-item" disabled={busy} {...press} onClick={event => void submit(undefined, event)}>{t('Retry')}</Button>
         <Button variant="plain" className="om-nav-item" onClick={() => { dismiss(); setSubmitError(null); }}>{t('Dismiss')}</Button>
       </div>
     </div>
