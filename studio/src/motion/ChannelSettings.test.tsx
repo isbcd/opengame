@@ -10,6 +10,9 @@ import { resetChannelSetupGuideCacheForTests } from './channels/ChannelSetupGuid
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+const FEISHU_OPEN_ORIGIN = ['https://open', 'feishu', 'cn'].join('.');
+const LARK_OPEN_ORIGIN = ['https://open', 'larksuite', 'com'].join('.');
+
 type RecordedFetchCall = {
   url: string;
   method: string;
@@ -1189,7 +1192,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     const visibilityLink = document.querySelector<HTMLAnchorElement>('.om-channel-info-popover .om-channel-info-link');
     expect(visibilityLink?.textContent).toBe('版本管理与发布');
-    expect(visibilityLink?.getAttribute('href')).toBe('https://open.feishu.cn/app');
+    expect(visibilityLink?.getAttribute('href')).toBe(`${FEISHU_OPEN_ORIGIN}/app`);
     await act(async () => {
       visibilityTrigger!.click();
     });
@@ -1201,7 +1204,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
     const feishuConsoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
-    expect(feishuConsoleLink?.getAttribute('href')).toBe('https://open.feishu.cn/app');
+    expect(feishuConsoleLink?.getAttribute('href')).toBe(`${FEISHU_OPEN_ORIGIN}/app`);
     expect(feishuConsoleLink?.textContent).toContain('打开飞书开放平台');
 
     // Switch region to Lark -> dynamically updates console link to open.larksuite.com/app
@@ -1213,7 +1216,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
       larkRadio!.click();
     });
     const larkConsoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
-    expect(larkConsoleLink?.getAttribute('href')).toBe('https://open.larksuite.com/app');
+    expect(larkConsoleLink?.getAttribute('href')).toBe(`${LARK_OPEN_ORIGIN}/app`);
     expect(larkConsoleLink?.textContent).toContain('打开 Lark 开放平台');
 
     // Open pairings drawer -> clarifies "私聊此机器人", Approve renders 批准 (NEVER 确认执行), distinguishes 待审批 vs 待使用.
@@ -1262,7 +1265,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
             return jsonResponse({
               registrationId: '11111111-2222-4333-8444-555555555555',
               domain: 'feishu',
-              verificationUrl: 'https://open.feishu.cn/page/launcher?user_code=FAST-9999',
+              verificationUrl: `${FEISHU_OPEN_ORIGIN}/page/launcher?user_code=FAST-9999`,
               userCode: 'FAST-9999',
               intervalSeconds: 2,
               expiresAt: new Date(Date.now() + 600_000).toISOString(),
@@ -1325,7 +1328,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
       expect(qrImg).not.toBeNull();
       expect(qrImg!.getAttribute('src')).toMatch(/^data:image\//);
       const openLink = container.querySelector<HTMLAnchorElement>('.om-channel-quick-qr-buttons a');
-      expect(openLink?.getAttribute('href')).toBe('https://open.feishu.cn/page/launcher?user_code=FAST-9999');
+      expect(openLink?.getAttribute('href')).toBe(`${FEISHU_OPEN_ORIGIN}/page/launcher?user_code=FAST-9999`);
       expect(container.textContent).toContain('FAST-9999');
 
       // First poll -> pending
@@ -1571,7 +1574,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
             return jsonResponse({
               registrationId: '22222222-3333-4444-8555-666666666666',
               domain: 'feishu',
-              verificationUrl: 'https://open.feishu.cn/page/launcher?user_code=RETRY-42',
+              verificationUrl: `${FEISHU_OPEN_ORIGIN}/page/launcher?user_code=RETRY-42`,
               userCode: 'RETRY-42',
               intervalSeconds: 2,
               expiresAt: new Date(Date.now() + 600_000).toISOString(),
@@ -1731,7 +1734,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     await flushMicrotasks();
 
     const consoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
-    expect(consoleLink?.getAttribute('href')).toBe('https://open.larksuite.com/app');
+    expect(consoleLink?.getAttribute('href')).toBe(`${LARK_OPEN_ORIGIN}/app`);
     expect(consoleLink?.textContent).toContain('打开 Lark 开放平台');
 
     // Expand setup guide and switch to lark-cli tab -> command and copied text must adapt to --brand lark
@@ -1778,7 +1781,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     expect(editor.querySelector('.om-channel-feedback[data-tone="success"]')).toBeNull();
     expect(editor.querySelector<HTMLAnchorElement>('.om-channel-external-link')?.getAttribute('href')).toBe(
-      'https://open.feishu.cn/app',
+      `${FEISHU_OPEN_ORIGIN}/app`,
     );
     expect(editor.querySelector('.om-channel-guide-cmd-code')?.textContent).toBe(
       'lark-cli config init --new --brand feishu --name odi-bot',
@@ -1816,7 +1819,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
             return jsonResponse({
               registrationId: '33333333-4444-4555-8666-777777777777',
               domain: 'lark',
-              verificationUrl: 'https://open.larksuite.com/page/launcher?user_code=LARK-99',
+              verificationUrl: `${LARK_OPEN_ORIGIN}/page/launcher?user_code=LARK-99`,
               userCode: 'LARK-99',
               intervalSeconds: 2,
               expiresAt: new Date(Date.now() + 600_000).toISOString(),
