@@ -17,6 +17,11 @@ const env = {
   PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test',
   TRUST_PROXY_HOPS: '1',
 };
+const login = {
+  AMR_EMBEDDED_AUTH_ENABLED: 'true', AMR_EMBEDDED_AUTH_ORIGIN: 'https://idp.example.test',
+  AMR_EMBEDDED_AUTH_CLIENT_ID: 'fixture-client', AMR_EMBEDDED_AUTH_CLIENT_SECRET: 'x'.repeat(32),
+  OPENGAME_INTERNAL_API_TOKEN: 'p'.repeat(32), OPENDESIGN_INTERNAL_API_TOKEN: 'i'.repeat(32),
+};
 const legacy = { host: new URL(PUBLIC_ORIGIN).host };
 const merged = { host: gateway, 'x-od-public-origin': MERGED_ORIGIN };
 
@@ -172,6 +177,38 @@ describe('Studio document policy per public origin', () => {
     assert.equal(after.headers.get('cache-control'), before.headers.get('cache-control'));
     assert.equal(after.headers.get('etag'), before.headers.get('etag'));
     assert.equal(await after.text(), await before.text());
+  });
+
+  it('limits the login hint, challenge policy and cached responses to the enforced site', async () => {
+    for (const target of [MERGED_ORIGIN, PUBLIC_ORIGIN]) {
+      const scoped = { ...env, STUDIO_CSP_ENFORCE_ORIGIN: target };
+      const off = createMergedSiteTestApp(root, scoped);
+      const on = createMergedSiteTestApp(root, { ...scoped, ...login });
+      for (const [site, path, headers] of [[MERGED_ORIGIN, '/studio/', merged], [PUBLIC_ORIGIN, '/', legacy]] as const) {
+        const enabled = site === target;
+        const initial = await off.request(path, { headers });
+        const previous = initial.headers.get('etag')!;
+        const current = await on.request(path, { headers });
+        const tag = current.headers.get('etag')!;
+        assert.equal(current.status, 200);
+        assert.equal(tag !== previous, enabled);
+        assert.ok((await current.text()).includes(`data-embedded-auth="${enabled ? 1 : 0}"`));
+        const conditional = { headers: { ...headers, 'if-none-match': tag } };
+        const cached = await on.request(path, conditional);
+        assert.equal(cached.status, 304);
+        for (const res of [current, cached]) {
+          assert.equal(res.headers.has('content-security-policy-report-only'), !enabled);
+          const policy = res.headers.get('content-security-policy')!;
+          for (const directive of ['script-src', 'frame-src', 'connect-src']) {
+            const sources = policy.split('; ').find(item => item.startsWith(directive));
+            assert.equal(Boolean(sources?.includes('https://challenges.cloudflare.com')), enabled);
+          }
+          assert.doesNotMatch(res.headers.get('content-security-policy-report-only') ?? '', /challenges.cloudflare.com/);
+        }
+        assert.equal((await off.request(path, conditional)).status, enabled ? 200 : 304);
+        assert.equal((await on.request(path, { headers: { ...headers, 'if-none-match': previous } })).status, enabled ? 200 : 304);
+      }
+    }
   });
 
   it('keeps legacy interactive and silent OIDC sign-in on the hosted path', async () => {

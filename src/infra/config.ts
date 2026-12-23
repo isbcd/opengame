@@ -359,7 +359,7 @@ export function parseConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     throw new Error('INVALID_CONFIG: STUDIO_CSP_ENFORCE requires HTTPS app, preview and publication origins on separate app/content hostnames.');
   }
   if (config.AMR_EMBEDDED_AUTH_ENABLED && (
-    !config.STUDIO_CSP_ENFORCE || !hasIsolatedStudioContentOrigins(config) ||
+    (!config.STUDIO_CSP_ENFORCE && !config.STUDIO_CSP_ENFORCE_ORIGIN) || !hasIsolatedStudioContentOrigins(config) ||
     !normalizeStrictHttpsCspOrigin(config.AMR_EMBEDDED_AUTH_ORIGIN) ||
     !config.AMR_EMBEDDED_AUTH_CLIENT_ID || !config.AMR_EMBEDDED_AUTH_CLIENT_SECRET ||
     config.AUTH_MODE !== 'oidc' || !config.OPENGAME_INTERNAL_API_TOKEN ||

@@ -1,8 +1,9 @@
 import { isIP } from 'node:net';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 import { hasIsolatedStudioContentOrigins, type AppConfig } from '../infra/config.ts';
+import { matchesStudioOrigin, studioDocumentOrigin } from '../infra/studio-request-origin.ts';
 import { normalizeStrictHttpsCspOrigin } from '../infra/studio-csp.ts';
 import { resolveTrustedClientIp, WindowedRateLimiter } from '../infra/request-rate-limit.ts';
 import type { AmrIdentityClient } from './amr-identity.ts';
@@ -24,12 +25,20 @@ const cookieOptions = { httpOnly: true, secure: true, sameSite: 'Strict', path: 
 
 export function embeddedAuthConfigured(config: AppConfig): boolean {
   return config.AUTH_MODE === 'oidc' && config.AMR_EMBEDDED_AUTH_ENABLED === true &&
-    config.STUDIO_CSP_ENFORCE === true && hasIsolatedStudioContentOrigins(config) &&
+    (config.STUDIO_CSP_ENFORCE === true || Boolean(config.STUDIO_CSP_ENFORCE_ORIGIN)) && hasIsolatedStudioContentOrigins(config) &&
     Boolean(normalizeStrictHttpsCspOrigin(config.AMR_EMBEDDED_AUTH_ORIGIN) &&
       config.AMR_EMBEDDED_AUTH_CLIENT_ID && config.AMR_EMBEDDED_AUTH_CLIENT_SECRET &&
       config.OPENGAME_INTERNAL_API_TOKEN &&
       (config.OPENDESIGN_INTERNAL_API_TOKEN || config.OPENDESIGN_S2S_API_KEY)) &&
     config.TRUST_PROXY_HOPS > 0;
+}
+
+export function embeddedAuthForRequest(config: AppConfig, c: Context, publicOrigin?: string): boolean {
+  if (!embeddedAuthConfigured(config)) return false;
+  const target = config.STUDIO_CSP_ENFORCE_ORIGIN;
+  if (!target) return true;
+  const origin = publicOrigin ?? studioDocumentOrigin(c, new URL(config.APP_PUBLIC_ORIGIN), true);
+  return origin === target && matchesStudioOrigin(c, target);
 }
 
 export async function revokeEmbeddedAttempt(cache: AuthKeyValueCache | undefined, cookies: Record<string, string>): Promise<void> {
@@ -177,7 +186,8 @@ export function createEmbeddedAuthRoutes(options: {
   const { config, cache, store, identity, pilot } = options;
   const client = options.client ?? new AmrEmbeddedAuthClient(config);
   const limiter = options.limiter ?? new WindowedRateLimiter();
-  const expectedOrigin = new URL(config.APP_PUBLIC_ORIGIN).origin;
+  const appOrigin = new URL(config.APP_PUBLIC_ORIGIN).origin;
+  const expectedOrigin = config.STUDIO_CSP_ENFORCE_ORIGIN ?? appOrigin;
   // Guests have no account summary. Use the configured public console base, never the internal API origin.
   const consoleBase = new URL(config.OPENDESIGN_CONSOLE_URL);
   const forgotPasswordUrl = consoleBase.protocol === 'https:'
@@ -192,7 +202,7 @@ export function createEmbeddedAuthRoutes(options: {
   };
   app.use('*', async (c, next) => {
     c.header('Cache-Control', 'no-store');
-    if (c.req.header('origin') !== expectedOrigin ||
+    if (c.req.header('origin') !== appOrigin || !embeddedAuthForRequest(config, c) ||
         (c.req.header('sec-fetch-site') && c.req.header('sec-fetch-site') !== 'same-origin') ||
         c.req.header('authorization')) return c.json({ code: 'ORIGIN_NOT_ALLOWED' }, 403);
     await next();

@@ -13,18 +13,19 @@ function studioCspEnforced(config: AppConfig, publicOrigin: string): boolean {
 export function studioDocumentPolicies(config: AppConfig, options: Parameters<typeof buildStudioDocumentSecurityHeaders>[0]) {
   const common = {
     ...options,
-    embeddedAuth: embeddedAuthConfigured(config),
     // Silent OIDC login can run independently of embedded auth, including in report-only mode.
     oidcIssuer: config.AUTH_MODE === 'oidc' ? config.OIDC_ISSUER : null,
   };
-  const policies = (enforce: boolean) => ({
-    standard: buildStudioDocumentSecurityHeaders({ ...common, enforce }),
-    embedded: buildStudioDocumentSecurityHeaders({ ...common, enforce, allowSameOriginEmbed: true }),
+  const policies = (enforce: boolean, embeddedAuth = false) => ({
+    standard: buildStudioDocumentSecurityHeaders({ ...common, enforce, embeddedAuth }),
+    embedded: buildStudioDocumentSecurityHeaders({ ...common, enforce, embeddedAuth, allowSameOriginEmbed: true }),
   });
   const enforcing = policies(true);
+  const withLogin = embeddedAuthConfigured(config) ? policies(true, true) : enforcing;
   const reporting = policies(false);
-  return (publicOrigin: string, allowSameOriginEmbed: boolean) => {
-    const selected = studioCspEnforced(config, publicOrigin) ? enforcing : reporting;
+  return (publicOrigin: string, allowSameOriginEmbed: boolean, embeddedAuth: boolean) => {
+    const enforced = embeddedAuth || config.STUDIO_CSP_ENFORCE ? withLogin : enforcing;
+    const selected = studioCspEnforced(config, publicOrigin) ? enforced : reporting;
     return allowSameOriginEmbed ? selected.embedded : selected.standard;
   };
 }
