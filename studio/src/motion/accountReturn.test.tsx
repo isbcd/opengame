@@ -3,6 +3,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
+import { installMotionLane } from '../utils/motionLaneTestUtils';
+import { beginLaneLogout, isOdSilentSignInOptedOut, pendingGameLogout, OD_SILENT_SIGNIN_OPT_OUT_KEY } from './odSilentSignIn';
 import { installPublicBaseRouting } from '../utils/publicBase';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
@@ -86,6 +88,8 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     restore();
     document.querySelector('meta[name="od-public-base"]')?.remove();
     resetPublicBaseCache();
+    localStorage.removeItem('ogsd.logoutPending.v1');
+    localStorage.removeItem(OD_SILENT_SIGNIN_OPT_OUT_KEY);
     vi.unstubAllGlobals();
     vi.resetAllMocks();
     vi.useRealTimers();
@@ -184,6 +188,39 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     await activate('focus');
     expect(getPrivateSwrIdentity()).toBe('Alice:team');
     expect(changed).toHaveBeenCalledOnce();
+  });
+
+  it.each(['identity', 'guest'])('retires pending logout on a confirmed %s response before same-user sign-in', async stage => {
+    installMotionLane();
+    if (stage === 'guest') {
+      probe.mockResolvedValueOnce(logout());
+      await activate('focus');
+    }
+    const pending = beginLaneLogout('Alice');
+    expect(pending).toBeTruthy();
+    probe.mockResolvedValueOnce(stage === 'guest' ? Response.json({ authenticated: false }) : logout());
+    await activate('focus');
+    expect(pendingGameLogout()).toBeNull();
+    expect(isOdSilentSignInOptedOut()).toBe(true);
+    expect(changed).toHaveBeenCalledOnce();
+    probe.mockResolvedValueOnce(Response.json({ authenticated: true }));
+    await activate('focus');
+    expect(model.account?.userId).toBe('Alice');
+    expect(isOdSilentSignInOptedOut()).toBe(false);
+  });
+
+  it('preserves pending logout on ambiguous replies and never settles a newer logout', async () => {
+    installMotionLane();
+    const first = beginLaneLogout('Alice');
+    probe.mockResolvedValueOnce(Response.json({}, { status: 401 }));
+    await activate('focus');
+    expect(pendingGameLogout()?.raw).toBe(first);
+    const slow = Promise.withResolvers<Response>();
+    probe.mockReturnValueOnce(slow.promise);
+    await activate('focus');
+    const next = beginLaneLogout('Alice');
+    await act(async () => { slow.resolve(logout()); });
+    expect(pendingGameLogout()?.raw).toBe(next);
   });
 
   it('checks returning guests without querying the account until sign-in', async () => {

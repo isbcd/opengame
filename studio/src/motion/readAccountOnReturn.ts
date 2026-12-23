@@ -17,6 +17,7 @@ export async function readAccountOnReturn(
     return { status: response.status, data: await response.json() };
   }, DEFAULT_READ_TIMEOUT_MS, signal);
   if (superseded()) return null;
+  if (guest && status === 200 && data?.authenticated === false) return 'signed-out';
   if (!guest && status === 401 && data?.errorCode === 'auth_required') return 'signed-out';
   if (status !== 200 || data?.authenticated !== true) return null;
   if (!guest) {

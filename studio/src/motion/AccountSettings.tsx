@@ -748,7 +748,12 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
         const snapshot = hostedAccountSummary ?? (hasAccountHistory() ? null : DEFAULT_CLOUD_GUEST_ACCOUNT);
         const raw = await readAccountOnReturn(snapshot, returnCheck.controller.signal, superseded);
         if (superseded() || !raw) return;
-        if (raw === 'signed-out') return finishVerifiedLogout();
+        if (raw === 'signed-out') {
+          finishLaneLogout(pending?.raw ?? null);
+          // An already published guest only needs to settle the pending logout.
+          if (snapshot?.state === 'signed-out') return;
+          return finishVerifiedLogout();
+        }
         value = normalizeAccountSummary(raw);
         if (value.state !== 'signed-in') return;
         rawForCache = raw;
