@@ -4,6 +4,9 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  createCloudChannelBridgeMethods,
+} from '../../src/channels/cloud-bridge-turn.ts';
+import {
   createTurnJobConsumerHandler,
   createWorkerTurnJobBridge,
   runWithChannelInboundContext,
@@ -25,6 +28,46 @@ import { runWorkerEntrypoint } from '../../src/entrypoints/worker.ts';
 import { nodeHttpFetch } from '../harness/channel-simulator.ts';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+test('channel follow-up preserves an active chat when start rejects it as busy', async () => {
+  let createCalls = 0;
+  let getCalls = 0;
+  const manager = {
+    start: async () => { throw new Error('CHAT_TURN_HELD_ELSEWHERE'); },
+    get: async (chatId: string) => ({
+      id: chatId,
+      title: 'Existing task',
+      state: getCalls++ === 0 ? 'running' : 'idle',
+      messages: [],
+      artifacts: [],
+      approvals: [],
+      updatedAt: new Date().toISOString(),
+    }),
+    list: async () => [],
+    createAndStart: async () => {
+      createCalls += 1;
+      throw new Error('must not create');
+    },
+    saveUploadedFile: async () => ({ id: 'upload', name: 'x', mimeType: 'text/plain' }),
+    stop: async () => {},
+    answer: async () => ({}),
+    update: async () => ({}),
+  } as never;
+  const bridge = createCloudChannelBridgeMethods({
+    isClosing: () => false,
+    resolveOwnerSessionContext: async () => ({ directory: '/tmp', manager, createRuntime: () => ({}) }),
+    ensureOwnerTrackingActor: async () => undefined,
+    runWithTrackingActor: async (_actor, _dir, fn) => fn(),
+    digestChat: () => 'digest',
+  });
+  const result = await bridge.runChannelSuperAgentTurn(
+    { workspaceId: '11111111-1111-4111-8111-111111111111', userId: '22222222-2222-4222-8222-222222222222' },
+    undefined,
+    { chatId: 'chat-active', title: 'Follow up', text: 'status', requestId: 'req-active', interactionTrack: 'direct', supportsChoiceCard: false },
+  );
+  assert.equal(result.chatId, 'chat-active');
+  assert.equal(createCalls, 0);
+});
 
 test('worker encryption startup is fail-closed', () => {
   assert.throws(() => validateChannelsWorkerEncryptionKey({}), /ENCRYPTION_KEY/);
