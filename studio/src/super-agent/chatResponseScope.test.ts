@@ -4,7 +4,7 @@ import type { ChatSubmission } from '../../../shared/chat-submission';
 import { captureChatSubmission } from '../motion/chatOwner';
 import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { chatHydration } from './fixtures/chatHydration';
+import { chatHydration } from '../motion/chatHydrationTestHarness';
 import {
   approveSuperAgentAction, clearSuperAgentCache, enqueueSuperAgentMessage, peekCachedSuperAgentChat,
   sendSuperAgentQueuedMessageNow, startSuperAgentTurn, updateSuperAgentChat, updateSuperAgentQueuedMessage,

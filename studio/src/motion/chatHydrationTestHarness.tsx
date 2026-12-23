@@ -1,9 +1,11 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, onTestFinished, vi } from 'vitest';
-import { resetAccountSummaryCacheForTest, useAccountSummary } from '../../motion/AccountSettings';
-import { setClientCacheOverrideForTest } from '../../utils/clientCacheMode';
-import { getPrivateSwrIdentity, setPrivateSwrIdentity } from '../../motion/swrCache';
+import { resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { workspaceRetryKey } from '../../../shared/chat-submission';
+import { safeSessionStorage } from '../utils/safeStorage';
+import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
+import { getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
 
 export const hydrationCases = (['summary', 'response'] as const).flatMap(stage =>
   (['same', 'user', 'workspace'] as const).map(change => ({ stage, change })),
@@ -34,8 +36,7 @@ export function chatHydration({ stage, change }: typeof hydrationCases[number]) 
     resetAccountSummaryCacheForTest();
     setPrivateSwrIdentity(null);
     setClientCacheOverrideForTest(null);
-    localStorage.clear();
-    sessionStorage.clear();
+    safeSessionStorage()?.removeItem(workspaceRetryKey);
   });
   const pending = Promise.withResolvers<Response>();
   const response = Promise.withResolvers<void>();

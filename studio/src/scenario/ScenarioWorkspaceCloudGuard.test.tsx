@@ -9,8 +9,9 @@ import { findScenario } from '../../../shared/scenarios';
 import { I18nProvider } from '../i18n/I18n';
 import { clearIntegrationInfoCache } from '../motion/useIntegrationInfo';
 import { WorkspaceChromeContext, type WorkspaceChrome } from '../motion/WorkspaceChromeContext';
+import { safeLocalStorage } from '../utils/safeStorage';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { chatHydration, hydrationCases } from '../super-agent/fixtures/chatHydration';
+import { chatHydration, hydrationCases } from '../motion/chatHydrationTestHarness';
 import { readAgentTask } from './useScenarioAgentTask';
 import { clearAdsStudioSeed } from './adsStudioSeed';
 import { ScenarioWorkspace } from './ScenarioWorkspace';
@@ -63,7 +64,7 @@ let container: HTMLDivElement;
 let root: Root;
 
 beforeEach(() => {
-  localStorage.removeItem('om-studio-agent-task:' + RUN_ID);
+  safeLocalStorage()?.removeItem('om-studio-agent-task:' + RUN_ID);
   clearScenarioListCache();
   clearAdsStudioSeed();
   clearIntegrationInfoCache();

@@ -8,7 +8,7 @@ import { consumeSuperAgentHandoff, queueSuperAgentHandoff } from '../motion/supe
 import { readWorkspacePage, shouldDeferSuperAgentHandoffAnnounce } from '../motion/workspacePageRouting';
 import { resetAgentRuntimesCacheForTest } from '../motion/useAgentRuntimes';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
-import { chatHydration, hydrationCases } from './fixtures/chatHydration';
+import { chatHydration, hydrationCases } from '../motion/chatHydrationTestHarness';
 import { clearSuperAgentCache, peekCachedSuperAgentChat } from './superAgentClient';
 import { resetLaunchHostAgentForTests } from './launchHost';
 import { loadExecutionTimelineComponent } from './executionTimelinePreload';
