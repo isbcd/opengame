@@ -32,6 +32,8 @@ import { uploadSuperAgentFile } from './superAgentClient';
 
 // Object spread keeps this guard through queueing. JSON serialization never carries it.
 const submissionCheck = Symbol('landing owner check');
+const transferFailed = 'Your prompt could not be transferred. Resubmit it from the homepage.';
+const accountUnverified = 'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.';
 type GuardedPayload = LandingEntry & {
   [submissionCheck]?: ((prefill?: boolean) => Promise<boolean>) & { sending: ReturnType<typeof landingTerminal>['sending'] };
 };
@@ -157,7 +159,7 @@ function useStudioLandingHomeHandoff({
   const pendingModelDispatchRef = useRef<PendingModelDispatch | null>(null);
   const retryQueuedRef = useRef(false);
   const [retryTick, setRetryTick] = useState(0);
-  const retry = useRef<{ id: string; timer?: number } | null>(null);
+  const retry = useRef<{ id: string; timer: number; epoch: number; notified?: boolean } | null>(null);
   const claimedRef = useRef<{
     id: string;
     owner: HostedAccountIdentity | null;
@@ -179,7 +181,7 @@ function useStudioLandingHomeHandoff({
     };
   }, []);
 
-  const unlock = useCallback((id: string, unavailable: boolean, writeFailed = false) => {
+  const unlock = useCallback((id: string, unavailable: boolean, writeFailed = false, onExhausted?: () => void) => {
     if (consumingLandingHandoffRef.current !== id) return;
     consumingLandingHandoffRef.current = null;
     if (!unavailable || !mounted.current) return;
@@ -187,7 +189,11 @@ function useStudioLandingHomeHandoff({
       retryQueuedRef.current = false;
       setRetryTick(tick => tick + 1);
     } else if (retry.current?.id !== id) {
-      retry.current = { id, timer: window.setTimeout(() => setRetryTick(tick => tick + 1), 1000) };
+      retry.current = { id, epoch: lastAttemptEpoch.current, timer: window.setTimeout(() => setRetryTick(tick => tick + 1), 1000) };
+    } else if (onExhausted) {
+      if (retry.current.notified) return;
+      retry.current.notified = true;
+      onExhausted();
     } else terminal(id).report(writeFailed ? 'save_failed' : 'read_failed');
   }, [terminal]);
 
@@ -336,7 +342,24 @@ function useStudioLandingHomeHandoff({
       const event = terminal(homeHandoffId);
       let unavailable = false;
       let writeFailed = false;
+      let readFailure: 'account' | 'storage' | undefined;
       const attemptAccountEpoch = latestRef.current.cloudAccountEpoch;
+      const explainReadFailure = async () => {
+        if (readFailure === 'account') {
+          // Another tab may have claimed or consumed the draft during the last identity lookup.
+          let taken = false;
+          const source = await readLandingHomeHandoff(homeHandoffId, (_, holder) => {
+            taken = Boolean(holder && holder !== tabId);
+          });
+          if (!source || source === 'expired' || taken) return;
+        }
+        const latest = latestRef.current;
+        if (!mounted.current || !latest.active || latest.cloudGuest || currentGameUrl().href !== url.href ||
+          completed.current === homeHandoffId) return;
+        event.report('read_failed');
+        if (retry.current?.epoch !== latest.cloudAccountEpoch || attemptAccountEpoch !== latest.cloudAccountEpoch) return;
+        latest.onNotice?.(readFailure === 'account' ? accountUnverified : transferFailed);
+      };
       const tracksCloudAccountEpoch = getCachedCloudDisklessMode();
       const accountEpochChanged = () => (
         tracksCloudAccountEpoch && latestRef.current.cloudAccountEpoch !== attemptAccountEpoch
@@ -368,7 +391,7 @@ function useStudioLandingHomeHandoff({
           // and wait for model catalog before acquiring the cross-tab processing lock.
           const peeked = await readLandingHomeHandoff(homeHandoffId, (rollout, holder) =>
             event.observe(holder && holder !== tabId ? undefined : rollout));
-          if (peeked === 'unavailable') { unavailable = true; return; }
+          if (peeked === 'unavailable') { readFailure = 'storage'; unavailable = true; return; }
           if (!peeked || peeked === 'expired') {
             await fallback(peeked === 'expired');
             return;
@@ -378,9 +401,7 @@ function useStudioLandingHomeHandoff({
             if (!mounted.current || !latestRef.current.active || currentGameUrl().href !== url.href) return;
             completed.current = homeHandoffId;
             if (isGuestHandoffAuthorizedInCurrentTab(peeked.id)) event.report('read_failed');
-            latestRef.current.onNotice?.(!isGuestHandoffAuthorizedInCurrentTab(peeked.id)
-              ? 'Your prompt could not be transferred. Resubmit it from the homepage.'
-              : 'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.');
+            latestRef.current.onNotice?.(isGuestHandoffAuthorizedInCurrentTab(peeked.id) ? accountUnverified : transferFailed);
           };
           if (peeked.ownerKind === 'guest' && !isGuestHandoffAuthorizedInCurrentTab(peeked.id)) return explainGuestFailure();
 
@@ -401,7 +422,11 @@ function useStudioLandingHomeHandoff({
           if (owner && !attempt.owner?.workspaceId) attempt.owner = owner;
           if (incomplete && peeked.ownerKind === 'guest') attempt.guestIdentityUncertain = true;
           claimedRef.current = attempt;
-          if ((attempt.owner && !owner) || (incomplete && peeked.ownerKind !== 'guest')) { unavailable = true; return; }
+          if ((attempt.owner && !owner) || (incomplete && peeked.ownerKind !== 'guest')) {
+            readFailure = 'account';
+            unavailable = true;
+            return;
+          }
 
           // Bind before waiting for the catalog, without taking the submission lock.
           const selected = latestRef.current.agents.find(item => item.id === latestRef.current.selection.engine);
@@ -413,6 +438,7 @@ function useStudioLandingHomeHandoff({
           if (claimed.status === 'unverified-guest') return explainGuestFailure();
           if (claimed.status === 'unavailable') {
             writeFailed = claimed.writeFailed === true;
+            if (!writeFailed) readFailure = 'storage';
             unavailable = true;
             return;
           }
@@ -474,7 +500,11 @@ function useStudioLandingHomeHandoff({
           // draft available so a later readiness retry can verify it before dispatching.
           if (owner) {
             const accountAfterUpload = await readHostedAccountIdentity();
-            if (accountAfterUpload === 'signed-out' || !accountAfterUpload?.workspaceId) { unavailable = true; return; }
+            if (accountAfterUpload === 'signed-out' || !accountAfterUpload?.workspaceId) {
+              if (accountAfterUpload !== 'signed-out') readFailure = 'account';
+              unavailable = true;
+              return;
+            }
             if (!sameHostedAccountIdentity(owner, accountAfterUpload)) {
               stopForOwner(homeHandoffId, url.href);
               return;
@@ -501,7 +531,7 @@ function useStudioLandingHomeHandoff({
         } catch {
           event.report('unknown');
         } finally {
-          if (!pendingModelDispatchRef.current) unlock(homeHandoffId, unavailable, writeFailed);
+          if (!pendingModelDispatchRef.current) unlock(homeHandoffId, unavailable, writeFailed, readFailure && explainReadFailure);
         }
       })();
       return;
