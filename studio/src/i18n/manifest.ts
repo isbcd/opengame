@@ -117,6 +117,12 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
   { kind: 'multi-locale-json', path: 'studio/src/i18n/desktop-platform-ui.json', namespace: 'core' },
 ];
 
+// A conflict can appear before either Studio or standalone Game loads the Agent dictionary.
+export const CHAT_CONFLICT_KEYS = [
+  'Your workspace changed. Refresh the page and send again.',
+  'You are now signed in as {account}. Sending again will use this account and charge its credits.',
+] as const;
+
 /**
  * Keys defined in a single feature-scoped JSON file that are also rendered in
  * the always-mounted global shell (sidebar, workspace frame, account/balance
@@ -127,6 +133,7 @@ export const I18N_EXTENSION_SOURCES: readonly I18nExtensionSource[] = [
  * `studio/src/i18n/lazyLocaleLoading.test.tsx`.
  */
 export const CORE_SHELL_PROMOTED_KEYS: readonly string[] = [
+  ...CHAT_CONFLICT_KEYS,
   // The top-bar feedback dialog shares these labels with lazy feature modules.
   'Bilibili', 'Other', 'Sending…',
   // Shared by the Design Studio and image creation pickers.

@@ -189,6 +189,9 @@ describe('ScenarioWorkspace cloud Agent handoff guard', () => {
       if (url.includes('/integration')) {
         return jsonResponse(cloudIntegration);
       }
+      if (url.startsWith(apiUrl('account/summary'))) {
+        return jsonResponse({ authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'shared' } });
+      }
       if (url.includes('settings/agents')) {
         queriedLocalAgents = true;
         return jsonResponse({ agents: [], default: null });

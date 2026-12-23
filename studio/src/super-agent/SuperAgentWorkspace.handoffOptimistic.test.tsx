@@ -128,6 +128,9 @@ function createHarness(options?: {
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), location.href);
       const method = (init?.method ?? 'GET').toUpperCase();
+      if (cloud && url.pathname.endsWith('/account/summary')) {
+        return Response.json({ authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'shared' } });
+      }
       if (url.pathname.endsWith('/agent-runtimes') || url.pathname.endsWith('/settings/runtimes')) {
         if (!cloud) {
           return Response.json({
