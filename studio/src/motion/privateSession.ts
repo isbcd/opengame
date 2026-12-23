@@ -4,6 +4,15 @@ import type { CloudSummaryApiResponse } from './cloudAccountTypes';
 
 export type Identity = CloudSummaryApiResponse & { activeWorkspaceId?: string };
 type View = { owner?: string | null; revision: number; masked: boolean; guest: boolean };
+// A summary is verified from a clone before the gateway decodes the original response.
+// Preserve that exact confirmation across the second asynchronous read.
+const summaryChanges = new WeakMap<object, number>();
+export function bindSummaryChange(response: Response, data: unknown) {
+  const change = summaryChanges.get(response);
+  if (change !== undefined && data && typeof data === 'object') summaryChanges.set(data, change);
+}
+export const summaryChange = (data: Identity | null) => data ? summaryChanges.get(data) : undefined;
+
 const listeners = new Set<() => void>();
 let view: View = { revision: 0, masked: false, guest: false };
 let check: ((explicit: boolean) => void) | undefined;
@@ -44,7 +53,7 @@ async function identityOwner(response: Response, account: Identity) {
 }
 
 /** Keep public-base routing underneath this guard so internal Studio URLs work unchanged. */
-export function installPrivateSession(onIdentity: (account: Identity | null, changed: boolean) => void) {
+export function installPrivateSession(onIdentity: (account: Identity | null, changed: boolean) => number | void) {
   const base = readPublicBase();
   if (!base) return () => {};
   const original = window.fetch;
@@ -67,7 +76,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     confirmed = Math.max(order, confirmed);
     clearTimeout(retry);
     publish({ owner: next, revision: view.revision + Number(leaving), masked: false, guest });
-    onIdentity(guest ? null : data, changed);
+    return onIdentity(guest ? null : data, changed);
   }
 
   async function probe(attempt: number, notice: number) {
@@ -111,7 +120,8 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     if (!response.ok || response.redirected) return response;
     if (path === apiUrl('account/summary')) {
       const data = await response.clone().json();
-      await confirm(response, data, order, notice, data?.authenticated === false && !data.user && (!data.state || data.state === 'signed-out'));
+      const change = await confirm(response, data, order, notice, data?.authenticated === false && !data.user && (!data.state || data.state === 'signed-out'));
+      if (typeof change === 'number') summaryChanges.set(response, change);
       return response;
     }
     const label = response.headers.get('X-Studio-Owner');
