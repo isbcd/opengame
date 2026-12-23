@@ -65,7 +65,7 @@ it('fails closed without a click owner, never treats a busy response as a new ow
   const error = await gatewayRequest('phase1/call', 'POST', {}, { submission }).catch(reason => reason);
   expect(error.current).toBeUndefined();
   expect(new Headers(fetch.mock.calls[0][1].headers).get('x-studio-draft-state')).toBe('user-only');
-  await assetRequest({ action: 'list' }).catch(() => {});
+  await expect(assetRequest({ action: 'list' })).rejects.toMatchObject({ status: 409, code: 'BUSY' });
   expect(new Headers(fetch.mock.calls[1][1].headers).has('x-studio-draft-state')).toBe(false);
 });
 
