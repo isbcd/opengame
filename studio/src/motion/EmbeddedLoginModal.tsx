@@ -191,7 +191,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   };
   if (!props.open) return null;
   return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
-    data-studio-auth-private={hostedPopupApi ? '' : undefined}
+    data-studio-auth-private={hostedPopupApi ? '' : undefined} data-ph-no-capture={hostedPopupApi ? '' : undefined}
+    data-tracert-mask={hostedPopupApi ? '' : undefined}
     data-tracert-ignore={hostedPopupApi ? '' : undefined} data-clarity-mask={hostedPopupApi ? 'true' : undefined}
     data-sentry-block={hostedPopupApi ? '' : undefined} data-sentry-mask={hostedPopupApi ? '' : undefined}
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}

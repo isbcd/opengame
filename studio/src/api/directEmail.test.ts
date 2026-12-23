@@ -18,7 +18,7 @@ afterEach(() => vi.useRealTimers());
 async function setup() {
   const { directEmail } = await import('./directEmail');
   const controller = new AbortController();
-  const attempt = { signal: controller.signal, current: vi.fn(() => true), chooseEmail: vi.fn(() => true),
+  const attempt = { signal: controller.signal, current: vi.fn(() => true), chooseEmail: vi.fn(() => true), retirePopup: vi.fn(),
     exchange: vi.fn(async (_address: string) => {}), fallback: vi.fn() };
   const fetcher = vi.fn<typeof fetch>();
   const client = directEmail(attempt, fetcher);
@@ -26,10 +26,13 @@ async function setup() {
 }
 
 it('uses only the fixed credentialed endpoints and ignores the credential response body', async () => {
-  const { fetcher, transport, exchange, finish } = await setup();
+  const { fetcher, transport, exchange, finish, retirePopup } = await setup();
   const success = Response.json({});
   fetcher.mockResolvedValueOnce(Response.json(known)).mockResolvedValueOnce(success);
-  await transport.start(start);
+  const first = transport.start(start);
+  expect(retirePopup).toHaveBeenCalledOnce();
+  expect(retirePopup.mock.invocationCallOrder[0]).toBeLessThan(fetcher.mock.invocationCallOrder[0]);
+  await first;
   await finish();
   expect(exchange).not.toHaveBeenCalled();
   await transport.password(password);

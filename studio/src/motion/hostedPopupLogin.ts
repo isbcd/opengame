@@ -137,11 +137,9 @@ export function beginStudioLogin(options: Options) {
     }
   }
 
-  // A disconnected provider may still finish after the user chooses email.
   const chooseEmail = () => {
     if (!current() || exchanging) return false;
     emailSelected = true;
-    retirePopup();
     return true;
   };
   return { signal, current, abort, fallback, providers, popup, retirePopup, chooseEmail, exchange: (expectedEmail: string) => exchangeSession(expectedEmail) };

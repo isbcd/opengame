@@ -19,7 +19,7 @@ class FormFailure {
   }
 }
 
-type Attempt = { signal: AbortSignal; current(): boolean; chooseEmail(): boolean; fallback(): void; exchange(email: string): Promise<void> };
+type Attempt = { signal: AbortSignal; current(): boolean; chooseEmail(): boolean; retirePopup(): void; fallback(): void; exchange(email: string): Promise<void> };
 type Endpoint = 'email-flow/start' | 'email-flow/verify' | 'email-flow/complete' | 'sign-in/email';
 
 // Per-document backpressure only. The identity service enforces the shared limits.
@@ -115,6 +115,8 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
     start: ({ email: address, locale, turnstileToken, resend }) => submit(async () => {
       const normalized = address.trim().toLowerCase();
       if (stage !== (resend ? 'verify' : 'email') || !attempt.chooseEmail() || !turnstileToken || (resend && (!flowId || normalized !== email))) throw unavailable;
+      // Cancel a disconnected provider before starting any credential request.
+      attempt.retirePopup();
       const remaining = (sentUntil.get(normalized) ?? 0) - Date.now();
       if (remaining > 0) throw limited(remaining, 'OTP_RATE_LIMITED');
       email = normalized;

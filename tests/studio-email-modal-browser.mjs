@@ -202,7 +202,8 @@ async function run(browser, scenario, mobile) {
       const password = page.locator('input[type=password]');
       const address = page.locator('input[type=email]');
       await address.fill(email);
-      const protectedDialog = page.locator('dialog[data-studio-auth-private][data-tracert-ignore][data-clarity-mask="true"][data-sentry-block][data-sentry-mask]');
+      const protectedDialog = page.locator('dialog[data-studio-auth-private][data-tracert-ignore][data-tracert-mask]' +
+        '[data-ph-no-capture][data-clarity-mask="true"][data-sentry-block][data-sentry-mask]');
       assert.equal(await protectedDialog.locator('input[type=email]').count(), 1);
       await page.waitForFunction(() => !document.querySelector('button[type=submit]').disabled);
       await address.press('Enter');
