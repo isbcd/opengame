@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { WorkflowJob } from '../../opentv-shared/types.ts';
-import { normalizeCloudStitchJob, pollCloudStitch } from '../web/src/api/cloudJobs.ts';
+import { DEFAULT_CLOUD_STITCH_TIMEOUT_MS, normalizeCloudStitchJob, pollCloudStitch } from '../web/src/api/cloudJobs.ts';
 import { ApiError } from '../web/src/api/job-poll.ts';
 
 describe('OpenTV cloud stitch job lifecycle normalization', () => {
@@ -142,8 +142,8 @@ describe('OpenTV cloud stitch job lifecycle normalization', () => {
     );
     assert.equal(expiredFlag, true);
 
-    // 3. Exhausted transient errors report a terminal error job with finishedAt
-    const reportedFail: WorkflowJob[] = [];
+    // 3. Exhausted transient errors evict the unconfirmed local job without synthesizing a sticky terminal error
+    const failReports: Array<{ job: WorkflowJob; expired?: boolean }> = [];
     await assert.rejects(
       () =>
         pollCloudStitch(
@@ -152,15 +152,15 @@ describe('OpenTV cloud stitch job lifecycle normalization', () => {
           },
           '/projects/p-1/canvases/c-1/stitch/stitch-poll-1',
           initial,
-          { intervalMs: 2, maxTransientFailures: 1, reportJob: job => reportedFail.push(job) },
+          { intervalMs: 2, maxTransientFailures: 1, reportJob: (job, expired) => failReports.push({ job, expired }) },
         ),
       /Service Unavailable/,
     );
-    assert.equal(reportedFail.at(-1)?.status, 'error');
-    assert.ok(reportedFail.at(-1)?.finishedAt);
+    assert.equal(failReports.at(-1)?.expired, true);
+    assert.equal(failReports.some(r => r.job.status === 'error' && Boolean(r.job.finishedAt)), false);
 
-    // 4. Timeout settles the job as terminal error with finishedAt
-    const reportedTimeout: WorkflowJob[] = [];
+    // 4. Timeout evicts the unconfirmed local job without synthesizing a sticky terminal error
+    const timeoutReports: Array<{ job: WorkflowJob; expired?: boolean }> = [];
     await assert.rejects(
       () =>
         pollCloudStitch(
@@ -169,11 +169,75 @@ describe('OpenTV cloud stitch job lifecycle normalization', () => {
           } as T),
           '/projects/p-1/canvases/c-1/stitch/stitch-poll-1',
           initial,
-          { intervalMs: 5, timeoutMs: 12, reportJob: job => reportedTimeout.push(job) },
+          { intervalMs: 5, timeoutMs: 12, reportJob: (job, expired) => timeoutReports.push({ job, expired }) },
         ),
       /Cloud stitch timed out/,
     );
-    assert.equal(reportedTimeout.at(-1)?.status, 'error');
-    assert.ok(reportedTimeout.at(-1)?.finishedAt);
+    assert.equal(timeoutReports.at(-1)?.expired, true);
+    assert.equal(timeoutReports.some(r => r.job.status === 'error' && Boolean(r.job.finishedAt)), false);
+  });
+
+  it('aborts stalled status reads at the poll deadline and aligns default timeout above worker FFMPEG_TIMEOUT_MS', async () => {
+    assert.ok(DEFAULT_CLOUD_STITCH_TIMEOUT_MS >= 15 * 60_000);
+
+    const initial: WorkflowJob = {
+      id: 'stitch-stalled-1',
+      projectId: 'p-1',
+      canvasId: 'c-1',
+      nodeId: 'editor-1',
+      kind: 'stitch',
+      status: 'running',
+      progress: 50,
+      startedAt: '2026-12-23T09:00:00.000Z',
+    };
+
+    let readSignalAborted = false;
+    const reports: Array<{ job: WorkflowJob; expired?: boolean }> = [];
+    const start = Date.now();
+    await assert.rejects(
+      () =>
+        pollCloudStitch(
+          async (_path, init) =>
+            new Promise((_resolve, reject) => {
+              const sig = init?.signal;
+              assert.ok(sig, 'pollCloudStitch must forward a deadline-bound AbortSignal to read()');
+              sig.addEventListener('abort', () => {
+                readSignalAborted = true;
+                reject(new DOMException('The operation was aborted', 'AbortError'));
+              }, { once: true });
+            }),
+          '/projects/p-1/canvases/c-1/stitch/stitch-stalled-1',
+          initial,
+          { intervalMs: 5, timeoutMs: 30, reportJob: (job, expired) => reports.push({ job, expired }) },
+        ),
+      (err: unknown) => err instanceof ApiError && err.status === 504 && /Cloud stitch timed out/.test(err.message),
+    );
+    assert.equal(readSignalAborted, true);
+    assert.ok(Date.now() - start < 500, 'stalled read should abort promptly at deadline');
+    assert.equal(reports.at(-1)?.expired, true);
+
+    // External abort rejects without evicting or synthesizing an error
+    const external = new AbortController();
+    const externalReports: Array<{ job: WorkflowJob; expired?: boolean }> = [];
+    setTimeout(() => external.abort(new DOMException('Closed', 'AbortError')), 15);
+    await assert.rejects(
+      () =>
+        pollCloudStitch(
+          async (_path, init) =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () => reject(init.signal!.reason), { once: true });
+            }),
+          '/projects/p-1/canvases/c-1/stitch/stitch-stalled-1',
+          initial,
+          {
+            signal: external.signal,
+            intervalMs: 5,
+            timeoutMs: 5000,
+            reportJob: (job, expired) => externalReports.push({ job, expired }),
+          },
+        ),
+      /Closed/,
+    );
+    assert.equal(externalReports.length, 0);
   });
 });

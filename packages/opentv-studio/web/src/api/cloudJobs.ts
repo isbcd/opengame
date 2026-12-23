@@ -55,19 +55,20 @@ export function normalizeCloudStitchJob(
   };
 }
 
-function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
-  if (!signal) return new Promise(resolve => setTimeout(resolve, ms));
-  if (signal.aborted) return Promise.reject(signal.reason);
+// Exceeds worker-media's default OPENTV_FFMPEG_TIMEOUT_MS (15 min) with headroom for queue/I/O.
+export const DEFAULT_CLOUD_STITCH_TIMEOUT_MS = 20 * 60_000;
+
+function pause(signal: AbortSignal, delay: number) {
+  signal.throwIfAborted();
   return new Promise<void>((resolve, reject) => {
-    const onAbort = () => {
+    const timer = setTimeout(done, delay);
+    function done() {
+      signal.removeEventListener('abort', done);
       clearTimeout(timer);
-      reject(signal.reason);
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
+      if (signal.aborted) reject(signal.reason);
+      else resolve();
+    }
+    signal.addEventListener('abort', done, { once: true });
   });
 }
 
@@ -91,57 +92,87 @@ export async function pollCloudStitch(
     signal,
     reportJob,
     intervalMs = 1200,
-    timeoutMs = 10 * 60_000,
-    maxTransientFailures = 3,
+    timeoutMs = DEFAULT_CLOUD_STITCH_TIMEOUT_MS,
+    maxTransientFailures = 5,
   } = opts;
-  const deadline = Date.now() + timeoutMs;
   const fallback = { startedAt: initialJob.startedAt, nodeId: initialJob.nodeId };
+  const deadline = new AbortController();
+  const timeoutError = new ApiError('Cloud stitch timed out', 504);
+  const timer = timeoutMs > 0
+    ? setTimeout(() => deadline.abort(timeoutError), timeoutMs)
+    : (deadline.abort(timeoutError), undefined);
+  const pollSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
   let lastJob = initialJob;
   let consecutiveFailures = 0;
 
-  while (Date.now() < deadline) {
-    signal?.throwIfAborted();
-    await sleepAbortable(intervalMs * (1 + consecutiveFailures), signal);
-    signal?.throwIfAborted();
+  try {
+    for (;;) {
+      if (signal?.aborted) throw signal.reason;
+      if (deadline.signal.aborted) {
+        reportJob?.(lastJob, true);
+        throw timeoutError;
+      }
+      try {
+        await pause(pollSignal, Math.min(intervalMs * (1 + consecutiveFailures), 10_000));
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        if (deadline.signal.aborted) {
+          reportJob?.(lastJob, true);
+          throw timeoutError;
+        }
+        throw error;
+      }
+      if (signal?.aborted) throw signal.reason;
+      if (deadline.signal.aborted) {
+        reportJob?.(lastJob, true);
+        throw timeoutError;
+      }
 
-    let snap: { job: WorkflowJob; asset?: AssetItem };
-    try {
-      snap = await read<{ job: WorkflowJob; asset?: AssetItem }>(statusPath, { cache: 'no-store', signal });
-      signal?.throwIfAborted();
-      consecutiveFailures = 0;
-    } catch (error) {
-      if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) throw error;
-      if (error instanceof ApiError && error.status === 404) {
+      let snap: { job: WorkflowJob; asset?: AssetItem };
+      try {
+        snap = await read<{ job: WorkflowJob; asset?: AssetItem }>(statusPath, {
+          cache: 'no-store',
+          signal: pollSignal,
+        });
+        if (signal?.aborted) throw signal.reason;
+        consecutiveFailures = 0;
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        if (deadline.signal.aborted) {
+          reportJob?.(lastJob, true);
+          throw timeoutError;
+        }
+        if (error instanceof Error && error.name === 'AbortError') throw error;
+        if (error instanceof ApiError && error.status === 404) {
+          reportJob?.(lastJob, true);
+          throw error;
+        }
+        if (isRetryablePollError(error) && ++consecutiveFailures <= maxTransientFailures) {
+          continue;
+        }
+        // Evict the unconfirmed local entry instead of synthesizing a sticky terminal error
+        // with finishedAt, so a still-running server stitch is not permanently masked by
+        // updateJob's previous.finishedAt guard when later SSE/listJobs snapshots arrive.
         reportJob?.(lastJob, true);
         throw error;
       }
-      if (isRetryablePollError(error) && ++consecutiveFailures <= maxTransientFailures) {
-        continue;
+
+      const normalizedJob = normalizeCloudStitchJob(snap.job, fallback);
+      lastJob = normalizedJob;
+      reportJob?.(normalizedJob);
+      if (normalizedJob.status === 'completed') {
+        return { job: normalizedJob, asset: snap.asset };
       }
-      const message = error instanceof Error ? error.message : 'Cloud stitch status check failed';
-      reportJob?.(normalizeCloudStitchJob({ ...lastJob, status: 'error', error: message }, fallback));
-      throw error;
+      if (normalizedJob.status === 'error') {
+        throw new ApiError(normalizedJob.error || 'Cloud stitch job failed', 500, snap);
+      }
+      if (normalizedJob.status === 'cancelled') {
+        throw new JobCancelledError(normalizedJob.error || 'Export cancelled');
+      }
     }
-
-    const normalizedJob = normalizeCloudStitchJob(snap.job, fallback);
-    lastJob = normalizedJob;
-    reportJob?.(normalizedJob);
-    if (normalizedJob.status === 'completed') {
-      return { job: normalizedJob, asset: snap.asset };
-    }
-    if (normalizedJob.status === 'error') {
-      throw new ApiError(normalizedJob.error || 'Cloud stitch job failed', 500, snap);
-    }
-    if (normalizedJob.status === 'cancelled') {
-      throw new JobCancelledError(normalizedJob.error || 'Export cancelled');
-    }
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
   }
-
-  const timeoutError = new ApiError('Cloud stitch timed out', 504);
-  if (!signal?.aborted) {
-    reportJob?.(normalizeCloudStitchJob({ ...lastJob, status: 'error', error: timeoutError.message }, fallback));
-  }
-  throw timeoutError;
 }
 
 export type Submission = {
@@ -194,20 +225,6 @@ async function readAdaptResult(read: CloudRequest, submission: Submission, signa
 }
 
 type Snapshot<T> = { status: JobStatus; errorCode?: string | null; errorMessage?: string | null; result?: T; result_payload?: T; job?: JobRow };
-
-function pause(signal: AbortSignal, delay: number) {
-  signal.throwIfAborted();
-  return new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(done, delay);
-    function done() {
-      signal.removeEventListener('abort', done);
-      clearTimeout(timer);
-      if (signal.aborted) reject(signal.reason);
-      else resolve();
-    }
-    signal.addEventListener('abort', done, { once: true });
-  });
-}
 
 export async function pollCloudResult<T>(
   read: CloudRequest, submission: Submission, signal: AbortSignal, interval = 1000, onTerminal?: () => void,
