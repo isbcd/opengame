@@ -546,7 +546,7 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--od-space-6)' }}>
               <RiErrorWarningLine size={12} className="otv-node-error-icon" />
-              <span className="otv-node-error-summary" data-quote-error={quoteError || rejectedInput ? true : undefined}>{displayError}</span>
+              <span className="otv-node-error-summary" data-wrap-error={quoteError || rejectedInput ? true : undefined}>{displayError}</span>
             </div>
             {!!batchWarning && <span className="otv-batch-warning">{failureGuide[locale].batch(batchWarning)}</span>}
             {rejectedInput && !hasOpenOrder && (

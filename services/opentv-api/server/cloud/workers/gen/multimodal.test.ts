@@ -1209,8 +1209,10 @@ describe('OPEND-8361 generation recovery', () => {
       'image_url not supported', 'Reference media', ''],
     ['video', {}, 'supported durations: 5, 10, 0, 70, secret', 'Duration', '5s, 10s'],
     ['video', {}, '支持的时长：5 秒、10秒、15', 'Duration', '5s, 10s, 15s'],
-    ['video', {}, '支持的声音设置：开、关、未知', 'Audio', 'On, Off'],
-    ['video', {}, 'supported generate_audio: on, off, true, false', 'Audio', 'On, Off'],
+    ['video', {}, '支持的声音设置：开、关、未知', 'Audio', 'On / Off'],
+    ['video', {}, 'supported generate_audio: on, off, true, false', 'Audio', 'On / Off'],
+    ['video', {}, 'supported audio values: on/off', 'Audio', 'On / Off'],
+    ['video', {}, '不支持的分辨率：480p', 'Resolution', ''],
     ['video', {}, '支持的比例：1:1、16:9', 'Aspect ratio', '1:1, 16:9'],
   ] as const) {
     it(`stops a confirmed ${modality} order after 400 for ${setting}: ${rejection.slice(0, 16)}`, async () => {
@@ -1243,6 +1245,8 @@ describe('OPEND-8361 generation recovery', () => {
     ['voice_not_found', 'Audio voice not found'],
     ['model_disabled', 'Audio model disabled'],
     ['insufficient_balance', 'Insufficient balance'],
+    ['invalid_request', 'Audio service timed out'],
+    ['invalid_request', 'Audio voice ID is not available'],
     ['invalid_request', 'Word count exceeds the maximum prompt length'],
   ] as const) {
     it(`preserves non-spec failures without retrying: ${message}`, async () => {

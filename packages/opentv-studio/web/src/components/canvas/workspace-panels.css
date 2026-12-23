@@ -995,7 +995,7 @@
   white-space: nowrap;
 }
 
-.otv-node-error-summary[data-quote-error] {
+.otv-node-error-summary[data-wrap-error] {
   white-space: normal;
   overflow-wrap: anywhere;
 }

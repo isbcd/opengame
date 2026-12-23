@@ -7,7 +7,7 @@ function translate([on, off, seconds]: [string, string, string], labels: Record<
   return message => {
     const { field, options } = readQuoteSpec(message);
     const choices = options.map(value => {
-      if (field === 'audio') return value === 'true' || value === 'On' ? on : off;
+      if (field === 'audio') return value === 'On' ? on : off;
       if (field === 'duration') return value.slice(0, -1) + seconds;
       return value;
     });
@@ -18,10 +18,6 @@ function translate([on, off, seconds]: [string, string, string], labels: Record<
 export const quoteSpec: Record<Locale, Formatter> = {
   'en-US': message => {
     const { field, options } = readQuoteSpec(message);
-    if (field === 'audio') {
-      const choices = options.map(value => value === 'true' || value === 'On' ? 'On' : 'Off');
-      return quoteSpecMessage(field, choices.length ? [choices.join(' / ')] : []);
-    }
     return quoteSpecMessage(field, options);
   },
   'zh-CN': translate(['开', '关', ' 秒'], {

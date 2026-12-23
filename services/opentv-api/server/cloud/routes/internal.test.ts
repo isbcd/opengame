@@ -2697,3 +2697,29 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(preserved[0].data.activeTakeIndex, 0);
   });
 });
+
+it('returns the same safe rejected settings from chat job status and list', async () => {
+  const token = 'test-internal-service-token-1234567890';
+  const message = 'Audio unavailable. Available options include On / Off. Adjust the settings and request a new quote.';
+  const row = { job_id: 'job', run_id: 'run', node_id: 'shot-1', project_id: 'p', canvas_id: 'c',
+    status: 'failed', error_code: 'QUOTE_SPEC_UNAVAILABLE', error_message: message };
+  const app = internalSuperAgentRoutes({ query: async (sql: string) => {
+    assert.match(sql, /j\.error_code, j\.error_message/);
+    return { rows: [row] };
+  } } as unknown as Pool, token);
+  const read = async (url: string) => {
+    const response = await app.request(url, { headers: {
+      [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'x-od-workspace-id': 'workspace', 'x-od-member-id': 'member',
+    } });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const detail = await read('/jobs/job');
+  assert.deepEqual((await read('/jobs')).jobs, [detail]);
+  assert.equal(detail.errorCode, row.error_code);
+  assert.equal(detail.errorMessage, message);
+  row.error_message = 'private provider diagnostic';
+  assert.doesNotMatch((await read('/jobs/job')).errorMessage, /private/);
+  row.error_code = 'unrelated';
+  assert.equal((await read('/jobs/job')).errorMessage, undefined);
+});

@@ -35,6 +35,9 @@ test('audio choices and durations use human-readable units, including older save
   for (const locale of locales) {
     const render = getTranslations(locale).quoteSpec;
     const switches = render(quoteSpecMessage('audio', ['true', 'false']));
+    const audio = quoteSpecMessage('audio', ['On', 'Off']);
+    assert.equal(formatUserError(audio, locale), switches);
+    assert.equal(formatUserError(audio, locale, { errorCode: quoteSpecCode }), switches);
     assert.doesNotMatch(switches, /true|false/);
     assert.notEqual(switches, render(quoteSpecMessage('audio', [])));
     if (locale === 'zh-CN') {

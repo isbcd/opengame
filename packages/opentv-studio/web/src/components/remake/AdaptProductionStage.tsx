@@ -31,8 +31,7 @@ import { ElapsedTime, sourceClock } from './ElapsedTime';
 import { currentObservation, directVideoNotice, reviewNotice, revisionFromIssue, seekFilm, supportsRevision } from './film-review';
 import { useI18n } from '../../store/useI18n';
 import { useAppStore } from '../../store/useAppStore';
-import { quoteSpecCode } from '@shared/quote-spec';
-import { formatUserError, isContentSafetyError } from '../../utils/errorDisplay';
+import { formatQuoteError, isContentSafetyError } from '../../utils/errorDisplay';
 import { videoOrders } from '../../i18n/video-orders';
 import { ProductionSettings, useProductionModels } from './ProductionSettings';
 import { isNodeDone, nodePrimaryAssetUrl, ShotOrderChoice, shotRecoveries, switchedOrderError, switchedShotOrder, type ShotRecovery } from './ShotOrderChoice';
@@ -60,9 +59,8 @@ function needsRevision(node?: CanvasNode) {
 }
 
 function humanizeNodeError(raw?: string, errorCode?: string): string {
-  if (errorCode === quoteSpecCode || raw?.startsWith(quoteSpecCode + ': ')) {
-    return formatUserError(raw, useAppStore.getState().locale, { errorCode });
-  }
+  const quote = formatQuoteError(raw ?? '', useAppStore.getState().locale, errorCode);
+  if (quote) return quote;
   if (!raw) return '这一镜生成未成功，可直接点下方按钮重试。';
   const sanitized = sanitizeUserErrorMessage(raw, true);
   if (sanitized && sanitized !== raw) return sanitized;

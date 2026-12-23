@@ -110,7 +110,7 @@ it('binds the price to the reviewed take, submits once and changes films only af
   assert.equal((await read()).film.asset, film);
   rows[0].status = 'failed';
   assert.equal((await quote(card, 409)).error, 'ALREADY_CONFIRMED');
-  const errorMessage = 'Audio unavailable. Available options include On, Off. Adjust the settings and request a new quote.';
+  const errorMessage = 'Audio unavailable. Available options include On / Off. Adjust the settings and request a new quote.';
   Object.assign(rows[0], { error_code: 'QUOTE_SPEC_UNAVAILABLE', error_message: errorMessage });
   Object.assign(nodes[1].data, { status: 'error', lastJobId: rows[0].job_id, activeTakeIndex: 0,
     takeHistory: [{ id: retake.asset, outputAssets: nodes[1].data.outputAssets }] });

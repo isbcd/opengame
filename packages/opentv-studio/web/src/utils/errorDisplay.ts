@@ -1,4 +1,4 @@
-import { quoteSpecCode } from '../../../../../packages/opentv-shared/quote-spec.ts';
+import { quoteSpecCode, readQuoteSpec } from '../../../../../packages/opentv-shared/quote-spec.ts';
 import { quoteSpec } from '../i18n/quote-spec.ts';
 import { DISPLAY_NAMES } from '../../../../../packages/opentv-shared/brand.ts';
 import { contentPolicyCategory } from '../../../../../packages/opentv-shared/content-policy.ts';
@@ -171,6 +171,13 @@ export function isContentSafetyError(raw: string): boolean {
   return displayPolicy(raw) !== undefined;
 }
 
+export function formatQuoteError(raw: string, locale: Locale, code?: string) {
+  if (raw.startsWith(quoteSpecCode + ': ')) return quoteSpec[locale](raw.slice(quoteSpecCode.length + 2));
+  if (code === quoteSpecCode || (raw.endsWith('request a new quote.') && readQuoteSpec(raw).field !== 'settings')) {
+    return quoteSpec[locale](raw);
+  }
+}
+
 export function formatUserError(
   input: unknown,
   locale: UserErrorLocale = 'zh-CN',
@@ -180,8 +187,8 @@ export function formatUserError(
   const raw = extractRawMessage(input);
   const context = opts?.context ?? 'general';
 
-  if (opts?.errorCode === quoteSpecCode) return quoteSpec[locale](raw);
-  if (raw.startsWith(quoteSpecCode + ': ')) return quoteSpec[locale](raw.slice(quoteSpecCode.length + 2));
+  const quote = formatQuoteError(raw, locale, opts?.errorCode);
+  if (quote) return quote;
   const policy = displayPolicy(raw) ?? (opts?.errorCode === 'CONTENT_POLICY_VIOLATION' ? 'content_policy' : undefined);
   if (policy === 'output_policy_rejected') return outputPolicyNotice[locale];
   if (policy) {

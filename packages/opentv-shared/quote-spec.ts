@@ -27,7 +27,8 @@ export function validQuoteOption(field: QuoteField, value: string): boolean {
 }
 
 export function quoteSpecMessage(field: QuoteField, options: string[]) {
-  const choices = options.length ? ' Available options include ' + options.join(', ') + '.' : '';
+  const separator = field === 'audio' && options.every(v => v === 'On' || v === 'Off') ? ' / ' : ', ';
+  const choices = options.length ? ' Available options include ' + options.join(separator) + '.' : '';
   return quoteFields[field] + ' unavailable.' + choices + ' Adjust the settings and request a new quote.';
 }
 
@@ -36,8 +37,11 @@ export function quoteSpecMessage(field: QuoteField, options: string[]) {
 export function readQuoteSpec(message: string): { field: QuoteField; options: string[] } {
   const field = (Object.keys(quoteFields) as QuoteField[]).find(key => message.startsWith(quoteFields[key] + ' unavailable.'));
   if (field) {
-    const options = / Available options include (.+)\. Adjust the settings/.exec(message)?.[1].split(', ') ?? [];
+    const list = / Available options include (.+)\. Adjust the settings/.exec(message)?.[1];
+    const options = list?.split(field === 'audio' ? /, | \/ / : ', ') ?? [];
     if (options.length <= 6 && options.every(value => validQuoteOption(field, value)) && quoteSpecMessage(field, options) === message) {
+      // Older jobs stored boolean tokens. Convert them only after validating the saved message.
+      if (field === 'audio') return { field, options: options.map(value => value === 'true' || value === 'On' ? 'On' : 'Off') };
       return { field, options };
     }
   }
