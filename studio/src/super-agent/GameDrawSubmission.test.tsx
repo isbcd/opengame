@@ -2,16 +2,22 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { bindChatAccount } from '../motion/chatOwner';
+import { clearPrivateSwrCache, setPrivateSwrIdentity } from '../motion/swrCache';
 import { I18nProvider } from '../i18n/I18n';
 import { chatHydration, hydrationCases } from '../motion/chatHydrationTestHarness';
 import { getRemixState, resetGameSkinsForTest } from '../motion/game/gameSkins';
 import { remixTemplateFor } from '../motion/game/gameSkinTemplates';
-import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { GameHeroPicker } from './GameHeroPicker';
 import { GameThemeAiPicker } from './GameThemeAiPicker';
 
 const gate = vi.hoisted(() => vi.fn());
-vi.mock('./GameRemixGate', () => ({ remixDrawGate: gate }));
+vi.mock('./GameRemixGate', () => ({
+  remixDrawGate: gate,
+  RemixGateCard: ({ onResume, cardId }: { onResume: () => void; cardId: string }) =>
+    <button data-testid={cardId.includes('hero') ? 'remix-hero-resume' : 'remix-theme-resume'} onClick={onResume}>Resume</button>,
+}));
 vi.mock('../motion/game/gameTracking', () => ({ reportGameRemixClick: vi.fn(), reportGameRemixResult: vi.fn() }));
 vi.mock('../motion/game/themeDrawing', async original => ({
   ...await original<typeof import('../motion/game/themeDrawing')>(), composeThemeThumb: async () => undefined,
@@ -71,7 +77,7 @@ for (const kind of ['hero', 'theme']) {
     await vi.waitFor(() => expect(page.read).toHaveBeenCalledOnce());
     await act(async () => hold.resolve());
     await page.finish();
-    await act(async () => {});
+
     const visible = test.change === 'same';
     expect(accepted).toHaveBeenCalledTimes(page.rejected ? 0 : 1);
     expect(read).toHaveBeenCalledTimes(visible ? 1 : 0);
@@ -82,6 +88,100 @@ for (const kind of ['hero', 'theme']) {
       expect(element('prompt')!.value).not.toBe('');
       expect(element('failed')?.textContent).toContain(test.change === 'user' ? 'Second' : 'Your workspace changed');
     } else expect(element('failed')).toBeNull();
+  });
+  it.each(['user', 'workspace', 'logout'])(kind + ' ignores an accepted result after leaving and returning via %s', async via => {
+    const original = { userId: 'first', workspaceId: 'shared' };
+    setPrivateSwrIdentity(original);
+    bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as never);
+    const hold = Promise.withResolvers<Response>();
+    const post = vi.fn(() => hold.promise);
+    vi.stubGlobal('fetch', post);
+    try {
+      await start();
+      expect(post).toHaveBeenCalledOnce();
+      await act(async () => {
+        if (via === 'logout') clearPrivateSwrCache();
+        else setPrivateSwrIdentity(via === 'workspace' ? { ...original, workspaceId: 'next' } : { ...original, userId: 'second' });
+        setPrivateSwrIdentity(original);
+        hold.resolve(success());
+      });
+      expect(change).not.toHaveBeenCalled();
+      expect(element('failed')).toBeNull();
+      expect(element('generate')?.disabled).toBe(false);
+      expect(post).toHaveBeenCalledOnce();
+    } finally {
+      bindChatAccount(null);
+      act(() => { setPrivateSwrIdentity(null); });
+    }
+  });
+
+  it.each(['retry_save', 'read'])(kind + ' pins %s recovery through a server-side account conflict', async action => {
+    bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as never);
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const op = url.endsWith('/file') ? 'read' : JSON.parse(String(init.body)).arguments.action;
+      requests.push(op + '/' + new Headers(init.headers).get('x-studio-draft-user-id'));
+      if (op === 'generate') return action === 'read' ? success() : Response.json({ job: { id: 'job', state: 'failed', savePending: true } });
+      if (requests.length === 2 && action === 'read') return new Response(null, { status: 503 });
+      return Response.json({ code: 'DRAFT_OWNER_MISMATCH', current: { label: 'Second', user: 'second', workspace: 'shared' } }, { status: 409 });
+    });
+    try {
+      await start();
+      await click('generate');
+      expect(element('failed')?.textContent).toContain('Second');
+      await click('generate');
+      expect(requests).toEqual(['generate/first', ...Array(action === 'read' ? 3 : 2).fill(action + '/first')]);
+      expect(change).not.toHaveBeenCalled();
+    } finally { bindChatAccount(null); }
+  });
+  it(kind + ' preserves the first confirmation while the model gate is pending', async () => {
+    chatHydration({ change: 'same', stage: 'summary' });
+    const hold = Promise.withResolvers<void>();
+    gate.mockImplementationOnce(async () => { await hold.promise; return { model: { id: 'image', provider: 'account' } }; });
+    const post = vi.fn(success);
+    const summary = vi.fn(() => Response.json({ authenticated: true, user: { id: 'first' }, activeWorkspace: { id: 'shared' } }));
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.includes('/account/summary')) return summary();
+      if (url.endsWith('/file')) return new Response('image');
+      return post();
+    });
+    await start();
+    await vi.waitFor(() => expect(summary).toHaveBeenCalledOnce());
+    await act(async () => {
+      setPrivateSwrIdentity({ userId: 'first', workspaceId: 'shared' });
+      hold.resolve();
+    });
+    expect(post).toHaveBeenCalledOnce();
+    expect(change).toHaveBeenCalledOnce();
+  });
+  it(kind + ' binds a guest to the first sign-in and never adopts a later user during automatic resume', async () => {
+    bindChatAccount(null);
+    setCloudAuthHint('guest');
+    gate.mockResolvedValueOnce({ gate: 'sign_in' });
+    const owners: (string | null)[] = [];
+    vi.stubGlobal('fetch', async (_url: string, init: RequestInit) => {
+      owners.push(new Headers(init.headers).get('x-studio-draft-user-id'));
+      return Response.json({ code: 'DRAFT_OWNER_MISMATCH', current: { label: 'Second', user: 'second', workspace: 'shared' } }, { status: 409 });
+    });
+    try {
+      await start();
+      expect(owners).toEqual([]);
+      act(() => {
+        setPrivateSwrIdentity({ userId: 'first', workspaceId: 'shared' });
+        bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as never);
+        setCloudAuthHint('authenticated');
+        bindChatAccount({ state: 'signed-in', userId: 'second', activeWorkspace: { id: 'shared' } } as never);
+      });
+      await click('resume');
+      expect(owners).toEqual(['first']);
+      expect(element('failed')?.textContent).toContain('Second');
+      await click('generate');
+      expect(owners).toEqual(['first', 'second']);
+    } finally {
+      bindChatAccount(null);
+      setCloudAuthHint(null);
+      act(() => { setPrivateSwrIdentity(null); });
+    }
   });
   it(kind + ' keeps input and makes no request if the account cannot be confirmed', async () => {
     chatHydration({ change: 'same', stage: 'summary' });

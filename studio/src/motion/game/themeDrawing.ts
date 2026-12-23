@@ -148,7 +148,11 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
   const running: Record<string, string> = { ...(options.running ?? {}) };
   // Whatever a failed request leaves behind (a produced picture, an unsaved one, a job still running) is kept,
   // so the next attempt recovers it instead of paying for another drawing.
+  let blocked: unknown;
   const keep = (asset: string, error: unknown) => {
+    const refusal = error as { status?: number; code?: string; current?: unknown };
+    if (error instanceof AcceptedChatOutsideScope) blocked = error;
+    else if (submissionConflict(refusal?.status ?? 0, refusal)) blocked ??= error;
     if (!(error instanceof HeroDrawError)) return;
     if (error.saved) saved[asset] = error.saved;
     if (error.unsavedJobId) unsaved[asset] = error.unsavedJobId;
@@ -156,14 +160,13 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
   };
   const { signal, submission, current } = options;
   const drawingOptions = { signal, submission, current };
-  let blocked: unknown;
   const missing = parts.filter(part => !assets[part.asset]);
   const ordered = [...missing.filter(part => part.role === 'scene'), ...missing.filter(part => part.role !== 'scene')];
   const drawing = new Set<string>();
   const report = () => options.onProgress?.({ done: parts.length - parts.filter(part => !assets[part.asset]).length, total: parts.length, drawing: [...drawing] });
   const withReference = takesReference(model);
   const drawOne = async (part: ThemeAiPart) => {
-    if (current && !current()) throw new AcceptedChatOutsideScope();
+    if (!submission?.initial && current && !current()) throw new AcceptedChatOutsideScope();
     drawing.add(part.asset);
     report();
     const parameters = drawingParameters(model, { transparent: isCutOut(part), ratio: ratioFor(part) });
@@ -182,9 +185,6 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
       delete unsaved[part.asset];
       delete running[part.asset];
     } catch (error) {
-      const refusal = error as { status?: number; code?: string; current?: unknown };
-      if (error instanceof AcceptedChatOutsideScope) throw (blocked = error);
-      if (submissionConflict(refusal?.status ?? 0, refusal)) blocked ??= error;
       const recovering = Boolean(unsaved[part.asset] || running[part.asset]);
       // The service says the earlier job ended cancelled. Its worker may still be finishing a picture (and then mark
       // it unsaved), so the job is forgotten only once it has stayed unchanged for a while; then the next retry draws
@@ -223,7 +223,8 @@ export async function drawTheme(model: HeroDrawModel, parts: ThemeAiPart[], desc
     if (first) await drawOne(first);
     const results = await Promise.allSettled(ordered.map(drawOne));
     const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected');
-    if (blocked || failed) throw blocked ?? failed?.reason;
+    if (blocked) throw blocked;
+    if (failed) throw failed.reason;
   } catch (error) {
     throw new ThemeDrawError(error, { ...assets }, reference, { ...saved }, { ...unsaved }, { ...running });
   }

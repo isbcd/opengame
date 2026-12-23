@@ -18,8 +18,10 @@ export function useDrawingSubmission(gameId: string, reset: () => void) {
   }), []);
   return useCallback((prompt: string, resume: boolean) => {
     if (resume) return last.current;
-    const submission = capture(JSON.stringify([gameId, prompt]));
+    const leave = getPrivateAccountLeaveEpoch();
+    const submission = capture(JSON.stringify([gameId, prompt, leave]));
     const { current } = captureChatResponseScope(submission);
-    return last.current = { submission, current, leave: getPrivateAccountLeaveEpoch() };
+    last.current = { submission, current, leave };
+    return last.current;
   }, [capture, gameId]);
 }

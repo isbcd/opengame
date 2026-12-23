@@ -176,7 +176,8 @@ export function GameHeroPicker({ gameId, template, selection, onChange, game, on
       setJustDrawn(true);
       reportGameRemixResult('hero_ai_generate', game, result.durationMs, 'success', result.model);
     } catch (error) {
-      if (stale() || error instanceof AcceptedChatOutsideScope) return;
+      if (stale()) return;
+      if (error instanceof AcceptedChatOutsideScope) { recovery.current = null; return; }
       if (current() && error instanceof HeroDrawError && (error.saved || error.unsavedJobId || error.runningJobId)) {
         recovery.current = { prompt: sentence, error };
       }

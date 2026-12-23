@@ -81,3 +81,12 @@ it('binds generation, polling, saving and file reads to the original drawing', a
   for (const [, owner] of vi.mocked(assetRequest).mock.calls) expect(owner).toBe(submission);
   for (const [, init] of fetch.mock.calls) expect(new Headers(init?.headers).get('x-studio-draft-user-id')).toBe('alice');
 }, 10000);
+
+it('refreshes only the read-only model setup when first confirmation invalidates the catalog', async () => {
+  const { loadGateway } = await import('../gatewayClient');
+  const { heroDrawSetup } = await import('./heroDrawing');
+  vi.mocked(loadGateway).mockRejectedValueOnce(new DOMException('Account confirmed', 'AbortError'))
+    .mockResolvedValueOnce({ status: { providers: [], routes: {} }, models: [] } as never);
+  await expect(heroDrawSetup()).resolves.toMatchObject({ model: undefined });
+  expect(loadGateway).toHaveBeenCalledTimes(2);
+});

@@ -105,14 +105,13 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     if (partialRef.current?.prompt !== sentence) partialRef.current = null;
     const draw = begin(sentence, resume || Boolean(partialRef.current));
     if (!draw) return;
-    const { submission, current } = draw;
+    const { submission, current: isCurrent } = draw;
     setGate(null);
     setFailure(null);
     setJustDrawn(null);
     setDrawing('checking');
     const askedFor = gameId;
     const run = ++runRef.current;
-    const scope = captureStorageScope();
     const stale = () => runRef.current !== run;
     let setup: Awaited<ReturnType<typeof remixDrawGate>>;
     try { setup = await remixDrawGate(); } catch { if (!stale()) { setDrawing('idle'); setFailure('failed'); } return; }
@@ -136,28 +135,29 @@ export function GameThemeAiPicker({ gameId, template, selection, onChange, game,
     setDrawing('busy');
     try {
       const result = await drawTheme(model, parts, sentence, {
-        submission, current,
+        submission, current: isCurrent,
         signal: controller.signal, have: partial.assets, reference: partial.reference, saved: partial.saved, unsaved: partial.unsaved, running: partial.running,
-        onProgress: next => { if (!stale() && current()) setProgress(next); },
+        onProgress: next => { if (!stale() && isCurrent()) setProgress(next); },
       });
-      if (controller.signal.aborted || stale() || !current()) return;
+      if (controller.signal.aborted || stale() || !isCurrent()) return;
       partialRef.current = null;
       const id = `${AI_THEME_PREFIX}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
       const thumb = await composeThemeThumb(parts, result.assets);
-      if (controller.signal.aborted || stale() || !current() || (scope && !scope.current())) return;
+      const scope = captureStorageScope();
+      if (controller.signal.aborted || stale() || !isCurrent()) return;
       const save = () => saveAiTheme({ id, templateId: template.id, name: themeName(sentence), prompt: sentence, assets: result.assets, ...(thumb ? { thumb, thumbFrom: 'pictures' as const } : {}), createdAt: Date.now() });
       const stored = scope ? await scope.commit(save) : save();
-      if (controller.signal.aborted || stale() || !current() || (scope && !scope.current())) return;
+      if (controller.signal.aborted || stale() || !isCurrent() || (scope && !scope.current())) return;
       setNotStored(!stored);
-      const { selection: selected, onChange: change, gameId: shown } = latest.current;
-      if (shown === askedFor) change({ ...selected, skinId: id });
+      const { selection: current, onChange: change, gameId: shown } = latest.current;
+      if (shown === askedFor) change({ ...current, skinId: id });
       setJustDrawn(themeName(sentence));
       reportGameRemixResult('theme_ai_generate', game, Date.now() - startedAtRef.current, 'success', model.id);
     } catch (error) {
       const cause = error instanceof ThemeDrawError ? error.cause : error;
       if (stale()) return;
       const conflict = chatConflict(cause, t, submission);
-      if (cause instanceof AcceptedChatOutsideScope || !current()) {
+      if (cause instanceof AcceptedChatOutsideScope || !isCurrent()) {
         partialRef.current = null;
         setProgress(null);
         if (conflict) setFailure({ message: conflict });

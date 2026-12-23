@@ -252,3 +252,14 @@ it('never turns a failed retry_save into a new generation', async () => {
   })).rejects.toMatchObject({ unsaved: { sky: 'job-sky' } });
   expect(hero.drawPicture).not.toHaveBeenCalled();
 });
+
+it('prioritizes an accepted stale redraw over a concurrent provider failure', async () => {
+  const hero = await import('./heroDrawing');
+  const { AcceptedChatOutsideScope } = await import('../../utils/chatResponseScope');
+  const stale = new AcceptedChatOutsideScope();
+  vi.mocked(hero.drawPicture).mockRejectedValueOnce(new Error('busy'))
+    .mockRejectedValueOnce(new hero.HeroDrawError('failed', undefined, true))
+    .mockRejectedValueOnce(stale);
+  await expect(drawTheme(model as never, parts, 'Night market', { finish, have: { bg: 'done' } }))
+    .rejects.toMatchObject({ cause: stale });
+});

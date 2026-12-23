@@ -45,7 +45,11 @@ const providerReady = (providers: ProviderState[], id: string) => providers.some
 
 /** What stands between the player and a drawing, and the image model to use when nothing does. */
 export async function heroDrawSetup(): Promise<{ account: HeroDrawAccount; model?: HeroDrawModel }> {
-  const gateway = await loadGateway();
+  // Initial account confirmation can retire the catalog mid-read. Only repeat this read, never the drawing.
+  const gateway = await loadGateway().catch(error => {
+    if (error?.name !== 'AbortError') throw error;
+    return loadGateway();
+  });
   const providers = gateway.status.providers;
   const account = generationAccountPrompt(providers);
   const images = gateway.models.filter(model => model.modality === 'image' && model.mode === 'text-to-image' && providerReady(providers, model.provider));
@@ -219,7 +223,10 @@ async function finishJob(first: GenerationJob, startedAt: number, options: Drawi
       // The job was accepted and may still finish and be charged: keep it, so a retry waits on it instead of
       // submitting another one.
       if (error instanceof AcceptedChatOutsideScope) throw error;
-      throw Object.assign(new HeroDrawError('failed', error instanceof Error ? error.message : undefined, false, undefined, undefined, job.id), error);
+      const failure = new HeroDrawError('failed', error instanceof Error ? error.message : undefined, false, undefined, undefined, job.id);
+      const conflict = error as { status?: number; code?: string; current?: unknown };
+      if (submissionConflict(conflict?.status ?? 0, conflict)) Object.assign(failure, { status: 409, code: conflict.code, current: conflict.current });
+      throw failure;
     }
   }
   // A job cancelled after its picture was made but before it was saved still holds the picture: save it, do not redraw.
@@ -229,7 +236,7 @@ async function finishJob(first: GenerationJob, startedAt: number, options: Drawi
     throw new HeroDrawError('failed', job.error, Boolean(job.remoteTerminal && job.retryable !== false && !job.savePending), undefined, job.savePending ? job.id : undefined, undefined, job.errorCode);
   }
   const saved = job.libraryAssets?.[0];
-  if (!saved) throw new HeroDrawError('unreadable');
+  if (!saved) throw new HeroDrawError('unreadable', undefined, false, undefined, undefined, job.id);
   const ref = { assetId: saved.assetId, versionId: saved.versionId };
   return readPicture(ref, options, job.id, startedAt);
 }
@@ -243,15 +250,15 @@ export async function readPicture(ref: AssetReference, { submission, current }: 
     if (!response.ok) {
       const data = response.status === 409 ? await response.json() : {};
       const owner = submissionConflict(response.status, data ?? {});
-      if (owner) throw Object.assign(new Error(data.error), { status: 409, code: data.code, current: owner });
+      if (owner) throw Object.assign(new HeroDrawError('unreadable', data.error, false, ref), { status: 409, code: data.code, current: owner });
       throw new Error(String(response.status));
     }
     const blob = await response.blob();
     if (current && !current()) throw new AcceptedChatOutsideScope();
     return { blob, saved: ref, jobId, durationMs: Date.now() - startedAt };
   } catch (error) {
-    if (error instanceof AcceptedChatOutsideScope) throw error;
-    throw Object.assign(new HeroDrawError('unreadable', error instanceof Error ? error.message : undefined, false, ref), error);
+    if (error instanceof AcceptedChatOutsideScope || error instanceof HeroDrawError) throw error;
+    throw new HeroDrawError('unreadable', error instanceof Error ? error.message : undefined, false, ref);
   }
 }
 
