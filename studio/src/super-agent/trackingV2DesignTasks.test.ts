@@ -76,11 +76,11 @@ describe('OpenDesign Tracking v2 — Granular Design Studio scenes and composer 
         baseCtx,
       );
       expect(arrival).toMatchObject({
-        page: 'home',
+        page: 'studio',
         scene: expectedScene,
-        studio: 'super_agent',
+        studio: 'design',
         workType: expectedWorkType,
-        arrivalKey: `home:agent:design:${designModule}`,
+        arrivalKey: `studio:agent:design:${designModule}`,
       });
     }
   });
@@ -115,7 +115,7 @@ describe('OpenDesign Tracking v2 — Granular Design Studio scenes and composer 
     );
 
     const designCtx: V2RouteContextValue = {
-      arrival: { arrivalKey: 'home:agent:design:prototype', page: 'home', scene: 'prototype', studio: 'super_agent', workType: 'prototype' },
+      arrival: { arrivalKey: 'studio:agent:design:prototype', page: 'studio', scene: 'prototype', studio: 'design', workType: 'prototype' },
       suppressed: false,
     };
 
@@ -150,9 +150,9 @@ describe('OpenDesign Tracking v2 — Granular Design Studio scenes and composer 
     const deckClicks = events.filter(e => e.event_name === 'element_clicked');
     expect(deckClicks.map(e => e.properties.option_value)).toEqual(['mobile_app', 'image', 'poster']);
     expect(deckClicks[0]).toMatchObject({
-      studio: 'super_agent',
+      studio: 'design',
       work_type: 'prototype',
-      properties: { page: 'home', area: 'design_studio', element: 'design_module_select', option_value: 'mobile_app', position: 3 },
+      properties: { page: 'studio', area: 'design_studio', element: 'design_module_select', option_value: 'mobile_app', position: 3 },
     });
     expect(deckClicks[0]!.properties).not.toHaveProperty('scene');
 
@@ -246,20 +246,20 @@ describe('OpenDesign Tracking v2 — Granular Design Studio scenes and composer 
     const allClicks = events.filter(e => e.event_name === 'element_clicked');
     expect(allClicks).toHaveLength(6);
     expect(allClicks[3]!.properties).toMatchObject({
-      page: 'home',
+      page: 'studio',
       area: 'composer',
       element: 'design_module_select',
       option_value: 'web_clone',
       position: 5,
     });
     expect(allClicks[4]!.properties).toMatchObject({
-      page: 'home',
+      page: 'studio',
       area: 'composer',
       element: 'design_format_select',
       option_value: 'html',
     });
     expect(allClicks[5]!.properties).toMatchObject({
-      page: 'home',
+      page: 'studio',
       area: 'composer',
       element: 'image_scene_select',
       option_value: 'image_edit',

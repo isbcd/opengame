@@ -1681,31 +1681,31 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
   it('resolves Super Agent 12 modes, work_detail arrivals, /explore/community, and Emerald Atelier studio scenes', () => {
     const baseCtx = { templatesPage: false, standaloneMcp: false };
 
-    const modeExpectations: ReadonlyArray<[string, string, string]> = [
-      ['game', 'game', 'game'],
-      ['design', 'design', 'design'],
-      ['motion', 'video', 'motion'],
-      ['media', 'video', 'motion'],
-      ['website', 'website', 'website'],
-      ['deck', 'deck', 'ppt'],
-      ['image', 'image', 'none'],
-      ['audio', 'audio', 'none'],
-      ['document', 'document', 'none'],
-      ['coding', 'coding', 'none'],
-      ['research', 'research', 'none'],
-      ['visualization', 'visualization', 'none'],
+    const modeExpectations: ReadonlyArray<[string, 'home' | 'studio', string, string, string]> = [
+      ['game', 'studio', 'game', 'game', 'game'],
+      ['design', 'studio', 'design', 'design', 'design'],
+      ['motion', 'studio', 'video', 'motion', 'motion'],
+      ['media', 'home', 'video', 'super_agent', 'motion'],
+      ['website', 'home', 'website', 'super_agent', 'website'],
+      ['deck', 'home', 'deck', 'super_agent', 'ppt'],
+      ['image', 'home', 'image', 'super_agent', 'none'],
+      ['audio', 'home', 'audio', 'super_agent', 'none'],
+      ['document', 'home', 'document', 'super_agent', 'none'],
+      ['coding', 'home', 'coding', 'super_agent', 'none'],
+      ['research', 'home', 'research', 'super_agent', 'none'],
+      ['visualization', 'home', 'visualization', 'super_agent', 'none'],
     ];
-    for (const [mode, expectedScene, expectedWorkType] of modeExpectations) {
+    for (const [mode, expectedPage, expectedScene, expectedStudio, expectedWorkType] of modeExpectations) {
       const arrival = resolveV2PageArrival(
         { ...readWorkspacePage('', '', '/agent'), superAgent: true, superAgentMode: mode as never },
         baseCtx,
       );
       expect(arrival).toMatchObject({
-        page: 'home',
+        page: expectedPage,
         scene: expectedScene,
-        studio: 'super_agent',
+        studio: expectedStudio,
         workType: expectedWorkType,
-        arrivalKey: `home:agent:${mode}`,
+        arrivalKey: expectedPage === 'studio' ? `studio:agent:${mode}` : `home:agent:${mode}`,
       });
     }
 
@@ -1751,26 +1751,22 @@ describe('OpenDesign Tracking v2 — Frontend SDK, Cookies, Direct Replacement &
       workId: 'game-88',
       arrivalKey: 'work_detail:game:game-88',
     });
-    expect(
-      resolveV2PageArrival(
-        { ...readWorkspacePage('', '', '/studios/game'), gameNews: true },
-        baseCtx,
-      ),
-    ).toMatchObject({
-      page: 'studio',
-      scene: 'community',
-      arrivalKey: 'studio:game:community',
-    });
-    expect(
-      resolveV2PageArrival(
-        { ...readWorkspacePage('', '', '/studios/game'), gameTemplates: true },
-        baseCtx,
-      ),
-    ).toMatchObject({
-      page: 'studio',
-      scene: 'templates',
-      arrivalKey: 'studio:game:templates',
-    });
+    for (const newsPage of [
+      { ...readWorkspacePage('', '', '/studios/game'), gameNews: true },
+      readWorkspacePage('?mode=game&view=news', '', '/agent'),
+    ]) {
+      expect(resolveV2PageArrival(newsPage, baseCtx)).toMatchObject({
+        page: 'studio', scene: 'community', studio: 'game', workType: 'game', arrivalKey: 'studio:game:community',
+      });
+    }
+    for (const templatesPage of [
+      { ...readWorkspacePage('', '', '/studios/game'), gameTemplates: true },
+      readWorkspacePage('?mode=game&view=templates', '', '/agent'),
+    ]) {
+      expect(resolveV2PageArrival(templatesPage, baseCtx)).toMatchObject({
+        page: 'studio', scene: 'templates', studio: 'game', workType: 'game', arrivalKey: 'studio:game:templates',
+      });
+    }
     expect(
       resolveV2PageArrival(
         { ...readWorkspacePage('', '', '/design'), designScene: 'prototype', designProject: 'proj-7' },

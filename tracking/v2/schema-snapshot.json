@@ -481,7 +481,8 @@
             "render_queue",
             "media_generator",
             "feedback_card",
-            "offer_card"
+            "offer_card",
+            "plugins_library"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -495,6 +496,7 @@
             "prompt",
             "gate",
             "banner",
+            "modal",
             "cta_primary",
             "cta_secondary",
             "sign_in",
@@ -646,7 +648,11 @@
             "manage_api_tokens",
             "cursor_deeplink",
             "card",
-            "open_external"
+            "open_external",
+            "install_plugin",
+            "design_module_select",
+            "design_format_select",
+            "image_scene_select"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -720,6 +726,20 @@
             "ppt",
             "prototype",
             "website",
+            "image",
+            "html",
+            "mobile_app",
+            "deck",
+            "document",
+            "poster",
+            "web_clone",
+            "live_artifact",
+            "webgl",
+            "text_to_image",
+            "image_edit",
+            "remove_background",
+            "relight",
+            "image_blend",
             "template",
             "skill",
             "community",
@@ -737,6 +757,7 @@
             "favorite_remove",
             "close_button",
             "backdrop",
+            "esc",
             "escape_key",
             "manual",
             "other",
@@ -771,7 +792,12 @@
             "explainers",
             "product_ads",
             "brand_covers",
-            "motion_techniques"
+            "motion_techniques",
+            "mcp",
+            "prev",
+            "next",
+            "preview_new_tab",
+            "use_with_agent"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -826,11 +852,18 @@
             "website",
             "deck",
             "document",
+            "prototype",
+            "mobile_app",
+            "poster",
+            "web_clone",
+            "live_artifact",
+            "webgl",
             "coding",
             "research",
             "visualization",
             "workflows",
-            "model_hub"
+            "model_hub",
+            "plugins"
           ]
         },
         "share_id": {
@@ -950,7 +983,8 @@
             "render_queue",
             "media_generator",
             "feedback_card",
-            "offer_card"
+            "offer_card",
+            "plugins_library"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -964,6 +998,7 @@
             "prompt",
             "gate",
             "banner",
+            "modal",
             "cta_primary",
             "cta_secondary",
             "sign_in",
@@ -1115,7 +1150,11 @@
             "manage_api_tokens",
             "cursor_deeplink",
             "card",
-            "open_external"
+            "open_external",
+            "install_plugin",
+            "design_module_select",
+            "design_format_select",
+            "image_scene_select"
           ],
           "maxLength": 128,
           "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$",
@@ -1200,11 +1239,18 @@
             "website",
             "deck",
             "document",
+            "prototype",
+            "mobile_app",
+            "poster",
+            "web_clone",
+            "live_artifact",
+            "webgl",
             "coding",
             "research",
             "visualization",
             "workflows",
-            "model_hub"
+            "model_hub",
+            "plugins"
           ]
         },
         "share_id": {
@@ -1558,6 +1604,20 @@
           "nullable": false,
           "min": 0
         },
+        "error_code": {
+          "type": "string",
+          "required": false,
+          "nullable": false,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$"
+        },
+        "error_reason": {
+          "type": "string",
+          "required": false,
+          "nullable": false,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$"
+        },
         "failure_category": {
           "type": "enum",
           "required": false,
@@ -1612,6 +1672,13 @@
           "nullable": false,
           "maxLength": 128,
           "pattern": "^[A-Za-z0-9._:@/-]+$"
+        },
+        "invalid_field": {
+          "type": "string",
+          "required": false,
+          "nullable": false,
+          "maxLength": 64,
+          "pattern": "^[a-z0-9]+(_[a-z0-9]+)*$"
         },
         "modality": {
           "type": "enum",
@@ -1772,11 +1839,18 @@
             "website",
             "deck",
             "document",
+            "prototype",
+            "mobile_app",
+            "poster",
+            "web_clone",
+            "live_artifact",
+            "webgl",
             "coding",
             "research",
             "visualization",
             "workflows",
-            "model_hub"
+            "model_hub",
+            "plugins"
           ]
         },
         "share_id": {
@@ -2690,6 +2764,14 @@
             "explainer",
             "ui_showcase",
             "brand_intro",
+            "prototype",
+            "mobile_app",
+            "deck",
+            "document",
+            "web_clone",
+            "live_artifact",
+            "webgl",
+            "image_design",
             "pitch_deck",
             "landing_page",
             "web_app",
