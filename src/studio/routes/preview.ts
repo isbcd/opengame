@@ -311,7 +311,7 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
       c.header('Content-Type', sceneFile ? 'text/plain; charset=utf-8' : 'text/html; charset=utf-8');
       return c.body(assetBase ? result.html.replaceAll(result.templateBase, () => assetBase) : result.html, 200);
     } catch (error) {
-      if (c.req.raw.signal.aborted) return c.body(null, 499);
+      if (c.req.raw.signal.aborted) return new Response(null, { status: 499 });
       if (error instanceof PreviewBuildBusy) {
         const retryAfterSeconds = 1;
         c.header('Cache-Control', 'no-store');
