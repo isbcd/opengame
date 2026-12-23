@@ -453,8 +453,8 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
     assert.ok(!guestHtml.includes('data-motion-lane'));
     const guestTag = guestRes.headers.get('etag');
     assert.equal(guestTag, `"sha256:${createHash('sha256').update(guestHtml).digest('hex')}"`);
-    assert.ok(guestHtml.includes('<script>window.__OM_IP_COUNTRY__="US";</script>'));
-    assert.ok(guestHtml.includes('window.__OM_SOURCE_PRODUCT__="opengame"'));
+    assert.ok(guestHtml.includes('<script type="application/json" id="__OM_IP_COUNTRY__">"US"</script>'));
+    assert.ok(guestHtml.includes('<script type="application/json" id="__OM_SOURCE_PRODUCT__">"opengame"</script>'));
     assert.ok(guestHtml.includes('<meta name="cloud-features" content="gameStudio">'));
     assert.ok(guestHtml.includes('<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query">'));
     assert.ok(guestHtml.includes('<meta name="openmotion-auth" content="guest" data-one-tap="0" data-embedded-auth="0">'));
@@ -462,11 +462,11 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
 
     const cn = await requestPage({ 'CF-IPCountry': 'XX', 'X-Vercel-IP-Country': 'cn', 'If-None-Match': guestTag });
     assert.equal(cn.status, 200);
-    assert.equal(await cn.text(), guestHtml.replace('window.__OM_IP_COUNTRY__="US"', 'window.__OM_IP_COUNTRY__="CN"'));
+    assert.equal(await cn.text(), guestHtml.replace('<script type="application/json" id="__OM_IP_COUNTRY__">"US"</script>', '<script type="application/json" id="__OM_IP_COUNTRY__">"CN"</script>'));
     assert.notEqual(cn.headers.get('etag'), guestTag);
     const missing = await requestPage({ 'If-None-Match': guestTag });
     assert.equal(missing.status, 200);
-    assert.doesNotMatch(await missing.text(), /__OM_IP_COUNTRY__/);
+    assert.doesNotMatch(await missing.text(), /id="__OM_IP_COUNTRY__"/);
     const missingTag = missing.headers.get('etag');
     assert.ok(missingTag);
     const invalid = await requestPage({ 'X-Country-Code': 'INVALID', 'If-None-Match': missingTag });
@@ -483,7 +483,7 @@ describe('Cloud guest public external playable routes, HTML auth hints, and auth
     assert.equal(sessionRes.status, 200);
     assert.notEqual(sessionRes.headers.get('etag'), guestRes.headers.get('etag'));
     const sessionHtml = await sessionRes.text();
-    assert.ok(sessionHtml.includes('<script>window.__OM_IP_COUNTRY__="US";</script>'));
+    assert.ok(sessionHtml.includes('<script type="application/json" id="__OM_IP_COUNTRY__">"US"</script>'));
     assert.ok(sessionHtml.includes('<meta name="openmotion-auth" content="session" data-one-tap="0" data-embedded-auth="0">'));
     assert.ok(sessionHtml.includes('data-editor-bootstrap'));
 

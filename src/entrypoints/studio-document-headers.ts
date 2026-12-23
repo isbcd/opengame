@@ -44,6 +44,7 @@ export function buildStudioDocumentSecurityHeaders(
     appOrigin?: string | null;
     previewOrigin?: string | null;
     storagePublicOrigin?: string | null;
+    scriptHashes?: readonly string[];
     extraFrameOrigins?: string | readonly string[] | null;
     oidcIssuer?: string | null;
     /** AMR API origin framed by the post-sign-in AMR session sync iframe (`/auth/amr-session/sync`). */
@@ -62,7 +63,7 @@ export function buildStudioDocumentSecurityHeaders(
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
   const scriptSrc = uniqueSources([
     "'self'",
-    "'unsafe-inline'",
+    ...(options.scriptHashes ?? []).filter(hash => /^[A-Za-z0-9+/]{43}=$/.test(hash)).map(hash => `'sha256-${hash}'`),
     "'wasm-unsafe-eval'",
     'https://accounts.google.com/gsi/client',
     'https://static.cloudflareinsights.com/beacon.min.js',

@@ -96,6 +96,7 @@ import { publicDesignFiles, resolveDesignSystemFile } from '../../packages/desig
 import { injectRuntimeConfigIntoHtml } from '../../packages/observability/config.ts';
 import { studioWebObservability } from '../infra/web-sentry-build.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../../shared/tracking-runtime-config.ts';
+import { runtimeProductTag } from '../../shared/product-identity.ts';
 import { detectRequestCountry, injectRuntimeCountry } from '../../shared/runtime-country.ts';
 import { commitProjectEdit } from '../services/project-edit.ts';
 import type { CanvasFit, CanvasRatio } from '../../shared/composition-canvas.ts';
@@ -385,7 +386,7 @@ import {
 } from '../infra/redis.ts';
 import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
-import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
+import { parseStudioCspExtraFrameOrigins, studioScriptHashes } from '../infra/studio-csp.ts';
 import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioAuthCspOptions } from './studio-document-headers.ts';
 import { missingStudioBuildAssetResponse } from './studio-build-assets.ts';
 export { buildStudioDocumentSecurityHeaders };
@@ -3673,6 +3674,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     appOrigin: appOriginUrl.origin,
     previewOrigin: previewHostIsolationEnabled && previewOriginUrl ? previewOriginUrl.origin : null,
     storagePublicOrigin: normalizeCspOrigin(config.S3_PUBLIC_ENDPOINT ?? config.S3_ENDPOINT),
+    scriptHashes: studioScriptHashes(runtimeRoot),
     extraFrameOrigins: parsedExtraFrameOrigins.origins,
     ...studioAuthCspOptions(config),
     amrSessionSyncOrigin: amrSessionSyncFrameOrigin(config),
@@ -5938,7 +5940,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           query: notFoundRoute ? undefined : requestUrl.searchParams,
         },
       );
-      const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
+      const productScript = runtimeProductTag(runtimeProductId);
       const studioHtml = renderedHtml.replace('</head>',
         `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
       const legacyDocument = config.APP_MERGED_SITE_PASSTHROUGH && !resolveMergedSiteBase(config, c.req.raw);

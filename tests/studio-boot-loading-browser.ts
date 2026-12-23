@@ -1,13 +1,24 @@
 // Run after build:studio with node --test tests/studio-boot-loading-browser.ts.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import puppeteer from 'puppeteer-core';
+import { createMergedSiteTestApp, MERGED_ORIGIN } from './cloud/merged-site-harness.ts';
+import { fileURLToPath } from 'node:url';
 
 const buildDir = new URL('../studio/build/', import.meta.url);
 
 test('the built startup shell shows only the centered brand mark before Studio loads', { timeout: 60_000 }, async () => {
-  const html = await readFile(new URL('index.html', buildDir), 'utf8');
+  const app = createMergedSiteTestApp(fileURLToPath(new URL('../../', buildDir)), {
+    STUDIO_CSP_ENFORCE: 'true', APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN,
+    PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test', APP_PRODUCT: 'opengame',
+    SENTRY_WEB_DSN: 'https://public@example.test/123', SENTRY_ENVIRONMENT: 'staging',
+  });
+  const response = await app.request('/agent', { headers: { 'x-od-public-origin': MERGED_ORIGIN, 'cf-ipcountry': 'US' } });
+  const html = await response.text();
+  const policy = response.headers.get('content-security-policy')!;
+  const scripts = policy.split('; ').find(part => part.startsWith('script-src '))!;
+  assert.ok(scripts && !scripts.includes("'unsafe-inline'"));
+  assert.match(html, /od-public-base/);
   const browser = await puppeteer.launch({
     executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
       ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'),
@@ -20,6 +31,9 @@ test('the built startup shell shows only the centered brand mark before Studio l
       try {
         await page.setViewport({ width: 1200, height: 800 });
         await page.evaluateOnNewDocument(preference => {
+          Object.assign(window, { __OPENMOTION_DESKTOP__: { getChromeState() {}, initialChrome: {
+            platform: 'win32', titleBarStyle: 'hiddenOverlay', insetLeft: 0, insetRight: 138, titleBarHeight: 46,
+          } } });
           localStorage.setItem('hf-studio-ui-preferences', JSON.stringify({ theme: preference }));
         }, theme);
         // Exercise only the compiled HTML alone, without
@@ -30,7 +44,7 @@ test('the built startup shell shows only the centered brand mark before Studio l
           const url = new URL(request.url());
           if (url.origin !== 'http://studio.test') return void await request.abort();
           if (url.pathname === '/') {
-            return void await request.respond({ status: 200, contentType: 'text/html', body: html });
+            return void await request.respond({ status: 200, contentType: 'text/html', headers: { 'content-security-policy': policy }, body: html });
           }
           // Simulate a main chunk that has not yet arrived; the HTML boot mark
           // and its own CSS must not depend on the main entrypoint.
@@ -41,6 +55,16 @@ test('the built startup shell shows only the centered brand mark before Studio l
         }));
         await page.goto('http://studio.test/', { waitUntil: 'domcontentloaded' });
         assert.equal(requestError, undefined, 'startup HTML requests should succeed');
+        assert.deepEqual(await page.evaluate(() => {
+          const runtime = window as unknown as Record<string, unknown>;
+          return [
+            document.querySelectorAll('.motion-loading-mark canvas').length,
+            document.documentElement.style.getPropertyValue('--om-desktop-inset-right'),
+            runtime.__OM_IP_COUNTRY__, runtime.__OM_SOURCE_PRODUCT__,
+            (runtime.__OPENMOTION_OBSERVABILITY__ as { environment: string }).environment,
+            Object.isFrozen(runtime.__OPENMOTION_OBSERVABILITY__),
+          ];
+        }), [1, '138px', 'US', 'opengame', 'staging', true]);
         const state = await page.$eval('#root > .motion-loading', element => {
           const style = getComputedStyle(element);
           const box = element.getBoundingClientRect();

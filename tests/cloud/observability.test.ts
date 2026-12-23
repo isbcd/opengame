@@ -129,7 +129,7 @@ describe('@openmotion/observability config & HTML runtime injection', () => {
     assert.ok(rendered.includes('\\u003c/script\\u003e'));
     assert.ok(rendered.includes(`"release":"openmotion@1.2.3-$'-$$-$\\u0026"`));
     assert.equal(rendered.match(/<main>ok<\/main>/g)?.length, 1);
-    assert.ok(rendered.includes(`window.${RUNTIME_CONFIG_GLOBAL_KEY}=Object.freeze(`));
+    assert.ok(rendered.includes(`<script type="application/json" id="${RUNTIME_CONFIG_GLOBAL_KEY}">`));
 
     const strippedHtml = injectRuntimeConfigIntoHtml(html, null);
     assert.equal(strippedHtml, '<!doctype html><html><head></head><body><main>ok</main></body></html>');
@@ -534,7 +534,7 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     const injectedRes = await enabledApi.app.request('/editor/test-route');
     assert.equal(injectedRes.status, 200);
     const injectedHtml = await injectedRes.text();
-    assert.ok(injectedHtml.includes(`window.${RUNTIME_CONFIG_GLOBAL_KEY}=Object.freeze(`));
+    assert.ok(injectedHtml.includes(`<script type="application/json" id="${RUNTIME_CONFIG_GLOBAL_KEY}">`));
     assert.ok(injectedHtml.includes(TEST_DSN));
     assert.ok(injectedHtml.includes('"environment":"staging"'));
     assert.ok(injectedHtml.includes('"release":"openmotion@test-rel"'));
@@ -542,7 +542,7 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
 
     const unknownInjectedRes = await enabledApi.app.request('/projects/test-route');
     assert.equal(unknownInjectedRes.status, 404);
-    assert.ok((await unknownInjectedRes.text()).includes(`window.${RUNTIME_CONFIG_GLOBAL_KEY}=Object.freeze(`));
+    assert.ok((await unknownInjectedRes.text()).includes(`<script type="application/json" id="${RUNTIME_CONFIG_GLOBAL_KEY}">`));
 
     const headRes = await enabledApi.app.request('/', { method: 'HEAD' });
     assert.equal(headRes.status, 200);
@@ -589,7 +589,7 @@ describe('Cloud infra config & API runtime injection + production sourcemap guar
     const ogHtml = await (await ogApi.app.request('/')).text();
     assert.ok(ogHtml.includes(TEST_DSN));
     assert.ok(ogHtml.includes(`"release":"opengame@${VERSION}"`), 'expected dynamic opengame Sentry release');
-    assert.ok(ogHtml.includes('window.__OM_SOURCE_PRODUCT__="opengame"'), 'expected runtime __OM_SOURCE_PRODUCT__ injection');
+    assert.ok(ogHtml.includes('<script type="application/json" id="__OM_SOURCE_PRODUCT__">"opengame"</script>'), 'expected runtime __OM_SOURCE_PRODUCT__ injection');
   });
 
   it('validates OTEL_EXPORTER_OTLP_TRACES_ENDPOINT and OTEL_TRACES_SAMPLE_RATE in parseConfig', () => {
