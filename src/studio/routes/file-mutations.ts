@@ -2,7 +2,7 @@ import { applyCanvasCommand, patchCanvasElement } from '../../../packages/edit-c
 import { groupCanvasElements } from '../../../packages/edit-core/canvas-source.ts';
 import type { CanvasBox, MeasuredCanvasPosition } from '../../../packages/edit-core/canvas-box.ts';
 import { randomUUID } from 'node:crypto';
-import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
+import { stampHfIdsInPlace } from '../../../packages/edit-core/hf-ids.ts';
 import { and, eq } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { CloudError, isCloudError } from '../../contracts/errors.ts';

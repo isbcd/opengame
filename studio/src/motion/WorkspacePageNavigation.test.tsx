@@ -1690,7 +1690,7 @@ it('lists primary destinations in the browse top bar and switches to the Super A
   expect(button('Explore').querySelector('[data-brand="editor"]')?.getAttribute('aria-label')).toBe('OpenDesign');
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
-  expect(railDestinations).toEqual(['Explore inspiration', 'Library', 'MCP', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Image', 'Video']);
+  expect(railDestinations).toEqual(['Explore inspiration', 'Library', 'MCP', 'Game Studio', 'Marketing Studio', 'Motion Studio', 'Design Studio', 'Short Drama Studio', 'Image', 'Video']);
   expect([...railNav.querySelectorAll('[data-badge]')].map(node => [node.getAttribute('data-studio'), node.getAttribute('data-badge')]))
     .toEqual([['game', 'HOT']]);
   expect(railNav.querySelector('[data-studio="ads"] [data-variant="line"]')?.getAttribute('data-remix-icon')).toBe('ads-studio-line');
@@ -1822,7 +1822,7 @@ it('localizes every top navigation destination and workspace rail label in Chine
   const railNav = container.querySelector('.om-app-sidebar nav.om-app-sidebar-nav')!;
   const railDestinations = [...railNav.querySelectorAll('button')].map(node => node.querySelector('.om-app-sidebar-item-label')?.textContent?.trim());
   expect(railNav.querySelector('[role="group"][aria-label="素材生成"] h2')?.textContent).toBe('素材生成');
-  expect(railDestinations).toEqual(['灵感探索', '资产库', 'MCP', '游戏工作室', '营销工作室', 'Motion 工作室', '设计工作室', '图片', '视频']);
+  expect(railDestinations).toEqual(['灵感探索', '资产库', 'MCP', '游戏工作室', '营销工作室', 'Motion 工作室', '设计工作室', '短剧工作室', '图片', '视频']);
   expect(container.querySelector('.om-app-sidebar-tasks .om-sa-chat-empty')?.textContent).toBe('创作任务会记录在这里');
   expect(container.querySelector('.om-app-sidebar .om-app-sidebar-new-task .om-app-sidebar-item-label')?.textContent?.trim()).toBe('创作');
 });
