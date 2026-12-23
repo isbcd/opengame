@@ -1,16 +1,19 @@
 import type { Queue } from 'bullmq';
 import { and, eq, isNull, lt, sql } from 'drizzle-orm';
-import { resumeQueueJobId, retrySaveQueueJobId, type MediaGenerateJobName } from '../contracts/jobs.ts';
+import { QUEUE_NAMES, resumeQueueJobId, retrySaveQueueJobId, type MediaGenerateJobName } from '../contracts/jobs.ts';
 import type { Database } from '../db/client.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import type { Logger } from '../infra/logger.ts';
 import { validateMediaGeneratePayload } from '../infra/queues.ts';
 import { DEFAULT_GENERATION_LOST_TIMEOUT_MS } from '../services/tracking-reconciliation.ts';
 
+import { failMissingDelivery, restoreDelivery } from './export-ingest-recovery.ts';
+
 export const MEDIA_RECONCILE_BATCH_SIZE = 50;
 
 // Keep the scan on idx_jobs_workspace_active and avoid fetching prompts or outputs.
 const columns = {
+  kind: jobs.kind,
   id: jobs.id,
   workspaceId: jobs.workspaceId,
   stage: jobs.stage,
@@ -21,6 +24,7 @@ const columns = {
   saveRequest: sql<string | null>`${jobs.resultJson}->>'retrySaveRequestId'`,
 };
 type Candidate = {
+  kind: string;
   id: string;
   workspaceId: string;
   stage: string | null;
@@ -31,7 +35,8 @@ type Candidate = {
   saveRequest: string | null;
 };
 
-function delivery(row: Candidate): { name: MediaGenerateJobName; jobId: string } | undefined {
+function delivery(row: Candidate): { name: MediaGenerateJobName | 'export_render' | 'media_ingest'; jobId: string } | undefined {
+  if (row.kind === 'export_render' || row.kind === 'media_ingest') return { name: row.kind, jobId: row.id };
   if (row.savePending) {
     // Retry-save preserves the failed attempt's claim token as part of its queue ID.
     if (!row.remoteId || !row.saveRequest || row.stage !== 'saving') return;
@@ -63,14 +68,23 @@ async function bounded<T>(operation: Promise<T>): Promise<T> {
 }
 
 export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Logger) {
-  const counts = { scanned: 0, present: 0, unreadable: 0, requeued: 0, skipped: 0, errors: 0 };
+  const render = queue.name === QUEUE_NAMES.renderExport;
+  const ingest = queue.name === QUEUE_NAMES.mediaIngest;
+  const kind = render ? 'export_render' : ingest ? 'media_ingest' : 'media_generate';
+  // Exports use the tracking lost threshold (twice the 30-minute export deadline).
+  // Allow two 5-minute fetch windows for ingest, below the default 15-minute upload ticket TTL.
+  const ageMs = render ? 60 * 60_000 : ingest ? 10 * 60_000 : DEFAULT_GENERATION_LOST_TIMEOUT_MS;
+  const counts = { queue: queue.name, failed: 0, scanned: 0, present: 0, unreadable: 0, requeued: 0, skipped: 0, errors: 0 };
   const cursorKey = queue.toKey('reconcile-cursor');
   const eligible = and(
-    eq(jobs.kind, 'media_generate'),
+    eq(jobs.kind, kind),
+    ingest ? sql`(${jobs.stage} in ('loudness_normalize', 'freeze_frame') or
+      (${jobs.stage} = 'queued' and (${jobs.inputPayload}->>'operation' in ('upload_commit', 'url_fetch')
+        or ${jobs.inputPayload}->>'kind' in ('upload_ticket', 'url'))))` : undefined,
     sql`${jobs.state} = 'queued'`,
     isNull(jobs.deletedAt),
     isNull(jobs.terminalAt),
-    lt(jobs.updatedAt, new Date(Date.now() - DEFAULT_GENERATION_LOST_TIMEOUT_MS)),
+    lt(jobs.updatedAt, new Date(Date.now() - ageMs)),
   );
 
   try {
@@ -111,13 +125,23 @@ export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Lo
         continue;
       }
       const result = await db.transaction(async (tx) => {
-        const [current] = await tx.select(columns).from(jobs).where(and(
+        const [current] = await tx.select({
+          ...columns, projectId: jobs.projectId, workId: jobs.workId, requestId: jobs.requestId,
+          versionId: jobs.versionId, revision: jobs.revision,
+          inputPayload: render || ingest ? jobs.inputPayload : sql<Record<string, unknown>>`'{}'::jsonb`,
+        }).from(jobs).where(and(
           eligible, eq(jobs.workspaceId, row.workspaceId), eq(jobs.id, row.id),
         )).for('update', { skipLocked: true });
         const next = current && delivery(current);
         if (!next || next.jobId !== target.jobId || next.name !== target.name) return 'skipped';
         const checked = await inspect(target.jobId, current);
         if (checked !== 'missing') return checked;
+        if (next.name === 'export_render' || next.name === 'media_ingest') {
+          const restored = restoreDelivery(current);
+          if (!restored) return failMissingDelivery(tx, current);
+          await bounded(queue.add(restored.name, restored.data, { jobId: current.id, priority: restored.priority }));
+          return 'requeued';
+        }
         const payload = validateMediaGeneratePayload(next.name, {
           jobId: current.id, workspaceId: current.workspaceId, remoteId: current.remoteId,
         });
@@ -143,7 +167,7 @@ export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Lo
     counts.errors++;
   }
   counts.errors += counts.unreadable;
-  if (counts.errors || counts.skipped) logger.warn('Media queue reconciliation incomplete', counts);
+  if (counts.errors || counts.skipped || counts.failed) logger.warn('Media queue reconciliation incomplete', counts);
   else if (counts.scanned) logger.info('Media queue reconciliation finished', counts);
   return counts;
 }

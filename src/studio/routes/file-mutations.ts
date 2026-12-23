@@ -1134,7 +1134,7 @@ export function createStudioFileMutationsRoutes(
         stage: 'freeze_frame',
         progress: 0,
         inputPayload: {
-          sourcePath: sourceFile.path,
+          sourcePath: sourceFile.path, blobScope: sourceFile.blobScope,
           sha256: sourceFile.sha256,
           timestampSec: body.timestampSec,
           targetPath,

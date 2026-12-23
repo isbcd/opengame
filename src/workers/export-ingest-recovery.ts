@@ -1,0 +1,79 @@
+import { and, eq, inArray, sql } from 'drizzle-orm';
+import { isUuid } from '../../shared/project-validation.ts';
+import { exportRenderPayloadSchema, mediaIngestJobSchemas } from '../contracts/jobs.ts';
+import type { DbTransaction } from '../db/client.ts';
+import { uploadTickets } from '../db/schema/blobs-assets.ts';
+import { idempotencyReceipts, jobs } from '../db/schema/jobs.ts';
+import { defaultMediaIngestPriority } from '../infra/queues.ts';
+import { settleLibraryCopyReservation } from '../services/library-quota-ledger.ts';
+
+type Row = Pick<typeof jobs.$inferSelect,
+  'id' | 'kind' | 'workspaceId' | 'projectId' | 'versionId' | 'revision' | 'workId' | 'requestId' | 'stage' | 'inputPayload'>;
+
+function ingestName(row: Row) {
+  if (row.stage === 'freeze_frame' || row.stage === 'loudness_normalize') return row.stage;
+  const { operation, kind } = row.inputPayload;
+  if (operation === 'upload_commit' || kind === 'upload_ticket') return 'upload_commit';
+  if (operation === 'url_fetch' || kind === 'url') return 'url_fetch';
+}
+
+export function restoreDelivery(row: Row) {
+  const identity = { jobId: row.id, workspaceId: row.workspaceId };
+  const input = row.inputPayload;
+  if (row.kind === 'export_render') {
+    const parsed = exportRenderPayloadSchema.safeParse({
+      ...input, ...identity, projectId: row.projectId, versionId: row.versionId,
+      revision: row.revision, workId: row.workId ?? undefined,
+    });
+    if (parsed.success) return { name: 'export_render', data: parsed.data, priority: 1 };
+    return;
+  }
+
+  const name = ingestName(row);
+  if (!name) return;
+  const projectImport = input.kind === 'upload_ticket' || input.kind === 'url';
+  if ((projectImport || input.targetProjectId || input.purpose === 'project_asset') && !row.projectId) return;
+  // Legacy library rows omitted caller-supplied version and content checks. Never drop them on replay.
+  if (input.operation && !('parentVersionId' in input)) return;
+  const fields = Object.fromEntries(Object.entries(input).filter(([, value]) => value != null));
+  const parsed = mediaIngestJobSchemas[name].safeParse({
+    ...fields, ...identity, projectId: row.projectId, requestId: row.requestId ?? undefined,
+    targetProjectId: row.projectId ?? undefined, purpose: projectImport ? 'project_asset' : input.purpose,
+  });
+  if (parsed.success) return { name, data: parsed.data, priority: defaultMediaIngestPriority(name) };
+}
+
+// Called only after two successful absence checks, inside the locked job transaction.
+export async function failMissingDelivery(tx: DbTransaction, row: Row) {
+  const name = row.kind === 'export_render' ? 'export_render' : ingestName(row);
+  if (!name) return 'skipped';
+  const message = {
+    export_render: 'Failed to enqueue render job',
+    upload_commit: 'Failed to enqueue upload_commit job',
+    url_fetch: 'Failed to enqueue url_fetch job',
+    loudness_normalize: 'Failed to enqueue loudness_normalize job',
+    freeze_frame: 'Failed to enqueue freeze_frame job',
+  }[name];
+  const now = new Date();
+  await tx.update(jobs).set({
+    state: 'failed', stage: 'failed', failureStage: 'enqueue', errorCode: 'QUEUE_ENQUEUE_FAILED',
+    errorMessage: message, terminalAt: now, updatedAt: now,
+  }).where(and(eq(jobs.workspaceId, row.workspaceId), eq(jobs.id, row.id), eq(jobs.state, 'queued')));
+  const uploadId = row.inputPayload.uploadId;
+  if (name === 'upload_commit' && isUuid(uploadId)) {
+    const [failed] = await tx.update(uploadTickets).set({ state: 'failed', error: message, updatedAt: now }).where(and(
+      eq(uploadTickets.workspaceId, row.workspaceId), eq(uploadTickets.id, uploadId),
+      inArray(uploadTickets.state, ['uploaded', 'processing']),
+      sql`coalesce(${uploadTickets.resultPayload}->>'jobId', ${row.id}) = ${row.id}`,
+    )).returning({ id: uploadTickets.id });
+    if (failed) await settleLibraryCopyReservation(tx, row.workspaceId, uploadId, 'released');
+  }
+  if (name === 'url_fetch') {
+    await settleLibraryCopyReservation(tx, row.workspaceId, row.id, 'released');
+    if (row.requestId) await tx.delete(idempotencyReceipts).where(and(
+      eq(idempotencyReceipts.workspaceId, row.workspaceId), eq(idempotencyReceipts.scope, 'asset:url_fetch'),
+      eq(idempotencyReceipts.requestId, row.requestId), eq(idempotencyReceipts.resourceId, row.id),
+    ));
+  }
+  return 'failed';
+}

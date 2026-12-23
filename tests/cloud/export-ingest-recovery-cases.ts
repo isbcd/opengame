@@ -3,6 +3,15 @@ import { createHash, randomUUID } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import type { TestContext } from 'node:test';
 import { Worker } from 'bullmq';
+import sharp from 'sharp';
+import type { MediaIngestJobName } from '../../src/contracts/jobs.ts';
+import type { AuthContext } from '../../src/contracts/auth.ts';
+import { AssetLibraryService } from '../../src/services/asset-library-service.ts';
+import { DEFAULT_LIBRARY_QUOTA_SETTINGS } from '../../src/services/library-quota-config.ts';
+import { reserveLibraryCapacity } from '../../src/services/library-quota-ledger.ts';
+import { processMediaIngestJob, type MediaIngestDeps } from '../../src/workers/media-ingest.ts';
+import { reconcileMediaQueue } from '../../src/workers/media-queue-reconciliation.ts';
+import { FakeLibraryFileStore } from './fake-library-store.ts';
 import type { DbHandle } from '../../src/db/client.ts';
 import type { QueueService } from '../../src/infra/queues.ts';
 import { workspaceBlobKey } from '../../src/infra/storage.ts';
@@ -67,7 +76,11 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       return result;
     };
     try {
-      await queues.enqueueRenderExport('export_render', payload);
+      await fixture.old.enqueueRenderExport('export_render', payload);
+      assert.equal(await queues.renderExport.getJob(jobId), undefined);
+      const results = await Promise.all([queues, fixture.peer].map(q => reconcileMediaQueue(db, q.renderExport, logger)));
+      assert.equal(results.reduce((count, r) => count + r.requeued, 0), 1);
+      assert.equal((await reconcileMediaQueue(db, queues.renderExport, logger)).present, 1);
       await run();
       const completed = await read(jobId);
       assert.equal(completed.state, 'completed');
@@ -82,4 +95,137 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       await worker.close();
     }
   });
+  const library = new FakeLibraryFileStore();
+  const assets = new AssetLibraryService({ db, storage, queues: fixture.old });
+  const auth: AuthContext = { workspaceId, userId: fixture.userId, authMethod: 'dev_bypass', role: 'owner', authMode: 'dev', scopes: [] };
+  const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: 'green' } }).png().toBuffer();
+  const hash = createHash('sha256').update(png).digest('hex');
+  const queue = queues.mediaIngest;
+  const worker = new Worker(queue.name, null, { connection: { url: promotedUrl }, autorun: false });
+  let downloads = 0, commands = 0;
+  const ingest: MediaIngestDeps = {
+    db, storage, library, eventBus, logger, workerId: randomUUID(),
+    libraryQuotaHardBlockEnabled: true, libraryQuotaLimitBytes: 1024 ** 3,
+    probeMedia: async () => ({ modality: 'image', mimeType: 'image/png', extension: 'png', sizeBytes: png.length, width: 8, height: 8 }),
+    fetchPublicUrlToFile: async (url, file) => {
+      downloads++;
+      await writeFile(file, png);
+      return { finalUrl: url, bytes: png.length, sha256: hash };
+    },
+    runFfmpegCommand: async (_, args) => {
+      commands++;
+      if (args.at(-1)?.endsWith('.png')) await writeFile(args.at(-1)!, png);
+      return { code: 0, stdout: '', stderr: 'Summary:\n  Integrated loudness:\n    I: -22.4 LUFS\n  True peak:\n    Peak: -4.1 dBFS\n' };
+    },
+  };
+  const sweep = (service = queues) => reconcileMediaQueue(db, service.mediaIngest, logger);
+  const insert = async (stage: string, input: Record<string, unknown>, project: string | null = null) => {
+    const id = randomUUID();
+    await pool.query(`insert into jobs(id,workspace_id,project_id,kind,state,stage,input_payload,request_id,updated_at)
+      values($1,$2,$3,'media_ingest','queued',$4,$5,$6,now()-interval '20 minutes')`, [id, workspaceId, project, stage, input, randomUUID()]);
+    return id;
+  };
+  const run = async (id: string, name: MediaIngestJobName) => {
+    const results = await Promise.all([sweep(), sweep(fixture.peer), sweep()]);
+    assert.equal(results.reduce((count, r) => count + r.requeued, 0), 1);
+    assert.equal((await sweep()).present, 1);
+    const token = randomUUID();
+    const job = await worker.getNextJob(token, { block: false });
+    assert.ok(job);
+    assert.equal(job.id, id);
+    assert.equal(job.name, name);
+    const execute = () => processMediaIngestJob(ingest, name, job.data) as Promise<Record<string, unknown>>;
+    const outcomes = await Promise.all([execute(), execute()]);
+    assert.equal(outcomes.filter(r => r.skipped).length, 1);
+    await job.moveToCompleted({}, token, false);
+    await job.remove();
+    const completed = await read(id);
+    assert.equal(completed.state, 'completed');
+    assert.equal((await execute()).skipped, true);
+    assert.deepEqual(await read(id), completed);
+    return job.data;
+  };
+
+  try {
+    await t.test('ten rounds of concurrent upload recovery commit exactly one ticket, hold and asset version', async () => {
+      for (let round = 0; round < 10; round++) {
+        const ticket = await assets.createUploadTicket(auth, {
+          purpose: 'library_asset', filename: 'test.png', mimeType: 'image/png', sizeBytes: png.length,
+        });
+        const uploadId = ticket.uploadId;
+        const requestId = 'upload:' + uploadId;
+        await reserveLibraryCapacity(db, { workspaceId, requestId, plan: 'free', sizeBytes: png.length, settings: DEFAULT_LIBRARY_QUOTA_SETTINGS });
+        await storage.putObject(ticket.s3StagingKey, png, 'image/png');
+        const { jobId } = await assets.confirmUploadTicket(auth, uploadId, { expectedSha256: hash });
+        assert.ok(jobId);
+        const oldJob = await fixture.old.mediaIngest.getJob(jobId);
+        assert.ok(oldJob);
+        assert.equal(await queue.getJob(jobId), undefined);
+        assert.equal((await sweep()).scanned, 0);
+        await pool.query("update jobs set updated_at=now()-interval '12 minutes' where id=$1", [jobId]);
+        const data = await run(jobId, 'upload_commit');
+        assert.deepEqual(data, oldJob.data);
+        const versions = await pool.query(`select v.id from asset_versions v join library_quota_ledger l
+          on l.asset_version_id=v.id where v.job_id=$1 and l.state='active'`, [jobId]);
+        assert.equal(versions.rowCount, 1);
+        const snapshot = async () => (await pool.query(`select t.state, t.xmin::text as ticket, r.state as hold, r.xmin::text as reservation
+          from upload_tickets t join library_quota_reservations r on t.workspace_id=r.workspace_id and r.request_id=$2 where t.id=$1`,
+          [uploadId, requestId])).rows;
+        const before = await snapshot();
+        assert.equal(before.length, 1);
+        assert.equal(before[0].state, 'committed');
+        assert.equal(before[0].hold, 'committed');
+        assert.deepEqual(await processMediaIngestJob(ingest, 'upload_commit', oldJob.data), { skipped: true, jobId });
+        assert.deepEqual(await snapshot(), before);
+        assert.equal(library.trace.filter(line => line.startsWith('put:')).length, round + 1);
+      }
+    });
+
+    await t.test('URL, loudness and frame deliveries run once and preserve their source constraints', async () => {
+      const url = await insert('queued', { operation: 'url_fetch', url: 'https://cdn.example.com/test.png',
+        name: 'test.png', expectedModality: 'image', parentVersionId: null });
+      assert.equal((await run(url, 'url_fetch')).expectedModality, 'image');
+      assert.equal(downloads, 1);
+      const source = { sha256: revision, blobScope: 'workspace' };
+      const loud = await insert('loudness_normalize', { ...source, targetLufs: -16, targetPath: 'assets/test.wav' }, projectId);
+      await run(loud, 'loudness_normalize');
+      const frame = await insert('freeze_frame', { ...source, timestampSec: 1.5, targetPath: 'assets/test.png' }, projectId);
+      assert.equal((await run(frame, 'freeze_frame')).timestampSec, 1.5);
+      assert.equal(commands, 2);
+    });
+
+    await t.test('uncertain reads defer the decision and missing legacy constraints fail closed', async () => {
+      const id = await insert('freeze_frame', { sha256: revision, timestampSec: 0, targetPath: 'assets/old.png' }, projectId);
+      const redis = await queue.client;
+      await redis.set(queue.toKey(id), 'unreadable');
+      assert.equal((await sweep()).errors, 1);
+      assert.equal((await read(id)).state, 'queued');
+      await redis.del(queue.toKey(id));
+      assert.equal((await sweep()).failed, 1);
+      assert.equal((await read(id)).state, 'failed');
+      assert.equal(await queue.getJob(id), undefined);
+      const archive = await insert('export_archive', { exportJobId: randomUUID() });
+      assert.equal((await sweep()).scanned, 0);
+      assert.equal((await read(archive)).state, 'queued');
+    });
+
+    await t.test('every ingest handler skips running, terminal and deleted rows before touching files', async () => {
+      for (const state of ['running', 'completed', 'failed', 'cancelled', 'deleted']) {
+        const id = await insert('queued', { kind: 'url' });
+        if (state === 'deleted') await pool.query('update jobs set deleted_at=now() where id=$1', [id]);
+        else await pool.query('update jobs set state=$2 where id=$1', [id, state]);
+        const before = await read(id);
+        for (const name of ['upload_commit', 'url_fetch', 'loudness_normalize', 'freeze_frame'] as const) {
+          const payload = { jobId: id, workspaceId, projectId, uploadId: randomUUID(), purpose: 'library_asset' as const,
+            name: 'clip', requestId: randomUUID(), url: 'https://cdn.example.com/test.png', blobScope: 'workspace' as const,
+            sha256: revision, targetLufs: -16, timestampSec: 0, targetPath: 'assets/result.png' };
+          assert.deepEqual(await processMediaIngestJob(ingest, name, payload), { skipped: true, jobId: id });
+        }
+        assert.deepEqual(await read(id), before);
+        assert.equal((await sweep()).scanned, 0);
+      }
+    });
+  } finally {
+    await worker.close();
+  }
 }

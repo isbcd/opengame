@@ -255,7 +255,7 @@ function staleRetainedStates(jobId: string | undefined): string[] {
   return jobId?.startsWith('read__') || jobId?.startsWith('prismsync__') ? ['failed'] : [];
 }
 
-function defaultMediaIngestPriority(name: MediaIngestJobName): number {
+export function defaultMediaIngestPriority(name: MediaIngestJobName): number {
   switch (name) {
     case 'upload_commit':
     case 'url_fetch':

@@ -548,7 +548,7 @@ export function createStudioMediaRoutes(deps: DisklessStudioDeps): Hono<{ Variab
         state: 'queued',
         stage: 'loudness_normalize',
         progress: 0,
-        inputPayload: { sourcePath: file.path, sha256: file.sha256, targetPath, targetLufs },
+        inputPayload: { sourcePath: file.path, blobScope: file.blobScope, sha256: file.sha256, targetPath, targetLufs },
         createdAt: now,
         updatedAt: now,
       }),

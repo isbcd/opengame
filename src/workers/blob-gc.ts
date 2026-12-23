@@ -236,13 +236,18 @@ export async function sweepExpiredReceipts(
 }
 
 export async function processBlobGcJob<K extends BlobGcJobName>(
-  deps: BlobGcDeps & { mediaGenerate?: QueueService['mediaGenerate'] },
+  deps: BlobGcDeps & { queues?: Pick<QueueService, 'mediaGenerate' | 'renderExport' | 'mediaIngest'> },
   name: K,
   payload: BlobGcPayloadMap[K],
 ) {
   if (name === 'reconcile_media_queue') {
-    if (!deps.mediaGenerate) throw new Error('Missing media generation queue');
-    return reconcileMediaQueue(deps.db, deps.mediaGenerate, deps.logger);
+    if (!deps.queues) throw new Error('Missing media queues');
+    const { mediaGenerate, renderExport, mediaIngest } = deps.queues;
+    const results = [];
+    for (const queue of [mediaGenerate, renderExport, mediaIngest]) {
+      results.push(await reconcileMediaQueue(deps.db, queue, deps.logger));
+    }
+    return results;
   }
   if (name === 'create_text_checkpoints') {
     return createTextCheckpoints(deps, payload as BlobGcPayloadMap['create_text_checkpoints']);

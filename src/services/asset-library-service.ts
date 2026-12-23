@@ -1499,10 +1499,11 @@ export class AssetLibraryService {
           kind: 'media_ingest',
           state: 'queued',
           stage: 'queued',
-          progress: 0,
           requestId: effectiveRequestId ?? null,
           inputPayload: {
             operation: 'upload_commit',
+            userId: ctx.userId, parentVersionId: input.parentVersionId ?? null,
+            expectedSha256: effectiveExpectedSha256 ?? null, expectedModality: current.expectedModality,
             source: ingestSource,
             uploadId: current.id,
             purpose: current.purpose,
@@ -1511,8 +1512,7 @@ export class AssetLibraryService {
             targetProjectId: current.targetProjectId,
             targetPath: current.targetPath,
           },
-          createdAt: now,
-          updatedAt: now,
+          createdAt: now, updatedAt: now,
         }),
       );
 
@@ -1691,19 +1691,18 @@ export class AssetLibraryService {
           kind: 'media_ingest',
           state: 'queued',
           stage: 'queued',
-          progress: 0,
           requestId,
           requestHash: inputHash,
           inputPayload: {
             operation: 'url_fetch',
+            parentVersionId: input.parentVersionId ?? null, expectedModality: input.expectedModality ?? null,
             url: normalizedUrl,
             name,
             targetProjectId: input.targetProjectId ?? null,
             targetAssetId: input.targetAssetId ?? null,
             itemId: input.itemId ?? null,
           },
-          createdAt: now,
-          updatedAt: now,
+          createdAt: now, updatedAt: now,
         }),
       );
 
