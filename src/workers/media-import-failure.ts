@@ -80,29 +80,20 @@ export async function failMediaImport(
   const upload = 'uploadId' in payload;
   const message = error instanceof Error ? error.message : upload ? 'Upload commit failed' : 'URL import failed';
   const errorCode = isCloudError(error) ? error.code : upload ? 'UPLOAD_COMMIT_FAILED' : 'URL_FETCH_FAILED';
-  await Promise.all([
-    ...(upload ? [
-      deps.db
-        .update(uploadTickets)
+  const failed = await deps.db.transaction(async (tx) => {
+    const [updated] = await tx.update(jobs).set(asUpdate(jobs, {
+      state: 'failed', stage: 'failed', failureStage: upload ? 'upload_commit' : 'url_fetch',
+      errorCode, errorMessage: message, terminalAt: now, updatedAt: now,
+    })).where(jobScope).returning({ id: jobs.id });
+    if (updated && upload) {
+      await tx.update(uploadTickets)
         .set(asUpdate(uploadTickets, { state: 'failed', error: message, updatedAt: now }))
         .where(and(eq(uploadTickets.id, payload.uploadId), eq(uploadTickets.workspaceId, payload.workspaceId),
-          sql`${uploadTickets.state} = 'processing' and coalesce(${uploadTickets.resultPayload}->>'jobId', ${payload.jobId}) = ${payload.jobId}`)),
-    ] : []),
-    deps.db
-      .update(jobs)
-      .set(
-        asUpdate(jobs, {
-          state: 'failed',
-          stage: 'failed',
-          failureStage: upload ? 'upload_commit' : 'url_fetch',
-          errorCode,
-          errorMessage: message,
-          terminalAt: now,
-          updatedAt: now,
-        }),
-      )
-      .where(jobScope),
-  ]);
+          eq(uploadTickets.state, 'processing'), sql`${uploadTickets.resultPayload}->>'jobId' = ${payload.jobId}`));
+    }
+    return updated;
+  });
+  if (!failed) throw error;
   // A notification outage must not retry a job whose terminal state is already committed.
   await Promise.allSettled([
     deps.eventBus.publish(jobChannel(payload.jobId), {

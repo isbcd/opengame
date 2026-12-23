@@ -12,6 +12,7 @@ import { QueueService, validateMediaGeneratePayload } from '../../src/infra/queu
 import { createRedisClient } from '../../src/infra/redis.ts';
 import { DEFAULT_LIBRARY_QUOTA_SETTINGS } from '../../src/services/library-quota-config.ts';
 import { reserveLibraryCapacity } from '../../src/services/library-quota-ledger.ts';
+import { restoreDelivery } from '../../src/workers/export-ingest-recovery.ts';
 import { processMediaGenerateJob, type MediaGenerateDeps, type PlatformModelGateway } from '../../src/workers/media-generate.ts';
 import { MEDIA_RECONCILE_BATCH_SIZE, reconcileMediaQueue } from '../../src/workers/media-queue-reconciliation.ts';
 import { testExportAndIngestRecovery } from './export-ingest-recovery-cases.ts';
@@ -28,6 +29,28 @@ test('all media workers register a single recurring recovery schedule', async ()
   };
   await QueueService.prototype.scheduleBlobGcRepeatable.call({ blobGc } as unknown as QueueService);
   assert.deepEqual(schedules.get('reconcile-media-queue'), { every: 60_000, name: 'reconcile_media_queue', attempts: 1 });
+});
+
+test('restoration requires the original source and project and preserves version and digest constraints', () => {
+  const row = {
+    id: randomUUID(), workspaceId: randomUUID(), projectId: randomUUID(), kind: 'media_ingest' as const,
+    requestId: randomUUID(), versionId: null, workId: null, revision: null, stage: 'queued',
+  };
+  const mcp = { kind: 'upload_ticket', name: 'test.png', uploadId: randomUUID(), expectedSha256: 'a'.repeat(64),
+    targetPath: 'assets/test.png', itemId: 'item-1' };
+  assert.equal(restoreDelivery({ ...row, projectId: null, inputPayload: mcp }), undefined);
+  assert.equal(restoreDelivery({ ...row, inputPayload: { ...mcp, targetPath: null } }), undefined);
+  assert.deepEqual(restoreDelivery({ ...row, inputPayload: mcp })?.data, {
+    jobId: row.id, workspaceId: row.workspaceId, requestId: row.requestId, targetProjectId: row.projectId,
+    purpose: 'project_asset', name: mcp.name, uploadId: mcp.uploadId, expectedSha256: mcp.expectedSha256, targetPath: mcp.targetPath,
+  });
+  const web = { operation: 'url_fetch', name: 'test.png', url: 'https://cdn.example.com/test.png' };
+  assert.equal(restoreDelivery({ ...row, inputPayload: web }), undefined);
+  const parentVersionId = randomUUID();
+  const restored = restoreDelivery({ ...row, inputPayload: { ...web, parentVersionId, expectedModality: 'image' } });
+  assert.ok(restored && 'parentVersionId' in restored.data);
+  assert.equal(restored.data.parentVersionId, parentVersionId);
+  assert.equal(restoreDelivery({ ...row, kind: 'export_render', inputPayload: { outputName: 'test.mov' } }), undefined);
 });
 
 // Run explicitly with Docker Compose on an isolated network.

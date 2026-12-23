@@ -3,6 +3,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import type { DbExecutor } from '../db/client.ts';
 import { asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
+import { jobChannel } from '../infra/redis.ts';
 import type { MediaIngestDeps } from './media-ingest.ts';
 
 type Identity = { jobId: string; workspaceId: string };
@@ -41,11 +42,18 @@ export async function failStudioIngest(
   deps: MediaIngestDeps, job: Identity, token: string, stage: string, error: unknown,
 ): Promise<never> {
   const now = new Date();
-  await deps.db.update(jobs).set(asUpdate(jobs, {
-    ...deps.isFinalAttempt === false
+  const retry = deps.isFinalAttempt === false;
+  const [updated] = await deps.db.update(jobs).set(asUpdate(jobs, {
+    ...(retry
       ? { state: 'queued', stage }
-      : { state: 'failed', stage: 'failed', failureStage: stage, terminalAt: now, errorCode: 'IMPORT_FAILED' },
+      : { state: 'failed', stage: 'failed', failureStage: stage, terminalAt: now, errorCode: 'IMPORT_FAILED' }),
     claimToken: null, workerId: null, updatedAt: now,
-  })).where(ownsIngest(job, token));
+  })).where(ownsIngest(job, token)).returning({ id: jobs.id });
+  if (updated && !retry) {
+    await deps.eventBus.publish(jobChannel(job.jobId), {
+      jobId: job.jobId, workspaceId: job.workspaceId, kind: 'media_ingest', state: 'failed',
+      stage: 'failed', progress: 0, errorCode: 'IMPORT_FAILED', ts: now.getTime(),
+    }).catch(() => {});
+  }
   throw error;
 }

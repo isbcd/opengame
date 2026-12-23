@@ -18,6 +18,7 @@ import type { Database } from '../db/client.ts';
 import { asUpdate } from '../db/helpers.ts';
 import { createTextCheckpoints } from '../services/text-checkpoints.ts';
 import { uploadTickets } from '../db/schema/blobs-assets.ts';
+import type { RedisEventBus } from '../infra/redis.ts';
 import type { QueueService } from '../infra/queues.ts';
 import { reconcileMediaQueue } from './media-queue-reconciliation.ts';
 import type { Logger } from '../infra/logger.ts';
@@ -236,7 +237,10 @@ export async function sweepExpiredReceipts(
 }
 
 export async function processBlobGcJob<K extends BlobGcJobName>(
-  deps: BlobGcDeps & { queues?: Pick<QueueService, 'mediaGenerate' | 'renderExport' | 'mediaIngest'> },
+  deps: BlobGcDeps & {
+    queues?: Pick<QueueService, 'mediaGenerate' | 'renderExport' | 'mediaIngest'>;
+    eventBus?: Pick<RedisEventBus, 'publish'>;
+  },
   name: K,
   payload: BlobGcPayloadMap[K],
 ) {
@@ -245,7 +249,7 @@ export async function processBlobGcJob<K extends BlobGcJobName>(
     const { mediaGenerate, renderExport, mediaIngest } = deps.queues;
     const results = [];
     for (const queue of [mediaGenerate, renderExport, mediaIngest]) {
-      results.push(await reconcileMediaQueue(deps.db, queue, deps.logger));
+      results.push(await reconcileMediaQueue(deps.db, queue, deps.logger, deps.eventBus));
     }
     return results;
   }

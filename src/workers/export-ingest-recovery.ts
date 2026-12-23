@@ -1,5 +1,6 @@
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { isUuid } from '../../shared/project-validation.ts';
+import type { JobProgressEvent } from '../contracts/events.ts';
 import { exportRenderPayloadSchema, mediaIngestJobSchemas } from '../contracts/jobs.ts';
 import type { DbTransaction } from '../db/client.ts';
 import { uploadTickets } from '../db/schema/blobs-assets.ts';
@@ -32,7 +33,9 @@ export function restoreDelivery(row: Row) {
   const name = ingestName(row);
   if (!name) return;
   const projectImport = input.kind === 'upload_ticket' || input.kind === 'url';
-  if ((projectImport || input.targetProjectId || input.purpose === 'project_asset') && !row.projectId) return;
+  if (projectImport && (!row.projectId || !input.targetPath)) return;
+  if (input.targetProjectId && input.targetProjectId !== row.projectId) return;
+  if (input.purpose === 'project_asset' && !row.projectId) return;
   // Legacy library rows omitted caller-supplied version and content checks. Never drop them on replay.
   if (input.operation && !('parentVersionId' in input)) return;
   const fields = Object.fromEntries(Object.entries(input).filter(([, value]) => value != null));
@@ -44,7 +47,7 @@ export function restoreDelivery(row: Row) {
 }
 
 // Called only after two successful absence checks, inside the locked job transaction.
-export async function failMissingDelivery(tx: DbTransaction, row: Row) {
+export async function failMissingDelivery(tx: DbTransaction, row: Row): Promise<'skipped' | JobProgressEvent> {
   const name = row.kind === 'export_render' ? 'export_render' : ingestName(row);
   if (!name) return 'skipped';
   const message = {
@@ -75,5 +78,8 @@ export async function failMissingDelivery(tx: DbTransaction, row: Row) {
       eq(idempotencyReceipts.requestId, row.requestId), eq(idempotencyReceipts.resourceId, row.id),
     ));
   }
-  return 'failed';
+  return {
+    jobId: row.id, workspaceId: row.workspaceId, projectId: row.projectId, kind: row.kind,
+    state: 'failed', stage: 'failed', progress: 0, errorCode: 'QUEUE_ENQUEUE_FAILED', errorMessage: message, ts: now.getTime(),
+  };
 }

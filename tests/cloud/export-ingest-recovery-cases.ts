@@ -54,6 +54,7 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       db, storage, logger, workerId: randomUUID(), eventBus, captureWorkers: 1,
       runRenderCommand: async (_, _dir, args) => {
         renders++;
+        assert.equal((await processExportRenderJob(deps, payload)).skipped, true);
         await writeFile(args[args.indexOf('--output') + 1], Buffer.concat([Buffer.from('0000ftyp'), Buffer.alloc(40, renders)]));
         return { code: 0, stdout: 'ok', stderr: '' };
       },
@@ -63,12 +64,15 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       phase1: true, skipArchive: true };
     await pool.query(`insert into jobs(id,workspace_id,project_id,version_id,revision,kind,state,stage,input_payload,updated_at)
       values($1,$2,$3,$4,$5,'export_render','queued','queued',$6,now()-interval '2 hours')`,
-      [jobId, workspaceId, projectId, versionId, revision, payload]);
+      [jobId, workspaceId, projectId, versionId, revision, {
+        outputName: payload.outputName, format: payload.format, skipArchive: true, phase1: true,
+      }]);
     const run = async () => {
       const token = randomUUID();
       const job = await worker.getNextJob(token, { block: false });
       assert.ok(job);
       assert.equal(job.id, jobId);
+      assert.deepEqual(job.data, payload);
       const result = await processExportRenderJob(deps, job.data);
       await job.moveToCompleted(result, token, false);
       await job.remove();
@@ -182,9 +186,13 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
     });
 
     await t.test('URL, loudness and frame deliveries run once and preserve their source constraints', async () => {
-      const url = await insert('queued', { operation: 'url_fetch', url: 'https://cdn.example.com/test.png',
-        name: 'test.png', expectedModality: 'image', parentVersionId: null });
-      assert.equal((await run(url, 'url_fetch')).expectedModality, 'image');
+      const { jobId: url } = await assets.importFromPublicUrl(auth, {
+        url: 'https://cdn.example.com/test.png', name: 'test.png', expectedModality: 'image', requestId: randomUUID(),
+      });
+      await pool.query("update jobs set updated_at=now()-interval '12 minutes' where id=$1", [url]);
+      const original = await fixture.old.mediaIngest.getJob(url);
+      assert.ok(original);
+      assert.deepEqual(await run(url, 'url_fetch'), original.data);
       assert.equal(downloads, 1);
       const source = { sha256: revision, blobScope: 'workspace' };
       const loud = await insert('loudness_normalize', { ...source, targetLufs: -16, targetPath: 'assets/test.wav' }, projectId);
@@ -192,6 +200,58 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       const frame = await insert('freeze_frame', { ...source, timestampSec: 1.5, targetPath: 'assets/test.png' }, projectId);
       assert.equal((await run(frame, 'freeze_frame')).timestampSec, 1.5);
       assert.equal(commands, 2);
+    });
+
+    await t.test('legacy library failures release the matching hold and URL receipt after the locked recheck', async () => {
+      const ticket = await assets.createUploadTicket(auth, {
+        purpose: 'library_asset', filename: 'old.png', mimeType: 'image/png', sizeBytes: png.length,
+      });
+      const requestId = 'upload:' + ticket.uploadId;
+      await reserveLibraryCapacity(db, { workspaceId, requestId, plan: 'free', sizeBytes: png.length, settings: DEFAULT_LIBRARY_QUOTA_SETTINGS });
+      await storage.putObject(ticket.s3StagingKey, png, 'image/png');
+      const { jobId } = await assets.confirmUploadTicket(auth, ticket.uploadId);
+      const request = { url: 'https://cdn.example.com/old.png', name: 'old.png', requestId: randomUUID() };
+      const url = await assets.importFromPublicUrl(auth, request);
+      await pool.query(`update jobs set updated_at=now()-interval '12 minutes', input_payload=input_payload-'parentVersionId'
+        where id in ($1,$2)`, [jobId, url.jobId]);
+      const notifications: unknown[] = [];
+      const result = await reconcileMediaQueue(db, queue, logger, { async publish(_, event) {
+        notifications.push(event);
+        return 1;
+      } });
+      assert.equal(result.failed, 2);
+      assert.equal(notifications.length, 2);
+      assert.equal((await pool.query('select state from upload_tickets where id=$1', [ticket.uploadId])).rows[0].state, 'failed');
+      assert.equal((await pool.query('select state from library_quota_reservations where request_id=$1', [requestId])).rows[0].state, 'released');
+      assert.notEqual((await assets.importFromPublicUrl(auth, request)).jobId, url.jobId);
+    });
+
+    await t.test('MCP imports retain the project path, item and digest without falling back to the library', async () => {
+      const id = await insert('queued', { kind: 'url', itemId: 'item-1', targetPath: 'assets/import.png',
+        expectedSha256: hash, name: 'import.png', url: 'https://cdn.example.com/import.png' }, projectId);
+      const restored = await run(id, 'url_fetch');
+      assert.equal(restored.targetProjectId, projectId);
+      assert.equal(restored.expectedSha256, hash);
+      assert.equal(restored.itemId, 'item-1');
+      assert.equal((await read(id)).result_json.projectPath, 'assets/import.png');
+    });
+
+    await t.test('a retryable Studio failure releases the claim and only the last failure publishes a terminal result', async () => {
+      const id = await insert('loudness_normalize', { targetLufs: -16, blobScope: 'workspace', sha256: revision,
+        targetPath: 'assets/quiet.wav' }, projectId);
+      assert.equal((await sweep()).requeued, 1);
+      const job = await queue.getJob(id);
+      assert.ok(job);
+      const events: unknown[] = [];
+      for (const final of [false, true]) {
+        await assert.rejects(processMediaIngestJob({
+          ...ingest, isFinalAttempt: final, runFfmpegCommand: async () => { throw new Error('test'); },
+          eventBus: { async publish(_, event) { events.push(event); return 1; } },
+        }, 'loudness_normalize', job.data), /test/);
+        assert.equal((await read(id)).state, final ? 'failed' : 'queued');
+        assert.equal(events.length, final ? 1 : 0);
+      }
+      await job.remove();
     });
 
     await t.test('uncertain reads defer the decision and missing legacy constraints fail closed', async () => {

@@ -428,7 +428,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
           return processBlobGcJob(
             {
               db, storage,
-              queues,
+              queues, eventBus,
               logger: logger.child({ queue: QUEUE_NAMES.blobGc, bullJobId: job.id, jobName: name }),
             },
             name,

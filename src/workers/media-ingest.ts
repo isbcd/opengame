@@ -1687,7 +1687,7 @@ async function promoteFileToLibraryOrProject(
       };
 
       if (params.uploadId) {
-        await tx
+        const [committedTicket] = await tx
           .update(uploadTickets)
           .set(
             asUpdate(uploadTickets, {
@@ -1700,8 +1700,11 @@ async function promoteFileToLibraryOrProject(
             and(
               eq(uploadTickets.id, params.uploadId),
               eq(uploadTickets.workspaceId, params.workspaceId),
+              eq(uploadTickets.state, 'processing'),
+              sql`${uploadTickets.resultPayload}->>'jobId' = ${params.jobId}`,
             ),
-          );
+          ).returning({ id: uploadTickets.id });
+        if (!committedTicket) throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404 });
       }
 
       if (params.claimToken) await completeIngest(tx, params, params.claimToken, resultPayload);
@@ -1850,7 +1853,7 @@ export async function handleUploadCommitJob(
       throw new CloudError('NOT_FOUND', `Upload ticket ${payload.uploadId} not found`, { status: 404 });
     }
     const ticket = ticketRows[0];
-    if (ticket.state === 'committed' && ticket.resultPayload) {
+    if (ticket.state === 'committed' && ticket.resultPayload?.jobId === payload.jobId) {
       await completeIngest(deps.db, payload, claimToken, ticket.resultPayload);
       return ticket.resultPayload;
     }
@@ -1861,7 +1864,10 @@ export async function handleUploadCommitJob(
     const now = new Date();
     const [processing] = await deps.db
       .update(uploadTickets)
-      .set(asUpdate(uploadTickets, { state: 'processing', updatedAt: now }))
+      .set(asUpdate(uploadTickets, {
+        state: 'processing', updatedAt: now,
+        resultPayload: { ...ticket.resultPayload, jobId: payload.jobId },
+      }))
       .where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, payload.workspaceId),
         sql`${uploadTickets.state} in ('uploaded', 'processing')`,
         sql`coalesce(${uploadTickets.resultPayload}->>'jobId', ${payload.jobId}) = ${payload.jobId}`,

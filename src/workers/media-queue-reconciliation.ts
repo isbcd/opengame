@@ -5,8 +5,8 @@ import type { Database } from '../db/client.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import type { Logger } from '../infra/logger.ts';
 import { validateMediaGeneratePayload } from '../infra/queues.ts';
+import { jobChannel, type RedisEventBus } from '../infra/redis.ts';
 import { DEFAULT_GENERATION_LOST_TIMEOUT_MS } from '../services/tracking-reconciliation.ts';
-
 import { failMissingDelivery, restoreDelivery } from './export-ingest-recovery.ts';
 
 export const MEDIA_RECONCILE_BATCH_SIZE = 50;
@@ -67,9 +67,12 @@ async function bounded<T>(operation: Promise<T>): Promise<T> {
   }
 }
 
-export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Logger) {
+export async function reconcileMediaQueue(
+  db: Database, queue: Queue, logger: Logger, eventBus?: Pick<RedisEventBus, 'publish'>,
+) {
   const render = queue.name === QUEUE_NAMES.renderExport;
   const ingest = queue.name === QUEUE_NAMES.mediaIngest;
+  if (!render && !ingest && queue.name !== QUEUE_NAMES.mediaGenerate) throw new Error('Unsupported recovery queue');
   const kind = render ? 'export_render' : ingest ? 'media_ingest' : 'media_generate';
   // Exports use the tracking lost threshold (twice the 30-minute export deadline).
   // Allow two 5-minute fetch windows for ingest, below the default 15-minute upload ticket TTL.
@@ -152,7 +155,12 @@ export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Lo
         }));
         return 'requeued';
       });
-      counts[result]++;
+      if (typeof result === 'string') counts[result]++;
+      else {
+        counts.failed++;
+        // Notify open progress streams only after committing the failure.
+        if (eventBus) await bounded(eventBus.publish(jobChannel(result.jobId), result));
+      }
     }
 
     // Shared keyset pagination advances past healthy jobs even when workers alternate.
