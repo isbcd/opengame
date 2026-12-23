@@ -331,6 +331,39 @@ type Group = {
   loadMore?: () => void;
 };
 
+function useLocalGameCatalog(enabled: boolean) {
+  const [catalog, setCatalog] = useState<GameCard[] | 'failed' | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (!enabled) return;
+    let disposed = false;
+    let receivedCatalog = false;
+    let unavailable = 0;
+    const missing = () => {
+      if (!disposed && ++unavailable === 2) setCatalog('failed');
+    };
+    setCatalog(previous => previous === 'failed' ? null : previous);
+    void loadBundledGames().then(games => {
+      if (!disposed && !receivedCatalog) setCatalog(games);
+    }).catch(missing);
+    void gameApi.catalog().then(result => {
+      if (disposed) return;
+      // An empty local response defers to the bundle. An empty Prism catalog is authoritative.
+      if (!result.games.length && result.templateSource !== 'prism') return missing();
+      receivedCatalog = true;
+      setCatalog(result.games.filter(isMarketGame));
+    }).catch(missing);
+    return () => { disposed = true; };
+  }, [enabled, attempt]);
+
+  return {
+    games: !enabled || catalog === null ? [] : [...communityGames, ...(catalog === 'failed' ? [] : catalog)],
+    pending: enabled && catalog === null,
+    retry: enabled && catalog === 'failed' ? () => setAttempt(n => n + 1) : undefined,
+  };
+}
+
 function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: GalleryProps,
   enabled: boolean, filter: Filter, query: string, limit: number) {
   const { t, locale } = useI18n();
@@ -339,7 +372,7 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   const designEnabled = useCloudFeatureEnabled('designStudio');
   const browseGames = filter === 'game' || (filter === 'recommended' && Boolean(query));
   const games = useGameGallery(enabled && gamesEnabled && cloud && browseGames, 'all', query, 'relevance', locale);
-  const [localGames, setLocalGames] = useState<GameCard[]>([]);
+  const local = useLocalGameCatalog(enabled && gamesEnabled && !cloud && browseGames);
   const motion = useCoveredTemplates(locale, enabled, {
     showFirstPage: true, covered: false, firstPageSize: batch,
     firstPageOnly: filter !== 'motion' && !(filter === 'recommended' && query),
@@ -347,22 +380,6 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
   const [designs, setDesigns] = useState<DesignTemplateSummary[] | null>(null);
   const [designError, setDesignError] = useState(false);
   const [attempt, setAttempt] = useState(0);
-
-  useEffect(() => {
-    if (!enabled || !gamesEnabled || cloud || !browseGames) return;
-    let disposed = false;
-    let receivedCatalog = false;
-    void loadBundledGames().then(games => {
-      if (!disposed && !receivedCatalog) setLocalGames(games);
-    }).catch(() => { /* fail-open: the local service can still supply the catalog. */ });
-    void gameApi.catalog().then(result => {
-      if (!disposed && (result.games.length || result.templateSource === 'prism')) {
-        receivedCatalog = true;
-        setLocalGames(result.games.filter(isMarketGame));
-      }
-    }).catch(() => { /* fail-open: offline Studio has its bundled templates. */ });
-    return () => { disposed = true; };
-  }, [enabled, gamesEnabled, cloud, browseGames]);
 
   useEffect(() => {
     if (!enabled || !designEnabled || designs) return;
@@ -391,11 +408,11 @@ function useTemplateGroups({ active, onOpenGame, onOpenProject, onNavigate }: Ga
 
   function group(id: Category): Group {
     if (id === 'game') {
-      const list = !browseGames ? featuredGames : cloud ? games.page.games : [...communityGames, ...localGames].filter(game =>
+      const list = !browseGames ? featuredGames : cloud ? games.page.games : local.games.filter(game =>
         matches(localizedGameTitle(game, locale), game.external?.author, t(genreLabels[game.genre])));
       return {
-        count: list.length, pending: games.pending,
-        retry: games.error ? games.fetchPage : undefined,
+        count: list.length, pending: cloud ? games.pending : local.pending,
+        retry: cloud ? (games.error ? games.fetchPage : undefined) : local.retry,
         loadMore: cloud && games.page.nextOffset != null ? games.fetchPage : undefined,
         grid: <div ref={prioritizeVisibleCovers} className="om-home-template-grid">
           {list.slice(0, size).map((game, index) => (
