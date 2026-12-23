@@ -9,6 +9,7 @@ import {
   sha256Hex,
   type AuthKeyValueCache,
   type AuthStore,
+  type SessionWorkspace,
 } from './store.ts';
 
 export const SESSION_COOKIE_NAME = 'om_session';
@@ -182,6 +183,17 @@ export function sessionCacheKey(tokenHash: string): string {
   return `om:auth:session:${tokenHash}`;
 }
 
+// A delayed set after eviction must not repopulate the session with an old
+// workspace. The revision outlives the maximum lifetime of a cached payload.
+function workspaceRevisionKey(tokenHash: string): string {
+  return sessionCacheKey(tokenHash) + ':workspace-revision';
+}
+
+export async function invalidateWorkspaceSession(cache: AuthKeyValueCache, tokenHash: string) {
+  await cache.set(workspaceRevisionKey(tokenHash), randomBase64Url(16), DEFAULT_SESSION_TTL_SEC);
+  await cache.del(sessionCacheKey(tokenHash));
+}
+
 export interface CreatedBrowserSession {
   sessionId: string;
   token: string;
@@ -227,6 +239,8 @@ export async function createBrowserSession(
 }
 
 interface CachedSessionPayload {
+  cacheRevision?: string;
+  workspaceRevision: number;
   id: string;
   userId: string;
   workspaceId: string;
@@ -235,6 +249,7 @@ interface CachedSessionPayload {
 }
 
 export interface ResolvedBrowserSession {
+  sessionWorkspace: SessionWorkspace;
   auth: AuthContext;
   csrfTokenHash: string;
   tokenHash: string;
@@ -300,13 +315,19 @@ export async function resolveBrowserSessionByTokenHash(
     }
   }
 
+  let cacheRevision: string | undefined;
   let sessionMeta: CachedSessionPayload | null = null;
   if (options.cache) {
-    const cached = await options.cache.get(cacheKey);
+    const [cached, revision] = await Promise.all([
+      options.cache.get(cacheKey), options.cache.get(workspaceRevisionKey(tokenHash)),
+    ]);
+    cacheRevision = revision ?? undefined;
     if (cached) {
       try {
         const parsed = JSON.parse(cached) as CachedSessionPayload;
-        if (parsed.expiresAtMs > Date.now()) {
+        // Legacy payloads have no database revision. Refill them from the session row.
+        if (parsed.expiresAtMs > Date.now() && Number.isInteger(parsed.workspaceRevision) &&
+            parsed.cacheRevision === cacheRevision) {
           sessionMeta = parsed;
         } else {
           await options.cache.del(cacheKey);
@@ -328,6 +349,8 @@ export async function resolveBrowserSessionByTokenHash(
       return null;
     }
     sessionMeta = {
+      cacheRevision,
+      workspaceRevision: row.workspaceRevision,
       id: row.id,
       userId: row.userId,
       workspaceId: row.workspaceId,
@@ -336,7 +359,9 @@ export async function resolveBrowserSessionByTokenHash(
     };
     if (options.cache) {
       const remainingSec = Math.floor((sessionMeta.expiresAtMs - Date.now()) / 1000);
-      if (remainingSec > 0) {
+      // A switch may have completed during the database lookup. Readers also
+      // check the marker because the cache write itself can finish late.
+      if (remainingSec > 0 && await options.cache.get(workspaceRevisionKey(tokenHash)) === (cacheRevision ?? null)) {
         await options.cache.set(
           cacheKey,
           JSON.stringify(sessionMeta),
@@ -387,6 +412,8 @@ export async function resolveBrowserSessionByTokenHash(
       displayName: membership.user.displayName,
       avatarUrl: membership.user.avatarUrl,
     },
+    // Keep the original selection independent of a request-scoped workspace header.
+    sessionWorkspace: { workspaceId: sessionMeta.workspaceId, revision: sessionMeta.workspaceRevision },
     csrfTokenHash: sessionMeta.csrfTokenHash,
     tokenHash,
     expiresAt: new Date(sessionMeta.expiresAtMs),

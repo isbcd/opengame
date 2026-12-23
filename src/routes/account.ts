@@ -7,7 +7,7 @@ import { VERSION } from '../../shared/version.ts';
 import { amrPilotIdentitySchema } from '../auth/amr-pilot-auth.ts';
 import { getAuthContext, type AuthEnv } from '../auth/middleware.ts';
 import { buildOAuth21Config } from '../auth/oauth21.ts';
-import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC, sessionCacheKey } from '../auth/session.ts';
+import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC, invalidateWorkspaceSession } from '../auth/session.ts';
 import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
 import type { Logger } from '../infra/logger.ts';
 import { isCloudError } from '../contracts/errors.ts';
@@ -140,7 +140,8 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
 
   app.post('/workspaces/switch', async (c) => {
     const auth = getAuthContext(c);
-    if (auth.authMethod !== 'session_cookie' || !auth.sessionId) {
+    const expected = c.get('sessionWorkspace');
+    if (auth.authMethod !== 'session_cookie' || !auth.sessionId || !expected) {
       return c.json(
         {
           code: 'FORBIDDEN',
@@ -164,10 +165,14 @@ export function createAccountRoutes(deps: AccountRoutesDeps): Hono<AuthEnv> {
       );
     }
 
-    await deps.authStore.updateSessionWorkspace(auth.sessionId, workspaceId);
     const sessionTokenHash = c.get('sessionTokenHash');
+    if (!await deps.authStore.updateSessionWorkspace(auth.sessionId, workspaceId, expected)) {
+      const active = sessionTokenHash && await deps.authStore.findActiveSessionByTokenHash(sessionTokenHash);
+      if (!active || active.id !== auth.sessionId) return c.json({ ok: false, code: 'UNAUTHENTICATED' }, 401);
+      return c.json({ ok: false, code: 'WORKSPACE_CHANGED' }, 409);
+    }
     if (deps.cache && sessionTokenHash) {
-      await deps.cache.del(sessionCacheKey(sessionTokenHash));
+      await invalidateWorkspaceSession(deps.cache, sessionTokenHash);
       const pilotCacheKey = amrPilotSessionCacheKey(sessionTokenHash);
       if (!membership.workspace.externalWorkspaceId) {
         await deps.cache.del(pilotCacheKey).catch(() => {
