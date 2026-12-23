@@ -22,13 +22,13 @@ async function seed(ownerKind: string) {
   });
 }
 
-it.each(['guest', 'authenticated'])('binds the %s owner and workspace in the claim transaction', async ownerKind => {
+it.each(['guest', 'authenticated', 'unknown'])('binds the %s owner and workspace in the claim transaction', async ownerKind => {
   await seed(ownerKind);
   const owner = { appUserId: 'first', workspaceId: 'original' };
   expect(await claimLandingHomeHandoff('draft', 'tab', owner, true)).toEqual({ status: 'bound' });
   expect(await claimLandingHomeHandoff('draft', 'tab', null)).toEqual({ status: 'unavailable' });
   expect(await claimLandingHomeHandoff('draft', 'tab', { ...owner, appUserId: 'other' })).toEqual({ status: 'mismatch' });
-  expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toMatchObject({ canAutoSend: true });
+  expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toMatchObject({ canAutoSend: ownerKind === 'authenticated' });
   expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toMatchObject({ canAutoSend: false });
   expect(await claimLandingHomeHandoff('draft', 'another', owner)).toEqual({ status: 'claimed-by-other' });
   for (const changed of [{ ...owner, appUserId: 'other' }, { ...owner, workspaceId: 'other' }]) {
@@ -89,4 +89,9 @@ it('binds the owner without taking an exclusive lock when a tab key cannot persi
   expect(await claimLandingHomeHandoff('draft', null, owner)).toMatchObject({ status: 'claimed', canAutoSend: false });
   expect(await claimLandingHomeHandoff('draft', 'new', { ...owner, workspaceId: 'other' })).toEqual({ status: 'mismatch' });
   expect(await claimLandingHomeHandoff('draft', 'new', owner)).toMatchObject({ status: 'claimed', canAutoSend: false });
+});
+
+it('cannot grant automatic submission without a verified hosted identity', async () => {
+  await seed('authenticated');
+  expect(await claimLandingHomeHandoff('draft', 'tab', null)).toMatchObject({ status: 'claimed', canAutoSend: false });
 });

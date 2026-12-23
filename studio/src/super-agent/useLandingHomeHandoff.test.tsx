@@ -442,7 +442,7 @@ describe('useLandingHomeHandoff', () => {
     const id = 'h-model-1';
     safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
     if (scenario === 'mode') mocks.currentHref = 'https://example.test/agent?mode=game';
-    const record = { id, ownerKind: 'guest', ownerAccountId: null, rolloutAutoSend: true,
+    const record = { id, ownerKind: scenario === 'prefix' ? 'authenticated' : 'guest', ownerAccountId: scenario === 'prefix' ? 'first' : null, rolloutAutoSend: true,
       prompt: 'original', files: [new File(['a'], 'a.txt')], media: {}, model: 'wanted' };
     if (scenario === 'stale url') mocks.currentHref = 'https://example.test/agent?home_handoff=missing';
     const onExpired = vi.fn();
@@ -739,7 +739,7 @@ describe('useLandingHomeHandoff', () => {
   });
 
   it.each(['partial same', 'partial switch', 'failed same', 'failed switch', 'upload failure', 'cold login'])(
-    'requires a continuous guest login before sending on %s', async scenario => {
+    'requires a continuous guest login before prefilling on %s', async scenario => {
       const id = 'h-model-1';
       safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
       const record = { id, createdAt: Date.now(), ownerKind: 'guest', ownerAccountId: null, rolloutAutoSend: true,
@@ -783,7 +783,7 @@ describe('useLandingHomeHandoff', () => {
         return;
       }
       expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
-      expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ autoSend: scenario === 'cold login' }));
+      expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ autoSend: false }));
     },
   );
 
@@ -989,14 +989,14 @@ describe('useLandingHomeHandoff', () => {
     expect(applyPendingHandoff).not.toHaveBeenCalled();
   });
 
-  it('auto-sends an originating-tab guest handoff while the signed-in workspace stays unchanged', async () => {
+  it('only prefills an originating-tab guest handoff even when the claim and rollout allow sending', async () => {
     const file = new File(['guest-bytes'], 'guest.png', { type: 'image/png' });
     const record = {
       id: 'h-guest-same-workspace',
       ownerKind: 'guest' as const,
       ownerAccountId: null,
       rolloutAutoSend: true,
-      prompt: '游客草稿仅在原工作区自动发送',
+      prompt: '游客草稿仅在原工作区预填',
       mode: 'website' as const,
       media: {},
       files: [file],
@@ -1048,7 +1048,7 @@ describe('useLandingHomeHandoff', () => {
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
     expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
     const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
-    expect(dispatched.autoSend).toBe(true);
+    expect(dispatched.autoSend).toBe(false);
     expect(dispatched.attachments).toEqual([{ id: 'att-guest', kind: 'file', title: 'guest.png' }]);
     expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
   });

@@ -85,7 +85,7 @@ describe('landingHomeHandoff', () => {
     expect(payload.hiddenInstructions).toContain('Resolution: 1080p');
   });
 
-  it('matches accounts strictly by appUserId, rejects missing owner identity, and restricts guest auto-send to the originating tab', () => {
+  it('matches accounts strictly by appUserId, rejects missing owner identity, and restricts guest prefill to the originating tab', () => {
     // Studio user.id ('studio-u1') differs from appUserId ('app-u1'); matching uses appUserId.
     expect(
       evaluateHandoffAccountMatch({ ownerKind: 'authenticated', ownerAccountId: 'app-u1' }, 'app-u1'),
@@ -168,7 +168,7 @@ describe('landingHomeHandoff', () => {
     clearLandingHomeHandoffPointer('newer-draft-2');
     expect(peekLandingHomeHandoffId('')).toBeNull();
 
-    // window.open with a live opener clones sessionStorage and must not authorize guest auto-send.
+    // window.open with a live opener clones sessionStorage and must not authorize guest prefill.
     safeSessionStorage()?.setItem(
       LANDING_HOME_HANDOFF_POINTER_KEY,
       JSON.stringify({ id: 'guest-opener-1', createdAt: Date.now() }),

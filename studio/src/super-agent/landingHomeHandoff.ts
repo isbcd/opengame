@@ -387,9 +387,13 @@ export async function readLandingHomeHandoff(id: string, observe?: (rollout: unk
   return toConsumedRecord(record);
 }
 
+export function isAuthenticatedLandingOwner(record: ConsumedLandingHomeHandoff, owner: HostedAccountIdentity | null) {
+  return record.ownerKind === 'authenticated' && !!owner?.appUserId && !!owner.workspaceId && record.ownerAccountId === owner.appUserId;
+}
+
 /**
  * Atomically claims a handoff record in a single `readwrite` IndexedDB transaction:
- * - First tab to claim marks `processingTabId = tabId` and gets `canAutoSend: true`.
+ * - Only the first claim by a matching authenticated owner may allow automatic submission.
  * - A second tab opening the same link sees `processingTabId !== tabId` and gets
  *   `claimed-by-other` so only one tab ever sends.
  * - The same tab refreshing mid-upload sees `processingTabId === tabId` and gets
@@ -482,7 +486,8 @@ export async function claimLandingHomeHandoff(
           // A tab without persistent credentials can bind the owner but cannot own an exclusive lock.
           ...(tabId ? { processingTabId: tabId, processingAt: Date.now() } : { manualOnly: true }),
         });
-        outcome = { status: 'claimed', record: parsed, canAutoSend: Boolean(tabId) && !raw.manualOnly && !raw.guestIdentityUncertain };
+        const canAutoSend = isAuthenticatedLandingOwner(parsed, owner) && Boolean(tabId) && !raw.manualOnly && !raw.guestIdentityUncertain;
+        outcome = { status: 'claimed', record: parsed, canAutoSend };
       };
       tx.oncomplete = () => { closeDbQuietly(db); resolve(outcome); };
       tx.onerror = tx.onabort = () => { closeDbQuietly(db); resolve({ status: 'unavailable', writeFailed: writing }); };

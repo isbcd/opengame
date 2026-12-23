@@ -12,6 +12,7 @@ import {
   claimLandingHomeHandoff,
   clearLandingHomeHandoffPointer,
   conflictsWithLandingOwner,
+  isAuthenticatedLandingOwner,
   isHandoffExpired,
   isKnownLandingMediaModel,
   deleteLandingHomeHandoff,
@@ -437,7 +438,7 @@ function useStudioLandingHomeHandoff({
           if (!mounted.current || currentGameUrl().href !== url.href) return;
           const reload = (performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
           let canAutoSend = !reload && !event.settled && claimed.canAutoSend && !attempt.claimed && !attempt.guestIdentityUncertain && record.rolloutAutoSend === true &&
-            tracksCloudAccountEpoch && Boolean(tabId && owner) && explicitId === record.id && record.ownerKind !== 'unknown';
+            tracksCloudAccountEpoch && Boolean(tabId) && explicitId === record.id && isAuthenticatedLandingOwner(record, owner);
           attempt.claimed = true;
           if (accountEpochChanged()) { unavailable = true; return; }
 
