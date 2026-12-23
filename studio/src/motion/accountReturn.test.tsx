@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+import { returnToTab as wake, simulateBrowserEvent } from './accountReturnTest';
+import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
@@ -7,8 +9,10 @@ import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { beginLaneLogout, isOdSilentSignInOptedOut, pendingGameLogout, OD_SILENT_SIGNIN_OPT_OUT_KEY } from './odSilentSignIn';
 import { installPublicBaseRouting } from '../utils/publicBase';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { readHostedAccountSummary, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
-import { getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
+import { AgentTasksProvider, useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
+import { useWorkspace } from './useWorkspace';
+import { readHostedAccountSummary, syncHostedAccountAfterSignIn, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
+import { getPrivateSwrIdentity, setPrivateSwrIdentity, subscribePrivateAccountChanged } from './swrCache';
 import { STUDIO_DRAFTS_STORAGE_KEY } from './studioDraftSession';
 import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 
@@ -29,19 +33,16 @@ let model: ReturnType<typeof useAccountSummary>;
 let menu: ReturnType<typeof useAccountSummary>;
 let root: Root;
 let restore: () => void;
+let unsubscribe: () => void;
 
 function Workspace({ active = true }: { active?: boolean }) {
-  menu = useAccountSummary({ eager: false });
-  model = useAccountSummary({ eager: false, recheckOnReturn: active });
+  const currentMenu = useAccountSummary({ eager: false });
+  const currentModel = useAccountSummary({ eager: false, recheckOnReturn: active });
+  useLayoutEffect(() => { menu = currentMenu; model = currentModel; });
   const { studioVisit } = useStudioDraftBoundary();
   return <textarea key={studioVisit} />;
 }
 
-function wake(event: string) {
-  if (event === 'visibilitychange') document.dispatchEvent(new Event(event));
-  else if (event === 'pageshow') window.dispatchEvent(Object.assign(new Event(event), { persisted: true }));
-  else window.dispatchEvent(new Event(event));
-}
 async function activate(...events: string[]) {
   await act(async () => {
     events.forEach(wake);
@@ -52,8 +53,8 @@ function expectPreserved() {
   expect(model.account?.userId).toBe('Alice');
   expect(getPrivateSwrIdentity()).toBe('Alice:Alice');
   expect(document.querySelector('textarea')?.value).toBe('unsaved source');
-  expect(sessionStorage.getItem(STUDIO_DRAFTS_STORAGE_KEY)).toBe('draft');
-  expect(localStorage.getItem(draft)).toBe('draft');
+  expect(safeSessionStorage()!.getItem(STUDIO_DRAFTS_STORAGE_KEY)).toBe('draft');
+  expect(safeLocalStorage()!.getItem(draft)).toBe('draft');
   expect(changed).not.toHaveBeenCalled();
 }
 
@@ -73,13 +74,13 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     await act(async () => root.render(<Workspace />));
     await act(async () => { await model.refresh(true); });
     request.mockClear();
-    window.addEventListener('motion:account-changed', changed);
+    unsubscribe = subscribePrivateAccountChanged(changed);
     document.querySelector('textarea')!.value = 'unsaved source';
-    sessionStorage.setItem(STUDIO_DRAFTS_STORAGE_KEY, 'draft');
-    localStorage.setItem(draft, 'draft');
+    safeSessionStorage()!.setItem(STUDIO_DRAFTS_STORAGE_KEY, 'draft');
+    safeLocalStorage()!.setItem(draft, 'draft');
   });
   afterEach(() => {
-    window.removeEventListener('motion:account-changed', changed);
+    unsubscribe();
     act(() => root.unmount());
     document.body.replaceChildren();
     setPrivateSwrIdentity(null);
@@ -88,14 +89,14 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     restore();
     document.querySelector('meta[name="od-public-base"]')?.remove();
     resetPublicBaseCache();
-    localStorage.removeItem('ogsd.logoutPending.v1');
-    localStorage.removeItem(OD_SILENT_SIGNIN_OPT_OUT_KEY);
+    safeLocalStorage()!.removeItem('ogsd.logoutPending.v1');
+    safeLocalStorage()!.removeItem(OD_SILENT_SIGNIN_OPT_OUT_KEY);
     vi.unstubAllGlobals();
     vi.resetAllMocks();
     vi.useRealTimers();
   });
 
-  it.each(['focus', 'visibilitychange', 'pageshow'])('checks the identity on %s inside the billing window', async event => {
+  it.each(['focus', 'visibilitychange', 'pageshow', 'online'])('checks the identity on %s inside the billing window', async event => {
     probe.mockResolvedValueOnce(identity('Bob'));
     request.mockResolvedValue(summary('Bob'));
     await activate(event);
@@ -103,9 +104,46 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     expect(request).toHaveBeenCalledTimes(1);
     expect(model.account).toMatchObject({ userId: 'Bob', balance: '73', activeWorkspace: { name: 'Bob' } });
     expect(getPrivateSwrIdentity()).toBe('Bob:Bob');
-    expect(localStorage.getItem(draft)).toBeNull();
-    expect(sessionStorage.getItem(STUDIO_DRAFTS_STORAGE_KEY)).toBeNull();
+    expect(safeLocalStorage()!.getItem(draft)).toBeNull();
+    expect(safeSessionStorage()!.getItem(STUDIO_DRAFTS_STORAGE_KEY)).toBeNull();
     expect(changed).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps private drafts and the current view on same-owner popup sign-in', async () => {
+    const editor = document.querySelector('textarea');
+    await act(async () => { await syncHostedAccountAfterSignIn(); });
+    expect(document.querySelector('textarea')).toBe(editor);
+    expectPreserved();
+  });
+
+  it.each(['switch', 'logout'])('retires recent tasks and workspace projects on verified %s', async outcome => {
+    function Recent() {
+      const tasks = useOptionalAgentTasks()!;
+      const workspace = useWorkspace(async () => {});
+      return <div>{tasks.conversations.map(chat => chat.title)}{workspace.projects.map(project => project.title)}</div>;
+    }
+    let owner = 'Alice';
+    probe.mockImplementation(async (input: string) => {
+      if (input.endsWith('/auth/me')) return outcome === 'logout' ? logout() : identity(owner);
+      if (input.endsWith('/projects')) return Response.json({ projects: [{ id: owner, title: owner + ' project' }] });
+      if (input.endsWith('/chats')) return Response.json({ conversations: [{ id: owner, title: owner + ' task' }] });
+      return Response.json({});
+    });
+    await act(async () => {
+      root.render(<><Workspace /><AgentTasksProvider activeChatId={null}><Recent /></AgentTasksProvider></>);
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(50));
+    expect(document.body.textContent).toContain('Alice task');
+    expect(document.body.textContent).toContain('Alice project');
+    owner = 'Bob';
+    request.mockResolvedValue(summary(owner));
+    await activate('online');
+    await act(async () => vi.advanceTimersByTimeAsync(50));
+    expect(document.body.textContent).not.toContain('Alice');
+    if (outcome === 'switch') {
+      expect(document.body.textContent).toContain('Bob task');
+      expect(document.body.textContent).toContain('Bob project');
+    }
   });
 
   it('runs exactly one more check after a pending read when focus returns again', async () => {
@@ -171,7 +209,7 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
   });
 
   it('ignores background events and a normal initial pageshow', async () => {
-    window.dispatchEvent(new Event('pageshow'));
+    simulateBrowserEvent(window, new Event('pageshow'));
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     try {
       await activate('focus', 'visibilitychange');

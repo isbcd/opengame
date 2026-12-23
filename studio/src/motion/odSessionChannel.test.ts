@@ -711,3 +711,39 @@ it.each(['app-1', 'app-2'])('uses the legacy owner for both logout targets when 
   expect(posts.map(([, init]) => JSON.parse(String(init?.body)))).toEqual(appUserId === 'app-1'
     ? [{ expectedAppUserId: 'app-1', expectedSessionId: 'sess-1' }] : []);
 });
+
+it('keeps both site and console subscriptions on channels with only onmessage', async () => {
+  useAmrMergedSite();
+  class MessageOnlyChannel extends FakeBroadcastChannel {
+    constructor(name: string) {
+      super(name);
+      Object.defineProperties(this, { addEventListener: { value: undefined }, removeEventListener: { value: undefined } });
+    }
+  }
+  Object.defineProperty(globalThis, 'BroadcastChannel', { configurable: true, value: MessageOnlyChannel });
+  const changes = vi.fn(), binding = vi.fn();
+  const stop = subscribeMergedSessionChanges(changes);
+  const unbind = subscribeMergedSessionChanges(binding);
+  const consoleTab = amrChannel().page, siteTab = otherPage().page;
+  try {
+    consoleTab.postMessage({ type: 'signing_out' });
+    consoleTab.postMessage({ type: 'signed_out', confirmedAtMs: 123 });
+    await settle();
+    expect(changes.mock.calls).toEqual([['signed_out', 'od-auth-session']]);
+    expect(binding).toHaveBeenCalledOnce();
+    unbind();
+    siteTab.postMessage({ type: 'od-session-changed', source: 'cloud', reason: 'logout' });
+    await settle();
+    expect(changes.mock.calls[1]).toEqual(['signed_out', 'od-session']);
+    expect(binding).toHaveBeenCalledOnce();
+    stop();
+    consoleTab.postMessage('changed');
+    await settle();
+    expect(changes).toHaveBeenCalledTimes(2);
+  } finally {
+    stop();
+    unbind();
+    consoleTab.close();
+    siteTab.close();
+  }
+});

@@ -1,28 +1,29 @@
 import { useSyncExternalStore } from 'react';
 
-let confirmedScope: string | null = null;
+let confirmedScope: string | null | undefined;
 let departures = 0;
 const listeners = new Set<() => void>();
 
 export function confirmAccountScope(scope: string | null) {
   if (scope === confirmedScope) return;
-  // The first summary cannot tell us who loaded content before it arrived.
-  if (confirmedScope !== null) departures++;
+  // The initial signed-in summary must not remount a draft. A verified
+  // guest, even before initial hydration, cannot keep private content.
+  if (hasConfirmedAccount()) departures++;
   confirmedScope = scope;
   for (const listener of listeners) listener();
 }
 
 export function resetConfirmedAccountForTest() {
-  confirmedScope = null;
+  confirmedScope = undefined;
   departures = 0;
 }
 
 export function hasConfirmedAccount() {
-  return confirmedScope !== null;
+  return confirmedScope != null;
 }
 
 export function hasAccountHistory() {
-  return hasConfirmedAccount() || departures > 0;
+  return confirmedScope !== undefined;
 }
 
 function subscribe(listener: () => void) {
@@ -31,7 +32,7 @@ function subscribe(listener: () => void) {
 }
 
 function snapshot() {
-  return departures > 0 && !hasConfirmedAccount() ? null : departures;
+  return confirmedScope === null ? null : departures;
 }
 
 export function useAccountDeparture() {

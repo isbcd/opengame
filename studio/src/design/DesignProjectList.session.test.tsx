@@ -8,9 +8,10 @@ import { ApplicationAccountMenu } from '../motion/ApplicationChrome';
 import { DesignProjectEditor } from './DesignProjectEditor';
 import { I18nProvider } from '../i18n/I18n';
 import { resetAccountSummaryCacheForTest, useAccountSummary } from '../motion/AccountSettings';
-import { observeAccountReturn } from '../motion/accountReturnTest';
+import { safeLocalStorage } from '../utils/safeStorage';
+import { returnToTab, simulateBrowserEvent } from '../motion/accountReturnTest';
 import { PRIVATE_SCOPE_STORAGE_KEY } from '../motion/privateAccountStorage';
-import { getPrivateSwrIdentity, setPrivateSwrIdentity } from '../motion/swrCache';
+import { dispatchPrivateAccountChanged, getPrivateSwrIdentity, setPrivateSwrIdentity } from '../motion/swrCache';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { DesignProjectList } from './DesignProjectList';
 import { designClient } from './designClient';
@@ -76,9 +77,7 @@ let root: ReturnType<typeof createRoot>;
 let reads = 0;
 let nextList: () => Promise<Response>;
 
-let returnToTab: ReturnType<typeof observeAccountReturn>;
 beforeEach(() => {
-  returnToTab = observeAccountReturn();
   openProject.mockClear();
   redirect.mockClear();
   resetAccountSummaryCacheForTest();
@@ -324,8 +323,8 @@ for (const prefix of ['', '/studio']) {
       request.mockResolvedValue(account(next));
       probe.mockResolvedValueOnce(outcome === 'logout' ? signedOut() : identity(next));
       await act(async () => {
-        window.dispatchEvent(new Event('focus'));
-        document.dispatchEvent(new Event('visibilitychange'));
+        returnToTab();
+        returnToTab('visibilitychange');
         await vi.waitFor(() => expect(probe).toHaveBeenCalledOnce());
       });
       expect(getPrivateSwrIdentity()).toBe(outcome === 'logout' ? null : next + ':default');
@@ -344,7 +343,7 @@ for (const prefix of ['', '/studio']) {
       await act(async () => { returnToTab(); });
       expect(editor.isConnected).toBe(true);
       request.mockResolvedValue({ authenticated: false });
-      await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+      await act(async () => { dispatchPrivateAccountChanged(false); });
       expect(editor.isConnected).toBe(false);
       expect(redirect).toHaveBeenCalledTimes(prefix ? 1 : 0);
       await act(async () => pending.resolve(identity('second')));
@@ -462,8 +461,8 @@ it.each(['console', 'site'])('retires a stale title when another tab clears stor
   request.mockReturnValue(logout.promise);
   await notifySession('logout', source === 'console');
   await act(async () => {
-    localStorage.removeItem(PRIVATE_SCOPE_STORAGE_KEY);
-    window.dispatchEvent(new StorageEvent('storage', { key: PRIVATE_SCOPE_STORAGE_KEY }));
+    safeLocalStorage()!.removeItem(PRIVATE_SCOPE_STORAGE_KEY);
+    simulateBrowserEvent(window, new StorageEvent('storage', { key: PRIVATE_SCOPE_STORAGE_KEY }));
   });
   await act(async () => logout.resolve({ authenticated: false }));
   await act(async () => pending.resolve(cards('Stale title')));
@@ -483,6 +482,17 @@ it.each(['console', 'site'])('keeps a pending %s confirmation through an offline
   probe.mockRejectedValue(new Error('Offline'));
   await act(async () => { returnToTab(); });
   await act(async () => logout.resolve({ authenticated: false }));
+  expect(host.textContent).not.toContain('First card');
+  expect(getPrivateSwrIdentity()).toBeNull();
+});
+
+it('retires projects on confirmed logout even before the first account summary settles', async () => {
+  const initial = Promise.withResolvers<unknown>();
+  request.mockReturnValueOnce(initial.promise);
+  await mountList(false);
+  request.mockResolvedValue({ authenticated: false });
+  await notifySession('logout', true);
+  await act(async () => initial.resolve(account('first')));
   expect(host.textContent).not.toContain('First card');
   expect(getPrivateSwrIdentity()).toBeNull();
 });

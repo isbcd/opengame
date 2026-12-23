@@ -83,18 +83,38 @@ export function noteOdSessionAccount(userId: string | undefined): void {
   announceOdSessionChange(previous ? 'switch' : 'login');
 }
 
+// A binding lookup and the account store can listen to the same channel.
+// Some hosts expose only onmessage, so unsubscribing one must keep the other.
+type SessionListener = (event: MessageEvent) => void;
+const messageListeners = new WeakMap<BroadcastChannel, Set<SessionListener>>();
+
+function listenForSession(target: BroadcastChannel, listener: SessionListener): () => void {
+  if (typeof target.addEventListener === 'function' && typeof target.removeEventListener === 'function') {
+    target.addEventListener('message', listener);
+    return () => target.removeEventListener('message', listener);
+  }
+  if (!('onmessage' in target)) return () => {};
+  let listeners = messageListeners.get(target);
+  if (!listeners) {
+    listeners = new Set();
+    messageListeners.set(target, listeners);
+    target.onmessage = event => listeners.forEach(notify => notify(event));
+  }
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 /** Calls `onChange` for every session notice from another same-origin page; returns the unsubscribe function. */
 export function subscribeOdSessionChanges(onChange: (message: OdSessionChangedMessage) => void): () => void {
   const target = openChannel();
-  if (!target?.addEventListener) return () => {};
+  if (!target) return () => {};
   const listener = (event: MessageEvent) => {
     if (!isOdSessionChangedMessage(event.data)) return;
     // A sign-out elsewhere ends this browser's account record too, so the next account is announced as a sign-in.
     if (event.data.reason === 'logout') safeLocalStorage()?.removeItem(LAST_ACCOUNT_KEY);
     onChange(event.data);
   };
-  target.addEventListener('message', listener);
-  return () => target.removeEventListener('message', listener);
+  return listenForSession(target, listener);
 }
 
 function readAmrSignoutConfig(doc?: MetaDocument): { origin: string; logout?: string } | null {
@@ -153,7 +173,7 @@ export function subscribeAmrAuthSessionChanges(
   onChange: (message: Exclude<AmrAuthSessionMessage, { readonly type: 'signing_out' }>) => void,
 ): () => void {
   const target = openAmrAuthSessionChannel();
-  if (!target?.addEventListener) return () => {};
+  if (!target) return () => {};
   const listener = (event: MessageEvent) => {
     if (!isAmrAuthSessionMessage(event.data)
       || (event.data !== 'changed' && event.data.type === 'signing_out')) {
@@ -164,8 +184,7 @@ export function subscribeAmrAuthSessionChanges(
     }
     onChange(event.data);
   };
-  target.addEventListener('message', listener);
-  return () => target.removeEventListener('message', listener);
+  return listenForSession(target, listener);
 }
 
 interface AmrSignoutNotificationState {

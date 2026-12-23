@@ -70,6 +70,18 @@ export function templateTrackingIds(context?: Pick<AttributionContext, 'gameId' 
   return { work_id: attribution?.gameId, template_id: attribution?.templateId };
 }
 
+let lastSignedInIdentity: string | null = null;
+
+export function syncAccountAttributionBoundary(value: AccountSummary) {
+  const next = value.state === 'signed-in'
+    ? (value.user?.email?.trim().toLowerCase() || value.user?.name?.trim() || '__signed_in__')
+    : null;
+  if (lastSignedInIdentity !== null && next !== lastSignedInIdentity) {
+    clearActiveTemplateAttribution();
+  }
+  lastSignedInIdentity = next;
+}
+
 /** Clears remembered template attribution (useful in tests and explicit resets). */
 export function clearActiveTemplateAttribution() {
   activeTemplateAttribution = null;
