@@ -2,6 +2,9 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
+import { chatHydration, hydrationCases } from './chatHydrationTestHarness';
+import { clearPrivateSwrCache, setPrivateSwrIdentity } from './swrCache';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { MediaGenerator } from './MediaGenerator';
 import { I18nProvider } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
@@ -36,6 +39,72 @@ async function mount(options: { action?: () => Promise<void>; job?: GenerationJo
   await act(async () => root!.render(<I18nProvider initialLocale={options.zh ? 'zh-CN' : 'en'}><MediaGenerator request={{ id: 'request', intent: 'edit', selection, prompt: 'forest', target: { projectId: 'project', compositionId: 'main', place: action, replace: action, importFiles: async () => {}, currentPlacement: () => ({ start: 0, duration: 3, track: 0 }) } }} onClose={() => {}} onSettings={() => {}} /></I18nProvider>));
   return { action, state, fetcher };
 }
+it.each(hydrationCases)('publishes only the original generator result during $stage hydration ($change)', async test => {
+  await mount();
+  setCachedCloudDisklessMode(true);
+  try {
+    const page = chatHydration(test);
+    const accepted = vi.fn(() => Response.json({ job: { ...initialJob, id: 'new', prompt: 'accepted' } }));
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.includes('/account/summary')) return page.read();
+      if (url.endsWith('/models/generate')) return page.post(init, accepted);
+      return Response.json({ jobs: [] });
+    });
+    await act(async () => button('Generate').click());
+    await page.finish();
+    expect(accepted).toHaveBeenCalledTimes(page.rejected ? 0 : 1);
+    expect(Boolean(document.querySelector('span[title="accepted"]'))).toBe(test.change === 'same');
+    expect(Boolean(document.querySelector('.motion-generator > .motion-media-error'))).toBe(page.rejected);
+  } finally { setCachedCloudDisklessMode(null); }
+});
+
+it('keeps one owner through a serial batch and does not repeat successful items on retry', async () => {
+  await mount();
+  const capture = vi.spyOn(await import('./chatOwner'), 'captureChatSubmission').mockReturnValue({ binding: { owner: { user: 'first', workspace: 'shared' } } });
+  const writes: (string | null)[] = [];
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (!url.endsWith('/models/generate')) return Response.json({});
+    writes.push(new Headers(init?.headers).get('x-studio-draft-user-id'));
+    if (writes.length === 2) return Response.json({ code: 'DRAFT_OWNER_MISMATCH', current: { user: 'second', workspace: 'shared', label: 'Second' } }, { status: 409 });
+    return Response.json({ job: { ...initialJob, id: 'job-' + writes.length } });
+  });
+  const count = [...document.querySelectorAll('select')].find(node => node.parentElement?.textContent?.includes('How many'))!;
+  await act(async () => { count.value = '3'; count.dispatchEvent(new Event('change', { bubbles: true })); });
+  await act(async () => button('Generate').click());
+  expect(writes).toEqual(['first', 'first']);
+  expect(capture).toHaveBeenCalledOnce();
+  expect(document.querySelector('.motion-media-error')?.textContent).toContain('charge its credits');
+  await act(async () => button('Generate').click());
+  expect(writes).toEqual(['first', 'first', 'second', 'second']);
+});
+
+it.each(['user', 'workspace', 'logout'])('stops the serial batch after a late acceptance across %s and return', async change => {
+  const first = { userId: 'first', workspaceId: 'shared' };
+  setPrivateSwrIdentity(first);
+  try {
+    await mount();
+    vi.spyOn(await import('./chatOwner'), 'captureChatSubmission').mockReturnValue({ binding: { owner: { user: 'first', workspace: 'shared' } } });
+    const keys: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (!url.endsWith('/models/generate')) return Response.json({ jobs: [] });
+      keys.push(JSON.parse(String(init.body)).idempotencyKey);
+      if (keys.length === 1) {
+        if (change === 'logout') clearPrivateSwrCache();
+        else setPrivateSwrIdentity(change === 'user' ? { ...first, userId: 'second' } : { ...first, workspaceId: 'next' });
+        setPrivateSwrIdentity(first);
+      }
+      return Response.json({ job: { ...initialJob, id: 'new', prompt: 'late' } });
+    });
+    const count = [...document.querySelectorAll('select')].find(node => node.parentElement?.textContent?.includes('How many'))!;
+    await act(async () => { count.value = '2'; count.dispatchEvent(new Event('change', { bubbles: true })); });
+    await act(async () => button('Generate').click());
+    expect(keys).toHaveLength(1);
+    expect(document.querySelector('span[title="late"], .motion-generator > .motion-media-error')).toBeNull();
+    await act(async () => button('Generate').click());
+    expect(keys).toEqual([expect.stringMatching(/-0$/), keys[0].slice(0, -1) + '1']);
+  } finally { act(() => { setPrivateSwrIdentity(null); }); }
+});
+
 const actions = [
   ['Place on timeline', 'Could not place the asset on the timeline.', 'Could not confirm placement. Check the timeline.', 'Return to the original project before placing this asset on the timeline.'],
   ['Replace selected image', 'Could not replace the image.', 'Could not confirm image replacement. Check the timeline.', 'Return to the original project before replacing this image.'],

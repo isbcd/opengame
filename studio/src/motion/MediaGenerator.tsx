@@ -1,13 +1,15 @@
+import type { ChatSubmission } from '../../../shared/chat-submission';
+import { useMediaSubmission, AcceptedChatOutsideScope, type MediaSubmission } from './useMediaSubmission';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
-import { gatewayRequest, generateAsset, loadGateway, type GatewayStatus, type Model, type GenerationJob, type Modality } from './gatewayClient';
+import { gatewayRequest, loadGateway, type GatewayStatus, type Model, type GenerationJob, type Modality } from './gatewayClient';
 import { generationOptions, resolveGenerationParameters, usesInputImageRatio, validateGenerationOptions } from '../../../shared/generation-options';
-import { applyVideoDisplayedDefaults, assertRetryEpoch, isAbortError, resolveMediaGeneratorVideoControls, resolveRetryVideoParameters, resolveVideoSubmissionParameters } from './videoSubmissionDefaults';
+import { applyVideoDisplayedDefaults, isAbortError, resolveMediaGeneratorVideoControls, resolveRetryVideoParameters, resolveVideoSubmissionParameters } from './videoSubmissionDefaults';
 import { peekCachedGateway } from './gatewayCache';
-import { getPrivateCacheEpoch } from './swrCache';
+import { getPrivateCacheEpoch, subscribePrivateStorageInvalidation } from './swrCache';
 import type { MediaRequest } from './MediaGatewayContext';
 import { useMediaPopoverPosition } from './useMediaPopoverPosition';
 import { useArtifactViewActive } from './ArtifactViewState';
@@ -96,7 +98,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const active = useArtifactViewActive();
   const popover = useMediaPopoverPosition(request.anchor, 640, active);
   const delivered = useRef(new Set<string>());
-  const submission = useRef<{ hash: string; id: string } | null>(null);
+  const submission = useRef<{ hash: string; id: string; next: number } | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -124,20 +126,22 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   }, []);
   useEffect(() => {
     if (!projectId) return;
+    const unsubscribe = subscribePrivateStorageInvalidation(leaving => { if (leaving) setJobs([]); });
     let active = true, pending = false;
     const refresh = async () => {
       if (pending) return; pending = true;
+      const epoch = getPrivateCacheEpoch();
       try {
         const value = await gatewayRequest<{ jobs: GenerationJob[] }>('generations?projectId=' + encodeURIComponent(projectId));
-        if (active) {
+        if (active && epoch === getPrivateCacheEpoch()) {
           setJobs(previous => value.jobs.map(job => latestJob(previous.find(item => item.id === job.id), job)));
           for (const job of value.jobs) if (job.state === 'completed' && job.idempotencyKey?.startsWith(request.id) && !delivered.current.has(job.id)) { delivered.current.add(job.id); request.onComplete?.(job); }
         }
-      } catch (e) { if (active) setError(e instanceof Error ? e.message : String(e)); }
+      } catch (e) { if (active && epoch === getPrivateCacheEpoch()) setError(e instanceof Error ? e.message : String(e)); }
       finally { pending = false; }
     };
     void refresh(); const timer = window.setInterval(() => void refresh(), 1500);
-    return () => { active = false; clearInterval(timer); };
+    return () => { active = false; unsubscribe(); clearInterval(timer); };
   }, [projectId, request]);
   const choices = data?.models.filter(m => m.modality === mediaKind && (!editing || m.supportsImageReference) && (kind !== 'voice' || m.mode === 'text-to-speech') && (kind !== 'music' || m.mode !== 'text-to-speech')) ?? [];
   const available = (model: Model) => {
@@ -178,8 +182,9 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       : !choices.some(available) && accountProvider?.available && accountProvider.mediaEntitlement === 'not-included',
   );
   const supportsShape = model && (model.provider !== 'fal' || model.modelId.startsWith('fal-ai/flux/') || model.modelId === 'fal-ai/wan/v2.2-a14b/text-to-video');
-  const submitRef = useRef<(autoRetry?: boolean) => Promise<void>>(async () => {});
-  async function submit(autoRetry = false) {
+  const captureMedia = useMediaSubmission();
+  const submitRef = useRef<(autoRetry?: MediaSubmission) => Promise<void>>(async () => {});
+  async function submit(autoRetry?: MediaSubmission) {
     if (cloudGuest) {
       openEntitlementModal({
         mode: 'guest', hookId: 'studio_generate', preferPopup: true,
@@ -188,9 +193,9 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       return;
     }
     if (!model) return;
+    const media = autoRetry ?? captureMedia();
     setBusy(true); setError('');
     try {
-      const submitEpoch = getPrivateCacheEpoch();
       const extra = JSON.parse(params);
       if (!extra || Array.isArray(extra) || typeof extra !== 'object') throw new Error(t('Advanced parameters must be a JSON object'));
       const submitControls = resolveMediaGeneratorVideoControls(model, ratio, duration, {
@@ -201,19 +206,18 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       if (!Number.isFinite(start) || start < 0 || start > 36000 || !Number.isFinite(submitControls.duration) || submitControls.duration < 0.1 || submitControls.duration > 600) throw new Error(t('Choose a start from 0–36000 seconds and a duration from 0.1–600 seconds'));
       const input = { modality: mediaKind, model: model.id, prompt, projectId, ...(editing ? { referenceAsset: request.selection!.path } : {}), parameters: generationParameters(model, submitControls.ratio, submitControls.duration, extra as Record<string, unknown>), usage: { ...request.usage, ...(request.target ? { compositionId: request.target.compositionId } : {}), ...(editing ? { elementId: request.selection!.elementId, property: 'src' } : {}) } };
       const hash = JSON.stringify({ ...input, count });
-      if (submission.current?.hash !== hash || autoRetry) submission.current = { hash, id: `${request.id}-${crypto.randomUUID()}` };
-      for (let index = 0; index < count; index++) {
-        if (getPrivateCacheEpoch() !== submitEpoch) {
-          throw new DOMException('The active workspace changed.', 'AbortError');
-        }
-        const { job } = await generateAsset({ ...input, idempotencyKey: `${submission.current.id}-${index}` });
-        if (getPrivateCacheEpoch() !== submitEpoch) {
-          throw new DOMException('The active workspace changed.', 'AbortError');
-        }
+      if (submission.current?.hash !== hash || submission.current.next >= count) submission.current = { hash, next: 0, id: `${request.id}-${crypto.randomUUID()}` };
+      const batch = submission.current;
+      while (batch.next < count) {
+        if (!media.current()) return;
+        const { job } = await media.model({ ...input, idempotencyKey: `${batch.id}-${batch.next}` });
+        batch.next++;
+        if (!media.current()) return;
         if (mountedRef.current) setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
       }
       submission.current = null;
     } catch (e) {
+      if (e instanceof AcceptedChatOutsideScope && submission.current) submission.current.next++;
       if (isAbortError(e)) return;
       const msg = e instanceof Error ? e.message : String(e);
       if (mountedRef.current) setError(msg);
@@ -227,7 +231,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
           provider: model.provider,
           onRecovered: () => {
             if (!mountedRef.current) return;
-            return submitRef.current(true);
+            return submitRef.current(media);
           },
         },
         { openModal: mountedRef.current },
@@ -236,10 +240,10 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     finally { if (mountedRef.current) setBusy(false); }
   }
   submitRef.current = submit;
-  async function retryFailedJob(failedJob: GenerationJob) {
-    const accountEpoch = getPrivateCacheEpoch();
+  async function retryFailedJob(failedJob: GenerationJob, original?: ChatSubmission) {
+    const media = captureMedia(failedJob.id, original);
     const hasRef = Boolean(failedJob.reference?.path);
-    const retryParameters = await resolveRetryVideoParameters({
+    const retryParameters = await media.prepare(() => resolveRetryVideoParameters({
       model: failedJob.model,
       modality: failedJob.modality,
       parameters: failedJob.parameters,
@@ -248,9 +252,9 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       cachedModels: [...(data?.models ?? []), ...(peekCachedGateway()?.models ?? [])],
       getEpoch: getPrivateCacheEpoch,
       loadCatalogModels: async () => (await loadGateway()).models,
-    });
-    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch, !mountedRef.current);
-    const { job } = await generateAsset({
+    }));
+    media.assertCurrent(!mountedRef.current);
+    const { job } = await media.model({
       modality: failedJob.modality,
       model: failedJob.model.id,
       mode: failedJob.model.mode,
@@ -261,7 +265,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       ...(failedJob.usage ? { usage: failedJob.usage } : {}),
       idempotencyKey: `${request.id}-retry-${crypto.randomUUID()}`,
     });
-    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch, !mountedRef.current);
+    if (!media.current()) return;
     if (mountedRef.current) {
       setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
     }

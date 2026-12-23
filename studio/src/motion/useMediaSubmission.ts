@@ -3,7 +3,7 @@ import { useI18n } from '../i18n/I18n';
 import { chatConflict } from '../utils/chatConflict';
 import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
 import { assetRequest } from './assetClient';
-import type { GenerationJob } from './gatewayClient';
+import { generateAsset, type GenerateInput, type GenerationJob } from './gatewayClient';
 import { getPrivateCacheEpoch } from './swrCache';
 import { useStudioSubmission } from '../hooks/useStudioSubmission';
 
@@ -37,11 +37,12 @@ export function useMediaSubmission() {
         throw error;
       }
     }
+    function assertCurrent(cancelled = false) {
+      if (cancelled || !current()) throw new DOMException('The active workspace changed.', 'AbortError');
+    }
     return {
-      current, prepare,
-      assertCurrent(cancelled = false) {
-        if (cancelled || !current()) throw new DOMException('The active workspace changed.', 'AbortError');
-      },
+      current, prepare, assertCurrent,
+      model: (input: GenerateInput) => generateAsset(input, { submission, prepare, assertCurrent }).catch(fail),
       asset: (args: Record<string, unknown>) => {
         type Result = { job: GenerationJob };
         return (submission ? assetRequest<Result>(args, submission) : assetRequest<Result>(args)).catch(fail);

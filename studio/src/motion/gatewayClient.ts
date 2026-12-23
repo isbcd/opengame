@@ -227,9 +227,25 @@ export async function loadGateway(options?: { refresh?: boolean }): Promise<Load
   });
 }
 /** Shared entry point for future property panels and other editor consumers. */
-export async function generateAsset(input: GenerateInput) {
+export async function generateAsset(input: GenerateInput, context?: {
+  submission?: ChatSubmission;
+  prepare: <T>(read: () => Promise<T>) => Promise<T>;
+  assertCurrent: () => void;
+}) {
+  // Only parameter resolution can be repeated across first-time account hydration.
+  if (input.modality === 'video') {
+    const epoch = getPrivateCacheEpoch();
+    const read = () => generateAssetInput(input);
+    input = context ? await context.prepare(read) : await read();
+    if (!context) assertGatewayAccount(epoch);
+  }
+  context?.assertCurrent();
+  return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', input, context && { submission: context.submission });
+}
+
+async function generateAssetInput(input: GenerateInput) {
   const modelId = input.model?.trim();
-  if (input.modality === 'video' && modelId) {
+  if (modelId) {
     const accountEpoch = getPrivateCacheEpoch();
     const references: readonly { role?: string }[] = input.referenceAsset ? [{}] : (input.library?.references ?? []);
     const hasFirstFrameInput = Boolean(input.referenceAsset)
@@ -259,9 +275,9 @@ export async function generateAsset(input: GenerateInput) {
       const { resolveVideoSubmissionParameters } = await defaultsPromise;
       assertGatewayAccount(accountEpoch);
       const parameters = resolveVideoSubmissionParameters(model, input.parameters, references);
-      return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', { ...input, parameters });
+      return { ...input, parameters };
     }
     assertGatewayAccount(accountEpoch);
   }
-  return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', input);
+  return input;
 }
