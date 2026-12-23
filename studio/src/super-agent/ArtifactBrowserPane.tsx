@@ -1348,6 +1348,10 @@ function matchCurrentFeedGame(artifact: SuperAgentArtifact, game?: GameCard | nu
   return !publication || game.templatePublicationId === publication ? game : null;
 }
 
+const gameTrailerUrl = (game?: GameCard | null) => game?.trailer?.status === 'ready' && game.trailer.videoUrl
+  ? gameResourceUrl(game.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
+  : null;
+
 type GameArtifactMeta = {
   hasPlayDetails?: boolean;
   game?: GameCard;
@@ -1564,12 +1568,9 @@ function GameProjectArtifactView({
     }
     if (trialPublication && hasPlayDetails && instantMeta?.templatePublicationId === trialPublication) return;
     if (instantMeta) {
-      const trailerUrl = instantMeta.trailer?.status === 'ready' && instantMeta.trailer.videoUrl
-        ? gameResourceUrl(instantMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
-        : null;
       onGameMeta?.({
         game: instantMeta,
-        trailerUrl,
+        trailerUrl: gameTrailerUrl(instantMeta),
         source: instantMeta.source ?? (bundledMatch ? 'template' : 'mine'),
         multiplayer: instantMeta.multiplayer === true,
         orientation: instantMeta.orientation,
@@ -1586,13 +1587,10 @@ function GameProjectArtifactView({
     void gameApi.lookup(projectId, trialPublication, true)
       .then(found => {
         if (cancelled) return;
-        const trailerUrl = found?.trailer?.status === 'ready' && found.trailer.videoUrl
-          ? gameResourceUrl(found.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
-          : null;
         onGameMeta?.({
           hasPlayDetails: Boolean(found),
           game: found ?? instantMeta ?? undefined,
-          trailerUrl,
+          trailerUrl: gameTrailerUrl(found),
           source: found?.source ?? (bundledMatch ? 'template' : 'mine'),
           multiplayer: (found ?? bundledMatch)?.multiplayer === true,
           orientation: (found ?? bundledMatch)?.orientation,
@@ -1686,9 +1684,7 @@ function GameProjectArtifactView({
     };
   }, [projectId, isDraftOrFailed, isMultiplayer]);
 
-  const trailerUrl = gameMeta?.trailer?.status === 'ready' && gameMeta.trailer.videoUrl
-    ? gameResourceUrl(gameMeta.trailer.videoUrl.replace(/^\/api\//, '/motion-api/'))
-    : null;
+  const trailerUrl = gameTrailerUrl(gameMeta);
 
   const isExternalGame = !projectId && Boolean(artifact.url && /^https?:\/\//i.test(artifact.url));
   const nonEmbeddableExternal = Boolean(communityMatch?.external && !communityMatch.external.embeddable);
