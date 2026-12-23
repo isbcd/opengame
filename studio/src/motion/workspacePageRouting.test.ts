@@ -658,6 +658,23 @@ it.each([
   expect(parsed.studio).toBeNull();
 });
 
+it('round-trips /odi and /channels without disturbing existing workspace routes', () => {
+  expect(readWorkspacePage('', '', '/odi')).toMatchObject({ odi: true, settings: null, notFound: false });
+  expect(readWorkspacePage('?page=odi', '', '/')).toMatchObject({ odi: true, settings: null, notFound: false });
+  expect(readWorkspacePage('', '', '/channels')).toMatchObject({ settings: 'channels', notFound: false });
+  expect(Boolean(readWorkspacePage('', '', '/channels').odi)).toBe(false);
+  expect(readWorkspacePage('?page=channels', '', '/')).toMatchObject({ settings: 'channels', notFound: false });
+  expect(Boolean(readWorkspacePage('?page=channels', '', '/').odi)).toBe(false);
+  expect(readWorkspacePage('', '', '/settings/channels')).toMatchObject({ settings: 'channels', notFound: false });
+
+  const odiHref = workspacePageHref('http://localhost/explore', { odi: true });
+  expect(odiHref).toBe('/odi');
+  const channelsHref = workspacePageHref('http://localhost/odi', { settings: 'channels' });
+  expect(channelsHref).toBe('/settings/channels');
+  const backToExplore = workspacePageHref('http://localhost/odi', { explore: true });
+  expect(backToExplore).toBe('/explore');
+});
+
 it('redirects legacy cloud model links to English for an unsupported browser locale', () => {
   setCachedCloudDisklessMode(true);
   vi.stubGlobal('navigator', { languages: ['nl-NL'] });

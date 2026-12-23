@@ -324,6 +324,7 @@ import { WechatPublishStore } from '../services/wechat-publish-store.ts';
 import { wechatPublishRoutes } from '../routes/games/wechat-publish.ts';
 import { pgGamePublications, type GamePublicationStore } from '../services/game-publication-store.ts';
 import { fleetRetireWorkspace } from '../../gateway/cloud/shelf/retire.ts';
+import { createChannelsAndOdiWiring, type ChannelsOdiApiDeps, type ChannelsOdiApiServices, type CloudChannelBridgePort } from './channels-odi-wiring.ts';
 import {
   DEFAULT_GAME_RUNTIME_TRACERT_UPSTREAM,
   GAME_RUNTIME_ANALYTICS_RELAY_PATH,
@@ -522,7 +523,7 @@ export type ApiEventBusPort = StudioEventBusPort &
   };
 
 /** Shape of `gateway/cloud-bridge.ts`; declared here so the strict cloud type check never loads it. */
-interface CloudBridge extends CloudBridgeRequestHandler {
+interface CloudBridge extends CloudBridgeRequestHandler, CloudChannelBridgePort {
   saveChatUpload: SaveChatUpload;
   createOwnedGame: CreateOwnedGame;
   refreshGameDelivery(
@@ -918,7 +919,7 @@ export function loadCloudBridge(config: Pick<AppConfig,
   return cloudBridge;
 }
 
-export interface CreateApiAppDeps {
+export interface CreateApiAppDeps extends ChannelsOdiApiDeps {
   trailerRuntime?: ReturnType<typeof createTrailerDispatch>;
   readonly config: AppConfig;
   readonly db: Database;
@@ -980,7 +981,7 @@ export interface CreateApiAppDeps {
   readonly resolveActiveAgentTurn?: (auth: AuthContext, projectId: string) => Promise<ActiveProjectAgentTurn | null>;
 }
 
-export interface ApiAppServices {
+export interface ApiAppServices extends ChannelsOdiApiServices {
   readonly authStore: AuthStore;
   readonly gateway: PlatformModelGateway;
   readonly catalog: CatalogService;
@@ -3044,6 +3045,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     ...deps.trackingOptions,
   });
   const workUsableMilestones = new WorkUsableMilestoneService(db);
+  const internalServiceToken = config.OPENGAME_INTERNAL_API_TOKEN ?? config.OPENDESIGN_INTERNAL_API_TOKEN;
   const turnColdArchive = new TurnColdArchiveService({
     enabled: config.APP_TRACKING_COLD_ARCHIVE_ENABLED,
     backend: config.objectStorageConfigured
@@ -3051,11 +3053,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       : config.APP_DATA_DIR
         ? new LocalFsColdArchiveBackend(path.join(config.APP_DATA_DIR, 'tracking-cold-archive'))
         : null,
-    salt:
-      config.SESSION_SECRET ??
-      config.OPENGAME_INTERNAL_API_TOKEN ??
-      config.OPENDESIGN_INTERNAL_API_TOKEN ??
-      'opendesign-cold-archive-v2',
+    salt: config.SESSION_SECRET ?? internalServiceToken ?? 'opendesign-cold-archive-v2',
   });
 
   const isExternalPilot = (actor: CloudTrackingBridgeActor, isPilot?: boolean) =>
@@ -3786,27 +3784,6 @@ export function createApiApp(deps: CreateApiAppDeps): {
     appOrigin: appOriginUrl.origin,
   }) : undefined);
 
-  const services: ApiAppServices = {
-    authStore,
-    gateway,
-    catalog,
-    welcomeBootstrap,
-    files,
-    history,
-    workspace,
-    assetNames,
-    workRounds,
-    archives,
-    assets,
-    exports: exportsService,
-    importAssets,
-    mediaJobs,
-    mcpDispatcher,
-    gameInteractions,
-    gamePlay,
-    gameSearch,
-  };
-
   const amrIdentity =
     deps.amrIdentity ??
     (config.AUTH_MODE === 'oidc'
@@ -3817,6 +3794,19 @@ export function createApiApp(deps: CreateApiAppDeps): {
           lens.createFetch({ spanNamePrefix: 'amr-identity' }),
         )
       : undefined);
+
+  const channelsOdi = createChannelsAndOdiWiring({
+    deps, config, internalServiceToken, amrIdentity, db, eventBus, defaultFetch: lens.createFetch({ spanNamePrefix: 'channels-odi' }),
+    cloudBridgeEnabled: isCloudBridgeEnabled(config), loadBridge: () => loadCloudBridge(config, authStore, authCache, db),
+    authStore, assets, publishApprovals, appOrigin: appOriginUrl.origin, publication, designPublication, motionPublication, logger,
+  });
+
+  const services: ApiAppServices = {
+    authStore, gateway, catalog, welcomeBootstrap, files, history, workspace, assetNames,
+    workRounds, archives, assets, exports: exportsService, importAssets, mediaJobs,
+    mcpDispatcher, gameInteractions, gamePlay, gameSearch, ...channelsOdi.services,
+  };
+
   activeCloudBridgeAmrIdentity = amrIdentity;
   bindCloudBridgeMediaObserver({ enabled: config.MODEL_GATEWAY_MODE === 'opendesign' && config.AUTH_MODE === 'oidc', authStore, amrIdentity, gateway });
 
@@ -4388,6 +4378,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       status: ok ? 'ready' : 'not_ready',
       version: VERSION,
       checks: { postgres, redis, storage: s3 },
+      channels: channelsOdi.getReadiness(redis),
       ...(errors.length > 0 ? { errors } : {}),
     };
   };
@@ -5635,6 +5626,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.patch('/cloud-api/games/:id/visibility', authWithWelcome, handleGameVisibilityUpdate);
   app.route('/motion-api/games', gamesRouter);
   app.route('/cloud-api/games', gamesRouter);
+  channelsOdi.mountRoutes(app, authWithWelcome, deps.rateLimiter);
 
   // -------------------------------------------------------------------------
   // 7b. Conversations, games and Agent runtime directories (OPEND-5989)
@@ -6569,6 +6561,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     rateLimiter,
     authStore,
     authCache,
+    channelRedis: redisCmd,
     mcpSessionStore,
     pilotSkillBundleStore,
     publishApprovalStore: new RedisPublishApprovalStore(redisCmd),
@@ -6583,6 +6576,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
     unregisterShelfBridge();
     await lens.shutdown(3000);
   });
+  shutdown.register('channels-odi', () => services.closeChannelsOdi());
   shutdown.register('cloud-tracking', () => cloudTracking.shutdown({ timeoutMs: 3000 }));
   if (mcpRecovery) {
     shutdown.register('mcp-recovery-reporter', async () => {

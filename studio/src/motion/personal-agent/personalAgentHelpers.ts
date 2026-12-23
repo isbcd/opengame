@@ -1,0 +1,208 @@
+import type { ChannelPlatform } from '../../../../shared/channels';
+import {
+  resolvePersonalAgentIdentity,
+  type ManagedSessionSummary,
+  type PersonalAgentActivityItem,
+  type PersonalAgentMessage,
+  type PersonalAgentStateSnapshot,
+} from '../../../../shared/personal-agent';
+import { navigateWorkspaceHistory } from '../../utils/workspaceHistory';
+import type { AgentExpression } from '../PersonalAgentAvatar';
+
+export type MainView = 'chat' | 'briefs' | 'schedules' | 'about';
+
+export type AttachedTarget = {
+  kind: 'session' | 'channel' | 'schedule' | 'memory' | 'studio';
+  id: string;
+  label: string;
+  chatId?: string;
+  platform?: ChannelPlatform;
+};
+
+export type AlertItem = {
+  id: string;
+  title: string;
+  summary: string;
+  chatId?: string;
+  isWaiting?: boolean;
+};
+
+export function navigateInternal(path: string) {
+  if (typeof window === 'undefined') return;
+  void navigateWorkspaceHistory(path);
+}
+
+export function formatMessageHoverTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  if (sameDay) {
+    return date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  }
+  return date.toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+export function formatMessageFullTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      // fail-open: fall back to legacy textarea copy when clipboard API is unavailable or denied.
+    }
+  }
+  if (typeof document === 'undefined') return false;
+  try {
+    const area = document.createElement('textarea');
+    area.value = text;
+    area.setAttribute('readonly', '');
+    area.style.position = 'fixed';
+    area.style.opacity = '0';
+    area.style.pointerEvents = 'none';
+    document.body.appendChild(area);
+    area.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(area);
+    return ok;
+  } catch {
+    // fail-open: clipboard copy is best-effort and may be blocked in sandboxed browsers.
+    return false;
+  }
+}
+
+export function shouldShowTimestamp(prev: PersonalAgentMessage | undefined, curr: PersonalAgentMessage): boolean {
+  if (!prev) return true;
+  const a = Date.parse(prev.createdAt);
+  const b = Date.parse(curr.createdAt);
+  if (Number.isNaN(a) || Number.isNaN(b)) return false;
+  return b - a >= 10 * 60_000;
+}
+
+export function normalizeSnapshot(data: PersonalAgentStateSnapshot): PersonalAgentStateSnapshot {
+  const profile = { ...data.profile, ...resolvePersonalAgentIdentity(data.profile) };
+  const sessions = Array.isArray(data.sessions) ? data.sessions : [];
+  const activities = Array.isArray(data.activities) ? data.activities : [];
+  const schedules = Array.isArray(data.schedules) ? data.schedules : [];
+  const briefs = Array.isArray(data.briefs) ? data.briefs : [];
+  const messages = Array.isArray(data.messages) ? data.messages : [];
+  const memories = Array.isArray(data.memories) ? data.memories : [];
+  const digest = typeof data.memoryDigest === 'string' ? data.memoryDigest.trim() : '';
+  const isOldIntro = profile.name !== data.profile.name && !memories.length && !sessions.length
+    && digest.startsWith(`${data.profile.name} is still getting to know you.`);
+  const fallbackDigest = memories.length > 0
+    ? memories.slice(0, 3).map((m) => m.content).join(' · ')
+    : `${profile.name} is still getting to know you. Chat naturally and I'll automatically remember what matters most.`;
+  return {
+    ...data,
+    profile,
+    messages,
+    memories,
+    sessions,
+    activities,
+    schedules,
+    briefs,
+    memoryDigest: digest && !isOldIntro ? digest : fallbackDigest,
+    workspaceSummary: data.workspaceSummary ?? {
+      activeSessions: sessions.length,
+      runningSessions: sessions.filter((s) => s.state === 'running').length,
+      totalArtifacts: sessions.reduce((sum, s) => sum + s.artifactCount, 0),
+      pendingApprovals: sessions.reduce((sum, s) => sum + s.pendingApprovalCount, 0),
+      activeSchedules: schedules.filter((s) => s.status === 'active').length,
+      unreadProactiveCount: messages.filter((m) => m.proactive).length,
+    },
+    contextStatus: data.contextStatus ?? {
+      totalMessages: messages.length,
+      archivedMessages: 0,
+      activeWindowMessages: messages.length,
+      uncompactedMessages: messages.length,
+      compactedThroughMessageId: profile.compactedThroughMessageId ?? null,
+      compactedMessageCount: profile.compactedMessageCount ?? 0,
+      compactionCount: profile.compactionCount ?? 0,
+      lastCompactedAt: profile.lastCompactedAt ?? null,
+      hasMoreOlderMessages: false,
+      estimatedActiveTokens: 0,
+      latestCompaction: null,
+    },
+  };
+}
+
+export function resolveAgentPresence(args: {
+  authRequired: boolean;
+  error: string | null;
+  isPaused: boolean;
+  loading: boolean;
+  hasState: boolean;
+  sending: boolean;
+  busySessionId: string | null;
+  approval: ManagedSessionSummary | undefined;
+  pendingApprovalTotal: number;
+  activeSession: ManagedSessionSummary | null;
+  waiting: ManagedSessionSummary | undefined;
+  pendingActivities: PersonalAgentActivityItem[];
+  running: ManagedSessionSummary | undefined;
+  runningSessions: number | undefined;
+  enabledChannelCount: number;
+  t: (key: string, params?: Record<string, string | number>) => string;
+}): { mood: AgentExpression; text: string; dot: string } {
+  const {
+    authRequired,
+    error,
+    isPaused,
+    loading,
+    hasState,
+    sending,
+    busySessionId,
+    approval,
+    pendingApprovalTotal,
+    activeSession,
+    waiting,
+    pendingActivities,
+    running,
+    runningSessions,
+    enabledChannelCount,
+    t,
+  } = args;
+  if (authRequired) return { mood: 'resting', text: t('Sign in required'), dot: 'failed' };
+  if (error) return { mood: 'concerned', text: t('Unavailable'), dot: 'failed' };
+  if (isPaused) return { mood: 'resting', text: t('Paused'), dot: 'idle' };
+  if (loading && !hasState) return { mood: 'working', text: t('Loading…'), dot: 'running' };
+  if (sending) return { mood: 'working', text: t('Replying…'), dot: 'running' };
+  if (busySessionId) return { mood: 'working', text: t('Working…'), dot: 'running' };
+  const titled = (label: string, title?: string) => (title ? `${label} · ${title}` : label);
+  if (approval || pendingApprovalTotal > 0) {
+    return { mood: 'waiting', text: titled(t('Waiting for approval'), approval?.title), dot: 'waiting' };
+  }
+  if (activeSession?.state === 'failed') {
+    return { mood: 'concerned', text: titled(t('Failed'), activeSession.title), dot: 'failed' };
+  }
+  const needsInput = waiting ?? pendingActivities.find((a) => a.status === 'waiting');
+  if (needsInput) return { mood: 'waiting', text: titled(t('Waiting'), needsInput.title), dot: 'waiting' };
+  if (running) return { mood: 'working', text: titled(t('Running'), running.title), dot: 'running' };
+  const count = pendingActivities.length || runningSessions;
+  if (count) return { mood: 'working', text: `${count} ${t('Running tasks')}`, dot: 'running' };
+  const text = activeSession?.title || (enabledChannelCount
+    ? t('{count} connected', { count: enabledChannelCount })
+    : t('Ready'));
+  return { mood: 'idle', text, dot: activeSession?.state ?? 'connected' };
+}

@@ -1,0 +1,562 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import {
+  createTurnJobConsumerHandler,
+  createWorkerTurnJobBridge,
+  runWithChannelInboundContext,
+} from '../../src/channels/cloud-turn-job-bridge.ts';
+import {
+  decodeCallbackMediaPayload,
+  encodeCallbackMediaPayload,
+  MAX_TURN_JOB_MEDIA_BYTES,
+} from '../../src/channels/codecs/turn-job-media.ts';
+import { createLocalChannelCoordinator } from '../../src/channels/stores/redis-coord.ts';
+import { createInMemoryCloudTurnJobPort } from '../../src/channels/turn-job-port.ts';
+import { PERSONAL_AGENT_SESSION_ID, type ChannelUploadedAttachment, type OutboundChannelMessage } from '../../src/channels/types.ts';
+import {
+  deliverChannelCallback,
+  startChannelsWorker,
+  validateChannelsWorkerEncryptionKey,
+} from '../../src/entrypoints/worker-channels.ts';
+import { runWorkerEntrypoint } from '../../src/entrypoints/worker.ts';
+import { nodeHttpFetch } from '../harness/channel-simulator.ts';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
+
+test('worker encryption startup is fail-closed', () => {
+  assert.throws(() => validateChannelsWorkerEncryptionKey({}), /ENCRYPTION_KEY/);
+  validateChannelsWorkerEncryptionKey({ CHANNEL_CREDENTIAL_ENCRYPTION_KEY: 'v2:' + 'x'.repeat(32) });
+});
+
+test('worker exposes health and readiness probes', async () => {
+  const worker = startChannelsWorker({ port: 0, host: '127.0.0.1' });
+  const { port } = await worker.ready;
+  assert.equal((await nodeHttpFetch(`http://127.0.0.1:${port}/healthz`)).status, 200);
+  assert.equal((await nodeHttpFetch(`http://127.0.0.1:${port}/readyz`)).status, 200);
+  await worker.shutdown();
+});
+
+test('worker.ts dispatches WORKER_ROLE=channels and package.json exposes worker:channels script', async () => {
+  const pkg = JSON.parse(readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')) as {
+    scripts?: Record<string, string>;
+  };
+  assert.equal(
+    pkg.scripts?.['worker:channels'],
+    'WORKER_ROLE=channels node --experimental-strip-types src/entrypoints/worker.ts',
+  );
+
+  const handle = await runWorkerEntrypoint({
+    WORKER_ROLE: 'channels',
+    NODE_ENV: 'test',
+    PORT: '0',
+    BIND_HOST: '127.0.0.1',
+    CHANNEL_CREDENTIAL_ENCRYPTION_KEY: 'v1:' + 'k'.repeat(32),
+    CHANNELS_WORKER_NO_EXIT: '1',
+  });
+  assert.equal(handle.role, 'channels');
+  assert.ok('port' in handle && handle.port > 0);
+  try {
+    const hz = await nodeHttpFetch(`http://127.0.0.1:${handle.port}/healthz`);
+    assert.equal(hz.status, 200);
+    const rz = await nodeHttpFetch(`http://127.0.0.1:${handle.port}/readyz`);
+    assert.equal(rz.status, 200);
+  } finally {
+    await handle.close('test-complete');
+  }
+});
+
+test('durable turn port deduplicates submissions, consumes jobs, and enforces consumer authorization', async () => {
+  const port = createInMemoryCloudTurnJobPort();
+  const first = await port.submit({ idempotencyKey: 'same', workspaceId: 'w', channelId: 'c', payload: { text: 'hi' } });
+  const second = await port.submit({ idempotencyKey: 'same', workspaceId: 'w', channelId: 'c', payload: { text: 'duplicate' } });
+  assert.equal(first.id, second.id);
+  const callback = await port.enqueueCallback!({ deliveryId: 'd', jobId: first.id, channelId: 'c', payload: { ok: true } });
+  assert.equal((await port.enqueueCallback!({ deliveryId: 'd', jobId: first.id, channelId: 'c', payload: {} })).deliveryId, callback.deliveryId);
+  assert.equal((await port.claimPendingCallbacks!(1)).length, 1);
+
+  // Full worker-bridge <-> API consumer round-trip for direct turn, deploy, Odi session, and authz denial
+  const livePort = createInMemoryCloudTurnJobPort();
+  const upsertedSessions: string[] = [];
+  const bridge = createWorkerTurnJobBridge(livePort, { syncTimeoutMs: 5_000 });
+  const consumerHandler = createTurnJobConsumerHandler({
+    turnJobs: livePort,
+    routerDeps: {
+      store: {
+        upsertSession: async (input: {
+          channelId: string;
+          externalThreadKey: string;
+          externalChatId: string;
+          externalSenderId: string;
+          externalSenderName?: string | null;
+          superAgentChatId: string;
+          contextMeta?: Record<string, unknown> | null;
+        }) => {
+          upsertedSessions.push(input.superAgentChatId);
+          return {
+            id: 'sess-rec-1',
+            channelId: input.channelId,
+            externalThreadKey: input.externalThreadKey,
+            externalChatId: input.externalChatId,
+            externalSenderId: input.externalSenderId,
+            externalSenderName: input.externalSenderName ?? null,
+            superAgentChatId: input.superAgentChatId,
+            contextMeta: input.contextMeta ?? null,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+        },
+      } as never,
+      coordinator: createLocalChannelCoordinator(),
+      runner: bridge.runner,
+      publicOrigin: 'https://cloud.example.test',
+    },
+    runner: {
+      runTurn: async (_owner, input) => ({
+        chatId: input.chatId ?? 'sa-consumed-1',
+        state: 'idle',
+        assistantText: `Consumed: ${input.text}`,
+        artifacts: [],
+        approvals: [],
+      }),
+      stopTurn: async () => {},
+      answerApproval: async (_o, chatId) => ({
+        chatId,
+        state: 'idle',
+        assistantText: 'Approved',
+        artifacts: [],
+        approvals: [],
+      }),
+      getChat: async () => null,
+    },
+    deploy: {
+      publishProject: async () => ({
+        targetKind: 'game',
+        projectId: 'proj-1',
+        status: 'published',
+        url: 'https://play.example.test/proj-1',
+        message: 'Published',
+      }),
+      getPublicationStatus: async () => ({
+        targetKind: 'game',
+        projectId: 'proj-1',
+        status: 'published',
+        message: 'Live',
+      }),
+      stopPublication: async () => ({
+        targetKind: 'game',
+        projectId: 'proj-1',
+        status: 'stopped',
+        message: 'Stopped',
+      }),
+    },
+    sessions: {
+      listSessions: async () => [{
+        chatId: 'sa-odi-1',
+        title: 'Odi Task',
+        state: 'idle',
+        updatedAt: new Date().toISOString(),
+        messageCount: 1,
+        artifactCount: 0,
+        pendingApprovalCount: 0,
+      }],
+      inspectSession: async () => null,
+      searchSessions: async () => [],
+      createAndRunSession: async () => ({ chatId: 'sa-odi-2', state: 'idle', assistantText: 'created', artifacts: [], approvals: [] }),
+      sendToSession: async () => ({ chatId: 'sa-odi-1', state: 'idle', assistantText: 'sent', artifacts: [], approvals: [] }),
+      stopSession: async () => {},
+      answerSessionApproval: async () => ({ chatId: 'sa-odi-1', state: 'idle', assistantText: 'approved', artifacts: [], approvals: [] }),
+      renameSession: async () => true,
+    },
+    authorizeActor: async (owner) => (
+      owner.ownerId === 'viewer-blocked'
+        ? { allowed: false, reason: 'workspace_write_forbidden' }
+        : { allowed: true }
+    ),
+  });
+
+  const consumer = livePort.startConsumer!(consumerHandler, { pollIntervalMs: 20 });
+  try {
+    // 1. Direct async turn enqueues job -> consumer runs -> enqueues formatted platform callback
+    const submitted = await bridge.runner.runTurn(
+      { workspaceId: 'ws-1', ownerId: 'owner-1' },
+      {
+        channelId: 'ch-1',
+        title: 'Test turn',
+        text: 'Make a runner game',
+        requestId: 'req-direct-1',
+        inboundContext: {
+          platform: 'feishu',
+          chatId: 'oc-1',
+          threadKey: 'oc-1',
+          senderId: 'ou-1',
+          chatType: 'group',
+        },
+      },
+    );
+    assert.equal(submitted.state, 'running');
+
+    // Wait for callback to appear
+    let deliveredPayload: OutboundChannelMessage | null = null;
+    for (let i = 0; i < 40; i += 1) {
+      const pending = await livePort.claimPendingCallbacks!(5);
+      if (pending.length > 0) {
+        deliveredPayload = pending[0]!.payload as OutboundChannelMessage;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert.ok(deliveredPayload, 'Expected consumer to enqueue formatted callback');
+    assert.match(deliveredPayload.text, /Consumed: Make a runner game/);
+    assert.deepEqual(upsertedSessions, ['sa-consumed-1']);
+
+    // 2. Deploy & Odi session tools round-trip synchronously through the consumer
+    const pub = await bridge.deploy.publishProject(
+      { workspaceId: 'ws-1', ownerId: 'owner-1' },
+      { targetKind: 'game', projectId: 'proj-1', requireApproval: false, channelPlatform: 'feishu' },
+    );
+    assert.equal(pub.status, 'published');
+    assert.equal(pub.url, 'https://play.example.test/proj-1');
+
+    const listed = await bridge.sessions.listSessions({ workspaceId: 'ws-1', ownerId: 'owner-1' });
+    assert.equal(listed.length, 1);
+    assert.equal(listed[0]!.chatId, 'sa-odi-1');
+
+    // 3. Unauthorized viewer turn job fails and enqueues forbidden error callback
+    const blocked = await bridge.runner.runTurn(
+      { workspaceId: 'ws-1', ownerId: 'viewer-blocked' },
+      {
+        channelId: 'ch-1',
+        title: 'Blocked turn',
+        text: 'Should be rejected',
+        requestId: 'req-blocked-1',
+        inboundContext: {
+          platform: 'feishu',
+          chatId: 'oc-1',
+          threadKey: 'oc-1',
+          senderId: 'ou-viewer',
+          chatType: 'group',
+        },
+      },
+    );
+    let failedJob = await livePort.getJob!(blocked.chatId);
+    for (let i = 0; i < 40 && failedJob?.status !== 'failed'; i += 1) {
+      await new Promise((r) => setTimeout(r, 25));
+      failedJob = await livePort.getJob!(blocked.chatId);
+    }
+    assert.equal(failedJob?.status, 'failed');
+    assert.equal(failedJob?.error, 'workspace_write_forbidden');
+  } finally {
+    await consumer.stop();
+  }
+});
+
+test('deliverChannelCallback retries transient failures with bounded exponential backoff up to maxAttempts=5', async () => {
+  const port = createInMemoryCloudTurnJobPort();
+  await port.enqueueCallback!({
+    deliveryId: 'cb-retry-1',
+    jobId: 'job-retry-1',
+    channelId: 'ch-1',
+    payload: { deliveryUrl: 'https://callback.example.test/hook', text: 'hello' },
+  });
+
+  // 1st attempt fails -> scheduled back to pending with attempts=1 and future nextAttemptAt
+  const [attempt1] = await port.claimPendingCallbacks!(1);
+  assert.ok(attempt1);
+  assert.equal(attempt1.attempts, 1);
+
+  let webhookCalls = 0;
+  const firstOutcome = await deliverChannelCallback(attempt1, {
+    turnJobs: port,
+    store: { getByIdPublic: async () => null },
+    workerId: 'worker-test',
+    maxAttempts: 5,
+    retryBaseMs: 50,
+    retryMaxMs: 500,
+    fetchImpl: (async () => {
+      webhookCalls += 1;
+      return new Response('unavailable', { status: 503 });
+    }) as typeof fetch,
+  });
+  assert.equal(firstOutcome, 'retrying');
+  const afterFirst = await port.getCallback!('cb-retry-1');
+  assert.equal(afterFirst?.status, 'pending');
+  assert.equal(afterFirst?.attempts, 1);
+  assert.ok(afterFirst?.nextAttemptAt && Date.parse(afterFirst.nextAttemptAt) > Date.now() - 10);
+
+  // Immediately re-polling must skip because nextAttemptAt has not elapsed yet
+  assert.equal((await port.claimPendingCallbacks!(1)).length, 0);
+
+  // Wait for backoff window -> 2nd attempt succeeds -> delivered
+  await new Promise((resolve) => setTimeout(resolve, 75));
+  const [attempt2] = await port.claimPendingCallbacks!(1);
+  assert.ok(attempt2);
+  assert.equal(attempt2.attempts, 2);
+
+  const secondOutcome = await deliverChannelCallback(attempt2, {
+    turnJobs: port,
+    store: { getByIdPublic: async () => null },
+    workerId: 'worker-test',
+    maxAttempts: 5,
+    retryBaseMs: 50,
+    retryMaxMs: 500,
+    fetchImpl: (async () => {
+      webhookCalls += 1;
+      return new Response('ok', { status: 200 });
+    }) as typeof fetch,
+  });
+  assert.equal(secondOutcome, 'delivered');
+  assert.equal(webhookCalls, 2);
+  const afterSecond = await port.getCallback!('cb-retry-1');
+  assert.equal(afterSecond?.status, 'delivered');
+  assert.equal(afterSecond?.nextAttemptAt, undefined);
+  assert.equal(afterSecond?.error, undefined);
+
+  // Terminal failure after maxAttempts=5 consecutive failures
+  await port.enqueueCallback!({
+    deliveryId: 'cb-retry-terminal',
+    jobId: 'job-retry-terminal',
+    channelId: 'ch-1',
+    payload: { deliveryUrl: 'https://callback.example.test/fail', text: 'boom' },
+  });
+  let lastOutcome: 'delivered' | 'retrying' | 'failed' = 'retrying';
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    const [claimed] = await port.claimPendingCallbacks!(1);
+    assert.ok(claimed, `Expected claim on attempt ${attempt}`);
+    assert.equal(claimed.attempts, attempt);
+    lastOutcome = await deliverChannelCallback(claimed, {
+      turnJobs: port,
+      store: { getByIdPublic: async () => null },
+      workerId: 'worker-test',
+      maxAttempts: 5,
+      retryBaseMs: 1,
+      retryMaxMs: 1,
+      fetchImpl: (async () => new Response('fail', { status: 500 })) as typeof fetch,
+    });
+    if (attempt < 5) {
+      assert.equal(lastOutcome, 'retrying');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  assert.equal(lastOutcome, 'failed');
+  const terminal = await port.getCallback!('cb-retry-terminal');
+  assert.equal(terminal?.status, 'failed');
+  assert.equal(terminal?.attempts, 5);
+  assert.equal(terminal?.nextAttemptAt, undefined);
+  assert.equal((await port.claimPendingCallbacks!(1)).length, 0);
+});
+
+test('turn-job media codec preserves PNG bytes via bounded base64 and rejects invalid/oversized payloads', () => {
+  const pngBytes = Buffer.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+  ]);
+  const encoded = encodeCallbackMediaPayload({
+    text: 'Here is your image',
+    media: [{ kind: 'image', filename: 'card.png', mimeType: 'image/png', bytes: pngBytes }],
+  }) as { media: Array<{ bytes?: unknown; bytesBase64?: string }> };
+  assert.equal(encoded.media[0]!.bytes, undefined);
+  assert.equal(typeof encoded.media[0]!.bytesBase64, 'string');
+
+  const jsonRoundTripped = JSON.parse(JSON.stringify(encoded));
+  const decoded = decodeCallbackMediaPayload(jsonRoundTripped) as {
+    media: Array<{ bytes?: Uint8Array; bytesBase64?: string }>;
+  };
+  assert.equal(decoded.media[0]!.bytesBase64, undefined);
+  assert.ok(decoded.media[0]!.bytes instanceof Uint8Array);
+  assert.deepEqual(Buffer.from(decoded.media[0]!.bytes!), pngBytes);
+
+  // Legacy JSON-serialized Buffer fallback
+  const legacyDecoded = decodeCallbackMediaPayload(JSON.parse(JSON.stringify({
+    media: [{ kind: 'image', filename: 'legacy.png', mimeType: 'image/png', bytes: pngBytes }],
+  }))) as { media: Array<{ bytes?: Uint8Array }> };
+  assert.ok(legacyDecoded.media[0]!.bytes instanceof Uint8Array);
+  assert.deepEqual(Buffer.from(legacyDecoded.media[0]!.bytes!), pngBytes);
+
+  // Oversized and malformed rejection
+  assert.throws(
+    () => encodeCallbackMediaPayload({
+      media: [{ kind: 'file', filename: 'big.bin', mimeType: 'application/octet-stream', bytes: Buffer.alloc(MAX_TURN_JOB_MEDIA_BYTES + 1) }],
+    }),
+    /exceeds/,
+  );
+  assert.throws(
+    () => decodeCallbackMediaPayload({
+      media: [{ kind: 'image', filename: 'bad.png', mimeType: 'image/png', bytesBase64: '!!!not-base64!!!' }],
+    }),
+    /malformed/,
+  );
+});
+
+test('worker bridge supports uploadAttachment, run_turn attachments pass-through, and startAsyncSession exceeding syncTimeoutMs', async () => {
+  const port = createInMemoryCloudTurnJobPort();
+  const receivedRunAttachments: ChannelUploadedAttachment[][] = [];
+  const receivedUploadNames: string[] = [];
+  const upsertedSessions: Array<{ superAgentChatId: string; contextMeta?: Record<string, unknown> | null }> = [];
+  const bridge = createWorkerTurnJobBridge(port, {
+    syncTimeoutMs: 60,
+    asyncTimeoutMs: 5_000,
+    asyncPollIntervalMs: 20,
+  });
+
+  const consumerHandler = createTurnJobConsumerHandler({
+    turnJobs: port,
+    routerDeps: {
+      store: {
+        upsertSession: async (input: {
+          channelId: string;
+          externalThreadKey: string;
+          externalChatId: string;
+          externalSenderId: string;
+          externalSenderName?: string | null;
+          superAgentChatId: string;
+          contextMeta?: Record<string, unknown> | null;
+        }) => {
+          upsertedSessions.push({
+            superAgentChatId: input.superAgentChatId,
+            contextMeta: input.contextMeta,
+          });
+          return {
+            id: 'sess-async-1',
+            ...input,
+            externalSenderName: input.externalSenderName ?? null,
+            contextMeta: input.contextMeta ?? null,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+          };
+        },
+      } as never,
+      coordinator: createLocalChannelCoordinator(),
+      runner: bridge.runner,
+      publicOrigin: 'https://ws.example.test',
+    },
+    runner: {
+      uploadAttachment: async (_owner, input) => {
+        receivedUploadNames.push(`${input.filename}:${input.bytes.byteLength}`);
+        return {
+          id: 'att-uploaded-1',
+          kind: 'image',
+          title: input.filename,
+          mimeType: input.mimeType,
+          sizeBytes: input.bytes.byteLength,
+        };
+      },
+      runTurn: async (_owner, input) => {
+        receivedRunAttachments.push(input.attachments ?? []);
+        return {
+          chatId: 'sa-attach-1',
+          state: 'idle',
+          assistantText: `Saw ${input.attachments?.length ?? 0} attachment(s)`,
+          artifacts: [],
+          approvals: [],
+        };
+      },
+      stopTurn: async () => {},
+      answerApproval: async (_o, chatId) => ({ chatId, state: 'idle', assistantText: 'ok', artifacts: [], approvals: [] }),
+      getChat: async () => null,
+    },
+    sessions: {
+      listSessions: async () => [],
+      inspectSession: async () => null,
+      searchSessions: async () => [],
+      createAndRunSession: async (_owner, input) => {
+        receivedRunAttachments.push(input.attachments ?? []);
+        // Deliberately exceed syncTimeoutMs (60ms)
+        await new Promise((resolve) => setTimeout(resolve, 220));
+        return {
+          chatId: 'sa-long-odi-1',
+          state: 'idle',
+          assistantText: 'Long Odi task completed!',
+          artifacts: [],
+          approvals: [],
+        };
+      },
+      sendToSession: async () => ({ chatId: 'sa-long-odi-1', state: 'idle', assistantText: 'sent', artifacts: [], approvals: [] }),
+      stopSession: async () => {},
+      answerSessionApproval: async () => ({ chatId: 'sa-long-odi-1', state: 'idle', assistantText: 'approved', artifacts: [], approvals: [] }),
+      renameSession: async () => true,
+    },
+  });
+
+  const consumer = port.startConsumer!(consumerHandler, { pollIntervalMs: 15 });
+  try {
+    // 1. uploadAttachment round-trips bytes cleanly and feeds run_turn
+    const uploaded = await bridge.runner.uploadAttachment!(
+      { workspaceId: 'ws-1', ownerId: 'owner-1' },
+      { filename: 'sketch.png', mimeType: 'image/png', bytes: Buffer.from([1, 2, 3, 4, 5]) },
+    );
+    assert.deepEqual(receivedUploadNames, ['sketch.png:5']);
+    assert.equal(uploaded.id, 'att-uploaded-1');
+
+    await bridge.runner.runTurn(
+      { workspaceId: 'ws-1', ownerId: 'owner-1' },
+      {
+        channelId: 'ch-1',
+        title: 'Direct with attachment',
+        text: 'Use this image',
+        requestId: 'req-with-att-1',
+        attachments: [uploaded],
+      },
+    );
+
+    // 2. startAsyncSession returns immediately and completes past syncTimeoutMs=60ms
+    const settledResults: string[] = [];
+    const inboundCtx = {
+      platform: 'feishu' as const,
+      chatId: 'oc-odi-long',
+      threadKey: 'oc-odi-long',
+      senderId: 'ou-owner',
+      chatType: 'dm' as const,
+      durableCallbackHandled: false,
+    };
+    const startedAt = Date.now();
+    const started = await runWithChannelInboundContext(inboundCtx, () =>
+      bridge.sessions.startAsyncSession!(
+        { workspaceId: 'ws-1', ownerId: 'owner-1' },
+        {
+          title: 'Long Odi task',
+          text: 'Generate a full game',
+          requestId: 'req-odi-long-1',
+          attachments: [uploaded],
+        },
+        async (res) => {
+          settledResults.push(res.assistantText);
+        },
+      ),
+    );
+    assert.equal(started.state, 'running');
+    assert.equal(inboundCtx.durableCallbackHandled, true);
+    assert.ok(Date.now() - startedAt < 100, 'startAsyncSession must return immediately without blocking on syncTimeoutMs');
+
+    let cbPayload: OutboundChannelMessage | null = null;
+    for (let i = 0; i < 60; i += 1) {
+      const claimed = await port.claimPendingCallbacks!(5);
+      if (claimed.length > 0) {
+        cbPayload = claimed[0]!.payload as OutboundChannelMessage;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.ok(cbPayload, 'Expected durable callback from long-running pa_start_async');
+    assert.match(cbPayload.text, /Long Odi task completed!/);
+    assert.ok(
+      cbPayload.links?.some((l) => l.url === 'https://ws.example.test/odi'),
+      `Expected /odi link in async Odi callback, got: ${JSON.stringify(cbPayload.links)}`,
+    );
+    assert.equal(upsertedSessions[0]?.superAgentChatId, PERSONAL_AGENT_SESSION_ID);
+    assert.equal(upsertedSessions[0]?.contextMeta?.activeWorkerChatId, 'sa-long-odi-1');
+    assert.equal(receivedRunAttachments.length, 2);
+    assert.equal(receivedRunAttachments[0]![0]?.id, 'att-uploaded-1');
+    assert.equal(receivedRunAttachments[1]![0]?.id, 'att-uploaded-1');
+
+    // Give detached onSettled watcher one beat to finish
+    for (let i = 0; i < 30 && settledResults.length === 0; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    assert.deepEqual(settledResults, ['Long Odi task completed!']);
+  } finally {
+    await consumer.stop();
+  }
+});

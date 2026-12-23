@@ -5,13 +5,7 @@ import { Component, memo, Suspense, useCallback, useEffect, useMemo, useRef, use
 import { createPortal } from 'react-dom';
 import type { Modality } from '../../../shared/gateway';
 import type { ScenarioId } from '../../../shared/scenarios';
-import {
-  creativeStudios,
-  type CreativeStudio,
-  type ExploreCommunity,
-  type MediaStudio,
-  type TechniqueStudio,
-} from '../../../shared/studio-catalog';
+import { creativeStudios, type CreativeStudio, type ExploreCommunity, type MediaStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { SuperAgentChatSummary, SuperAgentExternalTaskSummary } from '../../../shared/super-agent';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { HappyWanMark, NanoBananaMark } from '../../../packages/design-system/react/ExternalProductMarks';
@@ -25,12 +19,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { preloadWorkspacePage } from '../router/lazyPages';
 import { prefetchStudioTarget } from '../router/routePrefetch';
 import { useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
-import {
-  ConversationRowContent,
-  conversationTaskTooltip,
-  ExternalTaskRowContent,
-  externalTaskTooltip,
-} from '../super-agent/ConversationSidebar';
+import { ConversationRowContent, conversationTaskTooltip, ExternalTaskRowContent, externalTaskTooltip } from '../super-agent/ConversationSidebar';
 import { getDesktopBridge, isDesktopApp, openExternalUrl, useDesktopChrome } from '../utils/platformHost';
 import { lazyWithChunkReload } from '../utils/chunkReload';
 import { ApplicationAccountMenu } from './ApplicationChrome';
@@ -40,6 +29,7 @@ import { PricingEntry } from './PricingEntry';
 import { SidebarUpgradeCard } from './SidebarUpgradeCard';
 import { AudioNavMenu, ImageMegaMenu, VideoMegaMenu } from './workspaceFeatureImports';
 import { BetaBadge } from './BetaBadge';
+import { SidebarOdiNav } from './personal-agent/SidebarOdiNav';
 import {
   mediaLabels,
   mediaNavDestination,
@@ -534,8 +524,10 @@ export type AppNavigationProps = {
   cinemaActive?: boolean;
   scenarioActive?: ScenarioId | 'hub' | null;
   settings: SettingsSection | null;
+  odiActive?: boolean;
   trackingPage: CreativePage;
   onNewTask: () => void;
+  onOpenOdi?: () => void;
   onOpenAgentStart?: (mode: SuperAgentRouteMode | null) => void;
   onSelectChat: (chatId: string) => void;
   onOpenPage: (page: 'explore' | 'inspiration' | 'mcp' | 'plugins' | 'agent', client?: McpClient) => void;
@@ -741,8 +733,10 @@ export function AppSidebar({
   cinemaActive,
   scenarioActive,
   settings,
+  odiActive = false,
   trackingPage,
   onNewTask, loginBonus,
+  onOpenOdi,
   onOpenAgentStart,
   onSelectChat,
   onOpenPage,
@@ -1524,6 +1518,10 @@ export function AppSidebar({
             )}
           </div>
         )}
+        <SidebarOdiNav
+          odiActive={odiActive} conversations={conversations} onOpenOdi={onOpenOdi}
+          openSettings={openSettings} navigateAndClose={navigateAndClose} scheduleCloseFlyout={scheduleCloseFlyout}
+        />
       </div>
 
       <div

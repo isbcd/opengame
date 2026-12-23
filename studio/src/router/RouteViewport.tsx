@@ -64,6 +64,7 @@ import { RouteErrorBoundary } from './RouteErrorBoundary';
 import { resolveActiveWorkspaceRoute } from './routeRegistry';
 import { useCloudFeatureEnabled, useExternalAgentSetupAvailable } from '../utils/cloudFeatures';
 import { GameBuildReadyNotice } from '../super-agent/GameBuildReadyNotice';
+import { OdiRouteSurface } from './OdiRouteSurface';
 
 function RouteLoadingFallback() {
   return (
@@ -280,7 +281,7 @@ export function RouteViewport({
     ...(page.specialty?.id === 'tv' && !tvCanvasCompanionActive ? (['tv'] as const) : []),
     ...(assetsOpen ? (['assets'] as const) : []),
   ]);
-  const superAgentActive = page.superAgent && !templatesPage && !settings;
+  const superAgentActive = page.superAgent && !templatesPage && !settings && !page.odi;
   const gameStudioActive = gameStudioEnabled && page.specialty?.id === 'game' && !skillsOpen && !settings && !templatesPage;
   const adsStudioActive = openAdsEnabled && page.specialty?.id === 'ads' && !skillsOpen && !settings && !templatesPage;
   // Retain the brief and the last template form without keeping the media-heavy hub mounted.
@@ -999,6 +1000,7 @@ export function RouteViewport({
       )}
 
       {standaloneMcp && !templatesPage && <SettingsSurfaceBoundary>{mcpPage}</SettingsSurfaceBoundary>}
+      {page.odi && !templatesPage && !visibleSettings && <OdiRouteSurface openSettings={openSettings} navigatePage={navigatePage} />}
 
       {visibleSettings === 'brand-kit' && brandKitEnabled ? (
         <SettingsSurfaceBoundary key="brand-kit">
