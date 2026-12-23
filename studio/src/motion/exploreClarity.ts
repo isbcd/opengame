@@ -103,7 +103,7 @@ export function createExploreClarityController(
   let stopped = false;
   let hasEnteredExplore = false;
   let lockUploads: (() => void) | null = null;
-  let signInStopped: boolean | undefined;
+  let sealed: boolean | undefined;
   let bootstrap: ClarityFn | undefined;
   let tag: HTMLScriptElement | undefined;
   let cancelPending: (() => void) | null = null;
@@ -190,11 +190,38 @@ export function createExploreClarityController(
     else if (doc.head) doc.head.appendChild(script);
   };
 
-  const stop = (env: ExploreClarityEnv | null) => {
+  const stop = (env: ExploreClarityEnv | null, forSignIn = false): boolean => {
+    if (sealed !== undefined) return sealed;
     clearPendingSchedule();
-    if (stopped || (!started && !hasEnteredExplore)) return;
+    if (!forSignIn && (stopped || !hasEnteredExplore)) return true;
     stopped = true;
-    if (started && env) stopRecorder(env.window, false);
+    if (!started) return true;
+    if (!env) return false;
+    const win = env.window;
+    // Preserve the original route behavior on documents without embedded sign-in.
+    if (!lockUploads && !forSignIn) return stopRecorder(win, false);
+    // A late capability change must also protect a previously loaded tag.
+    lockUploads ??= prepareClarityTransport(win);
+    if (bootstrap && win.clarity === bootstrap) {
+      lockUploads?.();
+      // Removing a script cannot cancel execution once the browser has fetched it.
+      // Discard queued calls and any late startup commands from the tag.
+      tag?.remove();
+      Object.defineProperty(bootstrap, 'q', { get: () => [], set: () => {} });
+      sealed = Boolean(lockUploads);
+      return sealed;
+    }
+    // Allow the synchronous final flush, then seal every later upload.
+    try {
+      sealed = stopRecorder(win, true) && Boolean(lockUploads);
+    } finally {
+      lockUploads?.();
+    }
+    // Clarity also registers a persistent page-cache restore listener.
+    win.addEventListener('pageshow', event => {
+      if (event.persisted && !stopRecorder(win, true)) sealed = false;
+    });
+    return sealed;
   };
 
   return {
@@ -269,34 +296,7 @@ export function createExploreClarityController(
     },
 
     stopForSignIn() {
-      if (signInStopped !== undefined) return signInStopped;
-      stopped = true;
-      clearPendingSchedule();
-      const win = resolveEnv()?.window;
-      if (!started) return true;
-      if (!win) return false;
-      // A late capability change must also protect a previously loaded tag.
-      lockUploads ??= prepareClarityTransport(win);
-      if (bootstrap && win.clarity === bootstrap) {
-        lockUploads?.();
-        // Removing a script cannot cancel execution once the browser has fetched it.
-        // Discard queued calls and any late startup commands from the tag.
-        tag?.remove();
-        Object.defineProperty(bootstrap, 'q', { get: () => [], set: () => {} });
-        signInStopped = Boolean(lockUploads);
-        return signInStopped;
-      }
-      // Allow the synchronous pre-dialog flush, then seal every later upload.
-      try {
-        signInStopped = stopRecorder(win, true) && Boolean(lockUploads);
-      } finally {
-        lockUploads?.();
-      }
-      // Clarity also registers a persistent page-cache restore listener.
-      win.addEventListener('pageshow', event => {
-        if (event.persisted && !stopRecorder(win, true)) signInStopped = false;
-      });
-      return signInStopped;
+      return stop(resolveEnv(), true);
     },
 
     dispose() {

@@ -180,6 +180,38 @@ describe('Explore-only Microsoft Clarity controller (Plan A)', () => {
     expect(document.querySelector('script[data-openmotion-clarity]')).toBeNull();
   });
 
+  it('discards late startup on Explore exit even without opening the dialog', () => {
+    const controller = explore();
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    const { clarity } = window as unknown as { clarity: { q: unknown[][] } };
+    controller.sync(false);
+    clarity.q.unshift(['start']);
+    expect(clarity.q).toEqual([]);
+    expect(document.querySelector('script[data-openmotion-clarity]')).toBeNull();
+  });
+
+  it('locks uploads on Explore exit even when every stop command fails', () => {
+    const original = vi.fn(() => true);
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'sendBeacon');
+    Object.defineProperty(navigator, 'sendBeacon', { configurable: true, writable: true, value: original });
+    const controller = explore();
+    controller.sync(true);
+    vi.advanceTimersByTime(2000);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    Object.assign(window, { clarity: () => { throw new Error('private-fixture'); } });
+    try {
+      controller.sync(false);
+      expect(navigator.sendBeacon('https://k.clarity.ms/collect', 'test')).toBe(true);
+      expect(original).not.toHaveBeenCalled();
+      expect(controller.stopForSignIn()).toBe(false);
+    } finally {
+      if (descriptor) Object.defineProperty(navigator, 'sendBeacon', descriptor);
+      else Reflect.deleteProperty(navigator, 'sendBeacon');
+      warn.mockRestore();
+    }
+  });
+
   it('queues a stop for a pending SDK restart on a route change', () => {
     const controller = explore();
     controller.sync(true);
