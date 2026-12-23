@@ -96,6 +96,7 @@ import { publicDesignFiles, resolveDesignSystemFile } from '../../packages/desig
 import { injectRuntimeConfigIntoHtml } from '../../packages/observability/config.ts';
 import { studioWebObservability } from '../infra/web-sentry-build.ts';
 import { injectTrackingRuntimeConfigIntoHtml } from '../../shared/tracking-runtime-config.ts';
+import { studioScriptHashes } from './studio-script-hashes.ts';
 import { runtimeProductTag } from '../../shared/product-identity.ts';
 import { detectRequestCountry, injectRuntimeCountry } from '../../shared/runtime-country.ts';
 import { commitProjectEdit } from '../services/project-edit.ts';
@@ -386,7 +387,7 @@ import {
 } from '../infra/redis.ts';
 import { ShutdownCoordinator, closeHttpServerWithDrain, retireDrainingSockets } from '../infra/shutdown.ts';
 import { StorageService } from '../infra/storage.ts';
-import { parseStudioCspExtraFrameOrigins, studioScriptHashes } from '../infra/studio-csp.ts';
+import { parseStudioCspExtraFrameOrigins } from '../infra/studio-csp.ts';
 import { applyIsolatedPreviewHeaders, buildStudioDocumentSecurityHeaders, normalizeCspOrigin, studioAuthCspOptions } from './studio-document-headers.ts';
 import { missingStudioBuildAssetResponse } from './studio-build-assets.ts';
 export { buildStudioDocumentSecurityHeaders };

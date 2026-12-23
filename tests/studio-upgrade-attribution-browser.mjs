@@ -1,5 +1,6 @@
 // Run after build:studio with node --test tests/studio-upgrade-attribution-browser.mjs.
 import assert from 'node:assert/strict';
+import { runtimeProductTag } from '../shared/product-identity.ts';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -28,7 +29,7 @@ function assertAttribution(href, origin) {
 
 test('signed-in Studio preserves landing attribution on upgrade links and API requests across a page reload', { timeout: 60_000 }, async () => {
   const html = (await readFile(new URL('index.html', build), 'utf8')).replace('</head>',
-    '<script>window.__OM_SOURCE_PRODUCT__="opengame"</script><meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="session" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>');
+    runtimeProductTag('opengame') + '<meta name="openmotion-runtime" content="cloud-diskless"><meta name="openmotion-auth" content="session" data-one-tap="0"><meta name="cloud-features" content="gameStudio"></head>');
   const browser = await chromium.launch({ executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
     ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'), headless: true });
   const assetRequests = [];

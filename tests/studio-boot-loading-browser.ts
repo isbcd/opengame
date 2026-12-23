@@ -1,9 +1,13 @@
 // Run after build:studio with node --test tests/studio-boot-loading-browser.ts.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import test from 'node:test';
 import puppeteer from 'puppeteer-core';
 import { createMergedSiteTestApp, MERGED_ORIGIN } from './cloud/merged-site-harness.ts';
 import { fileURLToPath } from 'node:url';
+import { presenterScript } from '../studio/src/design/presenterScript.ts';
+import { videoEscapeScript } from '../studio/src/motion/xVideoEmbed.ts';
+import { guideBridgeScript } from '../shared/template-motion-guide-document.ts';
 
 const buildDir = new URL('../studio/build/', import.meta.url);
 
@@ -13,12 +17,22 @@ test('the built startup shell shows only the centered brand mark before Studio l
     PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test', APP_PRODUCT: 'opengame',
     SENTRY_WEB_DSN: 'https://public@example.test/123', SENTRY_ENVIRONMENT: 'staging',
   });
-  const response = await app.request('/agent', { headers: { 'x-od-public-origin': MERGED_ORIGIN, 'cf-ipcountry': 'US' } });
+  const headers = { 'x-od-public-origin': MERGED_ORIGIN, 'cf-ipcountry': 'US' };
+  const response = await app.request('/agent', { headers });
+  assert.equal(response.status, 200);
   const html = await response.text();
   const policy = response.headers.get('content-security-policy')!;
   const scripts = policy.split('; ').find(part => part.startsWith('script-src '))!;
   assert.ok(scripts && !scripts.includes("'unsafe-inline'"));
   assert.match(html, /od-public-base/);
+  const cached = await app.request('/agent', { headers: { ...headers, 'if-none-match': response.headers.get('etag')! } });
+  assert.equal(cached.status, 304);
+  assert.equal(cached.headers.get('content-security-policy'), policy);
+  for (const route of ['/agent?embed=1', '/not-a-studio-route']) {
+    const variant = await app.request(route, { headers: { ...headers, 'cf-ipcountry': 'DE' } });
+    assert.equal(variant.status, route.includes('embed') ? 200 : 404);
+    assert.ok(variant.headers.get('content-security-policy')?.split('; ').includes(scripts));
+  }
   const browser = await puppeteer.launch({
     executablePath: process.env.HYPERFRAMES_BROWSER_PATH || (process.platform === 'darwin'
       ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : '/usr/bin/google-chrome'),
@@ -55,6 +69,13 @@ test('the built startup shell shows only the centered brand mark before Studio l
         }));
         await page.goto('http://studio.test/', { waitUntil: 'domcontentloaded' });
         assert.equal(requestError, undefined, 'startup HTML requests should succeed');
+        const boot = await page.evaluate(() => Array.from(document.scripts)
+          .filter(script => !script.src && script.type !== 'application/json')
+          .map(script => script.text));
+        assert.equal(boot.length, 3);
+        const sources = [...boot, presenterScript, videoEscapeScript, guideBridgeScript(false), guideBridgeScript(true)];
+        const expected = sources.map(source => `'sha256-${createHash('sha256').update(source).digest('base64')}'`);
+        assert.deepEqual(scripts.split(' ').filter(source => source.startsWith("'sha")), expected);
         assert.deepEqual(await page.evaluate(() => {
           const runtime = window as unknown as Record<string, unknown>;
           return [

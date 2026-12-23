@@ -1,13 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import path from 'node:path';
 import { communityGames } from '../../shared/community-games.ts';
 import { EXTERNAL_PLAYABLE_PROVIDER_HOSTS } from '../../shared/external-playable-feed.ts';
-
-// Read only the build artifact, never scripts from a localized or request-specific document.
-export function studioScriptHashes(runtimeRoot: string): string[] {
-  const file = path.join(runtimeRoot, 'studio/build/script-hashes.txt');
-  return existsSync(file) ? readFileSync(file, 'utf8').trim().split('\n') : [];
-}
 
 // Reject whitespace, CSP delimiters, quotes, controls, wildcards, backslashes, userinfo, query/hash, and `%`.
 const UNSAFE_CSP_ORIGIN_CHARS_RE = /[\s;,"'\x00-\x1f\x7f*\\@?#%]/;
