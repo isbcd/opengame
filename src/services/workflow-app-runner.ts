@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -35,9 +35,91 @@ import type { StoragePort } from '../contracts/storage.ts';
 import type { WorkflowAppActorSnapshot } from '../db/schema/workflow-apps.ts';
 import type { Logger } from '../infra/logger.ts';
 import type { MediaJobPort } from '../routes/models.ts';
-import type { ClaimedWorkflowAppRun, WorkflowAppsStore } from './workflow-apps-store.ts';
+import type { ClaimedWorkflowAppRun, ClaimWorkflowRunOptions, WorkflowAppsStore } from './workflow-apps-store.ts';
 
 const execFileAsync = promisify(execFile);
+
+function resolveFfmpegBin(): string {
+  return 'ffmpeg';
+}
+
+function resolveFfprobeBin(): string {
+  return 'ffprobe';
+}
+
+let cachedHasLocalFfmpeg: boolean | null = null;
+export function hasLocalFfmpegBinary(): boolean {
+  if (cachedHasLocalFfmpeg !== null) return cachedHasLocalFfmpeg;
+  try {
+    execFileSync(resolveFfmpegBin(), ['-version'], { stdio: 'ignore', timeout: 3_000 });
+    cachedHasLocalFfmpeg = true;
+  } catch {
+    // fail-open: stateless api containers intentionally omit ffmpeg and delegate stitch to worker-media.
+    cachedHasLocalFfmpeg = false;
+  }
+  return cachedHasLocalFfmpeg;
+}
+
+function isLikelyVideoContainer(buf: Buffer): boolean {
+  if (buf.byteLength < 64) return false;
+  // ISO BMFF / MP4 / MOV (`ftyp` box at bytes 4..8)
+  if (buf.subarray(4, 8).toString('ascii') === 'ftyp') return true;
+  // Matroska / WebM EBML header
+  if (buf[0] === 0x1a && buf[1] === 0x45 && buf[2] === 0xdf && buf[3] === 0xa3) return true;
+  // AVI (`RIFF....AVI `)
+  if (buf.subarray(0, 4).toString('ascii') === 'RIFF' && buf.subarray(8, 12).toString('ascii') === 'AVI ') {
+    return true;
+  }
+  return false;
+}
+
+interface ProbedClipMeta {
+  readonly width: number;
+  readonly height: number;
+  readonly durationSec: number;
+  readonly hasAudio: boolean;
+}
+
+async function probeVideoClip(filePath: string): Promise<ProbedClipMeta | null> {
+  try {
+    const { stdout } = await execFileAsync(
+      resolveFfprobeBin(),
+      ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', filePath],
+      { timeout: 15_000, maxBuffer: 4 * 1024 * 1024 },
+    );
+    const parsed = JSON.parse(stdout) as {
+      streams?: Array<{ codec_type?: string; width?: number; height?: number; duration?: string }>;
+      format?: { duration?: string };
+    };
+    const streams = Array.isArray(parsed.streams) ? parsed.streams : [];
+    const video = streams.find((s) => s.codec_type === 'video');
+    if (!video) return null;
+    const rawW = Number(video.width ?? 720);
+    const rawH = Number(video.height ?? 1280);
+    const width = Math.max(2, Math.floor((Number.isFinite(rawW) && rawW > 0 ? rawW : 720) / 2) * 2);
+    const height = Math.max(2, Math.floor((Number.isFinite(rawH) && rawH > 0 ? rawH : 1280) / 2) * 2);
+    const rawDur = Number(parsed.format?.duration ?? video.duration ?? 5);
+    const durationSec = Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 5;
+    const hasAudio = streams.some((s) => s.codec_type === 'audio');
+    return { width, height, durationSec, hasAudio };
+  } catch {
+    // fail-open: return null if ffprobe is unavailable or clip is synthetic test data.
+    return null;
+  }
+}
+
+async function hasCjkFontInstalled(): Promise<boolean> {
+  try {
+    const { stdout } = await execFileAsync('fc-list', [':lang=zh', 'family'], {
+      timeout: 3_000,
+      maxBuffer: 512 * 1024,
+    });
+    return stdout.trim().length > 0;
+  } catch {
+    // fail-open: skip burning CJK subtitles if fontconfig/CJK fonts are unavailable.
+    return false;
+  }
+}
 
 export interface WorkflowAppLlmPort {
   planDramaAd(input: {
@@ -55,6 +137,7 @@ export interface WorkflowAppStitchResult {
   readonly finalStorageKey: string;
   readonly finalBytes: number;
   readonly usedFfmpeg: boolean;
+  readonly durationSec?: number;
 }
 
 export interface WorkflowAppStitchPort {
@@ -86,6 +169,8 @@ export interface WorkflowAppRunnerDeps {
   readonly pollIntervalMs?: number;
   readonly idleIntervalMs?: number;
   readonly leaseMs?: number;
+  readonly onlySteps?: readonly string[];
+  readonly excludeSteps?: readonly string[];
 }
 
 export function buildActorSnapshotFromAuth(auth: AuthContext): WorkflowAppActorSnapshot {
@@ -383,107 +468,172 @@ export function createFfmpegWorkflowAppStitcher(
         throw new Error('Cannot stitch video: no completed shot clips available');
       }
 
+      const ffmpegBin = resolveFfmpegBin();
+      const hasRealVideo = sortedClips.some((c) => isLikelyVideoContainer(c.buffer));
       const tempDir = await mkdtemp(path.join(os.tmpdir(), 'od-wf-stitch-'));
       let cleanBytesBuf: Buffer = Buffer.concat(sortedClips.map((c) => c.buffer));
       let finalBytesBuf: Buffer = cleanBytesBuf;
       let usedFfmpeg = false;
+      let durationSec: number | undefined;
 
       try {
-        const listLines: string[] = [];
+        const clipPaths: string[] = [];
         for (const clip of sortedClips) {
           const clipPath = path.join(tempDir, `shot_${pad2(clip.index)}.mp4`);
           await writeFile(clipPath, clip.buffer);
-          listLines.push(`file '${clipPath.replace(/'/g, "'\\''")}'`);
+          clipPaths.push(clipPath);
         }
-        const concatPath = path.join(tempDir, 'concat.txt');
         const srtPath = path.join(tempDir, 'subtitles.srt');
         const cleanPath = path.join(tempDir, 'clean.mp4');
         const finalPath = path.join(tempDir, 'final.mp4');
-        await writeFile(concatPath, `${listLines.join('\n')}\n`, 'utf8');
         await writeFile(srtPath, srt, 'utf8');
 
-        try {
-          await execFileAsync('ffmpeg', [
-            '-y',
-            '-f',
-            'concat',
-            '-safe',
-            '0',
-            '-i',
-            concatPath,
-            '-c',
-            'copy',
-            '-movflags',
-            '+faststart',
-            cleanPath,
-          ]);
+        if (!hasRealVideo) {
+          // Unit tests and offline synthetic buffers cannot be decoded by FFmpeg; keep deterministic fallback.
+          cleanBytesBuf = Buffer.concat(sortedClips.map((c) => c.buffer));
+          finalBytesBuf = cleanBytesBuf;
+        } else {
+          const probed: ProbedClipMeta[] = [];
+          for (const clipPath of clipPaths) {
+            const meta = await probeVideoClip(clipPath);
+            probed.push(meta ?? { width: 720, height: 1280, durationSec: 5, hasAudio: false });
+          }
+
+          if (clipPaths.length === 1) {
+            await execFileAsync(
+              ffmpegBin,
+              ['-y', '-i', clipPaths[0], '-c', 'copy', '-movflags', '+faststart', cleanPath],
+              { timeout: 120_000, maxBuffer: 16 * 1024 * 1024 },
+            );
+          } else {
+            // Normalize every clip's dimensions, pixel format, frame rate, and audio stream via filter_complex
+            // so heterogeneous AI-generated clips always concatenate into a full-duration, scrubbable MP4.
+            const targetW = probed[0]?.width ?? 720;
+            const targetH = probed[0]?.height ?? 1280;
+            const anyAudio = probed.some((m) => m.hasAudio);
+            const ffmpegArgs: string[] = ['-y'];
+            for (const clipPath of clipPaths) {
+              ffmpegArgs.push('-i', clipPath);
+            }
+
+            const filterParts: string[] = [];
+            const concatRefs: string[] = [];
+            for (let i = 0; i < clipPaths.length; i += 1) {
+              const meta = probed[i];
+              filterParts.push(
+                `[${i}:v]scale=${targetW}:${targetH}:force_original_aspect_ratio=decrease,pad=${targetW}:${targetH}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=24,format=yuv420p[v${i}]`,
+              );
+              if (anyAudio) {
+                if (meta.hasAudio) {
+                  filterParts.push(
+                    `[${i}:a]aresample=44100:async=1,aformat=sample_fmts=fltp:channel_layouts=stereo[a${i}]`,
+                  );
+                } else {
+                  filterParts.push(`anullsrc=r=44100:cl=stereo:d=${meta.durationSec.toFixed(3)}[a${i}]`);
+                }
+                concatRefs.push(`[v${i}][a${i}]`);
+              } else {
+                concatRefs.push(`[v${i}]`);
+              }
+            }
+
+            if (anyAudio) {
+              filterParts.push(`${concatRefs.join('')}concat=n=${clipPaths.length}:v=1:a=1[vout][aout]`);
+              ffmpegArgs.push(
+                '-filter_complex',
+                filterParts.join(';'),
+                '-map',
+                '[vout]',
+                '-map',
+                '[aout]',
+                '-c:v',
+                'libx264',
+                '-preset',
+                'veryfast',
+                '-crf',
+                '20',
+                '-pix_fmt',
+                'yuv420p',
+                '-c:a',
+                'aac',
+                '-b:a',
+                '128k',
+                '-movflags',
+                '+faststart',
+                cleanPath,
+              );
+            } else {
+              filterParts.push(`${concatRefs.join('')}concat=n=${clipPaths.length}:v=1:a=0[vout]`);
+              ffmpegArgs.push(
+                '-filter_complex',
+                filterParts.join(';'),
+                '-map',
+                '[vout]',
+                '-c:v',
+                'libx264',
+                '-preset',
+                'veryfast',
+                '-crf',
+                '20',
+                '-pix_fmt',
+                'yuv420p',
+                '-movflags',
+                '+faststart',
+                cleanPath,
+              );
+            }
+
+            await execFileAsync(ffmpegBin, ffmpegArgs, { timeout: 180_000, maxBuffer: 16 * 1024 * 1024 });
+          }
+
           cleanBytesBuf = await readFile(cleanPath);
           usedFfmpeg = true;
-        } catch (copyErr) {
-          try {
-            await execFileAsync('ffmpeg', [
-              '-y',
-              '-f',
-              'concat',
-              '-safe',
-              '0',
-              '-i',
-              concatPath,
-              '-c:v',
-              'libx264',
-              '-preset',
-              'veryfast',
-              '-pix_fmt',
-              'yuv420p',
-              '-c:a',
-              'aac',
-              '-movflags',
-              '+faststart',
-              cleanPath,
-            ]);
-            cleanBytesBuf = await readFile(cleanPath);
-            usedFfmpeg = true;
-          } catch (encodeErr) {
-            logger?.warn('FFmpeg concat unavailable or input clips are synthetic; using direct fallback bytes', {
-              runId,
-              copyError: copyErr instanceof Error ? copyErr.message : String(copyErr),
-              encodeError: encodeErr instanceof Error ? encodeErr.message : String(encodeErr),
-            });
+          const stitchedMeta = await probeVideoClip(cleanPath);
+          if (stitchedMeta?.durationSec) {
+            durationSec = Math.round(stitchedMeta.durationSec);
           }
-        }
 
-        if (usedFfmpeg) {
-          try {
-            const escapedSrt = srtPath.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'");
-            await execFileAsync('ffmpeg', [
-              '-y',
-              '-i',
-              cleanPath,
-              '-vf',
-              `subtitles='${escapedSrt}':force_style='FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=42'`,
-              '-c:v',
-              'libx264',
-              '-preset',
-              'veryfast',
-              '-pix_fmt',
-              'yuv420p',
-              '-c:a',
-              'copy',
-              '-movflags',
-              '+faststart',
-              finalPath,
-            ]);
-            finalBytesBuf = await readFile(finalPath);
-          } catch (subErr) {
-            // fail-open: preserve clean stitched video if libass/subtitles filter is missing in container.
-            logger?.warn('FFmpeg subtitle burn-in failed; publishing clean stitched video as final output', {
-              runId,
-              error: subErr instanceof Error ? subErr.message : String(subErr),
-            });
+          const srtHasNonAscii = /[^\x00-\x7f]/.test(srt);
+          const canBurnSubtitles = srt.trim().length > 0 && (!srtHasNonAscii || (await hasCjkFontInstalled()));
+          if (canBurnSubtitles) {
+            try {
+              const escapedSrt = srtPath.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'");
+              await execFileAsync(
+                ffmpegBin,
+                [
+                  '-y',
+                  '-i',
+                  cleanPath,
+                  '-vf',
+                  `subtitles='${escapedSrt}':force_style='FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=42'`,
+                  '-c:v',
+                  'libx264',
+                  '-preset',
+                  'veryfast',
+                  '-crf',
+                  '20',
+                  '-pix_fmt',
+                  'yuv420p',
+                  '-c:a',
+                  'copy',
+                  '-movflags',
+                  '+faststart',
+                  finalPath,
+                ],
+                { timeout: 180_000, maxBuffer: 16 * 1024 * 1024 },
+              );
+              finalBytesBuf = await readFile(finalPath);
+            } catch (subErr) {
+              // fail-open: preserve clean stitched video if libass/subtitles filter is unavailable in container.
+              logger?.warn('FFmpeg subtitle burn-in failed; publishing clean stitched video as final output', {
+                runId,
+                error: subErr instanceof Error ? subErr.message : String(subErr),
+              });
+              finalBytesBuf = cleanBytesBuf;
+            }
+          } else {
             finalBytesBuf = cleanBytesBuf;
           }
-        } else {
-          finalBytesBuf = cleanBytesBuf;
         }
       } finally {
         await rm(tempDir, { recursive: true, force: true }).catch((err) => {
@@ -505,6 +655,7 @@ export function createFfmpegWorkflowAppStitcher(
         finalStorageKey,
         finalBytes: finalBytesBuf.byteLength,
         usedFfmpeg,
+        ...(durationSec !== undefined ? { durationSec } : {}),
       };
     },
   };
@@ -712,6 +863,7 @@ export class WorkflowAppRunner {
   private readonly pollIntervalMs: number;
   private readonly idleIntervalMs: number;
   private readonly leaseMs: number;
+  private readonly claimOptions?: ClaimWorkflowRunOptions;
 
   private stopped = false;
   private timer: NodeJS.Timeout | undefined;
@@ -729,6 +881,10 @@ export class WorkflowAppRunner {
     this.pollIntervalMs = deps.pollIntervalMs ?? 500;
     this.idleIntervalMs = deps.idleIntervalMs ?? 2_000;
     this.leaseMs = deps.leaseMs ?? 90_000;
+    this.claimOptions =
+      deps.onlySteps?.length || deps.excludeSteps?.length
+        ? { onlySteps: deps.onlySteps, excludeSteps: deps.excludeSteps }
+        : undefined;
   }
 
   /** Trigger a prompt background tick after creating or confirming a run. */
@@ -785,7 +941,7 @@ export class WorkflowAppRunner {
 
   /** Claims at most one runnable persisted run and advances it by one state transition. */
   async tickOnce(): Promise<boolean> {
-    const claimed = await this.store.claimNextRunnableRun(this.workerId, this.leaseMs);
+    const claimed = await this.store.claimNextRunnableRun(this.workerId, this.leaseMs, this.claimOptions);
     if (!claimed) return false;
     try {
       await this.advanceClaimedRun(claimed);
@@ -1432,8 +1588,9 @@ export class WorkflowAppRunner {
       srt: state.plan.srt,
     });
 
-    const totalSec = existingShots.reduce((acc, s) => acc + s.durationSec, 0);
-    const finishedIso = new Date().toISOString();
+    const totalSec = stitchResult.durationSec ?? existingShots.reduce((acc, s) => acc + s.durationSec, 0);
+    const finishedMs = Date.now();
+    const finishedIso = new Date(finishedMs).toISOString();
     const outputs: Record<string, WorkflowAppArtifactRecord> = {
       ...state.outputs,
       final: {
@@ -1442,7 +1599,7 @@ export class WorkflowAppRunner {
         kind: 'video',
         mimeType: 'video/mp4',
         storageKey: stitchResult.finalStorageKey,
-        url: runArtifactUrl(run.appSlug, run.runId, 'final'),
+        url: `${runArtifactUrl(run.appSlug, run.runId, 'final')}?v=${finishedMs}`,
         bytes: stitchResult.finalBytes,
         summary: `${totalSec}s · burned subtitles`,
       },
@@ -1452,7 +1609,7 @@ export class WorkflowAppRunner {
         kind: 'video',
         mimeType: 'video/mp4',
         storageKey: stitchResult.cleanStorageKey,
-        url: runArtifactUrl(run.appSlug, run.runId, 'rough_cut'),
+        url: `${runArtifactUrl(run.appSlug, run.runId, 'rough_cut')}?v=${finishedMs}`,
         bytes: stitchResult.cleanBytes,
         summary: `${totalSec}s · auto assembly`,
       },
@@ -1462,7 +1619,7 @@ export class WorkflowAppRunner {
         kind: 'video',
         mimeType: 'video/mp4',
         storageKey: stitchResult.cleanStorageKey,
-        url: runArtifactUrl(run.appSlug, run.runId, 'clean'),
+        url: `${runArtifactUrl(run.appSlug, run.runId, 'clean')}?v=${finishedMs}`,
         bytes: stitchResult.cleanBytes,
         summary: `${totalSec}s · subtitle-free`,
       },

@@ -54,6 +54,7 @@
     "Retry all failed ({count})": "重跑全部失败段 ({count})",
     "Retry failed with {model} ({count})": "换用 {model} 重跑失败段 ({count})",
     "Retry stitch (free)": "重试拼接成片 (免费)",
+    "Re-stitch (free)": "重新拼接 (免费)",
     "View completed clips": "查看已完成分镜",
     "Retrying FFmpeg stitch (free; all clips preserved)...": "正在免费重试成片拼接（已保留全部 6 段分镜原片）...",
     "Retrying all failed clips...": "正在重跑全部失败分镜...",

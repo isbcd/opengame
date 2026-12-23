@@ -1,14 +1,25 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
 import { describe, it } from 'node:test';
+import { promisify } from 'node:util';
 import { Hono } from 'hono';
 import { workflowAppsApiPath } from '../../shared/workflow-apps.ts';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { StoragePort } from '../../src/contracts/storage.ts';
 import type { MediaJobPort } from '../../src/routes/models.ts';
 import { createWorkflowAppRoutes } from '../../src/routes/workflow-apps.ts';
-import { WorkflowAppRunner } from '../../src/services/workflow-app-runner.ts';
+import {
+  WorkflowAppRunner,
+  createFfmpegWorkflowAppStitcher,
+  hasLocalFfmpegBinary,
+} from '../../src/services/workflow-app-runner.ts';
 import { createMemoryWorkflowAppsStore } from '../../src/services/workflow-apps-store.ts';
+
+const execFileAsync = promisify(execFile);
 
 function makeAuth(overrides: Partial<AuthContext> = {}): AuthContext {
   return {
@@ -438,5 +449,140 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
     const cancelJson = (await cancelRes.json()) as { run: { status: string } };
     assert.equal(cancelJson.run.status, 'cancelled');
     assert.equal(media.cancelledJobIds.length, 1);
+  });
+
+  it('hands off stitch step from api runner (excludeSteps) to worker-media runner (onlySteps)', async () => {
+    const auth = makeAuth();
+    const store = createMemoryWorkflowAppsStore();
+    const media = createFakeMediaJobs(0);
+    const memStorage = createMemoryStorage();
+    const apiRunner = new WorkflowAppRunner({
+      store,
+      mediaJobs: media.port,
+      storage: memStorage.storage,
+      excludeSteps: ['stitch'],
+    });
+    const workerStitchRunner = new WorkflowAppRunner({
+      store,
+      mediaJobs: {
+        async submitGeneration() {
+          throw new Error('should not submit');
+        },
+        async getJob() {
+          throw new Error('should not poll');
+        },
+        async cancelJob() {
+          return {};
+        },
+      },
+      storage: memStorage.storage,
+      onlySteps: ['stitch'],
+    });
+
+    const app = new Hono();
+    app.route(
+      workflowAppsApiPath(),
+      createWorkflowAppRoutes({
+        store,
+        runner: apiRunner,
+        storage: memStorage.storage,
+        getAuth: () => auth,
+      }),
+    );
+
+    const submitRes = await app.request(workflowAppsApiPath('/drama-ad/runs'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        mode: 'auto',
+        items: [{ title: 'Split Stitch Test', script: 'A: Hello.\nB: World.' }],
+      }),
+    });
+    assert.equal(submitRes.status, 201);
+    const { runs } = (await submitRes.json()) as { runs: Array<{ runId: string }> };
+    const runId = runs[0].runId;
+
+    // apiRunner runs plan -> turnaround -> shots, then stops at stitch!
+    assert.equal(await apiRunner.tickOnce(), true);
+    assert.equal(await apiRunner.tickOnce(), true);
+    assert.equal(await apiRunner.tickOnce(), true);
+    assert.equal(await apiRunner.tickOnce(), false);
+
+    const beforeStitch = (await (await app.request(workflowAppsApiPath(`/drama-ad/runs/${runId}`))).json()) as {
+      run: { status: string; currentStep: string };
+    };
+    assert.equal(beforeStitch.run.status, 'running');
+    assert.equal(beforeStitch.run.currentStep, 'stitch');
+
+    // workerStitchRunner claims stitch and completes the run!
+    assert.equal(await workerStitchRunner.tickOnce(), true);
+    assert.equal(await workerStitchRunner.tickOnce(), false);
+
+    const afterStitch = (await (await app.request(workflowAppsApiPath(`/drama-ad/runs/${runId}`))).json()) as {
+      run: { status: string; currentStep: string; state: { outputs: Record<string, { url?: string }> } };
+    };
+    assert.equal(afterStitch.run.status, 'succeeded');
+    assert.equal(afterStitch.run.currentStep, 'completed');
+    assert.ok(afterStitch.run.state.outputs.final?.url);
+  });
+
+  it('stitches real multi-clip MP4 files into full combined duration with FFmpeg', async (t) => {
+    if (!hasLocalFfmpegBinary()) {
+      t.skip('ffmpeg binary unavailable in test environment');
+      return;
+    }
+    const tmp = await mkdtemp(path.join(os.tmpdir(), 'od-wf-real-stitch-'));
+    try {
+      const clip1Path = path.join(tmp, 'clip1.mp4');
+      const clip2Path = path.join(tmp, 'clip2.mp4');
+      // Clip 1 has audio; Clip 2 is video-only -> tests mixed audio normalization + concat duration!
+      await execFileAsync('ffmpeg', [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=red:s=360x640:d=2:r=24',
+        '-f',
+        'lavfi',
+        '-i',
+        'sine=frequency=440:duration=2',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        '-c:a',
+        'aac',
+        clip1Path,
+      ]);
+      await execFileAsync('ffmpeg', [
+        '-y',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=c=blue:s=360x640:d=2:r=24',
+        '-c:v',
+        'libx264',
+        '-pix_fmt',
+        'yuv420p',
+        clip2Path,
+      ]);
+      const memStorage = createMemoryStorage();
+      const stitcher = createFfmpegWorkflowAppStitcher(memStorage.storage);
+      const res = await stitcher.stitchDramaAd({
+        workspaceId: 'ws-test',
+        runId: 'run_real_ffmpeg',
+        clips: [
+          { index: 1, buffer: await readFile(clip1Path) },
+          { index: 2, buffer: await readFile(clip2Path) },
+        ],
+        srt: '1\n00:00:00,000 --> 00:00:02,000\nClip 1\n\n2\n00:00:02,000 --> 00:00:04,000\nClip 2\n',
+      });
+      assert.equal(res.usedFfmpeg, true);
+      assert.equal(res.durationSec, 4);
+      assert.ok(memStorage.objects.get(res.cleanStorageKey)!.byteLength > 1000);
+      assert.ok(memStorage.objects.get(res.finalStorageKey)!.byteLength > 1000);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
   });
 });

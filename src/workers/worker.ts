@@ -43,7 +43,13 @@ import { RedisPrismPublicationIndex } from '../services/prism-publication-index.
 import { setMediaBalanceCircuitRedis } from '../services/media-balance-circuit.ts';
 import { RedisEventBus, gameTrailerRecordChannel, createRedisClient } from '../infra/redis.ts';
 import { ShutdownCoordinator } from '../infra/shutdown.ts';
-import { StorageService } from '../infra/storage.ts';
+import { and, eq } from 'drizzle-orm';
+import { assetVersions } from '../db/schema/blobs-assets.ts';
+import type { AuthContext } from '../contracts/auth.ts';
+import { StorageService, workspaceBlobKey } from '../infra/storage.ts';
+import { AssetLibraryService } from '../services/asset-library-service.ts';
+import { WorkflowAppRunner, hasLocalFfmpegBinary } from '../services/workflow-app-runner.ts';
+import { createPgWorkflowAppsStore } from '../services/workflow-apps-store.ts';
 import { RedisCatalogFilmstripBakeState } from '../services/catalog-filmstrip-autobake.ts';
 import { startFeedbackSync } from './feedback-sync.ts';
 import { processBlobGcJob } from './blob-gc.ts';
@@ -455,11 +461,92 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
 
   await queues.scheduleBlobGcRepeatable(config.BLOB_GC_GRACE_SECONDS);
 
+  const assets = new AssetLibraryService({
+    db,
+    storage,
+    queues,
+    eventBus,
+    library,
+    presignPutTtlSec: config.S3_PRESIGN_PUT_TTL_SEC,
+    libraryQuota,
+  });
+  const workflowStitchStore = createPgWorkflowAppsStore(db);
+  const workflowStitchRunner = new WorkflowAppRunner({
+    store: workflowStitchStore,
+    mediaJobs: {
+      async submitGeneration() {
+        throw new Error('WorkflowAppStitchRunner does not submit new media jobs');
+      },
+      async getJob() {
+        throw new Error('WorkflowAppStitchRunner does not poll media jobs');
+      },
+      async cancelJob() {
+        return {};
+      },
+    },
+    storage,
+    readAssetBytes: async ({ auth, workspaceId, assetId, versionId }) => {
+      const readCtx: AuthContext = auth ?? {
+        userId: 'system',
+        workspaceId,
+        workspaceType: 'personal',
+        role: 'editor',
+        authMode: 'oidc',
+        scopes: ['assets:read'],
+        authMethod: 'session_cookie',
+        entry: 'web',
+      };
+      try {
+        const opened = await assets.openAssetVersionFile(
+          readCtx,
+          { assetId, versionId },
+          { allowTrash: true, moveToShelf: false, maxBytes: 256 * 1024 * 1024 },
+        );
+        const chunks: Buffer[] = [];
+        for await (const chunk of opened.body) {
+          chunks.push(Buffer.from(chunk));
+        }
+        return Buffer.concat(chunks);
+      } catch (error) {
+        logger.warn('Workflow stitch worker AssetLibraryService read failed; falling back to direct workspace blob lookup', {
+          workspaceId,
+          assetId,
+          versionId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        const [row] = await db
+          .select({ sha256: assetVersions.sha256, sizeBytes: assetVersions.sizeBytes })
+          .from(assetVersions)
+          .where(
+            and(
+              eq(assetVersions.workspaceId, workspaceId),
+              eq(assetVersions.assetId, assetId),
+              eq(assetVersions.id, versionId),
+            ),
+          )
+          .limit(1);
+        if (!row?.sha256) return null;
+        return storage.getObjectBuffer(
+          workspaceBlobKey(workspaceId, row.sha256),
+          Math.max(64 * 1024 * 1024, Number(row.sizeBytes ?? 0)),
+        );
+      }
+    },
+    logger: logger.child({ component: 'workflow-app-stitch-runner' }),
+    workerId: `${workerId}-wf-stitch`,
+    onlySteps: ['stitch'],
+    pollIntervalMs: 1_000,
+    idleIntervalMs: 2_000,
+    leaseMs: 180_000,
+  });
+  const stopWorkflowStitchRunner = workflowStitchRunner.startLoop();
+
   // Register LIFO drain hooks: close BullMQ workers cleanly before quitting Redis connections.
   shutdown.register('bullmq-media-connections', async () => {
     await Promise.allSettled(pendingMediaFailures);
     await Promise.allSettled([ingestConn.quit(), generateConn.quit(), generateStateConn.quit(), gcConn.quit()]);
   });
+  shutdown.register('workflow-app-stitch-runner', () => stopWorkflowStitchRunner());
   shutdown.register('bullmq-media-workers', async () => {
     await Promise.allSettled(allWorkers.map((worker) => worker.close()));
   });
@@ -468,6 +555,8 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
     workerId,
     ingestConcurrency,
     generateConcurrency,
+    workflowStitchEnabled: true,
+    ffmpegAvailable: hasLocalFfmpegBinary(),
     queues: [QUEUE_NAMES.mediaIngest, QUEUE_NAMES.mediaGenerate, QUEUE_NAMES.blobGc],
     blobGcGraceSeconds: config.BLOB_GC_GRACE_SECONDS,
   });
