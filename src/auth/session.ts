@@ -184,7 +184,7 @@ export function sessionCacheKey(tokenHash: string): string {
 
 // A delayed set after eviction must not repopulate the session with an old
 // workspace. The revision outlives the maximum lifetime of a cached payload.
-export function workspaceRevisionKey(tokenHash: string): string {
+function workspaceRevisionKey(tokenHash: string): string {
   return sessionCacheKey(tokenHash) + ':workspace-revision';
 }
 

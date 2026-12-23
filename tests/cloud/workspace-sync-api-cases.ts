@@ -118,6 +118,13 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
     assert.deepEqual(jobs.map(row => (row.input_payload as { externalWorkspaceId: string }).externalWorkspaceId), ['personal', 'personal', 'team']);
     assert.deepEqual(enqueued.filter(entry => entry.queue === 'media-generate').map(entry =>
       (entry.payload as { workspaceId: string }).workspaceId), [personal.workspaceId, personal.workspaceId, team.workspaceId]);
+    // Check the write boundary independently of the cache after an A-B-A sequence.
+    const update = authStore.updateSessionWorkspace.bind(authStore);
+    const expected = { workspaceId: team.workspaceId, revision: 1 };
+    assert.equal(await update(session.sessionId, personal.workspaceId), true);
+    assert.equal(await update(session.sessionId, team.workspaceId), true);
+    assert.equal(await update(session.sessionId, personal.workspaceId, expected), false);
+    assert.equal((await authStore.findActiveSessionByTokenHash(session.tokenHash))?.workspaceId, team.workspaceId);
     t.mock.method(authStore, 'updateSessionWorkspace', async () => false);
     const expired = await post('account/workspaces/switch', { workspaceId: personal.workspaceId });
     assert.equal(expired.status, 401);

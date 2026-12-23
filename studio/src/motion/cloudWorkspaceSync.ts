@@ -9,7 +9,6 @@ type StudioSession = {
   authMethod: string;
   user: { id: string; appUserId: string };
   authUserId: string;
-  workspaceMemberId: string;
   activeWorkspaceId: string;
   workspaces: CloudWorkspaceSummary[];
 };
@@ -62,10 +61,13 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
   let pending = false;
   let running = false;
   let signingOut = false;
+  let rerun = false;
+  let reloading = false;
 
   function reload() {
     blockWorkspaceWrites();
     if (!canChangeWorkspace()) return;
+    reloading = true;
     document.body.inert = true;
     location.reload();
   }
@@ -82,34 +84,54 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
     const owner = account();
     if (!owner || signingOut || !pending) return;
     const read = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
-    const current = () => !read.aborted && pending && !signingOut && account() === owner;
+    const current = () => {
+      const active = account();
+      return !read.aborted && pending && !signingOut && active?.userId === owner.userId &&
+        active?.appUserId === owner.appUserId && active?.activeWorkspace?.id === owner.activeWorkspace?.id;
+    };
     const session = await request<StudioSession>('/auth/me', read);
     if (!current() || !session.authenticated || session.authMethod !== 'session_cookie' ||
         session.authMode !== 'oidc' || session.user?.id !== owner.userId ||
         session.user.appUserId !== owner.appUserId || !identifier(session.authUserId)) return;
     if (session.activeWorkspaceId !== owner.activeWorkspace?.id) return reload();
     if (!exclusive) return;
-    const selection = await request<CloudSelection>('/api/v1/workspaces/current', read);
-    if (!current() || selection.userId !== session.authUserId || selection.appUserId !== session.user.appUserId ||
-        !identifier(selection.workspaceId) || selection.workspaceId !== selection.activeWorkspaceId ||
-        !Number.isSafeInteger(selection.activeWorkspaceVersion) || selection.activeWorkspaceVersion < 0 ||
-        !['personal', 'team'].includes(selection.workspaceType) || selection.memberStatus !== 'active' ||
-        !identifier(selection.workspaceMemberId) || selection.lifecycleState !== 'active' ||
-        !['owner', 'admin', 'member'].includes(selection.role)) return;
-    const target = uniqueWorkspace(session.workspaces, selection);
-    if (!target || !canChangeWorkspace()) return;
-    pending = false;
-    if (target.id === session.activeWorkspaceId) return;
-    const { userId, appUserId, workspaceId, activeWorkspaceId, workspaceMemberId, workspaceType,
-      memberStatus, role, lifecycleState } = selection;
+    const candidate = async () => {
+      const selection = await request<CloudSelection>('/api/v1/workspaces/current', read);
+      if (!current() || selection.userId !== session.authUserId || selection.appUserId !== session.user.appUserId ||
+          !identifier(selection.workspaceId) || selection.workspaceId !== selection.activeWorkspaceId ||
+          !Number.isSafeInteger(selection.activeWorkspaceVersion) || selection.activeWorkspaceVersion < 0 ||
+          !['personal', 'team'].includes(selection.workspaceType) || selection.memberStatus !== 'active' ||
+          !identifier(selection.workspaceMemberId) || selection.lifecycleState !== 'active' ||
+          !['owner', 'admin', 'member'].includes(selection.role)) return;
+      const target = uniqueWorkspace(session.workspaces, selection);
+      if (target) return { target, selection };
+    };
+    let next = await candidate();
+    if (!next || !canChangeWorkspace()) return;
+    let previousWorkspaceId = session.activeWorkspaceId;
+    if (next.target.id === previousWorkspaceId) {
+      pending = false;
+      return;
+    }
     localStorage.setItem(WORKSPACE_TRANSITION, 'pending:' + crypto.randomUUID());
     blockWorkspaceWrites();
     document.body.inert = true;
     try {
-      await request(apiUrl('account/workspaces/sync'), AbortSignal.timeout(12_000),
-        { userId, appUserId, workspaceId, activeWorkspaceId, workspaceMemberId, workspaceType,
-          memberStatus, role, lifecycleState, previousWorkspaceId: session.activeWorkspaceId });
+      // The identity service has no version. A reversal may have happened while
+      // its last reply was in flight. Only follow a strictly newer selection.
+      while (next && next.target.id !== previousWorkspaceId && current()) {
+        const { userId, appUserId, workspaceId, activeWorkspaceId, workspaceMemberId, workspaceType,
+          memberStatus, role, lifecycleState, activeWorkspaceVersion } = next.selection;
+        const result = await request<{ ok: boolean; activeWorkspaceId: string }>(
+          apiUrl('account/workspaces/sync'), read, { userId, appUserId, workspaceId, activeWorkspaceId,
+            workspaceMemberId, workspaceType, memberStatus, role, lifecycleState, previousWorkspaceId });
+        if (!current() || !result.ok || result.activeWorkspaceId !== next.target.id) break;
+        previousWorkspaceId = next.target.id;
+        next = await candidate();
+        if (!next || next.selection.activeWorkspaceVersion <= activeWorkspaceVersion) break;
+      }
     } finally {
+      pending = false;
       // Even a lost response can mean the cookie was updated. Never unlock this document.
       try { localStorage.setItem(WORKSPACE_TRANSITION, crypto.randomUUID()); }
       finally { reload(); }
@@ -117,14 +139,26 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
   }
 
   function run() {
-    if (signal.aborted || (!pending && !workspaceBlocked())) return;
+    if (reloading || signal.aborted || (!pending && !workspaceBlocked())) return;
     const idle = canChangeWorkspace();
-    if (workspaceBlocked() && idle) document.body.inert = true;
-    if (running) return;
+    if (workspaceBlocked()) {
+      blockWorkspaceWrites();
+      if (idle) document.body.inert = true;
+    }
+    if (running) {
+      rerun = true;
+      return;
+    }
     running = true;
     void (idle ? navigator.locks.request(WORKSPACE_LOCK, { signal }, () => reconcile(true)) : reconcile(false))
       .catch(() => { /* Retry failed reads on focus or return to idle. */ })
-      .finally(() => { running = false; });
+      .finally(() => {
+        running = false;
+        if (rerun && !reloading) {
+          rerun = false;
+          run();
+        }
+      });
   }
   channel.onmessage = ({ data }) => {
     if (data?.type === 'workspace_changed' && Object.keys(data).length === 1 && !signingOut) {
@@ -138,6 +172,7 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
   window.addEventListener('storage', event => {
     if (event.key === WORKSPACE_TRANSITION) run();
   }, { signal });
+  window.addEventListener('motion:account-changed', run, { signal });
   window.addEventListener('motion:workspace-idle', run, { signal });
   window.addEventListener('focus', run, { signal });
   document.addEventListener('visibilitychange', run, { signal });

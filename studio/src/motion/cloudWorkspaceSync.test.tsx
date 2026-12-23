@@ -127,3 +127,36 @@ it('defers until persisted and pending drafts have both cleared', async () => {
   await vi.advanceTimersByTimeAsync(store.PENDING_DRAFT_TTL_MS + 1);
   expect(reload).toHaveBeenCalledOnce();
 });
+
+it('keeps the document locked while following a newer selection before reload', async () => {
+  const returned = {
+    ...selection, workspaceId: 'personal', activeWorkspaceId: 'personal', workspaceType: 'personal',
+    activeWorkspaceVersion: 3,
+  };
+  respond(session, selection, { ok: true, activeWorkspaceId: team.id }, returned,
+    { ok: true, activeWorkspaceId: personal.id }, returned);
+  notify();
+  await settle();
+  const posts = requests.mock.calls.filter(([, init]) => init?.method === 'POST');
+  expect(posts.map(([, init]) => JSON.parse(String(init?.body)).previousWorkspaceId)).toEqual([personal.id, team.id]);
+  expect(blocked()).toBe(true);
+  expect(reload).toHaveBeenCalledOnce();
+});
+
+it('does not interrupt a scrolled view or media playback', async () => {
+  const view = document.body.appendChild(document.createElement('div'));
+  const video = document.body.appendChild(document.createElement('video'));
+  view.scrollTop = 25;
+  Object.defineProperty(video, 'paused', { value: false, configurable: true });
+  respond(session, session, session, selection, {});
+  notify();
+  await settle();
+  view.scrollTop = 0;
+  document.dispatchEvent(new Event('scrollend'));
+  await settle();
+  expect(blocked()).toBe(false);
+  Object.defineProperty(video, 'paused', { value: true });
+  video.dispatchEvent(new Event('pause'));
+  await settle();
+  expect(reload).toHaveBeenCalledOnce();
+});

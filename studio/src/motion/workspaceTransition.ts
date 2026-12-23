@@ -8,11 +8,19 @@ const initial = generation();
 let blocked = false;
 
 export function workspaceBlocked() {
-  return blocked || initial !== generation() || Boolean(initial?.startsWith('pending:'));
+  const latest = generation();
+  return blocked || (latest !== null && initial !== latest) || Boolean(initial?.startsWith('pending:'));
 }
 
 export function blockWorkspaceWrites() {
+  if (blocked) return;
   blocked = true;
+  window.dispatchEvent(new Event('motion:workspace-blocked'));
+}
+
+export function subscribeWorkspaceBlock(listener: () => void) {
+  window.addEventListener('motion:workspace-blocked', listener);
+  return () => window.removeEventListener('motion:workspace-blocked', listener);
 }
 
 function blockMutation(method: string, input: string | URL) {

@@ -1,4 +1,5 @@
 import { imageResolutionCapForPlan, type ResolutionTier } from '../../../shared/image-resolution-cap';
+import { workspaceBlocked } from './workspaceTransition';
 import { watchCloudWorkspace } from './cloudWorkspaceSync';
 import { normalizeAccountSummary } from './normalizeAccountSummary';
 import { takeBillingAccountRefresh } from './billingReturn';
@@ -773,6 +774,9 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
           return result.account;
         }
         value = result.account;
+        // A background summary cannot move a live draft to the next workspace.
+        if (value.state === 'signed-in' && hostedAccountSummary?.userId === value.userId &&
+            hostedAccountSummary?.activeWorkspace?.id !== value.activeWorkspace?.id && workspaceBlocked()) return;
         rawForCache = result.raw;
         cacheAsBilling = result.isBilling;
         silentSignedIn = result.silentSignedIn;
