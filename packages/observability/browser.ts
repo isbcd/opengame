@@ -1,3 +1,4 @@
+import { cleanBrowserEnvelope, cleanRequestUrls, excludedSpan } from './browser-urls.ts';
 import type * as SentryTypes from '@sentry/react';
 import { createPageBundleFilter, PAGE_BUNDLE } from './page-bundles.ts';
 import type { ErrorInfo } from 'react';
@@ -284,6 +285,28 @@ function initializeSdkInstance(
         const prevBeforeSendTransaction = initOptions.beforeSendTransaction;
         renderCrashClient = sdk.init({
           ...initOptions,
+          dataCollection: { ...initOptions.dataCollection, urlQueryParams: false },
+          beforeSendSpan(span) {
+            try {
+              const accepted = initOptions.beforeSendSpan ? initOptions.beforeSendSpan(span) : span;
+              if (accepted) return cleanRequestUrls(accepted);
+            } catch {
+              // Treat malformed spans like filtered spans.
+            }
+            // Sentry restores the input on null. Return a marked, serializable
+            // placeholder even when the input is frozen or has throwing getters.
+            return {
+              [excludedSpan]: true, name: '', attributes: {}, trace_id: '', span_id: '',
+              start_timestamp: 0, status: 'error', is_segment: false,
+            };
+          },
+          beforeBreadcrumb(crumb, hint) {
+            try {
+              return cleanRequestUrls(initOptions.beforeBreadcrumb ? initOptions.beforeBreadcrumb(crumb, hint) : crumb);
+            } catch {
+              return null;
+            }
+          },
           beforeSend(event, hint) {
             // Discard duplicates before Lens charges its shared session quota.
             if (!allowEvent(event)) return null;
@@ -298,6 +321,7 @@ function initializeSdkInstance(
               : event;
           },
         });
+        renderCrashClient?.on?.('beforeEnvelope', cleanBrowserEnvelope);
         return renderCrashClient;
       },
     };

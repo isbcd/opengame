@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { matchesTracePropagationTargets } from '@sentry/core';
+import { BrowserClient } from '@sentry/react';
+import { createTransport, matchesTracePropagationTargets } from '@sentry/core';
 import {
   RUNTIME_CONFIG_GLOBAL_KEY,
   type BrowserObservabilityConfig,
@@ -65,6 +66,97 @@ describe('@openmotion/observability/browser', () => {
   afterEach(() => {
     resetBrowserObservabilityForTests();
     delete (window as unknown as Record<string, unknown>)[RUNTIME_CONFIG_GLOBAL_KEY];
+  });
+
+  it('keeps request paths across span and envelope formats', () => {
+    const { sdk } = createFakeSdk();
+    const on = vi.fn();
+    vi.mocked(sdk.init).mockReturnValueOnce({ on } as unknown as ReturnType<typeof sdk.init>);
+    initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 1 } });
+    const options = vi.mocked(sdk.init).mock.calls[0][0]!;
+    expect(options.dataCollection?.urlQueryParams).toBe(false);
+    const beforeSpan = options.beforeSendSpan as unknown as (span: Record<string, unknown>) => unknown;
+    const url = 'https://app.example.test/catalog?code=fixtureQuery#fragment';
+    const crumb = options.beforeBreadcrumb!({ category: 'navigation', data: { to: url } }, {});
+    expect(crumb?.data?.to).toBe('/catalog');
+    const attrs = {
+      'url.full': url, 'url.query': 'code=fixtureQuery', 'url.fragment': 'fragment',
+      'http.url': url, 'http.response.status_code': 200,
+    };
+    const raw = { trace_id: 'request-trace', name: 'GET ' + url, description: url, attributes: attrs, links: [{ attributes: attrs }] };
+    const span = beforeSpan(raw);
+    expect(span).toMatchObject({
+      trace_id: 'request-trace', name: 'GET /catalog', description: '/catalog',
+      attributes: { 'url.full': '/catalog', 'http.response.status_code': 200 },
+    });
+    expect(JSON.stringify(span)).not.toMatch(/fixtureQuery|fragment/);
+    expect(raw.attributes['url.full']).toBe(url);
+    const ignored = { attributes: { 'url.full': '/motion-api/assets/a/versions/v/file' } };
+    const filtered = beforeSpan(Object.freeze(ignored));
+    const malformed = beforeSpan({ get attributes() { throw new Error('invalid attributes'); } });
+    const envelope = [
+      { trace: { transaction: url } },
+      [
+        [{ type: 'span', item_count: 3 }, { version: 2, items: [filtered, malformed, { name: url, attributes: { 'url.query': { value: 'fixtureQuery' } } }] }],
+        [{ type: 'event' }, { request: { url, query_string: 'code=fixtureQuery' }, extra: { url }, contexts: { trace: { data: attrs } } }],
+        [{ type: 'transaction' }, { transaction: url, spans: [{ data: attrs }], breadcrumbs: [{ data: { from: url, to: url } }] }],
+        [{ type: 'metric' }, { items: [{ attributes: { 'url.full': { value: url } } }] }],
+      ],
+    ];
+    on.mock.calls.find(([event]) => event === 'beforeEnvelope')![1](envelope);
+    expect(JSON.stringify(envelope)).not.toMatch(/fixtureQuery|fragment|versions\/v/);
+    expect(JSON.stringify(envelope)).toContain('"item_count":1');
+    expect(JSON.stringify(envelope)).toContain('"version":2');
+    expect(JSON.stringify(envelope)).toContain('"value":"/catalog"');
+  });
+
+  it('serializes native URLs as paths for direct SDK sends', async () => {
+    const { sdk } = createFakeSdk();
+    const sent: unknown[] = [];
+    const client = new BrowserClient({
+      dsn: TEST_DSN, integrations: [], stackParser: () => [],
+      transport: options => createTransport(options, async ({ body }) => {
+        sent.push(body);
+        return { statusCode: 200 };
+      }),
+    });
+    vi.mocked(sdk.init).mockReturnValueOnce(client);
+    initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 1 } });
+    try {
+      client.sendEvent({ extra: { target: new URL('https://app.example.test/list?q=fixtureQuery#fragment') } });
+      client.sendEvent({ extra: { get url() { throw new Error('invalid field'); } } });
+      client.sendEvent({ message: 'after fault' });
+      await client.flush();
+      expect(sent[0]).toContain('"target":"/list"');
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toContain('after fault');
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('isolates invalid events and spans and drops envelopes with invalid headers', () => {
+    const { sdk } = createFakeSdk();
+    const on = vi.fn();
+    vi.mocked(sdk.init).mockReturnValueOnce({ on } as unknown as ReturnType<typeof sdk.init>);
+    initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 1 } });
+    const clean = on.mock.calls.find(([event]) => event === 'beforeEnvelope')?.[1];
+    const invalid = { get url() { throw new Error('invalid field'); } };
+    const valid = { trace_id: 'trace-id', attributes: { 'http.response.status_code': 400 } };
+    const envelope = [{}, [
+      [{ type: 'event' }, invalid],
+      [{ type: 'span', item_count: 2 }, { items: [invalid, valid] }],
+      [{ type: 'event' }, { request: { url: '/list?q=fixtureQuery' } }],
+    ]];
+    expect(clean).toBeTypeOf('function');
+    clean(envelope);
+    expect(envelope).toEqual([{}, [
+      [{ type: 'span', item_count: 1 }, { items: [valid] }],
+      [{ type: 'event' }, { request: { url: '/list' } }],
+    ]]);
+    const broken = [invalid, [[{ type: 'event' }, valid]]];
+    clean(broken);
+    expect(broken).toEqual([{}, []]);
   });
 
   it.each([false, true])('omits trace headers on storage redirect routes (custom targets: %s)', custom => {
