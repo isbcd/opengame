@@ -171,10 +171,19 @@ for (const first of actions) {
       try {
         await writer.query('BEGIN');
         await writer.query('SELECT id FROM upload_tickets WHERE id=$1 FOR UPDATE', [f.id]);
+        // Lock order only controls the first read. Keep the completion receipt behind
+        // cancellation even when in-memory assembly finishes before the next SQL round trip.
         const a = f[first]();
         await waiting(t, writer, 1);
         const b = f[second]();
         await waiting(t, writer, 2);
+        if (first === 'complete' && second === 'cancel') {
+          const assemble = f.storage.completeMultipartUpload.bind(f.storage);
+          f.storage.completeMultipartUpload = async (...args) => {
+            await assemble(...args);
+            await b;
+          };
+        }
         await writer.query('COMMIT');
         const results = await Promise.all([a, b]);
         const current = await f.state();
