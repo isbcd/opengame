@@ -179,8 +179,9 @@ async function run(browser, scenario) {
         errorCallback = input.errorCallbackURL && new URL(input.errorCallbackURL);
         if (errorCallback?.href !== studio + '/studio/auth/popup-error/' + callback.searchParams.get('popup_id')) errors.push('Invalid error target');
         if (scenario === 'dnt') {
-          if (url.search || callback.searchParams.get('tracking') !== 'off') errors.push('Unexpected attribution');
-        } else if (url.searchParams.get('hook_id') !== 'onboarding_signin' || url.searchParams.get('entry_id') !== 'fixture' ||
+          if (url.search !== '?surface=cloud_web' || callback.searchParams.get('tracking') !== 'off') errors.push('Unexpected attribution');
+        } else if (url.searchParams.get('surface') !== 'cloud_web' ||
+          url.searchParams.get('hook_id') !== 'onboarding_signin' || url.searchParams.get('entry_id') !== 'fixture' ||
           url.searchParams.get('studio') !== (interaction ? 'game' : 'design') ||
           (!interaction && [url, callback].some(target => target.searchParams.get('work_type') !== 'design' ||
             target.searchParams.get('studio') !== 'design' || target.searchParams.get('entry_id') !== 'fixture')) || !/^[a-f0-9-]{36}$/.test(url.searchParams.get('attempt_id') ?? '')) {

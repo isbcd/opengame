@@ -192,7 +192,7 @@ async function run(browser, scenario, mobile) {
     }
     if (url.origin === api) {
       const [, prefix, ...segments] = url.pathname.split('/');
-      const allowed = ['entry_id', 'hook_id', 'attempt_id', 'studio', 'work_type'];
+      const allowed = ['surface', 'entry_id', 'hook_id', 'attempt_id', 'studio', 'work_type'];
       if (prefix !== 'api' || [...url.searchParams.keys()].some(key => !allowed.includes(key))) errors.push('Unexpected API path');
       const endpoint = segments.join('/');
       const headers = { 'access-control-allow-origin': studio, 'access-control-allow-credentials': 'true',
@@ -212,6 +212,8 @@ async function run(browser, scenario, mobile) {
       if (request.method() === 'POST') {
         if (request.redirectedFrom()) errors.push('Credential request followed a redirect');
         checkAttribution(url.searchParams);
+        if (url.searchParams.get('surface') !== 'cloud_web') errors.push('Missing cloud surface');
+        if (scenario === 'dnt' && url.searchParams.size !== 1) errors.push('Unexpected attribution');
         if (scenario !== 'dnt') {
           const retry = submissions > 0 || (scenario === 'start-failed' && starts === 1 && path.endsWith('/start'));
           const id = url.searchParams.get('attempt_id');

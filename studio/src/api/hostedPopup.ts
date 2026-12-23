@@ -11,7 +11,8 @@ export const socialProviders = Object.keys(providerOrigins) as Provider[];
 
 /** Reuse the normalized handoff fields without forwarding Studio navigation parameters. */
 export function signInAttribution(params: URLSearchParams, attemptId?: string) {
-  const query = new URLSearchParams();
+  // Match the hosted login route even when the browser opts out of attribution.
+  const query = new URLSearchParams({ surface: 'cloud_web' });
   if (params.get('tracking') === 'off') return query;
   const hook = params.get('hook_id');
   const entry = params.get('entry_id');

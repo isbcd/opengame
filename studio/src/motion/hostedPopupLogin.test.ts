@@ -166,7 +166,8 @@ it('reserves one window and submits one provider request for rapid clicks, then 
   expect(odSilentSignInFrame.run).not.toHaveBeenCalled();
 });
 
-it('reuses one generated entry across social sign-in, its callback and redirect recovery', async () => {
+it.each([false, true])('keeps the cloud surface on social and email requests with DNT=%s', async dnt => {
+  if (dnt) vi.stubGlobal('navigator', { doNotTrack: '1' });
   const attempt = beginStudioLogin({ ...options, studioId: 'design', workType: 'design' });
   attempts.push(attempt);
   const popup = { closed: false, close: vi.fn(), focus: vi.fn(), location: { replace: vi.fn() } } as unknown as Window;
@@ -177,8 +178,19 @@ it('reuses one generated entry across social sign-in, its callback and redirect 
   const social = new URL(String(input)).searchParams;
   const callback = new URL(JSON.parse(String(init?.body)).callbackURL).searchParams;
   const redirect = new URL(String(vi.mocked(window.location.assign).mock.calls[0]![0]), location.origin).searchParams;
+  const email = attempt.emailAttribution();
+  expect(social.getAll('surface')).toEqual(['cloud_web']);
+  expect(email.getAll('surface')).toEqual(['cloud_web']);
+  if (dnt) {
+    expect([...social]).toEqual([['surface', 'cloud_web']]);
+    expect([...email]).toEqual([['surface', 'cloud_web']]);
+    expect(callback.get('tracking')).toBe('off');
+    expect(redirect.get('tracking')).toBe('off');
+    return;
+  }
   expect(social.get('entry_id')).toBeTruthy();
   for (const key of ['entry_id', 'hook_id', 'studio', 'work_type']) {
+    expect(email.get(key)).toBe(social.get(key));
     expect(callback.get(key)).toBe(social.get(key));
     expect(redirect.get(key)).toBe(social.get(key));
   }
@@ -198,7 +210,8 @@ it('lets the user change providers after denial, keeping the entry but issuing a
     const [input, init] = vi.mocked(fetch).mock.calls.at(-1)!;
     const params = new URL(String(input)).searchParams;
     expect(Object.fromEntries(params)).toEqual({
-      hook_id: 'onboarding_signin', entry_id: 'original', studio: 'game', attempt_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
+      surface: 'cloud_web', hook_id: 'onboarding_signin', entry_id: 'original', studio: 'game',
+      attempt_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
     });
     ids.add(params.get('attempt_id')!);
     const body = JSON.parse(String(init?.body));
