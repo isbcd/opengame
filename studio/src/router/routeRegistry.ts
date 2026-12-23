@@ -384,6 +384,48 @@ export function mapCreativePageToV2Page(creativePage: string | undefined): V2Pag
   }
 }
 
+function resolveV2GameStudioArrival(
+  page: WorkspacePage,
+  defaultArrivalKey: string,
+): V2RouteArrivalDescriptor {
+  const gameWorkId = sanitizeV2EntityId(page.gameId);
+  if (gameWorkId) {
+    return {
+      arrivalKey: `work_detail:game:${gameWorkId}`,
+      page: 'work_detail',
+      scene: 'game',
+      studio: 'game',
+      workType: 'game',
+      workId: gameWorkId,
+    };
+  }
+  if (page.gameNews) {
+    return {
+      arrivalKey: 'studio:game:community',
+      page: 'studio',
+      scene: 'community',
+      studio: 'game',
+      workType: 'game',
+    };
+  }
+  if (page.gameTemplates) {
+    return {
+      arrivalKey: 'studio:game:templates',
+      page: 'studio',
+      scene: 'templates',
+      studio: 'game',
+      workType: 'game',
+    };
+  }
+  return {
+    arrivalKey: defaultArrivalKey,
+    page: 'studio',
+    scene: 'game',
+    studio: 'game',
+    workType: 'game',
+  };
+}
+
 /**
  * Centralized route-arrival resolver for OpenDesign Tracking v2 `page_viewed`.
  *
@@ -442,16 +484,8 @@ export function resolveV2PageArrival(
         workType: 'motion',
       };
     case 'agent': {
-      const agentGameWorkId = sanitizeV2EntityId(page.gameId);
-      if (agentGameWorkId) {
-        return {
-          arrivalKey: `work_detail:game:${agentGameWorkId}`,
-          page: 'work_detail',
-          scene: 'game',
-          studio: 'game',
-          workType: 'game',
-          workId: agentGameWorkId,
-        };
+      if (sanitizeV2EntityId(page.gameId)) {
+        return resolveV2GameStudioArrival(page, 'studio:agent:game');
       }
       let scene: V2PageScene;
       let workType: V2WorkType;
@@ -515,6 +549,22 @@ export function resolveV2PageArrival(
           workType,
         };
       }
+      if (page.superAgentMode === 'game') {
+        return resolveV2GameStudioArrival(page, 'studio:agent:game');
+      }
+      if (page.superAgentMode === 'motion' || page.superAgentMode === 'design') {
+        const designModuleSuffix =
+          page.superAgentMode === 'design' && page.superAgentDesignModule
+            ? `:${page.superAgentDesignModule}`
+            : '';
+        return {
+          arrivalKey: `studio:agent:${page.superAgentMode}${designModuleSuffix}`,
+          page: 'studio',
+          scene,
+          studio: page.superAgentMode,
+          workType,
+        };
+      }
       return {
         arrivalKey: page.superAgentMode ? `home:agent:${page.superAgentMode}` : 'home:agent',
         page: 'home',
@@ -523,44 +573,8 @@ export function resolveV2PageArrival(
         workType,
       };
     }
-    case 'game': {
-      const gameWorkId = sanitizeV2EntityId(page.gameId);
-      if (gameWorkId) {
-        return {
-          arrivalKey: `work_detail:game:${gameWorkId}`,
-          page: 'work_detail',
-          scene: 'game',
-          studio: 'game',
-          workType: 'game',
-          workId: gameWorkId,
-        };
-      }
-      if (page.gameNews) {
-        return {
-          arrivalKey: 'studio:game:community',
-          page: 'studio',
-          scene: 'community',
-          studio: 'game',
-          workType: 'game',
-        };
-      }
-      if (page.gameTemplates) {
-        return {
-          arrivalKey: 'studio:game:templates',
-          page: 'studio',
-          scene: 'templates',
-          studio: 'game',
-          workType: 'game',
-        };
-      }
-      return {
-        arrivalKey: 'studio:game',
-        page: 'studio',
-        scene: 'game',
-        studio: 'game',
-        workType: 'game',
-      };
-    }
+    case 'game':
+      return resolveV2GameStudioArrival(page, 'studio:game');
     case 'motion':
       return {
         arrivalKey: 'studio:motion',
@@ -671,6 +685,14 @@ export function resolveV2PageArrival(
         arrivalKey: 'explore:skills',
         page: 'explore',
         scene: 'skills',
+        studio: 'none',
+        workType: 'none',
+      };
+    case 'plugins':
+      return {
+        arrivalKey: 'explore:plugins',
+        page: 'explore',
+        scene: 'plugins',
         studio: 'none',
         workType: 'none',
       };
