@@ -3592,12 +3592,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   const amrIdentity =
     deps.amrIdentity ??
     (config.AUTH_MODE === 'oidc'
-      ? amrIdentityClientFromAppConfig(
-          config,
-          authCache,
-          logger,
-          createIdentityFetch(lens),
-        )
+      ? amrIdentityClientFromAppConfig(config, authCache, logger, createIdentityFetch(lens))
       : undefined);
   activeCloudBridgeAmrIdentity = amrIdentity;
   bindCloudBridgeMediaObserver({ enabled: config.MODEL_GATEWAY_MODE === 'opendesign' && config.AUTH_MODE === 'oidc', authStore, amrIdentity, gateway });
