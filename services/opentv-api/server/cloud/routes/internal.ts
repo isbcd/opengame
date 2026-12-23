@@ -42,6 +42,7 @@ import { prepareMediaEstimateSpec, type CloudCatalogModelEntry } from '../pilot/
 import { NodePricingDenied, normalizeBatchCount, priceNodesWithDedup } from '../pilot/quote-pricing.ts';
 import {
   buildQuoteDisplayMetadata,
+  canonicalQuoteNodeScope,
   classifyNodeOverlap,
   countRemainingUnfinishedPricedNodes,
   findActiveCanvasJobNodeIds,
@@ -1973,9 +1974,14 @@ export function internalSuperAgentRoutes(
       const nodeScope = quoteRow.node_id ?? undefined;
       const graph = canvas.graph;
       if (!Array.isArray(graph?.nodes) || !Array.isArray(graph.edges ?? [])) throw new InvalidGraph();
+      const fullGraph = graph as unknown as { nodes: CanvasNode[]; edges: CanvasEdge[]; aspectRatio?: string };
+      const editors = new Set(fullGraph.nodes.filter(n => isRenderableEditorNode(fullGraph, n)).map(n => n.id));
       if (!isRetake && (input.nodeId || input.nodeIds !== undefined)) {
-        const requested = resolveQuoteBatchSelection(graph.nodes, input);
-        if (requested.nodeScope !== nodeScope) throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
+        const requested = input.nodeIds ?? [input.nodeId!];
+        const requestedScope = requested.every(id => editors.has(id))
+          ? canonicalQuoteNodeScope(input.nodeId, input.nodeIds, [...graph.nodes.filter(hasPricedModel).map(n => n.id), ...editors])
+          : resolveQuoteBatchSelection(graph.nodes, input).nodeScope;
+        if (requestedScope !== nodeScope) throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
       }
       const expectedFingerprint = computeInternalFingerprint({
         ...input, nodeId: nodeScope, graph, graphText: canvas.graph_text,
@@ -1993,16 +1999,25 @@ export function internalSuperAgentRoutes(
         has_order: boolean;
         status: string;
         binding_mismatch: boolean;
+        pending_hash: string | null;
+        modality: string | null;
       }>(
         `SELECT j.job_id, j.node_id, j.status,
-           (r.project_id <> $3 OR r.canvas_id <> $4 OR j.amr_workspace_member_id <> $5) AS binding_mismatch,
-           EXISTS (
-             SELECT 1 FROM tv_video_orders o WHERE o.workspace_id = j.workspace_id AND o.job_id = j.job_id
-           ) AS has_order
+           (r.project_id <> $3 OR r.canvas_id <> $4 OR j.amr_workspace_member_id <> $5 OR
+             (j.status = 'queued' AND o.status = 'queued' AND
+              (o.project_id <> $3 OR o.canvas_id <> $4 OR o.node_id <> j.node_id OR
+               o.quote_id IS DISTINCT FROM $6 OR o.execution_id IS DISTINCT FROM $2 OR
+               o.task_id IS NOT NULL OR o.uncertain_since IS NOT NULL))) AS binding_mismatch,
+           o.job_id IS NOT NULL AS has_order, o.modality,
+           CASE WHEN j.status = 'queued' AND o.status = 'queued' THEN o.request_body_sha256 END AS pending_hash
          FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
+         LEFT JOIN LATERAL (
+           SELECT * FROM tv_video_orders WHERE workspace_id = j.workspace_id AND job_id = j.job_id
+           ORDER BY order_seq DESC LIMIT 1
+         ) o ON true
          WHERE j.workspace_id = $1 AND j.run_id = $2
          ORDER BY j.job_id FOR UPDATE OF j`,
-        [input.workspaceId, runId, input.projectId, input.canvasId, input.memberId],
+        [input.workspaceId, runId, input.projectId, input.canvasId, input.memberId, dbQuoteId],
       );
       if (jobs.some(job => job.binding_mismatch)) throw new Denied(409, 'BATCH_MISMATCH');
       if (isRetake && jobs.some(job => job.node_id !== input.targetNodeId)) {
@@ -2015,12 +2030,11 @@ export function internalSuperAgentRoutes(
         ...(isRetake ? { retake: true } : {}),
         jobIds: jobs.map(job => job.job_id),
       };
-      if (jobs.length && jobs.every(job => job.has_order)) {
+      const ordered = jobs.length > 0 && jobs.every(job => job.has_order);
+      if (ordered && !jobs.some(job => job.pending_hash)) {
         return { status: 202 as const, body: response };
       }
 
-      const fullGraph = graph as unknown as { nodes: CanvasNode[]; edges: CanvasEdge[]; aspectRatio?: string };
-      const editors = new Set(fullGraph.nodes.filter(n => isRenderableEditorNode(fullGraph, n)).map(n => n.id));
       const selected = !nodeScope && editors.size && !graph.nodes.some(hasPricedModel)
         ? graph.nodes.filter(n => editors.has(n.id))
         : selectQuotedNodes(graph.nodes, nodeScope, editors);
@@ -2030,6 +2044,8 @@ export function internalSuperAgentRoutes(
       if (!target) {
         const extra = nodeScope ? findAutoReadyEditorNodeIds(fullGraph, ids, editors) : editors;
         for (const id of extra) ids.add(id);
+        // Mixed confirmations store only paid IDs in the scope. The confirmed run records explicit local edits.
+        for (const job of jobs) if (editors.has(job.node_id)) ids.add(job.node_id);
       }
 
       // Never use pre-staged rows as authorization for additional nodes or output copies.
@@ -2082,13 +2098,17 @@ export function internalSuperAgentRoutes(
       };
 
       const sessionHash = await resolveConfirmedSessionHash();
-      return { graph, fullGraph, ids, target, byNode, runId, dbQuoteId, expectedFingerprint, sessionHash, response };
+      return { graph, fullGraph, ids, target, byNode, ordered, runId, dbQuoteId, expectedFingerprint, sessionHash, response };
     };
 
     const produce = async () => {
       const snapshot = await transaction(db, readConfirmed);
       if (snapshot.status) return snapshot;
       const { graph, fullGraph, ids, target } = snapshot;
+      const bus = getBus();
+      if (!bus) throw new Denied(503, 'GENERATION_QUEUE_UNAVAILABLE');
+      const previous = snapshot.byNode.size ? await bus.load(input.workspaceId, snapshot.runId) : null;
+      if (snapshot.ordered && previous) return { status: 202 as const, body: snapshot.response };
       const actor = {
         workspaceId: input.workspaceId, memberId: input.memberId, role: input.role ?? 'editor',
         appUserId: input.memberId, writable: true,
@@ -2106,7 +2126,7 @@ export function internalSuperAgentRoutes(
       if (steps.length !== ids.size || steps.some(step => !step.modality)) throw new InvalidGraph();
 
       let retakeCost = 0n;
-      if (unit) {
+      if (unit && !snapshot.byNode.size) {
         if (options.media) {
           const estimator = { ...options.media, catalog: async () => [...catalog] };
           retakeCost = (await priceSelectedCanvasNodes(graph, [unit], estimator, actor)).baseline;
@@ -2124,6 +2144,22 @@ export function internalSuperAgentRoutes(
             dbQuoteId !== snapshot.dbQuoteId || sessionHash !== snapshot.sessionHash) {
           throw new Denied(409, 'QUOTE_FINGERPRINT_MISMATCH');
         }
+        // A concurrent producer won the quote lock. It owns publication of the newly staged plan.
+        if (current.ordered && !snapshot.ordered) return { status: 202 as const, body: response };
+        if (byNode.size !== snapshot.byNode.size) throw new Denied(409, 'BATCH_MISMATCH');
+        // One Redis step serves all copies. Keep the original, verified inputs for any queued order.
+        const saved = new Map(previous?.steps.map(step => [step.nodeId, step]));
+        const reconciled = steps.map(step => {
+          const pending = byNode.get(step.nodeId)?.filter(job => job.pending_hash) ?? [];
+          if (!pending.length) return step;
+          const original = saved.get(step.nodeId);
+          const candidate = original ?? step;
+          if (candidate.modality !== step.modality ||
+              pending.some(job => job.pending_hash !== digest(candidate.body) || job.modality !== candidate.modality)) {
+            throw new Denied(409, 'INVALID_GENERATION_PLAN');
+          }
+          return { ...candidate, parents: step.parents, batchCount: step.batchCount };
+        });
         if (!byNode.size) {
           const created = await client.query(
             `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
@@ -2148,7 +2184,7 @@ export function internalSuperAgentRoutes(
           [input.workspaceId, input.projectId, input.canvasId],
         );
         let seq = BigInt(latest.rows[0]?.seq ?? '0');
-        for (const step of steps) {
+        for (const step of reconciled) {
           const group = byNode.get(step.nodeId);
           let hasOrder = group?.some(job => job.has_order) ?? false;
           for (let copy = 0; copy < (step.batchCount ?? 1); copy++) {
@@ -2165,28 +2201,31 @@ export function internalSuperAgentRoutes(
               response.jobIds.push(jobId);
             }
             const orderSeq = String(++seq);
-            const inserted = await client.query(
+            const insertOrder = (reason: string | null) => client.query(
               `INSERT INTO tv_video_orders (workspace_id, job_id, project_id, canvas_id, node_id, order_seq,
                  idempotency_key, request_body_sha256, quote_id, execution_id, modality, batch_id, retry_reason, status, inspect_at)
                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 'queued', now())
                ON CONFLICT DO NOTHING`,
               [input.workspaceId, jobId, input.projectId, input.canvasId, step.nodeId, orderSeq,
                 orderKey(input.workspaceId, jobId, orderSeq), digest(step.body), dbQuoteId, runId, step.modality,
-                input.batchId, target || hasOrder ? 'user_confirmed_regenerate' : null],
+                input.batchId, reason],
             );
+            // Match pilot confirmation when an earlier run holds the active node/body index.
+            const reason = target || hasOrder ? 'user_confirmed_regenerate' : null;
+            let inserted = await insertOrder(reason);
+            if (!inserted.rowCount && !reason) inserted = await insertOrder('user_confirmed_regenerate');
             if (!inserted.rowCount) throw new Denied(409, 'ORDER_CONFLICT');
             hasOrder = true;
           }
         }
-        return { status: 202 as const, body: response, plan: { sessionHash, steps } };
+        return { status: 202 as const, body: response, plan: { sessionHash, steps: reconciled } };
       });
 
       if ('plan' in staged && staged.plan) {
-        const bus = getBus();
-        if (bus) {
-          await bus.save(input.workspaceId, snapshot.runId, staged.plan);
-          await advance(db, bus, input.workspaceId, snapshot.runId);
-        }
+        await bus.save(input.workspaceId, snapshot.runId, staged.plan).catch(() => {
+          throw new Denied(503, 'GENERATION_QUEUE_UNAVAILABLE');
+        });
+        await advance(db, bus, input.workspaceId, snapshot.runId);
       }
       return staged;
     };

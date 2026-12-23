@@ -1421,6 +1421,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     const app = internalSuperAgentRoutes(mockPool, token, {
       estimateNodeCredits: defaultEstimateNodeCredits,
       fetchTemplates: offlineTemplateFetch,
+      bus: { save: async () => {}, load: async () => ({ steps: [] }), client: { publish: async () => 1 } } as unknown as Transport,
     });
 
     // 1. T1-01: Omitted node.type and data.nodeType falls back to canonical 'text' (or 'script' with scriptShots)
