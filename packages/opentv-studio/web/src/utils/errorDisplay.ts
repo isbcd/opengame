@@ -164,8 +164,9 @@ const ZH_EXACT_FALLBACKS: Array<[RegExp, string]> = [
 // Content moderation rejections, including input-image privacy checks
 // (e.g. `input_policy`, `InputImageSensitiveContentDetected.PrivacyInformation`).
 function displayPolicy(raw: string, code?: string) {
+  const category = contentPolicyCategory(raw);
+  if (category) return category;
   if (code?.toUpperCase() === 'CONTENT_POLICY_VIOLATION') return 'content_policy';
-  return /^内容未通过审核|^提示词或参考图触发了安全审核/.test(raw) ? 'content_policy' : contentPolicyCategory(raw);
 }
 
 export function isContentSafetyError(raw: string, code?: string): boolean {

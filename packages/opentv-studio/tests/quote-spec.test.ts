@@ -67,3 +67,31 @@ test('lowercase asynchronous moderation codes keep the review message and edit a
   assert.match(formatUserError('Request rejected', 'zh-CN', { errorCode }), /内容未通过审核/);
   assert.equal(isContentSafetyError('Request rejected', errorCode), true);
 });
+
+const moderationNotices = {
+  'zh-CN': '生成结果未通过安全审核，请调整描述后重试',
+  'en-US': 'The generated content did not pass safety checks. Adjust your prompt and try again.',
+  'ja-JP': '生成されたコンテンツが安全性チェックに合格しませんでした。プロンプトを調整して、もう一度お試しください。',
+  'ko-KR': '생성된 콘텐츠가 안전성 검사를 통과하지 못했습니다. 프롬프트를 수정한 후 다시 시도해 주세요.',
+};
+
+for (const locale of ['zh-CN', 'en-US', 'ja-JP', 'ko-KR'] as const) {
+  const errorCode = 'CONTENT_POLICY_VIOLATION';
+  const inputNotice = locale === 'zh-CN'
+    ? '内容未通过审核，请修改提示词或更换参考图。'
+    : 'Content review failed. Edit the prompt or replace the reference image.';
+
+  test(`output moderation takes precedence over a generic policy code in ${locale}`, () => {
+    for (const body of ['OutputImageSensitiveContentDetected', 'output_policy']) {
+      assert.equal(formatUserError(body, locale, { errorCode }), moderationNotices[locale]);
+    }
+  });
+
+  test(`input moderation retains the prompt and reference guidance in ${locale}`, () => {
+    assert.equal(formatUserError('InputImageSensitiveContentDetected', locale, { errorCode }), inputNotice);
+  });
+
+  test(`a policy code alone still provides moderation guidance in ${locale}`, () => {
+    assert.equal(formatUserError('', locale, { errorCode }), inputNotice);
+  });
+}
