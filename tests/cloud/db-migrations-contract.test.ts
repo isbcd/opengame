@@ -176,6 +176,36 @@ describe('Database migrations contract', () => {
   );
 });
 
+it('accepts only one concurrent workspace selection per revision in PostgreSQL', { skip: !ONLINE_DB_URL }, async () => {
+  await runMigrations({ connectionString: ONLINE_DB_URL! });
+  const handle = createDbHandle({ connectionString: ONLINE_DB_URL!, max: 6 });
+  try {
+    const store = createPgAuthStore(handle.db);
+    const id = randomUUID();
+    const profile = { oidcSub: id, appUserId: id, displayName: 'Fixture', role: 'owner' as const };
+    const { user, workspace: personal } = await store.projectAmrUserAndWorkspace({
+      ...profile, externalWorkspaceId: 'personal-' + id, workspaceName: 'Personal', workspaceType: 'personal',
+    });
+    const { workspace: team } = await store.projectAmrUserAndWorkspace({
+      ...profile, externalWorkspaceId: 'team-' + id, workspaceName: 'Team', workspaceType: 'team',
+    });
+    const session = await createBrowserSession(store, { userId: user.id, workspaceId: personal.id });
+    const expected = { workspaceId: personal.id, revision: 0 };
+    const switchToTeam = () => store.updateSessionWorkspace(session.sessionId, team.id, expected);
+    const writes = await Promise.all(Array.from({ length: 6 }, switchToTeam));
+    assert.equal(writes.filter(Boolean).length, 1);
+    assert.equal(await store.updateSessionWorkspace(session.sessionId, personal.id, {
+      workspaceId: team.id, revision: 1,
+    }), true);
+    assert.equal(await switchToTeam(), false);
+    const row = await store.findActiveSessionByTokenHash(session.tokenHash);
+    assert.equal(row?.workspaceId, personal.id);
+    assert.equal(row?.workspaceRevision, 2);
+  } finally {
+    await handle.close();
+  }
+});
+
 describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
   it('links, counts, detects and revokes lineage members with the PG store', { skip: !ONLINE_DB_URL }, async () => {
     await runMigrations({ connectionString: ONLINE_DB_URL! });
@@ -243,7 +273,7 @@ describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
  */
 const ROLLBACK_SQL = [
   'DROP TABLE IF EXISTS "studio_products"',
-  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000)`,
+  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000, 1798790400000)`,
 ];
 
 const product = (id: string, overrides: Partial<StudioProduct> = {}): StudioProduct => ({
@@ -326,7 +356,7 @@ describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
           await runMigrations({ connectionString });
           const migrated = await journalRows();
           assert.deepEqual(migrated.slice(0, original.length), original);
-          assert.deepEqual(migrated.slice(-2).map(row => Number(row.created_at)), [1798358400000, 1798444800000]);
+          assert.deepEqual(migrated.slice(-3).map(row => Number(row.created_at)), [1798358400000, 1798444800000, 1798790400000]);
           await runMigrations({ connectionString });
           assert.deepEqual(await journalRows(), migrated);
           assert.deepEqual(await products(), existing);

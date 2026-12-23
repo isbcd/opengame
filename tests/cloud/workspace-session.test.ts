@@ -5,7 +5,8 @@ import {
   createAuthMiddleware, createAuthRoutes, createBrowserSession, InMemoryAuthCache,
   InMemoryAuthStore, SESSION_COOKIE_NAME, type AuthEnv,
 } from '../../src/auth/index.ts';
-import { sessionCacheKey } from '../../src/auth/session.ts';
+import { resolveBrowserSession, sessionCacheKey } from '../../src/auth/session.ts';
+import { buildReproofReturnToPath, restoreReproofWorkspace } from '../../src/auth/upgrade-reproof.ts';
 import { createAccountRoutes } from '../../src/routes/account.ts';
 import { MockModelGateway } from '../../src/services/mock-model-adapter.ts';
 import { makeGatewayConfig } from './gateway-config.fixture.ts';
@@ -36,7 +37,7 @@ async function fixture() {
     return (await response.json()).activeWorkspaceId;
   };
   const current = () => store.findActiveSessionByTokenHash(session.tokenHash);
-  return { store, cache, session, personal, team, select, me, current };
+  return { config, store, cache, session, personal, team, select, me, current };
 }
 
 function pauseOnce() {
@@ -112,4 +113,40 @@ it('does not report a successful switch for a session revoked before the update'
   const response = await select(team.id);
   assert.equal(response.status, 401);
   assert.equal((await response.json()).ok, false);
+});
+
+it('keeps the legacy switch request and response across a round trip with warm caches', async () => {
+  const { team, personal, select, me, current } = await fixture();
+  assert.equal(await me(), personal.id);
+  for (const workspace of [team, personal]) {
+    const response = await select(workspace.id);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.ok, true);
+    assert.equal(result.activeWorkspace.id, workspace.id);
+    assert.equal((await current())?.workspaceId, workspace.id);
+    assert.equal(await me(), workspace.id);
+  }
+});
+
+it('rejects a cached session that expires before the switch', async () => {
+  const { store, session, team, select, me } = await fixture();
+  await me();
+  store.sessions.get(session.sessionId)!.expiresAt = new Date(Date.now() - 1);
+  assert.equal((await select(team.id)).status, 401);
+});
+
+it('does not restore an earlier selection after a manual round trip', async () => {
+  const { config, store, cache, session, team, personal, select, me } = await fixture();
+  const resolved = await resolveBrowserSession(store, session.token, { authMode: 'oidc', cache });
+  assert.ok(resolved);
+  const target = new URL('/auth/upgrade-handoff', config.APP_PUBLIC_ORIGIN);
+  const grant = buildReproofReturnToPath(target, config.SESSION_SECRET!, 'login', resolved.auth.userId, 'team');
+  assert.equal((await select(team.id)).status, 200);
+  assert.equal((await select(personal.id)).status, 200);
+  assert.equal(await restoreReproofWorkspace({
+    store, cache, requestUrl: new URL(grant, target), secret: config.SESSION_SECRET!,
+    rawSession: session.token, resolved, expectedWorkspace: 'team',
+  }), false);
+  assert.equal(await me(), personal.id);
 });

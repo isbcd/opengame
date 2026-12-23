@@ -399,8 +399,8 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
         }
         const auth = await finalizeAuthContext(deps, resolved.auth, 'web');
         c.set('auth', auth);
-        c.set('sessionWorkspace', resolved.sessionWorkspace);
         c.set('csrfTokenHash', resolved.csrfTokenHash);
+        c.set('sessionWorkspace', resolved.sessionWorkspace);
         c.set('sessionTokenHash', resolved.tokenHash);
         await next();
         return;

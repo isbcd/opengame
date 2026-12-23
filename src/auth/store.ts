@@ -1,3 +1,4 @@
+import { updatePgSessionWorkspace, type AuthSessionRecord, type SessionWorkspace } from './session-workspace.ts';
 import { randomHex } from './crypto.ts';
 import { randomUUID } from 'node:crypto';
 import { and, desc, eq, gt, isNull, lt, notExists, or, sql } from 'drizzle-orm';
@@ -25,6 +26,7 @@ import {
 } from '../db/schema/auth.ts';
 import { projectGrants } from '../db/schema/projects.ts';
 
+export type { AuthSessionRecord, SessionWorkspace } from './session-workspace.ts';
 export { sha256Hex, sha256Base64Url, randomBase64Url, randomHex, timingSafeStringEqual } from './crypto.ts';
 
 const VIEWER_SCOPES: readonly PatScope[] = ['projects:read', 'assets:read', 'mcp:tools'] as const;
@@ -121,24 +123,6 @@ export interface MembershipResolution {
   user: UserRecord;
   workspace: WorkspaceRecord;
   role: WorkspaceRole;
-}
-
-export interface SessionWorkspace {
-  workspaceId: string;
-  revision: number;
-}
-
-export interface AuthSessionRecord {
-  id: string;
-  userId: string;
-  workspaceId: string;
-  workspaceRevision: number;
-  tokenHash: string;
-  csrfTokenHash: string;
-  expiresAt: Date;
-  revokedAt: Date | null;
-  lastSeenAt: Date;
-  createdAt: Date;
 }
 
 export interface PatRecord {
@@ -282,7 +266,7 @@ export interface AuthStore {
   }): Promise<AuthSessionRecord>;
   findActiveSessionByTokenHash(tokenHash: string): Promise<AuthSessionRecord | null>;
   touchSession(sessionId: string): Promise<void>;
-  updateSessionWorkspace(sessionId: string, workspaceId: string, expected?: SessionWorkspace): Promise<boolean>;
+  updateSessionWorkspace(sessionId: string, workspaceId: string, expected: SessionWorkspace): Promise<boolean>;
   revokeSessionById(sessionId: string): Promise<boolean>;
   revokeSessionByTokenHash(tokenHash: string): Promise<boolean>;
   readonly sessionLineage?: SessionLineageStore; // merged-site sign-in lineage; absent where sessions cannot be linked
@@ -1461,19 +1445,8 @@ export function createPgAuthStore(db: Database): AuthStore {
     },
     sessionLineage: pgSessionLineageStore(db),
 
-    async updateSessionWorkspace(sessionId, workspaceId, expected) {
-      const rows = await db
-        .update(authSessions)
-        .set(asUpdate(authSessions, {
-          workspaceId, workspaceRevision: sql`${authSessions.workspaceRevision} + 1`, lastSeenAt: sql`now()`,
-        }))
-        .where(and(eq(authSessions.id, sessionId), isNull(authSessions.revokedAt),
-          gt(authSessions.expiresAt, sql`now()`),
-          expected && eq(authSessions.workspaceId, expected.workspaceId),
-          expected && eq(authSessions.workspaceRevision, expected.revision)))
-        .returning({ id: authSessions.id });
-      return rows.length > 0;
-    },
+    updateSessionWorkspace: (sessionId, workspaceId, expected) =>
+      updatePgSessionWorkspace(db, sessionId, workspaceId, expected),
 
     async revokeSessionById(sessionId) {
       const rows = await db.update(authSessions).set(asUpdate(authSessions, { revokedAt: sql`now()` }))
