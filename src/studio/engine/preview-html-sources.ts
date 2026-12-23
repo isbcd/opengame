@@ -1,8 +1,8 @@
 import { parse } from 'acorn';
 import { RUNTIME_BOOTSTRAP_ATTR } from '@hyperframes/core/compiler';
 
-// Both script merging and static input detection are optional AST-based optimizations.
-export const MAX_PREVIEW_SCRIPT_PARSE_BYTES = 256 * 1024;
+// Keep the main-thread AST within the measured headroom of a warm preview server.
+export const MAX_PREVIEW_SCRIPT_PARSE_BYTES = 4 * 1024 * 1024;
 
 // Only certify static markup whose HTML inputs the compiler can enumerate. Runtime scripts,
 // embedded documents, external styles and unrecognized markup retain whole-preview refresh.

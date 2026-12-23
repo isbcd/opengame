@@ -75,10 +75,11 @@ it('certifies only unique sibling leaves for painting during a gesture', async (
   assert.equal((await previewConfig({ ...files, 'a.html': scene('<script>observe()</script>', 'a') })).independentSceneFiles, undefined);
 });
 
-it('leaves large executable metadata on the full refresh path', async () => {
+it('keeps ordinary scalar metadata eligible and skips parsing only oversized scripts', async () => {
   const entry = (text: string) => scene(`<script>window.__description = "${text}";</script>`);
   assert.deepEqual(await htmlSources({ 'index.html': entry('short') }), ['index.html']);
-  assert.equal(await htmlSources({ 'index.html': entry('界'.repeat(100 * 1024)) }), undefined);
+  assert.deepEqual(await htmlSources({ 'index.html': entry('界'.repeat(100 * 1024)) }), ['index.html']);
+  assert.equal(await htmlSources({ 'index.html': entry('界'.repeat(1500 * 1024)) }), undefined);
 });
 
 it('retains full refresh for dynamic or unknown inputs, including those inside a nested template', async () => {

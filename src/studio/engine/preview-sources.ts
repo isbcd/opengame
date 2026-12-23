@@ -26,14 +26,19 @@ export async function withPreviewSources(
   build: (reader: VirtualProjectReader) => Promise<string | null>,
 ): Promise<string | null> {
   const sources = new Map<string, string>();
+  const pending = new Map<string, VirtualFileRecord>();
   const payloads = new Map<string, string>();
   let bytes = 0;
+  let mediaBytes = 0;
   function remember(file: VirtualFileRecord, source: string) {
     bytes += Buffer.byteLength(source);
     if (bytes > MAX_PREVIEW_SOURCE_BYTES) throw previewSizeError();
     if (/\.(?:html?|css)$/i.test(file.path) && source.length >= 64 * 1024) {
       source = source.replace(dataUrl, (url: string, body: string) => {
         if (body.length < 64 * 1024) return url;
+        // Keep ordinary embedded assets in the original scene fingerprint.
+        mediaBytes += body.length;
+        if (mediaBytes <= 8 * 1024 * 1024) return url;
         const digest = createHash('sha256').update(url).digest('hex');
         payloads.set(digest, url);
         return url.slice(0, url.length - body.length) + 'omPreview' + digest + '=';
@@ -56,16 +61,30 @@ export async function withPreviewSources(
       const known = sources.get(file.path);
       if (known !== undefined) return known;
       const text = project.readText(path);
-      if (text === null) throw new MissingSource(file);
+      if (text === null) {
+        // Discover sibling script references in one pass. This provisional document
+        // is discarded before it can be served or put into the document cache.
+        if (!/\.[cm]?js$/i.test(file.path)) throw new MissingSource(file);
+        pending.set(file.path, file);
+        return null;
+      }
       return remember(file, text);
     },
   };
 
-  // Large snapshots omit speculative reads. Each retry resolves a new path from the
-  // same authorized snapshot, never a fresh listing or a newer revision.
+  // Hydrate only from this authorized revision. Bound both bytes and concurrent reads.
   for (;;) {
     try {
       const html = await build(reader);
+      if (pending.size) {
+        const files = [...pending.values()];
+        if (files.reduce((size, file) => size + file.sizeBytes, bytes) > MAX_PREVIEW_SOURCE_BYTES) throw previewSizeError();
+        for (let i = 0; i < files.length; i += 8) {
+          await Promise.all(files.slice(i, i + 8).map(async file => remember(file, await load(file))));
+        }
+        pending.clear();
+        continue;
+      }
       if (!html || !payloads.size) return html;
       let size = Buffer.byteLength(html);
       return html.replace(marker, (match: string, key: string) => {

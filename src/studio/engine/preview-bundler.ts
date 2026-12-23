@@ -1,4 +1,4 @@
-import { collectSceneScripts, mergeScripts, versionedScriptFile, versionLargeScript } from './preview-scripts.ts';
+import { collectSceneScripts, createScriptMerger, compactScriptBodies, versionLargeScript } from './preview-scripts.ts';
 import { MAX_PREVIEW_SOURCE_BYTES, previewSizeError } from './preview-sources.ts';
 import { isRelativeUrl, withRootPathsRelative } from './preview-root-paths.ts';
 import { formatFileVersion } from '../etag.ts';
@@ -663,7 +663,7 @@ async function applyStudioPreviewAugmentations(
   html: string,
   project: VirtualProjectReader,
   activeCompositionPath: string,
-  options: { capture: boolean; gsapBaseUrl: string; sceneManifest?: boolean; bridgeOrigin?: string; studioOrigin?: string; canRebindTiming?: boolean; declarativePlacement?: boolean; smallMountedSources?: string[]; independentSceneFiles?: () => string[] | undefined; htmlSources?: string[]; variables?: Record<string, unknown> | null },
+  options: { capture: boolean; gsapBaseUrl: string; restoreScripts?: (html: string) => string; bridgeOrigin?: string; studioOrigin?: string; canRebindTiming?: boolean; declarativePlacement?: boolean; smallMountedSources?: string[]; independentSceneFiles?: () => string[] | undefined; htmlSources?: string[]; variables?: Record<string, unknown> | null },
 ): Promise<string> {
   let out = repairCodeExtrudeMaterial(html);
   let bridgeScript: string | undefined;
@@ -710,6 +710,9 @@ async function applyStudioPreviewAugmentations(
     const data = JSON.stringify({ projectId: project.projectId, sourceVersions: versions() }).replace(/</g, '\\u003c');
     out = injectTagsAtHeadStart(out, `<script type="application/json" data-openmotion-source-versions>${data}</script>`);
   }
+
+  // Restore script content before library detection and scene fingerprinting.
+  if (options.restoreScripts) out = options.restoreScripts(out);
 
   // 3. GSAP base URL meta + project signature meta + CDN fallback
   out = injectTagsAtHeadStart(
@@ -766,7 +769,7 @@ async function applyStudioPreviewAugmentations(
 
   // The preload pins the bridge implementation. Its per-file version receipts
   // change after a scene edit without changing the shared film.
-  if (options.sceneManifest) out = addScenePartsManifest(out, [`meta[name="${PROJECT_SIGNATURE_META}"]`]);
+  if (options.restoreScripts) out = addScenePartsManifest(out, [`meta[name="${PROJECT_SIGNATURE_META}"]`]);
   return bridgeScript ? insertBeforeCloseTag(out, 'body', bridgeScript) ?? out + bridgeScript : out;
 }
 
@@ -812,10 +815,6 @@ export async function bundlePreviewInMemory(
   const runtimeTag = `<script ${RUNTIME_BOOTSTRAP_ATTR}="1" src="${runtimeUrl}"></script>`;
   const withRuntime = insertRuntimeTag(sanitized, runtimeTag);
 
-  // Large captures also need the asset route to stay within the inline budget.
-  const cacheScripts = options.cacheProjectScripts || (options.capture && project.listFiles().reduce(
-    (bytes, file) => bytes + (file.isText && /\.(?:js|cjs)$/i.test(file.path) ? file.sizeBytes : 0), 0,
-  ) > 4 * 1024 * 1024);
   const document = parseHTMLContent(withRuntime);
   const canRebindTiming = Boolean(options.bridgeOrigin && !options.capture && entryFile === 'index.html' &&
     !Object.keys(options.variables ?? {}).length &&
@@ -862,7 +861,6 @@ export async function bundlePreviewInMemory(
       }
       htmlSources?.add(resolved);
       const html = project.readText(resolved);
-      if (html !== null) account(html);
       if (options.bridgeOrigin && !options.capture && html !== null) smallMountedSources.add(resolved);
       return html === null ? null : scopeNestedSources(project, resolved, sourceDir, ensureHfIds(html));
     },
@@ -877,15 +875,16 @@ export async function bundlePreviewInMemory(
       const resolved = resolveVirtualPath(sourceDir, decodedUrlPath(assetPath));
       return resolved !== null && project.exists(resolved);
     },
-    flattenInnerRoot: prepareFlattenedInnerRoot,
+    flattenInnerRoot: root => {
+      const mounted = prepareFlattenedInnerRoot(root);
+      account(mounted.outerHTML);
+      return mounted;
+    },
     tagScenes: true,
     readProjectScript: (scriptPath) => {
       if (!isRelativeUrl(scriptPath)) return null;
       const resolved = resolveVirtualPath(sourceDir, decodedUrlPath(scriptPath));
-      // The scene swapper cannot replay external files. Treat them as unknown
-      // instead of scanning a potentially large data script for inline side effects.
-      if (!resolved || (cacheScripts && versionedScriptFile(project, resolved, scriptPath))) return null;
-      return project.readText(resolved);
+      return resolved ? project.readText(resolved) : null;
     },
     readVariableDefaults: readDeclaredDefaults,
     parseHostVariables: parseHostVariableValues,
@@ -917,7 +916,7 @@ export async function bundlePreviewInMemory(
     if (el.getAttribute('integrity')?.trim()) continue;
     const jsPath = resolveVirtualPath(sourceDir, decodedUrlPath(src));
     if (!jsPath) continue;
-    if (cacheScripts && versionLargeScript(el, project, jsPath, baseHref)) continue;
+    if (options.cacheProjectScripts && versionLargeScript(el, project, jsPath, baseHref)) continue;
     const js = project.readText(jsPath);
     if (js === null) continue;
     account(js);
@@ -930,7 +929,7 @@ export async function bundlePreviewInMemory(
   }
 
   const scriptRuns = collectSceneScripts(document, subCompResult.scriptItems, {
-    sourceDir, baseHref, project, cacheScripts, account,
+    sourceDir, project, account,
   });
 
   emitVariablesByCompScript(document, subCompResult.variablesByComp);
@@ -942,14 +941,10 @@ export async function bundlePreviewInMemory(
     }
   }
 
-  for (const run of scriptRuns) {
-    if ('external' in run) {
-      document.body.appendChild(run.external);
-      continue;
-    }
-    const { scene, chunks } = run;
-    const joined = mergeScripts(chunks);
-    const pieces = joined ? [joined] : chunks;
+  const mergeScripts = createScriptMerger();
+  for (const { scene, chunks } of scriptRuns) {
+    const joined = await mergeScripts(chunks);
+    const pieces = joined === null ? chunks : [joined];
     for (const piece of pieces) {
       const script = document.createElement('script');
       if (scene) script.setAttribute('data-hf-scene', scene);
@@ -976,7 +971,7 @@ export async function bundlePreviewInMemory(
   // Coalesce inline body scripts safely
   const isPinned = (el: Element) => el.hasAttribute(RUNTIME_BOOTSTRAP_ATTR) || el.hasAttribute('data-hf-scene');
   for (const { members, anchor } of inlineScriptRuns([...document.querySelectorAll('body script')], isPinned)) {
-    const mergedJs = mergeScripts(members.map((el) => el.textContent || ''));
+    const mergedJs = await mergeScripts(members.map((el) => el.textContent || ''));
     if (!mergedJs) continue;
     for (const el of members) el.remove();
     const inlineScript = document.createElement('script');
@@ -1010,6 +1005,7 @@ export async function bundlePreviewInMemory(
   }
   ensurePreviewMediaCrossOrigin(document, Boolean(options.capture));
 
+  const restoreScripts = compactScriptBodies(document, baseHref, options.apiPrefix);
   let html = document.toString();
   html = withPreviewBase(html, baseHref, options.apiPrefix);
   const fonts = await applyDeterministicFonts(html, options);
@@ -1024,7 +1020,7 @@ export async function bundlePreviewInMemory(
     declarativePlacement,
     smallMountedSources: [...smallMountedSources],
     independentSceneFiles: allCompositionsResolved && smallMountedSources.size > 1 ? () => independentSceneFiles(document, smallMountedSources) : undefined,
-    sceneManifest: true,
+    restoreScripts,
     htmlSources: htmlSources?.paths(),
   });
   return fonts.tags ? insertBeforeCloseTag(html, 'head', fonts.tags) ?? html : html;

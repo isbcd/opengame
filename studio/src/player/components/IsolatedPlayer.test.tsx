@@ -120,6 +120,20 @@ it("retries only authenticated busy documents and stops retrying when ready", ()
   } finally { player.unmount(); }
 });
 
+it("shows authenticated size errors immediately without retrying the same document", () => {
+  const player = mountPlayer();
+  try {
+    const message = "This page exceeds the 192 MiB preview limit.";
+    player.notify("preview-too-large", { message, token: "wrong-grant" });
+    expect(player.error).not.toHaveBeenCalled();
+    player.notify("preview-too-large", { message });
+    expect(player.error).toHaveBeenCalledWith(message);
+    advance(20_000);
+    expect(player.error).toHaveBeenCalledOnce();
+    expect(player.retry).not.toHaveBeenCalled();
+  } finally { player.unmount(); }
+});
+
 it("caps repeated overload, gives manual retry a fresh budget and cancels on unmount", () => {
   const player = mountPlayer();
   try {

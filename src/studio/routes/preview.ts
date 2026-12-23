@@ -1,4 +1,5 @@
 import { apiPath } from '../../../shared/public-base.ts';
+import { previewTooLargeScript } from '../engine/preview-bridge.ts';
 import { PREVIEW_PREFETCH_BYTES, withPreviewSources } from '../engine/preview-sources.ts';
 import { CloudError } from '../../contracts/errors.ts';
 import { createHash } from 'node:crypto';
@@ -110,13 +111,13 @@ function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
-function previewErrorHtml(message: string): string {
+function previewErrorHtml(message: string, script?: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head><meta charset="utf-8"><title>Preview Error</title></head>
 <body style="margin:0;padding:24px;background:#111827;color:#f9fafb;font-family:system-ui,sans-serif;">
   <h2 style="margin:0 0 8px;font-size:16px;">Preview unavailable</h2>
-  <pre style="white-space:pre-wrap;font-size:13px;color:#fca5a5;">${escapeHtml(message)}</pre>
+  <pre style="white-space:pre-wrap;font-size:13px;color:#fca5a5;">${escapeHtml(message)}</pre>${script ? `<script>${script}</script>` : ''}
 </body>
 </html>`;
 }
@@ -325,7 +326,9 @@ export function createStudioPreviewRoutes(deps: DisklessStudioDeps): Hono<{ Vari
       }
       if (error instanceof CloudError && error.status === 413) {
         c.header('Cache-Control', 'no-store');
-        return c.html(previewErrorHtml(error.message), 413);
+        c.header('CDN-Cache-Control', 'no-store');
+        const script = assetBase ? previewTooLargeScript(projectId, error.message, studioOrigin) : undefined;
+        return c.html(previewErrorHtml(error.message, script), 413);
       }
       if (compPath !== undefined) throw error;
       c.header('Cache-Control', 'no-store');
