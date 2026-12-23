@@ -154,6 +154,7 @@ export function useEditorAssetReadiness({
   const assetPhase = usePlayerStore((s) => s.assetReadinessPhase);
   const failed = usePlayerStore((s) => s.assetReadinessFailed);
   const skipped = usePlayerStore((s) => s.assetReadinessSkipped);
+  const retrying = usePlayerStore((s) => s.assetReadinessRetrying);
   const loadGeneration = usePlayerStore((s) => s.assetReadinessGeneration);
   const previewLoadError = usePlayerStore((s) => s.previewLoadError);
   const suppress = !projectId || previewLoadError || unreachableProject || compositionMissing;
@@ -172,7 +173,7 @@ export function useEditorAssetReadiness({
   }, []);
 
   const reportedGenRef = useRef<number>(-1);
-  const agentTouchedGenRef = useRef<number>(-1);
+  const postAgentRetryPendingRef = useRef(false);
   const wasAgentUpdatingRef = useRef(agentUpdating);
   const silentRetryInFlightRef = useRef(false);
   const retrySequenceRef = useRef(0);
@@ -283,28 +284,49 @@ export function useEditorAssetReadiness({
     const wasUpdating = wasAgentUpdatingRef.current;
     wasAgentUpdatingRef.current = agentUpdating;
     if (agentUpdating) {
-      agentTouchedGenRef.current = loadGeneration;
+      postAgentRetryPendingRef.current = false;
       usePlayerStore.getState().setAssetFailureSuppressed(true);
       dismissFailureToast();
       return;
     }
-    if (
-      wasUpdating &&
-      active &&
-      !suppress &&
-      !blocking &&
-      assetPhase === "ready" &&
-      failed.length > 0
-    ) {
-      agentTouchedGenRef.current = -1;
-      reportedGenRef.current = loadGeneration;
-      void runAssetRetry({ silent: true });
-      return;
+    if (wasUpdating) {
+      postAgentRetryPendingRef.current = true;
+    }
+    if (postAgentRetryPendingRef.current) {
+      if (suppress || !active) {
+        postAgentRetryPendingRef.current = false;
+      } else if (!blocking && assetPhase === "ready") {
+        postAgentRetryPendingRef.current = false;
+        if (failed.length > 0) {
+          reportedGenRef.current = loadGeneration;
+          if (retrying) {
+            if (!silentRetryInFlightRef.current) {
+              usePlayerStore.getState().setAssetFailureSuppressed(false);
+            }
+          } else {
+            void runAssetRetry({ silent: true });
+          }
+          return;
+        }
+      } else {
+        return;
+      }
     }
     if (!silentRetryInFlightRef.current) {
       usePlayerStore.getState().setAssetFailureSuppressed(false);
     }
-  }, [agentUpdating, active, suppress, blocking, assetPhase, failed, loadGeneration, dismissFailureToast, runAssetRetry]);
+  }, [
+    agentUpdating,
+    active,
+    suppress,
+    blocking,
+    assetPhase,
+    failed,
+    loadGeneration,
+    retrying,
+    dismissFailureToast,
+    runAssetRetry,
+  ]);
 
   useEffect(() => () => {
     usePlayerStore.getState().setAssetFailureSuppressed(false);
@@ -342,13 +364,8 @@ export function useEditorAssetReadiness({
       return;
     }
     reportedGenRef.current = loadGeneration;
-    if (agentTouchedGenRef.current === loadGeneration) {
-      agentTouchedGenRef.current = -1;
-      void runAssetRetry({ silent: true });
-      return;
-    }
     notifyFailures(failed, loadGeneration);
-  }, [active, suppress, blocking, agentUpdating, assetPhase, failed, loadGeneration, notifyFailures, runAssetRetry]);
+  }, [active, suppress, blocking, agentUpdating, assetPhase, failed, loadGeneration, notifyFailures]);
 
   return {
     blocking,
