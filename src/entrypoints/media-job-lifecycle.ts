@@ -309,7 +309,7 @@ export async function resumeWorkspaceMediaJob(
         isNotNull(jobs.remoteId),
         eq(jobs.remoteTerminal, false),
         // Do not resume a different failure that settled after the eligibility check.
-        sql`${jobs.errorCode} is not distinct from ${existing.errorCode}`,
+        existing.errorCode === null ? isNull(jobs.errorCode) : eq(jobs.errorCode, existing.errorCode),
         eq(jobs.savePending, false),
       ),
     )
