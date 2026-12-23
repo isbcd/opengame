@@ -5,31 +5,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { pilotInputRequestId } from './cloud/pilot/turn-identity.ts';
 import type { PilotTurnStore } from '../src/contracts/pilot-turns.ts';
 import type { GameTaskPage, GameTaskStore } from '../src/contracts/agent-conversations.ts';
-import { hasStreamingChoiceCardFence, isSuperAgentId, stripStreamingChoiceCardFence, type SuperAgentChat } from '../shared/super-agent.ts';
-
-export function displaySnapshot(sanitize: (text: string) => string, snapshot: SuperAgentChat, isLiveTurn: boolean): SuperAgentChat {
-  if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) {
-    return snapshot;
-  }
-  let mutated = false;
-  const messages = snapshot.messages.map(msg => {
-    if (msg.role !== 'assistant' || !msg.text) return msg;
-    let sanitized = sanitize(msg.text);
-    let streamingCard = false;
-    if (isLiveTurn || msg.status === 'streaming') {
-      streamingCard = !msg.choiceCard && hasStreamingChoiceCardFence(sanitized);
-      sanitized = stripStreamingChoiceCardFence(sanitized);
-    }
-    if (sanitized === msg.text && !streamingCard) return msg;
-    mutated = true;
-    return {
-      ...msg,
-      text: sanitized,
-      ...(streamingCard ? { choiceCardStreaming: true } : {}),
-    };
-  });
-  return mutated ? { ...snapshot, messages } : snapshot;
-}
+import { isSuperAgentId, type SuperAgentChat } from '../shared/super-agent.ts';
 
 export function isReplay(chat: SuperAgentChat, requestId: string, inputHash: string, taskHash?: string) {
   const previous = chat.requestReceipts?.find(receipt => receipt.requestId === requestId);

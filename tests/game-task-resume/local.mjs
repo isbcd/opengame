@@ -9,6 +9,7 @@ import { createBrowserSession } from '../../src/auth/session.ts';
 import { createPgAuthStore } from '../../src/auth/store.ts';
 import { createDbHandle } from '../../src/db/client.ts';
 import { runMigrations } from '../../src/db/migrate.ts';
+import { stageGameMigrations } from './migrations.ts';
 import { pilotFixture } from './pilot.mjs';
 
 export async function listen(server) {
@@ -32,7 +33,7 @@ export async function startContainer(name, inner, options) {
   }
 }
 
-export async function local(t, client = globalThis.fetch, agent) {
+export async function local(t, client = globalThis.fetch, agent, resume = true) {
   const dir = await mkdtemp(join(tmpdir(), 'game-task-'));
   const name = 'game-task-' + randomUUID();
   const docker = (...args) => execFileSync('docker', args, { encoding: 'utf8' }).trim();
@@ -65,8 +66,9 @@ export async function local(t, client = globalThis.fetch, agent) {
   const port = await startContainer(name, 5432, ['-e', 'POSTGRES_HOST_AUTH_METHOD=trust', 'postgres:16']);
   execFileSync('waitfor', ['--timeout', '2m', '--', 'docker', 'exec', name, 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres']);
   const connectionString = 'postgres://postgres@127.0.0.1:' + port + '/postgres';
-  await runMigrations({ connectionString });
-  await runMigrations({ connectionString });
+  const migrationsFolder = resume ? await stageGameMigrations(dir) : undefined;
+  await runMigrations({ connectionString, migrationsFolder });
+  await runMigrations({ connectionString, migrationsFolder });
   db = createDbHandle({ connectionString });
   const store = createPgAuthStore(db.db);
   const workspaceId = randomUUID();

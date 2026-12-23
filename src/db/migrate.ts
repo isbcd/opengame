@@ -1,8 +1,9 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
 import { isMain } from '../../shared/entry.ts';
-import { createDb, createDbPool } from './client.ts';
+import { createDbPool } from './client.ts';
 import { checkGameTaskMigrations } from './game-task-migration.ts';
 
 const MIGRATION_LOCK_KEY = 'openmotion:db:migrate';
@@ -53,9 +54,19 @@ export async function runMigrations(options: RunMigrationsOptions = {}): Promise
   try {
     await lockClient.query('SELECT pg_advisory_lock(hashtext($1))', [MIGRATION_LOCK_KEY]);
     try {
-      await checkGameTaskMigrations(lockClient, migrationsFolder);
-      const db = createDb(pool);
-      await migrate(db, { migrationsFolder });
+      const client = await pool.connect();
+      try {
+        const { rows } = await client.query('SHOW server_version_num');
+        if (Number(rows[0].server_version_num) < 140000) {
+          throw new Error('PostgreSQL 14 or later is required for CREATE OR REPLACE TRIGGER.');
+        }
+        // Bound DDL lock waits without timing out replicas waiting for the startup advisory lock.
+        await client.query("SET lock_timeout = '5s'");
+        await checkGameTaskMigrations(client, migrationsFolder);
+        await migrate(drizzle(client), { migrationsFolder });
+      } finally {
+        client.release();
+      }
     } finally {
       await lockClient.query('SELECT pg_advisory_unlock(hashtext($1))', [MIGRATION_LOCK_KEY]);
     }

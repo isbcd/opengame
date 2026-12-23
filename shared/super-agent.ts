@@ -1,4 +1,6 @@
+import type { SuperAgentLiveMediaRemoteEndpoint, SuperAgentLiveMediaRemoteFields } from './live-media-types.ts';
 import type { AudioKind } from './audio-kind.ts';
+export type { SuperAgentLiveMediaRemoteEndpoint };
 import type { CatalogDimension } from './model-catalog.ts';
 import type { BrowserPickedElement, BrowserRect } from './browser.ts';
 import { designScenarios, findDesignScenario, type DesignScenarioId } from './design-project.ts';
@@ -33,7 +35,8 @@ import {
   type SuperAgentConceptArtOption,
   type SuperAgentInteractionTrack,
 } from './super-agent-choice-card.ts';
-import { inferGameTuneSubAction, normalizeGameKernelArgs } from './opendesign-kernel-tools.ts';
+import { inferGameStudioActionSubAction } from './kernel-arg-normalization.ts';
+import { normalizeGameKernelArgs } from './opendesign-kernel-tools.ts';
 import type { ProviderSetupEntry } from './workspace-url.ts';
 import type { SuperAgentErrorCode } from '../tracking/tool-fields.ts';
 
@@ -436,19 +439,16 @@ export type SuperAgentGameBuildPhase = 'building' | 'playable_preview' | 'ready'
 export type SuperAgentLiveMediaModality = 'image' | 'audio' | 'video' | '3d';
 export type SuperAgentLiveMediaState = 'queued' | 'running' | 'completed' | 'failed';
 
-export type SuperAgentLiveMediaJob = {
+export type SuperAgentLiveMediaJob = SuperAgentLiveMediaRemoteFields & {
   id: string;
   modality: SuperAgentLiveMediaModality;
   title: string;
   capabilityId?: string;
   state: SuperAgentLiveMediaState;
-  /** Real backend stage identifier (e.g. queued, queued_busy, queued_concurrency, generating, uploading, base, rig, retarget, postprocess, downloading, saving, completed, failed). */
+  /** Real backend stage identifier (submitting, queued*, uploading, generating, 3D phases, remote_ready, downloading, saving, terminal). */
   stage?: string;
-  /** Structured reason why this job is queued (plan/video concurrency slot cap vs transient upstream busy). */
   queueReason?: 'concurrency_limit' | 'server_busy';
-  /** Effective concurrent task limit on the user's plan when reported by the media runtime. */
   concurrencyLimit?: number;
-  /** Optional real upstream numeric progress (0..100); omitted when upstream does not report one. */
   progress?: number;
   startedAt: number;
   updatedAt: number;
@@ -603,7 +603,7 @@ export type SuperAgentActionCard = {
 /** Shared monetization error classifiers used by both gateway extraction and timeline paused-card suppression. */
 export const SUPER_AGENT_PLAN_ENTITLEMENT_ERROR_RE = /requires OpenDesign Plus|plan does not include|upgrade to (?:OpenDesign )?Plus|tier_model_not_entitled|tier_request_kind_not_entitled|model_access_denied/i;
 export const SUPER_AGENT_LOW_BALANCE_ERROR_RE = /balance is too low|insufficient[_ ]balance|insufficient[_ ]credits|insufficient[_ ]quota|credits[_ ]exhausted|out of credits|quota[_ ]exceeded|quota depleted|billing[_ ]past[_ ]due|\b402\b/i;
-export const SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|provider_concurrency_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
+export const SUPER_AGENT_CONCURRENCY_LIMIT_ERROR_RE = /concurrency[_ ]limit(?:_exceeded)?|video_concurrency_limit_exceeded|too_many_concurrent_tasks|tier_limit_exceeded|concurrent tasks limit/i;
 export const SUPER_AGENT_BILLING_ATTENTION_ERROR_RE = /billing[_ ]past[_ ]due|subscription[_ ]past[_ ]due|payment[_ ]method[_ ]required|billing needs attention/i;
 export const SUPER_AGENT_SIGN_IN_ERROR_RE = /OPENDESIGN_SIGN_IN_REQUIRED|AUTH_REQUIRED|sign-in is no longer accepted|Sign in with OpenDesign/i;
 
@@ -1014,13 +1014,12 @@ export type SuperAgentRemoteState = {
   modelSwitch?: SuperAgentPilotModelSwitch;
   /** The last session event shown in the conversation; the next turn reads events after it. */
   cursor?: { sessionId: string; value: string };
-  /** Optional candidate Prism Skills package version pinned for non-production evaluation runs. */
-  evalSkillsVersion?: string;
-  /**
-   * The Shelf project that holds what the Agent writes for a conversation without a project it may write
-   * (OPEND-6755). Created on first need and kept, so its files stay reachable after the conversation takes on a game.
-   */
+  /** Optional candidate Prism Skills version or explicit evalMode (gated by `APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE`). */
+  evalSkillsVersion?: string; evalMode?: boolean;
+  /** The Shelf project holding conversation outputs without a writable project (OPEND-6755). */
   outputsShelfProjectId?: string;
+  /** Pre-turn `_outputs` Shelf revision carried across interrupted workflow turns until writeback settles. */
+  workflowOutputsUnsettledBaseline?: { projectId?: string; revision?: string; empty?: boolean; requestId?: string };
 };
 
 /**
@@ -1381,9 +1380,8 @@ export function resolveStructuredToolEventMeta(
             : typeof params.command === 'string'
               ? params.command
               : '';
-        const inferredSub = !explicitSub && (effectiveStudio === 'game' || !effectiveStudio) && effectiveAction === 'tune'
-          ? (inferGameTuneSubAction(params) ?? '')
-          : '';
+        const inferredSub = !explicitSub && (effectiveStudio === 'game' || !effectiveStudio)
+          ? (inferGameStudioActionSubAction(effectiveAction, params) ?? '') : '';
         const sub = explicitSub || inferredSub;
         const readOnly =
           effectiveAction === 'open_in'
@@ -1564,7 +1562,7 @@ export function formatSuperAgentToolLabel(tool: string, args?: Record<string, un
             ? tuneParams.subAction
             : typeof tuneParams.action === 'string'
               ? tuneParams.action
-              : (inferGameTuneSubAction(tuneParams) ?? '');
+              : (inferGameStudioActionSubAction('tune', tuneParams) ?? '');
           return sub === 'get'
             ? 'Inspected game tuning parameters'
             : sub === 'propose_presets'

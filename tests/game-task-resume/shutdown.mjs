@@ -46,7 +46,11 @@ for (const mode of ['control', 'SIGTERM', 'legacy']) test('full API ' + mode, { 
   agent.getName = () => 'loopback';
   t.after(() => agent.destroy());
   const timeline = [];
-  const f = await local(t, globalThis.fetch, agent);
+  const f = await local(t, globalThis.fetch, agent, resume);
+  if (!resume) {
+    const tables = await f.query("SELECT to_regclass('game_tasks') AS tasks, to_regclass('game_task_events') AS events");
+    assert.deepEqual(tables.rows, [{ tasks: null, events: null }]);
+  }
   const name = 'game-redis-' + randomUUID();
   const redis = await startContainer(name, 6379, ['redis:7-alpine']);
   t.after(() => execFileSync('docker', ['rm', '-f', name]));
@@ -73,6 +77,7 @@ for (const mode of ['control', 'SIGTERM', 'legacy']) test('full API ' + mode, { 
   const create = await f.send(query, data, { 'x-synthetic-id': 'create', connection: 'close' });
   const start = await create.json();
   assert.equal(create.status, 200, start.code || start.error);
+  assert.equal(start.taskId, resume ? task : undefined);
   const id = start.conversation.id;
   const input = await f.pilot.waitForInput('og-turn:' + id + ':' + task);
   const body = JSON.stringify(data);

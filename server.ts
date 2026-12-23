@@ -939,15 +939,16 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       }
       return json(res, 404, { error: 'MCP management endpoint not found' });
     }
+    const automationHostFor = (paidRunApproved: boolean) => createAutomationHost({
+      store: store.workspaceStore ?? store,
+      origin: () => originUrl,
+      phase1: () => ensurePhase1(store, context, originUrl),
+      runtimeRoot: context.runtimeRoot,
+      paidRunApproved,
+    });
     if (motionRequest && url.pathname.startsWith('/api/content-batches')) {
       const batches = contentBatchesFor(store);
-      const automationHost = createAutomationHost({
-        store: store.workspaceStore ?? store,
-        origin: () => originUrl,
-        phase1: () => ensurePhase1(store, context, originUrl),
-        runtimeRoot: context.runtimeRoot,
-        paidRunApproved: true,
-      });
+      const automationHost = automationHostFor(true);
       if (url.pathname === '/api/content-batches' && req.method === 'GET') {
         return json(res, 200, await batches.list(url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined));
       }
@@ -1045,13 +1046,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           const source = action === 'fire' ? 'webhook' : 'manual';
           // A webhook authenticates an unattended trigger, not an interactive
           // paid-media approval. Only a manual launch grants this execution.
-          const automationHost = createAutomationHost({
-            store: store.workspaceStore ?? store,
-            origin: () => originUrl,
-            phase1: () => ensurePhase1(store, context, originUrl),
-            runtimeRoot: context.runtimeRoot,
-            paidRunApproved: source === 'manual',
-          });
+          const automationHost = automationHostFor(source === 'manual');
           return json(res, 200, await triggers.fire(triggerId, payload, automationHost, source, { wait }));
         }
       }
@@ -1172,10 +1167,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       const taskResume = superAgent.taskStreams.enabled && url.searchParams.get('taskResume') === '1';
       if (url.pathname === '/api/super-agent/capabilities' && req.method === 'GET') {
         const {
-          CLOUD_PILOT_ENABLED_STUDIOS,
-          configuredPilotSkills,
-          isEvalSkillOverrideAllowed,
-          isGameArchiveImportEnabled,
+          CLOUD_PILOT_ENABLED_STUDIOS, describePilotDefaultSkills, isEvalSkillOverrideAllowed, isGameArchiveImportEnabled,
         } = await import('./gateway/cloud/pilot/sessions.ts');
         const mode = deploymentMode();
         return json(res, 200, {
@@ -1186,7 +1178,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
             gameArchiveExport: true,
             candidateSkillsOverride: isEvalSkillOverrideAllowed(),
           },
-          defaultSkillsVersion: configuredPilotSkills()?.version ?? null,
+          ...describePilotDefaultSkills(),
         });
       }
       if (url.pathname === '/api/super-agent/resources' && req.method === 'GET') {
@@ -2098,7 +2090,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
         return json(res, 202, { job: await gateway.submit(await input(req), undefined, { entrySurface: 'studio' }) });
       }
       if (url.pathname === '/api/generations' && req.method === 'GET') {
-        const jobs = (await gateway.listJobs(url.searchParams.get('projectId') ?? undefined)).slice(0, 50);
+        const jobs = (await gateway.listJobs(url.searchParams.get('projectId') ?? undefined)).slice(0, 100);
         res.setHeader('X-Gateway-Catalog-Version', String(gateway.catalogVersion));
         return json(res, 200, { jobs });
       }

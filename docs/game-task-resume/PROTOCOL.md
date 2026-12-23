@@ -55,14 +55,16 @@ Account changes and unmounts abort reads and discard the in-memory cursor. Disco
 
 ## Migration order
 
-**Merge and enablement are blocked.** The draft keeps the active main journal at 0028 and stages [0031](../../src/db/pending/0031_game_task_resume.sql) outside the migration directory. This PR ships neither prerequisite. The merged-site changes must land on main first. 0029 adds the nullable UUID column `auth_sessions.lineage_root` and its partial index. 0030 creates `studio_products` with its primary key, two foreign keys and an owner index.
+**Merge and enablement remain blocked.** The active journal ends at `0033_library_quota_ledger`. The [0034 draft](../../src/db/pending/0034_game_task_resume.sql) stays outside the migration directory. Neither API nor Studio requires the task tables with the defaults. The draft number is provisional. Recheck the next available index and timestamp before activation, and update the guard and tests together if another migration lands first.
 
-After updating the branch to that main, check the applied order, move the pending SQL into `src/db/migrations` and append its entry to `meta/_journal.json` at index 31. Never register 0031 at index 29. If the main sequence has changed, reconcile the journal and guard before proceeding. Run the PostgreSQL migration contract and both replica suites with the complete sequence before enabling writers, then enable clients.
+Main reconciles legacy workspace and site histories. Its shared sequence begins at 0030. When the Game migration is registered, the migration entry point checks this sequence and the applied records under the migration lock before asking Drizzle to advance. Drizzle skips timestamps at or below its watermark, so a missing prerequisite needs separate review even if no new SQL would run. The guard never repairs a database.
 
 | Journal index | SQL file | Timestamp |
 | --- | --- | --- |
-| 29 | `0029_auth_session_lineage.sql` | 1798012800000 |
-| 30 | `0030_studio_products.sql` | 1798099200000 |
-| 31 | `0031_game_task_resume.sql` | 1798185600000 |
+| 30 | `0030_auth_session_lineage.sql` | 1798185600000 |
+| 31 | `0031_studio_products.sql` | 1798272000000 |
+| 32 | `0032_reconcile_workspace_library_shards.sql` | 1798358400000 |
+| 33 | `0033_library_quota_ledger.sql` | 1798444800000 |
+| 34 (test copy only) | `0034_game_task_resume.sql` | 1798531200000 |
 
-Apply the migrations in that order. A database already at 0030 needs only 0031. Keep a single entry for each migration when combining branches. Drizzle skips timestamps at or below the last applied timestamp. The migration entry point checks the journal and the applied records and objects under the migration lock before asking Drizzle to advance. An out-of-order database fails explicitly even when Drizzle would skip the entire batch. Stop and review its migration history separately. The guard does not rewrite history or repair a live database.
+Run `node --test tests/cloud/db-migrations-contract.test.ts` with `OPENMOTION_TEST_DATABASE_URL` pointing to a disposable local PostgreSQL instance. The migration tests stage the pending file in a temporary copy for fresh installs, upgrades, retries and invalid histories. The replica suites use local Docker images `postgres:16` and `redis:7-alpine` and the `waitfor` command. Run `node --test tests/game-task-resume/{recovery,client,shutdown}.mjs` in Bash. The legacy shutdown case uses the active journal alone.

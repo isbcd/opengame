@@ -21,7 +21,7 @@ import type { SkillParameters } from '../motion/skillCatalog';
 import type { SoundTabId } from '../motion/soundTabs';
 import { queueSuperAgentHandoff } from '../motion/superAgentHandoff';
 import { useCheckoutReturnRefresh } from '../motion/entitlementAttribution';
-import { WorkspaceBreadcrumb } from '../motion/WorkspaceBreadcrumb';
+import { WorkspaceBreadcrumb, isSeedanceFromCreate } from '../motion/WorkspaceBreadcrumb';
 import type { WorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import type { ExploreFilters, SettingsSection, WorkspacePage, WorkspacePagePatch } from '../motion/workspacePageRouting';
 import type { ProviderSetupEntry } from '../../../shared/workspace-url';
@@ -32,18 +32,15 @@ import {
   LazyBrandKitPage,
   LazyCinemaStudioPage,
   LazyCreativeWorkspace,
-  LazyDesignProjectEditor,
-  LazyDesignScenePage,
+  LazyDesignProjectEditor, LazyDesignScenePage,
   LazyExploreStudios,
   LazySuperAgentWorkspace,
   LazyMcpConnectionPage,
-  LazyModelHub,
-  LazyModelOverview,
+  LazyModelHub, LazyModelOverview,
   LazyMotionStudioPage,
   LazyNotFoundPage,
   LazyPluginsPage,
-  LazyScenarioHub,
-  LazyScenarioWorkspace,
+  LazyScenarioHub, LazyScenarioWorkspace,
   LazySettingsCenter,
   LazySkillsPage,
 } from './lazyPages';
@@ -142,6 +139,7 @@ export type RouteViewportProps = {
   showStudioBackToExplore: boolean;
   connectionEntry: McpEntry;
   studioVisit: number;
+  assetLibraryEpoch: number;
   communityHubArrival: number;
   agentHomeVisit: number;
   selectedAgentMode?: string | null;
@@ -190,6 +188,7 @@ export function RouteViewport({
   showStudioBackToExplore,
   connectionEntry,
   studioVisit,
+  assetLibraryEpoch,
   communityHubArrival,
   agentHomeVisit,
   selectedAgentMode,
@@ -438,10 +437,10 @@ export function RouteViewport({
                       page.scenario
                         ? (() => {
                             const meta = findScenarioRouting(page.scenario);
-                            if (!meta) return 'OpenAds';
+                            if (!meta) return t('Marketing Studio');
                             return designWorkflowEntry ? t(meta.title) : (isZh ? meta.studioZhTitle : meta.studioTitle);
                           })()
-                        : 'OpenAds'
+                        : t('Marketing Studio')
                     }
                   />
                 ) : undefined
@@ -595,7 +594,7 @@ export function RouteViewport({
                   : undefined
               }
               breadcrumb={
-                source && !showStudioBackToExplore ? (
+                source && !showStudioBackToExplore && !isSeedanceFromCreate(page, source) ? (
                   <WorkspaceBreadcrumb
                     source={source}
                     destination={t(page.studio.landing ? page.studio.scene.label : page.studio.studio.title)}
@@ -665,6 +664,7 @@ export function RouteViewport({
       )}
 
       <KeepAliveSlot
+        key={assetLibraryEpoch}
         routeId="assets"
         active={assetsOpen && !settings && !templatesPage}
         visited={keepAliveVisited}

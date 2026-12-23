@@ -1,3 +1,4 @@
+import { siteOrigin } from './navigationUrls';
 import { appendStudioReturnPage } from './billingReturn';
 import { appendLandingAttribution } from '../../../tracking/browser-attribution';
 import { useCallback, useEffect, useState } from 'react';
@@ -245,14 +246,16 @@ const entrySourceHookId: Record<CampaignEntrySource, EntitlementHookId> = {
 /** Every Pricing link source, for checks that must cover each campaign and upgrade entry. */
 export const CAMPAIGN_ENTRY_SOURCES = Object.keys(entrySourceHookId) as CampaignEntrySource[];
 
+export const CAMPAIGN_MODAL_STUDIO = 'super_agent';
+
 const defaultStudioForSource: Record<CampaignEntrySource, string> = {
   openmotion_onetap: 'header',
   openmotion_bf_banner: 'header',
-  openmotion_yearend_modal: 'explore',
+  openmotion_yearend_modal: CAMPAIGN_MODAL_STUDIO,
   openmotion_header_pricing: 'header',
   opengame_onetap: 'header',
   opengame_bf_banner: 'header',
-  opengame_yearend_modal: 'explore',
+  opengame_yearend_modal: CAMPAIGN_MODAL_STUDIO,
   opengame_header_pricing: 'header',
   opengame_balance_gate: 'unknown',
   opengame_concurrency_gate: 'unknown',
@@ -284,12 +287,6 @@ export type CampaignPricingContext = {
    */
   account?: HostedSubscriptionAccount | null;
 };
-
-const PUBLIC_PRICING_ORIGIN = 'https://open-design.ai';
-
-function publicPricingUrlForLocale(locale: string | undefined): string {
-  return `${PUBLIC_PRICING_ORIGIN}${pricingLocalePrefix(locale)}/pricing/`;
-}
 
 function pricingTargetPath(locale: string | undefined) {
   return `${pricingLocalePrefix(locale)}/pricing`;
@@ -372,7 +369,7 @@ function publicCampaignPricingUrl(
   const campaignId = context?.campaignId ?? YEAR_END_CAMPAIGN;
   const campaign = context?.campaignId ? true : (campaignOverride ?? context?.campaign ?? blackFridayActive(at.getTime()));
   const { gameId, templateId } = resolveTemplateAttribution(context) ?? {};
-  const url = new URL(publicPricingUrlForLocale(locale));
+  const url = new URL(pricingTargetPath(locale) + '/', siteOrigin());
   const searchParams = new URLSearchParams({
     od_origin: currentProductId(),
     od_entry_source: entrySourceHookId[source],

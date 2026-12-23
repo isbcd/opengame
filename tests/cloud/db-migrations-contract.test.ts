@@ -1,18 +1,28 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import path from 'node:path';
 import { tmpdir } from 'node:os';
+import { copyFile, cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { stageGameMigrations } from '../game-task-resume/migrations.ts';
+import { STUDIO_PRODUCT_LIMITS, type StudioProduct } from '../../shared/studio-products.ts';
+import type { CloudError } from '../../src/contracts/errors.ts';
 import { createDbHandle, createDbPool } from '../../src/db/client.ts';
 import { createMigrationPool, runMigrations } from '../../src/db/migrate.ts';
+import { createPgStudioProductStore } from '../../src/services/studio-products.ts';
+import { createBrowserSession, resolveBrowserSession, revokeSessionLineage } from '../../src/auth/session.ts';
+import { registerQuotaMigrationTests } from './quota-migration-cases.ts';
+import { sessionLineageRoot } from '../../src/auth/session-lineage-store.ts';
+import { createPgAuthStore, InMemoryAuthCache } from '../../src/auth/store.ts';
 
 const MIGRATIONS_DIR = fileURLToPath(new URL('../../src/db/migrations', import.meta.url));
 const JOURNAL_PATH = path.join(MIGRATIONS_DIR, 'meta', '_journal.json');
 const ONLINE_DB_URL = process.env.OPENMOTION_TEST_DATABASE_URL || process.env.TEST_DATABASE_URL;
+
+registerQuotaMigrationTests(ONLINE_DB_URL);
 
 const CORE_CLOUD_TABLES = [
   'users',
@@ -33,6 +43,7 @@ const CORE_CLOUD_TABLES = [
   'game_web_publications',
   'game_interaction_stats',
   'user_feedback',
+  'studio_products',
 ];
 
 function stripSqlComments(sqlText: string): string {
@@ -86,6 +97,16 @@ describe('Database migrations contract', () => {
         `Migration ${expectedFile} contains destructive TRUNCATE unsafe for rolling two-replica deployments`,
       );
     }
+  });
+
+  it('places the quota ledger after the site reconciliation timestamp', async () => {
+    const { entries } = JSON.parse(await readFile(JOURNAL_PATH, 'utf8')) as {
+      entries: Array<{ idx: number; when: number; tag: string }>;
+    };
+    const ledger = entries.find(entry => entry.tag === '0033_library_quota_ledger');
+    assert.ok(ledger);
+    assert.equal(ledger.idx, 33);
+    assert.ok(ledger.when > 1798358400000, 'Drizzle skips migrations at or below the 0032 timestamp');
   });
 
   it('disables the 30s statement_timeout on migration pools unless explicitly overridden', async () => {
@@ -158,6 +179,281 @@ describe('Database migrations contract', () => {
   );
 });
 
+describe('auth_sessions.lineage_root (merged-site sign-in lineage)', () => {
+  it('links, counts, detects and revokes lineage members with the PG store', { skip: !ONLINE_DB_URL }, async () => {
+    await runMigrations({ connectionString: ONLINE_DB_URL! });
+    const handle = createDbHandle({ connectionString: ONLINE_DB_URL!, max: 6 });
+    try {
+      const store = createPgAuthStore(handle.db);
+      const lineage = store.sessionLineage!;
+      const cache = new InMemoryAuthCache();
+      const sub = `ba_usr_lineage_${randomUUID()}`;
+      const { user, workspace } = await store.projectAmrUserAndWorkspace({
+        oidcSub: sub, appUserId: `app_${sub}`, email: null, displayName: 'Lineage', avatarUrl: null,
+        externalWorkspaceId: `ws_${sub}`, workspaceName: 'Personal', role: 'owner',
+      });
+      const ids = { userId: user.id, workspaceId: workspace.id };
+      const lone = await createBrowserSession(store, ids);
+      assert.equal(sessionLineageRoot((await store.findActiveSessionByTokenHash(lone.tokenHash))!), null, 'no lineage by default');
+      assert.deepEqual(await lineage.revokeByTokenHash(lone.tokenHash), { revoked: true, lineageRoot: null });
+
+      const root = await createBrowserSession(store, ids);
+      assert.equal(await lineage.markRoot(root.sessionId), root.sessionId);
+      assert.equal(await lineage.markRoot(root.sessionId), root.sessionId, 'idempotent');
+      const child = await createBrowserSession(store, { ...ids, ttlSec: 60 });
+      assert.equal(await lineage.link(child.sessionId, root.sessionId, 16), true);
+      assert.equal(await lineage.link(child.sessionId, root.sessionId, 16), false, 'a linked session is not relinked');
+      assert.equal(sessionLineageRoot((await store.findActiveSessionByTokenHash(child.tokenHash))!), root.sessionId);
+      assert.equal(await lineage.countActive(root.sessionId), 2);
+      assert.equal(await lineage.isRevoked(root.sessionId), false);
+      assert.deepEqual(await lineage.listPartners(child.tokenHash), [root.tokenHash]);
+
+      // Concurrent joins are serialized on the root row: with a cap of 4, only two of five racing joins succeed.
+      const racers = await Promise.all(Array.from({ length: 5 }, () => createBrowserSession(store, ids)));
+      const joined = await Promise.all(racers.map(racer => lineage.link(racer.sessionId, root.sessionId, 4)));
+      assert.equal(joined.filter(Boolean).length, 2);
+      assert.equal(await lineage.countActive(root.sessionId), 4);
+      for (const racer of racers) await handle.pool.query('UPDATE auth_sessions SET lineage_root = NULL WHERE id = $1', [racer.sessionId]);
+
+      // Signing the child out ends the root; an unrelated session of the same person stays.
+      const other = await createBrowserSession(store, ids);
+      assert.deepEqual(await revokeSessionLineage(store, cache, { tokenHash: child.tokenHash }), [root.tokenHash]);
+      assert.equal(await store.findActiveSessionByTokenHash(root.tokenHash), null);
+      assert.ok(await store.findActiveSessionByTokenHash(other.tokenHash));
+      assert.equal(await lineage.isRevoked(root.sessionId), true);
+      assert.equal(await lineage.markRoot(root.sessionId), null, 'a revoked session cannot become a root');
+
+      // A member revoked directly in the database ends the other at its next authoritative lookup.
+      const root2 = await createBrowserSession(store, ids);
+      const child2 = await createBrowserSession(store, ids);
+      await lineage.link(child2.sessionId, (await lineage.markRoot(root2.sessionId))!, 16);
+      await handle.pool.query('UPDATE auth_sessions SET revoked_at = now() WHERE id = $1', [root2.sessionId]);
+      assert.equal(await resolveBrowserSession(store, child2.token, { authMode: 'oidc', cache }), null);
+      assert.equal(await store.findActiveSessionByTokenHash(child2.tokenHash), null);
+
+      const { rows } = await handle.pool.query<{ indexdef: string }>(
+        `SELECT indexdef FROM pg_indexes WHERE indexname = 'idx_auth_sessions_lineage_root'`);
+      assert.match(rows[0]!.indexdef, /WHERE \(lineage_root IS NOT NULL\)/);
+    } finally {
+      await handle.close();
+    }
+  });
+});
+
+/**
+ * Rollback for `0031_studio_products` (manual, after the application code that uses the table is rolled back):
+ * For this isolated test only, reset the product and subsequent reconciliation rows to replay both.
+ */
+const ROLLBACK_SQL = [
+  'DROP TABLE IF EXISTS "studio_products"',
+  `DELETE FROM drizzle."__drizzle_migrations" WHERE created_at IN (1798272000000, 1798358400000, 1798444800000)`,
+];
+
+const product = (id: string, overrides: Partial<StudioProduct> = {}): StudioProduct => ({
+  id,
+  name: `Product ${id}`,
+  url: 'https://shop.example.test/item',
+  description: 'Soft cotton tee',
+  images: [{ assetId: `asset-${id}`, versionId: `version-${id}`, name: 'Front' }],
+  createdAt: 1_700_000_000_000,
+  ...overrides,
+});
+
+describe('studio_products table', { skip: !ONLINE_DB_URL }, () => {
+  async function withTempDatabase(run: (url: string) => Promise<void>) {
+    const admin = createDbPool({ connectionString: ONLINE_DB_URL!, max: 1, allowExitOnIdle: true });
+    const name = `products_${randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    await admin.query(`CREATE DATABASE "${name}"`);
+    const url = new URL(ONLINE_DB_URL!);
+    url.pathname = `/${name}`;
+    try {
+      await run(url.toString());
+    } finally {
+      await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`);
+      await admin.end();
+    }
+  }
+
+  for (const history of ['production', 'main', 'site', 'unknown'] as const) {
+    it(`preserves existing data while reconciling the ${history} migration history`, async () => {
+      await withTempDatabase(async connectionString => {
+        const folder = await mkdtemp(path.join(tmpdir(), 'migration-fork-'));
+        const handle = createDbHandle({ connectionString });
+        const query = (sql: string) => handle.pool.query(sql).then(result => result.rows);
+        const journalRows = () => query('SELECT id, hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id');
+        try {
+          const journal = JSON.parse(await readFile(JOURNAL_PATH, 'utf8'));
+          const site = history === 'site' || history === 'unknown';
+          journal.entries.length = history === 'production' ? 29 : site ? 31 : 30;
+          await mkdir(path.join(folder, 'meta'));
+          for (const entry of journal.entries) {
+            let source = path.join(MIGRATIONS_DIR, entry.tag + '.sql');
+            if (site && entry.idx === 29) {
+              entry.tag = '0029_auth_session_lineage';
+              source = fileURLToPath(new URL('./fixtures/legacy-site/0029_auth_session_lineage.sql', import.meta.url));
+            }
+            if (site && entry.idx === 30) {
+              entry.tag = '0030_studio_products';
+              entry.when = 1798099200000;
+              source = fileURLToPath(new URL('./fixtures/legacy-site/0030_studio_products.sql', import.meta.url));
+            }
+            await copyFile(source, path.join(folder, entry.tag + '.sql'));
+          }
+          await writeFile(path.join(folder, 'meta', '_journal.json'), JSON.stringify(journal));
+          await runMigrations({ connectionString, migrationsFolder: folder });
+          await query("INSERT INTO users(oidc_sub,display_name) VALUES ('fixture','Owner')");
+          await query(`INSERT INTO workspaces(slug,name,owner_user_id,library_shelf_project_id)
+            SELECT 's'||i,'w'||i,(SELECT id FROM users),CASE WHEN i<=7 THEN 'p'||i WHEN i=8 THEN '' END
+            FROM generate_series(1,59) i`);
+          if (site) {
+            await query(`INSERT INTO studio_products(workspace_id,user_id,product_id,name,images,created_at_ms)
+              SELECT id,owner_user_id,'item','preserved','[]',42 FROM workspaces`);
+            await query(`INSERT INTO auth_sessions(user_id,workspace_id,token_hash,csrf_token_hash,expires_at,lineage_root)
+              SELECT owner_user_id,id,repeat('a',64),repeat('b',64),now(),id FROM workspaces LIMIT 1`);
+          }
+          if (history === 'main') {
+            await query(`UPDATE workspaces SET library_shelf_shard_project_ids='["p1","extra"]' WHERE slug='s1'`);
+          }
+          if (history === 'unknown') {
+            await query("UPDATE drizzle.__drizzle_migrations SET hash='unknown' WHERE created_at=1798099200000");
+          }
+          const original = await journalRows();
+          const products = () => query('SELECT * FROM studio_products ORDER BY workspace_id');
+          const existing = site ? await products() : [];
+          if (history === 'unknown') {
+            await assert.rejects(runMigrations({ connectionString }), /Unknown migration history/);
+            assert.deepEqual(await journalRows(), original);
+            assert.deepEqual(await products(), existing);
+            return;
+          }
+          await runMigrations({ connectionString });
+          const migrated = await journalRows();
+          assert.deepEqual(migrated.slice(0, original.length), original);
+          assert.deepEqual(migrated.slice(-2).map(row => Number(row.created_at)), [1798358400000, 1798444800000]);
+          await runMigrations({ connectionString });
+          assert.deepEqual(await journalRows(), migrated);
+          assert.deepEqual(await products(), existing);
+          const workspaces = await query('SELECT slug, library_shelf_shard_project_ids AS shards FROM workspaces');
+          assert.equal(workspaces.length, 59);
+          for (const { slug, shards } of workspaces) {
+            const i = Number(slug.slice(1));
+            assert.deepEqual(shards, history === 'main' && i === 1 ? ['p1', 'extra'] : i <= 7 ? ['p' + i] : []);
+          }
+          assert.equal((await query('SELECT id FROM auth_sessions WHERE lineage_root=workspace_id')).length, site ? 1 : 0);
+        } finally {
+          await handle.pool.end();
+          await rm(folder, { recursive: true, force: true });
+        }
+      });
+    });
+  }
+
+  it('migrates, rolls back and migrates again', async () => {
+    await withTempDatabase(async (url) => {
+      await runMigrations({ connectionString: url });
+      const handle = createDbHandle({ connectionString: url });
+      try {
+        const columns = await handle.pool.query<{ column_name: string; data_type: string; is_nullable: string }>(
+          `SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_name = 'studio_products' ORDER BY ordinal_position`,
+        );
+        assert.deepEqual(columns.rows.map(row => `${row.column_name}:${row.data_type}:${row.is_nullable}`), [
+          'workspace_id:uuid:NO', 'user_id:uuid:NO', 'product_id:character varying:NO', 'name:character varying:NO',
+          'url:text:NO', 'description:text:NO', 'images:jsonb:NO', 'created_at_ms:bigint:NO',
+          'created_at:timestamp with time zone:NO', 'updated_at:timestamp with time zone:NO',
+        ]);
+        const constraints = await handle.pool.query<{ conname: string }>(
+          // PostgreSQL 18 also records NOT NULL constraints, already checked above.
+          `SELECT conname FROM pg_constraint WHERE conrelid = 'studio_products'::regclass AND contype <> 'n' ORDER BY conname`,
+        );
+        assert.deepEqual(constraints.rows.map(row => row.conname), [
+          'pk_studio_products', 'studio_products_user_id_users_id_fk', 'studio_products_workspace_id_workspaces_id_fk',
+        ]);
+        for (const statement of ROLLBACK_SQL) await handle.pool.query(statement);
+        assert.equal((await handle.pool.query(`SELECT to_regclass('studio_products') AS t`)).rows[0].t, null);
+      } finally {
+        await handle.pool.end();
+      }
+      await runMigrations({ connectionString: url });
+      await runMigrations({ connectionString: url });
+      const again = createDbHandle({ connectionString: url });
+      try {
+        assert.equal((await again.pool.query(`SELECT to_regclass('studio_products') AS t`)).rows[0].t, 'studio_products');
+      } finally {
+        await again.pool.end();
+      }
+    });
+  });
+
+  it('keeps owners apart, deduplicates imports and bounds the library', async () => {
+    await runMigrations({ connectionString: ONLINE_DB_URL! });
+    const handle = createDbHandle({ connectionString: ONLINE_DB_URL! });
+    const store = createPgStudioProductStore(handle.db);
+    const userA = randomUUID();
+    const userB = randomUUID();
+    const workspaceA = randomUUID();
+    const workspaceB = randomUUID();
+    const a = { workspaceId: workspaceA, userId: userA };
+    const aElsewhere = { workspaceId: workspaceB, userId: userA };
+    const b = { workspaceId: workspaceA, userId: userB };
+    try {
+      await handle.pool.query('INSERT INTO users(id,oidc_sub,display_name) VALUES ($1,$2,$2),($3,$4,$4)', [userA, userA, userB, userB]);
+      await handle.pool.query('INSERT INTO workspaces(id,slug,name,owner_user_id) VALUES ($1,$2,$2,$5),($3,$4,$4,$5)', [workspaceA, workspaceA, workspaceB, workspaceB, userA]);
+
+      await store.create(a, product('p1'));
+      await assert.rejects(store.create(a, product('p1')), (error: CloudError) => error.status === 409);
+      await store.create(b, product('p1', { name: 'B copy' }));
+      await store.create(aElsewhere, product('p2'));
+      assert.deepEqual((await store.list(a)).map(item => item.id), ['p1']);
+      assert.deepEqual((await store.list(b)).map(item => item.name), ['B copy']);
+      assert.deepEqual((await store.list(aElsewhere)).map(item => item.id), ['p2']);
+
+      const updated = await store.update(a, { ...product('p1'), name: 'Renamed', createdAt: 1 });
+      assert.equal(updated.name, 'Renamed');
+      assert.equal(updated.createdAt, 1_700_000_000_000);
+      await assert.rejects(store.update(b, product('p9')), (error: CloudError) => error.status === 404);
+      assert.equal(await store.remove(b, 'p2'), false);
+
+      const batch = [product('p1'), product('i1', { createdAt: 3 }), product('i2', { createdAt: 2 }), product('i1')];
+      assert.deepEqual(await store.importMany(a, batch), { imported: 2, skipped: 1, overLimit: 0 });
+      assert.deepEqual(await store.importMany(a, batch), { imported: 0, skipped: 3, overLimit: 0 });
+      // Concurrent imports of the same list never duplicate a product.
+      const concurrent = await Promise.all([1, 2, 3].map(() => store.importMany(a, [product('c1'), product('c2')])));
+      assert.equal(concurrent.reduce((sum, result) => sum + result.imported, 0), 2);
+      assert.equal((await store.list(a)).filter(item => item.id.startsWith('c')).length, 2);
+      assert.equal((await store.list(a))[0].name, 'Renamed');
+
+      // A full library keeps the newest imported products and reports the rest.
+      const room = STUDIO_PRODUCT_LIMITS.perOwner - (await store.list(b)).length;
+      const many = Array.from({ length: room + 2 }, (_, i) => product(`m${i}`, { createdAt: i }));
+      const filled = await store.importMany(b, many);
+      assert.deepEqual(filled, { imported: room, skipped: 0, overLimit: 2 });
+      assert.equal((await store.list(b)).some(item => item.id === 'm0' || item.id === 'm1'), false);
+      await assert.rejects(store.create(b, product('one-more')), (error: CloudError) => error.status === 400);
+      assert.deepEqual(await store.importMany(b, [product('m5')]), { imported: 0, skipped: 1, overLimit: 0 });
+
+      // Concurrent writers near the cap never push a library past it.
+      const limit = STUDIO_PRODUCT_LIMITS.perOwner;
+      const spare = Array.from({ length: limit - 3 - (await store.list(aElsewhere)).length }, (_, i) => product(`f${i}`));
+      await store.importMany(aElsewhere, spare);
+      const racers = await Promise.allSettled(Array.from({ length: 6 }, (_, i) => store.create(aElsewhere, product(`race-${i}`))));
+      assert.equal(racers.filter(result => result.status === 'fulfilled').length, 3);
+      const batches = await Promise.all(Array.from({ length: 4 }, (_, i) => store.importMany(aElsewhere, [product(`batch-${i}-a`), product(`batch-${i}-b`)])));
+      assert.equal(batches.reduce((sum, result) => sum + result.imported, 0), 0);
+      const [{ owned }] = (await handle.pool.query<{ owned: string }>(
+        'SELECT count(*) AS owned FROM studio_products WHERE workspace_id = $1 AND user_id = $2', [workspaceB, userA],
+      )).rows;
+      assert.equal(Number(owned), limit);
+
+      await handle.pool.query('DELETE FROM users WHERE id = $1', [userB]);
+      assert.deepEqual(await store.list(b), []);
+    } finally {
+      await handle.pool.query('DELETE FROM workspaces WHERE id = ANY($1)', [[workspaceA, workspaceB]]);
+      await handle.pool.query('DELETE FROM users WHERE id = ANY($1)', [[userA, userB]]);
+      await handle.pool.end();
+    }
+  });
+});
+
 const expected = [
   'auth_sessions.lineage_root', 'idx_auth_sessions_lineage_root', 'studio_products', 'pk_studio_products',
   'idx_studio_products_owner_created', 'studio_products_user_id_users_id_fk', 'studio_products_workspace_id_workspaces_id_fk',
@@ -171,29 +467,15 @@ it('Game task migration order and database objects', { skip: !ONLINE_DB_URL }, a
     await admin.end();
     await rm(folder, { recursive: true, force: true });
   });
-  const journal = JSON.parse(await readFile(path.join(MIGRATIONS_DIR, 'meta/_journal.json'), 'utf8'));
-  const entries = journal.entries.slice(0, 32);
-  t.diagnostic(JSON.stringify({ journal: entries.slice(28) }));
-  const stage = async (name: string, selected: typeof entries) => {
-    const dir = path.join(folder, name);
-    await cp(MIGRATIONS_DIR, dir, { recursive: true });
-    await writeFile(path.join(dir, 'meta/_journal.json'), JSON.stringify({ ...journal, entries: selected }));
-    return dir;
-  };
-  const baseline = await stage('main', entries.slice(0, 29));
-  if (!entries.some((entry: { tag: string }) => entry.tag === '0031_game_task_resume')) {
-    // The draft keeps 0031 outside the active journal until both prerequisite migrations land.
-    const pending = '0031_game_task_resume';
-    const invalid = await stage('premature', [...entries.slice(0, 29), { idx: 29, tag: pending, when: 1798185600000 }]);
-    await cp(path.join(MIGRATIONS_DIR, '../pending', pending + '.sql'), path.join(invalid, pending + '.sql'));
-    await assert.rejects(runMigrations({ connectionString: ONLINE_DB_URL, migrationsFolder: invalid }),
-      /Migration order violation: expected 0029/);
-    t.diagnostic('Pending Game SQL cannot advance an incomplete journal.');
-    return;
-  }
-  const site = await stage('site', entries.slice(0, 31));
-  const broken = await stage('out-of-order', [...entries.slice(0, 29), { ...entries[31], idx: 29 }]);
-  for (const scenario of ['fresh', 'main', 'site', 'out-of-order', 'missing-object']) {
+  const staged = await stageGameMigrations(folder);
+  const journal = JSON.parse(await readFile(path.join(staged, 'meta/_journal.json'), 'utf8'));
+  const entries = journal.entries;
+  const broken = path.join(folder, 'out-of-order');
+  await cp(staged, broken, { recursive: true });
+  await writeFile(path.join(broken, 'meta/_journal.json'), JSON.stringify({
+    ...journal, entries: [...entries.slice(0, 33), { ...entries[34], idx: 33 }],
+  }));
+  for (const scenario of ['fresh', 'main', 'out-of-order', 'missing-object']) {
     await t.test(scenario, async sub => {
       const dbName = 'game_order_' + randomUUID().replaceAll('-', '');
       await admin.query('CREATE DATABASE "' + dbName + '"');
@@ -212,9 +494,9 @@ it('Game task migration order and database objects', { skip: !ONLINE_DB_URL }, a
           UNION SELECT conname FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND conname = ANY($1)
           UNION SELECT table_name || '.' || column_name FROM information_schema.columns
           WHERE table_schema = 'public' AND table_name = 'auth_sessions' AND column_name = 'lineage_root' AND udt_name = 'uuid'`, [expected]);
-        return { history: history.rows.slice(28, 32), objects: objects.rows.map(row => row.name).sort() };
+        return { history: history.rows.slice(28), objects: objects.rows.map(row => row.name).sort() };
       };
-      const apply = (migrationsFolder = MIGRATIONS_DIR) => runMigrations({ connectionString, migrationsFolder });
+      const apply = (migrationsFolder = staged) => runMigrations({ connectionString, migrationsFolder });
       const reject = async (run: () => Promise<void>, reason: RegExp) => {
         await assert.rejects(run, error => {
           assert.ok(error instanceof Error);
@@ -224,33 +506,33 @@ it('Game task migration order and database objects', { skip: !ONLINE_DB_URL }, a
         });
       };
       if (scenario === 'out-of-order') {
-        await reject(() => apply(broken), /Migration order violation: expected 0029/);
-        // Reproduce the old writer that committed 0031 before the prerequisites existed.
+        await reject(() => apply(broken), /Migration order violation: expected 0033/);
+        // Reproduce a writer that skipped the quota ledger.
         await migrate(db.db, { migrationsFolder: broken });
         const before = await inventory();
         sub.diagnostic(JSON.stringify({ before }));
-        await reject(() => apply(), /Migration order violation: .*0029/);
-        const cli = spawnSync(process.execPath, [fileURLToPath(new URL('../../src/db/migrate.ts', import.meta.url))], {
+        await reject(() => apply(), /Migration order violation: .*0033/);
+        const cli = spawnSync(process.execPath, ['--input-type=module', '-e',
+          "import { runMigrations } from './src/db/migrate.ts'; await runMigrations({ migrationsFolder: process.argv[1] })", staged], {
           env: { DATABASE_URL: connectionString }, encoding: 'utf8', timeout: 30000,
         });
         assert.equal(cli.status, 1);
-        const failure = JSON.parse(cli.stderr.trim().split('\n').at(-1)!);
-        assert.match(failure.error, /Migration order violation: .*0029/);
-        sub.diagnostic(JSON.stringify({ exit: cli.status, failure, after: await inventory() }));
+        assert.match(cli.stderr, /Migration order violation: .*0033/);
         assert.deepEqual(await inventory(), before);
         return;
       }
       if (scenario !== 'fresh') {
-        await apply(scenario === 'main' ? baseline : site);
+        await apply(MIGRATIONS_DIR);
         const before = await inventory();
         sub.diagnostic(JSON.stringify({ before }));
-        assert.deepEqual(before.objects, scenario === 'main' ? [] : expected.filter(name => !name.startsWith('game_')));
+        assert.equal(before.history.length, 6);
+        assert.deepEqual(before.objects, expected.filter(name => !name.startsWith('game_')));
       }
       if (scenario === 'missing-object') {
         await db.pool.query('ALTER TABLE studio_products DROP CONSTRAINT studio_products_user_id_users_id_fk');
-        await reject(() => apply(), /Migration object missing for 0030.*foreign keys/);
+        await reject(() => apply(), /Migration object missing for 0031.*foreign keys/);
         await db.pool.query('DROP INDEX idx_studio_products_owner_created');
-        await reject(() => apply(), /Migration object missing for 0030/);
+        await reject(() => apply(), /Migration object missing for 0031/);
         assert.ok(!(await inventory()).objects.includes('game_tasks'));
         return;
       }

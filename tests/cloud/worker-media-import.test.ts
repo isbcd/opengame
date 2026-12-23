@@ -9,9 +9,10 @@ import { CloudError } from '../../src/contracts/errors.ts';
 import { jobs } from '../../src/db/schema/jobs.ts';
 import { createLogger } from '../../src/infra/logger.ts';
 import { QUEUE_DEFAULT_JOB_OPTIONS } from '../../src/infra/queues.ts';
-import { uploadStagingKey } from '../../src/infra/storage.ts';
+import { uploadStagingKey, workspaceBlobKey } from '../../src/infra/storage.ts';
 import { libraryStorageLimit } from '../../src/services/shelf-asset-store.ts';
 import {
+  handleImageThumbnailJob,
   handleUploadCommitJob,
   handleUrlFetchJob,
   safePublicHttpsFetchToFile,
@@ -51,11 +52,14 @@ describe('worker-media: import failures', () => {
       : handleUrlFetchJob(deps, { ...payload, url, requestId: 'test' });
     const error: unknown = await result.catch((err: unknown) => err);
     assert.ok(error instanceof Error);
-    logMediaWorkerFailure(logger, 'media-ingest', { name, id: JID_A }, error);
+    logMediaWorkerFailure(logger, 'media-ingest', { name, id: 'queue-id', data: { jobId: JID_A, requestId: 'test', url } }, error);
     assert.equal(logs.length, 1);
     const [log] = logs;
     assert.equal(log.queue, 'media-ingest');
-    assert.equal(log.bullJobId, JID_A);
+    assert.equal(log.bullJobId, 'queue-id');
+    assert.equal(log.jobId, JID_A);
+    assert.equal(log.requestId, 'test');
+    assert.equal('url' in log, false);
     assert.equal(log.jobName, name);
     assert.equal(log.msg, 'Media worker job failed');
     const original = error instanceof UnrecoverableError ? error.cause : error;
@@ -69,9 +73,11 @@ describe('worker-media: import failures', () => {
       assert.equal(updates.at(-1)?.state, 'failed');
       assert.equal(updates.at(-1)?.failureStage, name);
       assert.ok(updates.at(-1)?.terminalAt instanceof Date);
-      assert.equal(failed.length, 2);
-      assert.equal(failed[0].errorCode, updates.at(-1)?.errorCode);
-      assert.equal(failed[1].type, 'media-ingest-status');
+      if (!overrides.eventBus) {
+        assert.equal(failed.length, 2);
+        assert.equal(failed[0].errorCode, updates.at(-1)?.errorCode);
+        assert.equal(failed[1].type, 'media-ingest-status');
+      }
       if (name === 'upload_commit') assert.equal(tickets.at(-1)?.state, 'failed');
     } else {
       assert.equal(updates.at(-1)?.state, 'queued');
@@ -96,6 +102,54 @@ describe('worker-media: import failures', () => {
     assert.equal(unsupported.job.errorCode, 'INVALID_ARGUMENT');
   });
 
+  it('distinguishes unreadable inputs from killed or resource-starved decoder processes', async () => {
+    const invalid = await runFailure('upload_commit', {
+      runFfmpegCommand: async () => ({ code: 1, stdout: '', stderr: 'Invalid data found when processing input' }),
+    });
+    assert.equal(invalid.log.level, 'warn');
+    assert.ok(invalid.error instanceof UnrecoverableError);
+    for (const result of [{ signal: 'SIGKILL' as const, stderr: '' }, { stderr: 'Cannot allocate memory' }]) {
+      const unavailable = await runFailure('upload_commit', {
+        runFfmpegCommand: async () => ({ code: 1, stdout: '', ...result }),
+      });
+      assert.equal(unavailable.log.level, 'error');
+      assert.equal(unavailable.error instanceof UnrecoverableError, false);
+    }
+  });
+
+  it('retries rejected decoder commands and retains their original cause', async () => {
+    for (const [binary, code] of [['ffprobe', 'COMMAND_TIMEOUT'], ['ffmpeg', 'ENOENT']]) {
+      const cause = Object.assign(new Error('decoder unavailable'), { code });
+      const { error, log, job } = await runFailure('upload_commit', {
+        runFfmpegCommand: async command => {
+          if (command === binary) throw cause;
+          const stdout = JSON.stringify({ streams: [{ codec_type: 'audio' }], format: { format_name: 'wav' } });
+          return { code: 0, stdout, stderr: '' };
+        },
+      });
+      assert.ok(error instanceof CloudError);
+      assert.equal(error.code, 'SERVICE_UNAVAILABLE');
+      assert.equal(error.cause, cause);
+      assert.equal(error.retryable, true);
+      assert.equal(job.state, 'queued');
+      assert.equal(log.level, 'error');
+    }
+  });
+
+  it('keeps a persisted rejection terminal when Redis notifications fail', async () => {
+    const published: string[] = [];
+    const { error, log, job } = await runFailure('url_fetch', {
+      eventBus: { async publish(channel) {
+        published.push(channel);
+        throw new Error('Redis unavailable');
+      } },
+    }, 'https://127.0.0.1/clip.mp4');
+    assert.equal(new Set(published).size, 2);
+    assert.ok(error instanceof UnrecoverableError);
+    assert.equal(job.errorCode, 'SSRF_BLOCKED');
+    assert.equal(log.level, 'warn');
+  });
+
   it('distinguishes a missing URL host from infrastructure DNS failures and temporary DNS errors', async () => {
     const missing = Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' });
     const rejected = await runFailure('url_fetch', { fetchPublicUrlToFile: async () => { throw missing; } });
@@ -116,20 +170,41 @@ describe('worker-media: import failures', () => {
     }
   });
 
+  it('stops TLS hostname mismatches only for the user URL', async () => {
+    const tls = Object.assign(new Error('Wrong hostname'), { code: 'ERR_TLS_CERT_ALTNAME_INVALID' });
+    const rejected = await runFailure('url_fetch', { fetchPublicUrlToFile: async () => { throw tls; } });
+    assert.ok(rejected.error instanceof UnrecoverableError);
+    assert.equal(rejected.log.level, 'warn');
+    assert.equal(rejected.log.errorCode, tls.code);
+    const storage = new InMemoryStorage();
+    storage.getObjectStream = async () => { throw tls; };
+    assert.equal((await runFailure('upload_commit', { storage })).log.level, 'error');
+  });
+
+  it('surfaces failed persistence instead of acknowledging a terminal refusal', async () => {
+    const failure = new Error('database unavailable');
+    const db = createFakeDb({ onUpdate() { throw failure; } });
+    await assert.rejects(handleUrlFetchJob({
+      db, storage: new InMemoryStorage(), workerId: 'test', logger: createLogger(),
+      eventBus: { async publish() { return 1; } },
+    }, { workspaceId: WID_A, jobId: JID_A, url: 'https://127.0.0.1/clip.mp4', name: 'clip.mp4', requestId: 'test' }),
+      (error: unknown) => error === failure);
+  });
+
   it('uses the real download status to distinguish permanent HTTP errors from retryable responses', async (t) => {
     let status = 404;
     t.mock.method(https, 'get', (_url: URL, _opts: unknown, respond: (res: unknown) => void) => {
       respond({ statusCode: status, resume() {} });
       return { setTimeout() {}, on() {} };
     });
-    for (status of [404, 408, 429, 502, 503]) {
+    for (status of [403, 404, 408, 425, 429, 502, 503]) {
       const result = await runFailure('url_fetch', {
         fetchPublicUrlToFile: (url, dest) => safePublicHttpsFetchToFile(url, dest, {
           resolveDns: async () => [{ address: '1.1.1.1', family: 4 }],
         }),
       });
-      assert.equal(result.error instanceof UnrecoverableError, status === 404);
-      assert.equal(result.log.level, status === 404 ? 'warn' : 'error');
+      assert.equal(result.error instanceof UnrecoverableError, status === 403 || status === 404);
+      assert.equal(result.log.level, status === 403 || status === 404 ? 'warn' : 'error');
       assert.match(String(result.log.error.message), new RegExp('HTTP ' + status));
     }
   });
@@ -201,4 +276,34 @@ describe('worker-media: import failures', () => {
     logMediaWorkerFailure(logger, 'media-generate', { name: 'generate_media' }, new CloudError('INVALID_ARGUMENT', 'bad'));
     assert.deepEqual(levels, ['error', 'error']);
   });
+});
+
+it('stops malformed input at the thumbnail decoder but preserves storage and runtime failures', async () => {
+  const sha256 = 'a'.repeat(64);
+  const storage = new InMemoryStorage();
+  await storage.putObject(workspaceBlobKey(WID_A, sha256), Buffer.from('invalid'), 'image/webp');
+  const logs: Record<string, unknown>[] = [];
+  const logger = createLogger({ sink: (_, line) => logs.push(JSON.parse(line)) });
+  const run = async (overrides: Partial<MediaIngestDeps>) => {
+    const error: unknown = await handleImageThumbnailJob({
+      db: createFakeDb({}), storage, workerId: 'test', logger,
+      eventBus: { async publish() { return 1; } },
+      probeMedia: async () => ({ modality: 'image', mimeType: 'image/webp', extension: 'webp', sizeBytes: 7 }),
+      ...overrides,
+    }, { workspaceId: WID_A, blobScope: 'workspace', sha256, width: 32, spec: 'w32' }).catch((err: unknown) => err);
+    assert.ok(error instanceof Error);
+    logMediaWorkerFailure(logger, 'media-ingest', { name: 'image_thumbnail', id: 'imgthumb' }, error);
+    return error;
+  };
+  const corrupt = new Error('Input file has corrupt header: webp');
+  for (const failure of [
+    await run({ generateThumbnailBuffer: async () => { throw corrupt; } }),
+    await run({ probeMedia: async () => { throw new CloudError('INVALID_ARGUMENT', 'Unsupported media format or dimensions'); } }),
+  ]) assert.ok(failure instanceof UnrecoverableError);
+  const runtime = new Error('encoder unavailable');
+  assert.equal(await run({ generateThumbnailBuffer: async () => { throw runtime; } }), runtime);
+  storage.getObjectStream = async () => { throw corrupt; };
+  assert.equal(await run({}), corrupt);
+  assert.deepEqual(logs.map(log => log.level), ['warn', 'warn', 'error', 'error']);
+  assert.equal(logs[0].errorCode, 'INVALID_ARGUMENT');
 });
