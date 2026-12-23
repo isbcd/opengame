@@ -6,6 +6,36 @@ export function pressButton(button: HTMLButtonElement, detail = 1, pointerType =
   button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
 }
 
+export async function verifyClickOnly(host: HTMLElement, request: Mock, retry = false) {
+  const capture = vi.spyOn(await import('../chatOwner'), 'captureChatSubmission')
+    .mockReturnValue({ binding: { owner: { user: 'first', workspace: 'one' } } });
+  request.mockRejectedValueOnce(Object.assign(new Error('Changed'), { status: 409, code: 'DRAFT_OWNER_MISMATCH',
+    current: { user: 'second', workspace: 'two', label: 'Second' } }));
+  vi.useFakeTimers();
+  try {
+    const generate = host.querySelector<HTMLButtonElement>('.om-creation-submit-button')!;
+    await act(async () => generate.click());
+    expect(document.querySelector('.hf-toast-viewport')?.textContent).toContain('Second');
+    const button = retry ? host.querySelector<HTMLButtonElement>('.om-composer-submit-error button')! : generate;
+    act(() => {
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersToNextFrame();
+      vi.advanceTimersByTime(499);
+    });
+    await act(async () => button.click());
+    expect(request).toHaveBeenCalledTimes(1);
+    const queued = new MouseEvent('click', { bubbles: true });
+    Object.defineProperty(queued, 'timeStamp', { value: performance.now() });
+    act(() => vi.advanceTimersByTime(1));
+    await act(async () => { button.dispatchEvent(queued); });
+    await act(async () => { button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })); });
+    expect(request).toHaveBeenCalledTimes(1);
+    await act(async () => button.click());
+    expect(request.mock.calls.map(([, bound]) => bound.binding.owner.user)).toEqual(['first', 'second']);
+    expect(request.mock.calls[1][1].binding.owner.workspace).toBe('two');
+  } finally { vi.useRealTimers(); capture.mockRestore(); }
+}
+
 export async function verifyMediaScreen(host: HTMLElement, request: Mock, edit: (text: string) => Promise<void>, keyboard = false) {
   const conflict = Object.assign(new Error('Changed'), { status: 409, code: 'DRAFT_OWNER_MISMATCH',
     current: { user: 'second', workspace: 'two', label: 'Second' } });
@@ -96,6 +126,11 @@ export function registerMusicScreenTests(
   assetRequestMock: Mock,
   render: (prompt: string) => Promise<{ getDraft: () => { prompt: string }; onCreated: unknown }>,
 ) {
+  it('accepts a standalone click for music after the confirmation interval', async () => {
+    await render('Original');
+    await verifyClickOnly(container(), assetRequestMock);
+  });
+
   it.each([false, true])('requires a visible music confirmation with keyboard=%s', async keyboard => {
     const host = container();
     await render('Original');

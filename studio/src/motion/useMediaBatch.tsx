@@ -11,7 +11,7 @@ const CONFIRMATION_DELAY_MS = 500;
 
 function useConfirmationPress(visible?: PendingBatch) {
   const readyAt = useRef(Infinity);
-  const pressed = useRef<HTMLButtonElement | null>(null);
+  const pressed = useRef<HTMLButtonElement | 'blocked' | null>(null);
   useLayoutEffect(() => {
     if (!visible) return;
     // The first callback precedes paint. Count the guard interval from the next frame.
@@ -21,7 +21,8 @@ function useConfirmationPress(visible?: PendingBatch) {
     return () => {
       cancelAnimationFrame(frame);
       readyAt.current = Infinity;
-      pressed.current = null;
+      // A release from a previous step must not become a standalone activation.
+      if (pressed.current) pressed.current = 'blocked';
     };
   }, [visible]);
 
@@ -31,13 +32,14 @@ function useConfirmationPress(visible?: PendingBatch) {
   }
   function begin(event: PointerEvent<HTMLButtonElement> | KeyboardEvent<HTMLButtonElement>) {
     if ('key' in event && event.key !== 'Enter' && event.key !== ' ') return;
-    pressed.current = ready(event) && !('repeat' in event && event.repeat) ? event.currentTarget : null;
+    pressed.current = ready(event) && !('repeat' in event && event.repeat) ? event.currentTarget : 'blocked';
   }
   function confirm(event?: MediaTrigger) {
+    if (!event) return false;
+    if ('repeat' in event) return !event.repeat && ready(event);
     const button = pressed.current;
     pressed.current = null;
-    if (!event || !ready(event)) return false;
-    return 'repeat' in event ? !event.repeat : event.detail <= 1 && button === event.currentTarget;
+    return ready(event) && event.detail <= 1 && (button === null || button === event.currentTarget);
   }
   return { press: { onPointerDown: begin, onKeyDown: begin }, confirm };
 }

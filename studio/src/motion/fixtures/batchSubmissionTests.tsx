@@ -1,4 +1,4 @@
-import { pressButton, verifyMediaScreen } from './mediaScreen.test-utils';
+import { pressButton, verifyClickOnly, verifyMediaScreen } from './mediaScreen.test-utils';
 import { act, type ComponentProps } from 'react';
 import type { Root } from 'react-dom/client';
 import { expect, it, vi, type Mock } from 'vitest';
@@ -8,7 +8,15 @@ import { AssetComposer } from '../AssetComposer';
 export function registerBatchSubmissionTests(fixture: () => {
   root: Root; container: HTMLDivElement; props: ComponentProps<typeof AssetComposer>; generate: Mock; unifiedCloudProvider: ProviderState;
 }) {
-  it.each(['image', 'video'] as const)('requires a visible confirmation for the current %s draft', async modality => {
+  it('accepts a standalone click on the asset library Retry action', async () => {
+    const { root, container, props, generate } = fixture();
+    generate.mockReset().mockResolvedValue({ job: { id: 'new' } });
+    await act(async () => root.render(<AssetComposer {...props} />));
+    await verifyClickOnly(container, generate, true);
+  });
+
+  const inputs = [['image', false], ['video', false], ['image', true], ['video', true]] as const;
+  it.each(inputs)('requires a visible confirmation for the current %s draft with standalone click=%s', async (modality, clickOnly) => {
     const { root, container, props, generate, unifiedCloudProvider } = fixture();
     const { mediaEditorDestination } = await import('../creativeStudios');
     const model: Model = { id: 'opendesign:fixture', provider: 'opendesign', modelId: 'fixture', label: 'Fixture',
@@ -20,7 +28,8 @@ export function registerBatchSubmissionTests(fixture: () => {
     };
     generate.mockReset().mockResolvedValue({ job: { id: 'new' } });
     await edit('Original');
-    await verifyMediaScreen(container, generate, edit);
+    if (clickOnly) await verifyClickOnly(container, generate);
+    else await verifyMediaScreen(container, generate, edit);
   });
 
   it.each(['image', 'video'] as const)('binds a parallel %s batch once and retries only the rejected items', async modality => {
