@@ -1307,26 +1307,6 @@ test('Pilot shows the same quota message for both balance failure codes', () => 
   }
 });
 
-test('only explicit commit failures warn about unconfirmed saves, even with partial revisions', async () => {
-  for (const [reason, code, retryable, expected] of [
-    ['shelf_commit_failed', 'mount_fenced', true, PILOT_MESSAGES.saveUnconfirmed],
-    ['mount_fenced', 'shelf_commit_failed', false, PILOT_MESSAGES.saveUnconfirmed],
-    ['mount_fenced', 'unknown', false, PILOT_MESSAGES.turnFailed],
-    ['unknown', 'unknown', true, PILOT_MESSAGES.turnFailedRetry],
-  ] as const) {
-    const { pilot, turn, deps } = setup();
-    const final = {
-      requestId: '', state: 'failed' as const, finalCursor: null, reason,
-      revisions: { 'shelf-1': 'r-1' },
-      error: { code, retryable, message: 'private diagnostic: shelf_commit_failed' },
-    };
-    pilot.final = final;
-    const outcome = await runPilotTurn(turn, turnInput, deps);
-    assert.equal(outcome.state, 'failed');
-    assert.equal(outcome.error, expected);
-  }
-});
-
 test('pilot turn: a failed or cancelled input fails the turn and clears the send record', async () => {
   const failed = setup();
   failed.pilot.final = { requestId: '', state: 'failed', finalCursor: null, reason: 'provider_error' };
