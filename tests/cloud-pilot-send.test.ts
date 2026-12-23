@@ -1814,9 +1814,11 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.ok(neutralHome);
   assert.match(neutralHome, /Non-creation questions & consultation/);
   assert.match(neutralHome, /Never call `prototype_verify`/);
-  assert.match(neutralHome, /≤ 18 KB/);
+  assert.match(neutralHome, /Split CSS\/JS cleanly into modular/);
   assert.match(neutralHome, /mount_conflict/);
   assert.match(neutralHome, /allorigins/);
+  // OPEND-8712: No hardcoded third-party model names, static aspect_ratio lists, arbitrary KB/count ceilings, or FIFO assumptions.
+  assert.doesNotMatch(neutralHome, /≤ 18 KB|≤ 55 KB|at most 3–4 hero|gpt-image-2|seedream|doubao-seedance|strict FIFO order|16:10/);
   assert.equal(
     pilotDesignRuntimeGuidance({
       entryMode: 'super-agent',
@@ -1856,13 +1858,13 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(followUp, /never call `write`\/`read`\/`edit` on `\/tmp\/\*`/);
   assert.match(followUp, /instead of `\/workspace\/projects\/_outputs\/`/);
   assert.match(followUp, /Python has no `PIL` or `numpy`/);
-  assert.match(followUp, /batch independent `write` calls for distinct files/);
-  assert.doesNotMatch(followUp, /沙箱工作区正忙/);
+  assert.match(followUp, /Batch independent `read` calls or independent `write` calls for distinct files/);
+  assert.doesNotMatch(followUp, /沙箱工作区正忙|strict FIFO order/);
   assert.match(followUp, /strictly mutually exclusive/);
   assert.match(followUp, /published `\{ aspect_ratio, resolution \}` combination/);
-  assert.match(followUp, /at most ONCE/);
-  assert.match(followUp, /short 8–12s waits/);
+  assert.match(followUp, /avoid redundant back-to-back cloud MP4 re-exports/);
   assert.match(followUp, /omit `requestId`/);
+  assert.doesNotMatch(followUp, /gpt-image-2|seedream|doubao-seedance|at most 3–4 hero|≤ 3 assets/);
 
   const deckWithTpl = pilotDesignRuntimeGuidance({
     entryMode: 'slides',
@@ -1878,11 +1880,10 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(deckWithTpl, /designSystemId="vercel"/);
   assert.match(deckWithTpl, /16:9 split-pane/);
   assert.match(deckWithTpl, /\/workspace\/refs\/_attachments\//);
-  assert.match(deckWithTpl, /Pilot executes concurrent sandbox calls in strict FIFO order/);
-  assert.match(deckWithTpl, /batch independent `write` calls for distinct files/);
-  assert.doesNotMatch(deckWithTpl, /沙箱工作区正忙/);
-  assert.match(deckWithTpl, /≤ 55 KB total/);
-  assert.match(deckWithTpl, /cap post-write fixes to at most 0–2 targeted `edit` calls/);
+  assert.match(deckWithTpl, /Batch independent `read` calls or independent `write` calls for distinct files/);
+  assert.doesNotMatch(deckWithTpl, /沙箱工作区正忙|strict FIFO order|≤ 55 KB total|≤ 18 KB|0–2 targeted `edit`|gpt-image-2|seedream|nano-banana/);
+  assert.match(deckWithTpl, /Prefer concise data-driven JS modules/);
+  assert.match(deckWithTpl, /avoid unbounded polish loops/);
   assert.match(deckWithTpl, /NEVER run `mkdir` on `\/workspace\/projects\/_outputs` itself/);
   assert.match(deckWithTpl, /source: "conversation_outputs", path: "assets\/<ascii-name>"/);
   assert.doesNotMatch(deckWithTpl, /NO `_outputs\/assets\/` subdirectory/);
@@ -1902,8 +1903,8 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   });
   assert.ok(mediaOnly);
   assert.match(mediaOnly, /Cloud sandbox path & tools rule/);
-  assert.match(mediaOnly, /batch independent `write` calls for distinct files/);
-  assert.doesNotMatch(mediaOnly, /沙箱工作区正忙/);
+  assert.match(mediaOnly, /Batch independent `read` calls or independent `write` calls for distinct files/);
+  assert.doesNotMatch(mediaOnly, /沙箱工作区正忙|strict FIFO order/);
   assert.match(mediaOnly, /INSIDE `parameters: \{ \.\.\. \}` \(NEVER as top-level fields/);
   assert.match(mediaOnly, /save it directly inside `\/workspace\/projects\/_outputs\/`/);
 
@@ -1917,13 +1918,13 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   });
   assert.ok(motionOnly);
   assert.match(motionOnly, /Cloud sandbox path & tools rule/);
-  assert.match(motionOnly, /at most 3–4 hero\/key images/);
+  assert.match(motionOnly, /Use paid raster generation for key visuals and artwork requested by the brief/);
   assert.match(motionOnly, /\/workspace\/projects\/_outputs\/assets\/<ascii-name>/);
   assert.match(motionOnly, /source: "conversation_outputs", path: "assets\/<ascii-name>"/);
-  assert.doesNotMatch(motionOnly, /NO `_outputs\/assets\/` subdirectory/);
+  assert.doesNotMatch(motionOnly, /NO `_outputs\/assets\/` subdirectory|at most 3–4 hero|≤ 3 assets|16:10|seedream|doubao-seedance|at most 2–3 essential/);
   assert.match(motionOnly, /opendesign_project_write\(action="create"\)` requires `requestId`, `title`, and `requirements` and forbids `projectId`/);
-  assert.match(motionOnly, /`aspect_ratio` MUST be one of/);
-  assert.match(motionOnly, /never run 2–4 sequential 65s cloud MP4 re-exports/);
+  assert.match(motionOnly, /exact model IDs, parameter keys, and enum values returned verbatim by `opendesign_discover`/);
+  assert.match(motionOnly, /avoid redundant back-to-back cloud MP4 re-exports/);
 
   const readOnlyActive = pilotDesignRuntimeGuidance({
     entryMode: 'design',
@@ -1938,14 +1939,34 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   });
   assert.ok(readOnlyActive);
   assert.match(readOnlyActive, /Read-only Design project \(HARD GUARDRAIL\)/);
-  assert.match(readOnlyActive, /batch independent `read` calls in one turn/);
-  assert.doesNotMatch(readOnlyActive, /沙箱工作区正忙/);
+  assert.match(readOnlyActive, /Batch independent `read` calls in one turn/);
+  assert.doesNotMatch(readOnlyActive, /沙箱工作区正忙|strict FIFO order/);
   assert.match(readOnlyActive, /Archived Spec/);
   assert.match(readOnlyActive, /NEVER fall back to editing a different writable project/);
   assert.doesNotMatch(readOnlyActive, /Fast follow-up edits/);
 
   const wrapped = buildPilotInput({ text: 'Edit title', designGuidance: followUp });
   assert.match(wrapped, /<opendesign_design_runtime_guidance>[\s\S]*Fast follow-up edits[\s\S]*<\/opendesign_design_runtime_guidance>$/);
+
+  // OPEND-8685: Pre-selected prototype/design entryMode must declare Query Discovery > manual mode
+  // BEFORE the HTML Design project creation rule, and enforce the raster-vs-HTML image dual-route boundary.
+  const preselectedPrototype = pilotDesignRuntimeGuidance({
+    entryMode: 'design',
+    designScenario: 'prototype',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(preselectedPrototype);
+  const queryPrecedenceIdx = preselectedPrototype.indexOf('Query Discovery > manual composer selection');
+  const designCreateIdx = preselectedPrototype.indexOf('Create & mount a Design project FIRST (HARD RULE)');
+  assert.ok(queryPrecedenceIdx >= 0, 'Must emit Query Discovery > manual mode precedence rule');
+  assert.ok(designCreateIdx > queryPrecedenceIdx, 'Query precedence rule must appear BEFORE Design project creation rule');
+  assert.match(preselectedPrototype, /<option key="designScenario">/);
+  assert.match(preselectedPrototype, /NEVER create a `studio="design"` HTML project/);
+  assert.match(preselectedPrototype, /NEVER wrap a standalone requested poster\/image inside an HTML Design project/);
 });
 
 test('collectToolChangedFiles ignores failed or blocked out-of-workspace file writes', () => {

@@ -102,7 +102,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
       <Button
         type="button"
         variant="primary"
-        size="xs"
+        size="sm"
         icon={<RiPlayLine size={12} aria-hidden="true" />}
         disabled={Boolean(runDisabledReason)}
         onClick={onRunSelected}
@@ -115,7 +115,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
         <Button
           type="button"
           variant="secondary"
-          size="xs"
+          size="sm"
           data-testid="multiselect-save-snippet"
           icon={<RiBookmarkLine size={12} aria-hidden="true" />}
           onClick={onSaveSubgraph}

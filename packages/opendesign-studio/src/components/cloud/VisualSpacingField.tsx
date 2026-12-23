@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from 'react';
-import { Button } from 'open-design-ui-tabs/button';
-import { RiAddLine, RiArrowDownSLine, RiArrowUpSLine, RiSubtractLine } from 'open-design-ui-tabs/icons';
+import { Button } from 'open-design-ui/button';
+import { RiAddLine, RiArrowDownSLine, RiArrowUpSLine, RiSubtractLine } from 'open-design-ui/icons';
 import { isCssPropertyValueAccepted } from '../../edit-mode/cloud-visual-engine';
 import { CloudFieldInput, CloudToolbarButton } from './CloudToolbarButton';
 import type { CloudVisualEditStrings } from './visual-edit-copy';

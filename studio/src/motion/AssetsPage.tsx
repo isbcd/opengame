@@ -1,4 +1,5 @@
 import { hasUnseenJobOutput } from './unseenJobOutput';
+import { Badge } from 'open-design-ui/badge';
 import { Button } from 'open-design-ui/button';
 import * as tracking from './pageTracking';
 import { trackV2ElementClicked } from './trackingV2';
@@ -13,7 +14,6 @@ import { findCapability } from '../../../shared/capability-registry';
 import { modelReferenceLimit, resumableJob, type GenerationJob } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
 import { AssetBrowserContent, useAssetBrowser, type AssetKind } from './AssetBrowser';
@@ -39,6 +39,8 @@ import { readValidTvWorkspaceId } from '../../../shared/tv-studio-host';
 import { AssetTaskMenu } from './AssetTaskHistory';
 import { assetTasks, externalBalanceCards, newExternalBalanceFailures, rememberActiveJobs, isExternalBalanceFailure, hasSavedGeneration, type ListedGenerationJob, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
+import { peekCachedGateway } from './gatewayCache';
+import { assertRetryEpoch, buildRetryAssetRequest } from './videoSubmissionDefaults';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
 import { ConcurrencyQueueUpgradeBar } from './monetization/ConcurrencyQueueUpgradeBar';
@@ -84,6 +86,7 @@ import mediaStudioMaterial from '../../../packages/design-system/domains/media-s
 import './assets.css';
 import { clearStudioRemixParams, initialStudioMobileView } from './studioUrlPrefill';
 import { publicUrl } from '../utils/publicBase';
+import { RiFolderOpenLine, RiLoginBoxLine } from 'open-design-ui/icons';
 
 const LazyStudioCommunityShowcase = lazy(() => Promise.all([
   import('./StudioCommunityShowcase'),
@@ -593,19 +596,14 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (announce) toast.showToast(t(studio ? 'Added to Generations' : 'Generation started. Track it in Tasks.'), 'info');
   };
   const retryFailedJob = async (job: GenerationJob) => {
-    const { job: next } = await assetRequest<{ job: GenerationJob }>({
-      action: 'generate',
-      requestId: crypto.randomUUID(),
-      modality: job.modality,
-      prompt: job.prompt,
-      model: job.model.id,
-      mode: job.model.mode,
-      parameters: job.parameters,
-      ...(job.capabilityId ? { capabilityId: job.capabilityId } : {}),
-      ...(job.capabilityOptions ? { capabilityOptions: job.capabilityOptions } : {}),
-      ...(job.library && !job.library.createNew ? { assetId: job.library.assetId, parentVersionId: job.library.parentVersionId } : {}),
-      references: job.library?.references ?? [],
+    const accountEpoch = getPrivateCacheEpoch();
+    const request = await buildRetryAssetRequest(job, [...(studio?.catalog.catalog?.models ?? []), ...(peekCachedGateway()?.models ?? [])], getPrivateCacheEpoch, async () => {
+      const mod = await import('./gatewayClient');
+      return typeof mod.loadGateway === 'function' ? (await mod.loadGateway()).models : undefined;
     });
+    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch);
+    const { job: next } = await assetRequest<{ job: GenerationJob }>(request);
+    assertRetryEpoch(accountEpoch, getPrivateCacheEpoch);
     registerGeneratedJob(next);
   };
   const retryFailedSoundJob = async (job: GenerationJob) => {
@@ -1345,7 +1343,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       const studioHeadingTabs = studio && (hasGuide || hasCommunity) ? (
         <div className="om-choice-tabs" role="group" aria-label={t('Guide & assets')}>
           {hasGuide && <Button variant="plain" className="om-nav-item" aria-pressed={guide} onClick={() => selectStudioTab('guide')}>{t('How it works')}</Button>}
-          <Button variant="plain" className="om-nav-item" aria-pressed={!guide && !communityView} onClick={() => selectStudioTab('library')}>{t('Generations')}{activePlaceholderCount > 0 && <span className="om-badge om-tab-count" role="status">{activePlaceholderCount}</span>}</Button>
+          <Button variant="plain" className="om-nav-item" aria-pressed={!guide && !communityView} onClick={() => selectStudioTab('library')}>{t('Generations')}{activePlaceholderCount > 0 && <Badge count={activePlaceholderCount} size="sm" variant="inverted" className="om-tab-count" role="status" />}</Button>
           {hasCommunity && <Button variant="plain" className="om-nav-item" aria-pressed={communityView} onClick={() => selectStudioTab('community', communityHub)}>{t('Community', undefined, 'home nav')}</Button>}
         </div>
       ) : undefined;
@@ -1388,11 +1386,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
         </Suspense>
       ) : signedOutLibrary && cloudWeb ? <AssetsGuestEmptyState /> : localGuestEntry ? (
         <section className="om-assets-guest-empty" aria-label={t('Sign in to generate with OpenDesign models')}>
-          <div className="om-assets-guest-icon" aria-hidden="true"><RemixIcon name="folder-open-line" size={28} /></div>
+          <div className="om-assets-guest-icon" aria-hidden="true"><RiFolderOpenLine size={28} /></div>
           <h2 className="om-title">{t('Sign in to generate with OpenDesign models')}</h2>
           <p className="om-muted">{t('Upload your own media or create an image, video or audio asset.')}</p>
           <Button variant="plain" className="om-button h-auto" data-primary onClick={openAccount}>
-            <RemixIcon name="login-box-line" size={16} />{t('Sign in with OpenDesign')}
+            <RiLoginBoxLine size={16} />{t('Sign in with OpenDesign')}
           </Button>
         </section>
       ) : guide ? studioGuide : studio && (studio.destination.scene.modality === 'image' || studio.destination.scene.modality === 'video') ? (

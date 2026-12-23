@@ -1,4 +1,5 @@
 import { applyImageProfileDefaults, defaultProfileResolution } from './generationDefaults';
+import { applyVideoDisplayedDefaults, isValidDraftOptionValue } from './videoSubmissionDefaults';
 import { RatioGlyph } from './RatioGlyph';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -13,12 +14,12 @@ import { FieldTrigger } from '../components/ui/FormField';
 import { Popover } from '../components/ui/Popover';
 import { Select } from '../components/ui/Select';
 import { SelectArrow } from '../components/ui/SelectArrow';
-import { RemixIcon } from '../icons/RemixIcons';
 import { LockedTierBadge } from './ResolutionLockBadge';
 import { useI18n } from '../i18n/I18n';
 import { newCampaignEntryId, useBlackFridayActive } from './campaignAttribution';
 import { peekCachedGateway } from './gatewayCache';
 import { YearEndExposure, interactionMethod, reportYearEndClick, reportYearEndClickV2, reportYearEndView, reportYearEndViewV2, yearEndExposureKey, yearEndFields } from './yearEndTracking';
+import { RiAddLine, RiArrowDownSLine, RiArrowRightSLine, RiCheckLine, RiEqualizerLine, RiFlashlightFill, RiLockLine, RiRefreshLine, RiRulerLine, RiStackLine, RiTimeLine, RiVolumeMuteLine, RiVolumeUpLine } from 'open-design-ui/icons';
 
 export type ParameterDraft = { values: Record<string, unknown>; advanced: string };
 export const emptyParameters: ParameterDraft = { values: {}, advanced: '{}' };
@@ -69,22 +70,7 @@ export function sanitizeParameterDraft(draft: ParameterDraft, model: Model, hasI
   for (const [key, val] of entries) {
     const field = fieldByKey.get(key);
     if (!field) { changed = true; continue; }
-    let valid = false;
-    if (field.kind === 'choice') {
-      const inChoices = Boolean(field.choices?.some(choice => choice.value === val))
-        || Boolean(field.allowCustom && typeof val === 'string' && val.trim());
-      valid = inChoices && (key !== 'resolution' || !allowedResolutions || allowedResolutions.includes(String(val)));
-    } else if (field.kind === 'boolean') {
-      valid = typeof val === 'boolean';
-    } else if (field.kind === 'number') {
-      valid = typeof val === 'number' && Number.isFinite(val)
-        && (field.step !== 1 || Number.isInteger(val))
-        && (field.min === undefined || val >= field.min)
-        && (field.max === undefined || val <= field.max);
-    } else if (field.kind === 'text') {
-      valid = typeof val === 'string';
-    }
-    if (valid) nextValues[key] = val;
+    if (isValidDraftOptionValue(model, field, val, allowedResolutions)) nextValues[key] = val;
     else changed = true;
   }
   return changed ? { ...draft, values: nextValues } : draft;
@@ -135,6 +121,7 @@ export function requestParameters(draft: ParameterDraft, model?: Model, input: G
   if (!model) return parameters;
   applyImageProfileDefaults(model, parameters, hasGenerationImage(input));
   const resolved = resolveGenerationParameters(model, parameters, input);
+  applyVideoDisplayedDefaults(model, parameters, resolved, input);
   if (resolved.music_length_ms !== undefined && model.modality === 'audio') validateGenerationOptions(model, resolved);
   if (model.modality === 'image' && (parameters.aspect_ratio !== undefined || parameters.resolution !== undefined)
     && resolved.aspect_ratio !== undefined && resolved.resolution !== undefined) {
@@ -289,7 +276,9 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
   let extra: Record<string, unknown> = {};
   try { extra = requestParameters({ ...draft, values: {} }); } catch { /* Submission reports invalid saved parameters. */ }
   const inputImageRatio = parameterInputImageRatio(model, draft, references ?? hasInputImage);
-  const activeOptions = (hasInputImage ? generationOptions(model, true) : undefined) ?? model.generationOptions;
+  const activeOptions = (model.modality === 'image' && hasInputImage ? generationOptions(model, true) : undefined)
+    ?? model.generationOptions
+    ?? generationOptions(model, false);
   const fields = (activeOptions?.fields ?? []).filter(field => (!inputImageRatio || field.key !== 'ratio') && !hidden.includes(field.key));
   const aspectField = fields.find(field => field.key === 'aspect_ratio');
   const activeAspectRatio = draft.values.aspect_ratio ?? extra.aspect_ratio ?? model.defaults?.aspect_ratio ?? aspectField?.default;
@@ -413,7 +402,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
             data-locked={locked || undefined}
             onClick={() => set(field, option.value, closeOnPick)}
           >
-            {locked ? <RemixIcon name="lock-line" size={13} /> : match ? <RatioGlyph label={option.label} size={combined ? 14 : 18} /> : <RemixIcon name="ruler-line" size={18} />}
+            {locked ? <RiLockLine size={13} /> : match ? <RatioGlyph label={option.label} size={combined ? 14 : 18} /> : <RiRulerLine size={18} />}
             <span>{t(option.label)}</span>
           </Button>
         );
@@ -448,7 +437,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
           reportYearEndView('creative_studio', 'generation_params', 'upgrade', { ...yearEnd, hook_id: 'studio_res_gate', entry_id: resolutionHintEntryId, ...modality });
           reportYearEndViewV2('resolution_hint', 'studio', resolutionHintEntryId);
         }} />}
-        <RemixIcon name="flashlight-fill" size={11} />
+        <RiFlashlightFill size={11} />
         <span className="om-resolution-yearend-hint-text">
           {t('Year-End 60% off · Unlock {resolutions}', { resolutions: lockedLabels.join(' / ') })}
         </span>
@@ -478,7 +467,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
                 onClick={() => set(field, option.value, true)}
               >
                 <span className="om-vertical-option-label">{displayLabel}</span>
-                {locked ? <LockedTierBadge fieldKey={field.key} value={option.value} iconSize={12} /> : active ? <RemixIcon name="check-line" size={14} /> : null}
+                {locked ? <LockedTierBadge fieldKey={field.key} value={option.value} iconSize={12} /> : active ? <RiCheckLine size={14} /> : null}
               </Button>
             );
           })}
@@ -495,7 +484,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
         <div className={pillGroupClass} role="group" aria-label={t(field.label)}>
           {field.key === 'background' && !options.some(option => option.value === 'auto') && (
             <Button variant="plain" className={pillClass} data-locked={modelLocked || undefined} aria-pressed={!modelLocked && value(field) === undefined}
-              onClick={() => set(field, undefined)}>{t(combined ? 'Smart' : 'Auto')}{modelLocked && <RemixIcon name="lock-line" size={12} />}</Button>
+              onClick={() => set(field, undefined)}>{t(combined ? 'Smart' : 'Auto')}{modelLocked && <RiLockLine size={12} />}</Button>
           )}
           {options.map(option => {
             const locked = lockedChoice(field, option.value);
@@ -558,7 +547,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
           <span className="om-param-card-label">{name}</span>
           <span className="om-param-card-value">{label(field)}</span>
         </span>
-        <RemixIcon name="arrow-right-s-line" size={15} />
+        <RiArrowRightSLine size={15} />
       </Button>;
     const picker = <Popover side="right" align="start" aria-label={name} className={cn(popupClass, popupClassName)}
       open={openPopover === popoverKey} onOpenChange={popoverOpenChange(popoverKey)} trigger={trigger}>
@@ -591,7 +580,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
   const settingsTrigger = isVideoStrip
     ? <Button variant="plain" className="om-video-param-strip" aria-label={settingsLabel} aria-describedby={settingsSummaryId}>
         <span id={settingsSummaryId} className="om-video-param-values">
-          {durationField && <span><RemixIcon name="time-line" size={13} />{label(durationField)}</span>}
+          {durationField && <span><RiTimeLine size={13} />{label(durationField)}</span>}
           {ratioField && <span><RatioGlyph label={label(ratioField)} size={13} />{label(ratioField)}</span>}
           {inputImageRatio && <span>{t('Follows first frame')}</span>}
           {resolutionField && <span>{label(resolutionField)}</span>}
@@ -600,9 +589,9 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
       </Button>
     : boxed ? <FieldTrigger className="om-picker-trigger om-generation-summary"
         aria-labelledby={settingsLabelId} aria-describedby={settingsSummaryId}>
-        <RemixIcon name="equalizer-line" size={17} /><span id={settingsSummaryId}>{settingsSummary}</span><SelectArrow />
+        <RiEqualizerLine size={17} /><span id={settingsSummaryId}>{settingsSummary}</span><SelectArrow />
       </FieldTrigger> : <Button variant="plain" className="om-nav-item om-generation-summary">
-        <RemixIcon name="equalizer-line" size={17} /><span>{settingsSummary}</span><RemixIcon name="arrow-down-s-line" size={15} />
+        <RiEqualizerLine size={17} /><span>{settingsSummary}</span><RiArrowDownSLine size={15} />
       </Button>;
 
   const renderSettingsField = (field: GenerationOption) => {
@@ -611,7 +600,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
       <label className="om-label" htmlFor={`generation-${field.key}`}>{t(field.label)}{field.required ? ' *' : ''}</label>
       {Object.hasOwn(draft.values, field.key) && <IconButton variant="plain" className="om-nav-item"
         aria-label={t('Reset {name}', { name: t(field.label) })} onClick={() => set(field, undefined)}
-        icon={<RemixIcon name="refresh-line" size={14} />} />}
+        icon={<RiRefreshLine size={14} />} />}
     </>;
     return <div className="om-generation-field" key={field.key}>
       {!inlineDuration && <div className="om-creation-row">{heading}</div>}
@@ -672,12 +661,12 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
                 data-active={Boolean(value(audioField)) || undefined}
                 onClick={() => set(audioField, !value(audioField))}
               >
-                <RemixIcon name={value(audioField) ? 'volume-up-line' : 'volume-mute-line'} size={14} />
+                {value(audioField) ? <RiVolumeUpLine size={14} /> : <RiVolumeMuteLine size={14} />}
               </Button>
             )}
             {alwaysOnAudio && (
               <span className="om-strip-audio" aria-label={t('Generate audio')} data-active="true" title={t('Generate audio')}>
-                <RemixIcon name="volume-up-line" size={14} />
+                <RiVolumeUpLine size={14} />
               </span>
             )}
           </div>
@@ -686,14 +675,14 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
           <div className="om-video-batch-row min-w-0" role="group" aria-label={t('Batch size')}>
             <span className="om-video-batch-label inline-flex min-w-0 items-center gap-1">
               <span className="truncate">{t('Batch size')}</span>
-              {modelLocked && <RemixIcon className="shrink-0" name="lock-line" size={12} />}
+              {modelLocked && <RiLockLine className="shrink-0" size={12} />}
             </span>
             <div className="om-video-batch-stepper shrink-0">
               <IconButton variant="plain" className="om-dock-stepper-btn" aria-label={t('Previous')} disabled={videoBatchVal <= 1}
                 onClick={() => setVideoBatch(videoBatchVal - 1)} icon={<span aria-hidden="true">−</span>} />
               <span className="om-dock-stepper-val">{videoBatchVal}/{videoBatchMax}</span>
               <IconButton variant="plain" className="om-dock-stepper-btn" aria-label={t('Next')} disabled={videoBatchVal >= videoBatchMax}
-                onClick={() => setVideoBatch(videoBatchVal + 1)} icon={<RemixIcon name="add-line" size={12} />} />
+                onClick={() => setVideoBatch(videoBatchVal + 1)} icon={<RiAddLine size={12} />} />
             </div>
           </div>
         )}
@@ -752,7 +741,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
                   if (modelLocked) return onLockedParameterClick?.();
                   if (count) set(count, n);
                   else onBatchCountChange?.(n);
-                }}>{n}{modelLocked && <RemixIcon name="lock-line" size={12} />}</Button>;
+                }}>{n}{modelLocked && <RiLockLine size={12} />}</Button>;
             })}
           </div>)}
         {showSettingsPopover && <details className="om-image-settings-more">
@@ -804,7 +793,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
               <span className="om-param-card-label">{t('Generate audio')}</span>
               <span className="om-param-card-value">{t(value(audioField) ? 'On' : 'Off')}</span>
             </span>
-            <RemixIcon name={value(audioField) ? 'volume-up-line' : 'volume-mute-line'} size={15} />
+            {value(audioField) ? <RiVolumeUpLine size={15} /> : <RiVolumeMuteLine size={15} />}
           </Button>
         )}
         {alwaysOnAudio && (
@@ -813,7 +802,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
               <span className="om-param-card-label">{t('Generate audio')}</span>
               <span className="om-param-card-value">{t('On')}</span>
             </span>
-            <RemixIcon name="volume-up-line" size={15} />
+            <RiVolumeUpLine size={15} />
           </div>
         )}
       </div>
@@ -822,7 +811,7 @@ export function GenerationParameters({ modelLocked, isLockedParameter, onLockedP
       {settingsPopoverNode}
       {count && <Popover side="top" align="end" aria-label={t('Output count')} className={popupClassName}
         open={openPopover === 'count'} onOpenChange={popoverOpenChange('count')}
-        trigger={<Button variant="plain" className="om-nav-item"><RemixIcon name="stack-line" size={16} />×{label(count)}</Button>}>
+        trigger={<Button variant="plain" className="om-nav-item"><RiStackLine size={16} />×{label(count)}</Button>}>
         <label className="om-label">{t('Output count')}
           <div className="om-field" data-form-field={boxed ? 'regular' : undefined}>
             <input data-form-control={boxed ? 'embedded' : undefined} aria-label={t('Output count')} type="number" min={1} max={count.max} step={1}

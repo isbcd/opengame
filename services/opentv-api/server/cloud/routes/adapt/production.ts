@@ -9,7 +9,7 @@ import { cookieHash, Denied, router, sameSecret, transaction, verifyWriter } fro
 import { mediaRequest } from '../../pilot/media.ts';
 import { signQuoteCard } from '../../pilot/quotes.ts';
 import { redis } from '../../runtime.ts';
-import { orderKey } from '../../workers/gen/plan.ts';
+import { orderKey, type Step } from '../../workers/gen/plan.ts';
 import { advance, transport, type Transport } from '../../workers/gen/queue.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
 import { orderedShots, planMissing, productionScript, retakeTarget, videoOptions } from './shots.ts';
@@ -18,12 +18,30 @@ import { save, session } from './store.ts';
 
 const request = z.strictObject({
   model: z.string().min(1).max(256), preview: z.boolean(), batchId: z.uuid(),
-  retake: retakeTarget.optional(),
+  retake: retakeTarget.optional(), useCastReferences: z.boolean().optional(),
   expiresAt: z.int().positive().optional(), quoteId: z.string().length(64).optional(), acceptEstimate: z.boolean().optional(),
 });
 const path = '/:source/:run/production';
 const quoteLifetime = 5 * 60_000;
 const active = ['running', 'submitting', 'queued', 'cancelling'];
+
+// Bind the signed quote to the project's copies, not mutable library URLs.
+// Redis retains these hashes alongside the planned references for dispatch.
+async function bindPortraits(db: Pool, ws: string, projectId: string, steps: Step[]) {
+  const refs = steps.flatMap(step => step.staticAssets ?? []);
+  if (!refs.length) return;
+  const { rows } = await db.query<{ asset_id: string; blob_sha256: string }>(
+    `SELECT asset_id, blob_sha256 FROM tv_project_assets
+      WHERE workspace_id=$1 AND project_id=$2 AND asset_id=ANY($3::text[])
+      AND asset_id LIKE 'cast-%' AND blob_sha256 IS NOT NULL`,
+    [ws, projectId, [...new Set(refs.map(ref => ref.assetId))]]);
+  const hashes = new Map(rows.map(row => [row.asset_id, row.blob_sha256]));
+  for (const ref of refs) {
+    const sha = hashes.get(ref.assetId);
+    if (!sha || !/^[a-f0-9]{64}$/.test(sha)) throw new Denied(409, 'QUOTE_CHANGED');
+    ref.expectedSha256 = sha;
+  }
+}
 
 async function snapshot(db: Pool | PoolClient, c: Context<CloudEnv>, lock = false) {
   const actor = c.get('actor');
@@ -113,6 +131,8 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
       if (claim?.asset !== asset || claim.started !== pending.started || s.film?.job_id !== asset)
         throw new Denied(409, 'FILM_CHANGED');
       if (result.status !== 'unavailable') claim.result = result;
+      // Only a completed check releases its own claim. Ambiguous timeouts retain the lease.
+      else if (result.reason !== 'timeout') delete s.doc.runs[s.script.runId].filmCheck;
       await save(tx, s.ws, s.doc);
     });
     return c.json(result);
@@ -129,14 +149,15 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
     if (current.busy) throw new Denied(409, 'ACTIVE_GENERATION');
     const option = (await models(c)).find(m => m.model === input.model);
     if (!option) throw new Denied(409, 'MODEL_UNAVAILABLE');
-    const steps = planMissing(shots, option, input.preview, input.retake);
+    const steps = planMissing(shots, option, input.preview, input.retake, input.useCastReferences);
+    await bindPortraits(db, ws, projectId, steps);
     const costs = new Map<string, bigint>();
     const estimates = new Map<string, bigint>();
     let estimated = false;
     for (const step of steps) {
       const { model, resolution, duration, ratio, generate_audio } = JSON.parse(step.body);
       const spec = { mode: 'exact', operation: 'generations', model, resolution, duration, ratio,
-        input_images: 0, has_video_input: false, audio: generate_audio ? 'on' : undefined };
+        input_images: step.staticAssets?.length ?? 0, has_video_input: false, audio: generate_audio ? 'on' : undefined };
       const identity = JSON.stringify(spec);
       let cost = estimates.get(identity);
       if (cost === undefined) {
@@ -165,7 +186,10 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
     // The expiry belongs to the signed quote, never to the execution's idempotency key.
     const expiresAt = input.quoteId ? input.expiresAt! : Date.now() + quoteLifetime;
     const quoteId = signQuoteCard(env.SESSION_SECRET!, actor, digest(JSON.stringify([run, expiresAt])), costs);
-    if (!input.quoteId) return c.json({ quoteId, expiresAt, credits, estimated, count: steps.length });
+    if (!input.quoteId) return c.json({ quoteId, expiresAt, credits, estimated, count: steps.length,
+      referencedShots: steps.filter(step => step.staticAssets?.length).length,
+      referenceImages: steps.reduce((total, step) => total + (step.staticAssets?.length ?? 0), 0),
+    });
     if (!sameSecret(input.quoteId, quoteId) || (estimated && !input.acceptEstimate)) throw new Denied(409, 'QUOTE_CHANGED');
     const authUserId = await requireWriter(c, hash);
     if (!bus) {

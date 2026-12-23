@@ -31,6 +31,7 @@ import { normalizeTrackingTemplateId } from '@shared/tracking-config';
 import { trackUiClick } from '../../tracking/tracert';
 import { useElementViewed } from '../../tracking/useElementViewed';
 import {
+  canPreviewTemplateCanvas,
   formatModelLabel,
   normalizeCreationPrompt,
   resolveTemplateMode,
@@ -605,6 +606,7 @@ export function TemplateDetailModal({
   const mode: ResolvedTemplateMode = item ? resolveTemplateMode(item) : 'agent-remix';
   const hasWorkflow = mode === 'canvas' || mode === 'reference';
   const canOpenCanvas = mode === 'canvas';
+  const canPreviewCanvas = Boolean(item && canPreviewTemplateCanvas(item));
 
   const allPreviewNodes = useMemo<CanvasNode[]>(() => {
     if (!item) return [];
@@ -889,7 +891,7 @@ export function TemplateDetailModal({
                         {mode === 'canvas' ? (zh ? '复制项目' : 'Copy Project') : (zh ? '一键做同款' : 'Remix Template')}
                       </Button>
 
-                      {onPreviewCanvas && Boolean(item.serverTemplateId) && (
+                      {onPreviewCanvas && canPreviewCanvas && (
                         <Button
                           type="button"
                           variant="secondary"
@@ -911,7 +913,7 @@ export function TemplateDetailModal({
                         <IconButton
                           type="button"
                           variant="secondary"
-                          size="lg"
+                          size="md"
                           aria-label={copiedPrompt ? (zh ? '已复制提示词' : 'Prompt copied') : (zh ? '复制提示词' : 'Copy Prompt')}
                           title={copiedPrompt ? (zh ? '已复制提示词' : 'Prompt copied') : (zh ? '复制提示词' : 'Copy Prompt')}
                           data-icon-tooltip={copiedPrompt ? (zh ? '已复制提示词' : 'Prompt copied') : (zh ? '复制提示词' : 'Copy Prompt')}
@@ -922,7 +924,7 @@ export function TemplateDetailModal({
 
                       {item.sourceUrl && (
                         <a
-                          className={`${buttonClasses('secondary', iconSizeStyles.lg)} otv-tpl-icon-link`}
+                          className={`${buttonClasses('secondary', iconSizeStyles.md)} otv-tpl-icon-link`}
                           href={item.sourceUrl}
                           target="_blank"
                           rel="noopener noreferrer"
@@ -1040,7 +1042,7 @@ export function TemplateDetailModal({
                         </p>
                       )}
 
-                      {onPreviewCanvas && Boolean(item.serverTemplateId) && (
+                      {onPreviewCanvas && canPreviewCanvas && (
                         <div>
                           <Button
                             type="button"

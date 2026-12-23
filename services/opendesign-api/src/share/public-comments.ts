@@ -10,6 +10,7 @@ import {
   extractClientIp,
   type ShareAuthService,
 } from '../share-auth/service.js';
+import type { DesignBackendMetrics, ShareStopSurface } from '../observability/metrics.js';
 import { isValidShareCommentContent } from './bridge/share-comment-content.js';
 
 const MAX_COMMENT_BODY_JSON_BYTES = 16 * 1024;
@@ -68,6 +69,7 @@ export interface PublicShareApiDeps {
   previewPublicOrigin: string;
   shareShellOrigin: string;
   now?: () => Date;
+  metrics?: DesignBackendMetrics;
 }
 
 class CommentRateLimiter {
@@ -341,22 +343,33 @@ export async function handlePublicShareApiRequest(
 
   const token = match[1]!;
   const endpoint = match[2]!;
+  const surface: ShareStopSurface = endpoint === 'meta' ? 'meta' : 'comments';
   const url = new URL(rawUrl, deps.shareShellOrigin);
   const now = deps.now ?? (() => new Date());
 
   try {
     const pub = await loadPublicationByToken(deps.db, token);
     if (!pub) {
+      deps.metrics?.recordPublicShareAccess({ surface, outcome: 'not_found', failureCode: 'not_found' });
       sendJson(res, 404, { code: 'SHARE_NOT_FOUND', error: 'SHARE_NOT_FOUND' });
       return true;
     }
     if (pub.status === 'stopped') {
+      deps.metrics?.recordPublicShareAccess({
+        surface,
+        outcome: 'blocked_stopped',
+        failureCode: 'publication_stopped',
+      });
+      deps.metrics?.recordShareStopEnforcement({ surface, statusCode: 410 });
       sendJson(res, 410, {
         code: 'SHARE_STOPPED',
         error: 'SHARE_STOPPED',
         reason: normalizeShareStopReason(pub.stop_reason),
       });
       return true;
+    }
+    if (pub.status !== 'active') {
+      deps.metrics?.recordShareStopEnforcement({ surface, statusCode: 200, outcome: 'leaked' });
     }
 
     if (endpoint === 'meta') {
@@ -382,9 +395,11 @@ export async function handlePublicShareApiRequest(
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('Content-Type', 'application/json; charset=utf-8');
         res.end();
+        deps.metrics?.recordPublicShareAccess({ surface, outcome: 'success', failureCode: 'none' });
         return true;
       }
       sendJson(res, 200, payload);
+      deps.metrics?.recordPublicShareAccess({ surface, outcome: 'success', failureCode: 'none' });
       return true;
     }
 
@@ -447,6 +462,7 @@ export async function handlePublicShareApiRequest(
         unresolvedTotal,
         generation: pub.generation,
       });
+      deps.metrics?.recordPublicShareAccess({ surface, outcome: 'success', failureCode: 'none' });
       return true;
     }
 
@@ -604,6 +620,7 @@ export async function handlePublicShareApiRequest(
       }
       const projected = projectPublicComment(inserted, viewer.appUserId, deps.shareAuth);
       sendJson(res, 201, { comment: projected, generation: pub.generation });
+      deps.metrics?.recordPublicShareAccess({ surface, outcome: 'success', failureCode: 'none' });
       return true;
     }
 
@@ -611,6 +628,7 @@ export async function handlePublicShareApiRequest(
     sendJson(res, 405, { code: 'METHOD_NOT_ALLOWED' });
     return true;
   } catch {
+    deps.metrics?.recordPublicShareAccess({ surface, outcome: 'failed', failureCode: 'internal_error' });
     if (!res.headersSent) {
       sendJson(res, 503, { code: 'SHARE_STATE_UNAVAILABLE', error: 'SHARE_STATE_UNAVAILABLE' });
     }

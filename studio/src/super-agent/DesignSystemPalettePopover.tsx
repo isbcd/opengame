@@ -14,8 +14,8 @@ import { GallerySearchField } from '../components/ui/GallerySearchField';
 import { Popover } from '../components/ui/Popover';
 import { designClient } from '../design/designClient';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import styles from './DesignSystemPalettePopover.module.css';
+import { RiArrowDownSLine, RiCheckLine, RiCloseLine, RiPaletteLine } from 'open-design-ui/icons';
 
 export interface PaletteDesignSystemItem {
   id: string;
@@ -252,7 +252,7 @@ export function DesignSystemPalettePopover({
           data-open={open || undefined}
           disabled={disabled}
         >
-          <RemixIcon name="palette-line" size={13} />
+          <RiPaletteLine size={13} />
           <span className="om-sa-composer-top-pill-label">{triggerLabel}</span>
           {selectedId ? (
             <span
@@ -272,10 +272,10 @@ export function DesignSystemPalettePopover({
                 }
               }}
             >
-              <RemixIcon name="close-line" size={12} />
+              <RiCloseLine size={12} />
             </span>
           ) : (
-            <RemixIcon name="arrow-down-s-line" size={14} className="om-sa-pill-chevron" />
+            <RiArrowDownSLine size={14} className="om-sa-pill-chevron" />
           )}
         </Button>
       }
@@ -302,7 +302,7 @@ export function DesignSystemPalettePopover({
               onClick={() => { onSelect(null); onOpenChange(false); }}
             >
               <span className={styles.listName}>{isZh ? '不指定设计体系' : 'No design system'}</span>
-              {!selectedId && <RemixIcon name="check-line" size={14} />}
+              {!selectedId && <RiCheckLine size={14} />}
             </Button>
 
             <div className={styles.sectionLabel}>
@@ -336,7 +336,7 @@ export function DesignSystemPalettePopover({
                       ))}
                     </span>
                     <span className={styles.listName}>{item.name}</span>
-                    {active && <RemixIcon name="check-line" size={14} />}
+                    {active && <RiCheckLine size={14} />}
                   </Button>
                 );
               })
@@ -354,12 +354,12 @@ export function DesignSystemPalettePopover({
             emptyLabel={loading ? '' : (isZh ? '试试其他关键词' : 'Try a different search')}
             action={previewSystem ? (
               <>
-                <Button className={styles.previewButton} variant="ghost" size="lg" type="button" onClick={handlePreviewAll}>
+                <Button className={styles.previewButton} variant="ghost" size="md" type="button" onClick={handlePreviewAll}>
                   {isZh ? '预览' : 'Preview'}
                 </Button>
                 <Button
                   variant="primary"
-                  size="lg"
+                  size="md"
                   type="button"
                   onClick={() => { onSelect({ id: previewSystem.id, name: previewSystem.name }); onOpenChange(false); }}
                 >

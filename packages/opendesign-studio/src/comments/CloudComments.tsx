@@ -1,7 +1,7 @@
 import { Textarea } from '../shims/components';
-import { Badge } from 'open-design-ui-tabs/badge';
-import { Button } from 'open-design-ui-tabs/button';
-import { RiMessage3Line } from 'open-design-ui-tabs/icons';
+import { Badge } from 'open-design-ui/badge';
+import { Button } from 'open-design-ui/button';
+import { RiMessage3Line } from 'open-design-ui/icons';
 import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n';
 import { canEditComment, type CloudCommentController } from './useCloudComments';

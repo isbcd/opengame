@@ -1,4 +1,4 @@
-// Lightweight Lucide-to-RemixIcon compatibility layer backed by open-design-ui-tabs/icons.
+// Lightweight Lucide-to-RemixIcon compatibility layer backed by open-design-ui/icons.
 import type { ComponentType, SVGProps } from 'react';
 import {
   RiAddLine,
@@ -31,7 +31,7 @@ import {
   RiTeamLine,
   RiUpload2Line,
   RiUserAddLine,
-} from 'open-design-ui-tabs/icons';
+} from 'open-design-ui/icons';
 
 export interface LucideCompatProps extends Omit<SVGProps<SVGSVGElement>, 'ref'> {
   size?: number | string;

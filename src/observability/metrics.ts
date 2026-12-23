@@ -10,6 +10,7 @@ import { externalMediaTools } from '../../shared/external-media-mcp.ts';
 import { finalVideoTool } from '../../shared/phase1-tools.ts';
 import { publicToolName } from '../../shared/public-names.mjs';
 import { PRODUCT_ID, parseProductId } from '../../shared/product-identity.ts';
+import { V2_GENERATION_FAILURE_CODES } from '../../tracking/v2/enums.ts';
 import { QUEUE_NAMES, type QueueName } from '../contracts/jobs.ts';
 import { createBullMqJobWaitHistogram, observeBullMqJobWait, type BullMqClaimedJobTiming } from './bullmq-job-wait.ts';
 import { collectBullMqQueueDepth, type BullMqQueueCollectorTarget } from './bullmq-queue-depth.ts';
@@ -87,6 +88,11 @@ const MCP_TOOL_FAILURE_CODES = new Set<string>([
   'insufficient_balance', 'policy_blocked', 'timeout', 'upstream_error', 'execution_error', 'internal_error',
 ]);
 const OAUTH_REVOCATION_REASONS = new Set<string>(['refresh_reuse', 'explicit_revoke', 'other']);
+const MEDIA_ASSET_PERSIST_OUTCOMES = new Set<string>(['succeeded', 'retry_recovered', 'failed_exhausted']);
+const MEDIA_SAVE_PENDING_RETRY_OUTCOMES = new Set<string>(['scheduled', 'recovered', 'failed']);
+const MEDIA_PERSIST_SURFACES = new Set<string>(['cloud', 'desktop']);
+const MEDIA_PERSIST_FAILURE_CODES = new Set<string>(V2_GENERATION_FAILURE_CODES);
+const MEDIA_PERSIST_STABILITY_MODULES = new Set<string>(['multimodal']);
 
 const KNOWN_DEPENDENCY_OPS = new Set<string>([
   // PG
@@ -208,6 +214,32 @@ export type BullMqJobOutcome = 'completed' | 'failed';
 export type DependencyName = 'pg' | 'redis' | 's3';
 export type McpCallerSource = 'internal_pilot' | 'external_mcp';
 export type OAuthRevocationReason = 'refresh_reuse' | 'explicit_revoke' | 'other';
+export type MediaAssetPersistOutcome = 'succeeded' | 'retry_recovered' | 'failed_exhausted';
+export type MediaSavePendingRetryOutcome = 'scheduled' | 'recovered' | 'failed';
+export type MediaSavePendingRetryAttemptLabel = '1' | '2' | '3' | '4+';
+export type MediaPersistSurface = 'cloud' | 'desktop' | 'other';
+export type MediaPersistStabilityModule = 'multimodal' | 'other';
+
+export function normalizeMediaSavePendingRetryAttemptLabel(
+  attempt: number | string,
+): MediaSavePendingRetryAttemptLabel | null {
+  if (typeof attempt === 'number') {
+    if (!Number.isInteger(attempt) || attempt < 1) return null;
+    if (attempt === 1) return '1';
+    if (attempt === 2) return '2';
+    if (attempt === 3) return '3';
+    return '4+';
+  }
+  const trimmed = attempt.trim();
+  if (trimmed === '4+') return '4+';
+  if (!/^[1-9]\d*$/.test(trimmed)) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed < 1) return null;
+  if (parsed === 1) return '1';
+  if (parsed === 2) return '2';
+  if (parsed === 3) return '3';
+  return '4+';
+}
 
 export function resolveMcpCallerSource(auth: string | { readonly authMethod?: string } | undefined): McpCallerSource {
   const method = typeof auth === 'string' ? auth : auth?.authMethod;
@@ -219,6 +251,25 @@ export function normalizeProductLabel(product: string | undefined): string {
   if (parsed) return parsed;
   const normalized = (product ?? '').trim().toLowerCase();
   return EXTRA_KNOWN_PRODUCTS.has(normalized) ? normalized : 'other';
+}
+
+export function normalizeMediaPersistSurfaceLabel(surface: string | undefined): MediaPersistSurface {
+  if (surface === undefined) return 'cloud';
+  const normalized = surface.trim().toLowerCase();
+  if (!normalized) return 'cloud';
+  return MEDIA_PERSIST_SURFACES.has(normalized) ? (normalized as 'cloud' | 'desktop') : 'other';
+}
+
+export function normalizeMediaPersistFailureCode(code: string | undefined): string {
+  const normalized = (code ?? '').trim().toLowerCase();
+  return MEDIA_PERSIST_FAILURE_CODES.has(normalized) ? normalized : 'other';
+}
+
+export function normalizeMediaPersistStabilityModule(module: string | undefined): MediaPersistStabilityModule {
+  if (module === undefined) return 'multimodal';
+  const normalized = module.trim().toLowerCase();
+  if (!normalized) return 'multimodal';
+  return MEDIA_PERSIST_STABILITY_MODULES.has(normalized) ? 'multimodal' : 'other';
 }
 
 function normalizeMcpToolFailureCode(code: string | undefined): string {
@@ -469,7 +520,171 @@ function initializeTurnCounters(): void {
 }
 initializeTurnCounters();
 
+export type StabilitySurface = 'cloud' | 'desktop';
 const STABILITY_SURFACES = new Set<string>(['cloud', 'desktop']);
+
+export function normalizeStabilitySurface(surface: string | undefined): StabilitySurface {
+  return surface === 'desktop' ? 'desktop' : 'cloud';
+}
+
+export const MOTION_RENDER_QUEUE_WAIT_BUCKETS_SECONDS = [
+  1, 5, 10, 30, 60, 120, 180, 300, 600, 900, 1800,
+] as const;
+
+export const MOTION_EXPORT_OUTCOMES = [
+  'completed',
+  'user_cancelled',
+  'system_cancelled',
+  'failed',
+  'timeout',
+] as const;
+export type MotionExportOutcome = (typeof MOTION_EXPORT_OUTCOMES)[number];
+const MOTION_EXPORT_OUTCOME_SET = new Set<string>(MOTION_EXPORT_OUTCOMES);
+
+export const MOTION_EXPORT_CANCEL_REASONS = [
+  'user_cancelled',
+  'system_timeout',
+  'page_unload',
+  'system_cancelled',
+] as const;
+export type MotionExportCancelReason = (typeof MOTION_EXPORT_CANCEL_REASONS)[number];
+const MOTION_EXPORT_CANCEL_REASON_SET = new Set<string>(MOTION_EXPORT_CANCEL_REASONS);
+
+export const motionRenderQueueWaitSeconds = new Histogram({
+  name: `${METRIC_NAME_PREFIX}motion_render_queue_wait_seconds`,
+  help: 'Seconds a Motion export render job waited in queue from enqueue to worker claim.',
+  labelNames: ['surface'] as const,
+  buckets: [...MOTION_RENDER_QUEUE_WAIT_BUCKETS_SECONDS],
+  registers: [metricsRegistry],
+});
+
+export const motionExportOutcomesTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}motion_export_outcomes_total`,
+  help: 'Total Motion export render terminal outcomes by outcome and surface.',
+  labelNames: ['outcome', 'surface'] as const,
+  registers: [metricsRegistry],
+});
+
+export function normalizeMotionExportCancelReason(
+  raw: unknown,
+  fallback: MotionExportCancelReason = 'user_cancelled',
+): MotionExportCancelReason {
+  if (typeof raw !== 'string') return fallback;
+  const normalized = raw.trim().toLowerCase();
+  return MOTION_EXPORT_CANCEL_REASON_SET.has(normalized)
+    ? (normalized as MotionExportCancelReason)
+    : fallback;
+}
+
+export function motionExportCancelOutcome(reason: MotionExportCancelReason): MotionExportOutcome {
+  if (reason === 'system_timeout') return 'timeout';
+  if (reason === 'page_unload' || reason === 'system_cancelled') return 'system_cancelled';
+  return 'user_cancelled';
+}
+
+export function resolvePersistedCancelReason(
+  resultJson: unknown,
+  fallback: MotionExportCancelReason = 'user_cancelled',
+): MotionExportCancelReason {
+  if (!resultJson || typeof resultJson !== 'object' || Array.isArray(resultJson)) {
+    return fallback;
+  }
+  return normalizeMotionExportCancelReason((resultJson as Record<string, unknown>).cancelReason, fallback);
+}
+
+export function mergeCancelReasonIntoResultJson(
+  existing: unknown,
+  cancelReason: MotionExportCancelReason,
+): Record<string, unknown> {
+  const base =
+    existing && typeof existing === 'object' && !Array.isArray(existing)
+      ? (existing as Record<string, unknown>)
+      : {};
+  return { ...base, cancelReason };
+}
+
+export function isJobInputSynthetic(inputPayload: unknown): boolean {
+  return Boolean(
+    inputPayload &&
+      typeof inputPayload === 'object' &&
+      !Array.isArray(inputPayload) &&
+      (inputPayload as Record<string, unknown>).isSynthetic === true,
+  );
+}
+
+function toEpochMs(value: Date | string | number | null | undefined): number | null {
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+  return null;
+}
+
+/**
+ * Computes non-negative queue wait seconds (`startedAt - queuedAt`), clamping producer/worker
+ * clock skew or rollback to 0. Returns `null` if either timestamp is missing or invalid.
+ */
+export function computeQueueWaitSeconds(
+  queuedAt: Date | string | number | null | undefined,
+  startedAt: Date | string | number | null | undefined,
+): number | null {
+  const queuedMs = toEpochMs(queuedAt);
+  const startedMs = toEpochMs(startedAt);
+  if (queuedMs === null || startedMs === null) return null;
+  return Math.max(0, (startedMs - queuedMs) / 1000);
+}
+
+/**
+ * Pre-initializes Motion export counters (and optionally the render queue wait histogram on
+ * worker-render) to 0 so Prometheus increase()/rate() does not drop the first event after boot.
+ */
+export function initMotionExportMetrics(
+  surface: string = 'cloud',
+  options: { includeQueueWait?: boolean } = {},
+): void {
+  const normalizedSurface = normalizeStabilitySurface(surface);
+  for (const outcome of MOTION_EXPORT_OUTCOMES) {
+    motionExportOutcomesTotal.inc({ outcome, surface: normalizedSurface }, 0);
+  }
+  if (options.includeQueueWait) {
+    motionRenderQueueWaitSeconds.zero({ surface: normalizedSurface });
+  }
+}
+
+export function recordMotionRenderQueueWait(params: {
+  waitSeconds: number;
+  surface?: string;
+  synthetic?: boolean;
+}): boolean {
+  if (params.synthetic) return false;
+  if (!Number.isFinite(params.waitSeconds)) return false;
+  motionRenderQueueWaitSeconds.observe(
+    { surface: normalizeStabilitySurface(params.surface) },
+    Math.max(0, params.waitSeconds),
+  );
+  return true;
+}
+
+export function recordMotionExportOutcome(params: {
+  outcome: MotionExportOutcome;
+  surface?: string;
+  synthetic?: boolean;
+}): boolean {
+  if (params.synthetic) return false;
+  if (!MOTION_EXPORT_OUTCOME_SET.has(params.outcome)) return false;
+  motionExportOutcomesTotal.inc({
+    outcome: params.outcome,
+    surface: normalizeStabilitySurface(params.surface),
+  });
+  return true;
+}
 
 export const BROWSER_STABILITY_SIGNALS = [
   'auth_return_matched',
@@ -542,6 +757,31 @@ export const oauthTokenRevocationsTotal = new Counter({
   name: `${METRIC_NAME_PREFIX}oauth_token_revocations_total`,
   help: 'Total OAuth 2.1 token revocations by reason.',
   labelNames: ['reason'] as const,
+  registers: [metricsRegistry],
+});
+
+/**
+ * Route-less multimodal asset persistence outcome counter (Step 5 writeback after upstream
+ * generation). Kept separate from HTTP histograms with strictly bounded labels.
+ */
+export const mediaAssetPersistTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}media_asset_persist_total`,
+  help: 'Total multimodal asset persistence outcomes by outcome, failure_code, product, surface, and stability_module.',
+  labelNames: ['outcome', 'failure_code', 'product', 'surface', 'stability_module'] as const,
+  registers: [metricsRegistry],
+});
+
+export const mediaSavePendingRetriesTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}media_save_pending_retries_total`,
+  help: 'Total background savePending persistence retry attempts by attempt number, outcome, product, and surface.',
+  labelNames: ['attempt', 'outcome', 'product', 'surface'] as const,
+  registers: [metricsRegistry],
+});
+
+export const mediaSavePendingConsecutiveFailures = new Gauge({
+  name: `${METRIC_NAME_PREFIX}media_save_pending_consecutive_failures`,
+  help: 'Current streak of consecutive exhausted savePending asset persistence failures by product and surface.',
+  labelNames: ['product', 'surface'] as const,
   registers: [metricsRegistry],
 });
 const registeredBullMqQueues = new Map<string, BullMqQueueCollectorTarget>();
@@ -743,6 +983,58 @@ export function recordOAuthTokenRevocation(reason: OAuthRevocationReason | strin
   oauthTokenRevocationsTotal.inc({
     reason: OAUTH_REVOCATION_REASONS.has(reason) ? reason : 'other',
   });
+}
+
+export function recordMediaAssetPersist(params: {
+  outcome: MediaAssetPersistOutcome;
+  failureCode?: string;
+  product?: string;
+  surface?: string;
+  stabilityModule?: string;
+  isSynthetic?: boolean;
+}): boolean {
+  if (params.isSynthetic) return false;
+  if (!MEDIA_ASSET_PERSIST_OUTCOMES.has(params.outcome)) return false;
+  const product = normalizeProductLabel(params.product);
+  const surface = normalizeMediaPersistSurfaceLabel(params.surface);
+  const stabilityModule = normalizeMediaPersistStabilityModule(params.stabilityModule);
+  const failureCode =
+    params.outcome === 'failed_exhausted' ? normalizeMediaPersistFailureCode(params.failureCode) : 'none';
+
+  mediaAssetPersistTotal.inc({
+    outcome: params.outcome,
+    failure_code: failureCode,
+    product,
+    surface,
+    stability_module: stabilityModule,
+  });
+
+  if (params.outcome === 'failed_exhausted') {
+    mediaSavePendingConsecutiveFailures.inc({ product, surface }, 1);
+  } else {
+    mediaSavePendingConsecutiveFailures.set({ product, surface }, 0);
+  }
+  return true;
+}
+
+export function recordMediaSavePendingRetry(params: {
+  attempt: number | string;
+  outcome: MediaSavePendingRetryOutcome;
+  product?: string;
+  surface?: string;
+  isSynthetic?: boolean;
+}): boolean {
+  if (params.isSynthetic) return false;
+  const attempt = normalizeMediaSavePendingRetryAttemptLabel(params.attempt);
+  if (!attempt) return false;
+  if (!MEDIA_SAVE_PENDING_RETRY_OUTCOMES.has(params.outcome)) return false;
+  mediaSavePendingRetriesTotal.inc({
+    attempt,
+    outcome: params.outcome,
+    product: normalizeProductLabel(params.product),
+    surface: normalizeMediaPersistSurfaceLabel(params.surface),
+  });
+  return true;
 }
 
 export function recordBullMqJobCompleted(queue: QueueName | string): void {

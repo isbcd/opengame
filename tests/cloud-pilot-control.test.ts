@@ -5489,3 +5489,76 @@ test('OPEND-8648: isSilentEmptyCappedPilotTurn catches 32k-token silent blank tu
     false,
   );
 });
+
+test('OPEND-8706: classifySilentPilotIdleFailure turns interrupted mid-write turns into retryable failures without affecting recovered turns', async () => {
+  const { classifySilentPilotIdleFailure, isInterruptedPilotWriteTurn } = await import('../gateway/super-agent.ts');
+  const u1 = { id: 'u-1', role: 'user' as const, text: 'Build a multi-file dashboard prototype', createdAt: 1 };
+  const created = {
+    id: 't-create',
+    role: 'tool' as const,
+    text: 'opendesign_project_write',
+    createdAt: 2,
+    toolEvent: { id: 'tc-1', tool: 'opendesign_project_write', label: 'Create project', status: 'completed' as const, startedAt: 2, finishedAt: 3 },
+  };
+  const runningWrite = {
+    id: 't-write',
+    role: 'tool' as const,
+    text: 'write',
+    createdAt: 4,
+    toolEvent: { id: 'tc-2', tool: 'write', label: 'Write index.html', status: 'running' as const, startedAt: 4 },
+  };
+
+  // Truncated mid-write ending abruptly at tail -> retryable WRITE_TRUNCATED_EMPTY_TURN
+  const truncated = classifySilentPilotIdleFailure({ messages: [u1, created, runningWrite], lastTurnUsage: undefined }, 'u-1', new Set(['design:p1']));
+  assert.equal(truncated?.terminalCode, 'WRITE_TRUNCATED_EMPTY_TURN');
+  assert.equal(truncated?.reason, 'write_truncated_turn');
+  assert.match(truncated?.error ?? '', /Click Retry/);
+
+  // Model recovered later in the same turn with a completed present + assistant reply -> stays idle
+  const recovered = classifySilentPilotIdleFailure(
+    {
+      messages: [
+        u1,
+        created,
+        runningWrite,
+        {
+          id: 't-present',
+          role: 'tool' as const,
+          text: 'opendesign_present',
+          createdAt: 5,
+          toolEvent: { id: 'tc-3', tool: 'opendesign_present', label: 'Present', status: 'completed' as const, startedAt: 5, finishedAt: 6 },
+        },
+        { id: 'a-1', role: 'assistant' as const, text: 'Rebuilt and live in preview.', createdAt: 7 },
+      ],
+      lastTurnUsage: undefined,
+    },
+    'u-1',
+    new Set(['design:p1']),
+  );
+  assert.equal(recovered, undefined);
+
+  // Completed write + assistant reply (normal turn) -> false
+  assert.equal(
+    isInterruptedPilotWriteTurn(
+      {
+        messages: [
+          u1,
+          { ...runningWrite, toolEvent: { ...runningWrite.toolEvent, status: 'completed' as const, finishedAt: 5 } },
+          { id: 'a-2', role: 'assistant' as const, text: 'Done.', createdAt: 6 },
+        ],
+      },
+      'u-1',
+    ),
+    false,
+  );
+
+  // Prior turn's unsettled write does not poison a fresh clean turn -> false
+  const u2 = { id: 'u-2', role: 'user' as const, text: 'Just answer a quick question', createdAt: 10 };
+  assert.equal(
+    isInterruptedPilotWriteTurn(
+      { messages: [u1, runningWrite, u2, { id: 'a-3', role: 'assistant' as const, text: 'Sure!', createdAt: 11 }] },
+      'u-2',
+    ),
+    false,
+  );
+});

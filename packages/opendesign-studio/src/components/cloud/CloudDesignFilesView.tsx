@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Button } from 'open-design-ui-tabs/button';
+import { Button } from 'open-design-ui/button';
 import {
   RiCloseLine,
   RiDeleteBinLine,
@@ -7,7 +7,7 @@ import {
   RiFileCodeLine,
   RiFileTextLine,
   RiImageLine,
-} from 'open-design-ui-tabs/icons';
+} from 'open-design-ui/icons';
 import { wrapMarkdownDocument } from '../../artifacts/markdown';
 import { useI18n } from '../../i18n';
 import type {

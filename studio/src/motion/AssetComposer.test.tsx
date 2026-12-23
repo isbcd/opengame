@@ -401,7 +401,7 @@ it('disables image generation and keeps setup actions in the provider picker', a
   }} />));
   expect(container.textContent).toContain('{provider} needs setup before generating.');
   const setup = container.querySelector('.om-provider-setup[role="status"]')!;
-  expect(setup.querySelector('[data-remix-icon="information-line"]')).not.toBeNull();
+  expect(setup.querySelector('[data-odui-icon="information-line"]')).not.toBeNull();
   expect(submit().textContent).toBe('Generate image');
   expect(submit().disabled).toBe(true);
   await act(async () => submit().click());
@@ -416,7 +416,7 @@ it('disables image generation and keeps setup actions in the provider picker', a
     destination: studioDestination(findMediaStudio('design')!, 'text-to-image', accountModel.id),
   }} />));
   expect(submit().disabled).toBe(true);
-  expect(container.querySelector('.om-provider-setup [data-remix-icon="information-line"]')).not.toBeNull();
+  expect(container.querySelector('.om-provider-setup [data-odui-icon="information-line"]')).not.toBeNull();
   await openSetup('OpenDesign');
   expect(chrome.openAccountSettings).toHaveBeenCalledTimes(1);
   expect(generate).not.toHaveBeenCalled();
@@ -439,7 +439,7 @@ it('disables video generation when the provider needs setup and keeps the provid
   expect(submit.classList.contains('hf-od-primary')).toBe(true);
   expect(submit.classList.contains('om-emerald-cta')).toBe(false);
   expect(submit.disabled).toBe(true);
-  expect(submit.querySelector('[data-remix-icon="sparkling-fill"]')).not.toBeNull();
+  expect(submit.querySelector('[data-odui-icon="sparkling-fill"]')).not.toBeNull();
   await act(async () => submit.click());
   expect(generate).not.toHaveBeenCalled();
   expect(chrome.openProviderSettings).not.toHaveBeenCalled();
@@ -465,7 +465,7 @@ it('defaults Shorts Studio to 9:16 on OpenDesign video models publishing ratios 
   await act(async () => root.render(<AssetComposer {...props} draft={{ modality: 'video', prompt: 'Vertical skyline', references: [] }} studio={studio} />));
   generate.mockResolvedValue({ job: { id: 'shorts-job' } });
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
-  expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: video.id, parameters: { ratio: '9:16' } }));
+  expect(generate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ model: video.id, parameters: { ratio: '9:16', duration: 5 } }));
 
   const imageBase: Model = {
     id: 'opendesign:nano-banana-2', provider: 'opendesign', modelId: 'nano-banana-2', label: 'Nano Banana 2', modality: 'image', mode: 'text-to-image', source: 'live',
@@ -642,7 +642,7 @@ it('renders quick parameter cards, slider duration ticks, resolution pills, and 
   generate.mockResolvedValue({ job: { id: 'seedance-15s' } });
   await act(async () => container.querySelector<HTMLButtonElement>('.om-creation-submit-button')!.click());
   expect(generate).toHaveBeenCalledWith(expect.objectContaining({
-    action: 'generate', model: seedance.id, parameters: { duration: 15, generate_audio: false },
+    action: 'generate', model: seedance.id, parameters: { ratio: '16:9', resolution: '720p', duration: 15, generate_audio: false },
   }));
 
   // Switch model to wan-2.7: audio renders as a static always-on card (no switch), resolution has [720p, 1080p], duration ticks update to [2, 5, 10, 15].

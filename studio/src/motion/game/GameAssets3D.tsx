@@ -1,6 +1,7 @@
+import { Alert } from 'open-design-ui/alert';
 import { Button } from 'open-design-ui/button';
+import { Input } from 'open-design-ui/input';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { RemixIcon } from '../../../../packages/design-system/react/RemixIcons';
 import type { CatalogModel } from '../../../../shared/model-catalog';
 import { sanitizeSnakeEnum } from '../../../../tracking/v2/contract.ts';
 import { useI18n } from '../../i18n/I18n';
@@ -11,6 +12,7 @@ import { trackV2ElementClicked, trackV2SearchFinished } from '../trackingV2';
 import { isReportableGameSearchQuery } from './gameTracking';
 import './gameAssets3D.css';
 import { ChipRail } from './ChipRail';
+import { RiSearchLine } from 'open-design-ui/icons';
 
 /** Built-in 3D props from the model catalog (`opengame-kits:<category>/<name>`), with their category. */
 export interface GameAsset { id: string; title: string; thumbnailUrl: string; category: string }
@@ -114,18 +116,25 @@ export function GameAssets3D({ onUse, selectedIds, load = loadGameAssets }: Game
   }, [assets, category, query]);
 
   if (failed) {
-    return <div className="om-game-assets-empty" role="alert">
-      <span>{t('Free assets could not be loaded.')}</span>
-      <Button type="button" variant="secondary" className="om-button" onClick={() => setAttempt(n => n + 1)}>{t('Retry')}</Button>
+    return <div className="om-game-assets-empty">
+      <Alert variant="error" compact action={<Button size="xs" type="button" variant="secondary" onClick={() => setAttempt(n => n + 1)}>{t('Retry')}</Button>}>
+        {t('Free assets could not be loaded.')}
+      </Alert>
     </div>;
   }
   return (
     <section className="om-game-assets" aria-label={t('Free assets')}>
-      <div className="om-field om-search-field">
-        <RemixIcon name="search-line" size={16} />
-        <input type="search" data-panel-search-input value={query} onChange={event => setQuery(event.target.value)}
-          aria-label={t('Search assets')} placeholder={t('Search assets')} />
-      </div>
+      <Input
+        size="default"
+        type="search"
+        data-panel-search-input="true"
+        className="om-search-field"
+        prefix={<RiSearchLine size={15} className="text-text-muted" />}
+        value={query}
+        onValueChange={setQuery}
+        aria-label={t('Search assets')}
+        placeholder={t('Search assets')}
+      />
       <div className="om-game-assets-bar">
         <ChipRail className="om-game-assets-chips" role="group" aria-label={t('Free asset categories')}>
           {['all', ...categories].map(id => (

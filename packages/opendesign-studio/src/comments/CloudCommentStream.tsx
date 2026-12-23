@@ -1,8 +1,8 @@
 import { Textarea } from '../shims/components';
-import { Button } from 'open-design-ui-tabs/button';
+import { Button } from 'open-design-ui/button';
 import { CloudToolbarButton, CloudToolbarMenu, useCloudToolbar } from '../components/cloud/CloudToolbarButton';
-import { RiArrowLeftDoubleLine, RiArrowRightDoubleLine, RiMessage3Line, RiArrowGoBackLine, RiCheckboxCircleLine, RiCloseLine, RiDeleteBinLine, RiPencilLine, RiMoreLine, RiSendPlaneLine } from 'open-design-ui-tabs/icons';
-import { Tabs, TabsList, TabsTrigger } from 'open-design-ui-tabs/tabs';
+import { RiArrowLeftDoubleLine, RiArrowRightDoubleLine, RiMessage3Line, RiArrowGoBackLine, RiCheckboxCircleLine, RiCloseLine, RiDeleteBinLine, RiPencilLine, RiMoreLine, RiSendPlaneLine } from 'open-design-ui/icons';
+import { Tabs, TabsList, TabsTrigger } from 'open-design-ui/tabs';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useI18n } from '../i18n';

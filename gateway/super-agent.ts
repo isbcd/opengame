@@ -8695,21 +8695,19 @@ export class SuperAgentConversations {
       await this.indexPilotOutputs(active, outcome);
     }
     const stop = active.pilotStop;
-    const silentEmptyCapped =
-      outcome.state === 'idle'
-      && !stop
-      && isSilentEmptyCappedPilotTurn(active.chat, active.turnUserMessageId, active.turnArtifactIds);
-    const finalState: 'idle' | 'failed' | 'cancelled' = silentEmptyCapped ? 'failed' : outcome.state;
+    const syntheticFailure =
+      outcome.state === 'idle' && !stop
+        ? classifySilentPilotIdleFailure(active.chat, active.turnUserMessageId, active.turnArtifactIds)
+        : undefined;
+    const finalState: 'idle' | 'failed' | 'cancelled' = syntheticFailure ? 'failed' : outcome.state;
     const pilotFailure = outcome.state === 'failed' ? outcome.pilotFailure : undefined;
     const pilotReason = outcome.state === 'failed'
       ? pilotFailureReason(outcome)
-      : silentEmptyCapped
-        ? 'empty_length_capped_turn'
-        : undefined;
+      : syntheticFailure?.reason;
     const error = outcome.state === 'failed'
       ? outcome.error
-      : silentEmptyCapped
-        ? 'The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.'
+      : syntheticFailure
+        ? syntheticFailure.error
         : outcome.state === 'cancelled'
           ? stop?.error
           : undefined;
@@ -8717,9 +8715,7 @@ export class SuperAgentConversations {
     const failure = error !== undefined ? pilotFailureWithCode(error, failureCode) : undefined;
     const pilotTerminalCode = outcome.state === 'failed'
       ? outcome.terminalCode
-      : silentEmptyCapped
-        ? 'EMPTY_LENGTH_CAPPED_TURN'
-        : undefined;
+      : syntheticFailure?.terminalCode;
     if (finalState !== 'idle') preserveUnsettledWorkflowOutputsBaseline(this.store.directory, active.chat, active.turnUserMessageId, active.pilotRequestId);
     await this.stop(active.chat.id, failure, finalState, {
       ...stop?.options, pilotAnswered: true, pilotFailure, pilotReason, pilotTerminalCode,
@@ -14275,6 +14271,78 @@ export function isSilentEmptyCappedPilotTurn(
     if (msg.role === 'assistant' && (msg.text.trim().length > 0 || Boolean(msg.choiceCard))) return false;
   }
   return true;
+}
+
+export interface SyntheticPilotIdleFailure {
+  readonly reason: string;
+  readonly terminalCode: 'EMPTY_LENGTH_CAPPED_TURN' | 'WRITE_TRUNCATED_EMPTY_TURN';
+  readonly error: string;
+}
+
+const PILOT_WRITE_TOOL_NAMES = new Set(['write', 'edit', 'opendesign_file_write']);
+
+/**
+ * Detects a Pilot turn that ended in `idle` abruptly mid-file-write (leaving one or more
+ * `write`/`edit`/`opendesign_file_write` tool cards unsettled in `running` state at the tail
+ * of the turn with no subsequent assistant summary or artifact presentation), regardless of
+ * model output-token ceiling (OPEND-8706).
+ */
+export function isInterruptedPilotWriteTurn(
+  chat: Pick<SuperAgentChat, 'messages'>,
+  turnUserMessageId: string | undefined,
+): boolean {
+  if (!turnUserMessageId) return false;
+  const userIdx = chat.messages.findIndex(item => item.id === turnUserMessageId);
+  if (userIdx === -1) return false;
+  let hasUnsettledWrite = false;
+  let hasPresentedArtifact = false;
+  let lastSubstantiveMsg: SuperAgentMessage | undefined;
+  for (let i = userIdx + 1; i < chat.messages.length; i += 1) {
+    const msg = chat.messages[i];
+    if (msg.role === 'reasoning') continue;
+    if (msg.role === 'assistant' && !msg.text.trim() && !msg.choiceCard) continue;
+    lastSubstantiveMsg = msg;
+    if (msg.role === 'tool' && msg.toolEvent) {
+      if (msg.toolEvent.status === 'running' && PILOT_WRITE_TOOL_NAMES.has(msg.toolEvent.tool)) {
+        hasUnsettledWrite = true;
+      } else if (msg.toolEvent.status === 'completed' && msg.toolEvent.tool === 'opendesign_present') {
+        hasPresentedArtifact = true;
+      }
+    }
+  }
+  if (!hasUnsettledWrite || hasPresentedArtifact) return false;
+  return (
+    lastSubstantiveMsg?.role === 'tool'
+    && lastSubstantiveMsg.toolEvent?.status === 'running'
+    && PILOT_WRITE_TOOL_NAMES.has(lastSubstantiveMsg.toolEvent.tool)
+  );
+}
+
+/**
+ * Classifies silent broken Pilot `idle` endings into structured retryable failures so Studio
+ * surfaces a native Retry button instead of stranding the user on a blank/starter canvas
+ * (OPEND-8648, OPEND-8706).
+ */
+export function classifySilentPilotIdleFailure(
+  chat: Pick<SuperAgentChat, 'messages' | 'lastTurnUsage'>,
+  turnUserMessageId: string | undefined,
+  turnArtifactIds?: ReadonlySet<string>,
+): SyntheticPilotIdleFailure | undefined {
+  if (isSilentEmptyCappedPilotTurn(chat, turnUserMessageId, turnArtifactIds)) {
+    return {
+      reason: 'empty_length_capped_turn',
+      terminalCode: 'EMPTY_LENGTH_CAPPED_TURN',
+      error: 'The model hit its thinking/output token limit before producing a reply. Click Retry or simplify the request to continue.',
+    };
+  }
+  if (isInterruptedPilotWriteTurn(chat, turnUserMessageId)) {
+    return {
+      reason: 'write_truncated_turn',
+      terminalCode: 'WRITE_TRUNCATED_EMPTY_TURN',
+      error: 'File writing was interrupted before completing, so the project files may be incomplete. Click Retry to continue.',
+    };
+  }
+  return undefined;
 }
 
 const services = new WeakMap<WorkspaceStore, SuperAgentConversations>();

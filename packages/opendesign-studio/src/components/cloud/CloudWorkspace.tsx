@@ -9,7 +9,7 @@ import { CloudPilotSession, setInitialPrompt, useCloudPilotActions } from './Clo
 import { DesktopMigrationModal } from './DesktopMigrationModal';
 import { Dialog, DialogDescription, DialogFooter, DialogTitle } from '../../shims/components';
 import { ArrowUpFromLine, File, Lock, LogOut, RefreshCw, Trash2, Users } from '../../shims/lucide-icons';
-import { Button, Divider } from 'open-design-ui-tabs';
+import { Button, Divider } from 'open-design-ui';
 import { cloudLabels } from '../../collab/cloud-labels';
 import { cloudProjectAccess } from '../../collab/cloud-project';
 import { CloudProjectActions } from './CloudProjectActions';

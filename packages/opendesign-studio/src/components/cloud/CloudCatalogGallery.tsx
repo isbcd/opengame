@@ -2,7 +2,7 @@ import { Dialog, DialogTitle, Input } from '../../shims/components';
 import {
   ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, ExternalLink, Monitor, Palette, Smartphone, X,
 } from '../../shims/lucide-icons';
-import { Button } from 'open-design-ui-tabs';
+import { Button } from 'open-design-ui';
 import { useEffect, useId, useMemo, useState } from 'react';
 import { useI18n } from '../../i18n';
 import { hostedPreviewUrl } from '../../platform/hosted-runtime';

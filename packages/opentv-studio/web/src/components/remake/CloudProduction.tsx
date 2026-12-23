@@ -27,6 +27,9 @@ function CheckFilm({ review, seek, shots, disabled, saved }: {
           Number.isFinite(issue.atSec) && issue.atSec >= 0 && issue.atSec < duration &&
           Object.hasOwn(t.reviewKind, issue.kind) && typeof issue.reason === 'string' && issue.reason.trim() &&
           typeof issue.suggestion === 'string' && issue.suggestion.trim()));
+    if (data?.status === 'unavailable' && data.reason && Object.hasOwn(t.reviewErrors, data.reason)) {
+      return { ...unavailable, reason: data.reason };
+    }
     return valid ? data : unavailable;
   };
   const [local, setResult] = useState<FilmReview | 'pending' | 'inProgress' | 'changed'>();
@@ -40,17 +43,22 @@ function CheckFilm({ review, seek, shots, disabled, saved }: {
     } catch (error) {
       const code = error instanceof ApiError ? (extractApiErrorCode(error.body) ?? error.message) : '';
       setResult(code === 'REVIEW_PENDING' ? 'inProgress' : code === 'FILM_CHANGED' ? 'changed' : unavailable);
+    } finally {
+      submitted.current = false;
     }
   };
-  if (!result || result === 'pending') return <div className="adp-prod-final-bar">
-    <span className="adp-note" id={notice}>{t.reviewCost}</span>
+  const retry = typeof result === 'object' && result.status === 'unavailable';
+  if (!result || result === 'pending' || result === 'inProgress' || retry) return <div className="adp-prod-final-bar">
+    <span className="adp-note" id={notice} role="status">
+      {result === 'inProgress' ? t.reviewPending : retry && (result.reason ? t.reviewErrors[result.reason] : t.reviewUnavailable)} {t.reviewCost}
+    </span>
     <Button type="button" size="sm" variant="ghost" data-testid="cloud-film-review" aria-describedby={notice}
       disabled={disabled} loading={result === 'pending'} onClick={() => void check()}>
-      {result === 'pending' ? t.reviewing : t.review}
+      {result === 'pending' ? t.reviewing : retry || result === 'inProgress' ? t.reviewAgain : t.review}
     </Button>
   </div>;
   if (typeof result === 'string') return <span className="adp-note" role="status">
-    {result === 'inProgress' ? t.reviewPending : t.filmChanged}
+    {t.filmChanged}
   </span>;
   return <div className="adp-film-review" data-testid="cloud-film-review-result">
     <span className="adp-note" role="status">{result.status === 'passed' ? t.reviewPassed :
@@ -166,7 +174,15 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
   }, [api, state]);
   const busy = sending || stale || blocked || !!state?.busy;
   const targets = retake ? shots.filter(s => s.id === retake.nodeId && s.asset === retake.asset) : missing;
-  const supports = (m: ProductionModel) => m.ratios.includes(aspectRatio) && targets.every(s => m.durations.includes(s.durationSec));
+  const durationMismatch = (m: ProductionModel) => targets.find(s => !m.durations.includes(s.durationSec));
+  const supports = (m: ProductionModel) => m.ratios.includes(aspectRatio) && !durationMismatch(m);
+  const modelHint = (m: ProductionModel) => {
+    if (!m.ratios.includes(aspectRatio)) return t.unsupportedRatio(aspectRatio);
+    const shot = durationMismatch(m);
+    if (!shot) return '';
+    const max = Math.max(0, ...m.durations);
+    return t.unsupportedDuration(shots.indexOf(shot) + 1, shot.durationSec, max);
+  };
   const preferred = (state?.videoModel || workflow.videoModel)?.replace(/^opendesign:/, '').replace(/^alibaba\/(happywan)\/image-to-video$/, '$1');
   const model = (retake ? retake.model : selected) || models.find(m => m.model === preferred && supports(m))?.model || '';
   const option = models.find(m => m.model === model);
@@ -205,6 +221,7 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
   }, [api, busy, cut, execute, state?.film]);
   const estimate = (preview: boolean) => execute(async () => {
     const card = await api.quote({ model, preview, batchId: crypto.randomUUID(),
+      ...((option?.castReferenceLimit ?? 0) > 0 && { useCastReferences: true }),
       ...(retake && { retake: { nodeId: retake.nodeId, asset: retake.asset } }) });
     setQuote(card);
   });
@@ -217,11 +234,13 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
     }}>
     <option value="">{t.model}</option>
     {models.map(m => <option key={m.model} value={m.model} disabled={!supports(m)}>
-      {m.label} · {m.resolution}{supports(m) ? '' : ' · ' + t.unsupported}
+      {[m.label, m.resolution, modelHint(m)].filter(Boolean).join(' · ')}
     </option>)}
   </select>;
   const confirmation = quote && <>
-    <span role="status">{t.price(quote.count, quote.credits, quote.model)} {quote.estimated && t.estimate}</span>
+    <span role="status">{t.price(quote.count, quote.credits, quote.model)}{' '}
+      {quote.referenceImages !== undefined && t.references(quote.referencedShots ?? 0, quote.referenceImages)}{' '}
+      {quote.estimated && t.estimate}</span>
     <Button disabled={busy} variant="primary" data-testid="cloud-film-confirm" onClick={() => void execute(async () => {
       setQuote(undefined);
       await api.confirm(quote);
@@ -259,7 +278,8 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
       {(stale || media === 'failed') && <p className="adp-note" role="status">{t.stale}</p>}
       {!busy && unavailable && <p className="adp-note">{t.unavailable} <Button onClick={() => setReload(v => v + 1)}>{t.reload}</Button></p>}
       {state?.film?.status === 'failed' && <p className="adp-note" role="alert">{t.mergeFailed}</p>}
-      {!retake && !complete && !busy && state && models.length > 0 && (!option || !supports(option)) && <p className="adp-note">{t.choose}</p>}
+      {!retake && !complete && !busy && state && models.length > 0 && (!option || !supports(option)) &&
+        <p className="adp-note">{preferred && !models.some(m => m.model === preferred) ? t.modelMissing : t.choose}</p>}
       {!retake && error && <p className="adp-note" role="alert">{error}</p>}
     </section>
     <section className="adp-block">

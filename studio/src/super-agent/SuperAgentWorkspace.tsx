@@ -414,6 +414,7 @@ function viewerChoiceKey(owner: string, chatId: string) {
 }
 
 import type { ActiveDesignProjectAccess } from '../opendesign/OpenDesignStudioSurface';
+import { RiCloseLine, RiDownload2Line } from 'open-design-ui/icons';
 const ArtifactBrowserPane = preloadableLazyWithChunkReload(() =>
   Promise.all([
     import('./ArtifactBrowserPane'),
@@ -5159,7 +5160,7 @@ export function SuperAgentWorkspace({
               <textarea className="om-sa-feedback-input" rows={8} aria-label={t('Code')} value={recovery.text} readOnly />
               <div className="om-sa-feedback-actions">
                 <Button variant="plain" onClick={closeDraft}>{t('Close')}</Button>
-                <Button variant="primary" onClick={() => { if (recovery.text) void handleCopyText(recovery.text); }}>{t('Copy code')}</Button>
+                <Button size="sm" variant="primary" onClick={() => { if (recovery.text) void handleCopyText(recovery.text); }}>{t('Copy code')}</Button>
               </div>
             </Dialog.Popup>
           </Dialog.Portal>
@@ -5314,7 +5315,7 @@ export function SuperAgentWorkspace({
                 variant="plain"
                 aria-label={t('Close')}
                 onClick={() => setFeedbackOpen(false)}
-                icon={<RemixIcon name="close-line" size={16} />}
+                icon={<RiCloseLine size={16} />}
               />
             </div>
 
@@ -5375,7 +5376,7 @@ export function SuperAgentWorkspace({
                   className="om-sa-feedback-export-btn"
                   onClick={handleExportSessionLogs}
                 >
-                  <RemixIcon name="download-2-line" size={14} />
+                  <RiDownload2Line size={14} />
                   <span>{t('Download log ZIP')}</span>
                 </Button>
               )}
@@ -5388,7 +5389,7 @@ export function SuperAgentWorkspace({
                 >
                   {t('Cancel')}
                 </Button>
-                <Button
+                <Button size="sm"
                   variant="primary"
                   type="button"
                   disabled={!feedbackNote.trim() || feedbackSubmitting}

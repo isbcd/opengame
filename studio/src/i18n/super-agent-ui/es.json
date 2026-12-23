@@ -1608,5 +1608,13 @@
   "Confirmed {count} nodes in this stage ({credits} credits). Remaining workflow nodes on the canvas have not started yet; once happy, continue below.": "Se confirmaron {count} nodos de esta etapa ({credits} créditos). Los demás nodos del flujo aún no han comenzado; cuando estés conforme, continúa abajo.",
   "Estimated {credits} credits for this stage only ({count}/{total} nodes; includes up to {retakeCapPercent}% retake buffer). Remaining nodes will wait until you continue.": "Estimado de {credits} créditos solo para esta etapa ({count}/{total} nodos; incluye hasta {retakeCapPercent}% de margen para retomas). Los nodos restantes esperarán hasta que continúes.",
   "Continue remaining nodes": "Continuar con los nodos restantes",
-  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "La etapa actual del lienzo de TV ya comenzó. Revisa el progreso y cotiza/genera los nodos pendientes de este flujo de trabajo."
+  "The current TV canvas stage has started. Please check progress and quote/generate the remaining unfinished nodes in this workflow.": "La etapa actual del lienzo de TV ya comenzó. Revisa el progreso y cotiza/genera los nodos pendientes de este flujo de trabajo.",
+  "Print / Vector PDF": "Imprimir / PDF vectorial",
+  "Available for slide decks only": "Disponible solo para presentaciones",
+  "Available for HTML and Markdown files only": "Disponible solo para archivos HTML y Markdown",
+  "Selectable text, external fonts & full CSS": "Texto seleccionable, fuentes externas y CSS completo",
+  "Popup blocked by browser. Allow pop-ups for this site and try again.": "Ventana emergente bloqueada por el navegador. Permite ventanas emergentes en este sitio e inténtalo de nuevo.",
+  "Overlap warning: {active} node(s) are already running and {completed} are already completed. Confirming will regenerate and bill them again.": "Aviso de solapamiento: {active} nodo(s) ya están en ejecución y {completed} ya están completados. Confirmar los volverá a generar y cobrar.",
+  "Overlap warning: {active} node(s) are already running on this canvas. Confirming will run and bill them again.": "Aviso de solapamiento: {active} nodo(s) ya están en ejecución en este lienzo. Confirmar los volverá a ejecutar y cobrar.",
+  "Overlap warning: {completed} node(s) are already completed. Confirming will regenerate and bill them again.": "Aviso de solapamiento: {completed} nodo(s) ya están completados. Confirmar los volverá a generar y cobrar."
 }

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { parseUpstreamErrorBody } from '../../pilot/media.ts';
@@ -7,7 +8,7 @@ import {
   reconcileCloudVideoMediaInputs,
   type CloudVideoImageRole,
 } from '../../pilot/model-capabilities.ts';
-import { chatTimeoutMs, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
+import { chatTimeoutMs, detectMediaMimeType, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
 import { isContentPolicyCode, type CloudMonitor, type OpenTvTraceCarrier } from '../../metrics.ts';
 import { resolveNodeOutputAssetId, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
@@ -369,6 +370,8 @@ function stripChatMultimodalParts(bodyStr: string): string | null {
   }
 }
 
+const hasQuotedPortraits = (step: Step) => step.staticAssets?.some(asset => asset.expectedSha256) ?? false;
+
 async function buildRuntimeMediaBody(
   db: Pool,
   api: Amr,
@@ -391,13 +394,16 @@ async function buildRuntimeMediaBody(
   const canReadAsset = Boolean(services.media.readAsset);
   const canUploadMedia = Boolean(canReadAsset && typeof api.uploadMedia === 'function');
   const needsMedia = (hasDynamicMedia || hasStaticMedia) && (isTextMultimodal ? canReadAsset : canUploadMedia);
+  if (hasQuotedPortraits(step) && !canUploadMedia) {
+    return { failure: { code: 'UPSTREAM_MEDIA_UPLOAD_FAILED', message: 'Cannot upload the quoted cast portraits.' } };
+  }
   if (!needsMedia && !hasDynamicPrompt) {
     return { body: step.body };
   }
 
   const canvas = await loadCanvasGraph(db, order.workspaceId, order);
   if (!canvas) {
-    if (hasDynamicMedia && (isTextMultimodal ? canReadAsset : canUploadMedia)) {
+    if (hasQuotedPortraits(step) || (hasDynamicMedia && (isTextMultimodal ? canReadAsset : canUploadMedia))) {
       return {
         failure: {
           code: 'MISSING_UPSTREAM_CANVAS',
@@ -546,6 +552,11 @@ async function buildRuntimeMediaBody(
           message: `Referenced asset "${ref.assetId}" was not found in project storage.`,
         },
       };
+    }
+    const expected = step.staticAssets?.find(item => item.assetId === ref.assetId)?.expectedSha256;
+    if (expected && (!detectMediaMimeType(assetData.bytes).startsWith('image/') ||
+      createHash('sha256').update(assetData.bytes).digest('hex') !== expected)) {
+      return { failure: { code: 'UPSTREAM_ASSET_CHANGED', message: 'The quoted cast portrait is no longer available.' } };
     }
     const amrAssetId = await api.uploadMedia(
       order,
@@ -1088,6 +1099,7 @@ async function send(
   body: string,
   services?: Services,
   modality: AmrMediaModality = 'video',
+  preserveQuote = false,
 ): Promise<number | SubmitOutcome | undefined> {
   await saveReceiptRef(services, order, order.idempotency_key, body);
   let response: Response;
@@ -1101,7 +1113,9 @@ async function send(
   // Defense-in-depth Layer 2 (pre-billing, synchronous HTTP 400): if AMR's live published
   // image output profiles, video input/parameter rules, or text-only multimodal limits shifted
   // ahead of our catalog cache, adapt once pre-billing and resubmit with a rotated idempotency key.
-  if ((modality === 'image' || modality === 'video' || modality === 'text') && response.status === 400) {
+  // A consented cast portrait must not silently become a first frame or be
+  // removed by the fallback. A different input set requires a new quote.
+  if (!preserveQuote && (modality === 'image' || modality === 'video' || modality === 'text') && response.status === 400) {
     let rawMessage = '';
     try {
       const parsed = await parseUpstreamErrorBody(response.clone());
@@ -1488,7 +1502,8 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
     return;
   }
 
-  const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality);
+  const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality,
+    hasQuotedPortraits(step));
   return typeof delay === 'number' ? delay : undefined;
 }
 

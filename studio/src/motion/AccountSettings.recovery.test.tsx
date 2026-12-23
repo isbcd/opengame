@@ -145,7 +145,7 @@ it.each([403, 404])('drops a stale team after a %s switch from a freshly cached 
     hooks.request.mockResolvedValue(personalOnly);
     const fetcher = vi.spyOn(window, 'fetch').mockResolvedValue(new Response(null, { status }));
     await click(document.querySelector('[aria-label="Account menu"]'));
-    await click(document.querySelector('[data-remix-icon="stack-line"]')?.closest('[role="menuitem"], button') ?? null);
+    await click([...document.querySelectorAll('[role="menuitem"]')].find(el => el.textContent?.includes('Workspace')) ?? null);
     await click([...document.querySelectorAll('[role="menuitemradio"]')].find(el => el.textContent?.includes(oldTeam.name)) ?? null);
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(hooks.request.mock.calls.slice(reads).map(([path]) => path)).toEqual(['account/summary?refresh=true']);

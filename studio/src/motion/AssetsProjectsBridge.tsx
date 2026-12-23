@@ -388,10 +388,10 @@ export function TrashedDesignProjectsPanel({
               {t('Permanently delete design project "{title}"? This action cannot be undone.', { title: deletingProject.title })}
             </p>
             <div className="om-asset-action-dialog-foot">
-              <Button type="button" variant="ghost" disabled={deletingBusy} onClick={() => setDeletingProject(null)}>
+              <Button size="sm" type="button" variant="ghost" disabled={deletingBusy} onClick={() => setDeletingProject(null)}>
                 {t('Cancel')}
               </Button>
-              <Button type="button" variant="danger" loading={deletingBusy} onClick={() => void confirmDelete()}>
+              <Button size="sm" type="button" variant="danger" loading={deletingBusy} onClick={() => void confirmDelete()}>
                 {t('Delete permanently')}
               </Button>
             </div>

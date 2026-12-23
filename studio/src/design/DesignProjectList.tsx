@@ -2,7 +2,7 @@ import { isDeferredP2Error } from '../motion/p2Deferred';
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '@base-ui/react/popover';
 import { Button } from 'open-design-ui/button';
-import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
+import { RemixIcon } from '../icons/RemixIcons';
 import {
   designPreviewHref, designPreviewRenewAfterMs, designScenarios, findDesignScenario,
   type DesignEditorApp, type DesignProject, type DesignScenarioId,
@@ -23,6 +23,7 @@ import {
 import { designClient } from './designClient';
 import { ScaledPreviewThumb } from './ScaledPreviewThumb';
 import './design.css';
+import { RiAddLine, RiDeleteBinLine, RiDownload2Line, RiEditLine, RiFileCopyLine, RiMoreLine, RiTimeLine, RiUpload2Line } from 'open-design-ui/icons';
 
 const DESIGN_GRID_MIN_COL = 276;
 const DESIGN_GRID_GAP = 16;
@@ -127,7 +128,7 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
                   if (e.key === 'Escape') onCancelRename();
                 }}
               />
-              <Button type="button" size="sm" variant="primary" onClick={onCommitRename}>{t('Save')}</Button>
+              <Button type="button" size="xs" variant="primary" onClick={onCommitRename}>{t('Save')}</Button>
             </div>
           ) : (
             <strong className="om-design-card-title">{project.title}</strong>
@@ -136,20 +137,20 @@ const DesignProjectGrid = memo(function DesignProjectGrid({
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6, marginTop: 'auto' }}>
             {trashed ? (
               <>
-                <Button type="button" size="sm" variant="secondary" onClick={() => onRestore(project)}>{t('Restore')}</Button>
-                <Button type="button" size="sm" variant="danger" onClick={() => onDelete(project)}>{t('Delete')}</Button>
+                <Button type="button" size="xs" variant="secondary" onClick={() => onRestore(project)}>{t('Restore')}</Button>
+                <Button type="button" size="xs" variant="danger" onClick={() => onDelete(project)}>{t('Delete')}</Button>
               </>
             ) : (
               <>
-                <Button type="button" size="sm" variant="primary" onClick={() => onOpen(project.id)}>{t('Open')}</Button>
+                <Button type="button" size="xs" variant="primary" onClick={() => onOpen(project.id)}>{t('Open')}</Button>
                 <Popover.Trigger
                   handle={actionsHandle}
                   payload={project}
                   render={
-                    <IconButton
+                    <IconButton size="xs"
                       aria-label={t('Project actions')}
                       data-project-id={project.id}
-                      icon={<RemixIcon name="more-line" size={16} />}
+                      icon={<RiMoreLine size={16} />}
                     />
                   }
                 />
@@ -483,9 +484,9 @@ export function DesignProjectList({
             />
             {!scenario && (
               <div className="om-design-segmented">
-                <Button type="button" size="sm" variant={filterScenario === 'all' ? 'secondary' : 'ghost'} onClick={() => setFilterScenario('all')}>{t('All')}</Button>
+                <Button type="button" size="xs" variant={filterScenario === 'all' ? 'secondary' : 'ghost'} onClick={() => setFilterScenario('all')}>{t('All')}</Button>
                 {designScenarios.map(s => (
-                  <Button key={s.id} type="button" size="sm" variant={filterScenario === s.id ? 'secondary' : 'ghost'} onClick={() => setFilterScenario(s.id)}>
+                  <Button key={s.id} type="button" size="xs" variant={filterScenario === s.id ? 'secondary' : 'ghost'} onClick={() => setFilterScenario(s.id)}>
                     {t(s.label)}
                   </Button>
                 ))}
@@ -494,16 +495,16 @@ export function DesignProjectList({
           </div>
 
           <div className="om-design-header-group">
-            <Button type="button" size="sm" variant={trashed ? 'secondary' : 'ghost'} disabled={deferred} icon={<RemixIcon name="delete-bin-line" size={14} />} onClick={() => setTrashed(v => !v)}>
+            <Button type="button" size="xs" variant={trashed ? 'secondary' : 'ghost'} disabled={deferred} icon={<RiDeleteBinLine size={14} />} onClick={() => setTrashed(v => !v)}>
               {trashed ? t('Viewing Trash') : t('Trash')}
             </Button>
             <input ref={fileInputRef} type="file" accept=".zip" style={{ display: 'none' }} onChange={handleImportFile} />
-            <Button type="button" size="sm" variant="secondary" loading={importing} disabled={deferred} icon={<RemixIcon name="upload-2-line" size={14} />} onClick={() => fileInputRef.current?.click()}>
+            <Button type="button" size="xs" variant="secondary" loading={importing} disabled={deferred} icon={<RiUpload2Line size={14} />} onClick={() => fileInputRef.current?.click()}>
               {t('Import ZIP')}
             </Button>
             <Popover.Root modal={false} open={!deferred && newMenuOpen} onOpenChange={open => { if (!deferred) setNewMenuOpen(open); }}>
               <Popover.Trigger render={
-                <Button type="button" size="sm" variant="primary" disabled={deferred} icon={<RemixIcon name="add-line" size={14} />}>
+                <Button type="button" size="xs" variant="primary" disabled={deferred} icon={<RiAddLine size={14} />}>
                   {t('New project')}
                 </Button>
               } />
@@ -511,7 +512,7 @@ export function DesignProjectList({
                 <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-150">
                   <Popover.Popup className="om-design-popover">
                     {designScenarios.map(s => (
-                      <Button key={s.id} type="button" size="sm" variant="ghost" icon={<RemixIcon name={s.icon} size={14} />} style={{ justifyContent: 'flex-start' }} onClick={() => void handleCreate(s.id)}>
+                      <Button key={s.id} type="button" size="xs" variant="ghost" icon={<RemixIcon name={s.icon} size={14} />} style={{ justifyContent: 'flex-start' }} onClick={() => void handleCreate(s.id)}>
                         {t(s.label)}
                       </Button>
                     ))}
@@ -525,7 +526,7 @@ export function DesignProjectList({
 
       {deferred ? (
         <div className="om-design-item-card" role="status" data-deferred-p2="true" style={{ padding: 28, alignItems: 'center', textAlign: 'center', gap: 10 }}>
-          <RemixIcon name="time-line" size={24} />
+          <RiTimeLine size={24} />
           <strong>{t('Design Studio is coming in Phase 2')}</strong>
           <p className="om-design-muted" style={{ margin: 0, maxWidth: 460 }}>
             {t('Cloud HTML Design Studio projects, version snapshots, and annotations are scheduled for Phase 2. Video editing, templates, media generation, and Streamable HTTP MCP are available now.')}
@@ -565,10 +566,10 @@ export function DesignProjectList({
                   <>
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="ghost"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="edit-line" size={14} />}
+                      icon={<RiEditLine size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         setRenaming({ id: project.id, original: project.title, draft: project.title });
@@ -578,10 +579,10 @@ export function DesignProjectList({
                     </Button>
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="ghost"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="file-copy-line" size={14} />}
+                      icon={<RiFileCopyLine size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         void handleDuplicate(project);
@@ -591,10 +592,10 @@ export function DesignProjectList({
                     </Button>
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="ghost"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="download-2-line" size={14} />}
+                      icon={<RiDownload2Line size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         void handleExport(project, 'open-design');
@@ -604,10 +605,10 @@ export function DesignProjectList({
                     </Button>
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="ghost"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="download-2-line" size={14} />}
+                      icon={<RiDownload2Line size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         void handleExport(project, 'zip');
@@ -619,7 +620,7 @@ export function DesignProjectList({
                       <Button
                         key={ed.id}
                         type="button"
-                        size="sm"
+                        size="xs"
                         variant="ghost"
                         style={{ justifyContent: 'flex-start' }}
                         icon={<RemixIcon name={ed.icon} size={14} />}
@@ -633,10 +634,10 @@ export function DesignProjectList({
                     ))}
                     <Button
                       type="button"
-                      size="sm"
+                      size="xs"
                       variant="danger"
                       style={{ justifyContent: 'flex-start' }}
-                      icon={<RemixIcon name="delete-bin-line" size={14} />}
+                      icon={<RiDeleteBinLine size={14} />}
                       onClick={() => {
                         actionsHandle.close();
                         setConfirmProjectAction({ kind: 'trash', project });
@@ -663,10 +664,10 @@ export function DesignProjectList({
                 : t('Delete "{title}"? This cannot be undone.', { title: confirmProjectAction.project.title })}
             </p>
             <div className="om-asset-action-dialog-foot">
-              <Button type="button" variant="ghost" disabled={confirmingProjectAction} onClick={() => setConfirmProjectAction(null)}>
+              <Button size="sm" type="button" variant="ghost" disabled={confirmingProjectAction} onClick={() => setConfirmProjectAction(null)}>
                 {t('Cancel')}
               </Button>
-              <Button
+              <Button size="sm"
                 type="button"
                 variant="danger"
                 loading={confirmingProjectAction}

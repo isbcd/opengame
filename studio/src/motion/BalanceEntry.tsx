@@ -1,6 +1,6 @@
+import { Avatar } from 'open-design-ui/avatar';
 import { useState, type MouseEvent } from 'react';
 import { MenuItem } from '../components/ui/Menu';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import type { CreativePage } from './exploreTracking';
 import type { AccountSummary } from '../../../shared/provider-directory';
@@ -18,6 +18,7 @@ import { formatPlanDisplayName, isUltraPlanTier } from './yearEndFlagships';
 import { interactionMethod, reportYearEndClick, reportYearEndView, reportYearEndViewV2, useYearEndExposure, yearEndExposureKey, yearEndFields } from './yearEndTracking';
 import styles from './BalanceEntry.module.css';
 import { formatBalance } from './balanceFormat';
+import { RiArrowRightSLine, RiFlashlightFill } from 'open-design-ui/icons';
 
 export { formatBalance };
 
@@ -55,7 +56,7 @@ export function BalanceRing({ share }: { share: number }) {
 export function AccountAvatar({ initial, share }: { initial?: string; share: number | null }) {
   return <>
     {share !== null && <BalanceRing share={share} />}
-    <span className={styles.face}>{initial}</span>
+    <Avatar size="xs" variant="accent" className={styles.face} fallback={initial} aria-hidden="true" />
   </>;
 }
 
@@ -88,7 +89,7 @@ export function BalanceMenuItem({ balance, quota, trackingPage, openUsage }: { b
   return <MenuItem className={styles.item} onClick={open} aria-label={`${label} · ${t('Remaining')} ${left}${percent && wallet ? ` · ${t('Available balance')} ${wallet}` : ''}`}>
     <span className={styles.row}>
       <span>{label}</span>
-      <span className={styles.left} data-low={lowQuota || undefined}>{t('Remaining')} {left}<RemixIcon name="arrow-right-s-line" size={14} /></span>
+      <span className={styles.left} data-low={lowQuota || undefined}>{t('Remaining')} {left}<RiArrowRightSLine size={14} /></span>
     </span>
     {share !== null && <span className={styles.meter} aria-hidden="true"><span className={styles.fill} data-low={lowQuota || undefined} style={{ width: `${Math.round(share * 100)}%` }} /></span>}
     {percent && wallet && <span className={styles.wallet}>{t('Available balance')} {wallet}</span>}
@@ -186,7 +187,7 @@ export function YearEndAccountMenuItem({
     >
       <span className={styles.yearEndRow}>
         <span className={styles.yearEndMain}>
-          <RemixIcon name="flashlight-fill" size={16} className={styles.yearEndIcon} />
+          <RiFlashlightFill size={16} className={styles.yearEndIcon} />
           <span className={styles.yearEndCopy}>
             <strong>{lowQuota ? t('Quota running low · Up to 60% off') : t('Year-End · Up to 60% Off')}</strong>
             <span>{t('10 flagships up to 365 days unlimited')}</span>
