@@ -2,6 +2,7 @@ import type { Job } from 'bullmq';
 import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 import { CloudError } from '../contracts/errors.ts';
 import type { MediaIngestPayloadMap } from '../contracts/jobs.ts';
+import type { DbExecutor } from '../db/client.ts';
 import { asUpdate } from '../db/helpers.ts';
 import { uploadTickets } from '../db/schema/blobs-assets.ts';
 import { jobs } from '../db/schema/jobs.ts';
@@ -52,4 +53,13 @@ export async function claimUpload(deps: MediaIngestDeps, p: Upload, claimToken: 
     if (!started) throw new CloudError('INVALID_ARGUMENT', 'Upload ticket has expired', { status: 410 });
     return { ticket };
   });
+}
+
+// Match the ticket -> job lock order used by claim and failure settlement.
+export async function lockUploadClaim(tx: DbExecutor, workspaceId: string, uploadId: string, jobId: string, token: string) {
+  await tx.execute(sql`SELECT id FROM upload_tickets WHERE workspace_id = ${workspaceId}
+    AND id = ${uploadId} FOR UPDATE`);
+  const owner = await tx.execute(sql`SELECT id FROM jobs WHERE workspace_id = ${workspaceId}
+    AND id = ${jobId} AND state = 'running' AND claim_token = ${token} FOR UPDATE`);
+  if (owner.rowCount === 0) throw new TerminalMediaJobError('Upload claim superseded', undefined, false);
 }

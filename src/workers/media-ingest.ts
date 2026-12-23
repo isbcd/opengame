@@ -112,8 +112,8 @@ import {
 } from '../services/shelf-asset-store.ts';
 import { runMediaDecoder } from './media-decoder.ts';
 import { isInvalidMedia, isLibraryLimit, isPermanentArchiveFailure, rejectInvalidMedia, TerminalMediaJobError } from './media-job-failure.ts';
-import { claimUpload } from './upload-claim.ts';
-import { cleanTerminalUpload, markForCleanup, type RejectedFile } from '../services/upload-cleanup.ts';
+import { claimUpload, lockUploadClaim } from './upload-claim.ts';
+import { cleanTerminalUpload, cleanLateUpload, type RejectedFile } from '../services/upload-cleanup.ts';
 import { failMediaImport, isTransientStatus } from './media-import-failure.ts';
 export { TerminalMediaImportError } from './media-import-failure.ts';
 export const DEFAULT_MAX_REDIRECTS = 3;
@@ -1287,14 +1287,7 @@ async function promoteFileToLibraryOrProject(
 
   const committed = await retryOnBlobGcConflict(toLibrary ? async () => {} : uploadCasBlobs, () =>
     deps.db.transaction(async (tx) => {
-      if (params.uploadClaim) {
-        // Keep the same ticket -> job lock order as claim and failure settlement.
-        await tx.execute(sql`SELECT id FROM upload_tickets WHERE workspace_id = ${params.workspaceId}
-          AND id = ${params.uploadId} FOR UPDATE`);
-        const owner = await tx.execute(sql`SELECT id FROM jobs WHERE workspace_id = ${params.workspaceId}
-          AND id = ${params.jobId} AND state = 'running' AND claim_token = ${params.uploadClaim.token} FOR UPDATE`);
-        if (owner.rowCount === 0) throw new TerminalMediaJobError('Upload claim superseded', undefined, false);
-      }
+      if (params.uploadClaim) await lockUploadClaim(tx, params.workspaceId, params.uploadId!, params.jobId, params.uploadClaim.token);
       const deltas: BlobRefDelta[] = [
         {
           sha256,
@@ -1935,22 +1928,17 @@ export async function handleUploadCommitJob(
       await cleanTerminalUpload(deps, { ...ticket, state: 'committed', resultPayload: { cleanup: {} } })
         .catch(() => deps.logger.warn('Upload cleanup deferred to sweep', { uploadId: payload.uploadId }));
     } else {
-      await deps.storage.deleteObject(stagingKey).catch(() => {});
-      if (licenseKey) await deps.storage.deleteObject(licenseKey).catch(() => {});
+      for (const key of [stagingKey, licenseKey]) {
+        if (key) await deps.storage.deleteObject(key).catch(() => {
+          // fail-open: observe-only and project uploads retain best-effort deletion after commit.
+        });
+      }
     }
 
     return promoted;
   } catch (error) {
     if (error instanceof TerminalMediaJobError) {
-      // A late Shelf put may finish after the new owner has already rejected
-      // the job and removed its file. Never delete a running or committed version.
-      if (claim.file) {
-        const [failed] = await deps.db.update(uploadTickets).set(asUpdate(uploadTickets, {
-          resultPayload: markForCleanup(claim.file),
-        })).where(and(eq(uploadTickets.workspaceId, payload.workspaceId), eq(uploadTickets.id, payload.uploadId),
-          eq(uploadTickets.state, 'failed'), sql`${uploadTickets.resultPayload}->>'jobId' = ${payload.jobId}`)).returning();
-        if (failed) await cleanTerminalUpload(deps, failed).catch(() => {});
-      }
+      if (claim.file) await cleanLateUpload(deps, payload, claim.file);
       throw error;
     }
     if (!claimed && !isCloudError(error) && deps.isFinalAttempt === false) throw error;

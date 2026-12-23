@@ -3233,16 +3233,10 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
           return {
             set(values: Record<string, unknown>) {
               const run = () => {
-                if (table === projects) {
-                  Object.assign(projectRow, values);
-                } else if (table === uploadTickets && activeTicketId) {
-                  const row = ticketMap.get(activeTicketId);
-                  if (row) return Promise.resolve([Object.assign(row, values)]);
-                } else if (table === jobs && activeJobId) {
-                  const row = jobMap.get(activeJobId);
-                  if (row) return Promise.resolve([Object.assign(row, values)]);
-                }
-                return Promise.resolve([]);
+                const row = table === projects ? projectRow
+                  : table === uploadTickets && activeTicketId ? ticketMap.get(activeTicketId)
+                  : table === jobs && activeJobId ? jobMap.get(activeJobId) : undefined;
+                return Promise.resolve(row ? [Object.assign(row, values)] : []);
               };
               const chain: Record<string, unknown> = {
                 where: () => chain,

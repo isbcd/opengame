@@ -927,6 +927,12 @@ export class AssetLibraryService {
       }
     }
 
+    const issued = {
+      id: uploadId, workspaceId: ctx.workspaceId, userId: ctx.userId, purpose, targetProjectId, targetAssetId,
+      targetPath: validatedTargetPath, filename, expectedMimeType: mimeType,
+      expectedModality: input.expectedModality ?? null, expectedSha256: input.expectedSha256 ?? null,
+      maxBytes: input.sizeBytes, s3StagingKey, state: 'issued' as const, requestId: input.requestId ?? null, expiresAt,
+    };
     // S3 Multipart upload mode for large files (resumable via ListParts + concurrent chunk upload).
     const useMultipart =
       input.multipart === true &&
@@ -951,35 +957,16 @@ export class AssetLibraryService {
         }));
       }
       const mp = await this.storage.createMultipartUpload!(s3StagingKey, mimeType).catch(release);
-      await Promise.resolve(this.db.insert(uploadTickets).values(
-        asInsert(uploadTickets, {
-          id: uploadId,
-          workspaceId: ctx.workspaceId,
-          userId: ctx.userId,
-          purpose,
-          targetProjectId,
-          targetAssetId,
-          targetPath: validatedTargetPath,
-          filename,
-          expectedMimeType: mimeType,
-          expectedModality: input.expectedModality ?? null,
-          expectedSha256: input.expectedSha256 ?? null,
-          maxBytes: input.sizeBytes,
-          s3StagingKey,
-          state: 'issued',
-          requestId: input.requestId ?? null,
-          resultPayload: {
-            mode: 'multipart',
-            s3UploadId: mp.uploadId,
-            partSize,
-            totalParts,
-          },
-          expiresAt,
-        }),
-      )).catch(async error => {
-        if (enforce) await this.storage.abortMultipartUpload?.(s3StagingKey, mp.uploadId).catch(() => {});
+      try {
+        await this.db.insert(uploadTickets).values(asInsert(uploadTickets, {
+          ...issued, resultPayload: { mode: 'multipart', s3UploadId: mp.uploadId, partSize, totalParts },
+        }));
+      } catch (error) {
+        if (enforce) await this.storage.abortMultipartUpload?.(s3StagingKey, mp.uploadId).catch(() => {
+          // fail-open: a storage cleanup failure must not prevent reservation release.
+        });
         return release(error);
-      });
+      }
       return {
         ticketId: uploadId,
         uploadId,
@@ -1013,29 +1000,13 @@ export class AssetLibraryService {
         : Promise.resolve(null),
     ]).catch(release);
 
-    await Promise.resolve(this.db.insert(uploadTickets).values(
-      asInsert(uploadTickets, {
-        id: uploadId,
-        workspaceId: ctx.workspaceId,
-        userId: ctx.userId,
-        purpose,
-        targetProjectId,
-        targetAssetId,
-        targetPath: validatedTargetPath,
-        filename,
-        expectedMimeType: mimeType,
-        expectedModality: input.expectedModality ?? null,
-        expectedSha256: input.expectedSha256 ?? null,
-        maxBytes: input.sizeBytes,
-        s3StagingKey,
-        licenseS3StagingKey,
-        licenseFilename,
-        licenseMaxBytes,
-        state: 'issued',
-        requestId: input.requestId ?? null,
-        expiresAt,
-      }),
-    )).catch(release);
+    try {
+      await this.db.insert(uploadTickets).values(asInsert(uploadTickets, {
+        ...issued, licenseS3StagingKey, licenseFilename, licenseMaxBytes,
+      }));
+    } catch (error) {
+      return release(error);
+    }
 
     return {
       ticketId: uploadId,
@@ -1069,26 +1040,7 @@ export class AssetLibraryService {
     };
   }
 
-  /**
-   * List already-uploaded parts (resumable upload state) and mint presigned S3 UploadPart URLs
-   * for the next batch of missing parts.
-   */
-  async prepareMultipartParts(
-    ctx: AuthContext,
-    uploadId: string,
-    input: { partNumbers?: readonly number[] } = {},
-  ): Promise<PrepareMultipartPartsResponse> {
-    requireUuid(uploadId, 'uploadId');
-    if (
-      typeof this.storage.presignUploadPart !== 'function' ||
-      typeof this.storage.listMultipartParts !== 'function'
-    ) {
-      throw new CloudError('FEATURE_DEFERRED_P2', 'Multipart uploads are not enabled on this storage backend', {
-        status: 501,
-        applied: false,
-      });
-    }
-
+  private async ownedUpload(ctx: AuthContext, uploadId: string) {
     const rows = await this.db
       .select()
       .from(uploadTickets)
@@ -1109,6 +1061,30 @@ export class AssetLibraryService {
         applied: false,
       });
     }
+    return ticket;
+  }
+
+  /**
+   * List already-uploaded parts (resumable upload state) and mint presigned S3 UploadPart URLs
+   * for the next batch of missing parts.
+   */
+  async prepareMultipartParts(
+    ctx: AuthContext,
+    uploadId: string,
+    input: { partNumbers?: readonly number[] } = {},
+  ): Promise<PrepareMultipartPartsResponse> {
+    requireUuid(uploadId, 'uploadId');
+    if (
+      typeof this.storage.presignUploadPart !== 'function' ||
+      typeof this.storage.listMultipartParts !== 'function'
+    ) {
+      throw new CloudError('FEATURE_DEFERRED_P2', 'Multipart uploads are not enabled on this storage backend', {
+        status: 501,
+        applied: false,
+      });
+    }
+
+    const ticket = await this.ownedUpload(ctx, uploadId);
     if (ticket.state !== 'issued' || ticket.expiresAt.getTime() <= Date.now()) {
       throw new CloudError('INVALID_ARGUMENT', 'Upload ticket is expired or no longer active', {
         status: 410,
@@ -1197,26 +1173,7 @@ export class AssetLibraryService {
       });
     }
 
-    const rows = await this.db
-      .select()
-      .from(uploadTickets)
-      .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    const ticket = rows[0];
-    if (!ticket) {
-      throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404, applied: false });
-    }
-    if (
-      ticket.userId &&
-      ticket.userId !== ctx.userId &&
-      ctx.role !== 'owner' &&
-      ctx.role !== 'admin'
-    ) {
-      throw new CloudError('FORBIDDEN', 'Upload ticket belongs to another workspace member', {
-        status: 403,
-        applied: false,
-      });
-    }
+    const ticket = await this.ownedUpload(ctx, uploadId);
 
     const mp = ticket.resultPayload as {
       mode?: string;
@@ -1291,7 +1248,9 @@ export class AssetLibraryService {
       enforce ? inArray(uploadTickets.state, ['issued', 'uploaded', 'processing']) : undefined));
     if (enforce) {
       const [written] = await receipt.returning({ id: uploadTickets.id });
-      if (!written) await this.storage.deleteObject(ticket.s3StagingKey).catch(() => {});
+      if (!written) await this.storage.deleteObject(ticket.s3StagingKey).catch(() => {
+        // fail-open: keep the successful assembly response when staging was already removed.
+      });
     } else {
       await receipt;
     }
@@ -1308,26 +1267,7 @@ export class AssetLibraryService {
    */
   async abortUploadTicket(ctx: AuthContext, uploadId: string): Promise<{ uploadId: string; aborted: boolean }> {
     requireUuid(uploadId, 'uploadId');
-    const rows = await this.db
-      .select()
-      .from(uploadTickets)
-      .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)))
-      .limit(1);
-    const ticket = rows[0];
-    if (!ticket) {
-      throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404, applied: false });
-    }
-    if (
-      ticket.userId &&
-      ticket.userId !== ctx.userId &&
-      ctx.role !== 'owner' &&
-      ctx.role !== 'admin'
-    ) {
-      throw new CloudError('FORBIDDEN', 'Upload ticket belongs to another workspace member', {
-        status: 403,
-        applied: false,
-      });
-    }
+    const ticket = await this.ownedUpload(ctx, uploadId);
     if (this.libraryQuota.settings.hardBlockEnabled && ticket.purpose === 'library_asset') {
       const [expired] = await this.db.update(uploadTickets).set(asUpdate(uploadTickets, {
         state: 'expired', updatedAt: new Date(), resultPayload: markForCleanup(),
@@ -1337,9 +1277,13 @@ export class AssetLibraryService {
       const mp = expired.resultPayload;
       if (mp?.mode === 'multipart' && typeof mp.s3UploadId === 'string') {
         assertTenantScopedKey(ctx.workspaceId, ticket.s3StagingKey);
-        await this.storage.abortMultipartUpload?.(ticket.s3StagingKey, mp.s3UploadId).catch(() => {});
+        await this.storage.abortMultipartUpload?.(ticket.s3StagingKey, mp.s3UploadId).catch(() => {
+          // fail-open: the multipart session may already have completed.
+        });
       }
-      await cleanTerminalUpload({ db: this.db, storage: this.storage }, expired).catch(() => {});
+      await cleanTerminalUpload({ db: this.db, storage: this.storage }, expired).catch(() => {
+        // fail-open: the durable receipt lets the next sweep retry.
+      });
       return { uploadId: ticket.id, aborted: true };
     }
     if (ticket.state === 'committed') {
@@ -1380,31 +1324,8 @@ export class AssetLibraryService {
       });
     }
 
-    // Read ticket outside tx first so S3 HEAD never holds a PostgreSQL row lock.
-    const initialRows = await this.db
-      .select()
-      .from(uploadTickets)
-      .where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId)))
-      .limit(1);
-
-    if (initialRows.length === 0) {
-      throw new CloudError('NOT_FOUND', 'Upload ticket not found', { status: 404, applied: false });
-    }
-    const ticket = initialRows[0];
-
-    // Enforce ticket creator ownership unless caller is a workspace admin/owner.
-    if (
-      ticket.userId &&
-      ticket.userId !== ctx.userId &&
-      ctx.role !== 'owner' &&
-      ctx.role !== 'admin'
-    ) {
-      throw new CloudError('FORBIDDEN', 'Upload ticket belongs to another workspace member', {
-        status: 403,
-        applied: false,
-      });
-    }
-
+    // Read outside the transaction so HEAD never holds a PostgreSQL row lock.
+    const ticket = await this.ownedUpload(ctx, uploadId);
     if (ticket.state === 'committed') {
       return {
         ticketId: ticket.id,
@@ -1594,7 +1515,11 @@ export class AssetLibraryService {
         // A lost acknowledgement may still have a live queue entry. A delayed
         // delivery after rollback cannot claim a failed job or another job's ticket.
         const jobId = txOutcome.jobId;
-        if (!await this.queues.hasUploadCommit?.(jobId).catch(() => false)) {
+        const retained = await this.queues.hasUploadCommit?.(jobId).catch(() => {
+          // fail-open: a failed lookup allows rollback only while the job is unclaimed.
+          return false;
+        });
+        if (!retained) {
           await this.db.transaction(async tx => {
             const [reset] = await tx.update(uploadTickets).set(asUpdate(uploadTickets, {
               state: 'issued', resultPayload: sql`${uploadTickets.resultPayload} - 'jobId'`, updatedAt: new Date(),

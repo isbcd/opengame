@@ -343,12 +343,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
           const validated = validateMediaIngestPayload(name, job.data);
           return processMediaIngestJob(
             {
-              db,
-              storage,
-              eventBus,
-              queues,
-              library,
-              libraryQuota,
+              db, storage, eventBus, queues, library, libraryQuota,
               ...(name === 'index_chat_outputs' || name === 'shelf_index' ? { shelf: gameShelf() } : {}),
               prismPublicationIndex,
               logger: logger.child({ queue: QUEUE_NAMES.mediaIngest, bullJobId: job.id, jobName: name }),
