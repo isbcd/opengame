@@ -8,7 +8,7 @@ import { RemixIcon } from '../../../packages/design-system/react/RemixIcons';
 import { useI18n } from '../i18n/I18n';
 import { OpenDesignLoadingMark } from '../components/ui/OpenDesignLoadingMark';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, useAccountSummary } from './AccountSettings';
-import { clearGuestStudioAutoSubmit, currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
+import { cancelAuthPendingIntent, clearGuestStudioAutoSubmit, currentReturnToPath, readAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { EmbeddedAuthForm, type EmbeddedAuthFormProps } from './EmbeddedAuthForm';
 import { SignInShowcase } from './SignInShowcase';
 import { showcaseQuery } from './signInShowcaseLoader';
@@ -103,6 +103,13 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const [emailStarted, setEmailStarted] = useState(false);
   const closed = useRef(false);
   const committed = useRef(false);
+  // A restarted attempt in this dialog must never reclaim the original guest click.
+  const interactionCancelled = useRef(false);
+  const cancelInteraction = () => {
+    if (!isGameInteraction(props.pendingRedirectDraft)) return;
+    interactionCancelled.current = true;
+    cancelAuthPendingIntent();
+  };
   const redirectIntent = useRef(false);
   const activeId = useRef<string | null>(null);
   const googleChallenge = useRef<string | null>(null);
@@ -127,7 +134,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   }, [props.open]);
   useEffect(() => {
     setEmailExpired(false);
-    if (!props.open) { setSavedEmail(''); return; }
+    if (!props.open) { interactionCancelled.current = false; setSavedEmail(''); return; }
     setConfiguration(null);
     setFailed(false);
     setGoogleError(false);
@@ -156,7 +163,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           try { preserveDraft(current, returnTo); } catch {
             // fail-open: A draft storage error cannot undo a confirmed session or block the original action.
           }
-          await resumeGameInteraction(current);
+          if (!interactionCancelled.current) await resumeGameInteraction(current);
           if (!closed.current) (current.onCompleted ?? current.onClose)();
         },
       });
@@ -195,9 +202,11 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   };
   saveForRedirect.current = () => {
     preserveDraft(props, returnTo);
-    saveInteraction();
+    if (interactionCancelled.current) cancelAuthPendingIntent();
+    else saveInteraction();
   };
   const restart = (address?: string) => {
+    if (direct && savedEmail) cancelInteraction();
     setSavedEmail(address ?? '');
     direct?.abort();
     setConfiguration(null);
@@ -288,7 +297,11 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         }} transport={direct?.transport ?? transport}
           theme={theme} compact={!showcaseVisible}
           onAuthenticated={direct?.finish ?? authenticated}
-          onEmailStart={direct ? address => { setSavedEmail(address); reportPrimaryClick(); } : undefined}
+          onEmailStart={direct ? address => {
+            cancelInteraction();
+            setSavedEmail(address);
+            reportPrimaryClick();
+          } : undefined}
           onProvider={direct ? provider => {
             reportPrimaryClick();
             setRedirecting(true);

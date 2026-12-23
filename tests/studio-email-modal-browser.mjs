@@ -9,6 +9,7 @@ import { chromium, firefox, webkit } from 'playwright';
 const studio = 'https://studio.example.test';
 const api = 'https://accounts.example.test';
 const email = 'visitor@example.test';
+const otherEmail = 'second@example.test';
 const privateValues = /private-flow|fixture-password|527183|unused-response-field|private-challenge/;
 const unknownResults = ['lost-password', 'lost-set', 'lost-none', 'lost-complete', 'lost-mismatch'];
 const recoveryCases = ['script-error', 'script-hang', 'widget-timeout', 'offline', 'lost-start',
@@ -25,6 +26,7 @@ const { outputFiles } = await build({
       import { autoChange, autoClick, autoSubmit } from '@powerformer/tracert/plugins';
       import { EntitlementPromoModal } from './studio/src/motion/EntitlementPromoModal';
       import { saveAuthPendingDraft, readAuthPendingDraft } from './studio/src/motion/authRecoveryStore';
+      import { gameApi } from './studio/src/motion/game/gameCatalogRuntime';
       import { requestInteractionSignIn } from './studio/src/motion/game/gameAuthPrompt';
       import { startAccountLogin } from './studio/src/motion/accountLogin';
       import { subscribeEntitlementModal } from './studio/src/motion/entitlementModalBus';
@@ -63,9 +65,22 @@ const { outputFiles } = await build({
       window.saves = 0;
       window.readDraft = readAuthPendingDraft;
       window.actions = [];
+      const favorite = () => gameApi.favorite('fixture-game', true, 'community');
+      if (window.interaction?.favoriteValue) {
+        const manual = document.body.appendChild(document.createElement('button'));
+        // This fixture control is outside the sign-in capture probe.
+        manual.dataset.tracertIgnore = '';
+        manual.textContent = 'Favorite';
+        manual.onclick = async () => {
+          if (getHostedAccountState() === 'signed-in' && (await favorite()).favorite) manual.textContent = 'Saved';
+        };
+      }
       window.login = () => window.interaction
         ? requestInteractionSignIn({ ...window.interaction, gameId: 'fixture-game', gameSource: 'community',
-            onAuthSuccess: () => window.actions.push(getHostedAccountState()) })
+            onAuthSuccess: async () => {
+              window.actions.push(getHostedAccountState());
+              if (window.interaction.favoriteValue) await favorite();
+            } })
         : startAccountLogin({ hookId: 'header_signin', entryId: 'fixture', studioId: 'game', workType: 'game' });
       window.login();
     `,
@@ -107,10 +122,17 @@ async function run(browser, scenario, mobile, t) {
     }
     navigator.sendBeacon = (...args) => { inspect(args); return true; };
   }, { pattern: privateValues.source, api });
+  const switching = scenario === 'switch-after-loss' || scenario === 'change-email';
   const interaction = {
     favorite: { action: 'game_favorite', favoriteValue: true },
     'lost-password': { action: 'game_favorite', favoriteValue: true },
     'favorite-miss': { action: 'game_favorite', favoriteValue: true },
+    'switch-after-loss': { action: 'game_favorite', favoriteValue: true },
+    'change-email': { action: 'game_favorite', favoriteValue: true },
+    'wrong-email': { action: 'game_favorite', favoriteValue: true },
+    'resolve-error': { action: 'game_favorite', favoriteValue: true },
+    changed: { action: 'game_reaction', reactionValue: 1 },
+    mismatch: { action: 'game_reaction', reactionValue: -1 },
     like: { action: 'game_reaction', reactionValue: 1 },
     dislike: { action: 'game_reaction', reactionValue: -1 },
   }[scenario];
@@ -143,6 +165,7 @@ async function run(browser, scenario, mobile, t) {
         params.get('work_type') !== 'game' || params.get('hook_id') !== 'header_signin') errors.push('Missing sign-in attribution');
   }
   const uncertain = unknownResults.includes(scenario);
+  let activeEmail = email, favorites = 0;
   let providerLoads = 0, exchanges = 0, applied = false;
   let session = ['lost-none', 'lost-complete'].includes(scenario) ? null : {
     appUserId: 'account-id', email: scenario === 'lost-mismatch' ? 'other@example.test' : email, sessionId: 'existing',
@@ -189,8 +212,13 @@ async function run(browser, scenario, mobile, t) {
         return html('Hosted login');
       }
       if (path === '/auth/session') return route.fulfill({ json: { authenticated: true } });
+      if (path.endsWith('/games/fixture-game/favorite') && request.method() === 'POST') {
+        if (request.postDataJSON().favorite !== true) errors.push('Wrong favorite');
+        favorites++;
+        return route.fulfill({ json: { favorite: true } });
+      }
       if (path.endsWith('/account/summary')) return route.fulfill({ json: {
-        authenticated: true, user: { id: 'studio-id', appUserId: scenario === 'mismatch' ? 'other' : 'account-id', email },
+        authenticated: true, user: { id: 'studio-id', appUserId: scenario === 'mismatch' ? 'other' : 'account-id', email: activeEmail },
       } });
     }
     if (url.origin === 'https://challenges.cloudflare.com') {
@@ -234,8 +262,9 @@ async function run(browser, scenario, mobile, t) {
       }
       if (endpoint === 'auth/account/resolve') {
         resolutions++;
+        if (scenario === 'resolve-error') return route.abort();
         if (uncertain) return json({ current: session });
-        return json({ current: { appUserId: 'account-id', email: scenario === 'wrong-email' ? 'other@example.test' : email,
+        return json({ current: { appUserId: 'account-id', email: scenario === 'wrong-email' ? 'other@example.test' : activeEmail,
           sessionId: scenario === 'changed' ? String(resolutions) : 'same' } });
       }
       if (request.method() === 'POST') {
@@ -244,7 +273,7 @@ async function run(browser, scenario, mobile, t) {
         if (url.searchParams.get('surface') !== 'cloud_web') errors.push('Missing cloud surface');
         if (scenario === 'dnt' && url.searchParams.size !== 1) errors.push('Unexpected attribution');
         if (scenario !== 'dnt') {
-          const retry = submissions > 0 || (scenario === 'lost-start' && starts === 1) || (scenario === 'start-failed' && starts === 1 && path.endsWith('/start'));
+          const retry = (submissions > 0 && !switching) || (scenario === 'lost-start' && starts === 1) || (scenario === 'start-failed' && starts === 1 && path.endsWith('/start'));
           const id = url.searchParams.get('attempt_id');
           if (!id || (attemptId && (id === attemptId) === retry)) {
             errors.push('Unexpected attribution ID');
@@ -254,7 +283,7 @@ async function run(browser, scenario, mobile, t) {
         posts.push(path);
         const body = request.postDataJSON();
         if (path.endsWith('/start') || path.endsWith('/sign-in/email')) {
-          if (body.email !== email || !body.turnstileToken || challenges.has(body.turnstileToken)) errors.push('Invalid challenge or email');
+          if (body.email !== activeEmail || !body.turnstileToken || challenges.has(body.turnstileToken)) errors.push('Invalid challenge or email');
           challenges.add(body.turnstileToken);
         }
         if (endpoint === 'auth/email-flow/start') {
@@ -278,6 +307,7 @@ async function run(browser, scenario, mobile, t) {
         if (endpoint === (register ? 'auth/email-flow/complete' : 'auth/sign-in/email')) {
           if (body.password !== 'fixture-password' || (register && (body.flowId !== flowId || Boolean(body.name) !== (kind === 'register')))) errors.push('Wrong completion');
           if (++submissions === 1) {
+            if (scenario === 'switch-after-loss') return route.abort();
             if (uncertain) {
               if (scenario === 'lost-complete') {
                 applied = true;
@@ -368,6 +398,21 @@ async function run(browser, scenario, mobile, t) {
         await ready();
         await twice(submit);
       } else await address.press('Enter');
+      if (switching) {
+        await password.waitFor();
+        if (scenario === 'switch-after-loss') {
+          await password.fill('fixture-password');
+          await submit.click();
+          await page.getByRole('button', { name: 'Start again' }).click();
+        } else await page.getByRole('button', { name: 'Change', exact: true }).click();
+        await address.waitFor();
+        assert.equal(resolutions + exchanges + favorites, 0);
+        activeEmail = otherEmail;
+        attemptId = undefined;
+        await address.fill(activeEmail);
+        await ready();
+        await address.press('Enter');
+      }
       if (scenario === 'lost-start') {
         await alert.waitFor();
         assert.equal(await submit.isDisabled(), true);
@@ -497,7 +542,7 @@ async function run(browser, scenario, mobile, t) {
       assert.equal(resolutions, 0);
       if (scenario === 'unavailable') await page.getByText('Go to sign-in page').click();
     }
-    if (disabled || ['favorite-miss', 'unavailable', 'silent-miss', 'wrong-email', 'mismatch', 'changed'].includes(scenario)) {
+    if (disabled || ['favorite-miss', 'unavailable', 'silent-miss', 'wrong-email', 'resolve-error', 'mismatch', 'changed'].includes(scenario)) {
       await page.waitForURL('**/auth/login?*');
       assert.equal(redirects, 1);
       if (!disabled) assert.equal(submissions, scenario === 'redirect-code' ? 0 : 1);
@@ -510,16 +555,24 @@ async function run(browser, scenario, mobile, t) {
           const key = Object.keys(stored).find(key => key.endsWith('.auth.pending-draft.v1'));
           return key ? JSON.parse(stored.getItem(key)) : null;
         });
-        assert.equal(draft?.action, 'game_favorite');
-        assert.equal(draft.favoriteValue, true);
-        assert.equal(draft.gameId, 'fixture-game');
-        assert.equal(draft.autoResume, true);
+        assert.equal(Boolean(draft?.autoResume), false);
+        assert.equal(favorites, 0);
       } else assert.ok(await page.evaluate(() => JSON.stringify(window.storageProbe.safeSessionStorage()).includes('my draft')));
     } else if (!expires && !uncertain && !['expired', 'close', 'lost-start', 'redirect-password', 'redirect-code'].includes(scenario)) {
       await page.waitForFunction(() => window.completed === 'signed-in');
       assert.equal(await page.locator('textarea').inputValue(), 'my draft');
       assert.equal(await page.evaluate(() => !!window.replayed), false);
-      assert.deepEqual(await page.evaluate(() => window.actions), interaction ? ['signed-in'] : []);
+      assert.deepEqual(await page.evaluate(() => window.actions), []);
+      assert.equal(favorites, 0);
+      if (switching) {
+        assert.equal(starts, 2);
+        assert.equal(submissions, scenario === 'switch-after-loss' ? 2 : 1);
+      }
+      if (scenario === 'favorite') {
+        await page.getByRole('button', { name: 'Favorite', exact: true }).click();
+        await page.getByText('Saved', { exact: true }).waitFor();
+        assert.equal(favorites, 1);
+      }
       if (scenario === 'home-brief') {
         assert.deepEqual(await page.evaluate(() => {
           const draft = window.readDraft();
@@ -557,8 +610,8 @@ for (const engine of [chromium, firefox, webkit]) {
   test(engine.name(), async t => {
     const browser = await engine.launch();
     try {
-      for (const scenario of [...recoveryCases, 'providers-hosted', 'beacon', 'password', 'home-brief', 'start-failed', 'email-only', 'dnt', 'favorite', 'favorite-miss', 'like', 'dislike', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
-        'unavailable', 'silent-miss', 'wrong-email', 'mismatch', 'changed', 'redirect-password', 'redirect-code', ...Object.keys(badOrigins)]) {
+      for (const scenario of [...recoveryCases, 'switch-after-loss', 'change-email', 'providers-hosted', 'beacon', 'password', 'home-brief', 'start-failed', 'email-only', 'dnt', 'favorite', 'favorite-miss', 'like', 'dislike', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
+        'unavailable', 'silent-miss', 'wrong-email', 'resolve-error', 'mismatch', 'changed', 'redirect-password', 'redirect-code', ...Object.keys(badOrigins)]) {
         await t.test(scenario, child => run(browser, scenario, ['register', 'wrong', 'limited'].includes(scenario), child));
       }
     } finally {
