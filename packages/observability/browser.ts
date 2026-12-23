@@ -1,4 +1,4 @@
-import { cleanBrowserEnvelope, cleanRequestUrls, excludedSpan } from './browser-urls.ts';
+import { cleanBrowserEnvelope, excludedSpan, tryCleanRequestUrls } from './browser-urls.ts';
 import type * as SentryTypes from '@sentry/react';
 import { createPageBundleFilter, PAGE_BUNDLE } from './page-bundles.ts';
 import type { ErrorInfo } from 'react';
@@ -287,12 +287,8 @@ function initializeSdkInstance(
           ...initOptions,
           dataCollection: { ...initOptions.dataCollection, urlQueryParams: false },
           beforeSendSpan(span) {
-            try {
-              const accepted = initOptions.beforeSendSpan ? initOptions.beforeSendSpan(span) : span;
-              if (accepted) return cleanRequestUrls(accepted);
-            } catch {
-              // Treat malformed spans like filtered spans.
-            }
+            const result = tryCleanRequestUrls(() => initOptions.beforeSendSpan ? initOptions.beforeSendSpan(span) : span);
+            if (result.ok && result.value) return result.value;
             // Sentry restores the input on null. Return a marked, serializable
             // placeholder even when the input is frozen or has throwing getters.
             return {
@@ -301,11 +297,9 @@ function initializeSdkInstance(
             };
           },
           beforeBreadcrumb(crumb, hint) {
-            try {
-              return cleanRequestUrls(initOptions.beforeBreadcrumb ? initOptions.beforeBreadcrumb(crumb, hint) : crumb);
-            } catch {
-              return null;
-            }
+            const result = tryCleanRequestUrls(() =>
+              initOptions.beforeBreadcrumb ? initOptions.beforeBreadcrumb(crumb, hint) : crumb);
+            return result.ok ? result.value : null;
           },
           beforeSend(event, hint) {
             // Discard duplicates before Lens charges its shared session quota.

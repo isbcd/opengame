@@ -1,16 +1,22 @@
 import type { Envelope } from '@sentry/core';
 
 // Apply the same request URL policy to raw attributes and serialized envelopes.
-const queryField = /^(?:url\.(?:query|fragment)|http\.query|query_string|queryString)$/i;
-const urlField = /^(?:url|url\.(?:full|original|path)|http\.(?:url|target)|location|referer|referrer|from|to|filename|abs_path)$/i;
+const queryAttribute = /^(?:url\.(?:query|fragment)|http\.query)$/i;
+const urlAttribute = /^(?:url\.(?:full|original|path)|http\.(?:url|target))$/i;
 
-function cleanText(text: string, field: string): string {
-  if (urlField.test(field)) {
+function cleanText(text: string, field: string, parent: string): string {
+  if (parent === 'frames' && (field === 'filename' || field === 'abs_path')) {
+    return text.split(/[?#]/, 1)[0];
+  }
+  if (urlAttribute.test(field) ||
+      (parent === 'navigation' && (field === 'from' || field === 'to')) ||
+      (parent === 'headers' && /^(?:location|referer|referrer)$/i.test(field)) ||
+      (field === 'url' && (parent === 'request' || parent === 'data'))) {
     const path = text.split(/[?#]/, 1)[0];
     return path.replace(/^https?:\/\/[^/]+/i, '') || '/';
   }
   if (!text.includes('?') && !text.includes('#')) return text;
-  return text.replace(/[^\s"'<>]+/g, token => {
+  return text.replace(/[^\s"<>]+/g, token => {
     const end = token.search(/[?#]/);
     if (end < 0) return token;
     const path = token.slice(0, end);
@@ -19,22 +25,37 @@ function cleanText(text: string, field: string): string {
   });
 }
 
-export function cleanRequestUrls<T>(value: T): T {
-  function clean(input: unknown, field: string, depth: number): unknown {
-    if (typeof input === 'string') return cleanText(input, field);
+function cleanRequestUrls<T>(value: T): T {
+  function clean(input: unknown, field: string, parent: string, depth: number): unknown {
+    if (typeof input === 'string') return cleanText(input, field, parent);
     if (typeof input === 'function') return undefined;
     if (!input || typeof input !== 'object') return input;
     if (depth > 24) return undefined;
     if (input instanceof URL) return input.pathname;
-    if (Array.isArray(input)) return input.map(item => clean(item, field, depth + 1));
+    if (Array.isArray(input)) return input.map(item => clean(item, field, parent, depth + 1));
     if (input instanceof Date) return Date.prototype.toISOString.call(input);
     // Snapshot enumerable fields so later serialization cannot restore raw URLs
     // through a custom prototype or toJSON method.
-    const entries = Object.entries(input).filter(([key]) => !queryField.test(key));
-    return Object.fromEntries(entries.map(([key, child]) =>
-      [key, clean(child, key === 'value' && urlField.test(field) ? field : key, depth + 1)]));
+    const entries = Object.entries(input);
+    const navigation = entries.some(([key, child]) => key === 'category' && child === 'navigation');
+    return Object.fromEntries(entries.flatMap(([key, child]) => {
+      if (queryAttribute.test(key) || (field === 'request' && /^(?:query_string|queryString)$/i.test(key))) return [];
+      const childField = navigation && key === 'data' ? 'navigation'
+        : key === 'value' && urlAttribute.test(field) ? field : key;
+      return [[key, clean(child, childField, field, depth + 1)]];
+    }));
   }
-  return clean(value, '', 0) as T;
+  return clean(value, '', '', 0) as T;
+}
+
+// Include SDK callbacks and property access in the same failure boundary.
+// Never report the original error through the pipeline currently being cleaned.
+export function tryCleanRequestUrls<T>(read: () => T) {
+  try {
+    return { ok: true, value: cleanRequestUrls(read()) } as const;
+  } catch {
+    return { ok: false } as const;
+  }
 }
 
 // Sentry 11 falls back to the original span on a null callback result. Preserve
@@ -44,13 +65,11 @@ export const excludedSpan = Symbol('excludedSpan');
 function cleanBatch(items: unknown[]): unknown[] {
   const kept: unknown[] = [];
   for (let i = 0; i < items.length; i++) {
-    try {
+    const result = tryCleanRequestUrls(() => {
       const item = items[i];
-      if (!item || typeof item !== 'object' || excludedSpan in item) continue;
-      kept.push(cleanRequestUrls(item));
-    } catch {
-      // A malformed record must not prevent delivery of its siblings.
-    }
+      return item && typeof item === 'object' && !(excludedSpan in item) ? item : null;
+    });
+    if (result.ok && result.value) kept.push(result.value);
   }
   return kept;
 }

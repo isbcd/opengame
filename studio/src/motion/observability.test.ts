@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { apiUrl } from '../../../shared/api-paths';
 import { BrowserClient } from '@sentry/react';
 import { createTransport, matchesTracePropagationTargets } from '@sentry/core';
 import {
@@ -91,7 +92,7 @@ describe('@openmotion/observability/browser', () => {
     });
     expect(JSON.stringify(span)).not.toMatch(/fixtureQuery|fragment/);
     expect(raw.attributes['url.full']).toBe(url);
-    const ignored = { attributes: { 'url.full': '/motion-api/assets/a/versions/v/file' } };
+    const ignored = { attributes: { 'url.full': apiUrl('assets/a/versions/v/file') } };
     const filtered = beforeSpan(Object.freeze(ignored));
     const malformed = beforeSpan({ get attributes() { throw new Error('invalid attributes'); } });
     const envelope = [
@@ -110,18 +111,80 @@ describe('@openmotion/observability/browser', () => {
     expect(JSON.stringify(envelope)).toContain('"value":"/catalog"');
   });
 
-  it('serializes native URLs as paths for direct SDK sends', async () => {
+  function createRecordingClient() {
     const { sdk } = createFakeSdk();
-    const sent: unknown[] = [];
+    const sent: string[] = [];
     const client = new BrowserClient({
       dsn: TEST_DSN, integrations: [], stackParser: () => [],
       transport: options => createTransport(options, async ({ body }) => {
-        sent.push(body);
+        sent.push(typeof body === 'string' ? body : new TextDecoder().decode(body));
         return { statusCode: 200 };
       }),
     });
     vi.mocked(sdk.init).mockReturnValueOnce(client);
     initBrowserObservability({ sdk, config: { dsn: TEST_DSN, environment: 'test', tracesSampleRate: 1 } });
+    return { client, sent, options: vi.mocked(sdk.init).mock.calls[0][0]! };
+  }
+
+  it.each([
+    ["Read https://app.example.test/file#one'ZZfragment", 'Read /file'],
+    ["Fetch https://app.example.test/item?q=one'two&state=ZZtail#ZZfrag", 'Fetch /item'],
+  ])('cleans URLs in serialized errors and subsequent breadcrumbs (%s)', async (message, expected) => {
+    const { client, sent, options } = createRecordingClient();
+    try {
+      if (message.startsWith('Read')) client.captureException(new Error(message));
+      else client.sendEvent({ message });
+      await client.flush();
+      const crumb = options.beforeBreadcrumb!({ category: 'sentry.event', message }, {});
+      client.sendEvent({ message: 'later', breadcrumbs: [crumb!] });
+      await client.flush();
+      expect(sent).toHaveLength(2);
+      expect.soft(sent[0]).toContain(JSON.stringify(expected));
+      expect.soft(sent[1]).toContain(JSON.stringify(expected));
+      expect(sent.join('')).not.toMatch(/ZZfragment|ZZtail|ZZfrag/);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('preserves business fields while cleaning requests and navigation', async () => {
+    const { client, sent } = createRecordingClient();
+    const extra = { filename: 'file#2.webp', from: 'tab#2', location: 'Rack #3', queryString: 'blue' };
+    try {
+      client.sendEvent({
+        extra, request: { url: '/list?page=1', query_string: 'page=1' },
+        breadcrumbs: [{ category: 'navigation', data: { from: 'list#start', to: 'list?page=1' } }],
+      });
+      await client.flush();
+      const event = JSON.parse(sent[0].split('\n')[2]);
+      expect(event.extra).toEqual(extra);
+      expect(event.request).toEqual({ url: '/list' });
+      expect(event.breadcrumbs[0].data).toEqual({ from: 'list', to: 'list' });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('retains distinct stack frame origins and source coordinates', async () => {
+    const { client, sent } = createRecordingClient();
+    const frames = ['a', 'b'].map(host => {
+      const source = `https://${host}.example.test/js/bundle.js`;
+      return { filename: source, abs_path: source, lineno: 52, colno: 8 };
+    });
+    try {
+      client.sendEvent({ exception: { values: [{ stacktrace: {
+        frames: frames.map(frame => ({ ...frame, abs_path: frame.abs_path + '?v=2#asset' })),
+      } }] } });
+      await client.flush();
+      const event = JSON.parse(sent[0].split('\n')[2]);
+      expect(event.exception.values[0].stacktrace.frames).toEqual(frames);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('serializes native URLs as paths for direct SDK sends', async () => {
+    const { client, sent } = createRecordingClient();
     try {
       client.sendEvent({ extra: { target: new URL('https://app.example.test/list?q=fixtureQuery#fragment') } });
       client.sendEvent({ extra: { get url() { throw new Error('invalid field'); } } });
