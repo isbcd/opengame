@@ -182,7 +182,11 @@ export function FirstExportUpsellBar({
   const accountKey = resolveAccountStorageKey(account);
   const storageEpoch = getPrivateStorageEpoch();
   const [slotId] = useState(() => `e15-slot-${++nextUpsellSlotSeq}`);
-  const [slotAllowed, setSlotAllowed] = useState(false);
+  const [slotState, setSlotState] = useState<{ accountKey: string; allowed: boolean }>(() => ({
+    accountKey,
+    allowed: false,
+  }));
+  const [dismissedAccountKey, setDismissedAccountKey] = useState<string | null>(null);
   const [entryId, setEntryId] = useState<string>(newCampaignEntryId);
   const entryIdRef = useRef(entryId);
   entryIdRef.current = entryId;
@@ -196,19 +200,25 @@ export function FirstExportUpsellBar({
 
   useEffect(() => {
     if (!hasTierOffer || routeCtx.suppressed) {
-      setSlotAllowed(false);
+      setSlotState({ accountKey, allowed: false });
       return;
     }
     const syncAllowed = () => {
       if (isFirstExportUpsellBlockedForSlot(accountKey, slotId)) {
-        setSlotAllowed(false);
+        setSlotState({ accountKey, allowed: false });
         return;
       }
-      setSlotAllowed(claimFirstExportUpsellSlot(accountKey, slotId, isCurrentPrivateStorageEpoch(storageEpoch)));
+      setSlotState({
+        accountKey,
+        allowed: claimFirstExportUpsellSlot(accountKey, slotId, isCurrentPrivateStorageEpoch(storageEpoch)),
+      });
     };
     syncAllowed();
     const onStateChange = () => {
-      setSlotAllowed(!readDismissed(accountKey) && activeUpsellSlotByAccount.get(accountKey)?.slotId === slotId);
+      setSlotState({
+        accountKey,
+        allowed: !readDismissed(accountKey) && activeUpsellSlotByAccount.get(accountKey)?.slotId === slotId,
+      });
     };
     dismissalListeners.add(onStateChange);
     return () => {
@@ -216,7 +226,8 @@ export function FirstExportUpsellBar({
     };
   }, [hasTierOffer, routeCtx.suppressed, accountKey, slotId, storageEpoch]);
 
-  const eligible = hasTierOffer && slotAllowed;
+  const slotAllowed = slotState.accountKey === accountKey && slotState.allowed;
+  const eligible = hasTierOffer && !routeCtx.suppressed && slotAllowed && dismissedAccountKey !== accountKey;
   const targetTier: UpgradeTargetTier = tierOffer?.targetTier ?? 'plus';
 
   useEffect(() => {
@@ -299,6 +310,8 @@ export function FirstExportUpsellBar({
       },
       { studio: studioId },
     );
+    setDismissedAccountKey(accountKey);
+    setSlotState({ accountKey, allowed: false });
     if (isCurrentPrivateStorageEpoch(storageEpoch)) writeDismissed(accountKey);
   }
 

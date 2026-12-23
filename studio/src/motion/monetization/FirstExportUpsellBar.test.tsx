@@ -4,6 +4,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../../i18n/I18n';
 import { V2RouteContext } from '../../router/V2RouteContext';
+import { safeLocalStorage } from '../../utils/safeStorage';
+import { PRIVATE_SCOPE_STORAGE_KEY } from '../privateAccountStorage';
 import {
   FIRST_EXPORT_UPSELL_COOLDOWN_MS,
   FirstExportUpsellBar,
@@ -372,5 +374,119 @@ describe('FirstExportUpsellBar', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('does not flash or emit V2/V1 exposures when switching from an eligible account to a dismissed or in-cooldown account', async () => {
+    // 1. Seed a dismissed account (user-b-dismissed) and an in-cooldown account (user-c-cooldown).
+    mocks.account = { state: 'signed-in', userId: 'user-b-dismissed', plan: 'free', billingUnavailable: false };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+        </I18nProvider>,
+      );
+    });
+    const dismissBtn = host.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!;
+    await act(async () => { dismissBtn.click(); });
+    expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
+
+    // Put user-c-cooldown in 7-day cooldown and unmount so its active slot belongs to another mount.
+    await act(async () => { root.unmount(); });
+    root = createRoot(host);
+    mocks.account = { state: 'signed-in', userId: 'user-c-cooldown', plan: 'free', billingUnavailable: false };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+        </I18nProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).not.toBeNull();
+    expect(isFirstExportUpsellInCooldown('user-c-cooldown')).toBe(true);
+    await act(async () => { root.unmount(); });
+
+    // 2. Mount fresh bar on eligible account A -> bar displays and tracks A's impression.
+    root = createRoot(host);
+    mocks.trackV2ElementViewedWithEntryId.mockClear();
+    mocks.reportEntitlementGateView.mockClear();
+    mocks.account = { state: 'signed-in', userId: 'user-a-eligible', plan: 'free', billingUnavailable: false };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+        </I18nProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).not.toBeNull();
+    expect(mocks.trackV2ElementViewedWithEntryId).toHaveBeenCalledTimes(1);
+    expect(mocks.reportEntitlementGateView).toHaveBeenCalledTimes(1);
+
+    // 3. Switch the mounted instance to dismissed account B -> zero flash and zero V2/V1 exposure.
+    mocks.trackV2ElementViewedWithEntryId.mockClear();
+    mocks.reportEntitlementGateView.mockClear();
+    mocks.account = { state: 'signed-in', userId: 'user-b-dismissed', plan: 'free', billingUnavailable: false };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+        </I18nProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
+    expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+    expect(mocks.reportEntitlementGateView).not.toHaveBeenCalled();
+
+    // 4. Switch to eligible account D (renders), then switch to in-cooldown account C -> zero flash and zero V2/V1 exposure.
+    mocks.account = { state: 'signed-in', userId: 'user-d-eligible', plan: 'free', billingUnavailable: false };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+        </I18nProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).not.toBeNull();
+
+    mocks.trackV2ElementViewedWithEntryId.mockClear();
+    mocks.reportEntitlementGateView.mockClear();
+    mocks.account = { state: 'signed-in', userId: 'user-c-cooldown', plan: 'free', billingUnavailable: false };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+        </I18nProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
+    expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+    expect(mocks.reportEntitlementGateView).not.toHaveBeenCalled();
+  });
+
+  it('hides E15 locally without persisting dismissal when the private storage epoch has moved', async () => {
+    mocks.account = { state: 'signed-in', userId: 'acct-e15-stale-epoch', plan: 'free', billingUnavailable: false };
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <FirstExportUpsellBar studioId="game" pageName="creative_studio" />
+        </I18nProvider>,
+      );
+    });
+    const bar = host.querySelector('[data-testid="first-export-upsell-bar"]');
+    expect(bar).not.toBeNull();
+
+    const storage = safeLocalStorage()!;
+    const previousScope = storage.getItem(PRIVATE_SCOPE_STORAGE_KEY);
+    storage.setItem(PRIVATE_SCOPE_STORAGE_KEY, 'moved-private-scope');
+    try {
+      await act(async () => {
+        bar!.querySelector<HTMLButtonElement>('button[aria-label="Dismiss"]')!.click();
+      });
+    } finally {
+      if (previousScope === null) storage.removeItem(PRIVATE_SCOPE_STORAGE_KEY);
+      else storage.setItem(PRIVATE_SCOPE_STORAGE_KEY, previousScope);
+    }
+
+    expect(host.querySelector('[data-testid="first-export-upsell-bar"]')).toBeNull();
+    expect(storage.getItem('opengame.first-export-upsell.dismissed.v1:acct-e15-stale-epoch')).toBeNull();
   });
 });
