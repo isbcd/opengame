@@ -228,18 +228,35 @@ describe('Cloud Phase 1 feature gates', () => {
     ['/agent?mode=game', 768, false],
     ['/agent', 768, false],
     ['/agent/review-chat', 1440, false],
+    ['/studios/game', 390, true],
+    ['/studio/game/', 390, true],
+    ['/studio/game/', 768, false],
     ['/explore', 390, false],
   ] as const)('places Help beside navigation on narrow Studio/Agent pages (%s, %d px)', async (path, width, inDrawer) => {
     vi.stubGlobal('innerWidth', width);
-    await mountApp(path);
-    const floating = document.querySelector('[data-testid="floating-help-widget"]');
-    if (!inDrawer) {
-      expect(floating?.querySelector('[aria-label="Help"]')).toBeTruthy();
-      return;
+    const meta = document.createElement('meta');
+    if (path.startsWith('/studio/')) {
+      meta.name = 'od-public-base';
+      meta.content = '/studio';
+      Object.assign(meta.dataset, { origin: location.origin, api: '/studio/_api/site', auth: '/studio/_api/game', assets: '/studio-assets/game/abc123' });
+      document.head.append(meta);
     }
-    expect(floating).toBeNull();
-    await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open sidebar"]')!.click());
-    expect(document.querySelector('.om-app-sidebar-drawer .om-app-sidebar-foot')?.textContent).toContain('Help');
+    resetPublicBaseCache();
+    setCloudFeatureOverridesForTest({ gameStudio: true });
+    try {
+      await mountApp(path);
+      const floating = document.querySelector('[data-testid="floating-help-widget"]');
+      if (!inDrawer) {
+        expect(floating?.querySelector('[aria-label="Help"]')).toBeTruthy();
+        return;
+      }
+      expect(floating).toBeNull();
+      await act(async () => container.querySelector<HTMLButtonElement>('[aria-label="Open sidebar"]')!.click());
+      expect(document.querySelector('.om-app-sidebar-drawer .om-app-sidebar-foot')?.textContent).toContain('Help');
+    } finally {
+      meta.remove();
+      resetPublicBaseCache();
+    }
   });
 
   it('keeps hosted OpenGame creation available alongside external media MCP setup', async () => {
