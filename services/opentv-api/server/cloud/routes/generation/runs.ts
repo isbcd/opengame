@@ -71,8 +71,8 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
         const orderSeq = String(++seq);
         await cx.query(`INSERT INTO tv_jobs(workspace_id,job_id,run_id,node_id,amr_workspace_member_id,amr_workspace_role)
           VALUES ($1,$2,$3,$4,$5,$6)`, [ws, id, run, step.nodeId, memberId, role]);
-        await cx.query(`INSERT INTO tv_video_orders(workspace_id,job_id,project_id,canvas_id,node_id,order_seq,idempotency_key,request_body_sha256,quote_id,modality,status,inspect_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'queued',now())`, [ws, id, project, canvas, step.nodeId, orderSeq, orderKey(ws, id, orderSeq), digest(step.body), quoteId, step.modality ?? 'video']);
+        await cx.query(`INSERT INTO tv_video_orders(workspace_id,job_id,project_id,canvas_id,node_id,order_seq,idempotency_key,request_body_sha256,quote_id,modality,retry_reason,status,inspect_at)
+          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'queued',now())`, [ws, id, project, canvas, step.nodeId, orderSeq, orderKey(ws, id, orderSeq), digest(step.body), quoteId, step.modality ?? 'video', i > 0 ? 'user_confirmed_regenerate' : null]);
       }
     }
     await bus.save(ws, run, { steps, sessionHash });
