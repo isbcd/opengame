@@ -1,7 +1,7 @@
 import { useCallback } from "react";
 import { chatHeaders, submissionConflict } from "../../../../shared/chat-submission";
 import { useI18n } from "../../i18n/I18n";
-import { useTaskSubmission } from "../../motion/useTaskSubmission";
+import { useTaskSubmission } from "../../hooks/useTaskSubmission";
 import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch } from "../../motion/swrCache";
 import { chatConflict } from "../../utils/chatConflict";
 
