@@ -393,8 +393,7 @@ export function parseAmrUnsupportedProfileError(errorMessage: string): CloudImag
  * Returns `null` if the error is not a profile error or no better published profile exists.
  */
 export function adaptImageBodyFromAmrProfileError(bodyStr: string, errorMessage: string): string | null {
-  const supported = parseAmrUnsupportedProfileError(errorMessage);
-  if (!supported.length) return null;
+  if (!errorMessage.trim()) return null;
   let parsed: Record<string, unknown>;
   try {
     const raw = JSON.parse(bodyStr);
@@ -403,22 +402,47 @@ export function adaptImageBodyFromAmrProfileError(bodyStr: string, errorMessage:
   } catch {
     return null;
   }
-  const currentOutput = isRecord(parsed.output) ? parsed.output : {};
-  const reqRatio = typeof currentOutput.aspect_ratio === 'string' && currentOutput.aspect_ratio.trim()
-    ? currentOutput.aspect_ratio.trim()
-    : '9:16';
-  const reqRes = typeof currentOutput.resolution === 'string' && currentOutput.resolution.trim()
-    ? currentOutput.resolution.trim()
-    : undefined;
-  const picked = pickBestImageOutputProfile(reqRatio, reqRes, supported);
-  if (!picked) return null;
-  if (picked.aspect_ratio === currentOutput.aspect_ratio && picked.resolution === currentOutput.resolution) {
-    return null;
+
+  const supported = parseAmrUnsupportedProfileError(errorMessage);
+  if (supported.length > 0) {
+    const currentOutput = isRecord(parsed.output) ? parsed.output : {};
+    const reqRatio = typeof currentOutput.aspect_ratio === 'string' && currentOutput.aspect_ratio.trim()
+      ? currentOutput.aspect_ratio.trim()
+      : '9:16';
+    const reqRes = typeof currentOutput.resolution === 'string' && currentOutput.resolution.trim()
+      ? currentOutput.resolution.trim()
+      : undefined;
+    const picked = pickBestImageOutputProfile(reqRatio, reqRes, supported);
+    if (
+      picked
+      && (picked.aspect_ratio !== currentOutput.aspect_ratio || picked.resolution !== currentOutput.resolution)
+    ) {
+      return JSON.stringify({
+        ...parsed,
+        output: { aspect_ratio: picked.aspect_ratio, resolution: picked.resolution },
+      });
+    }
   }
-  return JSON.stringify({
-    ...parsed,
-    output: { aspect_ratio: picked.aspect_ratio, resolution: picked.resolution },
-  });
+
+  // Dynamic pre-billing recovery for image input count limits or models that disallow edits.
+  if (Array.isArray(parsed.images) && parsed.images.length > 0) {
+    if (/does not support.*edit|edits?.*(?:not supported|unsupported|disabled)/i.test(errorMessage)) {
+      const next = { ...parsed };
+      delete next.images;
+      return JSON.stringify(next);
+    }
+    const limitMatch = /(?:at most|max(?:imum)?|up to|limit(?:ed)? to|max_input_images\s*[:=]?)\s*(\d+)\s*(?:input\s*)?images?/i.exec(errorMessage);
+    if (limitMatch) {
+      const limit = Number(limitMatch[1]);
+      if (Number.isInteger(limit) && limit >= 1 && parsed.images.length > limit) {
+        return JSON.stringify({
+          ...parsed,
+          images: parsed.images.slice(0, limit),
+        });
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -467,21 +491,39 @@ export function resolveCloudVideoDuration(
   return [...published].sort((a, b) => Math.abs(a - requestedDuration) - Math.abs(b - requestedDuration))[0];
 }
 
+// Fallback video audio constraints when live AMR `/v1/media/models` rows omit `capabilities.audio`.
+// Shared SSOT across both quote estimation (`pilot/media.ts`) and execution (`workers/gen/plan.ts`).
+export const NO_AUDIO_PARAM_VIDEO_MODELS: ReadonlySet<string> = new Set(['wan-2.7', 'kling-4.5-preview']);
+export const ALWAYS_ON_AUDIO_VIDEO_MODELS: ReadonlySet<string> = new Set(['magi-2']);
+
 /**
- * Dynamically resolves `generate_audio` against live AMR catalog `capabilities.audio`.
- * Returns `undefined` when catalog indicates the parameter/value is unsupported.
+ * Dynamically resolves `generate_audio` against live AMR catalog `capabilities.audio`,
+ * falling back to known model wire constraints when `capabilities.audio` is omitted.
+ * Returns `undefined` when the parameter/value is unsupported.
  */
 export function resolveCloudVideoAudioParam(
   requestedGenerateAudio: boolean | undefined,
   capabilities: CloudModelCapabilities | undefined,
+  bareModel?: string,
 ): { handled: boolean; value: boolean | undefined } {
   const audioCap = capabilities?.audio;
-  if (!audioCap) return { handled: false, value: requestedGenerateAudio };
-  if (audioCap.values.length === 0) return { handled: true, value: undefined };
-  if (requestedGenerateAudio === undefined) return { handled: true, value: undefined };
-  const token = requestedGenerateAudio ? 'on' : 'off';
-  if (!audioCap.values.includes(token)) return { handled: true, value: undefined };
-  return { handled: true, value: requestedGenerateAudio };
+  if (audioCap) {
+    if (audioCap.values.length === 0) return { handled: true, value: undefined };
+    if (requestedGenerateAudio === undefined) return { handled: true, value: undefined };
+    const token = requestedGenerateAudio ? 'on' : 'off';
+    if (!audioCap.values.includes(token)) return { handled: true, value: undefined };
+    return { handled: true, value: requestedGenerateAudio };
+  }
+  const normalized = bareModel?.trim().replace(/^opendesign:/i, '').toLowerCase() ?? '';
+  if (normalized) {
+    if (NO_AUDIO_PARAM_VIDEO_MODELS.has(normalized)) {
+      return { handled: true, value: undefined };
+    }
+    if (ALWAYS_ON_AUDIO_VIDEO_MODELS.has(normalized) && requestedGenerateAudio === false) {
+      return { handled: true, value: undefined };
+    }
+  }
+  return { handled: false, value: requestedGenerateAudio };
 }
 
 export type CloudVideoImageRole = 'first_frame' | 'last_frame' | 'reference';
@@ -662,17 +704,28 @@ export function adaptVideoBodyFromAmrError(bodyStr: string, errorMessage: string
     changed = true;
   }
 
-  // 5. Ratio rejected when frame inputs are attached (or must be omitted / adaptive)
+  // 5. Ratio rejected when frame inputs are attached (or must be omitted / adaptive),
+  //    or conversely required when omitted on a future provider.
   if (
     'ratio' in next
-    && lower.includes('ratio')
-    && (lower.includes('first_frame') || lower.includes('last_frame') || lower.includes('adaptive') || lower.includes('not supported') || lower.includes('unsupported'))
+    && (
+      (lower.includes('ratio')
+        && (lower.includes('first_frame') || lower.includes('last_frame') || lower.includes('adaptive') || lower.includes('not supported') || lower.includes('unsupported') || lower.includes('invalid')))
+      || (!changed && Array.isArray(parsed.images) && parsed.images.length > 0 && /invalid_request|check the request parameters/i.test(errorMessage))
+    )
   ) {
     if (lower.includes('adaptive') && next.ratio !== 'adaptive') {
       next.ratio = 'adaptive';
     } else {
       delete next.ratio;
     }
+    changed = true;
+  } else if (
+    !('ratio' in next)
+    && lower.includes('ratio')
+    && /(required|missing|must be)/i.test(errorMessage)
+  ) {
+    next.ratio = 'adaptive';
     changed = true;
   }
 
@@ -688,6 +741,17 @@ export function adaptVideoBodyFromAmrError(bodyStr: string, errorMessage: string
         changed = true;
       }
     }
+  }
+
+  // 7. Unsupported video reference input on a model that does not accept `videos`
+  if (
+    !changed
+    && Array.isArray(parsed.videos)
+    && parsed.videos.length > 0
+    && /videos?.*(?:not supported|unsupported)|does not support.*videos?/i.test(errorMessage)
+  ) {
+    delete next.videos;
+    changed = true;
   }
 
   if (!changed) return null;

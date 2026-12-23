@@ -292,6 +292,16 @@ export function getStaleNodeIds(nodes: CanvasNode[]): string[] {
     .map((n) => n.id);
 }
 
+const RENDERABLE_EDITOR_SOURCE_KINDS = new Set([
+  'video',
+  'editor',
+  'image',
+  'character',
+  'scene',
+  'prop',
+  'media',
+]);
+
 export function isRenderableEditorNode(
   graph: { nodes: readonly CanvasNode[]; edges?: readonly CanvasEdge[] },
   node: CanvasNode,
@@ -307,7 +317,7 @@ export function isRenderableEditorNode(
     const srcKind = String(src.type ?? (src.data as Record<string, unknown>)?.nodeType ?? '')
       .trim()
       .toLowerCase();
-    if (srcKind === 'video') return true;
+    if (RENDERABLE_EDITOR_SOURCE_KINDS.has(srcKind)) return true;
   }
   return false;
 }

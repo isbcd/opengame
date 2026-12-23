@@ -347,6 +347,27 @@ describe('Dynamic AMR model capability extraction & parameter adaptation', () =>
     assert.ok(badRes);
     assert.equal(JSON.parse(badRes!).resolution, '480p');
 
+    const opaqueFrameRatio = adaptVideoBodyFromAmrError(
+      JSON.stringify({ model: 'kling-4.0', prompt: 'pan', ratio: '16:9', images: [{ asset_id: 'a1', role: 'first_frame' }] }),
+      '[code=invalid_request] The request is invalid. Please check the request parameters.',
+    );
+    assert.ok(opaqueFrameRatio);
+    assert.equal(JSON.parse(opaqueFrameRatio!).ratio, undefined);
+
+    const requiredRatio = adaptVideoBodyFromAmrError(
+      JSON.stringify({ model: 'future-strict-ratio', prompt: 'pan', images: [{ asset_id: 'a1', role: 'first_frame' }] }),
+      'ratio is required for this model',
+    );
+    assert.ok(requiredRatio);
+    assert.equal(JSON.parse(requiredRatio!).ratio, 'adaptive');
+
+    const unsupportedVideos = adaptVideoBodyFromAmrError(
+      JSON.stringify({ model: 'future-no-v2v', prompt: 'pan', videos: [{ asset_id: 'v1', role: 'reference' }] }),
+      'model does not support videos input',
+    );
+    assert.ok(unsupportedVideos);
+    assert.equal(JSON.parse(unsupportedVideos!).videos, undefined);
+
     // planSteps honors data.ratio, data.voice, data.text, and promotes mixed first_frame+ref_image on multi-ref video models
     const multiRefCatalog: CloudCatalogModelEntry[] = [
       {
@@ -403,5 +424,28 @@ describe('Dynamic AMR model capability extraction & parameter adaptation', () =>
     const fracEst = prepareMediaEstimateSpec({ model: 'happywan', nodeType: 'video', durationSec: 2.5 });
     assert.equal(fracEst.amrBody?.duration, 3);
     assert.equal(resolveCloudVideoDuration(3.5, undefined), 4);
+
+    // Empty-prompt TTS supplies default input_characters baseline; music/sfx uses audioSubKind/mode instead
+    const emptyTtsEst = prepareMediaEstimateSpec({ model: 'opendesign:elevenlabs-v3', nodeType: 'audio', mode: 'text-to-speech', prompt: '' });
+    assert.equal(emptyTtsEst.amrBody?.input_characters, 100);
+    const musicEst = prepareMediaEstimateSpec(
+      { model: 'opendesign:custom-audio-v9', nodeType: 'audio', prompt: '' },
+      process.env,
+      { audioSubKind: 'music' },
+    );
+    assert.equal(musicEst.amrBody?.input_characters, undefined);
+    assert.equal(musicEst.amrBody?.duration, 5);
+
+    // Layer 2 image adapter caps image count & strips images when edits are unsupported
+    const cappedImgs = adaptImageBodyFromAmrProfileError(
+      JSON.stringify({ model: 'future-img', prompt: 'edit', images: ['a1', 'a2', 'a3'] }),
+      'at most 2 input images are allowed',
+    );
+    assert.deepEqual(JSON.parse(cappedImgs!).images, ['a1', 'a2']);
+    const noEdits = adaptImageBodyFromAmrProfileError(
+      JSON.stringify({ model: 'future-t2i-only', prompt: 'draw', images: ['a1'] }),
+      'model does not support image edits',
+    );
+    assert.equal(JSON.parse(noEdits!).images, undefined);
   });
 });

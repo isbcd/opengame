@@ -71,30 +71,54 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
       assert.equal(edPlan.nodeIds, undefined);
     }
 
-    // Rejects unconnected editors and editors wired only to image/audio sources with no_runnable_nodes
+    // Preserves renderable editor wired to still image sources (still-clip stitch support)
+    const stillImageEditorCanvas = makeCanvas(
+      [
+        makeNode('img-ref', 'image', { label: 'Uploaded Image' }),
+        makeNode('aud-ref', 'audio', { label: 'Uploaded Voiceover' }),
+        makeNode('ed-stills', 'editor', { label: 'Stills Editor' }),
+      ],
+      [
+        { id: 'e-img', source: 'img-ref', target: 'ed-stills' },
+        { id: 'e-aud', source: 'aud-ref', target: 'ed-stills' },
+      ],
+    );
+    const stillsSinglePlan = resolveCloudQuoteScope(stillImageEditorCanvas, { nodeIds: ['ed-stills'] });
+    assert.equal(stillsSinglePlan.kind, 'ready');
+    if (stillsSinglePlan.kind === 'ready') {
+      assert.equal(stillsSinglePlan.nodeId, 'ed-stills');
+      assert.equal(stillsSinglePlan.nodeIds, undefined);
+    }
+    const stillsAllPlan = resolveCloudQuoteScope(stillImageEditorCanvas, { all: true });
+    assert.equal(stillsAllPlan.kind, 'ready');
+    if (stillsAllPlan.kind === 'ready') {
+      assert.equal(stillsAllPlan.nodeId, 'ed-stills');
+    }
+
+    // Rejects unconnected editors and editors wired only to non-visual (text/audio) sources with no_runnable_nodes
     const unconnectedEditorCanvas = makeCanvas([makeNode('ed-orphan', 'editor', { label: 'Orphan Editor' })]);
     const orphanSinglePlan = resolveCloudQuoteScope(unconnectedEditorCanvas, { nodeIds: ['ed-orphan'] });
     assert.deepEqual(orphanSinglePlan, { kind: 'empty', reason: 'no_runnable_nodes' });
     const orphanAllPlan = resolveCloudQuoteScope(unconnectedEditorCanvas, { all: true });
     assert.deepEqual(orphanAllPlan, { kind: 'empty', reason: 'no_runnable_nodes' });
 
-    const imageAudioOnlyEditorCanvas = makeCanvas(
+    const audioTextOnlyEditorCanvas = makeCanvas(
       [
-        makeNode('img-ref', 'image', { label: 'Uploaded Image' }),
+        makeNode('txt-ref', 'text', { label: 'Script Note' }),
         makeNode('aud-ref', 'audio', { label: 'Uploaded Voiceover' }),
-        makeNode('ed-no-video', 'editor', { label: 'No Video Editor' }),
+        makeNode('ed-no-visual', 'editor', { label: 'No Visual Editor' }),
       ],
       [
-        { id: 'e-img', source: 'img-ref', target: 'ed-no-video' },
-        { id: 'e-aud', source: 'aud-ref', target: 'ed-no-video' },
+        { id: 'e-txt', source: 'txt-ref', target: 'ed-no-visual' },
+        { id: 'e-aud', source: 'aud-ref', target: 'ed-no-visual' },
       ],
     );
     assert.deepEqual(
-      resolveCloudQuoteScope(imageAudioOnlyEditorCanvas, { nodeIds: ['ed-no-video'] }),
+      resolveCloudQuoteScope(audioTextOnlyEditorCanvas, { nodeIds: ['ed-no-visual'] }),
       { kind: 'empty', reason: 'no_runnable_nodes' },
     );
     assert.deepEqual(
-      resolveCloudQuoteScope(imageAudioOnlyEditorCanvas, { all: true }),
+      resolveCloudQuoteScope(audioTextOnlyEditorCanvas, { all: true }),
       { kind: 'empty', reason: 'no_runnable_nodes' },
     );
   });

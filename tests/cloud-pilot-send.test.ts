@@ -735,10 +735,15 @@ test('pilot turn: neutral cross-modality and bugfix prompts keep entry_mode supe
     });
     (run.turn as { turnUserMessageId?: string }).turnUserMessageId = msgId;
     await runPilotTurn(run.turn, { requestId: `req-neutral-${idx}`, text: prompt }, run.deps);
-    assert.equal(
-      run.pilot.sends[0].text,
-      `${prompt}\n\n<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>`,
+    assert.ok(
+      run.pilot.sends[0].text.startsWith(
+        `${prompt}\n\n<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>`,
+      ),
       `neutral prompt should keep super-agent with omitted clarification: ${prompt}`,
+    );
+    assert.match(
+      run.pilot.sends[0].text,
+      /<opendesign_design_runtime_guidance>[\s\S]*Non-creation questions & consultation[\s\S]*Never call `prototype_verify`[\s\S]*\/tmp\/\*[\s\S]*allorigins/,
     );
 
     // Simulating Turn 1 completing without an artifact (e.g. Choice Card reply) must keep intent neutral on Turn 2.
@@ -1747,6 +1752,47 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
       entryMode: 'game',
       hasWritableDesignProject: false,
       hasReadOnlyDesignProject: false,
+      isFollowUpTurn: false,
+      isSlidesDeck: false,
+      attachedTemplateIds: [],
+    }),
+    undefined,
+  );
+
+  // Neutral homepage super-agent receives universal cloud sandbox/delivery guardrails (OPEND-8627),
+  // unless a game project or publish flow is active.
+  const neutralHome = pilotDesignRuntimeGuidance({
+    entryMode: 'super-agent',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(neutralHome);
+  assert.match(neutralHome, /Non-creation questions & consultation/);
+  assert.match(neutralHome, /Never call `prototype_verify`/);
+  assert.match(neutralHome, /≤ 18 KB/);
+  assert.match(neutralHome, /mount_conflict/);
+  assert.match(neutralHome, /allorigins/);
+  assert.equal(
+    pilotDesignRuntimeGuidance({
+      entryMode: 'super-agent',
+      hasWritableDesignProject: false,
+      hasReadOnlyDesignProject: false,
+      hasGameProject: true,
+      isFollowUpTurn: false,
+      isSlidesDeck: false,
+      attachedTemplateIds: [],
+    }),
+    undefined,
+  );
+  assert.equal(
+    pilotDesignRuntimeGuidance({
+      entryMode: 'super-agent',
+      hasWritableDesignProject: false,
+      hasReadOnlyDesignProject: false,
+      hasPublishInstructions: true,
       isFollowUpTurn: false,
       isSlidesDeck: false,
       attachedTemplateIds: [],

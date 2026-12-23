@@ -14100,6 +14100,7 @@ export class SuperAgentConversations {
     turnId: string,
     project: Pick<ChatProjectRecord, 'projectId' | 'shelfProjectId' | 'access'>,
     signal?: AbortSignal,
+    remount = false,
   ): Promise<PilotProjectMount> {
     const chat = await this.get(chatId);
     const input = chat.remote?.activeInput;
@@ -14109,7 +14110,7 @@ export class SuperAgentConversations {
     }
     const client = createPilotClient(process.env, { getTicket: async () => stored.grant.token });
     if (!client) throw Object.assign(new Error('The cloud Agent is not configured.'), { status: 503, code: 'pilot_unavailable' });
-    return mountSessionProject(client, chat.threadId, project, signal);
+    return mountSessionProject(client, chat.threadId, project, signal, remount);
   }
 
   async stopPilotSession(sessionKey: string): Promise<void> {
