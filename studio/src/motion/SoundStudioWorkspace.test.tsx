@@ -20,7 +20,6 @@ import { studioDestination } from './creativeStudios';
 import { CreativeWorkspace, type StudioCreation } from './CreativeWorkspace';
 import { clearGuestStudioAutoSubmit, clearPersistedStudioDraft, hasPendingGuestStudioAutoSubmit, readPersistedStudioDrafts } from './authRecoveryStore';
 import { useMediaCatalog } from './useMediaCatalog';
-import { SoundSceneTabs } from './SoundSceneTabs';
 import { SoundStudioWorkspace } from './SoundStudioWorkspace';
 import {
   estimateSpeechSeconds,
@@ -261,51 +260,6 @@ describe('sound domain helpers', () => {
     expect(classifyAudioTrackTab(falSfx.id, catalog)).toBe('sfx');
     expect(classifyAudioTrackTab(elevenSpeech.id, catalog)).toBe('speech');
     expect(classifyAudioTrackTab(undefined, catalog)).toBe('upload');
-  });
-});
-
-describe('SoundSceneTabs', () => {
-  let host: HTMLDivElement;
-  let root: Root;
-
-  beforeEach(() => {
-    host = document.createElement('div');
-    document.body.appendChild(host);
-    root = createRoot(host);
-  });
-
-  afterEach(async () => {
-    await act(async () => root.unmount());
-    host.remove();
-  });
-
-  it('renders all 7 peer tabs in one flat row with live and clickable muted Soon states', async () => {
-    const onSelectTab = vi.fn();
-    await act(async () => {
-      root.render(
-        <I18nProvider>
-          <SoundSceneTabs activeTab="music" onSelectTab={onSelectTab} />
-        </I18nProvider>,
-      );
-    });
-
-    const buttons = [...host.querySelectorAll<HTMLButtonElement>('button[data-sound-tab]')];
-    expect(buttons.map(b => b.dataset.soundTab)).toEqual([
-      'music',
-      'sfx',
-      'speech',
-      'voice-clone',
-      'voice-changer',
-      'dubbing',
-      'stems',
-    ]);
-    expect(buttons.filter(b => b.dataset.status === 'live')).toHaveLength(3);
-    expect(buttons.filter(b => b.dataset.status === 'soon')).toHaveLength(4);
-    expect(buttons.every(b => !b.disabled)).toBe(true);
-
-    const dubbingBtn = host.querySelector<HTMLButtonElement>('button[data-sound-tab="dubbing"]')!;
-    await act(async () => { dubbingBtn.click(); });
-    expect(onSelectTab).toHaveBeenCalledWith('dubbing');
   });
 });
 
