@@ -5,17 +5,19 @@ export function tvRoute(raw?: string | null, query?: URLSearchParams) {
   const pathname = raw.split(/[?#]/, 1)[0];
   if (pathname.split('/').some(segment => /^(?:\.|%2e){1,2}$/i.test(segment))) return home;
   const url = new URL(raw, 'https://tv.invalid');
+  // Legacy tvPath values can already include a query. Keep that route's parameters together.
+  const source = url.search ? url.searchParams : query ?? url.searchParams;
   const route = url.pathname.replace(/\/$/, '');
   let keys: string[] = [];
   if (route === '/remake') keys = ['session', 'adapt', 'run'];
   if (route === '/featured') keys = ['template', 'category'];
   if (/^\/projects\/[^/]+\/interactive(?:\/[^/]+)?$/.test(route)) keys = ['story', 'mode'];
-  if (/^\/projects\/[^/]+\/storyboard(?:\/[^/]+)?$/.test(route) && (query ?? url.searchParams).get('from') === 'remake') {
+  if (/^\/projects\/[^/]+\/storyboard(?:\/[^/]+)?$/.test(route) && source.get('from') === 'remake') {
     keys = ['from', 'session', 'run'];
   }
   const params = new URLSearchParams();
   for (const key of keys) {
-    const value = (query ?? url.searchParams).get(key);
+    const value = source.get(key);
     if (value) params.set(key, value);
   }
   const search = params.size ? '?' + params : '';

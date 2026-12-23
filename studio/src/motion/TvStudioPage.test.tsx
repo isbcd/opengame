@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { createPublicBase, renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -61,12 +62,23 @@ it('keeps frame controls host-owned on load, history traversal, workspace switch
       type: 'opentv:host-sync', workspaceId: 'second', effectiveWriteAccess: 'read_only',
     }), window.location.origin);
     expect(send).toHaveBeenLastCalledWith({ type: 'opentv:navigate', path: '/' }, window.location.origin);
-    vi.spyOn(window.location, 'assign').mockImplementation(() => {});
+    const base = createPublicBase({
+      origin: window.location.origin, pagePrefix: '/studio', apiPrefix: '/studio/_api/site',
+      authPrefix: '/studio/_api/game', assetPrefix: '/studio-assets/game/build',
+    })!;
+    document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta(base));
+    resetPublicBaseCache();
+    const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
     report({ type: 'opentv:auth-required', returnPath: remake + forged });
+    const login = new URL(String(assign.mock.calls[0][0]), window.location.origin);
+    expect(login.pathname).toBe('/studio/_api/game/auth/login');
+    expect(login.searchParams.get('returnTo')).toBe('/studios/tv' + remake);
     expect(recordAuthReturnExpectation).toHaveBeenCalledWith({ returnTo: '/studios/tv' + remake, entryType: 'tv' });
   } finally {
     await act(async () => root.unmount());
     container.remove();
+    document.head.querySelector('meta[name="od-public-base"]')?.remove();
+    resetPublicBaseCache();
     vi.restoreAllMocks();
   }
 });

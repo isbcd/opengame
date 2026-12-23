@@ -714,3 +714,10 @@ it.each([
   expect(readWorkspacePage(source.search, '', source.pathname).tvPath).toBe(tvPath);
   expect(workspacePageHref(source.href, { tvPath: null })).toBe('/studios/tv');
 });
+
+it.each(['/featured?template=t', '/remake?session=s&run=r', '/projects/p/storyboard/c?from=remake&session=s&run=r'])(
+  'retains allowlisted parameters in legacy tvPath %s', path => {
+    const search = new URLSearchParams({ tvPath: path + '&workspaceId=forged', template: 'outer' });
+    expect(readWorkspacePage('?' + search, '', '/studios/tv').tvPath).toBe(path);
+  },
+);
