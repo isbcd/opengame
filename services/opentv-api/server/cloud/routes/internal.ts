@@ -2007,14 +2007,13 @@ export function internalSuperAgentRoutes(
         `SELECT j.job_id, j.node_id, j.status,
            (r.project_id <> $3 OR r.canvas_id <> $4 OR j.amr_workspace_member_id <> $5 OR
              (o.pending AND (o.project_id <> $3 OR o.canvas_id <> $4 OR o.node_id <> j.node_id OR
-               o.quote_id IS DISTINCT FROM $6 OR o.execution_id IS DISTINCT FROM $2 OR
-               o.task_id IS NOT NULL OR o.uncertain_since IS NOT NULL))) AS binding_mismatch,
+               o.quote_id IS DISTINCT FROM $6 OR o.execution_id IS DISTINCT FROM $2))) AS binding_mismatch,
            o.job_id IS NOT NULL AS has_order, o.modality, o.order_seq,
            CASE WHEN o.pending THEN o.request_body_sha256 END AS pending_hash,
-           o.pending AND EXISTS (
+           o.pending AND (o.task_id IS NOT NULL OR o.uncertain_since IS NOT NULL OR EXISTS (
              SELECT 1 FROM tv_video_orders prior WHERE prior.workspace_id = j.workspace_id
                AND prior.job_id = j.job_id AND prior.order_seq < o.order_seq
-           ) AS prior_attempt
+           )) AS prior_attempt
          FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
          LEFT JOIN LATERAL (
            SELECT v.*, ((j.status = 'queued' AND v.status = 'queued') OR

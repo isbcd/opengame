@@ -2889,6 +2889,21 @@ describe('confirmed conversation production', () => {
     });
   }
 
+  it('accepts a queued retry with its original plan but never revives a reconciled attempt', async () => {
+    const f = fixture('shot');
+    f.graph.edges.length = 0;
+    assert.equal((await f.produce()).status, 202);
+    const job = f.jobs[0]!;
+    job.prior_attempt = true;
+    assert.equal((await f.produce()).status, 202);
+    job.status = 'failed';
+    assert.equal((await f.produce()).status, 409);
+    assert.equal(job.status, 'failed');
+    assert.equal(f.orders.length, 1);
+    assert.equal(f.plans.length, 1);
+    assert.deepEqual(f.tickets, [job.job_id]);
+  });
+
   it('never reconstructs a changed order, a previous attempt, or an already submitted job', async () => {
     for (const state of ['changed', 'attempted', 'running']) {
       const f = fixture('shot');
