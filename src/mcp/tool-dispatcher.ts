@@ -1,3 +1,4 @@
+import { pricingHrefForConsole } from '../../shared/pricing-locales.ts';
 import { requireToolScopes } from './tool-scopes.ts';
 import { balanceStopResult, isBalanceRefusal, isFailedBalanceJob } from './media-balance-result.ts';
 import { pilotGameToolError } from './tool-errors.ts';
@@ -1600,7 +1601,7 @@ export class McpToolDispatcher {
       });
     }
     const isMcp = auth.entry === 'mcp';
-    const pricingUrl = () => new URL('/pricing', this.config.OPENDESIGN_CONSOLE_URL).href;
+    const pricingUrl = () => pricingHrefForConsole(this.config.OPENDESIGN_CONSOLE_URL);
     const result = await this.ports.assets.handleAssetsUse(auth, args, {
       compatAlias,
       entrySurface: auth.entry === 'mcp' ? 'mcp_assets_use' : auth.entry === 'web' ? 'studio' : 'unknown',

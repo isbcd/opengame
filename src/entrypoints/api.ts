@@ -1,3 +1,4 @@
+import { pricingHrefForConsole } from '../../shared/pricing-locales.ts';
 import { healthPaths } from '../../gateway/health-paths.ts';
 import { accountPaths, modelPaths, phaseOneCallPath } from '../../gateway/account-paths.ts';
 import {
@@ -1362,7 +1363,7 @@ function createCloudMediaJobsPort(deps: {
         if (auth.entry === 'mcp' && billing?.plan === 'free' && !billing.unavailable && billing.hasBalance === false
           && (state === 'exhausted' || state === 'expired')) {
           throw new CloudError('FORBIDDEN', 'Your free signup image credit is used up.', {
-            status: 403, applied: false, details: { upgradeUrl: new URL('/pricing', deps.consoleUrl).href },
+            status: 403, applied: false, details: { upgradeUrl: pricingHrefForConsole(deps.consoleUrl) },
           });
         }
       }

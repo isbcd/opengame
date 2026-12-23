@@ -1,3 +1,4 @@
+import { pricingHrefForConsole } from '../../shared/pricing-locales.ts';
 import { SIGNUP_RESTRICTED, signupRestrictionMessage } from './signup-restriction.ts';
 import { signupImageParameters, type SignupGrantModel } from '../../shared/signup-grant.ts';
 import { randomUUID } from 'node:crypto';
@@ -560,7 +561,7 @@ export function runMediaGenerationPreflight(input: {
       if (!eligible) {
         throw new CloudError('FORBIDDEN', signupRestrictionMessage(rule.parameters), {
           status: 403, applied: false, retryable: false,
-          details: { legacyCode: SIGNUP_RESTRICTED, upgradeUrl: new URL('/pricing', consoleUrl).href },
+          details: { legacyCode: SIGNUP_RESTRICTED, upgradeUrl: pricingHrefForConsole(consoleUrl) },
         });
       }
       parameters = eligible;
