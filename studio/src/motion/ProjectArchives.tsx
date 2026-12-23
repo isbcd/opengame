@@ -217,16 +217,24 @@ export function useProjectArchives(
     }
     return applyLifecycle(action, projects.map(project => ({ ...project, requestId: crypto.randomUUID() })));
   };
-  async function applyLifecycle(action: LifecycleAction, requests: LifecycleRequest[]) {
-    if (!isCurrentScope() || acting.current || disabled || !requests.length) return;
-    if (action !== 'trash' && !requests.every(isCurrentEntry)) return;
+  async function applyLifecycle(action: LifecycleAction, batch: LifecycleRequest[], attempt: 'initial' | 'retry' = 'initial') {
+    if (!isCurrentScope() || acting.current || disabled) return;
+    // The initial confirmation covers the entire selection. Failed entries can be retried independently.
+    const eligible = (items: LifecycleRequest[]) => {
+      if (action === 'trash') return items;
+      if (attempt === 'retry') return items.filter(isCurrentEntry);
+      return items.every(isCurrentEntry) ? items : [];
+    };
+    let requests = eligible(batch);
+    if (!requests.length) return;
     acting.current = true; setBusy(action);
     const completed = new Set<string>(), failed: LifecycleRequest[] = [];
     let fallback: string | undefined, failure: string | undefined;
     const current = workspace.status?.projectId;
     try {
       await waitForSaves();
-      if (action !== 'trash' && !requests.every(isCurrentEntry)) return;
+      requests = eligible(requests);
+      if (!requests.length) return;
       // Move the displayed project last so the fallback cannot be another selected row.
       const ordered = action === 'trash' ? [...requests].sort((a, b) => Number(a.projectId === current) - Number(b.projectId === current)) : requests;
       for (const request of ordered) {
@@ -258,7 +266,7 @@ export function useProjectArchives(
       const message = completed.size
         ? t('Updated {count}; {failed} failed: {message}', { count: completed.size, failed: failed.length, message: failure ?? '' })
         : t('Project action failed: {message}', { message: failure ?? '' });
-      toast.showToast(message, 'error', 'feedback', { label: t('Retry'), key: requests[0].requestId, onClick: () => applyLifecycle(action, failed) });
+      toast.showToast(message, 'error', 'feedback', { label: t('Retry'), key: requests[0].requestId, onClick: () => applyLifecycle(action, failed, 'retry') });
     }
     if (fallback && fallback !== current) workspace.followActiveProject(fallback);
   }
