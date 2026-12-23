@@ -55,12 +55,12 @@ type Filter = 'recommended' | Category;
 const extra = new Set<Category>(['document', 'webgl']);
 const batch = 24;
 
-// A fixed two-row landscape (16:9 / 4:3 safe) selection of multi-dimensional top-converting
-// official games with clean English key art. Keeps home cards free of cropped portrait covers,
-// low-visual screenshots, and locale-mismatched artwork.
+// A fixed two-row landscape (16:9 / 4:3 safe) selection blending top-converting official anchors
+// with fresh, high-craft English key art across distinct genres. Keeps home cards free of cropped
+// portrait covers, low-visual screenshots, and locale-mismatched artwork.
 const featuredGames = [
-  'plants-vs-zombies', 'dream-kitchen-chef', 'billiards-3d-pro', 'gold-miner',
-  'boba-tea-adventure', 'fruit-slash-frenzy', 'big-hero-squad', 'hoop-dunk-master',
+  'plants-vs-zombies', 'boba-tea-adventure', 'assault-duel-combat', 'zuma-marble-blast',
+  'dream-kitchen-chef', 'heroes-tactics-war', 'bear-dash-runner', 'billiards-3d-pro',
 ].flatMap(id => {
   const game = bundledGames.find(item => item.id === id);
   return game ? [{ ...game, cover: 'cover.webp' }] : [];
