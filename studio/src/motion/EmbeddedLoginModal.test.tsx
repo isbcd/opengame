@@ -62,6 +62,12 @@ async function submit() {
   await act(async () => { host.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
 }
 
+it('excludes the dialog itself when padding or backdrop clicks target it directly', async () => {
+  await render();
+  const dialog = host.querySelector('dialog');
+  expect(dialog?.matches('[data-studio-auth-private][data-tracert-ignore][data-tracert-mask]')).toBe(true);
+});
+
 it('confirms the server session, restores the draft, and never invokes a saved send callback', async () => {
   const onCompleted = vi.fn();
   const onAuthSuccess = vi.fn();

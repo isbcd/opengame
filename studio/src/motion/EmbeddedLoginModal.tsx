@@ -170,8 +170,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   if (!props.open) return null;
   return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
-    onCancel={event => { event.preventDefault(); close(); }}>
-    <div className="om-embedded-auth-layout" {...authCaptureAttributes}>
+    onCancel={event => { event.preventDefault(); close(); }}
+    {...authCaptureAttributes}>
+    <div className="om-embedded-auth-layout">
       <IconButton type="button" variant="ghost" className="om-embedded-auth-close" aria-label={t('Close')} icon={<RemixIcon name="close-line" size={18} />} onClick={close} />
       <div className="om-embedded-auth-form-pane">
         {(!configuration || redirecting) && <div className="om-embedded-auth-heading">
