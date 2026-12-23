@@ -81,7 +81,9 @@ export function optionalProjectSourceUrl(projectId: string, path: string): strin
   return buildProjectApiPath(projectId, "/files/" + encodeURIComponent(path) + "?optional=1");
 }
 
+export const STUDIO_API_PREFIX = "/api";
+
 export function buildProjectApiPath(projectId: string, suffix = ""): string {
   const normalizedSuffix = suffix && !suffix.startsWith("/") ? `/${suffix}` : suffix;
-  return `/api/projects/${encodeProjectId(projectId)}${normalizedSuffix}`;
+  return `${STUDIO_API_PREFIX}/projects/${encodeProjectId(projectId)}${normalizedSuffix}`;
 }

@@ -1,3 +1,4 @@
+import { buildProjectApiPath, STUDIO_API_PREFIX } from '../../studio/src/utils/projectRouting.ts';
 import { rm } from 'node:fs/promises';
 import { apiUrl, CLOUD_API_PREFIX, LEGACY_API_PREFIX } from '../../shared/api-paths.ts';
 import assert from 'node:assert/strict';
@@ -62,8 +63,7 @@ for (const mode of ['single', 'split', 'legacy'] as const) {
     t.after(() => rm(root, { recursive: true, force: true }));
     const api = createMergedSiteTestApp(root, { ...env, APP_DATA_DIR: root }, store);
     const owner = { 'x-studio-draft-state': 'owned', 'x-studio-draft-user-id': a.user.id, 'x-studio-draft-workspace-id': a.workspace.id };
-    const studio = '/api';
-    const paths = [studio + '/projects/shared/render', studio + '/exports/job/archive',
+    const paths = [buildProjectApiPath('shared', '/render'), STUDIO_API_PREFIX + '/exports/job/archive',
       ...['/projects/shared/render', '/projects/shared/exports', '/exports/job/archive', '/render/job/archive']
         .map(path => LEGACY_API_PREFIX + path)];
     for (const path of paths) {
