@@ -4,6 +4,7 @@ import type { CanvasNode } from '../../../../../../packages/opentv-shared/types.
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { digest } from '../../auth/amr.ts';
 import type { CloudCatalogModelEntry, Media } from '../../pilot/media.ts';
+import { confirmedQuoteGraph } from '../../pilot/quotes.ts';
 import { isSpeechNode, orderKey, planSteps, transaction } from '../../workers/gen/plan.ts';
 import { advance, jobView, type JobView, type Transport } from '../../workers/gen/queue.ts';
 
@@ -20,34 +21,39 @@ interface Start {
 export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, input: Start) {
   const { workspaceId: ws, memberId, role } = actor;
   const { project, canvas, node, quoteId, sessionHash } = input;
-  // The merged schema has no executed_run_id. A confirmation maps to exactly one run.
   const run = digest(JSON.stringify([ws, quoteId]));
   const stage = (catalog?: CloudCatalogModelEntry[]) => transaction(db, async cx => {
-    const quote = await cx.query(`SELECT 1 FROM tv_quote_confirmations WHERE workspace_id=$1
+    // Lock in the same order as internal production, serializing per-canvas order sequences.
+    const { rows: [row] } = await cx.query(`SELECT graph::text, revision::text FROM tv_canvases
+      WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 FOR UPDATE`, [ws, project, canvas]);
+    if (!row) return { error: 'Canvas not found', code: 404 } as const;
+    const { rows: [quote] } = await cx.query(`SELECT node_id, input_fingerprint, batch_id, execution_id
+      FROM tv_quote_confirmations WHERE workspace_id=$1
       AND project_id=$2 AND quote_id=$3 AND member_id=$4 AND revoked_at IS NULL
       AND confirmed_at<=now() AND expires_at>now()
       FOR UPDATE`, [ws, project, quoteId, memberId]);
-    if (!quote.rowCount) return { error: 'Quote confirmation required', code: 402 } as const;
-    const prior = await cx.query<JobView>(jobView + ' AND j.run_id=$2', [ws, run]);
-    if (prior.rowCount) {
-      if (prior.rows[0].canvasId !== canvas || (node && (prior.rows.length !== 1 || prior.rows[0].nodeId !== node))) {
-        return { error: 'Quote already used', code: 409 } as const;
+    if (!quote) return { error: 'Quote confirmation required', code: 402 } as const;
+    const graph = confirmedQuoteGraph(project, canvas, { ...quote, ...row }, node === undefined ? undefined : [node]);
+    if (!graph) return { error: 'QUOTE_FINGERPRINT_MISMATCH', code: 409 } as const;
+
+    // Pilot owns dispatch for its execution. A node may have several outputs in that run.
+    for (const id of quote.execution_id ? [quote.execution_id, run] : [run]) {
+      const prior = await cx.query<JobView>(jobView + ' AND j.run_id=$2', [ws, id]);
+      if (!prior.rowCount) continue;
+      const jobs = node ? prior.rows.filter(j => j.nodeId === node) : prior.rows;
+      if (!jobs.length || jobs.some(j => j.projectId !== project || j.canvasId !== canvas)) {
+        return { error: 'QUOTE_FINGERPRINT_MISMATCH', code: 409 } as const;
       }
-      return { jobs: prior.rows };
+      return { jobs };
     }
 
-    // tv_active_order protects a job. Lock the canvas to also serialize *different*
-    // jobs competing for the same node, and allocate monotonic per-canvas sequences.
-    const { rows: [row] } = await cx.query(`SELECT graph, revision::text FROM tv_canvases
-      WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 FOR UPDATE`, [ws, project, canvas]);
-    if (!row) return { error: 'Canvas not found', code: 404 } as const;
-    if (!catalog && input.media && Array.isArray(row.graph?.nodes) && row.graph.nodes.some((n: CanvasNode) => {
+    if (!catalog && input.media && graph.nodes.some((n: CanvasNode) => {
       if (node && n?.id !== node) return false;
       if (isSpeechNode(n)) return true;
       const kind = String(n?.type ?? (n?.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
       return kind === 'image' || kind === 'video' || kind === 'audio';
     })) return null;
-    const steps = planSteps(row.graph, node, catalog);
+    const steps = planSteps(graph, node, catalog);
     const existing = await cx.query<JobView>(jobView + ` AND r.project_id=$2 AND r.canvas_id=$3
       AND j.node_id=ANY($4) AND j.status IN ('queued','running','submitting','cancelling')`,
       [ws, project, canvas, steps.map(s => s.nodeId)]);
@@ -81,7 +87,7 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
   // Fetch live dynamic model capabilities/voices outside DB locks, then recheck the quote and canvas.
   const result = await stage() ?? await stage(await input.media!.catalog(actor));
   if (!result) throw new Error('Missing model catalog');
-  if (result.jobs) await advance(db, bus, ws, result.jobs[0].runId);
+  if (result.jobs?.[0]?.runId === run) await advance(db, bus, ws, run);
   return result;
 }
 

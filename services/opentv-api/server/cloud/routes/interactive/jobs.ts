@@ -3,13 +3,12 @@ import { Queue } from 'bullmq';
 import type { Hono } from 'hono';
 import { resolveSessionSecret } from '../../auth/session.ts';
 import type { Pool } from 'pg';
-import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-shared/types.ts';
 import { batchGenerateSchema, generateNodeSchema, renderVideosSchema } from './schema.ts';
 import { digest } from '../../auth/amr.ts';
 import { type CloudEnv } from '../../auth/session.ts';
-import { fingerprint } from '../../pilot/quotes.ts';
+import { confirmedQuoteGraph, planQuotedSteps } from '../../pilot/quotes.ts';
 import { redis, runtime } from '../../runtime.ts';
-import { orderKey, planSteps } from '../../workers/gen/plan.ts';
+import { orderKey } from '../../workers/gen/plan.ts';
 import { advance, transport, type Transport } from '../../workers/gen/queue.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
 import { name, transaction } from '../projects/common.ts';
@@ -37,10 +36,10 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
     if (!quoteId || !cookie) return;
     if (target !== 'video' || !selected.length) fail(422, 'video_nodes_required');
     const canvasId = selected[0].media.sourceCanvasId;
-    const ids = new Set(selected.map(n => n.media.sourceCanvasNodeId));
-    if (!canvasId || ids.has(undefined) || ids.size !== selected.length ||
+    const ids = new Set(selected.map(n => n.media.sourceCanvasNodeId).filter((id): id is string => !!id));
+    if (!canvasId || ids.size !== selected.length ||
         selected.some(n => n.media.sourceCanvasId !== canvasId)) fail(422, 'link_canvas_nodes_first');
-    const { rows: [quote] } = await tx.query(`SELECT q.execution_id, q.input_fingerprint, q.batch_id,
+    const { rows: [quote] } = await tx.query(`SELECT q.execution_id, q.input_fingerprint, q.batch_id, q.node_id,
       c.revision::text, c.graph::text FROM tv_quote_confirmations q
       JOIN tv_auth_sessions s USING(workspace_id,auth_user_id)
       JOIN tv_dag_runs r ON r.workspace_id=q.workspace_id AND r.project_id=q.project_id AND r.run_id=q.execution_id
@@ -53,11 +52,9 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
       [ws, project, c.get('actor').memberId, quoteId, digest(cookie), canvasId]);
     if (!quote) return;
     const run = quote.execution_id;
-    const binding = { canvasId, expectedRevision: quote.revision, batchId: quote.batch_id };
-    const nodeId = one ? selected[0].media.sourceCanvasNodeId : undefined;
-    if (fingerprint(project, { ...binding, nodeId }, quote.graph) !== quote.input_fingerprint) return;
-    const graph: { nodes: CanvasNode[]; edges?: CanvasEdge[] } = JSON.parse(quote.graph);
-    const steps = planSteps(graph, nodeId);
+    const graph = confirmedQuoteGraph(project, canvasId, quote, [...ids]);
+    if (!graph) fail(409, 'batch_mismatch');
+    const steps = planQuotedSteps(graph, ids);
     const { rows } = await tx.query(`SELECT job_id, node_id, status FROM tv_jobs
       WHERE workspace_id=$1 AND run_id=$2 AND amr_workspace_member_id=$3 FOR UPDATE`,
       [ws, run, c.get('actor').memberId]);

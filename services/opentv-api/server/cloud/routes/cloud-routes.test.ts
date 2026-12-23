@@ -5,16 +5,18 @@ import { Hono } from 'hono';
 import type { Pool } from 'pg';
 import { sanitizeSafeText } from '../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { cloudPrefix, type WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
+import { createBlankStory } from '../../../../../packages/opentv-shared/interactive-templates.ts';
 import type { InteractiveStoryDocument } from '../../../../../packages/opentv-shared/interactive-types.ts';
 import { digest, type Amr } from '../auth/amr.ts';
 import type { CloudEnv } from '../auth/session.ts';
 import { Denied } from '../pilot/access.ts';
 import { media as pilotMedia } from '../pilot/media.ts';
-import { canonicalQuoteNodeScope, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
+import { canonicalQuoteNodeScope, fingerprint, parseQuoteNodeScope, planQuotedSteps, quotes } from '../pilot/quotes.ts';
 import type { Storage } from '../storage/index.ts';
 import type { Transport } from '../workers/gen/queue.ts';
 import { stores } from './assets/media.ts';
 import { generation } from './generation/index.ts';
+import { jobs as interactiveJobs } from './interactive/jobs.ts';
 import { interactive, projectInteractive } from './interactive/index.ts';
 import { projects } from './projects/index.ts';
 
@@ -34,6 +36,141 @@ function withActor(app: Hono<CloudEnv>, sessionSecret = 'session-secret-123456')
   });
   return app;
 }
+
+describe('Confirmed generation scope', () => {
+  function fixture(scope: string | null, staged: string[] = []) {
+    const graph = {
+      nodes: ['a', 'b', 'c'].map(id => ({ id, type: 'video', data: { model: 'happywan', prompt: id } })),
+      edges: [],
+    };
+    const graphText = JSON.stringify(graph, null, 1);
+    const quote = {
+      node_id: scope, batch_id: 'batch', execution_id: staged.length ? 'pilot' : null,
+      input_fingerprint: fingerprint('p1', {
+        canvasId: 'c1', expectedRevision: '1', batchId: 'batch', nodeId: scope ?? undefined,
+      }, graphText),
+    };
+    const story = createBlankStory({ projectId: 'p1', storyId: 'story' });
+    story.nodes = graph.nodes.map(({ id }) => ({
+      ...story.nodes[0], id: 'scene-' + id,
+      media: { ...story.nodes[0].media, sourceCanvasId: 'c1', sourceCanvasNodeId: id },
+    }));
+    story.startNodeId = 'scene-a';
+    const job = (id: string, runId: string, nodeId: string) =>
+      ({ id, runId, nodeId, projectId: 'p1', canvasId: 'c1', status: 'queued' });
+    const rows = staged.map((node, i) => job('prior-' + i, 'pilot', node));
+    const writes: string[] = [];
+    const result = (rows: unknown[]) => ({ rows, rowCount: rows.length });
+    const client = {
+      async query(sql: string, args: string[] = []) {
+        if (sql.includes('FROM tv_projects')) return result([{ owner_member_id: TEST_ACTOR.memberId, visibility: 'team' }]);
+        if (sql.includes('FROM tv_interactive_stories')) return result([{ project_id: 'p1', story_id: 'story', draft: story }]);
+        if (sql.includes('FROM tv_quote_confirmations')) return result([{ ...quote, revision: '1', graph: graphText }]);
+        if (sql.includes('FROM tv_canvases')) return result([{ graph: graphText, revision: '1' }]);
+        if (sql.includes('SELECT job_id, node_id, status FROM tv_jobs')) {
+          return result(rows.map(j => ({ job_id: j.id, node_id: j.nodeId, status: j.status })));
+        }
+        if (sql.includes('FROM tv_jobs j')) return result(rows.filter(j => j.runId === args[1]));
+        if (sql.includes('COALESCE(max')) return result([{ seq: '0' }]);
+        if (sql.includes('INSERT INTO tv_jobs')) rows.push(job(args[1], args[2], args[3]));
+        const table = /INSERT INTO (tv_\w+)/.exec(sql)?.[1];
+        if (table) writes.push(table);
+        return result([]);
+      },
+      release() {},
+    };
+    const db = { connect: async () => client, query: client.query } as unknown as Pool;
+    let plan: unknown;
+    const bus = {
+      save: async (_ws: string, _run: string, data: unknown) => { plan = data; },
+      load: async () => plan, enqueue: async () => {}, client: { publish: async () => {} },
+    } as unknown as Transport;
+    const app = withActor(new Hono<CloudEnv>());
+    app.route('/generation', generation(db, bus));
+    interactiveJobs(app, db, bus);
+    app.onError((error, c) => {
+      const detail = error as Error & { status?: number; code?: string };
+      if (detail.status === 409) return c.json({ error: detail.code }, 409);
+      throw error;
+    });
+    const post = (path: string, body = {}) => app.request(path, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ quoteId: 'q1', ...body }),
+    });
+    return {
+      quote, writes, rows,
+      run: (node?: string) => post('/generation/projects/p1/canvases/c1' + (node ? '/nodes/' + node : '') + '/run'),
+      story: (...ids: string[]) => ids.length === 1
+        ? post('/story/generate-node', { target: 'video', nodeId: 'scene-' + ids[0] })
+        : post('/story/generate-batch', { target: 'video', nodeIds: ids.map(id => 'scene-' + id) }),
+    };
+  }
+
+  for (const [scope, node, expected] of [
+    ['a', 'a', ['a']], ['subset:a,b', 'b', ['b']], [null, 'b', ['b']], [null, undefined, ['a', 'b', 'c']],
+  ] as const) {
+    it(`runs ${node ?? 'canvas'} within ${scope ?? 'full batch'} once`, async () => {
+      const f = fixture(scope);
+      const first = await f.run(node);
+      assert.equal(first.status, 202);
+      assert.deepEqual(f.rows.map(j => j.nodeId), expected);
+      const repeat = await f.run(node);
+      assert.equal(repeat.status, 202);
+      assert.deepEqual(await repeat.json(), await first.json());
+      assert.deepEqual(f.writes, ['tv_dag_runs', ...expected.flatMap(() => ['tv_jobs', 'tv_video_orders'])]);
+    });
+  }
+
+  it('rejects a different node, a wider canvas or a changed binding before writing', async () => {
+    for (const scope of ['a', 'subset:a,b']) {
+      const f = fixture(scope);
+      for (const node of ['c', undefined]) {
+        const response = await f.run(node);
+        assert.equal(response.status, 409);
+        assert.equal((await response.json() as { error: string }).error, 'QUOTE_FINGERPRINT_MISMATCH');
+      }
+      f.quote.batch_id = 'changed';
+      assert.equal((await f.run('a')).status, 409);
+      assert.deepEqual(f.writes, []);
+    }
+  });
+
+  it('rejects invalid stored scope and stale fingerprints even on replay', async () => {
+    const malformed = fixture('subset:a,');
+    assert.equal((await malformed.run('a')).status, 409);
+    assert.deepEqual(malformed.writes, []);
+    const f = fixture(null, ['a', 'b', 'c']);
+    assert.equal((await f.run()).status, 202);
+    f.quote.input_fingerprint = '0'.repeat(64);
+    assert.equal((await f.run()).status, 409);
+    assert.equal((await f.story('a', 'b', 'c')).status, 409);
+    assert.deepEqual(f.writes, []);
+  });
+
+  it('returns the requested Pilot jobs including multiple outputs without staging another run', async () => {
+    const f = fixture('subset:a,b', ['a', 'b', 'b']);
+    const response = await f.run('b');
+    assert.equal(response.status, 202);
+    const body = await response.json() as { runId: string; jobs: { id: string }[] };
+    assert.equal(body.runId, 'pilot');
+    assert.deepEqual(body.jobs.map(j => j.id), ['prior-1', 'prior-2']);
+    assert.equal((await f.run('c')).status, 409);
+    assert.equal((await f.run()).status, 409);
+    assert.deepEqual(f.writes, []);
+  });
+
+  it('limits interactive orders to the confirmed single node, subset or full batch', async () => {
+    for (const [scope, nodes] of [['a', ['a']], ['subset:a,b', ['a', 'b']], [null, ['a', 'b', 'c']]] as const) {
+      const f = fixture(scope, [...nodes]);
+      if (scope) {
+        assert.equal((await f.story('c')).status, 409);
+        assert.equal((await f.story('a', 'c')).status, 409);
+        assert.deepEqual(f.writes, []);
+      }
+      assert.equal((await f.story(...nodes)).status, 202);
+      assert.deepEqual(f.writes, nodes.map(() => 'tv_video_orders'));
+    }
+  });
+});
 
 describe('OpenTV Cloud Routes Integration (T1-02, T1-04, T1-05, T1-06, T1-08)', () => {
   it('T1-02 + T1-05 + T1-08: mounts all 15+ project-scoped interactive endpoints without hijacking /projects/:project or /projects/templates, updates project aspectRatio, defaults Canvas N, and serves Sculta presets', async () => {

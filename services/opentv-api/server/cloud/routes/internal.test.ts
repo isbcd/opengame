@@ -1281,6 +1281,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     let confirmedFp = '';
     let confirmedBaseline = 0n;
     let reservedCost = 0n;
+    const orderedNodes: string[] = [];
     const dispatchedJobs: Array<{ jobId: string; nodeId: string }> = [];
     const savedStories = new Map<string, Record<string, unknown>>();
     let lastCreatedCanvasGraph: Record<string, unknown> | undefined;
@@ -1384,6 +1385,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
           reservedCost += cost;
           return { rows: [], rowCount: 1 };
         }
+        if (sql.includes('INSERT INTO tv_video_orders')) orderedNodes.push(String(params[4]));
         if (sql.includes('INSERT INTO tv_jobs')) {
           dispatchedJobs.push({ jobId: String(params[1]), nodeId: String(params[3]) });
           return { rows: [], rowCount: 1 };
@@ -1540,6 +1542,8 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(tamperedFullRes.status, 409);
     assert.equal(dispatchedJobs.length, 0);
 
+    assert.deepEqual(orderedNodes, []);
+
     // Matching subset produce -> 202, dispatches ONLY shot-1 and shot-2
     const okSubsetProduce = await app.request('/projects/p1/produce', {
       method: 'POST',
@@ -1561,6 +1565,8 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       dispatchedJobs.map(j => j.nodeId),
       ['shot-1', 'shot-2'],
     );
+
+    assert.deepEqual(orderedNodes, ['shot-1', 'shot-2']);
 
     // Retake outside confirmed subset -> 400 INVALID_RETAKE, 0 new jobs
     const outOfSubsetRetake = await app.request('/projects/p1/produce', {
@@ -1602,6 +1608,27 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(inSubsetRetake.status, 202);
     assert.equal(dispatchedJobs.length, 3);
     assert.equal(dispatchedJobs[2].nodeId, 'shot-2');
+
+    // Single-node confirmation applies even when the caller omits the selection.
+    confirmedScope = 'shot-1';
+    confirmedFp = pilotQuoteFingerprint('p1', {
+      canvasId: 'c1', expectedRevision: '1', batchId: 'b-subset', nodeId: confirmedScope,
+    }, activeGraphText);
+    const produce = (nodeId?: string) => app.request('/projects/p1/produce', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-single-' + (nodeId ?? 'default'), workspaceId: 'ws-1', memberId: 'm-1',
+        projectId: 'p1', canvasId: 'c1', expectedRevision: '1', batchId: 'b-subset', quoteId: confirmedFp, nodeId,
+      }),
+    });
+    const priorOrders = orderedNodes.length;
+    assert.equal((await produce('shot-2')).status, 409);
+    assert.equal(dispatchedJobs.length, 3);
+    assert.equal(orderedNodes.length, priorOrders);
+    assert.equal((await produce()).status, 202);
+    assert.deepEqual(dispatchedJobs.slice(3).map(j => j.nodeId), ['shot-1']);
+    assert.deepEqual(orderedNodes.slice(priorOrders), ['shot-1']);
 
     // 3. T1-04: AMR 4xx error passthrough on quotes/preview (e.g. 402 insufficient balance)
     const amr402Pricing = pilotMedia(
