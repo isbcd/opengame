@@ -1,6 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { apiUrl } from '../../shared/api-paths.ts';
 
+export const capabilitiesPath = apiUrl('capabilities');
 const capabilities: readonly string[] = [];
 
 export function studioManifest(release: string) {
@@ -17,4 +19,13 @@ export async function readStudioManifest(runtimeRoot: string) {
     throw new Error('Invalid Studio capabilities');
   }
   return expected;
+}
+
+export async function serveStudioManifest(runtimeRoot: string) {
+  const headers = { 'Cache-Control': 'no-store' };
+  try {
+    return Response.json(await readStudioManifest(runtimeRoot), { headers });
+  } catch {
+    return Response.json({ code: 'FLOW_CAPABILITIES_UNAVAILABLE' }, { status: 503, headers });
+  }
 }

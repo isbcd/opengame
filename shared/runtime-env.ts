@@ -18,6 +18,7 @@ export type EnvSource = Record<string, string | undefined>;
 
 export const ENV = {
   // Server, workspace and Agent runtime
+  appCommit: 'APP_COMMIT',
   port: 'PORT',
   host: 'HOST',
   dataDir: 'APP_DATA_DIR',

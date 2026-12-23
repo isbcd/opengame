@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
-import { studioManifest } from '../../src/entrypoints/flow-capabilities.ts';
+import { capabilitiesPath, studioManifest } from '../../src/entrypoints/flow-capabilities.ts';
 import { createMergedSiteTestApp, createMergedSiteTestRuntime } from './merged-site-harness.ts';
 
 test('anonymous clients receive only the built Studio manifest or an explicit uncached error', async t => {
@@ -11,7 +11,7 @@ test('anonymous clients receive only the built Studio manifest or an explicit un
   const file = path.join(root, 'studio/build/flow-capabilities.json');
   const app = createMergedSiteTestApp(root);
   const get = async (status: number) => {
-    const res = await app.request('/motion-api/capabilities');
+    const res = await app.request(capabilitiesPath);
     assert.equal(res.status, status);
     assert.equal(res.headers.get('cache-control'), 'no-store');
     assert.match(res.headers.get('content-type')!, /^application\/json/);

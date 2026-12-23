@@ -1,4 +1,4 @@
-import { readStudioManifest } from './flow-capabilities.ts';
+import { capabilitiesPath, serveStudioManifest } from './flow-capabilities.ts';
 import { healthPaths } from '../../gateway/health-paths.ts';
 import { accountPaths, modelPaths, phaseOneCallPath } from '../../gateway/account-paths.ts';
 import {
@@ -4184,20 +4184,9 @@ export function createApiApp(deps: CreateApiAppDeps): {
   };
   app.get('/api/health', respondHealth);
   app.get('/motion-api/health', respondHealth);
+  app.get(capabilitiesPath, () => serveStudioManifest(runtimeRoot));
 
-  app.get('/motion-api/capabilities', async (c) => {
-    c.header('Cache-Control', 'no-store');
-    try {
-      return c.json(await readStudioManifest(runtimeRoot));
-    } catch {
-      return c.json({ code: 'FLOW_CAPABILITIES_UNAVAILABLE' }, 503);
-    }
-  });
-
-  // -------------------------------------------------------------------------
-  // 1b. Cutover Handoff Endpoint & Legacy Route Compatibility
-  // -------------------------------------------------------------------------
-
+  // Cutover handoff and legacy route compatibility.
   app.use('*', async (c, next) => {
     c.header(CUTOVER_GENERATION_HEADER, 'opengame-cloud');
     await next();
