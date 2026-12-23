@@ -6,6 +6,7 @@ import test from 'node:test';
 import type { GameCard } from '../../shared/game-contract.ts';
 import { zip } from '../../scripts/zip.mjs';
 import { prismCatalogUrl } from '../../shared/prism-publication.ts';
+import { runtimeEnv } from '../../shared/runtime-env.ts';
 import { mediaDigest } from '../../shared/repository-media.ts';
 import { BuiltinTemplateGameSource, createGameTemplateRootResolver } from '../../src/services/game-play-service.ts';
 
@@ -22,13 +23,15 @@ for (const disk of [true, false]) {
     t.after(() => rm(root, { recursive: true, force: true }));
     const templates = path.join(root, 'templates');
     const origin = 'https://files.example.test';
-    const originalEnv = process.env;
-    t.after(() => { process.env = originalEnv; });
-    process.env = {
-      ...originalEnv, APP_DEPLOYMENT_MODE: 'cloud', APP_PRISM_ENV: disk ? 'dev' : '',
-      APP_PRISM_CACHE_DIR: path.join(root, 'cache'), APP_PRISM_INTERNAL_ORIGIN: origin,
-      APP_PRISM_TEMPLATE_DIR: disk ? '' : templates,
-    };
+    for (const [key, value] of [
+      ['deploymentMode', 'cloud'], ['prismEnv', disk ? 'dev' : undefined],
+      ['prismCacheDir', path.join(root, 'cache')], ['prismInternalOrigin', origin],
+      ['prismTemplateDir', disk ? undefined : templates],
+    ] as const) {
+      const previous = runtimeEnv.raw(key) ?? (runtimeEnv.isSet(key) ? '' : undefined);
+      runtimeEnv.set(key, value);
+      t.after(() => runtimeEnv.set(key, previous));
+    }
     if (disk) {
       const resourceId = 'b298833a-6acd-4353-8244-1b9353648f67';
       const channel = new URL('.', prismCatalogUrl('dev', resourceId));
