@@ -241,6 +241,18 @@ test('reconnecting preserves partial failures in either list order and leaves ex
   }
 });
 
+test('graceful reconnect reconciles an active batch and preserves the failed take', async t => {
+  const page = await fixture(t);
+  await page.evaluate(() => {
+    const { api, row, workflowJob, store } = window;
+    store.setState({ jobs: [workflowJob({ ...row, status: 'running' })] });
+    api.listJobs = async () => [row, { ...row, id: 'sibling', status: 'succeeded' }].map(workflowJob);
+    store.getState().handleAppEvent({ type: 'connected', payload: { graceful: true } });
+  });
+  const generic = 'Generation failed. Please try again.';
+  assert.deepEqual(await feedback(page), { messages: [generic], strip: generic });
+});
+
 test('film and interactive jobs leave notifications to their own views', async t => {
   const page = await fixture(t);
   await page.evaluate(() => {

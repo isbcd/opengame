@@ -5229,6 +5229,15 @@ function createAppStore(
       return;
     }
     if (event.type === 'connected') {
+      const graceful = event.payload?.graceful === true;
+      if (graceful) {
+        if (!state.activeProjectId) return;
+        const projectId = state.activeProjectId;
+        const hasActiveJobs = state.jobs.some(job => job.projectId === projectId && !job.finishedAt);
+        if (!hasActiveJobs) return;
+        refreshJobs(projectId);
+        return;
+      }
       void state.loadAgentTasks();
       if (!state.activeProjectId) return;
       void state.loadSessions(state.activeProjectId);
