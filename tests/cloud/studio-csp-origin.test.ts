@@ -243,7 +243,8 @@ describe('Studio document policy per public origin', () => {
     const sites = { ...env, ...login, APP_MERGED_SITE_ORIGIN: MERGED_ORIGIN + ',' + second };
     const requests: string[] = [];
     t.mock.method(globalThis, 'fetch', async (input: URL, init: RequestInit) => {
-      assert.equal(input.pathname, '/api/internal/auth/embedded/v1/providers');
+      assert.equal(input.origin, login.AMR_EMBEDDED_AUTH_ORIGIN);
+      assert.ok(input.pathname.endsWith('/embedded/v1/providers'));
       requests.push(JSON.parse(String(init.body)).expectedOrigin);
       return Response.json({ providers: ['email'], turnstile: { enabled: false } });
     });
