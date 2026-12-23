@@ -20,7 +20,8 @@ const success = vi.fn();
 const onError = vi.fn();
 const prompt = vi.fn();
 
-function mount(explicit = false) {
+async function mount(explicit = false) {
+  const nextCount = callbacks.length + 1;
   const root = createRoot(document.body.appendChild(document.createElement('div')));
   roots.push(root);
   const props = {
@@ -29,6 +30,9 @@ function mount(explicit = false) {
     onSuccess: success, onError, delayMs: 0, explicitButton: explicit ? document.createElement('div') : null,
   };
   act(() => root.render(<MotionGoogleOneTap {...props} />));
+  await act(async () => {
+    await vi.waitFor(() => expect(callbacks).toHaveLength(nextCount));
+  });
   return () => act(() => root.render(<MotionGoogleOneTap {...props} account={{ ...props.account, state: 'signed-in' }} />));
 }
 
@@ -91,8 +95,7 @@ afterEach(() => {
 });
 
 it.each(['before', 'after', 'explicit'])('uses the original challenge when the response arrives %s return', async mode => {
-  mount(mode === 'explicit');
-  await vi.advanceTimersByTimeAsync(0);
+  await mount(mode === 'explicit');
   await changeVisibility('hidden');
   if (mode !== 'after') await receive();
   expect(exchanges).not.toHaveBeenCalled();
@@ -100,14 +103,13 @@ it.each(['before', 'after', 'explicit'])('uses the original challenge when the r
   if (mode === 'after') await receive();
   expect(callbacks).toHaveLength(1);
   expect(prompt).toHaveBeenCalledTimes(mode === 'explicit' ? 0 : 1);
+  await vi.waitFor(() => expect(success).toHaveBeenCalledOnce());
   expect(exchanges).toHaveBeenCalledExactlyOnceWith('challenge-0');
-  expect(success).toHaveBeenCalledOnce();
 });
 
 it.each(['logout', 'sibling logout', 'pagehide', 'account switch', 'existing session', 'unknown session',
   'expired', 'retry', 'unmount'])('rejects a suspended response after %s', async reason => {
-  const switchAccount = mount();
-  await vi.advanceTimersByTimeAsync(0);
+  const switchAccount = await mount();
   await changeVisibility('hidden');
   await receive();
   switch (reason) {
@@ -130,8 +132,7 @@ it.each(['logout', 'sibling logout', 'pagehide', 'account switch', 'existing ses
 });
 
 it('checks the deadline again when the session read finishes', async () => {
-  mount();
-  await vi.advanceTimersByTimeAsync(0);
+  await mount();
   await changeVisibility('hidden');
   session = async () => {
     await new Promise(resolve => setTimeout(resolve, 10_000));
@@ -144,34 +145,30 @@ it('checks the deadline again when the session read finishes', async () => {
 });
 
 it('does not reuse a challenge while the first response is waiting or after it succeeds', async () => {
-  mount();
-  await vi.advanceTimersByTimeAsync(0);
+  await mount();
   await changeVisibility('hidden');
   await receive();
   await receive();
   await changeVisibility('visible');
   await receive();
+  await vi.waitFor(() => expect(success).toHaveBeenCalledOnce());
   expect(exchanges).toHaveBeenCalledOnce();
-  expect(success).toHaveBeenCalledOnce();
 });
 
 it('ignores an older picker after a second instance succeeds', async () => {
-  mount();
-  await vi.advanceTimersByTimeAsync(0);
+  await mount();
   await changeVisibility('hidden');
   await changeVisibility('visible');
-  mount();
-  await vi.advanceTimersByTimeAsync(0);
+  await mount();
   await receive(1);
   await receive(0);
+  await vi.waitFor(() => expect(success).toHaveBeenCalledOnce());
   expect(exchanges).toHaveBeenCalledExactlyOnceWith('challenge-1');
-  expect(success).toHaveBeenCalledOnce();
 });
 
 it.each(['expired', 'failed probe', 'unknown session', 'pagehide', 'logout'])(
   'hands the explicit button back to the modal only for a live failed resume after %s', async reason => {
-    mount(true);
-    await vi.advanceTimersByTimeAsync(0);
+    await mount(true);
     await changeVisibility('hidden');
     switch (reason) {
       case 'expired': await vi.advanceTimersByTimeAsync(10_000); break;
