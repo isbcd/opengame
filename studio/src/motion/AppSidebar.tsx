@@ -1,3 +1,4 @@
+import { cachedMenuLoader } from './cachedMenuLoader';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -68,19 +69,6 @@ import './appSidebar.css';
 import './appSidebarMotion.css';
 
 type SidebarFlyoutId = 'agent' | 'image' | 'video' | 'audio' | 'studios' | 'mcp';
-
-function cachedMenuLoader<T>(importer: () => Promise<{ default: T }>) {
-  let pending: Promise<{ default: T }> | null = null;
-  return () => {
-    if (!pending) {
-      pending = importer().catch(error => {
-        pending = null;
-        throw error;
-      });
-    }
-    return pending;
-  };
-}
 
 const loadImageMegaMenu = cachedMenuLoader(() => import('./ImageMegaMenu').then(module => ({ default: module.ImageMegaMenu })));
 const loadVideoMegaMenu = cachedMenuLoader(() => import('./VideoMegaMenu').then(module => ({ default: module.VideoMegaMenu })));

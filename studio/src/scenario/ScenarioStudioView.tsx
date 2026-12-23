@@ -2,7 +2,7 @@ import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch, subscribePrivateS
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
 import { Button } from 'open-design-ui/button';
 import type { ScenarioDefinition, ScenarioStepDefinition } from '../../../shared/scenarios';
-import type { PoolItem, PoolRef, ScenarioBundleReceipt, ScenarioRun, ScenarioRunSummary, StepIteration } from '../../../shared/scenario-runs';
+import type { PoolItem, PoolRef, ScenarioRun, ScenarioRunSummary, StepIteration } from '../../../shared/scenario-runs';
 import { buildScenarioRunProgress, type ScenarioLifecycleStatus, type ScenarioStepExecutionState } from '../../../shared/scenario-delivery';
 import { FieldInput } from '../components/ui/FormField';
 import { Menu, MenuGroup, MenuGroupLabel, MenuItem } from '../components/ui/Menu';
@@ -11,7 +11,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { uploadLibraryAsset } from '../motion/assetClient';
 import { mediaEditorDestination, type StudioDestination } from '../motion/creativeStudios';
-import type { PoolExportOptions } from './AssetPoolPanel';
+import type { ScenarioRunControls } from './scenarioRunControls';
 import { assetMediaUrl } from '../../../shared/asset-library';
 import { scenarioStudio, studioDeliverables } from './scenarioStudios';
 import { curatedAdArtwork } from './curatedAdTemplates';
@@ -73,12 +73,11 @@ import {
   stepOutputs,
   STYLE_VISUAL_META,
   studioInputFields,
-  type ScenarioStudioExportState,
 } from './adsStudioViewHelpers';
 export { readAgentTask } from './useScenarioAgentTask';
 export { deliverableState, restoredStatus, studioInputFields, type ScenarioStudioExportState } from './adsStudioViewHelpers';
 
-export type ScenarioStudioViewProps = {
+export type ScenarioStudioViewProps = ScenarioRunControls & {
   scenario: ScenarioDefinition; designEntry?: boolean; run: ScenarioRun | null; api: ScenarioRunApi;
   toast: Pick<ReturnType<typeof useToast>, 'showToast'> & Partial<Pick<ReturnType<typeof useToast>, 'dismissToast'>>;
   poolItems: PoolItem[];
@@ -87,18 +86,6 @@ export type ScenarioStudioViewProps = {
   onRegisterFlush?(flush: (() => Promise<boolean>) | null): void;
   onOpenDesignProject(id: string): void; onOpenMotionProject(id: string): Promise<boolean>;
   onOpenStudioScene?(target: StudioDestination, prompt: string): void;
-  onCopyAgentPrompt(customPrompt?: string): Promise<boolean>;
-  onRunInSuperAgent?(idea?: string): Promise<{ chatId: string; runId: string | null } | null>;
-  onOpenAgentChat?(chatId: string): void;
-  onExportBundle(options?: PoolExportOptions): Promise<ScenarioBundleReceipt | null>;
-  onDownloadBundle?(): Promise<void>; exportState?: ScenarioStudioExportState | null; exportingBundle: boolean;
-  agentUnavailableReason?: string | null; onCreateProductDraft?(brief: Record<string, string>): Promise<ScenarioRun>;
-  onSwitchToManual?: () => void; onOpenStepInManual?: (stepId: string) => void;
-  onRetryStep?(stepId: string, iteration: StepIteration | null): Promise<void>;
-  outputsFocusSignal?: number;
-  onProgressSync?(next: { runId: string; lifecycle: ScenarioLifecycleStatus; hasActivity: boolean } | null): void;
-  runs?: ScenarioRunSummary[]; runsLoading?: boolean; onLoadRuns?(): void; onSelectRun?(runId: string): void;
-  onNewRun?(): void; onOpenRunHistory?(): void; onOpenHub?(): void; onOpenMcp(example?: string): void;
 };
 
 /** Curated luxury editorial material tones matching OpenDesign's visual system. */

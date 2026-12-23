@@ -4,6 +4,9 @@ import { createRoot } from 'react-dom/client';
 import { afterAll, expect, it, vi } from 'vitest';
 
 const hooks = vi.hoisted(() => {
+  vi.stubGlobal('BroadcastChannel', class extends BroadcastChannel {
+    constructor(name: string) { super('account-settings-test:' + name); }
+  });
   // The merged host announces its public base before any module reads it.
   const meta = document.createElement('meta');
   meta.name = 'od-public-base';
@@ -15,8 +18,11 @@ const hooks = vi.hoisted(() => {
   meta.dataset.amrSignoutEnabled = '1';
   meta.dataset.amrSignoutOrigin = 'https://vela-api.example.test';
   document.head.appendChild(meta);
-  return { request: vi.fn(), resetTracking: vi.fn(), silentLogin: vi.fn() };
+  return { redirect: vi.fn(), request: vi.fn(), resetTracking: vi.fn(), silentLogin: vi.fn() };
 });
+vi.mock('../utils/motionLane', async original => ({
+  ...await original<typeof import('../utils/motionLane')>(), redirectAfterLogout: hooks.redirect,
+}));
 vi.mock('./trackingIdentity', async original => ({ ...await original<typeof import('./trackingIdentity')>(), resetMotionTrackingIdentity: hooks.resetTracking }));
 vi.mock('./odSilentSignIn', async original => ({
   ...await original<typeof import('./odSilentSignIn')>(), startOdSilentSignInIfEligible: hooks.silentLogin,
@@ -28,6 +34,8 @@ vi.mock('./entitlementModalBus', async importOriginal => ({
   isCloudWebMode: () => true,
 }));
 
+import { leavePrivatePageAfterMergedLogout } from './mergedLogoutNavigation';
+import { STUDIO_DRAFTS_STORAGE_KEY } from './studioDraftSession';
 import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { OD_SILENT_SIGNIN_OPT_OUT_KEY } from './odSilentSignIn';
 import { ONETAP_SUPPRESSED_ONCE_KEY } from './googleOneTap';
@@ -37,7 +45,10 @@ import { hadAuthenticatedSession, markAuthenticatedSession } from './authRecover
 import { getPrivateAccountLeaveEpoch, getPrivateSwrIdentity, setPrivateSwrIdentity } from './swrCache';
 import { OD_SESSION_CHANNEL_NAME, resetOdSessionChannelForTest } from './odSessionChannel';
 
-afterAll(() => resetOdSessionChannelForTest());
+afterAll(() => {
+  resetOdSessionChannelForTest();
+  vi.unstubAllGlobals();
+});
 
 const signedIn = { authenticated: true, user: { id: 'u1', email: 'a@example.test', displayName: 'A' } };
 const summaryReads = () => hooks.request.mock.calls.filter(([route]) => String(route).startsWith('settings/account') || String(route).startsWith('account/summary')).length;
@@ -242,6 +253,8 @@ it.each(['same owner', 'failure', 'switch', 'logout'])('keeps drafts until chang
 it.each(['guest', '401', 'still signed in', 'network failure', 'ambiguous', 'conflicting'])(
   'applies console logout effects only after a confirmed Studio response (%s)', async result => {
     const { host, root } = await mountAccount();
+    history.replaceState(null, '', '/studio/design/projects');
+    hooks.redirect.mockClear();
     const consoleTab = new BroadcastChannel('od-auth-session');
     try {
       const response = deferred<unknown>();
@@ -260,11 +273,13 @@ it.each(['guest', '401', 'still signed in', 'network failure', 'ambiguous', 'con
       });
       const confirmed = result === 'guest' || result === '401';
       expectLogoutEffects(confirmed);
+      expect(hooks.redirect).toHaveBeenCalledTimes(confirmed ? 1 : 0);
       if (confirmed) {
         expect(host.textContent).toBe('');
         expect(getPrivateSwrIdentity()).toBeNull();
       }
     } finally {
+      history.replaceState(null, '', '/');
       consoleTab.close();
       act(() => root.unmount());
     }
@@ -290,6 +305,16 @@ it('does not infer logout for a guest from changed and accepts the next verified
     await act(async () => { consoleTab.postMessage('changed'); await settle(); });
     expect(summaryReads()).toBeGreaterThan(before);
     expect(host.textContent).toBe('signed-out');
+    hooks.redirect.mockClear();
+    const storage = safeSessionStorage()!;
+    storage.setItem(STUDIO_DRAFTS_STORAGE_KEY, 'unsent guest brief');
+    await act(async () => {
+      consoleTab.postMessage({ type: 'signed_out', confirmedAtMs: Date.now() });
+      await settle();
+    });
+    expect(hooks.redirect).not.toHaveBeenCalled();
+    expect(storage.getItem(STUDIO_DRAFTS_STORAGE_KEY)).toBe('unsent guest brief');
+    storage.removeItem(STUDIO_DRAFTS_STORAGE_KEY);
     expect(safeLocalStorage()!.getItem(OD_SILENT_SIGNIN_OPT_OUT_KEY)).toBeNull();
     expect(safeSessionStorage()!.getItem(ONETAP_SUPPRESSED_ONCE_KEY)).toBeNull();
     expect(hooks.resetTracking).not.toHaveBeenCalled();
@@ -301,5 +326,81 @@ it('does not infer logout for a guest from changed and accepts the next verified
   } finally {
     consoleTab.close();
     act(() => root.unmount());
+  }
+});
+
+it.each(['public page', 'same account login', 'account switch', 'private page'])(
+  'leaves a private page only on a current confirmed logout (%s)', async outcome => {
+    const { root } = await mountAccount();
+    history.replaceState(null, '', outcome === 'public page' ? '/studio/explore' : '/studio/design/projects');
+    hooks.redirect.mockClear();
+    const site = new BroadcastChannel(OD_SESSION_CHANNEL_NAME);
+    const stale = deferred<unknown>();
+    const notice = async (reason: string) => {
+      const before = summaryReads();
+      await act(async () => {
+        site.postMessage({ type: 'od-session-changed', source: 'cloud', reason });
+        await vi.waitFor(() => expect(summaryReads()).toBeGreaterThan(before));
+      });
+    };
+    try {
+      if (outcome === 'same account login') {
+        hooks.request.mockReturnValueOnce(stale.promise);
+        await notice('logout');
+        await notice('login');
+        await act(async () => stale.resolve({ authenticated: false }));
+        expect(getPrivateSwrIdentity()).toBe('u1:default');
+      } else {
+        const switching = outcome === 'account switch';
+        hooks.request.mockResolvedValue(switching ? { authenticated: true, user: { id: 'u2' } } : { authenticated: false });
+        await notice(switching ? 'switch' : 'logout');
+      }
+      expect(hooks.redirect).toHaveBeenCalledTimes(outcome === 'private page' ? 1 : 0);
+    } finally {
+      site.close();
+      act(() => root.unmount());
+      history.replaceState(null, '', '/');
+    }
+  },
+);
+
+it.each([
+  ['/studio/agent#project/film', false],
+  ['/studio/explore#project/film', false],
+  ['/studio/?page=explore#project/film', false],
+  ['/editor', true],
+  ['/studio/editor', true],
+  ['/?page=editor', true],
+  ['/studio/?page=editor', true],
+  ['/studio/?templates=1', false],
+  ['/studio/editor?templates=1', false],
+  ['/?page=editor&templates=1', false],
+  ['/studio/editor/film?templates=1', true],
+  ['/studio/editor?templates=1&session=editing', true],
+  ['/studio/editor#project/film', true],
+  ['/studio/editor/film', true],
+  ['/studio/editor?project=film', true],
+  ['/studio/editor?session=editing', true],
+  ['/?page=editor&project=film', true],
+  ['/studio/?page=editor&project=film', true],
+  ['/studio/explore?project=film#project/film', false],
+  ['/studio/agent?session=editing#project/film', false],
+  ['/studio/?page=editor#project/film', true],
+  ['/studio/brand-kit', false],
+  ['/studio/brand-kit/official', false],
+  ['/studio/brand-kit/new', false],
+  ['/studio/brand-kit/mine', true],
+  ['/studio/brand-kit/kit-a', true],
+  ['/studio/?page=brand-kit&kit=mine', true],
+] as const)('checks the active route on confirmed logout at %s', async (path, leave) => {
+  setPrivateSwrIdentity(null);
+  hooks.redirect.mockClear();
+  history.replaceState(null, '', path);
+  try {
+    leavePrivatePageAfterMergedLogout(() => 1);
+    await Promise.resolve();
+    expect(hooks.redirect).toHaveBeenCalledTimes(leave ? 1 : 0);
+  } finally {
+    history.replaceState(null, '', '/');
   }
 });
