@@ -5,7 +5,8 @@ import { z } from 'zod';
 import { isSha256Hex, isUuid, projectPath } from '../../shared/project-validation.ts';
 import { boundedMediaBody, cmsUrl } from '../../shared/repository-media.ts';
 import { maxLfsAssetBytes } from '../../shared/repository-template-catalog.ts';
-import { BUILTIN_TEMPLATES, mimeTypeForPath, validateTemplateId } from './catalog-service.ts';
+import { projectDefinitions } from './builtin-template-source.ts';
+import { mimeTypeForPath, validateTemplateId } from './catalog-service.ts';
 import type { PreparedCatalogFile, PreparedCatalogTemplate } from './catalog-template-source.ts';
 
 export type { PreparedCatalogFile, PreparedCatalogTemplate };
@@ -87,7 +88,7 @@ type LocaleEntry = Pick<z.infer<typeof entry>, 'original' | 'motionDocumentUrl' 
 export function parsePrismMotionPublication(value: unknown, environment: PrismEnvironment): PreparedCatalogTemplate[] {
   const data = publication.parse(value);
   assert.equal(data.environment, environment, 'Unexpected Prism environment');
-  const builtinIds = new Set(BUILTIN_TEMPLATES.map(template => template.id));
+  const builtinIds = new Set(projectDefinitions.map(template => template.id.toLowerCase()));
   const primary = data.content[data.defaultLocale];
   assert(primary?.templates.length, 'Missing default locale templates');
   const localesById = new Map<string, Record<string, LocaleEntry>>();

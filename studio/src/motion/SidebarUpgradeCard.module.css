@@ -433,3 +433,8 @@
     transition: none;
   }
 }
+
+:global(.om-app-sidebar-upgrade):not(:empty) {
+  flex: none;
+  padding: var(--motion-space-8) var(--motion-space-8) var(--motion-space-4);
+}
