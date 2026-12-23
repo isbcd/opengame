@@ -15,7 +15,7 @@ export const summaryChange = (data: Identity | null) => data ? summaryChanges.ge
 
 const listeners = new Set<() => void>();
 let view: View = { revision: 0, masked: false, guest: false };
-let check: ((mask: boolean) => void) | undefined;
+let check: ((explicit: boolean, mask: boolean) => void) | undefined;
 
 export const privateSessionEnabled = () => Boolean(check);
 export const readPrivateView = () => view;
@@ -27,8 +27,8 @@ export function subscribePrivateView(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 /** Account notifications invalidate outstanding summaries even when the view stays visible. */
-export function verifyPrivateSession(mask = false) {
-  check?.(mask);
+export function verifyPrivateSession(explicit = false, mask = explicit) {
+  check?.(explicit, mask);
 }
 
 function publish(next: View) {
@@ -59,7 +59,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
   if (!base) return () => {};
   const original = window.fetch;
   let userId: string | undefined;
-  let generation = 0;
+  let probeGeneration = 0;
   let accountNotice = 0;
   let sequence = 0;
   let confirmed = 0;
@@ -81,7 +81,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     return onIdentity(guest ? null : data, changed);
   }
 
-  async function probe(attempt: number, notice: number) {
+  async function probe(attempt: number, probeId: number) {
     lastProbe = performance.now();
     const order = ++sequence;
     const current = controller = new AbortController();
@@ -90,44 +90,41 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
       const response = await original.call(window, '/auth/me', { cache: 'no-store', redirect: 'error', signal: current.signal });
       const data = await response.json();
       const guest = response.status === 401 && data?.errorCode === 'auth_required';
-      if (!current.signal.aborted && (guest || response.ok)) await confirm(response, data, order, () => notice === generation, guest);
+      if (!current.signal.aborted && (guest || response.ok)) await confirm(response, data, order, () => probeId === probeGeneration, guest);
     } catch {
-      if (notice !== generation) return;
+      if (probeId !== probeGeneration) return;
     } finally {
       clearTimeout(timeout);
       if (controller === current) controller = undefined;
     }
-    if (notice === generation && view.masked && !document.hidden) {
+    if (probeId === probeGeneration && view.masked && !document.hidden) {
       retry = setTimeout(() => {
-        if (notice === generation && view.masked && !document.hidden) pending = probe(attempt + 1, notice);
+        if (probeId === probeGeneration && view.masked && !document.hidden) pending = probe(attempt + 1, probeId);
       }, retryDelays[attempt] ?? 15000);
     }
   }
 
-  function recheck() {
+  check = (explicit, mask) => {
+    if (explicit) accountNotice++;
+    if (mask) publish({ ...view, masked: true });
     clearTimeout(retry);
     controller?.abort();
-    generation++;
-    if (!view.masked || !document.hidden) pending = probe(0, generation);
-  }
-  check = mask => {
-    accountNotice++;
-    if (mask) publish({ ...view, masked: true });
-    recheck();
+    probeGeneration++;
+    if (!view.masked || !document.hidden) pending = probe(0, probeGeneration);
   };
 
   const guarded = async (input: RequestInfo | URL, init?: RequestInit, retryRead = true): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : input, location.href);
     const path = url.pathname.startsWith(base.apiPrefix + '/') ? url.pathname.slice(base.apiPrefix.length) : url.pathname;
     if (url.origin !== location.origin || !/^\/(?:motion-api|cloud-api|api)\//.test(path)) return original.call(window, input, init);
-    const order = ++sequence, notice = generation, revision = view.revision, account = accountNotice;
+    const order = ++sequence, probeId = probeGeneration, revision = view.revision, notice = accountNotice;
     const response = await original.call(window, input, init);
-    if (response.status === 401 && notice === generation && !controller && !view.masked && performance.now() - lastProbe > 800) recheck();
+    if (response.status === 401 && probeId === probeGeneration && !controller && !view.masked && performance.now() - lastProbe > 800) verifyPrivateSession();
     if (!response.ok || response.redirected) return response;
     if (path === apiUrl('account/summary')) {
       const data = await response.clone().json();
       const guest = data?.authenticated === false && !data.user && (!data.state || data.state === 'signed-out');
-      const change = await confirm(response, data, order, () => account === accountNotice, guest);
+      const change = await confirm(response, data, order, () => notice === accountNotice, guest);
       if (typeof change === 'number') summaryChanges.set(response, change);
       return response;
     }
@@ -135,7 +132,7 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     if (!label) return response;
     // A sibling can refresh the shared cache while identity verification is in flight.
     // Compare with the verified result before discarding a matching list response.
-    while (view.masked || controller && (notice !== generation || label !== view.owner)) {
+    while (view.masked || controller && (probeId !== probeGeneration || label !== view.owner)) {
       if (view.masked) {
         await new Promise<void>(resolve => {
           const unsubscribe = subscribePrivateView(() => { unsubscribe(); resolve(); });
@@ -145,8 +142,8 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
     if (view.owner === undefined) publish({ ...view, owner: label });
     // A response may cross the current verification, never an entire A → B → A cycle.
     if (label === view.owner && view.revision <= revision + 1) return response;
-    if (retryRead && notice === generation && order > confirmed) {
-      recheck();
+    if (retryRead && probeId === probeGeneration && order > confirmed) {
+      verifyPrivateSession();
       await pending;
     }
     if (revision !== view.revision) throw cancelled();
@@ -158,14 +155,14 @@ export function installPrivateSession(onIdentity: (account: Identity | null, cha
   window.fetch = guarded;
   const onReturn = (event: Event) => {
     if (document.hidden) clearTimeout(retry);
-    else if (event.type !== 'focus' || performance.now() - lastProbe > 250) recheck();
+    else if (event.type !== 'focus' || performance.now() - lastProbe > 250) verifyPrivateSession();
   };
   window.addEventListener('focus', onReturn);
   window.addEventListener('online', onReturn);
   document.addEventListener('visibilitychange', onReturn);
   return () => {
     accountNotice++;
-    generation++;
+    probeGeneration++;
     controller?.abort();
     clearTimeout(retry);
     window.removeEventListener('focus', onReturn);

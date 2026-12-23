@@ -577,7 +577,7 @@ export function acceptVerifiedSession(account: Identity | null, changed: boolean
 
 function checkMergedSession(state: MergedSessionState, source: MergedSessionSource) {
   if (privateSessionEnabled()) {
-    verifyPrivateSession(state === 'signed_out' || state === 'changed' && source === 'od-session');
+    verifyPrivateSession(true, state === 'signed_out' || state === 'changed' && source === 'od-session');
     const change = advanceHostedAccount(state === 'signed_in');
     void fetchCloudAccountSummary().catch(() => {
       if (change === hostedAccountChange && !hostedAccountSummary) publishOneTapAccount('invalid');
@@ -600,7 +600,7 @@ subscribeMergedSessionChanges(checkMergedSession, {
 });
 
 subscribeRemoteAccountChange(change => {
-  if (privateSessionEnabled()) return verifyPrivateSession(change === 'signed-out');
+  if (privateSessionEnabled()) return verifyPrivateSession(true, change === 'signed-out');
   if (change === 'signed-out') {
     confirmHostedLogout();
     // Leave private routes after the originating tab purges storage.

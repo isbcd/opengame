@@ -112,6 +112,30 @@ it('pauses covered retries in the background and checks immediately on return', 
   }
 });
 
+it.each(['', '?refresh=false', '?refresh=true'])('keeps a summary%s valid across a background check', async query => {
+  const late = Promise.withResolvers<Response>();
+  const check = Promise.withResolvers<Response>();
+  network.mockReturnValueOnce(late.promise).mockReturnValueOnce(check.promise);
+  const read = studioApiFetch(summary + query);
+  verifyPrivateSession();
+  late.resolve(me('one'));
+  await expect(read).resolves.toBeInstanceOf(Response);
+  expect(readPrivateView().owner).toBe('one');
+  check.resolve(me('two'));
+  await vi.waitFor(() => expect(readPrivateView().owner).toBe('two'));
+});
+
+it('rejects an older identity check after a newer summary confirms another owner', async () => {
+  const late = Promise.withResolvers<Response>();
+  network.mockReturnValueOnce(late.promise).mockResolvedValueOnce(me('two'));
+  verifyPrivateSession();
+  await studioApiFetch(summary);
+  late.resolve(me('one'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(readPrivateView().owner).toBe('two');
+  expect(verified).toHaveBeenCalledOnce();
+});
+
 it('uses the verified account even when the summary is denied', async () => {
   network.mockResolvedValueOnce(response('one')).mockResolvedValueOnce(response(undefined, {}, 401)).mockResolvedValueOnce(me('two'));
   await studioApiFetch(projects);
