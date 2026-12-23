@@ -1357,8 +1357,7 @@ export function ConversationStream({
         page_name: 'creative_studio',
         area: studioId ? 'game_composer' : 'asset_create',
         element: 'sign_in',
-        hook_id: hookId,
-        entry_id: entryId,
+        hook_id: hookId, entry_id: entryId,
         ...(studioId ? { studio_id: studioId } : {}),
       });
       trackV2ElementClicked({
@@ -1392,8 +1391,7 @@ export function ConversationStream({
         && guestSignInIntentRef.current === entryId && guestDraftIdentityRef.current === guestDraftIdentity;
       openEntitlementModal({
         mode: 'guest',
-        hookId,
-        entryId,
+        hookId, entryId,
         ...(pickerEntryId || mediaDraft ? { preferPopup: true } : {}),
         returnTo: currentReturnToPath(),
         ...(studioId ? { attribution: { studioId } } : {}),
