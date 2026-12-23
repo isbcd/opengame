@@ -632,4 +632,121 @@ describe('PersonalAgentPanel pure-cloud UI and locale forwarding', () => {
     await flushMicrotasks();
     expect(container.querySelector('.om-pa-persona-prose')?.textContent).toBe('Custom director persona in English.');
   });
+
+  it('does not classify upstream billing/LLM 401 errors as expired user session (OPEND-8732)', async () => {
+    const { classifyAuthHttpError } = await import('./authRecoveryStore');
+    expect(classifyAuthHttpError(401, {
+      code: 'UNAUTHORIZED',
+      errorCode: 'auth_required',
+      error: 'Billing preflight rejected',
+      details: { billingGate: 'amr_preflight', errorCode: 'BILLING_SERVICE_UNAUTHENTICATED' },
+    })).toBeNull();
+    expect(classifyAuthHttpError(401, {
+      code: 'UNAUTHORIZED',
+      errorCode: 'auth_required',
+      error: 'Invalid internal token',
+      details: { errorCode: 'CLOUD_MODEL_AUTH_FAILED' },
+    })).toBeNull();
+    expect(classifyAuthHttpError(401, {
+      code: 'UNAUTHORIZED',
+      errorCode: 'auth_required',
+      error: 'Authentication required',
+    })).toMatchObject({ kind: 'auth_required', status: 401 });
+  });
+
+  it('shows error toast for upstream service 401 on turn send without flipping to authRequired', async () => {
+    const snapshot = makeSnapshot();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.includes(apiUrl('personal-agent/turns')) && method === 'POST') {
+          return jsonResponse(
+            {
+              code: 'UNAUTHORIZED',
+              errorCode: 'auth_required',
+              error: 'Billing preflight rejected',
+              details: { billingGate: 'amr_preflight', errorCode: 'BILLING_SERVICE_UNAUTHENTICATED' },
+            },
+            401,
+          );
+        }
+        return jsonResponse(snapshot);
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <PersonalAgentPanel channels={[]} />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    const composer = container.querySelector<HTMLTextAreaElement>('.om-pa-composer textarea');
+    expect(composer).not.toBeNull();
+    await act(async () => {
+      setNativeValue(composer!, 'Trigger billing 401');
+    });
+    const sendBtn = container.querySelector<HTMLButtonElement>('button.om-pa-send-circle');
+    expect(sendBtn).not.toBeNull();
+    await act(async () => {
+      sendBtn!.click();
+    });
+    await flushMicrotasks();
+
+    expect(container.querySelector('.om-pa-error-bar')).toBeNull();
+    expect(container.textContent).not.toContain('Sign in to use your Personal Agent.');
+    const toastAlert = document.querySelector('[role="alert"]');
+    expect(toastAlert).not.toBeNull();
+    expect(toastAlert?.textContent).toContain('Action not completed. Please try again.');
+  });
+
+  it('flips to authRequired on genuine user session 401 when sending a turn', async () => {
+    const snapshot = makeSnapshot();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.includes(apiUrl('personal-agent/turns')) && method === 'POST') {
+          return jsonResponse(
+            {
+              code: 'UNAUTHORIZED',
+              errorCode: 'auth_required',
+              error: 'Authentication required',
+            },
+            401,
+          );
+        }
+        return jsonResponse(snapshot);
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <PersonalAgentPanel channels={[]} />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    const composer = container.querySelector<HTMLTextAreaElement>('.om-pa-composer textarea');
+    expect(composer).not.toBeNull();
+    await act(async () => {
+      setNativeValue(composer!, 'Trigger session 401');
+    });
+    const sendBtn = container.querySelector<HTMLButtonElement>('button.om-pa-send-circle');
+    expect(sendBtn).not.toBeNull();
+    await act(async () => {
+      sendBtn!.click();
+    });
+    await flushMicrotasks();
+
+    expect(container.querySelector('.om-pa-error-bar')?.textContent).toContain('Sign in to use your Personal Agent.');
+  });
+
 });

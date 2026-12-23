@@ -17,6 +17,7 @@ import type {
   PersonalAgentStateSnapshot,
   PersonalAgentTurnResponse,
 } from '../../../../shared/personal-agent';
+import { isUpstreamServiceAuthError } from '../authRecoveryStore';
 import {
   copyTextToClipboard,
   navigateInternal,
@@ -249,7 +250,7 @@ export function usePersonalAgentActions({
       if (activeReply) setReplyTarget(activeReply);
       setReaction({ mood: 'concerned' });
       const status = (err as { status?: number } | null)?.status;
-      if (status === 401) {
+      if (status === 401 && !isUpstreamServiceAuthError(err)) {
         onAuthRequired?.();
       } else {
         showToast(err instanceof Error ? err.message : t('Failed to send message.'), 'error');
