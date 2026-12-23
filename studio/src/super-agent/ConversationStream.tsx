@@ -30,7 +30,6 @@ import {
   type SuperAgentFileOperation,
   type SuperAgentFollowUpMode,
   type SuperAgentInteractionTrack,
-  type SuperAgentMessage,
   type SuperAgentPermissionMode,
   type SuperAgentPromptSegment,
   type SuperAgentQueuedMessage,
@@ -81,7 +80,6 @@ import {
 } from './studioPromptStarters';
 import guideHandUrl from '../motion/game/art/guide-hand.webp';
 import {
-  bundledGames,
   communityRemixPrompt,
   composeBrief,
   gameApi,
@@ -93,7 +91,8 @@ import {
   rememberInstruction,
   settingLabels,
   styleLabels,
-} from '../motion/game/gameCatalog';
+} from '../motion/game/gameCatalogRuntime';
+import { findStarterBundledGame } from '../motion/game/starterBundledGames';
 import {
   buildGameContextTags,
   buildGameHiddenInstructions,
@@ -113,6 +112,7 @@ import { inspectBridgeAgent, notifyRuntimesChanged } from '../motion/useAgentRun
 import { notifyAgentsChanged } from '../motion/useLocalAgents';
 import { AgentLaunchDialog } from '../motion/AgentSettings';
 import { WorkspaceBack } from '../motion/WorkspaceBack';
+import { resolvePickerStudioId } from './chatStudioId';
 import { AgentModelPicker } from './AgentModelPicker';
 import { PromptStarterCard } from './PromptStarterCard';
 import { ExternalHandoffReadyPanel, ExternalMcpHandoffPanel } from './ExternalMcpHandoffPanel';
@@ -122,21 +122,12 @@ import { hostAppLabel } from '../../../shared/host-default-agent';
 import { compactDirLabel, isInternalManagedStorageDir } from './changedFilePaths';
 import type { AccountHandoffResume } from './useAccountHandoff';
 import type { SuperAgentTurnFeedbackSubmit } from './ExecutionTimeline';
-import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
+import { loadApprovalCardComponent, loadExecutionTimelineComponent } from './executionTimelinePreload';
+import { buildOptimisticDisplayChat, type SuperAgentPendingSubmission } from './optimisticHandoff';
 
-const LazyExecutionTimeline = preloadableLazyWithChunkReload(() =>
-  Promise.all([
-    import('./ExecutionTimeline'),
-    ensureActiveLocaleNamespaces(['assets']).catch(() => {}),
-  ]).then(([module]) => ({ default: module.ExecutionTimeline })),
-);
-const LazyApprovalCard = preloadableLazyWithChunkReload(() =>
-  Promise.all([
-    import('./ExecutionTimeline'),
-    ensureActiveLocaleNamespaces(['assets']).catch(() => {}),
-  ]).then(([module]) => ({ default: module.ApprovalCard })),
-);
+const LazyExecutionTimeline = preloadableLazyWithChunkReload(loadExecutionTimelineComponent);
+const LazyApprovalCard = preloadableLazyWithChunkReload(loadApprovalCardComponent);
 
 function SuspenseMountSignal({ onMount }: { onMount: () => void }) {
   const onMountRef = useRef(onMount);
@@ -153,12 +144,7 @@ import {
   resourceKey,
   type ResourceCategoryTab,
 } from './ResourcePickerDialog';
-import {
-  findSuperAgentMode,
-  ModeResourceShowcase,
-  type PickPromptMeta,
-  type SuperAgentCreationModeId,
-} from './ModeResourceShowcase';
+import { findSuperAgentMode, ModeResourceShowcase, type PickPromptMeta, type SuperAgentCreationModeId } from './ModeResourceShowcase';
 import {
   applyModeOptionPatch,
   canChoosePlayableAd,
@@ -283,7 +269,7 @@ function keepLatestDesignTemplate(items: SuperAgentResourceAttachment[]) {
 
 function gameStarterOptions(card: StudioPromptStarter) {
   if (!card.gameTemplateId) return null;
-  const game = bundledGames.find(item => item.id === card.gameTemplateId && !item.multiplayer);
+  const game = findStarterBundledGame(card.gameTemplateId);
   if (!game) return null;
   return {
     gameTemplate: { ...game, cover: card.coverUrl || game.cover },
@@ -406,6 +392,7 @@ export function ConversationStream({
   catalogComposerRef,
   active = true,
   chat,
+  externalPendingSubmission = null,
   routedChatId,
   composerScopeKey,
   draftStudio = null,
@@ -502,6 +489,7 @@ export function ConversationStream({
   active?: boolean;
   catalogComposerRef?: Ref<(conversationId: string, prompt: string) => void>;
   chat: SuperAgentChat | null;
+  externalPendingSubmission?: SuperAgentPendingSubmission | null;
   /** Route-selected chat ID; changes before `chat` finishes loading when switching conversations. */
   routedChatId?: string | null;
   /** Monotonic task scope key from the workspace; stays unchanged when a blank draft materializes in-place. */
@@ -567,7 +555,7 @@ export function ConversationStream({
   latestRemixedGame?: GameCard | null;
   onSurpriseMe?: () => void;
   onGameLibraryCount?: (count: number | undefined) => void;
-  onPreloadGameFeed?: () => void;
+  onPreloadGameFeed?: (target?: 'surprise') => void;
   onRetryLoad: () => void;
   onOpenSidebar: () => void;
   onToggleViewer: () => void;
@@ -747,15 +735,8 @@ export function ConversationStream({
   });
   const [modeOptions, setModeOptions] = useState(initialModeOptions);
   const [scaffoldingGame, setScaffoldingGame] = useState(false);
-  const [pendingSubmission, setPendingSubmission] = useState<{
-    id: string;
-    text: string;
-    segments?: SuperAgentPromptSegment[];
-    attachments: SuperAgentResourceAttachment[];
-    contextTags?: SuperAgentContextTag[];
-    preparingGame?: boolean;
-    startedAt: number;
-  } | null>(null);
+  const [pendingSubmission, setPendingSubmission] = useState<SuperAgentPendingSubmission | null>(null);
+  const effectivePendingSubmission = pendingSubmission ?? externalPendingSubmission;
   const [previewingChipKey, setPreviewingChipKey] = useState<string | null>(null);
   const mediaModelsRef = useRef<Model[]>([]);
   const mediaRoutesRef = useRef<GatewayStatus['routes']>({});
@@ -773,8 +754,12 @@ export function ConversationStream({
   /** The ID of the game conversation's first send; an identical resend reuses it (OPEND-6092). */
   const firstSendRef = useRef<{ id: string; key: string } | null>(null);
   const activeMode = findSuperAgentMode(activeModeId);
-  const isExternalMirrorView = Boolean(!chat && !pendingSubmission && externalMirrorGame && !loading && !loadFailed);
-  const headerPresentation = chat ? superAgentChatPresentation(chat) : {
+  const isExternalMirrorView = Boolean(!chat && !effectivePendingSubmission && externalMirrorGame && !loading && !loadFailed);
+  const headerPresentation = chat ? superAgentChatPresentation(chat) : effectivePendingSubmission?.mode ? {
+    intent: modeToSuperAgentIntent(effectivePendingSubmission.mode),
+    designScenario: undefined,
+    isGeneratedVideo: false,
+  } : {
     intent: activeMode?.id === 'design' && modeOptions.designFormat === 'image'
       ? 'image' as const
       : modeToSuperAgentIntent(activeMode?.id),
@@ -1194,7 +1179,7 @@ export function ConversationStream({
     () => (starterStudio ? getStudioRandomInspirations(starterStudio, locale, t) : []),
     [starterStudio, locale, t],
   );
-  const isHomeComposer = !chat && starterStudio === 'default';
+  const isHomeComposer = !chat && !effectivePendingSubmission && starterStudio === 'default';
   const placeholderPrompts = useMemo(
     () => (isHomeComposer ? getHomePlaceholderPrompts(locale, t) : randomInspirations),
     [isHomeComposer, locale, t, randomInspirations],
@@ -1203,7 +1188,7 @@ export function ConversationStream({
   const [starterPlaceholderIndex, setStarterPlaceholderIndex] = useState(initialStarterIndex);
   const [starterHandDismissed, setStarterHandDismissed] = useState(false);
   const lastRandomPromptRef = useRef<string | null>(null);
-  const showPromptStarters = !chat && !isRunning && !sending && !hasPendingApproval && !editingQueuedId
+  const showPromptStarters = !chat && !effectivePendingSubmission && !isRunning && !sending && !hasPendingApproval && !editingQueuedId
     && (isHomeComposer || starterStudio === 'motion' || !modeOptions.gameTemplate) && starterStudio !== 'design';
   useEffect(() => {
     setStarterPlaceholderIndex(initialStarterIndex);
@@ -1297,11 +1282,9 @@ export function ConversationStream({
     mode: SuperAgentCreationModeId;
     designModule?: SuperAgentDesignModuleId | null;
     options?: Partial<ModeComposerOptions>;
-    prompt?: string;
   };
   const pendingStarter = useRef<HomeStarter | null>(null);
-  const applyHomeStarter = ({ mode, designModule, options, prompt }: HomeStarter) => {
-    if (prompt) applyHomeExample(prompt);
+  const applyHomeStarter = ({ mode, designModule, options }: HomeStarter) => {
     enterMode(mode, designModule, options, [
       'mode',
       ...Object.keys(options ?? {}),
@@ -1472,41 +1455,34 @@ export function ConversationStream({
   const waitingForBriefRuntime = Boolean(pendingGameBrief.current && selection.runtimeId !== PILOT_RUNTIME_ID);
   // Cloud guests can browse cloud models, so they still need to sign in before sending a turn (OPEND-6272 / OPEND-6277).
   const signInToSend = !sessionRetry && cloudGuest && !editingQueuedId;
-  const canSubmit = !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
+  const canSubmit = !sessionRetry && hasDraft && !signInToSend && !waitingForBriefRuntime && !sending && !effectivePendingSubmission && !uploading && !stopping && !scaffoldingGame && !hasPendingApproval && !loading && (Boolean(editingQueuedId) || runnableEngines.length > 0);
   const [startingSignIn, setStartingSignIn] = useState(false);
   const guestSignInIntentRef = useRef<string | null>(null);
   const guestDraftIdentity = JSON.stringify([effectiveScopeKey, text, activeMode?.id, modeOptions.gameTemplate?.id, homeProjectStarter?.id, cloneUrl]);
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
-  async function startSignInToSend() {
-    const hookId = 'studio_generate';
-    const entryId = newTrackingId();
-    const studioId = activeMode?.id === 'game' ? 'game' : undefined;
+  const pickerStudioId = resolvePickerStudioId(requestedMode, chat);
+  async function startSignInToSend(pickerEntryId?: string) {
+    const hookId = pickerEntryId ? 'model_picker_upgrade' : 'studio_generate';
+    const entryId = pickerEntryId ?? newTrackingId();
+    const studioId = pickerEntryId ? pickerStudioId : activeMode?.id === 'game' ? 'game' : undefined;
     const mediaDraft = activeMode?.id === 'image' || activeMode?.id === 'audio'
       || activeMode?.id === 'motion' || activeMode?.id === 'media'
       || (activeMode?.id === 'design' && modeOptions.designFormat === 'image');
-    sendMotionReport('ui_click', {
-      page_name: 'creative_studio',
-      area: studioId ? 'game_composer' : 'asset_create',
-      element: 'sign_in',
-      hook_id: hookId,
-      entry_id: entryId,
-      ...(studioId ? { studio_id: studioId } : {}),
-    });
-    trackV2ElementClicked(
-      {
-        page: routeCtx.page,
-        ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-        area: 'composer',
+    if (!pickerEntryId) {
+      sendMotionReport('ui_click', {
+        page_name: 'creative_studio',
+        area: studioId ? 'game_composer' : 'asset_create',
         element: 'sign_in',
-        hook_id: 'onboarding_signin',
+        hook_id: hookId,
         entry_id: entryId,
-      },
-      {
-        studio: studioId ?? 'super_agent',
-        workType: studioId === 'game' ? 'game' : 'none',
-      },
-    );
+        ...(studioId ? { studio_id: studioId } : {}),
+      });
+      trackV2ElementClicked({
+        page: routeCtx.page, ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+        area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
+      }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
+    }
     const draft: GuestSendDraft = {
       text,
       example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
@@ -1525,7 +1501,7 @@ export function ConversationStream({
         if (hasSavedDraft) writeStorage('session', GUEST_SEND_DRAFT_KEY, serializedDraft);
       } catch { /* storage unavailable: sign in without keeping the draft */ }
     };
-    if (mediaDraft || hasEntitlementModalListeners()) {
+    if (pickerEntryId || mediaDraft || hasEntitlementModalListeners()) {
       guestSignInIntentRef.current = entryId;
       const isCurrentDraft = () => mountedRef.current && activeRef.current
         && guestSignInIntentRef.current === entryId && guestDraftIdentityRef.current === guestDraftIdentity;
@@ -1533,7 +1509,7 @@ export function ConversationStream({
         mode: 'guest',
         hookId,
         entryId,
-        ...(mediaDraft ? { preferPopup: true } : {}),
+        ...(pickerEntryId || mediaDraft ? { preferPopup: true } : {}),
         returnTo: currentReturnToPath(),
         ...(studioId ? { attribution: { studioId } } : {}),
         onBeforeAuthRedirect: () => {
@@ -1965,15 +1941,15 @@ export function ConversationStream({
   }, []);
 
   useEffect(() => {
-    if (chat?.id || loading || pendingSubmission || hasPendingApproval) {
+    if (chat?.id || loading || effectivePendingSubmission || hasPendingApproval) {
       void LazyExecutionTimeline.preload().catch(() => {});
     }
-  }, [chat?.id, loading, pendingSubmission, hasPendingApproval]);
+  }, [chat?.id, loading, effectivePendingSubmission, hasPendingApproval]);
 
   useEffect(() => {
-    const hasTimeline = Boolean(chat?.messages.length || chat?.approvals.length);
+    const hasTimeline = Boolean(chat?.messages.length || chat?.approvals.length || effectivePendingSubmission);
     if (hasTimeline) scrollTimelineToBottom();
-  }, [chat?.updatedAt, chat?.messages.length, chat?.approvals.length, scrollTimelineToBottom]);
+  }, [chat?.updatedAt, chat?.messages.length, chat?.approvals.length, effectivePendingSubmission, scrollTimelineToBottom]);
 
   useEffect(() => {
     if (!approvalKey) return;
@@ -1987,10 +1963,10 @@ export function ConversationStream({
   }, [approvalKey]);
 
   useEffect(() => {
-    if (!chat?.messages.length && listRef.current) {
+    if (!chat?.messages.length && !effectivePendingSubmission && listRef.current) {
       listRef.current.scrollTop = 0;
     }
-  }, [activeModeId, chat?.id, chat?.messages.length]);
+  }, [activeModeId, chat?.id, chat?.messages.length, effectivePendingSubmission]);
 
   const focusComposerAfterModeChange = useCallback(() => {
     requestAnimationFrame(() => composerRef.current?.focus());
@@ -3021,14 +2997,14 @@ export function ConversationStream({
 
   const handleRetryFailedUploads = (targetKey?: string) => runUploads({ retry: uploadBatchItemsRef.current, targetKey });
 
-  const isExternalHandoffReady = Boolean(chat && !chat.messages.length && !pendingSubmission && chat.externalHandoff && !loading && !loadFailed);
+  const isExternalHandoffReady = Boolean(chat && !chat.messages.length && !effectivePendingSubmission && chat.externalHandoff && !loading && !loadFailed);
   const activeMotionArtifact = (chat?.artifacts ?? activeArtifacts ?? []).find(
     item => item.kind === 'motion-project' && Boolean(item.projectId),
   ) ?? null;
   const isMotionProjectReady = Boolean(
     chat
     && !chat.messages.length
-    && !pendingSubmission
+    && !effectivePendingSubmission
     && activeMotionArtifact
     && !loading
     && !loadFailed
@@ -3037,13 +3013,14 @@ export function ConversationStream({
   );
   const hasCreationLanding = Boolean(
     !chat?.messages.length
-    && !pendingSubmission
+    && !effectivePendingSubmission
     && !loading
     && !loadFailed
     && !isExternalMirrorView
     && !isExternalHandoffReady
     && !isMotionProjectReady,
   );
+  const startingPendingChat = Boolean(!chat && effectivePendingSubmission);
   const hasModeLanding = hasCreationLanding && Boolean(activeMode);
   const composerPlacement = <div className="om-sa-composer-placement" ref={mountComposer} />;
   const hasGameLanding = activeMode?.id === 'game' && hasModeLanding;
@@ -3099,14 +3076,14 @@ export function ConversationStream({
       // A native hint keeps the button a direct child of the dock frame, which its layout rules expect.
       title={signInToSend ? t('Sign in to send') : undefined}
       data-ready={canSubmit || (signInToSend && hasDraft) || undefined}
-      data-sending={(sending || scaffoldingGame || startingSignIn) || undefined}
+      data-sending={(sending || Boolean(effectivePendingSubmission) || scaffoldingGame || startingSignIn) || undefined}
       aria-label={signInToSend ? t('Sign in to send')
         : editingQueuedId ? t('Save queued message')
         : isRunning ? t(followUpBehavior === 'queue' ? 'Queue message' : 'Steer') : t('Send')}
       disabled={signInToSend ? startingSignIn : !canSubmit}
       onClick={() => void (signInToSend ? startSignInToSend() : handleSubmit())}
       icon={<RemixIcon size={18} name={
-        (sending || scaffoldingGame || startingSignIn) ? 'loader-4-line'
+        (sending || Boolean(effectivePendingSubmission) || scaffoldingGame || startingSignIn) ? 'loader-4-line'
           : editingQueuedId ? 'check-line'
           : (activeMode?.id === 'design' || activeMode?.id === 'motion') ? 'arrow-up-line' : 'arrow-right-line'
       } />}
@@ -3115,10 +3092,10 @@ export function ConversationStream({
   const artifactCount = chat?.artifacts.length ?? 0;
 
 
-  const gameHeroOnScreen = activeMode?.id === 'game' && !chat?.messages.length && !pendingSubmission && !isExternalHandoffReady;
-  const designIntegratedComposer = activeMode?.id === 'design' && !isExternalHandoffReady;
-  const motionIntegratedComposer = activeMode?.id === 'motion' && !isExternalHandoffReady;
-  const integratedComposer = designIntegratedComposer || motionIntegratedComposer || activeMode?.id === 'game';
+  const gameHeroOnScreen = activeMode?.id === 'game' && !chat?.messages.length && !effectivePendingSubmission && !isExternalHandoffReady;
+  const designIntegratedComposer = activeMode?.id === 'design' && !isExternalHandoffReady && !startingPendingChat;
+  const motionIntegratedComposer = activeMode?.id === 'motion' && !isExternalHandoffReady && !startingPendingChat;
+  const integratedComposer = designIntegratedComposer || motionIntegratedComposer || (activeMode?.id === 'game' && !startingPendingChat);
   const compactAgentPicker = integratedComposer || isGameStudioRoute || isHomeComposer;
   const examplePrompt = hasCreationLanding && showPromptStarters && !modeOptions.gameTemplate && !homeTemplate
     && !remixBorderGlow && !scaffoldingGame && starterPlaceholderIndex >= 0 && placeholderPrompts.length > 0
@@ -3146,7 +3123,7 @@ export function ConversationStream({
     if (onOpenModelSettings) onOpenModelSettings();
     else onOpenAgentSettings();
   };
-  const modeTopBar = activeMode && !isExternalHandoffReady && !designIntegratedComposer ? (
+  const modeTopBar = activeMode && !isExternalHandoffReady && !designIntegratedComposer && !startingPendingChat ? (
       <ModeComposerTopBar
         active={active}
         modeId={activeMode.id}
@@ -3161,7 +3138,7 @@ export function ConversationStream({
         onOpenModelSettings={openTopBarModelSettings}
       />
   ) : null;
-  const designHeaderBar = designIntegratedComposer && !hasModeLanding ? (
+  const designHeaderBar = designIntegratedComposer && !hasModeLanding && !startingPendingChat ? (
     <ModeComposerTopBar
       active={active}
       modeId="design"
@@ -3174,7 +3151,7 @@ export function ConversationStream({
       onOpenModelSettings={openTopBarModelSettings}
     />
   ) : null;
-  const randomInspiration = !chat && promptStarters.length > 0 && (
+  const randomInspiration = !chat && !effectivePendingSubmission && promptStarters.length > 0 && (
     <Button
       type="button"
       variant="plain"
@@ -3188,6 +3165,8 @@ export function ConversationStream({
   );
   const agentModelPicker = (
     <AgentModelPicker
+      studioId={pickerStudioId}
+      onGuestPick={cloudGuest ? startSignInToSend : undefined}
       open={modelMenuOpen}
       onOpenChange={setModelMenuOpen}
       disabled={sending || modelSwitching || (activeRuntime?.id !== PILOT_RUNTIME_ID && busy)}
@@ -3330,6 +3309,11 @@ export function ConversationStream({
               <span>{chat.title}</span>
               {!isGameHeader && <RemixIcon name="edit-line" size={12} />}
             </Button>
+          ) : effectivePendingSubmission ? (
+            <span className="om-sa-stream-title" data-pending="true">
+              {headerIntentIcon}
+              <span>{effectivePendingSubmission.title || effectivePendingSubmission.text.slice(0, 60) || t('New conversation')}</span>
+            </span>
           ) : null}
           {chat && !renaming && chat.projectDir && !isInternalManagedStorageDir(chat.projectDir) && (
             chat.intent === 'coding'
@@ -3410,56 +3394,21 @@ export function ConversationStream({
             </Button>
           </div>
         ) : (() => {
-          const optimisticMessage: SuperAgentMessage | null = pendingSubmission
-            ? {
-                id: pendingSubmission.id,
-                role: 'user',
-                text: pendingSubmission.text,
-                createdAt: pendingSubmission.startedAt,
-                ...(pendingSubmission.segments?.length ? { segments: pendingSubmission.segments } : {}),
-                ...(pendingSubmission.attachments.length ? { attachments: pendingSubmission.attachments } : {}),
-                ...(pendingSubmission.contextTags?.length ? { contextTags: pendingSubmission.contextTags } : {}),
-              }
-            : null;
-          const displayChat: SuperAgentChat | null = (() => {
-            if (!optimisticMessage || !pendingSubmission) return chat;
-            const turnActivity: SuperAgentChat['turnActivity'] = {
-              ...(pendingSubmission.preparingGame
-                ? { phase: 'tool', label: 'Creating game project…', activeToolName: 'openmotion_game_create' }
-                : { phase: 'connecting', label: chat
-                  ? agentLabelFor(chat.engine, selection.model !== 'default' ? selection.model : chat.model)
-                  : activeAgent?.label ?? selection.engine }),
-              startedAt: pendingSubmission.startedAt,
-              updatedAt: pendingSubmission.startedAt,
-            };
-            if (!chat) {
-              return {
-                id: pendingSubmission.id,
-                title: pendingSubmission.text.slice(0, 60) || t('New conversation'),
-                ...(headerPresentation.intent ? { intent: headerPresentation.intent } : {}),
-                engine: selection.engine,
-                model: selection.model,
-                permissionMode,
-                createdAt: pendingSubmission.startedAt,
-                updatedAt: pendingSubmission.startedAt,
-                state: 'running',
-                turnActivity,
-                messages: [optimisticMessage],
-                artifacts: [],
-                approvals: [],
-              };
-            }
-            const lastMsg = chat.messages[chat.messages.length - 1];
-            const alreadyPresent = lastMsg?.role === 'user' && lastMsg.text.trim() === optimisticMessage.text.trim();
-            if (alreadyPresent) return chat;
-            return {
-              ...chat,
-              messages: [...chat.messages, optimisticMessage],
-              turnActivity: chat.turnActivity ?? turnActivity,
-            };
-          })();
+          const displayChat = buildOptimisticDisplayChat({
+            chat,
+            pendingSubmission: effectivePendingSubmission,
+            headerIntent: headerPresentation.intent,
+            engine: selection.engine,
+            model: selection.model,
+            permissionMode,
+            connectingLabel: chat
+              ? agentLabelFor(chat.engine, selection.model !== 'default' ? selection.model : chat.model)
+              : activeAgent?.label ?? selection.engine,
+            preparingGameToolName: 'openmotion_game_create',
+            fallbackTitle: t('New conversation'),
+          });
           return (
-          <div key={displayChat?.id ?? (externalMirrorGame ? `external:${externalMirrorGame.id}` : (activeMode?.id ?? 'welcome'))} className="om-sa-stream-transition">
+          <div key={displayChat ? `chat:${effectiveScopeKey}` : (externalMirrorGame ? `external:${externalMirrorGame.id}` : (activeMode?.id ?? 'welcome'))} className="om-sa-stream-transition">
             {isExternalMirrorView && externalMirrorGame ? (
               <ExternalMcpHandoffPanel
                 game={externalMirrorGame}
@@ -3546,6 +3495,7 @@ export function ConversationStream({
             <CreationHome
               active={active}
               templates={homeTemplates}
+              onHomePrompt={applyHomeExample}
               composer={landingComposer}
               examples={isHomeComposer && showPromptStarters && promptStarters.length > 0 && (
                 <div className="om-sa-prompt-starters" role="group" aria-label={t('Quick start prompts')} data-composer-source>
@@ -3563,13 +3513,13 @@ export function ConversationStream({
                 </div>
               )}
               onOpenModelHub={onOpenModelHub}
-              onEnterMode={(mode, designModule, options, prompt) => {
+              onEnterMode={(mode, designModule, options) => {
                 if (mode === 'game' && onOpenGameStudio && onChangeRequestedMode) {
                   onOpenGameStudio();
                   return;
                 }
                 if (onChangeRequestedMode && (mode === 'design' || (mode === 'motion' && options?.motionEngine !== 'video-model'))) {
-                  if (prompt || options || designModule) pendingStarter.current = { mode, designModule, options, prompt };
+                  if (options || designModule) pendingStarter.current = { mode, designModule, options };
                   else focusComposerAfterModeChange();
                   if (mode === 'design') onChangeRequestedMode(mode, designModule ?? null);
                   else onChangeRequestedMode(mode);
@@ -3577,7 +3527,7 @@ export function ConversationStream({
                 }
                 // Standalone workspaces switch locally without a mode route.
                 resetModeOptions();
-                applyHomeStarter({ mode, designModule, options, prompt });
+                applyHomeStarter({ mode, designModule, options });
                 if (mode === 'game') onOpenGameStudio?.();
               }}
             />
@@ -3588,8 +3538,8 @@ export function ConversationStream({
           <Suspense fallback={<div className="om-sa-loading"><OpenDesignLoadingMark height={26} /></div>}>
             <LazyExecutionTimeline
               chat={displayChat}
-              busy={busy || Boolean(pendingSubmission)}
-              sending={sending || scaffoldingGame || Boolean(pendingSubmission)}
+              busy={busy || Boolean(effectivePendingSubmission)}
+              sending={sending || scaffoldingGame || Boolean(effectivePendingSubmission)}
               hideApprovals
               continueDisabled={sending || scaffoldingGame || busy || hasPendingApproval || runnableEngines.length === 0}
               engineLabel={agentLabelFor(displayChat.engine, displayChat.model)}
@@ -3879,6 +3829,7 @@ export function ConversationStream({
         <div
           ref={composerShellRef}
           className="om-sa-composer"
+          data-has-draft={hasDraft || attachments.length > 0 || uploading || Boolean(templateChip) || undefined}
           data-design-integrated={designIntegratedComposer || undefined}
           data-motion-integrated={motionIntegratedComposer || undefined}
           data-approval-pending={hasPendingApproval || undefined}
@@ -4374,7 +4325,7 @@ export function ConversationStream({
                 </span>
               )}
 
-              {activeMode && !gameConversation && (
+              {activeMode && !gameConversation && !startingPendingChat && (
                 <ModeComposerControls
                   active={active}
                   modeId={activeMode.id}

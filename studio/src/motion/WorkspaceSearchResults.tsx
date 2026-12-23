@@ -11,7 +11,8 @@ import { prepareSearchDocument, rankPreparedSearchResults, rankSearchResults } f
 import type { Modality } from '../../../shared/gateway';
 import { scenarioDefinitions } from '../../../shared/scenarios';
 import { creativeStudios, exploreCommunities, studioScenes } from '../../../shared/studio-catalog';
-import { superAgentIntentMeta, type SuperAgentChatSummary, type SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { superAgentIntentMeta } from '../../../shared/super-agent-shell';
+import type { SuperAgentChatSummary, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { formatTemplatePrompt } from '../../../shared/template-prompts';
 import { Skeleton } from '../components/ui/Skeleton';
 import { Tooltip } from '../components/ui/Tooltip';
@@ -35,8 +36,7 @@ import { useCoveredTemplates } from './useCoveredTemplates';
 import { useMediaCatalog } from './useMediaCatalog';
 import type { DesignSceneTarget } from './workspacePageRouting';
 import {
-  defaultScopeForLocation,
-  designScenarioLabel,
+  defaultScopeForLocation, designScenarioLabel,
   formatRelativeSearchTime,
   POPULAR_SEARCH_TOPICS_EN,
   POPULAR_SEARCH_TOPICS_ZH,

@@ -1243,6 +1243,7 @@
   "Building 3D scene…": "3D 씬 생성 중…",
   "Downloading 3D model…": "3D 모델 다운로드 중…",
   "Downloading asset…": "에셋 다운로드 중…",
+  "Generated · waiting to save…": "생성 완료 · 저장 대기 중…",
   "Saving asset…": "에셋 저장 중…",
   "Generating 3D model…": "3D 모델 생성 중…",
   "Generating video…": "동영상 생성 중…",
@@ -1530,5 +1531,17 @@
   "Generate scenario media": "시나리오 미디어 생성 승인",
   "Submit transcription": "전사 제출 승인",
   "Run content batch (may generate paid media)": "콘텐츠 배치 실행 승인(유료 생성이 발생할 수 있음)",
-  "Run or enable automation (may generate paid media)": "자동화 실행 또는 활성화 승인(유료 생성이 발생할 수 있음)"
+  "Run or enable automation (may generate paid media)": "자동화 실행 또는 활성화 승인(유료 생성이 발생할 수 있음)",
+  "Full-kit deliverables": "풀 키트 산출물 카드",
+  "Full kit ready": "전체 키트 완료",
+  "Full-channel kit": "전채널 키트",
+  "{count} deliverables": "{count}개 산출물",
+  "Kit visual previews": "키트 비주얼 미리보기",
+  "Previewing": "미리보기",
+  "Download full kit (ZIP)": "전체 키트 다운로드 (ZIP)",
+  "Downloading…": "다운로드 중…",
+  "Preview kit": "키트 미리보기",
+  "Full kit · {count} items": "전체 키트 · {count}개",
+  "Download ZIP": "ZIP 다운로드",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} 다운로드됨 ({included}개 포함, {failed}개 실패)"
 }

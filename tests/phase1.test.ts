@@ -13,6 +13,8 @@ import { validateInput, normalizeToolInput, phase1Tools } from '../shared/phase1
 import { transport } from './http.ts';
 import { MAX_ASSET_BYTES, isAssetFileWithinLimit } from '../shared/asset-limits.ts';
 import { sessionPath } from '../shared/workspace-url.ts';
+import { loadPreviewHfIds } from '../shared/preview-hf-ids.ts';
+import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
 import { stampProjectHfIds } from '@hyperframes/studio-server/hf-ids';
 
 function api(store: any) { return new Phase1Service(store, pluginRoot, {
@@ -49,6 +51,29 @@ test('guarded preview accepts native ID stamping and returns its current version
     await assert.rejects(service.call('openmotion_open_preview', { projectId: current.projectId, expectedRevision: current.revision, expectedVersionId: versionId }), /VERSION_CONFLICT/);
     current = opened;
   }
+}, false));
+
+test('guarded preview predicts the exact native revision for repeated elements and a later pin', () => fixture(async store => {
+  const service = new Phase1Service(store, pluginRoot, {
+    origin: () => 'http://127.0.0.1:4173', nativeUrl: () => undefined,
+    openProject: async id => stampProjectHfIds(store.projectDirectoryFor(id)),
+    mutation: async task => task(), cancel: async () => {},
+  });
+  const created = await create(service);
+  const twins = '<div>item5448</div><div>item11942</div>'.repeat(16);
+  const content = created.project.html.replace('</div>', `${twins}<div data-hf-id='hf-fqbm'></div></div>`);
+  const expected = stampHfIdsInPlace(content);
+  const preview = await loadPreviewHfIds(pluginRoot);
+  assert.equal(preview.stampHfIdsInPlace(content), expected);
+  const current = await service.call('openmotion_edit_project', {
+    projectId: created.projectId, requestId: 'repeat-elements', expectedRevision: created.revision, expectedVersionId: created.currentVersionId,
+    files: [{ path: 'index.html', content }],
+  });
+  const opened = await service.call('openmotion_open_preview', {
+    projectId: current.projectId, expectedRevision: current.revision, expectedVersionId: current.version.versionId,
+  });
+  assert.equal(opened.versionNormalized, true);
+  assert.equal(opened.project.html, expected);
 }, false));
 
 test('guarded preview preserves empty IDs when native stamping adds no attributes in a secondary file', () => fixture(async store => {

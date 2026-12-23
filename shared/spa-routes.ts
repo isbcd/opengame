@@ -1,7 +1,7 @@
 import { findTechniqueStudio } from './studio-catalog.ts';
 import type { CapabilityDefinition } from './capability-registry.ts';
 import { legacyLocalizedModelHubSlug, parseLocalizedModelHubPath } from './localized-model-hub.ts';
-import { isWorkspaceSettingsPage } from './workspace-url.ts';
+import { copyPresentationParams, isWorkspaceSettingsPage } from './workspace-url.ts';
 
 /**
  * Prefixes owned by local/cloud HTTP APIs, MCP protocol endpoints, static build
@@ -37,6 +37,8 @@ export const SPA_ROUTE_PREFIXES = [
   '/explore',
   '/create',
   '/motion',
+  '/short-drama',
+  '/open',
   '/cinema',
   '/design',
   '/sound',
@@ -82,6 +84,24 @@ function decodeSegment(segment: string): string {
 }
 
 const gameHome = '/studios/game';
+
+export function openTemplateTarget(search: string) {
+  const query = new URLSearchParams(search);
+  const type = query.get('type');
+  const slug = query.get('slug')?.trim();
+  if (!slug || !/^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$/.test(slug)) return null;
+  if (type !== 'motion' && type !== 'game') return null;
+  const motion = type === 'motion';
+  const params = new URLSearchParams({ [motion ? 'template' : 'game']: slug });
+  const hostChrome = query.get('hostChrome');
+  if (hostChrome !== null) params.set('hostChrome', hostChrome);
+  copyPresentationParams(params, query);
+  return {
+    slug,
+    href: `${motion ? '/motion' : gameHome}?${params}`,
+    detail: motion ? `/templates/${slug}` : `/games/${slug}/card`,
+  };
+}
 
 // Preview, share and asset URLs belong to their services.
 function gameBookmark(pathname: string): { path: string; slug?: string } | null {
@@ -204,6 +224,7 @@ export function isStandaloneSpaPath(
     return Boolean(scene && findTechniqueStudio('game')?.scenes.some(id => id === scene));
   }
   if (!STANDALONE_SPA_PREFIXES.some(prefix => matchesPrefix(normalized, prefix))) return false;
+  if (matchesPrefix(normalized, '/open')) return normalized === '/open' && Boolean(openTemplateTarget(search));
   if (normalized === '/templates') return true;
   if (normalized.startsWith('/templates/')) return false;
   if (normalized === '/404') return true;
@@ -292,6 +313,9 @@ export function spaPathnameToSearch(pathname: string, search = ''): string {
         break;
       case 'motion':
         query.set('page', 'motion');
+        break;
+      case 'short-drama':
+        if (!second) query.set('page', 'short-drama');
         break;
       case 'cinema':
         query.set('page', 'cinema');

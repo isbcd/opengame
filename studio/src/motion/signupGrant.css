@@ -118,10 +118,17 @@
 }
 
 
+.om-app-sidebar-bonus {
+  flex-shrink: 0;
+  padding: 0 var(--motion-space-8) var(--motion-space-6);
+  background: var(--design-shell);
+}
+.om-app-sidebar-bonus:empty { display: none; }
+
 .om-app-floating-login-bonus {
   position: absolute;
-  /* The campaign banner can wrap above the 44px collapsed navigation bar. */
-  top: calc(var(--om-campaign-banner-height, 0px) + 46px);
+  /* Mounted inside .motion-workspace, directly below any campaign banner and top header. */
+  top: var(--motion-space-8);
   right: var(--motion-space-14);
   z-index: 25;
   width: min(232px, calc(100% - 28px));

@@ -285,6 +285,7 @@ test('QuickJS WASM sandbox blocks sandbox escapes, host access, prototype pollut
 
   // 2. Dynamic code generation / constructor chain escape vectors all fail cleanly.
   const escapePayloads = [
+    "this.constructor.constructor('return process')();",
     'Function("return process")();',
     'eval("process");',
     '({}).constructor.constructor("return process")();',
@@ -312,6 +313,54 @@ test('QuickJS WASM sandbox blocks sandbox escapes, host access, prototype pollut
       () => new GameRuntime(`${starterLogic}\n${blocked}`, 'import-check'),
       /cannot import\/require/,
     );
+  }
+  assert.throws(
+    () => new GameRuntime(`${starterLogic}\narguments.callee;`, 'host-object-check'),
+    (error: unknown) => error instanceof GameError && error.code === 'GAME_LOGIC_RUNTIME_ERROR',
+  );
+  const stackProbes = [
+    [
+      'Error.name Proxy',
+      [
+        'const error = new Error("probe");',
+        'let leaked = false;',
+        'error.name = new Proxy({}, {',
+        '  get() {',
+        '    leaked = typeof process !== "undefined";',
+        '    return "name";',
+        '  },',
+        '});',
+        'String(error.stack);',
+      ].join('\n'),
+    ],
+    [
+      'Error.prepareStackTrace',
+      [
+        'let leaked = false;',
+        'Error.prepareStackTrace = () => {',
+        '  leaked = typeof process !== "undefined";',
+        '  return "stack";',
+        '};',
+        'String(new Error("probe").stack);',
+      ].join('\n'),
+    ],
+  ] as const;
+  for (const [label, probe] of stackProbes) {
+    const runtime = new GameRuntime([
+      'export const meta = { minPlayers: 1, maxPlayers: 1, tickRate: 20 };',
+      probe,
+      'export function setup() { return { leaked }; }',
+      'export function validateAction() { return true; }',
+      'export function applyAction(state) { return state; }',
+      'export function isGameOver() { return { over: false }; }',
+      'export function viewFor(state) { return state; }',
+    ].join('\n'), `host-object-${label}`);
+    try {
+      runtime.setup(['p1']);
+      assert.deepEqual(runtime.view('p1'), { leaked: false }, `${label} must not expose a host object`);
+    } finally {
+      runtime.dispose();
+    }
   }
   assert.throws(
     () => new GameRuntime(`${starterLogic}\nfetch("http://127.0.0.1/");`, 'fetch-check'),
@@ -740,7 +789,7 @@ test('attachGameRooms marks room failed and disposes runtime when setup() throws
         socket,
         Buffer.alloc(0),
       );
-      await new Promise(resolve => setTimeout(resolve, 20));
+      await t.waitFor(() => assert.ok(socket.output.includes('\r\n\r\n'), 'Missing room upgrade headers'), { timeout: 5_000, interval: 10 });
       assert.match(socket.output.toString('utf8'), /^HTTP\/1\.1 101 Switching Protocols\r\n/);
 
       socket.emit('data', encodeMaskedWsText({ type: 'join', name: 'Player 1' }));

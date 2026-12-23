@@ -7,8 +7,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, open, readFile, readdir, rm, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { createRequire } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { loadPreviewHfIds } from './shared/preview-hf-ids.ts';
 import { WorkspaceStore, createBlankProject, projectPath, validateProjectTitle } from './workspace.ts';
 import { atomicJson, cloneFile, fileHash, jsonFile, ProjectVersions } from './phase1-versions.ts';
 import type { ContentVersion } from './phase1-versions.ts';
@@ -904,10 +903,7 @@ export class MotionProjectService {
     }
     let stampedRevision = before.revision;
     if (args.expectedRevision || args.expectedVersionId) {
-      const require = createRequire(path.join(this.runtimeRoot, 'package.json'));
-      const parserManifest = require.resolve('@hyperframes/parsers/package.json');
-      const parser = JSON.parse(await readFile(parserManifest, 'utf8'));
-      const { stampHfIdsInPlace } = await import(pathToFileURL(path.join(path.dirname(parserManifest), parser.exports['./hf-ids'].import)).href);
+      const { stampHfIdsInPlace } = await loadPreviewHfIds(this.runtimeRoot);
       const files = await Promise.all((before.project?.files ?? []).map(async file => {
         if (!file.path.endsWith('.html')) return file;
         const source = await readFile(await scoped.safePath(file.path), 'utf8');

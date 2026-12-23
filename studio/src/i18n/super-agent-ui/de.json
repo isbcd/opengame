@@ -1246,6 +1246,7 @@
   "Building 3D scene…": "3D-Szene wird erstellt…",
   "Downloading 3D model…": "3D-Modell wird heruntergeladen…",
   "Downloading asset…": "Asset wird heruntergeladen…",
+  "Generated · waiting to save…": "Generiert · wartet aufs Speichern…",
   "Saving asset…": "Asset wird gespeichert…",
   "Generating 3D model…": "3D-Modell wird generiert…",
   "Generating video…": "Video wird generiert…",
@@ -1536,5 +1537,17 @@
   "Generate scenario media": "Szenario-Medien generieren",
   "Submit transcription": "Transkription übermitteln",
   "Run content batch (may generate paid media)": "Content-Batch ausführen (kann kostenpflichtige Medien erzeugen)",
-  "Run or enable automation (may generate paid media)": "Automatisierung ausführen oder aktivieren (kann kostenpflichtige Medien erzeugen)"
+  "Run or enable automation (may generate paid media)": "Automatisierung ausführen oder aktivieren (kann kostenpflichtige Medien erzeugen)",
+  "Full-kit deliverables": "Komplett-Kit-Ergebnisse",
+  "Full kit ready": "Komplett-Kit bereit",
+  "Full-channel kit": "All-Channel-Kit",
+  "{count} deliverables": "{count} Ergebnisse",
+  "Kit visual previews": "Visuelle Kit-Vorschau",
+  "Previewing": "Vorschau",
+  "Download full kit (ZIP)": "Komplettes Kit herunterladen (ZIP)",
+  "Downloading…": "Wird heruntergeladen…",
+  "Preview kit": "Kit ansehen",
+  "Full kit · {count} items": "Komplett-Kit · {count} Elemente",
+  "Download ZIP": "ZIP laden",
+  "Downloaded {name} ({included} included, {failed} failed)": "{name} heruntergeladen ({included} enthalten, {failed} fehlgeschlagen)"
 }
