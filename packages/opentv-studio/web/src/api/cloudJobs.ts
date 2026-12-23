@@ -334,15 +334,23 @@ export type CloudQuoteCard = {
   nodeIds?: string[];
   pricedNodeIds?: string[];
 };
+export async function previewQuote(
+  request: CloudRequest, project: string, batch: CloudQuoteBatch, signal: AbortSignal,
+) {
+  const path = '/projects/' + encodeURIComponent(project) + '/quote-confirmations';
+  const card = await request<CloudQuoteCard>(path, { method: 'POST', body: JSON.stringify(batch), signal });
+  signal.throwIfAborted();
+  if (!card.quoteId || !/^\d+$/.test(card.baselineCost) || !/^\d+$/.test(card.retakeCap)) throw new Error('Invalid quote');
+  return card;
+}
+
 export async function quoteBatch(
   request: CloudRequest, project: string, batch: CloudQuoteBatch, signal: AbortSignal,
   approve: (card: CloudQuoteCard) => Promise<boolean>,
 ) {
   const path = '/projects/' + encodeURIComponent(project) + '/quote-confirmations';
   const init = { method: 'POST', body: JSON.stringify(batch), signal };
-  const card = await request<CloudQuoteCard>(path, init);
-  signal.throwIfAborted();
-  if (!card.quoteId || !/^\d+$/.test(card.baselineCost) || !/^\d+$/.test(card.retakeCap)) throw new Error('Invalid quote');
+  const card = await previewQuote(request, project, batch, signal);
   if (!await approve(card)) return;
   signal.throwIfAborted();
   // Confirmation creates the run. Never submit another paid run on a lost acknowledgement.

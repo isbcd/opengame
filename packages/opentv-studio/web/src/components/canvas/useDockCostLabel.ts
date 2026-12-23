@@ -4,6 +4,8 @@ import { computeEstimatedCostUsd, isLiteModelId, quoteModelGenerationCostUsd } f
 import { isLocalCodingAgentModel } from '@shared/local-agent-models';
 import { audioGenerationPrompt } from '@shared/node-validation';
 import type { CanvasDocument, CanvasNode, ModelDescriptor } from '@shared/types';
+import { api } from '@/api/client';
+import { savedDockQuote } from '@/store/cloudQuotePlan';
 import { cloudScope, isCloud } from '@/api/cloud';
 import { tvMembership } from '@/i18n/tvMembership';
 import { apiFetch } from '@/api/transport';
@@ -65,6 +67,35 @@ function buildCloudEstimatePayload(
     };
   }
   return undefined;
+}
+
+function useSavedDockTotal(canvas: CanvasDocument | undefined, node: CanvasNode) {
+  const saved = canvas && savedDockQuote(canvas, node);
+  const project = canvas?.projectId;
+  const scope = cloudScope()?.id;
+  const { canvasId, expectedRevision, nodeId } = saved ?? {};
+  const key = saved && JSON.stringify([scope, project, canvasId, expectedRevision, nodeId]);
+  const [total, setTotal] = useState<{ key: string; credits: string }>();
+  useEffect(() => {
+    setTotal(undefined);
+    if (!key || !project || !canvasId || !expectedRevision || !nodeId) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const card = await api.previewQuote(project, {
+          canvasId, expectedRevision, nodeId, batchId: crypto.randomUUID(),
+        }, controller.signal);
+        if (!controller.signal.aborted) setTotal({ key, credits: card.baselineCost });
+      } catch {
+        // A stale revision or unavailable quote must not show a different catalog price.
+      }
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [key, project, canvasId, expectedRevision, nodeId]);
+  return { saved: !!saved, credits: total?.key === key ? total?.credits : undefined };
 }
 
 function useMediaEstimate(
@@ -182,9 +213,11 @@ export function useDockCostLabel({
   const cloud = model?.providerKind === 'opendesign-account' || (!model && modelId?.startsWith('opendesign:')) || isCloud();
   const lite = isLiteModelId(modelId ?? '');
   const media = node.type === 'image' || node.type === 'video' || (isCloud() && node.type === 'audio');
+  const eligible = media && cloud && !blocked && catalogReady && (!lite || isCloud()) && model;
+  const total = useSavedDockTotal(isCloud() && eligible ? canvas : undefined, node);
   const online = useMediaEstimate(
     node,
-    media && cloud && !blocked && catalogReady && (!lite || isCloud()) ? model : undefined,
+    eligible && !total.saved ? model : undefined,
     canvas,
     promptLength,
   );
@@ -197,12 +230,13 @@ export function useDockCostLabel({
   if ((cloud && (!catalogReady || !model)) || (lite && !isCloud() && model && !isLiteModelId(model.id))) return '';
   const { durationSec, resolution, batchCount } = node.data;
   const count = Math.max(1, Math.min(4, Math.round(batchCount ?? 1)));
+  if (total.saved) return total.credits === undefined ? '' : `⚡${total.credits}`;
+  if (isCloud() && media) {
+    return online?.credits === undefined ? '' : `${text.estimate} ⚡${online.credits * count}`;
+  }
   if (online?.waived) {
     const prefix = count > 1 ? text.costEach : text.cost;
     return online.concurrency ? prefix + ' $0 · ' + text.concurrent(online.concurrency) : prefix + ' $0';
-  }
-  if (isCloud() && typeof online?.credits === 'number' && online.credits > 0) {
-    return `⚡${online.credits * count}`;
   }
   // Never fall back to catalog per-output-second rates when a cloud video-conditioned node has no live estimate.
   if (cloud && !lite && !online && isVideoConditionedEstimate(node, canvas)) return '';

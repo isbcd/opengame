@@ -706,3 +706,34 @@ describe('OPEND-8406: Artifact pane embed detection and attach message builder',
     }
   });
 });
+
+describe('Cloud generation dock', () => {
+  it('reads the same saved node revision and total as Generate without confirming', async () => {
+    const { savedDockQuote } = await import('../web/src/store/cloudQuotePlan.ts');
+    const { previewQuote } = await import('../web/src/api/cloudJobs.ts');
+    const { rememberCanvasBase } = await import('../web/src/store/canvasBase.ts');
+    for (const [type, data, total] of [
+      ['image', { resolution: '2K', batchCount: 4 }, '40'],
+      ['image', { mode: 'image-to-image' }, '15'],
+      ['audio', { mode: 'text-to-speech' }, '7'],
+      ['video', { batchCount: 4 }, '0'],
+    ] as const) {
+      const node = makeNode('n', type, { model: 'opendesign:demo', ...data });
+      const canvas = { ...makeCanvas([node]), revision: '9' };
+      rememberCanvasBase(undefined, canvas);
+      const saved = savedDockQuote(canvas, node);
+      assert.deepEqual(saved, { canvasId: 'canvas-1', expectedRevision: '9', nodeId: 'n' });
+      const paths: string[] = [];
+      const card = await previewQuote(async <T>(path: string, init?: RequestInit) => {
+        paths.push(path);
+        assert.deepEqual(JSON.parse(String(init?.body)), { ...saved, batchId: 'preview' });
+        return { quoteId: 'q', baselineCost: total, retakeCap: '0' } as T;
+      }, canvas.projectId, { ...saved, batchId: 'preview' }, new AbortController().signal);
+      assert.deepEqual(paths, ['/projects/proj-1/quote-confirmations']);
+      assert.equal(card.baselineCost, total);
+      const draft = { ...canvas, nodes: [{ ...node, data: { ...node.data, prompt: 'edited' } }] };
+      rememberCanvasBase(canvas, draft);
+      assert.equal(savedDockQuote(draft, draft.nodes[0]), undefined);
+    }
+  });
+});

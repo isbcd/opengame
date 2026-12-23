@@ -6,6 +6,7 @@ import {
 } from '../../../../../packages/opentv-shared/canvas-graph.ts';
 import type { CanvasDocument, CanvasNode, WorkflowJob } from '../../../../../packages/opentv-shared/types.ts';
 import type { WorkflowScope } from '../../../../../packages/opentv-shared/workflow-scope.ts';
+import { canvasBase } from './canvasBase.ts';
 import { ApiError } from '../api/job-poll.ts';
 import type { CloudQuoteBatch, CloudQuoteCard } from '../api/cloudJobs.ts';
 
@@ -17,6 +18,13 @@ const GENERATABLE_QUOTED_NODE_TYPES = new Set(['video', 'image', 'audio', 'text'
 export function hasCloudPricedModel(node: Pick<CanvasNode, 'type' | 'data'>): boolean {
   if (typeof node.data?.model !== 'string' || node.data.model.trim().length === 0) return false;
   return GENERATABLE_QUOTED_NODE_TYPES.has(node.type);
+}
+
+/** An edited snapshot keeps its previous revision until the save is acknowledged. */
+export function savedDockQuote(canvas: CanvasDocument, node: CanvasNode) {
+  if (!canvas.revision || canvasBase(canvas) !== canvas || !hasCloudPricedModel(node)) return;
+  if (!canvas.nodes.includes(node)) return;
+  return { canvasId: canvas.id, expectedRevision: canvas.revision, nodeId: node.id };
 }
 
 function isCompletedAndFresh(node: CanvasNode, staleIds: ReadonlySet<string>): boolean {
