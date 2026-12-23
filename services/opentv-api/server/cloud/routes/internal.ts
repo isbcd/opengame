@@ -2001,19 +2001,26 @@ export function internalSuperAgentRoutes(
         binding_mismatch: boolean;
         pending_hash: string | null;
         modality: string | null;
+        order_seq: string;
+        prior_attempt: boolean;
       }>(
         `SELECT j.job_id, j.node_id, j.status,
            (r.project_id <> $3 OR r.canvas_id <> $4 OR j.amr_workspace_member_id <> $5 OR
-             (j.status = 'queued' AND o.status = 'queued' AND
-              (o.project_id <> $3 OR o.canvas_id <> $4 OR o.node_id <> j.node_id OR
+             (o.pending AND (o.project_id <> $3 OR o.canvas_id <> $4 OR o.node_id <> j.node_id OR
                o.quote_id IS DISTINCT FROM $6 OR o.execution_id IS DISTINCT FROM $2 OR
                o.task_id IS NOT NULL OR o.uncertain_since IS NOT NULL))) AS binding_mismatch,
-           o.job_id IS NOT NULL AS has_order, o.modality,
-           CASE WHEN j.status = 'queued' AND o.status = 'queued' THEN o.request_body_sha256 END AS pending_hash
+           o.job_id IS NOT NULL AS has_order, o.modality, o.order_seq,
+           CASE WHEN o.pending THEN o.request_body_sha256 END AS pending_hash,
+           o.pending AND EXISTS (
+             SELECT 1 FROM tv_video_orders prior WHERE prior.workspace_id = j.workspace_id
+               AND prior.job_id = j.job_id AND prior.order_seq < o.order_seq
+           ) AS prior_attempt
          FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id, run_id)
          LEFT JOIN LATERAL (
-           SELECT * FROM tv_video_orders WHERE workspace_id = j.workspace_id AND job_id = j.job_id
-           ORDER BY order_seq DESC LIMIT 1
+           SELECT v.*, ((j.status = 'queued' AND v.status = 'queued') OR
+             (j.status = 'failed' AND j.error_code = 'GENERATION_PLAN_MISSING' AND v.status = 'failed')) AS pending
+           FROM tv_video_orders v WHERE v.workspace_id = j.workspace_id AND v.job_id = j.job_id
+           ORDER BY v.order_seq DESC LIMIT 1
          ) o ON true
          WHERE j.workspace_id = $1 AND j.run_id = $2
          ORDER BY j.job_id FOR UPDATE OF j`,
@@ -2107,8 +2114,20 @@ export function internalSuperAgentRoutes(
       const { graph, fullGraph, ids, target } = snapshot;
       const bus = getBus();
       if (!bus) throw new Denied(503, 'GENERATION_QUEUE_UNAVAILABLE');
-      const previous = snapshot.byNode.size ? await bus.load(input.workspaceId, snapshot.runId) : null;
-      if (snapshot.ordered && previous) return { status: 202 as const, body: snapshot.response };
+      const previous = snapshot.byNode.size
+        ? await bus.load(input.workspaceId, snapshot.runId).catch(() => {
+            throw new Denied(503, 'GENERATION_QUEUE_UNAVAILABLE');
+          })
+        : null;
+      const saved = new Map(previous?.steps.map(step => [step.nodeId, step]));
+      if (snapshot.ordered && previous) {
+        const intact = [...snapshot.byNode.values()].every(group => group.every(job => {
+          if (!job.pending_hash) return true;
+          const step = saved.get(job.node_id);
+          return job.status === 'queued' && step && step.modality === job.modality && digest(step.body) === job.pending_hash;
+        }));
+        if (intact) return { status: 202 as const, body: snapshot.response };
+      }
       const actor = {
         workspaceId: input.workspaceId, memberId: input.memberId, role: input.role ?? 'editor',
         appUserId: input.memberId, writable: true,
@@ -2146,20 +2165,42 @@ export function internalSuperAgentRoutes(
         }
         // A concurrent producer won the quote lock. It owns publication of the newly staged plan.
         if (current.ordered && !snapshot.ordered) return { status: 202 as const, body: response };
-        if (byNode.size !== snapshot.byNode.size) throw new Denied(409, 'BATCH_MISMATCH');
+        if (byNode.size !== snapshot.byNode.size || (snapshot.ordered && !current.ordered)) {
+          throw new Denied(409, 'BATCH_MISMATCH');
+        }
         // One Redis step serves all copies. Keep the original, verified inputs for any queued order.
-        const saved = new Map(previous?.steps.map(step => [step.nodeId, step]));
         const reconciled = steps.map(step => {
           const pending = byNode.get(step.nodeId)?.filter(job => job.pending_hash) ?? [];
           if (!pending.length) return step;
           const original = saved.get(step.nodeId);
           const candidate = original ?? step;
+          const bodyHash = digest(candidate.body);
           if (candidate.modality !== step.modality ||
-              pending.some(job => job.pending_hash !== digest(candidate.body) || job.modality !== candidate.modality)) {
+              pending.some(job => job.pending_hash !== bodyHash || job.modality !== candidate.modality ||
+                (job.prior_attempt && (!original || job.status === 'failed')))) {
             throw new Denied(409, 'INVALID_GENERATION_PLAN');
           }
           return { ...candidate, parents: step.parents, batchCount: step.batchCount };
         });
+        // Reuse the same order and reservation even if the queue reconciler already observed the lost plan.
+        for (const group of byNode.values()) {
+          for (const job of group) {
+            if (!job.pending_hash || job.status !== 'failed') continue;
+            const restored = await client.query(
+              `UPDATE tv_video_orders SET status = 'queued', inspect_at = now()
+               WHERE workspace_id = $1 AND job_id = $2 AND order_seq = $3 AND status = 'failed'
+                 AND quote_id = $4 AND execution_id = $5 AND request_body_sha256 = $6
+                 AND task_id IS NULL AND uncertain_since IS NULL`,
+              [input.workspaceId, job.job_id, job.order_seq, dbQuoteId, runId, job.pending_hash],
+            );
+            const resumed = await client.query(
+              `UPDATE tv_jobs SET status = 'queued', error_code = NULL, error_message = NULL
+               WHERE workspace_id = $1 AND job_id = $2 AND status = 'failed' AND error_code = 'GENERATION_PLAN_MISSING'`,
+              [input.workspaceId, job.job_id],
+            );
+            if (!restored.rowCount || !resumed.rowCount) throw new Denied(409, 'ORDER_CONFLICT');
+          }
+        }
         if (!byNode.size) {
           const created = await client.query(
             `INSERT INTO tv_dag_runs (workspace_id, project_id, canvas_id, run_id, revision)
@@ -2231,6 +2272,7 @@ export function internalSuperAgentRoutes(
     };
 
     const outcome = await produce().catch(error => {
+      if (error?.code === '23505') return { status: 409 as const, body: { error: 'ORDER_CONFLICT' } };
       const mapped = mapRouteError(error instanceof InvalidGraph ? new Denied(400, 'INVALID_GRAPH') : error);
       if (mapped) return mapped;
       throw error;

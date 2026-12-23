@@ -2730,7 +2730,16 @@ describe('confirmed conversation production', () => {
       workspaceId: 'ws', memberId: 'member', projectId: 'project', canvasId: 'canvas',
       expectedRevision: '1', batchId: 'batch', quoteId: 'a'.repeat(64), requestId: 'request',
     };
-    const jobs: Array<{ job_id: string; node_id: string; has_order: boolean; status: string }> = [];
+    const jobs: Array<{
+      job_id: string;
+      node_id: string;
+      has_order: boolean;
+      status: string;
+      pending_hash?: string;
+      modality?: string;
+      prior_attempt?: boolean;
+    }> = [];
+    const faults = { failSave: false, activeOrder: false, voice: 'narrator' };
     const orders: Array<{ node: string; modality: unknown; hash: unknown }> = [];
     const plans: Plan[] = [];
     const tickets: string[] = [];
@@ -2752,12 +2761,23 @@ describe('confirmed conversation production', () => {
         }] : []);
         if (sql.includes('FROM tv_auth_sessions')) return result([{ session_sha256: 'b'.repeat(64), auth_user_id: 'auth', app_user_id: 'app' }]);
         if (sql.includes('SELECT j.job_id AS id')) return result(jobs.map(j => ({ id: j.job_id, nodeId: j.node_id, status: j.status })));
-        if (sql.includes('SELECT j.job_id')) return result(jobs.map(j => ({ ...j })));
+        if (sql.includes('SELECT j.job_id')) {
+          return result(jobs.map(j => ({
+            ...j,
+            pending_hash: j.status === 'queued' || j.status === 'failed' ? j.pending_hash : null,
+          })));
+        }
         if (sql.includes('UPDATE tv_quote_confirmations')) reserved.push(String(p[4]));
         if (sql.includes('INSERT INTO tv_jobs')) jobs.push({ job_id: String(p[1]), node_id: String(p[3]), has_order: false, status: 'queued' });
+        if (sql.includes("UPDATE tv_jobs SET status = 'queued'") && sql.includes('GENERATION_PLAN_MISSING')) {
+          jobs.find(job => job.job_id === p[1])!.status = 'queued';
+        }
         if (sql.includes('INSERT INTO tv_video_orders')) {
+          if (faults.activeOrder && p[12] !== 'user_confirmed_regenerate') return result([]);
           const job = jobs.find(j => j.job_id === p[1])!;
           job.has_order = true;
+          job.pending_hash = String(p[7]);
+          job.modality = String(p[10]);
           orders.push({ node: job.node_id, modality: p[10], hash: p[7] });
         }
         if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) {
@@ -2774,7 +2794,10 @@ describe('confirmed conversation production', () => {
     };
     const pool = { ...client, connect: async () => client } as unknown as Pool;
     const bus = {
-      save: async (_ws: string, _id: string, plan: typeof plans[number]) => { plans.push(plan); },
+      save: async (_ws: string, _id: string, plan: Plan) => {
+        if (faults.failSave) throw new Error('Simulated Redis outage');
+        plans.push(plan);
+      },
       load: async () => plans.at(-1),
       enqueue: async (_ws: string, id: string) => { tickets.push(id); },
       enqueueMedia: async (job: unknown) => { stitches.push(job); },
@@ -2785,7 +2808,7 @@ describe('confirmed conversation production', () => {
       bus,
       listCloudModels: async () => {
         calls.push('catalog');
-        return [{ id: 'elevenlabs-v3', modality: 'audio', voices: ['narrator'] }] as import('../pilot/media.ts').CloudCatalogModelEntry[];
+        return [{ id: 'elevenlabs-v3', modality: 'audio', voices: [faults.voice] }] as import('../pilot/media.ts').CloudCatalogModelEntry[];
       },
       estimateNodeCredits: async node => {
         if (revokeDuringEstimate) confirmed = false;
@@ -2802,7 +2825,7 @@ describe('confirmed conversation production', () => {
       submit: async () => { calls.push('submit'); return Response.json({ id: 'unexpected', status: 'running' }); },
     } as unknown as Amr, { bus, publish: async () => {} } as unknown as Parameters<typeof dispatchVideoOrder>[2],
     { workspaceId: 'ws', jobId: jobs.find(j => j.node_id === 'edit')!.job_id });
-    return { graph, jobs, orders, plans, tickets, stitches, estimates, reserved, calls, produce, runEditor,
+    return { graph, jobs, orders, plans, tickets, stitches, estimates, reserved, calls, produce, runEditor, faults,
       revoke: () => { confirmed = false; } };
   }
 
@@ -2843,6 +2866,92 @@ describe('confirmed conversation production', () => {
       assert.equal(f.plans.length, 1);
     });
   }
+
+  for (const swept of [false, true]) {
+    it(`restores the original retake after a failed plan save ${swept ? 'after' : 'before'} reconciliation`, async () => {
+      const f = fixture();
+      const request = { stage: 'retake', targetNodeId: 'shot' };
+      f.faults.failSave = true;
+      assert.equal((await f.produce(request)).status, 503);
+      assert.equal(f.orders.length, 1);
+      assert.deepEqual(f.tickets, []);
+      const job = f.jobs[0]!;
+      if (swept) job.status = 'failed';
+      f.faults.failSave = false;
+      assert.equal((await f.produce(request)).status, 202);
+      assert.equal((await f.produce(request)).status, 202);
+      assert.deepEqual(f.tickets, [job.job_id]);
+      assert.deepEqual(f.reserved, ['10']);
+      assert.deepEqual(f.estimates, [1]);
+      assert.equal(f.orders.length, 1);
+      assert.equal(f.plans.length, 1);
+      assert.equal(createHash('sha256').update(f.plans[0]!.steps[0]!.body).digest('hex'), job.pending_hash);
+    });
+  }
+
+  it('never reconstructs a changed order, a previous attempt, or an already submitted job', async () => {
+    for (const state of ['changed', 'attempted', 'running']) {
+      const f = fixture('shot');
+      f.graph.edges.length = 0;
+      assert.equal((await f.produce()).status, 202);
+      const job = f.jobs[0]!;
+      f.plans.length = 0;
+      f.tickets.length = 0;
+      if (state === 'changed') job.pending_hash = '0'.repeat(64);
+      if (state === 'attempted') job.prior_attempt = true;
+      if (state === 'running') {
+        job.status = 'running';
+        delete job.pending_hash;
+      }
+      assert.equal((await f.produce()).status, state === 'running' ? 202 : 409);
+      assert.equal(f.orders.length, 1);
+      assert.deepEqual([f.plans, f.tickets], [[], []]);
+    }
+  });
+
+  it('gives a new confirmation its own order despite a prior active run and deduplicates replays', async () => {
+    const f = fixture('shot');
+    f.graph.edges.length = 0;
+    f.faults.activeOrder = true;
+    assert.equal((await f.produce()).status, 202);
+    assert.equal((await f.produce()).status, 202);
+    assert.equal(f.orders.length, 1);
+    assert.equal(f.tickets.length, 1);
+  });
+
+  it('accepts an editor-only confirmation with an explicit node ID and skips the catalog', async () => {
+    const f = fixture('edit');
+    assert.equal((await f.produce({ nodeId: 'edit' })).status, 202);
+    assert.deepEqual(f.orders.map(o => o.modality), ['editor']);
+    await f.runEditor();
+    assert.equal(f.stitches.length, 1);
+    assert.deepEqual(f.calls, []);
+  });
+
+  it('retains an explicitly staged editor even if it is not automatically ready', async () => {
+    const f = fixture('shot');
+    Object.assign(f.graph.nodes[2]!.data, { stale: true });
+    for (const id of ['shot', 'edit']) {
+      f.jobs.push({ job_id: id, node_id: id, has_order: false, status: 'queued' });
+    }
+    assert.equal((await f.produce({ nodeIds: ['shot', 'edit'] })).status, 202);
+    assert.deepEqual(f.orders.map(o => o.modality), ['video', 'editor']);
+    assert.deepEqual(f.tickets, ['shot']);
+    assert.deepEqual(f.plans[0]!.steps.find(step => step.nodeId === 'edit')!.parents, ['shot']);
+  });
+
+  it('keeps the pending voice request unchanged when repairing another order after a catalog change', async () => {
+    const f = fixture();
+    assert.equal((await f.produce()).status, 202);
+    const voice = f.plans[0]!.steps.find(s => s.nodeId === 'voice')!;
+    const missing = f.jobs.find(job => job.node_id === 'shot')!;
+    missing.has_order = false;
+    delete missing.pending_hash;
+    f.faults.voice = 'different';
+    assert.equal((await f.produce()).status, 202);
+    assert.equal(f.plans[1]!.steps.find(s => s.nodeId === 'voice')!.body, voice.body);
+    assert.equal(f.orders.at(-1)!.node, 'shot');
+  });
 
   it('reserves and dispatches only one output on a multi-output retake', async () => {
     const f = fixture();
