@@ -48,6 +48,7 @@ async function mount() {
     root.unmount();
     document.getElementById('outside')!.click();
     await fetcher(new URL('api/catalog', location.origin));
+    await fetcher(new URL('api/catalog?next=/auth', location.origin));
     await trackMotion('ui_click', { page_name: 'home', area: 'workspace', element: 'new_creation' });
     captureBrowserException(new Error('outside-form-check'));
     await Promise.all([flushMotionTracking(), flushBrowserObservability()]);

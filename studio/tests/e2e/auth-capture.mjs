@@ -113,7 +113,6 @@ try {
         await page.evaluate(async () => (await window.finishCaptureTest)());
         // The auth root in a query must keep ordinary correlation, even with no trailing slash.
         const catalogReturn = catalogPath + '?next=/auth';
-        await page.evaluate(async path => { await fetch(path); }, catalogReturn);
         await page.close();
         assert.ok(requests.some(r => r.url === catalogReturn && correlated(r)));
         const auth = requests.filter(r => r.url.startsWith(authPath) || r.url === '/auth/session');

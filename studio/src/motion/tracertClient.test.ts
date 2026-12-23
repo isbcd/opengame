@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { apiUrl } from '../../../shared/api-paths';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AUTH_REQUEST } from '../../../packages/observability/auth-privacy';
 import { currentProductId } from '../../../shared/product-identity';
@@ -620,7 +621,7 @@ describe('tracertClient adapter', () => {
         seenHeaders.set(url, new Headers(init?.headers));
         return new Response(JSON.stringify({ ok: true, accepted: 1 }), { status: 200 });
       });
-      for (const path of ['/api/catalog?next=/auth/session', '/api/projects/auth/files']) {
+      for (const path of [apiUrl('catalog?next=/auth/session'), apiUrl('projects/auth/files')]) {
         await wrappedFetch(path);
         expect(seenHeaders.get(path)?.get('x-tracert-session-id'), path).toBeTruthy();
       }

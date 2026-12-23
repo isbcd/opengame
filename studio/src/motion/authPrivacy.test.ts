@@ -1,3 +1,4 @@
+import { apiUrl } from '../../../shared/api-paths';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, it } from 'vitest';
@@ -5,14 +6,14 @@ import { AUTH_REQUEST } from '../../../packages/observability/auth-privacy';
 
 it('classifies resolved sign-in paths independently of the query, fragment and business identifiers', () => {
   for (const url of [
-    'auth/session', '/api/auth', '/api/v1/auth/providers', '/cloud-api/auth/session',
+    'auth/session', 'https://id.example.test/api/auth', 'https://id.example.test/api/v1/auth/providers', '/cloud-api/auth/session',
     '/studio/_api/game/auth/embedded/start', '/studio/_api/site/motion-api/auth/session',
     'https://id.example.test/api/catalog/../auth/sign-in/email?next=/projects',
   ]) expect(AUTH_REQUEST.test(url), url).toBe(true);
   for (const url of [
-    '/api/catalog?next=/auth/session', '/motion-api/catalog#/auth/session',
-    '/api/projects/auth/files', '/studio/_api/site/cloud-api/projects/auth/files',
-    'https://auth/catalog', '/api/author', '/api/auth/../catalog',
+    'https://app.example.test/api/catalog?next=/auth/session', apiUrl('catalog#/auth/session'),
+    'https://app.example.test/api/projects/auth/files', '/studio/_api/site/cloud-api/projects/auth/files',
+    'https://auth/catalog', apiUrl('author'), 'https://app.example.test/api/auth/../catalog',
   ]) expect(AUTH_REQUEST.test(url), url).toBe(false);
 });
 
