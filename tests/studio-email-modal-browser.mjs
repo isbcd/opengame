@@ -11,7 +11,7 @@ const api = 'https://accounts.example.test';
 const email = 'visitor@example.test';
 const otherEmail = 'second@example.test';
 const privateValues = /private-flow|fixture-password|527183|unused-response-field|private-challenge/;
-const unknownResults = ['lost-password', 'lost-set', 'lost-none', 'lost-complete', 'lost-mismatch'];
+const unknownResults = ['accepted-password', 'accepted-register', 'lost-password', 'lost-set', 'lost-none', 'lost-complete', 'lost-mismatch'];
 const recoveryCases = ['script-error', 'script-hang', 'widget-timeout', 'offline', 'lost-start',
   ...unknownResults, 'providers-offline', 'providers-restart', 'pending-send', 'late-code', 'last-resend', 'profile-timeout'];
 const badOrigins = { off: '', insecure: 'http://accounts.example.test', unlisted: 'https://other.example.test', same: studio };
@@ -78,6 +78,7 @@ const { outputFiles } = await build({
       window.login = () => window.interaction
         ? requestInteractionSignIn({ ...window.interaction, gameId: 'fixture-game', gameSource: 'community',
             onAuthSuccess: async () => {
+              window.recordAction();
               window.actions.push(getHostedAccountState());
               if (window.interaction.favoriteValue) await favorite();
             } })
@@ -125,6 +126,9 @@ async function run(browser, scenario, mobile, t) {
   const switching = scenario === 'switch-after-loss' || scenario === 'change-email';
   const interaction = {
     favorite: { action: 'game_favorite', favoriteValue: true },
+    'missing-id': { action: 'game_favorite', favoriteValue: true },
+    'accepted-password': { action: 'game_favorite', favoriteValue: true },
+    'accepted-register': { action: 'game_favorite', favoriteValue: true },
     'lost-password': { action: 'game_favorite', favoriteValue: true },
     'favorite-miss': { action: 'game_favorite', favoriteValue: true },
     'switch-after-loss': { action: 'game_favorite', favoriteValue: true },
@@ -139,7 +143,19 @@ async function run(browser, scenario, mobile, t) {
   if (scenario === 'home-brief') await context.addInitScript(() => { window.homeBrief = true; });
   if (scenario === 'dnt') await context.addInitScript(() => Object.defineProperty(navigator, 'doNotTrack', { value: '1' }));
   if (interaction) await context.addInitScript(value => { window.interaction = value; }, interaction);
+  let callbacks = 0;
+  await context.exposeFunction('recordAction', () => { callbacks++; });
   const page = await context.newPage();
+  const checkOwners = async () => {
+    const storedEmails = await page.evaluate(addresses => {
+      const local = window.storageProbe.safeLocalStorage();
+      const session = window.storageProbe.safeSessionStorage();
+      if (!local || !session) throw new Error('Missing storage fixture');
+      const owners = [local.getItem('om:swr:v1:private-scope'), session.getItem('om:studio-draft-owner')];
+      return owners.map(value => addresses.some(address => value?.includes(address) || value?.includes(encodeURIComponent(address))));
+    }, [email, otherEmail]);
+    assert.deepEqual(storedEmails, [false, false]);
+  };
   page.setDefaultTimeout(12000);
   const expires = ['pending-send', 'providers-restart', 'late-code', 'last-resend', 'profile-timeout'].includes(scenario);
   if (expires || scenario === 'script-hang' || scenario === 'lost-start') await page.clock.install();
@@ -178,7 +194,7 @@ async function run(browser, scenario, mobile, t) {
   });
   const disabled = Object.hasOwn(badOrigins, scenario);
   const origin = disabled ? badOrigins[scenario] : api;
-  const register = expires || ['lost-set', 'lost-complete', 'lost-start', 'register', 'expired', 'set_password', 'redirect-code'].includes(scenario);
+  const register = expires || ['accepted-register', 'lost-set', 'lost-complete', 'lost-start', 'register', 'expired', 'set_password', 'redirect-code'].includes(scenario);
   let redirected = false, scripts = 0;
   page.on('request', request => { if (request.redirectedFrom()) redirected = true; });
   const kind = ['set_password', 'lost-set'].includes(scenario) ? 'set_password' : 'register';
@@ -218,7 +234,7 @@ async function run(browser, scenario, mobile, t) {
         return route.fulfill({ json: { favorite: true } });
       }
       if (path.endsWith('/account/summary')) return route.fulfill({ json: {
-        authenticated: true, user: { id: 'studio-id', appUserId: scenario === 'mismatch' ? 'other' : 'account-id', email: activeEmail },
+        authenticated: true, user: { id: scenario === 'missing-id' ? undefined : 'studio-id', appUserId: scenario === 'mismatch' ? 'other' : 'account-id', email: activeEmail },
       } });
     }
     if (url.origin === 'https://challenges.cloudflare.com') {
@@ -308,6 +324,7 @@ async function run(browser, scenario, mobile, t) {
           if (body.password !== 'fixture-password' || (register && (body.flowId !== flowId || Boolean(body.name) !== (kind === 'register')))) errors.push('Wrong completion');
           if (++submissions === 1) {
             if (scenario === 'switch-after-loss') return route.abort();
+            if (scenario.startsWith('accepted-')) return json({ pending: true }, 202);
             if (uncertain) {
               if (scenario === 'lost-complete') {
                 applied = true;
@@ -498,6 +515,8 @@ async function run(browser, scenario, mobile, t) {
         await protectedDialog.locator('input[type=password]').fill('fixture-password');
         await submit.click();
         if (uncertain) {
+          await page.waitForFunction(() => window.completed || document.querySelector('[role=alert]'));
+          assert.deepEqual([callbacks, favorites, resolutions], [0, 0, 0]);
           await alert.waitFor();
           assert.equal(await password.inputValue(), '');
           assert.equal(await password.isDisabled(), true);
@@ -542,7 +561,12 @@ async function run(browser, scenario, mobile, t) {
       assert.equal(resolutions, 0);
       if (scenario === 'unavailable') await page.getByText('Go to sign-in page').click();
     }
-    if (disabled || ['favorite-miss', 'unavailable', 'silent-miss', 'wrong-email', 'resolve-error', 'mismatch', 'changed'].includes(scenario)) {
+    if (scenario === 'missing-id') {
+      await page.waitForFunction(() => window.completed || location.pathname.endsWith('/auth/login'));
+      await checkOwners();
+      assert.deepEqual([callbacks, favorites, redirects], [0, 0, 1]);
+    }
+    if (disabled || ['missing-id', 'favorite-miss', 'unavailable', 'silent-miss', 'wrong-email', 'resolve-error', 'mismatch', 'changed'].includes(scenario)) {
       await page.waitForURL('**/auth/login?*');
       assert.equal(redirects, 1);
       if (!disabled) assert.equal(submissions, scenario === 'redirect-code' ? 0 : 1);
@@ -587,6 +611,7 @@ async function run(browser, scenario, mobile, t) {
       assert.equal(await page.locator('textarea').inputValue(), 'my draft');
       assert.equal(redirects, 0);
     }
+    await checkOwners();
     const leaked = await page.evaluate(pattern => new RegExp(pattern).test(JSON.stringify([
       window.storageProbe.safeSessionStorage(), window.storageProbe.safeLocalStorage(),
     ])), privateValues.source);
@@ -610,7 +635,7 @@ for (const engine of [chromium, firefox, webkit]) {
   test(engine.name(), async t => {
     const browser = await engine.launch();
     try {
-      for (const scenario of [...recoveryCases, 'switch-after-loss', 'change-email', 'providers-hosted', 'beacon', 'password', 'home-brief', 'start-failed', 'email-only', 'dnt', 'favorite', 'favorite-miss', 'like', 'dislike', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
+      for (const scenario of [...recoveryCases, 'missing-id', 'switch-after-loss', 'change-email', 'providers-hosted', 'beacon', 'password', 'home-brief', 'start-failed', 'email-only', 'dnt', 'favorite', 'favorite-miss', 'like', 'dislike', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
         'unavailable', 'silent-miss', 'wrong-email', 'resolve-error', 'mismatch', 'changed', 'redirect-password', 'redirect-code', ...Object.keys(badOrigins)]) {
         await t.test(scenario, child => run(browser, scenario, ['register', 'wrong', 'limited'].includes(scenario), child));
       }

@@ -111,8 +111,11 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
       signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     }).catch(interrupted);
     if (signal.aborted || !current()) throw unavailable;
-    // Never consume a successful credential response. Exchange checks the cookie-bound identity.
-    if (response.ok && terminal) return;
+    // Only 200 confirms completion. Never consume the credential response on any 2xx.
+    if (response.ok && terminal) {
+      if (response.status !== 200) return interrupted();
+      return;
+    }
     const data = await response.json().catch(() => {
       // Rate limits may carry only a Retry-After header.
       if (response.status === 429) return {};
