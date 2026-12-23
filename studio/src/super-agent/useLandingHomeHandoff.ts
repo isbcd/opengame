@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { parseLandingRollout } from '../../../shared/landing-rollout';
 import type { LocalAgent } from '../../../shared/local-agents';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { currentGameUrl, replaceGameUrl } from '../gameHostBoundary/chrome';
@@ -15,7 +16,6 @@ import {
   evaluateHandoffAccountMatch,
   getOrCreateLandingTabId,
   isGuestHandoffAuthorizedInCurrentTab,
-  peekLandingHomeHandoffId,
   readLandingHomeHandoff,
 } from './landingHomeHandoff';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
@@ -114,7 +114,8 @@ export function useLandingHomeHandoff({
     if (!active || typeof window === 'undefined') return;
     if (pendingModelDispatchRef.current) return;
     const url = currentGameUrl();
-    const homeHandoffId = peekLandingHomeHandoffId(url.search);
+    // A stale same-tab pointer must never take over a legacy prompt link.
+    const homeHandoffId = url.searchParams.get('home_handoff');
     if (homeHandoffId) {
       if (cloudGuest) return;
       if (consumingLandingHandoffRef.current === homeHandoffId) {
@@ -172,7 +173,8 @@ export function useLandingHomeHandoff({
           }
 
           const { record } = claimed;
-          let canAutoSend = claimed.canAutoSend;
+          let canAutoSend = claimed.canAutoSend && record.id === homeHandoffId &&
+            getCachedCloudDisklessMode() && parseLandingRollout(record.rollout)?.autoSend === true;
           if (accountMatch === 'unverified') {
             canAutoSend = false;
           }
