@@ -340,22 +340,18 @@ function useLocalGameCatalog(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
     let disposed = false;
-    let receivedCatalog = false;
-    let unavailable = 0;
-    const missing = () => {
-      if (!disposed && ++unavailable === 2) setCatalog('failed');
-    };
+    // Keep the previous catalog (including an empty Prism result) during refresh.
+    const bundle = loadBundledGames().catch(() => null);
     setCatalog(previous => previous === 'failed' ? null : previous);
-    void loadBundledGames().then(games => {
-      if (!disposed && !receivedCatalog) setCatalog(games);
-    }).catch(missing);
+    void bundle.then(games => {
+      if (!disposed && games) setCatalog(previous => previous ?? games);
+    });
     void gameApi.catalog().then(result => {
-      if (disposed) return;
-      // An empty local response defers to the bundle. An empty Prism catalog is authoritative.
-      if (!result.games.length && result.templateSource !== 'prism') return missing();
-      receivedCatalog = true;
-      setCatalog(result.games.filter(isMarketGame));
-    }).catch(missing);
+      if (result.games.length || result.templateSource === 'prism') return result.games.filter(isMarketGame);
+      return bundle;
+    }, () => bundle).then(games => {
+      if (!disposed) setCatalog(games ?? 'failed');
+    });
     return () => { disposed = true; };
   }, [enabled, attempt]);
 

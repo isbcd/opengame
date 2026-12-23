@@ -345,6 +345,24 @@ test('an authoritative empty catalog wins over a late bundle', async () => {
   expect(host.querySelector(gameRetry)).toBeNull();
 });
 
+test.each([true, false])('preserves the last Prism catalog during a delayed Game tab refresh (empty: %s)', async empty => {
+  const { bundle, service } = localCatalog();
+  const pending = Promise.withResolvers<GameCard[]>();
+  const previous = empty ? [] : [{ ...race, id: 'remote', title: 'Remote game' }];
+  bundle.mockResolvedValue([race]);
+  service.mockResolvedValueOnce({ games: previous, templateSource: 'prism' })
+    .mockImplementationOnce(async () => ({ games: await pending.promise, templateSource: 'prism' }));
+  await click('[data-tab-id="game"]');
+  await click('[data-tab-id="image"]');
+  await click('[data-tab-id="game"]');
+  expect(service).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('[data-category="game"] [aria-label="Race"]')).toBeNull();
+  expect(host.textContent?.includes('Remote game')).toBe(!empty);
+  await act(async () => pending.resolve([race]));
+  expect(group('game').textContent).toContain('Race');
+  expect(host.textContent).not.toContain('Remote game');
+});
+
 test('local Game retries both unavailable sources in place', async () => {
   const { bundle, service } = localCatalog();
   bundle.mockRejectedValueOnce(new Error('offline')).mockResolvedValue([race]);

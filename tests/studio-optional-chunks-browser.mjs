@@ -1,6 +1,6 @@
 // Run after build:studio with node --test tests/studio-optional-chunks-browser.mjs.
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { chromium } from 'playwright';
@@ -9,10 +9,25 @@ import { LEGACY_STORAGE_NAMESPACE } from '../shared/product-identity.ts';
 const build = new URL('../studio/build/', import.meta.url);
 const origin = 'https://studio.test';
 
-for (const scenario of ['motion', 'templates', 'game']) {
+const assets = new URL('editor-assets/', build);
+const files = await readdir(assets);
+async function integrationChunk() {
+  for (const file of files.filter(name => name.endsWith('.js.map'))) {
+    const map = JSON.parse(await readFile(new URL(file, assets), 'utf8'));
+    if (map.sources.some(source => source.endsWith('/shared/integration.ts'))) {
+      assert.ok(files.includes(map.file));
+      return '/editor-assets/' + map.file;
+    }
+  }
+  assert.fail('No built chunk contains shared/integration.ts');
+}
+const guide = await integrationChunk();
+
+for (const scenario of ['motion', 'templates', 'game', 'recover', 'persistent']) {
   const motion = scenario === 'motion';
   const cloud = scenario !== 'game';
-  test(cloud ? `${scenario} does not fetch the full integration guide over an active draft` : 'Game retries the offline catalog without losing the Agent draft', async () => {
+  const stylesheet = scenario === 'recover' || scenario === 'persistent';
+  test(stylesheet ? `MCP stylesheet failure on hover: ${scenario}` : cloud ? `${scenario} does not fetch the full integration guide over an active draft` : 'Game retries the offline catalog without losing the Agent draft', async () => {
     const browser = await chromium.launch({ headless: true });
     const gate = Promise.withResolvers();
     try {
@@ -21,7 +36,7 @@ for (const scenario of ['motion', 'templates', 'game']) {
       const runtime = cloud ? `<meta name="${LEGACY_STORAGE_NAMESPACE}-runtime" content="cloud-diskless"><meta name="${LEGACY_STORAGE_NAMESPACE}-auth" content="guest">` : '';
       const html = (await readFile(new URL('index.html', build), 'utf8')).replace('<head>',
         '<head><meta name="cloud-features" content="gameStudio,designStudio">' + runtime);
-      const blocked = cloud ? /\/integration-.*\.js$/ : /\/gameBundledCatalog-.*\.js$/;
+      const blocked = path => cloud ? path === guide : /\/gameBundledCatalog-.*\.js$/.test(path);
       const requests = [];
       let documents = 0;
       let armed = false;
@@ -32,9 +47,12 @@ for (const scenario of ['motion', 'templates', 'game']) {
           documents++;
           return route.fulfill({ contentType: 'text/html', body: html });
         }
-        if (armed && blocked.test(url.pathname)) {
+        if (stylesheet && /\/McpConnectionPage-.*\.css$/.test(url.pathname)) {
           requests.push(url.href);
-          if (requests.length === 1) {
+          if (requests.length === 1 || scenario === 'persistent') return route.fulfill({ status: 503, body: 'Unavailable' });
+        } else if (!stylesheet && (armed || cloud) && blocked(url.pathname)) {
+          requests.push(url.href);
+          if (!cloud && requests.length === 1) {
             await gate.promise;
             return route.fulfill({ status: 404, body: 'gone' });
           }
@@ -56,6 +74,29 @@ for (const scenario of ['motion', 'templates', 'game']) {
       const draft = motion ? 'new-motion-draft' : 'draft-game';
       if (!motion) await editor.fill(draft);
       armed = true;
+      if (stylesheet) {
+        const mcp = page.getByText('MCP', { exact: true }).first();
+        const failed = page.waitForResponse(response => response.status() === 503);
+        await mcp.hover();
+        await failed;
+        await page.waitForLoadState('networkidle');
+        assert.equal(requests.length, 1);
+        assert.equal(documents, 1);
+        assert.equal(await editor.innerText(), draft);
+        await mcp.click();
+        await page.locator('.om-mcp-page, .om-empty[role=alert]').first().waitFor();
+        await page.waitForLoadState('networkidle');
+        assert.equal(requests.length, 2);
+        assert.equal(documents, 1);
+        if (scenario === 'persistent') {
+          assert.equal(await page.getByRole('button', { name: 'Retry', exact: true }).count(), 1);
+          assert.equal(await page.locator('.om-mcp-page').count(), 0);
+        } else {
+          assert.equal(await page.locator('.om-mcp-page').evaluate(node => getComputedStyle(node).overflowY), 'auto');
+          assert.equal(await page.locator('.om-mcp-content').first().evaluate(node => getComputedStyle(node).paddingLeft), '36px');
+        }
+        return;
+      }
       if (motion) {
         await page.getByText('Motion Studio', { exact: true }).first().click();
         await page.getByText('Direct an editable Motion film', { exact: true }).first().waitFor();
