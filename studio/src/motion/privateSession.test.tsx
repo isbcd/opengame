@@ -63,6 +63,24 @@ it.each(['one', 'two'])('waits for a return check and reuses only a matching fir
   expect(network).toHaveBeenCalledTimes(owner === 'one' ? 2 : 3);
 });
 
+it.each(['one', 'two'])('holds a known owner’s late read across a covered recheck (%s)', async owner => {
+  const late = Promise.withResolvers<Response>();
+  const check = Promise.withResolvers<Response>();
+  network.mockResolvedValueOnce(response('one')).mockReturnValueOnce(late.promise)
+    .mockResolvedValueOnce(response(undefined, {}, 503)).mockReturnValueOnce(check.promise);
+  await studioApiFetch(projects);
+  const delivered = vi.fn();
+  const read = studioApiFetch(projects).then(delivered, delivered);
+  verifyPrivateSession(true);
+  late.resolve(response('one'));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(delivered).not.toHaveBeenCalled();
+  verifyPrivateSession();
+  check.resolve(me(owner));
+  await read;
+  expect(delivered).toHaveBeenCalledWith(owner === 'one' ? expect.any(Response) : expect.objectContaining({ name: 'AbortError' }));
+});
+
 it('does not let an older initial response reverse the first owner', async () => {
   const late = Promise.withResolvers<Response>();
   network.mockReturnValueOnce(late.promise).mockResolvedValueOnce(response('new')).mockResolvedValueOnce(response('new'));

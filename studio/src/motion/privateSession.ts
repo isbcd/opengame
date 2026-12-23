@@ -152,9 +152,17 @@ export function installPrivateSession(onResult: (result: SessionResult) => void,
       settle(next, order, guest ? null : data);
     } else {
       const label = response.headers.get('X-Studio-Owner');
-      // An initial read can span a focus or login check. Keep the payload until the
-      // newer check settles, even if a second notice replaces the first check.
-      while (label && !owner && pending && generation !== signal && !stale()) await verification;
+      // A read started before the notice must not update even a hidden editor.
+      // A failed probe leaves it covered until a later probe or summary succeeds.
+      while (label && (!owner || label === owner) && generation !== signal && !stale()) {
+        if (view.masked) {
+          await new Promise<void>(resolve => {
+            const unsubscribe = subscribePrivateView(() => { unsubscribe(); resolve(); });
+          });
+        } else if (pending) {
+          await verification;
+        } else break;
+      }
       if (stale()) throw new DOMException('Stale account request', 'AbortError');
       if (label && label !== owner) {
         if (owner && (order < confirmed || generation !== signal)) {
