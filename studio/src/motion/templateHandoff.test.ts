@@ -150,3 +150,11 @@ it('points cloud streamable-http template handoff instructions to /install.md in
   expect(en).not.toContain('github.com/nexu-io/openmotion');
   expect(en).not.toContain('/mcp-setup');
 });
+
+it.each([undefined, '', '  '])('removes a prepared record with invalid project ID %j without losing valid siblings', projectId => {
+  const key = 'motion.template-handoff.results';
+  const valid = { projectId: 'existing', templateId: template.id, requestId: 'request', sessionId: 'session', title: 'Saved' };
+  sessionStorage.setItem(key, JSON.stringify([{ ...valid, projectId }, valid]));
+  expect(preparedTemplateProjects()).toEqual([valid]);
+  expect(JSON.parse(sessionStorage.getItem(key)!)).toEqual([valid]);
+});

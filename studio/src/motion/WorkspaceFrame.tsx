@@ -518,13 +518,14 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
       autoResume: !draftOnly,
     });
     if (cloudWeb && !isDesktopApp() && hasEntitlementModalListeners()) {
-      // Home Send only saves the draft when the user actually starts sign-in.
-      // Returning from the login page must not start a billable generation.
-      if (!draftOnly) persistDraft();
+      // A different tab can sign in while the prompt is still awaiting confirmation.
+      const prepared = intent.action === 'open_template_project';
+      if (!draftOnly && !prepared) persistDraft();
       openEntitlementModal({
         mode: 'guest',
         hookId,
         returnTo,
+        pendingRedirectDraft: prepared ? intent : undefined,
         ...(draftOnly ? { onBeforeAuthRedirect: persistDraft } : {}),
       });
       return;
@@ -584,7 +585,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     }
     if (!matchesAuthReturnPath(draft.returnTo)) return false;
     if (draft.action === 'open_template_project') {
-      return draft.projectId ? workspace.open('projects', draft.projectId) : false;
+      return draft.projectId ? workspace.open('projects', draft.projectId, draft) : false;
     }
     if (draft.action === 'use_template' && draft.templateId) {
       return sessionId
@@ -675,16 +676,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
         const retryReturnTo = readWorkspacePage(location.search, location.hash, location.pathname).template
           ? workspacePageHref(location.href, { template: null })
           : latest.returnTo;
-        saveAuthPendingDraft({
-          action: latest.action,
-          returnTo: retryReturnTo,
-          idempotencyKey: latest.idempotencyKey,
-          templateId: latest.templateId,
-          instruction: latest.instruction,
-          projectId: latest.projectId,
-          homeDraftSnapshot: latest.homeDraftSnapshot,
-          autoResume: false,
-        });
+        saveAuthPendingDraft({ ...latest, returnTo: retryReturnTo, autoResume: false });
         // The template detail is a modal dialog that makes the Continue prompt behind it inert.
         if (retryReturnTo !== latest.returnTo) writeWorkspaceHistory(retryReturnTo, true);
       }
@@ -1160,7 +1152,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     switchingDisabled,
     guestMode,
     onGuestTemplateSignIn: (templateId: string, requestId: string, projectId?: string) =>
-      startGuestSignIn({ action: projectId ? 'open_template_project' : 'use_template', templateId, projectId, idempotencyKey: requestId }),
+      startGuestSignIn({ action: projectId === undefined ? 'use_template' : 'open_template_project', templateId, projectId, idempotencyKey: requestId }),
     workspaceError: guestMode && workspace.errorSource === 'connection' ? '' : workspace.error,
     cardPreview,
     libraryTrigger,

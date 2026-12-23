@@ -101,9 +101,10 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     };
   }, [attemptVersion, props.open]);
 
+  const pendingOpen = props.pendingRedirectDraft?.action === 'open_template_project' ? props.pendingRedirectDraft : null;
   const preserveDraft = (saveRedirectIntent = true) => {
     clearGuestStudioAutoSubmit();
-    if (saveRedirectIntent && props.pendingRedirectDraft) saveAuthPendingDraft({ ...props.pendingRedirectDraft, returnTo, autoResume: false });
+    if (saveRedirectIntent && !pendingOpen && props.pendingRedirectDraft) saveAuthPendingDraft({ ...props.pendingRedirectDraft, returnTo, autoResume: false });
     props.onBeforeAuthRedirect?.();
     const draft = readAuthPendingDraft();
     if (draft?.autoResume) saveAuthPendingDraft({ ...draft, autoResume: false });
@@ -129,6 +130,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (gameInteraction && (!saved || saved.action === 'game_reaction' || saved.action === 'game_favorite')) {
       saveAuthPendingDraft({ ...pending, returnTo, autoResume: true });
     }
+    if (pendingOpen) saveAuthPendingDraft({ ...pendingOpen, returnTo, autoResume: true });
     // The hosted login route independently invalidates the embedded and One Tap attempts.
     window.location.assign(publicUrl(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId })));
   };
@@ -142,6 +144,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (closed.current || committed.current) return;
     if (!confirmed) throw { code: 'AUTH_UNAVAILABLE' };
     committed.current = true;
+    if (pendingOpen) saveAuthPendingDraft({ ...pendingOpen, returnTo, autoResume: true });
     if (activeId.current) void request('finish', {}, activeId.current).catch(() => undefined);
     const googleFinished = completeGoogleAttempt('finish', googleChallenge.current);
     // A Google sign-in may restore the AMR browser session only after the account was confirmed.

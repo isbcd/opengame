@@ -16,6 +16,7 @@ import {
   notifyAuthRecovery,
   readAuthPendingDraft,
   saveAuthPendingDraft,
+  type AuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
 import { clearPrivateSwrCache, getPrivateCacheEpoch, getPrivateSwrIdentity, readSwrCache, subscribePrivateCacheInvalidation, writeSwrCache } from './swrCache';
@@ -469,11 +470,23 @@ export function useWorkspace(
     };
   }, [cloudGuest, effectiveProjectId, request, connectionCheck, sessionWithoutProject]);
 
-  const transition = useCallback(async (path?: string, options?: { instruction?: string; mode?: string; templateId?: string; projectId?: string; requestId?: string; refShareId?: string }, route: { session?: boolean; revealArtifact?: boolean; existing?: OpenTarget } = {}) => {
+  const transition = useCallback(async (path?: string, options?: { instruction?: string; mode?: string; templateId?: string; projectId?: string; requestId?: string; refShareId?: string }, route: { session?: boolean; revealArtifact?: boolean; existing?: OpenTarget; prepared?: AuthPendingDraft } = {}) => {
     if (acting.current) return false;
     acting.current = true; setBusy(true); setError('');
+    const prepared = route.prepared;
+    const epoch = getPrivateCacheEpoch();
+    const ownsDraft = () => prepared && readAuthPendingDraft()?.idempotencyKey === prepared.idempotencyKey;
     try {
       await waitForSaves();
+      if (prepared) {
+        // The cached catalog may belong to the account that created the bookmark.
+        const catalog = await motionApi<ProjectCatalog>('/projects', { cache: 'no-store' });
+        if (!ownsDraft() || !hasProjectCatalog(catalog) || epoch !== getPrivateCacheEpoch()) return false;
+        if (!catalog.projects.some(item => item.id === prepared.projectId && !item.trashedAt)) {
+          clearAuthPendingDraft();
+          return false;
+        }
+      }
       if (!path) { navigate('/'); return true; }
       if (path === '/projects' && !options?.instruction) {
         const target = newMotionTarget();
@@ -500,6 +513,7 @@ export function useWorkspace(
       }
       const current = await request<WorkspaceStatus>(workspaceStatusPath);
       if (effectiveProjectId && current.projectId !== effectiveProjectId) throw new Error('当前项目已切换，请刷新后重试。');
+      if (prepared && (!ownsDraft() || epoch !== getPrivateCacheEpoch())) return false;
       const next = await request<WorkspaceStatus>(path, {
         method: 'POST', ...jsonBody({ expectedRevision: current.revision, expectedProjectId: current.projectId, ...options }),
       });
@@ -509,7 +523,13 @@ export function useWorkspace(
       return true;
     } catch (err) {
       const apiErr = err as Error & { status?: number; errorCode?: string; code?: string };
-      if (apiErr.status === 401 && (apiErr.errorCode === 'auth_required' || apiErr.code === 'UNAUTHORIZED')) {
+      if (prepared && !ownsDraft()) return false;
+      if (prepared && (apiErr.status === 403 || apiErr.status === 404)) {
+        clearAuthPendingDraft();
+      } else if (prepared && apiErr.status === 401) {
+        const draft = saveAuthPendingDraft({ ...prepared, autoResume: false });
+        notifyAuthRecovery({ kind: 'auth_required', status: 401, message: apiErr.message, draft });
+      } else if (apiErr.status === 401 && (apiErr.errorCode === 'auth_required' || apiErr.code === 'UNAUTHORIZED')) {
         const draft = saveAuthPendingDraft({
           action: options?.templateId ? 'use_template' : 'create_project',
           templateId: options?.templateId,
@@ -523,12 +543,12 @@ export function useWorkspace(
     }
     finally { acting.current = false; setBusy(false); }
   }, [waitForSaves, effectiveProjectId, request, navigate]);
-  const open = useCallback((kind: 'templates' | 'projects', id: string) => {
+  const open = useCallback((kind: 'templates' | 'projects', id: string, prepared?: AuthPendingDraft) => {
     const shareReferral = kind === 'templates' ? readV2ShareReferral() : {};
     return transition(
       `/${kind}/${encodeURIComponent(id)}/open`,
       shareReferral.refShareId ? shareReferral : undefined,
-      { existing: kind === 'projects' ? { projectId: id } : undefined },
+      { existing: kind === 'projects' ? { projectId: id } : undefined, prepared },
     );
   }, [transition]);
   const followActiveProject = useCallback((id: string) => navigate(projectHref(id), true), [navigate]);

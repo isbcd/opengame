@@ -10,7 +10,7 @@ import { getCachedCloudDisklessMode, isEmbeddedAuthEnabled } from '../utils/clou
 import { EmbeddedLoginModal } from './EmbeddedLoginModal';
 import { buildLoginUrl, probeHostedAccountAfterSignIn, syncHostedAccountAfterSignIn } from './AccountSettings';
 import { buildCloudSubscriptionUrl } from './accountOffer';
-import { clearAuthPendingDraft, saveAuthPendingDraft, type AuthPendingDraft } from './authRecoveryStore';
+import { clearAuthPendingDraft, saveAuthPendingDraft } from './authRecoveryStore';
 import { campaignPricingUrl, newCampaignEntryId, pricingLinkTargetProps, productCampaignSource, useBlackFridayActive } from './campaignAttribution';
 import {
   entitlementAttributionFields,
@@ -18,6 +18,7 @@ import {
   type EntitlementAttributionContext,
   type EntitlementHookId,
   type EntitlementModalMode,
+  type EntitlementModalRequest,
 } from './entitlementModalBus';
 import { resolveTemplateAttribution, templateTrackingIds } from './entitlementAttribution';
 import { EntitlementPromoView } from './EntitlementPromoView';
@@ -40,7 +41,7 @@ export interface EntitlementPromoModalProps {
   returnTo?: string;
   preferPopup?: boolean;
   draftPreserved?: boolean;
-  pendingRedirectDraft?: Omit<AuthPendingDraft, 'returnTo' | 'idempotencyKey' | 'savedAt' | 'homeDraftSnapshot'>;
+  pendingRedirectDraft?: EntitlementModalRequest['pendingRedirectDraft'];
   onBeforeAuthRedirect?: () => void;
   onAuthSuccess?: () => void | Promise<void>;
   onCompleted?: () => void;

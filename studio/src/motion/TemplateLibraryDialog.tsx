@@ -239,6 +239,7 @@ export function TemplateLibraryDialog(props: Props) {
     setProjectProgress(progressRef.current);
   };
   async function revealProject(template: GalleryTemplate, result: PreparedTemplateProject, view = detailView.current) {
+    if (!result.projectId?.trim()) return;
     if (guest) return promptSignIn(template.id, result.requestId, result.projectId);
     const attemptId = tracking.newTrackingId();
     const progress = { requestId: result.requestId, result };
