@@ -130,7 +130,8 @@ export function AssetsLibraryHeader({
   onUploadLocal: () => void;
   onOpenImportUrl: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const searchLabel = designView
     ? t('Search design projects')
     : motionView

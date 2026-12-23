@@ -14,7 +14,14 @@ import {
   useWorkspaceScopeVersion,
   type AssetLibraryViewMode,
   type AssetVisibilityFilter,
+  type StudioProjectCardActions,
 } from '../StudioProjectsSection';
+import {
+  ProjectCardMoreMenu,
+  ProjectCoverVisibilityBadge,
+  ProjectCreatorMeta,
+  type ProjectOwnerFallback,
+} from '../ProjectCardPrimitives';
 import { getPrivateSwrIdentity, subscribePrivateCacheInvalidation } from '../swrCache';
 import '../assets.css';
 import '../studioProjects.css';
@@ -23,7 +30,11 @@ export interface TvProjectCard {
   id: string;
   title: string;
   visibility?: 'private' | 'team';
+  ownerName?: string | null;
+  ownerAvatarUrl?: string | null;
+  isOwner?: boolean;
   createdAt?: string;
+  updatedAt?: string;
   activeCanvasId?: string | null;
   aspectRatio?: string | null;
   kind?: string | null;
@@ -124,7 +135,11 @@ function normalizeTvProjects(raw: unknown): TvProjectCard[] {
       id,
       title,
       visibility: rec.visibility === 'private' ? 'private' : rec.visibility === 'team' ? 'team' : undefined,
+      ownerName: typeof rec.ownerName === 'string' ? rec.ownerName : null,
+      ownerAvatarUrl: typeof rec.ownerAvatarUrl === 'string' ? rec.ownerAvatarUrl : null,
+      isOwner: typeof rec.isOwner === 'boolean' ? rec.isOwner : undefined,
       createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : undefined,
+      updatedAt: typeof rec.updatedAt === 'string' ? rec.updatedAt : undefined,
       activeCanvasId: typeof rec.activeCanvasId === 'string' ? rec.activeCanvasId : null,
       aspectRatio: typeof rec.aspectRatio === 'string' ? rec.aspectRatio : null,
       kind: typeof rec.kind === 'string' ? rec.kind : null,
@@ -297,20 +312,26 @@ function TvProjectTile({
   project,
   cover,
   isTeamWorkspace,
+  readOnly = false,
+  currentUser,
+  actions,
   t,
 }: {
   project: TvProjectCard;
   cover?: TvMediaAssetCard;
   isTeamWorkspace: boolean;
+  readOnly?: boolean;
+  currentUser?: ProjectOwnerFallback | null;
+  actions?: StudioProjectCardActions<TvProjectCard>;
   t: Translate;
 }) {
-  const timeLabel = formatRelativeTime(project.createdAt, t);
+  const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
   const typeLabel = tvKindLabel(project.kind, t);
-  const isTeamItem = project.visibility === 'team';
   const coverSrc = cover?.previewUrl || cover?.url;
+  const canManage = !readOnly && (isTeamWorkspace ? project.isOwner !== false : true);
 
   return (
-    <div className="om-asset-tile om-card">
+    <div className="om-asset-tile om-card" data-project-card>
       <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => openTvProject(project.id)}>
         <span className="om-asset-preview om-media-surface" data-kind="tv">
           {coverSrc && cover?.kind === 'image' ? (
@@ -320,21 +341,41 @@ function TvProjectTile({
           ) : (
             <RemixIcon name="movie-line" size={30} />
           )}
+          <ProjectCoverVisibilityBadge visibility={project.visibility} isTeamWorkspace={isTeamWorkspace} />
         </span>
         <span className="om-asset-tile-caption">
           <strong title={project.title}>{project.title}</strong>
-          <span className="om-muted">{`TV Studio${timeLabel ? ` · ${timeLabel}` : ''}`}</span>
+          <ProjectCreatorMeta
+            ownerName={project.ownerName}
+            ownerAvatarUrl={project.ownerAvatarUrl}
+            isOwner={project.isOwner}
+            currentUser={currentUser}
+            fallbackLabel="TV Studio"
+            timeLabel={timeLabel}
+          />
           <span className="om-asset-tile-meta">
             <span className="om-asset-type-pill">{`# ${typeLabel}`}</span>
-            {isTeamWorkspace && project.visibility && (
-              <span className="om-asset-visibility-pill">
-                <RemixIcon name={isTeamItem ? 'group-line' : 'lock-line'} size={11} />
-                {isTeamItem ? t('Team') : t('Private')}
-              </span>
-            )}
           </span>
         </span>
       </Button>
+      {canManage && actions && (
+        <ProjectCardMoreMenu
+          visibility={project.visibility}
+          isTeamWorkspace={isTeamWorkspace}
+          canToggleVisibility={Boolean(actions.onToggleVisibility)}
+          canRename={Boolean(actions.onRename)}
+          canDelete={Boolean(actions.onDelete)}
+          callbacks={{
+            onToggleVisibility: actions.onToggleVisibility
+              ? next => actions.onToggleVisibility!(project, next)
+              : undefined,
+            onRename: actions.onRename ? () => actions.onRename!(project) : undefined,
+            onDelete: actions.onDelete ? () => actions.onDelete!(project) : undefined,
+            deleteKind: 'delete',
+            busy: actions.busyId === project.id,
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -386,17 +427,23 @@ function TvMediaAssetTile({
 export function TvProjectsRow({
   data,
   isTeamWorkspace = false,
+  readOnly = false,
+  currentUser,
+  actions,
   onViewAll,
 }: {
   data: MyTvWorkspace;
   isTeamWorkspace?: boolean;
+  readOnly?: boolean;
+  currentUser?: ProjectOwnerFallback | null;
+  actions?: StudioProjectCardActions<TvProjectCard>;
   onViewAll: () => void;
 }) {
   const { t } = useI18n();
   const covers = useMemo(() => buildProjectCoverMap(data.assets), [data.assets]);
   const items = useMemo(
     () => [...(data.projects ?? [])]
-      .sort((a, b) => parseTimestamp(b.createdAt) - parseTimestamp(a.createdAt))
+      .sort((a, b) => parseTimestamp(b.updatedAt ?? b.createdAt) - parseTimestamp(a.updatedAt ?? a.createdAt))
       .slice(0, 5),
     [data.projects],
   );
@@ -418,6 +465,9 @@ export function TvProjectsRow({
             project={project}
             cover={covers.get(project.id)}
             isTeamWorkspace={isTeamWorkspace}
+            readOnly={readOnly}
+            currentUser={currentUser}
+            actions={actions}
             t={t}
           />
         ))}
@@ -432,6 +482,9 @@ export function TvAssetsGrid({
   query,
   visibilityFilter = 'all',
   isTeamWorkspace = false,
+  readOnly = false,
+  currentUser,
+  actions,
   sort,
   viewMode,
 }: {
@@ -439,6 +492,9 @@ export function TvAssetsGrid({
   query: string;
   visibilityFilter?: AssetVisibilityFilter;
   isTeamWorkspace?: boolean;
+  readOnly?: boolean;
+  currentUser?: ProjectOwnerFallback | null;
+  actions?: StudioProjectCardActions<TvProjectCard>;
   sort: string;
   viewMode: AssetLibraryViewMode;
 }) {
@@ -575,9 +631,10 @@ export function TvAssetsGrid({
               {viewMode === 'list' ? (
                 <div className="om-asset-list" role="list" aria-label={projectsHeading}>
                   {shownProjects.map(project => {
-                    const timeLabel = formatRelativeTime(project.createdAt, t);
+                    const timeLabel = formatRelativeTime(project.updatedAt ?? project.createdAt, t);
                     const typeLabel = tvKindLabel(project.kind, t);
                     const isTeamItem = project.visibility === 'team';
+                    const canManage = !readOnly && (isTeamWorkspace ? project.isOwner !== false : true);
                     return (
                       <div key={project.id} className="om-asset-list-row om-card" role="listitem">
                         <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => openTvProject(project.id)}>
@@ -586,9 +643,16 @@ export function TvAssetsGrid({
                           </span>
                           <span className="om-asset-list-main">
                             <strong title={project.title}>{project.title}</strong>
-                            <span className="om-muted">{timeLabel || 'TV Studio'}</span>
+                            <ProjectCreatorMeta
+                              ownerName={project.ownerName}
+                              ownerAvatarUrl={project.ownerAvatarUrl}
+                              isOwner={project.isOwner}
+                              currentUser={currentUser}
+                              fallbackLabel="TV Studio"
+                              timeLabel={timeLabel}
+                            />
                           </span>
-                          {isTeamWorkspace && project.visibility && (
+                          {isTeamWorkspace && (
                             <span className="om-asset-visibility-pill">
                               <RemixIcon name={isTeamItem ? 'group-line' : 'lock-line'} size={12} />
                               {isTeamItem ? t('Team') : t('Private')}
@@ -596,6 +660,25 @@ export function TvAssetsGrid({
                           )}
                           <span className="om-asset-type-pill">{`# ${typeLabel}`}</span>
                         </Button>
+                        {canManage && actions && (
+                          <ProjectCardMoreMenu
+                            visibility={project.visibility}
+                            isTeamWorkspace={isTeamWorkspace}
+                            canToggleVisibility={Boolean(actions.onToggleVisibility)}
+                            canRename={Boolean(actions.onRename)}
+                            canDelete={Boolean(actions.onDelete)}
+                            variant="list"
+                            callbacks={{
+                              onToggleVisibility: actions.onToggleVisibility
+                                ? next => actions.onToggleVisibility!(project, next)
+                                : undefined,
+                              onRename: actions.onRename ? () => actions.onRename!(project) : undefined,
+                              onDelete: actions.onDelete ? () => actions.onDelete!(project) : undefined,
+                              deleteKind: 'delete',
+                              busy: actions.busyId === project.id,
+                            }}
+                          />
+                        )}
                       </div>
                     );
                   })}
@@ -608,6 +691,9 @@ export function TvAssetsGrid({
                       project={project}
                       cover={covers.get(project.id)}
                       isTeamWorkspace={isTeamWorkspace}
+                      readOnly={readOnly}
+                      currentUser={currentUser}
+                      actions={actions}
                       t={t}
                     />
                   ))}

@@ -64,7 +64,8 @@ export function AssetGalleryToolbar({
   selecting?: boolean;
   onToggleSelecting?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const isZh = (locale ?? '').toLowerCase().startsWith('zh');
   const { kind, query, setQuery, submitQuery, source, setSource, sort, setSort } = browser;
   const sources = useAssetSourceOptions().filter(item => item.value !== 'game');
   const sorts = [
@@ -72,7 +73,8 @@ export function AssetGalleryToolbar({
     { value: 'oldest', label: t('Oldest first') },
     { value: 'name', label: t('Name') },
   ];
-  const inExternalSection = design || motion || games || tv || brandKits;
+  const inProjectTab = design || motion || games || tv;
+  const inExternalSection = inProjectTab || brandKits;
   const isMediaKindTab = !inExternalSection && (kind === 'image' || kind === 'video' || kind === 'audio');
   const allKindItem = assetKinds.find(item => item.id === 'all');
   const mediaKindItems = assetKinds.filter(item => item.id !== 'all');
@@ -229,7 +231,7 @@ export function AssetGalleryToolbar({
           </MenuRadioGroup>
         </Menu>
       )}
-      {(design || tv) && onVisibilityFilterChange && (
+      {inProjectTab && onVisibilityFilterChange && (
         <Menu
           modal={false}
           align="end"
