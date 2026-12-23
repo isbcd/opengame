@@ -534,6 +534,7 @@ export async function launchFilmstripBrowser(
     const renderEnv = buildRenderSubprocessEnv({
       ephemeralHomeDir,
       ephemeralTmpDir,
+      fontCacheDir: path.join(ephemeralHomeDir, 'fonts'),
       sourceEnv,
     });
     assertRenderSubprocessEnvClean(renderEnv);
