@@ -10,6 +10,7 @@ import { reportEntitlementGateClick, reportEntitlementGateView } from '../motion
 import { trackV2ElementClicked, trackV2ElementViewed } from '../motion/trackingV2';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
 import { useV2RouteContext } from '../router/V2RouteContext';
+import { trackRetryTaskClick } from './pilotFallbackModel';
 
 export function PilotFailureCard({
   failure,
@@ -65,14 +66,7 @@ export function PilotFailureCard({
   const hasQuickSwitch = !topUp && Boolean(fallbackModelLabel && onSwitchToFallbackModel);
   const handleQuickSwitch = () => {
     if (!onSwitchToFallbackModel) return;
-    trackV2ElementClicked(
-      {
-        page: 'chat',
-        area: 'chat_action_card',
-        element: 'retry_task',
-      },
-      { studio: resolvedStudio },
-    );
+    trackRetryTaskClick(resolvedStudio);
     onSwitchToFallbackModel();
   };
   const primaryAction = topUp

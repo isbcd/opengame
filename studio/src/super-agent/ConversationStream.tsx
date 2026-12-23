@@ -1,5 +1,6 @@
 import { SuspenseMountSignal } from './SuspenseMountSignal';
 import { SessionActions } from '../contexts/SessionActions';
+import { buildResendTurnOptions, resolveFallbackCloudModel, type SwitchModelRetryMode } from './pilotFallbackModel';
 import { ComposerAttachmentChip } from './ComposerAttachmentChip';
 import { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, keepLatestDesignTemplate, gameStarterOptions, canPreScaffoldForEngine } from './composerCreation';
 export { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, canPreScaffoldForEngine } from './composerCreation';
@@ -994,32 +995,16 @@ export function ConversationStream({
     : undefined;
   const [signInAgentId, setSignInAgentId] = useState<string | null>(null);
   const signInDialogAgent = signInAgentId ? effectiveAgents.find(item => item.id === signInAgentId) as LocalAgent | undefined : undefined;
-  /** Re-run the failed request (same text and attachments), optionally on another Agent or cloud model. */
   const resendFailedTurn = useCallback(async (engine?: SuperAgentEngine, model?: string) => {
     const lastUser = chat ? [...chat.messages].reverse().find(message => message.role === 'user') : undefined;
-    if (!lastUser?.text.trim()) return false;
-    return onSend(lastUser.text, {
-      ...(lastUser.segments?.length ? { segments: lastUser.segments } : {}),
-      ...(lastUser.contextTags?.length ? { contextTags: lastUser.contextTags } : {}),
-      ...(lastUser.hiddenInstructions?.trim() ? { hiddenInstructions: lastUser.hiddenInstructions } : {}),
-      ...(lastUser.mode ? { mode: lastUser.mode } : {}),
-      overrideAttachments: lastUser.attachments ?? [],
-      keepDraftAttachments: true,
-      ...(lastUser.interactionTrack ? { interactionTrack: lastUser.interactionTrack } : {}),
-      ...(lastUser.supportsChoiceCard !== undefined ? { supportsChoiceCard: lastUser.supportsChoiceCard } : {}),
-      ...(engine ? { engine } : {}),
-      ...(model ? { model } : {}),
-    });
+    return lastUser?.text.trim() ? onSend(lastUser.text, buildResendTurnOptions(lastUser, engine, model)) : false;
   }, [chat, onSend]);
-  const fallbackCloudModel = useMemo(() => {
-    if (activeRuntime?.id !== PILOT_RUNTIME_ID || chat?.state !== 'failed') return undefined;
-    const models = activeAgent?.models ?? [];
-    const currentModel = chat.model || (selection.model !== 'default' ? selection.model : undefined);
-    const candidate = models.find(item => item.default && item.id !== currentModel)
-      ?? models.find(item => item.id !== currentModel);
-    if (!candidate) return undefined;
-    return { id: candidate.id, label: candidate.label || candidate.id };
-  }, [activeAgent?.models, activeRuntime?.id, chat?.model, chat?.state, selection.model]);
+  const fallbackCloudModel = useMemo(() => resolveFallbackCloudModel({ runtimeId: activeRuntime?.id, chatState: chat?.state, chatModel: chat?.model, selectedModel: selection.model, models: activeAgent?.models }), [activeAgent?.models, activeRuntime?.id, chat?.model, chat?.state, selection.model]);
+  const switchModelAndRetry = useCallback((modelId: string, mode: SwitchModelRetryMode) => {
+    void (mode === 'continue'
+      ? onSend(t('Continue from where you stopped and finish the task.'), { interactionTrack: 'direct', supportsChoiceCard: false, keepDraftAttachments: true, model: modelId })
+      : resendFailedTurn(undefined, modelId));
+  }, [onSend, resendFailedTurn, t]);
   const [queueCollapsed, setQueueCollapsed] = useState(false);
   const [editingQueuedId, setEditingQueuedId] = useState<string | null>(null);
   const pendingApprovals = chat?.approvals ?? [];
@@ -3534,18 +3519,7 @@ export function ConversationStream({
               onApprove={onApprove}
               onChooseModel={() => setModelMenuOpen(true)}
               fallbackCloudModel={fallbackCloudModel}
-              onSwitchModelAndRetry={(modelId, mode) => {
-                if (mode === 'continue') {
-                  void onSend(t('Continue from where you stopped and finish the task.'), {
-                    interactionTrack: 'direct',
-                    supportsChoiceCard: false,
-                    keepDraftAttachments: true,
-                    model: modelId,
-                  });
-                } else {
-                  void resendFailedTurn(undefined, modelId);
-                }
-              }}
+              onSwitchModelAndRetry={switchModelAndRetry}
               onContinue={() => void onSend(t('Continue from where you stopped and finish the task.'), {
                 interactionTrack: 'direct',
                 supportsChoiceCard: false,

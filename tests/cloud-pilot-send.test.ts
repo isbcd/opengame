@@ -1174,9 +1174,8 @@ test('pilot turn: an explicit rejection clears the send record; an ID conflict k
   ] as const) {
     const refused = setup();
     refused.pilot.steps = [code];
-    const failureCode = code === 'unknown_model' ? 'model_unavailable' : code;
     assert.deepEqual(await runPilotTurn(refused.turn, turnInput, refused.deps), {
-      state: 'failed', error: message, ...(guidance && { pilotFailure: { code: failureCode, canContinue: false, guidance } }),
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code: code === 'unknown_model' ? 'model_unavailable' : code, canContinue: false, guidance } }),
     }, code);
     assert.equal(refused.record.remote?.activeInput, undefined, code);
   }
@@ -1465,9 +1464,8 @@ test('pilot turn: deliver includes model only when chat.model differs from sessi
       }),
     });
     rejected.pilot.steps = [code];
-    const failureCode = code === 'unknown_model' ? 'model_unavailable' : code;
     assert.deepEqual(await runPilotTurn(rejected.turn, turnInput, rejected.deps), {
-      state: 'failed', error: message, ...(guidance && { pilotFailure: { code: failureCode, canContinue: false, guidance } }),
+      state: 'failed', error: message, ...(guidance && { pilotFailure: { code: code === 'unknown_model' ? 'model_unavailable' : code, canContinue: false, guidance } }),
     }, code);
     assert.deepEqual(rejected.pilot.sends[0].model, { provider: 'vela', id: 'claude-sonnet-5.5' });
     assert.equal(rejected.record.remote?.session?.modelProvider, 'vela');

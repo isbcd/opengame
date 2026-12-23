@@ -575,8 +575,7 @@ export type SuperAgentTurnActivity = {
 /** A Pilot turn blocked until the user addresses a billing or model access issue. */
 export type SuperAgentPilotFailure =
   | { code: 'quota_exceeded'; canContinue: false; guidance: 'top_up' }
-  | { code: 'model_not_entitled'; canContinue: false; guidance: 'upgrade' }
-  | { code: 'model_unavailable'; canContinue: false; guidance: 'choose_model' };
+  | { code: 'model_not_entitled'; canContinue: false; guidance: 'upgrade' } | { code: 'model_unavailable'; canContinue: false; guidance: 'choose_model' };
 
 export type SuperAgentActionCardKind =
   | 'sign_in'
