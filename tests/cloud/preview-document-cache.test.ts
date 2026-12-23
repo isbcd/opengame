@@ -38,12 +38,21 @@ it('evicts least recently used documents by bytes and does not retain oversized 
   assert.deepEqual(await cache.get('b', 'b', async () => null), null);
 });
 
-it('bounds configured builds and frees a queued slot only after the last waiter aborts', async () => {
-  assert.equal(new RuntimeEnv({}).previewMaxBuilds(), 2);
-  for (const value of ['0', '-1', '1.5', '3abc', '9', '']) {
-    const env = new RuntimeEnv(RuntimeEnv.childEnv({ previewMaxBuilds: value }));
-    assert.throws(() => env.previewMaxBuilds(), /PREVIEW_MAX_BUILDS/);
+it('defaults safely and warns without exposing the invalid build limit or other settings', () => {
+  const warnings: string[] = [];
+  const warn = (message: string) => warnings.push(message);
+  const fallback = new RuntimeEnv({}).previewMaxBuilds(warn);
+  assert.equal(fallback, 3);
+  assert.equal(new RuntimeEnv(RuntimeEnv.childEnv({ previewMaxBuilds: 8 })).previewMaxBuilds(warn), 8);
+  assert.deepEqual(warnings, []);
+  for (const value of ['0', '-1', '1.5', 'bad-value', '9', '', ' ', '09']) {
+    const env = new RuntimeEnv(RuntimeEnv.childEnv({ previewMaxBuilds: value, host: 'private-host' }));
+    assert.equal(env.previewMaxBuilds(warn), fallback);
+    assert.deepEqual(warnings.splice(0), [`Invalid APP_PREVIEW_MAX_BUILDS, expected an integer from 1 to 8. Using ${fallback}.`]);
   }
+});
+
+it('frees a queued slot only after the last waiter aborts', async () => {
   const env = new RuntimeEnv(RuntimeEnv.childEnv({ previewMaxBuilds: 1 }));
   const cache = new PreviewDocumentCache(4096, env.previewMaxBuilds(), 1);
   const gate = Promise.withResolvers<ReturnType<typeof doc>>();
@@ -126,4 +135,50 @@ it('extracts cached scenes at full capacity without recording compilation metric
   assert.deepEqual(await Promise.all([previewBuildDuration.get(), previewDocumentBytes.get()]), before);
   gate.resolve(doc('1'));
   await active;
+});
+
+it('returns 499 immediately for disconnected initiators and joiners while their shared build finishes', async () => {
+  const { createStudioPreviewRoutes } = await import('../../src/studio/routes/preview.ts');
+  const { InMemoryVirtualProject } = await import('../../src/studio/virtual-project-store.ts');
+  const { setImmediate: tick } = await import('node:timers/promises');
+  for (const status of [200, 404, 500]) {
+    const source = new InMemoryVirtualProject({
+      projectId: 'probe', projectName: 'Probe', revision: 'a'.repeat(64), files: [],
+      textContents: status === 404 ? {} : { 'index.html': '<html><body>ready</body></html>' },
+    });
+    const gate = Promise.withResolvers<void>();
+    let builds = 0;
+    const app = createStudioPreviewRoutes({
+      workspace: { getProject: async () => source },
+      files: { loadVirtualProject: async () => {
+        builds++;
+        await gate.promise;
+        if (status === 500) throw new Error('fixture');
+        return source;
+      } },
+      resolveAuth: () => ({ workspaceId: 'w', authMethod: 'session_cookie', role: 'owner', scopes: ['projects:read'] }),
+      skipDeterministicFonts: true,
+    } as unknown as Parameters<typeof createStudioPreviewRoutes>[0]);
+    const path = '/api/projects/probe/preview';
+    const first = new AbortController();
+    const later = new AbortController();
+    const disconnected: number[] = [];
+    const request = async (signal: AbortSignal) => disconnected.push((await app.request(path, { signal })).status);
+    const initiator = request(first.signal);
+    await tick();
+    assert.equal(builds, 1);
+    const joiner = request(later.signal);
+    const peer = app.request(path);
+    await tick();
+    first.abort();
+    await tick();
+    assert.deepEqual(disconnected, [499]);
+    later.abort();
+    await tick();
+    assert.deepEqual(disconnected, [499, 499]);
+    gate.resolve();
+    await Promise.all([initiator, joiner]);
+    assert.equal((await peer).status, status);
+    assert.equal(builds, 1);
+  }
 });

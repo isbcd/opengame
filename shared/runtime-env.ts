@@ -233,11 +233,14 @@ export class RuntimeEnv {
     return fallback;
   }
 
-  /** Concurrent preview document builds per API process. Defaults to two, with a range of one to eight. */
-  previewMaxBuilds(): number {
-    const value = this.source[ENV.previewMaxBuilds] ?? '2';
-    if (!/^[1-8]$/.test(value)) throw new Error(`${ENV.previewMaxBuilds} must be an integer from 1 to 8`);
-    return Number(value);
+  /** Concurrent preview document builds per API process, from one to eight. */
+  previewMaxBuilds(warn: (message: string) => void = console.warn): number {
+    const fallback = 3;
+    const value = this.source[ENV.previewMaxBuilds];
+    if (value === undefined) return fallback;
+    if (/^[1-8]$/.test(value)) return Number(value);
+    warn(`Invalid ${ENV.previewMaxBuilds}, expected an integer from 1 to 8. Using ${fallback}.`);
+    return fallback;
   }
 
   /** A finite number, or the fallback when the variable is unset or not a number. */

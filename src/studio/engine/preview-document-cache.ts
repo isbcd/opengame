@@ -36,7 +36,7 @@ export class PreviewDocumentCache {
   private warnAfter = 0;
   private active = 0;
 
-  constructor(maxBytes = 64 * 1024 * 1024, maxBuilds = runtimeEnv.previewMaxBuilds(), maxWaiting = 128) {
+  constructor(maxBytes = 64 * 1024 * 1024, maxBuilds = runtimeEnv.previewMaxBuilds(logger.warn), maxWaiting = 128) {
     this.maxBytes = maxBytes;
     this.maxBuilds = maxBuilds;
     this.maxWaiting = maxWaiting;
@@ -47,17 +47,16 @@ export class PreviewDocumentCache {
     const key = JSON.stringify([variant, revision]);
     const hit = this.lookup(key);
     if (hit) return Promise.resolve(hit);
-    let job = this.pending.get(key);
-    if (!job) {
-      if (this.active >= this.maxBuilds && this.waiting.size >= this.maxWaiting) throw new PreviewBuildBusy();
-      const { promise, resolve, reject } = Promise.withResolvers<Result>();
-      job = { result: promise, start: () => this.run(key, revision, build).then(resolve, reject), waiters: 0 };
-      this.pending.set(key, job);
-      if (this.active < this.maxBuilds) job.start();
-      else this.waiting.add(job);
-    }
-    if (!this.waiting.has(job)) return job.result;
-    return this.subscribe(key, job, signal);
+    const existing = this.pending.get(key);
+    if (existing) return this.subscribe(key, existing, signal);
+    if (this.active >= this.maxBuilds && this.waiting.size >= this.maxWaiting) throw new PreviewBuildBusy();
+    const { promise, resolve, reject } = Promise.withResolvers<Result>();
+    const job = { result: promise, start: () => this.run(key, revision, build).then(resolve, reject), waiters: 0 };
+    this.pending.set(key, job);
+    const result = this.subscribe(key, job, signal);
+    if (this.active < this.maxBuilds) job.start();
+    else this.waiting.add(job);
+    return result;
   }
 
   /** Synchronous scene extraction shares the byte budget but needs no compiler slot. */
