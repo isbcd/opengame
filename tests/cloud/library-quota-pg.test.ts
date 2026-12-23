@@ -1,4 +1,6 @@
 import test, { type TestContext } from 'node:test';
+import { Queue, Worker } from 'bullmq';
+import { Redis } from 'ioredis';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createLogger } from '../../src/infra/logger.ts';
@@ -384,7 +386,7 @@ test('with PostgreSQL, reconcile reads one snapshot while triggers write concurr
   }
 });
 
-async function directUploads(t: TestContext, enabled = true) {
+async function directUploads(t: TestContext, enabled = true, freeBytes = 100) {
   const { handle, workspaceId, userId } = await setup();
   const { pool, db } = handle;
   t.after(async () => {
@@ -402,7 +404,7 @@ async function directUploads(t: TestContext, enabled = true) {
     APP_PRODUCT: 'opengame', AUTH_MODE: 'dev', MODEL_GATEWAY_MODE: 'mock',
     DATABASE_URL: connectionString, REDIS_URL: 'redis://localhost',
     LIBRARY_QUOTA_HARD_BLOCK_ENABLED: String(enabled),
-    LIBRARY_QUOTA_TIERS_GIB_JSON: JSON.stringify({ free: 100 / 2 ** 30, plus: 200 / 2 ** 30 }),
+    LIBRARY_QUOTA_TIERS_GIB_JSON: JSON.stringify({ free: freeBytes / 2 ** 30, plus: 2 * freeBytes / 2 ** 30 }),
   } as NodeJS.ProcessEnv);
   const billing = { plan: 'free', calls: 0 };
   const gateway = { getBillingSummary: async () => {
@@ -428,7 +430,17 @@ async function directUploads(t: TestContext, enabled = true) {
       probeMedia: async () => ({ modality: 'image', mimeType: 'image/jpeg', extension: 'jpg', sizeBytes: 100 }),
       generateThumbnailBuffer: async () => null,
     }, { workspaceId, uploadId, jobId, purpose: 'library_asset', name: 'a.jpg' });
-    return { run, uploadId, key: 'upload:' + uploadId };
+    const assertFile = async () => {
+      const { rows } = await pool.query(
+        'SELECT shelf_project_id, shelf_path FROM asset_versions WHERE workspace_id=$1 AND job_id=$2',
+        [workspaceId, jobId],
+      );
+      assert.equal(rows.length, 1);
+      const key = rows[0].shelf_project_id + ':' + rows[0].shelf_path;
+      assert.deepEqual(library.files.get(key)?.body, Buffer.alloc(100, byte));
+      return key;
+    };
+    return { run, uploadId, jobId, assertFile, key: 'upload:' + uploadId };
   };
   const usage = () => getLibraryUsage(db, workspaceId, 'free', libraryQuota.settings);
   return { prepare, usage, pool, library, billing };
@@ -450,8 +462,8 @@ for (const state of ['expired', 'released', 'missing']) {
     if (state !== 'missing') billing.plan = 'unknown';
     await assert.rejects(a.run(), { code: 'LIBRARY_QUOTA_EXCEEDED' });
     assert.equal((await usage()).usedBytes, 100);
-    assert.equal(library.files.size, 1);
-    assert.deepEqual([...library.files.values()][0].body, Buffer.alloc(100, 2));
+    assert.equal(library.files.size, 2);
+    await b.assertFile();
   });
 }
 
@@ -475,7 +487,7 @@ for (const enabled of [true, false]) {
       assert.equal(billing.calls, 0);
     }
     assert.equal((await usage()).usedBytes, enabled ? 100 : 200);
-    assert.equal(library.files.size, enabled ? 1 : 2);
+    assert.equal(library.files.size, 2);
   });
 }
 
@@ -499,5 +511,91 @@ test('two expired direct uploads can commit only one copy at the workspace limit
   assert.equal(failures.length, 1);
   assert.equal(failures[0].reason.code, 'LIBRARY_QUOTA_EXCEEDED');
   assert.equal((await usage()).usedBytes, 100);
-  assert.equal(library.files.size, 1);
+  assert.equal(library.files.size, 2);
+  await (outcomes[0].status === 'fulfilled' ? a : b).assertFile();
+});
+
+test('replay preserves both committed files when the store reuses the first receipt', { skip: !connectionString }, async t => {
+  const { prepare, usage, library, billing } = await directUploads(t);
+  billing.plan = 'plus';
+  const a = await prepare(1);
+  const b = await prepare(2);
+  await b.run();
+  const put = library.put.bind(library);
+  library.put = async input => {
+    const receipt = await put(input);
+    library.put = async () => receipt;
+    await a.run();
+    assert.equal(await a.assertFile(), receipt.projectId + ':' + receipt.path);
+    billing.plan = 'free';
+    return receipt;
+  };
+  await assert.rejects(a.run(), { code: 'LIBRARY_QUOTA_EXCEEDED' });
+  assert.equal((await usage()).usedBytes, 200);
+  await a.assertFile();
+  await b.assertFile();
+  assert.equal(library.trace.some(entry => entry.startsWith('remove:')), false);
+});
+
+const redisUrl = testEnv.OPENMOTION_TEST_REDIS_URL;
+test('queueReplay preserves the file committed by the replacement worker after a late quota rejection', {
+  skip: !connectionString || !redisUrl, timeout: 15_000,
+}, async t => {
+  const { prepare, usage, library, billing, pool } = await directUploads(t, true, 50);
+  billing.plan = 'plus';
+  const a = await prepare(1);
+  const connection = new Redis(redisUrl!, { maxRetriesPerRequest: null });
+  const queue = new Queue('receipt-' + randomUUID(), { connection });
+  const job = await queue.add('upload_commit', { uploadId: a.uploadId }, { jobId: a.jobId, attempts: 3 });
+  const written = Promise.withResolvers<string>();
+  const resume = Promise.withResolvers<void>();
+  const put = library.put.bind(library);
+  library.put = async input => {
+    library.put = put;
+    const receipt = await put(input);
+    written.resolve(receipt.projectId + ':' + receipt.path);
+    await resume.promise;
+    return receipt;
+  };
+  const attempts: number[] = [];
+  let failure: unknown;
+  const old = new Worker(queue.name, async j => {
+    attempts.push(j.stalledCounter);
+    try {
+      return await a.run();
+    } catch (error) {
+      failure = error;
+      throw error;
+    }
+  }, { connection, skipLockRenewal: true, skipStalledCheck: true, lockDuration: 350 });
+  old.on('error', error => assert.match(error.message, /Missing lock/));
+  let replacement: Worker | undefined;
+  try {
+    const path = await written.promise;
+    await old.pause(true);
+    replacement = new Worker(queue.name, async j => {
+      attempts.push(j.stalledCounter);
+      return a.run();
+    }, { connection, stalledInterval: 80 });
+    await t.waitFor(async () => assert.equal(await job.getState(), 'completed'), { timeout: 8000 });
+    assert.deepEqual(attempts, [0, 1]);
+    assert.equal((await pool.query('SELECT state FROM jobs WHERE id=$1', [a.jobId])).rows[0].state, 'completed');
+    assert.equal(await a.assertFile(), path);
+    billing.plan = 'free';
+    resume.resolve();
+    await old.close();
+    assert.ok(failure instanceof Error && 'code' in failure);
+    assert.equal(failure.code, 'LIBRARY_QUOTA_EXCEEDED');
+    assert.equal(await job.getState(), 'completed');
+    assert.equal((await usage()).usedBytes, 100);
+    assert.equal(await a.assertFile(), path);
+    assert.equal(library.trace.some(entry => entry.startsWith('remove:')), false);
+  } finally {
+    resume.resolve();
+    await old.close();
+    await replacement?.close();
+    await queue.obliterate({ force: true });
+    await queue.close();
+    await connection.quit();
+  }
 });

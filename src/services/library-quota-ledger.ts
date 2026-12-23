@@ -759,8 +759,7 @@ async function uploadFits(
     if (!rows.length) return failOpen;
     limit = Number(rows[0].quota_limit_bytes);
   }
-  // Replayed jobs write the same deterministic version. Do not count it twice
-  // or send an already committed file down the quota rejection cleanup path.
+  // Replayed jobs write the same deterministic version. Do not count it twice.
   const used = await ledgerTotals(tx, workspaceId, upload.versionId);
   const held = await heldReservationBytes(tx, workspaceId, key);
   return used.activeBytes + used.trashBytes + held + sizeBytes <= limit;

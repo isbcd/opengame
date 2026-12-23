@@ -1724,8 +1724,9 @@ async function promoteFileToLibraryOrProject(
       };
     }),
   ).catch(async (error: unknown) => {
-    // fail-open: remove a partially written Shelf object before propagating the database error.
     if (toLibrary && libraryLocation && libraryVersionId && isCloudError(error) && error.code === 'LIBRARY_QUOTA_EXCEEDED') {
+      // A replacement upload worker may have already committed this same deterministic path.
+      if (params.uploadId && params.enforceLibraryQuotaAtCommit) throw error;
       await requireLibrary(deps).remove(params.workspaceId, libraryLocation, libraryVersionId).catch(() => { /* fail-open: Shelf cleanup is best effort. */ });
     }
     throw error;
