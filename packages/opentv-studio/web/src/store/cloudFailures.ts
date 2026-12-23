@@ -1,4 +1,5 @@
 import { contentPolicyCodeCategory } from '../../../../../packages/opentv-shared/content-policy.ts';
+import { isUnconfirmedGeneration } from '../../../../../packages/opentv-shared/generation-outcome.ts';
 import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-limit.ts';
 import type { CloudJob } from '../api/cloudJobs.ts';
 import { cloudEn, cloudZh } from '../i18n/cloud.ts';
@@ -13,6 +14,10 @@ export const nodeKey = (project: string | null, canvas: string | null, node: str
 function preferTake(current: CloudJob, incoming: CloudJob) {
   const rank = (job: CloudJob) => job.status === 'error' ? 3 : job.status === 'completed' ? 2 : job.finishedAt ? 0 : 1;
   const diff = rank(incoming) - rank(current);
+  if (!diff && incoming.status === 'error') {
+    const uncertain = isUnconfirmedGeneration(incoming.errorCode);
+    if (uncertain !== isUnconfirmedGeneration(current.errorCode)) return uncertain;
+  }
   return diff > 0 || (diff === 0 && incoming.id < current.id);
 }
 
@@ -35,6 +40,7 @@ type FailureCode = Pick<CloudJob, 'errorCode'>;
 export function cloudErrorCode(job: FailureCode) {
   const code = typeof job.errorCode === 'string' ? job.errorCode.trim().toLowerCase() : undefined;
   if (!code) return;
+  if (isUnconfirmedGeneration(code)) return 'generation_result_unconfirmed';
   if (code === 'video_concurrency_limit_exceeded') return code;
   if (/(?:^|_)(?:rate_limit(?:ed|_exceeded)?|too_many_requests|http_429|throttling|throttled|concurrency_limit_exceeded|quota_concurrency_limit)$/.test(code)) {
     return 'rate_limited';
@@ -62,6 +68,7 @@ export function failureMessage(job: FailureCode, locale: Locale) {
   const limit = mediaLimitMessage(code, zh);
   if (limit) return copy.failureReason(limit);
   switch (code) {
+    case 'generation_result_unconfirmed': return copy.confirmUncertain;
     case 'content_policy': return copy.contentPolicy;
     case 'invalid_resolution': return copy.generationResolution;
     case 'model_unpriced': return copy.generationUnpriced;

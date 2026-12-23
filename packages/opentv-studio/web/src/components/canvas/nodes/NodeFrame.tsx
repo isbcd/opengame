@@ -560,7 +560,10 @@ export const NodeFrame: React.FC<NodeFrameProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--od-space-6)', minWidth: 0 }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', gap: 'var(--od-space-6)' }}>
               <RiErrorWarningLine size={12} className="otv-node-error-icon" />
-              <span className="otv-node-error-summary">{displayError}</span>
+              <span className="otv-node-error-summary"
+                data-unconfirmed={failure && cloudErrorCode(failure) === 'generation_result_unconfirmed' || undefined}>
+                {displayError}
+              </span>
             </div>
             {!!batchWarning && <span className="otv-batch-warning">{failureGuide[locale].batch(batchWarning)}</span>}
             {rejectedInput && !hasOpenOrder && (

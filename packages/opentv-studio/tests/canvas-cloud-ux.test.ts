@@ -513,7 +513,7 @@ describe('OPEND-8406: Cloud multi-node quote planning, incremental Run All, and 
     assert.equal(reconciledJobs[0].id, 'job-reconciled-1');
     assert.equal(toasts2.length, 1);
     assert.equal(toasts2[0].tone, 'warning');
-    assert.equal(toasts2[0].message, cloudEn.confirmUncertain);
+    assert.equal(toasts2[0].message, 'Result not confirmed. Refresh to check before trying again.');
     assert.doesNotMatch(toasts2[0].message, /try again|fewer nodes/i);
 
     // 3. Definite pre-charge rejection on confirm (402 insufficient credits) -> 0 jobs created, surfaces 402 error

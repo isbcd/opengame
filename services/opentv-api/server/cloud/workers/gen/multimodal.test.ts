@@ -1221,7 +1221,7 @@ describe('OPEND-8361 generation recovery', () => {
       assert.equal(f.job.errorMessage, 'bad [redacted-uri]');
     }
     for (const [reply, code] of [
-      [() => new Response(null, { status: 503 }), 'UPSTREAM_HTTP_503'],
+      [() => new Response(null, { status: 503 }), 'GENERATION_RESULT_UNCONFIRMED'],
       [() => new Response('broken'), 'INVALID_UPSTREAM_RESPONSE'],
       [() => { throw new Error('https://private.test'); }, 'UPSTREAM_REQUEST_FAILED'],
       [() => { throw new DOMException('timeout', 'TimeoutError'); }, 'UPSTREAM_TIMEOUT'],
@@ -1263,6 +1263,30 @@ describe('OPEND-8361 generation recovery', () => {
     }
   });
 
+  it('distinguishes a lost receipt or a failed task lookup from a confirmed rejection with the same code', async () => {
+    const unavailable = (status: number) => Response.json({ error: { code: 'server_busy' } }, { status });
+    for (const task of [null, 'known-task']) {
+      const f = fixture('video');
+      await f.send(() => unavailable(503));
+      assert.equal(f.job.status, 'submitting');
+      assert.equal(f.job.errorCode, 'server_busy');
+      f.order.uncertain_ms = 16 * 60_000;
+      f.order.task_id = task;
+      if (task) f.job.status = f.order.status = 'running';
+      await f.inspect(() => unavailable(task ? 422 : 503));
+      assert.equal(f.job.status, 'failed');
+      assert.equal(f.job.errorCode, 'GENERATION_RESULT_UNCONFIRMED');
+      assert.equal(f.calls.length, 2);
+      assert.match(f.calls[1], task ? /known-task/ : /fingerprint=/);
+    }
+    const rejected = fixture('video');
+    await rejected.send(() => unavailable(422));
+    assert.equal(rejected.job.errorCode, 'server_busy');
+    const chat = fixture();
+    await chat.send(() => unavailable(503));
+    assert.equal(chat.job.errorCode, 'GENERATION_RESULT_UNCONFIRMED');
+  });
+
   it('reconciles uncertain paid requests without reposting and records terminal task errors', async () => {
     const f = fixture('audio');
     await f.send(() => new Response(null, { status: 502 }));
@@ -1272,7 +1296,7 @@ describe('OPEND-8361 generation recovery', () => {
     await f.inspect(() => new Response(null, { status: 404 }));
     assert.match(f.calls[1], /audio\/tasks\?fingerprint=/);
     assert.equal(f.job.status, 'failed');
-    assert.equal(f.job.errorCode, 'UPSTREAM_HTTP_404');
+    assert.equal(f.job.errorCode, 'GENERATION_RESULT_UNCONFIRMED');
     assert.ok(f.job.errorMessage);
     const running = fixture('image');
     running.job.status = running.order.status = 'running';
@@ -1302,16 +1326,13 @@ describe('OPEND-8361 generation recovery', () => {
   });
 
   it('fails a running task immediately on terminal polling 404 or 422 responses', async () => {
-    for (const [status, expectedCode] of [
-      [404, 'UPSTREAM_HTTP_404'],
-      [422, 'UPSTREAM_HTTP_422'],
-    ] as const) {
+    for (const status of [404, 422]) {
       const f = fixture('audio');
       f.job.status = f.order.status = 'running';
       f.order.task_id = `aud-task-${status}`;
       await f.inspect(() => Response.json({ error: { message: `task ${status}` } }, { status }));
       assert.equal(f.job.status, 'failed');
-      assert.equal(f.job.errorCode, expectedCode);
+      assert.equal(f.job.errorCode, 'GENERATION_RESULT_UNCONFIRMED');
       assert.ok(f.job.errorMessage);
     }
   });

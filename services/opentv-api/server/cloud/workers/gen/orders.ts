@@ -785,11 +785,12 @@ async function recordUncertainOutcome(
   modality: AmrMediaModality,
   failure: JobFailure,
   phase: 'submit' | 'poll' = 'poll',
+  terminalFailure = failure,
 ) {
   // Only abandon an unacknowledged submission. A known paid task can still be recovered after an outage.
   const expired = !order.task_id && (order.uncertain_ms ?? 0) >= 15 * 60_000;
   if (modality === 'text' || order.task_id === `sync-${order.job_id}` || expired) {
-    await finish(db, order, 'failed', order.task_id, services, { modality }, failure);
+    await finish(db, order, 'failed', order.task_id, services, { modality }, terminalFailure);
     return;
   }
   order.pendingReconciliation = true;
@@ -890,11 +891,14 @@ async function persist(
       && Boolean(order.task_id)
       && response.status >= 400 && response.status < 500
       && ![401, 403, 408, 429].includes(response.status);
+    // A failed lookup says nothing about the result of an accepted task. Keep the
+    // original code while reconciling (notably request_state_unknown above).
+    const unconfirmed = { code: 'GENERATION_RESULT_UNCONFIRMED', message: failure.message };
     if (terminalSubmit4xx || terminalPoll4xx) {
-      await finish(db, order, 'failed', order.task_id, services, { modality }, failure, phase);
+      await finish(db, order, 'failed', order.task_id, services, { modality }, terminalSubmit4xx ? failure : unconfirmed, phase);
       return;
     }
-    await recordUncertainOutcome(db, order, services, modality, failure, phase);
+    await recordUncertainOutcome(db, order, services, modality, failure, phase, unconfirmed);
     return;
   }
   const contentType = (response.headers.get('content-type') ?? '').toLowerCase();

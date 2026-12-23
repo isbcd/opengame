@@ -3,6 +3,7 @@ import { Queue } from 'bullmq';
 import type { Context } from 'hono';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
+import { isUnconfirmedGeneration } from '../../../../../../packages/opentv-shared/generation-outcome.ts';
 import { digest, type Amr } from '../../auth/amr.ts';
 import type { CloudEnv } from '../../auth/session.ts';
 import { cookieHash, Denied, router, sameSecret, transaction, verifyWriter } from '../../pilot/access.ts';
@@ -57,7 +58,7 @@ async function snapshot(db: Pool | PoolClient, c: Context<CloudEnv>, lock = fals
   if (!row) throw new Denied(404, 'MISSING_CANVAS');
   const shots = orderedShots(script, JSON.parse(row.graph));
   const { rows } = await db.query(`SELECT * FROM (
-    SELECT DISTINCT ON (j.node_id) j.node_id, j.job_id, j.status, r.created_at
+    SELECT DISTINCT ON (j.node_id) j.node_id, j.job_id, j.status, j.error_code, r.created_at
     FROM tv_jobs j JOIN tv_dag_runs r USING (workspace_id,run_id)
     WHERE r.workspace_id=$1 AND r.project_id=$2 AND r.canvas_id=$3
     ORDER BY j.node_id,(j.status = ANY($4::text[])) DESC,r.created_at DESC
@@ -96,9 +97,11 @@ export function production(db: Pool, amr: Amr, env: NodeJS.ProcessEnv, bus?: Tra
       ? checked.result : undefined;
     const previousFilm = rows.find(j => j.status === 'succeeded' && j.node_id.startsWith('adapt-film/') &&
       j.node_id !== film?.node_id)?.job_id;
-    return c.json({ projectId, busy, reviewEnabled, review, previousFilm, videoModel: script.videoModel, shots: shots.map(({ id, asset, durationSec, title }) => ({
-      id, asset, title, durationSec, status: rows.find(j => j.node_id === id)?.status ?? 'idle',
-    })), film: film && { status: film.status, asset: film.status === 'succeeded' ? film.job_id : undefined } });
+    return c.json({ projectId, busy, reviewEnabled, review, previousFilm, videoModel: script.videoModel, shots: shots.map(({ id, asset, durationSec, title }) => {
+      const job = rows.find(j => j.node_id === id);
+      return { id, asset, title, durationSec, status: job?.status ?? 'idle',
+        ...(isUnconfirmedGeneration(job?.error_code, job?.status) && { unconfirmed: true }) };
+    }), film: film && { status: film.status, asset: film.status === 'succeeded' ? film.job_id : undefined } });
   });
   app.post(path + '/review', async c => {
     const actor = c.get('actor');

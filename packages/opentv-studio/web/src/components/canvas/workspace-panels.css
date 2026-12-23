@@ -995,6 +995,11 @@
   white-space: nowrap;
 }
 
+.otv-node-error-summary[data-unconfirmed] {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .otv-node.error .otv-media-empty-rich .otv-empty-stage-center {
   visibility: hidden;
 }

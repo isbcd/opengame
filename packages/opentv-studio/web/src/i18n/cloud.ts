@@ -87,8 +87,7 @@ export const cloudEn = {
   noRunnableNodes: 'No runnable nodes with a configured model were found in this selection.',
   allCompletedConfirm: (count: number) =>
     `All ${count} priced node(s) on this canvas are already completed and up to date.\nRe-run all ${count} node(s) anyway?`,
-  confirmUncertain:
-    'Could not verify confirmation. Check Jobs or refresh before running again to avoid duplicate charges.',
+  confirmUncertain: 'Result not confirmed. Refresh to check before trying again.',
   jobsRefreshFailed:
     'Batch submitted, but Jobs could not refresh automatically. Open Jobs or refresh to view progress.',
   failed: 'The operation failed. Please try again.',
@@ -202,7 +201,7 @@ export const cloudZh = {
   noRunnableNodes: '当前范围内没有可运行的计费节点，请先为节点配置生成模型。',
   allCompletedConfirm: (count: number) =>
     `画布上全部 ${count} 个计费节点均已完成且无上游变更。\n是否仍要重新运行全部 ${count} 个节点？`,
-  confirmUncertain: '未能确认提交结果，请先在「任务」列表或刷新画布查看运行状态，避免重复扣费。',
+  confirmUncertain: '结果未确认，请先刷新查看',
   jobsRefreshFailed: '已提交本批次生成，但任务列表未能自动刷新，请打开「任务」或刷新查看进度。',
   failed: '操作失败，请重试。',
   token: '创建令牌', revoke: '吊销', write: '允许写入', read: '只读',

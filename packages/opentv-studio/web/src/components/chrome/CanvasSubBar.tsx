@@ -1,3 +1,4 @@
+import { isUnconfirmedGeneration } from '@shared/generation-outcome';
 import { failureMessage } from '@/store/cloudFailures';
 import type { CloudJob } from '@/api/cloudJobs';
 import { cloudEnabled, isCloud } from '@/api/cloud';
@@ -269,6 +270,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   const formatJobMessage = (j: CloudJob): string | undefined => {
     if (j.cloudStatus === 'skipped_upstream_failed') return t.cloud.skipped;
     if (j.cloudStatus === 'failed') return failureMessage(j, locale);
+    if (j.cloudStatus && isUnconfirmedGeneration(j.errorCode, j.cloudStatus)) return t.cloud.confirmUncertain;
     if ((j.kind === 'stitch' || j.kind === 'export') && j.status !== 'error') return;
     if (j.status === 'queued') return formatQueuedReason(j, isZh);
     if (j.videoDispatch?.status === 'stopped') {

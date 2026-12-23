@@ -394,3 +394,23 @@ for (const mode of ['interactive', 'storyboard']) {
     assert.deepEqual(await visibleFailures(page), []);
   });
 }
+
+for (const [locale, expected] of [['en-US', 'Result not confirmed. Refresh to check before trying again.'],
+  ['zh-CN', '结果未确认，请先刷新查看']]) {
+  test('unconfirmed outcomes survive reload and take precedence in mixed failures in ' + locale, async t => {
+    const page = await fixture(t, { ...staleNode, errorCode: 'UPSTREAM_TASK_TIMEOUT' });
+    await page.addStyleTag({ path: src + 'components/canvas/workspace-panels.css' });
+    await page.addStyleTag({ content: '.otv-node { width: 220px }' });
+    await page.evaluate(locale => window.mount.setLocale(locale), locale);
+    assert.deepEqual(await feedback(page), { messages: [], strip: expected });
+    assert.ok(await page.locator('.otv-node-error-summary').evaluate(el => el.scrollWidth <= el.clientWidth));
+    await page.evaluate(() => {
+      window.send({ id: 'other', nodeId: 'other', errorCode: 'invalid_request' });
+      window.send({ errorCode: 'GENERATION_RESULT_UNCONFIRMED' });
+    });
+    assert.deepEqual(await feedback(page), { messages: [expected], strip: expected });
+    await page.evaluate(() => window.send({ id: 'retry', runId: 'second', status: 'running',
+      runCreatedAt: new Date().toISOString() }));
+    assert.equal((await feedback(page)).strip, '');
+  });
+}

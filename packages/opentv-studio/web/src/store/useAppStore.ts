@@ -130,6 +130,7 @@ import { sanitizeUserErrorMessage } from '@shared/media-limit';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
 import type { WorkflowErrors, RunInputFocus } from './runPreflight';
 import type { CloudJob } from '../api/cloudJobs';
+import { isUnconfirmedGeneration } from '../../../../../packages/opentv-shared/generation-outcome.ts';
 import { cloudFailures, failureMessage, latestNodeJobs, nodeKey } from './cloudFailures';
 import { cloudEn, cloudZh } from '../i18n/cloud';
 import type { WorkflowActionContext } from './workflowActions';
@@ -1724,7 +1725,9 @@ function createAppStore(
       state.cloudOutcomes.get(nodeKey(job.projectId, job.canvasId, job.nodeId!))?.id === job.id);
     if (!current.length) return false;
     const copy = state.locale === 'zh-CN' ? cloudZh : cloudEn;
-    showToast(current.length > 1 ? copy.batchFailure : failureMessage(current[0], state.locale), 'error', undefined,
+    const message = current.some(job => isUnconfirmedGeneration(job.errorCode)) ? copy.confirmUncertain
+      : current.length > 1 ? copy.batchFailure : failureMessage(current[0], state.locale);
+    showToast(message, 'error', undefined,
       current.map(job => ({ key: nodeKey(job.projectId, job.canvasId, job.nodeId!), id: job.id })));
     return true;
   });

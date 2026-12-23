@@ -108,8 +108,13 @@ it('binds the price to the reviewed take, submits once and changes films only af
   assert.deepEqual(plans.get(runId)?.steps[0].staticAssets,
     [{ assetId: 'cast-mei', role: 'reference', expectedSha256: portraitHash }]);
   assert.equal((await read()).film.asset, film);
+  Object.assign(rows[0], { status: 'running', error_code: 'server_busy' });
+  assert.equal((await read()).shots[1].unconfirmed, true);
   rows[0].status = 'failed';
+  assert.equal((await read()).shots[1].unconfirmed, undefined);
+  Object.assign(rows[0], { error_code: 'UPSTREAM_TASK_TIMEOUT' });
   const failed = await read();
+  assert.equal(failed.shots[1].unconfirmed, true);
   assert.equal(failed.shots[1].asset, retake.asset);
   assert.equal(failed.film.asset, film);
   assert.deepEqual(failed.review, review);
@@ -120,6 +125,7 @@ it('binds the price to the reviewed take, submits once and changes films only af
   rows[0].status = 'succeeded';
   nodes[1].data.outputAssets[0].id = rows[0].job_id;
   const changed = await read();
+  assert.equal(changed.shots[1].unconfirmed, undefined);
   assert.equal(changed.videoModel, 'base');
   assert.equal(changed.film, undefined);
   assert.equal(changed.previousFilm, film);
