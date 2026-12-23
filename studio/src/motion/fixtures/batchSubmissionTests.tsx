@@ -15,6 +15,13 @@ export function registerBatchSubmissionTests(fixture: () => {
     await verifyClickOnly(container, generate, true);
   });
 
+  it.each(['pointer', 'key', 'cancel'] as const)('keeps overlapping confirmation presses independent (%s)', async held => {
+    const { root, container, props, generate } = fixture();
+    generate.mockReset().mockResolvedValue({ job: { id: 'new' } });
+    await act(async () => root.render(<AssetComposer {...props} />));
+    await verifyClickOnly(container, generate, true, held);
+  });
+
   const inputs = [['image', false], ['video', false], ['image', true], ['video', true]] as const;
   it.each(inputs)('requires a visible confirmation for the current %s draft with standalone click=%s', async (modality, clickOnly) => {
     const { root, container, props, generate, unifiedCloudProvider } = fixture();

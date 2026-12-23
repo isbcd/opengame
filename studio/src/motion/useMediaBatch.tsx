@@ -11,7 +11,9 @@ const CONFIRMATION_DELAY_MS = 500;
 
 function useConfirmationPress(visible?: PendingBatch) {
   const readyAt = useRef(Infinity);
-  const pressed = useRef<HTMLButtonElement | 'blocked' | null>(null);
+  type Press = HTMLButtonElement | 'blocked' | null;
+  const pointer = useRef<Press>(null);
+  const keyboard = useRef<Press>(null);
   useLayoutEffect(() => {
     if (!visible) return;
     // The first callback precedes paint. Count the guard interval from the next frame.
@@ -22,7 +24,8 @@ function useConfirmationPress(visible?: PendingBatch) {
       cancelAnimationFrame(frame);
       readyAt.current = Infinity;
       // A release from a previous step must not become a standalone activation.
-      if (pressed.current) pressed.current = 'blocked';
+      if (pointer.current) pointer.current = 'blocked';
+      if (keyboard.current) keyboard.current = 'blocked';
     };
   }, [visible]);
 
@@ -32,16 +35,24 @@ function useConfirmationPress(visible?: PendingBatch) {
   }
   function begin(event: PointerEvent<HTMLButtonElement> | KeyboardEvent<HTMLButtonElement>) {
     if ('key' in event && event.key !== 'Enter' && event.key !== ' ') return;
+    const pressed = 'key' in event ? keyboard : pointer;
     pressed.current = ready(event) && !('repeat' in event && event.repeat) ? event.currentTarget : 'blocked';
   }
   function confirm(event?: MediaTrigger) {
     if (!event) return false;
     if ('repeat' in event) return !event.repeat && ready(event);
+    // Keyboard and assistive clicks have no click count. A pointer can still be held.
+    const pressed = event.detail === 0 ? keyboard : pointer;
     const button = pressed.current;
     pressed.current = null;
     return ready(event) && event.detail <= 1 && (button === null || button === event.currentTarget);
   }
-  return { press: { onPointerDown: begin, onKeyDown: begin }, confirm };
+  const press = {
+    onPointerDown: begin, onKeyDown: begin,
+    onPointerCancel: () => { pointer.current = null; },
+    onBlur: () => { keyboard.current = null; },
+  };
+  return { press, confirm };
 }
 
 export function useMediaBatch(account: CloudAccountSummary | null | undefined, inputs: unknown[]) {

@@ -6,7 +6,7 @@ export function pressButton(button: HTMLButtonElement, detail = 1, pointerType =
   button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail }));
 }
 
-export async function verifyClickOnly(host: HTMLElement, request: Mock, retry = false) {
+export async function verifyClickOnly(host: HTMLElement, request: Mock, retry = false, held?: 'pointer' | 'key' | 'cancel') {
   const capture = vi.spyOn(await import('../chatOwner'), 'captureChatSubmission')
     .mockReturnValue({ binding: { owner: { user: 'first', workspace: 'one' } } });
   request.mockRejectedValueOnce(Object.assign(new Error('Changed'), { status: 409, code: 'DRAFT_OWNER_MISMATCH',
@@ -20,7 +20,29 @@ export async function verifyClickOnly(host: HTMLElement, request: Mock, retry = 
     act(() => {
       vi.advanceTimersToNextFrame();
       vi.advanceTimersToNextFrame();
-      vi.advanceTimersByTime(499);
+      vi.advanceTimersByTime(200);
+    });
+    if (held) {
+      await act(async () => {
+        if (held === 'pointer') button.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        else button.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+        vi.advanceTimersByTime(140);
+        if (held === 'pointer') {
+          button.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          button.click();
+        } else if (held === 'key') pressButton(button);
+        else button.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
+        vi.advanceTimersByTime(370);
+        if (held === 'pointer') button.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
+        if (held === 'key') button.click();
+      });
+      expect(request).toHaveBeenCalledTimes(1);
+      await act(async () => button.click());
+      expect(request.mock.calls.map(([, bound]) => bound.binding.owner.user)).toEqual(['first', 'second']);
+      return;
+    }
+    act(() => {
+      vi.advanceTimersByTime(299);
     });
     await act(async () => button.click());
     expect(request).toHaveBeenCalledTimes(1);
