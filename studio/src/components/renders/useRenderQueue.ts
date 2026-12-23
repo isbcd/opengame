@@ -120,6 +120,8 @@ function sanitizeExportFilename(title: string | null | undefined): string {
     .slice(0, 80);
 }
 
+const renderReceipts = new Set<(projectId: string, requestId: string) => void>();
+
 export function useRenderQueue(
   projectId: string | null,
   // A ref, not the value: the render target has to be read at click time, and
@@ -271,12 +273,11 @@ export function useRenderQueue(
   useEffect(() => {
     void loadRenders();
     // Initial account confirmation can remount the editor before the previous queue gets a receipt.
-    const recover = (event: Event) => {
-      const detail = (event as CustomEvent<{ projectId: string; requestId: string }>).detail;
-      if (detail?.projectId === projectId && !trackedExports.current.has(detail.requestId)) void loadRenders({ silent: true });
+    const recover = (project: string, requestId: string) => {
+      if (project === projectId && !trackedExports.current.has(requestId)) void loadRenders({ silent: true });
     };
-    window.addEventListener("om:render-accepted", recover);
-    return () => window.removeEventListener("om:render-accepted", recover);
+    renderReceipts.add(recover);
+    return () => { renderReceipts.delete(recover); };
   }, [loadRenders, projectId]);
 
   // Listen for manual retry/save triggers from RenderArchiveStatus so the row transitions to queued immediately
@@ -403,7 +404,9 @@ export function useRenderQueue(
           else if (pending) pending.reported = true;
         }
       };
-      // Refuse locally so every control reports the encoder fix instead of a 503.
+      // The server would answer this with a 503 anyway. Refusing here keeps
+      // the reason and the fix in the message, and keeps a control that
+      // forgot to disable itself from producing a mystery failure.
       if (!useBrowserEngine && ffmpegMissing) {
         requestResult("rejected", ffmpeg?.runtime ? "RUNTIME_NOT_READY" : "FFMPEG_MISSING");
         if (ffmpeg?.runtime) return;
@@ -611,10 +614,8 @@ export function useRenderQueue(
       }
       // Omit "auto" (not a server preset). Never mint a telemetry id after opt-out.
       const body = {
-        requestId, fps, quality, format, composition,
-        resolution: resolution === "auto" ? undefined : resolution,
-        gpu: opts.gpu || undefined,
-        gifLoop: format === "gif" ? opts.gifLoop : undefined,
+        requestId, fps, quality, format, composition, resolution: resolution === "auto" ? undefined : resolution,
+        gpu: opts.gpu || undefined, gifLoop: format === "gif" ? opts.gifLoop : undefined,
         variables: opts.variables && Object.keys(opts.variables).length ? opts.variables : undefined,
         ...(browserTelemetryAllowed() ? { telemetryDistinctId: getAnonymousId() } : { telemetryOptOut: true }),
       };
@@ -707,7 +708,7 @@ export function useRenderQueue(
         settings,
       };
       addSessionJob(job, settings);
-      if (parallelServerExportsRef.current) window.dispatchEvent(new CustomEvent("om:render-accepted", { detail: { projectId, requestId } }));
+      if (parallelServerExportsRef.current) for (const receive of renderReceipts) receive(projectId, requestId);
       return nativeJobId;
       } finally {
         if (requestKey && submission && !submission.current()) trackedExports.current.delete(requestKey);
