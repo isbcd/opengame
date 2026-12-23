@@ -1,8 +1,9 @@
 import { IconButton } from "open-design-ui/icon-button";
+import { Slider } from "open-design-ui/slider";
 import { useMvpEditor } from "../../motion/StudioHost";
 import { RemixIcon } from "../../icons/RemixIcons";
 import { useI18n } from "../../i18n/I18n";
-import { memo, useState, type CSSProperties } from "react";
+import { memo, useRef, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { trackStudioEvent } from "../../utils/studioTelemetry";
 
@@ -31,10 +32,16 @@ export const VolumeControl = memo(function VolumeControl({
 }: VolumeControlProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
+  const lastPreviewRef = useRef<number | null>(null);
   // Show effective output while retaining the saved level for unmute.
   const percentage = audioMuted ? 0 : Math.round(audioVolume * 100);
   const silent = audioMuted || audioVolume === 0;
   const muteLabel = t(silent ? "Unmute audio" : "Mute audio");
+  const applyVolume = (next: number) => {
+    const volume = next / 100;
+    setAudioVolume(volume);
+    if (audioMuted && volume > 0) setAudioMuted(false);
+  };
 
   return <Popover.Root open={open} onOpenChange={(next, details) => {
     // Clicking toggles mute; hover and keyboard focus expose the volume slider.
@@ -57,16 +64,26 @@ export const VolumeControl = memo(function VolumeControl({
     <Popover.Portal container={typeof document !== "undefined" ? document.fullscreenElement as HTMLElement ?? undefined : undefined}>
       <Popover.Positioner side="top" align="center" sideOffset={6} collisionPadding={8} className="z-150">
         <Popover.Popup initialFocus={false} finalFocus={false} aria-label={t("Preview volume")}
-          className="hf-floating-motion flex flex-col items-center gap-2 rounded-lg bg-surface p-3 text-text-1 shadow-menu outline-none">
-          <span className="font-mono text-[11px] tabular-nums">{percentage}%</span>
-          <input type="range" min="0" max="100" step="1" value={percentage} disabled={disabled}
-            aria-label={t("Preview volume")} aria-orientation="vertical" aria-valuetext={`${percentage}%`}
-            className="hf-volume-vertical-range" style={{ "--volume-progress": `${percentage}%` } as CSSProperties}
-            onChange={event => {
-              const volume = Number(event.currentTarget.value) / 100;
-              setAudioVolume(volume);
-              if (audioMuted && volume > 0) setAudioMuted(false);
-            }} />
+          className="hf-floating-motion flex items-center gap-2 rounded-lg bg-surface px-3 py-2 text-text-1 shadow-menu outline-none">
+          <Slider
+            label={t("Preview volume")}
+            min={0}
+            max={100}
+            step={1}
+            value={percentage}
+            disabled={disabled}
+            onPreview={(next) => {
+              lastPreviewRef.current = next;
+              applyVolume(next);
+            }}
+            onCommit={(next) => {
+              const duplicate = lastPreviewRef.current === next;
+              lastPreviewRef.current = null;
+              if (!duplicate) applyVolume(next);
+            }}
+            className="w-24 data-disabled:cursor-not-allowed data-disabled:opacity-30"
+          />
+          <span className="min-w-8 text-right font-mono text-step-11 tabular-nums">{percentage}%</span>
         </Popover.Popup>
       </Popover.Positioner>
     </Popover.Portal>

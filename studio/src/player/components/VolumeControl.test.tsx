@@ -75,15 +75,15 @@ describe("VolumeControl", () => {
     const slider = host.querySelector<HTMLInputElement>('input[aria-label="Preview volume"]');
 
     expect(slider?.value).toBe("42");
-    expect(slider?.getAttribute("aria-orientation")).toBe("vertical");
-    expect(slider?.getAttribute("aria-valuetext")).toBe("42%");
+    expect(slider?.getAttribute("aria-orientation")).toBe("horizontal");
+    expect(slider?.getAttribute("aria-valuenow")).toBe("42");
   });
 
   it("shows zero while muted and restores the saved level on unmute", async () => {
     const { host, props } = await renderVolumeControl({ audioMuted: true, audioVolume: 0.21 });
     const slider = host.querySelector<HTMLInputElement>('input[aria-label="Preview volume"]')!;
     expect(slider.value).toBe("0");
-    expect(slider.getAttribute("aria-valuetext")).toBe("0%");
+    expect(slider.getAttribute("aria-valuenow")).toBe("0");
     expect(host.querySelector('[role="dialog"]')?.textContent).toContain("0%");
 
     act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Unmute audio"]')!.click());
@@ -91,7 +91,7 @@ describe("VolumeControl", () => {
     expect(props.setAudioVolume).not.toHaveBeenCalled();
     act(() => root.render(<VolumeControl {...props} audioMuted={false} />));
     expect(slider.value).toBe("21");
-    expect(slider.getAttribute("aria-valuetext")).toBe("21%");
+    expect(slider.getAttribute("aria-valuenow")).toBe("21");
   });
 
   it("updates the preview volume while dragging", async () => {
