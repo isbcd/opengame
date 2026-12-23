@@ -19,8 +19,8 @@
 
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import http, { type IncomingMessage, type Server, type ServerResponse } from 'node:http';
-import { canonicalPricingHref } from '../../shared/pricing-locales.ts';
 import type { AddressInfo } from 'node:net';
+import { canonicalPricingHref } from '../../shared/pricing-locales.ts';
 import {
   DESKTOP_HANDOFF_EXCHANGE_PATH,
   DESKTOP_HANDOFF_START_PATH,
@@ -70,8 +70,7 @@ export function resolveSafeDesktopPricingUrl(
     const pathAllowed = ALLOWED_DESKTOP_PRICING_PATH_PREFIXES.some(
       prefix => normalizedPath === prefix || normalizedPath.startsWith(`${prefix}/`),
     );
-    if (!pathAllowed) return null;
-    return canonicalPricingHref(parsed);
+    return pathAllowed ? canonicalPricingHref(parsed) : null;
   } catch {
     return null;
   }

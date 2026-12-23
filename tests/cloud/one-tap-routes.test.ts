@@ -667,11 +667,10 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
 
   it('binds subscription tickets to the selected AMR workspace in each configured cloud environment', async () => {
     for (const environment of [
-      { api: 'https://lane.amr-api.example', console: 'https://lane.console.example' },
-      { api: 'https://test.amr-api.example', console: 'https://test.console.example/cloud' },
-      { api: AMR_API_URL, console: 'https://open-design.ai/cloud' },
+      { api: 'https://lane.amr-api.example', console: 'https://lane.console.example', pricingSuffix: '' },
+      { api: 'https://test.amr-api.example', console: 'https://test.console.example/cloud', pricingSuffix: '' },
+      { api: AMR_API_URL, console: 'https://open-design.ai/cloud', pricingSuffix: '/' },
     ]) {
-      const pricingSuffix = environment.console === 'https://open-design.ai/cloud' ? '/' : '';
       const config = makeConfig({
         APP_PRODUCT: 'opengame',
         OPENDESIGN_BILLING_RETURN_ENABLED: 'true',
@@ -839,7 +838,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
           const guest = await app.request(link);
           assert.equal(guest.status, 302);
           const location = new URL(guest.headers.get('location')!);
-          assert.equal(location.pathname, pathname + pricingSuffix);
+          assert.equal(location.pathname, pathname + environment.pricingSuffix);
           assert.equal(location.searchParams.has('studioReturnPage'), false);
         }
         const before = attempts;
@@ -912,7 +911,7 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       const fallback = createAuthRoutes({ config, store, cache });
       const guestPricing = await fallback.request('/auth/upgrade-handoff?targetPath=%2Fpricing');
       assert.equal(guestPricing.status, 302);
-      assert.equal(guestPricing.headers.get('location'), new URL('/pricing' + pricingSuffix, environment.console).href);
+      assert.equal(guestPricing.headers.get('location'), new URL('/pricing' + environment.pricingSuffix, environment.console).href);
       for (const path of [request, '/auth/upgrade-handoff?targetPath=%2Fdashboard&billing=plan', '/auth/upgrade-handoff?targetPath=%2Fpricing']) {
         const unavailable = await fallback.request(path, { headers });
         assert.equal(unavailable.status, 503);

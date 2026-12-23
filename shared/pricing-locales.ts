@@ -51,7 +51,3 @@ export function canonicalPricingHref(url: URL): string {
   canonical.pathname += '/';
   return canonical.href;
 }
-
-export function pricingHrefForConsole(consoleUrl: string): string {
-  return canonicalPricingHref(new URL('/pricing', consoleUrl));
-}
