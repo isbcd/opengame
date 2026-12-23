@@ -632,20 +632,18 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
       canDeferPollWakeup: Boolean(deps.delayJob) && !retrySave,
     });
     if (claimOutcome.kind === 'skipped') {
-      if (claimOutcome.pendingSaveRetry && deps.scheduleSavePendingRetry) {
-        await ensurePersistedSavePendingRetryDelivery({
-          scheduleSavePendingRetry: deps.scheduleSavePendingRetry,
-          logger: deps.logger,
-          jobId,
-          workspaceId,
-          pending: claimOutcome.pendingSaveRetry,
-          savePendingRetryDelays,
-          defaultDelayMs: DEFAULT_SAVE_PENDING_RETRY_DELAYS_MS[0],
-        });
-      }
-      deps.logger.info('Skipping ineligible media-generate job', { jobId, workspaceId, name });
+      const recoveredToFailed = claimOutcome.pendingSaveRetry && deps.scheduleSavePendingRetry
+        ? await ensurePersistedSavePendingRetryDelivery({
+            db: deps.db, scheduleSavePendingRetry: deps.scheduleSavePendingRetry, logger: deps.logger,
+            jobId, workspaceId, pending: claimOutcome.pendingSaveRetry, savePendingRetryDelays,
+            defaultDelayMs: DEFAULT_SAVE_PENDING_RETRY_DELAYS_MS[0],
+            publishFailed: (errorCode, errorMessage) =>
+              publishProgress('failed', 'failed', 0, { errorCode, errorMessage, remoteTerminal: false }),
+          })
+        : false;
+      deps.logger.info('Skipping ineligible media-generate job', { jobId, workspaceId, name, recoveredToFailed });
       // fail-open: skip handling must not fail because cleanup could not reach the ledger.
-      if (claimOutcome.terminal === true) await settleGenerationReservation(deps.db, 'released').catch(() => {});
+      if (claimOutcome.terminal === true || recoveredToFailed) await settleGenerationReservation(deps.db, 'released').catch(() => {});
       return { skipped: true, jobId };
     }
     if (claimOutcome.kind === 'poll_cap_exceeded') {
@@ -1585,6 +1583,8 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
     }
     let persistedRejection: TerminalMediaJobError | undefined;
     if (claimedJob && !terminalHandled) {
+      // Finish partial uncommitted Shelf cleanup while holding `claimToken` (before cancelled/queued/failed transitions).
+      await cleanupUncommittedLibraryLocations();
       const isCancelled = abortController.signal.aborted || isMediaJobCancelledError(error);
       const now = new Date();
       if (isCancelled) {
@@ -1632,10 +1632,6 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         let failedScheduleRestoredInputPayload: Record<string, unknown> | null = null;
 
         if (canScheduleSavePendingRetry) {
-          // Clean up any partial uncommitted Shelf uploads while this worker still holds `claimToken`,
-          // preventing any race where cleanup deletes a file uploaded by the next retry attempt.
-          await cleanupUncommittedLibraryLocations();
-
           const requeueResult = await attemptSavePendingRetryRequeue({
             db: deps.db,
             logger: deps.logger,

@@ -79,8 +79,13 @@ export async function cleanupUncommittedShelfLocations(params: {
  * Self-heals crash-after-commit-before-enqueue: when a redelivered earlier job is skipped because
  * PG already holds a persisted queued auto-retry, re-enqueue that attempt using its deterministic
  * cycle+attempt BullMQ jobId (idempotent when already queued in BullMQ).
+ * If recovery enqueue fails (e.g. Redis transient outage under BullMQ `attempts: 1`), atomically
+ * transitions that exact pending attempt (`state='queued' AND claim_token IS NULL AND <cycle/attempt/token>`)
+ * to `state='failed', failureStage='saving', savePending=true` so manual `retry_save` accepts it
+ * instead of returning 409 on a permanently wedged queued row.
  */
 export async function ensurePersistedSavePendingRetryDelivery(params: {
+  db: Database;
   scheduleSavePendingRetry: SavePendingRetryScheduler;
   logger: Logger;
   jobId: string;
@@ -88,29 +93,76 @@ export async function ensurePersistedSavePendingRetryDelivery(params: {
   pending: PersistedSavePendingRetry;
   savePendingRetryDelays: readonly number[];
   defaultDelayMs: number;
-}): Promise<void> {
-  const { scheduleSavePendingRetry, logger, jobId, workspaceId, pending, savePendingRetryDelays, defaultDelayMs } = params;
+  publishFailed?: (errorCode: string, errorMessage: string) => Promise<void>;
+  now?: Date;
+}): Promise<boolean> {
+  const { db, scheduleSavePendingRetry, logger, jobId, workspaceId, pending, savePendingRetryDelays, defaultDelayMs } = params;
   const recoveryDelayMs =
     savePendingRetryDelays[Math.max(0, pending.saveRetryCount - 1)]
     ?? savePendingRetryDelays[savePendingRetryDelays.length - 1]
     ?? defaultDelayMs;
-  await scheduleSavePendingRetry({
-    jobId,
-    workspaceId,
-    saveRetryCount: pending.saveRetryCount,
-    saveRetryCycle: pending.saveRetryCycle,
-    saveRetryToken: pending.saveRetryToken,
-    delayMs: recoveryDelayMs,
-    claimToken: pending.saveRetryToken,
-  }).catch((ensureErr) => {
-    logger.warn('Failed to ensure delayed delivery for persisted savePending retry on skipped job', {
+  try {
+    await scheduleSavePendingRetry({
       jobId,
       workspaceId,
-      attempt: pending.saveRetryCount,
-      cycle: pending.saveRetryCycle,
-      error: ensureErr,
+      saveRetryCount: pending.saveRetryCount,
+      saveRetryCycle: pending.saveRetryCycle,
+      saveRetryToken: pending.saveRetryToken,
+      delayMs: recoveryDelayMs,
+      claimToken: pending.saveRetryToken,
     });
-  });
+    return false;
+  } catch (ensureErr) {
+    const errorMessage =
+      ensureErr instanceof Error ? ensureErr.message : 'Failed to enqueue persisted savePending retry';
+    logger.warn(
+      'Failed to ensure delayed delivery for persisted savePending retry on skipped job; moving exact pending attempt to failed for manual recovery',
+      {
+        jobId,
+        workspaceId,
+        attempt: pending.saveRetryCount,
+        cycle: pending.saveRetryCycle,
+        error: ensureErr,
+      },
+    );
+    const ts = params.now ?? new Date();
+    const expectedPending: ExpectedSavePendingRetryMatch = {
+      expectedSaveRetryCount: pending.saveRetryCount,
+      expectedSaveRetryCycle: pending.saveRetryCycle,
+      expectedSaveRetryToken: pending.saveRetryToken,
+    };
+    const updated = await db
+      .update(jobs)
+      .set(
+        asUpdate(jobs, {
+          state: 'failed',
+          stage: 'failed',
+          failureStage: 'saving',
+          savePending: true,
+          errorCode: 'RETRY_ENQUEUE_FAILED',
+          errorMessage,
+          workerId: null,
+          claimToken: null,
+          terminalAt: ts,
+          updatedAt: ts,
+        }),
+      )
+      .where(
+        and(
+          eq(jobs.id, jobId),
+          eq(jobs.workspaceId, workspaceId),
+          eq(jobs.state, 'queued'),
+          isNull(jobs.claimToken),
+          eq(jobs.savePending, true),
+          buildSavePendingRetryMatchWhere(expectedPending),
+        ),
+      )
+      .returning();
+    if (updated.length > 0 && params.publishFailed) {
+      await params.publishFailed('RETRY_ENQUEUE_FAILED', errorMessage);
+    }
+    return updated.length > 0;
+  }
 }
 
 export type SavePendingRequeueOutcome =
