@@ -176,7 +176,6 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
   const [exportIncludes, setExportIncludes] = useState<string[]>(['clean', 'raw_clips', 'subs', 'film', 'cast']);
 
   const [pricingModalOpen, setPricingModalOpen] = useState(false);
-  const [apiDrawerOpen, setApiDrawerOpen] = useState(false);
 
   // Generic schema-form state
   const [formTitle, setFormTitle] = useState('');
@@ -718,16 +717,6 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                 </strong>
               </span>
             </Button>
-          </Tooltip>
-          <Tooltip label={t('API Trace')} side="bottom">
-            <IconButton
-              variant="ghost"
-              size="sm"
-              type="button"
-              aria-label={t('API Trace')}
-              icon={<RemixIcon name="code-s-slash-line" size={15} />}
-              onClick={() => setApiDrawerOpen(true)}
-            />
           </Tooltip>
           <Tooltip label={t('Copy share link')} side="bottom">
             <IconButton
@@ -1946,46 +1935,6 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
               <Button variant="primary" size="sm" type="button" onClick={() => setPricingModalOpen(false)}>
                 {t('Done')}
               </Button>
-            </div>
-          </Dialog.Popup>
-        </Dialog.Portal>
-      </Dialog.Root>
-
-      {/* DRAWER: LIVE ATOMIC CALL TRACE */}
-      <Dialog.Root open={apiDrawerOpen} onOpenChange={setApiDrawerOpen}>
-        <Dialog.Portal>
-          <Dialog.Backdrop className="od-wa-dialog-backdrop" />
-          <Dialog.Popup className="od-wa-drawer-popup" aria-label={t('API Trace')}>
-            <div className="od-wa-modal-hd">
-              <Dialog.Title className="od-wa-modal-title">
-                {t('Atomic Call Trace & Idempotency Keys')}
-              </Dialog.Title>
-              <IconButton
-                variant="ghost"
-                size="sm"
-                type="button"
-                aria-label={t('Close')}
-                icon={<RemixIcon name="close-line" size={15} />}
-                onClick={() => setApiDrawerOpen(false)}
-              />
-            </div>
-            <div className="od-wa-modal-bd">
-              {selectedRun && selectedRun.state.traces.length > 0 ? (
-                selectedRun.state.traces.map((trace) => (
-                  <div key={trace.requestId} className="od-wa-trace-item">
-                    <div className="od-wa-foot-row">
-                      <strong>{`${trace.operation} · ${trace.model}`}</strong>
-                      <span className="od-wa-tag od-wa-tag-done">{trace.status}</span>
-                    </div>
-                    <span className="od-wa-mono od-wa-field-dim">{trace.requestId}</span>
-                    {trace.detail && <span>{trace.detail}</span>}
-                  </div>
-                ))
-              ) : (
-                <span className="od-wa-field-dim">
-                  {t('Submit a run to inspect atomic LLM / Image / Video / FFmpeg traces.')}
-                </span>
-              )}
             </div>
           </Dialog.Popup>
         </Dialog.Portal>

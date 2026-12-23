@@ -1332,8 +1332,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     designActive: !navTemplatesPage && (Boolean(navPage.designScene) || navDesignWorkflow || (navSuperAgentActive && !navPage.superAgentChat && navPage.superAgentMode === 'design')),
     shortDramaActive: !navTemplatesPage && navPage.shortDrama,
     onOpenShortDrama: () => navigatePage({ shortDrama: true, templates: false }),
-    workflowAppsActive: !navTemplatesPage && Boolean(navPage.workflowApps),
-    onOpenWorkflowApps: () => navigatePage({ workflowApps: true, workflowAppSlug: 'drama-ad', templates: false }),
     cinemaActive: !navTemplatesPage && navPage.cinemaLanding,
     scenarioActive: !navTemplatesPage && !navSettings && !navDesignWorkflow
       ? (navPage.scenario ?? (navPage.scenarioHub ? 'hub' : null))

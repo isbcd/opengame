@@ -1086,19 +1086,11 @@ export class WorkflowAppRunner {
           .find((m): m is Model => Boolean(m)) ?? liveVideoModels[0];
       const resolvedVideoModelId = matchedVideoModel?.modelId ?? cfg.videoModel;
       const nativeOpts = (matchedVideoModel?.nativeOptions ?? {}) as Record<string, unknown>;
-      const rawRoles = Array.isArray(nativeOpts.supported_image_roles)
-        ? nativeOpts.supported_image_roles
-        : Array.isArray(nativeOpts.image_roles)
-          ? nativeOpts.image_roles
-          : [];
-      const supportsReferenceRole =
-        rawRoles.includes('reference') ||
-        rawRoles.includes('reference_image') ||
-        (!matchedVideoModel && resolvedVideoModelId === 'doubao-seedance-2-6-261215');
-      const refRole: 'reference' | 'first_frame' = supportsReferenceRole ? 'reference' : 'first_frame';
+      // Single turnaround sheet reference uses `first_frame`, which is universally accepted
+      // across live AMR video models (Seedance 2.5/2.6/Flash and Magi 2).
       const turnaroundRef =
         state.turnaround.assetId && state.turnaround.versionId
-          ? [{ assetId: state.turnaround.assetId, versionId: state.turnaround.versionId, role: refRole }]
+          ? [{ assetId: state.turnaround.assetId, versionId: state.turnaround.versionId, role: 'first_frame' as const }]
           : [];
       const feedbackNote = state.turnaround.feedback?.trim()
         ? ` User adjustment: ${state.turnaround.feedback.trim()}.`
@@ -1419,7 +1411,13 @@ export class WorkflowAppRunner {
         const existingJobId = existingStep?.mediaJobIds?.[0];
         const refList =
           spec.usePreviousAssetRef && lastAsset
-            ? [{ assetId: lastAsset.assetId, versionId: lastAsset.versionId, role: 'reference' }]
+            ? [
+                {
+                  assetId: lastAsset.assetId,
+                  versionId: lastAsset.versionId,
+                  role: modality === 'video' ? ('first_frame' as const) : ('reference' as const),
+                },
+              ]
             : [];
 
         const supportsFixedRefRatio =

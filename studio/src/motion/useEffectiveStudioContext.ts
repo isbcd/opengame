@@ -71,7 +71,6 @@ export function useEffectiveStudioContext({
   designActive,
   cinemaActive,
   shortDramaActive,
-  workflowAppsActive,
   scenarioActive,
   destination,
   soundTab,
@@ -84,7 +83,6 @@ export function useEffectiveStudioContext({
   designActive?: boolean;
   cinemaActive?: boolean;
   shortDramaActive?: boolean;
-  workflowAppsActive?: boolean;
   scenarioActive?: ScenarioId | 'hub' | null;
   destination?: StudioDestination | null;
   soundTab?: SoundTabId | null;
@@ -108,7 +106,6 @@ export function useEffectiveStudioContext({
     || currentPage === 'plugins'
     || Boolean(cinemaActive)
     || Boolean(shortDramaActive)
-    || Boolean(workflowAppsActive)
     || Boolean(specialty && specialty.id !== 'game' && specialty.id !== 'ads')
     || Boolean(soundTab)
     || Boolean(destination)
