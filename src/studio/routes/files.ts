@@ -1,3 +1,4 @@
+import { openAsBlob } from 'node:fs';
 import { readFile as readUpload } from 'node:fs/promises';
 import { archiveSignal, uploadReservation, withArchiveBudget } from '../../services/archive-budget.ts';
 import { spoolUpload, withArchiveDirectory } from '../../services/archive-spool.ts';
@@ -600,9 +601,23 @@ export function createStudioFilesRoutes(deps: DisklessStudioDeps): Hono<{ Variab
   // POST /api/projects/:id/upload — Stage multipart assets before committing them to S3 CAS.
   app.post(
     '/api/projects/:id/upload',
-    (c, next) => withArchiveBudget(next, c.req.raw.signal, uploadReservation(c.req.raw, MAX_ASSET_BYTES)),
-    async (c) => {
+    async (c, next) => {
       const auth = await getAuthContext(c, deps, { scope: 'projects:write', minRole: 'editor' });
+      c.set('auth', auth);
+      const request = c.req.raw;
+      if (request.headers.has('content-length')) {
+        return withArchiveBudget(next, request.signal, uploadReservation(request, MAX_ASSET_BYTES));
+      }
+      // Measure chunked uploads on disk before charging for multipart parsing and file buffers.
+      return withArchiveDirectory(async dir => {
+        const { files: [body] } = await withArchiveBudget(
+          () => spoolUpload(request, dir, MAX_ASSET_BYTES, 'raw'), request.signal, 1024 * 1024);
+        c.req.raw = new Request(request, { body: await openAsBlob(body.path) });
+        return withArchiveBudget(next, request.signal, body.byteLength);
+      });
+    },
+    async (c) => {
+      const auth = c.get('auth');
       const projectId = c.req.param('id');
       await assertNoActiveAgentTurn(deps, auth, projectId);
       const writeToken = createWriteToken(c.req.header('x-hyperframes-write-token'));

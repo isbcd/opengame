@@ -7,6 +7,7 @@ type Waiter = { bytes: number; grant: () => void };
 export class ArchiveBudget {
   private available: number;
   private readonly waiters: Waiter[] = [];
+  private readonly running: number[] = [];
   private readonly timeout: number;
   private readonly activeTimeout: number;
 
@@ -17,13 +18,17 @@ export class ArchiveBudget {
   }
 
   private drain() {
-    // FIFO among requests that fit. A queued large archive cannot block the
-    // headroom reserved for normal asset uploads.
     while (this.waiters.length) {
-      const index = this.waiters.findIndex(waiter => waiter.bytes <= this.available);
+      const first = this.waiters[0];
+      // A later upload may use spare capacity only if the oldest waiter can
+      // still start when the largest current reservation is returned.
+      const spare = this.available + Math.max(0, ...this.running) - first.bytes;
+      const index = first.bytes <= this.available ? 0
+        : this.waiters.findIndex(waiter => waiter.bytes <= Math.min(this.available, spare));
       if (index < 0) break;
       const [next] = this.waiters.splice(index, 1);
       this.available -= next.bytes;
+      this.running.push(next.bytes);
       next.grant();
     }
   }
@@ -63,6 +68,7 @@ export class ArchiveBudget {
       throw error;
     } finally {
       clearTimeout(timer);
+      this.running.splice(this.running.indexOf(bytes), 1);
       this.available += bytes;
       this.drain();
     }

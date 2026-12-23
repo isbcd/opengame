@@ -823,9 +823,10 @@ export class ProjectArchiveService {
       await pendingHeartbeat;
     };
 
-    // Create each project independently (never overwriting or auto-switching active project).
     const imported: ArchiveImportedProjectEntry[] = [];
     try {
+      // Once the first project is written, finish the batch and receipt so retries replay it.
+      archiveSignal()?.throwIfAborted();
       for (let i = 0; i < extractedProjects.length; i++) {
         if (i > 0 && (leaseLost || !(await refreshImportLease()))) {
           throw new CloudError(
@@ -845,7 +846,6 @@ export class ProjectArchiveService {
           };
         });
 
-        archiveSignal()?.throwIfAborted();
         const created = await this.workspace.createProject(ctx, {
           title: proj.title,
           templateId: proj.templateId,

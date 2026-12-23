@@ -198,7 +198,7 @@ it('cancels active transfers at the deadline and returns the reservation after c
   await assertReleased();
 });
 
-it('keeps the Studio upload limit response and admits small multipart transfers behind large work', async () => {
+async function studioUploadApp() {
   const { createStudioFilesRoutes } = await import('../../src/studio/routes/files.ts');
   const { handleStudioError } = await import('../../src/studio/context.ts');
   const app = createStudioFilesRoutes({
@@ -206,7 +206,11 @@ it('keeps the Studio upload limit response and admits small multipart transfers 
     files: { commitChanges: async () => ({ revision: '1' }) },
   } as unknown as Parameters<typeof createStudioFilesRoutes>[0]);
   app.onError((error, c) => handleStudioError(c, error));
-  const url = 'http://localhost/api/projects/demo/upload';
+  return { app, url: 'http://localhost/api/projects/demo/upload' };
+}
+
+it('keeps the Studio upload limit response and admits small multipart transfers behind large work', async () => {
+  const { app, url } = await studioUploadApp();
   const large = await app.request(url, { method: 'POST', headers: { 'Content-Length': '500000001' } });
   assert.equal(large.status, 413);
   assert.deepEqual(await large.json(), { error: 'Upload exceeds 500 MB (500000000 bytes)', maxBytes: 500000000 });
@@ -225,6 +229,84 @@ it('keeps the Studio upload limit response and admits small multipart transfers 
     raw.headers.set('content-length', '1');
     const mismatch = await app.request(url, { method: 'POST', headers: raw.headers, body: data });
     assert.equal(mismatch.status, 413);
+  } finally {
+    hold.resolve();
+    await owner;
+  }
+  await assertReleased();
+});
+
+it('finishes the batch and replays its receipt after cancellation during the first project write', async () => {
+  const { ProjectArchiveService } = await import('../../src/services/project-archive-service.ts');
+  const controller = new AbortController();
+  const created: string[] = [];
+  let receipt: Record<string, unknown> | undefined;
+  const db = {
+    select: () => ({ from: () => ({ where: () => receipt ? [receipt] : [] }) }),
+    insert: () => ({
+      values: (row: Record<string, unknown>) => ({
+        onConflictDoNothing: () => ({ returning: () => [receipt = row] }),
+      }),
+    }),
+    update: () => ({
+      set: (patch: Record<string, unknown>) => ({
+        where: () => ({ returning: () => [Object.assign(receipt!, patch)] }),
+      }),
+    }),
+    delete: () => ({ where: async () => { receipt = undefined; } }),
+  };
+  const workspace = {
+    createProject: async (_ctx: unknown, { title }: { title: string }) => {
+      created.push(title);
+      if (created.length === 1) controller.abort();
+      return { projectId: title, title };
+    },
+  };
+  const service = new ProjectArchiveService({ db, workspace } as unknown as ConstructorParameters<typeof ProjectArchiveService>[0]);
+  const auth = { workspaceId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' } as Parameters<typeof service.importProjects>[0];
+  const projects = ['A', 'B'].map(title => ({ folder: title, title }));
+  const zipBytes = buildProjectZip(new Map([
+    ['openmotion-projects.json', Buffer.from(JSON.stringify({ projects }))],
+    ['A/index.html', Buffer.from('<html>A</html>')],
+    ['B/index.html', Buffer.from('<html>B</html>')],
+  ]));
+  const run = () => service.importProjects(auth, { requestId: 'batch-retry', zipBytes });
+  const first = withArchiveBudget(run, controller.signal);
+  const nextArchive = withArchiveBudget(async () => receipt?.state);
+  const [attempt] = await Promise.allSettled([first]);
+  const stateAtRelease = await nextArchive;
+  const second = await run();
+  assert.deepEqual(created, ['A', 'B']);
+  assert.equal(attempt.status, 'fulfilled');
+  assert.equal(stateAtRelease, 'completed');
+  assert.equal(receipt?.state, 'completed');
+  assert.equal(second.replayed, true);
+  await assertReleased();
+});
+
+it('keeps enough capacity for a waiting archive when later uploads arrive', async () => {
+  const budget = new ArchiveBudget(516, 1000);
+  const hold = Promise.withResolvers<void>();
+  const order: string[] = [];
+  const owner = budget.run(17, undefined, () => hold.promise);
+  const large = budget.run(500, undefined, async () => { order.push('large'); });
+  const later = budget.run(17, undefined, async () => { order.push('later'); });
+  hold.resolve();
+  await Promise.all([owner, large, later]);
+  assert.deepEqual(order, ['large', 'later']);
+});
+
+it('accepts a small upload without Content-Length while a full archive is active', async () => {
+  const { app, url } = await studioUploadApp();
+  const form = new FormData();
+  form.append('file', new Blob(['data']), 'small.txt');
+  const hold = Promise.withResolvers<void>();
+  const owner = withArchiveBudget(() => hold.promise);
+  try {
+    const response = await app.request(url, {
+      method: 'POST', body: form, signal: AbortSignal.timeout(500),
+    });
+    assert.equal(response.status, 201);
   } finally {
     hold.resolve();
     await owner;

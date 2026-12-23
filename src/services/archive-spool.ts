@@ -48,12 +48,12 @@ function requestStream(request: Request, signal: AbortSignal) {
   return Readable.fromWeb(body, { signal });
 }
 
-export async function spoolUpload(request: Request, dir: string, assetLimit?: number) {
+export async function spoolUpload(request: Request, dir: string, assetLimit?: number, mode: 'parse' | 'raw' = 'parse') {
   const maxBytes = assetLimit ?? PROJECT_ARCHIVE_LIMITS.bytes;
   if (Number(request.headers.get('content-length')) > maxBytes) throw tooLarge(assetLimit !== undefined);
   const reserved = uploadReservation(request, maxBytes);
   const type = request.headers.get('content-type') ?? '';
-  const multipart = /^multipart\/form-data\b/i.test(type);
+  const multipart = mode === 'parse' && /^multipart\/form-data\b/i.test(type);
   const fields = new Map<string, string>();
   const files: SpoolFile[] = [];
   const signal = archiveSignal() ?? request.signal;
