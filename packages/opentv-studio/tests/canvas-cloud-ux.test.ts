@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import type { CanvasDocument, CanvasEdge, CanvasNode, WorkflowJob } from '../../opentv-shared/types.ts';
-import { quoteBatch, type CloudQuoteBatch, type CloudQuoteCard } from '../web/src/api/cloudJobs.ts';
+import { quoteBatch, workflowJob, type CloudQuoteBatch, type CloudQuoteCard } from '../web/src/api/cloudJobs.ts';
 import { ApiError } from '../web/src/api/job-poll.ts';
 import { buildTvCanvasAttachNodesMessage } from '../web/src/components/home/superAgentHandoff.ts';
+import { cloudErrorCode, failureMessage, latestNodeJobs } from '../web/src/store/cloudFailures.ts';
 import { cloudEn } from '../web/src/i18n/cloud.ts';
 import {
   executeCloudQuoteRun,
@@ -713,4 +714,31 @@ describe('OPEND-8406: Artifact pane embed detection and attach message builder',
       }
     }
   });
+});
+
+it('unknown outcomes use refresh guidance, including persisted jobs from earlier workers', () => {
+  for (const errorCode of [
+    'GENERATION_RESULT_UNCONFIRMED', 'UPSTREAM_TASK_TIMEOUT', 'UPSTREAM_TIMEOUT', 'UPSTREAM_REQUEST_FAILED',
+    'TEXT_COMPLETION_TIMEOUT', 'GENERATION_PERSIST_FAILED', 'request_state_unknown', 'INVALID_UPSTREAM_RESPONSE',
+    'INVALID_UPSTREAM_TASK', 'INVALID_UPSTREAM_STATUS', 'UPSTREAM_HTTP_502', 'UPSTREAM_HTTP_599',
+    'UPSTREAM_HTTP_404', 'UPSTREAM_HTTP_408', 'UPSTREAM_HTTP_409', 'ORDER_NOT_FOUND_UPSTREAM',
+  ]) {
+    const failed = { errorCode, errorMessage: 'private diagnostics' };
+    assert.equal(cloudErrorCode(failed), 'generation_result_unconfirmed', errorCode);
+    assert.equal(failureMessage(failed, 'zh-CN'), '结果未确认，请先刷新查看');
+    assert.equal(failureMessage(failed, 'en-US'), 'Result not confirmed. Refresh to check before trying again.');
+  }
+  for (const errorCode of ['video_submission_not_found', 'order_not_found', 'UPSTREAM_HTTP_422',
+    'UPSTREAM_TASK_FAILED', 'UPSTREAM_TASK_EXPIRED', 'invalid_request', 'server_busy']) {
+    assert.equal(failureMessage({ errorCode }, 'zh-CN'), '生成失败，请重试', errorCode);
+  }
+});
+
+it('an unconfirmed take outranks a definite failure from the same batch in either order', () => {
+  const row = { projectId: 'p', canvasId: 'c', nodeId: 'image', runId: 'run', status: 'failed' as const };
+  const rejected = workflowJob({ ...row, id: 'a', errorCode: 'invalid_request' });
+  const unconfirmed = workflowJob({ ...row, id: 'z', errorCode: 'UPSTREAM_TASK_TIMEOUT' });
+  for (const jobs of [[unconfirmed, rejected], [rejected, unconfirmed]]) {
+    assert.equal([...latestNodeJobs(jobs).values()][0].id, 'z');
+  }
 });
