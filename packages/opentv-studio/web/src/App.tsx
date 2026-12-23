@@ -1,3 +1,4 @@
+import { tvPublicHref, tvRoute } from '../../../../shared/tv-route.ts';
 import { toPublic } from '../../../../shared/public-base.ts';
 import { useEffect } from 'react';
 import { RouterProvider } from 'react-router';
@@ -19,6 +20,11 @@ function getAppRouter() {
       ? EMBED_BASE
       : undefined;
     appRouter = createAppRouter(basename);
+    // Link, NavLink and useHref share this formatter. Leave history and navigate inside the frame.
+    if (basename && isStudioEmbed()) {
+      const createHref = appRouter.createHref;
+      appRouter.createHref = to => tvPublicHref(createHref(to), basename, toPublic('/studios/tv'));
+    }
   }
   return appRouter;
 }
@@ -53,12 +59,14 @@ export function App() {
       });
     }
 
-    const notify = (pathname: string) => {
-      window.parent.postMessage({ type: 'opentv:route', path: toRelativePath(pathname) }, window.location.origin);
+    const routePath = ({ pathname, search }: { pathname: string; search: string }) =>
+      tvRoute(toRelativePath(pathname) + search).path;
+    const notify = (path: string) => {
+      window.parent.postMessage({ type: 'opentv:route', path }, window.location.origin);
     };
-    notify(router.state.location.pathname);
+    notify(routePath(router.state.location));
     const unsubscribe = router.subscribe((state) => {
-      notify(state.location.pathname);
+      if (state.navigation.state === 'idle') notify(routePath(state.location));
     });
     const handleHostMessage = (event: MessageEvent) => {
       if (event.origin !== window.location.origin || event.source !== window.parent) return;
@@ -73,10 +81,10 @@ export function App() {
         return;
       }
       if (data.type !== 'opentv:navigate' || typeof data.path !== 'string') return;
-      const target = data.path.startsWith('/') && !data.path.startsWith('//') ? data.path : '/';
-      const currentRel = toRelativePath(router.state.location.pathname);
+      const target = tvRoute(data.path).path;
+      const currentRel = routePath(window.location);
       if (target !== currentRel) {
-        void router.navigate(target);
+        void router.navigate(target, { replace: true });
       }
     };
     window.addEventListener('message', handleHostMessage);

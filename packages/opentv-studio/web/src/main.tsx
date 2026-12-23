@@ -1,3 +1,5 @@
+import { toPublic } from '../../../../shared/public-base.ts';
+import { tvPublicHref } from '../../../../shared/tv-route.ts';
 import { cloudScope, isCloud, standaloneWorkspace, switchWorkspace } from './api/cloud';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -23,127 +25,137 @@ import {
 import { isStudioEmbed } from './utils/studioEmbed';
 import { queueHostFocusRequest } from './utils/remoteCanvasFocus';
 
-installVitePreloadErrorHandler();
-const initialUrl = new URL(window.location.href);
-const initialWorkspace = standaloneWorkspace(initialUrl, tabStorage());
-const studioEmbed = isStudioEmbed();
-switchWorkspace(initialWorkspace);
-const cloudReporter = isCloud()
-  ? initCloudBrowserObservability({
-      embedded: studioEmbed,
-      workspaceId: initialWorkspace || undefined,
-    })
-  : null;
-installGlobalClientDiagnostics();
-const prefs = localPreferences();
-if (studioEmbed) {
-  const hostTheme = initialUrl.searchParams.get('theme');
-  const hostLocale = matchLanguage(initialUrl.searchParams.get('locale'));
-  initializeStore(prefs);
-  if (hostLocale) {
-    useAppStore.getState().setLocale(hostLocale);
-  }
-  if (hostTheme === 'light' || hostTheme === 'dark') {
-    useAppStore.getState().setTheme(hostTheme);
-  }
-  window.addEventListener('message', (event) => {
-    if (event.origin !== window.location.origin) return;
-    const data = event.data as {
-      type?: unknown;
-      theme?: unknown;
-      locale?: unknown;
-      workspaceId?: unknown;
-      effectiveWriteAccess?: unknown;
-      projectId?: unknown;
-      canvasId?: unknown;
-      nodeIds?: unknown;
-      force?: unknown;
-    } | null;
-    if (!data) return;
-    if (data.type === 'opentv:focus-nodes') {
-      if (!Array.isArray(data.nodeIds)) return;
-      queueHostFocusRequest({
-        ...(typeof data.projectId === 'string' && data.projectId.trim() ? { projectId: data.projectId.trim() } : {}),
-        ...(typeof data.canvasId === 'string' && data.canvasId.trim() ? { canvasId: data.canvasId.trim() } : {}),
-        nodeIds: data.nodeIds.filter((id): id is string => typeof id === 'string'),
-        force: data.force !== false,
-      });
-      return;
+const currentPath = window.location.pathname + window.location.search;
+const destination = tvPublicHref(currentPath, toPublic('/opentv-app'), toPublic('/studios/tv'));
+if (window.self === window.top && destination !== currentPath) {
+  window.location.replace(destination);
+} else {
+  startApp();
+}
+
+function startApp() {
+  installVitePreloadErrorHandler();
+  const initialUrl = new URL(window.location.href);
+  const initialWorkspace = standaloneWorkspace(initialUrl, tabStorage());
+  const studioEmbed = isStudioEmbed();
+  switchWorkspace(initialWorkspace);
+  const cloudReporter = isCloud()
+    ? initCloudBrowserObservability({
+        embedded: studioEmbed,
+        workspaceId: initialWorkspace || undefined,
+      })
+    : null;
+  installGlobalClientDiagnostics();
+  const prefs = localPreferences();
+  if (studioEmbed) {
+    const hostTheme = initialUrl.searchParams.get('theme');
+    const hostLocale = matchLanguage(initialUrl.searchParams.get('locale'));
+    initializeStore(prefs);
+    if (hostLocale) {
+      useAppStore.getState().setLocale(hostLocale);
     }
-    if (data.type !== 'opentv:host-sync') return;
-    if (data.theme === 'light' || data.theme === 'dark') {
-      useAppStore.getState().setTheme(data.theme);
+    if (hostTheme === 'light' || hostTheme === 'dark') {
+      useAppStore.getState().setTheme(hostTheme);
     }
-    const nextLocale = typeof data.locale === 'string' ? matchLanguage(data.locale) : undefined;
-    if (nextLocale) {
-      useAppStore.getState().setLocale(nextLocale);
-    }
-    if (typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)) {
-      tabStorage().setItem('opentv.cloud.workspace', data.workspaceId);
-      setCloudObservabilityContext({ workspaceId: data.workspaceId });
-      if (cloudScope()?.id !== data.workspaceId) {
-        switchWorkspace(data.workspaceId);
+    window.addEventListener('message', (event) => {
+      if (event.origin !== window.location.origin) return;
+      const data = event.data as {
+        type?: unknown;
+        theme?: unknown;
+        locale?: unknown;
+        workspaceId?: unknown;
+        effectiveWriteAccess?: unknown;
+        projectId?: unknown;
+        canvasId?: unknown;
+        nodeIds?: unknown;
+        force?: unknown;
+      } | null;
+      if (!data) return;
+      if (data.type === 'opentv:focus-nodes') {
+        if (!Array.isArray(data.nodeIds)) return;
+        queueHostFocusRequest({
+          ...(typeof data.projectId === 'string' && data.projectId.trim() ? { projectId: data.projectId.trim() } : {}),
+          ...(typeof data.canvasId === 'string' && data.canvasId.trim() ? { canvasId: data.canvasId.trim() } : {}),
+          nodeIds: data.nodeIds.filter((id): id is string => typeof id === 'string'),
+          force: data.force !== false,
+        });
+        return;
       }
-    }
-    if (
-      data.effectiveWriteAccess === 'writable' ||
-      data.effectiveWriteAccess === 'read_only' ||
-      data.effectiveWriteAccess === 'unknown'
-    ) {
-      const effectiveWriteAccess = data.effectiveWriteAccess;
-      const writable = effectiveWriteAccess === 'writable';
-      useAppStore.setState((state) => {
-        const current = state.accountStatus;
-        if (!current) {
-          const wsId =
-            typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)
-              ? data.workspaceId
-              : cloudScope()?.id;
+      if (data.type !== 'opentv:host-sync') return;
+      if (data.theme === 'light' || data.theme === 'dark') {
+        useAppStore.getState().setTheme(data.theme);
+      }
+      const nextLocale = typeof data.locale === 'string' ? matchLanguage(data.locale) : undefined;
+      if (nextLocale) {
+        useAppStore.getState().setLocale(nextLocale);
+      }
+      if (typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)) {
+        tabStorage().setItem('opentv.cloud.workspace', data.workspaceId);
+        setCloudObservabilityContext({ workspaceId: data.workspaceId });
+        if (cloudScope()?.id !== data.workspaceId) {
+          switchWorkspace(data.workspaceId);
+        }
+      }
+      if (
+        data.effectiveWriteAccess === 'writable' ||
+        data.effectiveWriteAccess === 'read_only' ||
+        data.effectiveWriteAccess === 'unknown'
+      ) {
+        const effectiveWriteAccess = data.effectiveWriteAccess;
+        const writable = effectiveWriteAccess === 'writable';
+        useAppStore.setState((state) => {
+          const current = state.accountStatus;
+          if (!current) {
+            const wsId =
+              typeof data.workspaceId === 'string' && /^[\w-]+$/.test(data.workspaceId)
+                ? data.workspaceId
+                : cloudScope()?.id;
+            return {
+              accountStatus: {
+                mode: 'opendesign',
+                signedIn: true,
+                connectorInstalled: false,
+                workspaceId: wsId,
+                accountScope: wsId,
+                writable,
+                effectiveWriteAccess,
+                checkedAt: new Date().toISOString(),
+              },
+            };
+          }
+          if (current.effectiveWriteAccess === effectiveWriteAccess && current.writable === writable) {
+            return state;
+          }
           return {
             accountStatus: {
-              mode: 'opendesign',
-              signedIn: true,
-              connectorInstalled: false,
-              workspaceId: wsId,
-              accountScope: wsId,
+              ...current,
               writable,
               effectiveWriteAccess,
-              checkedAt: new Date().toISOString(),
             },
           };
-        }
-        if (current.effectiveWriteAccess === effectiveWriteAccess && current.writable === writable) {
-          return state;
-        }
-        return {
-          accountStatus: {
-            ...current,
-            writable,
-            effectiveWriteAccess,
-          },
-        };
-      });
-    }
+        });
+      }
+    });
+  } else {
+    initializeStore(prefs);
+  }
+  window.addEventListener('opentv:service-offline', () => {
+    useServiceOffline.setState(true);
   });
-} else {
-  initializeStore(prefs);
-}
-window.addEventListener('opentv:service-offline', () => {
-  useServiceOffline.setState(true);
-});
-window.addEventListener('opentv:service-recovered', () => {
-  useServiceOffline.setState(false);
-  void useAppStore.getState().refreshMcpConfig('recovered');
-  const { locale, pushToast } = useAppStore.getState();
-  pushToast(locale === 'zh-CN' ? '本地服务已恢复' : 'Local service restored');
-});
+  window.addEventListener('opentv:service-recovered', () => {
+    useServiceOffline.setState(false);
+    void useAppStore.getState().refreshMcpConfig('recovered');
+    const { locale, pushToast } = useAppStore.getState();
+    pushToast(locale === 'zh-CN' ? '本地服务已恢复' : 'Local service restored');
+  });
 
-createRoot(
-  document.getElementById('root')!,
-  cloudReporter ? createCloudReactErrorHandlers() : undefined,
-).render(
-  <StrictMode>
-    <App />
-    {!isCloud() && <ConnectionStatus />}
-  </StrictMode>,
-);
+  createRoot(
+    document.getElementById('root')!,
+    cloudReporter ? createCloudReactErrorHandlers() : undefined,
+  ).render(
+    <StrictMode>
+      <App />
+      {!isCloud() && <ConnectionStatus />}
+    </StrictMode>,
+  );
+}
