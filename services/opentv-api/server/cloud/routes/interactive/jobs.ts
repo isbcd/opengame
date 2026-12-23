@@ -6,10 +6,10 @@ import type { Pool } from 'pg';
 import { batchGenerateSchema, generateNodeSchema, renderVideosSchema } from './schema.ts';
 import { digest } from '../../auth/amr.ts';
 import { type CloudEnv } from '../../auth/session.ts';
-import { confirmedQuoteGraph, planQuotedSteps } from '../../pilot/quotes.ts';
+import { confirmedQuoteGraph, confirmedQuoteScope, planQuotedSteps } from '../../pilot/quotes.ts';
 import { redis, runtime } from '../../runtime.ts';
 import { orderKey } from '../../workers/gen/plan.ts';
-import { advance, transport, type Transport } from '../../workers/gen/queue.ts';
+import { advance, jobView, transport, type JobView, type Transport } from '../../workers/gen/queue.ts';
 import type { MediaJob } from '../../workers/media/jobs.ts';
 import { name, transaction } from '../projects/common.ts';
 import { canvas, findNode } from './canvas.ts';
@@ -39,49 +39,57 @@ async function generate(db: Pool, c: Request, bus: () => Transport, one: boolean
     const ids = new Set(selected.map(n => n.media.sourceCanvasNodeId).filter((id): id is string => !!id));
     if (!canvasId || ids.size !== selected.length ||
         selected.some(n => n.media.sourceCanvasId !== canvasId)) fail(422, 'link_canvas_nodes_first');
-    const { rows: [quote] } = await tx.query(`SELECT q.execution_id, q.input_fingerprint, q.batch_id, q.node_id,
-      c.revision::text, c.graph::text FROM tv_quote_confirmations q
+    // Use the same lock order as generation/start, independent of the join plan.
+    const { rows: [snapshot] } = await tx.query(`SELECT graph::text, revision::text FROM tv_canvases
+      WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3 FOR UPDATE`, [ws, project, canvasId]);
+    if (!snapshot) return;
+    const { rows: [quote] } = await tx.query(`SELECT q.execution_id, q.input_fingerprint, q.batch_id, q.node_id
+      FROM tv_quote_confirmations q
       JOIN tv_auth_sessions s USING(workspace_id,auth_user_id)
       JOIN tv_dag_runs r ON r.workspace_id=q.workspace_id AND r.project_id=q.project_id AND r.run_id=q.execution_id
-      JOIN tv_canvases c ON c.workspace_id=r.workspace_id AND c.project_id=r.project_id
-        AND c.canvas_id=r.canvas_id AND c.revision=r.revision
       WHERE q.workspace_id=$1 AND q.project_id=$2 AND q.member_id=$3 AND q.quote_id=$4
         AND q.revoked_at IS NULL AND q.confirmed_at<=now() AND q.expires_at>now()
         AND s.session_sha256=$5 AND s.revoked_at IS NULL AND s.expires_at>now()
-        AND c.canvas_id=$6 FOR UPDATE OF q,c`,
+        AND r.canvas_id=$6 FOR UPDATE OF q`,
       [ws, project, c.get('actor').memberId, quoteId, digest(cookie), canvasId]);
     if (!quote) return;
     const run = quote.execution_id;
-    const graph = confirmedQuoteGraph(project, canvasId, quote, [...ids]);
-    if (!graph) fail(409, 'batch_mismatch');
-    const steps = planQuotedSteps(graph, ids);
-    const { rows } = await tx.query(`SELECT job_id, node_id, status FROM tv_jobs
-      WHERE workspace_id=$1 AND run_id=$2 AND amr_workspace_member_id=$3 FOR UPDATE`,
+    const scope = confirmedQuoteScope(quote);
+    if (scope === undefined) fail(409, 'batch_mismatch');
+    const { rows } = await tx.query<JobView>(jobView + ` AND j.run_id=$2 AND j.amr_workspace_member_id=$3 FOR UPDATE OF j`,
       [ws, run, c.get('actor').memberId]);
-    if (steps.length !== ids.size || rows.length !== steps.length || steps.some(s => !ids.has(s.nodeId) ||
-        !rows.some(j => j.node_id === s.nodeId))) fail(409, 'batch_mismatch');
-    const prior = await tx.query('SELECT 1 FROM tv_video_orders WHERE workspace_id=$1 AND quote_id=$2', [ws, quoteId]);
-    if (!prior.rowCount) {
-      const latest = await tx.query(`SELECT COALESCE(max(order_seq),0) AS seq FROM tv_video_orders
-        WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3`, [ws, project, canvasId]);
-      let seq = BigInt(latest.rows[0].seq);
-      for (const step of steps) {
-        const job = rows.find(j => j.node_id === step.nodeId)!;
-        if (job.status !== 'queued') fail(409, 'job_not_queued');
-        const order = String(++seq);
-        await tx.query(`INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
-          idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,status,inspect_at)
-          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'queued',now())`,
-          [ws, project, canvasId, step.nodeId, job.job_id, order, orderKey(ws, job.job_id, order),
-            digest(step.body), quoteId, run, quote.batch_id]);
-      }
-      await bus().save(ws, run, { steps, sessionHash: digest(cookie) });
+    const jobIds = new Set(rows.map(j => j.nodeId));
+    if ([...ids].some(id => !jobIds.has(id))) fail(409, 'batch_mismatch');
+    const prior = await tx.query(`SELECT job_id, node_id, modality FROM tv_video_orders
+      WHERE workspace_id=$1 AND quote_id=$2 AND job_id=ANY($3)`, [ws, quoteId, rows.map(j => j.id)]);
+    if (prior.rowCount) {
+      if (rows.some(j => !prior.rows.some(o => o.job_id === j.id &&
+          (!scope || scope.has(j.nodeId) || o.modality === 'editor')))) fail(409, 'batch_mismatch');
+      return { run, jobs: rows };
     }
-    return run;
+    const confirmed = confirmedQuoteGraph(project, canvasId, quote, snapshot, scope);
+    if (!confirmed || jobIds.size !== rows.length || rows.some(j => !confirmed.allowed.has(j.nodeId) ||
+        (!ids.has(j.nodeId) && !confirmed.editors.has(j.nodeId)))) fail(409, 'batch_mismatch');
+    const steps = planQuotedSteps(confirmed.graph, jobIds);
+    const latest = await tx.query(`SELECT COALESCE(max(order_seq),0) AS seq FROM tv_video_orders
+      WHERE workspace_id=$1 AND project_id=$2 AND canvas_id=$3`, [ws, project, canvasId]);
+    let seq = BigInt(latest.rows[0].seq);
+    for (const step of steps) {
+      const job = rows.find(j => j.nodeId === step.nodeId)!;
+      if (job.status !== 'queued') fail(409, 'job_not_queued');
+      const order = String(++seq);
+      await tx.query(`INSERT INTO tv_video_orders(workspace_id,project_id,canvas_id,node_id,job_id,order_seq,
+        idempotency_key,request_body_sha256,quote_id,execution_id,batch_id,modality,status,inspect_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'queued',now())`,
+        [ws, project, canvasId, step.nodeId, job.id, order, orderKey(ws, job.id, order),
+          digest(step.body), quoteId, run, quote.batch_id, step.modality ?? 'video']);
+    }
+    await bus().save(ws, run, { steps, sessionHash: digest(cookie) });
+    return { run };
   });
   if (!result) return c.json({ error: 'quote_confirmation_required' }, 402);
-  const jobs = await advance(db, bus(), ws, result);
-  return c.json({ runId: result, jobs }, 202);
+  const jobs = result.jobs ?? await advance(db, bus(), ws, result.run);
+  return c.json({ runId: result.run, jobs }, 202);
 }
 
 export function jobs(app: Hono<CloudEnv>, db: Pool, gen?: Transport, media?: Queue<MediaJob>) {

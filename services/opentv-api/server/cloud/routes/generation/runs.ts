@@ -4,7 +4,7 @@ import type { CanvasNode } from '../../../../../../packages/opentv-shared/types.
 import type { WorkspaceActor } from '../../../../../../packages/opentv-shared/cloud-contracts.ts';
 import { digest } from '../../auth/amr.ts';
 import type { CloudCatalogModelEntry, Media } from '../../pilot/media.ts';
-import { confirmedQuoteGraph } from '../../pilot/quotes.ts';
+import { confirmedQuoteGraph, confirmedQuoteScope, planQuotedSteps, runnableQuoteNodes } from '../../pilot/quotes.ts';
 import { isSpeechNode, orderKey, planSteps, transaction } from '../../workers/gen/plan.ts';
 import { advance, jobView, type JobView, type Transport } from '../../workers/gen/queue.ts';
 
@@ -33,32 +33,59 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
       AND confirmed_at<=now() AND expires_at>now()
       FOR UPDATE`, [ws, project, quoteId, memberId]);
     if (!quote) return { error: 'Quote confirmation required', code: 402 } as const;
-    const graph = confirmedQuoteGraph(project, canvas, { ...quote, ...row }, node === undefined ? undefined : [node]);
-    if (!graph) return { error: 'QUOTE_FINGERPRINT_MISMATCH', code: 409 } as const;
+    const scope = confirmedQuoteScope(quote);
+    if (scope === undefined || (node === undefined && scope)) {
+      return { error: 'QUOTE_FINGERPRINT_MISMATCH', code: 409 } as const;
+    }
 
-    // Pilot owns dispatch for its execution. A node may have several outputs in that run.
+    // A completed job writes back to the graph. Replaying it must not reprice or dispatch it.
     for (const id of quote.execution_id ? [quote.execution_id, run] : [run]) {
       const prior = await cx.query<JobView>(jobView + ' AND j.run_id=$2', [ws, id]);
       if (!prior.rowCount) continue;
-      const jobs = node ? prior.rows.filter(j => j.nodeId === node) : prior.rows;
-      if (!jobs.length || jobs.some(j => j.projectId !== project || j.canvasId !== canvas)) {
+      const jobs = node === undefined ? prior.rows : prior.rows.filter(j => j.nodeId === node);
+      if (!jobs.length || prior.rows.some(j => j.projectId !== project || j.canvasId !== canvas)) {
         return { error: 'QUOTE_FINGERPRINT_MISMATCH', code: 409 } as const;
+      }
+      if (node && scope && !scope.has(node)) {
+        // Only a recorded editor order can extend the stored paid scope after writeback.
+        const orders = await cx.query(`SELECT job_id, node_id, modality FROM tv_video_orders
+          WHERE workspace_id=$1 AND quote_id=$2 AND node_id=$3 AND job_id=ANY($4)`,
+          [ws, quoteId, node, jobs.map(j => j.id)]);
+        const editor = orders.rowCount
+          ? jobs.every(j => orders.rows.some(o => o.job_id === j.id && o.modality === 'editor'))
+          : confirmedQuoteGraph(project, canvas, quote, row, scope)?.allowed.has(node);
+        if (!editor) return { error: 'QUOTE_FINGERPRINT_MISMATCH', code: 409 } as const;
+      }
+      if (node === undefined && id === run) {
+        // Legacy single-node starts share the full confirmation's deterministic run ID.
+        const present = new Set(jobs.map(j => j.nodeId));
+        const { allowed } = runnableQuoteNodes(JSON.parse(row.graph), null);
+        if ([...allowed].some(n => !present.has(n))) {
+          return { error: 'QUOTE_FINGERPRINT_MISMATCH', code: 409 } as const;
+        }
       }
       return { jobs };
     }
 
+    const confirmed = confirmedQuoteGraph(project, canvas, quote, row, scope);
+    if (!confirmed || (node !== undefined && !confirmed.allowed.has(node))) {
+      return { error: 'QUOTE_FINGERPRINT_MISMATCH', code: 409 } as const;
+    }
+    const { graph } = confirmed;
+    // Like Pilot, stage an explicit subset once under the confirmation's single run ID.
+    const subset = scope && scope.size > 1 ? confirmed.allowed : undefined;
     if (!catalog && input.media && graph.nodes.some((n: CanvasNode) => {
-      if (node && n?.id !== node) return false;
+      if (subset ? !subset.has(n.id) : node && n?.id !== node) return false;
       if (isSpeechNode(n)) return true;
       const kind = String(n?.type ?? (n?.data as Record<string, unknown> | undefined)?.nodeType ?? '').trim().toLowerCase();
       return kind === 'image' || kind === 'video' || kind === 'audio';
     })) return null;
-    const steps = planSteps(graph, node, catalog);
+    const steps = subset ? planQuotedSteps(graph, subset, catalog) : planSteps(graph, node, catalog);
     const existing = await cx.query<JobView>(jobView + ` AND r.project_id=$2 AND r.canvas_id=$3
       AND j.node_id=ANY($4) AND j.status IN ('queued','running','submitting','cancelling')`,
       [ws, project, canvas, steps.map(s => s.nodeId)]);
     if (existing.rowCount) {
-      if (node) return { jobs: existing.rows };
+      if (node && !subset) return { jobs: existing.rows };
       return { error: 'Active generation', code: 409, jobId: existing.rows[0].id } as const;
     }
     if (input.revision !== undefined && row.revision !== input.revision) {
@@ -82,12 +109,13 @@ export async function start(db: Pool, bus: Transport, actor: WorkspaceActor, inp
       }
     }
     await bus.save(ws, run, { steps, sessionHash });
-    return { jobs: (await cx.query<JobView>(jobView + ' AND j.run_id=$2', [ws, run])).rows };
+    const { rows } = await cx.query<JobView>(jobView + ' AND j.run_id=$2', [ws, run]);
+    return { jobs: node ? rows.filter(j => j.nodeId === node) : rows, created: true };
   });
   // Fetch live dynamic model capabilities/voices outside DB locks, then recheck the quote and canvas.
   const result = await stage() ?? await stage(await input.media!.catalog(actor));
   if (!result) throw new Error('Missing model catalog');
-  if (result.jobs?.[0]?.runId === run) await advance(db, bus, ws, run);
+  if (result.created) await advance(db, bus, ws, run);
   return result;
 }
 

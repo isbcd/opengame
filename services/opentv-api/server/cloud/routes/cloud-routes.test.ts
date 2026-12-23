@@ -38,17 +38,20 @@ function withActor(app: Hono<CloudEnv>, sessionSecret = 'session-secret-123456')
 }
 
 describe('Confirmed generation scope', () => {
-  function fixture(scope: string | null, staged: string[] = []) {
+  function fixture(scope: string | null, staged: string[] = [], withEditors = false) {
     const graph = {
-      nodes: ['a', 'b', 'c'].map(id => ({ id, type: 'video', data: { model: 'happywan', prompt: id } })),
-      edges: [],
+      nodes: [
+        ...['a', 'b', 'c'].map(id => ({ id, type: 'video', data: { model: 'happywan', prompt: id } })),
+        ...(withEditors ? ['e', 'other'].map(id => ({ id, type: 'editor', data: {} })) : []),
+      ],
+      edges: withEditors ? [{ source: 'a', target: 'e' }, { source: 'c', target: 'other' }] : [],
     };
-    const graphText = JSON.stringify(graph, null, 1);
+    const canvas = { graph: JSON.stringify(graph, null, 1), revision: '1' };
+    const fp = fingerprint('p1', {
+      canvasId: 'c1', expectedRevision: canvas.revision, batchId: 'batch', nodeId: scope ?? undefined,
+    }, canvas.graph);
     const quote = {
-      node_id: scope, batch_id: 'batch', execution_id: staged.length ? 'pilot' : null,
-      input_fingerprint: fingerprint('p1', {
-        canvasId: 'c1', expectedRevision: '1', batchId: 'batch', nodeId: scope ?? undefined,
-      }, graphText),
+      node_id: scope, batch_id: 'batch', execution_id: staged.length ? fp : null, input_fingerprint: fp,
     };
     const story = createBlankStory({ projectId: 'p1', storyId: 'story' });
     story.nodes = graph.nodes.map(({ id }) => ({
@@ -58,15 +61,29 @@ describe('Confirmed generation scope', () => {
     story.startNodeId = 'scene-a';
     const job = (id: string, runId: string, nodeId: string) =>
       ({ id, runId, nodeId, projectId: 'p1', canvasId: 'c1', status: 'queued' });
-    const rows = staged.map((node, i) => job('prior-' + i, 'pilot', node));
+    const rows = staged.map((node, i) => job('prior-' + i, fp, node));
     const writes: string[] = [];
+    const locks: string[] = [];
+    const dispatches: string[] = [];
+    const orders: { job_id: string; node_id: string; modality: string }[] = [];
     const result = (rows: unknown[]) => ({ rows, rowCount: rows.length });
     const client = {
       async query(sql: string, args: string[] = []) {
         if (sql.includes('FROM tv_projects')) return result([{ owner_member_id: TEST_ACTOR.memberId, visibility: 'team' }]);
         if (sql.includes('FROM tv_interactive_stories')) return result([{ project_id: 'p1', story_id: 'story', draft: story }]);
-        if (sql.includes('FROM tv_quote_confirmations')) return result([{ ...quote, revision: '1', graph: graphText }]);
-        if (sql.includes('FROM tv_canvases')) return result([{ graph: graphText, revision: '1' }]);
+        if (sql.includes('FOR UPDATE')) {
+          if (sql.includes('FROM tv_quote_confirmations')) locks.push('quote');
+          if (sql.includes('FROM tv_canvases')) locks.push('canvas');
+        }
+        if (sql.includes('FROM tv_quote_confirmations')) {
+          return result([sql.includes('c.graph::text') ? { ...quote, ...canvas } : quote]);
+        }
+        if (sql.includes('FROM tv_canvases')) {
+          return result([{ ...canvas, graph: sql.includes('graph::text') ? canvas.graph : JSON.parse(canvas.graph) }]);
+        }
+        if (sql.includes('FROM tv_video_orders') && !sql.includes('COALESCE')) {
+          return result(orders.filter(o => !sql.includes('node_id=$3') || o.node_id === args[2]));
+        }
         if (sql.includes('SELECT job_id, node_id, status FROM tv_jobs')) {
           return result(rows.map(j => ({ job_id: j.id, node_id: j.nodeId, status: j.status })));
         }
@@ -83,7 +100,7 @@ describe('Confirmed generation scope', () => {
     let plan: unknown;
     const bus = {
       save: async (_ws: string, _run: string, data: unknown) => { plan = data; },
-      load: async () => plan, enqueue: async () => {}, client: { publish: async () => {} },
+      load: async () => { dispatches.push('load'); return plan; }, enqueue: async () => {}, client: { publish: async () => {} },
     } as unknown as Transport;
     const app = withActor(new Hono<CloudEnv>());
     app.route('/generation', generation(db, bus));
@@ -97,7 +114,7 @@ describe('Confirmed generation scope', () => {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ quoteId: 'q1', ...body }),
     });
     return {
-      quote, writes, rows,
+      quote, writes, rows, canvas, locks, dispatches, orders,
       run: (node?: string) => post('/generation/projects/p1/canvases/c1' + (node ? '/nodes/' + node : '') + '/run'),
       story: (...ids: string[]) => ids.length === 1
         ? post('/story/generate-node', { target: 'video', nodeId: 'scene-' + ids[0] })
@@ -106,7 +123,7 @@ describe('Confirmed generation scope', () => {
   }
 
   for (const [scope, node, expected] of [
-    ['a', 'a', ['a']], ['subset:a,b', 'b', ['b']], [null, 'b', ['b']], [null, undefined, ['a', 'b', 'c']],
+    ['a', 'a', ['a']], [null, 'b', ['b']], [null, undefined, ['a', 'b', 'c']],
   ] as const) {
     it(`runs ${node ?? 'canvas'} within ${scope ?? 'full batch'} once`, async () => {
       const f = fixture(scope);
@@ -151,10 +168,111 @@ describe('Confirmed generation scope', () => {
     const response = await f.run('b');
     assert.equal(response.status, 202);
     const body = await response.json() as { runId: string; jobs: { id: string }[] };
-    assert.equal(body.runId, 'pilot');
+    assert.equal(body.runId, f.quote.execution_id);
     assert.deepEqual(body.jobs.map(j => j.id), ['prior-1', 'prior-2']);
     assert.equal((await f.run('c')).status, 409);
     assert.equal((await f.run()).status, 409);
+    assert.deepEqual(f.writes, []);
+  });
+
+  it('replays Pilot jobs after edits or output writes but rejects unrelated jobs', async () => {
+    const f = fixture('subset:a,b', ['a', 'b', 'c']);
+    f.canvas.revision = '2';
+    f.canvas.graph = JSON.stringify({ nodes: [{ id: 'a', type: 'video', data: { prompt: 'edited' } }] });
+    const res = await f.run('a');
+    assert.equal(res.status, 202);
+    assert.equal((await res.json() as { jobId: string }).jobId, 'prior-0');
+    assert.equal((await f.run('c')).status, 409);
+    f.rows[0].canvasId = 'other';
+    assert.equal((await f.run('a')).status, 409);
+    f.rows[0].canvasId = 'c1';
+    f.rows[0].projectId = 'other';
+    assert.equal((await f.run('a')).status, 409);
+    assert.deepEqual(f.dispatches, []);
+    assert.deepEqual(f.writes, []);
+  });
+
+  it('never advances an existing local run, even before the first output write', async () => {
+    const f = fixture(null);
+    const first = await f.run();
+    assert.equal(first.status, 202);
+    assert.equal((await f.run()).status, 202);
+    assert.equal(f.dispatches.length, 1);
+    f.canvas.revision = '2';
+    assert.deepEqual(await (await f.run()).json(), await first.json());
+    assert.equal(f.dispatches.length, 1);
+  });
+
+  it('requires the current graph before new orders but can read completed runs', async () => {
+    for (const staged of [[], ['a']]) {
+      const f = fixture('a', staged);
+      f.canvas.graph = f.canvas.graph.replace('happywan', 'changed');
+      assert.equal((await f.run('a')).status, staged.length ? 202 : 409);
+      if (staged.length) assert.equal((await f.story('a')).status, 409);
+      assert.deepEqual(f.writes, []);
+    }
+  });
+
+  it('stages an unqueued subset once and returns only the requested job on each call', async () => {
+    const f = fixture('subset:a,b');
+    for (const id of ['b', 'a', 'b']) {
+      const res = await f.run(id);
+      assert.equal(res.status, 202);
+      const body = await res.json() as { jobs: { nodeId: string }[] };
+      assert.deepEqual(body.jobs.map(j => j.nodeId), [id]);
+    }
+    assert.deepEqual(f.rows.map(j => j.nodeId), ['a', 'b']);
+    assert.equal(f.dispatches.length, 1);
+    assert.equal(f.writes.filter(t => t === 'tv_video_orders').length, 2);
+  });
+
+  it('rejects a partial legacy run for a whole canvas request', async () => {
+    const f = fixture(null);
+    assert.equal((await f.run('a')).status, 202);
+    assert.equal((await f.run()).status, 409);
+    assert.deepEqual(f.rows.map(j => j.nodeId), ['a']);
+    assert.equal(f.dispatches.length, 1);
+  });
+
+  it('allows explicit and automatic editor nodes, never an unrelated editor', async () => {
+    for (const scope of ['e', 'a', 'subset:a,b', null]) {
+      const f = fixture(scope, [], true);
+      assert.equal((await f.run('e')).status, 202);
+      if (scope) assert.equal((await f.run('other')).status, 409);
+    }
+    const f = fixture('a', ['a', 'e', 'other'], true);
+    f.orders.push({ job_id: 'prior-1', node_id: 'e', modality: 'editor' });
+    f.canvas.revision = '2';
+    assert.equal((await f.run('e')).status, 202);
+    assert.equal((await f.run('other')).status, 409);
+    assert.deepEqual(f.writes, []);
+  });
+
+  it('permits interactive singles and batches with an editor but rejects missing or extra paid jobs', async () => {
+    for (const ids of [['a'], ['a', 'b']]) {
+      const scope = ids.length === 1 ? 'a' : 'subset:a,b';
+      const f = fixture(scope, [...ids, 'e'], true);
+      assert.equal((await f.story(...ids)).status, 202);
+      assert.deepEqual(f.writes, [...ids, 'e'].map(() => 'tv_video_orders'));
+      for (const staged of [[...ids, 'e', 'c'], [...ids, 'other'], [...ids.slice(1), 'e']]) {
+        const bad = fixture(scope, staged, true);
+        assert.equal((await bad.story(...ids)).status, 409);
+        assert.deepEqual(bad.writes, []);
+      }
+    }
+  });
+
+  it('locks the canvas before the confirmation and reads existing interactive orders without dispatch', async () => {
+    const f = fixture('a', ['a']);
+    f.orders.push({ job_id: 'prior-0', node_id: 'a', modality: 'video' });
+    assert.equal((await f.story('a')).status, 202);
+    assert.deepEqual(f.locks, ['canvas', 'quote']);
+    f.canvas.revision = '2';
+    assert.equal((await f.story('a')).status, 202);
+    const extra = fixture('a', ['a', 'b']);
+    extra.orders.push(...extra.rows.map(j => ({ job_id: j.id, node_id: j.nodeId, modality: 'video' })));
+    assert.equal((await extra.story('a')).status, 409);
+    assert.deepEqual(f.dispatches, []);
     assert.deepEqual(f.writes, []);
   });
 

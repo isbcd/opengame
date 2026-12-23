@@ -354,34 +354,53 @@ export function fingerprint(
   );
 }
 
-// Verify the stored selection against the same PostgreSQL graph text used at confirmation.
-// Omitting requested IDs means the caller intends to run the entire canvas.
-export function confirmedQuoteGraph(
-  project: string,
-  canvasId: string,
-  quote: {
-    node_id: string | null;
-    batch_id: string | null;
-    input_fingerprint: string | null;
-    revision: string;
-    graph: string;
-  },
-  requestedIds?: readonly string[],
-) {
-  if (!quote.batch_id || quote.node_id === '' || quote.node_id === undefined) return;
-  const binding = { canvasId, expectedRevision: quote.revision, batchId: quote.batch_id, nodeId: quote.node_id ?? undefined };
-  if (fingerprint(project, binding, quote.graph) !== quote.input_fingerprint) return;
-  const graph: { nodes: CanvasNode[]; edges?: CanvasEdge[]; aspectRatio?: string } = JSON.parse(quote.graph);
-  if (!Array.isArray(graph?.nodes)) return;
-  if (!requestedIds) return quote.node_id === null ? graph : undefined;
+interface ConfirmedQuote {
+  node_id: string | null;
+  batch_id: string | null;
+  input_fingerprint: string | null;
+  execution_id: string | null;
+}
 
-  const priced = new Set(graph.nodes.filter(hasPricedModel).map(n => n.id));
-  if (!requestedIds.length || requestedIds.some(id => !priced.has(id))) return;
+// A valid full batch has a null scope. Undefined always means an invalid confirmation.
+export function confirmedQuoteScope(quote: ConfirmedQuote) {
+  if (!quote.batch_id || !quote.input_fingerprint || (quote.execution_id !== null &&
+      quote.execution_id !== quote.input_fingerprint)) return;
+  if (quote.node_id === null) return null;
+  if (!quote.node_id) return;
   try {
-    if (requestedIds.every(id => isNodeInQuoteScope(quote.node_id, id))) return graph;
+    return new Set(parseQuoteNodeScope(quote.node_id));
   } catch (error) {
     if (!(error instanceof Denied)) throw error;
   }
+}
+
+type QuoteGraph = { nodes: CanvasNode[]; edges?: CanvasEdge[]; aspectRatio?: string };
+
+export function runnableQuoteNodes(graph: QuoteGraph, scope: ReadonlySet<string> | null) {
+  const editors = new Set(graph.nodes.filter(n => isRenderableEditorNode(graph, n)).map(n => n.id));
+  const allowed = new Set(graph.nodes.filter(n => (!scope || scope.has(n.id)) &&
+    (hasPricedModel(n) || editors.has(n.id))).map(n => n.id));
+  if (scope) {
+    for (const id of findAutoReadyEditorNodeIds(graph, scope, editors)) allowed.add(id);
+  }
+  return { allowed, editors };
+}
+
+// Only new work requires the exact PostgreSQL snapshot used to price the confirmation.
+export function confirmedQuoteGraph(
+  project: string,
+  canvasId: string,
+  quote: ConfirmedQuote,
+  canvas: { graph: string; revision: string },
+  scope: ReadonlySet<string> | null,
+) {
+  const binding = { canvasId, expectedRevision: canvas.revision, batchId: quote.batch_id!, nodeId: quote.node_id ?? undefined };
+  if (fingerprint(project, binding, canvas.graph) !== quote.input_fingerprint) return;
+  const graph: QuoteGraph = JSON.parse(canvas.graph);
+  if (!Array.isArray(graph?.nodes)) return;
+  const { allowed, editors } = runnableQuoteNodes(graph, scope);
+  if (scope && [...scope].some(id => !allowed.has(id))) return;
+  return { graph, allowed, editors };
 }
 
 export function buildQuoteDisplayMetadata(
