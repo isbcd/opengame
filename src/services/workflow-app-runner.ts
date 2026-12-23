@@ -25,6 +25,8 @@ import {
   type WorkflowAppShotState,
   type WorkflowAppStepStatus,
 } from '../../shared/workflow-apps.ts';
+import type { Model } from '../../shared/gateway.ts';
+import { usesInputImageRatio } from '../../shared/generation-options.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { WorkflowAppActorSnapshot } from '../db/schema/workflow-apps.ts';
@@ -70,6 +72,7 @@ export type WorkflowAppAssetByteReader = (input: {
 export interface WorkflowAppRunnerDeps {
   readonly store: WorkflowAppsStore;
   readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'>;
+  readonly listModels?: (auth: AuthContext) => Promise<readonly Model[]>;
   readonly storage?: Pick<StoragePort, 'putObject' | 'getObjectBuffer'>;
   readonly readAssetBytes?: WorkflowAppAssetByteReader;
   readonly llm?: WorkflowAppLlmPort;
@@ -599,6 +602,7 @@ function runArtifactUrl(appSlug: string, runId: string, slot: string): string {
 export class WorkflowAppRunner {
   private readonly store: WorkflowAppsStore;
   private readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'>;
+  private readonly listModels?: (auth: AuthContext) => Promise<readonly Model[]>;
   private readonly readAssetBytes?: WorkflowAppAssetByteReader;
   private readonly llm: WorkflowAppLlmPort;
   private readonly stitcher: WorkflowAppStitchPort;
@@ -615,6 +619,7 @@ export class WorkflowAppRunner {
   constructor(deps: WorkflowAppRunnerDeps) {
     this.store = deps.store;
     this.mediaJobs = deps.mediaJobs;
+    this.listModels = deps.listModels;
     this.readAssetBytes = deps.readAssetBytes;
     this.llm = deps.llm ?? createDefaultWorkflowAppLlmPort({ logger: deps.logger });
     this.stitcher = deps.stitcher ?? createFfmpegWorkflowAppStitcher(deps.storage, deps.logger);
@@ -1064,8 +1069,33 @@ export class WorkflowAppRunner {
     const allShotsDone = existingShots.length > 0 && existingShots.every((s) => s.status === 'succeeded');
 
     if (!allShotsDone) {
-      const refRole: 'reference' | 'first_frame' =
-        cfg.videoModel === 'doubao-seedance-2-6-261215' ? 'reference' : 'first_frame';
+      let liveModels: readonly Model[] = [];
+      if (this.listModels) {
+        try {
+          liveModels = await this.listModels(actor);
+        } catch {
+          // fail-open: fall back to preset model ID when live catalog lookup is unavailable.
+          liveModels = [];
+        }
+      }
+      const videoCandidates = [cfg.videoModel, ...(preset.fallbackModelIds ?? [])];
+      const liveVideoModels = liveModels.filter((m) => m.modality === 'video');
+      const matchedVideoModel =
+        videoCandidates
+          .map((candidate) => liveVideoModels.find((m) => m.modelId === candidate))
+          .find((m): m is Model => Boolean(m)) ?? liveVideoModels[0];
+      const resolvedVideoModelId = matchedVideoModel?.modelId ?? cfg.videoModel;
+      const nativeOpts = (matchedVideoModel?.nativeOptions ?? {}) as Record<string, unknown>;
+      const rawRoles = Array.isArray(nativeOpts.supported_image_roles)
+        ? nativeOpts.supported_image_roles
+        : Array.isArray(nativeOpts.image_roles)
+          ? nativeOpts.image_roles
+          : [];
+      const supportsReferenceRole =
+        rawRoles.includes('reference') ||
+        rawRoles.includes('reference_image') ||
+        (!matchedVideoModel && resolvedVideoModelId === 'doubao-seedance-2-6-261215');
+      const refRole: 'reference' | 'first_frame' = supportsReferenceRole ? 'reference' : 'first_frame';
       const turnaroundRef =
         state.turnaround.assetId && state.turnaround.versionId
           ? [{ assetId: state.turnaround.assetId, versionId: state.turnaround.versionId, role: refRole }]
@@ -1073,6 +1103,29 @@ export class WorkflowAppRunner {
       const feedbackNote = state.turnaround.feedback?.trim()
         ? ` User adjustment: ${state.turnaround.feedback.trim()}.`
         : '';
+
+      const durationsNode = nativeOpts.durations as { values?: unknown[] } | undefined;
+      const publishedDurations = Array.isArray(durationsNode?.values)
+        ? durationsNode.values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
+        : [];
+      const pickShotDuration = (requested: number): number => {
+        const target = Math.max(4, Math.min(12, Math.round(requested || 8)));
+        if (publishedDurations.length > 0) {
+          if (publishedDurations.includes(target)) return target;
+          let best = publishedDurations[0];
+          for (const d of publishedDurations) {
+            if (Math.abs(d - target) < Math.abs(best - target)) best = d;
+          }
+          return best;
+        }
+        return resolvedVideoModelId === 'magi-2' ? Math.max(4, Math.min(5, target)) : target;
+      };
+
+      const needsAdaptiveRatio =
+        turnaroundRef.length > 0 &&
+        (matchedVideoModel
+          ? usesInputImageRatio(matchedVideoModel, turnaroundRef, { ratio: cfg.aspectRatio })
+          : resolvedVideoModelId !== 'doubao-seedance-2-6-261215' && resolvedVideoModelId !== 'magi-2');
 
       const updatedShots: WorkflowAppShotState[] = [];
       let traces = state.traces;
@@ -1087,24 +1140,17 @@ export class WorkflowAppRunner {
         const requestId = `${run.runId}_vid_${shot.slot}_v${shotVersion}`;
         let result: ParsedMediaJobResult;
         if (!shot.mediaJobId) {
-          const supportsFixedRefRatio =
-            cfg.videoModel === 'doubao-seedance-2-6-261215' ||
-            cfg.videoModel === 'magi-2' ||
-            turnaroundRef.length === 0;
-          const clampedDuration =
-            cfg.videoModel === 'magi-2'
-              ? Math.max(4, Math.min(5, Math.round(shot.durationSec || 5)))
-              : Math.max(4, Math.min(12, Math.round(shot.durationSec || 8)));
+          const clampedDuration = pickShotDuration(shot.durationSec);
           result = parseMediaJobPayload(
             await this.mediaJobs.submitGeneration(actor, {
               modality: 'video',
               mode: 'text-to-video',
-              model: cfg.videoModel,
+              model: resolvedVideoModelId,
               prompt: `${shot.visualPrompt}${feedbackNote}`,
               requestId,
               name: `${run.title} - ${shot.label} v${shotVersion}`,
               parameters: {
-                ratio: supportsFixedRefRatio ? cfg.aspectRatio : 'adaptive',
+                ratio: needsAdaptiveRatio ? 'adaptive' : cfg.aspectRatio,
                 duration: clampedDuration,
               },
               ...(turnaroundRef.length > 0 ? { references: turnaroundRef } : {}),
@@ -1154,7 +1200,7 @@ export class WorkflowAppRunner {
           id: `trace_${requestId}`,
           stepId: 'shots',
           operation: 'atomic_video',
-          model: cfg.videoModel,
+          model: resolvedVideoModelId,
           requestId,
           status:
             result.state === 'completed'

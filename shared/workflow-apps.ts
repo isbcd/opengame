@@ -18,7 +18,7 @@ export function workflowAppsApiPath(suffix = ''): string {
 }
 
 export function workflowAssetContentPath(assetId: string, versionId: string, download = false): string {
-  const base = `/${WORKFLOW_ASSETS_API_SEGMENTS.join('/')}/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/content`;
+  const base = `/${WORKFLOW_ASSETS_API_SEGMENTS.join('/')}/${encodeURIComponent(assetId)}/versions/${encodeURIComponent(versionId)}/file`;
   return download ? `${base}?download=1` : base;
 }
 
@@ -73,6 +73,7 @@ export interface DramaAdModelPreset {
   readonly id: string;
   readonly label: string;
   readonly modelId: string;
+  readonly fallbackModelIds?: readonly string[];
   readonly resolution: string;
   readonly discountBadge: string;
   readonly useCase: string;
@@ -86,6 +87,7 @@ export const DRAMA_AD_MODEL_PRESETS: readonly DramaAdModelPreset[] = [
     id: 'seedance26',
     label: 'Seedance 2.6 · 720P',
     modelId: 'doubao-seedance-2-6-261215',
+    fallbackModelIds: ['doubao-seedance-2-5-260628', 'doubao-seedance-2-5-flash-261115'],
     resolution: '720P',
     discountBadge: '45% off · Best value',
     useCase: 'High-volume feed ad scaling',
@@ -97,6 +99,7 @@ export const DRAMA_AD_MODEL_PRESETS: readonly DramaAdModelPreset[] = [
     id: 'magi2',
     label: 'Magi 2 · 1080P Flagship',
     modelId: 'magi-2',
+    fallbackModelIds: ['doubao-seedance-2-5-260628'],
     resolution: '1080P',
     discountBadge: 'Direct flagship',
     useCase: 'Expressive acting & food macro',
@@ -108,6 +111,7 @@ export const DRAMA_AD_MODEL_PRESETS: readonly DramaAdModelPreset[] = [
     id: 'seedance25_flash',
     label: 'Seedance 2.5 Flash · Fast Draft',
     modelId: 'doubao-seedance-2-5-flash-261115',
+    fallbackModelIds: ['doubao-seedance-2-5-260628'],
     resolution: '720P',
     discountBadge: 'Fastest draft',
     useCase: 'Low-cost script testing',
