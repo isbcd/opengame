@@ -1831,8 +1831,9 @@ export async function handleUploadCommitJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['upload_commit'],
 ): Promise<Record<string, unknown>> {
-  const claimToken = await claimIngest(deps, payload, 'upload_commit');
-  if (!claimToken) return { skipped: true, jobId: payload.jobId };
+  const claim = await claimIngest(deps, payload, 'upload_commit');
+  if (!claim) return { skipped: true, jobId: payload.jobId };
+  const { claimToken, heartbeat } = claim;
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}-${claimToken}`);
   const stagingKey = uploadStagingKey(payload.workspaceId, payload.uploadId);
   let licenseKey: string | null = null;
@@ -1947,6 +1948,7 @@ export async function handleUploadCommitJob(
   } catch (error) {
     return await failMediaImport(deps, payload, claimToken, error);
   } finally {
+    clearInterval(heartbeat);
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -2110,8 +2112,9 @@ export async function handleUrlFetchJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['url_fetch'],
 ): Promise<Record<string, unknown>> {
-  const claimToken = await claimIngest(deps, payload, 'url_fetch');
-  if (!claimToken) return { skipped: true, jobId: payload.jobId };
+  const claim = await claimIngest(deps, payload, 'url_fetch');
+  if (!claim) return { skipped: true, jobId: payload.jobId };
+  const { claimToken, heartbeat } = claim;
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-ingest-${payload.jobId}-${claimToken}`);
   const fetchToFile = deps.fetchPublicUrlToFile ?? safePublicHttpsFetchToFile;
   let downloading = false;
@@ -2183,6 +2186,7 @@ export async function handleUrlFetchJob(
   } catch (error) {
     return await failMediaImport(deps, payload, claimToken, error, downloading);
   } finally {
+    clearInterval(heartbeat);
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -2825,8 +2829,9 @@ export async function handleLoudnessNormalizeJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['loudness_normalize'],
 ): Promise<Record<string, unknown>> {
-  const claimToken = await claimIngest(deps, payload, 'loudness_normalize');
-  if (!claimToken) return { skipped: true, jobId: payload.jobId };
+  const claim = await claimIngest(deps, payload, 'loudness_normalize');
+  if (!claim) return { skipped: true, jobId: payload.jobId };
+  const { claimToken, heartbeat } = claim;
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-loudness-${payload.jobId}-${claimToken}`);
   const runCmd = deps.runFfmpegCommand ?? defaultRunFfmpegCommand;
 
@@ -2899,6 +2904,7 @@ export async function handleLoudnessNormalizeJob(
   } catch (error) {
     return failStudioIngest(deps, payload, claimToken, 'loudness_normalize', error);
   } finally {
+    clearInterval(heartbeat);
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 }
@@ -2908,8 +2914,9 @@ export async function handleFreezeFrameJob(
   deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['freeze_frame'],
 ): Promise<Record<string, unknown>> {
-  const claimToken = await claimIngest(deps, payload, 'freeze_frame');
-  if (!claimToken) return { skipped: true, jobId: payload.jobId };
+  const claim = await claimIngest(deps, payload, 'freeze_frame');
+  if (!claim) return { skipped: true, jobId: payload.jobId };
+  const { claimToken, heartbeat } = claim;
   const workDir = path.join(deps.tmpBaseDir ?? os.tmpdir(), `om-freeze-${payload.jobId}-${claimToken}`);
   const runCmd = deps.runFfmpegCommand ?? defaultRunFfmpegCommand;
   const probe = deps.probeMedia ?? ((file: string) => probeMediaFile(file, runCmd));
@@ -3079,6 +3086,7 @@ export async function handleFreezeFrameJob(
   } catch (error) {
     return failStudioIngest(deps, payload, claimToken, 'freeze_frame', error);
   } finally {
+    clearInterval(heartbeat);
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
   }
 }

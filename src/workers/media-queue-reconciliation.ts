@@ -5,7 +5,7 @@ import type { Database } from '../db/client.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import type { Logger } from '../infra/logger.ts';
 import { validateMediaGeneratePayload } from '../infra/queues.ts';
-import { jobChannel, type RedisEventBus } from '../infra/redis.ts';
+import { jobChannel, projectChannel, type RedisEventBus } from '../infra/redis.ts';
 import { DEFAULT_GENERATION_LOST_TIMEOUT_MS } from '../services/tracking-reconciliation.ts';
 import { failMissingDelivery, restoreDelivery } from './export-ingest-recovery.ts';
 
@@ -13,6 +13,7 @@ export const MEDIA_RECONCILE_BATCH_SIZE = 50;
 
 // Keep the scan on idx_jobs_workspace_active and avoid fetching prompts or outputs.
 const columns = {
+  state: jobs.state,
   kind: jobs.kind,
   id: jobs.id,
   workspaceId: jobs.workspaceId,
@@ -24,6 +25,7 @@ const columns = {
   saveRequest: sql<string | null>`${jobs.resultJson}->>'retrySaveRequestId'`,
 };
 type Candidate = {
+  state: string;
   kind: string;
   id: string;
   workspaceId: string;
@@ -82,10 +84,12 @@ export async function reconcileMediaQueue(
   const eligible = and(
     eq(jobs.kind, kind),
     ingest ? sql`(${jobs.stage} in ('loudness_normalize', 'freeze_frame') or
-      (${jobs.stage} = 'queued' and (${jobs.inputPayload}->>'operation' in ('upload_commit', 'url_fetch')
+      (${jobs.stage} in ('queued','probing','downloading') and (${jobs.inputPayload}->>'operation' in ('upload_commit', 'url_fetch')
         or ${jobs.inputPayload}->>'kind' in ('upload_ticket', 'url')
         or ${jobs.inputPayload} = '{}'::jsonb)))` : undefined,
-    sql`${jobs.state} = 'queued'`,
+    render || ingest
+      ? sql`(${jobs.state} = 'queued' or (${jobs.state} = 'running' and ${jobs.claimToken} is not null and ${jobs.workerId} is not null))`
+      : sql`${jobs.state} = 'queued'`,
     isNull(jobs.deletedAt),
     isNull(jobs.terminalAt),
     lt(jobs.updatedAt, new Date(Date.now() - ageMs)),
@@ -97,7 +101,12 @@ export async function reconcileMediaQueue(
     const cursor = await bounded(redis.get(cursorKey));
     const inspect = async (jobId: string, row: Candidate) => {
       try {
-        return await bounded(queue.getJob(jobId)) === undefined ? 'missing' : 'present';
+        const job = await bounded(queue.getJob(jobId));
+        if (job === undefined) return 'missing';
+        // Stalled redelivery safely skips a running PG row. Only after the owner's heartbeat
+        // expires and BullMQ finishes the stalled job can we close the abandoned claim.
+        if (row.state === 'running' && job.stalledCounter > 0 && job.finishedOn) return 'stalled';
+        return 'present';
       } catch (error) {
         // An isolated hash can be malformed. A timed-out or disconnected queue must stop the page.
         if (error instanceof QueueTimeout || redis.status !== 'ready') throw error;
@@ -124,7 +133,7 @@ export async function reconcileMediaQueue(
       }
       // Check the job hash regardless of state, including retained terminal records.
       const initial = await inspect(target.jobId, row);
-      if (initial !== 'missing') {
+      if (initial === 'present' || initial === 'unreadable') {
         counts[initial]++;
         continue;
       }
@@ -139,7 +148,9 @@ export async function reconcileMediaQueue(
         const next = current && delivery(current);
         if (!next || next.jobId !== target.jobId || next.name !== target.name) return 'skipped';
         const checked = await inspect(target.jobId, current);
-        if (checked !== 'missing') return checked;
+        if (checked === 'present' || checked === 'unreadable') return checked;
+        if (current.state !== row.state || current.claimToken !== row.claimToken) return 'skipped';
+        if (current.state === 'running') return failMissingDelivery(tx, current);
         if (next.name === 'export_render' || next.name === 'media_ingest') {
           const restored = restoreDelivery(current);
           if (!restored) return failMissingDelivery(tx, current);
@@ -160,7 +171,12 @@ export async function reconcileMediaQueue(
       else {
         counts.failed++;
         // Notify open progress streams only after committing the failure.
-        if (eventBus) await bounded(eventBus.publish(jobChannel(result.jobId), result));
+        if (eventBus) {
+          const { job, project } = result;
+          const notices = [eventBus.publish(jobChannel(job.jobId), job)];
+          if (project) notices.push(eventBus.publish(projectChannel(project.workspaceId, project.projectId), project));
+          await bounded(Promise.all(notices));
+        }
       }
     }
 

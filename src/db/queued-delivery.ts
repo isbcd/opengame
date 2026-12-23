@@ -1,4 +1,7 @@
 import { and, eq, isNull, sql } from 'drizzle-orm';
+import type { Database } from './client.ts';
+import { asUpdate } from './helpers.ts';
+import type { Logger } from '../infra/logger.ts';
 import { jobs } from './schema/jobs.ts';
 
 export type RecoverableDelivery = 'export_render' | 'upload_commit' | 'url_fetch' | 'loudness_normalize' | 'freeze_frame';
@@ -14,4 +17,14 @@ export function queuedDeliveryWhere(name: RecoverableDelivery, job: { jobId: str
     eq(jobs.kind, name === 'export_render' ? 'export_render' : 'media_ingest'),
     eq(jobs.state, 'queued'), isNull(jobs.deletedAt), isNull(jobs.terminalAt), operation,
   );
+}
+
+// Renew only the current claim. A crashed worker stops renewing, while long downloads and renders
+// stay fresh even when their progress is unchanged or the Redis primary has changed.
+export function renewDeliveryClaim(db: Database, logger: Logger, jobId: string, claimToken: string) {
+  return setInterval(() => {
+    void db.update(jobs).set(asUpdate(jobs, { updatedAt: sql`now()` }))
+      .where(and(eq(jobs.id, jobId), eq(jobs.claimToken, claimToken), eq(jobs.state, 'running'), isNull(jobs.deletedAt)))
+      .catch(() => logger.warn('Delivery heartbeat failed', { jobId }));
+  }, 60_000).unref();
 }

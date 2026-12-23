@@ -16,6 +16,8 @@ import { queuedDeliveryWhere, type RecoverableDelivery } from '../../src/db/queu
 import { jobs } from '../../src/db/schema/jobs.ts';
 import type { DbHandle } from '../../src/db/client.ts';
 import type { QueueService } from '../../src/infra/queues.ts';
+import { jobChannel, projectChannel } from '../../src/infra/redis.ts';
+import { claimIngest, completeIngest } from '../../src/workers/media-ingest-claim.ts';
 import { workspaceBlobKey } from '../../src/infra/storage.ts';
 import { processExportRenderJob, type RenderExportDeps } from '../../src/workers/render-export.ts';
 import { SILENT_LOGGER as logger } from './media-queue-test-helpers.ts';
@@ -105,6 +107,18 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
       await worker.close();
     }
   });
+  await t.test('an expired render claim with no remaining queue record fails without another render', async () => {
+    const id = randomUUID();
+    await pool.query(`insert into jobs(id,workspace_id,project_id,version_id,revision,kind,state,stage,claim_token,worker_id)
+      values($1,$2,$3,$4,$5,'export_render','running','rendering',$6,'lost-worker')`,
+      [id, workspaceId, projectId, versionId, revision, randomUUID()]);
+    assert.equal((await reconcileMediaQueue(db, queues.renderExport, logger)).scanned, 0);
+    await pool.query("update jobs set updated_at=now()-interval '2 hours' where id=$1", [id]);
+    assert.equal((await reconcileMediaQueue(db, queues.renderExport, logger)).failed, 1);
+    assert.equal((await read(id)).state, 'failed');
+    assert.equal(await queues.renderExport.getJob(id), undefined);
+  });
+
   const library = new FakeLibraryFileStore();
   const assets = new AssetLibraryService({ db, storage, queues: fixture.old });
   const auth: AuthContext = { workspaceId, userId: fixture.userId, authMethod: 'dev_bypass', role: 'owner', authMode: 'dev', scopes: [] };
@@ -262,6 +276,63 @@ export async function testExportAndIngestRecovery(t: TestContext, fixture: Fixtu
         assert.equal(events.length, final ? 1 : 0);
       }
       await job.remove();
+    });
+
+    await t.test('a stalled retry never repeats external work and an expired abandoned claim reaches failure', async () => {
+      const id = await insert('queued', { kind: 'url', itemId: 'stalled', name: 'clip.png',
+        targetPath: 'assets/clip.png', url: 'https://cdn.example.com/clip.png' }, projectId);
+      assert.equal((await sweep()).requeued, 1);
+      const first = await worker.getNextJob(randomUUID(), { block: false });
+      assert.ok(first);
+      assert.equal(first.id, id);
+      const owner = await claimIngest(ingest, { jobId: id, workspaceId }, 'url_fetch');
+      assert.ok(owner);
+      clearInterval(owner.heartbeat);
+      const age = () => pool.query("update jobs set updated_at = now() - interval '20 minutes' where id=$1", [id]);
+      await age();
+      assert.equal((await sweep()).present, 1, 'an active queue job must win even if the heartbeat is old');
+      await pool.query('update jobs set updated_at=now() where id=$1', [id]);
+      const redis = await queue.client;
+      await redis.del(queue.toKey(id) + ':lock', queue.toKey('stalled-check'));
+      await worker.scripts.moveStalledJobsToWait();
+      await redis.del(queue.toKey('stalled-check'));
+      await worker.scripts.moveStalledJobsToWait();
+      const token = randomUUID();
+      const retry = await worker.getNextJob(token, { block: false });
+      assert.ok(retry);
+      assert.equal(retry.id, id);
+      assert.ok(retry.stalledCounter > 0);
+      const before = downloads;
+      const skipped = await processMediaIngestJob(ingest, 'url_fetch', retry.data);
+      assert.deepEqual(skipped, { jobId: id, skipped: true });
+      await retry.moveToCompleted(skipped, token, false);
+      assert.equal((await sweep()).scanned, 0, 'a fresh owner is protected');
+      await age();
+      assert.equal((await sweep()).failed, 1);
+      assert.equal((await read(id)).state, 'failed');
+      assert.equal(await retry.getState(), 'completed');
+      assert.equal(downloads, before);
+      await assert.rejects(completeIngest(db, { jobId: id, workspaceId }, owner.claimToken, {}), /COMMAND_CANCELLED/);
+    });
+
+    await t.test('a legacy project import notifies both progress streams only after the failure commits', async () => {
+      const id = await insert('queued', { kind: 'upload_ticket', uploadId: randomUUID(), name: 'legacy.png' }, projectId);
+      const notices = new Map<string, unknown>();
+      const recovery = await reconcileMediaQueue(db, queue, logger, { async publish(channel, event) {
+        assert.equal((await read(id)).state, 'failed');
+        notices.set(channel, event);
+        return 1;
+      } });
+      assert.equal(recovery.failed, 1);
+      assert.equal(recovery.errors, 0);
+      assert.equal(notices.size, 2);
+      assert.ok(notices.has(jobChannel(id)));
+      assert.ok(notices.has(projectChannel(workspaceId, projectId)));
+      const project = notices.get(projectChannel(workspaceId, projectId)) as Record<string, unknown>;
+      assert.equal(project.type, 'media-ingest-status');
+      assert.equal(project.source, 'mcp_upload');
+      assert.equal(project.jobId, id);
+      assert.equal(project.state, 'failed');
     });
 
     await t.test('uncertain reads defer the decision and missing legacy constraints fail closed', async () => {

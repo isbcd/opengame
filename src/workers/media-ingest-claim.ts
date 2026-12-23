@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { and, eq, isNull } from 'drizzle-orm';
 import type { DbExecutor } from '../db/client.ts';
-import { queuedDeliveryWhere, type RecoverableDelivery } from '../db/queued-delivery.ts';
+import { queuedDeliveryWhere, renewDeliveryClaim, type RecoverableDelivery } from '../db/queued-delivery.ts';
 import { asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { jobChannel } from '../infra/redis.ts';
@@ -21,7 +21,7 @@ export async function claimIngest(
     state: 'running', stage, workerId: deps.workerId, claimToken, startedAt: now, updatedAt: now,
     progress: stage === 'probing' ? 20 : stage === 'downloading' ? 15 : 0,
   })).where(queuedDeliveryWhere(name, job)).returning({ id: jobs.id });
-  return claimed ? claimToken : null;
+  return claimed ? { claimToken, heartbeat: renewDeliveryClaim(deps.db, deps.logger, job.jobId, claimToken) } : null;
 }
 
 export function ownsIngest(job: Identity, token: string) {

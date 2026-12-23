@@ -7,7 +7,7 @@ import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { and, eq } from 'drizzle-orm';
-import { queuedDeliveryWhere } from '../db/queued-delivery.ts';
+import { queuedDeliveryWhere, renewDeliveryClaim } from '../db/queued-delivery.ts';
 import sharp from 'sharp';
 import {
   CANVAS_DIMENSIONS,
@@ -1274,7 +1274,7 @@ export async function processExportRenderJob(
   const abortController = new AbortController();
   const startedMs = Date.now();
   let unsubscribeCancel: (() => Promise<void>) | null = null;
-  let claimed = false;
+  let claimed: NodeJS.Timeout | undefined;
   let failureStage = 'hydrating';
   let failureCode = 'EXPORT_HYDRATION_FAILED';
   let uploadedOutputKey: string | null = null;
@@ -1502,7 +1502,7 @@ export async function processExportRenderJob(
       deps.logger.info('Skipping export_render job (not queued)', { jobId, workspaceId });
       return { skipped: true, jobId };
     }
-    claimed = true;
+    claimed = renewDeliveryClaim(deps.db, deps.logger, jobId, claimToken);
     const claimedRow = claimedRows[0];
     const claimedInput = (claimedRow.inputPayload ?? {}) as Record<string, unknown>;
     if (!actorUserId) {
@@ -1944,9 +1944,8 @@ export async function processExportRenderJob(
     }
     throw error;
   } finally {
-    if (unsubscribeCancel) {
-      await unsubscribeCancel().catch(() => {});
-    }
+    clearInterval(claimed);
+    if (unsubscribeCancel) await unsubscribeCancel().catch(() => {});
     if (claimed) await rm(renderRootDir, { recursive: true, force: true }).catch(() => {});
   }
 }
