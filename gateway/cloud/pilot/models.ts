@@ -38,6 +38,12 @@ const MAX_MODEL_ID = 300;
 const MAX_LABEL = 120;
 const MAX_MODELS = 200;
 
+// Keep failing models out of the assistant picker until Pilot confirms reliable turns.
+// Remove the corresponding entry after recovery. Session routing is independent.
+const hiddenAssistantModels = new Set<string>([
+  'moonshot/kimi-k3.2-flash',
+]);
+
 class PublicModelFetchError extends Error {
   readonly retryable: boolean;
   constructor(message: string, retryable: boolean) {
@@ -88,6 +94,7 @@ export async function pilotPickerDirectory(
   });
   const previews: AgentPreviewModel[] = [];
   for (const { value, provider, id, label, hasNonTextModality } of catalog ?? []) {
+    if (hiddenAssistantModels.has(value)) continue;
     const minPlan = plans.get(value);
     if (minPlan && !hasNonTextModality && !granted.has(value)) previews.push({ provider, id, label, minPlan });
   }
@@ -102,7 +109,9 @@ export async function pilotPickerDirectory(
  * `models === null` means the list could not be obtained; Pilot is then reported offline.
  */
 export function cloudRuntimeDirectory(models: CloudModel[] | null, publicOrigin: string): AgentRuntimeDirectory {
-  const online = Boolean(models?.length);
+  const visible = (models ?? []).filter(model => !hiddenAssistantModels.has(model.value));
+  const preferred = visible.find(model => model.isDefault) ?? visible[0];
+  const online = visible.length > 0;
   return {
     deploymentMode: 'cloud',
     publicOrigin,
@@ -121,11 +130,11 @@ export function cloudRuntimeDirectory(models: CloudModel[] | null, publicOrigin:
         website: '',
         installed: true,
         auth: 'signed-in',
-        models: (models ?? []).map(model => ({
+        models: visible.map(model => ({
           id: model.value,
           label: model.label,
           source: 'cli' as const,
-          ...(model.isDefault ? { default: true } : {}),
+          ...(model === preferred ? { default: true } : {}),
         })),
       }],
       runnableAgentIds: online ? [PILOT_AGENT_ID] : [],

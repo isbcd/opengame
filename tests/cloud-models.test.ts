@@ -11,6 +11,7 @@ import {
   createCloudModelReader,
   listPublicCloudModels,
   normalizeModelList,
+  pilotPickerDirectory,
   resetCloudModelCacheForTest,
   resolveCloudTurnModel,
   splitModelValue,
@@ -21,6 +22,8 @@ import { AgentRuntimeRegistry, cloudRuntimeDirectory } from '../gateway/agent-ru
 import type { PilotAccess } from '../gateway/cloud/pilot/authorization.ts';
 import { PILOT_AGENT_ID, PILOT_RUNTIME_ID } from '../shared/agent-runtimes.ts';
 
+const KIMI = { provider: 'moonshot', id: 'kimi-k3.2-flash', label: 'Kimi K3.2 Flash' };
+const KIMI_VALUE = `${KIMI.provider}/${KIMI.id}`;
 const HAIKU = { provider: 'vela', id: 'claude-haiku-5.5', label: 'Claude Haiku 5.5', default: true };
 const SONNET = { provider: 'vela', id: 'claude-sonnet-5.5', label: 'Claude Sonnet 5.5', default: false };
 const MODELS = normalizeModelList([HAIKU, SONNET]);
@@ -93,6 +96,38 @@ describe('cloud model list', () => {
 });
 
 describe('cloud runtime directory', () => {
+  it('hides Kimi Flash in the assistant picker without changing other providers or the source catalog', () => {
+    const models = normalizeModelList([KIMI, SONNET, HAIKU, { ...KIMI, provider: 'other' }]);
+    const [pilot] = cloudRuntimeDirectory(models, 'https://app.example.test').runtimes;
+    assert.deepEqual(pilot!.agents[0]!.models.map(model => [model.id, model.default ?? false]), [
+      ['vela/claude-sonnet-5.5', false],
+      ['vela/claude-haiku-5.5', true],
+      ['other/kimi-k3.2-flash', false],
+    ]);
+    assert.equal(models[0]!.value, KIMI_VALUE);
+  });
+
+  it('keeps a visible default when Kimi Flash was the default and goes offline if it was the only model', () => {
+    const models = normalizeModelList([KIMI, SONNET]);
+    const [pilot] = cloudRuntimeDirectory(models, 'https://app.example.test').runtimes;
+    assert.equal(pilot!.agents[0]!.models[0]?.id, 'vela/claude-sonnet-5.5');
+    assert.equal(pilot!.agents[0]!.models[0]?.default, true);
+    assert.equal(cloudRuntimeDirectory(models.slice(0, 1), '').runtimes[0]?.status, 'offline');
+  });
+
+  it('excludes Kimi Flash from both guest choices and promoted previews', async () => {
+    const original = pilotPreviewModels.splice(0);
+    try {
+      pilotPreviewModels.push({ ...KIMI, minPlan: 'plus' }, { ...SONNET, minPlan: 'pro' });
+      const directory = await pilotPickerDirectory(normalizeModelList([KIMI, SONNET]), '', 'guest');
+      const agent = directory.runtimes[0]?.agents[0];
+      assert.deepEqual(agent?.previewModels?.map(model => model.id), [SONNET.id]);
+      assert.deepEqual(agent?.models.map(model => model.id), ['vela/claude-sonnet-5.5']);
+    } finally {
+      pilotPreviewModels.splice(0, pilotPreviewModels.length, ...original);
+    }
+  });
+
   it('offers only Pilot, with every model as an option of one Agent', () => {
     const directory = cloudRuntimeDirectory(MODELS, 'https://app.example.test');
     assert.equal(directory.deploymentMode, 'cloud');
@@ -121,6 +156,16 @@ describe('cloud turn model', () => {
   const load = (models: CloudModel[] | null) => async () => models;
   const rejects = (promise: Promise<unknown>, status: number, code: string) =>
     assert.rejects(promise, (error: unknown) => error instanceof CloudTurnError && error.status === status && error.code === code);
+
+  it('keeps an established Kimi Flash session without consulting the catalog for same-model turns', async () => {
+    const chat = {
+      threadId: 'started', model: KIMI_VALUE,
+      remote: { session: { modelProvider: KIMI.provider, modelId: KIMI.id } },
+    };
+    for (const input of [{}, { model: 'default' }, { model: KIMI_VALUE }]) {
+      assert.equal(await resolveCloudTurnModel(chat, input, PILOT_RUNTIME_ID, async () => assert.fail('unexpected catalog read')), KIMI_VALUE);
+    }
+  });
 
   it('records the concrete default model instead of "default"', async () => {
     assert.equal(await resolveCloudTurnModel({}, { model: 'default' }, PILOT_RUNTIME_ID, load(MODELS)), 'vela/claude-haiku-5.5');

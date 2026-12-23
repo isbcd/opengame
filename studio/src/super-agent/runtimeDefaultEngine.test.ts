@@ -65,6 +65,7 @@ describe('preferredCloudModel', () => {
   it('uses the Pilot default for a new user or a model that is no longer listed', () => {
     expect(preferredCloudModel(runtime, 'pilot', null)).toBe('vela/flash');
     expect(preferredCloudModel(runtime, 'pilot', undefined)).toBe('vela/flash');
+    expect(preferredCloudModel(runtime, 'pilot', 'moonshot/kimi-k3.2-flash')).toBe('vela/flash');
     expect(preferredCloudModel(runtime, 'pilot', 'vela/retired')).toBe('vela/flash');
   });
 
