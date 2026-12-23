@@ -148,6 +148,28 @@ test('preserve structured recovery actions and distinguish input from output pol
   }
 });
 
+for (const [errorCode, expected, recharge] of [
+  ['moderation_service_unavailable', /Please try again/],
+  ['safety_check_timeout', /Please try again/],
+  ['moderation_rate_limit_exceeded', /Too many requests/],
+  ['output_moderation_blocked', /generated content did not pass/],
+  ['DataInspectionFailed', /content review/i],
+  ['insufficient_credits', /Insufficient workspace credits/, true],
+]) {
+  test(errorCode + ' shows the safe recovery action without blaming the input', async t => {
+    const page = await fixture(t);
+    await page.evaluate(errorCode => window.send({ errorCode, errorMessage: 'Private vendor text' }), errorCode);
+    const { messages, strip } = await feedback(page);
+    assert.equal(await page.getByTestId('node-edit-rejected-input').count(), 0);
+    assert.equal(await page.getByTestId('node-error-cta-insufficient_balance').count(), recharge ? 1 : 0);
+    assert.match(strip, expected);
+    assert.doesNotMatch(strip, /private|vendor/i);
+    assert.doesNotMatch(messages.join(' '), /private|vendor/i);
+    assert.equal(messages.length, 1);
+    assert.match(messages[0], expected);
+  });
+}
+
 for (const errorCode of ['rate_limit_exceeded', 'too_many_requests']) {
   test(errorCode + ' uses a safe retry message on the node and toast', async t => {
     const page = await fixture(t);

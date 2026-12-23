@@ -48,7 +48,7 @@ import {
   signQuoteCard,
 } from '../pilot/quotes.ts';
 import { orderKey } from '../workers/gen/plan.ts';
-import { channel, transport, type Transport } from '../workers/gen/queue.ts';
+import { publishJobSnapshots, transport, type Transport } from '../workers/gen/queue.ts';
 import {
   draftSchema as adaptDraftSchema,
   session as adaptSession,
@@ -70,7 +70,6 @@ import {
   create as createInteractiveStory,
   save as saveInteractiveStory,
 } from './interactive/stories.ts';
-import { publishJobSnapshots } from '../workers/gen/queue.ts';
 import { canvasFields } from './projects/canvases.ts';
 import { checkTvProjectAccess, transaction, tvProjectReadableSql } from './projects/common.ts';
 import {

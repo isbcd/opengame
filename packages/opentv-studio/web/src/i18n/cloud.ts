@@ -1,4 +1,7 @@
 export const cloudEn = {
+  contentPolicy: 'Content review failed. Adjust the prompt or references and try again.',
+  generationResolution: 'Select a resolution supported by this model.',
+  generationUnpriced: 'Pricing is temporarily unavailable for this model.',
   inputPolicy: 'Content review failed. Edit the prompt or replace the reference image.',
   missingAsset: 'Check that the input media is available and try again.',
   missingCanvas: 'The source canvas is unavailable. Reopen the project and try again.',
@@ -103,6 +106,9 @@ export const cloudEn = {
   mcpExpires: 'Expires: ',
 };
 export const cloudZh = {
+  contentPolicy: '内容未通过审核，请调整提示词或参考素材后重试。',
+  generationResolution: '请选择这个模型支持的分辨率。',
+  generationUnpriced: '这个模型暂时没有价格。',
   inputPolicy: '内容未通过审核，请修改提示词或更换参考图。',
   missingAsset: '请检查输入素材是否可用后重试。',
   missingCanvas: '源画布不可用，请重新打开项目后重试。',

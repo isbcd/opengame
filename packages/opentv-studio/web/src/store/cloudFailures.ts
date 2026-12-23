@@ -1,4 +1,4 @@
-import { contentPolicyCategory } from '../../../../../packages/opentv-shared/content-policy.ts';
+import { contentPolicyCodeCategory } from '../../../../../packages/opentv-shared/content-policy.ts';
 import { mediaLimitMessage } from '../../../../../packages/opentv-shared/media-limit.ts';
 import type { CloudJob } from '../api/cloudJobs.ts';
 import { cloudEn, cloudZh } from '../i18n/cloud.ts';
@@ -32,15 +32,15 @@ export function latestNodeJobs(jobs: CloudJob[]) {
 
 export function cloudErrorCode(job: CloudJob) {
   const code = typeof job.errorCode === 'string' ? job.errorCode.trim().toLowerCase() : undefined;
-  const policy = contentPolicyCategory(code ?? '');
-  if (policy) return policy === 'content_policy' ? 'input_policy_rejected' : policy;
+  if (!code) return;
+  if (code === 'video_concurrency_limit_exceeded') return code;
+  if (/(?:^|_)(?:rate_limit(?:ed|_exceeded)?|too_many_requests|http_429|throttling|throttled|concurrency_limit_exceeded|quota_concurrency_limit)$/.test(code)) {
+    return 'rate_limited';
+  }
   switch (code) {
     case 'session_expired': return 'auth_expired';
-    case 'upstream_http_429':
-    case 'upstream_rate_limited':
-    case 'rate_limit_exceeded':
-    case 'too_many_requests': return 'rate_limited';
-    default: return code;
+    case 'insufficient_credits': return 'insufficient_balance';
+    default: return contentPolicyCodeCategory(code) ?? code;
   }
 }
 
@@ -60,6 +60,9 @@ export function failureMessage(job: CloudJob, locale: Locale) {
   const limit = mediaLimitMessage(code, zh);
   if (limit) return copy.failureReason(limit);
   switch (code) {
+    case 'content_policy': return copy.contentPolicy;
+    case 'invalid_resolution': return copy.generationResolution;
+    case 'model_unpriced': return copy.generationUnpriced;
     case 'input_policy_rejected': return copy.inputPolicy;
     case 'output_policy_rejected': return outputPolicyNotice[locale];
     case 'missing_upstream_canvas':

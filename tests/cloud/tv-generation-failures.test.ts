@@ -159,6 +159,32 @@ for (const [errorCode, expected] of [
   ['rate_limit_exceeded', 'rate_limited'],
   ['too_many_requests', 'rate_limited'],
   ['UPSTREAM_HTTP_429', 'rate_limited'],
+  ['output_moderation_blocked', 'output_policy_rejected'],
+  ['output_nsfw', 'output_policy_rejected'],
+  ['output_safety_violation', 'output_policy_rejected'],
+  ['output_content_filter', 'output_policy_rejected'],
+  ['output_sensitive_content', 'output_policy_rejected'],
+  ['output_content_rejected', 'output_policy_rejected'],
+  ['OutputImageDataInspectionFailed', 'output_policy_rejected'],
+  ['input_content_rejected', 'input_policy_rejected'],
+  ['input_moderation_blocked', 'input_policy_rejected'],
+  ['DataInspectionFailed', 'content_policy'],
+  ['policy_violation', 'content_policy'],
+  ['policy_rejected', 'content_policy'],
+  ['policy_blocked', 'content_policy'],
+  ['unsafe_content', 'content_policy'],
+  ['prohibited_content', 'content_policy'],
+  ['cyber_policy', 'content_policy'],
+  ['moderation_rate_limit_exceeded', 'rate_limited'],
+  ['image_concurrency_limit_exceeded', 'rate_limited'],
+  ['audio_concurrency_limit_exceeded', 'rate_limited'],
+  ['concurrency_limit_exceeded', 'rate_limited'],
+  ['quota_concurrency_limit', 'rate_limited'],
+  ['http_429', 'rate_limited'],
+  ['throttling', 'rate_limited'],
+  ['throttled', 'rate_limited'],
+  ['rate_limit', 'rate_limited'],
+  ['insufficient_credits', 'insufficient_balance'],
 ] as const) {
   test('classifies ' + errorCode + ' from the code alone and only renders translated copy', () => {
     const failed = job({ errorCode, errorMessage: 'Private vendor detail InputImageSensitiveContentDetected' });
@@ -169,5 +195,31 @@ for (const [errorCode, expected] of [
       assert.notEqual(message, failureMessage(job(), locale));
       assert.doesNotMatch(message, /private|vendor|sensitivecontentdetected|rate_limit|too_many_requests/i);
     }
+  });
+}
+
+for (const errorCode of [
+  'moderation_service_unavailable', 'moderation_timeout', 'safety_check_timeout', 'safety_system_unavailable',
+  'content_moderation_error', 'output_moderation_internal_error', 'input_policy_service_error',
+  'moderation_network_error', 'safety_filter_timed_out', 'moderation_overloaded', 'invalid_safety_config',
+  'moderation_service_down', 'moderation_service_failure', 'safety_system_offline', 'output_moderation_service_failed',
+]) {
+  test(errorCode + ' is a service or configuration fault, never an input rejection', () => {
+    const failed = job({ errorCode, errorMessage: 'Private vendor text InputImageSensitiveContentDetected' });
+    for (const locale of ['en-US', 'zh-CN'] as const) {
+      assert.equal(failureMessage(failed, locale), failureMessage(job(), locale));
+    }
+  });
+}
+
+for (const [errorCode, english, chinese] of [
+  ['invalid_resolution', /resolution/i, /分辨率/],
+  ['model_unpriced', /pricing/i, /价格/],
+] as const) {
+  test(errorCode + ' uses safe localized guidance on asynchronous failure', () => {
+    const failed = job({ errorCode, errorMessage: 'Private vendor text' });
+    assert.match(failureMessage(failed, 'en-US'), english);
+    assert.match(failureMessage(failed, 'zh-CN'), chinese);
+    assert.doesNotMatch(failureMessage(failed, 'en-US'), /private|vendor/i);
   });
 }
