@@ -4,6 +4,7 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { chromium, firefox, webkit } from 'playwright';
 import { build } from 'vite';
+import { apiUrl } from '../../../shared/api-paths.ts';
 
 const { output } = await build({
   configFile: 'studio/vite.config.ts', envDir: false, logLevel: 'error',
@@ -19,6 +20,9 @@ const otp = '847193';
 const responseMarker = 'fixtureResponseValue';
 const markers = [email, password, otp, responseMarker, 'privateExposure', 'privateControl', 'privateError', 'privateBreadcrumb'];
 const requests = [];
+const trackingPath = apiUrl('tracking');
+const authPath = new URL('https://id.example.test/api/auth/').pathname;
+const catalogPath = new URL('https://app.example.test/api/catalog').pathname;
 let register = false;
 const sink = createServer(async (request, response) => {
   let body = '';
@@ -45,14 +49,14 @@ const server = createServer(async (request, response) => {
       <div id="root"></div><button id="outside">Public control</button><script type="module" src="/${entry}"></script>`);
   }
   response.setHeader('Content-Type', 'application/json');
-  if (url === '/motion-api/tracking') return response.end(JSON.stringify({
+  if (url === trackingPath) return response.end(JSON.stringify({
     enabled: true, posthogEnabled: true, tracert: { spmA: 42, environment: 'test', endpoint: '/t/events' },
   }));
   if (url === '/t/events') return response.end(JSON.stringify({
     schema_version: 1, request_id: 'fixture',
     results: JSON.parse(body).batch.map(({ id }, index) => ({ index, id, status: 'accepted' })),
   }));
-  if (url.startsWith('/api/auth/') || url === '/auth/session') {
+  if (url.startsWith(authPath) || url === '/auth/session') {
     response.setHeader('x-request-id', responseMarker);
     if (url.endsWith('sign-in/email')) response.writeHead(401, responseMarker);
     return response.end(JSON.stringify({ kind: register ? 'register' : 'password', stage: 'profile',
@@ -108,15 +112,15 @@ try {
         else await page.getByRole('alert').waitFor();
         await page.evaluate(async () => (await window.finishCaptureTest)());
         await page.close();
-        const auth = requests.filter(r => r.url.startsWith('/api/auth/') || r.url === '/auth/session');
+        const auth = requests.filter(r => r.url.startsWith(authPath) || r.url === '/auth/session');
         const other = requests.filter(r => !auth.includes(r));
         const sent = JSON.stringify(other);
         assert.ok(auth.some(r => r.body.includes(password)) && auth.some(r => r.body.includes(email)));
         assert.equal(auth.some(r => r.body.includes(otp)), register);
-        assert.ok(other.some(r => r.url === '/motion-api/tracking' && r.body.includes('new_creation')));
+        assert.ok(other.some(r => r.url === trackingPath && r.body.includes('new_creation')));
         assert.ok(other.some(r => r.url === '/t/events' && r.body.includes('element_click')));
         assert.ok(other.some(r => r.url.includes('/envelope/') && r.body.includes('outside-form-check')));
-        assert.ok(other.some(r => r.url === '/api/catalog' && correlated(r)));
+        assert.ok(other.some(r => r.url === catalogPath && correlated(r)));
         assert.deepEqual({ external, errors }, { external: [], errors: [] });
         const failures = {
           correlated: auth.filter(correlated).length,

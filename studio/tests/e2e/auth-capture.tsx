@@ -7,8 +7,8 @@ import {
 
 const root = createRoot(document.getElementById('root')!);
 
-async function submit(path: string, input: object) {
-  const response = await fetch('/api/auth/' + path, {
+async function submit(fetcher: typeof fetch, path: string, input: object) {
+  const response = await fetcher(new URL('api/auth/' + path, location.origin), {
     method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input),
   });
   if (!response.ok) throw { status: response.status, code: 'INVALID_EMAIL_OR_PASSWORD' };
@@ -28,24 +28,26 @@ async function mount() {
   if (!await waitForBrowserObservabilityReady()) throw new Error('Monitoring unavailable');
   await initializeTracking();
   await flushMotionTracking();
+  // Match clients that capture the current fetch implementation at the start of an attempt.
+  const fetcher = window.fetch;
   root.render(<EmbeddedAuthForm locale="en" theme="light" compact={false}
     providers={{ providers: ['email'], turnstile: { enabled: false } }}
     onProvider={() => {}} onRestart={() => {}} onHostedRecovery={() => {}}
     termsUrl="/terms" privacyUrl="/privacy"
-    onAuthenticated={async () => { await fetch('/auth/session'); }}
+    onAuthenticated={async () => { await fetcher('/auth/session'); }}
     transport={{
-      start: input => submit('email-flow/start', input),
-      verify: input => submit('email-flow/verify', input),
-      complete: input => submit('email-flow/complete', input),
-      password: input => submit('sign-in/email', input),
+      start: input => submit(fetcher, 'email-flow/start', input),
+      verify: input => submit(fetcher, 'email-flow/verify', input),
+      complete: input => submit(fetcher, 'email-flow/complete', input),
+      password: input => submit(fetcher, 'sign-in/email', input),
     }} />);
   return async () => {
-    await fetch(new Request(location.origin + '/api/auth/get-session'));
+    await fetcher(new Request(new URL('api/auth/get-session', location.origin)));
     addObservabilityBreadcrumb({ category: 'fixture', message: 'privateBreadcrumb' });
     captureBrowserException(new Error('privateError'));
     root.unmount();
     document.getElementById('outside')!.click();
-    await fetch('/api/catalog');
+    await fetcher(new URL('api/catalog', location.origin));
     await trackMotion('ui_click', { page_name: 'home', area: 'workspace', element: 'new_creation' });
     captureBrowserException(new Error('outside-form-check'));
     await Promise.all([flushMotionTracking(), flushBrowserObservability()]);
