@@ -122,6 +122,7 @@ type StoredAttribution = {
 let oneTapGeneration = 0;
 let suppressedAfterLogoutInPage = false;
 const activeCancelHooks = new Set<() => void>();
+subscribeHostedPopup(() => { if (hostedPopupPending()) cancelLocalOneTapRuntime(); });
 
 function createFetchSignal(parentSignal: AbortSignal, timeoutMs: number): AbortSignal {
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
@@ -722,7 +723,7 @@ export function useMotionGoogleOneTap({
     };
   }, []);
 
-  const directPending = useSyncExternalStore(subscribeHostedPopup, hostedPopupPending, () => false);
+  const popupPending = useSyncExternalStore(subscribeHostedPopup, hostedPopupPending, () => false);
   const silentSyncPending = useOdSilentSignInPending();
   const [modalOpen, setModalOpen] = useState(isEntitlementModalOpen);
   useEffect(() => {
@@ -730,22 +731,21 @@ export function useMotionGoogleOneTap({
     window.addEventListener(ENTITLEMENT_MODAL_OPEN_EVENT, update);
     return () => window.removeEventListener(ENTITLEMENT_MODAL_OPEN_EVENT, update);
   }, []);
-  const challengeReadyRef = useRef(onChallengeReady);
+  const challengeReadyRef = useRef(onChallengeReady), buttonReadyRef = useRef(onButtonReady), stayOnPageRef = useRef(stayOnPage);
   challengeReadyRef.current = onChallengeReady;
-  const buttonReadyRef = useRef(onButtonReady);
   buttonReadyRef.current = onButtonReady;
-  const stayOnPageRef = useRef(stayOnPage);
   stayOnPageRef.current = stayOnPage;
   const oneTapSupported =
-    !directPending && (!silentSyncPending || Boolean(explicitButton)) &&
-    (!(hostedPopupApi || isEmbeddedAuthEnabled()) || !modalOpen || Boolean(explicitButton)) && !hostChrome && !isDesktopApp() &&
+    (!silentSyncPending || Boolean(explicitButton)) &&
+    (!isEmbeddedAuthEnabled() || !modalOpen || Boolean(explicitButton)) &&
+    !hostChrome &&
+    !isDesktopApp() &&
     !isCloudOneTapDisabled() &&
     typeof window !== 'undefined' &&
     window.parent === window &&
-    !isKnownCrawler();
+    !isKnownCrawler() && !popupPending && !(hostedPopupApi && modalOpen);
   const eligible = oneTapSupported && documentVisible && !accountError &&
-    account !== null &&
-    account.state === 'signed-out' &&
+    account?.state === 'signed-out' &&
     account.authMode !== 'dev';
 
   // Keep desktop anchor top offset synced with Black Friday banner state and viewport resizes.
@@ -847,7 +847,7 @@ export function useMotionGoogleOneTap({
     activeCancelHooks.add(cancelRun);
     window.addEventListener('pagehide', onPageHide);
 
-    const isStale = () => hostedPopupPending() || disposed || leavingPage || generationAtStart !== oneTapGeneration;
+    const isStale = () => disposed || leavingPage || generationAtStart !== oneTapGeneration;
     const settleWithoutSignIn = () => { if (!isStale()) onPromptSettledRef.current?.(true); };
     let credentialReceived = false;
     // Business pages prompt no earlier than `delayMs` after the page was entered (an explicit retry prompts at
@@ -1226,7 +1226,7 @@ export function useMotionGoogleOneTap({
       window.removeEventListener('pagehide', onPageHide);
       activeCancelHooks.delete(cancelRun);
       cancelRun();
-      if (explicitButton || isEmbeddedAuthEnabled()) window.google?.accounts?.id?.cancel?.();
+      if (hostedPopupApi || explicitButton || isEmbeddedAuthEnabled()) window.google?.accounts?.id?.cancel?.();
       explicitButton?.replaceChildren();
     };
   }, [eligible, oneTapSupported, delayMs, loadTimeoutMs, exchangeTimeoutMs, retrySeq, explicitButton]);
