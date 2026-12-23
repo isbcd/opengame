@@ -209,7 +209,7 @@ test('resolving the plan preserves the account menu hit target across banner lay
           const page = await context.newPage();
           await page.clock.setFixedTime(new Date('2026-12-15T12:00:00Z'));
           await page.goto(origin + '/motion', { waitUntil: 'domcontentloaded' });
-          const trigger = page.getByRole('button', { name: locale === 'zh-CN' ? '账户菜单' : 'Account menu', exact: true }).last();
+          const trigger = page.locator('button.om-account-trigger:visible').last();
           const banner = page.locator('[data-bf-top-banner]');
           await trigger.waitFor();
           await banner.locator('[role=timer]').waitFor({ state: 'attached' });
