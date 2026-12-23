@@ -132,6 +132,12 @@ function sanitizeFolderSegment(raw: string, used: Set<string>): string {
   return candidate;
 }
 
+function assertImportOwner(ctx: AuthContext, payload: Record<string, unknown> | null) {
+  if (payload?.ownerUserId && payload.ownerUserId !== ctx.userId) {
+    throw new CloudError('PROJECT_NOT_FOUND', 'Import not found.', { status: 404, applied: false });
+  }
+}
+
 async function validateZipProjectInMemory(projectTitle: string, files: ReadonlyMap<string, Buffer>): Promise<void> {
   if (!files.has('index.html')) {
     throw new CloudError('INVALID_ARGUMENT', `Project "${projectTitle}" is missing required index.html.`, {
@@ -606,46 +612,35 @@ export class ProjectArchiveService {
     }
 
     const zipSha = Buffer.isBuffer(input.zipBytes) ? sha256Hex(input.zipBytes) : input.zipBytes.sha256;
-    const scope = 'archive:import';
-    const inputHash = canonicalInputHash({ zipSha, bytes: input.zipBytes.byteLength });
-
-    const existingReceipt = await this.db
-      .select()
-      .from(idempotencyReceipts)
-      .where(
-        and(
-          eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-          eq(idempotencyReceipts.scope, scope),
-          eq(idempotencyReceipts.requestId, requestId),
-        ),
-      );
-    if (existingReceipt[0]) {
-      if (existingReceipt[0].inputHash.trim() !== inputHash) {
-        throw new CloudError('REQUEST_ID_CONFLICT', `requestId "${requestId}" was used for a different import.`, {
-          status: 409,
-          applied: false,
+    if (!ctx.userId) throw new CloudError('UNAUTHORIZED', 'Import requires a user identity.', { status: 401 });
+    // The owner participates in the atomic reclaim predicate even before the first checkpoint.
+    const source = { zipSha, bytes: input.zipBytes.byteLength };
+    const inputHash = canonicalInputHash({ ...source, ownerUserId: ctx.userId });
+    const [receipt] = await this.db.select().from(idempotencyReceipts).where(and(
+      eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
+      eq(idempotencyReceipts.scope, 'archive:import'),
+      eq(idempotencyReceipts.requestId, requestId),
+    ));
+    if (receipt) {
+      const payload = receipt.responsePayload;
+      assertImportOwner(ctx, payload);
+      // Only completed legacy receipts with a known matching owner are safe to replay.
+      const legacy = receipt.state === 'completed' && payload?.ownerUserId === ctx.userId &&
+        receipt.inputHash.trim() === canonicalInputHash(source);
+      if (!legacy && receipt.inputHash.trim() !== inputHash) {
+        throw new CloudError('REQUEST_ID_CONFLICT', 'Request ID already used for a different import.', {
+          status: 409, applied: false,
         });
       }
-      if (existingReceipt[0].state === 'completed' && existingReceipt[0].responsePayload) {
-        await this.assertReceiptProjectsReadable(ctx, existingReceipt[0].responsePayload, 'imported');
-        const replayedResult = this.stripReceiptOwnerMeta<ArchiveImportResult>(existingReceipt[0].responsePayload);
-        return {
-          ...replayedResult,
-          replayed: true,
-        };
+      if (receipt.state === 'completed' && payload) {
+        await this.assertReceiptProjectsReadable(ctx, payload, 'imported');
+        return { ...this.stripReceiptOwnerMeta<ArchiveImportResult>(payload), replayed: true };
       }
-      if (existingReceipt[0].state === 'pending') {
-        const updatedMs =
-          existingReceipt[0].updatedAt instanceof Date
-            ? existingReceipt[0].updatedAt.getTime()
-            : Date.parse(String(existingReceipt[0].updatedAt));
-        if (!Number.isNaN(updatedMs) && updatedMs >= Date.now() - this.pendingImportLeaseMs) {
-          throw new CloudError(
-            'REQUEST_ID_CONFLICT',
-            `Import request "${requestId}" is already in progress. Retry shortly with the same requestId.`,
-            { status: 409, applied: 'unknown' },
-          );
-        }
+      const updatedMs = new Date(receipt.updatedAt).getTime();
+      if (receipt.state === 'pending' && updatedMs >= Date.now() - this.pendingImportLeaseMs) {
+        throw new CloudError('REQUEST_ID_CONFLICT', 'Import already in progress. Retry with the same requestId.', {
+          status: 409, applied: 'unknown',
+        });
       }
     }
 
@@ -724,7 +719,7 @@ export class ProjectArchiveService {
           inputHash,
           state: 'pending',
           resourceId: leaseToken,
-          responsePayload: null,
+          responsePayload: { ownerUserId: ctx.userId, imported: [] },
           updatedAt: new Date(),
         }),
       )
@@ -733,6 +728,7 @@ export class ProjectArchiveService {
       })
       .returning();
 
+    let progress: Record<string, unknown> | null = null;
     if (claimed.length === 0) {
       const reclaimNow = new Date();
       const staleCutoff = new Date(reclaimNow.getTime() - this.pendingImportLeaseMs);
@@ -762,6 +758,7 @@ export class ProjectArchiveService {
               eq(idempotencyReceipts.requestId, requestId),
             ),
           );
+        if (current) assertImportOwner(ctx, current.responsePayload);
         if (current && current.inputHash.trim() !== inputHash) {
           throw new CloudError('REQUEST_ID_CONFLICT', `requestId "${requestId}" was used for a different import.`, {
             status: 409,
@@ -782,7 +779,21 @@ export class ProjectArchiveService {
           { status: 409, applied: 'unknown' },
         );
       }
+      progress = reclaimed[0].responsePayload;
     }
+
+    const ownedLease = and(
+      eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
+      eq(idempotencyReceipts.scope, scope),
+      eq(idempotencyReceipts.requestId, requestId),
+      eq(idempotencyReceipts.state, 'pending'),
+      eq(idempotencyReceipts.resourceId, leaseToken),
+    );
+    const imported = (progress?.imported ?? []) as ArchiveImportedProjectEntry[];
+    const checkpoint = () => ({
+      imported: [...imported],
+      ownerUserId: ctx.userId,
+    });
 
     // Keep the pending lease fresh while creating projects (up to 500 MB / 5,000 files / 100 projects)
     // via both periodic heartbeats and per-project renewals, fenced by our leaseToken.
@@ -794,15 +805,7 @@ export class ProjectArchiveService {
       const refreshed = await this.db
         .update(idempotencyReceipts)
         .set(asUpdate(idempotencyReceipts, { updatedAt: new Date() }))
-        .where(
-          and(
-            eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-            eq(idempotencyReceipts.scope, scope),
-            eq(idempotencyReceipts.requestId, requestId),
-            eq(idempotencyReceipts.state, 'pending'),
-            eq(idempotencyReceipts.resourceId, leaseToken),
-          ),
-        )
+        .where(ownedLease)
         .returning();
       if (refreshed.length === 0) {
         leaseLost = true;
@@ -823,10 +826,11 @@ export class ProjectArchiveService {
       await pendingHeartbeat;
     };
 
-    // Create each project independently (never overwriting or auto-switching active project).
-    const imported: ArchiveImportedProjectEntry[] = [];
     try {
-      for (let i = 0; i < extractedProjects.length; i++) {
+      if (progress) await this.assertReceiptProjectsReadable(ctx, progress, 'imported');
+      // Once the first project is written, finish the batch and receipt so retries replay it.
+      archiveSignal()?.throwIfAborted();
+      for (let i = imported.length; i < extractedProjects.length; i++) {
         if (i > 0 && (leaseLost || !(await refreshImportLease()))) {
           throw new CloudError(
             'REQUEST_ID_CONFLICT',
@@ -846,6 +850,8 @@ export class ProjectArchiveService {
         });
 
         const created = await this.workspace.createProject(ctx, {
+          // Replay the committed creation if the process exits before the batch checkpoint.
+          requestId: `archive-${canonicalInputHash({ requestId, inputHash, index: i })}`,
           title: proj.title,
           templateId: proj.templateId,
           namingLanguage: proj.namingLanguage,
@@ -861,6 +867,13 @@ export class ProjectArchiveService {
           versionId: created.versionId,
           fileCount: initialFiles.length,
         });
+        // Persist each success independently of subsequent renewals or project writes.
+        const saved = await this.db.update(idempotencyReceipts)
+          .set(asUpdate(idempotencyReceipts, { responsePayload: checkpoint(), updatedAt: new Date() }))
+          .where(ownedLease).returning();
+        if (!saved.length) throw new CloudError('REQUEST_ID_CONFLICT', 'Import lease lost while saving progress.', {
+          status: 409, applied: 'unknown',
+        });
       }
 
       const result: ArchiveImportResult = {
@@ -872,30 +885,17 @@ export class ProjectArchiveService {
 
       await stopHeartbeat();
 
-      const storedImportPayload: Record<string, unknown> = {
-        ...(result as unknown as Record<string, unknown>),
-        ...(ctx.userId ? { ownerUserId: ctx.userId } : {}),
-      };
-
       const completed = await this.db
         .update(idempotencyReceipts)
         .set(
           asUpdate(idempotencyReceipts, {
             state: 'completed',
             resourceId: imported[0]?.projectId ?? null,
-            responsePayload: storedImportPayload,
+            responsePayload: { ...result, ownerUserId: ctx.userId },
             updatedAt: new Date(),
           }),
         )
-        .where(
-          and(
-            eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-            eq(idempotencyReceipts.scope, scope),
-            eq(idempotencyReceipts.requestId, requestId),
-            eq(idempotencyReceipts.state, 'pending'),
-            eq(idempotencyReceipts.resourceId, leaseToken),
-          ),
-        )
+        .where(ownedLease)
         .returning();
 
       if (completed.length === 0) {
@@ -909,18 +909,10 @@ export class ProjectArchiveService {
       return result;
     } catch (error) {
       await stopHeartbeat();
-      await this.db
-        .delete(idempotencyReceipts)
-        .where(
-          and(
-            eq(idempotencyReceipts.workspaceId, ctx.workspaceId),
-            eq(idempotencyReceipts.scope, scope),
-            eq(idempotencyReceipts.requestId, requestId),
-            eq(idempotencyReceipts.state, 'pending'),
-            eq(idempotencyReceipts.resourceId, leaseToken),
-          ),
-        )
-        .catch(() => {});
+      // Even a failed first call may have committed. Keep the owner and expire only our lease.
+      await this.db.update(idempotencyReceipts)
+        .set(asUpdate(idempotencyReceipts, { responsePayload: checkpoint(), updatedAt: new Date(0) }))
+        .where(ownedLease).returning();
       throw error;
     } finally {
       leaseActive = false;
