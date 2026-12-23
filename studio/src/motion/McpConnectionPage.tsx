@@ -46,22 +46,17 @@ import { readWorkspacePage, type WorkspacePage } from './workspacePageRouting';
 import type { WorkspaceChrome } from './WorkspaceChromeContext';
 import { useAccountSummary } from './AccountSettings';
 import { hasEntitlementModalListeners, openEntitlementModal, useCloudWebMode } from './entitlementModalBus';
+import { McpPostCopyUpsellCard } from './monetization/McpPostCopyUpsellCard';
 import { isDesktopApp } from '../utils/platformHost';
 import '../../../packages/design-system/studio/mcp.css';
 import './McpConnectionPage.css';
 
 const cloudFaqQuestions = new Set<string>([
-  'Which Agents are supported?',
-  'How do I switch from local OpenMotion to Cloud?',
-  'Does connecting start generation or spend credits?',
-  'Do I need an OpenMotion API key or third-party BYOK keys?',
-  'Can ChatGPT Cloud connect to this workspace?',
-  'How do I import my own files into a cloud project?',
-  'Can I transcribe recordings and make multilingual platform videos?',
+  'Which Agents are supported?', 'How do I switch from local OpenMotion to Cloud?', 'Does connecting start generation or spend credits?',
+  'Do I need an OpenMotion API key or third-party BYOK keys?', 'Can ChatGPT Cloud connect to this workspace?',
+  'How do I import my own files into a cloud project?', 'Can I transcribe recordings and make multilingual platform videos?',
 ]);
-const cloudQuickFaq = cloudMcpFaq
-  .filter(([question]) => cloudFaqQuestions.has(question))
-  .map(([questionKey, answerKey]) => ({ id: questionKey, questionKey, answerKey }));
+const cloudQuickFaq = cloudMcpFaq.filter(([q]) => cloudFaqQuestions.has(q)).map(([questionKey, answerKey]) => ({ id: questionKey, questionKey, answerKey }));
 
 export function McpConnectionPage({
   openLibrary: openLibraryRaw,
@@ -101,12 +96,9 @@ export function McpConnectionPage({
   const clientGridId = useId();
   const primaryClients = httpTransport || hostedGame ? clients : clients.filter(supportsLocalConnection);
   const [manualScenario, setManualScenario] = useState<{ id: string; text: string } | null>(null);
+  const [postCopyCount, setPostCopyCount] = useState(0);
   const [localRoute, setLocalRoute] = useState(() => readWorkspacePage(location.search, location.hash, location.pathname));
-  const [setupResult, setSetupResult] = useState<{
-    clientId: McpClient;
-    fallbackPrompt?: string;
-    copied?: boolean;
-  } | null>(null);
+  const [setupResult, setSetupResult] = useState<{ clientId: McpClient; fallbackPrompt?: string; copied?: boolean } | null>(null);
 
   const { client: clientId, setup: setupMode } = route ?? localRoute;
   const changeRoute = (patch: Partial<WorkspacePage>) => {
@@ -241,6 +233,7 @@ export function McpConnectionPage({
     try {
       if (!(await copyTextToClipboard(text))) throw new Error('Clipboard copy failed');
       toast.showToast(successMessage, 'info', 'feedback');
+      setPostCopyCount(count => count + 1);
       tracking.reportMcpCopyResult(report.kind, 'clipboard_written', clientKey, extra);
       return true;
     } catch {
@@ -291,6 +284,7 @@ export function McpConnectionPage({
     try {
       if (!(await copyTextToClipboard(instruction))) throw new Error('Clipboard copy failed');
       toast.showToast(t('Copied. Paste into your Agent.'), 'info', 'feedback');
+      setPostCopyCount(count => count + 1);
       tracking.reportMcpCopyResult('capability_example', 'clipboard_written', clientKey, {
         capability: item.id,
         includesSetup: item.id !== 'platform-export' && item.id !== 'review-comments',
@@ -521,6 +515,8 @@ export function McpConnectionPage({
                     <span>{t('Upgrading from local OpenMotion? Paste the instruction above—your Agent will remove the legacy local MCP/plugin and switch to Cloud (local project files stay intact).')}</span>
                   </p>
                 )}
+
+                <McpPostCopyUpsellCard triggerCount={postCopyCount} account={account} clientKey={clientKey} />
 
                 {feedback?.fallbackPrompt && (
                   <div className="om-mcp-manual-pop">
