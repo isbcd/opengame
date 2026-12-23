@@ -175,7 +175,7 @@ export function MonetizationGateModal() {
   const closeTimerRef = useRef<number | null>(null);
   const popupRef = useRef<HTMLDivElement | null>(null);
   const activeGateRef = useRef<MonetizationGateRequest | null>(null);
-  const reportedGateRef = useRef<MonetizationGateRequest | null>(null);
+  const initializedGateRef = useRef<MonetizationGateRequest | null>(null);
   activeGateRef.current = gate;
 
   // Allow QA / PM preview via `?previewGate=balance` or `?previewGate=concurrency`.
@@ -195,7 +195,7 @@ export function MonetizationGateModal() {
   // Reset state and read the checkout baseline once for each gate opening.
   useEffect(() => {
     if (!gate) {
-      reportedGateRef.current = null;
+      initializedGateRef.current = null;
       setPolling(false);
       setPollTimedOut(false);
       setChecking(false);
@@ -205,8 +205,8 @@ export function MonetizationGateModal() {
       pollAttemptsRef.current = 0;
       return;
     }
-    if (reportedGateRef.current === gate) return;
-    reportedGateRef.current = gate;
+    if (initializedGateRef.current === gate) return;
+    initializedGateRef.current = gate;
     setPolling(false);
     setPollTimedOut(false);
     setRecovered(false);
@@ -437,8 +437,8 @@ export function MonetizationGateModal() {
     : pricingHref;
   const isUltraMediaQuota = isUltra && isMediaQuota;
   const currentPlan = !ready ? '—' : account?.state === 'signed-in' && account.plan ? planLabel(account.plan, t) : t('Free plan');
-  const balanceText = account?.state === 'signed-in' && account.balance != null ? formatBalance(account.balance) : null;
-  const quotaPercent = account?.state === 'signed-in' ? quotaShare(account.quota) : null;
+  const balanceText = ready && account?.state === 'signed-in' && account.balance != null ? formatBalance(account.balance) : null;
+  const quotaPercent = ready && account?.state === 'signed-in' ? quotaShare(account.quota) : null;
   const isUltraTopUpOnly = isUltra && isBalance && !isPlanNotIncluded && !isPastDue && !isMediaQuota;
   const presentation = describeGatePresentation(isPlanNotIncluded ? { ...gate, kind: 'plan' } : gate, t, effectivePlanTier);
   const title = chatModel ? t('Upgrade plan for this model') : isMediaQuota ? t('Plan quota') : presentation.title;
@@ -705,7 +705,7 @@ export function MonetizationGateModal() {
     }
   }
 
-  const primaryLabel = !ready ? t('View Plans') : isPastDue
+  const primaryLabel = !ready ? t('View plans') : isPastDue
     ? t('Update payment')
     : isUltraTopUpOnly || isMediaTopUp
       ? t('Top up credits')

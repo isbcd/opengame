@@ -162,7 +162,10 @@ export function SidebarUpgradeCard({
         {!collapsed && <>
           <span className={styles.title}><br /></span>
           <div className={styles.perks}>
-            {[0, 1, 2].map(i => <span key={i} className={styles.perk}><br /></span>)}
+            {/* Reserve three perks with room for one wrapped line. */}
+            <span className={styles.perk}><span><br /><br /></span></span>
+            <span className={styles.perk}><br /></span>
+            <span className={styles.perk}><br /></span>
           </div>
           <span className={styles.cta} />
         </>}
@@ -172,9 +175,10 @@ export function SidebarUpgradeCard({
   if (!ready) {
     return (
       <section className={styles.card} data-upgrade-state="generic">
-        <a className={styles.cta} data-layout="sidebar" href={href} {...pricingLinkTargetProps()}
+        <a className={styles.cta} data-layout="sidebar" data-sidebar-upgrade-control="true" href={href}
+          {...(cloudWeb ? { target: '_blank', rel: 'noopener noreferrer' } : pricingLinkTargetProps())}
           onClick={open} onAuxClick={event => { if (event.button === 1) open(event); }}>
-          {t('View Plans')}
+          {t('View plans')}
         </a>
       </section>
     );
@@ -315,7 +319,11 @@ export function SidebarUpgradeCard({
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, source, clickedEntryId, { context: { studioId: 'sidebar', modality: 'all', ...readActiveTemplateAttribution() }, report });
     // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
-    if (ready) window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
+    window.setTimeout(() => {
+      const rotate = () => setEntryId(newCampaignEntryId());
+      if (ready) afterExposure(rotate);
+      else rotate();
+    }, 0);
   }
 
   // Collapsing is a layout preference outside the upgrade funnel, so it is not tracked.

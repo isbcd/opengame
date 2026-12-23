@@ -1,0 +1,163 @@
+// @vitest-environment happy-dom
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { I18nProvider } from '../i18n/I18n';
+import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
+import { resetAccountSummaryCacheForTest } from './AccountSettings';
+import { BlackFridayTopBanner, resetBlackFridayImpression } from './BlackFridayTopBanner';
+import { PricingEntry } from './PricingEntry';
+import { SidebarUpgradeCard } from './SidebarUpgradeCard';
+import { MonetizationGateModal } from './monetization/MonetizationGateModal';
+import { closeMonetizationGate, openConcurrencyGate } from './monetization/monetizationGateBus';
+import { PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
+import { loadReportingTransport } from './reporting';
+import { trackMotion } from './tracking';
+
+vi.mock('./tracking', () => ({ trackMotion: vi.fn(async () => 'queued') }));
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+let root: Root;
+let host: HTMLDivElement;
+let response: ReturnType<typeof Promise.withResolvers<Response>>;
+const summary = (plan = 'pro', user = 'one', workspace = 'first', unavailable = false) => Response.json({
+  authenticated: true,
+  user: { id: user, appUserId: user },
+  activeWorkspace: { id: workspace, externalWorkspaceId: workspace },
+  billing: { plan, billingInterval: 'year', unavailable },
+});
+const links = () => [...document.querySelectorAll<HTMLAnchorElement>('a[href]')];
+const views = () => vi.mocked(trackMotion).mock.calls.filter(([event]) => event === 'surface_view');
+const currentPlan = () => document.querySelector('.om-mg-kv strong')?.textContent;
+const refresh = async () => {
+  response = Promise.withResolvers<Response>();
+  await act(async () => { window.dispatchEvent(new Event('motion:account-changed')); });
+};
+const resolve = async (value: Response) => {
+  await act(async () => { response.resolve(value); });
+};
+function expectBound(user: string, workspace: string) {
+  expect(links()).toHaveLength(4);
+  for (const link of links()) {
+    const params = new URL(link.href).searchParams;
+    expect(params.get('expectedAppUserId')).toBe(user);
+    expect(params.get('expectedExternalWorkspaceId')).toBe(workspace);
+  }
+}
+
+beforeEach(async () => {
+  await loadReportingTransport();
+  localStorage.clear();
+  setCachedCloudDisklessMode(true);
+  resetAccountSummaryCacheForTest();
+  resetBlackFridayImpression();
+  vi.mocked(trackMotion).mockClear();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.parse('2026-12-15T12:00:00Z'));
+  response = Promise.withResolvers<Response>();
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) =>
+    String(input).includes('account/summary') ? (await response.promise).clone() : Response.json({})));
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => {
+    openConcurrencyGate();
+    root.render(<I18nProvider initialLocale="en">
+      <SidebarUpgradeCard trackingPage="explore" />
+      <PricingEntry trackingPage="explore" />
+      <BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />
+      <MonetizationGateModal />
+    </I18nProvider>);
+  });
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  closeMonetizationGate();
+  host.remove();
+  resetAccountSummaryCacheForTest();
+  setCachedCloudDisklessMode(null);
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it('keeps pending offers inert and exposes each resolved offer once across background refreshes', async () => {
+  const slot = host.querySelector<HTMLElement>('[data-upgrade-state="pending"]')!;
+  expect(slot.textContent).toBe('');
+  expect(slot.querySelector('a,button,[tabindex]')).toBeNull();
+  slot.focus();
+  expect(document.activeElement).not.toBe(slot);
+  slot.click();
+  slot.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  expect(links()).toHaveLength(0);
+  expect(currentPlan()).toBe('—');
+  expect(views()).toHaveLength(0);
+  expect(vi.mocked(trackMotion).mock.calls.some(([event]) => event === 'ui_click')).toBe(false);
+  await resolve(summary());
+  expectBound('one', 'first');
+  expect(currentPlan()).toContain('Pro');
+  expect(host.querySelector('[data-strategy="annual-pro"]')).toBeTruthy();
+  await refresh();
+  expectBound('one', 'first');
+  await resolve(summary());
+  expect(views().map(([, fields]) => (fields as { touchpoint_id: string }).touchpoint_id).sort())
+    .toEqual(['ye_02', 'ye_03', 'ye_04', 'ye_11']);
+  for (const [, fields] of views()) expect(fields).toMatchObject({ plan_tier: 'pro' });
+});
+
+it('withholds links on a 503 and only shows bound generic links on billing failure until retry', async () => {
+  await resolve(new Response(null, { status: 503 }));
+  expect(links()).toHaveLength(0);
+  await refresh();
+  await resolve(summary('cloud', 'one', 'first', true));
+  expect(links().map(link => link.textContent)).toEqual(['View plans', 'View plans', 'View plans']);
+  expect(currentPlan()).toBe('—');
+  expect(views()).toHaveLength(0);
+  for (const link of links()) {
+    const params = new URL(link.href).searchParams;
+    expect(params.get('expectedAppUserId')).toBe('one');
+    expect(params.get('expectedExternalWorkspaceId')).toBe('first');
+    expect(params.has('recommendedPlan')).toBe(false);
+  }
+  await refresh();
+  await resolve(summary('free'));
+  expectBound('one', 'first');
+  expect(host.querySelector('[data-strategy="non-annual-free"]')).toBeTruthy();
+  expect(views()).toHaveLength(4);
+});
+
+it.each([['two', 'first'], ['one', 'second']])('drops all prior links immediately on scope change to %s / %s', async (user, workspace) => {
+  await resolve(summary());
+  expectBound('one', 'first');
+  response = Promise.withResolvers<Response>();
+  await act(async () => {
+    localStorage.setItem(PRIVATE_SCOPE_STORAGE_KEY, user + ':' + workspace);
+    window.dispatchEvent(new StorageEvent('storage', { key: PRIVATE_SCOPE_STORAGE_KEY }));
+  });
+  expect(links()).toHaveLength(0);
+  expect(currentPlan()).toBe('—');
+  await resolve(summary('max', user, workspace));
+  expectBound(user, workspace);
+  expect(host.querySelector('[data-strategy="annual-max"]')).toBeTruthy();
+});
+
+it('stamps every checkout click with the active user and workspace', async () => {
+  await resolve(summary());
+  expectBound('one', 'first');
+  for (const link of links()) {
+    link.addEventListener('click', event => event.preventDefault(), { once: true });
+    await act(async () => {
+      link.click();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const params = new URL(link.href).searchParams;
+    expect(params.get('expectedAppUserId')).toBe('one');
+    expect(params.get('expectedExternalWorkspaceId')).toBe('first');
+  }
+});
+
+it('never offers a checkout with only a partial hosted identity', async () => {
+  await resolve(summary('pro', 'one', ''));
+  expect(links()).toHaveLength(0);
+  expect(views()).toHaveLength(0);
+});

@@ -109,8 +109,8 @@ it('promotes annual plans for non-annual subscribers and upgrades annual lower t
   expect(container.textContent).toContain('10 款旗舰无限用');
   expect(container.querySelector('a')?.textContent).toBe('立即开通会员');
 
-  // Non-annual monthly Plus / Pro / Max / Ultra -> unified Switch to Annual
-  for (const plan of ['plus', 'pro', 'max', 'ultra']) {
+  // Non-annual monthly Go / Plus / Pro / Max / Ultra -> unified Switch to Annual
+  for (const plan of ['go', 'plus', 'pro', 'max', 'ultra']) {
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ state: 'signed-in', plan, billingInterval: 'month' })));
     await render(<SidebarUpgradeCard key={`monthly-${plan}`} trackingPage="explore" />);
     expect(container.querySelector('section')?.getAttribute('data-strategy')).toBe('non-annual-paid');
@@ -199,8 +199,15 @@ it('auto-collapses only on Create after 60 seconds and respects a manual expansi
   const card = () => container.querySelector('section')?.getAttribute('data-collapsed');
   const create = <SidebarUpgradeCard trackingPage="home" isCreatePage />;
 
+  const pending = Promise.withResolvers<Response>();
+  vi.stubGlobal('fetch', vi.fn(async () => (await pending.promise).clone()));
   await render(create);
-  await advance(30_000);
+  await advance(5_000);
+  expect(container.querySelector('[data-upgrade-state="pending"]')).toBeTruthy();
+  await act(async () => { pending.resolve(Response.json({ state: 'signed-out' })); });
+  expect(card()).toBe('false');
+  await advance(59_999);
+  expect(card()).toBe('false');
   await render(<SidebarUpgradeCard trackingPage="studio" />);
   await advance(60_000);
   expect(card()).toBe('false');

@@ -43,7 +43,7 @@ export function PricingEntry({
   const isUltra = isUltraPlanTier(activePlan);
   const isMax = isMaxPlanTier(activePlan);
   const showCampaignOffer = campaign && readiness === 'ready' && !isUltra;
-  const label = readiness === 'generic' ? t('View Plans') : t(showCampaignOffer && signedIn ? 'Upgrade' : 'Pricing');
+  const label = readiness === 'generic' ? t('View plans') : t(showCampaignOffer && signedIn ? 'Upgrade' : 'Pricing');
   const aria = showCampaignOffer
     ? (isMax
       ? `${t('Upgrade to Ultra')} · ${t('Up to 60% Off')}`
@@ -93,7 +93,11 @@ export function PricingEntry({
     if (cloudWeb) report('landing_pricing');
     else routeUpgradeClick(event, productCampaignSource('header_pricing'), clickedEntryId, { context: { studioId: 'header', modality: 'all', ...readActiveTemplateAttribution() }, report });
     // Rotate once this entry's exposure is reported (it may still wait for the account read), so both carry one id.
-    window.setTimeout(() => afterExposure(() => setEntryId(newCampaignEntryId())), 0);
+    window.setTimeout(() => {
+      const rotate = () => setEntryId(newCampaignEntryId());
+      if (readiness === 'ready') afterExposure(rotate);
+      else rotate();
+    }, 0);
   }
 
   return (
