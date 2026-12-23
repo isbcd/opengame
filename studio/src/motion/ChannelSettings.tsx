@@ -170,16 +170,19 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
     immediate: false,
   });
 
-  const loadPairings = useCallback(async (channelId: string) => {
+  const loadPairings = useCallback(async (channelId: string): Promise<ChannelPairingRecord[]> => {
     setPairingsLoading(true);
     setPairingsError(null);
     try {
       const res = await gatewayRequest<PairingsResponse>(`channels/${encodeURIComponent(channelId)}/pairings`, 'GET');
-      if (!mountedRef.current) return;
-      setPairings(Array.isArray(res?.pairings) ? res.pairings : []);
+      if (!mountedRef.current) return [];
+      const next = Array.isArray(res?.pairings) ? res.pairings : [];
+      setPairings(next);
+      return next;
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return [];
       setPairingsError(err instanceof Error ? err.message : t('Could not load pairing requests.'));
+      return [];
     } finally {
       if (mountedRef.current) setPairingsLoading(false);
     }
@@ -437,7 +440,14 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
       const inviteToken = created.pairing?.code || created.code || created.joinCommand || null;
       setLastInviteCode(inviteToken);
       toast.showToast(t('Invite code created'), 'info');
-      await loadPairings(channelId);
+      const loaded = await loadPairings(channelId);
+      if (
+        mountedRef.current
+        && created.pairing
+        && !loaded.some((item) => item.id === created.pairing!.id || item.code === created.pairing!.code)
+      ) {
+        setPairings([created.pairing, ...loaded]);
+      }
     } catch (err) {
       if (!mountedRef.current) return;
       toast.showToast(err instanceof Error ? err.message : t('Could not create invite code.'), 'error');
@@ -521,7 +531,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
           <div className="om-channels-header-copy">
             <h1 className="om-title">{t('Channels')}</h1>
             <p className="om-muted">
-              {t('Connect Feishu, Discord, or Slack to chat with Odi directly from your messaging app.')}
+              {t('Chat with Odi directly in your messaging apps.')}
             </p>
           </div>
         </div>
@@ -534,14 +544,14 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
             onClick={() => void loadChannels()}
           >
             <RemixIcon name="refresh-line" size={14} />
-            <span>{t('Refresh now')}</span>
+            <span>{t('Refresh')}</span>
           </Button>
         </div>
       </header>
 
       <section className="om-channels-section" aria-label={t('Add channel')}>
         <div className="om-channels-section-head">
-          <h2 className="om-subtitle">{t('Supported cloud channels')}</h2>
+          <h2 className="om-subtitle">{t('Add channel')}</h2>
         </div>
         <div className="om-channel-catalog-grid">
           {CLOUD_PLATFORM_SPECS.map((spec) => {
@@ -552,25 +562,23 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
                   <ChannelPlatformIcon platform={spec.id} size={20} badge badgeSize={36} />
                   <div className="om-channel-catalog-title">
                     <h3>{t(spec.name)}</h3>
+                    {existingCount > 0 && (
+                      <span className="om-channel-count-meta">
+                        {t('{count} connected', { count: existingCount })}
+                      </span>
+                    )}
                   </div>
                 </div>
-                <p className="om-channel-catalog-desc">{t(spec.summary)}</p>
-                <div className="om-channel-catalog-foot">
-                  <span className="om-channel-count-meta">
-                    {existingCount > 0
-                      ? t('{count} connected', { count: existingCount })
-                      : t('Not connected')}
-                  </span>
-                  <Button
-                    variant="plain"
-                    type="button"
-                    className="om-channels-primary-btn"
-                    onClick={() => openCreateForm(spec.id)}
-                  >
-                    <RemixIcon name="add-line" size={14} />
-                    <span>{t('Connect {name}', { name: t(spec.name) })}</span>
-                  </Button>
-                </div>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-channels-primary-btn"
+                  aria-label={t('Connect {name}', { name: t(spec.name) })}
+                  onClick={() => openCreateForm(spec.id)}
+                >
+                  <RemixIcon name="add-line" size={14} />
+                  <span>{t('Connect', undefined, 'channel')}</span>
+                </Button>
               </article>
             );
           })}
@@ -601,9 +609,9 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
         />
       )}
 
-      <section className="om-channels-section" aria-label={t('Connected channels')}>
+      <section className="om-channels-section" aria-label={t('Connected')}>
         <div className="om-channels-section-head">
-          <h2 className="om-subtitle">{t('Connected channels')}</h2>
+          <h2 className="om-subtitle">{t('Connected')}</h2>
           {channels.length > 0 && <span className="om-channels-section-count">{channels.length}</span>}
         </div>
 
@@ -621,7 +629,7 @@ export function ChannelSettings({ view = 'channels', onNavigateView }: ChannelSe
           </div>
         ) : channels.length === 0 ? (
           <div className="om-channels-empty">
-            <p>{t('No channels connected yet. Pick Feishu, Discord, or Slack above to get started.')}</p>
+            <p>{t('No channels connected yet')}</p>
           </div>
         ) : (
           <div className="om-channel-saved-list">

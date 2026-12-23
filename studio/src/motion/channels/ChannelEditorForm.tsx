@@ -150,7 +150,7 @@ export function ChannelEditorForm({
             onClick={() => setManualOpen((prev) => !prev)}
           >
             <RemixIcon name={manualOpen ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={15} />
-            <span>{t('Advanced: Use your own bot')}</span>
+            <span>{t('Use your own bot')}</span>
           </Button>
         </div>
       )}
@@ -166,7 +166,7 @@ export function ChannelEditorForm({
                 className="om-channels-primary-btn om-channel-link-btn"
               >
                 <RemixIcon name="flashlight-line" size={14} />
-                <span>{t('Create Slack App (1-click Manifest)')}</span>
+                <span>{t('Create Slack App')}</span>
               </a>
             )}
             <a
@@ -198,7 +198,7 @@ export function ChannelEditorForm({
                   className="om-channels-tonal-btn om-channel-link-btn"
                 >
                   <RemixIcon name="external-link-line" size={13} />
-                  <span>{t('Invite bot to Discord server')}</span>
+                  <span>{t('Invite to server')}</span>
                 </a>
                 <Button
                   variant="plain"
@@ -239,7 +239,7 @@ export function ChannelEditorForm({
                       value={inputValue}
                       placeholder={
                         configured
-                          ? (hint ? `${hint} · ${t('Leave blank to keep saved credential')}` : t('Leave blank to keep saved credential'))
+                          ? t('Leave blank to keep saved credential')
                           : t(field.placeholder)
                       }
                       onChange={(event) => {
@@ -286,7 +286,7 @@ export function ChannelEditorForm({
 
           <div className="om-channel-form-grid">
             <label className="om-channel-field">
-              <span>{t('Channel name')}</span>
+              <span>{t('Display name')}</span>
               <input
                 type="text"
                 value={form.name}
@@ -343,32 +343,33 @@ export function ChannelEditorForm({
               <div className="om-channel-policy-box">
                 <div className="om-channel-policy-row">
                   <div>
-                    <strong>{t('Direct message access')}</strong>
-                    <p>{t('Approve new users with a pairing code')}</p>
+                    <strong>{t('Direct messages')}</strong>
                   </div>
-                  <Select
-                    label={t('Direct message access')}
-                    value={form.accessPolicy}
-                    onCommit={(value) => setForm((prev) => ({ ...prev, accessPolicy: value as ChannelAccessPolicy }))}
-                    options={[
-                      { value: 'pairing', label: t('Pairing code') },
-                      { value: 'allowlist', label: t('Allowlist only') },
-                      { value: 'open', label: t('Any user') },
-                    ]}
-                  />
+                  <div className="om-channel-policy-select">
+                    <Select
+                      label={t('Direct messages')}
+                      value={form.accessPolicy}
+                      onCommit={(value) => setForm((prev) => ({ ...prev, accessPolicy: value as ChannelAccessPolicy }))}
+                      options={[
+                        { value: 'pairing', label: t('Pairing code') },
+                        { value: 'allowlist', label: t('Allowlist only') },
+                        { value: 'open', label: t('Anyone') },
+                      ]}
+                    />
+                  </div>
                 </div>
 
                 <div className="om-channel-policy-row">
                   <div>
-                    <strong>{t('Require @Bot mention in groups')}</strong>
-                    <p>
-                      {form.platform === 'discord' && !form.groupRequireMention
-                        ? t('Requires enabling Message Content Intent in Discord Developer Portal.')
-                        : t('Keep group conversations quiet until someone mentions the bot or uses a slash command.')}
-                    </p>
+                    <strong>{t('Only reply when @mentioned in groups')}</strong>
+                    {form.platform === 'discord' && !form.groupRequireMention && (
+                      <p className="om-channel-policy-warn">
+                        {t('Requires enabling Message Content Intent in Discord Developer Portal.')}
+                      </p>
+                    )}
                   </div>
                   <Toggle
-                    label={t('Require @Bot mention in groups')}
+                    label={t('Only reply when @mentioned in groups')}
                     checked={form.groupRequireMention}
                     onChange={(checked) => setForm((prev) => ({ ...prev, groupRequireMention: checked }))}
                   />
@@ -376,11 +377,10 @@ export function ChannelEditorForm({
 
                 <div className="om-channel-policy-row">
                   <div>
-                    <strong>{t('Allow publishing live links from chat')}</strong>
-                    <p>{t('Let the bot share hosted preview URLs directly back to chat.')}</p>
+                    <strong>{t('Allow publishing links from chat')}</strong>
                   </div>
                   <Toggle
-                    label={t('Allow publishing live links from chat')}
+                    label={t('Allow publishing links from chat')}
                     checked={form.allowWebDeploy}
                     onChange={(checked) => setForm((prev) => ({ ...prev, allowWebDeploy: checked }))}
                   />
@@ -398,7 +398,7 @@ export function ChannelEditorForm({
                   {testResult.message && <p>{testResult.message}</p>}
                   {(testResult.botIdentity?.botName || testResult.botIdentity?.botUsername) && (
                     <p>
-                      {t('Bot identity: {name}', {
+                      {t('Bot: {name}', {
                         name: testResult.botIdentity.botName || testResult.botIdentity.botUsername || '',
                       })}
                     </p>
@@ -412,7 +412,7 @@ export function ChannelEditorForm({
                         className="om-channels-tonal-btn om-channel-link-btn"
                       >
                         <RemixIcon name="external-link-line" size={13} />
-                        <span>{t('Invite bot to Discord server')}</span>
+                        <span>{t('Invite to server')}</span>
                       </a>
                       <Button
                         variant="plain"

@@ -110,8 +110,8 @@ export function ChannelSavedCard({
           <div className="om-channel-owner-claim-copy">
             <RemixIcon name="shield-check-line" size={15} className="om-channel-owner-claim-icon" />
             <div>
-              <strong>{t('One-time pairing code')}</strong>
-              <p>{t('Send this code to your bot in DM to link your account automatically (valid for 24h).')}</p>
+              <strong>{t('Link your account')}</strong>
+              <p>{t('Send this code to this bot in DM (valid 24h)')}</p>
             </div>
           </div>
           <div className="om-channel-owner-claim-actions">
@@ -123,14 +123,13 @@ export function ChannelSavedCard({
               onClick={() => void onCopyText(ownerClaimCode, t('Pairing code copied'))}
             >
               <RemixIcon name="file-copy-line" size={13} />
-              <span>{t('Copy pairing code')}</span>
+              <span>{t('Copy')}</span>
             </Button>
           </div>
         </div>
       )}
 
       <div className="om-channel-credentials-summary">
-        <span className="om-channel-meta-label">{t('Configured credentials')}</span>
         <div className="om-channel-credential-chips">
           {channel.credentials.configuredFields.length > 0 ? (
             channel.credentials.configuredFields.map((fieldKey) => {
@@ -155,17 +154,17 @@ export function ChannelSavedCard({
           <RemixIcon name="user-3-line" size={13} />
           {channel.config.accessPolicy === 'pairing'
             ? (channel.config.allowedSenders.length > 0
-                ? t('DM: paired ({count})', { count: channel.config.allowedSenders.length })
-                : t('DM: send pairing code to bind'))
+                ? t('DM: {count} linked', { count: channel.config.allowedSenders.length })
+                : t('DM: pairing required'))
             : channel.config.accessPolicy === 'allowlist'
               ? t('DM: allowlist only')
-              : t('DM: open to any user')}
+              : t('DM: open to anyone')}
         </span>
         <span>
           <RemixIcon name="group-line" size={13} />
           {channel.config.groupRequireMention
-            ? t('Group: mention @Bot to respond')
-            : t('Group: responds in bound workspace')}
+            ? t('Group: @Bot to reply')
+            : t('Group: replies to all messages')}
         </span>
       </div>
 
@@ -210,7 +209,7 @@ export function ChannelSavedCard({
           onClick={() => void onTogglePairings(channel.id)}
         >
           <RemixIcon name="user-add-line" size={13} />
-          <span>{t('Pairings')}</span>
+          <span>{t('Pairings & invites')}</span>
         </Button>
         <Button
           variant="plain"
@@ -224,8 +223,8 @@ export function ChannelSavedCard({
         </Button>
 
         {confirmingDelete ? (
-          <div className="om-channel-revoke-confirm" role="group" aria-label={t('Confirm revoke')}>
-            <span className="om-channel-revoke-label">{t('Revoke bot credentials?')}</span>
+          <div className="om-channel-revoke-confirm" role="group" aria-label={t('Confirm remove')}>
+            <span className="om-channel-revoke-label">{t('Disconnect and remove this bot?')}</span>
             <Button
               variant="plain"
               type="button"
@@ -233,7 +232,7 @@ export function ChannelSavedCard({
               disabled={busy}
               onClick={() => void onConfirmDelete(channel)}
             >
-              {t('Confirm revoke')}
+              {t('Confirm remove')}
             </Button>
             <Button
               variant="plain"
@@ -255,18 +254,18 @@ export function ChannelSavedCard({
             onClick={() => onRequestDelete(channel.id)}
           >
             <RemixIcon name="delete-bin-line" size={13} />
-            <span>{t('Revoke channel')}</span>
+            <span>{t('Remove')}</span>
           </Button>
         )}
       </div>
 
       {pairingsOpen && (
-        <div className="om-channel-pairings-drawer" aria-label={t('Pairing requests')}>
+        <div className="om-channel-pairings-drawer" aria-label={t('Pairings & invites')}>
           <div className="om-channel-pairings-head">
             <div>
-              <strong>{t('DM pairing requests & collaborator invites')}</strong>
+              <strong>{t('Pairings & invites')}</strong>
               <p>
-                {t('Share a code for teammates to paste in DM, or approve incoming requests below.')}
+                {t('Share an invite code — teammates send it to this bot in DM to join.')}
               </p>
             </div>
             <Button
@@ -277,24 +276,9 @@ export function ChannelSavedCard({
               onClick={() => void onCreateInvite(channel.id)}
             >
               <RemixIcon name="link" size={13} />
-              <span>{t('Create invite code')}</span>
+              <span>{t('New invite code')}</span>
             </Button>
           </div>
-
-          {lastInviteCode && (
-            <div className="om-channel-invite-banner" role="status">
-              <span>{t('Send in DM')}: <code>{lastInviteCode}</code></span>
-              <Button
-                variant="plain"
-                type="button"
-                className="om-channels-tonal-btn"
-                onClick={() => void onCopyText(lastInviteCode, t('Pairing code copied'))}
-              >
-                <RemixIcon name="file-copy-line" size={13} />
-                <span>{t('Copy pairing code')}</span>
-              </Button>
-            </div>
-          )}
 
           {pairingsLoading ? (
             <p className="om-muted">{t('Loading pairing requests…')}</p>
@@ -303,15 +287,35 @@ export function ChannelSavedCard({
               <p>{pairingsError}</p>
             </div>
           ) : pairings.length === 0 ? (
-            <p className="om-muted">{t('No pairing requests yet.')}</p>
+            <p className="om-muted">{t('No pairing requests or invite codes yet.')}</p>
           ) : (
             <div className="om-channel-pairings-list">
               {pairings.map((pairing) => {
                 const deciding = decidingPairingId === pairing.id;
                 const canDecide = pairing.status === 'pending' && Boolean(pairing.externalSenderId);
                 const canCopyCode = pairing.status === 'pending' && !pairing.externalSenderId;
+                const isFresh = Boolean(lastInviteCode && pairing.code === lastInviteCode);
+                const badgeStatus = canCopyCode ? 'unused' : pairing.status;
+                const badgeLabel = canCopyCode
+                  ? t('Unused', undefined, 'channel pairing')
+                  : pairing.status === 'pending'
+                    ? t('Needs approval')
+                    : pairing.status === 'approved'
+                      ? t('Approved')
+                      : pairing.status === 'rejected'
+                        ? t('Rejected')
+                        : pairing.status === 'used'
+                          ? t('Used')
+                          : pairing.status === 'expired'
+                            ? t('Expired')
+                            : t(pairing.status);
                 return (
-                  <div key={pairing.id} className="om-channel-pairing-row" data-status={pairing.status}>
+                  <div
+                    key={pairing.id}
+                    className="om-channel-pairing-row"
+                    data-status={badgeStatus}
+                    data-fresh={isFresh ? 'true' : undefined}
+                  >
                     <div className="om-channel-pairing-copy">
                       <div className="om-channel-pairing-head">
                         <code>{pairing.code}</code>
@@ -320,8 +324,8 @@ export function ChannelSavedCard({
                             || pairing.externalSenderId
                             || (PAIRING_ROLE_LABELS[pairing.role] ? t(PAIRING_ROLE_LABELS[pairing.role]!) : pairing.role)}
                         </span>
-                        <span className="om-channel-pairing-status" data-status={pairing.status}>
-                          {t(pairing.status)}
+                        <span className="om-channel-pairing-status" data-status={badgeStatus}>
+                          {badgeLabel}
                         </span>
                       </div>
                     </div>
@@ -357,7 +361,7 @@ export function ChannelSavedCard({
                           onClick={() => void onCopyText(pairing.code, t('Pairing code copied'))}
                         >
                           <RemixIcon name="file-copy-line" size={13} />
-                          <span>{t('Copy pairing code')}</span>
+                          <span>{t('Copy')}</span>
                         </Button>
                       </div>
                     )}

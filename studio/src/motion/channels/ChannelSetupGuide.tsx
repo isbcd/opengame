@@ -159,9 +159,6 @@ export function ChannelSetupGuide({
             <RemixIcon name={expanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={15} />
             <span className="om-channel-guide-title">{t('Setup guide')}</span>
           </Button>
-          <span className="om-channel-guide-toggle-hint">
-            {expanded ? t('Hide guide') : t('Show guide')}
-          </span>
         </div>
         {expanded && (
           <ol className="om-channel-steps">
@@ -187,9 +184,6 @@ export function ChannelSetupGuide({
           <RemixIcon name={expanded ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={15} />
           <span className="om-channel-guide-title">{guide.title}</span>
         </Button>
-        <span className="om-channel-guide-toggle-hint">
-          {expanded ? t('Hide guide') : t('Show guide')}
-        </span>
       </div>
 
       {expanded && (
