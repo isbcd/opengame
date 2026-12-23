@@ -260,17 +260,44 @@ async function deferSelectedTrack() {
   return { resolve, reject };
 }
 
+it.each(['Add captions', 'Auto captions', 'Style'])(
+  'targets the selected clip when its second track arrives after choosing %s',
+  async tab => {
+    state.elements = [{ id: 'clip', domId: 'transcript-second-cue', tag: 'div', sourceFile: 'index.html' }];
+    usePlayerStore.setState({ selectedElementId: 'clip' });
+    await render();
+    expect(button('Caption track').textContent).toContain('Speech');
+
+    const gate = Promise.withResolvers<void>();
+    state.tracks = [...state.tracks, { ...state.tracks[0], id: 'second', track: 8, label: 'French' }];
+    await act(async () => notifyExternalFileReload('index.html', async () => {
+      await gate.promise;
+      return { content: 'captions', version: 'updated', missing: false };
+    }));
+    await act(async () => button(tab).click());
+    await act(async () => gate.resolve());
+    const panelAfterRead = selectedTab();
+    if (panelAfterRead !== 'Style') await act(async () => button('Style').click());
+    await act(async () => button('Paper card').click());
+    expect(state.calls.find(call => call.command === 'caption_update')?.transcriptId).toBe('second');
+    expect(button('Caption track').textContent).toContain('French');
+    expect(panelAfterRead).toBe(tab === 'Add captions' ? 'Add captions' : 'Style');
+  },
+);
+
 it('keeps a manual draft when the selected clip’s track arrives and opens its submitted captions', async () => {
   const pending = await deferSelectedTrack();
   await act(async () => button('Add captions').click());
-  const draft = 'First manual caption\nSecond manual caption';
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(captionInput(), draft);
-    captionInput()!.dispatchEvent(new Event('input', { bubbles: true }));
+  const enterText = (value: string) => act(async () => {
+    const input = captionInput()!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
   });
+  await enterText('First manual caption');
   await act(async () => pending.resolve());
   expect(selectedTab()).toBe('Add captions');
-  expect(captionInput()?.value).toBe(draft);
+  expect(captionInput()?.value).toBe('First manual caption');
+  await enterText(`${captionInput()!.value}\nSecond manual caption`);
 
   state.tracks = [...state.tracks, { ...state.tracks[0], id: 'manual-track', label: 'New captions' }];
   await act(async () => document.querySelector<HTMLButtonElement>('section[aria-label="Manual captions"] button')!.click());
@@ -289,9 +316,19 @@ it('opens styles for a late track without a tab choice and resets the choice for
   await act(async () => button('Add captions').click());
   await act(async () => usePlayerStore.setState({ selectedElementId: 'second' }));
   expect(selectedTab()).toBe('Style');
-  await act(async () => button('Auto captions').click());
+  await act(async () => button('Add captions').click());
   await act(async () => usePlayerStore.setState({ selectedElementId: 'first' }));
   expect(selectedTab()).toBe('Style');
+});
+
+it('keeps the existing Auto captions behavior for timeline requests and same-track clip changes', async () => {
+  const pending = await deferSelectedTrack();
+  await act(async () => useCaptionWorkspace.getState().open('project', { compositionPath: 'index.html', mode: 'auto' }));
+  await act(async () => pending.resolve());
+  expect(selectedTab()).toBe('Style');
+  await act(async () => button('Auto captions').click());
+  await act(async () => usePlayerStore.setState({ selectedElementId: 'second' }));
+  expect(selectedTab()).toBe('Auto captions');
 });
 
 it('respects a manual panel choice from the timeline while the selected track loads', async () => {
