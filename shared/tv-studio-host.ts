@@ -1,3 +1,4 @@
+import { fromPublic } from './public-base.ts';
 import type { SuperAgentArtifact } from './super-agent.ts';
 
 const TV_CANVAS_PATH_RE = /^\/opentv-app\/projects\/([^/?#]+)\/canvas\/([^/?#]+)/;
@@ -17,9 +18,6 @@ const TV_INTERACTIVE_ALLOWED_QUERY_KEYS: ReadonlySet<string> = new Set([
   'workspaceId',
   'rev',
 ]);
-const TV_LOCALE_MAP: Record<string, 'zh-CN' | 'en'> = {
-  'zh-CN': 'zh-CN',
-};
 
 export function readValidTvInteractiveStoryId(value?: string | null): string | undefined {
   if (typeof value !== 'string') return undefined;
@@ -40,8 +38,36 @@ function readValidTvId(value?: string | null): string | undefined {
   return TV_PROJECT_ID_RE.test(trimmed) ? trimmed : undefined;
 }
 
-export function toTvLocale(locale: string): 'zh-CN' | 'en' {
-  return TV_LOCALE_MAP[locale] ?? 'en';
+export type TvStudioHostLocale =
+  | 'zh-CN'
+  | 'en'
+  | 'de'
+  | 'es'
+  | 'fr'
+  | 'it'
+  | 'ja'
+  | 'ko'
+  | 'pt-BR'
+  | 'ru'
+  | 'tr';
+
+const TV_LOCALE_BY_BASE: Record<string, TvStudioHostLocale> = {
+  zh: 'zh-CN',
+  en: 'en',
+  de: 'de',
+  es: 'es',
+  fr: 'fr',
+  it: 'it',
+  ja: 'ja',
+  ko: 'ko',
+  pt: 'pt-BR',
+  ru: 'ru',
+  tr: 'tr',
+};
+
+export function toTvLocale(locale: string): TvStudioHostLocale {
+  const base = locale.trim().toLowerCase().split(/[-_]/)[0] ?? '';
+  return TV_LOCALE_BY_BASE[base] ?? 'en';
 }
 
 export function readTvHostTheme(): 'light' | 'dark' {
@@ -80,12 +106,24 @@ export function bindTvHostSync(
     );
   };
   pushSync();
+  const frame = getFrame();
+  if (frame && typeof frame.addEventListener === 'function') {
+    frame.addEventListener('load', pushSync);
+  }
+  const detachLoad = () => {
+    if (frame && typeof frame.removeEventListener === 'function') {
+      frame.removeEventListener('load', pushSync);
+    }
+  };
   if (typeof document === 'undefined' || typeof MutationObserver === 'undefined') {
-    return () => {};
+    return detachLoad;
   }
   const observer = new MutationObserver(pushSync);
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
-  return () => observer.disconnect();
+  return () => {
+    detachLoad();
+    observer.disconnect();
+  };
 }
 
 export interface TvCanvasFocusNodesMessage {
@@ -208,11 +246,13 @@ export function buildTvInteractiveArtifactUrl(
 
 export function tvCanvasEmbedPath(url?: string | null): string | null {
   if (!url) return null;
-  if (TV_CANVAS_PATH_RE.test(url)) return url;
+  const candidate = url.startsWith('/') ? fromPublic(url) : url;
+  if (TV_CANVAS_PATH_RE.test(candidate)) return candidate;
   try {
-    const parsed = new URL(url);
-    if (TV_CANVAS_PATH_RE.test(parsed.pathname)) {
-      return `${parsed.pathname}${parsed.search}`;
+    const parsed = new URL(candidate);
+    const pathname = fromPublic(parsed.pathname);
+    if (TV_CANVAS_PATH_RE.test(pathname)) {
+      return `${pathname}${parsed.search}`;
     }
   } catch {
     // fail-open: non-URL strings simply do not match a TV canvas path
@@ -238,7 +278,8 @@ export function parseTvInteractiveArtifactUrl(
     // fail-open: malformed URL does not match a TV interactive artifact path
     return null;
   }
-  const match = TV_INTERACTIVE_PATH_RE.exec(parsed.pathname);
+  const pathname = fromPublic(parsed.pathname);
+  const match = TV_INTERACTIVE_PATH_RE.exec(pathname);
   if (!match?.[1]) return null;
   let projectId: string | undefined;
   let canvasId: string | undefined;

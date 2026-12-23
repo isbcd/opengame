@@ -16,6 +16,7 @@ import {
   tvStudioEmbedPath,
 } from '../../../shared/tv-studio-host';
 import { useI18n } from '../i18n/I18n';
+import { startHostedAuthRenewal } from '../gameHostBoundary/account';
 import { useAccountSummary } from '../motion/AccountSettings';
 
 export type PendingTvCanvasFocus = {
@@ -50,9 +51,24 @@ export function TvCanvasArtifactView({
 }: TvCanvasArtifactViewProps) {
   const { locale, t } = useI18n();
   const { account } = useAccountSummary();
-  const effectiveWorkspaceId = readValidTvWorkspaceId(
-    workspaceId ?? account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
+  const embedPath = useMemo(() => tvStudioEmbedPath(url), [url]);
+  const urlWorkspaceId = useMemo(() => {
+    if (!embedPath) return undefined;
+    const withoutHash = embedPath.split('#')[0];
+    const queryIndex = withoutHash.indexOf('?');
+    if (queryIndex < 0) return undefined;
+    return readValidTvWorkspaceId(new URLSearchParams(withoutHash.slice(queryIndex + 1)).get('workspaceId'));
+  }, [embedPath]);
+  const activeAccountWorkspaceId = readValidTvWorkspaceId(
+    account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
   );
+  const explicitPropWorkspaceId = readValidTvWorkspaceId(workspaceId);
+  const explicitWorkspaceId = explicitPropWorkspaceId ?? urlWorkspaceId;
+  const effectiveWorkspaceId = explicitWorkspaceId ?? activeAccountWorkspaceId;
+  const effectiveWriteAccess =
+    !explicitWorkspaceId || explicitWorkspaceId === activeAccountWorkspaceId
+      ? (account?.activeWorkspace?.effectiveWriteAccess ?? null)
+      : null;
   const frameRef = useRef<HTMLIFrameElement>(null);
   const loadedRef = useRef(false);
   const liveCanvasRef = useRef<{ projectId: string; canvasId: string } | null>(null);
@@ -62,12 +78,11 @@ export function TvCanvasArtifactView({
   const isInteractiveTarget = parsedStudioTarget?.kind === 'interactive';
   const interactiveRevisionToken = useMemo(() => {
     if (!isInteractiveTarget) return '';
-    const embedPath = tvStudioEmbedPath(url);
     const revFromUrl = embedPath && embedPath.includes('?')
       ? new URLSearchParams(embedPath.slice(embedPath.indexOf('?') + 1)).get('rev') ?? ''
       : '';
     return `${artifact?.revision ?? ''}|${revFromUrl}|${artifact?.updatedAt ?? ''}`;
-  }, [isInteractiveTarget, url, artifact?.revision, artifact?.updatedAt]);
+  }, [isInteractiveTarget, embedPath, artifact?.revision, artifact?.updatedAt]);
   const interactiveStableKey = useMemo(() => {
     if (!isInteractiveTarget || !parsedStudioTarget) return url;
     return [
@@ -75,8 +90,9 @@ export function TvCanvasArtifactView({
       parsedStudioTarget.storyId ?? '',
       parsedStudioTarget.canvasId ?? '',
       parsedStudioTarget.mode ?? '',
+      urlWorkspaceId ?? '',
     ].join(':');
-  }, [isInteractiveTarget, parsedStudioTarget, url]);
+  }, [isInteractiveTarget, parsedStudioTarget, url, urlWorkspaceId]);
   const lastInteractiveIdentityRef = useRef<string>(interactiveStableKey);
   const lastInteractiveRevisionRef = useRef<string>(interactiveRevisionToken);
   const latestInteractiveStateRef = useRef({ key: interactiveStableKey, rev: interactiveRevisionToken });
@@ -124,9 +140,8 @@ export function TvCanvasArtifactView({
       lastUrlRef.current = interactiveStableKey;
       liveCanvasRef.current = null;
     }
-    const embedPath = tvStudioEmbedPath(url);
     if (!embedPath) return null;
-    const [rawPathname, rawSearch = ''] = embedPath.split('?');
+    const [rawPathname, rawSearch = ''] = embedPath.split('#')[0].split('?');
     const liveCanvas = liveCanvasRef.current;
     const pathname = !isInteractiveTarget && parsedTarget && liveCanvas && liveCanvas.projectId === parsedTarget.projectId
       ? `/opentv-app/projects/${encodeURIComponent(parsedTarget.projectId)}/canvas/${encodeURIComponent(liveCanvas.canvasId)}`
@@ -141,7 +156,9 @@ export function TvCanvasArtifactView({
     params.set('pane', '1');
     params.set('theme', readTvHostTheme());
     params.set('locale', toTvLocale(locale));
-    if (effectiveWorkspaceId && !params.get('workspaceId')) {
+    if (explicitPropWorkspaceId) {
+      params.set('workspaceId', explicitPropWorkspaceId);
+    } else if (effectiveWorkspaceId && !urlWorkspaceId) {
       params.set('workspaceId', effectiveWorkspaceId);
     }
     return toPublic(`${pathname}?${params.toString()}`);
@@ -179,8 +196,8 @@ export function TvCanvasArtifactView({
   }, [isInteractiveTarget, parsedStudioTarget, interactiveStableKey, interactiveRevisionToken, artifact?.revision]);
 
   useEffect(
-    () => bindTvHostSync(() => frameRef.current, locale, effectiveWorkspaceId),
-    [locale, effectiveWorkspaceId],
+    () => bindTvHostSync(() => frameRef.current, locale, effectiveWorkspaceId, effectiveWriteAccess),
+    [url, iframeSrc, locale, effectiveWorkspaceId, effectiveWriteAccess, reloadKey],
   );
 
   // Handle auth renewal, node-to-composer attachment, and AI Chat focus requests from the embedded canvas.
@@ -206,8 +223,7 @@ export function TvCanvasArtifactView({
       if (!payload || typeof payload !== 'object') return;
 
       if (payload.type === 'opentv:auth-required') {
-        const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-        window.location.assign(`/auth/login?${new URLSearchParams({ returnTo }).toString()}`);
+        startHostedAuthRenewal({ entryType: 'tv' });
         return;
       }
 
@@ -284,7 +300,7 @@ export function TvCanvasArtifactView({
           key={`${interactiveStableKey}:${reloadKey}`}
           ref={frameRef}
           src={iframeSrc}
-          title={title || t('TV Studio')}
+          title={title || t('Short Drama Studio')}
           allow="clipboard-read; clipboard-write"
           onLoad={() => {
             loadedRef.current = true;
