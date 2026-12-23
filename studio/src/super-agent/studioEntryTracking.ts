@@ -50,6 +50,14 @@ export function useStudioCardViews(
 type Source = 'prompt' | 'random_inspiration' | 'starter_prompt' | 'use_template' | 'manual' | 'paste';
 type Origin = { source: Source; visit: string; template_id?: string; edited: boolean };
 
+export function resolveStudioEntryMode(
+  enabled: boolean, activeModeId: string | undefined,
+): 'motion' | 'design' | null {
+  if (!enabled) return null;
+  if (activeModeId === 'motion' || activeModeId === 'design') return activeModeId;
+  return null;
+}
+
 export function useStudioEntryTracking(
   route: ResolvedV2RouteContext, mode: 'motion' | 'design' | null, scope: string,
 ) {

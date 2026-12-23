@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { buildBrowserTrackingRuntimeConfig } from '../../../shared/tracking-runtime-config';
 import { configureTrackingV2, flushTrackingV2, resetTrackingV2ForTests } from '../motion/trackingV2';
-import { useStudioCardViews, useStudioEntryTracking } from './studioEntryTracking';
+import { resolveStudioEntryMode, useStudioCardViews, useStudioEntryTracking } from './studioEntryTracking';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
@@ -48,6 +48,13 @@ afterEach(async () => {
   resetTrackingV2ForTests();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('enables landing send tracking for both Motion engines from the active mode', () => {
+  expect(resolveStudioEntryMode(true, 'motion')).toBe('motion');
+  expect(resolveStudioEntryMode(true, 'design')).toBe('design');
+  expect(resolveStudioEntryMode(true, 'media')).toBeNull();
+  expect(resolveStudioEntryMode(false, 'motion')).toBeNull();
 });
 
 it.each(['design', 'motion'] as const)('deduplicates visible %s cards separately and ignores stale observers', async mode => {

@@ -1,5 +1,5 @@
 import type { AgentSelection, ComposerDraft, DraftStudio, GuestSendDraft } from './composerDraftTypes';
-import { useStudioEntryTracking } from './studioEntryTracking';
+import { resolveStudioEntryMode, useStudioEntryTracking } from './studioEntryTracking';
 export type { AgentSelection, DraftStudio } from './composerDraftTypes';
 import { SuspenseMountSignal } from './SuspenseMountSignal';
 import { SessionActions } from '../contexts/SessionActions';
@@ -1002,7 +1002,7 @@ export function ConversationStream({
     [chat, starterStudio, modeOptions.motionEngine, locale],
   );
   const entries = useStudioEntryTracking(routeCtx,
-    !active || chat || effectivePendingSubmission ? null : motionTabs ? 'motion' : activeMode?.id === 'design' ? 'design' : null,
+    resolveStudioEntryMode(active && !chat && !effectivePendingSubmission, activeMode?.id),
     JSON.stringify([effectiveScopeKey, draftOwner, homeVisit]));
   const promptStarters = useMemo(() => {
     if (!starterStudio) return [];
