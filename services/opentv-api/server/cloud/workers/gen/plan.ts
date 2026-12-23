@@ -4,6 +4,15 @@ import type { CanvasNode, CanvasEdge } from '../../../../../../packages/opentv-s
 import { TV_MAX_BATCH_COUNT } from '../../../../../../packages/opentv-contracts/quote-scope.ts';
 import { digest, type AmrMediaModality } from '../../auth/amr.ts';
 import { normalizeCloudMediaModel, type CloudCatalogModelEntry } from '../../pilot/media.ts';
+import {
+  findCatalogModel,
+  reconcileCloudVideoMediaInputs,
+  resolveCloudImageOutput,
+  resolveCloudVideoAudioParam,
+  resolveCloudVideoDuration,
+  resolveCloudVideoResolution,
+  type CloudModelCapabilities,
+} from '../../pilot/model-capabilities.ts';
 import { resolveKnownLegacyTemplateModelSlug } from '../../pilot/template-models.ts';
 
 export type StepModality = AmrMediaModality | 'editor';
@@ -32,14 +41,28 @@ export interface StepEditorInputs {
   subtitles?: StepSubtitleCue[];
 }
 
+export interface StepPromptSourceRef {
+  sourceNodeId: string;
+  fallbackText: string;
+}
+
+export interface StepPromptSources {
+  sources: StepPromptSourceRef[];
+  ownPrompt: string;
+  targetField: 'prompt' | 'audio_text' | 'audio_prompt' | 'chat_user';
+}
+
 export interface Step {
   nodeId: string;
   parents: string[];
   body: string;
   modality?: StepModality;
+  mode?: string;
+  maxInputImages?: number;
   batchCount?: number;
   mediaInputs?: StepMediaInput[];
   staticAssets?: StepStaticAsset[];
+  promptSources?: StepPromptSources;
   editorInputs?: StepEditorInputs;
 }
 
@@ -103,22 +126,36 @@ export function buildCloudVideoBody(
   prompt: string,
   data: Record<string, unknown>,
   hasFrameInput: boolean,
+  capabilities?: CloudModelCapabilities,
 ): Record<string, unknown> {
-  const duration =
+  const rawDuration =
     typeof data.durationSec === 'number' && Number.isFinite(data.durationSec)
       ? data.durationSec
       : typeof data.duration === 'number' && Number.isFinite(data.duration)
         ? data.duration
         : undefined;
-  const rawRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
+  const duration = resolveCloudVideoDuration(rawDuration, capabilities);
+  const rawRatio =
+    typeof data.aspectRatio === 'string' && data.aspectRatio.trim()
+      ? data.aspectRatio.trim()
+      : typeof data.ratio === 'string' && data.ratio.trim()
+        ? data.ratio.trim()
+        : undefined;
   const followsFrame = hasFrameInput && followsFirstFrameRatio(bareModel);
   const ratio = followsFrame || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
-  const resolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
-  let generateAudio = typeof data.generateAudio === 'boolean' ? data.generateAudio : undefined;
-  if (NO_AUDIO_PARAM_VIDEO_MODELS.has(bareModel)) {
-    generateAudio = undefined;
-  } else if (ALWAYS_ON_AUDIO_VIDEO_MODELS.has(bareModel) && generateAudio === false) {
-    generateAudio = undefined;
+  const rawResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
+  const resolution = rawResolution !== undefined
+    ? resolveCloudVideoResolution(rawResolution, capabilities)
+    : undefined;
+  const requestedAudio = typeof data.generateAudio === 'boolean' ? data.generateAudio : undefined;
+  const dynamicAudio = resolveCloudVideoAudioParam(requestedAudio, capabilities);
+  let generateAudio = dynamicAudio.value;
+  if (!dynamicAudio.handled) {
+    if (NO_AUDIO_PARAM_VIDEO_MODELS.has(bareModel)) {
+      generateAudio = undefined;
+    } else if (ALWAYS_ON_AUDIO_VIDEO_MODELS.has(bareModel) && generateAudio === false) {
+      generateAudio = undefined;
+    }
   }
   return {
     model: bareModel,
@@ -415,9 +452,13 @@ export function planSteps(
     const ownPrompt =
       rawKind === 'audio' && typeof data.dialogueText === 'string' && data.dialogueText.trim().length > 0
         ? data.dialogueText
-        : typeof data.prompt === 'string'
+        : typeof data.prompt === 'string' && data.prompt.trim().length > 0
           ? data.prompt
-          : '';
+          : rawKind === 'audio' && typeof data.text === 'string' && data.text.trim().length > 0
+            ? data.text
+            : typeof data.prompt === 'string'
+              ? data.prompt
+              : '';
     const hasOwnPrompt = ownPrompt.trim().length > 0;
     const mode = String(data.mode ?? '').trim().toLowerCase();
 
@@ -430,6 +471,8 @@ export function planSteps(
     const mediaInputs: StepMediaInput[] = [];
     const seenMediaKeys = new Set<string>();
     const seenPromptSources = new Set<string>();
+    const promptSourceRefs: StepPromptSourceRef[] = [];
+    let hasExecutableTextSource = false;
     let assignedFirstFrame = false;
 
     for (const edge of edges) {
@@ -451,7 +494,12 @@ export function planSteps(
             && handle !== 'prompt'
             && handle !== 'text';
           if (!skipFullScriptForAudio) {
-            prompts.push(String(srcData.outputText ?? srcData.prompt ?? ''));
+            const fallbackText = String(srcData.outputText ?? srcData.prompt ?? '');
+            prompts.push(fallbackText);
+            promptSourceRefs.push({ sourceNodeId: source, fallbackText });
+            if (typeof srcData.model === 'string' && srcData.model.trim().length > 0) {
+              hasExecutableTextSource = true;
+            }
           }
         }
         if (!target && steps.some(s => s.nodeId === source) && !parents.includes(source)) {
@@ -504,15 +552,23 @@ export function planSteps(
       ...(staticAssets.length > 0 ? { staticAssets } : {}),
     };
 
+    const promptSourcesFor = (targetField: StepPromptSources['targetField']): { promptSources?: StepPromptSources } =>
+      hasExecutableTextSource && promptSourceRefs.length > 0
+        ? { promptSources: { sources: promptSourceRefs, ownPrompt, targetField } }
+        : {};
+
     if (rawKind === 'image') {
-      const aspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : '9:16';
-      const resolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : '1K';
+      const requestedAspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
+      const requestedResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
+      const catalogEntry = findCatalogModel(catalog, bareModel, 'image');
+      const hasInputImage = mediaInputs.length > 0 || staticAssets.length > 0;
+      const output = resolveCloudImageOutput(requestedAspectRatio, requestedResolution, catalogEntry?.capabilities, hasInputImage);
       const body = JSON.stringify({
         model: bareModel,
         prompt: joinedPrompt,
-        output: { aspect_ratio: aspectRatio, resolution },
+        output,
       });
-      steps.push({ nodeId: id, parents, body, modality: 'image', ...batchMeta, ...mediaMeta });
+      steps.push({ nodeId: id, parents, body, modality: 'image', ...batchMeta, ...mediaMeta, ...promptSourcesFor('prompt') });
       return;
     }
 
@@ -530,8 +586,19 @@ export function planSteps(
           })
         : kind === 'music'
           ? JSON.stringify({ model: bareModel, parameters: { prompt: joinedPrompt } })
-          : JSON.stringify({ model: bareModel, voice: speechVoice(bareModel, data.voiceId, catalog), parameters: { text: joinedPrompt } });
-      steps.push({ nodeId: id, parents, body, modality: 'audio', ...batchMeta });
+          : JSON.stringify({
+              model: bareModel,
+              voice: speechVoice(bareModel, data.voiceId ?? data.voice, catalog),
+              parameters: { text: joinedPrompt },
+            });
+      steps.push({
+        nodeId: id,
+        parents,
+        body,
+        modality: 'audio',
+        ...batchMeta,
+        ...promptSourcesFor(kind === 'music' ? 'audio_prompt' : 'audio_text'),
+      });
       return;
     }
 
@@ -540,15 +607,62 @@ export function planSteps(
         model: bareModel,
         messages: [{ role: 'user', content: joinedPrompt }],
       });
-      steps.push({ nodeId: id, parents, body, modality: 'text' });
+      steps.push({ nodeId: id, parents, body, modality: 'text', ...promptSourcesFor('chat_user') });
       return;
     }
 
-    const hasFrameInput = [...mediaInputs, ...staticAssets].some(
-      (item) => item.role === 'first_frame' || item.role === 'last_frame',
+    const videoCatalogEntry = findCatalogModel(catalog, bareModel, 'video');
+    const maxInputImages = videoCatalogEntry?.capabilities?.maxInputImages;
+    const rawImageRefs = [
+      ...mediaInputs
+        .filter(item => item.role !== 'video_ref')
+        .map(item => ({ kind: 'dynamic' as const, item, role: item.role as 'first_frame' | 'last_frame' | 'reference', key: `node:${item.sourceNodeId}` })),
+      ...staticAssets
+        .filter(item => item.role !== 'video_ref')
+        .map(item => ({ kind: 'static' as const, item, role: item.role as 'first_frame' | 'last_frame' | 'reference', key: `asset:${item.assetId}` })),
+    ];
+    const rawVideoRefs = [
+      ...mediaInputs.filter(item => item.role === 'video_ref').map(item => ({ kind: 'dynamic' as const, item })),
+      ...staticAssets.filter(item => item.role === 'video_ref').map(item => ({ kind: 'static' as const, item })),
+    ];
+    const reconciled = reconcileCloudVideoMediaInputs(rawImageRefs, rawVideoRefs, {
+      mode,
+      maxInputImages,
+    });
+    const finalMediaInputs: StepMediaInput[] = [
+      ...reconciled.images
+        .filter(r => r.kind === 'dynamic')
+        .map(r => ({ ...r.item, role: r.role })),
+      ...reconciled.videos
+        .filter(r => r.kind === 'dynamic')
+        .map(r => r.item),
+    ];
+    const finalStaticAssets: StepStaticAsset[] = [
+      ...reconciled.images
+        .filter(r => r.kind === 'static')
+        .map(r => ({ ...r.item, role: r.role })),
+      ...reconciled.videos
+        .filter(r => r.kind === 'static')
+        .map(r => r.item),
+    ];
+    const finalMediaMeta = {
+      ...(finalMediaInputs.length > 0 ? { mediaInputs: finalMediaInputs } : {}),
+      ...(finalStaticAssets.length > 0 ? { staticAssets: finalStaticAssets } : {}),
+    };
+    const body = JSON.stringify(
+      buildCloudVideoBody(bareModel, joinedPrompt, data, reconciled.hasFrameInput, videoCatalogEntry?.capabilities),
     );
-    const body = JSON.stringify(buildCloudVideoBody(bareModel, joinedPrompt, data, hasFrameInput));
-    steps.push({ nodeId: id, parents, body, modality: 'video', ...batchMeta, ...mediaMeta });
+    steps.push({
+      nodeId: id,
+      parents,
+      body,
+      modality: 'video',
+      ...(mode ? { mode } : {}),
+      ...(maxInputImages !== undefined ? { maxInputImages } : {}),
+      ...batchMeta,
+      ...finalMediaMeta,
+      ...promptSourcesFor('prompt'),
+    });
   }
   if (target) visit(target);
   else for (const id of nodes.keys()) visit(id);

@@ -25,6 +25,7 @@ import {
   type AuthPendingDraft,
   type AuthRecoveryDetail,
 } from './authRecoveryStore';
+import { publicUrl } from '../utils/publicBase';
 
 export * from './authRecoveryStore';
 

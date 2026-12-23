@@ -664,7 +664,7 @@ export function mediaGenerationError(error: unknown, phase?: string): MediaGener
   }
   if (upstreamCode === 'content_policy_violation' || upstreamCode === 'safety_blocked') return 'CONTENT_BLOCKED';
   if (upstreamCode === 'insufficient_balance' || status === 402) return 'BALANCE_LOW';
-  if (upstreamCode === 'tier_model_not_entitled' || upstreamCode === 'tier_request_kind_not_entitled' || upstreamCode === 'model_access_denied') return 'PLAN_NOT_ENTITLED';
+  if (upstreamCode === 'signup_grant_restricted' || upstreamCode === 'tier_model_not_entitled' || upstreamCode === 'tier_request_kind_not_entitled' || upstreamCode === 'model_access_denied') return 'PLAN_NOT_ENTITLED';
   if (
     upstreamCode === 'tier_limit_exceeded'
     || upstreamCode === 'video_concurrency_limit_exceeded'

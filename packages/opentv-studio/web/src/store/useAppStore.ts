@@ -61,6 +61,7 @@ import { initialModels } from '../platform/initialModels';
 import { DEFAULT_MODEL_BY_MODALITY } from '@shared/model-defaults';
 import { atlasUpscalerId } from '@shared/atlas-upscaler';
 import { formatUserError as standaloneError } from '../utils/errorDisplay';
+import { defaultNodeMediaSpecs } from '../utils/nodeParamVisibility';
 import {
   isModelAvailable,
   matchOpenDesignModel,
@@ -127,7 +128,7 @@ import { isHostChromeMode } from '../utils/hostChrome';
 import { clearUploadPreviewUrl } from '../utils/uploadPreviewCache';
 import { sanitizeUserErrorMessage } from '@shared/media-limit';
 import type { ProviderSetupPendingAction } from '../components/modals/ProviderSetupModal';
-import type { WorkflowErrors } from './runPreflight';
+import type { WorkflowErrors, RunInputFocus } from './runPreflight';
 import type { WorkflowActionContext } from './workflowActions';
 
 export type { ThemeMode };
@@ -159,7 +160,7 @@ export type ModalState =
   | { kind: 'missing-assets'; items: MissingArchiveAsset[] }
   | { kind: 'sculta-3d'; initialAssetPath?: string }
   | { kind: 'director-3d'; nodeId: string }
-  | { kind: 'video-editor'; nodeId: string }
+  | { kind: 'video-editor'; nodeId: string; initialTimeline?: CanvasNodeData['editorTimeline'] }
   | { kind: 'provider-setup'; pendingAction?: ProviderSetupPendingAction };
 
 export interface RefreshTemplatesResult {
@@ -655,12 +656,7 @@ function makeDefaultNodeData(
     label: labels[nodeType],
     nodeType,
     status: 'idle',
-    ...(nodeType === 'audio'
-      ? {}
-      : {
-          aspectRatio,
-          resolution: nodeType === 'image' ? '1K' : '720p',
-        }),
+    ...defaultNodeMediaSpecs(nodeType, aspectRatio),
   };
 
   const atlasHasKey = providers.some(
@@ -793,6 +789,7 @@ export interface AppState extends ConfirmationState {
   activeSessionId: Record<string, string>;
   agentTasks: AgentTaskSummary[];
   focusNodeId: string | null;
+  runInputFocus?: RunInputFocus;
   workflowErrors?: WorkflowErrors;
   locateWorkflowError: (next?: boolean) => void;
   dismissWorkflowErrors: () => void;
@@ -894,6 +891,7 @@ export interface AppState extends ConfirmationState {
     opts?: { silentError?: boolean },
   ) => Promise<{ ok: boolean; activeCanvasId: string | null; cancelled?: boolean; error?: string }>;
   getActiveCanvas: () => CanvasDocument | undefined;
+  stillOnCanvas: WorkflowActionContext['stillOnCanvas'];
   getActiveProject: () => ProjectMetadata | undefined;
 
   setNodes: (nodes: CanvasNode[], persist?: boolean, recordHistory?: boolean) => void;
@@ -1109,7 +1107,7 @@ export interface AppState extends ConfirmationState {
     hookId?: OpenTvHookId,
   ) => void;
   openDirector3D: (nodeId: string) => void;
-  openVideoEditor: (nodeId: string) => void;
+  openVideoEditor: (nodeId: string, initialTimeline?: CanvasNodeData['editorTimeline']) => void;
   closeModal: () => void;
 
   pushToast: (message: string, kind?: ToastItem['kind'], billing?: LinkBilling) => void;
@@ -1372,10 +1370,8 @@ function createAppStore(
     return false;
   }
 
-  function stillOnCanvas(doc?: CanvasDocument) {
-    if (signal.aborted || !doc) return false;
-    return matchesSavedCanvas(acknowledged, doc, store.getState().getActiveCanvas());
-  }
+  const stillOnCanvas = (doc?: CanvasDocument) =>
+    !!doc && !signal.aborted && matchesSavedCanvas(acknowledged, doc, store.getState().getActiveCanvas());
 
   async function runExpandedWorkflow(nodeId?: string) {
     const canvas = store.getState().getActiveCanvas();
@@ -2469,6 +2465,7 @@ function createAppStore(
     }
   },
 
+  stillOnCanvas,
   getActiveCanvas: () => {
     const { activeProjectId, activeCanvasId, canvases } = get();
     if (!activeProjectId || !activeCanvasId) return undefined;
@@ -2860,7 +2857,7 @@ function createAppStore(
     set((state) => ({
       canvases: {
         ...state.canvases,
-        [key]: { ...current, nodes: nextNodes, edges: nextEdges, updatedAt: nowIso },
+        [key]: { ...current, nodes: nextNodes, edges: nextEdges, updatedAt: persist ? nowIso : current.updatedAt },
       },
       ...(nextEdges !== current.edges
         ? { selectedEdgeIds: state.selectedEdgeIds.filter((id) => validEdgeIds.has(id)) }
@@ -3436,7 +3433,7 @@ function createAppStore(
     if (!await flushBeforeMutation(activeProjectId, activeCanvasId)) return undefined;
     const { silentToast, ...stitchOpts } = opts ?? {};
     try {
-      const res = await api.stitchCanvas(activeProjectId, activeCanvasId, opts ? stitchOpts : undefined, onSubmitted);
+      const res = await api.stitchCanvas(activeProjectId, activeCanvasId, opts ? stitchOpts : undefined, onSubmitted, get().locale);
       if (res.canvas) {
         applyRemoteCanvas(activeProjectId, activeCanvasId, res.canvas);
       }
@@ -4884,7 +4881,7 @@ function createAppStore(
     navigateApp(buildWorkspacePath(projectId, get().viewMode, targetCanvasId));
   },
 
-  requestFocusNode: (nodeId) => set({ focusNodeId: nodeId }),
+  requestFocusNode: (nodeId) => set({ focusNodeId: nodeId, runInputFocus: undefined }),
 
   locateWorkflowError: (next = false) => {
     const errors = get().workflowErrors;
@@ -5036,9 +5033,9 @@ function createAppStore(
     trackUiClick('overlay', 'open_modal', { modal_kind: 'director-3d' });
     set({ modal: { kind: 'director-3d', nodeId } });
   },
-  openVideoEditor: (nodeId) => {
+  openVideoEditor: (nodeId, initialTimeline) => {
     trackUiClick('overlay', 'open_modal', { modal_kind: 'video-editor' });
-    set({ modal: { kind: 'video-editor', nodeId } });
+    set({ modal: { kind: 'video-editor', nodeId, initialTimeline } });
   },
   closeModal: () => set({ modal: null }),
 

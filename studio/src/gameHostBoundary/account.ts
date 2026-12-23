@@ -1,5 +1,6 @@
 import { buildLoginUrl, navigateToHostedLogin } from '../motion/accountLogin';
 import { dispatchPrivateAccountChanged, subscribePrivateAccountChanged } from '../motion/swrCache';
+import { publicUrl } from '../utils/publicBase';
 
 export { notifyUpgradePlansOpened } from '../motion/upgradeRouting';
 

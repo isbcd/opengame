@@ -2,10 +2,9 @@ import { buildTimelineAssetId } from '@hyperframes/core/timeline-asset-id';
 import { parseHTMLContent } from '@hyperframes/core/compiler/html-document';
 import {
   EXCLUDED_TAGS,
-  ensureHfIds,
-  mintHfId,
   walkCompositionDescendants,
 } from '@hyperframes/parsers/hf-ids';
+import { createHfIdAllocator, ensureHfIds } from './hf-ids.ts';
 import { deduplicateIds, insertAsSibling, type TimelineClipboardClip } from './clipboard-payload.ts';
 import { carryLook, renamedIds } from './clipboard-look.ts';
 import { timedTextPaste, openPastedTextTrack, type PlacementPeer } from './text-paste.ts';
@@ -34,7 +33,7 @@ export function resolveFreeTrack(preferred: PlacedClip, taken: readonly PlacedCl
 /** Gives a clone's root and every descendant a fresh data-hf-id, clear of `taken`. Minted here,
  *  inside the edit, or the server stamps them on the next preview load, behind undo's back.
  *  DOMParser, not a regex, so a `>` inside an attribute value can't defeat it. */
-function remintHfIds(html: string, parser: typeof parseHTMLContent, taken: Set<string>): string {
+function remintHfIds(html: string, parser: typeof parseHTMLContent, mint: ReturnType<typeof createHfIdAllocator>): string {
   const root = parser(html).body.firstElementChild;
   if (!root || ['title', 'meta', 'base', 'link', 'style'].includes(root.localName)) {
     // A tag the HTML parser hoists out of <body> (title/meta/style/base/link)
@@ -47,7 +46,7 @@ function remintHfIds(html: string, parser: typeof parseHTMLContent, taken: Set<s
   walkCompositionDescendants(root, (el) => elements.push(el));
   for (const el of elements) {
     if (EXCLUDED_TAGS.has(el.tagName.toLowerCase())) el.removeAttribute('data-hf-id');
-    else el.setAttribute('data-hf-id', mintHfId(el, taken));
+    else el.setAttribute('data-hf-id', mint(el));
   }
   return root.outerHTML;
 }
@@ -71,7 +70,7 @@ export function pasteElementHtml(
     payload.originSelector,
     payload.originSelectorIndex,
   );
-  const reminted = remintHfIds(html, parseHTMLContent, hfIdsInFile(ensureHfIds(content)));
+  const reminted = remintHfIds(html, parseHTMLContent, createHfIdAllocator(hfIdsInFile(ensureHfIds(content))));
   const deduped = deduplicateIds(reminted, collectHtmlIds(content));
   const opened = openPastedTextTrack(content, deduped, liveElements);
   const pastedRoot = parseHTMLContent(deduped).body.firstElementChild;
@@ -108,9 +107,9 @@ export function pasteTimelineClips(
   let result = content;
   let requiredEnd = 0;
   const domParser = parseHTMLContent;
-  const takenHfIds = hfIdsInFile(ensureHfIds(content));
+  const mint = createHfIdAllocator(hfIdsInFile(ensureHfIds(content)));
   for (const clip of clips) {
-    const reminted = remintHfIds(clip.html, domParser, takenHfIds);
+    const reminted = remintHfIds(clip.html, domParser, mint);
     const deduped = deduplicateIds(reminted, existingIds);
     existingIds = existingIds.concat(collectHtmlIds(deduped));
     const newStart = anchorTime + (clip.start - groupMinStart);

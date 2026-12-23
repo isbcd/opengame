@@ -27,6 +27,7 @@ import { peekCachedGateway } from './gatewayClient';
 import { useMediaCatalog } from './useMediaCatalog';
 import { readWorkspacePage, unresolvedCreateSceneId } from './workspacePageRouting';
 import { installUpgradeIntentResume } from './upgradeIntent';
+import { publicUrl, studioHref } from '../utils/publicBase';
 
 const noPendingSaves = async () => {};
 const LazyArtifactViewer = lazyWithChunkReload(() =>
@@ -106,7 +107,7 @@ function MotionAppContent() {
   const [loadingLayout, setLoadingLayout] = useState<EditorLoadingLayout | null>(null);
   const onNavigate = useCallback((targetHref?: string, opened?: WorkspaceRoute) => {
     setLoadingLayout(getCachedCloudDisklessMode() ? null : readEditorLoadingLayout(surface.current));
-    const target = targetHref ? new URL(targetHref, location.origin) : new URL(location.href);
+    const target = new URL(studioHref(targetHref ? new URL(targetHref, location.origin).href : location.href));
     const nextPage = readWorkspacePage(target.search, target.hash, target.pathname);
     setReady(opened ?? null);
     setRouteError(null);
@@ -185,7 +186,7 @@ function MotionAppContent() {
     setRoute(previous => (previous.projectId === staleId ? { ...previous, projectId: null } : previous));
     setReady(previous => (previous?.artifact?.projectId === staleId ? null : previous));
     if (typeof window === 'undefined') return;
-    const url = new URL(location.href);
+    const url = new URL(studioHref());
     if (!isStandaloneSpaPath(url.pathname, url.search, url.hash) && !isNotFoundSpaPath(url.pathname, url.search, url.hash)) {
       return;
     }

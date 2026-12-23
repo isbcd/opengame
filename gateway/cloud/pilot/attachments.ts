@@ -23,13 +23,14 @@ import type { AttachmentRef } from '@powerformer-internal/pilot-sdk';
 import { sanitizeBrowserAnnotation } from '../../../shared/preview-bridge.ts';
 import { isUuid } from '../../../shared/project-validation.ts';
 import type { ScenarioRun } from '../../../shared/scenario-runs.ts';
-import type { ScenarioDefinition } from '../../../shared/scenarios.ts';
-import type { SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
+import { findScenario, type ScenarioDefinition } from '../../../shared/scenarios.ts';
+import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent.ts';
 import { SANDBOX_WORKSPACE_ROOT } from '../../../shared/agent-projects.ts';
 import { gameAttachmentPath, type GameAttachmentCopy } from '../shelf/attachments.ts';
 import { CloudTurnError } from './models.ts';
 import {
   buildPilotWorkflowContext,
+  buildPilotWorkflowTemplateContext,
   prioritizeWorkflowPoolAssets,
   WORKFLOW_POOL_MOUNT_LIMIT,
 } from './workflow-context.ts';
@@ -118,6 +119,8 @@ export type PilotAttachmentSources = {
   catalogEntry?(kind: CatalogKind, id: string): Promise<{ title: string; technique?: string; repository?: string; scenario?: string } | null | undefined>;
   /** Whether the design project belongs to this workspace (OPEND-6489). Absent when the deployment keeps no design projects. */
   hasDesign?(projectId: string): Promise<boolean>;
+  /** Explicit cloud Design Studio enablement flag for unbound workflow templates (when `hasDesign` is always bound). */
+  designStudioEnabled?: boolean;
   /**
    * A Motion project of this workspace that is not in the trash, by its ID; null when there is none (OPEND-6673).
    * Absent when the deployment keeps no cloud Motion projects.
@@ -341,6 +344,11 @@ type Resolved =
       designStudioEnabled: boolean;
       locale?: string;
       poolFiles: ResolvedWorkflowPoolFile[];
+    }
+  | {
+      kind: 'workflow-template';
+      scenario: ScenarioDefinition;
+      designStudioEnabled: boolean;
     };
 
 /** Checks every attachment against what the server stored; throws a `CloudTurnError` for one it cannot hand over. */
@@ -350,10 +358,23 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
   for (const attachment of attachments) {
     if (!attachment || !CLOUD_ATTACHMENT_KINDS.has(attachment.kind)) throw unsupported();
     if (attachment.kind === 'workflow') {
-      if (sawWorkflow || !attachment.id || !attachment.runId || !isUuid(attachment.runId) || !sources.workflowRun) {
+      if (sawWorkflow || !attachment.id) {
         throw unsupported();
       }
       sawWorkflow = true;
+      if (attachment.runId === undefined) {
+        const scenario = findScenario(attachment.id);
+        if (!scenario) throw unsupported();
+        resolved.push({
+          kind: 'workflow-template',
+          scenario,
+          designStudioEnabled: sources.designStudioEnabled ?? Boolean(sources.hasDesign),
+        });
+        continue;
+      }
+      if (!isUuid(attachment.runId) || !sources.workflowRun) {
+        throw unsupported();
+      }
       let bound: Awaited<ReturnType<NonNullable<PilotAttachmentSources['workflowRun']>>>;
       try {
         bound = await sources.workflowRun(attachment.id, attachment.runId);
@@ -519,7 +540,10 @@ function placedFields(file: Stored, placed: Placed): Entry {
 }
 
 function render(resolved: Resolved[], placed: Placed, max: number): string {
-  const standard = resolved.filter((item): item is Exclude<Resolved, { kind: 'workflow' }> => item.kind !== 'workflow');
+  const standard = resolved.filter(
+    (item): item is Exclude<Resolved, { kind: 'workflow' | 'workflow-template' }> =>
+      item.kind !== 'workflow' && item.kind !== 'workflow-template',
+  );
   const entries: Entry[] = standard.map(item => {
     if (item.kind === 'upload') {
       return {
@@ -595,6 +619,7 @@ function shownImages(files: readonly Stored[]): Set<Stored> {
 export async function preparePilotAttachments(
   attachments: readonly SuperAgentResourceAttachment[] | undefined,
   sources: PilotAttachmentSources,
+  options?: { contextTags?: readonly SuperAgentContextTag[] },
 ): Promise<PilotTurnAttachments | undefined> {
   const resolved = await resolve(attachments ?? [], sources);
   if (!resolved.length) return undefined;
@@ -608,25 +633,37 @@ export async function preparePilotAttachments(
           ? item.poolFiles.map(entry => entry.file)
           : []);
   const workflowItem = resolved.find((item): item is Extract<Resolved, { kind: 'workflow' }> => item.kind === 'workflow');
+  const workflowTemplateItem = resolved.find((item): item is Extract<Resolved, { kind: 'workflow-template' }> => item.kind === 'workflow-template');
   return {
     hasImages: stored.some(file => MODEL_IMAGE_TYPES.has(file.mimeType)),
     hasFiles: stored.some(file => file.shelf),
     motionTitles,
     async handOver({ target, showImages }) {
       const copied = target ? stored.filter(file => file.shelf) : [];
-      if (target && copied.length) {
-        await sources.copyToGame(target.shelfProjectId, copied.map(file => ({
+      // Deduplicate files landing at the exact same sandbox path (e.g. a product photo attached
+      // both as a library asset and inside a workflow run pool) so we copy once and send 1 image ref.
+      const uniqueByPath = new Map<string, Stored>();
+      const pathOf = new Map<Stored, string>();
+      for (const file of copied) {
+        const sandboxPath = `${target!.mountDir}${gameAttachmentPath(file.target ?? file.shelf!.path)}`;
+        pathOf.set(file, sandboxPath);
+        if (!uniqueByPath.has(sandboxPath)) uniqueByPath.set(sandboxPath, file);
+      }
+      const uniqueFiles = [...uniqueByPath.values()];
+      if (target && uniqueFiles.length) {
+        await sources.copyToGame(target.shelfProjectId, uniqueFiles.map(file => ({
           from: file.shelf!,
           contentType: file.mimeType,
           ...(file.target ? { path: file.target } : {}),
         })));
       }
-      const shown = showImages ? shownImages(copied) : new Set<Stored>();
+      const shownUnique = showImages ? shownImages(uniqueFiles) : new Set<Stored>();
+      const shownPaths = new Set([...shownUnique].map(file => pathOf.get(file)!));
       // The path in the sandbox, so the Agent and Pilot find the file whichever projects the session mounts.
-      const placed: Placed = new Map(copied.map(file => [
-        file,
-        { path: `${target!.mountDir}${gameAttachmentPath(file.target ?? file.shelf!.path)}`, shown: shown.has(file) },
-      ]));
+      const placed: Placed = new Map(copied.map(file => {
+        const sandboxPath = pathOf.get(file)!;
+        return [file, { path: sandboxPath, shown: shownPaths.has(sandboxPath) }];
+      }));
       // Long texts (element markup, code, error lines) are cut until the list fits; no attachment is left out.
       let attachmentsText = '';
       for (const max of [4000, 1000, 300, 80]) {
@@ -647,12 +684,19 @@ export async function preparePilotAttachments(
           designStudioEnabled: workflowItem.designStudioEnabled,
           locale: workflowItem.locale,
           poolAssetPaths,
+          ...(options?.contextTags?.length ? { contextTags: options.contextTags } : {}),
+        }));
+      } else if (workflowTemplateItem) {
+        blocks.push(buildPilotWorkflowTemplateContext({
+          scenario: workflowTemplateItem.scenario,
+          designStudioEnabled: workflowTemplateItem.designStudioEnabled,
+          ...(options?.contextTags?.length ? { contextTags: options.contextTags } : {}),
         }));
       }
       const text = blocks.join('\n\n');
-      const references = copied.filter(file => shown.has(file)).map((file): AttachmentRef => ({
+      const references = uniqueFiles.filter(file => shownUnique.has(file)).map((file): AttachmentRef => ({
         kind: 'image',
-        uri: `shelf://${placed.get(file)!.path.slice(SANDBOX_WORKSPACE_ROOT.length + 1)}`,
+        uri: `shelf://${pathOf.get(file)!.slice(SANDBOX_WORKSPACE_ROOT.length + 1)}`,
         mimeType: file.mimeType,
         name: (file.target ?? file.shelf!.path).split('/').pop()!,
         ...(file.sizeBytes ? { sizeBytes: file.sizeBytes } : {}),

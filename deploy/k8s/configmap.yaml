@@ -13,6 +13,8 @@ data:
   APP_DEPLOYMENT_MODE: "cloud"
   APP_PUBLIC_ORIGIN: "https://motion.example.com"
   PREVIEW_PUBLIC_ORIGIN: "https://preview.openmotion.example.com"
+  # Merged host origin (e.g. "https://open-design.ai"); empty keeps every merged-site switch off.
+  APP_MERGED_SITE_ORIGIN: ""
   PREVIEW_TOKEN_TTL_SEC: "900"
   PORT: "4173"
   BIND_HOST: "0.0.0.0"

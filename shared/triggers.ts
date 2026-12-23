@@ -28,7 +28,7 @@ export type TriggerTarget =
  * - `paid_generation_forbidden`: the workspace forbids paid generation.
  * - `webhook_paid_generation`: webhook runs never start paid generation or nested automation.
  */
-export const triggerRunErrorCodes = ['paid_generation_needs_approval', 'paid_generation_forbidden', 'webhook_paid_generation'] as const;
+const triggerRunErrorCodes = ['paid_generation_needs_approval', 'paid_generation_forbidden', 'webhook_paid_generation'] as const;
 export type TriggerRunErrorCode = typeof triggerRunErrorCodes[number];
 
 export function isTriggerRunErrorCode(value: unknown): value is TriggerRunErrorCode {

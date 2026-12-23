@@ -7,6 +7,7 @@ import type {
   ProjectMetadata,
 } from '../../../../../packages/opentv-shared/types.ts';
 import { cloudSignal } from './cloud.ts';
+import { canNodeCarryProjectAspectRatio } from '../utils/nodeParamVisibility.ts';
 
 type ProjectKind = ProjectMetadata['kind'];
 
@@ -56,6 +57,7 @@ function inferAspectRatioFromDocs(docs: CanvasDocument[]): AspectRatio | undefin
       return docRatio as AspectRatio;
     }
     for (const node of doc.nodes) {
+      if (!canNodeCarryProjectAspectRatio(node.type ?? node.data?.nodeType)) continue;
       const ratio = node.data?.aspectRatio;
       if (typeof ratio === 'string' && VALID_ASPECT_RATIOS.has(ratio as AspectRatio)) {
         return ratio as AspectRatio;

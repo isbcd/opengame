@@ -12,7 +12,7 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { useI18n } from '../i18n/I18n';
 import type { Translate } from '../i18n/manifest';
 import { RemixIcon } from '../icons/RemixIcons';
-import { genreLabels } from '../motion/game/gameCatalog';
+import { genreLabels } from '../motion/game/gameCatalogRuntime';
 import { fetchWorkspaceResources, uploadSuperAgentFile } from './superAgentClient';
 import { trackV2ElementClicked } from '../motion/trackingV2';
 import { sanitizeSnakeEnum, sanitizeV2EntityId } from '../../../tracking/v2/contract';
