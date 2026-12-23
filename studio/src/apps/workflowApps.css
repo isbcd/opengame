@@ -456,6 +456,15 @@
   margin-top: 12px;
 }
 
+.od-wa-model-picker .om-picker-trigger {
+  width: 100%;
+  min-width: 0;
+}
+
+.od-wa-model-picker .od-wa-field-lbl {
+  width: 100%;
+}
+
 .od-wa-field-lbl {
   font-size: 11.5px;
   font-weight: 600;
