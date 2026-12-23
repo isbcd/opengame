@@ -73,7 +73,7 @@ export function registerBatchSubmissionTests(fixture: () => {
       if (scenario === 'lost response') {
         expect(retried.map(([args]) => args)).toEqual(generate.mock.calls.slice(2, 4).map(([args]) => args));
       } else {
-        expect(retried.map(([, owner]) => owner.binding.owner.user)).toEqual(scenario === 'mixed' ? ['second'] : ['second', 'second']);
+        expect(retried.map(([, owner]) => owner.binding.owner.user)).toEqual(scenario === 'mixed' ? ['first', 'first'] : ['second', 'second']);
         if (scenario === 'mixed') expect(onError.mock.calls[0][0]).toContain('original account and workspace');
       }
     } finally { capture.mockRestore(); }

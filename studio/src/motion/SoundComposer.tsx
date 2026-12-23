@@ -1,4 +1,4 @@
-import { reportMediaError, useMediaSubmission, AcceptedChatOutsideScope, type MediaSubmission } from './useMediaSubmission';
+import { reportMediaError, useMediaBatch, AcceptedChatOutsideScope, type MediaBatch } from './useMediaSubmission';
 import { startAccountLogin } from './accountLogin';
 import { useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -276,9 +276,9 @@ export function SoundComposer({
   const tags = tabId === 'sfx' ? SOUND_SFX_TAGS : SOUND_MUSIC_TAGS;
   const showStarterChips = effectiveTab === 'music' || effectiveTab === 'sfx' || effectiveTab === 'speech';
 
-  const captureMedia = useMediaSubmission();
-  const submitRef = useRef<(autoRetry?: MediaSubmission) => Promise<void>>(async () => {});
-  const submit = async (autoRetry?: MediaSubmission) => {
+  const captureMedia = useMediaBatch(account);
+  const submitRef = useRef<(autoRetry?: MediaBatch) => Promise<void>>(async () => {});
+  const submit = async (autoRetry?: MediaBatch) => {
     if (!selected || accountNotIncluded || !promptReady || promptTooLong || !referencesReady || busy) return;
     const media = autoRetry ?? captureMedia();
     setBusy(true);

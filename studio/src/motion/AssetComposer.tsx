@@ -1,4 +1,4 @@
-import { reportMediaError, useMediaSubmission, type MediaSubmission } from './useMediaSubmission';
+import { reportMediaError, useMediaBatch, type MediaBatch } from './useMediaSubmission';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
@@ -422,7 +422,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const latest = jobs.find(job => job.id === taskIds.direct);
   useEffect(() => {
     setSubmitError(null);
-  }, [draft.prompt, draft.model, draft.target?.asset.id, draft.target?.versionId, scene?.id]);
+  }, [draft.prompt, draft.model, draft.target?.asset.id, draft.target?.versionId, scene?.id, batchCount, parameterDrafts, draft.references]);
   useEffect(() => {
     if (!showCurrentJob || !latest?.id) {
       lastScrolledJobIdRef.current = undefined;
@@ -442,9 +442,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   }, [grantJob, refreshAccount]);
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
-  const captureMedia = useMediaSubmission();
-  const submitRef = useRef<(autoRetry?: MediaSubmission) => Promise<void>>(async () => {});
-  const submit = async (autoRetry?: MediaSubmission) => {
+  const captureMedia = useMediaBatch(account);
+  const submitRef = useRef<(autoRetry?: MediaBatch) => Promise<void>>(async () => {});
+  const submit = async (autoRetry?: MediaBatch) => {
     if (exhaustedGrant) { openGrantPricing('quota_exhausted'); return; }
     if (!selected || accountNotIncluded || !promptReady || busy || uploadingReferences || invalidReferences || capabilityBlocked) return;
     // Recheck the absolute expiry at click time even when an idle tab hasn't rerendered.
@@ -535,7 +535,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
                 primaryFailure,
                 { pageName: trackingPage, studioId: effectiveStudioId, modality: draft.modality, provider: selected.provider },
               );
-              if (!gate) reportMediaError(onError, primaryFailure);
+              if (!gate) { if (conflict) setSubmitError(conflict.message); reportMediaError(onError, primaryFailure); }
             }
           }
           tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
