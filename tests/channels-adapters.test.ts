@@ -11,7 +11,15 @@ import {
   downloadInboundAttachment,
   isPrivateAddress,
 } from '../src/channels/attachment-downloader.ts';
-import { createPgChannelActorAuthorizer } from '../src/channels/cloud-runtime-helpers.ts';
+import {
+  channelPilotSessionKey,
+  createOwnerAmrIdentityResolver,
+  createOwnerPilotSession,
+  createPgChannelActorAuthorizer,
+  parseChannelPilotSessionKey,
+} from '../src/channels/cloud-runtime-helpers.ts';
+import { createPilotAuthorization } from '../gateway/cloud/pilot/authorization.ts';
+import { AmrPilotAuthClient } from '../src/auth/amr-pilot-auth.ts';
 import { buildChannelCredentialAad, ChannelCredentialCipher, fetchWithRetryAfter } from '../src/channels/crypto.ts';
 import { createChannelGatewayManager } from '../src/channels/gateway-manager.ts';
 import {
@@ -1230,4 +1238,171 @@ test('first DM pairing_request assigns owner role and routes approved owner to O
   const inviteDecision = await service.decidePairing(owner, inviteChannel.id, inviteReq.id, true);
   assert.deepEqual(inviteDecision.channel.config.allowedSenders, ['ou_invited']);
   assert.deepEqual(inviteDecision.channel.config.collaboratorSenders, ['ou_invited']);
+});
+
+test('owner-scoped AmrPilotSession resolves writable AMR identity, fails closed on revoked/read-only, and propagates lookup errors as 503', async () => {
+  const owner = { workspaceId: 'ws-local-1', ownerId: 'usr-local-1' };
+  const key = channelPilotSessionKey(owner);
+  assert.equal(key, 'channel:ws-local-1:usr-local-1');
+  assert.deepEqual(parseChannelPilotSessionKey(key), owner);
+  assert.equal(parseChannelPilotSessionKey('pat:abc'), null);
+  assert.equal(parseChannelPilotSessionKey('channel:missing-sep'), null);
+
+  let mode: 'ok' | 'read_only' | 'revoked' | 'throw' = 'ok';
+  const resolver = createOwnerAmrIdentityResolver({
+    authMode: 'oidc',
+    authStore: {
+      findMembership: async () => ({
+        user: { id: owner.ownerId, oidcSub: 'oidc-sub-1', email: null, displayName: 'Owner', avatarUrl: null, planTier: null },
+        workspace: {
+          id: owner.workspaceId,
+          slug: 'ws-1',
+          externalWorkspaceId: 'ext-ws-1',
+          name: 'WS 1',
+          ownerUserId: owner.ownerId,
+          defaultModels: {},
+        },
+        role: 'owner',
+      }),
+    },
+    amrIdentity: {
+      lookupIdentity: async () => {
+        if (mode === 'throw') throw new Error('AMR identity 503');
+        if (mode === 'revoked') return { kind: 'inactive', status: 'suspended' };
+        return {
+          kind: 'ok',
+          data: {
+            active: true,
+            status: 'active',
+            authUserId: 'oidc-sub-1',
+            appUserId: 'app-user-1',
+            email: null,
+            name: 'Owner',
+            image: null,
+            workspace: {
+              workspaceId: 'ext-ws-1',
+              workspaceName: 'WS 1',
+              workspaceType: 'team',
+              workspaceMemberId: 'mem-1',
+              role: 'owner',
+              lifecycleState: 'active',
+              effectiveWriteAccess: mode === 'read_only' ? 'read_only' : 'writable',
+            },
+          },
+        };
+      },
+    },
+  });
+
+  const session = createOwnerPilotSession(owner, resolver);
+  assert.equal(session.key, 'channel:ws-local-1:usr-local-1');
+  assert.deepEqual(await session.readIdentity(), { actor: 'app-user-1', workspace: 'ext-ws-1' });
+
+  mode = 'read_only';
+  assert.equal(await session.readIdentity(), null);
+
+  mode = 'revoked';
+  assert.equal(await session.readIdentity(), null);
+
+  mode = 'throw';
+  await assert.rejects(() => session.readIdentity(), /AMR identity 503/);
+
+  const pilotAuth = createPilotAuthorization(
+    new AmrPilotAuthClient({ baseUrl: 'http://amr.internal:8080', serviceToken: 'svc-tok' }),
+    { PILOT_URLS: 'http://pilot.internal:9000' },
+  );
+  await assert.rejects(
+    () => pilotAuth.access(session).open(),
+    (err: unknown) => err instanceof Error && (err as { code?: string; status?: number }).code === 'PILOT_AUTH_UNAVAILABLE'
+      && (err as { status?: number }).status === 503,
+  );
+});
+
+test('Slack startTransport emits botIdentity via auth.test and tolerates auth.test failure without blocking connect', async () => {
+  const OriginalWebSocket = globalThis.WebSocket;
+  class FakeWebSocket extends EventTarget {
+    static OPEN = 1;
+    readyState = 1;
+    constructor(_url: string) {
+      super();
+      queueMicrotask(() => {
+        this.dispatchEvent(new Event('open'));
+      });
+    }
+    send() {}
+    close() {}
+  }
+  globalThis.WebSocket = FakeWebSocket as unknown as typeof WebSocket;
+
+  try {
+    const adapter = getChannelAdapter('slack');
+    const statuses: Array<{ status: string; botIdentity?: unknown }> = [];
+    const channel = makeTestChannel({
+      platform: 'slack',
+      transport: 'slack_socket_mode',
+      botIdentity: null,
+      credentials: { botToken: 'xoxb-test-token', appToken: 'xapp-test-token' },
+    });
+
+    const transportOk = await adapter.startTransport!(
+      channel,
+      {
+        onInbound: async () => {},
+        onStatus: async (status, _err, botIdentity) => {
+          statuses.push({ status, botIdentity });
+        },
+      },
+      {
+        fetchImpl: (async (url) => {
+          const u = String(url);
+          if (u.endsWith('/auth.test')) {
+            return Response.json({ ok: true, user_id: 'U_BOT_1', user: 'odi_bot', team: 'OpenDesign Team' });
+          }
+          if (u.endsWith('/apps.connections.open')) {
+            return Response.json({ ok: true, url: 'wss://slack.example.test/ws' });
+          }
+          return Response.json({ ok: false }, { status: 404 });
+        }) as typeof fetch,
+      },
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    await transportOk.stop();
+
+    const withIdentity = statuses.find((s) => s.status === 'connected' && s.botIdentity);
+    assert.deepEqual(withIdentity?.botIdentity, {
+      botId: 'U_BOT_1',
+      botUsername: 'odi_bot',
+      botName: 'odi_bot',
+      teamName: 'OpenDesign Team',
+    });
+
+    // auth.test failure must NOT prevent Socket Mode connection
+    const failStatuses: Array<{ status: string; error?: string | null }> = [];
+    const transportFailProbe = await adapter.startTransport!(
+      channel,
+      {
+        onInbound: async () => {},
+        onStatus: async (status, err) => {
+          failStatuses.push({ status, error: err });
+        },
+      },
+      {
+        fetchImpl: (async (url) => {
+          const u = String(url);
+          if (u.endsWith('/auth.test')) {
+            throw new Error('slack auth.test down');
+          }
+          if (u.endsWith('/apps.connections.open')) {
+            return Response.json({ ok: true, url: 'wss://slack.example.test/ws' });
+          }
+          return Response.json({ ok: false }, { status: 404 });
+        }) as typeof fetch,
+      },
+    );
+    await new Promise((r) => setTimeout(r, 20));
+    await transportFailProbe.stop();
+    assert.ok(failStatuses.some((s) => s.status === 'connected' && !s.error));
+  } finally {
+    globalThis.WebSocket = OriginalWebSocket;
+  }
 });

@@ -231,6 +231,7 @@ export const slackAdapter: ChannelAdapter = {
   ): Promise<ActiveChannelTransport> {
     const fetchImpl = options?.fetchImpl ?? fetch;
     const appToken = channel.credentials.appToken?.trim();
+    const botToken = channel.credentials.botToken?.trim();
     if (!appToken) {
       throw new Error('Slack App Token (xapp-...) is required for Socket Mode.');
     }
@@ -239,11 +240,54 @@ export const slackAdapter: ChannelAdapter = {
     let activeWs: WebSocket | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let backoffMs = 2000;
+    let cachedBotIdentity: ChannelBotIdentity | undefined = channel.botIdentity ?? undefined;
+    let identityProbePromise: Promise<ChannelBotIdentity | undefined> | null = null;
+
+    const probeBotIdentity = (): Promise<ChannelBotIdentity | undefined> => {
+      if (cachedBotIdentity?.botId) return Promise.resolve(cachedBotIdentity);
+      if (!botToken) return Promise.resolve(undefined);
+      if (identityProbePromise) return identityProbePromise;
+      identityProbePromise = (async () => {
+        try {
+          const authRes = await fetchImpl(`${SLACK_API}/auth.test`, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${botToken}`, 'Content-Type': 'application/json' },
+            signal: options?.signal,
+          });
+          const authData = (await authRes.json().catch(() => {
+            // fail-open: Slack auth.test non-JSON body never blocks Socket Mode connect.
+            return {};
+          })) as {
+            ok?: boolean;
+            user_id?: string;
+            user?: string;
+            bot_id?: string;
+            team?: string;
+          };
+          if (!authRes.ok || !authData.ok) return undefined;
+          const identity: ChannelBotIdentity = {
+            ...(authData.user_id || authData.bot_id ? { botId: authData.user_id ?? authData.bot_id } : {}),
+            ...(authData.user ? { botUsername: authData.user, botName: authData.user } : {}),
+            ...(authData.team ? { teamName: authData.team } : {}),
+          };
+          cachedBotIdentity = identity;
+          return identity;
+        } catch {
+          // fail-open: Slack auth.test probe is best-effort and never blocks Socket Mode connect.
+          return undefined;
+        } finally {
+          identityProbePromise = null;
+        }
+      })();
+      return identityProbePromise;
+    };
 
     const connect = async () => {
       if (stopped || options?.signal?.aborted) return;
       try {
         await callbacks.onStatus?.('connecting', null);
+        // Kick off auth.test probe in parallel so it never blocks Socket Mode open.
+        const identityPromise = probeBotIdentity();
         const openRes = await fetchImpl(`${SLACK_API}/apps.connections.open`, {
           method: 'POST',
           headers: { Authorization: `Bearer ${appToken}`, 'Content-Type': 'application/json' },
@@ -263,7 +307,15 @@ export const slackAdapter: ChannelAdapter = {
 
         ws.addEventListener('open', () => {
           backoffMs = 2000;
+          if (cachedBotIdentity) {
+            void callbacks.onStatus?.('connected', null, cachedBotIdentity);
+            return;
+          }
           void callbacks.onStatus?.('connected', null);
+          void identityPromise.then((identity) => {
+            if (!identity || stopped || activeWs !== ws) return;
+            void callbacks.onStatus?.('connected', null, identity);
+          });
         });
 
         ws.addEventListener('message', (evt) => {

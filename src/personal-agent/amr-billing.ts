@@ -2,10 +2,13 @@
  * AMR Workspace Billing Preflight gate for cloud Odi Brain turns.
  *
  * Enforces the production AMR billing preflight contract:
- * - Endpoint: `GET /api/v1/workspaces/{workspaceId}/billing/preflight`
+ * - Cloud internal-token endpoint (when owner AMR identity is resolved):
+ *   `GET /api/internal/billing/summary/{appUserId}?workspaceId={externalWorkspaceId}`
+ * - Legacy fallback (unit tests without an identity resolver):
+ *   `GET /api/v1/workspaces/{workspaceId}/billing/preflight`
  * - Auth: `x-internal-token` ONLY (NEVER `Authorization: Bearer`)
- * - 200 (allowed) -> proceed with LLM call using preserved idempotent `requestId`
- * - 403 (free tier / plan blocked) -> reject with 0 LLM calls
+ * - 401 -> `BILLING_SERVICE_UNAUTHENTICATED` (NEVER `QUOTA_EXCEEDED`)
+ * - 403 -> `BILLING_WORKSPACE_FORBIDDEN` (0 LLM calls)
  * - 422 (`usage_limit_exceeded`) / 402 (insufficient balance) -> circuit-break
  *   with 0 LLM calls and emit structured `onPreflightBlocked` alert callback
  * - 5xx / timeout / transport error -> strictly 0 retries, fail closed with
@@ -18,6 +21,7 @@ import type {
   PersonalAgentBrainSummarizeRequest,
   PersonalAgentBrainTurnRequest,
   PersonalAgentBrainTurnResult,
+  PersonalAgentOwner,
 } from './types.ts';
 
 export type BillingDailyQuota = {
@@ -36,8 +40,18 @@ export type BillingErrorCode =
   | 'BILLING_INSUFFICIENT_CREDITS'
   | 'BILLING_WORKSPACE_FORBIDDEN'
   | 'BILLING_RATE_LIMITED'
+  | 'BILLING_SERVICE_UNAUTHENTICATED'
   | 'BILLING_SERVICE_UNAVAILABLE'
   | 'BILLING_PREFLIGHT_REJECTED';
+
+export type AmrBillingOwnerIdentity = {
+  appUserId: string;
+  externalWorkspaceId: string;
+  amrWorkspaceMemberId?: string;
+  amrWorkspaceRole?: string;
+  amrWorkspaceLifecycleState?: string;
+  effectiveWriteAccess?: string;
+};
 
 export type BillingPreflightResult = {
   allowed: boolean;
@@ -57,13 +71,21 @@ export type BillingPreflightBlockedEvent = {
   status: number;
   code: string;
   errorCode: BillingErrorCode;
-  reason: 'free_tier_blocked' | 'daily_limit_exceeded' | 'insufficient_balance' | 'rate_limited' | 'upstream_error' | 'rejected';
+  reason:
+    | 'free_tier_blocked'
+    | 'daily_limit_exceeded'
+    | 'insufficient_balance'
+    | 'rate_limited'
+    | 'service_unauthenticated'
+    | 'upstream_error'
+    | 'rejected';
   result: BillingPreflightResult;
 };
 
 export type PreflightWorkspaceBillingInput = {
   baseUrl: string;
   workspaceId: string;
+  ownerIdentity?: AmrBillingOwnerIdentity | null;
   internalToken?: string;
   requestId?: string;
   fetchImpl?: typeof fetch;
@@ -77,13 +99,42 @@ export type AmrGatedBrainPortDeps = {
   internalToken: string;
   fetchImpl?: typeof fetch;
   preflightTimeoutMs?: number;
+  resolveOwnerIdentity?: (owner: PersonalAgentOwner) => Promise<AmrBillingOwnerIdentity | null>;
   onPreflightBlocked?: (event: BillingPreflightBlockedEvent) => void;
 };
 
+const WORKSPACE_FORBIDDEN_CODES = new Set([
+  'free_tier_not_allowed',
+  'workspace_billing_scope_forbidden',
+  'workspace_billing_scope_locked',
+  'workspace_billing_scope_not_supported',
+]);
+
+const SERVICE_UNAUTH_CODES = new Set([
+  'unauthenticated',
+  'unauthorized',
+  'invalid_internal_token',
+  'missing_workspace_context',
+]);
+
+function toFiniteCreditNumber(value: unknown): number {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : 0;
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value.trim());
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
 export function resolveBillingErrorCode(status: number, code?: string): BillingErrorCode {
+  if (status === 401 || (code && SERVICE_UNAUTH_CODES.has(code))) {
+    return 'BILLING_SERVICE_UNAUTHENTICATED';
+  }
   if (status === 422 || code === 'usage_limit_exceeded') return 'BILLING_DAILY_LIMIT_EXCEEDED';
   if (status === 402 || code === 'insufficient_balance') return 'BILLING_INSUFFICIENT_CREDITS';
-  if (status === 403 || code === 'free_tier_not_allowed') return 'BILLING_WORKSPACE_FORBIDDEN';
+  if (status === 403 || (code && WORKSPACE_FORBIDDEN_CODES.has(code))) {
+    return 'BILLING_WORKSPACE_FORBIDDEN';
+  }
   if (status === 429) return 'BILLING_RATE_LIMITED';
   if (status >= 500 || code === 'billing_preflight_unavailable' || code === 'billing_upstream_error') {
     return 'BILLING_SERVICE_UNAVAILABLE';
@@ -92,9 +143,10 @@ export function resolveBillingErrorCode(status: number, code?: string): BillingE
 }
 
 function classifyBlockReason(status: number, code?: string): BillingPreflightBlockedEvent['reason'] {
+  if (status === 401 || (code && SERVICE_UNAUTH_CODES.has(code))) return 'service_unauthenticated';
   if (status === 422 || code === 'usage_limit_exceeded') return 'daily_limit_exceeded';
   if (status === 402 || code === 'insufficient_balance') return 'insufficient_balance';
-  if (status === 403) return 'free_tier_blocked';
+  if (status === 403 || (code && WORKSPACE_FORBIDDEN_CODES.has(code))) return 'free_tier_blocked';
   if (status === 429) return 'rate_limited';
   if (status >= 500) return 'upstream_error';
   return 'rejected';
@@ -114,8 +166,15 @@ export async function preflightWorkspaceBilling(
   }
 
   const requestId = input.requestId?.trim() || randomUUID();
+  const appUserId = input.ownerIdentity?.appUserId?.trim();
+  const externalWorkspaceId = input.ownerIdentity?.externalWorkspaceId?.trim() || input.workspaceId;
+  const useInternalSummary = Boolean(appUserId);
+
   try {
-    const url = `${input.baseUrl.replace(/\/+$/, '')}/api/v1/workspaces/${encodeURIComponent(input.workspaceId)}/billing/preflight`;
+    const cleanBase = input.baseUrl.replace(/\/+$/, '');
+    const url = useInternalSummary
+      ? `${cleanBase}/api/internal/billing/summary/${encodeURIComponent(appUserId!)}?workspaceId=${encodeURIComponent(externalWorkspaceId)}`
+      : `${cleanBase}/api/v1/workspaces/${encodeURIComponent(input.workspaceId)}/billing/preflight`;
     // Strictly single request (0 retries) and strictly `x-internal-token` (never Authorization: Bearer).
     const response = await (input.fetchImpl ?? fetch)(url, {
       method: 'GET',
@@ -157,9 +216,30 @@ export async function preflightWorkspaceBilling(
 
     let status = response.status;
     let allowed = response.ok && (typeof payload.allowed === 'boolean' ? payload.allowed : true);
+    let plan: string | undefined = typeof payload.plan === 'string' ? payload.plan : undefined;
 
-    // Handle HTTP 200 structured denial payloads (enforced daily quota exhausted or insufficient funding/task balance).
-    if (response.ok) {
+    if (response.ok && useInternalSummary) {
+      const totalAvailableCreditsUsd = toFiniteCreditNumber(payload.totalAvailableCreditsUsd);
+      const balanceUsd = toFiniteCreditNumber(payload.balanceUsd);
+      const signupGrant = payload.signupGrant && typeof payload.signupGrant === 'object'
+        ? (payload.signupGrant as Record<string, unknown>)
+        : undefined;
+      const signupGrantActive = signupGrant?.status === 'active';
+      allowed = totalAvailableCreditsUsd > 0 || balanceUsd > 0 || signupGrantActive;
+      if (!allowed) {
+        status = 402;
+        code = code ?? 'insufficient_balance';
+        message = message ?? 'Workspace balance is insufficient for this request.';
+      }
+      if (!plan) {
+        if (typeof payload.membershipTier === 'string' && payload.membershipTier.trim()) {
+          plan = payload.membershipTier.trim();
+        } else if (Object.hasOwn(payload, 'membershipTier') && payload.membershipTier === null) {
+          plan = 'free';
+        }
+      }
+    } else if (response.ok) {
+      // Handle HTTP 200 structured denial payloads (enforced daily quota exhausted or insufficient funding/task balance).
       const remaining = quota?.remainingTokens ?? quota?.remaining;
       if (quota?.enforced && typeof remaining === 'number' && remaining <= 0) {
         allowed = false;
@@ -188,7 +268,7 @@ export async function preflightWorkspaceBilling(
       ...(errorCode ? { errorCode } : {}),
       ...(message ? { message } : {}),
       ...(quota ? { dailyQuota: quota } : {}),
-      ...(typeof payload.plan === 'string' ? { plan: payload.plan } : {}),
+      ...(plan ? { plan } : {}),
     };
   } finally {
     clearTimeout(timer);
@@ -203,11 +283,63 @@ export function createAmrGatedBrainPort(deps: AmrGatedBrainPortDeps): PersonalAg
     requestId: string,
     signal?: AbortSignal,
   ): Promise<void> {
+    let ownerIdentity: AmrBillingOwnerIdentity | null | undefined;
+    if (deps.resolveOwnerIdentity) {
+      try {
+        ownerIdentity = await deps.resolveOwnerIdentity({ workspaceId, ownerId });
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : 'AMR identity lookup failed.';
+        throw new CloudError('SERVICE_UNAVAILABLE', msg, {
+          status: 503,
+          retryable: false,
+          details: {
+            billingGate: 'amr_preflight',
+            billingCode: 'billing_preflight_unavailable',
+            errorCode: 'BILLING_SERVICE_UNAVAILABLE' satisfies BillingErrorCode,
+            httpStatus: 503,
+            requestId,
+          },
+        });
+      }
+      if (!ownerIdentity) {
+        const blockedResult: BillingPreflightResult = {
+          allowed: false,
+          status: 403,
+          code: 'workspace_billing_scope_forbidden',
+          errorCode: 'BILLING_WORKSPACE_FORBIDDEN',
+          message: 'Workspace membership or AMR billing identity could not be verified.',
+          requestId,
+        };
+        deps.onPreflightBlocked?.({
+          workspaceId,
+          ownerId,
+          requestId,
+          status: 403,
+          code: 'workspace_billing_scope_forbidden',
+          errorCode: 'BILLING_WORKSPACE_FORBIDDEN',
+          reason: 'free_tier_blocked',
+          result: blockedResult,
+        });
+        throw new CloudError('FORBIDDEN', blockedResult.message!, {
+          status: 403,
+          retryable: false,
+          details: {
+            billingGate: 'amr_preflight',
+            billingCode: 'workspace_billing_scope_forbidden',
+            errorCode: 'BILLING_WORKSPACE_FORBIDDEN' satisfies BillingErrorCode,
+            httpStatus: 403,
+            requestId,
+          },
+        });
+      }
+    }
+
     let result: BillingPreflightResult;
     try {
       result = await preflightWorkspaceBilling({
         baseUrl: deps.amrBaseUrl,
         workspaceId,
+        ownerIdentity,
         internalToken: deps.internalToken,
         requestId,
         fetchImpl: deps.fetchImpl,
@@ -235,15 +367,17 @@ export function createAmrGatedBrainPort(deps: AmrGatedBrainPortDeps): PersonalAg
 
     const status = result.status >= 400 && result.status < 600 ? result.status : 403;
     const billingCode = result.code ?? (
-      status === 422
-        ? 'usage_limit_exceeded'
-        : status === 402
-          ? 'insufficient_balance'
-          : status === 403
-            ? 'free_tier_not_allowed'
-            : status >= 500
-              ? 'billing_upstream_error'
-              : 'billing_preflight_rejected'
+      status === 401
+        ? 'unauthenticated'
+        : status === 422
+          ? 'usage_limit_exceeded'
+          : status === 402
+            ? 'insufficient_balance'
+            : status === 403
+              ? 'free_tier_not_allowed'
+              : status >= 500
+                ? 'billing_upstream_error'
+                : 'billing_preflight_rejected'
     );
     const errorCode = resolveBillingErrorCode(status, billingCode);
 
@@ -258,13 +392,15 @@ export function createAmrGatedBrainPort(deps: AmrGatedBrainPortDeps): PersonalAg
       result: { ...result, errorCode },
     });
 
-    const errCode: CloudErrorCode = status === 403
-      ? 'FORBIDDEN'
-      : status === 429
-        ? 'RATE_LIMITED'
-        : status >= 500
-          ? 'SERVICE_UNAVAILABLE'
-          : 'QUOTA_EXCEEDED';
+    const errCode: CloudErrorCode = status === 401
+      ? 'UNAUTHORIZED'
+      : status === 403
+        ? 'FORBIDDEN'
+        : status === 429
+          ? 'RATE_LIMITED'
+          : status >= 500
+            ? 'SERVICE_UNAVAILABLE'
+            : 'QUOTA_EXCEEDED';
 
     throw new CloudError(
       errCode,

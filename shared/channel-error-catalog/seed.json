@@ -102,6 +102,140 @@
         }
       }
     },
+    "BILLING_SERVICE_UNAUTHENTICATED": {
+      "code": "BILLING_SERVICE_UNAUTHENTICATED",
+      "severity": "error",
+      "retryable": false,
+      "defaultHttpStatus": 401,
+      "locales": {
+        "zh-CN": {
+          "title": "计费服务鉴权失败",
+          "summary": "当前服务未能通过计费系统的内部身份校验，这并非您的额度用尽，也不会误报为机器人令牌失效。",
+          "bullets": [
+            "此问题属于服务端内部配置异常，并非您的账号额度或机器人 Token 问题",
+            "请保留错误码并联系平台管理员检查内部服务令牌配置"
+          ],
+          "hint": "无需重新绑定机器人或充值，等待服务恢复后重试即可。"
+        },
+        "en-US": {
+          "title": "Billing service authentication failed",
+          "summary": "The service could not authenticate with the internal billing API. This is not a quota exhaustion or bot token error.",
+          "bullets": [
+            "This is a server-side internal authentication issue, not your account balance or bot credentials",
+            "Share the error code with an administrator to verify internal service token configuration"
+          ],
+          "hint": "You do not need to reconnect your bot or add credits."
+        }
+      }
+    },
+    "CLOUD_MODEL_AUTH_FAILED": {
+      "code": "CLOUD_MODEL_AUTH_FAILED",
+      "severity": "error",
+      "retryable": false,
+      "defaultHttpStatus": 401,
+      "locales": {
+        "zh-CN": {
+          "title": "云端模型网关鉴权失败",
+          "summary": "请求云端模型网关时缺少有效的工作区上下文或内部服务令牌，请稍后重试或联系管理员。",
+          "bullets": [
+            "这并非 Discord、Slack 或飞书机器人令牌错误",
+            "请确认渠道绑定的工作区与当前云端身份映射正常"
+          ],
+          "hint": "如持续出现，请保留错误码联系平台支持团队。"
+        },
+        "en-US": {
+          "title": "Cloud model gateway authentication failed",
+          "summary": "The cloud model gateway rejected internal authentication or workspace context headers.",
+          "bullets": [
+            "This is not a Discord, Slack, or Feishu bot credential error",
+            "Verify the channel owner's workspace mapping and internal gateway token configuration"
+          ],
+          "hint": "If the problem persists, share the error code with support."
+        }
+      }
+    },
+    "MODEL_NOT_ENTITLED": {
+      "code": "MODEL_NOT_ENTITLED",
+      "severity": "warning",
+      "retryable": false,
+      "defaultHttpStatus": 403,
+      "locales": {
+        "zh-CN": {
+          "title": "当前套餐暂不支持该模型",
+          "summary": "所选云端模型超出当前工作区套餐权限，请切换到默认模型或升级套餐后重试。",
+          "bullets": [
+            "可在设置中切换为当前套餐可用的默认模型",
+            "升级工作区套餐后即可解锁更高阶模型"
+          ],
+          "hint": "渠道连接保持正常，无需重新配置机器人。",
+          "actions": [{ "id": "billing", "label": "查看套餐", "kind": "billing", "url": "{{billingUrl}}" }]
+        },
+        "en-US": {
+          "title": "Model not included in your plan",
+          "summary": "The requested cloud model is not available on this workspace plan. Switch to a supported default model or upgrade.",
+          "bullets": [
+            "Choose a model available on your current plan in settings",
+            "Upgrade your workspace plan to unlock additional models"
+          ],
+          "hint": "Your channel connection stays active — no bot reconfiguration is needed.",
+          "actions": [{ "id": "billing", "label": "View Plans", "kind": "billing", "url": "{{billingUrl}}" }]
+        }
+      }
+    },
+    "AMR_SESSION_REQUIRED": {
+      "code": "AMR_SESSION_REQUIRED",
+      "severity": "warning",
+      "retryable": false,
+      "defaultHttpStatus": 401,
+      "locales": {
+        "zh-CN": {
+          "title": "需要重新验证云端账号身份",
+          "summary": "未能确认渠道所有者的有效云端会话或写入权限，请前往工作台重新登录后重试。",
+          "bullets": [
+            "这并非机器人 Token 失效，请勿反复重置平台令牌",
+            "请确认渠道所有者已登录且对当前工作区具备写入权限"
+          ],
+          "hint": "重新登录并确认工作区权限后，直接重发消息即可。",
+          "actions": [{ "id": "studio", "label": "打开工作台", "kind": "link", "url": "{{odiUrl}}" }]
+        },
+        "en-US": {
+          "title": "Cloud sign-in required",
+          "summary": "The channel owner's cloud identity or workspace write access could not be verified. Sign in again in Studio and retry.",
+          "bullets": [
+            "This is not a bot token error — you do not need to rotate your platform credentials",
+            "Confirm the channel owner is signed in with write access to this workspace"
+          ],
+          "hint": "Send your message again after refreshing your cloud session.",
+          "actions": [{ "id": "studio", "label": "Open Studio", "kind": "link", "url": "{{odiUrl}}" }]
+        }
+      }
+    },
+    "PILOT_AUTH_UNAVAILABLE": {
+      "code": "PILOT_AUTH_UNAVAILABLE",
+      "severity": "warning",
+      "retryable": true,
+      "defaultHttpStatus": 503,
+      "locales": {
+        "zh-CN": {
+          "title": "云端会话校验服务暂时不可用",
+          "summary": "暂时无法联系云端授权服务校验本次任务身份，请稍后重试。",
+          "bullets": [
+            "等待 30–60 秒后重新发送消息",
+            "这并非机器人凭据错误或额度用尽"
+          ],
+          "hint": "此次拦截不会扣除任何工作区积分。"
+        },
+        "en-US": {
+          "title": "Cloud authorization temporarily unavailable",
+          "summary": "Could not reach the cloud authorization service to verify this turn. Please try again in a moment.",
+          "bullets": [
+            "Wait 30–60 seconds and send your message again",
+            "This is not a bot credential error or quota limit"
+          ],
+          "hint": "No workspace credits were charged for this request."
+        }
+      }
+    },
     "BILLING_SERVICE_UNAVAILABLE": {
       "code": "BILLING_SERVICE_UNAVAILABLE",
       "severity": "warning",

@@ -8,6 +8,7 @@ import { createPgAuthStore } from '../auth/store.ts';
 import { getChannelAdapter } from '../channels/adapters/index.ts';
 import {
   createCloudAmrBrainPort,
+  createOwnerAmrIdentityResolver,
   createPgChannelActorAuthorizer,
 } from '../channels/cloud-runtime-helpers.ts';
 import { createWorkerTurnJobBridge } from '../channels/cloud-turn-job-bridge.ts';
@@ -317,9 +318,20 @@ export async function bootstrapChannelsWorkerFromEnv(
   const publicOrigin = vars.get('publicOrigin') || 'https://cloud.opendesign.local';
   const previewOrigin = env.PREVIEW_PUBLIC_ORIGIN?.trim() || undefined;
   const personalAgentStore = createPgPersonalAgentStore(dbHandle.db);
+  const ownerIdentityResolver = amrIdentity
+    ? createOwnerAmrIdentityResolver({
+        authStore,
+        authMode,
+        amrIdentity,
+      })
+    : undefined;
+
   const personalAgentBrain = createCloudAmrBrainPort({
     amrApiInternalUrl: env.AMR_API_INTERNAL_URL,
+    linkUrl: env.OPENDESIGN_LINK_URL,
+    pilotUrls: env.PILOT_URLS,
     internalToken,
+    resolveOwnerIdentity: ownerIdentityResolver,
     fetchImpl: workerFetch,
     onPreflightBlocked: (ev) => {
       console.warn(JSON.stringify({
@@ -329,6 +341,7 @@ export async function bootstrapChannelsWorkerFromEnv(
         requestId: ev.requestId,
         status: ev.status,
         code: ev.code,
+        errorCode: ev.errorCode,
       }));
     },
   });

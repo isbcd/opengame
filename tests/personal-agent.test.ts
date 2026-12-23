@@ -21,6 +21,9 @@ import { buildOdiHistory } from '../src/personal-agent/brain.ts';
 import { generateProactiveBriefs } from '../src/personal-agent/briefs.ts';
 import {
   createHttpLlmBrainPort,
+  DEFAULT_CLOUD_LLM_MODEL,
+  discoverDefaultPilotModel,
+  resetDefaultPilotModelCacheForTests,
   resolveEnvLlmConfig,
 } from '../src/personal-agent/llm-client.ts';
 import { buildMemoryDigest } from '../src/personal-agent/memory-digest.ts';
@@ -973,4 +976,140 @@ test('Proactive briefs and memory digest helpers generate expected structure', (
   });
   assert.equal(briefs.length, 2);
   assert.equal(briefs[0]!.kind, 'creative_spark');
+});
+
+test('Odi Link Cloud LLM Gateway: prefers OPENDESIGN_LINK_URL, sends AMR 4-tuple headers, discovers default model, and maps Link 401/402/403/429 with 0 retries', async () => {
+  resetDefaultPilotModelCacheForTests();
+  try {
+    // 1. Prefers OPENDESIGN_LINK_URL over AMR_API_INTERNAL_URL and defaults to deepseek-v4.1-flash
+    const linkCfg = resolveEnvLlmConfig({
+      APP_DEPLOYMENT_MODE: 'cloud',
+      OPENDESIGN_LINK_URL: 'https://link.internal.test',
+      AMR_API_INTERNAL_URL: 'https://amr.internal.test',
+      PILOT_URLS: 'http://pilot-a.internal:9000,http://pilot-b.internal:9000',
+      OPENDESIGN_INTERNAL_API_TOKEN: 'internal-link-tok',
+    });
+    assert.ok(linkCfg);
+    assert.equal(linkCfg.baseUrl, 'https://link.internal.test/v1');
+    assert.equal(linkCfg.model, DEFAULT_CLOUD_LLM_MODEL);
+    assert.equal(DEFAULT_CLOUD_LLM_MODEL, 'deepseek-v4.1-flash');
+    assert.equal(linkCfg.hasExplicitModel, false);
+
+    // 2. Pilot /v1/models discovery caches result for 5m and falls back cleanly on error
+    let modelFetches = 0;
+    const mockModelFetch = (async (url) => {
+      modelFetches += 1;
+      assert.equal(String(url), 'http://pilot-a.internal:9000/v1/models');
+      return new Response(JSON.stringify({
+        models: [
+          { provider: 'openai', id: 'other-model', default: false },
+          { provider: 'deepseek', id: 'deepseek-live-default', default: true },
+        ],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+    assert.equal(await discoverDefaultPilotModel('http://pilot-a.internal:9000', mockModelFetch, { now: () => 1_000 }), 'deepseek-live-default');
+    assert.equal(await discoverDefaultPilotModel('http://pilot-a.internal:9000', mockModelFetch, { now: () => 60_000 }), 'deepseek-live-default');
+    assert.equal(modelFetches, 1);
+
+    const failingModelFetch = (async () => new Response('down', { status: 503 })) as typeof fetch;
+    assert.equal(await discoverDefaultPilotModel('http://pilot-down.internal:9000', failingModelFetch), DEFAULT_CLOUD_LLM_MODEL);
+
+    // 3. Sends canonical Link Cloud Internal-Token headers (zero Authorization: Bearer) and discovered model
+    const capturedCalls: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+    const linkPort = createHttpLlmBrainPort(
+      () => linkCfg,
+      (async (url, init) => {
+        const u = String(url);
+        if (u.endsWith('/v1/models')) {
+          return new Response(JSON.stringify({
+            models: [{ provider: 'deepseek', id: 'deepseek-live-default', default: true }],
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+        capturedCalls.push({
+          url: u,
+          headers: (init?.headers ?? {}) as Record<string, string>,
+          body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>,
+        });
+        return new Response(JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: 'ok from link' } }],
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }) as typeof fetch,
+      {
+        cloudMode: true,
+        clientSource: 'openmotion',
+        resolveOwnerIdentity: async () => ({
+          appUserId: 'app-u-1',
+          externalWorkspaceId: 'ext-ws-1',
+          amrWorkspaceMemberId: 'mem-1',
+          amrWorkspaceRole: 'owner',
+          amrWorkspaceLifecycleState: 'active',
+          effectiveWriteAccess: 'writable',
+        }),
+      },
+    );
+    const okRes = await linkPort.runTurn({
+      owner: OWNER,
+      instructions: 'Odi',
+      contextBlock: '',
+      history: [],
+      userText: 'hello',
+      requestId: 'req-link-1',
+      tools: [],
+      async executeTool() { return { ok: true, output: {} }; },
+    });
+    assert.equal(okRes?.text, 'ok from link');
+    assert.equal(okRes?.model, 'deepseek-live-default');
+    assert.equal(capturedCalls[0]?.url, 'https://link.internal.test/v1/chat/completions');
+    assert.equal(capturedCalls[0]?.body.model, 'deepseek-live-default');
+    const hdr = capturedCalls[0]!.headers;
+    assert.equal(hdr['x-internal-token'], 'internal-link-tok');
+    assert.equal(hdr['x-workspace-team-id'], 'ext-ws-1');
+    assert.equal(hdr['x-workspace-member-id'], 'mem-1');
+    assert.equal(hdr['x-workspace-role'], 'owner');
+    assert.equal(hdr['x-workspace-lifecycle-state'], 'active');
+    assert.equal(hdr['x-vela-workspace-id'], 'ext-ws-1');
+    assert.equal(hdr['x-vela-product-app-user-id'], 'app-u-1');
+    assert.equal(hdr['X-AMR-Client-Source'], 'openmotion');
+    assert.equal(hdr['x-request-id'], 'req-link-1');
+    assert.equal(hdr.Authorization, undefined);
+
+    // 4. Link HTTP errors map cleanly with 0 retries
+    const cases: Array<{ status: number; body: Record<string, unknown>; expectedErrorCode: string; expectedCode: string }> = [
+      { status: 402, body: { error: { code: 'insufficient_balance', message: 'no credits' } }, expectedErrorCode: 'BILLING_INSUFFICIENT_CREDITS', expectedCode: 'QUOTA_EXCEEDED' },
+      { status: 403, body: { error: { code: 'tier_model_not_entitled', message: 'upgrade plan' } }, expectedErrorCode: 'MODEL_NOT_ENTITLED', expectedCode: 'FORBIDDEN' },
+      { status: 401, body: { error: { code: 'invalid_internal_token', message: 'bad token' } }, expectedErrorCode: 'CLOUD_MODEL_AUTH_FAILED', expectedCode: 'UNAUTHORIZED' },
+      { status: 401, body: { error: { code: 'missing_workspace_context', message: 'missing workspace' } }, expectedErrorCode: 'CLOUD_MODEL_AUTH_FAILED', expectedCode: 'UNAUTHORIZED' },
+      { status: 429, body: { error: { code: 'rate_limited', message: 'slow down' } }, expectedErrorCode: 'BILLING_RATE_LIMITED', expectedCode: 'RATE_LIMITED' },
+    ];
+    for (const c of cases) {
+      let attempts = 0;
+      const errPort = createHttpLlmBrainPort(
+        () => ({ ...linkCfg, hasExplicitModel: true }),
+        (async () => {
+          attempts += 1;
+          return new Response(JSON.stringify(c.body), { status: c.status, headers: { 'Content-Type': 'application/json' } });
+        }) as typeof fetch,
+        { cloudMode: true },
+      );
+      await assert.rejects(
+        () => errPort.runTurn({
+          owner: OWNER,
+          instructions: 'Odi',
+          contextBlock: '',
+          history: [],
+          userText: 'hi',
+          tools: [],
+          async executeTool() { return { ok: true, output: {} }; },
+        }),
+        (err: unknown) => isCloudError(err)
+          && err.code === c.expectedCode
+          && err.status === c.status
+          && err.retryable === false
+          && err.details?.errorCode === c.expectedErrorCode,
+      );
+      assert.equal(attempts, 1);
+    }
+  } finally {
+    resetDefaultPilotModelCacheForTests();
+  }
 });

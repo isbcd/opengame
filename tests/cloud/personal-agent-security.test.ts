@@ -590,6 +590,138 @@ test('AMR billing preflight emits normalized structured errorCode while preservi
   assert.equal(softCredits.errorCode, 'BILLING_INSUFFICIENT_CREDITS');
 });
 
+test('AMR internal billing summary preflight and 401 never produce QUOTA_EXCEEDED or BILLING_DAILY_LIMIT_EXCEEDED', async () => {
+  assert.equal(resolveBillingErrorCode(401), 'BILLING_SERVICE_UNAUTHENTICATED');
+  assert.equal(resolveBillingErrorCode(401, 'unauthenticated'), 'BILLING_SERVICE_UNAUTHENTICATED');
+  assert.equal(resolveBillingErrorCode(403, 'workspace_billing_scope_forbidden'), 'BILLING_WORKSPACE_FORBIDDEN');
+  assert.equal(resolveBillingErrorCode(403, 'workspace_billing_scope_locked'), 'BILLING_WORKSPACE_FORBIDDEN');
+
+  const ownerIdentity = {
+    appUserId: 'app-user-42',
+    externalWorkspaceId: 'ext-ws-99',
+    amrWorkspaceMemberId: 'mem-77',
+    amrWorkspaceRole: 'owner',
+    amrWorkspaceLifecycleState: 'active',
+    effectiveWriteAccess: 'writable',
+  };
+
+  // 1. Legacy v1 fallback 401 -> UNAUTHORIZED + BILLING_SERVICE_UNAUTHENTICATED (NEVER QUOTA_EXCEEDED)
+  const blocked: BillingPreflightBlockedEvent[] = [];
+  const legacy401Brain = createAmrGatedBrainPort({
+    inner: { async runTurn() { return { text: 'must not run' }; } },
+    amrBaseUrl: 'http://amr.internal:8080',
+    internalToken: 'internal-tok',
+    fetchImpl: (async () => new Response(JSON.stringify({ error: 'unauthenticated' }), { status: 401 })) as typeof fetch,
+    onPreflightBlocked: (ev) => blocked.push(ev),
+  });
+  await assert.rejects(
+    () => legacy401Brain.runTurn({
+      owner: OWNER_A,
+      instructions: 'Odi',
+      contextBlock: '',
+      history: [],
+      userText: 'hi',
+      requestId: 'req-401-legacy',
+      tools: [],
+      async executeTool() { return { ok: true, output: {} }; },
+    }),
+    (err: unknown) => isCloudError(err)
+      && err.code === 'UNAUTHORIZED'
+      && err.status === 401
+      && err.details?.errorCode === 'BILLING_SERVICE_UNAUTHENTICATED',
+  );
+  assert.equal(blocked.at(-1)?.reason, 'service_unauthenticated');
+  assert.equal(blocked.at(-1)?.errorCode, 'BILLING_SERVICE_UNAUTHENTICATED');
+
+  // 2. Internal billing summary endpoint allow (numeric string, balanceUsd, active signupGrant) & deny (0 credits)
+  const seenUrls: string[] = [];
+  const seenAuthHeaders: Array<string | undefined> = [];
+  const summaryCheck = async (body: Record<string, unknown>, status = 200) => preflightWorkspaceBilling({
+    baseUrl: 'http://amr.internal:8080',
+    workspaceId: OWNER_A.workspaceId,
+    ownerIdentity,
+    internalToken: 'internal-tok',
+    fetchImpl: (async (url, init) => {
+      seenUrls.push(String(url));
+      const h = (init?.headers ?? {}) as Record<string, string>;
+      seenAuthHeaders.push(h.Authorization);
+      assert.equal(h['x-internal-token'], 'internal-tok');
+      return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch,
+  });
+
+  const allowedByCredits = await summaryCheck({ totalAvailableCreditsUsd: '5.25', balanceUsd: 0, membershipTier: null });
+  assert.equal(allowedByCredits.allowed, true);
+  assert.equal(allowedByCredits.plan, 'free');
+  assert.equal(seenUrls.at(-1), 'http://amr.internal:8080/api/internal/billing/summary/app-user-42?workspaceId=ext-ws-99');
+  assert.equal(seenAuthHeaders.at(-1), undefined);
+
+  const allowedByGrant = await summaryCheck({ totalAvailableCreditsUsd: 0, balanceUsd: 0, signupGrant: { status: 'active' } });
+  assert.equal(allowedByGrant.allowed, true);
+
+  const deniedZero = await summaryCheck({ totalAvailableCreditsUsd: 0, balanceUsd: '0', signupGrant: { status: 'exhausted' } });
+  assert.equal(deniedZero.allowed, false);
+  assert.equal(deniedZero.status, 402);
+  assert.equal(deniedZero.errorCode, 'BILLING_INSUFFICIENT_CREDITS');
+
+  const denied403 = await summaryCheck({ error: 'workspace_billing_scope_forbidden' }, 403);
+  assert.equal(denied403.allowed, false);
+  assert.equal(denied403.errorCode, 'BILLING_WORKSPACE_FORBIDDEN');
+
+  const denied401 = await summaryCheck({ error: 'unauthenticated' }, 401);
+  assert.equal(denied401.allowed, false);
+  assert.equal(denied401.errorCode, 'BILLING_SERVICE_UNAUTHENTICATED');
+
+  const denied429 = await summaryCheck({ error: 'rate_limited' }, 429);
+  assert.equal(denied429.allowed, false);
+  assert.equal(denied429.errorCode, 'BILLING_RATE_LIMITED');
+
+  const denied500 = await summaryCheck({ error: 'boom' }, 500);
+  assert.equal(denied500.allowed, false);
+  assert.equal(denied500.errorCode, 'BILLING_SERVICE_UNAVAILABLE');
+
+  // 3. createAmrGatedBrainPort with resolver returning null -> 403 BILLING_WORKSPACE_FORBIDDEN; throwing -> 503
+  const nullResolverBrain = createAmrGatedBrainPort({
+    inner: { async runTurn() { return { text: 'must not run' }; } },
+    amrBaseUrl: 'http://amr.internal:8080',
+    internalToken: 'internal-tok',
+    resolveOwnerIdentity: async () => null,
+    fetchImpl: (async () => { throw new Error('must not fetch'); }) as typeof fetch,
+  });
+  await assert.rejects(
+    () => nullResolverBrain.runTurn({
+      owner: OWNER_A,
+      instructions: 'Odi',
+      contextBlock: '',
+      history: [],
+      userText: 'hi',
+      tools: [],
+      async executeTool() { return { ok: true, output: {} }; },
+    }),
+    (err: unknown) => isCloudError(err) && err.status === 403 && err.details?.errorCode === 'BILLING_WORKSPACE_FORBIDDEN',
+  );
+
+  const throwingResolverBrain = createAmrGatedBrainPort({
+    inner: { async runTurn() { return { text: 'must not run' }; } },
+    amrBaseUrl: 'http://amr.internal:8080',
+    internalToken: 'internal-tok',
+    resolveOwnerIdentity: async () => { throw new Error('AMR down'); },
+    fetchImpl: (async () => { throw new Error('must not fetch'); }) as typeof fetch,
+  });
+  await assert.rejects(
+    () => throwingResolverBrain.runTurn({
+      owner: OWNER_A,
+      instructions: 'Odi',
+      contextBlock: '',
+      history: [],
+      userText: 'hi',
+      tools: [],
+      async executeTool() { return { ok: true, output: {} }; },
+    }),
+    (err: unknown) => isCloudError(err) && err.status === 503 && err.details?.errorCode === 'BILLING_SERVICE_UNAVAILABLE',
+  );
+});
+
 test('createPgPersonalAgentStore and createPgAdvisoryLockRunner do not crash at construction when mock db omits $client', async () => {
   const runner = createPgAdvisoryLockRunner(undefined as never);
   assert.equal(typeof runner.withLock, 'function');

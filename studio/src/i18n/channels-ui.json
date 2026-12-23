@@ -531,7 +531,17 @@
     "Show details": "展开排查步骤",
     "Hide details": "收起详情",
     "Open setup guide": "查看配置指南",
-    "Raw error": "原始错误"
+    "Raw error": "原始错误",
+    "WS long connection": "WebSocket 长连接",
+    "Gateway long connection": "Gateway 长连接",
+    "Socket Mode long connection": "Socket Mode 长连接",
+    "Connect your Feishu or Lark bot over a persistent WebSocket long connection.": "通过持久化的 WebSocket 长连接接入飞书或 Lark 机器人。",
+    "Connect your Discord bot over Discord Gateway without any public callback URL.": "无需公网回调地址，通过 Discord Gateway 长连接接入机器人。",
+    "Connect your Slack app via Socket Mode using Bot and App-Level tokens.": "使用 Bot Token 与 App-Level Token 通过 Socket Mode 接入 Slack 应用。",
+    "Connecting": "连接中",
+    "Attention needed": "需要处理",
+    "Paused": "已暂停",
+    "Not connected": "未连接"
   },
   "ja": {
     "Channels": "チャネル",
@@ -1065,7 +1075,17 @@
     "Show details": "詳細を表示",
     "Hide details": "詳細を隠す",
     "Open setup guide": "設定ガイドを開く",
-    "Raw error": "元のエラー"
+    "Raw error": "元のエラー",
+    "WS long connection": "WebSocket 常時接続",
+    "Gateway long connection": "Gateway 常時接続",
+    "Socket Mode long connection": "Socket Mode 常時接続",
+    "Connect your Feishu or Lark bot over a persistent WebSocket long connection.": "永続的な WebSocket 常時接続で Feishu または Lark ボットを接続します。",
+    "Connect your Discord bot over Discord Gateway without any public callback URL.": "公開コールバック URL なしで Discord Gateway からボットを接続します。",
+    "Connect your Slack app via Socket Mode using Bot and App-Level tokens.": "Bot トークンと App-Level トークンを使い Socket Mode で Slack アプリを接続します。",
+    "Connecting": "接続中",
+    "Attention needed": "対応が必要",
+    "Paused": "一時停止",
+    "Not connected": "未接続"
   },
   "ko": {
     "Channels": "채널",
@@ -1599,7 +1619,17 @@
     "Show details": "상세 보기",
     "Hide details": "상세 숨기기",
     "Open setup guide": "설정 가이드 열기",
-    "Raw error": "원본 오류"
+    "Raw error": "원본 오류",
+    "WS long connection": "WebSocket 상시 연결",
+    "Gateway long connection": "Gateway 상시 연결",
+    "Socket Mode long connection": "Socket Mode 상시 연결",
+    "Connect your Feishu or Lark bot over a persistent WebSocket long connection.": "지속적인 WebSocket 상시 연결로 Feishu 또는 Lark 봇을 연결합니다.",
+    "Connect your Discord bot over Discord Gateway without any public callback URL.": "공개 콜백 URL 없이 Discord Gateway로 Discord 봇을 연결합니다.",
+    "Connect your Slack app via Socket Mode using Bot and App-Level tokens.": "Bot 토큰과 App-Level 토큰을 사용해 Socket Mode로 Slack 앱을 연결합니다.",
+    "Connecting": "연결 중",
+    "Attention needed": "확인 필요",
+    "Paused": "일시 중지됨",
+    "Not connected": "연결되지 않음"
   },
   "de": {
     "Channels": "Kanäle",
@@ -2133,7 +2163,17 @@
     "Show details": "Details anzeigen",
     "Hide details": "Details ausblenden",
     "Open setup guide": "Einrichtungsanleitung öffnen",
-    "Raw error": "Rohfehler"
+    "Raw error": "Rohfehler",
+    "WS long connection": "WebSocket-Dauerverbindung",
+    "Gateway long connection": "Gateway-Dauerverbindung",
+    "Socket Mode long connection": "Socket-Mode-Dauerverbindung",
+    "Connect your Feishu or Lark bot over a persistent WebSocket long connection.": "Verbinde deinen Feishu- oder Lark-Bot über eine dauerhafte WebSocket-Verbindung.",
+    "Connect your Discord bot over Discord Gateway without any public callback URL.": "Verbinde deinen Discord-Bot über das Discord Gateway ohne öffentliche Callback-URL.",
+    "Connect your Slack app via Socket Mode using Bot and App-Level tokens.": "Verbinde deine Slack-App über Socket Mode mit Bot- und App-Level-Tokens.",
+    "Connecting": "Verbinden",
+    "Attention needed": "Handlungsbedarf",
+    "Paused": "Pausiert",
+    "Not connected": "Nicht verbunden"
   },
   "fr": {
     "Channels": "Canaux",
@@ -2667,7 +2707,17 @@
     "Show details": "Afficher les détails",
     "Hide details": "Masquer les détails",
     "Open setup guide": "Ouvrir le guide de configuration",
-    "Raw error": "Erreur brute"
+    "Raw error": "Erreur brute",
+    "WS long connection": "Connexion longue WebSocket",
+    "Gateway long connection": "Connexion longue Gateway",
+    "Socket Mode long connection": "Connexion longue Socket Mode",
+    "Connect your Feishu or Lark bot over a persistent WebSocket long connection.": "Connectez votre bot Feishu ou Lark via une connexion longue WebSocket persistante.",
+    "Connect your Discord bot over Discord Gateway without any public callback URL.": "Connectez votre bot Discord via Discord Gateway sans URL de rappel publique.",
+    "Connect your Slack app via Socket Mode using Bot and App-Level tokens.": "Connectez votre application Slack via Socket Mode à l’aide des jetons Bot et App-Level.",
+    "Connecting": "Connexion",
+    "Attention needed": "Action requise",
+    "Paused": "En pause",
+    "Not connected": "Non connecté"
   },
   "ru": {
     "Channels": "Каналы",
@@ -3201,7 +3251,17 @@
     "Show details": "Показать подробности",
     "Hide details": "Скрыть подробности",
     "Open setup guide": "Открыть руководство по настройке",
-    "Raw error": "Исходная ошибка"
+    "Raw error": "Исходная ошибка",
+    "WS long connection": "Постоянное соединение WebSocket",
+    "Gateway long connection": "Постоянное соединение Gateway",
+    "Socket Mode long connection": "Постоянное соединение Socket Mode",
+    "Connect your Feishu or Lark bot over a persistent WebSocket long connection.": "Подключите бота Feishu или Lark через постоянное соединение WebSocket.",
+    "Connect your Discord bot over Discord Gateway without any public callback URL.": "Подключите бота Discord через Discord Gateway без публичного callback URL.",
+    "Connect your Slack app via Socket Mode using Bot and App-Level tokens.": "Подключите приложение Slack через Socket Mode с помощью токенов Bot и App-Level.",
+    "Connecting": "Подключение",
+    "Attention needed": "Требуется внимание",
+    "Paused": "Приостановлено",
+    "Not connected": "Не подключено"
   },
   "es": {
     "Channels": "Canales",
@@ -3735,7 +3795,17 @@
     "Show details": "Mostrar detalles",
     "Hide details": "Ocultar detalles",
     "Open setup guide": "Abrir guía de configuración",
-    "Raw error": "Error original"
+    "Raw error": "Error original",
+    "WS long connection": "Conexión persistente WebSocket",
+    "Gateway long connection": "Conexión persistente Gateway",
+    "Socket Mode long connection": "Conexión persistente Socket Mode",
+    "Connect your Feishu or Lark bot over a persistent WebSocket long connection.": "Conecta tu bot de Feishu o Lark mediante una conexión persistente WebSocket.",
+    "Connect your Discord bot over Discord Gateway without any public callback URL.": "Conecta tu bot de Discord mediante Discord Gateway sin URL de callback pública.",
+    "Connect your Slack app via Socket Mode using Bot and App-Level tokens.": "Conecta tu app de Slack mediante Socket Mode con tokens de Bot y de nivel de app.",
+    "Connecting": "Conectando",
+    "Attention needed": "Requiere atención",
+    "Paused": "En pausa",
+    "Not connected": "No conectado"
   },
   "pt-BR": {
     "Channels": "Canais",
@@ -4269,7 +4339,17 @@
     "Show details": "Mostrar detalhes",
     "Hide details": "Ocultar detalhes",
     "Open setup guide": "Abrir guia de configuração",
-    "Raw error": "Erro bruto"
+    "Raw error": "Erro bruto",
+    "WS long connection": "Conexão longa WebSocket",
+    "Gateway long connection": "Conexão longa Gateway",
+    "Socket Mode long connection": "Conexão longa Socket Mode",
+    "Connect your Feishu or Lark bot over a persistent WebSocket long connection.": "Conecte seu bot do Feishu ou Lark por uma conexão longa WebSocket persistente.",
+    "Connect your Discord bot over Discord Gateway without any public callback URL.": "Conecte seu bot do Discord via Discord Gateway sem URL de callback pública.",
+    "Connect your Slack app via Socket Mode using Bot and App-Level tokens.": "Conecte seu app do Slack via Socket Mode usando tokens de Bot e App-Level.",
+    "Connecting": "Conectando",
+    "Attention needed": "Requer atenção",
+    "Paused": "Pausado",
+    "Not connected": "Não conectado"
   },
   "it": {
     "Channels": "Canali",
@@ -4803,7 +4883,17 @@
     "Show details": "Mostra dettagli",
     "Hide details": "Nascondi dettagli",
     "Open setup guide": "Apri guida di configurazione",
-    "Raw error": "Errore originale"
+    "Raw error": "Errore originale",
+    "WS long connection": "Connessione lunga WebSocket",
+    "Gateway long connection": "Connessione lunga Gateway",
+    "Socket Mode long connection": "Connessione lunga Socket Mode",
+    "Connect your Feishu or Lark bot over a persistent WebSocket long connection.": "Collega il tuo bot Feishu o Lark tramite una connessione lunga WebSocket persistente.",
+    "Connect your Discord bot over Discord Gateway without any public callback URL.": "Collega il tuo bot Discord tramite Discord Gateway senza URL di callback pubblico.",
+    "Connect your Slack app via Socket Mode using Bot and App-Level tokens.": "Collega la tua app Slack tramite Socket Mode usando token Bot e App-Level.",
+    "Connecting": "Connessione",
+    "Attention needed": "Attenzione richiesta",
+    "Paused": "In pausa",
+    "Not connected": "Non connesso"
   },
   "tr": {
     "Channels": "Kanallar",
@@ -5337,6 +5427,16 @@
     "Show details": "Ayrıntıları göster",
     "Hide details": "Ayrıntıları gizle",
     "Open setup guide": "Kurulum kılavuzunu aç",
-    "Raw error": "Ham hata"
+    "Raw error": "Ham hata",
+    "WS long connection": "WebSocket uzun bağlantısı",
+    "Gateway long connection": "Gateway uzun bağlantısı",
+    "Socket Mode long connection": "Socket Mode uzun bağlantısı",
+    "Connect your Feishu or Lark bot over a persistent WebSocket long connection.": "Feishu veya Lark botunuzu kalıcı bir WebSocket uzun bağlantısı üzerinden bağlayın.",
+    "Connect your Discord bot over Discord Gateway without any public callback URL.": "Herkese açık bir geri arama URL’si olmadan Discord botunuzu Discord Gateway üzerinden bağlayın.",
+    "Connect your Slack app via Socket Mode using Bot and App-Level tokens.": "Bot ve App-Level token’larını kullanarak Slack uygulamanızı Socket Mode üzerinden bağlayın.",
+    "Connecting": "Bağlanıyor",
+    "Attention needed": "Dikkat gerekiyor",
+    "Paused": "Duraklatıldı",
+    "Not connected": "Bağlı değil"
   }
 }
