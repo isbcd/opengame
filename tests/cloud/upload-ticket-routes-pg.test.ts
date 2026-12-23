@@ -395,7 +395,7 @@ test('observe-only sweep deletes uploaded staging before expiry and never needs 
   f.queues.enqueueMediaIngest = async () => { retries++; throw new Error('Unexpected redispatch'); };
   assert.equal((await f.confirm()).status, 200);
   assert.equal(retries, 0);
-  await f.pool.query("UPDATE upload_tickets SET expires_at=now() WHERE id=$1", [f.id]);
+  await f.pool.query("UPDATE upload_tickets SET expires_at=now()-interval '1 second' WHERE id=$1", [f.id]);
   const seen: string[] = [];
   f.storage.deleteObject = async () => {
     seen.push((await f.pool.query('SELECT state FROM upload_tickets WHERE id=$1 FOR UPDATE NOWAIT', [f.id])).rows[0].state);
