@@ -7,6 +7,8 @@ import { TvStudioPage } from './TvStudioPage';
 import { recordAuthReturnExpectation } from './authRecoveryStore';
 
 const workspace = { id: 'first', effectiveWriteAccess: 'read_only' };
+const runtimes = [{ status: 'online', agents: [{ models: [{ id: 'test/model', label: 'Model' }] }] }];
+vi.mock('./useAgentRuntimes', () => ({ useAgentRuntimes: () => ({ data: { runtimes } }) }));
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: { activeWorkspace: workspace } }) }));
 vi.mock('../i18n/I18n', () => ({ useI18n: () => ({ locale: 'en', t: (s: string) => s }) }));
 vi.mock('./authRecoveryStore', () => ({ recordAuthReturnExpectation: vi.fn() }));
@@ -48,6 +50,11 @@ it('keeps frame controls host-owned on load, history traversal, workspace switch
     const report = (data: object, source = target, origin = window.location.origin) => {
       window.dispatchEvent(new MessageEvent('message', { source, origin, data }));
     };
+    report({ type: 'opentv:host-ready' });
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({
+      type: 'opentv:host-sync', agentModels: [{ id: 'test/model', label: 'Model', provider: 'test' }],
+      defaultAgentModelId: 'test/model', workspaceId: 'first', effectiveWriteAccess: 'read_only',
+    }), window.location.origin);
     const message = { type: 'opentv:route', path: featured + forged };
     report(message, window);
     report(message, target, 'https://example.test');
@@ -73,7 +80,10 @@ it('keeps frame controls host-owned on load, history traversal, workspace switch
     const login = new URL(String(assign.mock.calls[0][0]), window.location.origin);
     expect(login.pathname).toBe('/studio/_api/game/auth/login');
     expect(login.searchParams.get('returnTo')).toBe('/studios/tv' + remake);
-    expect(recordAuthReturnExpectation).toHaveBeenCalledWith({ returnTo: '/studios/tv' + remake, entryType: 'tv' });
+    expect(recordAuthReturnExpectation).toHaveBeenCalledTimes(1);
+    expect(recordAuthReturnExpectation).toHaveBeenCalledWith({
+      returnTo: '/studios/tv' + remake, entryType: 'tv', hookId: 'session_expired_401',
+    });
   } finally {
     await act(async () => root.unmount());
     container.remove();
