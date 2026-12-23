@@ -1,5 +1,6 @@
 import type { Queue } from 'bullmq';
 import { and, eq, isNull, lt, sql } from 'drizzle-orm';
+import { validateStableRequestId } from '../../shared/project-validation.ts';
 import { QUEUE_NAMES, resumeQueueJobId, retrySaveQueueJobId, type MediaGenerateJobName } from '../contracts/jobs.ts';
 import type { Database } from '../db/client.ts';
 import { exportIngestRecoveryEnabled, queuedDeliveryWhere } from '../db/queued-delivery.ts';
@@ -22,8 +23,8 @@ const columns = {
   remoteId: jobs.remoteId,
   savePending: jobs.savePending,
   claimToken: jobs.claimToken,
-  resumeRequest: sql<string | null>`${jobs.inputPayload}->>'__resumeRequestId'`,
-  saveRequest: sql<string | null>`${jobs.resultJson}->>'retrySaveRequestId'`,
+  resumeRequest: sql<unknown>`${jobs.inputPayload}->'__resumeRequestId'`,
+  saveRequest: sql<unknown>`${jobs.resultJson}->'retrySaveRequestId'`,
 };
 type Candidate = {
   state: string;
@@ -34,22 +35,22 @@ type Candidate = {
   remoteId: string | null;
   savePending: boolean;
   claimToken: string | null;
-  resumeRequest: string | null;
-  saveRequest: string | null;
+  resumeRequest: unknown;
+  saveRequest: unknown;
 };
 
 function delivery(row: Candidate): { name: MediaGenerateJobName | 'export_render' | 'media_ingest'; jobId: string } | undefined {
   if (row.kind === 'export_render' || row.kind === 'media_ingest') return { name: row.kind, jobId: row.id };
   if (row.savePending) {
     // Retry-save preserves the failed attempt's claim token as part of its queue ID.
-    if (!row.remoteId || !row.saveRequest || row.stage !== 'saving') return;
-    return { name: 'retry_save_generation', jobId: retrySaveQueueJobId(row.id, row.claimToken, row.saveRequest) };
+    if (!row.remoteId || row.stage !== 'saving') return;
+    return { name: 'retry_save_generation', jobId: retrySaveQueueJobId(row.id, row.claimToken, validateStableRequestId(row.saveRequest)) };
   }
   if (row.claimToken || row.stage === 'saving') return;
   if (row.stage === 'resuming') {
     // Older resume requests did not persist their request ID. Never guess another queue key.
-    if (!row.remoteId || !row.resumeRequest) return;
-    return { name: 'resume_generation', jobId: resumeQueueJobId(row.id, row.resumeRequest) };
+    if (!row.remoteId) return;
+    return { name: 'resume_generation', jobId: resumeQueueJobId(row.id, validateStableRequestId(row.resumeRequest)) };
   }
   if (row.remoteId) return { name: 'resume_generation', jobId: row.id };
   if (row.stage === 'queued' || row.stage === 'queued_busy') return { name: 'generate_media', jobId: row.id };
@@ -101,6 +102,21 @@ export async function reconcileMediaQueue(
     const redis = await bounded(queue.client);
     if (redis.status !== 'ready') throw new Error('Media queue unavailable');
     const cursor = await bounded(redis.get(cursorKey));
+    // Share the warning cooldown between workers. Corrupt records are still checked every pass.
+    const unreadable = async (row: Candidate) => {
+      const key = queue.toKey(`reconcile-warning-${row.id}`);
+      if (!await bounded(redis.get(key))) {
+        await bounded(redis.set(key, '1', { EX: 3600 }));
+        logger.warn('Unreadable media queue record', {
+          queue: queue.name, workspaceId: row.workspaceId, jobId: row.id,
+        });
+      }
+      return 'unreadable' as const;
+    };
+    const resolve = (row: Candidate) => {
+      try { return delivery(row); }
+      catch { return unreadable(row); }
+    };
     const inspect = async (jobId: string, row: Candidate) => {
       try {
         const job = await bounded(queue.getJob(jobId));
@@ -116,11 +132,7 @@ export async function reconcileMediaQueue(
         // An isolated hash can be malformed. A timed-out or disconnected queue must stop the page.
         if (error instanceof QueueTimeout || redis.status !== 'ready') throw error;
         await bounded(redis.get(cursorKey));
-        // Queue IDs may contain user request IDs. Log only the database UUIDs.
-        logger.warn('Unreadable media queue record', {
-          queue: queue.name, workspaceId: row.workspaceId, jobId: row.id,
-        });
-        return 'unreadable';
+        return unreadable(row);
       }
     };
     const [workspace, id] = cursor?.split('/') ?? [];
@@ -131,9 +143,9 @@ export async function reconcileMediaQueue(
 
     for (const row of rows) {
       counts.scanned++;
-      const target = delivery(row);
-      if (!target) {
-        counts.skipped++;
+      const target = await resolve(row);
+      if (!target || target === 'unreadable') {
+        counts[target ?? 'skipped']++;
         continue;
       }
       // Check the job hash regardless of state, including retained terminal records.
@@ -150,7 +162,8 @@ export async function reconcileMediaQueue(
         }).from(jobs).where(and(
           eligible, eq(jobs.workspaceId, row.workspaceId), eq(jobs.id, row.id),
         )).for('update', { skipLocked: true });
-        const next = current && delivery(current);
+        const next = current && await resolve(current);
+        if (next === 'unreadable') return next;
         if (!next || next.jobId !== target.jobId || next.name !== target.name) return 'skipped';
         const checked = await inspect(target.jobId, current);
         if (checked === 'present' || checked === 'unreadable') return checked;

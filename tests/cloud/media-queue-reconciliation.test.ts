@@ -337,6 +337,32 @@ test('media dispatch after Redis promotion', { skip: !process.argv.includes('--d
         assert.equal((await scan(queues)).present, 1);
         assert.equal(await replica.get(queue.toKey(bad)), 'invalid hash value');
         assert.deepEqual(await snapshot(), before);
+        assert.equal(warnings.length, 1);
+        await pool.query("update jobs set state='cancelled' where workspace_id in ($1,$2)", [first, second]);
+      });
+
+      await t.test('invalid persisted request IDs never reach BullMQ or block a later tenant', async () => {
+        const [first, second] = [randomUUID(), randomUUID()].sort();
+        for (const tenant of [first, second]) {
+          await pool.query("insert into workspaces(id,slug,name,owner_user_id) values ($1,$2,'Test',$3)", [tenant, tenant, userId]);
+        }
+        const resume = randomUUID(), save = randomUUID(), good = randomUUID();
+        await pool.query(`insert into jobs(id,workspace_id,kind,state,stage,updated_at,remote_id,input_payload,save_pending,result_json)
+          values ($1,$4,'media_generate','queued','resuming',now()-interval '3 hours','remote',$6,false,'{}'),
+                 ($2,$4,'media_generate','queued','saving',now()-interval '3 hours','remote','{}',true,$7),
+                 ($3,$5,'media_generate','queued','queued',now()-interval '3 hours',null,'{}',false,'{}')`,
+          [resume, save, good, first, second, { __resumeRequestId: 'bad:id' }, { retrySaveRequestId: 123 }]);
+        const warnings: unknown[] = [];
+        for (const service of [queues, peer, queues]) {
+          const result = await reconcileMediaQueue(db, service.mediaGenerate, {
+            ...logger, warn(message, fields) { if (message === 'Unreadable media queue record') warnings.push(fields); },
+          });
+          assert.equal(result.unreadable, 2);
+          assert.ok(await queue.getJob(good));
+        }
+        assert.equal(warnings.length, 2);
+        assert.ok(!JSON.stringify(warnings).includes('bad:id'));
+        assert.equal(await queue.getJob(`${save}__retry_save__init__123`), undefined);
         await pool.query("update jobs set state='cancelled' where workspace_id in ($1,$2)", [first, second]);
       });
 
