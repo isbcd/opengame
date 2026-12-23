@@ -166,6 +166,11 @@ export interface V2ServerActorContext {
   readonly deviceId?: string | null;
   /** Irreversible anonymous session key for offline events (e.g. `turn_labeled` from cold archive without account_id). */
   readonly anonymousKey?: string | null;
+  /**
+   * Trusted synthetic patrol traffic marker. Internal only: never emitted as an event property and
+   * excluded from Prometheus business-counter mirroring.
+   */
+  readonly isSynthetic?: boolean;
 }
 
 export interface V2EmitMeta {
@@ -713,26 +718,33 @@ export function createCloudTracking(
     }) as unknown as V2EventRecord;
 
     const accepted = enqueueValidated(record);
-    if (accepted && !record.is_internal && !record.is_bot) {
-      const rec = record as unknown as Record<string, unknown>;
-      if (eventName === 'generation_finished') {
-        recordMediaGenerationFinished({
-          surface: typeof rec.surface === 'string' ? rec.surface : undefined,
-          modality: typeof rec.modality === 'string' ? rec.modality : undefined,
-          outcome: typeof rec.outcome === 'string' ? rec.outcome : undefined,
-          failureStage: typeof rec.failure_stage === 'string' ? rec.failure_stage : undefined,
-          failureCode: typeof rec.failure_code === 'string' ? rec.failure_code : undefined,
-          failureCategory: typeof rec.failure_category === 'string' ? rec.failure_category : undefined,
-        });
-      } else if (eventName === 'turn_finished') {
-        recordTurnFinishedMetric({
-          surface: typeof rec.surface === 'string' ? rec.surface : undefined,
-          studio: typeof rec.studio === 'string' ? rec.studio : undefined,
-          outcome: typeof rec.outcome === 'string' ? rec.outcome : undefined,
-          failureCode: typeof rec.failure_code === 'string' ? rec.failure_code : undefined,
-          durationMs: typeof rec.duration_ms === 'number' ? rec.duration_ms : undefined,
-        });
-      }
+    if (!accepted || record.is_internal || record.is_bot || actor.isSynthetic === true) {
+      return accepted;
+    }
+    const rec = record as unknown as Record<string, unknown>;
+    // `lost` is emitted by read-only reconciliation rescans whose deterministic event_id dedup is
+    // in-memory only; never mirror those rescans into Prometheus counters (they would inflate
+    // `outcome="lost"` forever across pods/restarts/cache eviction).
+    if (rec.outcome === 'lost') {
+      return accepted;
+    }
+    if (eventName === 'generation_finished') {
+      recordMediaGenerationFinished({
+        surface: typeof rec.surface === 'string' ? rec.surface : undefined,
+        modality: typeof rec.modality === 'string' ? rec.modality : undefined,
+        outcome: typeof rec.outcome === 'string' ? rec.outcome : undefined,
+        failureStage: typeof rec.failure_stage === 'string' ? rec.failure_stage : undefined,
+        failureCode: typeof rec.failure_code === 'string' ? rec.failure_code : undefined,
+        failureCategory: typeof rec.failure_category === 'string' ? rec.failure_category : undefined,
+      });
+    } else if (eventName === 'turn_finished') {
+      recordTurnFinishedMetric({
+        surface: typeof rec.surface === 'string' ? rec.surface : undefined,
+        studio: typeof rec.studio === 'string' ? rec.studio : undefined,
+        outcome: typeof rec.outcome === 'string' ? rec.outcome : undefined,
+        failureCode: typeof rec.failure_code === 'string' ? rec.failure_code : undefined,
+        durationMs: typeof rec.duration_ms === 'number' ? rec.duration_ms : undefined,
+      });
     }
     return accepted;
   }

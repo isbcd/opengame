@@ -1530,6 +1530,7 @@ function createCloudMediaJobsPort(deps: {
         caller, clientApp, traceId: requestId, modality, modelId: telemetryModelId || modelId,
         modelProvider: modelProvider || 'opendesign_gateway', capabilityId: capabilityId || undefined,
         workId: trackingWorkId, chatId, turnId,
+        ...(context?.isSynthetic ? { isSynthetic: true } : {}),
       },
     });
 
@@ -1620,6 +1621,7 @@ function createCloudMediaJobsPort(deps: {
             workType: v2WorkType,
             surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
             traceId: requestId,
+            ...(context?.isSynthetic ? { isSynthetic: true } : {}),
           },
           {
             generation_id: randomUUID(),
@@ -1690,6 +1692,7 @@ function createCloudMediaJobsPort(deps: {
           workType: v2WorkType,
           surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
           traceId: requestId,
+          ...(context?.isSynthetic ? { isSynthetic: true } : {}),
         },
         {
           generation_id: jobId,
@@ -3290,6 +3293,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           workType: event.workType,
           surface: 'cloud_web',
           traceId: event.traceId ?? actor.traceId ?? event.turnId,
+          ...(actor.isSynthetic ? { isSynthetic: true } : {}),
         },
         {
           turn_id: event.turnId,
@@ -5817,6 +5821,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
             c.req.header('x-request-id') ??
             lens.getContext().traceId ??
             null,
+          ...(c.get('isSynthetic') ? { isSynthetic: true } : {}),
         },
         // An OAuth agent token reads the workspace's Motion projects of its own person only (OPEND-6781).
         { oauthRestricted: auth.authMethod === 'oauth_bearer' },

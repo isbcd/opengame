@@ -971,12 +971,13 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
         assetName: 'Knight',
         appUserId: 'amr_user_worker_1',
       });
-      // Legacy queued job without modelProvider/caller falls back safely.
+      // Legacy queued job without modelProvider/caller falls back safely; persisted synthetic flag forwards.
       await runWithPayload(JID_B, null, {
         modality: 'image',
         mode: 'text-to-image',
         modelId: 'mock-image-1',
         externalWorkspaceId: 'ws_ext_worker_1',
+        isSynthetic: true,
         prompt: 'legacy sunrise',
         parameters: {},
         assetName: 'Legacy',
@@ -993,6 +994,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(trackedResults[0]?.props.attempt_no, 1);
       assert.equal(trackedResults[0]?.props.outcome, 'success');
       assert.equal(trackedResults[0]?.actor.surface, 'external_mcp');
+      assert.equal(trackedResults[0]?.actor.isSynthetic, undefined);
       assert.equal(typeof trackedResults[0]?.props.duration_ms, 'number');
 
       assert.equal(trackedResults[1]?.props.generation_id, JID_B);
@@ -1001,6 +1003,7 @@ describe('worker-media: media-generate (remote_id persisted BEFORE polling + res
       assert.equal(trackedResults[1]?.props.model_id, 'mock-image-1');
       assert.equal(trackedResults[1]?.props.caller, 'user');
       assert.equal(trackedResults[1]?.actor.surface, 'cloud_web');
+      assert.equal(trackedResults[1]?.actor.isSynthetic, true);
     } finally {
       await rm(tmpRoot, { recursive: true, force: true });
     }

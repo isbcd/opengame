@@ -8520,4 +8520,205 @@ describe('OpenDesign Tracking v2 — R6 Collector $insert_id, Clock-Skew Clamp &
       1,
     );
   });
+
+  it('skips Prometheus mirroring for synthetic actors, lost rescans, and duplicate event_id, and mirrors cancelled outcomes', async () => {
+    resetMetricsForTests();
+    const capture = createPosthogCapture();
+    const tracking = createCloudTracking(
+      '1.0.0',
+      baseTestEnv({ APP_TRACKING_INTERNAL_ACCOUNTS: 'acct_internal_only' }),
+      { posthogFetch: capture.fetchFn },
+    );
+
+    const extActor = {
+      accountId: 'acct_ext_promise',
+      workspaceId: 'ws_ext_promise',
+      workspaceType: 'personal' as const,
+      surface: 'cloud_web' as const,
+      studio: 'design' as const,
+      workType: 'design' as const,
+      deviceId: '66666666-6666-4666-8666-666666666666',
+    };
+    const syntheticActor = { ...extActor, isSynthetic: true };
+
+    const genProps = {
+      generation_id: 'gen_prom_synthetic',
+      attempt_no: 1,
+      modality: 'image' as const,
+      model_id: 'nano-banana-3',
+      model_provider: 'google',
+      billing_route: 'platform' as const,
+      caller: 'user' as const,
+      outcome: 'failure' as const,
+      failure_stage: 'save' as const,
+      failure_code: 'storage_failed' as const,
+      failure_category: 'infra' as const,
+      duration_ms: 500,
+    };
+    const turnProps = {
+      turn_id: 'turn_prom_synthetic',
+      chat_id: 'chat_prom_synthetic',
+      work_id: 'work_prom_synthetic',
+      turn_index: 1,
+      is_work_usable_before_turn: false,
+      outcome: 'failure' as const,
+      failure_stage: 'runtime_start' as const,
+      failure_code: 'insufficient_balance' as const,
+      failure_category: 'policy' as const,
+      duration_ms: 500,
+      is_work_modified: false,
+      is_usable_after_turn: false,
+      tool_call_count: 0,
+      tool_failure_count: 0,
+      attachment_count: 0,
+      model_id: 'deepseek-v4.1-flash',
+    };
+
+    // Synthetic traffic is still emitted to PostHog/Tracert, but never mirrored to Prometheus,
+    // and the internal marker must not leak into the event payload.
+    assert.equal(tracking.trackGenerationFinished(syntheticActor, genProps), true);
+    assert.equal(tracking.trackTurnFinished(syntheticActor, turnProps), true);
+
+    // Lost outcomes come from read-only reconciliation rescans and must never be mirrored.
+    assert.equal(
+      tracking.trackGenerationFinished(extActor, {
+        ...genProps,
+        generation_id: 'gen_prom_lost',
+        outcome: 'lost',
+        failure_stage: undefined,
+        failure_code: undefined,
+        failure_category: undefined,
+      }),
+      true,
+    );
+    assert.equal(
+      tracking.trackGenerationFinished(extActor, {
+        ...genProps,
+        generation_id: 'gen_prom_lost',
+        outcome: 'lost',
+        failure_stage: undefined,
+        failure_code: undefined,
+        failure_category: undefined,
+      }),
+      false,
+    );
+    assert.equal(
+      tracking.trackTurnFinished(extActor, {
+        ...turnProps,
+        turn_id: 'turn_prom_lost',
+        outcome: 'lost',
+        failure_stage: undefined,
+        failure_code: undefined,
+        failure_category: undefined,
+      }),
+      true,
+    );
+
+    // Cancelled outcomes are mirrored with bounded none failure labels.
+    assert.equal(
+      tracking.trackGenerationFinished(extActor, {
+        ...genProps,
+        generation_id: 'gen_prom_cancelled',
+        modality: 'audio',
+        outcome: 'cancelled',
+        failure_stage: undefined,
+        failure_code: undefined,
+        failure_category: undefined,
+      }),
+      true,
+    );
+    assert.equal(
+      tracking.trackTurnFinished(
+        { ...extActor, studio: 'motion', workType: 'motion' },
+        {
+          ...turnProps,
+          turn_id: 'turn_prom_cancelled',
+          outcome: 'cancelled',
+          failure_stage: undefined,
+          failure_code: undefined,
+          failure_category: undefined,
+        },
+      ),
+      true,
+    );
+
+    // Duplicate deterministic event_id is deduplicated before mirroring.
+    assert.equal(tracking.trackGenerationFinished(extActor, { ...genProps, generation_id: 'gen_prom_dup' }), true);
+    assert.equal(tracking.trackGenerationFinished(extActor, { ...genProps, generation_id: 'gen_prom_dup' }), false);
+
+    await tracking.shutdown({ timeoutMs: 2000 });
+
+    const syntheticEvents = capture.events.filter((evt) =>
+      evt.properties.generation_id === 'gen_prom_synthetic' || evt.properties.turn_id === 'turn_prom_synthetic',
+    );
+    assert.equal(syntheticEvents.length, 2);
+    for (const evt of syntheticEvents) {
+      assert.equal('isSynthetic' in evt.properties, false);
+      assert.equal('is_synthetic' in evt.properties, false);
+      const flat = Object.fromEntries(
+        Object.entries(evt.properties).filter(([k]) => !k.startsWith('$')),
+      );
+      const check = validateV2Event(flat);
+      assert.equal(check.ok, true, `unexpected validation error: ${check.errors.join('; ')}`);
+    }
+
+    const families = await metricsRegistry.getMetricsAsJSON();
+    const findVal = (name: string, labels: Record<string, string>) =>
+      families
+        .find((f) => f.name === name)
+        ?.values.find((v) => Object.entries(labels).every(([k, val]) => v.labels[k] === val))?.value;
+
+    assert.equal(
+      findVal('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'image',
+        outcome: 'failure',
+        failure_stage: 'save',
+        failure_code: 'storage_failed',
+        failure_category: 'infra',
+      }),
+      1,
+      'synthetic call skipped; duplicate real call mirrored exactly once',
+    );
+    assert.equal(
+      findVal('opengame_turn_finished_total', {
+        surface: 'cloud_web',
+        studio: 'design',
+        outcome: 'failure',
+        failure_code: 'insufficient_balance',
+      }),
+      0,
+      'synthetic turn_finished must not mirror to Prometheus',
+    );
+    assert.equal(
+      findVal('opengame_media_generation_finished_total', { outcome: 'lost' }),
+      undefined,
+      'lost generation_finished must not mirror to Prometheus',
+    );
+    assert.equal(
+      findVal('opengame_turn_finished_total', { outcome: 'lost' }),
+      undefined,
+      'lost turn_finished must not mirror to Prometheus',
+    );
+    assert.equal(
+      findVal('opengame_media_generation_finished_total', {
+        surface: 'cloud_web',
+        modality: 'audio',
+        outcome: 'cancelled',
+        failure_stage: 'none',
+        failure_code: 'none',
+        failure_category: 'none',
+      }),
+      1,
+    );
+    assert.equal(
+      findVal('opengame_turn_finished_total', {
+        surface: 'cloud_web',
+        studio: 'motion',
+        outcome: 'cancelled',
+        failure_code: 'none',
+      }),
+      1,
+    );
+  });
 });

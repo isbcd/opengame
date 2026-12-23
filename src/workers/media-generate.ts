@@ -533,6 +533,9 @@ export async function processMediaGenerateJob<K extends MediaGenerateJobName>(
         workType: normalizeWorkType(spec?.workType ?? (workId ? 'motion' : 'none')),
         surface: caller === 'external_client' ? 'external_mcp' : 'cloud_web',
         traceId: spec?.traceId ?? claimedJob?.requestId ?? jobId,
+        // Worker job payloads intentionally do not persist user email; internal matching uses the
+        // stored appUserId/accountId/externalUserId. Synthetic probes are marked in the payload.
+        ...(spec?.isSynthetic ? { isSynthetic: true } : {}),
       },
       {
         generation_id: jobId,

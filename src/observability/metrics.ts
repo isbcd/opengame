@@ -16,6 +16,7 @@ import {
   V2_GENERATION_FAILURE_STAGES,
   V2_MODALITIES,
   V2_OUTCOMES,
+  V2_STUDIOS,
   V2_SURFACES,
   V2_TURN_FAILURE_CODES,
 } from '../../tracking/v2/enums.ts';
@@ -52,7 +53,6 @@ const PILOT_REQUEST_OPS = new Set<string>([
 
 const PILOT_GRANT_OPS = new Set<string>(['issue', 'refresh']);
 
-const TURN_STUDIOS = new Set(['game', 'motion', 'design', 'super_agent', 'none']);
 // Only these pairs can be emitted. Neither the Pilot reason nor error text is a label.
 const TURN_RESULTS = {
   COMPLETED: ['completed', 'none'],
@@ -101,6 +101,7 @@ const MEDIA_SAVE_PENDING_RETRY_OUTCOMES = new Set<string>(['scheduled', 'recover
 const MEDIA_PERSIST_SURFACES = new Set<string>(['cloud', 'desktop']);
 const MEDIA_PERSIST_FAILURE_CODES = new Set<string>(V2_GENERATION_FAILURE_CODES);
 const MEDIA_PERSIST_STABILITY_MODULES = new Set<string>(['multimodal']);
+const V2_METRIC_STUDIOS = new Set<string>(V2_STUDIOS);
 const V2_METRIC_SURFACES = new Set<string>(V2_SURFACES);
 const V2_METRIC_MODALITIES = new Set<string>(V2_MODALITIES);
 const V2_METRIC_OUTCOMES = new Set<string>(V2_OUTCOMES);
@@ -528,7 +529,7 @@ const superAgentTurnsTotal = new Counter({
 
 // Give the first failure of each kind a zero baseline for Prometheus increase().
 function initializeTurnCounters(): void {
-  for (const studio of TURN_STUDIOS) {
+  for (const studio of V2_METRIC_STUDIOS) {
     for (const [outcome, reason] of Object.values(TURN_RESULTS)) {
       superAgentTurnsTotal.inc({ studio, outcome, reason }, 0);
     }
@@ -826,7 +827,7 @@ export const turnFinishedTotal = new Counter({
 
 export const turnBalanceRejectTotal = new Counter({
   name: `${METRIC_NAME_PREFIX}turn_balance_reject_total`,
-  help: 'External non-bot insufficient_balance turn failures split by surface, studio, and fast_reject (<5s vs >=5s).',
+  help: 'External non-bot insufficient_balance turn failures split by surface, studio, and fast_reject (<5s, >=5s, or unknown).',
   labelNames: ['surface', 'studio', 'fast_reject'] as const,
   registers: [metricsRegistry],
 });
@@ -856,7 +857,7 @@ function initializeCloudProductMonitoringCounters(): void {
       0,
     );
   }
-  for (const studio of TURN_STUDIOS) {
+  for (const studio of V2_METRIC_STUDIOS) {
     turnFinishedTotal.inc({ surface: 'cloud_web', studio, outcome: 'success', failure_code: 'none' }, 0);
     turnFinishedTotal.inc(
       { surface: 'cloud_web', studio, outcome: 'failure', failure_code: 'insufficient_balance' },
@@ -864,6 +865,7 @@ function initializeCloudProductMonitoringCounters(): void {
     );
     turnBalanceRejectTotal.inc({ surface: 'cloud_web', studio, fast_reject: 'lt_5s' }, 0);
     turnBalanceRejectTotal.inc({ surface: 'cloud_web', studio, fast_reject: 'gte_5s' }, 0);
+    turnBalanceRejectTotal.inc({ surface: 'cloud_web', studio, fast_reject: 'unknown' }, 0);
   }
 }
 initializeCloudProductMonitoringCounters();
@@ -1029,7 +1031,7 @@ export function recordSuperAgentTurn(studio: string, result: string | undefined)
   const [outcome, reason] = typeof result === 'string' && Object.hasOwn(TURN_RESULTS, result)
     ? TURN_RESULTS[result as keyof typeof TURN_RESULTS]
     : TURN_RESULTS.OTHER;
-  superAgentTurnsTotal.inc({ studio: TURN_STUDIOS.has(studio) ? studio : 'none', outcome, reason });
+  superAgentTurnsTotal.inc({ studio: V2_METRIC_STUDIOS.has(studio) ? studio : 'none', outcome, reason });
 }
 
 installGatewayMetrics({ recordPilotRequest, recordSuperAgentTurn, trackPilotSseStream });
@@ -1132,9 +1134,10 @@ export function recordMediaGenerationFinished(params: {
   isSynthetic?: boolean;
 }): boolean {
   if (params.isInternal || params.isBot || params.isSynthetic) return false;
+  if (!params.outcome || !V2_METRIC_OUTCOMES.has(params.outcome)) return false;
   const surface = params.surface && V2_METRIC_SURFACES.has(params.surface) ? params.surface : 'other';
   const modality = params.modality && V2_METRIC_MODALITIES.has(params.modality) ? params.modality : 'other';
-  const outcome = params.outcome && V2_METRIC_OUTCOMES.has(params.outcome) ? params.outcome : 'failure';
+  const outcome = params.outcome;
   const isFailure = outcome === 'failure' || outcome === 'lost';
   const failureStage =
     isFailure && params.failureStage && V2_METRIC_GENERATION_FAILURE_STAGES.has(params.failureStage)
@@ -1152,7 +1155,7 @@ export function recordMediaGenerationFinished(params: {
     isFailure && params.failureCategory && V2_METRIC_FAILURE_CATEGORIES.has(params.failureCategory)
       ? params.failureCategory
       : isFailure
-        ? 'infra'
+        ? 'unknown'
         : 'none';
 
   mediaGenerationFinishedTotal.inc({
@@ -1177,9 +1180,10 @@ export function recordTurnFinishedMetric(params: {
   isSynthetic?: boolean;
 }): boolean {
   if (params.isInternal || params.isBot || params.isSynthetic) return false;
+  if (!params.outcome || !V2_METRIC_OUTCOMES.has(params.outcome)) return false;
   const surface = params.surface && V2_METRIC_SURFACES.has(params.surface) ? params.surface : 'other';
-  const studio = params.studio && TURN_STUDIOS.has(params.studio) ? params.studio : 'none';
-  const outcome = params.outcome && V2_METRIC_OUTCOMES.has(params.outcome) ? params.outcome : 'failure';
+  const studio = params.studio && V2_METRIC_STUDIOS.has(params.studio) ? params.studio : 'none';
+  const outcome = params.outcome;
   const isFailure = outcome === 'failure' || outcome === 'lost';
   const failureCode =
     isFailure && params.failureCode && V2_METRIC_TURN_FAILURE_CODES.has(params.failureCode)
@@ -1199,10 +1203,11 @@ export function recordTurnFinishedMetric(params: {
     const fastReject =
       typeof params.durationMs === 'number' &&
       Number.isFinite(params.durationMs) &&
-      params.durationMs >= 0 &&
-      params.durationMs < FAST_BALANCE_REJECT_THRESHOLD_MS
-        ? 'lt_5s'
-        : 'gte_5s';
+      params.durationMs >= 0
+        ? params.durationMs < FAST_BALANCE_REJECT_THRESHOLD_MS
+          ? 'lt_5s'
+          : 'gte_5s'
+        : 'unknown';
     turnBalanceRejectTotal.inc({ surface, studio, fast_reject: fastReject });
   }
   return true;
