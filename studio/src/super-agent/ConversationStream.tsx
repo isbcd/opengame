@@ -752,6 +752,7 @@ export function ConversationStream({
   useEffect(() => {
     if (!draftSeed || appliedDraftSeedRef.current === draftSeed.id) return;
     appliedDraftSeedRef.current = draftSeed.id;
+    if (draftSeed.restoreOnly && draftSeed.submission?.retry && draftSeed.submission === draftSubmission.current) pendingHiddenInstructionsRef.current = undefined;
     if (draftSeed.restoreOnly && (composerRef.current?.getSnapshot().text || attachmentsRef.current.length)) return;
     draftSubmission.current = draftSeed.submission;
     invalidatePendingUploads();
@@ -2220,15 +2221,15 @@ export function ConversationStream({
         await briefs;
         if (scope && !scope.current()) return;
       }
+      const copyOwner = selectedGameTemplate && !selectedGameTemplate.external && (submission?.initial ? await submission.initial : submission?.binding.owner);
       if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
       const templatePrompt = submitMode?.id === 'game' && selectedGameTemplate ? getGameRemixPrompt(selectedGameTemplate) : '';
-      // Only a local template copy is made before the first turn in the cloud: the cloud Agent creates every other
-      // game itself, with the composer's options in its turn context. Local agents also scaffold community remixes.
+      // Cloud agents create all games except local template copies. Local agents also scaffold community remixes.
       const isLocalTemplateRemix = Boolean(selectedGameTemplate && !selectedGameTemplate.external);
       // A new game's first send keeps one request ID across retries and sign-in, so it starts one conversation.
       let gameFirstSendId: string | undefined;
       if (canScaffoldGame) {
-        const firstSendKey = JSON.stringify([isLocalTemplateRemix && submission?.binding.owner, snapText.trim(), activeModeOptions, outgoingSegments, cappedAttachments]);
+        const firstSendKey = JSON.stringify([copyOwner, snapText.trim(), activeModeOptions, outgoingSegments, cappedAttachments]);
         if (submittedBrief?.text === snapText.trim()) firstSendRef.current = { key: firstSendKey, id: submittedBrief.requestId };
         gameFirstSendId = firstSendRequestId(firstSendRef, firstSendKey);
       }
@@ -2435,13 +2436,9 @@ export function ConversationStream({
           if (!mountedRef.current || effectiveScopeKeyRef.current !== scopeAtStart) return;
           const conflict = chatConflict(error, t, submission, snapText);
           if (conflict) { onError(conflict); return; }
-          if (selectedTemplate?.templatePublicationId) {
-            onError(error instanceof Error ? error.message : t('Could not remix template'));
-            return;
-          }
-          // In the cloud only a template copy reaches here; report its failure rather than sending without the copy.
-          if (getCachedCloudDisklessMode()) {
-            onError(t('The game could not be created: {reason}', { reason: error instanceof Error && error.message ? error.message : String(error) }));
+          if (selectedTemplate?.templatePublicationId || getCachedCloudDisklessMode()) {
+            const reason = error instanceof Error && error.message ? error.message : t('Could not remix template');
+            onError(selectedTemplate?.templatePublicationId ? reason : t('The game could not be created: {reason}', { reason }));
             return;
           }
           // Fall back to prompt prefix when offline or local game service is unavailable.

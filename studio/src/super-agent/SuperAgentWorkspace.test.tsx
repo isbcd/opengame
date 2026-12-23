@@ -5826,21 +5826,21 @@ it('auto-enters Game mode when opened from Game Studio, plays games in Artifact 
   expect(container.querySelector('.om-sa-viewer')).toBeNull();
 });
 
+function setupTrialAccount() {
+  setCachedCloudDisklessMode(true);
+  setCloudAuthHint('authenticated');
+  onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
+  const settings = window.happyDOM.settings;
+  const loadFrames = settings.enableIframePageLoading;
+  settings.enableIframePageLoading = false;
+  onTestFinished(() => { settings.enableIframePageLoading = loadFrames; });
+}
+
 const firstGamePublication = '55555555-5555-4555-8555-555555555555';
 const nextGamePublication = '66666666-6666-4666-8666-666666666666';
 
 it('follows the owned game opened by the Game Studio route only while its preview is active', async () => {
-  setCachedCloudDisklessMode(true);
-  setCloudAuthHint('authenticated');
-  const settings = window.happyDOM.settings;
-  const loadFrames = settings.enableIframePageLoading;
-  settings.enableIframePageLoading = false;
-  onTestFinished(() => {
-    settings.enableIframePageLoading = loadFrames;
-    setCloudAuthHint(null);
-    setCachedCloudDisklessMode(null);
-  });
-
+  setupTrialAccount();
   const game = { ...communityGames[0], id: 'owned-preview', title: 'Owned preview', source: 'mine' as const,
     external: undefined, multiplayer: false, status: 'ready', playUrl: '/motion-api/games/owned-preview/play/index.html' };
   const fallback = globalThis.fetch;
@@ -5882,13 +5882,7 @@ it('follows the owned game opened by the Game Studio route only while its previe
 });
 
 it.each(['game route', 'pinned bookmark', 'reskin tile'] as const)('copies the opened Prism trial from the %s and sends later edits to that copy', async entry => {
-  setCachedCloudDisklessMode(true);
-  setCloudAuthHint('authenticated');
-  onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
-  const settings = window.happyDOM.settings;
-  const loadFrames = settings.enableIframePageLoading;
-  settings.enableIframePageLoading = false;
-  onTestFinished(() => { settings.enableIframePageLoading = loadFrames; });
+  setupTrialAccount();
   const card = { ...communityGames[0], id: 'trial-lantern', title: 'Trial Lantern', genre: 'platformer' as const,
     source: 'template' as const, external: undefined, multiplayer: false, templatePublicationId: firstGamePublication,
     remix: { skins: [
@@ -5901,7 +5895,6 @@ it.each(['game route', 'pinned bookmark', 'reskin tile'] as const)('copies the o
   let catalogCard = entry === 'pinned bookmark' ? { ...card, templatePublicationId: nextGamePublication } : card;
   const requests: { templatePublicationId: string; requestId: string }[] = [];
   const chatRequestIds: string[] = [];
-  const owners: (string | null)[] = [];
   let turn: { requestId: string; attachments: { kind: string; id: string }[] } | undefined;
   let chat: SuperAgentChat = { ...sampleChat, id: '4ae7bcbc-ae79-40bd-97d9-563f71df4794', state: 'idle', intent: 'game', messages: [], approvals: [], artifacts: [] };
   const fallback = globalThis.fetch;
@@ -5914,14 +5907,14 @@ it.each(['game route', 'pinned bookmark', 'reskin tile'] as const)('copies the o
     if (url === `/cloud-api/games/${copy.id}/card`) return Response.json(copy);
     if (url === `/cloud-api/games/${copy.id}/remix-state`) return Response.json(copy);
     if (url === `/cloud-api/games/${card.id}/remix`) {
-      owners.push(new Headers(init?.headers).get('x-studio-draft-user-id'));
+      expect(new Headers(init?.headers).get('x-studio-draft-user-id')).toBe('first');
       requests.push(JSON.parse(String(init?.body)));
       if (requests.length === 1) return Response.json({ error: 'Retry the copy' }, { status: 503 });
       return Response.json({ game: requests.length === 2 ? copy : { ...copy, id: 'second-trial-copy' }, agentInstruction: 'Edit the independent game.' });
     }
     if (url === `${SUPER_AGENT_API}/chats` && init?.method === 'POST') {
       const { initialArtifact, requestId } = JSON.parse(String(init.body));
-      owners.push(new Headers(init.headers).get('x-studio-draft-user-id'));
+      expect(new Headers(init.headers).get('x-studio-draft-user-id')).toBe('first');
       chatRequestIds.push(requestId);
       if (chatRequestIds.length === 1) return Response.json({ error: 'Retry the chat' }, { status: 503 });
       chat = { ...chat, artifacts: [{ ...initialArtifact, createdAt: 1, updatedAt: 1 }] };
@@ -5965,7 +5958,6 @@ it.each(['game route', 'pinned bookmark', 'reskin tile'] as const)('copies the o
   expect(requests).toEqual([{ templatePublicationId: firstGamePublication, requestId: expect.any(String) }]);
   await act(async () => remixButton().click());
   await flush();
-  expect(owners).toEqual(['first', 'first', 'first']);
   expect(requests).toHaveLength(2);
   expect(requests[1]).toEqual(requests[0]);
   await act(async () => remixButton().click());
@@ -6007,13 +5999,7 @@ it.each(['game route', 'pinned bookmark', 'reskin tile'] as const)('copies the o
 });
 
 it('copies a cloud trial and sends AI hero drawing as the copy conversation\'s first turn', async () => {
-  setCachedCloudDisklessMode(true);
-  setCloudAuthHint('authenticated');
-  onTestFinished(() => { setCloudAuthHint(null); setCachedCloudDisklessMode(null); });
-  const settings = window.happyDOM.settings;
-  const loadFrames = settings.enableIframePageLoading;
-  settings.enableIframePageLoading = false;
-  onTestFinished(() => { settings.enableIframePageLoading = loadFrames; });
+  setupTrialAccount();
   const card = { ...communityGames[0], id: 'trial-hero', title: 'Trial Hero', genre: 'platformer' as const,
     source: 'template' as const, external: undefined, multiplayer: false, templatePublicationId: firstGamePublication,
     remix: { skins: [{ id: 'original', name: 'Original', thumb: 'assets/original.png', hero: 'assets/hero.png' }], params: [],

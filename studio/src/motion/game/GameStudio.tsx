@@ -23,7 +23,7 @@ import { useI18n } from '../../i18n/I18n';
 import { trailerStepLabel } from './trailerStepLabel';
 import { useVisibilityPolling } from '../../hooks/useVisibilityPolling';
 import { useCloudFeatureEnabled } from '../../utils/cloudFeatures';
-import { useCloudDisklessMode } from '../../utils/cloudRuntime';
+import { isKnownCloudGuest, useCloudDisklessMode } from '../../utils/cloudRuntime';
 import { useDeferredIframeSource } from '../../utils/useDeferredIframeSource';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { openEntitlementModal, useCloudWebMode, type EntitlementHookId } from '../entitlementModalBus';
@@ -415,7 +415,7 @@ export function GameStudio({
   const [focused, setFocused] = useState(false);
   const root = useRef<HTMLDivElement>(null), input = useRef<HTMLTextAreaElement>(null);
   const expanded = toggled ?? (scrolledUp || focused);
-  const notify = (message: string, tone: 'info' | 'error') => toast.showToast(message, tone);
+  const notify = toast.showToast;
 
   useEffect(() => {
     const onAccountChanged = () => {
@@ -635,17 +635,13 @@ export function GameStudio({
     }
   };
   const gameSubmission = useGameSubmission();
-  const started = (
-    created: GameCreated,
-    submission: ChatSubmission | undefined,
-    options?: { builtInTemplateRemix?: boolean; openCopy?: boolean; userPrompt?: string; explicitOptionKeys?: string[] },
-  ): 'super_agent' | 'detail' => {
+  const started = (created: GameCreated, options: { submission?: ChatSubmission; builtInTemplateRemix?: boolean; openCopy?: boolean; userPrompt?: string; explicitOptionKeys?: string[] }): 'super_agent' | 'detail' => {
     rememberInstruction(created.game.id, created.agentInstruction);
     statuses.current.set(created.game.id, created.game.status);
     setGames(list => [created.game, ...list.filter(game => game.id !== created.game.id)]);
     if (chrome?.openInSuperAgent) {
       if (options?.openCopy) {
-        editInSuperAgent(created.game, submission);
+        editInSuperAgent(created.game, options.submission);
         return 'super_agent';
       }
       const displayTitle = getGameTitle(created.game);
@@ -667,7 +663,7 @@ export function GameStudio({
         autoSend: true,
         ...(ready ? { initialArtifact: toGameArtifact(created.game, displayTitle) } : {}),
       });
-      chrome.openInSuperAgent({ ...handoff, submission, title: ready ? displayTitle : undefined });
+      chrome.openInSuperAgent({ ...handoff, submission: options.submission, title: ready ? displayTitle : undefined });
       return 'super_agent';
     }
     setOpenId(created.game.id);
@@ -750,9 +746,11 @@ export function GameStudio({
       modality?: 'all' | 'video';
       gameId?: string;
       onRetry?: () => void | Promise<unknown>;
-    },
+    }, submission?: ChatSubmission, text?: string,
   ): boolean => {
-    if (isAuthRequiredError(error)) {
+    const conflict = chatConflict(error, t, submission, text);
+    if (conflict) { notify(conflict, 'error', 'feedback'); return true; }
+    if (isAuthRequiredError(error) || (submission && !submission.binding.owner && !submission.unconfirmed && isKnownCloudGuest())) {
       const reauth = isReauthError(error, account);
       requestSignIn({
         action: options.action,
@@ -776,11 +774,10 @@ export function GameStudio({
       return true;
     }
     return false;
-  }, [account, cloud, requestSignIn]);
+  }, [account, cloud, requestSignIn, t, notify]);
 
-  const submit = async (automatic?: ChatSubmission) => {
+  const submit = async (submission = gameSubmission('create')) => {
     if (!brief || submitting || deferred) return;
-    const submission = automatic ?? gameSubmission('create');
     setSubmitting(true);
     const tracked = { brief: { genre, style, setting, orientation, multiplayer: false, playableAd: adBuild, hasPrompt: Boolean(prompt.trim()) } };
     // Choosing options without typing is enough to start: the composed brief becomes the prompt.
@@ -791,23 +788,18 @@ export function GameStudio({
       if (briefCloudAgent(submission, userPrompt, input, explicitOptionKeys)) { setPrompt(''); return; }
       const created = await gameApi.create({ ...input, requestId: firstSendRequestId(createRequest, JSON.stringify([submission?.binding.owner, input])) }, submission);
       createRequest.current = null;
-      reportGameCreate('brief', { game: created.game, handoff: started(created, submission, { userPrompt, explicitOptionKeys }) }, tracked); setPrompt('');
+      reportGameCreate('brief', { game: created.game, handoff: started(created, { submission, userPrompt, explicitOptionKeys }) }, tracked); setPrompt('');
     }
     catch (error) {
       reportGameCreate('brief', { error: createError(error) }, tracked);
-      const conflict = chatConflict(error, t, submission, prompt);
-      if (conflict) notify(conflict, 'error');
-      else if (!handleActionError(error, { action: 'create', modality: 'all', onRetry: () => submit(submission) })) {
-        notifyCreateFailure(error);
-      }
+      if (!handleActionError(error, { action: 'create', modality: 'all', onRetry: () => submit(submission) }, submission, prompt)) notifyCreateFailure(error);
     }
     finally { setSubmitting(false); }
   };
-  const remix = async (game: GameCard, automatic?: ChatSubmission) => {
+  const remix = async (game: GameCard, submission = gameSubmission('remix:' + game.id)) => {
     if (remixPending.current || game.multiplayer || isExternalEmbedRemixBlocked(game.id)) return;
     if (deferred) { notify(t('Game Studio is coming in Phase 2.'), 'info'); return; }
     // Community games are not copied: a new original game is briefed from their genre, style and description.
-    const submission = automatic ?? gameSubmission('remix:' + game.id);
     if (game.external && briefCloudAgent(submission, communityRemixPrompt(game), { ...game, multiplayer: false })) return;
     remixPending.current = true;
     try {
@@ -818,17 +810,13 @@ export function GameStudio({
         ? await gameApi.create({ prompt: communityRemixPrompt(game), genre: game.genre, style: game.style, setting: game.setting, multiplayer: false, orientation: game.orientation ?? 'landscape', requestId: firstSendRequestId(createRequest, JSON.stringify(['remix', game.id, submission?.binding.owner])) }, submission)
         : await remixIntent.current.copy({}, submission);
       const builtInTemplateRemix = isReadyBuiltInTemplate(game);
-      reportGameCreate('remix', { game: created.game, handoff: started(created, submission, { builtInTemplateRemix, openCopy: Boolean(game.templatePublicationId) }) }, { source: game });
+      reportGameCreate('remix', { game: created.game, handoff: started(created, { submission, builtInTemplateRemix, openCopy: Boolean(game.templatePublicationId) }) }, { source: game });
       remixIntent.current = null;
       if (game.external) createRequest.current = null;
     }
     catch (error) {
       reportGameCreate('remix', { error: createError(error) }, { source: game });
-      const conflict = chatConflict(error, t, submission);
-      if (conflict) notify(conflict, 'error');
-      else if (!handleActionError(error, { action: 'remix', modality: 'all', gameId: game.id, onRetry: () => remix(game, submission) })) {
-        notifyCreateFailure(error);
-      }
+      if (!handleActionError(error, { action: 'remix', modality: 'all', gameId: game.id, onRetry: () => remix(game, submission) }, submission)) notifyCreateFailure(error);
     }
     finally { remixPending.current = false; }
   };
@@ -1329,7 +1317,7 @@ function GameProject({
       modality?: 'all' | 'video';
       gameId?: string;
       onRetry?: () => void | Promise<unknown>;
-    },
+    }, submission?: ChatSubmission, text?: string,
   ) => boolean;
   onContinueInSuperAgent?: (instruction: string) => void;
   onEditInSuperAgent?: () => void;
@@ -1531,9 +1519,7 @@ function GameProject({
     }
     catch (error) {
       reportGameAction(regenerate ? 'regenerate_trailer' : 'start_trailer', 'failure', game);
-      const conflict = chatConflict(error, t, submission);
-      if (conflict) notify(conflict, 'error');
-      else if (!onActionError(error, { action: 'trailer', modality: 'video', gameId: game.id, onRetry: () => startTrailer(regenerate, submission) })) {
+      if (!onActionError(error, { action: 'trailer', modality: 'video', gameId: game.id, onRetry: () => startTrailer(regenerate, submission) }, submission)) {
         notify(t('The trailer could not be started: {reason}', { reason: (error as Error).message }), 'error');
       }
     }

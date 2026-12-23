@@ -1,7 +1,9 @@
 // @vitest-environment happy-dom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
+import { bindChatAccount } from '../chatOwner';
+import { subscribeEntitlementModal } from '../entitlementModalBus';
+import { setCachedCloudDisklessMode, setCloudAuthHint } from '../../utils/cloudRuntime';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { apiUrl } from '../../../../shared/api-paths';
 import type { GameCard, GameCreated } from '../../../../shared/game-contract';
@@ -373,6 +375,73 @@ describe('GameStudio end-to-end transport: monetization gates, 401 sign-in modal
       const previous = settings.enableIframePageLoading;
       settings.enableIframePageLoading = false;
       return () => { settings.enableIframePageLoading = previous; };
+    });
+
+    it.each(['first login', 'account conflict'])('retains the original game input and owner across a %s', async scenario => {
+      const guest = scenario === 'first login';
+      const login = vi.fn();
+      const unsubscribe = subscribeEntitlementModal(login);
+      if (guest) setCloudAuthHint('guest');
+      setCachedCloudDisklessMode(true);
+      const owners: string[] = [];
+      const drafts: string[] = [];
+      const remix = action === 'template remix';
+      const pin = '55555555-5555-4555-8555-555555555555';
+      templateGame = { ...templateGame, templatePublicationId: pin };
+      customFetchHandler = (url, method, init) => {
+        if (url.includes('/card')) return jsonResponse(templateGame);
+        if (method !== 'POST' || url !== apiUrl(remix ? '/games/' + templateGame.id + '/remix' : '/games')) return null;
+        owners.push(new Headers(init?.headers).get('x-studio-draft-user-id') ?? '');
+        const body = JSON.parse(String(init?.body));
+        drafts.push(remix ? body.templatePublicationId : body.prompt);
+        if (!guest && owners.length === 1) return jsonResponse({
+          code: 'DRAFT_OWNER_MISMATCH', current: { user: 'second', workspace: 'shared', label: 'Second' },
+        }, 409);
+        return jsonResponse({ game: myGame, agentInstruction: 'Edit my game' });
+      };
+      try {
+        await act(async () => root.render(<I18nProvider initialLocale="en">
+          <GameStudio onExplore={vi.fn()} onOpenMcp={vi.fn()} initialGameId={remix ? templateGame.id : undefined} />
+        </I18nProvider>));
+        await flushUi();
+        const draft = 'Keep these game settings';
+        if (!remix) await editDraft(draft);
+        const click = () => act(async () => {
+          const button = remix
+            ? [...document.querySelectorAll<HTMLButtonElement>('footer[role="toolbar"] button')].find(btn => btn.textContent?.includes('Remix'))
+            : container.querySelector<HTMLButtonElement>('.om-game-hero .om-game-send');
+          button!.click();
+        });
+        const bind = (userId: string) => bindChatAccount({
+          state: 'signed-in', userId, activeWorkspace: { id: 'shared' },
+        } as Parameters<typeof bindChatAccount>[0]);
+        if (!guest) bind('first');
+        await click();
+        await flushUi();
+        if (guest) {
+          expect(owners).toEqual([]);
+          expect(login).toHaveBeenCalledTimes(1);
+          setCloudAuthHint('authenticated');
+          bind('first');
+          bind('second');
+          await act(async () => login.mock.calls[0][0].onAuthSuccess());
+          expect(owners).toEqual(['first']);
+          expect(drafts).toEqual([remix ? pin : draft]);
+          return;
+        }
+        expect(owners).toEqual(['first']);
+        expect(document.body.textContent).toContain('Second');
+        if (!remix) expect(container.querySelector<HTMLTextAreaElement>('.om-game-hero textarea')?.value).toBe(draft);
+        await click();
+        await flushUi();
+        expect(owners).toEqual(['first', 'second']);
+        expect(drafts).toEqual([remix ? pin : draft, remix ? pin : draft]);
+      } finally {
+        unsubscribe();
+        bindChatAccount(null);
+        setCloudAuthHint(null);
+        setCachedCloudDisklessMode(null);
+      }
     });
 
     it.each([

@@ -847,8 +847,10 @@ export function SuperAgentWorkspace({
   }, [externalGameRemixSeed]);
   const [pendingAutoSends, setPendingAutoSends] = useState<QueuedAutoSendHandoff[]>([]);
   // A conflict may return after account invalidation. Keep only the typed text in the same editor.
-  const restoreRejectedText = useCallback((route: number, error: unknown, submission: ChatSubmission | undefined, text: string) => {
+  const restoreRejectedText = useCallback((route: number, error: unknown, submission: ChatSubmission | undefined, text: string, copy?: SuperAgentHandoffPayload) => {
+    if (copy && copy.initialArtifact?.kind !== 'game-project') return;
     if (composerScopeRef.current.route !== route || !showConflict(error, submission, text)) return;
+    if (copy) setAttachments(items => items.filter(item => !copy.attachments?.includes(item)));
     setDraftSeed({ id: ++handoffSeqRef.current, text, submission, restoreOnly: true });
   }, [showConflict]);
   const pendingAutoSend = pendingAutoSends.find(entry => !entry.inFlight);
@@ -1901,20 +1903,19 @@ export function SuperAgentWorkspace({
     }
 
     setDraftSeed(buildHandoffDraftSeed(seq, payload, true));
-
     if (payload.initialArtifact) {
       const intent = modeChatIntent(payload.mode);
       void createChat({
         ...(intent ? { intent } : {}),
         ...(payload.title ? { title: payload.title } : {}),
         initialArtifact: payload.initialArtifact,
-      }, payload.submission).catch(() => { /* composer still holds draft + attachments */ });
+      }, payload.submission).catch(error => restoreRejectedText(composerRoute, error, payload.submission, payload.prompt, payload));
     }
 
     if (!payload.gameBriefRequestId && (payload.prompt.trim() || payload.mode || mergedAttachments.length > 0 || payload.initialArtifact)) {
       showToast(t('Loaded into Super Agent'), 'info', 'feedback');
     }
-  }, [active, chatId, composerRoute, attachments, createChat, onChatIdChange, showToast, t]);
+  }, [active, chatId, composerRoute, attachments, createChat, restoreRejectedText, onChatIdChange, showToast, t]);
 
   // `/agent?prompt=…` (from an external Agent or a share page): queue it as a
   // new-chat handoff, prefilled but not sent, and drop it from the address bar.
@@ -3174,7 +3175,6 @@ export function SuperAgentWorkspace({
 
   const remixInFlightRef = useRef(false);
   const remixedCopyIdRef = useRef<string | null>(null);
-
   const gameSubmission = useGameSubmission();
   const handleRemixGame = useCallback(async (game: GameCard, overrides?: GameRemixOverrides, submission = gameSubmission(game.id)): Promise<GameCard | null> => {
     if (game.multiplayer || isExternalEmbedRemixBlocked(game.id) || remixInFlightRef.current) return null;
@@ -3375,10 +3375,9 @@ export function SuperAgentWorkspace({
           trialRemix.current = gameRemixIntent({ id: gameId, templatePublicationId: pin });
         }
         const intent = trialRemix.current;
-        const created = await intent.copy(overrides ? { ready: true, customization: overrides } : {}, submission);
-        const copy = created.game;
+        const { game: copy, agentInstruction } = await intent.copy(overrides ? { ready: true, customization: overrides } : {}, submission);
         const title = localizedGameTitle(copy, locale);
-        rememberInstruction(copy.id, created.agentInstruction);
+        rememberInstruction(copy.id, agentInstruction);
         if (!stillViewing()) return;
         const { conversation } = await createSuperAgentChat({
           engine: selection.engine, model: selection.model !== 'default' ? selection.model : undefined,
@@ -3417,14 +3416,11 @@ export function SuperAgentWorkspace({
       } finally {
         remixingTrial.current = false;
       }
-      return;
     }
     if (game && game.source !== 'mine') {
       // The remix panel's "make it mine" passes the theme and numbers: that copies the template at once.
       // A plain 做同款 (no overrides) stages the template in the composer, like every other entry.
-      if (!game.external && overrides) {
-        return handleRemixGame(game, overrides, submission);
-      }
+      if (!game.external && overrides) return handleRemixGame(game, overrides, submission);
       setViewerExpanded(false);
       setGameTemplateSeed({ id: ++handoffSeqRef.current, game });
       showToast(t('Remix - edit in the left input box'), 'info', 'feedback');
@@ -3732,7 +3728,7 @@ export function SuperAgentWorkspace({
           .then(conversation => {
             if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
           })
-          .catch(() => { /* keep draft seed only */ });
+          .catch(error => restoreRejectedText(pendingAutoSend.scopeKey, error, payload.submission, payload.prompt, payload));
       }
       if (payload.prompt.trim() || handoffAttachments.length > 0 || payload.initialArtifact) {
         showToast(t('Loaded into Super Agent'), 'info', 'feedback');
@@ -3777,7 +3773,8 @@ export function SuperAgentWorkspace({
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
         }
       } catch (error) {
-        if (!scopeStillOwned()) return restoreRejectedText(route, error, payload.submission, payload.prompt);
+        const rejectedCopy = (error as { current?: unknown })?.current && handoffAttachments.some(item => item.kind === 'game-project');
+        if (!scopeStillOwned() || rejectedCopy) return restoreRejectedText(route, error, payload.submission, payload.prompt);
         const conflict = showConflict(error, payload.submission, payload.prompt);
         if (existingChatId && !conflict) { showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent')); return; }
         setAttachments(handoffAttachments);

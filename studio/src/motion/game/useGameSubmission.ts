@@ -1,5 +1,8 @@
+import { motionApi } from '../useWorkspace';
+import { readV2ShareReferral } from '../trackingV2';
+import type { GameBrief, GameCreated, GameRemixOptions, GameTrailer } from '../../../../shared/game-contract';
 import { useCallback, useRef } from 'react';
-import { manualSubmission, type ChatSubmission } from '../../../../shared/chat-submission';
+import { chatHeaders, manualSubmission, type ChatSubmission } from '../../../../shared/chat-submission';
 import { captureChatSubmission } from '../chatOwner';
 
 // Only another click on this action may accept the account shown by chatConflict.
@@ -14,3 +17,16 @@ export function useGameSubmission() {
     return submission;
   }, []);
 }
+
+async function submitGame<T>(path: string, body: unknown, submission?: ChatSubmission) {
+  const headers = submission ? await chatHeaders(submission) : {};
+  return motionApi<T>(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) });
+}
+
+export const gameSubmissions = {
+  create: (brief: GameBrief, submission?: ChatSubmission) =>
+    submitGame<GameCreated>('/games', { ...brief, ...readV2ShareReferral() }, submission),
+  remix: (id: string, overrides?: GameRemixOptions, submission?: ChatSubmission) =>
+    submitGame<GameCreated>(`/games/${encodeURIComponent(id)}/remix`, { ...overrides, ...readV2ShareReferral() }, submission),
+  startTrailer: (id: string, submission?: ChatSubmission) => submitGame<GameTrailer>(`/games/${encodeURIComponent(id)}/trailer`, {}, submission),
+};

@@ -38,6 +38,6 @@ export function chatConflict(error: unknown, t: Translate, submission?: ChatSubm
     return t('Your workspace changed. Refresh the page and send again.');
   }
   if (conflict.code !== 'DRAFT_OWNER_MISMATCH') return;
-  if (submission) submission.retry = { user, workspace };
+  if (submission) submission.retry = submission.binding.owner?.workspace ? { user, workspace } : { user };
   return t('You are now signed in as {account}. Sending again will use this account and charge its credits.', { account: label });
 }

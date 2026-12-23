@@ -12,7 +12,7 @@ import { gameGenreLabels, gameGenres, gameSettings, gameStyles, type CancelledGa
 import { buildCommunityGameCard, COMMUNITY_GAME_BRIEFS, COMMUNITY_MORE_GAMES, CURATED_COMMUNITY_SHOWCASE, formatCommunityRemixPrompt, type CommunityShowcaseEntry } from '../../../../shared/community-games';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../requestTimeout';
 import { motionApi } from '../useWorkspace';
-import { readV2ShareReferral } from '../trackingV2';
+import { gameSubmissions } from './useGameSubmission';
 import { injectGameAudioBridgeText } from './gameAudioPref';
 import { isLocalGamePreviewUrl } from '../../../../shared/local-game-preview';
 import type { BrowserPickedElement } from '../../../../shared/browser';
@@ -844,15 +844,10 @@ export function gameRemixIntent(game: Pick<GameCard, 'id' | 'templatePublication
     },
   };
 }
-async function submitGame<T>(path: string, body: unknown, submission?: ChatSubmission) {
-  const init = json(body);
-  if (submission) init.headers = { ...init.headers, ...await chatHeaders(submission) };
-  return motionApi<T>(path, init);
-}
-
 const inflightGameCatalog = new Map<string, Promise<GameCatalog>>();
 
 export const gameApi = {
+  ...gameSubmissions,
   randomTrial: (request: GameTrialRequest) => motionApi<SelectRandomGameFeedResult>('/games/random-trial', json(request)),
   catalog: async (locale?: string) => {
     const cloud = getCachedCloudDisklessMode();
@@ -898,11 +893,7 @@ export const gameApi = {
       suppressAuthRecovery: true,
     });
   },
-  create: (brief: GameBrief, submission?: ChatSubmission) =>
-    submitGame<GameCreated>('/games', { ...brief, ...readV2ShareReferral() }, submission),
   delete: (id: string) => motionApi<{ deleted: boolean; id: string; cancelledTrailer?: CancelledGameTrailer }>(`/games/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  remix: (id: string, overrides?: GameRemixOptions, submission?: ChatSubmission) =>
-    submitGame<GameCreated>(`/games/${encodeURIComponent(id)}/remix`, { ...overrides, ...readV2ShareReferral() }, submission),
   remixState: (id: string) => motionApi<GameCard>(`/games/${encodeURIComponent(id)}/remix-state`),
   saveRemixState: (id: string, customization: GameCustomization, expectedRevision?: string) =>
     motionApi<GameCard>(`/games/${encodeURIComponent(id)}/remix-state`, json({ customization, expectedRevision })),
@@ -942,8 +933,7 @@ export const gameApi = {
         ...(options?.suppressAuthRecovery ? { suppressAuthRecovery: true } : {}),
       },
     ),
-  /** Start (or restart) the record-gameplay → compose → render trailer job; read its progress. */
-  startTrailer: (id: string, submission?: ChatSubmission) => submitGame<GameTrailer>(`/games/${encodeURIComponent(id)}/trailer`, {}, submission),
+  /** Read the trailer job progress. */
   trailer: (id: string) => motionApi<GameTrailer>(`/games/${encodeURIComponent(id)}/trailer`),
   /** The full instruction for the user's Agent (game id, brief and steps), for any workspace draft. */
   handoff: (id: string) => motionApi<GameHandoff>(`/games/${encodeURIComponent(id)}/handoff`),

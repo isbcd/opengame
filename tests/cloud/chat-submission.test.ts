@@ -1,5 +1,5 @@
 import { rm } from 'node:fs/promises';
-import { apiUrl } from '../../shared/api-paths.ts';
+import { apiUrl, CLOUD_API_PREFIX, LEGACY_API_PREFIX } from '../../shared/api-paths.ts';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { Hono } from 'hono';
@@ -64,7 +64,7 @@ for (const mode of ['single', 'split', 'legacy'] as const) {
     const owner = { 'x-studio-draft-user-id': a.user.id, 'x-studio-draft-workspace-id': a.workspace.id };
     for (const path of [apiUrl('super-agent/chats'), apiUrl('super-agent/chats/id/turn'),
       apiUrl('super-agent/chats/id/queue'), apiUrl('super-agent/chats/id/queue/item'),
-      ...['/cloud-api', '/motion-api'].flatMap(prefix =>
+      ...[CLOUD_API_PREFIX, LEGACY_API_PREFIX].flatMap(prefix =>
         ['/games', '/games/template/remix', '/games/copy/trailer'].map(path => prefix + path))]) {
       for (const current of [b, other]) {
         const actual = await post(current, path, owner, api);

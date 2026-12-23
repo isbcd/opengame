@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from 'vitest';
 import { createChatOwners, manualSubmission, type ChatSubmission } from '../../../../shared/chat-submission';
+import { apiUrl } from '../../../../shared/api-paths';
 import { chatConflict } from '../../utils/chatConflict';
 import { setCachedCloudDisklessMode } from '../../utils/cloudRuntime';
 import { gameApi, gameRemixIntent } from './gameCatalogRuntime';
@@ -79,7 +80,22 @@ it('does not send an unconfirmed click and allows a guest to bind once before re
   owners.update('second');
   await gameApi.create(brief, guest);
   expect(fetch).toHaveBeenCalledTimes(1);
-  expect(fetch).toHaveBeenCalledWith('/cloud-api/games', expect.objectContaining({ headers: expect.objectContaining({
+  expect(fetch).toHaveBeenCalledWith(apiUrl('/games'), expect.objectContaining({ headers: expect.objectContaining({
     'x-studio-draft-state': 'user-only', 'x-studio-draft-user-id': 'first',
+  }) }));
+});
+
+it('keeps user-only hosts user-only when the user accepts the new account', async () => {
+  const owners = createChatOwners();
+  owners.update('first');
+  const original = owners.capture();
+  chatConflict({ status: 409, code: 'DRAFT_OWNER_MISMATCH', current: {
+    user: 'second', workspace: 'server-workspace', label: 'Second',
+  } }, key => key, original);
+  const fetch = vi.fn(async () => Response.json({}));
+  vi.stubGlobal('fetch', fetch);
+  await gameApi.create(brief, manualSubmission(original));
+  expect(fetch).toHaveBeenCalledWith(apiUrl('/games'), expect.objectContaining({ headers: expect.objectContaining({
+    'x-studio-draft-state': 'user-only', 'x-studio-draft-user-id': 'second',
   }) }));
 });
