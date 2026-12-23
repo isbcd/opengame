@@ -464,8 +464,25 @@ export function createTurnJobConsumerHandler(deps: TurnJobConsumerDeps): (job: C
             });
           }, 15_000);
           (heartbeatTimer as unknown as { unref?: () => void }).unref?.();
-          const result = await waitForTerminalTurn(payload.owner, initial, () => turnJobs.heartbeat?.(job.id));
-          clearInterval(heartbeatTimer);
+          if (inboundCtx && initial.chatId && initial.state === 'running') {
+            await routerDeps.store.upsertSession({
+              channelId: job.channelId,
+              externalThreadKey: inboundCtx.threadKey,
+              externalChatId: inboundCtx.chatId,
+              externalSenderId: inboundCtx.senderId,
+              externalSenderName: inboundCtx.senderName ?? null,
+              superAgentChatId: initial.chatId,
+              contextMeta: sanitizeSessionContextMeta(inboundCtx.contextMeta),
+            }).catch(() => {
+              // fail-open: session pointer persistence must not cancel the worker turn.
+            });
+          }
+          let result: ChannelSuperAgentTurnResult;
+          try {
+            result = await waitForTerminalTurn(payload.owner, initial, () => turnJobs.heartbeat?.(job.id));
+          } finally {
+            clearInterval(heartbeatTimer);
+          }
           if (inboundCtx) {
             await routerDeps.store.upsertSession({
               channelId: job.channelId,
