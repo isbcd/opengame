@@ -255,6 +255,16 @@ export interface McpDomainPorts {
       claims: PilotTurnClaims,
       call: CloudAssetIndexCall,
     ): Promise<Record<string, unknown>>;
+    readChatUploadBytes?(
+      claims: PilotTurnClaims,
+      input: { uploadId: string; maxBytes?: number },
+    ): Promise<{
+      uploadId: string;
+      filename: string;
+      mimeType: string;
+      sizeBytes: number;
+      bytes: Buffer;
+    }>;
   };
   /** In-repo OpenTV cloud bridge port (`studio === 'tv'`, Contract ② `/api/internal/opentv/*`). */
   pilotTv?: PilotTvPort;
@@ -706,17 +716,33 @@ export class McpToolDispatcher {
           const tvInput = normalizeTvKernelArgs(argsObj);
           validateInput(definition.inputSchema, tvInput);
           accepted = true;
+          const readAssetBytes = this.ports.assets?.readAssetBytes;
+          const readChatUploadBytes = this.ports.pilotGames?.readChatUploadBytes;
           const { result: rawResult, workId } = await dispatchPilotTvTool(
             name,
             tvInput,
             ctx.auth,
             this.ports.pilotTv,
-            this.ports.assets?.readAssetBytes
-              ? {
-                  readWorkspaceAssetBytes: (authCtx, input) =>
-                    this.ports.assets!.readAssetBytes!(authCtx, input),
-                }
-              : undefined,
+            {
+              ...(readAssetBytes
+                ? {
+                    readWorkspaceAssetBytes: (authCtx, input) => readAssetBytes(authCtx, input),
+                  }
+                : {}),
+              ...(readChatUploadBytes
+                ? {
+                    readChatUploadBytes: (_authCtx, input) => {
+                      if (!claims?.chatId?.trim()) {
+                        throw new CloudError('FORBIDDEN', 'Chat upload binding requires an active Pilot conversation.', {
+                          status: 403,
+                          applied: false,
+                        });
+                      }
+                      return readChatUploadBytes(claims, input);
+                    },
+                  }
+                : {}),
+            },
           );
           const result = publicToolResult(rawResult) as Record<string, unknown>;
           emitToolFinished('success', workId ? { workId } : undefined);

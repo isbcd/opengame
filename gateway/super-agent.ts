@@ -5079,6 +5079,84 @@ export class SuperAgentConversations {
     };
   }
 
+  /**
+   * Reads raw bytes of a conversation-attached upload (`uploadId`) for same-conversation S2S ingestion
+   * (e.g. TV `bind_node_asset`). Enforces strict lowercase `chatId` ownership: rejects missing `chatId`,
+   * uploads bound to another conversation, and unbound uploads not attached to `chatId`'s message history.
+   */
+  async readChatUploadBytes(
+    chatId: string,
+    uploadId: string,
+    maxBytes = 50 * 1024 * 1024,
+  ): Promise<{
+    uploadId: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    bytes: Buffer;
+  }> {
+    const normalizedChatId = typeof chatId === 'string' ? chatId.trim().toLowerCase() : '';
+    if (!normalizedChatId || !isSuperAgentId(normalizedChatId)) {
+      throw new CloudTurnError(403, 'UPLOAD_CHAT_REQUIRED', 'Chat upload binding requires an active Pilot conversation.');
+    }
+    const normalizedUploadId = typeof uploadId === 'string' ? uploadId.trim().toLowerCase() : '';
+    if (!normalizedUploadId || !isSuperAgentId(normalizedUploadId)) {
+      throw new CloudTurnError(404, 'UPLOAD_NOT_FOUND', 'Uploaded file was not found in this workspace.');
+    }
+    const meta = await this.uploadMeta(normalizedUploadId);
+    if (!meta) {
+      throw new CloudTurnError(404, 'UPLOAD_NOT_FOUND', 'Uploaded file was not found in this workspace.');
+    }
+    if (meta.chatId) {
+      if (meta.chatId.toLowerCase() !== normalizedChatId) {
+        throw new CloudTurnError(
+          403,
+          'ATTACHMENT_CHAT_MISMATCH',
+          'Uploaded file belongs to another conversation and cannot be bound here.',
+        );
+      }
+    } else {
+      const chat = await this.get(normalizedChatId).catch(() => null);
+      const attachedInChat = Boolean(
+        chat?.messages?.some(msg =>
+          msg.attachments?.some(
+            att => att.kind === 'file' && att.rootKey === 'upload' && att.id?.toLowerCase() === normalizedUploadId,
+          ),
+        ),
+      );
+      if (!attachedInChat) {
+        throw new CloudTurnError(
+          403,
+          'ATTACHMENT_CHAT_MISMATCH',
+          'Uploaded file is not attached to this conversation.',
+        );
+      }
+    }
+    const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.min(50 * 1024 * 1024, Math.floor(maxBytes)) : 50 * 1024 * 1024;
+    if (meta.sizeBytes > limit) {
+      throw new CloudTurnError(413, 'UPLOAD_TOO_LARGE', `Uploaded file exceeds the ${limit}-byte limit.`);
+    }
+    let buffer: Buffer;
+    try {
+      buffer = await this.uploadStore(meta).read(uploadFile(meta), uploadLocation(meta));
+    } catch (err) {
+      if (err instanceof Error && err.message === 'UPLOAD_NOT_FOUND') {
+        throw new CloudTurnError(404, 'UPLOAD_NOT_FOUND', 'Uploaded file was not found in storage.');
+      }
+      throw err;
+    }
+    if (buffer.byteLength > limit) {
+      throw new CloudTurnError(413, 'UPLOAD_TOO_LARGE', `Uploaded file exceeds the ${limit}-byte limit.`);
+    }
+    return {
+      uploadId: meta.id,
+      filename: meta.name || path.basename(meta.relativePath || 'upload.bin'),
+      mimeType: meta.mimeType,
+      sizeBytes: buffer.byteLength,
+      bytes: buffer,
+    };
+  }
+
   async buildReferencedConversationsContext(
     attachments: SuperAgentResourceAttachment[],
     currentChatId: string,

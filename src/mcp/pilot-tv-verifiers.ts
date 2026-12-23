@@ -625,6 +625,7 @@ export function runTvCanvasAudit(
     const hasUploadedAudio = hasNonEmptyAssetRef(data, ['sourceAudioAssetId', 'audioAssetId']);
     const hasRefImageInput = incomingVisuals.length > 0 || hasUploadedImage;
     const hasPrompt = hasPromptOrText(data) || incomingTexts.length > 0;
+    const hasBoundOutputMedia = Array.isArray(data.outputAssets) && data.outputAssets.length > 0;
 
     // 5b. Missing reference media / prompt inputs per node type & mode.
     if (type === 'image') {
@@ -659,7 +660,7 @@ export function runTvCanvasAudit(
             fixHint: `Change "${node.id}" data.mode to canonical "image-to-image" with a reference-capable image model, or remove the reference image input.`,
           });
         }
-        if (!hasPrompt) {
+        if (!hasPrompt && !hasBoundOutputMedia) {
           issues.push({
             code: 'missing_prompt_or_input',
             severity: 'error',
@@ -746,7 +747,7 @@ export function runTvCanvasAudit(
             fixHint: `Connect both an upstream video node and an audio/TTS node to "${node.id}".`,
           });
         }
-      } else if (!hasPrompt && !hasRefImageInput) {
+      } else if (!hasPrompt && !hasRefImageInput && !hasBoundOutputMedia) {
         issues.push({
           code: 'missing_prompt_or_input',
           severity: 'error',
@@ -756,7 +757,7 @@ export function runTvCanvasAudit(
         });
       }
     } else if (type === 'audio') {
-      if (!hasPrompt) {
+      if (!hasPrompt && !hasBoundOutputMedia) {
         issues.push({
           code: 'missing_prompt_or_input',
           severity: 'error',
@@ -943,28 +944,35 @@ export function runTvCanvasAudit(
     }
 
     // 5e. Duration budget checks.
-    if (data.durationSec !== undefined) {
-      const dur = data.durationSec;
-      if (typeof dur !== 'number' || !Number.isFinite(dur) || dur <= 0) {
+    if (data.durationSec !== undefined && data.durationSec !== null) {
+      const rawDur = data.durationSec;
+      const dur =
+        typeof rawDur === 'number'
+          ? rawDur
+          : typeof rawDur === 'string' && /^\d+(?:\.\d+)?$/.test(rawDur.trim())
+            ? Number(rawDur.trim())
+            : Number.NaN;
+      if (!Number.isFinite(dur) || dur <= 0) {
         issues.push({
           code: 'invalid_duration',
           severity: 'error',
           nodeId: node.id,
-          message: `Node "${node.id}" has invalid durationSec (${String(dur)}).`,
+          message: `Node "${node.id}" has invalid durationSec (${String(rawDur)}).`,
           fixHint: `Set a positive finite durationSec on "${node.id}".`,
         });
       } else {
-        if (type === 'video' && dur > maxShotDurationSec) {
+        const roundedDur = Math.max(1, Math.round(dur));
+        if (type === 'video' && roundedDur > maxShotDurationSec) {
           issues.push({
             code: 'shot_duration_exceeded',
             severity: 'error',
             nodeId: node.id,
-            message: `Video shot "${node.id}" duration (${dur}s) exceeds per-shot limit (${maxShotDurationSec}s).`,
+            message: `Video shot "${node.id}" duration (${roundedDur}s) exceeds per-shot limit (${maxShotDurationSec}s).`,
             fixHint: `Split "${node.id}" into shorter shots (<= ${maxShotDurationSec}s) or use video-extend.`,
           });
         }
         if (type === 'video') {
-          totalVideoDurationSec += dur;
+          totalVideoDurationSec += roundedDur;
         }
       }
     }
