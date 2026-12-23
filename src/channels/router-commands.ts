@@ -51,15 +51,18 @@ export async function handleJoinOrClaimCommand(params: {
       chatId: event.chatId,
       threadId: event.threadId,
       replyToMessageId: event.messageId,
-      text: copy.joinUsage,
+      text: parsed.command === 'claim' ? copy.claimUsage : copy.joinUsage,
       contextMeta: event.contextMeta,
     }], dryRun, adapter);
-    return { handled: true, command: 'join', replies };
+    return { handled: true, command: parsed.command, replies };
   }
 
   const pairing = await store.findPairingByCode(channel.id, code);
+  // Only owner-issued one-time claim codes (no externalSenderId) or collaborator invites can be redeemed in chat.
+  // Inbound sender-initiated pairing_requests (externalSenderId set) require approval in Studio.
+  const isClaimableOwnerCode = pairing?.kind === 'pairing_request' && !pairing.externalSenderId;
   const allowedKind = parsed.command === 'claim'
-    ? (pairing?.kind === 'pairing_request' || pairing?.kind === 'collaborator_invite')
+    ? (isClaimableOwnerCode || pairing?.kind === 'collaborator_invite')
     : pairing?.kind === 'collaborator_invite';
   if (!pairing || !allowedKind || pairing.status !== 'pending' || Date.parse(pairing.expiresAt) <= Date.now()) {
     const isExpired = Boolean(pairing && Date.parse(pairing.expiresAt) <= Date.now());
@@ -101,14 +104,17 @@ export async function handleJoinOrClaimCommand(params: {
 
   const latestChannel = (await store.getByIdPublic(channel.id)) ?? channel;
   const nextAllowed = [...new Set([...latestChannel.config.allowedSenders, event.senderId])];
+  const currentCollaborators = latestChannel.config.collaboratorSenders ?? [];
   const nextCollaborators = pairing.kind === 'collaborator_invite'
-    ? [...new Set([...(latestChannel.config.collaboratorSenders ?? []), event.senderId])]
-    : latestChannel.config.collaboratorSenders;
+    ? [...new Set([...currentCollaborators, event.senderId])]
+    : pairing.role === 'owner'
+      ? currentCollaborators.filter((senderId) => senderId !== event.senderId)
+      : latestChannel.config.collaboratorSenders;
   await store.update(owner, channel.id, {
     config: {
       ...latestChannel.config,
       allowedSenders: nextAllowed,
-      ...(nextCollaborators ? { collaboratorSenders: nextCollaborators } : {}),
+      ...(nextCollaborators !== undefined ? { collaboratorSenders: nextCollaborators } : {}),
     },
   });
 
@@ -124,7 +130,7 @@ export async function handleJoinOrClaimCommand(params: {
     brandPortals: buildOpenDesignStudioPortals(publicOrigin, isZh),
     contextMeta: event.contextMeta,
   }], dryRun, adapter);
-  return { handled: true, command: 'join', replies };
+  return { handled: true, command: parsed.command, replies };
 }
 
 export async function enforceChannelAccessPolicy(params: {

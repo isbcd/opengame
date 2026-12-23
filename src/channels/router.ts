@@ -22,6 +22,7 @@ import {
   formatDirectTurnResult,
   ownerOf,
   parseSlashCommand,
+  parseUnpairedDmClaimCommand,
   sanitizeSessionContextMeta,
 } from './router-helpers.ts';
 import {
@@ -231,13 +232,40 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
     }
 
     const parsed = parseSlashCommand(event.text);
-    const isJoinCommand = parsed?.command === 'join' || parsed?.command === 'claim';
+    const isAllowedSender = channel.config.accessPolicy === 'open'
+      || channel.config.allowedSenders.includes(event.senderId);
 
     if (event.chatType === 'group' && channel.config.groupRequireMention && !event.isMentioned && !parsed && !event.interactionAction) {
       return { handled: false, ignoredReason: 'mention_required', replies: [] };
     }
 
-    if (isJoinCommand && parsed) {
+    // Handle bare `/claim` gracefully instead of replying with `/join` usage.
+    if (parsed?.command === 'claim' && !parsed.args.trim()) {
+      if (dryRun || isAllowedSender) {
+        const copy = channelMessages(isChinesePrompt(event.text));
+        const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{
+          chatId: event.chatId,
+          threadId: event.threadId,
+          replyToMessageId: event.messageId,
+          text: copy.claimAlreadyBound,
+          contextMeta: event.contextMeta,
+        }], dryRun, adapter);
+        return { handled: true, command: 'claim', replies };
+      }
+      if (channel.config.accessPolicy === 'allowlist') {
+        const copy = channelMessages(isChinesePrompt(event.text));
+        const replies = await emitChannelReplies(deps, fetchImpl, channel, event, [{
+          chatId: event.chatId,
+          threadId: event.threadId,
+          replyToMessageId: event.messageId,
+          text: copy.claimUsage,
+          contextMeta: event.contextMeta,
+        }], dryRun, adapter);
+        return { handled: true, command: 'claim', replies };
+      }
+      // In pairing mode for an unpaired sender, fall through to enforceChannelAccessPolicy
+      // so the bot issues or repeats their pairing code cleanly.
+    } else if (parsed?.command === 'join' || parsed?.command === 'claim') {
       return handleJoinOrClaimCommand({
         deps,
         fetchImpl,
@@ -248,6 +276,36 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         dryRun,
         adapter,
       });
+    } else if (!parsed && event.chatType === 'dm' && !dryRun && !isAllowedSender) {
+      // Strictly scoped to unpaired DM senders so normal chats for paired users are unaffected.
+      const dmClaim = parseUnpairedDmClaimCommand(event.text);
+      if (dmClaim?.kind === 'explicit') {
+        return handleJoinOrClaimCommand({
+          deps,
+          fetchImpl,
+          owner,
+          channel,
+          event,
+          parsed: dmClaim.parsed,
+          dryRun,
+          adapter,
+        });
+      }
+      if (dmClaim?.kind === 'bare_code') {
+        const matchingPairing = await store.findPairingByCode(channel.id, dmClaim.code);
+        if (matchingPairing) {
+          return handleJoinOrClaimCommand({
+            deps,
+            fetchImpl,
+            owner,
+            channel,
+            event,
+            parsed: { command: 'claim', args: dmClaim.code },
+            dryRun,
+            adapter,
+          });
+        }
+      }
     }
 
     const policyBlock = await enforceChannelAccessPolicy({

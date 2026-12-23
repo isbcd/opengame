@@ -99,7 +99,7 @@ export const CHANNEL_PLATFORM_CATALOG: readonly ChannelPlatformSpec[] = [
     ],
     docsSlug: 'docs/channels/feishu.md',
     supportsMediaUpload: true,
-    supportsQrLogin: false,
+    supportsQrLogin: true,
     maxMessageChars: 4000,
   },
   {
@@ -185,6 +185,11 @@ export type ChannelBotIdentity = {
   teamName?: string;
 };
 
+export type ChannelOwnerClaimCode = {
+  code: string;
+  expiresAt: string;
+};
+
 export type ChannelSummary = {
   id: string;
   workspaceId: string;
@@ -202,6 +207,7 @@ export type ChannelSummary = {
   lastError: string | null;
   lastConnectedAt: string | null;
   lastEventAt: string | null;
+  ownerClaimCode?: ChannelOwnerClaimCode | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -290,6 +296,105 @@ export type ChannelWechatQrSession = {
   error?: string;
   expiresAt: string;
 };
+
+export type FeishuRegistrationDomain = 'feishu' | 'lark';
+
+export type FeishuRegistrationBeginInput = {
+  domain?: FeishuRegistrationDomain;
+  name?: string;
+  accessPolicy?: ChannelAccessPolicy;
+  groupRequireMention?: boolean;
+  allowWebDeploy?: boolean;
+};
+
+export type FeishuRegistrationBeginResult = {
+  registrationId: string;
+  domain: FeishuRegistrationDomain;
+  verificationUrl: string;
+  userCode?: string;
+  intervalSeconds: number;
+  expiresAt: string;
+};
+
+export type FeishuRegistrationPollStatus = 'pending' | 'completed' | 'expired' | 'denied';
+
+export type FeishuRegistrationPollResult = {
+  status: FeishuRegistrationPollStatus;
+  intervalSeconds?: number;
+  expiresAt?: string;
+  channel?: ChannelSummary;
+  autoBoundOwner?: boolean;
+  error?: string;
+};
+
+/**
+ * Discord Bot permissions bitmask:
+ * VIEW_CHANNEL (1024) | SEND_MESSAGES (2048) | EMBED_LINKS (16384)
+ * | ATTACH_FILES (32768) | READ_MESSAGE_HISTORY (65536) = 117824.
+ */
+export const DISCORD_BOT_INVITE_PERMISSIONS = '117824';
+
+/**
+ * Builds a 1-click Discord OAuth2 bot invite link once the bot's numeric application/user ID is known.
+ */
+export function buildDiscordBotInviteUrl(botId?: string | null): string | null {
+  if (typeof botId !== 'string') return null;
+  const trimmed = botId.trim();
+  if (!/^\d{15,25}$/.test(trimmed)) return null;
+  return `https://discord.com/oauth2/authorize?client_id=${encodeURIComponent(trimmed)}&scope=bot&permissions=${DISCORD_BOT_INVITE_PERMISSIONS}`;
+}
+
+export const SLACK_APP_MANIFEST = {
+  display_information: {
+    name: 'Odi Bot',
+  },
+  features: {
+    app_home: {
+      messages_tab_enabled: true,
+      messages_tab_read_only_enabled: false,
+    },
+    bot_user: {
+      display_name: 'Odi Bot',
+      always_online: true,
+    },
+  },
+  oauth_config: {
+    scopes: {
+      bot: [
+        'app_mentions:read',
+        'chat:write',
+        'im:history',
+        'im:read',
+        'im:write',
+        'files:write',
+        'reactions:write',
+      ],
+    },
+  },
+  settings: {
+    event_subscriptions: {
+      bot_events: [
+        'app_mention',
+        'message.im',
+      ],
+    },
+    interactivity: {
+      is_enabled: true,
+    },
+    org_deploy_enabled: false,
+    socket_mode_enabled: true,
+    token_rotation_enabled: false,
+  },
+} as const;
+
+export const SLACK_APP_MANIFEST_JSON = JSON.stringify(SLACK_APP_MANIFEST, null, 2);
+
+/**
+ * Builds a 1-click prefilled Slack App creation URL using the canonical Socket Mode manifest.
+ */
+export function buildSlackPrefilledAppUrl(): string {
+  return `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(JSON.stringify(SLACK_APP_MANIFEST))}`;
+}
 
 export type ChannelSimulateInput = {
   text: string;

@@ -4,17 +4,27 @@ import {
   normalizeChannelConfig,
   type ChannelCreateInput,
   type ChannelCredentialsInput,
+  type ChannelOwnerClaimCode,
   type ChannelPairingRecord,
   type ChannelSimulateInput,
   type ChannelSimulateResult,
   type ChannelSummary,
   type ChannelTestResult,
   type ChannelUpdateInput,
+  type FeishuRegistrationBeginInput,
+  type FeishuRegistrationBeginResult,
+  type FeishuRegistrationPollResult,
 } from '../../shared/channels.ts';
 import { CloudError } from '../contracts/errors.ts';
 import { getChannelAdapter } from './adapters/index.ts';
 import { generatePairingCode, maskChannelCredentials } from './crypto.ts';
 import { enrichChannelTestFailure } from './error-presenter.ts';
+import {
+  beginFeishuAppRegistration,
+  createMemoryFeishuRegistrationStore,
+  pollFeishuAppRegistration,
+  type FeishuRegistrationStorePort,
+} from './feishu-registration.ts';
 import type { ChannelGatewayManager } from './gateway-manager.ts';
 import type { ChannelRouter } from './router.ts';
 import {
@@ -53,7 +63,10 @@ function sanitizeCredentials(input: unknown): ChannelCredentialsInput {
   return out;
 }
 
-function summarizeChannel(channel: DecryptedChannel): ChannelSummary {
+function summarizeChannel(
+  channel: DecryptedChannel,
+  ownerClaimCode?: ChannelOwnerClaimCode | null,
+): ChannelSummary {
   return {
     id: channel.id,
     workspaceId: channel.workspaceId,
@@ -71,16 +84,20 @@ function summarizeChannel(channel: DecryptedChannel): ChannelSummary {
     lastError: channel.lastError,
     lastConnectedAt: channel.lastConnectedAt,
     lastEventAt: channel.lastEventAt,
+    ...(ownerClaimCode ? { ownerClaimCode } : {}),
     createdAt: channel.createdAt,
     updatedAt: channel.updatedAt,
   };
 }
+
+const OWNER_CLAIM_TTL_MS = 24 * 60 * 60 * 1000;
 
 export type ChannelServiceDeps = {
   store: ChannelStorePort;
   coordinator: ChannelCoordinatorPort;
   router: ChannelRouter;
   gateway?: ChannelGatewayManager;
+  feishuRegistrationStore?: FeishuRegistrationStorePort;
   publicOrigin: string;
   fetchImpl?: typeof fetch;
   cloudMode?: boolean;
@@ -92,10 +109,71 @@ export function createChannelService(deps: ChannelServiceDeps) {
   const { store, coordinator, router, assertEncryptionReady } = deps;
   const fetchImpl = deps.fetchImpl ?? fetch;
   const cloudMode = deps.cloudMode ?? false;
+  const feishuRegistrationStore = deps.feishuRegistrationStore ?? createMemoryFeishuRegistrationStore();
   const assertPlatformAllowed = (platform: DecryptedChannel['platform']) => {
     if (cloudMode && !(['feishu', 'discord', 'slack'] as const).includes(platform as 'feishu' | 'discord' | 'slack')) {
       throw new CloudError('FORBIDDEN', 'PLATFORM_DISABLED_IN_CLOUD', { status: 403 });
     }
+  };
+
+  async function findActiveOwnerClaimCode(channel: DecryptedChannel): Promise<ChannelOwnerClaimCode | null> {
+    if (
+      channel.config.accessPolicy !== 'pairing'
+      || channel.config.allowedSenders.length > 0
+      || typeof store.listPairings !== 'function'
+    ) {
+      return null;
+    }
+    try {
+      const pairings = await store.listPairings(channel.id, 10);
+      const now = Date.now();
+      const active = pairings.find(
+        (p) =>
+          p.kind === 'pairing_request'
+          && p.role === 'owner'
+          && !p.externalSenderId
+          && p.status === 'pending'
+          && Date.parse(p.expiresAt) > now,
+      );
+      return active ? { code: active.code, expiresAt: active.expiresAt } : null;
+    } catch {
+      // fail-open: owner claim code badge lookup must not break channel listing.
+      return null;
+    }
+  }
+
+  async function ensureOwnerClaimCode(channel: DecryptedChannel): Promise<ChannelOwnerClaimCode | null> {
+    if (
+      channel.config.accessPolicy !== 'pairing'
+      || channel.config.allowedSenders.length > 0
+      || typeof store.createPairing !== 'function'
+    ) {
+      return null;
+    }
+    try {
+      const pairing = await store.createPairing({
+        channelId: channel.id,
+        kind: 'pairing_request',
+        code: generatePairingCode(8),
+        externalSenderId: null,
+        externalSenderName: 'Owner',
+        role: 'owner',
+        expiresAt: new Date(Date.now() + OWNER_CLAIM_TTL_MS).toISOString(),
+      });
+      return { code: pairing.code, expiresAt: pairing.expiresAt };
+    } catch {
+      // fail-open: channel creation still succeeds if optional owner claim code generation fails.
+      return null;
+    }
+  }
+
+  const feishuRegDeps = {
+    registrationStore: feishuRegistrationStore,
+    channelStore: store,
+    coordinator,
+    fetchImpl,
+    summarizeChannel,
+    ensureOwnerClaimCode,
   };
 
   async function requireOwned(owner: ChannelOwner, id: string): Promise<DecryptedChannel> {
@@ -111,8 +189,11 @@ export function createChannelService(deps: ChannelServiceDeps) {
     async list(owner: ChannelOwner) {
       assertEncryptionReady?.();
       const rows = await store.listByOwner(owner);
+      const channels = await Promise.all(
+        rows.map(async (row) => summarizeChannel(row, await findActiveOwnerClaimCode(row))),
+      );
       return {
-        channels: rows.map((row) => summarizeChannel(row)),
+        channels,
         platforms: CHANNEL_PLATFORM_CATALOG,
         slashCommands: CHANNEL_SLASH_COMMANDS,
       };
@@ -120,10 +201,32 @@ export function createChannelService(deps: ChannelServiceDeps) {
 
     async get(owner: ChannelOwner, id: string): Promise<{ channel: ChannelSummary }> {
       const channel = await requireOwned(owner, id);
-      return { channel: summarizeChannel(channel) };
+      return { channel: summarizeChannel(channel, await findActiveOwnerClaimCode(channel)) };
     },
 
-    async create(owner: ChannelOwner, input: ChannelCreateInput): Promise<{ channel: ChannelSummary }> {
+    async beginFeishuRegistration(
+      owner: ChannelOwner,
+      input: FeishuRegistrationBeginInput = {},
+    ): Promise<FeishuRegistrationBeginResult> {
+      assertEncryptionReady?.();
+      assertPlatformAllowed('feishu');
+      return beginFeishuAppRegistration(feishuRegDeps, owner, input);
+    },
+
+    async pollFeishuRegistration(
+      owner: ChannelOwner,
+      registrationId: string,
+    ): Promise<FeishuRegistrationPollResult> {
+      assertEncryptionReady?.();
+      assertPlatformAllowed('feishu');
+      return pollFeishuAppRegistration(feishuRegDeps, owner, registrationId);
+    },
+
+    async create(owner: ChannelOwner, input: ChannelCreateInput): Promise<{
+      channel: ChannelSummary;
+      ownerClaimCode?: string;
+      ownerClaimExpiresAt?: string;
+    }> {
       assertEncryptionReady?.();
       if (!isChannelPlatform(input.platform)) {
         throw new CloudError('INVALID_ARGUMENT', 'Unsupported channel platform.', { status: 400 });
@@ -152,9 +255,11 @@ export function createChannelService(deps: ChannelServiceDeps) {
         botIdentity: null,
       });
 
+      const ownerClaim = await ensureOwnerClaimCode(created);
       await coordinator.publishSync({ channelId: created.id, action: enabled ? 'reload' : 'stop' });
       return {
-        channel: summarizeChannel(created),
+        channel: summarizeChannel(created, ownerClaim),
+        ...(ownerClaim ? { ownerClaimCode: ownerClaim.code, ownerClaimExpiresAt: ownerClaim.expiresAt } : {}),
       };
     },
 

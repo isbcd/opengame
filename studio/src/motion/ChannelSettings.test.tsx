@@ -110,7 +110,7 @@ async function flushMicrotasks() {
 }
 
 describe('ChannelSettings pure-cloud channel management', () => {
-  it('loads channels from backend API, displays masked credentials, /claim and @Bot guidance, and excludes legacy platforms/webhooks', async () => {
+  it('loads channels from backend API, displays masked credentials, omits noisy /claim banner and transport pills, and excludes legacy platforms/webhooks', async () => {
     const calls: RecordedFetchCall[] = [];
     const existing = makeChannel();
 
@@ -139,13 +139,15 @@ describe('ChannelSettings pure-cloud channel management', () => {
 
     expect(calls.some((call) => call.method === 'GET' && call.url.endsWith(apiUrl('channels')))).toBe(true);
 
-    // Displays connected channel, masked credential hints, /claim guide, and group @Bot workspace binding notice.
+    // Displays connected channel, masked credential hints, and @Bot group notice without noisy top /claim banner or transport pills.
     const text = container.textContent ?? '';
     expect(text).toContain('Feishu Workspace Bot');
     expect(text).toContain('cli_a1***99');
     expect(text).toContain('sec_***42');
-    expect(text).toContain('/claim');
     expect(text).toContain('@Bot');
+    expect(container.querySelector('.om-channels-guide-banner')).toBeNull();
+    expect(container.querySelector('.om-channel-transport-pill')).toBeNull();
+    expect(text).not.toContain('First DM pairing (/claim)');
 
     // Only 3 cloud platforms are offered in the catalog.
     const catalogPlatforms = Array.from(container.querySelectorAll('.om-channel-catalog-card')).map((node) =>
@@ -258,6 +260,17 @@ describe('ChannelSettings pure-cloud channel management', () => {
       await act(async () => {
         connectBtn.click();
       });
+
+      // Feishu create mode places 1-click quick connect above the fold and tucks manual credentials under "Advanced: Use your own bot".
+      if (spec.platform === 'feishu') {
+        expect(container.querySelector('.om-channel-quick-connect')).not.toBeNull();
+        expect(container.querySelector(`#om-ch-feishu-appId`)).toBeNull();
+        const manualToggle = container.querySelector<HTMLButtonElement>('.om-channel-disclosure-toggle');
+        expect(manualToggle).not.toBeNull();
+        await act(async () => {
+          manualToggle!.click();
+        });
+      }
 
       // Ensure no webhook input appears in the form.
       expect(container.querySelector('.om-channel-editor input[name*="webhook" i]')).toBeNull();
@@ -668,9 +681,25 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     await flushMicrotasks();
 
+    // Expand manual Feishu bot section, then expand the collapsed-by-default setup guide.
+    const manualToggle = container.querySelector<HTMLButtonElement>('.om-channel-disclosure-toggle');
+    expect(manualToggle).not.toBeNull();
+    await act(async () => {
+      manualToggle!.click();
+    });
+    await flushMicrotasks();
+
     expect(calls.some((call) => call.url.includes(apiUrl('channels/setup-guide?platform=feishu')))).toBe(true);
+    // Internal Prism CMS badge must NOT appear in user-facing UI, and setup guide starts collapsed.
+    expect(container.textContent).not.toContain('Prism CMS');
+    const guideToggle = container.querySelector<HTMLButtonElement>('.om-channel-guide-toggle');
+    expect(guideToggle).not.toBeNull();
+    expect(guideToggle!.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      guideToggle!.click();
+    });
+    expect(guideToggle!.getAttribute('aria-expanded')).toBe('true');
     expect(container.textContent).toContain('Critical handshake order: enable Bot capability first');
-    expect(container.textContent).toContain('Prism CMS');
 
     // Screenshot renders with Prism CDN URL and opens Lightbox modal on click.
     const thumbImg = container.querySelector<HTMLImageElement>('.om-channel-guide-thumb-img');
@@ -807,19 +836,23 @@ describe('ChannelSettings pure-cloud channel management', () => {
     });
     expect(savedAlert!.querySelectorAll('.om-channel-error-alert-bullets li').length).toBeGreaterThan(0);
 
-    // Open Feishu editor, trigger testDraft failure -> FEISHU_BOT_NOT_ENABLED alert with guide action.
+    // Open Feishu editor, expand manual bot section, verify setup guide starts collapsed,
+    // and trigger testDraft failure -> FEISHU_BOT_NOT_ENABLED alert with guide action that expands the guide.
     const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]');
     await act(async () => {
       (feishuCard!.querySelector('button') as HTMLButtonElement).click();
     });
     await flushMicrotasks();
 
-    // Collapse the setup guide first, then verify clicking "Open setup guide" in the error alert re-expands it.
+    const manualToggle = container.querySelector<HTMLButtonElement>('.om-channel-disclosure-toggle');
+    expect(manualToggle).not.toBeNull();
+    await act(async () => {
+      manualToggle!.click();
+    });
+    await flushMicrotasks();
+
     const guideToggle = container.querySelector<HTMLButtonElement>('.om-channel-guide-toggle');
     expect(guideToggle).not.toBeNull();
-    await act(async () => {
-      guideToggle!.click();
-    });
     expect(guideToggle!.getAttribute('aria-expanded')).toBe('false');
 
     const draftTestBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-editor button')).find(
@@ -977,6 +1010,12 @@ describe('ChannelSettings pure-cloud channel management', () => {
     expect(requestedPlatforms).toContain('slack');
     expect(container.querySelector('.om-channel-guide')?.getAttribute('data-platform')).toBe('slack');
     expect(container.textContent).toContain('Slack Bot Setup Guide');
+    // Setup guide starts collapsed by default; expand it to inspect screenshots and Manifest JSON tab.
+    const slackGuideToggle = container.querySelector<HTMLButtonElement>('.om-channel-guide-toggle');
+    expect(slackGuideToggle?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      slackGuideToggle!.click();
+    });
     expect(container.querySelector<HTMLImageElement>('.om-channel-guide-thumb-img')?.getAttribute('src')).toBe(slackImg);
 
     const manifestTab = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find((btn) =>
@@ -996,7 +1035,7 @@ describe('ChannelSettings pure-cloud channel management', () => {
     await flushMicrotasks();
     expect(writeText).toHaveBeenCalledWith(manifestJson);
 
-    // Open Discord editor -> displays Discord guide dynamically (not restricted to Feishu).
+    // Open Discord editor -> displays Discord guide dynamically (collapsed by default, expands on click).
     const discordCard = container.querySelector('.om-channel-catalog-card[data-platform="discord"]');
     expect(discordCard).not.toBeNull();
     await act(async () => {
@@ -1007,6 +1046,11 @@ describe('ChannelSettings pure-cloud channel management', () => {
     expect(requestedPlatforms).toContain('discord');
     expect(container.querySelector('.om-channel-guide')?.getAttribute('data-platform')).toBe('discord');
     expect(container.textContent).toContain('Discord Bot Setup Guide');
+    const discordGuideToggle = container.querySelector<HTMLButtonElement>('.om-channel-guide-toggle');
+    expect(discordGuideToggle?.getAttribute('aria-expanded')).toBe('false');
+    await act(async () => {
+      discordGuideToggle!.click();
+    });
     expect(container.textContent).toContain('Enable Message Content Intent');
   });
 
@@ -1070,6 +1114,11 @@ describe('ChannelSettings pure-cloud channel management', () => {
       expect(requestedLocales).toContain(uiLocale);
       expect(container.querySelector('.om-channel-guide')?.getAttribute('data-platform')).toBe('discord');
       expect(container.textContent).toContain(seedGuides[guideLocale].discord.title);
+      const guideToggle = container.querySelector<HTMLButtonElement>('.om-channel-guide-toggle');
+      expect(guideToggle?.getAttribute('aria-expanded')).toBe('false');
+      await act(async () => {
+        guideToggle!.click();
+      });
       expect(container.textContent).toContain('Message Content Intent');
       expect(container.textContent).toContain('4014');
 
@@ -1078,6 +1127,295 @@ describe('ChannelSettings pure-cloud channel management', () => {
       ).map((img) => img.getAttribute('src'));
       expect(renderedImgs).toEqual(expectedDiscordImages);
     }
+  });
+
+  it('localizes Feishu/Lark console links, pairing statuses, and non-colliding Service region & Approve labels in zh-CN', async () => {
+    const channel = makeChannel({ name: 'Feishu / Lark' });
+    const pairingsList: ChannelPairingRecord[] = [
+      makePairing({ id: 'p-1', code: 'CODE0001', externalSenderId: 'ou_alice', externalSenderName: 'Alice', role: 'collaborator', status: 'pending' }),
+      makePairing({ id: 'p-2', code: 'CODE0002', externalSenderId: null, externalSenderName: null, role: 'collaborator', status: 'pending' }),
+      makePairing({ id: 'p-3', code: 'CODE0003', status: 'approved' }),
+      makePairing({ id: 'p-4', code: 'CODE0004', status: 'rejected' }),
+      makePairing({ id: 'p-5', code: 'CODE0005', status: 'used' }),
+      makePairing({ id: 'p-6', code: 'CODE0006', status: 'expired' }),
+    ];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+        if (url.endsWith(apiUrl('channels'))) return jsonResponse({ channels: [channel] });
+        if (url.includes('/pairings')) return jsonResponse({ pairings: pairingsList });
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // Saved card localizes default platform name and configured credential field labels.
+    const savedCard = container.querySelector('.om-channel-saved-card');
+    expect(savedCard).not.toBeNull();
+    expect(savedCard!.textContent).toContain('飞书 / Lark');
+    expect(savedCard!.textContent).toContain('应用密钥（App Secret）');
+    expect(savedCard!.textContent).not.toContain('appSecret');
+
+    // Open Feishu editor -> Region switcher uses non-colliding 服务区域 (never 框选) and dynamically switches Feishu/Lark console link.
+    const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]');
+    await act(async () => {
+      (feishuCard!.querySelector('button') as HTMLButtonElement).click();
+    });
+    await flushMicrotasks();
+    const editor = container.querySelector('.om-channel-editor')!;
+    expect(editor.querySelector('[role="radiogroup"]')?.getAttribute('aria-label')).toBe('服务区域');
+    expect(editor.textContent).not.toContain('框选');
+
+    // Expand manual bot section -> defaults to Feishu console URL
+    const manualToggle = editor.querySelector<HTMLButtonElement>('.om-channel-disclosure-toggle')!;
+    await act(async () => {
+      manualToggle.click();
+    });
+    await flushMicrotasks();
+    const feishuConsoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
+    expect(feishuConsoleLink?.getAttribute('href')).toBe('https://open.feishu.cn/app');
+    expect(feishuConsoleLink?.textContent).toContain('打开飞书开发者后台');
+
+    // Switch region to Lark -> dynamically updates console link to open.larksuite.com/app
+    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+      btn.textContent?.includes('Lark'),
+    );
+    expect(larkRadio).toBeDefined();
+    await act(async () => {
+      larkRadio!.click();
+    });
+    const larkConsoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
+    expect(larkConsoleLink?.getAttribute('href')).toBe('https://open.larksuite.com/app');
+    expect(larkConsoleLink?.textContent).toContain('打开 Lark 开发者后台');
+
+    // Open pairings drawer -> Approve button renders 批准 (NEVER 确认执行), all 5 statuses localize, and code-only rows show Copy instead of Approve.
+    const pairingsBtn = Array.from(savedCard!.querySelectorAll<HTMLButtonElement>('.om-channel-saved-actions button')).find(
+      (btn) => btn.textContent?.includes('配对管理'),
+    );
+    await act(async () => {
+      pairingsBtn!.click();
+    });
+    await flushMicrotasks();
+    expect(savedCard!.textContent).toContain('批准');
+    expect(savedCard!.textContent).not.toContain('确认执行');
+    expect(savedCard!.textContent).toContain('协作者');
+    expect(savedCard!.textContent).toContain('待确认');
+    expect(savedCard!.textContent).toContain('已通过');
+    expect(savedCard!.textContent).toContain('已拒绝');
+    expect(savedCard!.textContent).toContain('已使用');
+    expect(savedCard!.textContent).toContain('已过期');
+    // Code-only pending invite (externalSenderId === null) shows Copy pairing code, not Approve/Reject.
+    const rows = savedCard!.querySelectorAll('.om-channel-pairing-row');
+    expect(rows[0]!.textContent).toContain('批准');
+    expect(rows[1]!.textContent).toContain('复制配对码');
+    expect(rows[1]!.textContent).not.toContain('批准');
+  });
+
+  it('completes Feishu 1-click quick connect with inline QR, desktop open link, and automatic polling', async () => {
+    vi.useFakeTimers();
+    try {
+      const savedChannels: ChannelSummary[] = [];
+      let pollCount = 0;
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = (init?.method ?? 'GET').toUpperCase();
+          if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+            return jsonResponse({ channels: [...savedChannels] });
+          }
+          if (url.endsWith(apiUrl('channels/feishu/registration/begin')) && method === 'POST') {
+            return jsonResponse({
+              registrationId: '11111111-2222-4333-8444-555555555555',
+              domain: 'feishu',
+              verificationUrl: 'https://open.feishu.cn/page/launcher?user_code=FAST-9999',
+              userCode: 'FAST-9999',
+              intervalSeconds: 2,
+              expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            }, 201);
+          }
+          if (url.endsWith(apiUrl('channels/feishu/registration/11111111-2222-4333-8444-555555555555/poll')) && method === 'POST') {
+            pollCount += 1;
+            if (pollCount === 1) {
+              return jsonResponse({ status: 'pending', intervalSeconds: 2 });
+            }
+            const created = makeChannel({
+              id: 'ch_feishu_quick_1',
+              name: 'Odi Quick Bot',
+              config: {
+                domain: 'feishu',
+                accessPolicy: 'pairing',
+                allowedSenders: ['ou_quick_owner'],
+                groupRequireMention: true,
+                paidGenerationPolicy: 'auto',
+                allowWebDeploy: true,
+                requireDeployApproval: false,
+              },
+            });
+            savedChannels.push(created);
+            return jsonResponse({
+              status: 'completed',
+              channel: created,
+              autoBoundOwner: true,
+            });
+          }
+          return jsonResponse({});
+        }),
+      );
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="en">
+            <ChannelSettings />
+          </I18nProvider>,
+        );
+      });
+      await flushMicrotasks();
+
+      const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]')!;
+      await act(async () => {
+        (feishuCard.querySelector('button') as HTMLButtonElement).click();
+      });
+
+      const startBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-quick-connect button')).find(
+        (b) => b.textContent?.includes('Connect with Feishu (1-click)'),
+      );
+      expect(startBtn).toBeDefined();
+      await act(async () => {
+        startBtn!.click();
+      });
+      await flushMicrotasks();
+
+      // Inline QR code data URL and desktop Open button render immediately.
+      const qrImg = container.querySelector<HTMLImageElement>('.om-channel-qr-img');
+      expect(qrImg).not.toBeNull();
+      expect(qrImg!.getAttribute('src')).toMatch(/^data:image\//);
+      const openLink = container.querySelector<HTMLAnchorElement>('.om-channel-quick-qr-buttons a');
+      expect(openLink?.getAttribute('href')).toBe('https://open.feishu.cn/page/launcher?user_code=FAST-9999');
+      expect(container.textContent).toContain('FAST-9999');
+
+      // First poll -> pending
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      await flushMicrotasks();
+      expect(pollCount).toBe(1);
+      expect(container.querySelector('.om-channel-editor')).not.toBeNull();
+
+      // Second poll -> completed -> closes editor & renders newly connected Feishu channel
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      await flushMicrotasks();
+      expect(pollCount).toBe(2);
+      expect(container.querySelector('.om-channel-editor')).toBeNull();
+      expect(container.textContent).toContain('Odi Quick Bot');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('renders Discord 1-click invite URL, Slack 1-click prefilled manifest URL, and saved card owner claim code with 1-click copy', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const discordSaved = makeChannel({
+      id: 'ch_discord_saved',
+      platform: 'discord',
+      name: 'Discord Creator Bot',
+      transport: 'discord_gateway',
+      botIdentity: { botId: '123456789012345678', botName: 'OdiDiscord' },
+      ownerClaimCode: { code: 'OWNER888', expiresAt: '2026-12-24T12:00:00.000Z' },
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          return jsonResponse({ channels: [discordSaved] });
+        }
+        if (url.endsWith(apiUrl('channels/test')) && method === 'POST') {
+          return jsonResponse({
+            ok: true,
+            message: 'Connected as @OdiNew',
+            botIdentity: { botId: '987654321098765432', botName: 'OdiNew' },
+          });
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="en">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // 1. Saved Discord card displays one-time owner claim code + 1-click copy AND 1-click server invite link.
+    const savedCard = container.querySelector('.om-channel-saved-card')!;
+    expect(savedCard.textContent).toContain('OWNER888');
+    const copyClaimBtn = savedCard.querySelector<HTMLButtonElement>('.om-channel-owner-claim button')!;
+    await act(async () => {
+      copyClaimBtn.click();
+    });
+    expect(writeText).toHaveBeenCalledWith('OWNER888');
+
+    const savedInviteLink = savedCard.querySelector<HTMLAnchorElement>('.om-channel-saved-actions a');
+    expect(savedInviteLink?.getAttribute('href')).toBe(
+      'https://discord.com/oauth2/authorize?client_id=123456789012345678&scope=bot&permissions=117824',
+    );
+
+    // 2. Discord create editor auto-generates 1-click invite link right after Test connection succeeds.
+    const discordCatalog = container.querySelector('.om-channel-catalog-card[data-platform="discord"]')!;
+    await act(async () => {
+      (discordCatalog.querySelector('button') as HTMLButtonElement).click();
+    });
+    const tokenInput = container.querySelector<HTMLInputElement>('#om-ch-discord-botToken')!;
+    await act(async () => {
+      setNativeInputValue(tokenInput, 'discord_tok_abc');
+    });
+    const testBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-editor button')).find((b) =>
+      b.textContent?.includes('Test connection'),
+    )!;
+    await act(async () => {
+      testBtn.click();
+    });
+    await flushMicrotasks();
+
+    const editorInviteLinks = Array.from(container.querySelectorAll<HTMLAnchorElement>('.om-channel-editor a')).filter((a) =>
+      a.getAttribute('href') === 'https://discord.com/oauth2/authorize?client_id=987654321098765432&scope=bot&permissions=117824',
+    );
+    expect(editorInviteLinks.length).toBeGreaterThanOrEqual(1);
+
+    // 3. Slack create editor provides a 1-click prefilled App Manifest creation URL above the fold.
+    const slackCatalog = container.querySelector('.om-channel-catalog-card[data-platform="slack"]')!;
+    await act(async () => {
+      (slackCatalog.querySelector('button') as HTMLButtonElement).click();
+    });
+    const slackManifestLink = Array.from(container.querySelectorAll<HTMLAnchorElement>('.om-channel-editor a')).find((a) =>
+      a.getAttribute('href')?.startsWith('https://api.slack.com/apps?new_app=1&manifest_json='),
+    );
+    expect(slackManifestLink).toBeDefined();
+    const manifestParam = new URL(slackManifestLink!.getAttribute('href')!).searchParams.get('manifest_json');
+    expect(JSON.parse(manifestParam!).settings.socket_mode_enabled).toBe(true);
   });
 
   it('refetches channels automatically after account change following a cold-start 401 (OPEND-8730)', async () => {

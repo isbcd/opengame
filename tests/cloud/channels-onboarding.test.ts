@@ -1,0 +1,864 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { Hono } from 'hono';
+import {
+  buildDiscordBotInviteUrl,
+  buildSlackPrefilledAppUrl,
+  normalizeChannelConfig,
+  type ChannelPairingRecord,
+  type ChannelSessionRecord,
+} from '../../shared/channels.ts';
+import { classifyChannelError } from '../../shared/channel-error-catalog/classifier.ts';
+import type { AuthEnv } from '../../src/auth/middleware.ts';
+import {
+  computeDiscordGatewayIntents,
+  DISCORD_BASE_INTENTS,
+  DISCORD_MESSAGE_CONTENT_INTENT,
+  discordAdapter,
+} from '../../src/channels/adapters/discord.ts';
+import {
+  createRedisFeishuRegistrationStore,
+  FEISHU_REGISTRATION_ENDPOINTS,
+} from '../../src/channels/feishu-registration.ts';
+import { createChannelRouter } from '../../src/channels/router.ts';
+import { createChannelRoutes } from '../../src/channels/routes.ts';
+import { createChannelService } from '../../src/channels/service.ts';
+import { createLocalChannelCoordinator, type ChannelRedisLike } from '../../src/channels/stores/redis-coord.ts';
+import type {
+  ChannelStorePort,
+  ChannelSuperAgentRunner,
+  DecryptedChannel,
+} from '../../src/channels/types.ts';
+
+function makeMemoryStore(initial: DecryptedChannel[] = []): ChannelStorePort & {
+  channels: Map<string, DecryptedChannel>;
+  pairings: Map<string, ChannelPairingRecord>;
+} {
+  const channels = new Map<string, DecryptedChannel>(initial.map((c) => [c.id, c]));
+  const sessions = new Map<string, ChannelSessionRecord>();
+  const pairings = new Map<string, ChannelPairingRecord>();
+  let pairingSeq = 0;
+
+  return {
+    channels,
+    pairings,
+    listByOwner: async (owner) =>
+      [...channels.values()].filter((c) => c.workspaceId === owner.workspaceId && c.ownerId === owner.ownerId),
+    getByOwner: async (owner, id) => {
+      const c = channels.get(id);
+      return c && c.workspaceId === owner.workspaceId && c.ownerId === owner.ownerId ? c : null;
+    },
+    getByIdPublic: async (id) => channels.get(id) ?? null,
+    listEnabledPersistent: async () => [...channels.values()].filter((c) => c.enabled),
+    create: async (input) => {
+      const now = new Date().toISOString();
+      const created: DecryptedChannel = {
+        ...input,
+        credentialsKeyVersion: 1,
+        credentialsEncrypted: 'enc',
+        status: 'disconnected',
+        lastError: null,
+        lastConnectedAt: null,
+        lastEventAt: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      channels.set(created.id, created);
+      return created;
+    },
+    update: async (owner, id, patch) => {
+      const prev = channels.get(id);
+      if (!prev || prev.workspaceId !== owner.workspaceId || prev.ownerId !== owner.ownerId) return null;
+      const next: DecryptedChannel = {
+        ...prev,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.enabled !== undefined ? { enabled: patch.enabled } : {}),
+        ...(patch.transport !== undefined ? { transport: patch.transport } : {}),
+        ...(patch.config !== undefined ? { config: patch.config } : {}),
+        ...(patch.credentials !== undefined ? { credentials: patch.credentials } : {}),
+        ...(patch.botIdentity !== undefined ? { botIdentity: patch.botIdentity } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      channels.set(id, next);
+      return next;
+    },
+    updateRuntimeState: async (id, patch) => {
+      const prev = channels.get(id);
+      if (!prev) return;
+      channels.set(id, {
+        ...prev,
+        ...(patch.status !== undefined ? { status: patch.status } : {}),
+        ...(patch.lastError !== undefined ? { lastError: patch.lastError } : {}),
+        ...(patch.lastConnectedAt !== undefined ? { lastConnectedAt: patch.lastConnectedAt } : {}),
+        ...(patch.lastEventAt !== undefined ? { lastEventAt: patch.lastEventAt } : {}),
+        ...(patch.botIdentity !== undefined ? { botIdentity: patch.botIdentity } : {}),
+      });
+    },
+    delete: async (owner, id) => {
+      const prev = channels.get(id);
+      if (!prev || prev.workspaceId !== owner.workspaceId || prev.ownerId !== owner.ownerId) return false;
+      return channels.delete(id);
+    },
+    getSession: async (channelId, threadKey) => sessions.get(`${channelId}:${threadKey}`) ?? null,
+    upsertSession: async (input) => {
+      const now = new Date().toISOString();
+      const rec: ChannelSessionRecord = {
+        channelId: input.channelId,
+        externalThreadKey: input.externalThreadKey,
+        externalChatId: input.externalChatId,
+        externalSenderId: input.externalSenderId,
+        externalSenderName: input.externalSenderName ?? null,
+        superAgentChatId: input.superAgentChatId,
+        contextMeta: input.contextMeta ?? null,
+        lastMessageAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      sessions.set(`${input.channelId}:${input.externalThreadKey}`, rec);
+      return rec;
+    },
+    deleteSession: async (channelId, threadKey) => {
+      sessions.delete(`${channelId}:${threadKey}`);
+    },
+    listSessions: async (channelId) => [...sessions.values()].filter((s) => s.channelId === channelId),
+    listPairings: async (channelId) =>
+      [...pairings.values()].filter((p) => p.channelId === channelId).reverse(),
+    findPendingPairingBySender: async (channelId, senderId) =>
+      [...pairings.values()].find(
+        (p) => p.channelId === channelId && p.externalSenderId === senderId && p.status === 'pending',
+      ) ?? null,
+    findPairingByCode: async (channelId, code) =>
+      [...pairings.values()].find(
+        (p) => p.channelId === channelId && p.code === code.trim().toUpperCase(),
+      ) ?? null,
+    findPairingById: async (channelId, pairingId) => {
+      const p = pairings.get(pairingId);
+      return p && p.channelId === channelId ? p : null;
+    },
+    createPairing: async (input) => {
+      pairingSeq += 1;
+      const now = new Date().toISOString();
+      const rec: ChannelPairingRecord = {
+        id: `00000000-0000-4000-8000-${String(pairingSeq).padStart(12, '0')}`,
+        channelId: input.channelId,
+        kind: input.kind,
+        code: input.code.trim().toUpperCase(),
+        externalSenderId: input.externalSenderId ?? null,
+        externalSenderName: input.externalSenderName ?? null,
+        role: input.role ?? 'collaborator',
+        status: 'pending',
+        expiresAt: input.expiresAt,
+        createdAt: now,
+        updatedAt: now,
+      };
+      pairings.set(rec.id, rec);
+      return rec;
+    },
+    updatePairingStatus: async (channelId, pairingId, status) => {
+      const prev = pairings.get(pairingId);
+      if (!prev || prev.channelId !== channelId) return null;
+      const next: ChannelPairingRecord = { ...prev, status, updatedAt: new Date().toISOString() };
+      pairings.set(pairingId, next);
+      return next;
+    },
+    claimPairing: async (channelId, pairingId) => {
+      const prev = pairings.get(pairingId);
+      if (!prev || prev.channelId !== channelId || prev.status !== 'pending') return null;
+      if (Date.parse(prev.expiresAt) <= Date.now()) return null;
+      const next: ChannelPairingRecord = { ...prev, status: 'used', updatedAt: new Date().toISOString() };
+      pairings.set(pairingId, next);
+      return next;
+    },
+    recordMessage: async (input) => ({
+      id: 'msg-1',
+      channelId: input.channelId,
+      externalEventId: input.externalEventId ?? null,
+      direction: input.direction,
+      externalChatId: input.externalChatId,
+      externalSenderId: input.externalSenderId ?? null,
+      superAgentChatId: input.superAgentChatId ?? null,
+      summary: input.summary,
+      status: input.status,
+      error: input.error ?? null,
+      createdAt: new Date().toISOString(),
+    }),
+    listMessages: async () => [],
+  };
+}
+
+function makeFakeRedis(): ChannelRedisLike {
+  const map = new Map<string, { value: string; expiresAt: number }>();
+  return {
+    set: async (key, value, expiryMode, time, setMode?: 'NX') => {
+      const now = Date.now();
+      const existing = map.get(key);
+      if (existing && existing.expiresAt <= now) map.delete(key);
+      if (setMode === 'NX' && map.has(key)) return null;
+      const ttlMs = expiryMode === 'EX' ? time * 1000 : time;
+      map.set(key, { value, expiresAt: now + ttlMs });
+      return 'OK';
+    },
+    get: async (key) => {
+      const entry = map.get(key);
+      if (!entry) return null;
+      if (entry.expiresAt <= Date.now()) {
+        map.delete(key);
+        return null;
+      }
+      return entry.value;
+    },
+    del: async (key) => (map.delete(key) ? 1 : 0),
+    eval: async () => 1,
+  };
+}
+
+function makeStubRunner(onRun?: (text: string) => void): ChannelSuperAgentRunner {
+  return {
+    runTurn: async (_owner, input) => {
+      onRun?.(input.text);
+      return { chatId: 'sa-1', state: 'idle', assistantText: `Ran: ${input.text}`, artifacts: [], approvals: [] };
+    },
+    stopTurn: async () => {},
+    answerApproval: async (_o, chatId) => ({ chatId, state: 'idle', assistantText: 'ok', artifacts: [], approvals: [] }),
+    getChat: async () => null,
+  };
+}
+
+test('Feishu/Lark 1-click registration enforces hardcoded hosts, hides device_code & client_secret, auto-binds owner & domain, and is idempotent across replicas', async () => {
+  const store = makeMemoryStore();
+  const coordinator = createLocalChannelCoordinator();
+  const syncEvents: Array<{ channelId: string; action: string }> = [];
+  await coordinator.subscribeSync((msg) => syncEvents.push({ channelId: msg.channelId, action: msg.action }));
+
+  const fakeRedis = makeFakeRedis();
+  const regStorePodA = createRedisFeishuRegistrationStore(fakeRedis);
+  const regStorePodB = createRedisFeishuRegistrationStore(fakeRedis);
+
+  const outboundCalls: Array<{ url: string; body: string; redirect?: RequestRedirect }> = [];
+  let pollStep = 0;
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input);
+    const body = typeof init?.body === 'string' ? init.body : '';
+    outboundCalls.push({ url, body, redirect: init?.redirect });
+
+    if (url === FEISHU_REGISTRATION_ENDPOINTS.feishu || url === FEISHU_REGISTRATION_ENDPOINTS.lark) {
+      const params = new URLSearchParams(body);
+      const action = params.get('action');
+      if (action === 'begin') {
+        assert.equal(params.get('archetype'), 'PersonalAgent');
+        assert.equal(params.get('auth_method'), 'client_secret');
+        assert.equal(params.get('request_user_info'), 'open_id');
+        assert.equal(init?.redirect, 'error');
+        return Response.json({
+          device_code: 'server-only-device-code-secret',
+          user_code: 'ABCD-1234',
+          verification_uri_complete: 'https://open.feishu.cn/page/launcher?user_code=ABCD-1234',
+          expires_in: 600,
+          interval: 5,
+        });
+      }
+      if (action === 'poll') {
+        assert.equal(params.get('device_code'), 'server-only-device-code-secret');
+        assert.equal(init?.redirect, 'error');
+        pollStep += 1;
+        if (pollStep === 1) {
+          return Response.json({ error: 'authorization_pending', code: 20094 }, { status: 400 });
+        }
+        if (pollStep === 2) {
+          return Response.json({ error: 'slow_down', code: 20095 }, { status: 400 });
+        }
+        return Response.json({
+          client_id: 'cli_quick_reg_001',
+          client_secret: 'super-secret-never-sent-to-browser-9999',
+          user_info: {
+            open_id: 'ou_auto_owner_42',
+            tenant_brand: 'lark',
+          },
+        });
+      }
+    }
+    if (url.includes('/open-apis/auth/v3/tenant_access_token/internal')) {
+      return Response.json({ code: 0, tenant_access_token: 'tok-1', expire: 7200 });
+    }
+    if (url.includes('/open-apis/bot/v3/info')) {
+      return Response.json({ code: 0, bot: { open_id: 'ou_bot_1', app_name: 'Odi Personal Bot' } });
+    }
+    return Response.json({ error: 'unexpected url' }, { status: 404 });
+  };
+
+  const router = createChannelRouter({
+    store,
+    coordinator,
+    runner: makeStubRunner(),
+    publicOrigin: 'https://studio.example.test',
+    fetchImpl: mockFetch,
+  });
+
+  const servicePodA = createChannelService({
+    store,
+    coordinator,
+    router,
+    feishuRegistrationStore: regStorePodA,
+    publicOrigin: 'https://studio.example.test',
+    fetchImpl: mockFetch,
+    cloudMode: true,
+  });
+  const servicePodB = createChannelService({
+    store,
+    coordinator,
+    router,
+    feishuRegistrationStore: regStorePodB,
+    publicOrigin: 'https://studio.example.test',
+    fetchImpl: mockFetch,
+    cloudMode: true,
+  });
+
+  const ownerA = { workspaceId: 'ws-a', ownerId: 'user-a' };
+  const ownerB = { workspaceId: 'ws-b', ownerId: 'user-b' };
+
+  // 1. Begin on Pod A -> never leaks device_code
+  const begun = await servicePodA.beginFeishuRegistration(ownerA, { domain: 'feishu' });
+  assert.ok(begun.registrationId);
+  assert.equal(begun.domain, 'feishu');
+  assert.equal(begun.verificationUrl, 'https://open.feishu.cn/page/launcher?user_code=ABCD-1234');
+  assert.equal(begun.userCode, 'ABCD-1234');
+  assert.equal(JSON.stringify(begun).includes('server-only-device-code-secret'), false);
+
+  // 2. Cross-owner poll is rejected with 404
+  await assert.rejects(
+    () => servicePodB.pollFeishuRegistration(ownerB, begun.registrationId),
+    (err: unknown) => (err as { status?: number }).status === 404,
+  );
+
+  // 3. Poll on Pod B -> authorization_pending (HTTP 400 from Feishu) maps to status='pending'
+  const poll1 = await servicePodB.pollFeishuRegistration(ownerA, begun.registrationId);
+  assert.equal(poll1.status, 'pending');
+  assert.equal(poll1.intervalSeconds, 5);
+
+  // 4. slow_down bumps intervalSeconds to 10
+  const poll2 = await servicePodB.pollFeishuRegistration(ownerA, begun.registrationId);
+  assert.equal(poll2.status, 'pending');
+  assert.equal(poll2.intervalSeconds, 10);
+
+  // 5. Poll completes -> atomically saves encrypted channel, switches domain from tenant_brand='lark',
+  //    auto-adds open_id to allowedSenders (skipping /claim), triggers reload, and NEVER leaks client_secret!
+  const poll3 = await servicePodB.pollFeishuRegistration(ownerA, begun.registrationId);
+  assert.equal(poll3.status, 'completed');
+  assert.equal(poll3.autoBoundOwner, true);
+  assert.ok(poll3.channel);
+  assert.equal(poll3.channel.platform, 'feishu');
+  assert.equal(poll3.channel.name, 'Odi Personal Bot');
+  assert.equal(poll3.channel.config.domain, 'lark');
+  assert.deepEqual(poll3.channel.config.allowedSenders, ['ou_auto_owner_42']);
+  assert.equal(poll3.channel.ownerClaimCode, undefined);
+  assert.equal(JSON.stringify(poll3).includes('super-secret-never-sent-to-browser-9999'), false);
+  assert.deepEqual(syncEvents, [{ channelId: poll3.channel.id, action: 'reload' }]);
+
+  const stored = store.channels.get(poll3.channel.id)!;
+  assert.equal(stored.credentials.appId, 'cli_quick_reg_001');
+  assert.equal(stored.credentials.appSecret, 'super-secret-never-sent-to-browser-9999');
+
+  // 6. Retrying poll after completion is idempotent and never creates a duplicate channel
+  const pollRetry = await servicePodA.pollFeishuRegistration(ownerA, begun.registrationId);
+  assert.equal(pollRetry.status, 'completed');
+  assert.equal(pollRetry.channel?.id, poll3.channel.id);
+  assert.equal(store.channels.size, 1);
+
+  // 7. Route layer enforces auth + UUID validation and never trusts client-supplied device_code
+  let activeRole: 'owner' | 'viewer' = 'owner';
+  const app = new Hono<AuthEnv>();
+  app.route('/channels', createChannelRoutes({
+    service: servicePodA,
+    auth: async (c, next) => {
+      c.set('auth', {
+        userId: ownerA.ownerId,
+        workspaceId: ownerA.workspaceId,
+        role: activeRole,
+        scopes: ['projects:read', 'projects:write'],
+        authType: 'session',
+      } as never);
+      await next();
+    },
+  }));
+
+  const routeBegin = await app.request('/channels/feishu/registration/begin', {
+    method: 'POST',
+    body: JSON.stringify({ domain: 'lark' }),
+  });
+  assert.equal(routeBegin.status, 201);
+  const routeBeginBody = await routeBegin.json() as { registrationId: string; domain: string };
+  assert.equal(routeBeginBody.domain, 'lark');
+  assert.ok(outboundCalls.some((c) => c.url === FEISHU_REGISTRATION_ENDPOINTS.lark));
+
+  const badUuidPoll = await app.request('/channels/feishu/registration/not-a-uuid/poll', {
+    method: 'POST',
+    body: JSON.stringify({ device_code: 'attacker-injected' }),
+  });
+  assert.equal(badUuidPoll.status, 400);
+
+  activeRole = 'viewer';
+  const viewerBegin = await app.request('/channels/feishu/registration/begin', {
+    method: 'POST',
+    body: JSON.stringify({ domain: 'feishu' }),
+  });
+  assert.equal(viewerBegin.status, 403);
+});
+
+test('Feishu registration handles expired_token, access_denied, untrusted verification host, and encryption fail-closed', async () => {
+  const store = makeMemoryStore();
+  const coordinator = createLocalChannelCoordinator();
+  let mode: 'untrusted_url' | 'expired' | 'denied' = 'untrusted_url';
+  let upstreamCalled = 0;
+
+  const mockFetch: typeof fetch = async (_input, init) => {
+    upstreamCalled += 1;
+    const params = new URLSearchParams(typeof init?.body === 'string' ? init.body : '');
+    if (params.get('action') === 'begin') {
+      return Response.json({
+        device_code: 'dc-edge-1',
+        verification_uri_complete: mode === 'untrusted_url'
+          ? 'https://evil.example.test/phish'
+          : 'https://open.larksuite.com/page/launcher?user_code=EDGE-1',
+        expires_in: 600,
+        interval: 5,
+      });
+    }
+    if (mode === 'expired') {
+      return Response.json({ error: 'expired_token' }, { status: 400 });
+    }
+    return Response.json({ error: 'access_denied', error_description: 'User cancelled' }, { status: 400 });
+  };
+
+  const router = createChannelRouter({
+    store,
+    coordinator,
+    runner: makeStubRunner(),
+    publicOrigin: 'https://studio.example.test',
+    fetchImpl: mockFetch,
+  });
+
+  // Fail-closed encryption guard must prevent calling Feishu upstream
+  const unreadyService = createChannelService({
+    store,
+    coordinator,
+    router,
+    publicOrigin: 'https://studio.example.test',
+    fetchImpl: mockFetch,
+    assertEncryptionReady: () => {
+      throw new Error('CHANNEL_ENCRYPTION_UNAVAILABLE');
+    },
+  });
+  await assert.rejects(() => unreadyService.beginFeishuRegistration({ workspaceId: 'ws', ownerId: 'u' }, {}), /ENCRYPTION/);
+  assert.equal(upstreamCalled, 0);
+
+  const service = createChannelService({
+    store,
+    coordinator,
+    router,
+    publicOrigin: 'https://studio.example.test',
+    fetchImpl: mockFetch,
+  });
+  const owner = { workspaceId: 'ws', ownerId: 'u' };
+
+  // Untrusted verification URL rejected
+  await assert.rejects(() => service.beginFeishuRegistration(owner, { domain: 'lark' }));
+
+  // expired_token -> returns status='expired' and cleans up session
+  mode = 'expired';
+  const expSession = await service.beginFeishuRegistration(owner, { domain: 'lark' });
+  const expPoll = await service.pollFeishuRegistration(owner, expSession.registrationId);
+  assert.equal(expPoll.status, 'expired');
+  await assert.rejects(() => service.pollFeishuRegistration(owner, expSession.registrationId));
+
+  // access_denied -> returns status='denied' and cleans up session
+  mode = 'denied';
+  const deniedSession = await service.beginFeishuRegistration(owner, { domain: 'lark' });
+  const deniedPoll = await service.pollFeishuRegistration(owner, deniedSession.registrationId);
+  assert.equal(deniedPoll.status, 'denied');
+  assert.equal(deniedPoll.error, 'User cancelled');
+});
+
+test('Discord gateway requests 4609 intents by default, adds MESSAGE_CONTENT only when groupRequireMention=false, and stops reconnecting on fatal 4014', async () => {
+  assert.equal(DISCORD_BASE_INTENTS, 4609);
+  assert.equal(computeDiscordGatewayIntents({ groupRequireMention: true }), 4609);
+  assert.equal(computeDiscordGatewayIntents(undefined), 4609);
+  assert.equal(computeDiscordGatewayIntents({ groupRequireMention: false }), 4609 | DISCORD_MESSAGE_CONTENT_INTENT);
+
+  assert.equal(
+    buildDiscordBotInviteUrl('123456789012345678'),
+    'https://discord.com/oauth2/authorize?client_id=123456789012345678&scope=bot&permissions=117824',
+  );
+  assert.equal(buildDiscordBotInviteUrl('not-a-snowflake'), null);
+  assert.equal(buildDiscordBotInviteUrl(''), null);
+
+  const OriginalWebSocket = globalThis.WebSocket;
+  const createdSockets: FakeDiscordSocket[] = [];
+  const sentFrames: Array<Record<string, unknown>> = [];
+
+  class FakeDiscordSocket extends EventTarget {
+    static OPEN = 1;
+    readyState = 1;
+    constructor(_url: string) {
+      super();
+      createdSockets.push(this);
+      queueMicrotask(() => {
+        this.dispatchEvent(new MessageEvent('message', {
+          data: JSON.stringify({ op: 10, d: { heartbeat_interval: 45_000 } }),
+        }));
+      });
+    }
+    send(raw: string) {
+      sentFrames.push(JSON.parse(raw) as Record<string, unknown>);
+    }
+    close() {}
+    emitClose(code: number, reason: string) {
+      const evt = new Event('close');
+      Object.defineProperty(evt, 'code', { value: code });
+      Object.defineProperty(evt, 'reason', { value: reason });
+      this.dispatchEvent(evt);
+    }
+  }
+
+  globalThis.WebSocket = FakeDiscordSocket as unknown as typeof WebSocket;
+  try {
+    let gatewayFetches = 0;
+    const mockFetch: typeof fetch = async () => {
+      gatewayFetches += 1;
+      return Response.json({ url: 'wss://gateway.discord.example.test' });
+    };
+
+    const makeDiscordChannel = (groupRequireMention: boolean): DecryptedChannel => ({
+      id: 'ch-disc-1',
+      workspaceId: 'ws-1',
+      ownerId: 'u-1',
+      platform: 'discord',
+      name: 'Discord Bot',
+      enabled: true,
+      transport: 'discord_gateway',
+      config: normalizeChannelConfig('discord', { groupRequireMention }),
+      credentialsKeyVersion: 1,
+      credentialsEncrypted: 'enc',
+      credentials: { botToken: 'discord-tok-test' },
+      webhookSecretHash: null,
+      botIdentity: null,
+      status: 'disconnected',
+      lastError: null,
+      lastConnectedAt: null,
+      lastEventAt: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
+
+    // 1. Default groupRequireMention=true sends intents=4609
+    const t1 = await discordAdapter.startTransport!(
+      makeDiscordChannel(true),
+      { onInbound: async () => {}, onStatus: async () => {} },
+      { fetchImpl: mockFetch },
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    const identify1 = sentFrames.find((f) => f.op === 2)?.d as { intents?: number } | undefined;
+    assert.equal(identify1?.intents, 4609);
+    await t1.stop();
+
+    // 2. groupRequireMention=false sends intents=4609 | (1<<15), and fatal 4014 close reports error + stops reconnect
+    sentFrames.length = 0;
+    createdSockets.length = 0;
+    gatewayFetches = 0;
+    const statuses: Array<{ status: string; error?: string | null }> = [];
+    const t2 = await discordAdapter.startTransport!(
+      makeDiscordChannel(false),
+      {
+        onInbound: async () => {},
+        onStatus: async (status, error) => {
+          statuses.push({ status, error });
+        },
+      },
+      { fetchImpl: mockFetch },
+    );
+    await new Promise((r) => setTimeout(r, 15));
+    const identify2 = sentFrames.find((f) => f.op === 2)?.d as { intents?: number } | undefined;
+    assert.equal(identify2?.intents, 4609 | DISCORD_MESSAGE_CONTENT_INTENT);
+
+    createdSockets[0]!.emitClose(4014, 'Disallowed intent(s).');
+    await new Promise((r) => setTimeout(r, 30));
+
+    const lastStatus = statuses[statuses.length - 1];
+    assert.equal(lastStatus?.status, 'error');
+    assert.match(lastStatus?.error ?? '', /4014/);
+    assert.equal(
+      classifyChannelError({ platform: 'discord', rawMessage: lastStatus?.error }).code,
+      'DISCORD_INTENTS_REQUIRED',
+    );
+    assert.equal(gatewayFetches, 1, 'Fatal 4014 must stop blind reconnect loops');
+    await t2.stop();
+  } finally {
+    globalThis.WebSocket = OriginalWebSocket;
+  }
+});
+
+test('Slack prefilled manifest URL, auto-generated 24h owner claim code, non-slash DM pairing, and bare /claim handling work end-to-end', async () => {
+  const prefilled = buildSlackPrefilledAppUrl();
+  const parsedUrl = new URL(prefilled);
+  assert.equal(parsedUrl.origin, 'https://api.slack.com');
+  assert.equal(parsedUrl.pathname, '/apps');
+  assert.equal(parsedUrl.searchParams.get('new_app'), '1');
+  const manifest = JSON.parse(parsedUrl.searchParams.get('manifest_json') ?? '{}') as {
+    features: { app_home: { messages_tab_enabled: boolean; messages_tab_read_only_enabled: boolean } };
+    oauth_config: { scopes: { bot: string[] } };
+    settings: { socket_mode_enabled: boolean; interactivity: { is_enabled: boolean }; event_subscriptions: { bot_events: string[] } };
+  };
+  assert.equal(manifest.settings.socket_mode_enabled, true);
+  assert.equal(manifest.settings.interactivity.is_enabled, true);
+  assert.deepEqual(manifest.settings.event_subscriptions.bot_events, ['app_mention', 'message.im']);
+  assert.equal(manifest.features.app_home.messages_tab_enabled, true);
+  assert.equal(manifest.features.app_home.messages_tab_read_only_enabled, false);
+  assert.ok(manifest.oauth_config.scopes.bot.includes('im:history'));
+
+  const store = makeMemoryStore();
+  const coordinator = createLocalChannelCoordinator();
+  const odiTurns: string[] = [];
+  const directTurns: string[] = [];
+  const fakeSlackFetch: typeof fetch = async () =>
+    Response.json({ ok: true, ts: '1700000000.000100' });
+
+  const router = createChannelRouter({
+    store,
+    coordinator,
+    runner: makeStubRunner((text) => directTurns.push(text)),
+    personalAgent: {
+      handleChannelTurn: async (_owner, input) => {
+        odiTurns.push(input.text);
+        return { text: `Odi heard: ${input.text}`, links: [], actions: [] };
+      },
+    },
+    publicOrigin: 'https://studio.example.test',
+    fetchImpl: fakeSlackFetch,
+  });
+
+  const service = createChannelService({
+    store,
+    coordinator,
+    router,
+    publicOrigin: 'https://studio.example.test',
+    fetchImpl: fakeSlackFetch,
+  });
+
+  const owner = { workspaceId: 'ws-slack', ownerId: 'owner-slack' };
+
+  // 1. Manually creating a Slack channel with accessPolicy='pairing' and empty allowedSenders auto-generates a 24h owner claim code
+  const created = await service.create(owner, {
+    platform: 'slack',
+    name: 'My Slack Bot',
+    credentials: { botToken: 'xoxb-test', appToken: 'xapp-test' },
+    config: { accessPolicy: 'pairing', allowedSenders: [] },
+  });
+  assert.ok(created.ownerClaimCode);
+  assert.match(created.ownerClaimCode, /^[A-Z0-9]{8}$/);
+  assert.equal(created.channel.ownerClaimCode?.code, created.ownerClaimCode);
+
+  const listedBefore = await service.list(owner);
+  assert.equal(listedBefore.channels[0]?.ownerClaimCode?.code, created.ownerClaimCode);
+
+  const slackChannel = () => store.channels.get(created.channel.id)!;
+  const fakeAdapter = {
+    platform: 'slack' as const,
+    testConnection: async () => ({ ok: true }),
+    sendMessage: async () => ({ messageId: 'ts-1' }),
+  };
+
+  // 2. Unpaired DM sender sending a normal 8-letter English word ("anything") is NOT treated as an invalid code;
+  //    instead it triggers normal pairing_required and issues an inbound pairing_request code.
+  const strangerWord = await router.handleInbound(
+    slackChannel(),
+    {
+      channelId: created.channel.id,
+      platform: 'slack',
+      eventId: 'ev-stranger-word',
+      chatId: 'D_STRANGER',
+      threadKey: 'D_STRANGER',
+      senderId: 'U_STRANGER',
+      chatType: 'dm',
+      isMentioned: true,
+      text: 'anything',
+    },
+    { adapter: fakeAdapter },
+  );
+  assert.equal(strangerWord.handled, false);
+  assert.equal(strangerWord.ignoredReason, 'pairing_required');
+
+  // 3. Security invariant: stranger CANNOT self-claim their own inbound pairing_request code!
+  const strangerPending = await store.findPendingPairingBySender(created.channel.id, 'U_STRANGER');
+  assert.ok(strangerPending);
+  const selfClaimAttempt = await router.handleInbound(
+    slackChannel(),
+    {
+      channelId: created.channel.id,
+      platform: 'slack',
+      eventId: 'ev-stranger-self-claim',
+      chatId: 'D_STRANGER',
+      threadKey: 'D_STRANGER',
+      senderId: 'U_STRANGER',
+      chatType: 'dm',
+      isMentioned: true,
+      text: strangerPending.code,
+    },
+    { adapter: fakeAdapter },
+  );
+  assert.equal(selfClaimAttempt.handled, false);
+  assert.equal(selfClaimAttempt.ignoredReason, 'pairing_invalid');
+  assert.equal(slackChannel().config.allowedSenders.includes('U_STRANGER'), false);
+
+  // 4. Bare `/claim` from unpaired user in pairing mode issues pairing code cleanly (NEVER replies "Usage: /join <INVITE_CODE>")
+  const bareClaimUnpaired = await router.handleInbound(
+    slackChannel(),
+    {
+      channelId: created.channel.id,
+      platform: 'slack',
+      eventId: 'ev-bare-claim-unpaired',
+      chatId: 'D_OWNER',
+      threadKey: 'D_OWNER',
+      senderId: 'U_OWNER',
+      chatType: 'dm',
+      isMentioned: true,
+      text: '/claim',
+    },
+    { adapter: fakeAdapter },
+  );
+  assert.equal(bareClaimUnpaired.ignoredReason, 'pairing_required');
+  assert.equal(bareClaimUnpaired.replies[0]?.text.includes('/join'), false);
+
+  // 5. Unpaired sender in GROUP chat cannot use bare 8-char code (strictly DM-scoped)
+  const groupBareAttempt = await router.handleInbound(
+    slackChannel(),
+    {
+      channelId: created.channel.id,
+      platform: 'slack',
+      eventId: 'ev-group-bare',
+      chatId: 'C_GROUP',
+      threadKey: 'C_GROUP',
+      senderId: 'U_OWNER',
+      chatType: 'group',
+      isMentioned: true,
+      text: created.ownerClaimCode,
+    },
+    { adapter: fakeAdapter },
+  );
+  assert.equal(groupBareAttempt.handled, false);
+  assert.equal(groupBareAttempt.ignoredReason, 'pairing_required');
+
+  // 6. Owner pastes the bare 8-char code in DM (lowercase, no slash — Slack-safe!) -> auto-binds as owner!
+  const ownerClaimRes = await router.handleInbound(
+    slackChannel(),
+    {
+      channelId: created.channel.id,
+      platform: 'slack',
+      eventId: 'ev-owner-bare-claim',
+      chatId: 'D_OWNER',
+      threadKey: 'D_OWNER',
+      senderId: 'U_OWNER',
+      chatType: 'dm',
+      isMentioned: true,
+      text: created.ownerClaimCode.toLowerCase(),
+    },
+    { adapter: fakeAdapter },
+  );
+  assert.equal(ownerClaimRes.handled, true);
+  assert.deepEqual(slackChannel().config.allowedSenders, ['U_OWNER']);
+  assert.deepEqual(slackChannel().config.collaboratorSenders ?? [], []);
+
+  // Once bound, ownerClaimCode disappears from list()
+  const listedAfter = await service.list(owner);
+  assert.equal(listedAfter.channels[0]?.ownerClaimCode, undefined);
+
+  // 7. Paired owner sending bare `/claim` gets friendly already-bound reply (NOT `/join` usage)
+  const bareClaimPaired = await router.handleInbound(
+    slackChannel(),
+    {
+      channelId: created.channel.id,
+      platform: 'slack',
+      eventId: 'ev-bare-claim-paired',
+      chatId: 'D_OWNER',
+      threadKey: 'D_OWNER',
+      senderId: 'U_OWNER',
+      chatType: 'dm',
+      isMentioned: true,
+      text: '/claim',
+    },
+    { adapter: fakeAdapter },
+  );
+  assert.equal(bareClaimPaired.handled, true);
+  assert.match(bareClaimPaired.replies[0]?.text ?? '', /already paired/i);
+
+  // 8. Paired owner sending "claim something", "join team", or 8-char "DESIGNER" routes normally to Odi!
+  for (const [idx, msg] of ['claim my coffee', 'join design review', 'DESIGNER'].entries()) {
+    const res = await router.handleInbound(
+      slackChannel(),
+      {
+        channelId: created.channel.id,
+        platform: 'slack',
+        eventId: `ev-paired-chat-${idx}`,
+        chatId: 'D_OWNER',
+        threadKey: 'D_OWNER',
+        senderId: 'U_OWNER',
+        chatType: 'dm',
+        isMentioned: true,
+        text: msg,
+      },
+      { adapter: fakeAdapter },
+    );
+    assert.equal(res.handled, true);
+  }
+  assert.deepEqual(odiTurns, ['claim my coffee', 'join design review', 'DESIGNER']);
+
+  // 9. Unpaired collaborator can redeem invite code with non-slash `join <code>` and `claim <code>` in DM
+  const invite1 = await service.createCollaboratorInvite(owner, created.channel.id, 'Teammate 1');
+  const collabJoin1 = await router.handleInbound(
+    slackChannel(),
+    {
+      channelId: created.channel.id,
+      platform: 'slack',
+      eventId: 'ev-collab-nonslash-join',
+      chatId: 'D_COLLAB_1',
+      threadKey: 'D_COLLAB_1',
+      senderId: 'U_COLLAB_1',
+      chatType: 'dm',
+      isMentioned: true,
+      text: `join ${invite1.pairing.code.toLowerCase()}`,
+    },
+    { adapter: fakeAdapter },
+  );
+  assert.equal(collabJoin1.handled, true);
+  assert.equal(slackChannel().config.allowedSenders.includes('U_COLLAB_1'), true);
+  assert.equal((slackChannel().config.collaboratorSenders ?? []).includes('U_COLLAB_1'), true);
+
+  const invite2 = await service.createCollaboratorInvite(owner, created.channel.id, 'Teammate 2');
+  const collabClaim2 = await router.handleInbound(
+    slackChannel(),
+    {
+      channelId: created.channel.id,
+      platform: 'slack',
+      eventId: 'ev-collab-nonslash-claim',
+      chatId: 'D_COLLAB_2',
+      threadKey: 'D_COLLAB_2',
+      senderId: 'U_COLLAB_2',
+      chatType: 'dm',
+      isMentioned: true,
+      text: `claim ${invite2.pairing.code}`,
+    },
+    { adapter: fakeAdapter },
+  );
+  assert.equal(collabClaim2.handled, true);
+  assert.equal(slackChannel().config.allowedSenders.includes('U_COLLAB_2'), true);
+  assert.equal((slackChannel().config.collaboratorSenders ?? []).includes('U_COLLAB_2'), true);
+
+  // Creating a channel with non-empty allowedSenders or open policy must NOT create an ownerClaimCode
+  const openCh = await service.create(owner, {
+    platform: 'discord',
+    credentials: { botToken: 'disc-open-tok' },
+    config: { accessPolicy: 'open' },
+  });
+  assert.equal(openCh.ownerClaimCode, undefined);
+  assert.equal(openCh.channel.ownerClaimCode, undefined);
+  assert.equal(directTurns.length, 0);
+});

@@ -1,4 +1,6 @@
 import {
+  buildDiscordBotInviteUrl,
+  buildSlackPrefilledAppUrl,
   CHANNEL_PLATFORMS,
   type ChannelAccessPolicy,
   type ChannelCredentialsInput,
@@ -6,7 +8,10 @@ import {
   type ChannelPlatform,
   type ChannelSummary,
   type ChannelTransport,
+  type FeishuRegistrationDomain,
 } from '../../../../shared/channels';
+
+export { buildDiscordBotInviteUrl, buildSlackPrefilledAppUrl };
 
 export type ChannelsListResponse = {
   channels: ChannelSummary[];
@@ -27,7 +32,6 @@ export type CloudPlatformConfig = {
   id: ChannelPlatform;
   name: string;
   transport: ChannelTransport;
-  transportLabel: string;
   summary: string;
   consoleUrl: string;
   consoleLabel: string;
@@ -36,6 +40,24 @@ export type CloudPlatformConfig = {
 };
 
 const FEISHU_CONSOLE_URL = ['https://open', 'feishu', 'cn/app'].join('.');
+const LARK_CONSOLE_URL = ['https://open', 'larksuite', 'com/app'].join('.');
+
+export function resolveConsoleLink(
+  platform: ChannelPlatform,
+  feishuDomain: FeishuRegistrationDomain = 'feishu',
+): { url: string; label: string } {
+  if (platform === 'feishu' && feishuDomain === 'lark') {
+    return {
+      url: LARK_CONSOLE_URL,
+      label: 'Open Lark Developer Console',
+    };
+  }
+  const spec = CLOUD_PLATFORM_BY_ID[platform];
+  return {
+    url: spec.consoleUrl,
+    label: spec.consoleLabel,
+  };
+}
 
 /**
  * Pure cloud long-connection channel specifications.
@@ -46,8 +68,7 @@ export const CLOUD_PLATFORM_SPECS: readonly CloudPlatformConfig[] = [
     id: 'feishu',
     name: 'Feishu / Lark',
     transport: 'feishu_ws',
-    transportLabel: 'WS long connection',
-    summary: 'Connect your Feishu or Lark bot over a persistent WebSocket long connection.',
+    summary: 'One-click connect or link your own Feishu / Lark bot.',
     consoleUrl: FEISHU_CONSOLE_URL,
     consoleLabel: 'Open Feishu Developer Console',
     fields: [
@@ -64,8 +85,7 @@ export const CLOUD_PLATFORM_SPECS: readonly CloudPlatformConfig[] = [
     id: 'discord',
     name: 'Discord',
     transport: 'discord_gateway',
-    transportLabel: 'Gateway long connection',
-    summary: 'Connect your Discord bot over Discord Gateway without any public callback URL.',
+    summary: 'Paste your Bot Token and invite the bot to your server in one click.',
     consoleUrl: 'https://discord.com/developers/applications',
     consoleLabel: 'Open Discord Developer Portal',
     fields: [
@@ -73,16 +93,15 @@ export const CLOUD_PLATFORM_SPECS: readonly CloudPlatformConfig[] = [
     ],
     setupSteps: [
       'Create an application in Discord Developer Portal and open the Bot tab.',
-      'Enable Message Content Intent under Privileged Gateway Intents.',
-      'Copy the Bot Token and invite the bot to your server or start a DM.',
+      'Reset and copy the Bot Token, then paste it below and test connection.',
+      'Use the generated 1-click invite link to add the bot to your server and send your pairing code in DM.',
     ],
   },
   {
     id: 'slack',
     name: 'Slack',
     transport: 'slack_socket_mode',
-    transportLabel: 'Socket Mode long connection',
-    summary: 'Connect your Slack app via Socket Mode using Bot and App-Level tokens.',
+    summary: 'Create a preconfigured Slack app in one click and paste both tokens.',
     consoleUrl: 'https://api.slack.com/apps',
     consoleLabel: 'Open Slack App Dashboard',
     fields: [
@@ -90,9 +109,9 @@ export const CLOUD_PLATFORM_SPECS: readonly CloudPlatformConfig[] = [
       { key: 'appToken', label: 'App token', placeholder: 'xapp-...', secret: true },
     ],
     setupSteps: [
-      'Enable Socket Mode in your Slack app and generate an App-Level Token (connections:write).',
-      'Subscribe to app_mention and message.im bot events and install the app to your workspace.',
-      'Paste the Bot User OAuth Token (xoxb-) and App-Level Token (xapp-) below.',
+      'Use the 1-click Create Slack App button above to create a preconfigured Socket Mode app.',
+      'Generate an App-Level Token (connections:write) and install the app to copy the Bot Token (xoxb-).',
+      'Paste the Bot Token (xoxb-) and App Token (xapp-) below, save, then paste your pairing code in DM.',
     ],
   },
 ];
@@ -126,7 +145,7 @@ export type ChannelFormState = {
   name: string;
   enabled: boolean;
   credentials: ChannelCredentialsInput;
-  feishuDomain: 'feishu' | 'lark';
+  feishuDomain: FeishuRegistrationDomain;
   accessPolicy: ChannelAccessPolicy;
   groupRequireMention: boolean;
   allowWebDeploy: boolean;
@@ -147,7 +166,7 @@ export function createEmptyForm(platform: ChannelPlatform = 'feishu'): ChannelFo
 }
 
 export function formFromChannel(channel: ChannelSummary): ChannelFormState {
-  const domain = channel.config.domain === 'lark' ? 'lark' : 'feishu';
+  const domain: FeishuRegistrationDomain = channel.config.domain === 'lark' ? 'lark' : 'feishu';
   return {
     editingId: channel.id,
     platform: channel.platform,

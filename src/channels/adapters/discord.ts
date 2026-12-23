@@ -15,8 +15,35 @@ import type {
 } from '../types.ts';
 
 const DISCORD_API = 'https://discord.com/api/v10';
-// GUILDS (1<<0) | GUILD_MESSAGES (1<<9) | DIRECT_MESSAGES (1<<12) | MESSAGE_CONTENT (1<<15)
-const DISCORD_GATEWAY_INTENTS = (1 << 0) | (1 << 9) | (1 << 12) | (1 << 15);
+// GUILDS (1<<0) | GUILD_MESSAGES (1<<9) | DIRECT_MESSAGES (1<<12) = 4609.
+// Covers DMs and @mentioned guild messages without requiring privileged intents.
+export const DISCORD_BASE_INTENTS = (1 << 0) | (1 << 9) | (1 << 12);
+// Privileged MESSAGE_CONTENT (1<<15) is only requested when reading unmentioned guild messages.
+export const DISCORD_MESSAGE_CONTENT_INTENT = 1 << 15;
+
+export function computeDiscordGatewayIntents(config?: { groupRequireMention?: boolean } | null): number {
+  return config?.groupRequireMention === false
+    ? DISCORD_BASE_INTENTS | DISCORD_MESSAGE_CONTENT_INTENT
+    : DISCORD_BASE_INTENTS;
+}
+
+const DISCORD_FATAL_CLOSE_CODES = new Set<number>([4004, 4010, 4011, 4012, 4013, 4014]);
+
+function formatDiscordFatalCloseError(code: number, reason: string): string {
+  if (code === 4014) {
+    return reason
+      ? `Discord Gateway closed with code 4014: ${reason}`
+      : 'Discord Gateway closed with code 4014: Disallowed intent';
+  }
+  if (code === 4004) {
+    return reason
+      ? `Discord Gateway closed with code 4004: ${reason}`
+      : 'Discord Gateway closed with code 4004: Authentication failed';
+  }
+  return reason
+    ? `Discord Gateway closed with code ${code}: ${reason}`
+    : `Discord Gateway closed with code ${code}`;
+}
 
 export function stripDiscordMentions(text: string, botUserId?: string): string {
   if (botUserId) {
@@ -242,7 +269,7 @@ export const discordAdapter: ChannelAdapter = {
                 op: 2,
                 d: {
                   token: botToken,
-                  intents: DISCORD_GATEWAY_INTENTS,
+                  intents: computeDiscordGatewayIntents(channel.config),
                   properties: { os: 'linux', browser: 'opendesign', device: 'opendesign' },
                 },
               }));
@@ -348,10 +375,22 @@ export const discordAdapter: ChannelAdapter = {
           }
         });
 
-        ws.addEventListener('close', () => {
+        ws.addEventListener('close', (evt) => {
           clearTimers();
           if (stopped || options?.signal?.aborted) return;
-          void callbacks.onStatus?.('connecting', 'Discord Gateway closed; reconnecting...');
+          const closeEvt = evt as { code?: unknown; reason?: unknown };
+          const code = typeof closeEvt.code === 'number' ? closeEvt.code : undefined;
+          const reason = typeof closeEvt.reason === 'string' ? closeEvt.reason.trim() : '';
+          if (code !== undefined && DISCORD_FATAL_CLOSE_CODES.has(code)) {
+            // Stop blind reconnect loops on fatal Gateway close codes (e.g. 4014 Disallowed intent, 4004 Auth failed).
+            stopped = true;
+            void callbacks.onStatus?.('error', formatDiscordFatalCloseError(code, reason));
+            return;
+          }
+          const detail = code !== undefined
+            ? `Discord Gateway closed (${code}${reason ? `: ${reason}` : ''}); reconnecting...`
+            : 'Discord Gateway closed; reconnecting...';
+          void callbacks.onStatus?.('connecting', detail);
           const canResume = Boolean(sessionId && resumeUrl);
           reconnectTimer = setTimeout(() => {
             void connect(canResume);

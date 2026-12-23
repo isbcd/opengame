@@ -88,6 +88,8 @@ export type ChannelLocaleMessages = {
   deployHintFooter: string;
   btnPublishLive: string;
   joinUsage: string;
+  claimUsage: string;
+  claimAlreadyBound: string;
   joinInvalidOrExpired: string;
   joinAlreadyClaimed: string;
   joinSuccessTitle: string;

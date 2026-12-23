@@ -1,4 +1,4 @@
-import { useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
+import { useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import type {
@@ -13,9 +13,13 @@ import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
 import { Toggle } from '../settingsPrimitives';
 import { ChannelErrorAlert } from './ChannelErrorAlert';
 import { ChannelSetupGuide } from './ChannelSetupGuide';
+import { FeishuQuickConnectCard } from './FeishuQuickConnectCard';
 import {
+  buildDiscordBotInviteUrl,
+  buildSlackPrefilledAppUrl,
   extractFeishuCredentials,
   FEISHU_PERMISSIONS_JSON,
+  resolveConsoleLink,
   type ChannelFormState,
   type CloudPlatformConfig,
 } from './channelSettingsConfig';
@@ -39,6 +43,7 @@ export type ChannelEditorFormProps = {
   onSave: (event: FormEvent) => Promise<void>;
   onTestDraft: () => Promise<void>;
   onCopyText: (text: string, feedback: string) => Promise<void>;
+  onFeishuQuickConnected: (channel: ChannelSummary, autoBoundOwner: boolean) => void;
 };
 
 export function ChannelEditorForm({
@@ -60,29 +65,55 @@ export function ChannelEditorForm({
   onSave,
   onTestDraft,
   onCopyText,
+  onFeishuQuickConnected,
 }: ChannelEditorFormProps) {
   const { t } = useI18n();
+  const isFeishuCreate = form.platform === 'feishu' && !form.editingId;
+  const [manualOpen, setManualOpen] = useState(!isFeishuCreate);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [guideExpandSignal, setGuideExpandSignal] = useState(0);
   const guideWrapperRef = useRef<HTMLDivElement>(null);
 
+  useEffect(() => {
+    setManualOpen(!(form.platform === 'feishu' && !form.editingId));
+    setAdvancedOpen(false);
+    setGuideExpandSignal(0);
+  }, [form.platform, form.editingId]);
+
   const handleOpenGuide = () => {
+    setManualOpen(true);
     setGuideExpandSignal((prev) => prev + 1);
     guideWrapperRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   };
+
+  const consoleLink = useMemo(
+    () => resolveConsoleLink(form.platform, form.feishuDomain),
+    [form.platform, form.feishuDomain],
+  );
+
+  const slackPrefilledUrl = useMemo(
+    () => (form.platform === 'slack' ? buildSlackPrefilledAppUrl() : null),
+    [form.platform],
+  );
+
+  const discordBotId = form.platform === 'discord'
+    ? (testResult?.ok ? testResult.botIdentity?.botId : undefined) ?? editingChannel?.botIdentity?.botId
+    : undefined;
+  const discordInviteUrl = useMemo(
+    () => (form.platform === 'discord' ? buildDiscordBotInviteUrl(discordBotId) : null),
+    [form.platform, discordBotId],
+  );
 
   return (
     <section className="om-channel-editor" aria-label={form.editingId ? t('Edit channel') : t('Connect channel')}>
       <div className="om-channel-editor-head">
         <div className="om-channel-editor-title">
           <ChannelPlatformIcon platform={form.platform} size={20} badge badgeSize={34} />
-          <div>
-            <h2 className="om-subtitle">
-              {form.editingId
-                ? t('Edit {name}', { name: t(activeSpec.name) })
-                : t('Connect {name}', { name: t(activeSpec.name) })}
-            </h2>
-            <span className="om-channel-transport-pill">{t(activeSpec.transportLabel)}</span>
-          </div>
+          <h2 className="om-subtitle">
+            {form.editingId
+              ? t('Edit {name}', { name: t(activeSpec.name) })
+              : t('Connect {name}', { name: t(activeSpec.name) })}
+          </h2>
         </div>
         <IconButton
           type="button"
@@ -93,249 +124,347 @@ export function ChannelEditorForm({
         />
       </div>
 
-      <form className="om-channel-form" onSubmit={(event) => void onSave(event)}>
-        <div className="om-channel-form-grid">
-          <label className="om-channel-field">
-            <span>{t('Channel name')}</span>
-            <input
-              type="text"
-              value={form.name}
-              placeholder={t(activeSpec.name)}
-              onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
-            />
-          </label>
+      {isFeishuCreate && (
+        <FeishuQuickConnectCard
+          domain={form.feishuDomain}
+          onDomainChange={(nextDomain) =>
+            setForm((prev) => ({
+              ...prev,
+              feishuDomain: nextDomain,
+            }))
+          }
+          accessPolicy={form.accessPolicy}
+          groupRequireMention={form.groupRequireMention}
+          allowWebDeploy={form.allowWebDeploy}
+          onConnected={onFeishuQuickConnected}
+        />
+      )}
 
-          {form.platform === 'feishu' && (
-            <div className="om-channel-field">
-              <span>{t('Service region')}</span>
-              <Select
-                label={t('Service region')}
-                value={form.feishuDomain}
-                onCommit={(value) =>
-                  setForm((prev) => ({
-                    ...prev,
-                    feishuDomain: value === 'lark' ? 'lark' : 'feishu',
-                  }))
-                }
-                options={[
-                  { value: 'feishu', label: t('Feishu (China)') },
-                  { value: 'lark', label: t('Lark (International)') },
-                ]}
-              />
-            </div>
-          )}
-        </div>
-
-        <div className="om-channel-helper-row">
-          <a
-            href={activeSpec.consoleUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="om-channel-external-link"
+      {isFeishuCreate && (
+        <div className="om-channel-disclosure">
+          <Button
+            variant="plain"
+            type="button"
+            className="om-channel-disclosure-toggle"
+            aria-expanded={manualOpen}
+            onClick={() => setManualOpen((prev) => !prev)}
           >
-            <RemixIcon name="external-link-line" size={13} />
-            <span>{t(activeSpec.consoleLabel)}</span>
-          </a>
-          {form.platform === 'feishu' && (
+            <RemixIcon name={manualOpen ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={15} />
+            <span>{t('Advanced: Use your own bot')}</span>
+          </Button>
+        </div>
+      )}
+
+      {manualOpen && (
+        <form className="om-channel-form" onSubmit={(event) => void onSave(event)}>
+          <div className="om-channel-helper-row">
+            {slackPrefilledUrl && (
+              <a
+                href={slackPrefilledUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="om-channels-primary-btn om-channel-link-btn"
+              >
+                <RemixIcon name="flashlight-line" size={14} />
+                <span>{t('Create Slack App (1-click Manifest)')}</span>
+              </a>
+            )}
+            <a
+              href={consoleLink.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="om-channel-external-link"
+            >
+              <RemixIcon name="external-link-line" size={13} />
+              <span>{t(consoleLink.label)}</span>
+            </a>
+            {form.platform === 'feishu' && (
+              <Button
+                variant="plain"
+                type="button"
+                className="om-channels-tonal-btn"
+                onClick={() => void onCopyText(FEISHU_PERMISSIONS_JSON, t('Permissions JSON copied'))}
+              >
+                <RemixIcon name="file-copy-line" size={13} />
+                <span>{t('Copy permissions JSON')}</span>
+              </Button>
+            )}
+            {discordInviteUrl && (
+              <>
+                <a
+                  href={discordInviteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="om-channels-primary-btn om-channel-link-btn"
+                >
+                  <RemixIcon name="external-link-line" size={13} />
+                  <span>{t('Invite bot to Discord server')}</span>
+                </a>
+                <Button
+                  variant="plain"
+                  type="button"
+                  className="om-channels-tonal-btn"
+                  onClick={() => void onCopyText(discordInviteUrl, t('Invite link copied'))}
+                >
+                  <RemixIcon name="file-copy-line" size={13} />
+                  <span>{t('Copy invite link')}</span>
+                </Button>
+              </>
+            )}
+          </div>
+
+          <div className="om-channel-fields-stack">
+            {activeSpec.fields.map((field) => {
+              const configured = Boolean(editingChannel?.credentials.configuredFields.includes(field.key));
+              const hint = editingChannel?.credentials.hints?.[field.key];
+              const revealed = Boolean(revealedSecrets[field.key]);
+              const inputValue = form.credentials[field.key] ?? '';
+              return (
+                <div key={field.key} className="om-channel-field">
+                  <div className="om-channel-field-label-row">
+                    <label htmlFor={`om-ch-${form.platform}-${field.key}`}>{t(field.label)}</label>
+                    {configured && (
+                      <span className="om-channel-configured-pill">
+                        <RemixIcon name="check-line" size={12} />
+                        <span>{hint ? `${t('Configured')} · ${hint}` : t('Configured')}</span>
+                      </span>
+                    )}
+                  </div>
+                  <div className="om-channel-secret-wrap">
+                    <input
+                      id={`om-ch-${form.platform}-${field.key}`}
+                      name={field.key}
+                      type={field.secret && !revealed ? 'password' : 'text'}
+                      autoComplete="off"
+                      value={inputValue}
+                      placeholder={
+                        configured
+                          ? (hint ? `${hint} · ${t('Leave blank to keep saved credential')}` : t('Leave blank to keep saved credential'))
+                          : t(field.placeholder)
+                      }
+                      onChange={(event) => {
+                        const raw = event.target.value;
+                        setTestResult(null);
+                        setFormError(null);
+                        if (form.platform === 'feishu' && raw.length > 32 && /\s/.test(raw)) {
+                          const parsed = extractFeishuCredentials(raw);
+                          if (parsed.appId || parsed.appSecret) {
+                            setForm((prev) => ({
+                              ...prev,
+                              credentials: {
+                                ...prev.credentials,
+                                ...(parsed.appId ? { appId: parsed.appId } : {}),
+                                ...(parsed.appSecret ? { appSecret: parsed.appSecret } : {}),
+                              },
+                            }));
+                            return;
+                          }
+                        }
+                        setForm((prev) => ({
+                          ...prev,
+                          credentials: { ...prev.credentials, [field.key]: raw },
+                        }));
+                      }}
+                    />
+                    {field.secret && (
+                      <IconButton
+                        type="button"
+                        size="sm"
+                        className="om-channel-secret-toggle"
+                        aria-label={revealed ? t('Hide value') : t('Show value')}
+                        icon={<RemixIcon name={revealed ? 'eye-off-line' : 'eye-line'} size={14} />}
+                        onClick={() =>
+                          setRevealedSecrets((prev) => ({ ...prev, [field.key]: !prev[field.key] }))
+                        }
+                      />
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="om-channel-form-grid">
+            <label className="om-channel-field">
+              <span>{t('Channel name')}</span>
+              <input
+                type="text"
+                value={form.name}
+                placeholder={t(activeSpec.name)}
+                onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
+              />
+            </label>
+
+            {form.platform === 'feishu' && Boolean(form.editingId) && (
+              <div className="om-channel-field">
+                <span>{t('Service region')}</span>
+                <Select
+                  label={t('Service region')}
+                  value={form.feishuDomain}
+                  onCommit={(value) =>
+                    setForm((prev) => ({
+                      ...prev,
+                      feishuDomain: value === 'lark' ? 'lark' : 'feishu',
+                    }))
+                  }
+                  options={[
+                    { value: 'feishu', label: t('Feishu (China)') },
+                    { value: 'lark', label: t('Lark (International)') },
+                  ]}
+                />
+              </div>
+            )}
+          </div>
+
+          <div ref={guideWrapperRef}>
+            <ChannelSetupGuide
+              platform={form.platform}
+              defaultExpanded={false}
+              expandSignal={guideExpandSignal}
+              fallbackSteps={activeSpec.setupSteps}
+              onCopyText={onCopyText}
+            />
+          </div>
+
+          <div className="om-channel-disclosure-card">
+            <Button
+              variant="plain"
+              type="button"
+              className="om-channel-disclosure-toggle"
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen((prev) => !prev)}
+            >
+              <RemixIcon name={advancedOpen ? 'arrow-down-s-line' : 'arrow-right-s-line'} size={15} />
+              <span>{t('Advanced settings')}</span>
+            </Button>
+
+            {advancedOpen && (
+              <div className="om-channel-policy-box">
+                <div className="om-channel-policy-row">
+                  <div>
+                    <strong>{t('Direct message access')}</strong>
+                    <p>{t('Approve new users with a pairing code')}</p>
+                  </div>
+                  <Select
+                    label={t('Direct message access')}
+                    value={form.accessPolicy}
+                    onCommit={(value) => setForm((prev) => ({ ...prev, accessPolicy: value as ChannelAccessPolicy }))}
+                    options={[
+                      { value: 'pairing', label: t('Pairing code') },
+                      { value: 'allowlist', label: t('Allowlist only') },
+                      { value: 'open', label: t('Any user') },
+                    ]}
+                  />
+                </div>
+
+                <div className="om-channel-policy-row">
+                  <div>
+                    <strong>{t('Require @Bot mention in groups')}</strong>
+                    <p>
+                      {form.platform === 'discord' && !form.groupRequireMention
+                        ? t('Requires enabling Message Content Intent in Discord Developer Portal.')
+                        : t('Keep group conversations quiet until someone mentions the bot or uses a slash command.')}
+                    </p>
+                  </div>
+                  <Toggle
+                    label={t('Require @Bot mention in groups')}
+                    checked={form.groupRequireMention}
+                    onChange={(checked) => setForm((prev) => ({ ...prev, groupRequireMention: checked }))}
+                  />
+                </div>
+
+                <div className="om-channel-policy-row">
+                  <div>
+                    <strong>{t('Allow publishing live links from chat')}</strong>
+                    <p>{t('Let the bot share hosted preview URLs directly back to chat.')}</p>
+                  </div>
+                  <Toggle
+                    label={t('Allow publishing live links from chat')}
+                    checked={form.allowWebDeploy}
+                    onChange={(checked) => setForm((prev) => ({ ...prev, allowWebDeploy: checked }))}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+
+          {testResult && (
+            testResult.ok ? (
+              <div className="om-channel-feedback" role="status" data-tone="success">
+                <RemixIcon name="check-line" size={15} />
+                <div className="om-channel-feedback-body">
+                  <strong>{t('Connection verified')}</strong>
+                  {testResult.message && <p>{testResult.message}</p>}
+                  {(testResult.botIdentity?.botName || testResult.botIdentity?.botUsername) && (
+                    <p>
+                      {t('Bot identity: {name}', {
+                        name: testResult.botIdentity.botName || testResult.botIdentity.botUsername || '',
+                      })}
+                    </p>
+                  )}
+                  {discordInviteUrl && (
+                    <div className="om-channel-feedback-actions">
+                      <a
+                        href={discordInviteUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="om-channels-primary-btn om-channel-link-btn"
+                      >
+                        <RemixIcon name="external-link-line" size={13} />
+                        <span>{t('Invite bot to Discord server')}</span>
+                      </a>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <ChannelErrorAlert
+                platform={form.platform}
+                rawMessage={testResult.error || testResult.message || t('Connection test failed.')}
+                code={testErrorMeta?.code}
+                httpStatus={testErrorMeta?.httpStatus}
+                onOpenGuide={handleOpenGuide}
+              />
+            )
+          )}
+
+          {formError && (
+            <ChannelErrorAlert
+              platform={form.platform}
+              rawMessage={formError}
+              code={formErrorMeta?.code}
+              httpStatus={formErrorMeta?.httpStatus}
+              onOpenGuide={handleOpenGuide}
+            />
+          )}
+
+          <div className="om-channel-form-actions">
             <Button
               variant="plain"
               type="button"
               className="om-channels-tonal-btn"
-              onClick={() => void onCopyText(FEISHU_PERMISSIONS_JSON, t('Permissions JSON copied'))}
+              disabled={testingDraft || saving}
+              onClick={() => void onTestDraft()}
             >
-              <RemixIcon name="file-copy-line" size={13} />
-              <span>{t('Copy permissions JSON')}</span>
+              <RemixIcon name="plug-line" size={14} />
+              <span>{testingDraft ? t('Testing…') : t('Test connection')}</span>
             </Button>
-          )}
-        </div>
-
-        <div ref={guideWrapperRef}>
-          <ChannelSetupGuide
-            platform={form.platform}
-            defaultExpanded={!form.editingId}
-            expandSignal={guideExpandSignal}
-            fallbackSteps={activeSpec.setupSteps}
-            onCopyText={onCopyText}
-          />
-        </div>
-
-        <div className="om-channel-fields-stack">
-          {activeSpec.fields.map((field) => {
-            const configured = Boolean(editingChannel?.credentials.configuredFields.includes(field.key));
-            const hint = editingChannel?.credentials.hints?.[field.key];
-            const revealed = Boolean(revealedSecrets[field.key]);
-            const inputValue = form.credentials[field.key] ?? '';
-            return (
-              <div key={field.key} className="om-channel-field">
-                <div className="om-channel-field-label-row">
-                  <label htmlFor={`om-ch-${form.platform}-${field.key}`}>{t(field.label)}</label>
-                  {configured && (
-                    <span className="om-channel-configured-pill">
-                      <RemixIcon name="check-line" size={12} />
-                      <span>{hint ? `${t('Configured')} · ${hint}` : t('Configured')}</span>
-                    </span>
-                  )}
-                </div>
-                <div className="om-channel-secret-wrap">
-                  <input
-                    id={`om-ch-${form.platform}-${field.key}`}
-                    name={field.key}
-                    type={field.secret && !revealed ? 'password' : 'text'}
-                    autoComplete="off"
-                    value={inputValue}
-                    placeholder={
-                      configured
-                        ? (hint ? `${hint} · ${t('Leave blank to keep saved credential')}` : t('Leave blank to keep saved credential'))
-                        : t(field.placeholder)
-                    }
-                    onChange={(event) => {
-                      const raw = event.target.value;
-                      setTestResult(null);
-                      setFormError(null);
-                      if (form.platform === 'feishu' && raw.length > 32 && /\s/.test(raw)) {
-                        const parsed = extractFeishuCredentials(raw);
-                        if (parsed.appId || parsed.appSecret) {
-                          setForm((prev) => ({
-                            ...prev,
-                            credentials: {
-                              ...prev.credentials,
-                              ...(parsed.appId ? { appId: parsed.appId } : {}),
-                              ...(parsed.appSecret ? { appSecret: parsed.appSecret } : {}),
-                            },
-                          }));
-                          return;
-                        }
-                      }
-                      setForm((prev) => ({
-                        ...prev,
-                        credentials: { ...prev.credentials, [field.key]: raw },
-                      }));
-                    }}
-                  />
-                  {field.secret && (
-                    <IconButton
-                      type="button"
-                      size="sm"
-                      className="om-channel-secret-toggle"
-                      aria-label={revealed ? t('Hide value') : t('Show value')}
-                      icon={<RemixIcon name={revealed ? 'eye-off-line' : 'eye-line'} size={14} />}
-                      onClick={() =>
-                        setRevealedSecrets((prev) => ({ ...prev, [field.key]: !prev[field.key] }))
-                      }
-                    />
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="om-channel-policy-box">
-          <div className="om-channel-policy-row">
-            <div>
-              <strong>{t('Direct message access')}</strong>
-              <p>{t('Approve new users with a pairing code')}</p>
+            <div className="om-channel-form-actions-right">
+              <Button variant="plain" type="button" className="om-channels-tonal-btn" onClick={onClose}>
+                {t('Cancel')}
+              </Button>
+              <Button
+                variant="plain"
+                type="submit"
+                className="om-channels-primary-btn"
+                disabled={saving}
+              >
+                {saving ? t('Saving…') : form.editingId ? t('Save changes') : t('Save & connect')}
+              </Button>
             </div>
-            <Select
-              label={t('Direct message access')}
-              value={form.accessPolicy}
-              onCommit={(value) => setForm((prev) => ({ ...prev, accessPolicy: value as ChannelAccessPolicy }))}
-              options={[
-                { value: 'pairing', label: t('Pairing code (/claim)') },
-                { value: 'allowlist', label: t('Allowlist only') },
-                { value: 'open', label: t('Any user') },
-              ]}
-            />
           </div>
-
-          <div className="om-channel-policy-row">
-            <div>
-              <strong>{t('Require @Bot mention in groups')}</strong>
-              <p>{t('Keep group conversations quiet until someone mentions the bot or uses a slash command.')}</p>
-            </div>
-            <Toggle
-              label={t('Require @Bot mention in groups')}
-              checked={form.groupRequireMention}
-              onChange={(checked) => setForm((prev) => ({ ...prev, groupRequireMention: checked }))}
-            />
-          </div>
-
-          <div className="om-channel-policy-row">
-            <div>
-              <strong>{t('Allow publishing live links from chat')}</strong>
-              <p>{t('Let the bot share hosted preview URLs directly back to chat.')}</p>
-            </div>
-            <Toggle
-              label={t('Allow publishing live links from chat')}
-              checked={form.allowWebDeploy}
-              onChange={(checked) => setForm((prev) => ({ ...prev, allowWebDeploy: checked }))}
-            />
-          </div>
-        </div>
-
-        {testResult && (
-          testResult.ok ? (
-            <div className="om-channel-feedback" role="status" data-tone="success">
-              <RemixIcon name="check-line" size={15} />
-              <div>
-                <strong>{t('Connection verified')}</strong>
-                {testResult.message && <p>{testResult.message}</p>}
-                {(testResult.botIdentity?.botName || testResult.botIdentity?.botUsername) && (
-                  <p>
-                    {t('Bot identity: {name}', {
-                      name: testResult.botIdentity.botName || testResult.botIdentity.botUsername || '',
-                    })}
-                  </p>
-                )}
-              </div>
-            </div>
-          ) : (
-            <ChannelErrorAlert
-              platform={form.platform}
-              rawMessage={testResult.error || testResult.message || t('Connection test failed.')}
-              code={testErrorMeta?.code}
-              httpStatus={testErrorMeta?.httpStatus}
-              onOpenGuide={handleOpenGuide}
-            />
-          )
-        )}
-
-        {formError && (
-          <ChannelErrorAlert
-            platform={form.platform}
-            rawMessage={formError}
-            code={formErrorMeta?.code}
-            httpStatus={formErrorMeta?.httpStatus}
-            onOpenGuide={handleOpenGuide}
-          />
-        )}
-
-        <div className="om-channel-form-actions">
-          <Button
-            variant="plain"
-            type="button"
-            className="om-channels-tonal-btn"
-            disabled={testingDraft || saving}
-            onClick={() => void onTestDraft()}
-          >
-            <RemixIcon name="wifi-line" size={14} />
-            <span>{testingDraft ? t('Testing…') : t('Test connection')}</span>
-          </Button>
-          <div className="om-channel-form-actions-right">
-            <Button variant="plain" type="button" className="om-channels-tonal-btn" onClick={onClose}>
-              {t('Cancel')}
-            </Button>
-            <Button
-              variant="plain"
-              type="submit"
-              className="om-channels-primary-btn"
-              disabled={saving}
-            >
-              {saving ? t('Saving…') : form.editingId ? t('Save changes') : t('Save & connect')}
-            </Button>
-          </div>
-        </div>
-      </form>
+        </form>
+      )}
     </section>
   );
 }

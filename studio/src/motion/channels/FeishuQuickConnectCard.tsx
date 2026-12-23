@@ -1,0 +1,319 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button } from 'open-design-ui/button';
+import qrcode from 'qrcode-generator';
+import type {
+  ChannelAccessPolicy,
+  ChannelSummary,
+  FeishuRegistrationBeginResult,
+  FeishuRegistrationDomain,
+  FeishuRegistrationPollResult,
+} from '../../../../shared/channels';
+import { useI18n } from '../../i18n/I18n';
+import { RemixIcon } from '../../icons/RemixIcons';
+import { gatewayRequest } from '../gatewayClient';
+
+export type FeishuQuickConnectCardProps = {
+  domain: FeishuRegistrationDomain;
+  onDomainChange: (domain: FeishuRegistrationDomain) => void;
+  accessPolicy: ChannelAccessPolicy;
+  groupRequireMention: boolean;
+  allowWebDeploy: boolean;
+  onConnected: (channel: ChannelSummary, autoBoundOwner: boolean) => void;
+};
+
+type QuickConnectPhase = 'idle' | 'starting' | 'pending' | 'expired' | 'denied' | 'error';
+
+function buildQrDataUrl(url: string): string | null {
+  try {
+    const qr = qrcode(0, 'M');
+    qr.addData(url);
+    qr.make();
+    return qr.createDataURL(6, 4);
+  } catch {
+    // fail-open: desktop open button still works if QR rendering fails.
+    return null;
+  }
+}
+
+export function FeishuQuickConnectCard({
+  domain,
+  onDomainChange,
+  accessPolicy,
+  groupRequireMention,
+  allowWebDeploy,
+  onConnected,
+}: FeishuQuickConnectCardProps) {
+  const { t } = useI18n();
+  const [phase, setPhase] = useState<QuickConnectPhase>('idle');
+  const [session, setSession] = useState<FeishuRegistrationBeginResult | null>(null);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const pollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+  const onConnectedRef = useRef(onConnected);
+  onConnectedRef.current = onConnected;
+
+  const stopPolling = useCallback(() => {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    if (abortRef.current) {
+      abortRef.current.abort();
+      abortRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopPolling();
+    };
+  }, [stopPolling]);
+
+  const schedulePoll = useCallback((registrationId: string, delaySec: number) => {
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    pollTimerRef.current = setTimeout(() => {
+      pollTimerRef.current = null;
+      if (!mountedRef.current || controller.signal.aborted) return;
+      if (typeof document !== 'undefined' && document.hidden) {
+        const handleVisibility = () => {
+          if (typeof document !== 'undefined' && !document.hidden) {
+            document.removeEventListener('visibilitychange', handleVisibility);
+            if (mountedRef.current && !controller.signal.aborted) {
+              schedulePoll(registrationId, 1);
+            }
+          }
+        };
+        document.addEventListener('visibilitychange', handleVisibility);
+        controller.signal.addEventListener(
+          'abort',
+          () => document.removeEventListener('visibilitychange', handleVisibility),
+          { once: true },
+        );
+        return;
+      }
+
+      void gatewayRequest<FeishuRegistrationPollResult>(
+        `channels/feishu/registration/${encodeURIComponent(registrationId)}/poll`,
+        'POST',
+        {},
+        { signal: controller.signal },
+      )
+        .then((res) => {
+          if (!mountedRef.current || controller.signal.aborted) return;
+          if (res.status === 'completed' && res.channel) {
+            stopPolling();
+            setPhase('idle');
+            setSession(null);
+            onConnectedRef.current(res.channel, Boolean(res.autoBoundOwner));
+            return;
+          }
+          if (res.status === 'expired') {
+            stopPolling();
+            setPhase('expired');
+            return;
+          }
+          if (res.status === 'denied') {
+            stopPolling();
+            setErrorMessage(res.error || null);
+            setPhase('denied');
+            return;
+          }
+          const nextDelay = Math.max(2, Math.min(30, res.intervalSeconds ?? delaySec));
+          schedulePoll(registrationId, nextDelay);
+        })
+        .catch((err: unknown) => {
+          if (!mountedRef.current || controller.signal.aborted) return;
+          const status = (err as { status?: number })?.status;
+          if (status === 404) {
+            stopPolling();
+            setPhase('expired');
+            return;
+          }
+          setErrorMessage(err instanceof Error ? err.message : t('Could not check Feishu authorization status.'));
+          setPhase('error');
+        });
+    }, Math.max(200, delaySec * 1000));
+  }, [stopPolling, t]);
+
+  const handleStart = useCallback(async () => {
+    stopPolling();
+    setPhase('starting');
+    setErrorMessage(null);
+    setSession(null);
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const begun = await gatewayRequest<FeishuRegistrationBeginResult>(
+        'channels/feishu/registration/begin',
+        'POST',
+        {
+          domain,
+          accessPolicy,
+          groupRequireMention,
+          allowWebDeploy,
+        },
+        { signal: controller.signal },
+      );
+      if (!mountedRef.current || controller.signal.aborted) return;
+      setSession(begun);
+      setPhase('pending');
+      schedulePoll(begun.registrationId, begun.intervalSeconds || 5);
+    } catch (err: unknown) {
+      if (!mountedRef.current || controller.signal.aborted) return;
+      setErrorMessage(err instanceof Error ? err.message : t('Could not start Feishu 1-click connect.'));
+      setPhase('error');
+    }
+  }, [accessPolicy, allowWebDeploy, domain, groupRequireMention, schedulePoll, stopPolling, t]);
+
+  const handleSelectDomain = (nextDomain: FeishuRegistrationDomain) => {
+    if (nextDomain === domain) return;
+    stopPolling();
+    setSession(null);
+    setErrorMessage(null);
+    setPhase('idle');
+    onDomainChange(nextDomain);
+  };
+
+  const qrDataUrl = useMemo(
+    () => (session?.verificationUrl ? buildQrDataUrl(session.verificationUrl) : null),
+    [session?.verificationUrl],
+  );
+
+  const isLark = domain === 'lark';
+
+  return (
+    <div className="om-channel-quick-connect" data-phase={phase} data-domain={domain}>
+      <div className="om-channel-quick-head">
+        <div className="om-channel-quick-copy">
+          <strong>{isLark ? t('Quick connect with Lark') : t('Quick connect with Feishu')}</strong>
+          <p>{t('Creates a personal bot and links your account automatically — no manual console setup needed.')}</p>
+        </div>
+        <div className="om-channel-region-segmented" role="radiogroup" aria-label={t('Service region')}>
+          <Button
+            variant="plain"
+            type="button"
+            role="radio"
+            aria-checked={!isLark}
+            data-active={!isLark ? 'true' : 'false'}
+            className="om-channel-region-option"
+            onClick={() => handleSelectDomain('feishu')}
+          >
+            {t('Feishu (China)')}
+          </Button>
+          <Button
+            variant="plain"
+            type="button"
+            role="radio"
+            aria-checked={isLark}
+            data-active={isLark ? 'true' : 'false'}
+            className="om-channel-region-option"
+            onClick={() => handleSelectDomain('lark')}
+          >
+            {t('Lark (International)')}
+          </Button>
+        </div>
+      </div>
+
+      {phase === 'idle' && (
+        <div className="om-channel-quick-cta-row">
+          <Button
+            variant="plain"
+            type="button"
+            className="om-channels-primary-btn"
+            onClick={() => void handleStart()}
+          >
+            <RemixIcon name="flashlight-line" size={14} />
+            <span>{isLark ? t('Connect with Lark (1-click)') : t('Connect with Feishu (1-click)')}</span>
+          </Button>
+        </div>
+      )}
+
+      {phase === 'starting' && (
+        <div className="om-channel-quick-status" role="status">
+          <RemixIcon name="loader-4-line" size={15} className="om-channel-spin" />
+          <span>{t('Preparing authorization…')}</span>
+        </div>
+      )}
+
+      {phase === 'pending' && session && (
+        <div className="om-channel-quick-qr-panel">
+          {qrDataUrl && (
+            <div className="om-channel-qr-box">
+              <img
+                src={qrDataUrl}
+                alt={isLark ? t('Lark authorization QR code') : t('Feishu authorization QR code')}
+                className="om-channel-qr-img"
+              />
+            </div>
+          )}
+          <div className="om-channel-quick-qr-actions">
+            <div className="om-channel-quick-qr-buttons">
+              <a
+                href={session.verificationUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="om-channels-primary-btn om-channel-link-btn"
+              >
+                <RemixIcon name="external-link-line" size={14} />
+                <span>{isLark ? t('Open in Lark') : t('Open in Feishu')}</span>
+              </a>
+              <Button
+                variant="plain"
+                type="button"
+                className="om-channels-tonal-btn"
+                onClick={() => void handleStart()}
+              >
+                <RemixIcon name="refresh-line" size={14} />
+                <span>{t('Refresh QR code')}</span>
+              </Button>
+            </div>
+            <div className="om-channel-quick-status" role="status">
+              <RemixIcon name="loader-4-line" size={14} className="om-channel-spin" />
+              <span>{t('Scan the QR code or click Open above, then confirm authorization…')}</span>
+            </div>
+            {session.userCode && (
+              <p className="om-channel-quick-code">
+                {t('Confirmation code')}: <code>{session.userCode}</code>
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {(phase === 'expired' || phase === 'denied' || phase === 'error') && (
+        <div className="om-channel-feedback" role="alert" data-tone="error">
+          <RemixIcon name="error-warning-line" size={15} />
+          <div className="om-channel-quick-error-body">
+            <p>
+              {phase === 'expired'
+                ? t('Authorization expired. Start again to get a fresh QR code.')
+                : phase === 'denied'
+                  ? (errorMessage || t('Authorization was declined.'))
+                  : (errorMessage || t('Could not complete Feishu 1-click connect.'))}
+            </p>
+            <Button
+              variant="plain"
+              type="button"
+              className="om-channels-tonal-btn"
+              onClick={() => void handleStart()}
+            >
+              <RemixIcon name="refresh-line" size={14} />
+              <span>{t('Try again')}</span>
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
