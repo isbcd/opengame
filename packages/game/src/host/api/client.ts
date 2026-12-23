@@ -1,4 +1,5 @@
 import { chatHeaders, submissionConflict, type ChatSubmission } from '../../../../../shared/chat-submission.ts';
+import { AcceptedChatOutsideScope } from '../../../../../studio/src/utils/chatResponseScope.ts';
 import { accountGatewayRequest, reportAuthFailure } from '../../../../../studio/src/gameHostBoundary/account.ts';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../../../../../studio/src/motion/requestTimeout.ts';
 import type { GatewayStatus, Model } from '../../../../../shared/gateway.ts';
@@ -20,7 +21,10 @@ async function json<T>(endpoint: string, init: RequestInit, suppressAuthRecovery
   });
   signal.throwIfAborted();
   const current = submissionConflict(response.status, data ?? {});
-  if (!current && storage.generation() !== generation) throw new DOMException('Game account changed', 'AbortError');
+  if (!current && storage.generation() !== generation) {
+    if (response.ok && init.method === 'POST' && new Headers(init.headers).has('x-studio-draft-user-id')) throw new AcceptedChatOutsideScope();
+    throw new DOMException('Game account changed', 'AbortError');
+  }
   if (response.ok) return data as T;
 
   const { status } = response;
