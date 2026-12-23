@@ -18,9 +18,11 @@ import type { WorkflowTemplate } from '@shared/types';
 import { cloudEnabled, isCloud } from '@/api/cloud';
 import { productMediaUrl } from '@/api/transport';
 import { buildWorkspacePath } from '@/router/paths';
-import { useAppStore } from '@/store/useAppStore';
+import { hasUnsavedChanges } from '@/store/canvasSaves';
+import { confirmCanvasLeave, isCloudWorkspaceReadOnly, useAppStore } from '@/store/useAppStore';
 import { trackUiClick } from '@/tracking/tracert';
 import { markCanvasPendingTemplateLayout } from '../canvas/useTemplateAutoLayout';
+import { resolveMultiCanvasUiState } from '../chrome/multiCanvasPolicy';
 import { FloatingDrawerShell } from './FloatingDrawerShell';
 
 interface ToolItem {
@@ -68,12 +70,15 @@ function resolveTemplateCover(tpl: WorkflowTemplate): string {
 export const AllToolsDrawer: React.FC = () => {
   const navigate = useNavigate();
   const locale = useAppStore((s) => s.locale);
+  const accountStatus = useAppStore((s) => s.accountStatus);
   const activeProjectId = useAppStore((s) => s.activeProjectId);
+  const workspaceReadOnly = isCloudWorkspaceReadOnly(accountStatus);
   const viewMode = useAppStore((s) => s.viewMode);
   const drawerPinned = useAppStore((s) => s.drawerPinned);
   const templates = useAppStore((s) => s.templates);
   const refreshTemplates = useAppStore((s) => s.refreshTemplates);
   const createCanvasFromTemplate = useAppStore((s) => s.createCanvasFromTemplate);
+  const createProjectFromTemplate = useAppStore((s) => s.createProjectFromTemplate);
   const deleteTemplate = useAppStore((s) => s.deleteTemplate);
   const addNode = useAppStore((s) => s.addNode);
   const connectNodes = useAppStore((s) => s.connectNodes);
@@ -645,16 +650,51 @@ export const AllToolsDrawer: React.FC = () => {
                               type="button"
                               variant="primary"
                               size="xs"
+                              disabled={workspaceReadOnly}
                               onClick={async () => {
-                                const created = await createCanvasFromTemplate(tpl.id, tpl.name);
-                                if (created && activeProjectId) {
-                                  markCanvasPendingTemplateLayout(activeProjectId, created.id);
+                                if (workspaceReadOnly) return;
+                                const { applyTemplateMode } = resolveMultiCanvasUiState(cloudEnabled('MultiCanvas'), 1);
+                                const closeDrawerIfNeeded = () => {
                                   if (
                                     !drawerPinned ||
                                     (tpl.id === 'tpl-comic-changan-16x9' && viewMode === 'canvas')
                                   ) {
                                     setActiveDrawer(null);
                                   }
+                                };
+                                if (applyTemplateMode === 'new-project') {
+                                  if (hasUnsavedChanges() && !(await confirmCanvasLeave())) return;
+                                  try {
+                                    const createdProject = await createProjectFromTemplate(tpl.id, tpl.name);
+                                    if (createdProject?.id) {
+                                      const targetCanvasId =
+                                        useAppStore.getState().activeCanvasId ??
+                                        createdProject.activeCanvasId ??
+                                        createdProject.canvases?.[0]?.id;
+                                      if (targetCanvasId) {
+                                        markCanvasPendingTemplateLayout(createdProject.id, targetCanvasId);
+                                      }
+                                      closeDrawerIfNeeded();
+                                      void navigate(buildWorkspacePath(createdProject.id, viewMode, targetCanvasId), {
+                                        state: { remixedTemplateId: tpl.id },
+                                      });
+                                    }
+                                  } catch (err) {
+                                    pushToast(
+                                      err instanceof Error
+                                        ? err.message
+                                        : isZh
+                                          ? '从模板创建项目失败，请重试'
+                                          : 'Failed to instantiate template',
+                                      'error',
+                                    );
+                                  }
+                                  return;
+                                }
+                                const created = await createCanvasFromTemplate(tpl.id, tpl.name);
+                                if (created && activeProjectId) {
+                                  markCanvasPendingTemplateLayout(activeProjectId, created.id);
+                                  closeDrawerIfNeeded();
                                   void navigate(buildWorkspacePath(activeProjectId, viewMode, created.id), {
                                     state: { remixedTemplateId: tpl.id },
                                   });

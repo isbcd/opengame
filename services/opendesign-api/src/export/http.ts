@@ -4,6 +4,10 @@ import type { AuthorizeDesign } from '../contracts/auth.js';
 import { CloudError } from '../contracts/errors.js';
 import type { DesignProjectRecord, DesignVersionRecord, ManifestFileEntry, Queryable } from '../db/types.js';
 import { mapShelfErrorToCloudError, type ShelfClient } from '../shelf/client.js';
+import {
+  classifyDesignExportError,
+  type DesignBackendMetrics,
+} from '../observability/metrics.js';
 import { inlineHtml } from './html.js';
 import { streamZip } from './zip-stream.js';
 
@@ -14,6 +18,7 @@ export interface ExportDependencies {
   authorizeDesign: AuthorizeDesign;
   db: Queryable;
   shelf: Pick<ShelfClient, 'listFiles' | 'readFileStream'>;
+  metrics?: DesignBackendMetrics;
 }
 
 function validatePath(path: string) {
@@ -76,12 +81,14 @@ export async function handleProjectExport(req: IncomingMessage, res: ServerRespo
   res.setHeader('Cache-Control', 'no-store');
   let historicalRevision = false;
   let readingShelf = false;
+  let metricFormat: 'html' | 'zip' | null = null;
   try {
     const query = url.searchParams;
     const format = query.get('format');
     if (query.getAll('format').length !== 1 || (format !== 'html' && format !== 'zip')) {
       throw new CloudError('INVALID_ARGUMENT', 'Expected html or zip');
     }
+    metricFormat = format;
     let id: string;
     try { id = decodeURIComponent(match[1]!); }
     catch { throw new CloudError('INVALID_ARGUMENT', 'Invalid project ID'); }
@@ -136,6 +143,7 @@ export async function handleProjectExport(req: IncomingMessage, res: ServerRespo
         Buffer.from(await new Response(await open(path)).arrayBuffer()));
       res.writeHead(200, headers);
       res.end(html);
+      deps.metrics?.recordDesignExport({ format, outcome: 'success', failureCode: 'none' });
     } else {
       await streamZip([...files.values()], open, async chunk => {
         signal.throwIfAborted();
@@ -143,14 +151,26 @@ export async function handleProjectExport(req: IncomingMessage, res: ServerRespo
         if (!res.write(chunk)) await once(res, 'drain', { signal });
       });
       res.end();
+      deps.metrics?.recordDesignExport({ format, outcome: 'success', failureCode: 'none' });
     }
   } catch (error) {
+    const failure = error instanceof CloudError ? error : readingShelf
+      ? mapShelfErrorToCloudError(error, { historicalRevision })
+      : new CloudError('SERVICE_UNAVAILABLE', 'Export unavailable');
+    const classified = classifyDesignExportError(failure, {
+      aborted: signal.aborted,
+      headersSent: res.headersSent,
+    });
+    if (classified) {
+      deps.metrics?.recordDesignExport({
+        format: metricFormat ?? 'other',
+        outcome: classified.outcome,
+        failureCode: classified.failureCode,
+      });
+    }
     // Once a ZIP is in flight, terminate it without a misleading successful EOCD.
     if (res.headersSent || signal.aborted) res.destroy();
     else {
-      const failure = error instanceof CloudError ? error : readingShelf
-        ? mapShelfErrorToCloudError(error, { historicalRevision })
-        : new CloudError('SERVICE_UNAVAILABLE', 'Export unavailable');
       res.writeHead(failure.status, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(failure.toJSON()));
     }

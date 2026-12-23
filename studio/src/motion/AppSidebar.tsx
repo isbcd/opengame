@@ -494,10 +494,10 @@ const SidebarTasksSection = memo(function SidebarTasksSection({
               {t('Delete "{title}"? This cannot be undone.', { title: pendingDeleteTask.title })}
             </p>
             <div className="om-asset-action-dialog-foot">
-              <Button type="button" variant="ghost" disabled={deletingTask} onClick={() => setPendingDeleteTask(null)}>
+              <Button size="sm" type="button" variant="ghost" disabled={deletingTask} onClick={() => setPendingDeleteTask(null)}>
                 {t('Cancel')}
               </Button>
-              <Button
+              <Button size="sm"
                 type="button"
                 variant="danger"
                 loading={deletingTask}
@@ -1362,7 +1362,7 @@ export function AppSidebar({
               {...searchNavigation}
             />
             <Tooltip label={t('Collapse sidebar')} side="bottom">
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 type="button"
                 className="motion-icon-button"
@@ -1428,7 +1428,7 @@ export function AppSidebar({
               {...searchNavigation}
             />
             <Tooltip label={t('Collapse sidebar')} side="bottom">
-              <IconButton
+              <IconButton size="xs"
                 variant="ghost"
                 type="button"
                 className="motion-icon-button"
@@ -2054,7 +2054,7 @@ export function AppCollapsedTopBar({
 
   const expandButton = (
     <Tooltip label={t('Open sidebar')} side="bottom">
-      <IconButton
+      <IconButton size="xs"
         variant="ghost"
         type="button"
         className="motion-icon-button"

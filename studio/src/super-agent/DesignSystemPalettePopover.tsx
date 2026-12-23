@@ -354,12 +354,12 @@ export function DesignSystemPalettePopover({
             emptyLabel={loading ? '' : (isZh ? '试试其他关键词' : 'Try a different search')}
             action={previewSystem ? (
               <>
-                <Button className={styles.previewButton} variant="ghost" size="lg" type="button" onClick={handlePreviewAll}>
+                <Button className={styles.previewButton} variant="ghost" size="md" type="button" onClick={handlePreviewAll}>
                   {isZh ? '预览' : 'Preview'}
                 </Button>
                 <Button
                   variant="primary"
-                  size="lg"
+                  size="md"
                   type="button"
                   onClick={() => { onSelect({ id: previewSystem.id, name: previewSystem.name }); onOpenChange(false); }}
                 >

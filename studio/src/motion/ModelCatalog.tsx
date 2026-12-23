@@ -1,5 +1,6 @@
 import { Button } from "open-design-ui/button";
 import { IconButton } from "open-design-ui/icon-button";
+import { Input } from "open-design-ui/input";
 import { Tooltip } from "../components/ui/Tooltip";
 import { useState, type ReactNode } from 'react';
 import { rankSearchResults } from '../../../shared/fuzzy-search';
@@ -52,10 +53,10 @@ export function ModelCatalog({ models, defaultIds, render }: { models: Directory
           ))}
         </div>}
         <div className="om-model-search-row">
-          <label className="om-field"><RemixIcon name="search-line" size={15} /><input type="search" aria-label={t('Search models')} placeholder={t('Search models…')} value={query} onChange={event => setQuery(event.target.value)} /></label>
+          <Input size="default" type="search" prefix={<RemixIcon name="search-line" size={15} className="text-text-muted" />} aria-label={t('Search models')} placeholder={t('Search models…')} value={query} onValueChange={setQuery} />
           {hasNamedGroups && <div className="om-model-filter-controls">
-            <Tooltip label={t('Group models')} wrap><IconButton variant="ghost" className="om-button om-icon-button" aria-label={t('Group models')} aria-pressed={grouped} onClick={() => setGrouped(value => !value)} icon={<RemixIcon name={grouped ? 'folder-open-line' : 'folder-line'} size={15} />} /></Tooltip>
-            {showGroups && <Tooltip label={t(allCollapsed ? 'Expand all groups' : 'Collapse all groups')} wrap><IconButton variant="ghost" className="om-button om-icon-button" aria-label={t(allCollapsed ? 'Expand all groups' : 'Collapse all groups')} onClick={() => setCollapsed(allCollapsed ? [] : groupKeys)} icon={<RemixIcon name={allCollapsed ? 'arrow-right-s-line' : 'arrow-down-s-line'} size={16} />} /></Tooltip>}
+            <Tooltip label={t('Group models')} wrap><IconButton size="xs" variant="ghost" className="om-button om-icon-button" aria-label={t('Group models')} aria-pressed={grouped} onClick={() => setGrouped(value => !value)} icon={<RemixIcon name={grouped ? 'folder-open-line' : 'folder-line'} size={15} />} /></Tooltip>
+            {showGroups && <Tooltip label={t(allCollapsed ? 'Expand all groups' : 'Collapse all groups')} wrap><IconButton size="xs" variant="ghost" className="om-button om-icon-button" aria-label={t(allCollapsed ? 'Expand all groups' : 'Collapse all groups')} onClick={() => setCollapsed(allCollapsed ? [] : groupKeys)} icon={<RemixIcon name={allCollapsed ? 'arrow-right-s-line' : 'arrow-down-s-line'} size={16} />} /></Tooltip>}
           </div>}
         </div>
       </div>

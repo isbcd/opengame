@@ -40,8 +40,10 @@ export function TvStudioPage({
   const activeWorkspaceId = readValidTvWorkspaceId(
     account?.activeWorkspace?.externalWorkspaceId ?? account?.activeWorkspace?.id ?? null,
   );
+  const activeWriteAccess = account?.activeWorkspace?.effectiveWriteAccess ?? null;
   const frameRef = useRef<HTMLIFrameElement>(null);
   const activeRef = useRef(active);
+  const wasActiveRef = useRef(active);
   activeRef.current = active;
   const onSubPathChangeRef = useRef(onSubPathChange);
   onSubPathChangeRef.current = onSubPathChange;
@@ -65,8 +67,8 @@ export function TvStudioPage({
   }, []);
 
   useEffect(
-    () => bindTvHostSync(() => frameRef.current, locale, activeWorkspaceId),
-    [locale, activeWorkspaceId],
+    () => bindTvHostSync(() => frameRef.current, locale, activeWorkspaceId, activeWriteAccess),
+    [locale, activeWorkspaceId, activeWriteAccess],
   );
 
   // Exit any open project/canvas from the old workspace when the host switches workspaces.
@@ -92,6 +94,8 @@ export function TvStudioPage({
   // without running a duplicate background canvas.
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    const becameActive = active && !wasActiveRef.current;
+    wasActiveRef.current = active;
     if (!active) {
       if (parseTvStudioCanvasSubPath(lastReportedPathRef.current)) {
         lastReportedPathRef.current = '/';
@@ -101,6 +105,12 @@ export function TvStudioPage({
         );
       }
       return;
+    }
+    if (becameActive) {
+      frameRef.current?.contentWindow?.postMessage(
+        { type: 'opentv:refresh-projects' },
+        window.location.origin,
+      );
     }
     const next = normalizeTvSubPath(subPath);
     if (next === lastReportedPathRef.current) return;

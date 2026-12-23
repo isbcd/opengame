@@ -5,6 +5,7 @@ import { isCloudFeatureEnabled, useCloudFeatureEnabled } from '../utils/cloudFea
 import { useCloudAccountEpoch, useCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
+import { Input } from 'open-design-ui/input';
 import { memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { blackFridayTemplates } from '../../../shared/black-friday-collection';
 import type { GalleryTemplate } from '../../../shared/catalog';
@@ -2349,7 +2350,7 @@ export function ModeResourceShowcase({
             </>}
           </TabsList>
           {onSurpriseMe && (
-            <Button
+            <Button size="sm"
               variant="ghost"
               type="button"
               className="om-sa-game-bar-surprise"
@@ -2774,15 +2775,11 @@ export function ModeResourceShowcase({
           })()}
           {(mode.id === 'design' || mode.id === 'research' || mode.id === 'visualization') ? (
             <div className="om-sa-design-bar-controls">
-              <span className="om-field om-sa-game-search om-sa-design-search">
-                <RemixIcon name="search-line" size={14} />
-                <input
-                  value={designQuery}
-                  placeholder={t('Filter templates…')}
-                  aria-label={t('Filter templates…')}
-                  onChange={event => setDesignQuery(event.target.value)}
-                />
-                {designQuery && (
+              <Input
+                size="default"
+                className="om-sa-game-search om-sa-design-search"
+                prefix={<RemixIcon name="search-line" size={14} className="text-text-muted" />}
+                suffix={designQuery ? (
                   <IconButton
                     variant="plain"
                     className="om-sa-game-search-clear"
@@ -2790,8 +2787,12 @@ export function ModeResourceShowcase({
                     onClick={() => setDesignQuery('')}
                     icon={<RemixIcon name="close-line" size={12} />}
                   />
-                )}
-              </span>
+                ) : undefined}
+                value={designQuery}
+                placeholder={t('Filter templates…')}
+                aria-label={t('Filter templates…')}
+                onChange={event => setDesignQuery(event.target.value)}
+              />
               {mode.id !== 'design' && (
                 <Button
                   variant="plain"
@@ -2812,34 +2813,11 @@ export function ModeResourceShowcase({
             </div>
           ) : showGameCards ? (
             <div className="om-sa-game-bar-controls">
-              <span className="om-field om-sa-game-search">
-                <RemixIcon name="search-line" size={14} />
-                <input
-                  value={gameQuery}
-                  placeholder={t('Search')}
-                  aria-label={t('Search games')}
-                  onFocus={() => reportGameClick('game_market', 'search_focus')}
-                  onBlur={event => {
-                    const nextFocus = event.relatedTarget as Element | null;
-                    if (nextFocus?.closest('.om-sa-game-search-clear')) return;
-                    flushSettledGameSearch();
-                  }}
-                  onKeyDown={event => {
-                    if (event.key === 'Enter' && !event.nativeEvent.isComposing && !gameSearchComposingRef.current) {
-                      flushSettledGameSearch();
-                    }
-                  }}
-                  onCompositionStart={() => { gameSearchComposingRef.current = true; setGameSearchComposing(true); }}
-                  onCompositionEnd={event => {
-                    commitGameQuery(event.currentTarget.value);
-                    if (activeFilter === 'community') setActiveFilter('all');
-                  }}
-                  onChange={event => {
-                    applyGameQuery(event.target.value);
-                    if (activeFilter === 'community') setActiveFilter('all');
-                  }}
-                />
-                {gameQuery && (
+              <Input
+                size="default"
+                className="om-sa-game-search"
+                prefix={<RemixIcon name="search-line" size={14} className="text-text-muted" />}
+                suffix={gameQuery ? (
                   <IconButton
                     variant="plain"
                     className="om-sa-game-search-clear"
@@ -2848,8 +2826,31 @@ export function ModeResourceShowcase({
                     onClick={() => commitGameQuery('')}
                     icon={<RemixIcon name="close-line" size={12} />}
                   />
-                )}
-              </span>
+                ) : undefined}
+                value={gameQuery}
+                placeholder={t('Search')}
+                aria-label={t('Search games')}
+                onFocus={() => reportGameClick('game_market', 'search_focus')}
+                onBlur={event => {
+                  const nextFocus = event.relatedTarget as Element | null;
+                  if (nextFocus?.closest('.om-sa-game-search-clear')) return;
+                  flushSettledGameSearch();
+                }}
+                onKeyDown={event => {
+                  if (event.key === 'Enter' && !event.nativeEvent.isComposing && !gameSearchComposingRef.current) {
+                    flushSettledGameSearch();
+                  }
+                }}
+                onCompositionStart={() => { gameSearchComposingRef.current = true; setGameSearchComposing(true); }}
+                onCompositionEnd={event => {
+                  commitGameQuery(event.currentTarget.value);
+                  if (activeFilter === 'community') setActiveFilter('all');
+                }}
+                onChange={event => {
+                  applyGameQuery(event.target.value);
+                  if (activeFilter === 'community') setActiveFilter('all');
+                }}
+              />
               {activeFilter !== 'mine' && (
                 <div className="om-sa-game-sort">
                   <Select
@@ -3021,7 +3022,7 @@ export function ModeResourceShowcase({
             <div className="om-sa-showcase-empty">
               <p className="om-muted">{t('No matching resources found')}</p>
               {designQuery && (
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button h-auto"
                   onClick={() => setDesignQuery('')}
@@ -3039,14 +3040,14 @@ export function ModeResourceShowcase({
           ) : activeResourceList?.state.status === 'error' ? (
             <div className="om-sa-showcase-empty">
               <p className="om-muted" role="status">{t('Could not load workspace resources')}</p>
-              <Button variant="ghost" type="button" className="om-button h-auto" onClick={activeResourceList.retry}>
+              <Button size="sm" variant="ghost" type="button" className="om-button h-auto" onClick={activeResourceList.retry}>
                 {t('Retry')}
               </Button>
             </div>
           ) : !visibleResources.length ? (
             <div className="om-sa-showcase-empty">
               <p className="om-muted">{t('No matching resources found')}</p>
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button h-auto"
                 onClick={() => onOpenAllResources(activeFilter === 'asset' || activeFilter === 'brand-kit' ? activeFilter : mode.pickerCategory)}

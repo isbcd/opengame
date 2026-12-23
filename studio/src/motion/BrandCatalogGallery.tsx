@@ -97,8 +97,8 @@ export const BrandCatalogGallery = memo(function BrandCatalogGallery({ onImport,
         {catalog && rendered.map(entry => <TemplateGalleryCard key={entry.id} template={cards.get(entry.id)!} resourceKind="brand-kit" coverUrl={brandCatalogFile(entry.id, 'cover')} animatedPreview={brandCatalogFile(entry.id, 'showcase')} active={priority === entry.id && playback.has(entry.id)} onPriority={setCardPriority} onSelect={selectCard} />)}
       </div>
       {catalog && rendered.length < visible.length && <div ref={loadMore} className="om-gallery-load-more" aria-hidden="true" />}
-      {error && <div className="om-empty" role="alert"><h2 className="om-subtitle">{t('Could not load the official collection')}</h2><Button variant="ghost" className="om-button h-auto" onClick={() => setRevision(value => value + 1)}>{t('Retry')}</Button></div>}
-      {catalog && !error && !visible.length && <div className="om-empty"><p className="om-muted">{t('No matching brand kits')}</p><Button variant="ghost" className="om-button h-auto" onClick={reset}>{t('Clear filters')}</Button></div>}
+      {error && <div className="om-empty" role="alert"><h2 className="om-subtitle">{t('Could not load the official collection')}</h2><Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRevision(value => value + 1)}>{t('Retry')}</Button></div>}
+      {catalog && !error && !visible.length && <div className="om-empty"><p className="om-muted">{t('No matching brand kits')}</p><Button size="sm" variant="ghost" className="om-button h-auto" onClick={reset}>{t('Clear filters')}</Button></div>}
     </div>
   </>;
 });

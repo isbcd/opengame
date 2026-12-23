@@ -110,7 +110,7 @@ export function ExternalMcpHandoffPanel({
         </p>
 
         <div className="om-sa-external-handoff-actions">
-          <Button
+          <Button size="sm"
             variant="primary"
             type="button"
             className="om-sa-external-handoff-primary"

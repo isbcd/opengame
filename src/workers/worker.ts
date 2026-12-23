@@ -21,8 +21,10 @@ import {
 import { registerGameRequestContextBridge } from '../../gateway/cloud/shelf/request-context.ts';
 import {
   METRICS_CONTENT_TYPE,
+  initMotionExportMetrics,
   instrumentBullMqWorker,
   isMetricsScrapeAuthorized,
+  normalizeStabilitySurface,
   registerBullMqQueuesForMetrics,
   renderPrometheusMetrics,
   runWithBullMqJobDuration,
@@ -48,7 +50,7 @@ import { RedisCatalogFilmstripBakeState } from '../services/catalog-filmstrip-au
 import { startFeedbackSync } from './feedback-sync.ts';
 import { processBlobGcJob } from './blob-gc.ts';
 import {
-  createMediaDownloadSemaphore,
+  buildSavePendingRetryJobId, createMediaDownloadSemaphore,
   processMediaGenerateJob,
   RedisMediaQueueCoordinationStore,
   type GatewayCallContext,
@@ -67,6 +69,7 @@ import { ShelfLibraryFileStore } from '../services/shelf-asset-store.ts';
 import { createLibraryQuotaGuard } from '../services/library-quota-ledger.ts';
 import {
   processRenderExportQueueJob,
+  reconcileStalledExportRenderFailure,
   startRenderHealthHeartbeat,
   sweepStaleRenderTempDirs,
   type RenderHealthHeartbeatHandle,
@@ -388,6 +391,32 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
                 libraryQuotaFailOpen: config.LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY === 'fail_open',
                 balanceCircuitRedis: generateStateConn, mcpRecovery, coordination, downloadSemaphore,
                 logger: logger.child({ queue: QUEUE_NAMES.mediaGenerate, bullJobId: job.id, jobName: name }),
+                product: config.APP_PRODUCT,
+                surface: 'cloud',
+                savePendingRetryDelaysMs: config.MEDIA_SAVE_PENDING_RETRY_DELAYS_MS,
+                scheduleSavePendingRetry: async ({
+                  jobId: retryJobId,
+                  workspaceId: retryWorkspaceId,
+                  saveRetryCount,
+                  saveRetryCycle,
+                  saveRetryToken,
+                  delayMs,
+                }) => {
+                  await queues.enqueueMediaGenerate(
+                    'retry_save_generation',
+                    {
+                      jobId: retryJobId,
+                      workspaceId: retryWorkspaceId,
+                      saveRetryCount,
+                      ...(saveRetryCycle !== undefined ? { saveRetryCycle } : {}),
+                      ...(saveRetryToken ? { saveRetryToken } : {}),
+                    },
+                    {
+                      jobId: buildSavePendingRetryJobId(retryJobId, saveRetryCycle ?? 1, saveRetryCount),
+                      delay: delayMs,
+                    },
+                  );
+                },
                 maxRunningPerWorkspace: config.APP_MEDIA_RUNNING_CAP_PER_WORKSPACE,
                 videoBusyQueueWindowMs: config.APP_MEDIA_BUSY_QUEUE_WINDOW_MS,
                 promoteToInFlightPriority: () => job.changePriority({ priority: 0 }),
@@ -539,6 +568,8 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
 }> {
   const { config, db, storage, eventBus, queues, logger, lens, workerId, cloudTracking, workUsableMilestones, shutdown } = deps;
   const concurrency = config.RENDER_CONCURRENCY;
+  const stabilitySurface = normalizeStabilitySurface(config.APP_DEPLOYMENT_MODE === 'cloud' ? 'cloud' : 'desktop');
+  initMotionExportMetrics(stabilitySurface, { includeQueueWait: true });
 
   const swept = await sweepStaleRenderTempDirs(os.tmpdir(), logger);
   if (swept > 0) {
@@ -583,6 +614,7 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
                 eventBus,
                 logger: logger.child({ queue: QUEUE_NAMES.renderExport, bullJobId: job.id, jobName: name }),
                 workerId,
+                surface: stabilitySurface,
                 cloudTracking,
                 workUsableMilestones,
                 concurrency,
@@ -637,6 +669,27 @@ export async function startRenderWorker(deps: RenderWorkerDeps): Promise<{
   const pendingFailures = new Set<Promise<void>>();
   renderWorker.on('failed', (job, error) => {
     // BullMQ also emits failed for retries. Only moveToFinished sets finishedOn.
+    if (job?.name === 'export_render' && job.finishedOn) {
+      const pending = (async () => {
+        const exportPayload = validateRenderExportPayload('export_render', job.data);
+        await reconcileStalledExportRenderFailure({
+          db,
+          eventBus,
+          jobId: exportPayload.jobId,
+          workspaceId: exportPayload.workspaceId,
+          projectId: exportPayload.projectId,
+          surface: stabilitySurface,
+          isSynthetic: exportPayload.isSynthetic,
+        });
+      })().catch((reconcileErr) => {
+        logger.error('Could not reconcile stalled export_render failure', {
+          bullJobId: job.id,
+          error: reconcileErr,
+        });
+      });
+      pendingFailures.add(pending);
+      void pending.finally(() => pendingFailures.delete(pending));
+    }
     if (job?.name === 'game_trailer_scoped' && job.finishedOn) {
       const pending = (async () => {
         const delivery = validateRenderExportPayload('game_trailer_scoped', job.data);

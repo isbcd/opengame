@@ -296,7 +296,8 @@ export const remakeApi = {
     if (input.videoFile && isCloud()) {
       const { videoFile, fileHash: _hash, ...fields } = input;
       const { blobSha256 } = await uploadBlobDirect(videoFile);
-      return postJson('/remake/adapt/analyze', { ...fields, blobSha256, locale: options?.locale });
+      const title = fields.title?.trim() || videoFile.name.split(/[\\/]/).pop()?.replace(/[\x00-\x1f]/g, '').trim().slice(0, 256);
+      return postJson('/remake/adapt/analyze', { ...fields, title: title || undefined, blobSha256, locale: options?.locale });
     }
     if (input.videoFile) {
       const form = new FormData();

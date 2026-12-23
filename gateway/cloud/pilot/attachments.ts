@@ -137,7 +137,7 @@ export type PilotAttachmentSources = {
     locale?: string;
   } | null>;
   /** Copies files into a game's or a conversation's attachments project at `gameAttachmentPath(<path, or their own path>)`. */
-  copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<void>;
+  copyToGame(projectId: string, files: readonly GameAttachmentCopy[]): Promise<boolean | void>;
 };
 
 /**
@@ -147,7 +147,7 @@ export type PilotAttachmentSources = {
 export type AttachmentTarget = { shelfProjectId: string; mountDir: string };
 
 /** What a turn hands Pilot: the attachment list for the input text, and the images the model is shown. */
-export type PilotHandover = { text: string; attachments: AttachmentRef[] };
+export type PilotHandover = { text: string; attachments: AttachmentRef[]; copiedToShelf?: boolean };
 
 /** A turn's attachments, checked when the turn starts and handed over once its session is known. */
 export type PilotTurnAttachments = {
@@ -330,7 +330,7 @@ type ResolvedWorkflowPoolFile = {
 };
 
 type Resolved =
-  | { kind: 'upload'; name: string; file: Stored & { sizeBytes: number } }
+  | { kind: 'upload'; uploadId: string; name: string; file: Stored & { sizeBytes: number } }
   | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
   | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
   | { kind: 'motion-project'; projectId: string; title?: string; checked: boolean }
@@ -515,7 +515,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       if (attachment.kind !== 'file') throw unsupported();
       const file = await sources.upload(attachment.id);
       if (!file) throw missing();
-      resolved.push({ kind: 'upload', name: file.relativePath, file });
+      resolved.push({ kind: 'upload', uploadId: attachment.id, name: file.relativePath, file });
       continue;
     }
     const gameId = projectGameId(attachment);
@@ -548,6 +548,7 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
     if (item.kind === 'upload') {
       return {
         type: 'uploaded-file',
+        uploadId: item.uploadId,
         name: item.name,
         mimeType: item.file.mimeType,
         sizeBytes: item.file.sizeBytes,
@@ -650,12 +651,15 @@ export async function preparePilotAttachments(
         if (!uniqueByPath.has(sandboxPath)) uniqueByPath.set(sandboxPath, file);
       }
       const uniqueFiles = [...uniqueByPath.values()];
+      let copiedToShelf = false;
       if (target && uniqueFiles.length) {
-        await sources.copyToGame(target.shelfProjectId, uniqueFiles.map(file => ({
+        const committed = await sources.copyToGame(target.shelfProjectId, uniqueFiles.map(file => ({
           from: file.shelf!,
           contentType: file.mimeType,
           ...(file.target ? { path: file.target } : {}),
         })));
+        // Explicit `false` means every file was already present on Shelf (no commit); `true` or `void` signals a write.
+        copiedToShelf = committed !== false;
       }
       const shownUnique = showImages ? shownImages(uniqueFiles) : new Set<Stored>();
       const shownPaths = new Set([...shownUnique].map(file => pathOf.get(file)!));
@@ -701,7 +705,7 @@ export async function preparePilotAttachments(
         name: (file.target ?? file.shelf!.path).split('/').pop()!,
         ...(file.sizeBytes ? { sizeBytes: file.sizeBytes } : {}),
       }));
-      return { text, attachments: references };
+      return { text, attachments: references, ...(copiedToShelf ? { copiedToShelf: true } : {}) };
     },
   };
 }

@@ -87,7 +87,7 @@ export function PlayerStoryTreeModal({
           onClick={() => setPlayerView(!playerView)}>{reveal ? copy.playerView : copy.fullTree}</Button>}
         <Button icon={<RiArrowGoBackLine />} disabled={!session.lastChoiceNodeId} data-testid="tree-rewind-last-choice"
           onClick={() => { onRewindLastChoice(); onClose(); }}>{copy.lastChoice}</Button>
-        <IconButton variant="ghost" icon={<RiCloseLine />} aria-label={copy.close} onClick={onClose} />
+        <IconButton variant="ghost" size="sm" icon={<RiCloseLine />} aria-label={copy.close} onClick={onClose} />
       </header>
       <progress style={{ marginBlock: 'var(--od-space-12)' }} max={100} value={progress.unlockPercent} />
       <div className="otv-ig-tree-graph" style={{ height: 'min(58dvh, 560px)' }}>

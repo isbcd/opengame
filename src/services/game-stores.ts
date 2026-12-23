@@ -16,7 +16,7 @@ import {
 } from '../contracts/game-store.ts';
 import type { Database } from '../db/client.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
-import { workspaces } from '../db/schema/auth.ts';
+import { users, workspaces } from '../db/schema/auth.ts';
 import { workspaceGames } from '../db/schema/games.ts';
 import { idempotencyReceipts } from '../db/schema/jobs.ts';
 import { jsonbText } from './agent-conversations.ts';
@@ -26,6 +26,7 @@ import { heldAdvisoryLocks } from './pg-held-lock.ts';
 const DELIVERY_LOCK_WAIT_MS = 30_000;
 /** How often a waiting delivery tries the lock again; it holds no connection in between. */
 const DELIVERY_LOCK_RETRY_MS = 250;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** What a game's create or remix receipt keeps: the request's intent, then the attempt that completed it. */
 interface ReceiptPayload {
@@ -99,9 +100,35 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
       /** Remembered creator userId for team-shared games & their Shelf receipt keys. */
       const receiptOwnerByKey = new Map<string, string>();
 
+      const loadOwnerProfile = async (
+        userId: string,
+      ): Promise<{ ownerName: string | null; ownerAvatarUrl: string | null }> => {
+        if (!UUID_RE.test(userId)) {
+          return { ownerName: null, ownerAvatarUrl: null };
+        }
+        try {
+          const [row] = await executor()
+            .select({ displayName: users.displayName, avatarUrl: users.avatarUrl })
+            .from(users)
+            .where(eq(users.id, userId))
+            .limit(1);
+          return {
+            ownerName: row?.displayName ?? null,
+            ownerAvatarUrl: row?.avatarUrl ?? null,
+          };
+        } catch {
+          return { ownerName: null, ownerAvatarUrl: null };
+        }
+      };
+
       const resolveReadableRow = async (
         gameId: string,
-      ): Promise<{ userId: string; data: Record<string, unknown>; version: number; visibility: ResourceVisibility } | null> => {
+      ): Promise<{
+        userId: string;
+        data: Record<string, unknown>;
+        version: number;
+        visibility: ResourceVisibility;
+      } | null> => {
         const [mine] = await executor()
           .select({
             userId: workspaceGames.userId,
@@ -206,10 +233,29 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
         return undefined;
       };
 
+      const stripTransientFields = (game: StoredGameRecord): StoredGameRecord => {
+        const {
+          ownerName: _ownerName,
+          ownerAvatarUrl: _ownerAvatarUrl,
+          isOwner: _isOwner,
+          visibility: _visibility,
+          ...persisted
+        } = game;
+        return persisted as StoredGameRecord;
+      };
+
       const read = async (gameId: string) => {
         const row = await resolveReadableRow(gameId);
         if (!row) return null;
-        const game = { ...row.data, id: gameId } as StoredGameRecord;
+        const ownerProfile = await loadOwnerProfile(row.userId);
+        const game = {
+          ...row.data,
+          id: gameId,
+          visibility: row.visibility,
+          ownerName: ownerProfile.ownerName,
+          ownerAvatarUrl: ownerProfile.ownerAvatarUrl,
+          isOwner: row.userId === owner.userId,
+        } as StoredGameRecord;
         versions.set(game, { version: row.version, ownerUserId: row.userId });
         if (typeof row.data.shelfRemixReceiptKey === 'string' && row.userId !== owner.userId) {
           receiptOwnerByKey.set(row.data.shelfRemixReceiptKey, row.userId);
@@ -231,7 +277,7 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
           ownerMemberId: owner.memberId ?? null,
           gameId: game.id,
           visibility,
-          data: jsonb(game),
+          data: jsonb(stripTransientFields(game)),
         });
       };
 
@@ -285,7 +331,7 @@ export function createPgGameStores(pool: Database): GameStoresByOwner {
             .update(workspaceGames)
             .set(
               asUpdate(workspaceGames, {
-                data: jsonb(game),
+                data: jsonb(stripTransientFields(game)),
                 version: sql`${workspaceGames.version} + 1`,
                 updatedAt: sql`now()`,
               }),

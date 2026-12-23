@@ -119,7 +119,7 @@ export function SidebarSearch({ sidebar, close, initialOpenMethod, ...props }: W
         />
         <IconButton
           type="button"
-          size="sm"
+          size="xs" className="size-ctl-sm"
           variant="ghost"
           aria-label={t('Close')}
           onClick={() => close(true)}

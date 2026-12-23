@@ -35,12 +35,23 @@ function buildScopedKernelTool(
     projectIdRequired?: boolean;
     compactParams?: boolean;
     paramsProperties?: Args;
+    extraProperties?: Args;
     requiredExtra?: readonly string[];
   } = {},
 ): KernelToolDefinition {
   const tool = getKernelTool(name)!;
   const source = tool.inputSchema.properties as Args;
-  const properties: Args = Object.fromEntries(fields.map(key => [key, source[key]]));
+  const properties: Args = Object.fromEntries(
+    fields.map(key => {
+      if (source[key] === undefined) {
+        throw new Error(`Unknown base schema property "${key}" on kernel tool "${name}"`);
+      }
+      return [key, source[key]];
+    }),
+  );
+  if (options.extraProperties) {
+    Object.assign(properties, options.extraProperties);
+  }
   if (options.compactParams) {
     properties.params = { type: 'object', additionalProperties: true };
   } else if (options.paramsProperties && properties.params && typeof properties.params === 'object') {
@@ -290,13 +301,13 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_file_write',
-    'Write UTF-8 source files into a workspace Motion project (studio defaults to "motion"). Always pass projectId, requestId, expectedRevision, and expectedVersionId concurrency locks, and keep each write concise (<=12 KB). Edit Game and HTML files directly under /workspace/projects/ instead.',
+    'Write UTF-8 source files into a workspace Motion project (studio defaults to "motion"). Always pass projectId, expectedRevision, and expectedVersionId; omit requestId (auto-generated per payload) so follow-up edits never collide. Keep each write concise (<=12 KB); parallel writes to distinct files auto-coordinate. Edit Game and HTML files directly under /workspace/projects/ instead.',
     ['requestId', 'expectedRevision', 'expectedVersionId', 'files', 'summary', 'params'],
     { action: ['write'] },
     {
       studios: ['motion'],
       projectIdRequired: true,
-      requiredExtra: ['studio_optional', 'requestId', 'expectedRevision', 'expectedVersionId'],
+      requiredExtra: ['studio_optional', 'expectedRevision', 'expectedVersionId'],
     },
   ),
   buildScopedKernelTool(
@@ -308,7 +319,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
   ),
   buildScopedKernelTool(
     'opendesign_studio_action',
-    'Run studio actions (studio auto-inferred from action if omitted). Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel), canvas (ratio/fit), work_round. TV: canvas_author (params.{expectedRevision?,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), bind_node_asset (nodeId+assetId|blobSha256; accepts library assetId), stage_produce (dryRun quote or quoteId; nodeId/nodeIds), adapt_drama, sculta_3d, interactive_story (params.subAction+story).',
+    'Run studio actions (studio auto-inferred). Game: capture_cover; tune (get|apply_draft|propose_presets|commit|reset); customize (get|save under assets/remix/); search_game_props; import_game_prop; trailer (start|status). Motion: export (request|record_review|cancel; omit requestId), canvas (ratio/fit), work_round. TV: canvas_author (params.{expectedRevision?,graph|operations}; types: text|script|image|video|audio|director|editor|stage3d; priced nodes set data.model), bind_node_asset (nodeId+assetId|uploadId|blobSha256), stage_produce (dryRun quote or quoteId; nodeId/nodeIds), adapt_drama, sculta_3d, interactive_story (params.subAction+story).',
     ['canvasId', 'requestId', 'params'],
     {
       action: Object.keys(PILOT_STUDIO_ACTION_OWNER),
@@ -317,12 +328,16 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
       studios: ['game', 'motion', 'tv'],
       projectIdRequired: false,
       requiredExtra: ['studio_optional'],
+      extraProperties: {
+        expectedRevision: { type: 'string', minLength: 1, maxLength: 128 },
+        expectedVersionId: { type: 'string', minLength: 1, maxLength: 128 },
+      },
       paramsProperties: {
         canvasId: { type: 'string', minLength: 1, maxLength: 128 },
         graph: {
           type: 'object',
           additionalProperties: true,
-          description: 'TV graph: {aspectRatio?,nodes:[{id,type,data:{label,prompt,model?}}],edges:[{source,target,targetHandle?:"first_frame"|"last_frame"|"ref_image"}]}',
+          description: 'TV graph (new empty canvas): {aspectRatio?,nodes:[{id,type,data:{label,prompt,mode?,model?,durationSec?,role?,voiceId?}}],edges:[{source,target,targetHandle?:"first_frame"|"last_frame"|"ref_image"}]}; omit data.model on static uploaded-asset nodes',
         },
         operations: {
           type: 'array',
@@ -336,6 +351,7 @@ export const pilotTurnKernelTools: readonly KernelToolDefinition[] = [
         nodeId: { type: 'string', minLength: 1, maxLength: 128 },
         nodeIds: { type: 'array', maxItems: 100, items: { type: 'string', minLength: 1, maxLength: 128 } },
         assetId: { type: 'string', minLength: 1, maxLength: 128 },
+        uploadId: { type: 'string', minLength: 1, maxLength: 128, description: 'Chat attachment uploadId for TV bind_node_asset' },
         blobSha256: { type: 'string', minLength: 1, maxLength: 128 },
         title: { type: 'string', maxLength: 200 },
         aspectRatio: { type: 'string', maxLength: 16 },

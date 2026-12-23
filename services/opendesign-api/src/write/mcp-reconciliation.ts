@@ -1,6 +1,7 @@
 import { validId } from '../auth/design-authorize.js';
 import { lockedProject, type RequestRow } from '../db/mcp-requests.js';
 import type { ManifestFileEntry, Queryable, TransactionalDb } from '../db/types.js';
+import type { DesignBackendMetrics } from '../observability/metrics.js';
 import type { ShelfClient } from '../shelf/client.js';
 import { manifest } from './index.js';
 import { lostAuthority, reconcile } from './mcp-requests.js';
@@ -58,8 +59,8 @@ function matchesBaseline(base: ManifestFileEntry[], actual: ManifestFileEntry[])
  * the next revision and registered it under the same maintenance operation ID.
  */
 export async function closeMcpIncident(db: TransactionalDb, shelf: Shelf,
-  { projectId, requestId, generation }: Incident, lookup: Lookup) {
-  return lockedProject(db, projectId, async (tx, project) => {
+  { projectId, requestId, generation }: Incident, lookup: Lookup, metrics?: DesignBackendMetrics) {
+  const outcome = await lockedProject<'already_closed' | 'closed'>(db, projectId, async (tx, project) => {
     const { rows: [row] } = await tx.query<RequestRow>(`SELECT * FROM design_mcp_requests
       WHERE project_id=$1 AND request_id=$2 FOR UPDATE`, [projectId, requestId]);
     if (!project || !row || row.generation !== generation) reconcile();
@@ -107,4 +108,8 @@ export async function closeMcpIncident(db: TransactionalDb, shelf: Shelf,
     if (saved.rowCount !== 1) reconcile();
     return 'closed';
   });
+  if (outcome === 'closed') {
+    metrics?.recordDraftLossConfirmed('quarantined');
+  }
+  return outcome;
 }

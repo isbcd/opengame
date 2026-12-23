@@ -27,6 +27,8 @@ export interface StepMediaInput {
 export interface StepStaticAsset {
   assetId: string;
   role: StepMediaRole;
+  /** An explicitly quoted asset must still match at upload time. */
+  expectedSha256?: string;
 }
 
 export interface StepSubtitleCue {
@@ -140,13 +142,51 @@ export function followsFirstFrameRatio(_bareModel?: string): boolean {
   return true;
 }
 
+function coercePositivePlanDuration(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.max(1, Math.round(raw));
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.max(1, Math.round(parsed));
+      }
+    }
+  }
+  return undefined;
+}
+
+function sanitizePlanNodeData(rawData: Record<string, unknown>): Record<string, unknown> {
+  const cleaned: Record<string, unknown> = { ...rawData };
+  for (const [key, val] of Object.entries(cleaned)) {
+    if (val === null) {
+      delete cleaned[key];
+    }
+  }
+  const durSec = coercePositivePlanDuration(cleaned.durationSec);
+  if (durSec !== undefined) {
+    cleaned.durationSec = durSec;
+  }
+  const dur = coercePositivePlanDuration(cleaned.duration);
+  if (dur !== undefined) {
+    cleaned.duration = dur;
+    if (cleaned.durationSec === undefined) {
+      cleaned.durationSec = dur;
+    }
+  }
+  return cleaned;
+}
+
 export function buildCloudVideoBody(
   bareModel: string,
   prompt: string,
-  data: Record<string, unknown>,
+  rawData: Record<string, unknown>,
   hasFrameInput: boolean,
   capabilities?: CloudModelCapabilities,
 ): Record<string, unknown> {
+  const data = sanitizePlanNodeData(rawData);
   const rawDuration =
     typeof data.durationSec === 'number' && Number.isFinite(data.durationSec)
       ? data.durationSec
@@ -404,7 +444,7 @@ export function planSteps(
     if (!target) uniqueSources.forEach(visit);
     pending.delete(id);
     visited.add(id);
-    const data = node.data as Record<string, unknown>;
+    const data = sanitizePlanNodeData(node.data as Record<string, unknown>);
     const rawKind = String(node.type ?? data.nodeType ?? '').trim().toLowerCase();
     const isTextLike = rawKind === 'text' || rawKind === 'script';
     const hasModel = typeof data.model === 'string' && data.model.trim().length > 0;
@@ -449,7 +489,7 @@ export function planSteps(
       return;
     }
 
-    // Unpriced text/script/director/stage3d/note/comment/group nodes and uploaded static media nodes
+    // Unpriced text/script/director/stage3d/note/comment/group nodes and uploaded/bound static media nodes
     // act as prompt/structure/asset sources only in whole-canvas runs.
     if (!target && !hasModel && (
       isTextLike

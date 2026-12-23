@@ -200,7 +200,7 @@ export function GameRemixFrame({ gameId, title, template, selection, revision, s
       <div className="om-remix-frame-state" role="alert">
         <RemixIcon name="error-warning-line" size={22} />
         <p>{t('Could not load this theme.')}</p>
-        <Button variant="ghost" className="om-button h-auto" onClick={() => setRetry(v => v + 1)}>{t('Retry')}</Button>
+        <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => setRetry(v => v + 1)}>{t('Retry')}</Button>
       </div>
     );
   }

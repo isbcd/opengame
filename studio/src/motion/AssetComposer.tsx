@@ -1,5 +1,5 @@
 import { studioDefaultValues } from './generationDefaults';
-import { useComposerGrant } from './useComposerGrant';
+import { applySubmittedDraft, useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
 import './signupGrant.css';
 import { trackNb3GiftJob } from './nb3GiftRefresh';
@@ -12,7 +12,7 @@ import * as tracking from './pageTracking';
 import { Tooltip } from "../components/ui/Tooltip";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type Dispatch, type ReactNode, type RefObject, type SetStateAction } from 'react';
 import { assetMediaUrl, type AssetReference, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
-import { isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob, type Model } from '../../../shared/gateway';
+import { hasFreeWalletMediaAccess, isModelRunnableOnProvider, modelReferenceLimit, type GenerationJob, type Model } from '../../../shared/gateway';
 import { modelCapabilities } from '../../../shared/model-capabilities';
 import { useI18n } from '../i18n/I18n';
 import { CreationModelPicker, GenerationModelPickers } from './GenerationModelPickers';
@@ -215,7 +215,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   // The catalog can arrive before the account summary. Keep preview rows tied to
   // the same executable set as submission, including live signup grants.
   const lockedPreview = previewCatalog && !selected ? preferred : undefined;
-  const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && (nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free'));
+  const nb3FreeContext = Boolean((nb3Model || (nb3Hub && !modelId && !preferred)) && nb3Provider && !hasFreeWalletMediaAccess(nb3Provider) && (nb3Provider.mediaEntitlement !== 'included' || nb3Provider.plan === 'free'));
   const nb3Blocked = nb3FreeContext && !selected && (nb3Model || !modelId);
   const nb3FlagshipLocked = nb3Blocked && nb3Provider?.mediaEntitlement === 'not-included' && (modelId ?? preferred?.id) === `opendesign:${NB3_FLAGSHIP_MODEL}`;
   const grantState = nb3Provider?.signupGrantState === 'active' && Date.parse(nb3Provider.signupGrantExpiresAt ?? '') <= Date.now()
@@ -241,10 +241,10 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const {
     currentGrantModel, hasGrantModel, imageGrantState, exhaustedGrant, openGrantPricing, openGrantTopUp, isLockedGrantParameter, showGrantWarning,
   } = useComposerGrant({
-    grant, activeGrant, account, model: selected ?? preferred, available, locale, trackingPage, effectiveStudioId, onError,
+    grant, activeGrant, account, model: selected ?? preferred, available, gatewayReady: Boolean(gateway), locale, trackingPage, effectiveStudioId, onError,
   });
   const showStudioBatch = !currentGrantModel && !nb3SingleImage && !draft.target && (isDock || isVideoSidebar);
-  const cloudMediaLocked = !hasGrantModel && !nb3Blocked && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
+  const cloudMediaLocked = !hasGrantModel && !nb3Blocked && !hasFreeWalletMediaAccess(nb3Provider) && (needsUnifiedCloudMediaUpgrade(gateway?.status.providers)
     || (unifiedCloudOnly && !available.length && nb3Provider?.mediaEntitlement === 'not-included'));
   const cloudUpgradeNeeded = cloudMediaLocked && !studio?.guestPreview && !hostedGuest && !exhaustedGrant;
   const cloudModelsUnavailable = cloudFeatureUnavailable || cloudMediaLocked;
@@ -526,7 +526,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         trackNb3GiftJob(result.job.id, jobScope);
         if (mounted.current) {
           // Keep the text-to-video ratio in the editor while the submitted video follows its first frame.
-          setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
+          setDraft(current => applySubmittedDraft(current, draft, { model: selected.id, parameters: { ...parameters.values, ...parsed } }, imageWorkspace && !draft.target));
           onCreated(result.job);
         }
         tracking.reportAssetGenerationSubmit(draft.modality, 'success', draft.references.length, Boolean(draft.target), studioContext, sourceContext);
@@ -542,7 +542,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         if (createdJobs.length > 0) {
           for (const job of createdJobs) trackNb3GiftJob(job.id, jobScope);
           if (mounted.current) {
-            setDraft(current => current === draft ? { ...current, model: selected.id, parameters: { ...parameters.values, ...parsed }, source: undefined } : current);
+            setDraft(current => applySubmittedDraft(current, draft, { model: selected.id, parameters: { ...parameters.values, ...parsed } }, imageWorkspace && !draft.target && rejectedReasons.length === 0));
             for (const job of createdJobs) onCreated(job);
             if (primaryFailure) {
               const gate = handleMonetizationGateError(
@@ -897,11 +897,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   // Provider settings are hidden in Cloud Phase 1, so every setup notice omits the entry instead of
   // routing a gated cloud user into a settings page the deployment does not expose.
   const manageProviders = modelProvidersEnabled
-    ? <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{t('Model providers')}</Button>
+    ? <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{t('Model providers')}</Button>
     : null;
   const configureOpenDesign = <>
-    <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider('opendesign')}>{t('Configure {provider}', { provider: providerDisplayName('opendesign', gateway?.status.providers) })}</Button>
-    <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider('account')}>{t('Sign in with OpenDesign')}</Button>
+    <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => configureProvider('opendesign')}>{t('Configure {provider}', { provider: providerDisplayName('opendesign', gateway?.status.providers) })}</Button>
+    <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => configureProvider('account')}>{t('Sign in with OpenDesign')}</Button>
   </>;
   const manageProvidersNotice = imageWorkspace
     ? <ProviderSetupNotice message={providerSetupMessage}>{manageProviders}</ProviderSetupNotice>
@@ -923,8 +923,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   const cloudFeatureNotice = <ProviderSetupNotice message={t(cloudEmptyCatalog
     ? 'No media models available yet. Check your OpenDesign plan or sync models in Settings.'
     : 'No compatible OpenDesign models are currently available for this feature. Check Model settings or sync models.')}>
-    {modelProvidersEnabled && <Button variant="ghost" onClick={openModelSettings}>{t('Model settings')}</Button>}
-    <Button variant="ghost" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button>
+    {modelProvidersEnabled && <Button size="sm" variant="ghost" onClick={openModelSettings}>{t('Model settings')}</Button>}
+    <Button size="sm" variant="ghost" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button>
   </ProviderSetupNotice>;
   const chooseModel = (model: string) => {
     if (autoSubmitDraftKey) clearGuestStudioAutoSubmit(autoSubmitDraftKey);
@@ -974,7 +974,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       )}
       {unconfiguredPreferred && (mediaWorkspace
         ? <ProviderSetupNotice message={t('{provider} needs setup before generating.', { provider: providerLabel })}>
-          <Button variant="ghost" className="om-button h-auto" onClick={() => configureProvider(preferred!.provider)}>
+          <Button size="sm" variant="ghost" className="om-button h-auto" onClick={() => configureProvider(preferred!.provider)}>
             {preferred!.provider === 'account' ? t('Sign in with OpenDesign') : t('Configure {provider}', { provider: providerLabel })}
           </Button>
         </ProviderSetupNotice>
@@ -982,7 +982,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       {studio && gateway && !available.length && compatible.length > 0 && !unconfiguredPreferred && !accountNotIncluded && !cloudModelsUnavailable && (imageWorkspace
         ? manageProvidersNotice
         : modelProvidersEnabled
-          ? <Button variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{providerSetupMessage}</Button>
+          ? <Button size="sm" variant="ghost" className="om-button h-auto" onClick={openModelSettings}>{providerSetupMessage}</Button>
           : <p className="om-muted" role="status">{providerSetupMessage}</p>)}
       {showInlineSubscriptionNotice && accountNotIncluded && subscriptionNotice}
       {gateway && modelId && !selected && !unconfiguredPreferred && !featureWithoutModels && !accountNotIncluded && !cloudModelsUnavailable && <p className="om-muted" role="status">{scene && <strong>{gateway.models.find(model => model.id === modelId)?.label ?? modelId} · </strong>}{t('This task’s model is unavailable. Choose a model to continue.')}</p>}
@@ -1045,7 +1045,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     : <GenerationModelPickers models={choices} preferred={preferred} modelHeading={modelHeading} disabled={busy} onChoose={chooseModel} />) : <>
     {!isDock && modelHeading}
     {failed
-      ? <Button variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>
+      ? <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}><RemixIcon name="refresh-line" size={16} />{t('Retry loading models')}</Button>
       : !gateway ? <Skeleton className="om-asset-model-skeleton" />
         : exhaustedGrant ? <div role="status">
           <p className="om-muted">
@@ -1061,7 +1061,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             : openDesignMissing ? openDesignSetup
               : accountNotIncluded ? null : manageProvidersNotice}
   </>;
-  const modelNotice = !nb3Blocked && (unknownReferences || cloudModelMissing) ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
+  const modelNotice = !nb3Blocked && (unknownReferences || cloudModelMissing) ? <p className="om-muted" role="status">{unknownReferences && t('Image editing capability is unknown. Sync models to check reference support.')} <Button size="sm" variant="ghost" className="om-button h-auto" disabled={syncing} onClick={() => void syncModels()}>{t(syncing ? 'Working…' : 'Sync models')}</Button></p> : selected && draft.references.length > 0 && <p className="om-muted">{t(maximumReferences ? draft.modality === 'video' ? (maximumReferences > 1 ? 'Supports first & end frames or up to {count} reference images.' : 'This video model uses one image as its first frame.') : 'This model edits up to {count} image references.' : 'This model cannot use asset references. Choose an image model that supports editing, or remove the references.', { count: maximumReferences })}</p>;
   const modelPicker = renderModelPicker();
   const parametersLayout = isVideoSidebar ? 'video-strip' : isDock ? 'image-dock' : 'default';
   const generationSettings = parameterModel && <GenerationParameters key={isDock ? scene?.id : parameterKey} model={parameterModel} draft={parameters}
@@ -1115,7 +1115,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
     <RemixIcon name="plug-line" size={19} />{t('Set up to generate')}<RemixIcon name="arrow-right-line" size={18} />
   </Button> : isVideoSidebar || isDock ? <Button
     variant="primary"
-    size={isDock ? 'lg' : 'md'}
+    size={isDock ? 'md' : 'sm'}
     className="om-creation-submit-button"
     icon={<RemixIcon name="sparkling-fill" size={16} />}
     {...generateAction}
@@ -1408,11 +1408,11 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
           {renderReferenceThumbnails()}
           {draft.references.length < attachableReferences && (
             <div className="om-source-actions" role={onUploadFiles ? 'group' : undefined} tabIndex={onUploadFiles ? 0 : undefined} aria-label={onUploadFiles ? t('Drop or paste images here') : undefined}>
-              {!mediaWorkspace && onUploadReference && <Button variant="ghost" className="om-button h-auto" disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={onUploadReference}>
+              {!mediaWorkspace && onUploadReference && <Button size="sm" variant="ghost" className="om-button h-auto" disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={onUploadReference}>
                 <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'upload-line'} size={18} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
                 {t(uploadingReferences ? 'Uploading…' : 'Upload image')}
               </Button>}
-              <Button variant={mediaWorkspace ? 'plain' : 'ghost'} className={mediaWorkspace ? 'om-unified-add-btn' : 'om-button h-auto'} disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={() => onReference()}>
+              <Button size="sm" variant={mediaWorkspace ? 'plain' : 'ghost'} className={mediaWorkspace ? 'om-unified-add-btn' : 'om-button h-auto'} disabled={uploadingReferences} aria-busy={uploadingReferences || undefined} onClick={() => onReference()}>
                 <RemixIcon name={uploadingReferences ? 'loader-4-line' : 'add-line'} size={16} className={uploadingReferences ? 'animate-spin motion-reduce:animate-none' : undefined} />
                 <span>{t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}</span>
               </Button>
@@ -1552,7 +1552,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
               {dockHeader}
               {showCollapseHandle && (
                 <Tooltip label={t('Collapse composer')} wrap>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     aria-label={t('Collapse composer')}
                     icon={<RemixIcon name="arrow-down-s-line" size={16} />}
@@ -1591,7 +1591,7 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
             <div className="om-dock-controls-row">
               {showDockAddButton && (
                 <Tooltip label={t('Choose an asset')} wrap>
-                  <IconButton
+                  <IconButton size="xs"
                     variant="ghost"
                     className="om-dock-add-btn"
                     aria-label={t(uploadingReferences ? 'Uploading…' : 'Choose an asset')}
@@ -1636,8 +1636,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
       <h2 className="om-sr-only">{t(draft.target ? 'Create a new version' : 'Creative studio')}</h2>
       <div className="om-choice-tabs om-task-modes" role="group" aria-label={t('Task type')}>{(cloudWeb ? ['direct'] as const : ['direct', 'agent'] as const).map(value => <Tooltip label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} wrap key={value}><Button variant="plain" className="om-nav-item" aria-pressed={mode === value} aria-label={t(value === 'direct' ? 'Direct generation' : 'Agent conversation')} disabled={switching} onClick={() => onMode(value)}><RemixIcon name={value === 'direct' ? 'sparkling-line' : 'chat-1-line'} size={15} /><span>{t(value === 'direct' ? 'Generate' : 'Agent')}</span></Button></Tooltip>)}</div>
       <AssetTaskHistory tooltip={selectedTask?.title ?? t('New task')} {...history} trigger={<Button variant="plain" className="om-nav-item om-task-picker" aria-label={t('Select task')} disabled={switching}><span>{selectingTask ? t('Loading tasks…') : selectedTask?.title ?? t('New task')}</span><RemixIcon name="arrow-down-s-line" size={14} /></Button>} />
-      <Tooltip label={t('New task')} wrap><IconButton aria-label={t('New task')} icon={<RemixIcon name="add-line" size={17} />} disabled={switching} onClick={onNew} /></Tooltip>
-      <Tooltip label={t('Close creator')} wrap><IconButton aria-label={t('Close creator')} icon={<RemixIcon name="close-line" size={17} />} onClick={onClose} /></Tooltip>
+      <Tooltip label={t('New task')} wrap><IconButton size="xs" aria-label={t('New task')} icon={<RemixIcon name="add-line" size={17} />} disabled={switching} onClick={onNew} /></Tooltip>
+      <Tooltip label={t('Close creator')} wrap><IconButton size="xs" aria-label={t('Close creator')} icon={<RemixIcon name="close-line" size={17} />} onClick={onClose} /></Tooltip>
     </header>}
     {!scene && !cloudWeb && <div className="om-asset-chat-panel" hidden={mode !== 'agent'}><AssetConversation conversationId={taskIds.agent} onChanged={onChatChanged} onStarted={onChatStarted} onSending={setAgentSending} active={active && mode === 'agent'} references={agentReferences.map(r => r.reference)} referenceControls={referenceControls(agentReferences, setAgentReferences)} jobs={jobs} onCancel={onCancel} onView={onView} onRetrySave={onRetrySave} onResume={onResume} onRetryJob={onRetryJob} onError={onError} /></div>}{mode === 'direct' && <>
       {isVideoSidebar ? (

@@ -34,9 +34,12 @@ import type {
   InternalDesignSnapshotResponse,
   InternalDesignReviewCommentsRequest,
   InternalDesignSyncCommentsRequest,
+  InternalDesignUpdateVisibilityRequest,
+  InternalDesignUpdateVisibilityResponse,
   InternalDesignVersionDto,
   SuperAgentDesignActor,
 } from '@open-design/contracts';
+import type { PresenceStore } from '../collab/presence.js';
 import { CloudError } from '../contracts/errors.js';
 import type {
   DesignCommentRecord,
@@ -46,12 +49,20 @@ import type {
   TransactionalDb,
 } from '../db/types.js';
 import { mapShelfErrorToCloudError, ShelfError, type ShelfClient } from '../shelf/client.js';
+import {
+  classifyDesignExportError,
+  classifyProjectSaveError,
+  classifyVersionRegisterError,
+  type DesignBackendMetrics,
+} from '../observability/metrics.js';
 import { manifest } from '../write/index.js';
 
 export interface SuperAgentHttpDeps {
   db: TransactionalDb;
   shelf: ShelfClient;
   serviceToken: string;
+  presence?: PresenceStore;
+  metrics?: DesignBackendMetrics;
 }
 
 const MIME_BY_EXT: Readonly<Record<string, string>> = {
@@ -195,7 +206,9 @@ function rowToProjectDto(
     headRevision: row.head_revision,
     currentVersionId: row.current_version_id,
     visibility: row.visibility,
-    ...(actor ? { writable: canEditProject(row, actor) } : {}),
+    ownerAppUserId: row.owner_app_user_id,
+    ownerMemberId: row.owner_member_id,
+    ...(actor ? { writable: canEditProject(row, actor), isOwner: isOwnedByActor(row, actor) } : {}),
   };
 }
 
@@ -365,9 +378,9 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
       return true;
     }
 
+    const action = path.slice('/api/internal/design/'.length);
     try {
       const body = await readJsonBody(req);
-      const action = path.slice('/api/internal/design/'.length);
 
       switch (action) {
         case 'projects/list': {
@@ -616,6 +629,51 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           });
 
           const response: InternalDesignSaveResponse = { project: rowToProjectDto(saved, actor) };
+          deps.metrics?.recordProjectSave({
+            operation: 'internal_save',
+            outcome: 'success',
+            failureCode: 'none',
+          });
+          sendJson(res, 200, response);
+          return true;
+        }
+
+        case 'projects/visibility': {
+          const payload = body as unknown as InternalDesignUpdateVisibilityRequest;
+          const actor = requireActor(payload.actor);
+          assertWritable(actor);
+          const projectId = typeof payload.projectId === 'string' ? payload.projectId.trim() : '';
+          if (!projectId) throw new CloudError('INVALID_ARGUMENT', 'projectId is required');
+          const visibility = payload.visibility;
+          if (visibility !== 'private' && visibility !== 'team') {
+            throw new CloudError('INVALID_ARGUMENT', 'visibility must be private or team');
+          }
+          if (visibility === 'team' && actor.workspaceType !== 'team') {
+            throw new CloudError('INVALID_ARGUMENT', 'Team visibility requires a team workspace');
+          }
+          const updated = await deps.db.withTransaction(async tx => {
+            const { rows: [locked] } = await tx.query<DesignProjectRecord>(
+              'SELECT * FROM design_projects WHERE project_id = $1 AND workspace_id = $2 AND deleted_at IS NULL FOR UPDATE',
+              [projectId, actor.workspaceId],
+            );
+            if (!locked) throw new CloudError('PROJECT_NOT_FOUND', 'Project not found');
+            if (!isOwnedByActor(locked, actor)) {
+              throw new CloudError('FORBIDDEN', 'Only the project owner can change visibility');
+            }
+            const { rows: [saved] } = await tx.query<DesignProjectRecord>(
+              `UPDATE design_projects
+                  SET visibility = $2,
+                      updated_at = NOW()
+                WHERE project_id = $1
+                RETURNING *`,
+              [projectId, visibility],
+            );
+            return saved!;
+          });
+          if (updated.visibility === 'private' && actor.workspaceType === 'team') {
+            await deps.presence?.clear({ workspaceId: actor.workspaceId, projectId });
+          }
+          const response: InternalDesignUpdateVisibilityResponse = { project: rowToProjectDto(updated, actor) };
           sendJson(res, 200, response);
           return true;
         }
@@ -757,6 +815,11 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             };
           });
 
+          deps.metrics?.recordProjectSave({
+            operation: 'internal_commit',
+            outcome: 'success',
+            failureCode: 'none',
+          });
           sendJson(res, 200, committed satisfies InternalDesignCommitResponse);
           return true;
         }
@@ -842,7 +905,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           if (!projectId || !ver || !ver.id) {
             throw new CloudError('INVALID_ARGUMENT', 'projectId and version are required');
           }
-          const resolvedVersionId = await deps.db.withTransaction(async tx => {
+          const { versionId: resolvedVersionId, replayed } = await deps.db.withTransaction(async tx => {
             const { rows: [locked] } = await tx.query<DesignProjectRecord>(
               'SELECT * FROM design_projects WHERE project_id = $1 AND workspace_id = $2 FOR UPDATE',
               [projectId, actor.workspaceId],
@@ -873,6 +936,7 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               [projectId, shelfRevision],
             );
             let activeVersionId: string;
+            const isReplay = Boolean(existing);
             if (existing) {
               await tx.query(
                 `UPDATE design_project_versions
@@ -931,7 +995,12 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
                 WHERE project_id = $1`,
               [projectId, activeVersionId, shelfRevision],
             );
-            return activeVersionId;
+            return { versionId: activeVersionId, replayed: isReplay };
+          });
+          deps.metrics?.recordVersionRegister({
+            source: 'internal',
+            outcome: replayed ? 'idempotent_replay' : 'registered',
+            failureCode: 'none',
           });
           sendJson(res, 200, { ok: true, versionId: resolvedVersionId });
           return true;
@@ -1222,6 +1291,11 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             );
           });
 
+          deps.metrics?.recordDesignExport({
+            format: 'internal',
+            outcome: 'success',
+            failureCode: 'none',
+          });
           sendJson(res, 200, { ok: true, exportsShelfProjectId });
           return true;
         }
@@ -1263,6 +1337,9 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           }
 
           if (!exportRow) {
+            if (action === 'exports/read') {
+              deps.metrics?.recordDesignExport({ format: 'internal', outcome: 'failed', failureCode: 'not_found' });
+            }
             sendJson(res, 200, { found: false } satisfies InternalDesignExportReadResponse);
             return true;
           }
@@ -1273,10 +1350,16 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
               revision: exportRow.shelf_revision,
             });
             if (streamRes.status !== 'ok') {
+              if (action === 'exports/read') {
+                deps.metrics?.recordDesignExport({ format: 'internal', outcome: 'failed', failureCode: 'not_found' });
+              }
               sendJson(res, 200, { found: false } satisfies InternalDesignExportReadResponse);
               return true;
             }
             const bytes = Buffer.from(await new Response(streamRes.stream).arrayBuffer());
+            if (action === 'exports/read') {
+              deps.metrics?.recordDesignExport({ format: 'internal', outcome: 'success', failureCode: 'none' });
+            }
             sendJson(res, 200, {
               found: true,
               record: exportRow.record,
@@ -1284,6 +1367,9 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
             } satisfies InternalDesignExportReadResponse);
           } catch (error) {
             if (error instanceof ShelfError && error.status === 404) {
+              if (action === 'exports/read') {
+                deps.metrics?.recordDesignExport({ format: 'internal', outcome: 'failed', failureCode: 'not_found' });
+              }
               sendJson(res, 200, { found: false } satisfies InternalDesignExportReadResponse);
               return true;
             }
@@ -1349,6 +1435,34 @@ export function createSuperAgentInternalHandler(deps: SuperAgentHttpDeps) {
           return true;
       }
     } catch (error) {
+      if (action === 'projects/save' || action === 'projects/commit') {
+        const classified = classifyProjectSaveError(error);
+        if (classified) {
+          deps.metrics?.recordProjectSave({
+            operation: action === 'projects/save' ? 'internal_save' : 'internal_commit',
+            outcome: classified.outcome,
+            failureCode: classified.failureCode,
+          });
+        }
+      } else if (action === 'projects/versions/add') {
+        const classified = classifyVersionRegisterError(error);
+        if (classified) {
+          deps.metrics?.recordVersionRegister({
+            source: 'internal',
+            outcome: classified.outcome,
+            failureCode: classified.failureCode,
+          });
+        }
+      } else if (action === 'exports/save' || action === 'exports/read') {
+        const classified = classifyDesignExportError(error);
+        if (classified) {
+          deps.metrics?.recordDesignExport({
+            format: 'internal',
+            outcome: classified.outcome,
+            failureCode: classified.failureCode,
+          });
+        }
+      }
       if (error instanceof CloudError) {
         sendJson(res, error.status, error.toJSON());
         return true;

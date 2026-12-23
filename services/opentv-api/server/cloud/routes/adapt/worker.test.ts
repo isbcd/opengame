@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { shootingShots } from './workflow.ts';
+import { selection } from './analysis-clock.ts';
 import { creativeRoute, normalizeAnalyzeResult, parseCreativeResult, requestTimeoutMs, services } from './worker.ts';
 
 it('extends the deadline for video reads without changing text or media calls', () => {
@@ -24,6 +25,8 @@ it('keeps legacy deployments on their single configured multimodal route unless 
   assert.deepEqual(creativeRoute({ OPENTV_ADAPT_MODEL: 'configured' }, 'adapt_draft_script', true),
     { model: 'configured', attachSheet: true });
   assert.deepEqual(creativeRoute({}, 'adapt_analyze', true),
+    { model: 'gemini-4-neon', attachSheet: true });
+  assert.deepEqual(creativeRoute({ OPENTV_ADAPT_MODEL: 'google/gemini-4-neon' }, 'adapt_analyze', true),
     { model: 'google/gemini-4-neon', attachSheet: true });
   assert.deepEqual(creativeRoute({}, 'adapt_analyze', false),
     { model: 'deepseek-v4.1-flash-1214', attachSheet: false });
@@ -82,6 +85,23 @@ it('OPEND-8515: falls back from video clip input to contact sheet frames and fal
     S3_BUCKET: 'test-bucket',
   };
 
+  for (const id of ['gemini-4-neon', 'google/gemini-4-neon']) {
+    const requests: { model: string; input: string; durationSec: number }[] = [];
+    const configured = services(db, { ...baseEnv, OPENTV_ADAPT_MODEL: id }, async () => ({}), async (_url, req) => {
+      const body = JSON.parse(String(req?.body));
+      const [facts, media] = body.messages[1].content;
+      requests.push({ model: body.model, input: media.image_url.url, durationSec: JSON.parse(facts.text).durationSec });
+      return Response.json({ choices: [{ message: { content: '{"suggestions":[{"id":"a"}]}' } }] });
+    });
+    const result = await configured.generate(
+      { jobId: 'vid-primary', workspaceId: 'w', sessionHash: 's', kind: 'adapt_analyze', input: {} },
+      actor, {}, sheetSha, [clipSha], selection({ duration: 230, hasAudio: true }, { startSec: 30 }, 24),
+    );
+    assert.equal(result.coverageMode, 'video');
+    assert.equal(result.audioFallback, undefined);
+    assert.deepEqual(requests, [{ model: id, input: 'data:video/mp4;base64,' + clipBytes.toString('base64'), durationSec: 200 }]);
+  }
+
   // Case 1: Video clip rejected with 400 -> retries same reader with inline contact.jpg (non-streaming).
   const case1Calls: Array<{ key: string; model: string; stream?: boolean; urlPrefix: string }> = [];
   const api1 = services(db, baseEnv, async () => ({}), async (_url, req) => {
@@ -108,7 +128,8 @@ it('OPEND-8515: falls back from video clip input to contact sheet frames and fal
     [clipSha],
   );
   assert.equal(res1.coverageMode, 'frames');
-  assert.equal(res1.modelUsed, 'google/gemini-4-neon');
+  assert.equal(res1.modelUsed, 'gemini-4-neon');
+  assert.equal(res1.audioFallback, 'failed');
   assert.equal(res1.logline, 'ok-frames');
   assert.equal(case1Calls.length, 2);
   assert.equal(case1Calls[0].urlPrefix, 'data:video/mp4;base64,Zm');
@@ -125,9 +146,15 @@ it('OPEND-8515: falls back from video clip input to contact sheet frames and fal
     const parts = body.messages[1].content as Array<{ type: string; image_url?: { url: string } }>;
     const mediaUrl = parts.find(p => p.type === 'image_url')?.image_url?.url ?? '';
     case2Calls.push({ key: headers.get('idempotency-key')!, model: body.model, urlPrefix: mediaUrl.slice(0, 24) });
-    if (body.model === 'google/gemini-4-neon') {
+    if (body.model === 'gemini-4-neon') {
       return new Response('model not found', { status: 404 });
     }
+    const evidence = JSON.parse(body.messages[1].content[0].text);
+    assert.equal(evidence.durationSec, 196.933333);
+    assert.equal(evidence.frameTimes.length, 24);
+    assert.equal(evidence.frameTimes.at(-1), 196.533);
+    assert.match(body.messages[0].content, /There is no audio/);
+    assert.match(body.messages[0].content, /startSec and endSec/);
     return Response.json({
       choices: [{
         finish_reason: 'STOP',
@@ -141,6 +168,7 @@ it('OPEND-8515: falls back from video clip input to contact sheet frames and fal
     { sourceTitle: 'Test' },
     sheetSha,
     [clipSha],
+    selection({ duration: 196.933333, hasAudio: true }, {}, 24),
   );
   assert.equal(res2.coverageMode, 'frames');
   assert.equal(res2.modelUsed, 'gemini-3.8-flash');
@@ -153,7 +181,7 @@ it('OPEND-8515: falls back from video clip input to contact sheet frames and fal
   // Case 3: Primary reader returns wrapped { analysis: { ... } } OR missing suggestions -> normalizes or falls back cleanly.
   const apiWrapped = services(db, baseEnv, async () => ({}), async (_url, req) => {
     const body = JSON.parse(String(req?.body));
-    if (body.model === 'google/gemini-4-neon') {
+    if (body.model === 'gemini-4-neon') {
       return Response.json({
         choices: [{ finish_reason: 'stop', message: { content: '{"logline":"missing suggestions"}' } }],
       });

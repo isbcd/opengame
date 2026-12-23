@@ -6,8 +6,10 @@ import type { CloudEnv } from '../auth/session.ts';
 import type { Amr } from '../auth/amr.ts';
 import type { Transport } from '../workers/gen/queue.ts';
 import { Denied } from './access.ts';
-import { isNonBillableQuotedNode, quotes, resolveQuoteBatchSelection } from './quotes.ts';
-import { preprocessAuthorRequestBody } from '../routes/internal-canvas-normalize.ts';
+import { isNonBillableQuotedNode, isStaticMediaAnchorNode, quotes, resolveQuoteBatchSelection } from './quotes.ts';
+import { prepareMediaEstimateSpec } from './media.ts';
+import { buildCloudVideoBody, planSteps } from '../workers/gen/plan.ts';
+import { ensureNodeLabel, preprocessAuthorRequestBody } from '../routes/internal-canvas-normalize.ts';
 
 test('OPEND-8556: resolveQuoteBatchSelection filters non-billable editor/director nodes out of mixed subset nodeIds', () => {
   const nodes = [
@@ -172,6 +174,114 @@ test('preprocessAuthorRequestBody lifts type/action op aliases cleanly without c
 
   assert.equal(out.operations[3].op, 'add_node');
   assert.equal((out.operations[3].node as { type?: string }).type, 'image');
+});
+
+test('OPEND-8595: static bound media anchors without data.model skip billing in quotes and whole-canvas planSteps while unbound media still requires model', () => {
+  const staticProductAnchor = {
+    id: 'n-prod-anchor',
+    type: 'image',
+    data: {
+      label: 'Uploaded Cream Jar',
+      outputAssets: [{ id: 'bound-f018', kind: 'image', relativePath: 'bound-f018.png' }],
+      status: 'completed',
+    },
+  };
+  const pricedKeyframe = {
+    id: 'n-kf-1',
+    type: 'image',
+    data: {
+      label: 'Hero Keyframe',
+      mode: 'image-to-image',
+      model: 'opendesign:nano-banana-3',
+      prompt: 'Luxury cream jar on wet obsidian',
+    },
+  };
+  const pricedVideo = {
+    id: 'n-shot-1',
+    type: 'video',
+    data: {
+      label: 'Macro Push-In',
+      mode: 'image-to-video',
+      model: 'opendesign:happywan',
+      prompt: 'Slow macro push-in',
+      durationSec: '2.5',
+      resolution: null,
+    },
+  };
+
+  assert.equal(isStaticMediaAnchorNode(staticProductAnchor), true);
+  assert.equal(isNonBillableQuotedNode(staticProductAnchor), true);
+  assert.equal(isStaticMediaAnchorNode(pricedKeyframe), false);
+
+  // Full-canvas quote skips staticProductAnchor at 0 credits without throwing INVALID_BATCH
+  const fullSelection = resolveQuoteBatchSelection([staticProductAnchor, pricedKeyframe, pricedVideo], {});
+  assert.equal(fullSelection.nodeScope, undefined);
+  assert.deepEqual(
+    fullSelection.selected.map(n => n.id),
+    ['n-kf-1', 'n-shot-1'],
+  );
+
+  // Subset quote containing [n-prod-anchor, n-kf-1] filters out staticProductAnchor cleanly
+  const subsetSelection = resolveQuoteBatchSelection([staticProductAnchor, pricedKeyframe, pricedVideo], {
+    nodeIds: ['n-prod-anchor', 'n-kf-1'],
+  });
+  assert.equal(subsetSelection.nodeScope, 'n-kf-1');
+  assert.deepEqual(subsetSelection.skippedNonBillableIds, ['n-prod-anchor']);
+  assert.deepEqual(
+    subsetSelection.selected.map(n => n.id),
+    ['n-kf-1'],
+  );
+
+  // Whole-canvas planSteps skips staticProductAnchor while wiring it as reference input to n-kf-1 and normalizing "2.5" -> 3s
+  const steps = planSteps({
+    nodes: [staticProductAnchor as never, pricedKeyframe as never, pricedVideo as never],
+    edges: [
+      { id: 'e1', source: 'n-prod-anchor', target: 'n-kf-1', targetHandle: 'ref_image' },
+      { id: 'e2', source: 'n-kf-1', target: 'n-shot-1', targetHandle: 'first_frame' },
+    ],
+  });
+  assert.deepEqual(
+    steps.map(s => s.nodeId),
+    ['n-kf-1', 'n-shot-1'],
+  );
+  assert.equal(steps[0].mediaInputs?.[0]?.sourceNodeId, 'n-prod-anchor');
+  assert.equal(JSON.parse(steps[1].body).duration, 3);
+});
+
+test('OPEND-8595: durationSec float/string rounding and optional null cleanup stay consistent across write, estimate, and buildCloudVideoBody', () => {
+  const normalizedNode = ensureNodeLabel({
+    id: 'shot-1',
+    type: 'video',
+    data: {
+      label: 'Hook',
+      model: 'happywan',
+      prompt: 'Macro frost thaw',
+      durationSec: '2.5',
+      resolution: null,
+      voiceId: null,
+    },
+  });
+  assert.equal(normalizedNode.data.durationSec, 3);
+  assert.equal('resolution' in normalizedNode.data, false);
+  assert.equal('voiceId' in normalizedNode.data, false);
+
+  const estimated = prepareMediaEstimateSpec({
+    model: 'happywan',
+    nodeType: 'video',
+    durationSec: '2.5',
+    resolution: null,
+    aspectRatio: null,
+  });
+  assert.equal(estimated.amrBody?.duration, 3);
+
+  const videoBody = buildCloudVideoBody(
+    'happywan',
+    'Macro frost thaw',
+    { durationSec: '2.5', resolution: null, aspectRatio: '9:16' },
+    false,
+  );
+  assert.equal(videoBody.duration, 3);
+  assert.equal('resolution' in videoBody, false);
 });
 
 test('quotes resolves upstream text for empty TTS pricing and sets user_confirmed_regenerate on batchCount > 1 and overlapping re-runs', async () => {

@@ -135,7 +135,7 @@ export function AgentMcpTokensCard({
           </span>
         </div>
         {status?.publicEndpoint && (
-          <Button
+          <Button size="sm"
             variant="ghost"
             className="om-button"
             onClick={() => void copyText(status.publicEndpoint)}
@@ -174,7 +174,7 @@ export function AgentMcpTokensCard({
             { value: 'admin', label: t('Admin') },
           ]}
         />
-        <Button
+        <Button size="sm"
           variant="ghost"
           className="om-button"
           data-primary
@@ -191,7 +191,7 @@ export function AgentMcpTokensCard({
           <div className="om-runtime-card-head">
             <span className="om-muted">{t('Token created ({label})', { label: created.summary.label })}</span>
             <div className="om-runtime-row-actions">
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button"
                 data-primary
@@ -200,7 +200,7 @@ export function AgentMcpTokensCard({
                 <RemixIcon name="file-copy-line" size={14} />
                 {t('Copy MCP JSON')}
               </Button>
-              <Button
+              <Button size="sm"
                 variant="ghost"
                 className="om-button"
                 onClick={() => void copyText(created.configs.claudeCli)}
@@ -231,7 +231,7 @@ export function AgentMcpTokensCard({
                 </div>
               </div>
               <div className="om-runtime-row-actions">
-                <Button
+                <Button size="sm"
                   variant="ghost"
                   className="om-button"
                   disabled={revokingId === token.id}

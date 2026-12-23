@@ -72,7 +72,7 @@ export const FableCollectionSpotlight = memo(function FableCollectionSpotlight({
           </div>
           <p className="om-muted">{t('Turn one prompt into a playable 3D or web game — play live or remix in one click.')}</p>
           <div className="om-story-intro-actions">
-            <Button
+            <Button size="sm"
               type="button"
               variant="primary"
               className="om-button om-fable-spotlight-cta"
@@ -146,7 +146,7 @@ export const FableCollectionSpotlight = memo(function FableCollectionSpotlight({
         </div>
 
         <div className="om-fable-spotlight-action">
-          <Button
+          <Button size="sm"
             type="button"
             variant="primary"
             className="om-button om-fable-spotlight-cta"

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { sanitizeSafeText } from '../../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { parseUpstreamErrorBody } from '../../pilot/media.ts';
@@ -7,8 +8,8 @@ import {
   reconcileCloudVideoMediaInputs,
   type CloudVideoImageRole,
 } from '../../pilot/model-capabilities.ts';
-import { chatTimeoutMs, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
-import type { OpenTvTraceCarrier } from '../../metrics.ts';
+import { chatTimeoutMs, detectMediaMimeType, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
+import { isContentPolicyCode, type CloudMonitor, type OpenTvTraceCarrier } from '../../metrics.ts';
 import { resolveNodeOutputAssetId, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
 import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
 import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
@@ -25,9 +26,19 @@ interface Order extends Attribution {
   task_id: string | null;
   status: string;
   modality?: StepModality | null;
+  uncertain_since?: string | Date | null;
   uncertain_ms?: number | null;
+  run_age_ms?: number | null;
   prior_error_code?: string | null;
   pendingReconciliation?: boolean;
+}
+
+const DEFAULT_MAX_ASYNC_TASK_RUNTIME_MS = 20 * 60_000;
+
+function resolveMaxAsyncTaskRuntimeMs(): number {
+  const raw = Number(process.env.OPENTV_MAX_ASYNC_TASK_RUNTIME_MS);
+  if (Number.isFinite(raw) && raw >= 60_000) return Math.floor(raw);
+  return DEFAULT_MAX_ASYNC_TASK_RUNTIME_MS;
 }
 
 export interface Services {
@@ -35,6 +46,7 @@ export interface Services {
   media: Media;
   withTrace?: <T>(carrier: OpenTvTraceCarrier | undefined, fn: () => Promise<T>, spanName: string) => Promise<T>;
   onError?: (error: unknown, feature: string) => void;
+  recordMultimodalAsyncContentPolicy?: CloudMonitor['recordMultimodalAsyncContentPolicy'];
 }
 
 export interface JobFailure {
@@ -62,6 +74,63 @@ const PRE_BILLING_429_CODES = new Set([
   'too_many_requests',
   'quota_concurrency_limit',
 ]);
+
+// Non-transient 429 codes that should fail immediately with a clear user-facing error
+// instead of spinning in the retry queue.
+const PERMANENT_429_CODES = new Set([
+  'quota_exceeded',
+  'insufficient_quota',
+  'insufficient_credits',
+  'insufficient_balance',
+  'daily_limit_exceeded',
+  'monthly_limit_exceeded',
+  'spending_limit_exceeded',
+  'model_disabled',
+]);
+
+const MAX_PRE_BILLING_429_ATTEMPTS = 6;
+const MAX_PRE_BILLING_429_WINDOW_MS = 180_000;
+const PRE_BILLING_429_COUNTER_TTL_SEC = 900;
+const preBilling429Key = (ws: string, key: string) => `tv:gen:429:${ws}:${key}`;
+const fallback429Counts = new Map<string, { count: number; expiresAt: number }>();
+
+async function recordPreBilling429Attempt(services: Services, order: Order): Promise<number> {
+  const key = preBilling429Key(order.workspaceId, order.idempotency_key);
+  const redisClient = services.bus.client as {
+    incr?: (k: string) => Promise<number>;
+    expire?: (k: string, ttl: number) => Promise<unknown>;
+  } | undefined;
+  if (typeof redisClient?.incr === 'function') {
+    try {
+      const count = await redisClient.incr(key);
+      if (count === 1 && typeof redisClient.expire === 'function') {
+        await redisClient.expire(key, PRE_BILLING_429_COUNTER_TTL_SEC).catch(() => {});
+      }
+      if (Number.isFinite(count) && count > 0) return count;
+    } catch {
+      // Fall back to bounded in-process counter if Redis incr fails.
+    }
+  }
+  const now = Date.now();
+  if (fallback429Counts.size > 2000) {
+    for (const [entryKey, entry] of fallback429Counts) {
+      if (entry.expiresAt <= now) fallback429Counts.delete(entryKey);
+    }
+  }
+  const existing = fallback429Counts.get(key);
+  const nextCount = existing && existing.expiresAt > now ? existing.count + 1 : 1;
+  fallback429Counts.set(key, { count: nextCount, expiresAt: now + PRE_BILLING_429_COUNTER_TTL_SEC * 1000 });
+  return nextCount;
+}
+
+async function clearPreBilling429Counter(services: Services, order: Order): Promise<void> {
+  const key = preBilling429Key(order.workspaceId, order.idempotency_key);
+  fallback429Counts.delete(key);
+  const redisClient = services.bus.client as { del?: (k: string) => Promise<unknown> } | undefined;
+  if (typeof redisClient?.del === 'function') {
+    await redisClient.del(key).catch(() => {});
+  }
+}
 
 // Transient provider capacity/overload failures that are safe to retry with a fresh order_seq
 // and idempotency_key because AMR never bills failed async media tasks (OPEND-8353).
@@ -301,6 +370,8 @@ function stripChatMultimodalParts(bodyStr: string): string | null {
   }
 }
 
+const hasQuotedPortraits = (step: Step) => step.staticAssets?.some(asset => asset.expectedSha256) ?? false;
+
 async function buildRuntimeMediaBody(
   db: Pool,
   api: Amr,
@@ -323,13 +394,16 @@ async function buildRuntimeMediaBody(
   const canReadAsset = Boolean(services.media.readAsset);
   const canUploadMedia = Boolean(canReadAsset && typeof api.uploadMedia === 'function');
   const needsMedia = (hasDynamicMedia || hasStaticMedia) && (isTextMultimodal ? canReadAsset : canUploadMedia);
+  if (hasQuotedPortraits(step) && !canUploadMedia) {
+    return { failure: { code: 'UPSTREAM_MEDIA_UPLOAD_FAILED', message: 'Cannot upload the quoted cast portraits.' } };
+  }
   if (!needsMedia && !hasDynamicPrompt) {
     return { body: step.body };
   }
 
   const canvas = await loadCanvasGraph(db, order.workspaceId, order);
   if (!canvas) {
-    if (hasDynamicMedia && (isTextMultimodal ? canReadAsset : canUploadMedia)) {
+    if (hasQuotedPortraits(step) || (hasDynamicMedia && (isTextMultimodal ? canReadAsset : canUploadMedia))) {
       return {
         failure: {
           code: 'MISSING_UPSTREAM_CANVAS',
@@ -479,6 +553,11 @@ async function buildRuntimeMediaBody(
         },
       };
     }
+    const expected = step.staticAssets?.find(item => item.assetId === ref.assetId)?.expectedSha256;
+    if (expected && (!detectMediaMimeType(assetData.bytes).startsWith('image/') ||
+      createHash('sha256').update(assetData.bytes).digest('hex') !== expected)) {
+      return { failure: { code: 'UPSTREAM_ASSET_CHANGED', message: 'The quoted cast portrait is no longer available.' } };
+    }
     const amrAssetId = await api.uploadMedia(
       order,
       assetData.bytes,
@@ -611,6 +690,7 @@ async function finish(
   services?: Services,
   artifact?: FinishArtifact,
   failure?: JobFailure,
+  phase?: 'submit' | 'poll',
 ) {
   const { workspaceId: ws, job_id: job, order_seq: seq } = order;
   const modality = artifact?.modality ?? 'video';
@@ -626,10 +706,15 @@ async function finish(
   }
   let blob: BlobInfo | undefined;
   if (state === 'succeeded' && services && modality !== 'text' && modality !== 'editor') {
+    const defaultContentType = modality === 'video'
+      ? 'video/mp4'
+      : modality === 'audio'
+        ? 'audio/mpeg'
+        : 'image/png';
     if (artifact?.bytes && services.media.saveBytes) {
-      blob = await services.media.saveBytes(order, artifact.bytes, artifact.contentType ?? (modality === 'audio' ? 'audio/mpeg' : 'image/png'));
+      blob = await services.media.saveBytes(order, artifact.bytes, artifact.contentType ?? defaultContentType);
     } else if (artifact?.url && services.media.saveUrl) {
-      blob = await services.media.saveUrl(order, artifact.url, artifact.contentType ?? (modality === 'audio' ? 'audio/mpeg' : 'image/png'));
+      blob = await services.media.saveUrl(order, artifact.url, artifact.contentType ?? defaultContentType);
     } else if (task && modality === 'video') {
       blob = await services.media.save(order, task);
     }
@@ -660,7 +745,17 @@ async function finish(
     }
     return true;
   });
-  if (changed) order.status = state;
+  if (changed) {
+    order.status = state;
+    if (
+      phase === 'poll'
+      && state === 'failed'
+      && modality !== 'editor'
+      && isContentPolicyCode(errCode)
+    ) {
+      services?.recordMultimodalAsyncContentPolicy?.({ modality });
+    }
+  }
   if (changed && services) {
     if (updatedCanvas) {
       await services.bus.client.publish(
@@ -793,7 +888,7 @@ async function persist(
       && response.status >= 400 && response.status < 500
       && ![401, 403, 408, 429].includes(response.status);
     if (terminalSubmit4xx || terminalPoll4xx) {
-      await finish(db, order, 'failed', order.task_id, services, { modality }, failure);
+      await finish(db, order, 'failed', order.task_id, services, { modality }, failure, phase);
       return;
     }
     await recordUncertainOutcome(db, order, services, modality, failure, phase);
@@ -870,7 +965,7 @@ async function persist(
     if (services && isTransientProviderFailure(failure) && await requeueTransientOrder(db, order, null, services)) {
       return;
     }
-    await finish(db, order, 'failed', null, services, { modality }, failure);
+    await finish(db, order, 'failed', null, services, { modality }, failure, phase);
     return;
   }
   if (!id || id === '.' || id === '..' || (order.task_id && order.task_id !== id)) {
@@ -890,7 +985,7 @@ async function persist(
     if (state === 'failed' && services && isTransientProviderFailure(failure) && await requeueTransientOrder(db, order, id, services)) {
       return;
     }
-    await finish(db, order, state, id, services, artifact, failure);
+    await finish(db, order, state, id, services, artifact, failure, phase);
     return;
   }
   if (!['queued', 'running', 'pending', 'processing', 'submitted'].includes(state)) {
@@ -900,6 +995,34 @@ async function persist(
     return;
   }
   const normalizedState = state === 'queued' || state === 'pending' || state === 'submitted' ? 'queued' : 'running';
+
+  // Watchdog: prevent an upstream async media task that never reaches a terminal state
+  // from pinning a workspace concurrency slot and showing 1% indefinitely (OPEND-8354).
+  if (
+    phase === 'poll'
+    && typeof order.run_age_ms === 'number'
+    && Number.isFinite(order.run_age_ms)
+    && order.run_age_ms >= resolveMaxAsyncTaskRuntimeMs()
+  ) {
+    if (services) {
+      await services.media.cancel(order, id).catch(() => {
+        // fail-open: best-effort upstream cancel when watchdog times out a stuck task
+      });
+    }
+    await finish(
+      db,
+      order,
+      order.status === 'cancelling' ? 'cancelled' : 'failed',
+      id,
+      services,
+      { modality },
+      {
+        code: 'UPSTREAM_TASK_TIMEOUT',
+        message: 'The upstream media provider did not finish the task within the allowed time.',
+      },
+    );
+    return;
+  }
 
   // Keep a late task ID even if cancel raced the POST. Never revive a cancelled job.
   await db.query(`WITH locked AS (
@@ -976,6 +1099,7 @@ async function send(
   body: string,
   services?: Services,
   modality: AmrMediaModality = 'video',
+  preserveQuote = false,
 ): Promise<number | SubmitOutcome | undefined> {
   await saveReceiptRef(services, order, order.idempotency_key, body);
   let response: Response;
@@ -989,7 +1113,9 @@ async function send(
   // Defense-in-depth Layer 2 (pre-billing, synchronous HTTP 400): if AMR's live published
   // image output profiles, video input/parameter rules, or text-only multimodal limits shifted
   // ahead of our catalog cache, adapt once pre-billing and resubmit with a rotated idempotency key.
-  if ((modality === 'image' || modality === 'video' || modality === 'text') && response.status === 400) {
+  // A consented cast portrait must not silently become a first frame or be
+  // removed by the fallback. A different input set requires a new quote.
+  if (!preserveQuote && (modality === 'image' || modality === 'video' || modality === 'text') && response.status === 400) {
     let rawMessage = '';
     try {
       const parsed = await parseUpstreamErrorBody(response.clone());
@@ -1021,18 +1147,30 @@ async function send(
   if (response.status === 429) {
     const retry = response.headers.get('retry-after');
     if (services) {
-      let data: { error?: { code?: string }; code?: string } | undefined;
-      try {
-        data = await response.json();
-      } catch {
-        // empty or non-JSON 429 body
+      const failure = await extractAmrError(response);
+      const code = failure.code.trim().toLowerCase();
+      const isPermanent429 = PERMANENT_429_CODES.has(code);
+      // Support bounded pre-billing concurrency/rate-limit backoff across all modalities (OPEND-8353),
+      // while failing cleanly once retries or the 3-minute window are exhausted so jobs never hang forever.
+      const isRetryable429 = !isPermanent429 && (PRE_BILLING_429_CODES.has(code) || !order.task_id);
+      if (!isRetryable429) {
+        await clearPreBilling429Counter(services, order);
+        await finish(db, order, 'failed', order.task_id, services, { modality }, failure);
+        return undefined;
       }
-      const code = String(data?.error?.code ?? data?.code ?? '').trim().toLowerCase();
-      // Support pre-billing concurrency/rate-limit backoff across all modalities (OPEND-8353).
-      const isRetryable429 = PRE_BILLING_429_CODES.has(code) || !order.task_id;
-      if (!isRetryable429) return undefined;
-      const seconds = Number(retry) || (Date.parse(retry ?? '') - Date.now()) / 1000 || 5;
-      const delay = Math.min(60_000, Math.max(1500, Math.ceil(seconds * 1000)));
+      const attempts = await recordPreBilling429Attempt(services, order);
+      const firstAttemptMs = order.uncertain_since ? Date.parse(String(order.uncertain_since)) : NaN;
+      const elapsedMs = Number.isFinite(firstAttemptMs) ? Math.max(0, Date.now() - firstAttemptMs) : 0;
+      if (attempts >= MAX_PRE_BILLING_429_ATTEMPTS || elapsedMs >= MAX_PRE_BILLING_429_WINDOW_MS) {
+        await clearPreBilling429Counter(services, order);
+        await finish(db, order, 'failed', null, services, { modality }, failure);
+        return undefined;
+      }
+      const parsedHeaderSeconds = Number(retry) || (Date.parse(retry ?? '') - Date.now()) / 1000;
+      const baseMs = Number.isFinite(parsedHeaderSeconds) && parsedHeaderSeconds > 0
+        ? Math.min(30_000, Math.max(1500, Math.ceil(parsedHeaderSeconds * 1000)))
+        : computeTransientRetryDelayMs(attempts);
+      const delay = Math.min(35_000, Math.max(1500, baseMs));
       const { workspaceId: ws, job_id: job } = order;
       const next = await transaction(db, async cx => {
         const { rows: [row] } = await cx.query(`UPDATE tv_jobs SET status=CASE WHEN status='cancelling'
@@ -1044,6 +1182,7 @@ async function send(
       });
       await services.bus.release(ws, job);
       if (next === 'cancelled') {
+        await clearPreBilling429Counter(services, order);
         await advance(db, services.bus, ws, order.run_id);
         return undefined;
       }
@@ -1308,7 +1447,7 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
     if (!result.rowCount) return false;
     const claimLease = (step.modality ?? 'video') === 'video' ? '105 seconds' : '135 seconds';
     const updated = await cx.query(`UPDATE tv_video_orders SET status='submitting',inspect_at=now()+interval '${claimLease}',
-      modality=$2, uncertain_since=now()
+      modality=$2, uncertain_since=COALESCE(uncertain_since,now())
       WHERE idempotency_key=$1 AND status='queued' AND task_id IS NULL AND inspect_at<=now()`,
       [order.idempotency_key, step.modality ?? 'video']);
     if (!updated.rowCount) throw new Error('Order not claimable');
@@ -1363,7 +1502,8 @@ export async function dispatch(db: Pool, api: Amr, services: Services, ticket: T
     return;
   }
 
-  const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality);
+  const delay = await send(db, api, order, outgoingBody, services, (step.modality ?? 'video') as AmrMediaModality,
+    hasQuotedPortraits(step));
   return typeof delay === 'number' ? delay : undefined;
 }
 
@@ -1398,10 +1538,12 @@ export async function inspectDue(db: Pool, api: Amr, services?: Services, pollOn
       ORDER BY inspect_at LIMIT 16 FOR UPDATE SKIP LOCKED
     )
     UPDATE tv_video_orders o SET inspect_at=now()+interval '30 seconds'
-    FROM due,tv_jobs j WHERE o.idempotency_key=due.idempotency_key
-      AND j.workspace_id=o.workspace_id AND j.job_id=o.job_id RETURNING ${columns},
+    FROM due, tv_jobs j, tv_dag_runs r WHERE o.idempotency_key=due.idempotency_key
+      AND j.workspace_id=o.workspace_id AND j.job_id=o.job_id
+      AND r.workspace_id=j.workspace_id AND r.run_id=j.run_id RETURNING ${columns},
       j.error_code AS prior_error_code,
-      (extract(epoch from (now()-o.uncertain_since))*1000)::float8 AS uncertain_ms`);
+      (extract(epoch from (now()-o.uncertain_since))*1000)::float8 AS uncertain_ms,
+      (extract(epoch from (now()-r.created_at))*1000)::float8 AS run_age_ms`);
   const results = await Promise.allSettled(rows.map(async order => {
     const { modality, plan } = await resolveOrderContext(order, services);
     if (modality === 'editor') return;

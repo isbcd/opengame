@@ -773,7 +773,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
+            size="sm"
             disabled={!canSplit}
             icon={<RiScissorsCutLine size={13} aria-hidden="true" />}
             title={isZh ? '在播放头位置分割选中片段 (S)' : 'Split selected at playhead (S)'}
@@ -784,7 +784,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
+            size="sm"
             disabled={!selectedClip && !selectedSubtitle}
             icon={<DuplicateIcon size={13} aria-hidden="true" />}
             title={isZh ? '复制选中项' : 'Duplicate selected'}
@@ -795,7 +795,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
+            size="sm"
             disabled={!selectedClip && !selectedSubtitle}
             icon={<RiDeleteBinLine size={13} aria-hidden="true" />}
             title={isZh ? '删除选中项 (Delete)' : 'Delete selected (Delete)'}
@@ -807,7 +807,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
+            size="sm"
             disabled={videoClips.length < 2}
             icon={<RiAlignItemLeftLine size={13} aria-hidden="true" />}
             title={isZh ? '紧凑对齐视频轨，消除片段间空隙' : 'Ripple close gaps on video track'}
@@ -818,7 +818,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
           <Button
             type="button"
             variant="ghost"
-            size="xs"
+            size="sm"
             icon={<RiClosedCaptioningLine size={13} aria-hidden="true" />}
             title={isZh ? '在播放头位置添加字幕' : 'Add subtitle at playhead'}
             onClick={onAddSubtitle}
@@ -853,7 +853,7 @@ export const EditorTimeline: React.FC<EditorTimelineProps> = ({
             type="button"
             variant="ghost"
             className="otv-editor-toggle"
-            size="xs"
+            size="sm"
             icon={<RiAnchorLine size={13} aria-hidden="true" />}
             aria-pressed={snapEnabled}
             title={isZh ? '磁吸对齐开关' : 'Toggle magnetic snapping'}

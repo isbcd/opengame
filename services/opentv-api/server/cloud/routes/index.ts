@@ -30,6 +30,7 @@ import { createCachedCatalogLoader } from '../pilot/catalog-guard.ts';
 import type { Storage } from '../storage/index.ts';
 import { transport, type Transport } from '../workers/gen/queue.ts';
 import { projects } from './projects/index.ts';
+import { createOpenTvPresenceStore } from '../collab/presence.ts';
 import { assets } from './assets/index.ts';
 import { classifyCloudRouteError, handleCloudRouteError } from './error-handler.ts';
 import { generation } from './generation/index.ts';
@@ -319,13 +320,22 @@ export function cloudApp(
       signedIn: true,
       workspaceId: actor.workspaceId,
       accountScope: actor.workspaceId,
+      workspaceType: actor.workspaceType ?? 'personal',
+      workspaceRole: actor.role,
+      writable: actor.writable,
+      effectiveWriteAccess: actor.writable ? 'writable' : 'read_only',
+      userId: actor.memberId,
+      ...(actor.displayName ? { displayName: actor.displayName } : {}),
+      ...(actor.avatarUrl ? { avatarUrl: actor.avatarUrl } : {}),
     });
   });
 
+  const presence = createOpenTvPresenceStore(env);
+  process.once('SIGTERM', () => presence.close());
   const adaptRoutes = adapt(db, undefined, production(db, amr, env), directorAvailable(env),
     env.OPENTV_ADAPT_PLATFORM_IMPORT === '1');
   app.route(cloudPrefix + '/projects/:project/interactive', projectInteractive(db, previewUrl.origin));
-  app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr }));
+  app.route(cloudPrefix + '/projects', projects(db, tracedFetch, cloudMedia, { storage, env, amr, presence }));
   app.route(cloudPrefix + '/assets', assets(db, storage));
   app.route(cloudPrefix + '/generation', generation(db, undefined, { media: cloudMedia }));
   app.route(cloudPrefix + '/materials', materials(db));

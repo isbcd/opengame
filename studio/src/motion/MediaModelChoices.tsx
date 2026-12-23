@@ -33,7 +33,7 @@ export function MediaModelChoices({ kind, scene, destination, onModel, onNavigat
   return <>
     <label className="om-field"><RemixIcon name="search-line" size={15} /><input type="search" aria-label={t('Search models')} placeholder={t('Search models…')} value={query} onChange={event => setQuery(event.target.value)} /></label>
     <div className="om-creative-model-list" aria-busy={!failed && !catalog}>
-      {failed ? <Button variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
+      {failed ? <Button size="sm" variant="ghost" className="om-button h-auto" onClick={retry}>{t('Retry loading models')}</Button>
         : !catalog ? <Skeleton className="om-creative-model-skeleton" />
         : models.length ? models.map(model => <Button variant="plain" key={model.id} className="om-nav-item om-creative-option" aria-current={destination?.model === model.id ? 'page' : undefined} onClick={() => selectModel(model)}>
           <ModelAvatar name={model.label} modelId={model.modelId} provider={{ id: model.provider, custom: false }} />

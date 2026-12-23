@@ -21,11 +21,11 @@ function ffmpeg(s: Sandbox, files: Array<string | { file: string; extraBeforeInp
     ...args]);
 }
 
-type Stream = { codec_type: string; width: number; height: number; duration?: string };
+type Stream = { codec_type: string; width: number; height: number; duration?: string; side_data_list?: { rotation?: number }[] };
 
 export async function probe(s: Sandbox, file: string) {
   const data = JSON.parse(await s.run(s.config.ffprobe, ['-v', 'error', '-of', 'json', '-show_entries',
-    'format=duration,format_name:stream=codec_type,width,height,duration', ...input(s, file)]));
+    'format=duration,format_name:stream=codec_type,width,height,duration:stream_side_data=rotation', ...input(s, file)]));
   const video = (data.streams as Stream[]).find(stream => stream.codec_type === 'video');
   const hasAudio = (data.streams as Stream[]).some(stream => stream.codec_type === 'audio');
   const format = String(data.format.format_name);
@@ -40,7 +40,10 @@ export async function probe(s: Sandbox, file: string) {
       (video && !(video.width > 0 && video.height > 0 && video.width * video.height <= 4096 * 2160))) {
     throw new Error('Invalid media');
   }
-  return { width: video?.width, height: video?.height, duration, hasAudio, format, isImage };
+  // FFmpeg autorotates decoded frames. Report display dimensions for phone recordings.
+  const rotated = video?.side_data_list?.some(data => Math.abs(data.rotation ?? 0) % 180 === 90);
+  return { width: rotated ? video?.height : video?.width, height: rotated ? video?.width : video?.height,
+    duration, hasAudio, format, isImage };
 }
 
 type Probe = Awaited<ReturnType<typeof probe>>;
@@ -97,19 +100,35 @@ export async function stitch(s: Sandbox, clips: { file: string; info: Probe }[],
   return { file, cover, info };
 }
 
-export async function extractFrames(s: Sandbox, file: string, info: Probe, start = 0, end = info.duration) {
-  if (!info.width || info.isImage || !/^(mov|matroska)(,|$)/.test(info.format) || info.duration > s.config.maxDuration) {
+// A bounded contact sheet spans the first frame through the final fraction of a second.
+// Keep the legacy 12-frame clock for already queued media jobs during a rolling deploy.
+export function contactPlan(seconds: number, frameCount = seconds < 90 ? 16 : seconds < 300 ? 24 : 32) {
+  const last = frameCount === 12 ? seconds * 11 / 12 : seconds - Math.min(0.4, seconds / frameCount);
+  const frameTimes = Array.from({ length: frameCount }, (_, i) => +(i * last / (frameCount - 1)).toFixed(3));
+  return { columns: 4, frameCount, last, frameTimes };
+}
+
+export async function extractFrames(s: Sandbox, file: string, info: Probe, start = 0, end = info.duration, readVideo = false) {
+  if (!info.width || info.isImage || !/^(mov|matroska)(,|$)/.test(info.format)) {
     throw new Error('Unsupported source video');
   }
+  if (!(start >= 0 && end > start && end <= info.duration)) throw new Error('Invalid source range');
+  // Limit the requested interval, never truncate it or silently lose the reader clips.
+  if (end - start > s.config.maxDuration || (readVideo && !readerWindows(end - start).length)) throw new Error('VIDEO_RANGE_TOO_LONG');
   const sheet = join(s.dir, 'contact.jpg');
-  const range = start || end < info.duration ? 'trim=start=' + start + ':end=' + end + ',setpts=PTS-STARTPTS,' : '';
-  const rate = range + 'fps=12/' + (end - start) + ':start_time=0:round=up';
-  await ffmpeg(s, [file], ['-filter_complex', '[0:v:0]' + rate +
-    ',scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,split[frames][tiles];' +
-    '[tiles]tile=4x3[sheet]', '-map', '[frames]', '-frames:v', '12', '-threads', s.config.threads,
+  // Seek before decoding so a short excerpt at the end does not decode the whole source.
+  const range = start || end < info.duration ? ['-ss', String(start), '-t', String(end - start)] : [];
+  const { columns, frameCount, last } = contactPlan(end - start);
+  const cell = info.height && info.height > info.width ? '180:320' : '320:180';
+  const rate = 'setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1,fps=' + (frameCount - 1) + '/' + last +
+    ':start_time=0:round=up,trim=end_frame=' + frameCount;
+  await ffmpeg(s, [{ file, extraBeforeInput: range }], ['-filter_complex', '[0:v:0]' + rate +
+    ',scale=' + cell + ':force_original_aspect_ratio=decrease,pad=' + cell + ':(ow-iw)/2:(oh-ih)/2,split[frames][tiles];' +
+    '[tiles]tile=' + columns + 'x' + frameCount / columns + '[sheet]',
+    '-map', '[frames]', '-frames:v', String(frameCount), '-threads', s.config.threads,
     join(s.dir, 'frame-%02d.jpg'), '-map', '[sheet]', '-frames:v', '1', '-threads', s.config.threads, sheet]);
   const frames = (await readdir(s.dir)).filter(name => /^frame-\d+\.jpg$/.test(name)).sort();
-  if (!frames.length) throw new Error('Missing video frames');
+  if (frames.length !== frameCount) throw new Error('Missing video frames');
   return { sheet, frames };
 }
 
@@ -131,7 +150,7 @@ export async function encodeWindow(s: Sandbox, file: string, start: number, end:
   // fraction with a huge numerator and overflow packet offsets when muxing.
   const fps = Math.round(Math.min(3, Math.max(1, 440 / duration)) * 100) + '/100';
   const path = join(s.dir, 'reader-' + start + '.mp4');
-  await ffmpeg(s, [file], ['-ss', String(start), '-t', String(duration), '-map', '0:v:0', '-map', '0:a:0?',
+  await ffmpeg(s, [{ file, extraBeforeInput: ['-ss', String(start)] }], ['-t', String(duration), '-map', '0:v:0', '-map', '0:a:0?',
     '-map_metadata', '-1', '-vf', 'fps=' + fps + ':eof_action=pass,scale=' + side + ':' + side +
       ':force_original_aspect_ratio=decrease:force_divisible_by=2',
     '-c:v', 'libx264', '-threads', s.config.threads, '-preset', 'veryfast', '-crf', '26',

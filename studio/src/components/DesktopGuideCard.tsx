@@ -108,7 +108,7 @@ function FolderPath({ dir }: { dir: string }) {
       >
         {dir}
       </span>
-      <Button
+      <Button size="sm"
         variant="secondary"
         aria-label={copied ? t("Copied") : t("Copy folder path")}
         className="w-ctl px-0"
@@ -173,7 +173,7 @@ function DownloadStep({ progress, onDownload }: CardProps) {
     return (
       <Step n={1} state={NOW} title={t("Download HyperFrames for {where}", { where: where })}>
         <p className={NOTE}>{t("Free. Opens hyperframes.studio in a new tab.")}</p>
-        <Button
+        <Button size="sm"
           variant="primary"
           className="mt-2"
           icon={<ArrowSquareOut size={14} />}
@@ -240,7 +240,7 @@ function OpenStep({ progress, projectDir, onOpen }: CardProps) {
         <p className={NOTE}>
           {t("The app didn't start. Try again, or open HyperFrames and drop this folder in:")}</p>
         {folder}
-        <Button variant="primary" className="mt-2" loading={progress.opening} onClick={onOpen}>
+        <Button size="sm" variant="primary" className="mt-2" loading={progress.opening} onClick={onOpen}>
           {t("Try again")}</Button>
       </Step>
     );
@@ -256,7 +256,7 @@ function OpenStep({ progress, projectDir, onOpen }: CardProps) {
   return (
     <Step n={3} state={installed ? NOW : TODO} title={title}>
       <p className={NOTE}>{t("Same project, same files, in the desktop app.")}</p>
-      <Button
+      <Button size="sm"
         variant="primary"
         className="mt-2"
         disabled={!progress.route.handoff}

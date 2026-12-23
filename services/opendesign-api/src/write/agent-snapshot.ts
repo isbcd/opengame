@@ -7,6 +7,7 @@ import { CloudError } from '../contracts/errors.js';
 import { ExternalMcpError, type McpBindTool } from '../contracts/external-mcp.js';
 import type { DesignVersionRecord, Queryable, TransactionalDb } from '../db/types.js';
 import { mapShelfErrorToCloudError, ShelfError, type ShelfClient, type ShelfWriteResult } from '../shelf/client.js';
+import type { DesignBackendMetrics } from '../observability/metrics.js';
 import { append, manifest } from './index.js';
 import type { McpFailureEvidence, McpRequests, McpWriteBinding } from './mcp-requests.js';
 
@@ -24,6 +25,7 @@ export interface AgentSnapshotDeps {
   bindTool: McpBindTool;
   credentials: Pick<McpCredentials, 'resolveCredential' | 'lockForPublication'>;
   requests: McpRequests;
+  metrics?: DesignBackendMetrics;
   recordSuccess(tx: Queryable, binding: McpWriteBinding,
     result: DesignMcpWriteResult): Promise<void>;
 }
@@ -105,7 +107,7 @@ export async function commitSnapshot(
   const result = (versionId: string): DesignMcpWriteResult =>
     ({ projectId, requestId, versionId, revision: next, idempotentReplay: false });
   try {
-    const written = await append({ db, authorize }, { projectId, workspaceId, requestId: lease.key }, {
+    const written = await append({ db, authorize, ...(deps.metrics && { metrics: deps.metrics }) }, { projectId, workspaceId, requestId: lease.key }, {
       source: 'agent', expectedRevision,
       async apply(tx, row, recheck) {
         const physical = row.shelf_project_id;
@@ -180,6 +182,7 @@ export async function commitSnapshot(
     try {
       await requests.fail(lease, evidence);
     } catch {
+      deps.metrics?.recordDraftLossConfirmed('reconciliation_required');
       throw reconciliation();
     }
     // fail may have ignored a stale lease. Preserve backoff without releasing the earlier fence.

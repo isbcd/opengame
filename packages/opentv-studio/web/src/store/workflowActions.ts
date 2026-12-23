@@ -10,6 +10,7 @@ import { isCloud } from '../api/cloud';
 import { api, ApiError, JobCancelledError } from '../api/client';
 import { selectTextModels } from '../platform/models';
 import { trackUiClick } from '../tracking/tracert';
+import { resolveCloudSelectionBatch } from './cloudBatchSelection';
 import { runInputTarget } from './runInputTarget';
 import type { WorkflowErrors } from './runPreflight';
 import { canvasKey, linkBilling, type AppState } from './useAppStore';
@@ -40,17 +41,26 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
   requestingQuote.add(ctx);
   try {
     const singleNodeId = 'nodeIds' in scope && scope.nodeIds.length === 1 ? scope.nodeIds[0] : undefined;
-    if (singleNodeId) {
-      const targetNode = canvas.nodes.find((n) => n.id === singleNodeId);
-      if (targetNode && targetNode.type !== 'editor') {
-        const { validateCanvasNodeInputs } = await import('./runPreflight');
-        if (ctx.signal.aborted || !ctx.stillOnCanvas(canvas)) return;
-        const latest = get();
-        const latestCanvas = latest.getActiveCanvas();
-        const latestNode = latestCanvas?.nodes.find((n) => n.id === singleNodeId);
-        if (latestCanvas && latestNode) {
+    let validationTargetIds: string[] = [];
+    let validationTrigger: 'run_node' | 'run_workflow' = 'run_node';
+    if ('nodeIds' in scope) {
+      const resolved = resolveCloudSelectionBatch(canvas.nodes, scope.nodeIds);
+      if (resolved.kind === 'quote') {
+        validationTargetIds = resolved.billableNodeIds;
+        validationTrigger = resolved.quoteNodeIds.length > 1 ? 'run_workflow' : 'run_node';
+      }
+    }
+    if (validationTargetIds.length > 0) {
+      const { validateCanvasNodeInputs } = await import('./runPreflight');
+      if (ctx.signal.aborted || !ctx.stillOnCanvas(canvas)) return;
+      const latest = get();
+      const latestCanvas = latest.getActiveCanvas();
+      if (latestCanvas) {
+        for (const targetId of validationTargetIds) {
+          const latestNode = latestCanvas.nodes.find((n) => n.id === targetId);
+          if (!latestNode || latestNode.type === 'editor') continue;
           const validationIssue = validateCanvasNodeInputs(latestCanvas, latestNode, {
-            overrides,
+            overrides: targetId === singleNodeId ? overrides : undefined,
             locale: latest.locale,
             entities: latest.getActiveProject()?.entities,
             models: latest.models,
@@ -59,13 +69,13 @@ async function runCloud(ctx: WorkflowActionContext, scope: WorkflowScope, overri
           if (validationIssue && validationIssue.code !== 'image_reference_model_conflict') {
             trackUiClick('canvas_run', 'run_blocked', {
               option_value: validationIssue.code || 'validation',
-              trigger: 'run_node',
+              trigger: validationTrigger,
               work_id: latestCanvas.projectId,
             });
             if (runInputTarget(validationIssue.code)) {
               ctx.store.setState({
-                focusNodeId: singleNodeId,
-                runInputFocus: { canvas: latestCanvas, nodeId: singleNodeId, code: validationIssue.code },
+                focusNodeId: targetId,
+                runInputFocus: { canvas: latestCanvas, nodeId: targetId, code: validationIssue.code },
               });
             }
             latest.pushToast(validationIssue.message, 'warning');

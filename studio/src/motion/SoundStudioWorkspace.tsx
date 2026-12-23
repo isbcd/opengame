@@ -202,7 +202,7 @@ function SoundGeneratingRow({
           />
         </Tooltip>
         {working && (
-          <Button
+          <Button size="sm"
             type="button"
             variant="ghost"
             className="om-button h-auto om-sound-row-pill-btn"
@@ -283,7 +283,7 @@ function SoundFailedRow({
           />
           {job.savePending && onRetrySave && (
             <Tooltip label={t('Retry saving without generating again.')} wrap>
-              <Button
+              <Button size="sm"
                 type="button"
                 variant="ghost"
                 className="om-button h-auto om-sound-row-pill-btn"
@@ -295,7 +295,7 @@ function SoundFailedRow({
             </Tooltip>
           )}
           {resumable && onResume && (
-            <Button
+            <Button size="sm"
               type="button"
               variant="ghost"
               className="om-button h-auto om-sound-row-pill-btn"
@@ -346,7 +346,7 @@ function SoundFailedRow({
               icon={<RemixIcon name="sparkling-line" size={15} />}
             />
           </Tooltip>
-          <Button
+          <Button size="sm"
             type="button"
             variant="ghost"
             className="om-button h-auto om-sound-row-pill-btn"
@@ -414,7 +414,7 @@ function SoundSoonPreview({
         <div className="om-sound-soon-footer">
           <ComingSoonGuide compact showStatus={false} />
           {pivot && (
-            <Button
+            <Button size="sm"
               type="button"
               variant="ghost"
               className="om-button h-auto"
@@ -1307,7 +1307,7 @@ export function SoundStudioWorkspace({
 
                 {!readOnly && onUploadClick && (
                   <div className="om-sound-toolbar-actions">
-                    <Button type="button" variant="ghost" className="om-button h-auto" disabled={uploading} onClick={guestLibrary ? requestLibrarySignIn : onUploadClick}>
+                    <Button size="sm" type="button" variant="ghost" className="om-button h-auto" disabled={uploading} onClick={guestLibrary ? requestLibrarySignIn : onUploadClick}>
                       <RemixIcon name="upload-2-line" size={15} /><span>{t(uploading ? 'Uploading…' : 'Upload')}</span>
                     </Button>
                   </div>
@@ -1320,7 +1320,7 @@ export function SoundStudioWorkspace({
                     <div className="om-empty om-sound-state-box">
                       <RemixIcon name="error-warning-line" size={28} />
                       <p>{t('Could not load assets')}</p>
-                      <Button type="button" variant="ghost" className="om-button h-auto" onClick={browser.retry}>
+                      <Button size="sm" type="button" variant="ghost" className="om-button h-auto" onClick={browser.retry}>
                         {t('Retry')}
                       </Button>
                     </div>
@@ -1382,7 +1382,7 @@ export function SoundStudioWorkspace({
 
                       {browser.data && (browser.page > 0 || browser.data.nextOffset !== null) && (
                         <div className="om-asset-pagination">
-                          <Button
+                          <Button size="sm"
                             type="button"
                             variant="ghost"
                             className="om-button h-auto"
@@ -1392,7 +1392,7 @@ export function SoundStudioWorkspace({
                             {t('Previous')}
                           </Button>
                           <span className="om-muted">{browser.page + 1}</span>
-                          <Button
+                          <Button size="sm"
                             type="button"
                             variant="ghost"
                             className="om-button h-auto"
@@ -1408,7 +1408,7 @@ export function SoundStudioWorkspace({
                     <div className="om-empty om-sound-state-box">
                       <RemixIcon name="search-line" size={28} />
                       <h2 className="om-subtitle">{t('No matching assets')}</h2>
-                      <Button
+                      <Button size="sm"
                         type="button"
                         variant="ghost"
                         className="om-button h-auto"

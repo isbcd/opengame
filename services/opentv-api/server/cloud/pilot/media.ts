@@ -3,7 +3,13 @@ import { TV_MAX_BATCH_COUNT } from '../../../../../packages/opentv-contracts/quo
 import { sanitizeSafeText } from '../../../../../packages/opentv-contracts/text-sanitize.ts';
 import { standaloneApiPrefix } from '../../../../../packages/opentv-shared/api-prefix.ts';
 import type { WorkspaceActor } from '../../../../../packages/opentv-shared/cloud-contracts.ts';
-import { mapStatusToFailureCode, type CloudMonitor, type OpenTvCallerSource, type OpenTvModality } from '../metrics.ts';
+import {
+  isContentPolicyCode,
+  mapStatusToFailureCode,
+  type CloudMonitor,
+  type OpenTvCallerSource,
+  type OpenTvModality,
+} from '../metrics.ts';
 import { Denied, id, type DeniedStatus } from './access.ts';
 import {
   extractCloudModelCapabilities,
@@ -129,6 +135,7 @@ export async function parseUpstreamErrorBody(response: Response): Promise<{ rawC
   const rawCode =
     nestedError?.code
     ?? parsed?.code
+    ?? parsed?.error_code
     ?? (typeof parsed?.error === 'string' ? parsed.error : undefined);
   const trimmedRaw = rawText.trimStart();
   const isRawStructuredOrHtml =
@@ -151,7 +158,10 @@ async function parseUpstreamClientError(response: Response): Promise<Denied> {
     return new Denied(defaults.status, defaults.code, { detail: defaults.fallbackMessage });
   }
   const { rawCode, rawMessage } = await parseUpstreamErrorBody(response);
-  const normalizedCode = normalizeUpstreamCode(rawCode, defaults.code);
+  const normalizedCode =
+    typeof rawCode === 'string' && isContentPolicyCode(rawCode)
+      ? normalizeUpstreamCode(rawCode, 'CONTENT_POLICY_VIOLATION')
+      : normalizeUpstreamCode(rawCode, defaults.code);
   const code =
     response.status === 404 && (normalizedCode === 'MODEL_NOT_FOUND' || normalizedCode === 'NOT_FOUND')
       ? defaults.code
@@ -479,6 +489,56 @@ export interface PreparedMediaEstimateSpec {
   cacheKey: string;
 }
 
+function coercePositiveRoundedDuration(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.max(1, Math.round(raw));
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.max(1, Math.round(parsed));
+      }
+    }
+  }
+  return undefined;
+}
+
+function preprocessMediaEstimateInput(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const cleaned: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  for (const key of [
+    'nodeType',
+    'mode',
+    'resolution',
+    'durationSec',
+    'duration',
+    'aspectRatio',
+    'generateAudio',
+    'prompt',
+    'dialogueText',
+    'text',
+    'inputImages',
+    'inputVideoSeconds',
+    'batchCount',
+  ]) {
+    if (cleaned[key] === null) {
+      delete cleaned[key];
+    }
+  }
+  const normalizedDurationSec = coercePositiveRoundedDuration(cleaned.durationSec);
+  if (normalizedDurationSec !== undefined) {
+    cleaned.durationSec = normalizedDurationSec;
+  } else if (cleaned.durationSec === undefined) {
+    const fallbackDuration = coercePositiveRoundedDuration(cleaned.duration);
+    if (fallbackDuration !== undefined) {
+      cleaned.durationSec = fallbackDuration;
+    }
+  }
+  return cleaned;
+}
+
 /**
  * Pure SSOT builder for AMR `pricing/estimate` request bodies and exact deduplication keys.
  * Guarantees two nodes share a cached estimate if and only if their AMR payload is byte-identical.
@@ -490,7 +550,7 @@ export function prepareMediaEstimateSpec(
   env: NodeJS.ProcessEnv = process.env,
   catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities' | 'audioSubKind'>,
 ): PreparedMediaEstimateSpec {
-  const spec = mediaInput.parse(data);
+  const spec = mediaInput.parse(preprocessMediaEstimateInput(data));
   const batchCount = spec.batchCount ?? 1;
   const bareModel = normalizeCloudMediaModel(spec.model, env);
   const modality = inferModality(spec, bareModel);

@@ -110,7 +110,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
       <Button
         type="button"
         variant="primary"
-        size="xs"
+        size="sm"
         icon={<RiPlayLine size={12} aria-hidden="true" />}
         disabled={Boolean(runDisabledReason)}
         onClick={onRunSelected}
@@ -123,7 +123,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
         <Button
           type="button"
           variant="ghost"
-          size="xs"
+          size="sm"
           data-testid="multiselect-add-to-chat"
           icon={<RiSparkling2Line size={13} aria-hidden="true" />}
           onClick={onAddToChat}
@@ -137,7 +137,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
         <Button
           type="button"
           variant="ghost"
-          size="xs"
+          size="sm"
           data-testid="multiselect-send-to-editor"
           icon={<RiScissorsCutLine size={13} aria-hidden="true" />}
           onClick={onSendToEditor}
@@ -151,7 +151,7 @@ export const MultiSelectBar: React.FC<MultiSelectBarProps> = ({
         <Button
           type="button"
           variant="secondary"
-          size="xs"
+          size="sm"
           data-testid="multiselect-save-snippet"
           icon={<RiBookmarkLine size={12} aria-hidden="true" />}
           onClick={onSaveSubgraph}
