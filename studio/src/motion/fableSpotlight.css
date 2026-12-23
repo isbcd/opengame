@@ -194,16 +194,6 @@
   }
 }
 
-.om-fable-hub-page > .om-gallery-sticky-header {
-  background: transparent;
-}
-
-.om-fable-hub-page[data-scrolled] > .om-gallery-sticky-header {
-  background: color-mix(in srgb, var(--motion-bg) 90%, transparent);
-  -webkit-backdrop-filter: blur(22px);
-  backdrop-filter: blur(22px);
-}
-
-.om-fable-hub-page[data-scrolled] .om-gallery-page-label {
-  color: var(--motion-text);
+.om-fable-toolbar-row {
+  margin-bottom: var(--motion-space-4);
 }
