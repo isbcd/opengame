@@ -27,6 +27,8 @@ import { trackV2ElementClicked } from './trackingV2';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { normalizeHookId } from '../../../tracking/v2/contract.ts';
 import './EntitlementPromoModal.css';
+import { hostedPopupApi } from '../utils/hostedPopup';
+import { startHostedPopupLogin } from './hostedPopupLogin';
 import { publicUrl } from '../utils/publicBase';
 
 const MEDIA_BASE = '/editor-assets/epm-';
@@ -201,6 +203,23 @@ function EntitlementMarketingModal({
     );
     if (isGuest) {
       const fullPageUrl = buildLoginUrl(returnTo, { hookId, entryId });
+      if (hostedPopupApi && !isDesktopApp()) {
+        activePopupAbortRef.current?.abort();
+        const controller = new AbortController();
+        activePopupAbortRef.current = controller;
+        const unlock = () => {
+          if (mountedRef.current && activePopupAbortRef.current === controller) setBusy(false);
+        };
+        void startHostedPopupLogin(fullPageUrl, {
+          signal: controller.signal, onDisconnect: unlock, redirect: redirectForSignIn,
+          beforeRedirect: () => {
+            if (pendingRedirectDraft?.instruction) saveAuthPendingDraft({ ...pendingRedirectDraft, returnTo, autoResume: false });
+            onBeforeAuthRedirect?.();
+          },
+          complete: onCompleted ?? onClose,
+        }).finally(unlock);
+        return;
+      }
       if (preferPopup && !isDesktopApp()) {
         const attemptId = createAuthPopupAttemptId();
         activePopupAbortRef.current?.abort();

@@ -1,7 +1,8 @@
 import { normalizeLoginErrorCode, sanitizeTelemetryCode, type RegisteredLoginErrorCode } from './oneTapErrors';
 export type { RegisteredLoginErrorCode } from './oneTapErrors';
 import { activeSignupGrant } from '../../../shared/signup-grant';
-import { useEffect, useRef, useState } from 'react';
+import { hostedPopupApi, hostedPopupPending, subscribeHostedPopup } from '../utils/hostedPopup';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { normalizeDesktopHandoffPlanTier } from '../../../shared/desktop-auth-handoff';
 import { isCloudOneTapDisabled, isEmbeddedAuthEnabled, setCloudAuthHint } from '../utils/cloudRuntime';
 import { isDesktopApp } from '../utils/platformHost';
@@ -721,6 +722,7 @@ export function useMotionGoogleOneTap({
     };
   }, []);
 
+  const directPending = useSyncExternalStore(subscribeHostedPopup, hostedPopupPending, () => false);
   const silentSyncPending = useOdSilentSignInPending();
   const [modalOpen, setModalOpen] = useState(isEntitlementModalOpen);
   useEffect(() => {
@@ -735,10 +737,8 @@ export function useMotionGoogleOneTap({
   const stayOnPageRef = useRef(stayOnPage);
   stayOnPageRef.current = stayOnPage;
   const oneTapSupported =
-    (!silentSyncPending || Boolean(explicitButton)) &&
-    (!isEmbeddedAuthEnabled() || !modalOpen || Boolean(explicitButton)) &&
-    !hostChrome &&
-    !isDesktopApp() &&
+    !directPending && (!silentSyncPending || Boolean(explicitButton)) &&
+    (!(hostedPopupApi || isEmbeddedAuthEnabled()) || !modalOpen || Boolean(explicitButton)) && !hostChrome && !isDesktopApp() &&
     !isCloudOneTapDisabled() &&
     typeof window !== 'undefined' &&
     window.parent === window &&
@@ -847,7 +847,7 @@ export function useMotionGoogleOneTap({
     activeCancelHooks.add(cancelRun);
     window.addEventListener('pagehide', onPageHide);
 
-    const isStale = () => disposed || leavingPage || generationAtStart !== oneTapGeneration;
+    const isStale = () => hostedPopupPending() || disposed || leavingPage || generationAtStart !== oneTapGeneration;
     const settleWithoutSignIn = () => { if (!isStale()) onPromptSettledRef.current?.(true); };
     let credentialReceived = false;
     // Business pages prompt no earlier than `delayMs` after the page was entered (an explicit retry prompts at
