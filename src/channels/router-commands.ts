@@ -18,6 +18,7 @@ import {
 } from './router-helpers.ts';
 import {
   CHANNEL_SLASH_COMMANDS,
+  hasBoundChannelOwner,
   PERSONAL_AGENT_SESSION_ID,
   type ChannelAdapter,
   type ChannelDeployTargetKind,
@@ -59,14 +60,12 @@ export async function handleJoinOrClaimCommand(params: {
 
   const pairing = await store.findPairingByCode(channel.id, code);
   const latestBeforeClaim = (await store.getByIdPublic(channel.id)) ?? channel;
-  const existingCollaborators = latestBeforeClaim.config.collaboratorSenders ?? [];
-  const hasExistingOwner = latestBeforeClaim.config.allowedSenders.some(
-    (senderId) => !existingCollaborators.includes(senderId),
-  );
-  // Only owner-issued one-time claim codes (no externalSenderId, and no owner bound yet)
+  const hasExistingOwner = hasBoundChannelOwner(latestBeforeClaim.config);
+  // Only owner-issued one-time claim codes (no externalSenderId, DM-only, and no owner bound yet)
   // or collaborator invites can be redeemed in chat. Inbound sender-initiated pairing_requests
   // (externalSenderId set) always require approval in Studio.
-  const isClaimableOwnerCode = pairing?.kind === 'pairing_request'
+  const isClaimableOwnerCode = event.chatType === 'dm'
+    && pairing?.kind === 'pairing_request'
     && !pairing.externalSenderId
     && !hasExistingOwner;
   const allowedKind = isClaimableOwnerCode || pairing?.kind === 'collaborator_invite';
@@ -181,9 +180,7 @@ export async function enforceChannelAccessPolicy(params: {
   if (channel.config.accessPolicy === 'pairing') {
     let pairing = await store.findPendingPairingBySender(channel.id, event.senderId);
     if (!pairing || Date.parse(pairing.expiresAt) < Date.now()) {
-      const hasExistingOwner = channel.config.allowedSenders.some(
-        (senderId) => !(channel.config.collaboratorSenders ?? []).includes(senderId),
-      );
+      const hasExistingOwner = hasBoundChannelOwner(channel.config);
       pairing = await store.createPairing({
         channelId: channel.id,
         kind: 'pairing_request',

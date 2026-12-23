@@ -472,3 +472,15 @@ export type ChannelLogger = {
   warn: (msg: string, meta?: Record<string, unknown>) => void;
   error: (msg: string, meta?: Record<string, unknown>) => void;
 };
+
+/**
+ * Returns true only when at least one allowed sender is a non-collaborator owner.
+ * Collaborator invite redemptions populate both allowedSenders and collaboratorSenders
+ * and must not suppress or expire the pending owner claim code.
+ */
+export function hasBoundChannelOwner(
+  config: Pick<ChannelConfig, 'allowedSenders' | 'collaboratorSenders'>,
+): boolean {
+  const collaborators = config.collaboratorSenders ?? [];
+  return config.allowedSenders.some((senderId) => !collaborators.includes(senderId));
+}

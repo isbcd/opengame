@@ -1065,7 +1065,11 @@ test('Service preserves ownerClaimCode on update/toggle, expires stale owner cod
   assert.equal(store.channels.get(created.channel.id)!.config.allowedSenders.includes('U_ATTACKER'), false);
   assert.equal((await store.findPairingById(created.channel.id, forcedStale.id))?.status, 'expired');
 
-  // 5. On an unbound channel, `join <OWNER_CODE>` in DM also redeems the one-time owner claim code cleanly.
+  // 5. On an unbound channel:
+  //    - Group slash commands (/claim CODE, /join CODE) CANNOT redeem an owner claim code (and leave it pending)
+  //    - Collaborator invite joining BEFORE the owner claims must NOT hide or expire ownerClaimCode
+  //    - Collaborator slash commands (/join COLLAB) STILL work in groups
+  //    - Owner redeeming via DM (`join <OWNER_CODE>`) succeeds and clears ownerClaimCode
   const unboundCh = await service.create(owner, {
     platform: 'slack',
     name: 'Slack Join Owner Test',
@@ -1073,6 +1077,93 @@ test('Service preserves ownerClaimCode on update/toggle, expires stale owner cod
     config: { accessPolicy: 'pairing', allowedSenders: [] },
   });
   assert.ok(unboundCh.ownerClaimCode);
+  const slackStubAdapter = {
+    platform: 'slack' as const,
+    testConnection: async () => ({ ok: true }),
+    sendMessage: async () => ({ messageId: 'm-2' }),
+  };
+
+  // 5a. Group /claim and /join with owner claim code must be rejected without expiring the code
+  for (const [idx, cmdText] of [
+    `/claim ${unboundCh.ownerClaimCode}`,
+    `/join ${unboundCh.ownerClaimCode}`,
+  ].entries()) {
+    const groupOwnerSlash = await router.handleInbound(
+      store.channels.get(unboundCh.channel.id)!,
+      {
+        channelId: unboundCh.channel.id,
+        platform: 'slack',
+        eventId: `ev-group-owner-slash-${idx}`,
+        chatId: 'C_GROUP_SEC',
+        threadKey: 'C_GROUP_SEC',
+        senderId: `U_GROUP_STRANGER_${idx}`,
+        chatType: 'group',
+        isMentioned: idx === 0,
+        text: cmdText,
+      },
+      { adapter: slackStubAdapter },
+    );
+    assert.equal(groupOwnerSlash.handled, false);
+    assert.equal(groupOwnerSlash.ignoredReason, 'pairing_invalid');
+    assert.equal(
+      store.channels.get(unboundCh.channel.id)!.config.allowedSenders.includes(`U_GROUP_STRANGER_${idx}`),
+      false,
+    );
+    assert.equal(
+      (await store.findPairingByCode(unboundCh.channel.id, unboundCh.ownerClaimCode))?.status,
+      'pending',
+    );
+  }
+
+  // 5b. Collaborator joins via group `/join <COLLAB_CODE>` BEFORE owner claims -> ownerClaimCode stays visible & active
+  const preOwnerInvite = await service.createCollaboratorInvite(owner, unboundCh.channel.id, 'Early Teammate');
+  const groupCollabSlash = await router.handleInbound(
+    store.channels.get(unboundCh.channel.id)!,
+    {
+      channelId: unboundCh.channel.id,
+      platform: 'slack',
+      eventId: 'ev-group-collab-slash',
+      chatId: 'C_GROUP_SEC',
+      threadKey: 'C_GROUP_SEC',
+      senderId: 'U_EARLY_COLLAB',
+      chatType: 'group',
+      isMentioned: true,
+      text: `/join ${preOwnerInvite.pairing.code}`,
+    },
+    { adapter: slackStubAdapter },
+  );
+  assert.equal(groupCollabSlash.handled, true);
+  assert.deepEqual(store.channels.get(unboundCh.channel.id)!.config.allowedSenders, ['U_EARLY_COLLAB']);
+  assert.deepEqual(store.channels.get(unboundCh.channel.id)!.config.collaboratorSenders, ['U_EARLY_COLLAB']);
+
+  const listedBeforeOwner = await service.list(owner);
+  const collabOnlyListed = listedBeforeOwner.channels.find((ch) => ch.id === unboundCh.channel.id);
+  assert.equal(collabOnlyListed?.ownerClaimCode?.code, unboundCh.ownerClaimCode);
+  const fetchedBeforeOwner = await service.get(owner, unboundCh.channel.id);
+  assert.equal(fetchedBeforeOwner.channel.ownerClaimCode?.code, unboundCh.ownerClaimCode);
+
+  // Updating settings on a collaborator-only channel must preserve ownerClaimCode and NOT expire it
+  const updatedCollabOnly = await service.update(owner, unboundCh.channel.id, {
+    name: 'Slack Join Owner Test Renamed',
+    config: { groupRequireMention: false },
+  });
+  assert.equal(updatedCollabOnly.channel.ownerClaimCode?.code, unboundCh.ownerClaimCode);
+  assert.equal(
+    (await store.findPairingByCode(unboundCh.channel.id, unboundCh.ownerClaimCode))?.status,
+    'pending',
+  );
+
+  // Switching open -> pairing on a collaborator-only channel regenerates an ownerClaimCode since no owner is bound
+  await service.update(owner, unboundCh.channel.id, { config: { accessPolicy: 'open' } });
+  assert.equal(
+    (await store.findPairingByCode(unboundCh.channel.id, unboundCh.ownerClaimCode))?.status,
+    'expired',
+  );
+  const backToPairing = await service.update(owner, unboundCh.channel.id, { config: { accessPolicy: 'pairing' } });
+  assert.ok(backToPairing.channel.ownerClaimCode?.code);
+  const activeOwnerCode = backToPairing.channel.ownerClaimCode.code;
+
+  // 5c. Owner redeems `join <OWNER_CODE>` in DM -> succeeds, binds owner alongside collaborator, and hides ownerClaimCode
   const joinOwnerRes = await router.handleInbound(
     store.channels.get(unboundCh.channel.id)!,
     {
@@ -1084,19 +1175,14 @@ test('Service preserves ownerClaimCode on update/toggle, expires stale owner cod
       senderId: 'U_OWNER_2',
       chatType: 'dm',
       isMentioned: true,
-      text: `join ${unboundCh.ownerClaimCode}`,
+      text: `join ${activeOwnerCode}`,
     },
-    {
-      adapter: {
-        platform: 'slack',
-        testConnection: async () => ({ ok: true }),
-        sendMessage: async () => ({ messageId: 'm-2' }),
-      },
-    },
+    { adapter: slackStubAdapter },
   );
   assert.equal(joinOwnerRes.handled, true);
-  assert.deepEqual(store.channels.get(unboundCh.channel.id)!.config.allowedSenders, ['U_OWNER_2']);
-  assert.deepEqual(store.channels.get(unboundCh.channel.id)!.config.collaboratorSenders ?? [], []);
+  assert.deepEqual(store.channels.get(unboundCh.channel.id)!.config.allowedSenders, ['U_EARLY_COLLAB', 'U_OWNER_2']);
+  assert.deepEqual(store.channels.get(unboundCh.channel.id)!.config.collaboratorSenders, ['U_EARLY_COLLAB']);
+  assert.equal((await service.get(owner, unboundCh.channel.id)).channel.ownerClaimCode, undefined);
 
   // 6. Feishu registration Redis lock enforces token-checked unlock so a slow holder cannot release a newer lock.
   const fakeRedis = makeFakeRedis();
