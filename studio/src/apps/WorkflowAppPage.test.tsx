@@ -10,6 +10,7 @@ import {
   type WorkflowAppRunRecord,
 } from '../../../shared/workflow-apps';
 import { I18nProvider } from '../i18n/I18n';
+import { invalidateGatewayCache } from '../motion/gatewayClient';
 import { WorkflowAppPage } from './WorkflowAppPage';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -92,6 +93,7 @@ afterEach(() => {
   container.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  invalidateGatewayCache();
   vi.restoreAllMocks();
 });
 
@@ -99,6 +101,13 @@ const dramaRunsPath = workflowAppsApiPath('/drama-ad/runs');
 const confirmPath = `${dramaRunsPath}/run_test_001/confirm`;
 const queue = () => container.querySelector('section[aria-label="24h Production Queue"]');
 const stage = () => container.querySelector('section[aria-label="Stage & Delivery"]');
+
+async function enterDialogue(editor: HTMLTextAreaElement, dialogue: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, dialogue);
+    editor.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+}
 
 function button(text: string, scope: Element = container) {
   const match = Array.from(scope.querySelectorAll('button')).find((b) => b.textContent?.includes(text));
@@ -185,10 +194,7 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(stage()).toBeNull();
 
     const dialogue = 'Girl: Test\nAlien: Ready';
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(editor, dialogue);
-      editor.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    await enterDialogue(editor, dialogue);
     expect(intake.textContent).toContain('$0.04');
     expect(submit.disabled).toBe(false);
     await act(async () => submit.click());
@@ -252,5 +258,117 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     await act(async () => button('24h Queue').click());
     await act(async () => queue()!.querySelector<HTMLButtonElement>('button[aria-label="Refresh"]')!.click());
     expect(stage()).toBeNull();
+  });
+
+  it('reuses CreationModelPicker from live catalog and submits chosen imageModel & videoModel', async () => {
+    const postedBodies: Array<Record<string, unknown>> = [];
+    const createdRun = makeSampleRun();
+    const appsRoot = workflowAppsApiPath();
+    const dramaRunsPath = workflowAppsApiPath('/drama-ad/runs');
+    const dramaBootstrapPath = workflowAppsApiPath('/drama-ad/bootstrap');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+
+        if (url === appsRoot && method === 'GET') {
+          return Response.json({ apps: BUILTIN_WORKFLOW_APPS });
+        }
+        if (url === dramaBootstrapPath && method === 'GET') {
+          return Response.json({
+            bootstrap: {
+              workspaceId: 'ws-1',
+              userId: 'user-1',
+              role: 'owner',
+              concurrencyLimit: 3,
+              activeRuns: 0,
+              todayCompleted: 0,
+              modelPresets: DRAMA_AD_MODEL_PRESETS,
+            },
+          });
+        }
+        if (url.startsWith(`${dramaRunsPath}?`) && method === 'GET') {
+          return Response.json({ runs: [] });
+        }
+        if (url.includes('/models/capabilities') || url.includes('/models/status')) {
+          return Response.json({
+            providers: [
+              {
+                id: 'opendesign',
+                label: 'OpenDesign',
+                enabled: true,
+                configured: true,
+                available: true,
+                credentialSource: 'environment',
+                verification: 'verified',
+                reason: 'Ready',
+                plan: 'pro',
+                mediaEntitlement: 'included',
+              },
+            ],
+            agents: [],
+            routes: {},
+            capabilities: [],
+          });
+        }
+        if ((url.includes('/models/catalog') || /\/models(?:\?|$)/.test(url)) && method === 'GET') {
+          return Response.json({
+            mode: 'opendesign',
+            models: [
+              {
+                id: 'opendesign:seedream-5.0-flash',
+                provider: 'opendesign',
+                modelId: 'seedream-5.0-flash',
+                label: 'Seedream 5.0 Flash',
+                modality: 'image',
+                source: 'live',
+                mode: 'text-to-image',
+              },
+              {
+                id: 'opendesign:magi-2',
+                provider: 'opendesign',
+                modelId: 'magi-2',
+                label: 'Magi 2',
+                modality: 'video',
+                source: 'live',
+                mode: 'text-to-video',
+              },
+            ],
+          });
+        }
+        if (url === dramaRunsPath && method === 'POST') {
+          postedBodies.push(JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown>);
+          return Response.json({ batchId: 'batch_picker_01', runs: [createdRun] }, { status: 201 });
+        }
+        return Response.json({}, { status: 200 });
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <WorkflowAppPage slug="drama-ad" />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    expect(container.textContent).toContain('Turnaround image model');
+    expect(container.textContent).toContain('Seedream 5.0 Flash');
+    expect(container.textContent).toContain('Magi 2');
+
+    const editor = container.querySelector<HTMLTextAreaElement>('section[aria-label="Script Intake"] textarea')!;
+    await enterDialogue(editor, createdRun.input.script!);
+    const submitButton = button('Generate turnarounds & queue');
+    expect(submitButton.disabled).toBe(false);
+    await act(async () => submitButton.click());
+
+    expect(postedBodies).toHaveLength(1);
+    expect(postedBodies[0].imageModel).toBe('seedream-5.0-flash');
+    expect(postedBodies[0].videoModel).toBe('magi-2');
   });
 });

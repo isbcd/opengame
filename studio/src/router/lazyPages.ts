@@ -46,7 +46,7 @@ export const LAZY_PAGE_I18N_MANIFEST: Record<typeof LAZY_PAGE_MODULE_PATHS[numbe
   'design/DesignProjectEditor.tsx': ['design', 'super-agent'],
   'scenario/ScenarioHub.tsx': ['scenario'],
   'scenario/ScenarioWorkspace.tsx': ['scenario', 'assets'],
-  'apps/WorkflowAppPage.tsx': ['assets'],
+  'apps/WorkflowAppPage.tsx': ['assets', 'super-agent'],
   'motion/game/GameStudio.tsx': ['game', 'super-agent'],
   'motion/AssetsPage.tsx': ['assets', 'game', 'super-agent'],
   'motion/SkillsPage.tsx': ['skills', 'assets'],

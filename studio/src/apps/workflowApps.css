@@ -411,11 +411,15 @@
   .od-wa-settings {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--motion-space-16);
+    column-gap: var(--motion-space-16);
   }
 
   .od-wa-settings .od-wa-field-group {
     min-width: 0;
+  }
+
+  .od-wa-settings > :first-child:nth-last-child(3) {
+    grid-column: 1 / -1;
   }
 
   .od-wa-settings .od-wa-field-lbl {
@@ -592,6 +596,15 @@
 
 .od-wa-field-group {
   margin-top: 12px;
+}
+
+.od-wa-model-picker .om-picker-trigger {
+  width: 100%;
+  min-width: 0;
+}
+
+.od-wa-model-picker .od-wa-field-lbl {
+  width: 100%;
 }
 
 .od-wa-field-lbl {

@@ -3,6 +3,12 @@ import { Button, buttonClasses, buttonSizes } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from 'react';
 import {
+  isModelRunnableOnProvider,
+  type Model,
+  type ProviderState,
+} from '../../../shared/gateway';
+import { activeSignupGrant } from '../../../shared/signup-grant';
+import {
   BUILTIN_WORKFLOW_APPS,
   DRAMA_AD_MODEL_PRESETS,
   estimateDramaAdCost,
@@ -25,8 +31,24 @@ import { useToast } from '../hooks/useToast';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
+import { useAccountSummary } from '../motion/AccountSettings';
+import { CreationModelPicker } from '../motion/GenerationModelPickers';
+import { useOptionalWorkspaceChrome } from '../motion/WorkspaceFrame';
 import { startAccountLogin } from '../motion/accountLogin';
+import '../motion/assets.css';
+import { newCampaignEntryId } from '../motion/campaignAttribution';
+import { useCloudWebMode } from '../motion/entitlementModalBus';
+import { guestMediaCatalog } from '../motion/guestMediaCatalog';
+import {
+  generationAccountPrompt,
+  hasIncludedMediaAccess,
+  isUnifiedCloudGateway,
+  openDesignImageModelTier,
+} from '../motion/imageMenuModels';
+import { openBalanceGate } from '../motion/monetization/monetizationGateBus';
 import { newTrackingId } from '../motion/reporting';
+import { useMediaCatalog } from '../motion/useMediaCatalog';
+import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import {
   approveWorkflowAppRunsBatch,
   cancelWorkflowAppRun,
@@ -123,9 +145,60 @@ function statusTagClass(status: WorkflowAppRunRecord['status']): string {
   return 'od-wa-tag od-wa-tag-run';
 }
 
+const PREFERRED_IMAGE_MODEL_IDS = [
+  'seedream-5.0-flash',
+  'nano-banana-3',
+  'nano-banana-2',
+  'nano-banana-2-lite',
+  'gpt-image-2.6-sunburst',
+  'gpt-image-2.6-flare',
+] as const;
+
+const PREFERRED_VIDEO_MODEL_IDS = [
+  'magi-2',
+  'doubao-seedance-2-6-261215',
+  'doubao-seedance-2-5-260628',
+  'happywan',
+  'wan-2.7',
+  'wan3.0-video',
+  'doubao-seedance-2-5-flash-261115',
+] as const;
+
+function pickPreferredCatalogModel(
+  models: readonly Model[],
+  providers: readonly ProviderState[],
+  preferredOrder: readonly string[],
+  selectedId: string | null,
+): Model | undefined {
+  if (models.length === 0) return undefined;
+  if (selectedId) {
+    const exact = models.find((m) => m.id === selectedId || m.modelId === selectedId);
+    if (exact) return exact;
+  }
+  const runnable = models.filter((m) => isModelRunnableOnProvider(m, providers));
+  const pool = runnable.length > 0 ? runnable : models;
+  for (const modelId of preferredOrder) {
+    const hit = pool.find((m) => m.modelId === modelId);
+    if (hit) return hit;
+  }
+  return pool[0];
+}
+
+function presetIdForVideoModel(modelId?: string): string {
+  if (!modelId) return DRAMA_AD_MODEL_PRESETS[0].id;
+  if (modelId === 'magi-2') return 'magi2';
+  if (modelId.includes('flash')) return 'seedance25_flash';
+  return 'seedance26';
+}
+
 export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
   const { t } = useI18n();
   const activeSlug = slug?.trim() || DEFAULT_SLUG;
+  const chrome = useOptionalWorkspaceChrome();
+  const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
+  const cloudWeb = useCloudWebMode();
+  const { account } = useAccountSummary({ eager: cloudWeb });
+  const { catalog } = useMediaCatalog(true, true);
 
   const [apps, setApps] = useState<WorkflowAppDefinition[]>([...BUILTIN_WORKFLOW_APPS]);
   const [bootstrap, setBootstrap] = useState<WorkflowAppBootstrapInfo | null>(null);
@@ -143,6 +216,8 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
   const [activeDraftId, setActiveDraftId] = useState('initial');
   const [runMode, setRunMode] = useState<WorkflowAppRunMode>('confirm_turnaround');
   const [modelPresetId, setModelPresetId] = useState<string>(DRAMA_AD_MODEL_PRESETS[0].id);
+  const [selectedImageModelId, setSelectedImageModelId] = useState<string | null>(null);
+  const [selectedVideoModelId, setSelectedVideoModelId] = useState<string | null>(null);
   const [adaptationNote, setAdaptationNote] = useState('');
   const [showNoteBox, setShowNoteBox] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -238,6 +313,76 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
     [t],
   );
 
+  const catalogProviders = useMemo(() => catalog?.status.providers ?? [], [catalog]);
+  const unifiedCloudOnly = useMemo(() => isUnifiedCloudGateway(catalogProviders), [catalogProviders]);
+  const accountPrompt = useMemo(() => generationAccountPrompt(catalogProviders), [catalogProviders]);
+  const activeGrant = useMemo(() => {
+    const grant = account?.state === 'signed-in' && !account.billingUnavailable ? account.signupGrantUsage : undefined;
+    return hasIncludedMediaAccess(catalogProviders) ? undefined : activeSignupGrant(grant);
+  }, [account, catalogProviders]);
+
+  const previewCatalogNeeded = useMemo(() => {
+    const primaryProvider = catalogProviders[0];
+    return Boolean(
+      catalog?.mode === 'opendesign' &&
+        unifiedCloudOnly &&
+        primaryProvider?.mediaEntitlement === 'not-included' &&
+        !primaryProvider.hasBalance &&
+        (primaryProvider.plan === 'free' || primaryProvider.plan === 'go'),
+    );
+  }, [catalog?.mode, catalogProviders, unifiedCloudOnly]);
+
+  const liveImageModels = useMemo(
+    () => (catalog?.models ?? []).filter((m) => m.modality === 'image'),
+    [catalog?.models],
+  );
+  const liveVideoModels = useMemo(
+    () => (catalog?.models ?? []).filter((m) => m.modality === 'video'),
+    [catalog?.models],
+  );
+
+  const pickerImageModels = useMemo(() => {
+    if (!previewCatalogNeeded) return liveImageModels;
+    const liveIds = new Set(liveImageModels.map((m) => m.id));
+    const previews = guestMediaCatalog.models.filter((m) => m.modality === 'image' && !liveIds.has(m.id));
+    return [...liveImageModels, ...previews];
+  }, [liveImageModels, previewCatalogNeeded]);
+
+  const pickerVideoModels = useMemo(() => {
+    if (!previewCatalogNeeded) return liveVideoModels;
+    const liveIds = new Set(liveVideoModels.map((m) => m.id));
+    const previews = guestMediaCatalog.models.filter((m) => m.modality === 'video' && !liveIds.has(m.id));
+    return [...liveVideoModels, ...previews];
+  }, [liveVideoModels, previewCatalogNeeded]);
+
+  const selectedImageModel = useMemo(
+    () => pickPreferredCatalogModel(pickerImageModels, catalogProviders, PREFERRED_IMAGE_MODEL_IDS, selectedImageModelId),
+    [pickerImageModels, catalogProviders, selectedImageModelId],
+  );
+  const selectedVideoModel = useMemo(
+    () => pickPreferredCatalogModel(pickerVideoModels, catalogProviders, PREFERRED_VIDEO_MODEL_IDS, selectedVideoModelId),
+    [pickerVideoModels, catalogProviders, selectedVideoModelId],
+  );
+
+  const effectivePresetId = selectedVideoModel
+    ? presetIdForVideoModel(selectedVideoModel.modelId)
+    : modelPresetId;
+
+  const openLockedModelGate = useCallback(
+    (lockedModel: Model, modality: 'image' | 'video') => {
+      openBalanceGate({
+        reason: 'plan_not_included',
+        requiredPlan: openDesignImageModelTier(lockedModel) === 'pro' ? 'pro' : 'plus',
+        pageName: 'creative_studio',
+        studioId: 'motion',
+        modality,
+        entryId: newCampaignEntryId(),
+        hookId: 'model_picker_upgrade',
+      });
+    },
+    [],
+  );
+
   const modelSelectOptions = useMemo<SelectOption[]>(
     () =>
       DRAMA_AD_MODEL_PRESETS.map((preset) => ({
@@ -246,6 +391,19 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
         description: `${t(preset.discountBadge)} · ${t(preset.useCase)}`,
       })),
     [t],
+  );
+
+  const runVideoModelLabel = useCallback(
+    (run: WorkflowAppRunRecord): string => {
+      const explicitModelId = run.input.videoModel;
+      if (explicitModelId) {
+        const matched = pickerVideoModels.find((m) => m.modelId === explicitModelId || m.id === explicitModelId);
+        if (matched) return matched.label;
+        return explicitModelId;
+      }
+      return findDramaAdModelPreset(run.input.modelPresetId).label;
+    },
+    [pickerVideoModels],
   );
 
   const refreshApps = useCallback(async () => {
@@ -380,8 +538,8 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
   );
 
   const liveEstimate = useMemo(
-    () => estimateDramaAdCost({ modelPresetId, mode: runMode, count: selectedDrafts.length }),
-    [modelPresetId, runMode, selectedDrafts.length],
+    () => estimateDramaAdCost({ modelPresetId: effectivePresetId, mode: runMode, count: selectedDrafts.length }),
+    [effectivePresetId, runMode, selectedDrafts.length],
   );
 
   const queueCounts = useMemo(() => {
@@ -490,16 +648,39 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
       showToast(t('Select at least one script with dialogue content.'));
       return;
     }
+    if (
+      selectedImageModel &&
+      catalogProviders.length > 0 &&
+      !isModelRunnableOnProvider(selectedImageModel, catalogProviders)
+    ) {
+      openLockedModelGate(selectedImageModel, 'image');
+      return;
+    }
+    if (
+      selectedVideoModel &&
+      catalogProviders.length > 0 &&
+      !isModelRunnableOnProvider(selectedVideoModel, catalogProviders)
+    ) {
+      openLockedModelGate(selectedVideoModel, 'video');
+      return;
+    }
     setSubmitting(true);
     try {
+      const resolvedPresetId = effectivePresetId;
+      const imageModel = selectedImageModel?.modelId;
+      const videoModel = selectedVideoModel?.modelId;
       const res = await submitWorkflowAppBatch(activeSlug, {
         mode: runMode,
-        modelPresetId,
+        modelPresetId: resolvedPresetId,
+        ...(imageModel ? { imageModel } : {}),
+        ...(videoModel ? { videoModel } : {}),
         adaptationNote: adaptationNote.trim() || undefined,
         items: selectedDrafts.map((d) => ({
           title: draftTitle(d),
           script: d.script,
-          modelPresetId,
+          modelPresetId: resolvedPresetId,
+          ...(imageModel ? { imageModel } : {}),
+          ...(videoModel ? { videoModel } : {}),
           adaptationNote: adaptationNote.trim() || undefined,
         })),
       });
@@ -902,24 +1083,97 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                     </Tabs>
                   </div>
 
-                  <div className="od-wa-field-group">
-                    <div className="od-wa-field-lbl">
-                      <span>{t('Video model engine')}</span>
-                      <Button
-                        variant="plain"
-                        type="button"
-                        className="od-wa-link-accent"
-                        onClick={() => setPricingModalOpen(true)}
-                      >
-                        {t('Compare pricing')}
-                      </Button>
+                  {pickerImageModels.length > 0 && (
+                    <div className="od-wa-field-group od-wa-model-picker">
+                      <CreationModelPicker
+                        models={pickerImageModels}
+                        providers={catalogProviders}
+                        selected={selectedImageModel}
+                        runnableModels={previewCatalogNeeded ? liveImageModels : undefined}
+                        signupOffer={activeGrant}
+                        account={account}
+                        appearance="boxed"
+                        hideProvider={unifiedCloudOnly}
+                        suppressCampaign
+                        accountPrompt={accountPrompt}
+                        modelHeading={
+                          <div className="od-wa-field-lbl">
+                            <span>{t('Turnaround image model')}</span>
+                          </div>
+                        }
+                        disabled={submitting}
+                        onChoose={(id) => setSelectedImageModelId(id)}
+                        onLockedModelClick={(model) => openLockedModelGate(model, 'image')}
+                        onManageProviders={modelProvidersEnabled ? chrome?.openModelSettings : undefined}
+                        onConfigureProvider={
+                          chrome?.openProviderSettings
+                            ? (providerId) => chrome.openProviderSettings?.(providerId)
+                            : undefined
+                        }
+                      />
                     </div>
-                    <Select
-                      label={t('Video model engine')}
-                      value={modelPresetId}
-                      options={modelSelectOptions}
-                      onCommit={setModelPresetId}
-                    />
+                  )}
+
+                  <div className="od-wa-field-group od-wa-model-picker">
+                    {pickerVideoModels.length > 0 ? (
+                      <CreationModelPicker
+                        models={pickerVideoModels}
+                        providers={catalogProviders}
+                        selected={selectedVideoModel}
+                        runnableModels={previewCatalogNeeded ? liveVideoModels : undefined}
+                        account={account}
+                        appearance="boxed"
+                        hideProvider={unifiedCloudOnly}
+                        suppressCampaign
+                        accountPrompt={accountPrompt}
+                        modelHeading={
+                          <div className="od-wa-field-lbl">
+                            <span>{t('Video model engine')}</span>
+                            <Button
+                              variant="plain"
+                              type="button"
+                              className="od-wa-link-accent"
+                              onClick={() => setPricingModalOpen(true)}
+                            >
+                              {t('Compare pricing')}
+                            </Button>
+                          </div>
+                        }
+                        disabled={submitting}
+                        onChoose={(id) => {
+                          setSelectedVideoModelId(id);
+                          const chosen = pickerVideoModels.find((m) => m.id === id);
+                          if (chosen) setModelPresetId(presetIdForVideoModel(chosen.modelId));
+                        }}
+                        onLockedModelClick={(model) => openLockedModelGate(model, 'video')}
+                        onManageProviders={modelProvidersEnabled ? chrome?.openModelSettings : undefined}
+                        onConfigureProvider={
+                          chrome?.openProviderSettings
+                            ? (providerId) => chrome.openProviderSettings?.(providerId)
+                            : undefined
+                        }
+                      />
+                    ) : (
+                      <>
+                        <div className="od-wa-field-lbl">
+                          <span>{t('Video model engine')}</span>
+                          <Button
+                            variant="plain"
+                            type="button"
+                            className="od-wa-link-accent"
+                            onClick={() => setPricingModalOpen(true)}
+                          >
+                            {t('Compare pricing')}
+                          </Button>
+                        </div>
+                        <Select
+                          label={t('Video model engine')}
+                          value={modelPresetId}
+                          options={modelSelectOptions}
+                          onCommit={setModelPresetId}
+                        />
+                      </>
+                    )}
                   </div>
                 </div>
 
@@ -1119,7 +1373,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                               <span className={statusTagClass(run.status)}>{statusLabel(run.status)}</span>
                             </div>
                             <div className="od-wa-q-meta">
-                              {`${stepLabel(run.currentStep)} · ${findDramaAdModelPreset(run.input.modelPresetId).label}`}
+                              {`${stepLabel(run.currentStep)} · ${runVideoModelLabel(run)}`}
                             </div>
                             <div className="od-wa-q-bar">
                               <div className={barClass} style={{ width: `${pct}%` }} />
@@ -1256,7 +1510,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                           </TabsList>
                         </Tabs>
                         <span className="od-wa-stage-meta od-wa-mono">
-                          {`9:16 · ${selectedRunPreset.label}`}
+                          {`9:16 · ${runVideoModelLabel(selectedRun)}`}
                         </span>
                       </div>
 

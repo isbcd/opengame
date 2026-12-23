@@ -850,10 +850,18 @@ export class WorkflowAppRunner {
     actor: AuthContext,
   ): Promise<void> {
     const preset = findDramaAdModelPreset(run.input.modelPresetId);
+    const stripProviderPrefix = (raw?: string): string | undefined => {
+      if (!raw?.trim()) return undefined;
+      const trimmed = raw.trim();
+      return trimmed.includes(':') ? trimmed.slice(trimmed.indexOf(':') + 1).trim() || undefined : trimmed;
+    };
+    const requestedImageModel = stripProviderPrefix(run.input.imageModel);
+    const requestedVideoModel = stripProviderPrefix(run.input.videoModel);
     const cfg: WorkflowAppDramaAdConfig = {
       ...DEFAULT_DRAMA_AD_CONFIG,
       ...app.config.dramaAd,
-      videoModel: preset.modelId,
+      ...(requestedImageModel ? { imageModel: requestedImageModel } : {}),
+      videoModel: requestedVideoModel ?? preset.modelId,
     };
     const nowIso = new Date().toISOString();
     let state: WorkflowAppRunState = run.state;
@@ -1015,6 +1023,7 @@ export class WorkflowAppRunner {
         };
       } else {
         const polled = parseMediaJobPayload(await this.mediaJobs.getJob(actor, turnaround.mediaJobId));
+        const existingTraceModel = state.traces.find((tr) => tr.requestId === requestId)?.model ?? cfg.imageModel;
         turnaround = {
           ...turnaround,
           assetId: polled.assetId ?? turnaround.assetId,
@@ -1034,7 +1043,7 @@ export class WorkflowAppRunner {
             id: `trace_${requestId}`,
             stepId: 'turnaround',
             operation: 'atomic_image',
-            model: cfg.imageModel,
+            model: existingTraceModel,
             requestId,
             status:
               polled.state === 'completed'
@@ -1207,6 +1216,27 @@ export class WorkflowAppRunner {
           ? usesInputImageRatio(matchedVideoModel, turnaroundRef, { ratio: cfg.aspectRatio })
           : resolvedVideoModelId !== 'doubao-seedance-2-6-261215' && resolvedVideoModelId !== 'magi-2');
 
+      const videoGenOpts = matchedVideoModel
+        ? generationOptions(matchedVideoModel, turnaroundRef.length > 0)
+        : undefined;
+      const ratioField = videoGenOpts?.fields.find((f) => f.key === 'ratio');
+      const durationField = videoGenOpts?.fields.find((f) => f.key === 'duration');
+      const pickShotRatio = (): string | undefined => {
+        const desired = needsAdaptiveRatio ? 'adaptive' : cfg.aspectRatio;
+        if (!matchedVideoModel) return desired;
+        if (!ratioField) return undefined;
+        const choices = (ratioField.choices ?? []).map((c) => String(c.value));
+        if (choices.length === 0) return desired;
+        if (choices.includes(desired)) return desired;
+        if (needsAdaptiveRatio && choices.includes('adaptive')) return 'adaptive';
+        if (choices.includes(cfg.aspectRatio)) return cfg.aspectRatio;
+        if (typeof ratioField.default === 'string' && choices.includes(ratioField.default)) {
+          return ratioField.default;
+        }
+        return choices[0];
+      };
+      const resolvedRatio = pickShotRatio();
+
       const updatedShots: WorkflowAppShotState[] = [];
       let traces = state.traces;
       const outputs: Record<string, WorkflowAppArtifactRecord> = { ...state.outputs };
@@ -1220,7 +1250,14 @@ export class WorkflowAppRunner {
         const requestId = `${run.runId}_vid_${shot.slot}_v${shotVersion}`;
         let result: ParsedMediaJobResult;
         if (!shot.mediaJobId) {
-          const clampedDuration = pickShotDuration(shot.durationSec);
+          const rawClampedDuration = pickShotDuration(shot.durationSec);
+          const clampedDuration =
+            durationField?.kind === 'number' && typeof durationField.min === 'number' && typeof durationField.max === 'number'
+              ? Math.max(durationField.min, Math.min(durationField.max, rawClampedDuration))
+              : rawClampedDuration;
+          const videoParams: Record<string, unknown> = {};
+          if (resolvedRatio) videoParams.ratio = resolvedRatio;
+          if (!matchedVideoModel || durationField) videoParams.duration = clampedDuration;
           result = parseMediaJobPayload(
             await this.mediaJobs.submitGeneration(actor, {
               modality: 'video',
@@ -1229,10 +1266,7 @@ export class WorkflowAppRunner {
               prompt: `${shot.visualPrompt}${feedbackNote}`,
               requestId,
               name: `${run.title} - ${shot.label} v${shotVersion}`,
-              parameters: {
-                ratio: needsAdaptiveRatio ? 'adaptive' : cfg.aspectRatio,
-                duration: clampedDuration,
-              },
+              parameters: videoParams,
               ...(turnaroundRef.length > 0 ? { references: turnaroundRef } : {}),
             }),
           );
