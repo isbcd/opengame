@@ -174,7 +174,15 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
   }, [api, state]);
   const busy = sending || stale || blocked || !!state?.busy;
   const targets = retake ? shots.filter(s => s.id === retake.nodeId && s.asset === retake.asset) : missing;
-  const supports = (m: ProductionModel) => m.ratios.includes(aspectRatio) && targets.every(s => m.durations.includes(s.durationSec));
+  const durationMismatch = (m: ProductionModel) => targets.find(s => !m.durations.includes(s.durationSec));
+  const supports = (m: ProductionModel) => m.ratios.includes(aspectRatio) && !durationMismatch(m);
+  const modelHint = (m: ProductionModel) => {
+    if (!m.ratios.includes(aspectRatio)) return t.unsupportedRatio(aspectRatio);
+    const shot = durationMismatch(m);
+    if (!shot) return '';
+    const max = Math.max(0, ...m.durations);
+    return t.unsupportedDuration(shots.indexOf(shot) + 1, shot.durationSec, max);
+  };
   const preferred = (state?.videoModel || workflow.videoModel)?.replace(/^opendesign:/, '').replace(/^alibaba\/(happywan)\/image-to-video$/, '$1');
   const model = (retake ? retake.model : selected) || models.find(m => m.model === preferred && supports(m))?.model || '';
   const option = models.find(m => m.model === model);
@@ -226,7 +234,7 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
     }}>
     <option value="">{t.model}</option>
     {models.map(m => <option key={m.model} value={m.model} disabled={!supports(m)}>
-      {m.label} · {m.resolution}{supports(m) ? '' : ' · ' + t.unsupported}
+      {[m.label, m.resolution, modelHint(m)].filter(Boolean).join(' · ')}
     </option>)}
   </select>;
   const confirmation = quote && <>
@@ -270,7 +278,8 @@ export function CloudProduction({ source, run, workflow, openCanvas, openDraft, 
       {(stale || media === 'failed') && <p className="adp-note" role="status">{t.stale}</p>}
       {!busy && unavailable && <p className="adp-note">{t.unavailable} <Button onClick={() => setReload(v => v + 1)}>{t.reload}</Button></p>}
       {state?.film?.status === 'failed' && <p className="adp-note" role="alert">{t.mergeFailed}</p>}
-      {!retake && !complete && !busy && state && models.length > 0 && (!option || !supports(option)) && <p className="adp-note">{t.choose}</p>}
+      {!retake && !complete && !busy && state && models.length > 0 && (!option || !supports(option)) &&
+        <p className="adp-note">{preferred && !models.some(m => m.model === preferred) ? t.modelMissing : t.choose}</p>}
       {!retake && error && <p className="adp-note" role="alert">{error}</p>}
     </section>
     <section className="adp-block">

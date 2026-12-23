@@ -30,6 +30,7 @@ export function Checkbox({
   return (
     <OduiCheckbox
       ref={inputRef}
+      role="checkbox"
       aria-label={ariaLabel}
       aria-checked={mixed ? 'mixed' : Boolean(checked)}
       checked={Boolean(checked)}

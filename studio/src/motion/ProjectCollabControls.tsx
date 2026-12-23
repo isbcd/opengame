@@ -110,12 +110,14 @@ export function ProjectPresenceBar({
   visibility,
   filePath,
   max = 4,
+  enabled = true,
 }: {
   kind: ProjectPresenceKind;
   projectId: string;
   visibility?: 'private' | 'team';
   filePath?: string;
   max?: number;
+  enabled?: boolean;
 }) {
   const { locale } = useI18n();
   const isZh = locale.toLowerCase().startsWith('zh');
@@ -127,7 +129,7 @@ export function ProjectPresenceBar({
   const [selfUserId, setSelfUserId] = useState<string | null>(null);
   const [viewers, setViewers] = useState<ActiveProjectViewer[]>([]);
   const [open, setOpen] = useState(false);
-  const active = Boolean(projectId && isTeamWorkspace && visibility === 'team');
+  const active = Boolean(enabled && projectId && isTeamWorkspace && visibility === 'team');
 
   useEffect(() => {
     if (!active) {

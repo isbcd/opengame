@@ -63,6 +63,7 @@ export interface CreatePerRequestMcpServerOptions {
   logger?: Logger;
   templatePresentation?: McpTemplatePresentation | null;
   onBindSelection?: (selection: { projectId: string; sessionId: string }) => Promise<void> | void;
+  synthetic?: boolean;
   /** The validated Shelf revision headers of this request (Pilot turns only). */
   shelfRevisions?: PilotShelfRevisions;
 }
@@ -280,6 +281,7 @@ export function createPerRequestMcpServer(options: CreatePerRequestMcpServerOpti
         templatePresentation,
         renderTemplateRecommendations: cachedShowTemplateRecommendations ?? undefined,
         onBindSelection: options.onBindSelection,
+        ...(options.synthetic ? { synthetic: true } : {}),
         ...(gameTool ? { externalGame: { definition: gameTool, call: options.externalGameTool } } : {}),
         ...(options.shelfRevisions ? { shelfRevisions: options.shelfRevisions } : {}),
       },
