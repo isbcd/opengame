@@ -3,11 +3,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { GameProjects } from '../game-projects.ts';
-import { zip } from '../scripts/zip.mjs';
-import { prismCatalogUrl } from '../shared/prism-publication.ts';
-import { mediaDigest } from '../shared/repository-media.ts';
-import { BuiltinTemplateGameSource, createGameTemplateRootResolver } from '../src/services/game-play-service.ts';
+import type { GameCard } from '../../shared/game-contract.ts';
+import { zip } from '../../scripts/zip.mjs';
+import { prismCatalogUrl } from '../../shared/prism-publication.ts';
+import { mediaDigest } from '../../shared/repository-media.ts';
+import { BuiltinTemplateGameSource, createGameTemplateRootResolver } from '../../src/services/game-play-service.ts';
 
 const id = 'demo';
 const publicationId = '00000000-0000-4000-8000-000000000001';
@@ -22,11 +22,13 @@ for (const disk of [true, false]) {
     t.after(() => rm(root, { recursive: true, force: true }));
     const templates = path.join(root, 'templates');
     const origin = 'https://files.example.test';
-    t.mock.property(process, 'env', {
-      ...process.env, APP_DEPLOYMENT_MODE: 'cloud', APP_PRISM_ENV: disk ? 'dev' : '',
+    const originalEnv = process.env;
+    t.after(() => { process.env = originalEnv; });
+    process.env = {
+      ...originalEnv, APP_DEPLOYMENT_MODE: 'cloud', APP_PRISM_ENV: disk ? 'dev' : '',
       APP_PRISM_CACHE_DIR: path.join(root, 'cache'), APP_PRISM_INTERNAL_ORIGIN: origin,
       APP_PRISM_TEMPLATE_DIR: disk ? '' : templates,
-    });
+    };
     if (disk) {
       const resourceId = 'b298833a-6acd-4353-8244-1b9353648f67';
       const channel = new URL('.', prismCatalogUrl('dev', resourceId));
@@ -49,6 +51,11 @@ for (const disk of [true, false]) {
       await writeFile(path.join(templates, id, 'game.json'), manifest);
     }
     const guest = new BuiltinTemplateGameSource({ cacheDir: null, resolveTemplatesRoot: createGameTemplateRootResolver() });
+    // Keep the workspace runtime outside the strict cloud TypeScript project.
+    const workspaceModule = '../../' + 'game-projects.ts';
+    const { GameProjects } = await import(workspaceModule) as {
+      GameProjects: new (dir: string) => { get(id: string, pin?: string, details?: boolean): Promise<GameCard> };
+    };
     const signedIn = new GameProjects(path.join(root, 'workspace'));
     for (const user of ['guest', 'signed in']) {
       const get = (pin?: string, details = false) => user === 'guest'
