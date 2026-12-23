@@ -1,3 +1,4 @@
+import { apiUrl } from '../../shared/api-paths.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Hono } from 'hono';
@@ -17,7 +18,7 @@ function appFor(auth?: AuthContext) {
     await next();
   });
   app.get('/auth/me', c => auth ? c.json({ authenticated: true }) : c.json({ errorCode: 'auth_required' }, 401));
-  app.get('/motion-api/projects', c => c.json({}, 200, { 'Cache-Control': 'public, max-age=300' }));
+  app.get(apiUrl('projects'), c => c.json({}, 200, { 'Cache-Control': 'public, max-age=300' }));
   return app;
 }
 
@@ -28,12 +29,14 @@ test('browser responses use the resolved user and workspace on both Hono and the
     const label = (await app.request('/auth/me')).headers.get('X-Studio-Owner');
     assert.match(label!, /^[a-f0-9]{64}$/);
     labels.add(label!);
-    const response = await app.request('/motion-api/projects');
+    const response = await app.request(apiUrl('projects'));
     const bridge = new Headers();
     studioOwnerHeaders(auth, (name, value) => bridge.set(name, value));
     for (const headers of [response.headers, bridge]) {
       assert.equal(headers.get('X-Studio-Owner'), label);
       assert.equal(headers.get('Cache-Control'), 'private, no-store');
+      assert.equal(headers.get('CDN-Cache-Control'), 'no-store');
+      assert.equal(headers.get('Cloudflare-CDN-Cache-Control'), 'no-store');
     }
   }
   assert.equal(labels.size, 3);
@@ -41,7 +44,7 @@ test('browser responses use the resolved user and workspace on both Hono and the
 
 test('guest and unauthorized responses carry no ownership assertion', async () => {
   const app = appFor();
-  const guest = await app.request('/motion-api/projects');
+  const guest = await app.request(apiUrl('projects'));
   const unauthorized = await app.request('/auth/me');
   assert.equal(guest.status, 200);
   assert.equal(unauthorized.status, 401);

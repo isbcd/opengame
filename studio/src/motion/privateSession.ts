@@ -1,3 +1,4 @@
+import { apiUrl } from '../../../shared/api-paths';
 import { readPublicBase } from '../../../shared/public-base';
 import type { CloudSummaryApiResponse } from './cloudAccountTypes';
 
@@ -37,7 +38,8 @@ const retryDelays = [800, 2400, 6000];
 async function identityOwner(response: Response, account: Identity): Promise<string | undefined> {
   const user = account.user?.id;
   const workspace = account.activeWorkspaceId ?? account.activeWorkspace?.id;
-  if (!user || !workspace || account.authenticated !== true || account.state === 'signed-out') return;
+  if (typeof user !== 'string' || !user.trim() || typeof workspace !== 'string' || !workspace.trim()) return;
+  if (account.authenticated !== true || account.state && account.state !== 'signed-in') return;
   const label = response.headers.get('X-Studio-Owner');
   if (label) return label;
   const pair = JSON.stringify([user, workspace]);
@@ -52,6 +54,7 @@ export function installPrivateSession(onResult: (result: SessionResult) => void)
   if (!base) return () => {};
   const original = window.fetch;
   let owner: string | undefined;
+  // A notice supersedes outstanding identity reads. Only a verified departure retires private work.
   let signal = 0;
   let sequence = 0;
   let confirmed = 0;
@@ -61,10 +64,12 @@ export function installPrivateSession(onResult: (result: SessionResult) => void)
 
   function settle(next: string, order: number, account?: Identity | null) {
     if (order < confirmed && owner !== next) throw new DOMException('Stale response', 'AbortError');
-    const leaving = owner !== undefined && owner !== signedOut && owner !== next;
     const changed = owner !== undefined && owner !== next;
+    const leaving = changed && owner !== signedOut;
+    if (owner !== next || account !== undefined) confirmed = Math.max(confirmed, order);
     owner = next;
-    if (changed || account !== undefined) confirmed = Math.max(confirmed, order);
+    // Cache subscribers may start new requests synchronously. Stamp them with the new revision.
+    publish(view.revision + Number(leaving), view.masked && account === undefined && !changed, next === signedOut);
     if (account !== undefined) {
       clearTimeout(retry);
       retry = undefined;
@@ -74,37 +79,39 @@ export function installPrivateSession(onResult: (result: SessionResult) => void)
       onResult({ account: undefined, changed });
       verifyPrivateSession();
     }
-    publish(view.revision + Number(leaving), view.masked && account === undefined && !changed, next === signedOut);
   }
 
   async function probe(attempt: number, generation: number) {
     lastProbe = performance.now();
     const order = ++sequence;
-    const controller = pending = new AbortController();
+    const controller = new AbortController();
+    pending = controller;
     const timeout = setTimeout(() => controller.abort(), 4000);
     try {
-      const response = await original.call(window, '/auth/me', { cache: 'no-store', signal: controller.signal });
+      const response = await original.call(window, '/auth/me', { cache: 'no-store', redirect: 'error', signal: controller.signal });
       const data = await response.json();
       const guest = response.status === 401 && data?.errorCode === 'auth_required';
       const next = guest ? signedOut : response.ok && data ? await identityOwner(response, data) : undefined;
-      if (generation !== signal || order < confirmed) return;
+      if (generation !== signal || (order < confirmed && !view.masked)) return;
       if (controller.signal.aborted) throw new DOMException('Timeout', 'TimeoutError');
       if (next) {
         settle(next, order, guest ? null : data);
         return;
       }
-    } catch { /* Network errors and invalid responses do not change ownership. */ }
-    finally {
+    } catch {
+      // A newer notice has its own retry budget. Otherwise keep the view covered until the next attempt.
+      if (generation !== signal) return;
+    } finally {
       clearTimeout(timeout);
       if (pending === controller) pending = undefined;
     }
-    if (generation === signal && order >= confirmed && view.masked && attempt < retryDelays.length) {
+    if (generation === signal && view.masked && attempt < retryDelays.length) {
       retry = setTimeout(() => void probe(attempt + 1, generation), retryDelays[attempt]);
     }
   }
 
   check = (explicit, denied) => {
-    if (denied && (pending || retry || performance.now() - lastProbe < 800)) return;
+    if (denied && (pending || retry || view.masked || performance.now() - lastProbe < 800)) return;
     if (explicit) publish(view.revision, true);
     clearTimeout(retry);
     retry = undefined;
@@ -122,14 +129,14 @@ export function installPrivateSession(onResult: (result: SessionResult) => void)
     const revision = view.revision;
     const generation = signal;
     const response = await original.call(window, input, init);
-    const summary = path === '/motion-api/account/summary';
+    const summary = path === apiUrl('account/summary');
     const stale = () => revision !== view.revision || (summary && generation !== signal);
     if (stale()) throw new DOMException('Stale account request', 'AbortError');
-    if (response.status === 401) check?.(false, true);
+    if (response.status === 401 && generation === signal) check?.(false, true);
     if (!response.ok || response.redirected) return response;
     if (summary) {
-      const data = await response.clone().json().catch(() => null);
-      const guest = data?.authenticated === false && !data.user && data.state !== 'signed-in';
+      const data = await response.clone().json();
+      const guest = data?.authenticated === false && !data.user && (!data.state || data.state === 'signed-out');
       const next = guest ? signedOut : data && await identityOwner(response, data);
       if (stale() || !next) throw new DOMException('Unverified summary', 'AbortError');
       settle(next, order, guest ? null : data);
@@ -144,8 +151,8 @@ export function installPrivateSession(onResult: (result: SessionResult) => void)
     return response;
   };
   window.fetch = wrapped;
-  const onReturn = () => {
-    if (!document.hidden && (!pending || performance.now() - lastProbe > 250)) verifyPrivateSession();
+  const onReturn = (event: Event) => {
+    if (!document.hidden && (event.type === 'online' || performance.now() - lastProbe > 250)) verifyPrivateSession();
   };
   window.addEventListener('focus', onReturn);
   window.addEventListener('online', onReturn);

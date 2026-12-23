@@ -375,31 +375,13 @@ function fetchCloudAccountSummary(
     stamp.billingEpoch = billingEpoch;
     stamp.isBilling = isBilling;
   };
+  // Explicit refreshes invalidate both caches and in-flight entries. The
+  // new read then follows the same path as an automatic cache miss.
+  if (!options?.coalesce) {
+    invalidateCloudAccountSummary();
+    invalidateCloudBillingSummary();
+  }
   if (options?.billing) {
-    if (!options.coalesce) {
-      invalidateCloudAccountSummary();
-      invalidateCloudBillingSummary();
-      const change = hostedAccountChange;
-      const accountEpoch = cloudAccountEpoch;
-      const billingEpoch = cloudBillingEpoch;
-      let entry!: PendingCloudSummaryEntry;
-      const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary?refresh=true')
-        .then(raw => {
-          if (change === hostedAccountChange && billingEpoch === cloudBillingEpoch && raw.authenticated === true) {
-            const at = Date.now();
-            recentCloudBillingSummary = { value: raw, at };
-            if (accountEpoch === cloudAccountEpoch) recentCloudAccountSummary = { value: raw, at };
-          }
-          return raw;
-        })
-        .finally(() => {
-          if (pendingCloudBillingSummary === entry) pendingCloudBillingSummary = null;
-        });
-      entry = { promise, accountEpoch, billingEpoch };
-      pendingCloudBillingSummary = entry;
-      applyStamp(accountEpoch, billingEpoch, true);
-      return promise;
-    }
     const fresh = readFreshCloudSummary(true);
     if (fresh) {
       applyStamp(cloudAccountEpoch, cloudBillingEpoch, true);
@@ -408,7 +390,7 @@ function fetchCloudAccountSummary(
     // Background chrome refreshes (mount, focus, visibilitychange, lazy routes) can overlap
     // or fire back-to-back. Coalesce in-flight and short-window settled reads; explicit reads bypass.
     if (!pendingCloudBillingSummary) {
-      invalidateCloudAccountSummary();
+      if (options.coalesce) invalidateCloudAccountSummary();
       const change = hostedAccountChange;
       const accountEpoch = cloudAccountEpoch;
       const billingEpoch = cloudBillingEpoch;
@@ -430,28 +412,6 @@ function fetchCloudAccountSummary(
     }
     applyStamp(pendingCloudBillingSummary.accountEpoch, pendingCloudBillingSummary.billingEpoch, true);
     return pendingCloudBillingSummary.promise;
-  }
-  if (!options?.coalesce) {
-    invalidateCloudAccountSummary();
-    invalidateCloudBillingSummary();
-    const change = hostedAccountChange;
-    const accountEpoch = cloudAccountEpoch;
-    const billingEpoch = cloudBillingEpoch;
-    let entry!: PendingCloudSummaryEntry;
-    const promise = gatewayRequest<CloudSummaryApiResponse>('account/summary')
-      .then(raw => {
-        if (change === hostedAccountChange && accountEpoch === cloudAccountEpoch && raw.authenticated === true) {
-          recentCloudAccountSummary = { value: raw, at: Date.now() };
-        }
-        return raw;
-      })
-      .finally(() => {
-        if (pendingCloudAccountSummary === entry) pendingCloudAccountSummary = null;
-      });
-    entry = { promise, accountEpoch, billingEpoch };
-    pendingCloudAccountSummary = entry;
-    applyStamp(accountEpoch, billingEpoch, false);
-    return promise;
   }
   const fresh = readFreshCloudSummary(false);
   if (fresh) {
@@ -592,6 +552,7 @@ function rereadHostedAccount(login = false): void {
 }
 export function acceptVerifiedSession({ account, changed }: SessionResult) {
   if (account === null) {
+    if (changed && !getPrivateSwrIdentity()) clearPrivateSwrCache();
     if (changed || getHostedAccountState() !== 'signed-out') confirmHostedLogout();
     return;
   }
@@ -602,7 +563,7 @@ export function acceptVerifiedSession({ account, changed }: SessionResult) {
   }
   if (!account) {
     publishHostedAccount(null);
-    setPrivateSwrIdentity(null);
+    clearPrivateSwrCache();
   } else if (changed || hostedAccountSummary?.state !== 'signed-in') {
     const workspaceId = account.activeWorkspaceId ?? account.activeWorkspace?.id;
     const activeWorkspace = account.activeWorkspace ?? account.workspaces?.find(w => w.id === workspaceId);
@@ -698,7 +659,7 @@ export async function syncHostedAccountAfterSignIn(): Promise<CloudAccountSummar
     );
     const value = normalizeAccountSummary(raw);
     if (change !== hostedAccountChange || value.state !== 'signed-in') return null;
-    clearPrivateSwrCache();
+    if (!privateSessionEnabled()) clearPrivateSwrCache();
     invalidateCloudAccountSummary();
     invalidateCloudBillingSummary();
     recordFreshCloudSummary(raw, true);

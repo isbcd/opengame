@@ -10,6 +10,8 @@ export function studioOwnerHeaders(auth: AuthContext | undefined, set: (name: st
   const owner = createHash('sha256').update(JSON.stringify([auth.userId, auth.workspaceId])).digest('hex');
   set('X-Studio-Owner', owner);
   set('Cache-Control', 'private, no-store');
+  set('CDN-Cache-Control', 'no-store');
+  set('Cloudflare-CDN-Cache-Control', 'no-store');
 }
 
 // Run outside the route guards so both the account router and workspace routers have resolved their own auth.
@@ -17,6 +19,9 @@ export const studioOwner: MiddlewareHandler<AuthEnv> = async (c, next) => {
   await next();
   if (c.res === RESPONSE_ALREADY_SENT || !c.res.ok) return;
   if (c.req.path === '/auth/me' || /^\/(?:motion-api|cloud-api|api)\//.test(c.req.path)) {
-    studioOwnerHeaders(c.get('auth'), (name, value) => c.header(name, value));
+    studioOwnerHeaders(c.get('auth'), (name, value) => {
+      if (name === 'Cache-Control' && c.res.headers.get(name) === 'no-store') return;
+      c.header(name, value);
+    });
   }
 };

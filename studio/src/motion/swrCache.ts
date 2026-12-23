@@ -170,10 +170,10 @@ function getStorage(): Storage | null {
 }
 
 export function getPrivateSwrIdentity(): string | null {
+  if (privateSessionEnabled() && !scopeVerifiedInTab) return null;
   if (activePrivateScope !== undefined) {
     return activePrivateScope;
   }
-  if (privateSessionEnabled()) return null;
   const storage = getStorage();
   if (!storage) return null;
   try {

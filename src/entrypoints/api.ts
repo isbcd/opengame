@@ -5280,16 +5280,13 @@ export function createApiApp(deps: CreateApiAppDeps): {
           ? amrPilotPatSession(auth.tokenId!, authCache, authStore, bridgeAmrPilotAuth, { patAuthEnabled: config.PAT_AUTH_ENABLED })
           : undefined
       : undefined;
-    // Forward Lens correlation response headers directly onto Node's ServerResponse because
-    // `RESPONSE_ALREADY_SENT` bypasses Hono's response header emission.
+    // The raw bridge bypasses Hono's response headers, including ownership and Lens correlation.
     if (!outgoing.headersSent) {
       studioOwnerHeaders(auth, (name, value) => outgoing.setHeader(name, value));
       const propHeaders = lens.getPropagationHeaders();
       for (const headerName of ['traceparent', 'x-request-id'] as const) {
         const value = propHeaders[headerName];
-        if (value && !outgoing.getHeader(headerName)) {
-          outgoing.setHeader(headerName, value);
-        }
+        if (value && !outgoing.getHeader(headerName)) outgoing.setHeader(headerName, value);
       }
     }
     await lens.startSpan('cloud-bridge.handle', async (span) => {
