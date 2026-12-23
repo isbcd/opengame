@@ -581,6 +581,20 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
       assert.equal(res.durationSec, 4);
       assert.ok(memStorage.objects.get(res.cleanStorageKey)!.byteLength > 1000);
       assert.ok(memStorage.objects.get(res.finalStorageKey)!.byteLength > 1000);
+
+      // Also exercise the lossless stream-copy fast-path on two homogeneous MP4 clips (with identical codecs/audio).
+      const fastRes = await stitcher.stitchDramaAd({
+        workspaceId: 'ws-test',
+        runId: 'run_real_ffmpeg_fast',
+        clips: [
+          { index: 1, buffer: await readFile(clip1Path) },
+          { index: 2, buffer: await readFile(clip1Path) },
+        ],
+        srt: '',
+      });
+      assert.equal(fastRes.usedFfmpeg, true);
+      assert.equal(fastRes.durationSec, 4);
+      assert.ok(memStorage.objects.get(fastRes.cleanStorageKey)!.byteLength > 1000);
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
