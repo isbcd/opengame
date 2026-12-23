@@ -5,6 +5,11 @@ const recoverable = new Set(['INVALID_EMAIL_OR_PASSWORD', 'INVALID_OTP', 'OTP_RA
   'TOO_MANY_ATTEMPTS', 'EMAIL_FLOW_EXPIRED', 'EMAIL_FLOW_INVALID', 'EMAIL_DOMAIN_BLOCKED',
   'EMAIL_DELIVERY_UNAVAILABLE', 'EMAIL_DELIVERY_REJECTED', 'ACCOUNT_BANNED', 'ACCOUNT_FROZEN',
   'ACCOUNT_CHANGED', 'PASSWORD_ALREADY_SET', 'TURNSTILE_FAILED']);
+// Only explicit pre-send refusals or a rejected recipient rule out delivery.
+// A delivery outage or an unclassified HTTP error can follow a send.
+const confirmedNoSend = new Set(['TURNSTILE_REQUIRED', 'TURNSTILE_FAILED', 'TURNSTILE_UNAVAILABLE',
+  'EMAIL_DOMAIN_BLOCKED', 'EMAIL_FLOW_EXPIRED', 'EMAIL_FLOW_INVALID', 'ACCOUNT_CHANGED',
+  'OTP_RATE_LIMITED', 'EMAIL_DELIVERY_REJECTED']);
 const unavailable = { code: 'AUTH_UNAVAILABLE' };
 
 // Only locally constructed errors can cross the transport boundary.
@@ -115,8 +120,7 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
     });
     if (signal.aborted || !current()) throw unavailable;
     if (!response.ok) {
-      if (response.status === 429 || ['TURNSTILE_FAILED', 'TURNSTILE_UNAVAILABLE', 'EMAIL_DOMAIN_BLOCKED',
-        'EMAIL_DELIVERY_REJECTED', 'OTP_RATE_LIMITED'].includes(data?.code)) releaseSend?.();
+      if (confirmedNoSend.has(data?.code)) releaseSend?.();
       if (data?.code === 'TURNSTILE_UNAVAILABLE') throw new FormFailure('CHALLENGE_UNAVAILABLE', response.status);
       const code = response.status === 429 && data?.code !== 'OTP_RATE_LIMITED' ? 'RATE_LIMITED' : data?.code;
       if (!recoverable.has(code)) throw unavailable;
