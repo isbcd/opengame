@@ -2,6 +2,9 @@
 import { act, useEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { apiUrl } from '../../../shared/api-paths';
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
+import { studioApiFetch } from '../utils/studioApiFetch';
 import { resetPublicBaseCache } from '../../../shared/public-base';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { acceptVerifiedSession, getHostedAccountState, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
@@ -46,8 +49,8 @@ let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
 beforeEach(() => {
-  sessionStorage.clear();
-  localStorage.clear();
+  safeSessionStorage()?.clear();
+  safeLocalStorage()?.clear();
   document.head.innerHTML = `<meta name="od-public-base" content="/studio" data-origin="${location.origin}"
     data-api="/studio/site-api" data-assets="/studio/assets" data-auth="/studio/auth-api">`;
   resetPublicBaseCache();
@@ -196,7 +199,7 @@ it.each(['twice', 'online', 'visibilitychange', '401', '503', 'offline'] as cons
     await act(async () => {
       if (event === '503') focusResponse = Promise.resolve(new Response(null, { status: 503 }));
       if (event === 'offline') focusResponse = Promise.reject(new TypeError('offline'));
-      if (event === '401') await fetch('/motion-api/projects');
+      if (event === '401') await studioApiFetch(apiUrl('projects'));
       else if (event === 'online' || event === 'visibilitychange') focusTab(event);
       else focusTab();
     });
