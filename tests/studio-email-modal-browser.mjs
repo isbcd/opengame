@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
 import { buildStudioDocumentSecurityHeaders } from '../src/entrypoints/studio-document-headers.ts';
+import { STUDIO_CSP_REPORT_PATH } from '../src/routes/csp-report.ts';
 import { chromium, firefox, webkit } from 'playwright';
 
 const studio = 'https://studio.example.test';
@@ -20,6 +21,8 @@ const { outputFiles } = await build({
       import { createRoot } from 'react-dom/client';
       import { autoChange, autoClick, autoSubmit } from '@powerformer/tracert/plugins';
       import { EntitlementPromoModal } from './studio/src/motion/EntitlementPromoModal';
+      import { saveAuthPendingDraft, readAuthPendingDraft } from './studio/src/motion/authRecoveryStore';
+      import { requestInteractionSignIn } from './studio/src/motion/game/gameAuthPrompt';
       import { startAccountLogin } from './studio/src/motion/accountLogin';
       import { subscribeEntitlementModal } from './studio/src/motion/entitlementModalBus';
       import { getHostedAccountState } from './studio/src/motion/AccountSettings';
@@ -47,11 +50,20 @@ const { outputFiles } = await build({
       const root = createRoot(document.querySelector('main'));
       subscribeEntitlementModal(request => root.render(<EntitlementPromoModal {...request} open
         onClose={() => { root.render(null); window.cancelled = true; }}
-        onBeforeAuthRedirect={() => window.storageProbe.safeSessionStorage().setItem('saved', 'once')}
-        pendingRedirectDraft={{ action: 'create_game', instruction: 'my draft' }}
-        onAuthSuccess={() => { window.replayed = true; }}
+        onBeforeAuthRedirect={window.homeBrief ? () => {
+          window.saves++;
+          saveAuthPendingDraft({ action: 'create_brief', instruction: 'my draft', autoResume: false });
+        } : undefined}
+        pendingRedirectDraft={window.homeBrief ? undefined : request.pendingRedirectDraft ?? { action: 'create_game', instruction: 'my draft' }}
+        onAuthSuccess={request.onAuthSuccess ?? (() => { window.replayed = true; })}
         onCompleted={() => { window.completed = getHostedAccountState(); root.render(null); }} />));
-      window.login = () => startAccountLogin({ hookId: 'header_signin', entryId: 'fixture' });
+      window.saves = 0;
+      window.readDraft = readAuthPendingDraft;
+      window.actions = [];
+      window.login = () => window.interaction
+        ? requestInteractionSignIn({ ...window.interaction, gameId: 'fixture-game', gameSource: 'community',
+            onAuthSuccess: () => window.actions.push(getHostedAccountState()) })
+        : startAccountLogin({ hookId: 'header_signin', entryId: 'fixture', studioId: 'game', workType: 'game' });
       window.login();
     `,
   },
@@ -90,6 +102,15 @@ async function run(browser, scenario, mobile) {
     }
     navigator.sendBeacon = (...args) => { inspect(args); return true; };
   }, { pattern: privateValues.source, api });
+  const interaction = {
+    favorite: { action: 'game_favorite', favoriteValue: true },
+    'favorite-miss': { action: 'game_favorite', favoriteValue: true },
+    like: { action: 'game_reaction', reactionValue: 1 },
+    dislike: { action: 'game_reaction', reactionValue: -1 },
+  }[scenario];
+  if (scenario === 'home-brief') await context.addInitScript(() => { window.homeBrief = true; });
+  if (scenario === 'dnt') await context.addInitScript(() => Object.defineProperty(navigator, 'doNotTrack', { value: '1' }));
+  if (interaction) await context.addInitScript(value => { window.interaction = value; }, interaction);
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
   const beacon = 'https://static.cloudflareinsights.com/beacon.min.js';
@@ -102,6 +123,17 @@ async function run(browser, scenario, mobile) {
     });
   });
   const errors = [], posts = [], challenges = new Set();
+  let entryId, attemptId;
+  function checkAttribution(params) {
+    if (scenario === 'dnt') {
+      if (params.has('entry_id') || params.has('studio') || params.has('work_type') || params.has('attempt_id')) errors.push('Tracking disabled');
+    } else if (interaction) {
+      entryId ??= params.get('entry_id');
+      if (!entryId || params.get('entry_id') !== entryId || params.get('studio') !== 'game' ||
+          params.get('hook_id') !== 'onboarding_signin') errors.push('Missing interaction attribution');
+    } else if (params.get('entry_id') !== 'fixture' || params.get('studio') !== 'game' ||
+        params.get('work_type') !== 'game' || params.get('hook_id') !== 'header_signin') errors.push('Missing sign-in attribution');
+  }
   let redirects = 0, resolutions = 0, starts = 0, submissions = 0, release;
   page.on('pageerror', () => errors.push('uncaught'));
   page.on('console', event => {
@@ -121,9 +153,10 @@ async function run(browser, scenario, mobile) {
     const path = url.pathname.replace(/^\/studio\//, '/');
     const html = (body, headers) => route.fulfill({ contentType: 'text/html', body, headers });
     if (url.href === beacon) return route.fulfill({ contentType: 'text/javascript', body: 'window.beaconExecuted = true;' });
-    if (path === '/api/security/csp-report') return route.fulfill({ status: 204 });
     if (privateValues.test(url.href) || (url.origin !== api && privateValues.test(request.postData() ?? ''))) errors.push('Unexpected destination');
     if (url.origin === studio) {
+      if (path === STUDIO_CSP_REPORT_PATH) return route.fulfill({ status: 204 });
+      if (path === '/motion-api/tracking' && request.method() === 'GET') return route.fulfill({ json: {} });
       if (path === '/control') return html(inject, policy(false));
       if (path === '/agent') return html(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="od-public-base" content="/studio" data-origin="${studio}" data-api="/studio" data-auth="/studio" data-assets="/studio">
@@ -133,10 +166,11 @@ async function run(browser, scenario, mobile) {
       if (path === '/app.js') return route.fulfill({ contentType: 'text/javascript', body: outputFiles[0].text });
       if (path === '/auth/login') {
         if (url.searchParams.get('prompt') === 'none') {
-          const landing = '/studio/auth/silent-complete' + (scenario === 'silent-miss' ? '?od_sso=miss' : '');
+          const landing = '/studio/auth/silent-complete' + (['silent-miss', 'favorite-miss'].includes(scenario) ? '?od_sso=miss' : '');
           return html(`<script>history.replaceState(null, '', ${JSON.stringify(landing)})</script>`);
         }
         if (!disabled && url.searchParams.get('prompt') !== 'login') errors.push('Expected interactive recovery');
+        checkAttribution(url.searchParams);
         redirects++;
         return html('Hosted login');
       }
@@ -158,7 +192,8 @@ async function run(browser, scenario, mobile) {
     }
     if (url.origin === api) {
       const [, prefix, ...segments] = url.pathname.split('/');
-      if (prefix !== 'api' || url.search) errors.push('Unexpected API path');
+      const allowed = ['entry_id', 'hook_id', 'attempt_id', 'studio', 'work_type'];
+      if (prefix !== 'api' || [...url.searchParams.keys()].some(key => !allowed.includes(key))) errors.push('Unexpected API path');
       const endpoint = segments.join('/');
       const headers = { 'access-control-allow-origin': studio, 'access-control-allow-credentials': 'true',
         'access-control-allow-headers': 'content-type', 'access-control-allow-methods': 'GET, POST' };
@@ -168,7 +203,7 @@ async function run(browser, scenario, mobile) {
       const redirect = location => browser.browserType() === webkit ? route.abort('failed')
         : route.fulfill({ status: 307, headers: { ...headers, location } });
       const json = (data, status = 200) => route.fulfill({ headers, json: data, status });
-      if (endpoint === 'v1/auth/providers') return json({ apiUrl: 'https://other.example.test', providers: ['email','google'], turnstile: { enabled: true, siteKey: 'test' } });
+      if (endpoint === 'v1/auth/providers') return json({ apiUrl: 'https://other.example.test', providers: scenario === 'email-only' ? ['email'] : ['email', 'google'], turnstile: { enabled: true, siteKey: 'test' } });
       if (endpoint === 'auth/account/resolve') {
         resolutions++;
         return json({ current: { appUserId: 'account-id', email: scenario === 'wrong-email' ? 'other@example.test' : email,
@@ -176,6 +211,15 @@ async function run(browser, scenario, mobile) {
       }
       if (request.method() === 'POST') {
         if (request.redirectedFrom()) errors.push('Credential request followed a redirect');
+        checkAttribution(url.searchParams);
+        if (scenario !== 'dnt') {
+          const retry = submissions > 0 || (scenario === 'start-failed' && starts === 1 && path.endsWith('/start'));
+          const id = url.searchParams.get('attempt_id');
+          if (!id || (attemptId && (id === attemptId) === retry)) {
+            errors.push('Unexpected attribution ID');
+          }
+          attemptId = id;
+        }
         posts.push(path);
         const body = request.postDataJSON();
         if (path.endsWith('/start') || path.endsWith('/sign-in/email')) {
@@ -183,6 +227,10 @@ async function run(browser, scenario, mobile) {
           challenges.add(body.turnstileToken);
         }
         if (endpoint === 'auth/email-flow/start') {
+          if (scenario === 'start-failed' && starts === 0) {
+            starts++;
+            return json({ code: 'TURNSTILE_FAILED' }, 403);
+          }
           if (++starts > 1 && scenario === 'register' && body.flowId !== flowId) errors.push('Wrong resend');
           return json(register ? { kind, stage: 'verify', email, flowId } : { kind: 'password' });
         }
@@ -221,11 +269,18 @@ async function run(browser, scenario, mobile) {
       const password = page.locator('input[type=password]');
       const address = page.locator('input[type=email]');
       await address.fill(email);
+      if (scenario === 'email-only') assert.equal(await page.locator('[data-auth-provider]').count(), 0);
       const protectedDialog = page.locator('dialog[data-studio-auth-private][data-tracert-ignore][data-tracert-mask]' +
         '[data-ph-no-capture][data-clarity-mask="true"][data-sentry-block][data-sentry-mask]');
       assert.equal(await protectedDialog.locator('input[type=email]').count(), 1);
       await page.waitForFunction(() => !document.querySelector('button[type=submit]').disabled);
       await address.press('Enter');
+      if (scenario === 'start-failed') {
+        await page.getByRole('alert').waitFor();
+        await page.waitForFunction(() => !document.querySelector('button[type=submit]').disabled);
+        assert.equal(starts, 1);
+        await address.press('Enter');
+      }
       if (register) {
         if (scenario === 'register') {
           const resend = page.getByRole('button', { name: /^Resend/ });
@@ -270,18 +325,36 @@ async function run(browser, scenario, mobile) {
         }
       }
     }
-    if (disabled || ['redirect-password', 'redirect-code', 'unavailable', 'silent-miss', 'wrong-email', 'mismatch', 'changed'].includes(scenario)) {
+    if (disabled || ['favorite-miss', 'redirect-password', 'redirect-code', 'unavailable', 'silent-miss', 'wrong-email', 'mismatch', 'changed'].includes(scenario)) {
       await page.waitForURL('**/auth/login?*');
       assert.equal(redirects, 1);
       if (!disabled) assert.equal(submissions, scenario === 'redirect-code' ? 0 : 1);
       if (disabled) {
         assert.equal(posts.length, 0);
         assert.equal(await page.locator('input[type=password]').count(), 0);
+      } else if (interaction) {
+        const draft = await page.evaluate(() => {
+          const stored = window.storageProbe.safeSessionStorage();
+          const key = Object.keys(stored).find(key => key.endsWith('.auth.pending-draft.v1'));
+          return key ? JSON.parse(stored.getItem(key)) : null;
+        });
+        assert.equal(draft?.action, 'game_favorite');
+        assert.equal(draft.favoriteValue, true);
+        assert.equal(draft.gameId, 'fixture-game');
+        assert.equal(draft.autoResume, true);
       } else assert.ok(await page.evaluate(() => JSON.stringify(window.storageProbe.safeSessionStorage()).includes('my draft')));
     } else if (!['expired', 'close'].includes(scenario)) {
       await page.waitForFunction(() => window.completed === 'signed-in');
       assert.equal(await page.locator('textarea').inputValue(), 'my draft');
       assert.equal(await page.evaluate(() => !!window.replayed), false);
+      assert.deepEqual(await page.evaluate(() => window.actions), interaction ? ['signed-in'] : []);
+      if (scenario === 'home-brief') {
+        assert.deepEqual(await page.evaluate(() => {
+          const draft = window.readDraft();
+          return [window.saves, draft?.action, draft?.instruction === 'my draft', !!draft?.autoResume];
+        }), [1, 'create_brief', true, false]);
+      }
+      if (interaction) assert.equal(await page.evaluate(() => !!window.readDraft()), false);
       assert.equal(redirects, 0);
       assert.equal(resolutions, 2);
     }
@@ -308,7 +381,7 @@ for (const engine of [chromium, firefox, webkit]) {
   test(engine.name(), async t => {
     const browser = await engine.launch();
     try {
-      for (const scenario of ['beacon', 'password', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
+      for (const scenario of ['beacon', 'password', 'home-brief', 'start-failed', 'email-only', 'dnt', 'favorite', 'favorite-miss', 'like', 'dislike', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
         'unavailable', 'silent-miss', 'wrong-email', 'mismatch', 'changed', 'redirect-password', 'redirect-code', ...Object.keys(badOrigins)]) {
         await t.test(scenario, () => run(browser, scenario, ['register', 'wrong', 'limited'].includes(scenario)));
       }

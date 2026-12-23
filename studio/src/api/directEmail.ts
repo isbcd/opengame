@@ -19,7 +19,15 @@ class FormFailure {
   }
 }
 
-type Attempt = { signal: AbortSignal; current(): boolean; chooseEmail(): boolean; retirePopup(): void; fallback(): void; exchange(email: string): Promise<void> };
+type Attempt = {
+  signal: AbortSignal;
+  current(): boolean;
+  chooseEmail(): boolean;
+  retirePopup(): void;
+  emailAttribution(attemptId?: string): URLSearchParams;
+  fallback(): void;
+  exchange(email: string): Promise<void>;
+};
 type Endpoint = 'email-flow/start' | 'email-flow/verify' | 'email-flow/complete' | 'sign-in/email';
 
 // Per-document backpressure only. The identity service enforces the shared limits.
@@ -56,6 +64,7 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
   const { signal, current, fallback } = attempt;
   let email = '';
   let flowId: string | undefined;
+  let attemptId: string | undefined;
   let busy = false;
   let stage: 'email' | 'password' | 'verify' | 'profile' | 'authenticated' = 'email';
   signal.addEventListener('abort', () => { flowId = undefined; email = ''; }, { once: true });
@@ -64,14 +73,20 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
     if (!hostedPopupApi || signal.aborted || !current()) throw unavailable;
     const quota = path === 'sign-in/email' ? signIn : emailFlow;
     quota.reserve();
-    const response = await fetcher(`${hostedPopupApi}/api/auth/${path}`, {
+    const terminal = path === 'sign-in/email' || path === 'email-flow/complete';
+    const query = attempt.emailAttribution(attemptId);
+    // Only continue a successful intermediate step. A retry after a server failure
+    // must not reuse the previous result event ID.
+    attemptId = undefined;
+    const suffix = query.size ? '?' + query.toString() : '';
+    const response = await fetcher(`${hostedPopupApi}/api/auth/${path}${suffix}`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
       credentials: 'include', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',
       signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     });
     if (signal.aborted || !current()) throw unavailable;
     // Never consume a successful credential response. Exchange checks the cookie-bound identity.
-    if (response.ok && (path === 'sign-in/email' || path === 'email-flow/complete')) return;
+    if (response.ok && terminal) return;
     const data = await response.json().catch(() => {
       // Rate limits may carry only a Retry-After header.
       if (response.status === 429) return {};
@@ -88,6 +103,7 @@ export function directEmail(attempt: Attempt, fetcher: typeof fetch = fetch) {
       throw new FormFailure(code, response.status, retryAfterSeconds);
     }
     if (!data || typeof data !== 'object') throw unavailable;
+    attemptId = query.get('attempt_id') ?? undefined;
     return data;
   }
 

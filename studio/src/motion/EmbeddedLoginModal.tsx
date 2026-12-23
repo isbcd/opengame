@@ -61,6 +61,15 @@ function isGameInteraction(pending: EntitlementPromoModalProps['pendingRedirectD
   return pending?.action === 'game_reaction' || pending?.action === 'game_favorite';
 }
 
+function preserveDraft(props: EntitlementPromoModalProps, returnTo: string, savePending = !isGameInteraction(props.pendingRedirectDraft)) {
+  clearGuestStudioAutoSubmit();
+  const pending = props.pendingRedirectDraft;
+  if (pending && savePending) saveAuthPendingDraft({ ...pending, returnTo, autoResume: false });
+  props.onBeforeAuthRedirect?.();
+  const draft = readAuthPendingDraft();
+  if (draft?.autoResume) saveAuthPendingDraft({ ...draft, autoResume: false });
+}
+
 async function resumeGameInteraction(props: EntitlementPromoModalProps) {
   if (!isGameInteraction(props.pendingRedirectDraft) || !props.onAuthSuccess) return;
   try { await props.onAuthSuccess(); } catch { /* The interaction owns its error feedback. */ }
@@ -98,6 +107,12 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   const [fallbackEntry] = useState(() => hostedPopupApi && !props.entryId ? newCampaignEntryId() : undefined);
   const entryId = props.entryId ?? fallbackEntry;
   const reported = useRef(false);
+  useEffect(() => { reported.current = false; }, [props.open, entryId]);
+  const reportPrimaryClick = () => {
+    if (reported.current || props.attribution?.signInClickReported || !entryId) return;
+    reported.current = true;
+    reportEntitlementPrimaryClick(true, props.hookId, entryId, props.attribution, routeCtx);
+  };
   const latest = useRef(props);
   latest.current = props;
   const saveForRedirect = useRef<() => void>(() => {});
@@ -120,7 +135,6 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     googleChallenge.current = null;
     clearGuestStudioAutoSubmit();
     if (hostedPopupApi) {
-      reported.current = false;
       const attempt = beginStudioLogin({
         returnTo, hookId: props.hookId, entryId, studioId: props.attribution?.studioId, workType: props.attribution?.workType,
         onExchanging: () => setRedirecting(true),
@@ -131,6 +145,8 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           if (closed.current || committed.current) return;
           committed.current = true;
           const current = latest.current;
+          // Home composers provide their draft only through the save callback.
+          try { preserveDraft(current, returnTo); } catch { /* A draft storage error cannot undo a confirmed session. */ }
           await resumeGameInteraction(current);
           if (!closed.current) (current.onCompleted ?? current.onClose)();
         },
@@ -157,13 +173,6 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     };
   }, [attemptVersion, props.open, props.hookId, entryId, props.attribution?.studioId, props.attribution?.workType, returnTo]);
 
-  const preserveDraft = (saveRedirectIntent = true) => {
-    clearGuestStudioAutoSubmit();
-    if (saveRedirectIntent && props.pendingRedirectDraft) saveAuthPendingDraft({ ...props.pendingRedirectDraft, returnTo, autoResume: false });
-    props.onBeforeAuthRedirect?.();
-    const draft = readAuthPendingDraft();
-    if (draft?.autoResume) saveAuthPendingDraft({ ...draft, autoResume: false });
-  };
   const saveInteraction = () => {
     const pending = props.pendingRedirectDraft;
     const saved = readAuthPendingDraft();
@@ -172,7 +181,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     }
   };
   saveForRedirect.current = () => {
-    preserveDraft(!isGameInteraction(props.pendingRedirectDraft));
+    preserveDraft(props, returnTo);
     saveInteraction();
   };
   const close = () => {
@@ -184,7 +193,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   };
   const hosted = async () => {
     if (redirectIntent.current || closed.current || committed.current) return;
-    preserveDraft(!isGameInteraction(props.pendingRedirectDraft));
+    preserveDraft(props, returnTo);
     setRedirecting(true);
     redirectIntent.current = true;
     closed.current = true;
@@ -200,7 +209,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     if (closed.current || committed.current) return;
     const resumeInteraction = isGameInteraction(props.pendingRedirectDraft) && props.onAuthSuccess;
     // Same-page game interactions use their live callback, not the redirect recovery store.
-    preserveDraft(!resumeInteraction);
+    preserveDraft(props, returnTo, !resumeInteraction);
     const confirmed = await probeHostedAccountAfterSignIn();
     if (closed.current || committed.current) return;
     if (!confirmed) throw { code: 'AUTH_UNAVAILABLE' };
@@ -252,11 +261,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         }} transport={direct?.transport ?? transport} onChallengeUnavailable={direct?.fallback}
           theme={theme} compact={!showcaseVisible}
           onAuthenticated={direct?.finish ?? authenticated}
+          onEmailStart={direct ? reportPrimaryClick : undefined}
           onProvider={direct ? provider => {
-            if (!reported.current && !props.attribution?.signInClickReported && entryId) {
-              reported.current = true;
-              reportEntitlementPrimaryClick(true, props.hookId, entryId, props.attribution, routeCtx);
-            }
+            reportPrimaryClick();
             setRedirecting(true);
             void direct.popup(provider);
           } : hosted}

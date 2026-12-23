@@ -1,6 +1,6 @@
 import type { AuthProviders } from './EmbeddedAuthForm';
 import { claimHostedPopup, hostedPopupApi } from '../utils/hostedPopup';
-import { hostedPopupClient, socialProviders, type Provider } from '../api/hostedPopup';
+import { hostedPopupClient, signInAttribution, socialProviders, type Provider } from '../api/hostedPopup';
 import { buildLoginUrl } from './accountLogin';
 import { cancelAuthPendingIntent } from './authRecoveryStore';
 import { markOdSilentSignInResolved, odSilentSignInFrame, silentSignInFrameUrl } from './odSilentSignIn';
@@ -156,10 +156,15 @@ export function beginStudioLogin(options: Options) {
     }
   }
 
+  // Use the same normalized fields as social sign-in, reevaluating consent at each step.
+  function emailAttribution(attemptId?: string) {
+    const login = new URL(buildLoginUrl(options.returnTo, attribution), location.origin);
+    return signInAttribution(login.searchParams, attemptId);
+  }
   const chooseEmail = () => {
     if (!current() || exchanging) return false;
     emailSelected = true;
     return true;
   };
-  return { signal, current, abort, fallback, providers, popup, retirePopup, chooseEmail, exchange: (expectedEmail: string) => exchangeSession(expectedEmail) };
+  return { signal, current, abort, fallback, providers, popup, retirePopup, chooseEmail, emailAttribution, exchange: (expectedEmail: string) => exchangeSession(expectedEmail) };
 }

@@ -19,6 +19,7 @@ async function setup() {
   const { directEmail } = await import('./directEmail');
   const controller = new AbortController();
   const attempt = { signal: controller.signal, current: vi.fn(() => true), chooseEmail: vi.fn(() => true), retirePopup: vi.fn(),
+    emailAttribution: vi.fn((_attemptId?: string) => new URLSearchParams()),
     exchange: vi.fn(async (_address: string) => {}), fallback: vi.fn() };
   const fetcher = vi.fn<typeof fetch>();
   const client = directEmail(attempt, fetcher);
@@ -151,4 +152,17 @@ it('will not replay the password after AMR success, even if exchange fails', asy
   await finish();
   expect(fetcher).toHaveBeenCalledTimes(2);
   expect(exchange).toHaveBeenCalledOnce();
+});
+
+it('cannot complete an attempt or repeat credentials when the exchange returns without confirmation', async () => {
+  const { fetcher, transport, finish, exchange, fallback } = await setup();
+  fetcher.mockResolvedValueOnce(Response.json(known)).mockResolvedValueOnce(Response.json({}));
+  await transport.start(start);
+  await transport.password(password);
+  await finish();
+  await finish();
+  await expect(transport.password(password)).rejects.toStrictEqual({ code: 'AUTH_UNAVAILABLE' });
+  expect(exchange).toHaveBeenCalledExactlyOnceWith(email);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fallback).not.toHaveBeenCalled();
 });

@@ -215,3 +215,16 @@ it('lets the user change providers after denial, keeping the entry but issuing a
   expect(window.location.assign).not.toHaveBeenCalled();
   expect(odSilentSignInFrame.run).not.toHaveBeenCalled();
 });
+
+it('keeps a configured email-only dialog and projects only public challenge fields', async () => {
+  const attempt = begin();
+  read.mockResolvedValueOnce(Response.json({
+    providers: ['email', 'unrecognized'], extra: 'unused',
+    turnstile: { enabled: true, siteKey: 'fixture', extra: 'unused' },
+  }));
+  await expect(attempt.providers()).resolves.toStrictEqual({
+    providers: ['email'], forgotPasswordUrl: new URL('/cloud/forgot-password', location.origin).href,
+    turnstile: { enabled: true, siteKey: 'fixture' },
+  });
+  expect(window.location.assign).not.toHaveBeenCalled();
+});

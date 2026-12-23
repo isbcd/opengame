@@ -13,9 +13,12 @@ vi.mock('./tracking', async original => ({ ...await original<typeof import('./tr
 vi.mock('./trackingV2', async original => ({ ...await original<typeof import('./trackingV2')>(), trackV2ElementClicked: vi.fn() }));
 vi.mock('./hostedPopupLogin', () => ({
   beginStudioLogin: (options: { disconnect: () => void }) => ({
-    providers: async () => ({ providers: ['github'], turnstile: { enabled: false } }),
+    providers: async () => ({ providers: ['github', 'email'], turnstile: { enabled: false } }),
     signal: new AbortController().signal, abort: vi.fn(), current: () => true, popup: options.disconnect,
   }),
+}));
+vi.mock('../api/directEmail', () => ({
+  directEmail: () => ({ transport: { start: async () => ({ kind: 'password' }) } }),
 }));
 vi.mock('./AccountSettings', () => ({ useAccountSummary: () => ({ account: null }) }));
 
@@ -41,6 +44,30 @@ it.each([false, true])('reports one gate click per entry unless previously repor
         area: 'entitlement_gate', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: 'origin',
       }), { studio: 'design' });
     }
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
+
+it.each([false, true])('shares a single primary click across email, change and provider selection (%s)', async signInClickReported => {
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EmbeddedLoginModal open mode="guest" hookId="studio_generate" entryId="origin"
+      attribution={{ studioId: 'game', workType: 'game', signInClickReported }} onClose={() => {}} />));
+    await act(async () => host.querySelector('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
+    expect(host.querySelector('input[type=password]')).toBeTruthy();
+    expect(trackMotion).toHaveBeenCalledTimes(signInClickReported ? 0 : 1);
+    if (!signInClickReported) {
+      expect(trackV2ElementClicked).toHaveBeenCalledWith(expect.objectContaining({
+        element: 'sign_in', entry_id: 'origin',
+      }), { studio: 'game', workType: 'game' });
+    }
+    await act(async () => host.querySelector<HTMLButtonElement>('.om-auth-account button')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-auth-provider=github]')!.click());
+    expect(trackMotion).toHaveBeenCalledTimes(signInClickReported ? 0 : 1);
+    expect(trackV2ElementClicked).toHaveBeenCalledTimes(signInClickReported ? 0 : 1);
   } finally {
     act(() => root.unmount());
     host.remove();

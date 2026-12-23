@@ -10,7 +10,7 @@ export type Provider = keyof typeof providerOrigins;
 export const socialProviders = Object.keys(providerOrigins) as Provider[];
 
 /** Reuse the normalized handoff fields without forwarding Studio navigation parameters. */
-function socialAttribution(params: URLSearchParams) {
+export function signInAttribution(params: URLSearchParams, attemptId?: string) {
   const query = new URLSearchParams();
   if (params.get('tracking') === 'off') return query;
   const hook = params.get('hook_id');
@@ -18,7 +18,7 @@ function socialAttribution(params: URLSearchParams) {
   if (hook && entry) {
     query.set('hook_id', hook);
     query.set('entry_id', entry);
-    query.set('attempt_id', crypto.randomUUID());
+    query.set('attempt_id', attemptId ?? crypto.randomUUID());
   }
   const studio = params.get('studio');
   if (studio) query.set('studio', studio);
@@ -53,7 +53,7 @@ export function hostedPopupClient(signal: AbortSignal, fetcher: typeof fetch = f
       const errorCallbackURL = new URL(publicUrl('/auth/popup-error/' + attemptId), location.origin).href;
       const result = await request('auth/sign-in/social', {
         provider, callbackURL: callback.href, errorCallbackURL,
-      }, socialAttribution(callback.searchParams));
+      }, signInAttribution(callback.searchParams));
       const url = new URL(result.url);
       if (url.origin !== providerOrigins[provider] || url.username || url.password) throw new Error('Invalid provider');
       return url.href;

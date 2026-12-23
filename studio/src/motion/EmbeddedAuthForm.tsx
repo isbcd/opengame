@@ -30,6 +30,7 @@ export type EmbeddedAuthFormProps = {
   theme: 'light' | 'dark';
   compact: boolean;
   onChallengeUnavailable?: () => void;
+  onEmailStart?: () => void;
   hostedRecoveryNotice?: string;
 };
 
@@ -134,6 +135,7 @@ export function EmbeddedAuthForm(props: EmbeddedAuthFormProps) {
     }
     try {
       if (initial || resend) {
+        if (initial) props.onEmailStart?.();
         const result = await props.transport.start({ email: email.trim(), locale: props.locale,
           resend, ...challenge });
         setFlow(result);
