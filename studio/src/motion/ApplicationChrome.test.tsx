@@ -1131,6 +1131,23 @@ it('prompts before switching workspace when dirty drafts exist and aborts if use
   }
 });
 
+it('exits entity routes using the configured Studio page prefix after a workspace change', () => {
+  document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+    origin: window.location.origin,
+    pagePrefix: '/studio',
+    apiPrefix: '/studio/_api/site',
+    authPrefix: '/studio/_api/game',
+    assetPrefix: '/studio-assets/game/build',
+  }));
+  resetPublicBaseCache();
+  const origin = window.location.origin;
+  expect(workspaceSwitchExitHref(origin + '/studio/design/projects/old-team')).toBe('/design');
+  expect(workspaceSwitchExitHref(origin + '/studio/agent/old-chat')).toBe('/agent');
+  expect(workspaceSwitchExitHref(origin + '/studio/game/?game=old-game')).toBe('/studios/game');
+  expect(workspaceSwitchExitHref(origin + '/studio/design/')).toBeNull();
+  expect(workspaceSwitchExitHref(origin + '/studio-other/agent/old-chat')).toBeNull();
+});
+
 it('exits workspace-scoped entity routes before broadcasting motion:account-changed on workspace switch (OPEND-8451)', async () => {
   expect(workspaceSwitchExitHref('https://example.test/agent/853efcea-6506-5b00-ab03-bd55899763f9')).toBe('/agent');
   expect(workspaceSwitchExitHref('https://example.test/design/projects/proj-123')).toBe('/design');

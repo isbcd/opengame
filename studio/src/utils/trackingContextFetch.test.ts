@@ -5,6 +5,7 @@ import { gatewayRequest } from '../motion/gatewayClient';
 import { projectSourceReadUrl } from '../../../shared/project-source-url';
 import { studioApiFetch } from './studioApiFetch';
 import { apiUrl } from '../../../shared/api-paths';
+import { renderPublicBaseMeta, resetPublicBaseCache } from '../../../shared/public-base';
 import { installTrackingContextFetch, onWorkspaceRevoked, trackingContextRequestInit } from './trackingContextFetch';
 
 const context = '22222222-2222-2222-2222-222222222222';
@@ -183,6 +184,44 @@ it('signals only trusted workspace revocations and never replays a denied operat
   } finally {
     uninstall();
     unsubscribe();
+  }
+});
+
+it('recognizes the configured site API prefix for workspace denials without replaying writes', async () => {
+  document.head.insertAdjacentHTML('beforeend', renderPublicBaseMeta({
+    origin: window.location.origin,
+    pagePrefix: '/studio',
+    apiPrefix: '/studio/_api/site',
+    authPrefix: '/studio/_api/game',
+    assetPrefix: '/studio-assets/game/build',
+  }));
+  resetPublicBaseCache();
+  const notify = vi.fn();
+  const unsubscribe = onWorkspaceRevoked(notify);
+  const fetcher = vi.fn<typeof fetch>();
+  vi.stubGlobal('fetch', fetcher);
+  const uninstall = installTrackingContextFetch();
+  try {
+    for (const [path, count] of [
+      ['/studio/_api/site/api/projects/x', 1],
+      ['/studio/_api/site/motion-api/projects', 2],
+      ['/studio/_api/site/cloud-api/games', 3],
+      ['/studio/_api/site-other/api/projects/x', 3],
+      ['/studio/_api/game/api/projects/x', 3],
+      ['https://other.example/studio/_api/site/api/projects/x', 3],
+    ] as const) {
+      const denied = new Response('denied', { status: 404, headers: { 'X-Workspace-Revoked': '1' } });
+      Object.defineProperty(denied, 'url', { value: new URL(path, location.href).href });
+      fetcher.mockResolvedValueOnce(denied);
+      expect(await window.fetch(path, { method: 'POST' })).toBe(denied);
+      expect(notify).toHaveBeenCalledTimes(count);
+    }
+    expect(fetcher).toHaveBeenCalledTimes(6);
+  } finally {
+    uninstall();
+    unsubscribe();
+    document.querySelector('meta[name="od-public-base"]')?.remove();
+    resetPublicBaseCache();
   }
 });
 

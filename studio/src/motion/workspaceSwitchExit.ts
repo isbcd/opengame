@@ -1,3 +1,4 @@
+import { studioHref } from '../utils/publicBase';
 import { safeSessionStorage } from '../utils/safeStorage';
 import { navigateWorkspaceHistory } from '../utils/workspaceHistory';
 import type { CloudAccountSummary } from './cloudAccountTypes';
@@ -51,7 +52,7 @@ export function recoveredFromRemovedTeam(previous: CloudAccountSummary | null, c
  */
 export function workspaceSwitchExitHref(href: string): string | null {
   try {
-    const url = new URL(href, 'http://localhost');
+    const url = new URL(studioHref(href), 'http://localhost');
     const path = url.pathname.replace(/\/+$/, '') || '/';
     if (/^\/agent\/.+/.test(path)) return '/agent';
     if (/^\/design\/projects\/.+/.test(path)) return '/design';

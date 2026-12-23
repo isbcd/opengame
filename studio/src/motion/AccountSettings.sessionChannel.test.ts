@@ -4,12 +4,12 @@ import { createRoot } from 'react-dom/client';
 import { afterAll, expect, it, vi } from 'vitest';
 
 const hooks = vi.hoisted(() => {
-  // Node broadcasts across Vitest threads. Give this simulated browser its
-  // own channels while keeping native delivery between its tabs.
-  const browser = crypto.randomUUID();
+  // Node shares native channels across Vitest threads. Only tabs in this file share this prefix.
+  const scope = crypto.randomUUID();
   vi.stubGlobal('BroadcastChannel', class extends BroadcastChannel {
-    constructor(name: string) { super(`${browser}:${name}`); }
+    constructor(name: string) { super(`${scope}:${name}`); }
   });
+
   // The merged host announces its public base before any module reads it.
   const meta = document.createElement('meta');
   meta.name = 'od-public-base';

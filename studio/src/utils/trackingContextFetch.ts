@@ -1,4 +1,5 @@
 import { apiRelativePath } from '../../../shared/api-paths';
+import { readPublicBase } from '../../../shared/public-base';
 import { currentTrackingContext } from '../../../tracking/browser-attribution';
 
 const revocationListeners = new Set<() => void>();
@@ -63,8 +64,10 @@ export function installTrackingContextFetch(host: Window = window): () => void {
     // Keep the original denial intact. Never replay a request in the fallback workspace.
     if ((response.status === 403 || response.status === 404) && response.headers.get('X-Workspace-Revoked') === '1' && response.url && !response.redirected) {
       const url = new URL(response.url);
+      const prefix = readPublicBase()?.apiPrefix;
+      const path = prefix && url.pathname.startsWith(prefix + '/') ? url.pathname.slice(prefix.length) : url.pathname;
       // Editor APIs also use /api/. Do not expand the set of routes receiving tracking headers.
-      if (url.origin === host.location.origin && (apiRelativePath(url.pathname) || url.pathname.startsWith('/api/'))) {
+      if (url.origin === host.location.origin && (apiRelativePath(path) || path.startsWith('/api/'))) {
         notifyWorkspaceRevoked();
       }
     }

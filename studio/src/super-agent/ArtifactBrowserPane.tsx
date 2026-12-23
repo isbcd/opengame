@@ -5251,7 +5251,7 @@ export function ArtifactBrowserPane({
             </div>
           </div>
 
-          {isOpenDesignCloudArtifact ? null : motionToolsNode && motionToolbarHost ? createPortal(
+          {isOpenDesignCloudArtifact || (isTvCanvas && !showNewTab) ? null : motionToolsNode && motionToolbarHost ? createPortal(
             <>
               <div className="motion-viewer-navigation">{viewerNavigation}{motionToolsNode}</div>
               <div className="motion-viewer-actions">{sharePopoverNode}{browserMenuPopoverNode}</div>
