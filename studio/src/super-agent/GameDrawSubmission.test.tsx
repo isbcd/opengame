@@ -6,7 +6,7 @@ import { bindChatAccount } from '../motion/chatOwner';
 import { clearPrivateSwrCache, setPrivateSwrIdentity } from '../motion/swrCache';
 import { I18nProvider } from '../i18n/I18n';
 import { chatHydration, hydrationCases } from '../motion/chatHydrationTestHarness';
-import { getRemixState, resetGameSkinsForTest } from '../motion/game/gameSkins';
+import { getRemixState, resetGameSkinsForTest, type ThemeAiPart } from '../motion/game/gameSkins';
 import { remixTemplateFor } from '../motion/game/gameSkinTemplates';
 import { setCachedCloudDisklessMode, setCloudAuthHint } from '../utils/cloudRuntime';
 import { GameHeroPicker } from './GameHeroPicker';
@@ -53,10 +53,10 @@ afterEach(() => {
 for (const kind of ['hero', 'theme']) {
   const element = (name: string) => document.querySelector<HTMLInputElement>(`[data-testid="remix-${kind}-${name}"]`);
   const click = (name: string) => act(async () => element(name)!.click());
-  async function start() {
+  async function start(parts: ThemeAiPart[] = template.themeAi.parts) {
     const Picker = kind === 'hero' ? GameHeroPicker : GameThemeAiPicker;
     act(() => root.render(<I18nProvider initialLocale="en">
-      <Picker gameId="gold-miner" game={null} template={template} selection={{ skinId: 'sea', params: {} }} onChange={change} />
+      <Picker gameId="gold-miner" game={null} template={{ ...template, themeAi: { ...template.themeAi, parts } }} selection={{ skinId: 'sea', params: {} }} onChange={change} />
     </I18nProvider>));
     await click('ai');
     await click('example');
@@ -118,10 +118,12 @@ for (const kind of ['hero', 'theme']) {
   it.each([
     { outcome: 'confirmed failure', flags: { remoteTerminal: true, retryable: true, savePending: false }, next: 'generate' },
     { outcome: 'unknown result', flags: { retryable: true }, next: 'status' },
-    { outcome: 'missing retry permission', flags: { remoteTerminal: true }, next: 'status' },
+    { outcome: 'different job', flags: { id: 'other', remoteTerminal: true, retryable: true, savePending: false }, next: 'status' },
+    { outcome: 'unknown save state', flags: { remoteTerminal: true, retryable: true }, next: 'status' },
+    { outcome: 'missing retry permission', flags: { remoteTerminal: true, savePending: false }, next: 'status' },
     { outcome: 'unsaved picture', flags: { remoteTerminal: true, retryable: true, savePending: true }, next: 'retry_save' },
-    { outcome: 'produced picture', flags: { remoteTerminal: true, retryable: true, assets: [{ id: 'image' }] }, next: 'status' },
-    { outcome: 'saved picture', flags: { remoteTerminal: true, retryable: true, libraryAssets: [{ assetId: 'image', versionId: 'v1' }] }, next: 'status' },
+    { outcome: 'produced picture', flags: { remoteTerminal: true, retryable: true, savePending: false, assets: [{ id: 'image' }] }, next: 'status' },
+    { outcome: 'saved picture', flags: { remoteTerminal: true, retryable: true, savePending: false, libraryAssets: [{ assetId: 'image', versionId: 'v1' }] }, next: 'status' },
   ])(kind + ' recovers after interrupted polling and a $outcome only on another click', async ({ flags, next }) => {
     bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as never);
     const actions: string[] = [];
@@ -149,6 +151,53 @@ for (const kind of ['hero', 'theme']) {
       vi.useRealTimers();
       bindChatAccount(null);
     }
+  });
+
+  it(kind + ' never releases an unsaved picture on a failed save attempt', async () => {
+    bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as never);
+    const actions: string[] = [];
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.endsWith('/file')) return new Response('image');
+      const { action, jobId } = JSON.parse(String(init.body)).arguments;
+      actions.push(jobId ? action + '/' + jobId : action);
+      if (actions.length === 1) return Response.json({ job: { id: 'one', state: 'failed', savePending: true } });
+      if (actions.length === 2) return Response.json({
+        job: { id: 'one', state: 'failed', remoteTerminal: true, retryable: true, savePending: false },
+      });
+      return success();
+    });
+    try {
+      await start();
+      await click('generate');
+      expect(actions).toEqual(['generate', 'retry_save/one']);
+      await click('generate');
+      expect(actions).toEqual(['generate', 'retry_save/one', 'retry_save/one']);
+      expect(change).toHaveBeenCalledOnce();
+    } finally { bindChatAccount(null); }
+  });
+
+  if (kind === 'theme') it('keeps the scene and requests only missing pictures under the original account', async () => {
+    bindChatAccount({ state: 'signed-in', userId: 'first', activeWorkspace: { id: 'shared' } } as never);
+    const requests: string[] = [];
+    let back = false;
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      if (url.endsWith('/file')) return new Response('image');
+      const part = JSON.parse(String(init.body)).arguments.name.split(' · ').at(-1);
+      requests.push(part + '/' + new Headers(init.headers).get('x-studio-draft-user-id'));
+      if (part === 'bg' || back) return success();
+      return Response.json({ code: 'DRAFT_OWNER_MISMATCH', current: { label: 'Second', user: 'second', workspace: 'shared' } }, { status: 409 });
+    });
+    try {
+      await start([{ asset: 'bg', role: 'scene' }, { asset: 'player', role: 'hero' }, { asset: 'sky', role: 'sky' }]);
+      expect(element('failed')?.textContent).toContain('Switch back to the original account');
+      await click('generate');
+      expect(element('failed')?.textContent).not.toContain('charge');
+      expect(change).not.toHaveBeenCalled();
+      back = true;
+      await click('generate');
+      expect(requests).toEqual(['bg/first', ...Array(3).fill(['player/first', 'sky/first']).flat()]);
+      expect(change).toHaveBeenCalledOnce();
+    } finally { bindChatAccount(null); }
   });
 
   it.each(['retry_save', 'read', 'status'])(kind + ' keeps %s bound through account and workspace conflicts', async action => {
@@ -220,7 +269,7 @@ for (const kind of ['hero', 'theme']) {
       });
       await click('resume');
       expect(owners).toEqual(['first']);
-      expect(element('failed')?.textContent).toContain('Second');
+      expect(element('failed')?.textContent).toContain('Second. Sending again will use this account');
       await click('generate');
       expect(owners).toEqual(['first', 'second']);
     } finally {
