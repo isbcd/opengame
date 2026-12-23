@@ -1,3 +1,5 @@
+import { chatHeaders, submissionConflict, type ChatSubmission } from '../../../shared/chat-submission';
+import { captureChatResponseScope } from '../utils/chatResponseScope';
 import { trackingContextForRequest } from '../utils/trackingContextFetch';
 import { getPrivateCacheEpoch, subscribePrivateCacheInvalidation } from './swrCache';
 import { getCachedCloudDisklessMode } from '../utils/cloudRuntime';
@@ -21,6 +23,7 @@ export { peekCachedGateway, type LoadedGateway } from './gatewayCache';
 
 export type CloudApiError = Error & {
   status?: number;
+  current?: unknown;
   code?: string;
   errorCode?: string;
   applied?: boolean;
@@ -63,14 +66,16 @@ export async function gatewayRequest<T>(
   path: string,
   method = 'GET',
   body?: unknown,
-  options?: { suppressAuthRecovery?: boolean; timeoutMs?: number; signal?: AbortSignal },
+  options?: { submission?: ChatSubmission; suppressAuthRecovery?: boolean; timeoutMs?: number; signal?: AbortSignal },
 ): Promise<T> {
   const upperMethod = method.toUpperCase();
   const isRead = upperMethod === 'GET' || upperMethod === 'HEAD';
   if (!isRead) invalidateGatewayCache();
   const endpoint = apiUrl(path);
   const trackingContext = trackingContextForRequest(endpoint);
-  const headers: Record<string, string> = {};
+  const submission = !isRead && options?.submission;
+  const scope = submission && captureChatResponseScope(submission);
+  const headers: Record<string, string> = submission ? await chatHeaders(submission) : {};
   if (body !== undefined) headers['Content-Type'] = 'application/json';
   if (trackingContext) headers['X-Tracking-Context'] = trackingContext;
   const timeoutMs = options?.timeoutMs ?? (isRead ? DEFAULT_READ_TIMEOUT_MS : 0);
@@ -101,6 +106,8 @@ export async function gatewayRequest<T>(
   const { response, data } = timeoutMs > 0 || options?.signal
     ? await runWithRequestTimeout(executeFetch, timeoutMs, options?.signal)
     : await executeFetch();
+  const current = submissionConflict(response.status, data ?? {});
+  if (!current && scope && !scope.current()) throw new DOMException('The active workspace changed.', 'AbortError');
   if (!response.ok) {
     const message = typeof data.error === 'string'
       ? data.error
@@ -114,6 +121,7 @@ export async function gatewayRequest<T>(
         : undefined;
     const error = new Error(message) as CloudApiError;
     error.status = response.status;
+    if (current) error.current = current;
     if (code && /^[a-z0-9_.-]{1,64}$/i.test(code)) error.code = code;
     if (typeof data.errorCode === 'string') error.errorCode = data.errorCode;
     if (data.applied === false) error.applied = false;

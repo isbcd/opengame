@@ -1,4 +1,4 @@
-import { submissionConflict } from '../../../../../shared/chat-submission.ts';
+import { chatHeaders, submissionConflict, type ChatSubmission } from '../../../../../shared/chat-submission.ts';
 import { accountGatewayRequest, reportAuthFailure } from '../../../../../studio/src/gameHostBoundary/account.ts';
 import { DEFAULT_READ_TIMEOUT_MS, retryOnTimeout, runWithRequestTimeout } from '../../../../../studio/src/motion/requestTimeout.ts';
 import type { GatewayStatus, Model } from '../../../../../shared/gateway.ts';
@@ -8,7 +8,7 @@ import { getGameHost } from '../binding.ts';
 import { mediaModels, shellCatalog } from './models.ts';
 import { apiUrl } from './paths.ts';
 
-type Options = { signal?: AbortSignal; timeoutMs?: number; suppressAuthRecovery?: boolean };
+type Options = { submission?: ChatSubmission; signal?: AbortSignal; timeoutMs?: number; suppressAuthRecovery?: boolean };
 
 async function json<T>(endpoint: string, init: RequestInit, suppressAuthRecovery?: boolean): Promise<T> {
   const { api, storage, signal } = getGameHost();
@@ -61,9 +61,10 @@ export async function gatewayRequest<T>(path: string, method = 'GET', body?: unk
     return await accountGatewayRequest(relative, method, body) as T;
   }
   const timeout = options.timeoutMs ?? (/^(GET|HEAD)$/i.test(method) ? DEFAULT_READ_TIMEOUT_MS : 0);
+  const headers = options.submission && method.toUpperCase() === 'POST' ? await chatHeaders(options.submission) : {};
   return runWithRequestTimeout(signal => json<T>(apiUrl(path), {
     method, signal,
-    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
+    ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }),
   }, options.suppressAuthRecovery), timeout, options.signal);
 }
 
@@ -96,10 +97,11 @@ export async function loadGateway({ refresh = false } = {}) {
   }
 }
 
-export function assetRequest<T>(args: Record<string, unknown>) {
+export function assetRequest<T>(args: Record<string, unknown>, submission?: ChatSubmission) {
+  const isRead = ['list', 'get', 'jobs'].includes(String(args.action));
   return gatewayRequest<T>('phase1/call', 'POST', {
     name: assetUseTool.name, arguments: args, channel: 'gui',
-  }, { suppressAuthRecovery: ['list', 'get', 'jobs'].includes(String(args.action)) });
+  }, { suppressAuthRecovery: isRead, submission: isRead ? undefined : submission });
 }
 
 export function listAssetsCached(args: AssetListArgs) {

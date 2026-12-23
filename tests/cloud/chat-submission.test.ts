@@ -62,7 +62,7 @@ for (const mode of ['single', 'split', 'legacy'] as const) {
     t.after(() => rm(root, { recursive: true, force: true }));
     const api = createMergedSiteTestApp(root, { ...env, APP_DATA_DIR: root }, store);
     const owner = { 'x-studio-draft-user-id': a.user.id, 'x-studio-draft-workspace-id': a.workspace.id };
-    for (const path of [apiUrl('super-agent/chats'), apiUrl('super-agent/chats/id/turn'),
+    for (const path of [apiUrl('phase1/call'), apiUrl('models/generate'), apiUrl('super-agent/chats'), apiUrl('super-agent/chats/id/turn'),
       apiUrl('super-agent/chats/id/queue'), apiUrl('super-agent/chats/id/queue/item'),
       ...[CLOUD_API_PREFIX, LEGACY_API_PREFIX].flatMap(prefix =>
         ['/games', '/games/template/remix', '/games/copy/trailer'].map(path => prefix + path))]) {

@@ -197,6 +197,9 @@ test('mounted clients route account operations to the host and isolate late tuni
   await ui.assetRequest({ action: 'list' });
   assert.equal(calls.at(-1).url, base + '/phase1/call');
   assert.equal(JSON.parse(calls.at(-1).init.body).arguments.action, 'list');
+  assert.equal(new Headers(calls.at(-1).init.headers).has('x-studio-draft-user-id'), false);
+  await ui.assetRequest({ action: 'retry_save' }, { binding: { owner: { user: 'a' } } });
+  assert.equal(new Headers(calls.at(-1).init.headers).get('x-studio-draft-state'), 'user-only');
   await ui.motionApi('/games?limit=3', {}, 'one two');
   assert.equal(calls.at(-1).url, base + '/games?limit=3&projectId=one%20two');
   await assert.rejects(ui.webPublishClient.list(), ui.WebPublishApiError);
