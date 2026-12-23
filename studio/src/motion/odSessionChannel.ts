@@ -94,9 +94,8 @@ function listenForSession(target: BroadcastChannel, listener: SessionListener): 
     return () => target.removeEventListener('message', listener);
   }
   if (!('onmessage' in target)) return () => {};
-  let listeners = messageListeners.get(target);
-  if (!listeners) {
-    listeners = new Set();
+  const listeners = messageListeners.get(target) ?? new Set<SessionListener>();
+  if (!messageListeners.has(target)) {
     messageListeners.set(target, listeners);
     target.onmessage = event => listeners.forEach(notify => notify(event));
   }

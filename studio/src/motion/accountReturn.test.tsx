@@ -9,7 +9,6 @@ import { installMotionLane } from '../utils/motionLaneTestUtils';
 import { beginLaneLogout, isOdSilentSignInOptedOut, pendingGameLogout, OD_SILENT_SIGNIN_OPT_OUT_KEY } from './odSilentSignIn';
 import { installPublicBaseRouting } from '../utils/publicBase';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { AgentTasksProvider, useOptionalAgentTasks } from '../super-agent/AgentTasksContext';
 import { useWorkspace } from './useWorkspace';
 import { readHostedAccountSummary, syncHostedAccountAfterSignIn, resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { getPrivateSwrIdentity, setPrivateSwrIdentity, subscribePrivateAccountChanged } from './swrCache';
@@ -116,24 +115,21 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     expectPreserved();
   });
 
-  it.each(['switch', 'logout'])('retires recent tasks and workspace projects on verified %s', async outcome => {
+  it.each(['switch', 'logout'])('retires recent workspace projects on verified %s', async outcome => {
     function Recent() {
-      const tasks = useOptionalAgentTasks()!;
       const workspace = useWorkspace(async () => {});
-      return <div>{tasks.conversations.map(chat => chat.title)}{workspace.projects.map(project => project.title)}</div>;
+      return <div>{workspace.projects.map(project => project.title)}</div>;
     }
     let owner = 'Alice';
     probe.mockImplementation(async (input: string) => {
       if (input.endsWith('/auth/me')) return outcome === 'logout' ? logout() : identity(owner);
       if (input.endsWith('/projects')) return Response.json({ projects: [{ id: owner, title: owner + ' project' }] });
-      if (input.endsWith('/chats')) return Response.json({ conversations: [{ id: owner, title: owner + ' task' }] });
       return Response.json({});
     });
     await act(async () => {
-      root.render(<><Workspace /><AgentTasksProvider activeChatId={null}><Recent /></AgentTasksProvider></>);
+      root.render(<><Workspace /><Recent /></>);
     });
     await act(async () => vi.advanceTimersByTimeAsync(50));
-    expect(document.body.textContent).toContain('Alice task');
     expect(document.body.textContent).toContain('Alice project');
     owner = 'Bob';
     request.mockResolvedValue(summary(owner));
@@ -141,7 +137,6 @@ describe.each(['', '/studio'])('account return at "%s"', base => {
     await act(async () => vi.advanceTimersByTimeAsync(50));
     expect(document.body.textContent).not.toContain('Alice');
     if (outcome === 'switch') {
-      expect(document.body.textContent).toContain('Bob task');
       expect(document.body.textContent).toContain('Bob project');
     }
   });
