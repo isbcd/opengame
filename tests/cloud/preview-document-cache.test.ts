@@ -76,6 +76,9 @@ it('retains healthy documents across minutes, isolates revisions and immediately
   const fallback = { ...doc('2'), fontFallback: true };
   assert.equal(await cache.get('a', '2', async () => fallback), fallback);
   assert.deepEqual(await cache.get('a', '2', async () => doc('2')), doc('2'));
+  t.mock.timers.tick(480_000);
+  assert.equal(await cache.get('a', '1', async () => null), null);
+  await cache.get('a', '2', () => assert.fail());
 });
 
 it('counts every oversized document but limits warnings and omits identifiers', async t => {
@@ -94,4 +97,21 @@ it('counts every oversized document but limits warnings and omits identifiers', 
   assert.match(metrics, /opengame_preview_font_fallback_total 1\n/);
   assert.match(metrics, /opengame_preview_document_bytes_sum 604\n/);
   assert.match(metrics, /opengame_preview_build_duration_seconds_count 3\n/);
+});
+
+it('keeps a queued build for a remaining subscriber', async () => {
+  const cache = new PreviewDocumentCache(4096, 2);
+  const gate = Promise.withResolvers<ReturnType<typeof doc>>();
+  const jobs = ['a', 'b'].map(key => cache.get(key, '1', () => gate.promise));
+  const controller = new AbortController();
+  let calls = 0;
+  const cancelled = cache.get('c', '1', async () => { calls++; return doc('1'); }, controller.signal);
+  const remaining = cache.get('c', '1', () => assert.fail());
+  controller.abort();
+  await assert.rejects(cancelled, { name: 'AbortError' });
+  assert.equal(calls, 0);
+  gate.resolve(doc('1'));
+  await Promise.all(jobs);
+  assert.deepEqual(await remaining, doc('1'));
+  assert.equal(calls, 1);
 });
