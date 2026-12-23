@@ -2,7 +2,7 @@ import { upgradeReadiness } from './upgradeReadiness';
 import { LEGACY_STORAGE_NAMESPACE } from '../../../shared/product-identity';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { Button } from 'open-design-ui/button';
-import { Fragment, useEffect, useState, type MouseEvent } from 'react';
+import { Fragment, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';
@@ -44,11 +44,6 @@ const STRATEGY_VARIANT = {
 } as const;
 
 const COLLAPSED_STORAGE_KEY = `${LEGACY_STORAGE_NAMESPACE}.sidebar-upgrade.collapsed`;
-const AUTO_COLLAPSE_DELAY_MS = 60_000;
-
-// The sidebar can remount during navigation. Only a page reload resets this choice.
-type CreateCardMode = 'pending' | 'collapsed' | 'expanded';
-let createCardMode: CreateCardMode = 'pending';
 
 function readCollapsed(): boolean {
   try {
@@ -81,19 +76,15 @@ export function SidebarUpgradeCard({
   trackingPage,
   onCheckout,
   visible = true,
-  isCreatePage = false,
 }: {
   trackingPage: CreativePage;
   onCheckout?: (entryId: string) => void;
-  isCreatePage?: boolean;
   /** False while the docked sidebar holding the card is collapsed (still mounted, but not shown). */
   visible?: boolean;
 }) {
   const { locale, t } = useI18n();
   const [entryId, setEntryId] = useState(newCampaignEntryId);
-  const [manuallyCollapsed, setManuallyCollapsed] = useState(readCollapsed);
-  const [createMode, setCreateMode] = useState(createCardMode);
-  const collapsed = manuallyCollapsed || (isCreatePage && createMode === 'collapsed');
+  const [collapsed, setCollapsed] = useState(readCollapsed);
   const markCheckoutReturn = useCheckoutReturnRefresh(trackingPage, 'header_pricing', undefined, { enabled: !onCheckout });
   const campaign = useBlackFridayActive();
   const { account } = useAccountSummary();
@@ -118,15 +109,6 @@ export function SidebarUpgradeCard({
   const hidden = Boolean(defaultSignupGrantImageModel(guestOffer)) || (isUltraPlan && billingInterval !== 'month');
   const ready = readiness === 'ready' && (!isPaidPlan || Boolean(billingInterval));
   const isYearEndActive = campaign && ready;
-
-  useEffect(() => {
-    if (!ready || !visible || !isCreatePage || hidden || manuallyCollapsed || createMode !== 'pending') return;
-    const timer = window.setTimeout(() => {
-      createCardMode = 'collapsed';
-      setCreateMode(createCardMode);
-    }, AUTO_COLLAPSE_DELAY_MS);
-    return () => window.clearTimeout(timer);
-  }, [ready, visible, isCreatePage, hidden, manuallyCollapsed, createMode]);
 
   const binding = signedIn ? { requireAuth: true, expectedAppUserId: account.appUserId, expectedExternalWorkspaceId: account.activeWorkspace?.externalWorkspaceId } : undefined;
   const href = handoff
@@ -327,11 +309,7 @@ export function SidebarUpgradeCard({
 
   // Collapsing is a layout preference outside the upgrade funnel, so it is not tracked.
   function toggleCollapsed() {
-    if (collapsed && isCreatePage) {
-      createCardMode = 'expanded';
-      setCreateMode(createCardMode);
-    }
-    setManuallyCollapsed(!collapsed);
+    setCollapsed(!collapsed);
     saveCollapsed(!collapsed);
   }
 

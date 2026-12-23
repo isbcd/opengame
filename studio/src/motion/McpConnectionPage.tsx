@@ -1,8 +1,9 @@
+import { buildCursorDeeplink, DSH_PLUGIN_URL } from './mcpInstallLinks';
 import { Collapsible } from '@base-ui/react/collapsible';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
-import { claudeDesktopManualConnection, integrationConfig, isStreamableHttpTransport, manualConnection, setupGuideUrl, setupPrompt, transcriptExamplePrompt, type IntegrationInfo } from '../../../shared/integration';
+import { claudeDesktopManualConnection, integrationConfig, isStreamableHttpTransport, manualConnection, setupGuideUrl, setupPrompt, transcriptExamplePrompt } from '../../../shared/integration';
 import { clipMoveExample, projectEditExample } from '../../../shared/clip-move-guide';
 import { projectFileExample } from '../../../shared/project-file-guide';
 import { reviewCommentsPrompt } from '../../../shared/review-comments';
@@ -19,6 +20,7 @@ import { RemixIcon } from '../icons/RemixIcons';
 import { useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useCommunityLink } from './CommunityLink';
 import { HorizontalRail } from './HorizontalRail';
+import { McpClientGrid } from './McpClientGrid';
 import { McpClientAvatar } from './McpClientAvatar';
 import { McpDeveloperDrawer } from './McpDeveloperDrawer';
 import { McpFeatureCarousels } from './McpFeatureCarousels';
@@ -56,26 +58,6 @@ const cloudFaqQuestions = new Set<string>([
 ]);
 const cloudQuickFaq = cloudMcpFaq.filter(([q]) => cloudFaqQuestions.has(q)).map(([questionKey, answerKey]) => ({ id: questionKey, questionKey, answerKey }));
 
-const DSH_PLUGIN_URL = 'https://github.com/nexu-io/openmotion/tree/main/integrations/dsh';
-
-function buildCursorDeeplink(info: IntegrationInfo | null): string | null {
-  if (!info || info.transport.type !== 'stdio' || info.deployment?.type === 'docker') return null;
-  const payload = {
-    command: info.transport.command,
-    args: info.transport.args,
-    env: info.transport.env,
-  };
-  try {
-    const json = JSON.stringify(payload);
-    const bytes = new TextEncoder().encode(json);
-    let binary = '';
-    for (const b of bytes) binary += String.fromCharCode(b);
-    return `cursor://anysphere.cursor-deeplink/mcp/install?name=openmotion&config=${encodeURIComponent(btoa(binary))}`;
-  } catch {
-    return null;
-  }
-}
-
 export function McpConnectionPage({
   openLibrary: openLibraryRaw,
   openProviders: openProvidersRaw,
@@ -111,6 +93,7 @@ export function McpConnectionPage({
   const cloudWeb = useCloudWebMode();
   const hostedGame = cloudWeb && (info ? info.name === 'OpenGame' : currentProductId() === 'opengame');
   const loadingHostedSetup = hostedGame && !info && !failed;
+  const clientGridId = useId();
   const primaryClients = httpTransport || hostedGame ? clients : clients.filter(supportsLocalConnection);
   const [manualScenario, setManualScenario] = useState<{ id: string; text: string } | null>(null);
   const [postCopyCount, setPostCopyCount] = useState(0);
@@ -641,6 +624,21 @@ export function McpConnectionPage({
           </section>
         </div>
       </div>
+
+      {!inSettings && (
+        <section className="om-mcp-products om-mcp-content" aria-labelledby={clientGridId}>
+          <h2 id={clientGridId}>{t('MCP supported products')}</h2>
+          <McpClientGrid
+            supportedClients={primaryClients.filter(item => item.id !== client.id)}
+            isHttpTransport={Boolean(httpTransport || hostedGame)}
+            onSelect={id => {
+              handleSelectPrimaryTab(id);
+              heading.current?.focus({ preventScroll: true });
+              page.current?.scrollTo({ top: 0 });
+            }}
+          />
+        </section>
+      )}
 
       {/* Main Content Container */}
       {hostedGame && <McpHostedGameFaq tools={availableCloudTools} onOpen={index => click('mcp_faq', 'faq_open', { faq_index: index })} />}

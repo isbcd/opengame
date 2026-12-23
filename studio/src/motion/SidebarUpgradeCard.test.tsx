@@ -193,15 +193,15 @@ it('collapses into a single-row bar and expands back while persisting preference
   expect(clicks().map(props => props.element)).toEqual(['open_pricing']);
 });
 
-it('auto-collapses only on Create after 60 seconds and respects a manual expansion across sidebar remounts', async () => {
+it('keeps the Create upgrade card expanded beyond one minute', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   const card = () => container.querySelector('section')?.getAttribute('data-collapsed');
-  const create = <SidebarUpgradeCard trackingPage="home" isCreatePage />;
+  const create = <SidebarUpgradeCard trackingPage="home" />;
 
   const pending = Promise.withResolvers<Response>();
   vi.stubGlobal('fetch', vi.fn(async () => (await pending.promise).clone()));
-  const hidden = <SidebarUpgradeCard trackingPage="home" isCreatePage visible={false} />;
+  const hidden = <SidebarUpgradeCard trackingPage="home" visible={false} />;
   await render(hidden);
   await advance(5_000);
   expect(container.querySelector('[data-upgrade-state="pending"]')).toBeTruthy();
@@ -220,27 +220,9 @@ it('auto-collapses only on Create after 60 seconds and respects a manual expansi
   expect(card()).toBe('false');
 
   await render(create);
-  await advance(59_999);
+  await advance(120_000);
   expect(card()).toBe('false');
-  await advance(1);
-  expect(card()).toBe('true');
   expect(safeLocalStorage()!.getItem('openmotion.sidebar-upgrade.collapsed')).toBeNull();
-
-  await render(<SidebarUpgradeCard trackingPage="studio" />);
-  expect(card()).toBe('false');
-  await render(create);
-  expect(card()).toBe('true');
-  await act(async () => {
-    container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!.click();
-  });
-  expect(card()).toBe('false');
-  await advance(60_000);
-  expect(card()).toBe('false');
-
-  await render(null);
-  await render(create);
-  await advance(60_000);
-  expect(card()).toBe('false');
 });
 
 it('opens Pricing in a new tab under Cloud Web in both expanded and collapsed states', async () => {
