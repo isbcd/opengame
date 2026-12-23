@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { createElement, Suspense } from 'react';
+import { createElement, Suspense, type ComponentType } from 'react';
 import { renderToString } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { bindVitePreloadErrorReload } from '../utils/chunkLoadRecovery';
@@ -7,6 +7,7 @@ import { preloadableLazyWithChunkReload } from '../utils/chunkReload';
 import { LAZY_PAGE_MODULE_PATHS, preloadWorkspacePage, type LazyPageKey } from './lazyPages';
 import { prefetchStudioTarget } from './routePrefetch';
 import { setClientCacheOverrideForTest } from '../utils/clientCacheMode';
+import * as pages from './lazyPages';
 import source from './lazyPages.ts?raw';
 
 const target = new EventTarget();
@@ -89,4 +90,30 @@ describe('speculative downloads', () => {
     });
     await checkWarmup(() => { void Panel.preload(); });
   });
+});
+
+const retryStyle = vi.fn(async (_url: string) => {});
+vi.doMock('./retryPageStyle', () => ({ retryPageStyle: retryStyle }));
+
+const routes = Array.from(source.matchAll(/export const (Lazy\w+) = lazyPage\('([^']+)'/g),
+  ([, component, key]) => [key as LazyPageKey, pages[component as keyof typeof pages] as ComponentType] as const);
+
+it('includes each lazy page in the stylesheet recovery matrix', () => {
+  expect(routes.map(([key]) => key)).toEqual(keys);
+});
+
+it.each(routes)('defers failed %s CSS until explicit render', async (key, Page) => {
+  const href = new URL('/' + key + '.css', location.href).href;
+  fail.mockClear().mockImplementationOnce(() => { throw new Error('Unable to preload CSS for ' + href); });
+  retryStyle.mockClear();
+  preloadWorkspacePage(key);
+  await vi.dynamicImportSettled();
+  preloadWorkspacePage(key);
+  await vi.dynamicImportSettled();
+  expect(fail).toHaveBeenCalledOnce();
+  expect(retryStyle).not.toHaveBeenCalled();
+  renderToString(createElement(Suspense, { fallback: null }, createElement(Page)));
+  await vi.dynamicImportSettled();
+  expect(retryStyle).toHaveBeenCalledExactlyOnceWith(href);
+  expect(fail).toHaveBeenCalledTimes(2);
 });
