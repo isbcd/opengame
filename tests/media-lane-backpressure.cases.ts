@@ -1778,34 +1778,23 @@ test('bounded busy-queue invariants: batch tail jobs keep retry budget under lan
       const n = (attemptsByPrompt.get(body.prompt) ?? 0) + 1;
       attemptsByPrompt.set(body.prompt, n);
       batchNow += 5;
-      if (n === 1) return Response.json({ error: 'server_busy' }, { status: 429 });
-      if (body.prompt === 'batch-3' && n === 2) return Response.json({ error: 'server_busy' }, { status: 429 });
+      if (n === 1 || (body.prompt === 'batch-3' && n === 2)) return Response.json({ error: 'server_busy' }, { status: 429 });
       batchNow += 100;
       return Response.json({ task_id: `batch_task_${++batchSeq}`, status: 'queued' }, { status: 202 });
     }
     if (url.includes('/images/tasks/')) {
       return Response.json({
-        task_id: url.split('/').pop(),
-        model: 'seedream-5.0-flash',
-        status: 'succeeded',
+        task_id: url.split('/').pop(), model: 'seedream-5.0-flash', status: 'succeeded',
         assets: [{ asset_id: 'a_batch', status: 'ready', mime_type: 'image/png', size_bytes: png1x1.length, url: 'https://cdn.example/batch.png' }],
       });
     }
-    if (url.endsWith('/batch.png')) {
-      return new Response(png1x1, { status: 200, headers: { 'content-type': 'image/png', 'content-length': String(png1x1.length) } });
-    }
+    if (url.endsWith('/batch.png')) return new Response(png1x1, { headers: { 'content-type': 'image/png', 'content-length': String(png1x1.length) } });
     throw new Error(`unexpected fetch: ${method} ${url}`);
   }) as Fetcher;
   const gwBatch = new ModelGateway(store, {
-    detect: async () => [],
-    pollMs: 1,
-    maxConcurrentJobs: 4,
-    rateLimitBackoffMs: 15,
-    maxBusyRequeues: 8,
-    maxBusyRequeueWindowMs: batchBudgetMs,
-    now: () => batchNow,
-    jitterRandom: () => 0.5,
-    fetcher: batchFetcher,
+    detect: async () => [], fetcher: batchFetcher, pollMs: 1, maxConcurrentJobs: 4,
+    rateLimitBackoffMs: 15, maxBusyRequeues: 8, maxBusyRequeueWindowMs: batchBudgetMs,
+    now: () => batchNow, jitterRandom: () => 0.5,
   });
   try {
     await seedSignedInGatewayAccount(gwBatch, batchFetcher);
@@ -1816,8 +1805,7 @@ test('bounded busy-queue invariants: batch tail jobs keep retry budget under lan
       batchNow += 1;
       jobs.push(await gwBatch.submit({ modality: 'image', model: 'account:seedream-5.0-flash', prompt: `batch-${i}`, library: {} }));
     }
-    // Drain each wave before advancing past the lane cooldown. Successful
-    // requests consume time for their peers, but not their peers' retry budgets.
+    // Advance past the lane cooldown only after every active request has settled.
     for (let step = 0; step < jobs.length * 3; step++) {
       await gwBatch.tick();
       await Promise.all([...gwBatch.active.values()].map(task => task.done));

@@ -708,14 +708,8 @@ test('ModelGateway keeps timed-out Cloud and account jobs with live remoteId res
       accountSubmitCalls += 1;
       await progress('submitted', 'acct-live-timeout-1');
       t.mock.timers.tick(120);
-      await new Promise<void>((_, reject) => {
-        const onAbort = () => reject(signal.reason ?? new Error('aborted'));
-        if (signal.aborted) {
-          onAbort();
-          return;
-        }
-        signal.addEventListener('abort', onAbort, { once: true });
-      });
+      signal.throwIfAborted();
+      assert.fail('The account deadline should abort the submitted request');
     }
     accountResumeCalls += 1;
     assert.equal(job.remoteId, 'acct-live-timeout-1');
