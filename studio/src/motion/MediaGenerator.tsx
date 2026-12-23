@@ -4,6 +4,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { usePlayerStore } from '../player/store/playerStore';
 import { gatewayRequest, generateAsset, loadGateway, type GatewayStatus, type Model, type GenerationJob, type Modality } from './gatewayClient';
+import { generationOptions, resolveGenerationParameters, usesInputImageRatio } from '../../../shared/generation-options';
+import { hydrateModelForDefaults, isValidVideoOptionValue, resolveVideoSubmissionParameters } from './generationDefaults';
+import { peekCachedGateway } from './gatewayCache';
 import type { MediaRequest } from './MediaGatewayContext';
 import { useMediaPopoverPosition } from './useMediaPopoverPosition';
 import { useArtifactViewActive } from './ArtifactViewState';
@@ -22,17 +25,58 @@ import { openEntitlementModal } from './entitlementModalBus';
 import { trackV2ElementClicked } from './trackingV2';
 import { requestedProject } from './workspaceRouting';
 
-export function generationParameters(model: Model, ratio: string, duration: number, extra: Record<string, unknown>) {
+export function generationParameters(
+  model: Model,
+  ratio: string,
+  duration: number,
+  extra: Record<string, unknown>,
+  options?: { explicitRatio?: boolean; explicitDuration?: boolean },
+) {
   const [w, h] = ratio.split(':').map(Number);
   if (model.provider === 'codex') return { aspect_ratio: ratio, ...extra };
   if (model.provider === 'atlascloud') {
     if (model.modality === 'image') return { size: `${Math.round(1024 * Math.min(1, w / h) / 16) * 16}*${Math.round(1024 * Math.min(1, h / w) / 16) * 16}`, ...extra };
-    if (model.modality === 'video') return { ratio, duration, resolution: '720p', ...extra };
+    if (model.modality === 'video') {
+      return resolveVideoSubmissionParameters(model, { ratio, duration, resolution: '720p', ...extra }, false);
+    }
   }
   if (model.provider === 'fal' && model.modelId.startsWith('fal-ai/flux/')) return { image_size: { width: Math.round(1024 * Math.min(1, w / h) / 16) * 16, height: Math.round(1024 * Math.min(1, h / w) / 16) * 16 }, ...extra };
   if (model.provider === 'fal' && model.modelId === 'fal-ai/wan/v2.2-a14b/text-to-video') {
     if (!['16:9', '9:16', '1:1'].includes(ratio) || duration < 1 || duration > 10) throw new Error('Wan 2.2 supports 16:9, 9:16 or 1:1 and 1–10 seconds in this preset.');
-    return { aspect_ratio: ratio, num_frames: Math.round(duration * 16) + 1, frames_per_second: 16, ...extra };
+    return resolveVideoSubmissionParameters(model, { aspect_ratio: ratio, num_frames: Math.round(duration * 16) + 1, frames_per_second: 16, ...extra }, false);
+  }
+  if (model.modality === 'video') {
+    const parameters: Record<string, unknown> = { ...extra };
+    const fields = (model.generationOptions ?? generationOptions(model, false))?.fields ?? [];
+    const suppressRatio = usesInputImageRatio(model, false, parameters);
+    let savedDefaults: Record<string, unknown> = {};
+    try {
+      savedDefaults = resolveGenerationParameters(model, parameters, false);
+    } catch {
+      // fail-open: preserve explicit parameters so downstream validation surfaces the exact error
+      return parameters;
+    }
+    const explicitRatio = options?.explicitRatio ?? true;
+    const explicitDuration = options?.explicitDuration ?? true;
+    if (!suppressRatio && parameters.ratio === undefined && (explicitRatio || savedDefaults.ratio === undefined)) {
+      const ratioField = fields.find(field => field.key === 'ratio');
+      if (ratioField && isValidVideoOptionValue(model, ratioField, ratio)) {
+        parameters.ratio = ratio;
+      }
+    }
+    if (parameters.aspect_ratio === undefined && (explicitRatio || savedDefaults.aspect_ratio === undefined)) {
+      const aspectField = fields.find(field => field.key === 'aspect_ratio');
+      if (aspectField && isValidVideoOptionValue(model, aspectField, ratio)) {
+        parameters.aspect_ratio = ratio;
+      }
+    }
+    if (parameters.duration === undefined && (explicitDuration || savedDefaults.duration === undefined)) {
+      const durationField = fields.find(field => field.key === 'duration');
+      if (durationField && isValidVideoOptionValue(model, durationField, duration)) {
+        parameters.duration = duration;
+      }
+    }
+    return resolveVideoSubmissionParameters(model, parameters, false);
   }
   return extra;
 }
@@ -55,7 +99,8 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const [kind, setKind] = useState<Kind>(request.modality === 'audio' ? 'music' : request.modality ?? 'image');
   const [prompt, setPrompt] = useState(request.prompt ?? ''), [selected, setSelected] = useState('');
   const [ratio, setRatio] = useState('16:9'), [count, setCount] = useState(1);
-  const [start, setStart] = useState(request.placement?.start ?? 0), [duration, setDuration] = useState(request.placement?.duration ?? 3);
+  const [start, setStart] = useState(request.placement?.start ?? 0), [duration, setDuration] = useState(request.placement?.duration ?? (request.modality === 'video' ? 5 : 3));
+  const [ratioTouched, setRatioTouched] = useState(false), [durationTouched, setDurationTouched] = useState(false);
   const [params, setParams] = useState('{}'), [jobs, setJobs] = useState<GenerationJob[]>([]);
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [placed, setPlaced] = useState<string[]>([]);
   const actionPending = useRef(false);
@@ -146,7 +191,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       if (!Number.isFinite(start) || start < 0 || start > 36000 || !Number.isFinite(duration) || duration < 0.1 || duration > 600) throw new Error(t('Choose a start from 0–36000 seconds and a duration from 0.1–600 seconds'));
       const extra = JSON.parse(params);
       if (!extra || Array.isArray(extra) || typeof extra !== 'object') throw new Error(t('Advanced parameters must be a JSON object'));
-      const input = { modality: mediaKind, model: model.id, prompt, projectId, ...(editing ? { referenceAsset: request.selection!.path } : {}), parameters: generationParameters(model, ratio, duration, extra), usage: { ...request.usage, ...(request.target ? { compositionId: request.target.compositionId } : {}), ...(editing ? { elementId: request.selection!.elementId, property: 'src' } : {}) } };
+      const input = { modality: mediaKind, model: model.id, prompt, projectId, ...(editing ? { referenceAsset: request.selection!.path } : {}), parameters: generationParameters(model, ratio, duration, extra, { explicitRatio: ratioTouched, explicitDuration: durationTouched }), usage: { ...request.usage, ...(request.target ? { compositionId: request.target.compositionId } : {}), ...(editing ? { elementId: request.selection!.elementId, property: 'src' } : {}) } };
       const hash = JSON.stringify({ ...input, count });
       if (submission.current?.hash !== hash || autoRetry) submission.current = { hash, id: `${request.id}-${crypto.randomUUID()}` };
       for (let index = 0; index < count; index++) {
@@ -177,13 +222,17 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   }
   submitRef.current = submit;
   async function retryFailedJob(failedJob: GenerationJob) {
+    const retryModel = hydrateModelForDefaults(failedJob.model, data?.models ?? peekCachedGateway()?.models);
+    const retryParameters = failedJob.modality === 'video'
+      ? resolveVideoSubmissionParameters(retryModel, failedJob.parameters, failedJob.reference?.path ? [{}] : [])
+      : failedJob.parameters;
     const { job } = await generateAsset({
       modality: failedJob.modality,
       model: failedJob.model.id,
       mode: failedJob.model.mode,
       prompt: failedJob.prompt,
       projectId: failedJob.projectId ?? (projectId || undefined),
-      parameters: failedJob.parameters,
+      parameters: retryParameters,
       ...(failedJob.reference?.path ? { referenceAsset: failedJob.reference.path } : {}),
       ...(failedJob.usage ? { usage: failedJob.usage } : {}),
       idempotencyKey: `${request.id}-retry-${crypto.randomUUID()}`,
@@ -249,13 +298,13 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const visibleJobs = editing ? jobs.filter(job => job.reference?.path === request.selection?.path) : jobs;
   return <aside ref={popover.ref} className="motion-generator motion-media-surface" style={popover.style} role="dialog" aria-labelledby="media-generator-title" onKeyDown={event => { event.stopPropagation(); if (event.key === 'Escape') onClose(); }}>
     <header><strong id="media-generator-title">{t(editing ? 'Edit image' : 'Generate media')}</strong><div className="motion-media-row">{modelProvidersEnabled && <Button variant="plain" onClick={onSettings}>{t('Model settings')}</Button>}<IconButton variant="plain" className="motion-media-close" aria-label={t('Close media generator')} onClick={onClose} icon="×" /></div></header>
-    {editing ? <div className="motion-media-reference">{request.target && <img alt={t('Reference image')} src={`/api/projects/${encodeURIComponent(request.target.projectId)}/preview/${request.selection!.path}`} />}<span>{request.selection!.label}<small>{t('Uses the original image as a reference. Choose a result to replace it.')}</small></span></div> : <div className="motion-media-tabs">{(['image', 'video', 'music', 'voice'] as Kind[]).map(value => <Button variant="plain" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setSelected(''); if (value === 'video' && duration < 4) setDuration(5); }}>{t({ image: 'Image', video: 'Video', music: 'Music', voice: 'Voice' }[value])}</Button>)}</div>}
+    {editing ? <div className="motion-media-reference">{request.target && <img alt={t('Reference image')} src={`/api/projects/${encodeURIComponent(request.target.projectId)}/preview/${request.selection!.path}`} />}<span>{request.selection!.label}<small>{t('Uses the original image as a reference. Choose a result to replace it.')}</small></span></div> : <div className="motion-media-tabs">{(['image', 'video', 'music', 'voice'] as Kind[]).map(value => <Button variant="plain" key={value} aria-pressed={kind === value} onClick={() => { setKind(value); setSelected(''); setRatioTouched(false); setDurationTouched(false); if (value === 'video' && duration < 4) setDuration(5); }}>{t({ image: 'Image', video: 'Video', music: 'Music', voice: 'Voice' }[value])}</Button>)}</div>}
     <textarea autoFocus aria-label={t('Describe your media')} placeholder={t(editing ? 'Describe how to change this image…' : 'Describe what goes here…')} maxLength={20000} value={prompt} onChange={event => setPrompt(event.target.value)} rows={3} />
-    <div className="motion-media-columns"><label>{t('Model')}<select value={model?.id ?? ''} onChange={event => setSelected(event.target.value)} aria-label={t('Generation model')}>
+    <div className="motion-media-columns"><label>{t('Model')}<select value={model?.id ?? ''} onChange={event => { setSelected(event.target.value); setRatioTouched(false); setDurationTouched(false); }} aria-label={t('Generation model')}>
       {!model && <option value="">{t('Choose a model')}</option>}{choices.map(m => <option key={m.id} value={m.id}>{m.label} · {m.provider}{available(m) ? '' : ` · ${t('Unavailable')}`}</option>)}
-    </select></label>{mediaKind !== 'audio' && <label>{t('Shape')}<select disabled={!supportsShape} title={supportsShape ? undefined : t('Set model-specific options in advanced parameters')} value={ratio} onChange={event => setRatio(event.target.value)}><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option></select></label>}
+    </select></label>{mediaKind !== 'audio' && <label>{t('Shape')}<select disabled={!supportsShape} title={supportsShape ? undefined : t('Set model-specific options in advanced parameters')} value={ratio} onChange={event => { setRatio(event.target.value); setRatioTouched(true); }}><option>16:9</option><option>9:16</option><option>1:1</option><option>4:3</option><option>3:4</option></select></label>}
     <label>{t('How many')}<select value={count} onChange={event => setCount(Number(event.target.value))}>{[1, 2, 3, 4].map(n => <option key={n}>{n}</option>)}</select></label></div>
-    <div className="motion-media-columns motion-media-placement"><label>{t('Start (seconds)')}<input type="number" disabled={editing} min={0} max={36000} step={0.1} value={start} onChange={event => setStart(Math.max(0, Number(event.target.value)))} /></label><label>{t('Duration (seconds)')}<input type="number" disabled={editing} min={0.1} max={600} step={0.1} value={duration} onChange={event => setDuration(Math.max(0.1, Number(event.target.value)))} /></label></div>
+    <div className="motion-media-columns motion-media-placement"><label>{t('Start (seconds)')}<input type="number" disabled={editing} min={0} max={36000} step={0.1} value={start} onChange={event => setStart(Math.max(0, Number(event.target.value)))} /></label><label>{t('Duration (seconds)')}<input type="number" disabled={editing} min={0.1} max={600} step={0.1} value={duration} onChange={event => { setDuration(Math.max(0.1, Number(event.target.value))); setDurationTouched(true); }} /></label></div>
     <details><summary>{t('Advanced parameters (JSON)')}</summary><textarea aria-label={t('Advanced parameters (JSON)')} value={params} rows={2} spellCheck={false} onChange={event => setParams(event.target.value)} /></details>
     {error && <p role="alert" className="motion-media-error">{t(error)}</p>}
     <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + duration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || (!cloudGuest && (!projectId || !model || !available(model)))} onClick={() => void submit()}>{busy ? t('Working…') : t('Generate')}</Button></footer>

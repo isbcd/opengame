@@ -21,6 +21,8 @@ import { GameAssetsGrid, GameAssetsRow, openGameStudio, useMyGames } from './gam
 import { AssetTaskMenu } from './AssetTaskHistory';
 import { assetTasks, externalBalanceCards, newExternalBalanceFailures, rememberActiveJobs, isExternalBalanceFailure, hasSavedGeneration, type ListedGenerationJob, matchesGenerationQuery, mergeAssetJobs, type AssetChatSummary, type AssetTask, type AssetTaskMode } from './assetTasks';
 import { gatewayRequest } from './gatewayClient';
+import { peekCachedGateway } from './gatewayCache';
+import { hydrateModelForDefaults, resolveVideoSubmissionParameters } from './generationDefaults';
 import { AssetComposer, type AssetDraft } from './AssetComposer';
 import { AssetGenerationCard } from './AssetCreationVisuals';
 import { AssetGenerationPlaceholder } from './AssetGenerationPlaceholder';
@@ -550,6 +552,25 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     if (announce) toast.showToast(t(studio ? 'Added to Generations' : 'Generation started. Track it in Tasks.'), 'info');
   };
   const retryFailedJob = async (job: GenerationJob) => {
+    const references = job.library?.references ?? [];
+    let retryModel = hydrateModelForDefaults(job.model, [
+      ...(studio?.catalog.catalog?.models ?? []),
+      ...(peekCachedGateway()?.models ?? []),
+    ]);
+    if (job.modality === 'video' && !retryModel.nativeOptions && !retryModel.generationOptions) {
+      try {
+        const mod = await import('./gatewayClient');
+        if (typeof mod.loadGateway === 'function') {
+          const loaded = await mod.loadGateway();
+          retryModel = hydrateModelForDefaults(job.model, loaded.models);
+        }
+      } catch {
+        // fail-open: retry with existing job parameters when catalog hydration is unavailable
+      }
+    }
+    const parameters = job.modality === 'video'
+      ? resolveVideoSubmissionParameters(retryModel, job.parameters, references)
+      : job.parameters;
     const { job: next } = await assetRequest<{ job: GenerationJob }>({
       action: 'generate',
       requestId: crypto.randomUUID(),
@@ -557,11 +578,11 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
       prompt: job.prompt,
       model: job.model.id,
       mode: job.model.mode,
-      parameters: job.parameters,
+      parameters,
       ...(job.capabilityId ? { capabilityId: job.capabilityId } : {}),
       ...(job.capabilityOptions ? { capabilityOptions: job.capabilityOptions } : {}),
       ...(job.library && !job.library.createNew ? { assetId: job.library.assetId, parentVersionId: job.library.parentVersionId } : {}),
-      references: job.library?.references ?? [],
+      references,
     });
     registerGeneratedJob(next);
   };

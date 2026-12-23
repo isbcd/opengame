@@ -16,6 +16,7 @@ import {
   saveCachedGateway,
   type LoadedGateway,
 } from './gatewayCache';
+import { resolveVideoSubmissionParameters } from './generationDefaults';
 export type { GatewayStatus, Model, GenerationJob, GenerateInput, Modality, GeneratedAsset } from '../../../shared/gateway';
 export { peekCachedGateway, type LoadedGateway } from './gatewayCache';
 
@@ -218,6 +219,21 @@ export async function loadGateway(options?: { refresh?: boolean }): Promise<Load
   });
 }
 /** Shared entry point for future property panels and other editor consumers. */
-export function generateAsset(input: GenerateInput) {
+export async function generateAsset(input: GenerateInput) {
+  if (input.modality === 'video' && input.model) {
+    let model = getFreshCachedGateway({ prefetch: true })?.models.find(entry => entry.id === input.model);
+    if (!model) {
+      try {
+        model = (await loadGateway()).models.find(entry => entry.id === input.model);
+      } catch {
+        // fail-open: proceed with caller parameters when catalog hydration is unavailable
+      }
+    }
+    if (model) {
+      const references = input.referenceAsset ? [{}] : (input.library?.references ?? []);
+      const parameters = resolveVideoSubmissionParameters(model, input.parameters, references);
+      return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', { ...input, parameters });
+    }
+  }
   return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', input);
 }

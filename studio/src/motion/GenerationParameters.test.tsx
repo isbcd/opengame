@@ -683,4 +683,38 @@ it('submits displayed default video parameters for happywan, Seedance 2.6, and M
     ratio: '16:9',
     resolution: '720p',
   });
+
+  // Non-allowlisted models declaring first_frame_requires_adaptive_ratio suppress fixed default ratio on first_frame,
+  // while keeping ratio for text-to-video and reference images.
+  const flaggedBase: Model = {
+    id: 'opendesign:doubao-seedance-2-6-flash-261215',
+    provider: 'opendesign',
+    modelId: 'doubao-seedance-2-6-flash-261215',
+    label: 'Seedance 2.6 Flash',
+    modality: 'video',
+    mode: 'text-to-video',
+    source: 'live',
+    maxInputImages: 10,
+    nativeOptions: {
+      first_frame_requires_adaptive_ratio: true,
+      ratios: ['16:9', '9:16', 'adaptive'],
+      resolutions: ['720p', '1080p'],
+      durations: [5, 10],
+    },
+  };
+  const flagged: Model = { ...flaggedBase, generationOptions: generationOptions(flaggedBase) };
+  expect(requestParameters(emptyParameters, flagged, [{ role: 'first_frame' }])).toEqual({
+    resolution: '720p',
+    duration: 5,
+  });
+  expect(requestParameters(emptyParameters, flagged, false)).toEqual({
+    ratio: '16:9',
+    resolution: '720p',
+    duration: 5,
+  });
+  expect(requestParameters(emptyParameters, flagged, [{ role: 'reference' }])).toEqual({
+    ratio: '16:9',
+    resolution: '720p',
+    duration: 5,
+  });
 });

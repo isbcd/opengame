@@ -1,6 +1,6 @@
 import type { Model } from '../../../shared/gateway';
 import type { SignupGrantModel } from '../../../shared/signup-grant';
-import { compatibleImageResolutions, generationOptions, supportsAutoVideoDuration, usesInputImageRatio, type GenerationImageInput } from '../../../shared/generation-options';
+import { compatibleImageResolutions, generationOptions, resolveGenerationParameters, supportsAutoVideoDuration, usesInputImageRatio, type GenerationImageInput, type GenerationOption } from '../../../shared/generation-options';
 import { isOpenDesignProvider } from './imageMenuModels';
 
 export function defaultProfileResolution(allowed: string[], preferred: unknown) {
@@ -25,6 +25,23 @@ export function applyImageProfileDefaults(model: Model, parameters: Record<strin
   const preferredResolution = effective.resolution ?? resolutionField.default;
   const resolution = allowed ? defaultProfileResolution(allowed, preferredResolution) : preferredResolution;
   if (resolution !== undefined) parameters.resolution ??= resolution;
+}
+
+export function isValidVideoOptionValue(model: Model, field: GenerationOption, candidate: unknown): boolean {
+  if (field.key === 'duration' && candidate === -1 && supportsAutoVideoDuration(model)) return true;
+  if (field.kind === 'choice') {
+    return Boolean(field.choices?.some(choice => choice.value === candidate))
+      || Boolean(field.allowCustom && typeof candidate === 'string' && candidate.trim());
+  }
+  if (field.kind === 'number') {
+    return typeof candidate === 'number' && Number.isFinite(candidate)
+      && (field.step !== 1 || Number.isInteger(candidate))
+      && (field.min === undefined || candidate >= field.min)
+      && (field.max === undefined || candidate <= field.max);
+  }
+  if (field.kind === 'boolean') return typeof candidate === 'boolean';
+  if (field.kind === 'text') return typeof candidate === 'string' && Boolean(candidate.trim());
+  return false;
 }
 
 /**
@@ -53,27 +70,49 @@ export function applyVideoDisplayedDefaults(
     const candidate = resolved[field.key] ?? field.default;
     if (candidate === undefined) continue;
     if (constraints[field.key] !== undefined && constraints[field.key] !== candidate) continue;
+    if (!isValidVideoOptionValue(model, field, candidate)) continue;
     if (field.kind === 'choice') {
-      const validChoice = Boolean(field.choices?.some(choice => choice.value === candidate))
-        || (field.key === 'duration' && candidate === -1 && supportsAutoVideoDuration(model))
-        || Boolean(field.allowCustom && typeof candidate === 'string' && candidate.trim());
-      if (!validChoice) continue;
       const requires = field.choices?.find(choice => choice.value === candidate)?.requires;
       if (requires && Object.entries(requires).some(([reqKey, reqVal]) => (parameters[reqKey] ?? resolved[reqKey]) !== reqVal)) continue;
-    } else if (field.kind === 'number') {
-      const validNumber = (field.key === 'duration' && candidate === -1 && supportsAutoVideoDuration(model))
-        || (typeof candidate === 'number' && Number.isFinite(candidate)
-          && (field.step !== 1 || Number.isInteger(candidate))
-          && (field.min === undefined || candidate >= field.min)
-          && (field.max === undefined || candidate <= field.max));
-      if (!validNumber) continue;
-    } else if (field.kind === 'boolean') {
-      if (typeof candidate !== 'boolean') continue;
-    } else if (field.kind === 'text') {
-      if (typeof candidate !== 'string' || !candidate.trim()) continue;
     }
     parameters[field.key] = candidate;
   }
+}
+
+/** Hydrate a possibly stripped persisted job model with live catalog capabilities/defaults when available. */
+export function hydrateModelForDefaults(model: Model, catalogModels?: readonly Model[]): Model {
+  const live = catalogModels?.find(entry => entry.id === model.id);
+  if (!live) return model;
+  return {
+    ...live,
+    ...model,
+    nativeOptions: model.nativeOptions ?? live.nativeOptions,
+    generationOptions: model.generationOptions ?? live.generationOptions,
+    defaults: model.defaults ?? live.defaults,
+  };
+}
+
+/**
+ * Resolve a video submission's parameters by preserving all explicit parameters and valid saved
+ * model defaults, then filling any missing displayed defaults (WYSIWYS) without overriding
+ * first-frame ratio suppression or explicit auto duration (-1).
+ */
+export function resolveVideoSubmissionParameters(
+  model: Model | undefined,
+  parameters: Record<string, unknown> | undefined,
+  input: GenerationImageInput = false,
+): Record<string, unknown> {
+  const next: Record<string, unknown> = { ...parameters };
+  if (!model || model.modality !== 'video') return next;
+  let resolved: Record<string, unknown>;
+  try {
+    resolved = resolveGenerationParameters(model, next, input);
+  } catch {
+    // fail-open: preserve explicit parameters so downstream validation surfaces the exact error
+    return next;
+  }
+  applyVideoDisplayedDefaults(model, next, resolved, input);
+  return next;
 }
 
 export function studioDefaultValues(model?: Model, currentGrantModel?: SignupGrantModel): Record<string, unknown> | undefined {
