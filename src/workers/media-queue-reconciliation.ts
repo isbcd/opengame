@@ -49,11 +49,13 @@ function delivery(row: Candidate): { name: MediaGenerateJobName; jobId: string }
 
 // A BullMQ producer may wait indefinitely during failover. Bound each wait, particularly
 // while holding a PG row lock. A late add is still fenced by the stable ID and PG claim.
+class QueueTimeout extends Error {}
+
 async function bounded<T>(operation: Promise<T>): Promise<T> {
   let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([operation, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error('Media queue unavailable')), 2_000);
+      timer = setTimeout(() => reject(new QueueTimeout('Media queue unavailable')), 2_000);
     })]);
   } finally {
     clearTimeout(timer);
@@ -61,7 +63,7 @@ async function bounded<T>(operation: Promise<T>): Promise<T> {
 }
 
 export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Logger) {
-  const counts = { scanned: 0, present: 0, requeued: 0, skipped: 0, errors: 0 };
+  const counts = { scanned: 0, present: 0, unreadable: 0, requeued: 0, skipped: 0, errors: 0 };
   const cursorKey = queue.toKey('reconcile-cursor');
   const eligible = and(
     eq(jobs.kind, 'media_generate'),
@@ -75,6 +77,20 @@ export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Lo
     const redis = await bounded(queue.client);
     if (redis.status !== 'ready') throw new Error('Media queue unavailable');
     const cursor = await bounded(redis.get(cursorKey));
+    const inspect = async (jobId: string, row: Candidate) => {
+      try {
+        return await bounded(queue.getJob(jobId)) === undefined ? 'missing' : 'present';
+      } catch (error) {
+        // An isolated hash can be malformed. A timed-out or disconnected queue must stop the page.
+        if (error instanceof QueueTimeout || redis.status !== 'ready') throw error;
+        await bounded(redis.get(cursorKey));
+        // Queue IDs may contain user request IDs. Log only the database UUIDs.
+        logger.warn('Unreadable media queue record', {
+          queue: queue.name, workspaceId: row.workspaceId, jobId: row.id,
+        });
+        return 'unreadable';
+      }
+    };
     const [workspace, id] = cursor?.split('/') ?? [];
     const rows = await db.select(columns).from(jobs).where(and(
       eligible,
@@ -89,8 +105,9 @@ export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Lo
         continue;
       }
       // Check the job hash regardless of state, including retained terminal records.
-      if (await bounded(queue.getJob(target.jobId)) !== undefined) {
-        counts.present++;
+      const initial = await inspect(target.jobId, row);
+      if (initial !== 'missing') {
+        counts[initial]++;
         continue;
       }
       const result = await db.transaction(async (tx) => {
@@ -99,7 +116,8 @@ export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Lo
         )).for('update', { skipLocked: true });
         const next = current && delivery(current);
         if (!next || next.jobId !== target.jobId || next.name !== target.name) return 'skipped';
-        if (await bounded(queue.getJob(target.jobId)) !== undefined) return 'present';
+        const checked = await inspect(target.jobId, current);
+        if (checked !== 'missing') return checked;
         const payload = validateMediaGeneratePayload(next.name, {
           jobId: current.id, workspaceId: current.workspaceId, remoteId: current.remoteId,
         });
@@ -124,6 +142,7 @@ export async function reconcileMediaQueue(db: Database, queue: Queue, logger: Lo
     // No error payloads: Redis errors can contain command arguments.
     counts.errors++;
   }
+  counts.errors += counts.unreadable;
   if (counts.errors || counts.skipped) logger.warn('Media queue reconciliation incomplete', counts);
   else if (counts.scanned) logger.info('Media queue reconciliation finished', counts);
   return counts;

@@ -199,7 +199,9 @@ test('media dispatch after Redis promotion', { skip: !process.argv.includes('--d
         const offline = new QueueService(promotedUrl);
         await offline.mediaGenerate.waitUntilReady();
         await offline.close();
-        assert.equal((await sweep(offline)).errors, 1);
+        const disconnected = await sweep(offline);
+        assert.equal(disconnected.errors, 1);
+        assert.equal(disconnected.scanned, 0);
         assert.equal(await queue.getJob(id), undefined);
         assert.equal((await read(id)).state, 'queued');
         assert.equal((await sweep()).requeued, 1);
@@ -253,6 +255,45 @@ test('media dispatch after Redis promotion', { skip: !process.argv.includes('--d
           }
           assert.equal(calls.submit, before + 1);
         }
+      });
+
+      await t.test('an unreadable job cannot block another workspace on the same page or the next one', async () => {
+        const [first, second] = [randomUUID(), randomUUID()].sort();
+        for (const tenant of [first, second]) {
+          await pool.query("insert into workspaces(id,slug,name,owner_user_id) values ($1,$2,'Test',$3)", [tenant, tenant, userId]);
+        }
+        const insert = async (tenant: string, ids: string[]) => pool.query(`insert into jobs(id,workspace_id,kind,state,stage,updated_at)
+          select id,$1,'media_generate','queued','queued',now()-interval '125 minutes' from unnest($2::uuid[]) as id`,
+          [tenant, ids]);
+        const ids = Array.from({ length: MEDIA_RECONCILE_BATCH_SIZE }, () => randomUUID()).sort();
+        const bad = ids[0], good = randomUUID();
+        await insert(first, [bad]);
+        await insert(second, [good]);
+        const snapshot = async () => (await pool.query('select xmin::text, state from jobs where id=$1', [bad])).rows;
+        const before = await snapshot();
+        await replica.set(queue.toKey(bad), 'invalid hash value');
+        const warnings: unknown[] = [];
+        const scan = (service: QueueService) => reconcileMediaQueue(db, service.mediaGenerate, {
+          ...logger, warn(message, fields) {
+            if (message === 'Unreadable media queue record') warnings.push(fields);
+          },
+        });
+        assert.equal((await scan(queues)).requeued, 1);
+        assert.ok(await queue.getJob(good));
+        assert.deepEqual(warnings, [{ queue: queue.name, workspaceId: first, jobId: bad }]);
+        await (await queue.getJob(good))!.remove();
+        await insert(first, ids.slice(1));
+        for (const id of ids.slice(1)) await queues.enqueueMediaGenerate('generate_media', { jobId: id, workspaceId: first });
+        const page = await scan(peer);
+        assert.equal(page.unreadable, 1);
+        assert.equal(page.present, MEDIA_RECONCILE_BATCH_SIZE - 1);
+        assert.equal(page.scanned, MEDIA_RECONCILE_BATCH_SIZE);
+        assert.equal((await scan(queues)).requeued, 1);
+        assert.ok(await queue.getJob(good));
+        assert.equal((await scan(peer)).unreadable, 1);
+        assert.equal(await replica.get(queue.toKey(bad)), 'invalid hash value');
+        assert.deepEqual(await snapshot(), before);
+        await pool.query("update jobs set state='cancelled' where workspace_id in ($1,$2)", [first, second]);
       });
 
       await t.test('a page of healthy records cannot hide a later missing job', async () => {
