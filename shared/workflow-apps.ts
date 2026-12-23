@@ -292,6 +292,8 @@ export interface WorkflowAppTurnaroundState {
   readonly versionId?: string;
   readonly url?: string;
   readonly status: WorkflowAppStepStatus;
+  readonly progress?: number;
+  readonly stage?: string;
   readonly confirmedAt?: string;
   readonly feedback?: string;
   readonly error?: string;
@@ -321,6 +323,8 @@ export interface WorkflowAppShotState {
   readonly versionId?: string;
   readonly url?: string;
   readonly status: WorkflowAppStepStatus;
+  readonly progress?: number;
+  readonly stage?: string;
   readonly error?: string;
   readonly versions?: readonly WorkflowAppShotVersion[];
 }

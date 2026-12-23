@@ -368,4 +368,110 @@ describe('WorkflowAppPage (Feed Drama Ad Workbench)', () => {
     expect(postedBodies[0].imageModel).toBe('seedream-5.0-flash');
     expect(postedBodies[0].videoModel).toBe('magi-2');
   });
+
+  it('renders real per-shot stage, percentage, and blended top progress bar for running clips', async () => {
+    const runningRun = makeSampleRun({
+      status: 'running',
+      currentStep: 'shots',
+      state: {
+        ...makeSampleRun().state,
+        shots: [
+          {
+            index: 1,
+            slot: 'shot_01',
+            label: 'Clip 01',
+            version: 1,
+            durationSec: 5,
+            dialogue: 'Line 1',
+            visualPrompt: 'Prompt 1',
+            status: 'succeeded',
+            progress: 100,
+            stage: 'completed',
+            url: workflowAssetContentPath('s1', 'v1'),
+          },
+          {
+            index: 2,
+            slot: 'shot_02',
+            label: 'Clip 02',
+            version: 1,
+            durationSec: 5,
+            dialogue: 'Line 2',
+            visualPrompt: 'Prompt 2',
+            status: 'running',
+            progress: 62,
+            stage: 'generating',
+          },
+          {
+            index: 3,
+            slot: 'shot_03',
+            label: 'Clip 03',
+            version: 1,
+            durationSec: 5,
+            dialogue: 'Line 3',
+            visualPrompt: 'Prompt 3',
+            status: 'running',
+            progress: 25,
+            stage: 'submitted',
+          },
+        ],
+      },
+    });
+    const appsRoot = workflowAppsApiPath();
+    const dramaBootstrapPath = workflowAppsApiPath('/drama-ad/bootstrap');
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url === appsRoot) return Response.json({ apps: BUILTIN_WORKFLOW_APPS });
+        if (url === dramaBootstrapPath) {
+          return Response.json({
+            bootstrap: {
+              workspaceId: 'ws-1',
+              userId: 'user-1',
+              role: 'owner',
+              concurrencyLimit: 3,
+              activeRuns: 1,
+              todayCompleted: 0,
+              modelPresets: DRAMA_AD_MODEL_PRESETS,
+            },
+          });
+        }
+        if (url.startsWith(`${dramaRunsPath}?`)) return Response.json({ runs: [runningRun] });
+        return Response.json({}, { status: 200 });
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider>
+          <WorkflowAppPage slug="drama-ad" />
+        </I18nProvider>,
+      );
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+
+    await act(async () => button('24h Queue').click());
+    await act(async () => button('Alien & Crispy Yam Chips', queue()!).click());
+    await act(async () => {
+      const shotsTab = Array.from(stage()!.querySelectorAll<HTMLElement>('[role="tab"]')).find((el) =>
+        el.textContent?.includes('Shots'),
+      );
+      expect(shotsTab).toBeDefined();
+      shotsTab!.click();
+    });
+
+    const stageText = stage()!.textContent ?? '';
+    expect(stageText).toContain('Rendering video...');
+    expect(stageText).toContain('62%');
+    expect(stageText).toContain('Waiting for cloud GPU...');
+    expect(stageText).toContain('25%');
+    // Blended aggregate: round((100 + 62 + 25) / 3) = 62%
+    const summaryPct = stage()!.querySelector('.od-wa-shots-progress-head .od-wa-mono')?.textContent;
+    expect(summaryPct).toBe('62%');
+    const shotFills = Array.from(stage()!.querySelectorAll<HTMLElement>('.od-wa-shot-progress .od-wa-q-bar-fill'));
+    expect(shotFills.map((el) => el.style.width)).toEqual(['62%', '25%']);
+  });
 });

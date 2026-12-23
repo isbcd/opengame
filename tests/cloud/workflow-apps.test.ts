@@ -53,8 +53,16 @@ function createFakeMediaJobs(pollsBeforeComplete = 1): {
       id: job.id,
       jobId: job.id,
       state: job.state,
+      ...(job.state === 'running'
+        ? {
+            stage: 'generating',
+            progress: 55,
+          }
+        : {}),
       ...(job.state === 'completed'
         ? {
+            stage: 'completed',
+            progress: 100,
             assetId: job.assetId,
             versionId: job.versionId,
             libraryAssets: [{ assetId: job.assetId, versionId: job.versionId }],
@@ -416,6 +424,12 @@ describe('Workflow Apps server-persisted batch orchestration (V1 Workbench + Cha
 
     assert.equal(await runner.tickOnce(), true);
     assert.equal(await runner.tickOnce(), true);
+
+    const midRun = (await (await app.request(workflowAppsApiPath(`/drama-ad/runs/${runId}`))).json()) as {
+      run: { state: { turnaround?: { progress?: number; stage?: string } } };
+    };
+    assert.equal(midRun.run.state.turnaround?.progress, 55);
+    assert.equal(midRun.run.state.turnaround?.stage, 'generating');
 
     const cancelRes = await app.request(workflowAppsApiPath(`/drama-ad/runs/${runId}/cancel`), {
       method: 'POST',
