@@ -579,3 +579,32 @@ test('cloud S2S/Pilot/billing 401 errors never misclassify as bot token errors o
   assert.notEqual(outbound.contextMeta?.errorCode, 'DISCORD_INVALID_TOKEN');
   assert.notEqual(outbound.contextMeta?.errorCode, 'BILLING_DAILY_LIMIT_EXCEEDED');
 });
+
+test('seed error catalog avoids /claim slash commands across all codes and locales while classifier stays backward-compatible', () => {
+  const catalog = getSeedChannelErrorCatalog();
+  for (const [code, entry] of Object.entries(catalog.entries)) {
+    const locales = new Set(['zh-CN', 'en-US', ...Object.keys(entry.locales)]);
+    for (const locale of locales) {
+      const resolved = resolveChannelErrorEntry(catalog, code as Parameters<typeof resolveChannelErrorEntry>[1], {
+        locale,
+        vars: { publicOrigin: 'https://app.example.test' },
+      });
+      const combined = [resolved.title, resolved.summary, ...resolved.bullets, resolved.hint ?? ''].join('\n');
+      assert.equal(
+        combined.includes('/claim'),
+        false,
+        `Error catalog ${code}/${locale} must not instruct users to send /claim`,
+      );
+    }
+  }
+
+  // Backward compatibility: legacy /claim raw error messages still classify as PAIRING_REQUIRED.
+  assert.equal(
+    classifyChannelError({ rawMessage: 'First DM requires /claim pairing' }).code,
+    'PAIRING_REQUIRED',
+  );
+  assert.equal(
+    classifyChannelError({ rawMessage: 'Send /claim first to link this DM' }).code,
+    'PAIRING_REQUIRED',
+  );
+});

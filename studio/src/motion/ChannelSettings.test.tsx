@@ -1661,4 +1661,255 @@ describe('ChannelSettings pure-cloud channel management', () => {
     }
   });
 
+  it('syncs Lark region selection from FeishuQuickConnectCard into manual fallback console link, CLI guide command, testDraft, and create payloads', async () => {
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    const calls: RecordedFetchCall[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+        calls.push({ url, method, body });
+        if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+          return jsonResponse({ channels: [] });
+        }
+        if (url.includes(apiUrl('channels/setup-guide')) && method === 'GET') {
+          return jsonResponse({
+            platform: 'feishu',
+            locale: 'zh-CN',
+            resourceId: 'ada78771-216b-4f24-b793-d447137a382c',
+            source: 'seed-fallback',
+            guide: {
+              title: '飞书 / Lark 机器人接入指南',
+              summary: '通过云端 WebSocket 长连接接入。',
+              modes: [
+                {
+                  id: 'console',
+                  label: 'Web 控制台（图文）',
+                  steps: [{ stepNumber: 1, title: '创建应用', description: '复制凭证。' }],
+                },
+                {
+                  id: 'cli',
+                  label: 'lark-cli 命令行',
+                  badge: 'CLI',
+                  steps: [
+                    {
+                      stepNumber: 1,
+                      title: '初始化 odi-bot 应用配置',
+                      description: '创建应用 profile。',
+                      commands: [
+                        {
+                          label: '初始化飞书应用 profile',
+                          command: 'lark-cli config init --new --brand feishu --name odi-bot',
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+        }
+        if (url.endsWith(apiUrl('channels/test')) && method === 'POST') {
+          return jsonResponse({ ok: true, message: 'Verified Lark', botIdentity: { botName: 'Odi Lark' } });
+        }
+        if (url.endsWith(apiUrl('channels')) && method === 'POST') {
+          return jsonResponse({ channel: makeChannel({ id: 'ch_lark_1', name: 'Lark Manual Bot' }) }, 201);
+        }
+        return jsonResponse({});
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <I18nProvider initialLocale="zh-CN">
+          <ChannelSettings />
+        </I18nProvider>,
+      );
+    });
+    await flushMicrotasks();
+
+    // Open Feishu/Lark create editor
+    const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]')!;
+    await act(async () => {
+      (feishuCard.querySelector('button') as HTMLButtonElement).click();
+    });
+
+    // Pick Lark BEFORE expanding manual fallback
+    const editor = container.querySelector('.om-channel-editor')!;
+    const larkRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+      btn.textContent?.includes('Lark'),
+    );
+    expect(larkRadio).toBeDefined();
+    await act(async () => {
+      larkRadio!.click();
+    });
+
+    // Now expand manual fallback -> console link must immediately point to Lark console with localized label
+    const manualToggle = editor.querySelector<HTMLButtonElement>('.om-channel-disclosure-toggle')!;
+    await act(async () => {
+      manualToggle.click();
+    });
+    await flushMicrotasks();
+
+    const consoleLink = editor.querySelector<HTMLAnchorElement>('.om-channel-external-link');
+    expect(consoleLink?.getAttribute('href')).toBe('https://open.larksuite.com/app');
+    expect(consoleLink?.textContent).toContain('打开 Lark 开发者后台');
+
+    // Expand setup guide and switch to lark-cli tab -> command and copied text must adapt to --brand lark
+    const guideToggle = editor.querySelector<HTMLButtonElement>('.om-channel-guide-toggle')!;
+    await act(async () => {
+      guideToggle.click();
+    });
+    const cliTab = Array.from(editor.querySelectorAll<HTMLButtonElement>('.om-channel-guide-tab')).find((btn) =>
+      btn.textContent?.includes('lark-cli'),
+    )!;
+    await act(async () => {
+      cliTab.click();
+    });
+    expect(editor.querySelector('.om-channel-guide-cmd-label')?.textContent).toBe('初始化 Lark 应用 profile');
+    expect(editor.querySelector('.om-channel-guide-cmd-code')?.textContent).toBe(
+      'lark-cli config init --new --brand lark --name odi-bot',
+    );
+    const copyCmdBtn = editor.querySelector<HTMLButtonElement>('.om-channel-guide-copy-btn')!;
+    await act(async () => {
+      copyCmdBtn.click();
+    });
+    expect(writeText).toHaveBeenCalledWith('lark-cli config init --new --brand lark --name odi-bot');
+
+    // Fill credentials and run Test connection -> config.domain must be 'lark'
+    await act(async () => {
+      setNativeInputValue(editor.querySelector<HTMLInputElement>('#om-ch-feishu-appId')!, 'cli_lark_123456');
+      setNativeInputValue(editor.querySelector<HTMLInputElement>('#om-ch-feishu-appSecret')!, 'sec_lark_123456');
+    });
+    const testBtn = Array.from(editor.querySelectorAll<HTMLButtonElement>('button')).find((b) =>
+      b.textContent?.includes('测试连接'),
+    )!;
+    await act(async () => {
+      testBtn.click();
+    });
+    await flushMicrotasks();
+    expect(editor.querySelector('.om-channel-feedback[data-tone="success"]')).not.toBeNull();
+
+    // Switching back to Feishu clears stale Lark test result, restores open.feishu.cn, and flips CLI back to --brand feishu
+    const feishuRadio = Array.from(editor.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+      btn.textContent?.includes('飞书'),
+    )!;
+    await act(async () => {
+      feishuRadio.click();
+    });
+    expect(editor.querySelector('.om-channel-feedback[data-tone="success"]')).toBeNull();
+    expect(editor.querySelector<HTMLAnchorElement>('.om-channel-external-link')?.getAttribute('href')).toBe(
+      'https://open.feishu.cn/app',
+    );
+    expect(editor.querySelector('.om-channel-guide-cmd-code')?.textContent).toBe(
+      'lark-cli config init --new --brand feishu --name odi-bot',
+    );
+
+    // Switch back to Lark and submit manual form -> POST /channels receives config.domain === 'lark'
+    await act(async () => {
+      larkRadio!.click();
+    });
+    const form = editor.querySelector<HTMLFormElement>('.om-channel-form')!;
+    await act(async () => {
+      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+    await flushMicrotasks();
+
+    const testCall = calls.find((c) => c.method === 'POST' && c.url.endsWith(apiUrl('channels/test')));
+    const createCall = calls.find((c) => c.method === 'POST' && c.url.endsWith(apiUrl('channels')));
+    expect((testCall?.body as { config?: { domain?: string } })?.config?.domain).toBe('lark');
+    expect((createCall?.body as { config?: { domain?: string } })?.config?.domain).toBe('lark');
+  });
+
+  it('displays Lark-localized toast when 1-click quick connect completes on international domain', async () => {
+    vi.useFakeTimers();
+    try {
+      const savedChannels: ChannelSummary[] = [];
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input);
+          const method = (init?.method ?? 'GET').toUpperCase();
+          if (url.endsWith(apiUrl('channels')) && method === 'GET') {
+            return jsonResponse({ channels: [...savedChannels] });
+          }
+          if (url.endsWith(apiUrl('channels/feishu/registration/begin')) && method === 'POST') {
+            return jsonResponse({
+              registrationId: '33333333-4444-4555-8666-777777777777',
+              domain: 'lark',
+              verificationUrl: 'https://open.larksuite.com/page/launcher?user_code=LARK-99',
+              userCode: 'LARK-99',
+              intervalSeconds: 2,
+              expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            }, 201);
+          }
+          if (url.endsWith(apiUrl('channels/feishu/registration/33333333-4444-4555-8666-777777777777/poll')) && method === 'POST') {
+            const created = makeChannel({
+              id: 'ch_lark_quick_1',
+              name: 'Lark Bot',
+              config: {
+                domain: 'lark',
+                accessPolicy: 'pairing',
+                allowedSenders: ['ou_lark_owner'],
+                groupRequireMention: true,
+                paidGenerationPolicy: 'auto',
+                allowWebDeploy: true,
+                requireDeployApproval: false,
+              },
+            });
+            savedChannels.push(created);
+            return jsonResponse({ status: 'completed', channel: created, autoBoundOwner: true });
+          }
+          return jsonResponse({});
+        }),
+      );
+
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <ChannelSettings />
+          </I18nProvider>,
+        );
+      });
+      await flushMicrotasks();
+
+      const feishuCard = container.querySelector('.om-channel-catalog-card[data-platform="feishu"]')!;
+      await act(async () => {
+        (feishuCard.querySelector('button') as HTMLButtonElement).click();
+      });
+
+      const larkRadio = Array.from(container.querySelectorAll<HTMLButtonElement>('[role="radio"]')).find((btn) =>
+        btn.textContent?.includes('Lark'),
+      )!;
+      await act(async () => {
+        larkRadio.click();
+      });
+
+      const startBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.om-channel-quick-connect button')).find(
+        (b) => b.textContent?.includes('一键连接 Lark'),
+      )!;
+      await act(async () => {
+        startBtn.click();
+      });
+      await flushMicrotasks();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+      await flushMicrotasks();
+
+      expect(document.body.textContent).toContain('Lark 已连接并自动绑定你的账号');
+      expect(document.body.textContent).not.toContain('飞书已连接并自动绑定你的账号');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
 });

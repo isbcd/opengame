@@ -319,6 +319,7 @@ export function ChannelEditorForm({
           <div ref={guideWrapperRef}>
             <ChannelSetupGuide
               platform={form.platform}
+              feishuDomain={form.platform === 'feishu' ? form.feishuDomain : undefined}
               defaultExpanded={false}
               expandSignal={guideExpandSignal}
               fallbackSteps={activeSpec.setupSteps}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
-import type { ChannelPlatform } from '../../../../shared/channels';
+import type { ChannelPlatform, FeishuRegistrationDomain } from '../../../../shared/channels';
 import type {
   ChannelSetupGuideResponse,
   PrismChannelGuideMode,
@@ -14,11 +14,34 @@ import { subscribePrivateAccountChanged } from '../swrCache';
 
 export type ChannelSetupGuideProps = {
   platform: ChannelPlatform;
+  feishuDomain?: FeishuRegistrationDomain;
   defaultExpanded: boolean;
   expandSignal?: number;
   fallbackSteps: readonly string[];
   onCopyText: (text: string, feedback: string) => Promise<void>;
 };
+
+function adaptCommandForDomain(
+  command: string,
+  platform: ChannelPlatform,
+  feishuDomain?: FeishuRegistrationDomain,
+): string {
+  if (platform === 'feishu' && feishuDomain === 'lark') {
+    return command.replace(/--brand\s+feishu\b/g, '--brand lark');
+  }
+  return command;
+}
+
+function adaptCommandLabelForDomain(
+  label: string | undefined,
+  platform: ChannelPlatform,
+  feishuDomain?: FeishuRegistrationDomain,
+): string | undefined {
+  if (!label || platform !== 'feishu' || feishuDomain !== 'lark') return label;
+  return label
+    .replace(/初始化飞书应用/g, '初始化 Lark 应用')
+    .replace(/Initialize Feishu app/g, 'Initialize Lark app');
+}
 
 const guideCache = new Map<string, ChannelSetupGuideResponse>();
 
@@ -32,6 +55,7 @@ export function resetChannelSetupGuideCacheForTests(): void {
 
 export function ChannelSetupGuide({
   platform,
+  feishuDomain,
   defaultExpanded,
   expandSignal,
   fallbackSteps,
@@ -236,25 +260,29 @@ export function ChannelSetupGuide({
 
                   {step.commands && step.commands.length > 0 && (
                     <div className="om-channel-guide-commands">
-                      {step.commands.map((cmd) => (
-                        <div key={`${cmd.label ?? 'cmd'}-${cmd.command}`} className="om-channel-guide-cmd">
-                          {cmd.label && <span className="om-channel-guide-cmd-label">{cmd.label}</span>}
-                          <div className="om-channel-guide-cmd-row" data-multiline={cmd.command.includes('\n') ? 'true' : 'false'}>
-                            <code className="om-channel-guide-cmd-code" data-multiline={cmd.command.includes('\n') ? 'true' : 'false'}>
-                              {cmd.command}
-                            </code>
-                            <Button
-                              variant="plain"
-                              type="button"
-                              className="om-channels-tonal-btn om-channel-guide-copy-btn"
-                              onClick={() => void onCopyText(cmd.command, t('Command copied'))}
-                            >
-                              <RemixIcon name="file-copy-line" size={13} />
-                              <span>{t('Copy')}</span>
-                            </Button>
+                      {step.commands.map((cmd) => {
+                        const resolvedCommand = adaptCommandForDomain(cmd.command, platform, feishuDomain);
+                        const resolvedLabel = adaptCommandLabelForDomain(cmd.label, platform, feishuDomain);
+                        return (
+                          <div key={`${cmd.label ?? 'cmd'}-${cmd.command}`} className="om-channel-guide-cmd">
+                            {resolvedLabel && <span className="om-channel-guide-cmd-label">{resolvedLabel}</span>}
+                            <div className="om-channel-guide-cmd-row" data-multiline={resolvedCommand.includes('\n') ? 'true' : 'false'}>
+                              <code className="om-channel-guide-cmd-code" data-multiline={resolvedCommand.includes('\n') ? 'true' : 'false'}>
+                                {resolvedCommand}
+                              </code>
+                              <Button
+                                variant="plain"
+                                type="button"
+                                className="om-channels-tonal-btn om-channel-guide-copy-btn"
+                                onClick={() => void onCopyText(resolvedCommand, t('Command copied'))}
+                              >
+                                <RemixIcon name="file-copy-line" size={13} />
+                                <span>{t('Copy')}</span>
+                              </Button>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
 
