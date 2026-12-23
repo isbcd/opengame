@@ -1,3 +1,6 @@
+import { confirmGuestSession, isDocumentHidden, waitForPickerReturn } from './oneTapPicker';
+import type { GoogleAccountsIdApi, GoogleCredentialResponse, GooglePromptMomentNotification } from './googleIdentityTypes';
+export type { GoogleAccountsIdApi, GoogleAccountsIdInitializeConfig, GoogleCredentialResponse, GooglePromptMomentNotification } from './googleIdentityTypes';
 import { normalizeLoginErrorCode, sanitizeTelemetryCode, type RegisteredLoginErrorCode } from './oneTapErrors';
 export type { RegisteredLoginErrorCode } from './oneTapErrors';
 import { activeSignupGrant } from '../../../shared/signup-grant';
@@ -47,81 +50,6 @@ function isKnownCrawler(): boolean {
     return typeof navigator !== 'undefined' && typeof navigator.userAgent === 'string' && CRAWLER_UA_RE.test(navigator.userAgent);
   } catch {
     return false;
-  }
-}
-
-function isDocumentHidden(): boolean {
-  try {
-    return typeof document !== 'undefined' && document.visibilityState === 'hidden';
-  } catch {
-    return false;
-  }
-}
-
-function waitForPickerReturn(signal: AbortSignal, expiresAt: number): Promise<void> {
-  return new Promise(resolve => {
-    const finish = () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', onChange);
-      signal.removeEventListener('abort', finish);
-      resolve();
-    };
-    const onChange = () => { if (!isDocumentHidden()) finish(); };
-    const timer = window.setTimeout(finish, expiresAt - Date.now());
-    document.addEventListener('visibilitychange', onChange);
-    signal.addEventListener('abort', finish, { once: true });
-  });
-}
-
-async function confirmGuestSession(signal: AbortSignal): Promise<boolean> {
-  try {
-    const response = await fetch('/auth/session', { credentials: 'same-origin', cache: 'no-store', signal });
-    return response.ok && (await response.json())?.authenticated === false;
-  } catch {
-    return false;
-  }
-}
-
-export interface GooglePromptMomentNotification {
-  isDisplayed?: () => boolean;
-  isNotDisplayed?: () => boolean;
-  isSkippedMoment?: () => boolean;
-  isDismissedMoment?: () => boolean;
-  getNotDisplayedReason?: () => string;
-  getSkippedReason?: () => string;
-  getDismissedReason?: () => string;
-}
-
-export interface GoogleCredentialResponse {
-  credential?: string;
-  select_by?: string;
-}
-
-export interface GoogleAccountsIdInitializeConfig {
-  client_id: string;
-  nonce?: string;
-  callback: (response: GoogleCredentialResponse) => void;
-  auto_select?: boolean;
-  cancel_on_tap_outside?: boolean;
-  prompt_parent_id?: string;
-  use_fedcm_for_button?: boolean;
-}
-
-export interface GoogleAccountsIdApi {
-  initialize: (config: GoogleAccountsIdInitializeConfig) => void;
-  prompt: (momentListener?: (notification: GooglePromptMomentNotification) => void) => void;
-  cancel?: () => void;
-  disableAutoSelect?: () => void;
-  renderButton?: (parent: HTMLElement, options: { type: 'standard'; theme: 'outline'; size: 'large'; text: 'continue_with'; width?: number }) => void;
-}
-
-declare global {
-  interface Window {
-    google?: {
-      accounts?: {
-        id?: GoogleAccountsIdApi;
-      };
-    };
   }
 }
 
@@ -1056,9 +984,10 @@ export function useMotionGoogleOneTap({
         cancel_on_tap_outside: false,
         ...(isDesktopViewport ? { prompt_parent_id: ONETAP_ANCHOR_ID } : {}),
         callback: (credentialResponse: GoogleCredentialResponse) => {
-          if (isStale() || credentialReceived) return;
+          if (isStale()) return;
           const idToken = credentialResponse?.credential?.trim();
           if (!idToken) { settleWithoutSignIn(); return; }
+          if (credentialReceived) return;
           credentialReceived = true;
           onPromptSettledRef.current?.(false);
 
@@ -1081,7 +1010,9 @@ export function useMotionGoogleOneTap({
                 (isExplicitRetry || !isOdSilentSignInOptedOut());
               if (!canResume()) return settleWithoutSignIn();
               // Another tab may have signed in while the original page was suspended.
-              const guest = await confirmGuestSession(createFetchSignal(abortController.signal, exchangeTimeoutMs));
+              const guest = await confirmGuestSession(createFetchSignal(abortController.signal, exchangeTimeoutMs))
+                .catch(settleWithoutSignIn);
+              if (guest === undefined) return;
               if (!guest || !canResume()) return settleWithoutSignIn();
             }
             const { attribution, referralCode, utmSource, utmMedium, utmCampaign, utmContent, utmTerm } =

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { safeLocalStorage, safeSessionStorage } from '../utils/safeStorage';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -30,10 +31,14 @@ function mount(explicit = false) {
   return () => act(() => root.render(<MotionGoogleOneTap {...props} account={{ ...props.account, state: 'signed-in' }} />));
 }
 
+function simulateBrowserEvent(target: Window | Document, event: Event) {
+  target.dispatchEvent(event);
+}
+
 async function changeVisibility(next: DocumentVisibilityState) {
   await act(async () => {
     visibility = next;
-    document.dispatchEvent(new Event('visibilitychange'));
+    simulateBrowserEvent(document, new Event('visibilitychange'));
     await vi.advanceTimersByTimeAsync(0);
   });
 }
@@ -76,8 +81,8 @@ afterEach(() => {
   resetOneTapStateForTests();
   delete window.google;
   document.body.replaceChildren();
-  localStorage.clear();
-  sessionStorage.clear();
+  safeLocalStorage()?.clear();
+  safeSessionStorage()?.clear();
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -106,8 +111,8 @@ it.each(['logout', 'sibling logout', 'pagehide', 'account switch', 'existing ses
   await receive();
   switch (reason) {
     case 'logout': suppressOneTapAfterConfirmedLogout(); break;
-    case 'sibling logout': window.dispatchEvent(new StorageEvent('storage', { key: ONETAP_SYNC_STORAGE_KEY, newValue: '1' })); break;
-    case 'pagehide': window.dispatchEvent(new Event('pagehide')); break;
+    case 'sibling logout': simulateBrowserEvent(window, new StorageEvent('storage', { key: ONETAP_SYNC_STORAGE_KEY, newValue: '1' })); break;
+    case 'pagehide': simulateBrowserEvent(window, new Event('pagehide')); break;
     case 'account switch': switchAccount(); break;
     case 'existing session': session = async () => Response.json({ authenticated: true }); break;
     case 'unknown session': session = async () => Response.json({}); break;
