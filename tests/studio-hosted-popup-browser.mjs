@@ -1,11 +1,21 @@
 // Run with node --test tests/studio-hosted-popup-browser.mjs after installing the Playwright browsers.
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import test, { after } from 'node:test';
+import { rm } from 'node:fs/promises';
 import { build } from 'esbuild';
 import { chromium, firefox, webkit } from 'playwright';
+import { createMergedSiteTestApp, createMergedSiteTestRuntime } from './cloud/merged-site-harness.ts';
 
 const studio = 'https://studio.example.test';
 const api = 'https://accounts.example.test';
+const gateway = 'gateway.example.test';
+const runtime = await createMergedSiteTestRuntime();
+after(() => rm(runtime, { recursive: true, force: true }));
+const app = createMergedSiteTestApp(runtime, {
+  APP_MERGED_SITE_ORIGIN: studio, APP_MERGED_SITE_GATEWAY_HOST: gateway, TRUST_PROXY_HOPS: '1',
+  APP_MERGED_SITE_PASSTHROUGH: 'true', PREVIEW_PUBLIC_ORIGIN: 'https://preview.example.test',
+  STUDIO_HOSTED_POPUP_ORIGIN: studio, STUDIO_CSP_ENFORCE_ORIGIN: studio, OPENDESIGN_API_URL: api, OIDC_ISSUER: api + '/oauth',
+});
 const email = 'visitor@example.test';
 const privateValues = /unused-response-field/;
 const { outputFiles } = await build({
@@ -28,7 +38,7 @@ const { outputFiles } = await build({
         onAuthSuccess={() => { window.replayed = true; }}
         onCompleted={() => { window.completed = getHostedAccountState(); root.render(null); }} />));
       window.auto = startOdSilentSignInIfEligible;
-      window.login = () => startAccountLogin({ hookId: 'header_signin', entryId: 'fixture' });
+      window.login = () => startAccountLogin({ hookId: 'header_signin', entryId: 'fixture', studioId: 'game' });
       window.login();
     `,
   },
@@ -58,12 +68,15 @@ async function run(browser, scenario) {
   const simulateRedirect = scenario === 'service-redirect' && browser.browserType() === webkit;
   if (simulateRedirect) await page.addInitScript(() => {
     const send = window.fetch;
-    window.fetch = (url, init) => String(url).endsWith('/sign-in/social') && init?.redirect === 'error'
+    window.fetch = (url, init) => String(url).split('?')[0].endsWith('/sign-in/social') && init?.redirect === 'error'
       ? Promise.reject(new TypeError('Redirect refused')) : send(url, init);
   });
   const errors = [], requests = [];
-  const provider = Object.hasOwn(providerOrigins, scenario) ? scenario : 'google';
-  let redirects = 0, callback, ready = false, resolutions = 0, exchanges = 0;
+  if (scenario === 'dnt') await page.addInitScript(() => Object.defineProperty(navigator, 'doNotTrack', { value: '1' }));
+  const decline = { cancel: 'access_denied', 'provider-failure': 'failed', 'cancel-old': 'user_cancelled_authorize' }[scenario];
+  const provider = { 'provider-failure': 'github', 'cancel-old': 'apple' }[scenario] ??
+    (Object.hasOwn(providerOrigins, scenario) ? scenario : 'google');
+  let redirects = 0, callback, errorCallback, ready = false, resolutions = 0, exchanges = 0, dismissals = 0;
   page.on('pageerror', error => errors.push(error.name));
   page.on('console', event => { if (privateValues.test(event.text())) errors.push('Private console output'); });
   await context.route('**/*', async route => {
@@ -78,6 +91,11 @@ async function run(browser, scenario) {
         <meta name="auth-fixture" ${scenario === 'off' ? '' : 'data-hosted-popup-origin="' + api + '"'}>
         <textarea>my draft</textarea><main></main><script type="module" src="/app.js"></script>`);
       if (path === '/app.js') return route.fulfill({ contentType: 'text/javascript', body: outputFiles[0].text });
+      if (path.startsWith('/auth/popup-error/')) {
+        dismissals++;
+        const response = await app.request(url.pathname + url.search, { headers: { host: gateway, 'x-od-public-origin': studio } });
+        return route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
+      }
       if (path === '/auth/login') {
         if (url.searchParams.has('popup')) {
           ready = true;
@@ -102,7 +120,7 @@ async function run(browser, scenario) {
         return html('Hosted login');
       }
       if (path === '/auth/session') return route.fulfill({ json: {
-        authenticated: false, popupReady: ready && request.headers()['x-studio-popup-id'] === callback?.searchParams.get('popup_id'),
+        authenticated: scenario === 'cancel-old', popupReady: ready && request.headers()['x-studio-popup-id'] === callback?.searchParams.get('popup_id'),
       } });
       if (path.endsWith('/account/summary')) return route.fulfill({ json: {
         authenticated: true, user: { id: 'studio-id', appUserId: scenario === 'mismatch' ? 'other' : 'account-id', email },
@@ -111,10 +129,13 @@ async function run(browser, scenario) {
     if (url.origin === providerOrigins[provider]) {
       if (scenario === 'closed' || scenario === 'refocus') return html('<script>window.close()</script>');
       if (scenario === 'slow' || scenario === 'another-tab') return html('Waiting');
+      if (decline && !errorCallback) return html('Provider sign-in ended');
+      const target = decline ? errorCallback : callback;
+      if (decline) target.searchParams.set('error', decline);
       return route.fulfill({
         contentType: 'text/html',
-        headers: scenario === 'apple' ? { 'cross-origin-opener-policy': 'same-origin' } : {},
-        body: `<script>location.replace(${JSON.stringify(callback.href)})</script>`,
+        headers: provider === 'apple' ? { 'cross-origin-opener-policy': 'same-origin' } : {},
+        body: `<script>location.replace(${JSON.stringify(target.href)})</script>`,
       });
     }
     if (url.origin === api) {
@@ -127,6 +148,15 @@ async function run(browser, scenario) {
       if (path.endsWith('/sign-in/social')) {
         const input = request.postDataJSON();
         callback = new URL(input.callbackURL);
+        errorCallback = input.errorCallbackURL && new URL(input.errorCallbackURL);
+        if (errorCallback?.href !== studio + '/studio/auth/popup-error/' + callback.searchParams.get('popup_id')) errors.push('Invalid error target');
+        if (scenario === 'dnt') {
+          if (url.search || callback.searchParams.get('tracking') !== 'off') errors.push('Unexpected attribution');
+        } else if (url.searchParams.get('hook_id') !== 'header_signin' || url.searchParams.get('entry_id') !== 'fixture' ||
+          url.searchParams.get('studio') !== 'game' || !/^[a-f0-9-]{36}$/.test(url.searchParams.get('attempt_id') ?? '')) {
+          errors.push('Missing attribution');
+        }
+        if (['popup_id', 'returnTo', 'prompt', 'popup'].some(key => url.searchParams.has(key))) errors.push('Unexpected navigation fields');
         if (input.provider !== provider || callback.origin !== studio || callback.pathname !== '/studio/auth/login' ||
             callback.searchParams.get('prompt') !== 'none' || !callback.searchParams.get('popup_id')) errors.push('Invalid handoff');
         if (scenario === 'unavailable') return json({}, 503);
@@ -138,6 +168,7 @@ async function run(browser, scenario) {
       }
       if (path.endsWith('/account/resolve')) {
         resolutions++;
+        if (decline && scenario !== 'cancel-old') return json({ current: null });
         return json({ current: { appUserId: 'account-id', email, sessionId: scenario === 'changed' ? String(resolutions) : 'same' } });
       }
     }
@@ -153,9 +184,21 @@ async function run(browser, scenario) {
       assert.equal(await page.locator('input[type=password]').count(), 0);
       assert.equal(await page.evaluate(() => window.auto()), null);
       if (scenario === 'blocked') await page.evaluate(() => { window.open = () => null; });
-      const popupOpened = scenario === 'another-tab' ? page.waitForEvent('popup') : null;
+      const popupOpened = scenario === 'another-tab' || decline ? page.waitForEvent('popup') : null;
       if (mobile) await button.tap();
       else await button.click();
+      if (decline) {
+        const popup = await popupOpened;
+        if (!popup.isClosed()) await popup.waitForEvent('close', { timeout: 6000 });
+        await button.waitFor();
+        assert.equal(dismissals, 1);
+        assert.equal(await button.isEnabled(), true);
+        assert.equal(await page.locator('textarea').inputValue(), 'my draft');
+        assert.equal(await page.evaluate(() => !!(window.completed || window.replayed)), false);
+        assert.deepEqual([ready, redirects, resolutions, exchanges], [false, 0, 0, 0]);
+        assert.deepEqual(errors, []);
+        return;
+      }
       if (scenario === 'another-tab') {
         const popup = await popupOpened;
         assert.ok(popup);
@@ -216,7 +259,7 @@ for (const engine of [chromium, firefox, webkit]) {
   test(engine.name(), async t => {
     const browser = await engine.launch();
     try {
-      for (const scenario of ['google', 'github', 'apple', 'mobile', 'blocked', 'closed', 'refocus', 'slow',
+      for (const scenario of ['cancel', 'provider-failure', 'cancel-old', 'dnt', 'google', 'github', 'apple', 'mobile', 'blocked', 'closed', 'refocus', 'slow',
         'silent-miss', 'unavailable', 'mismatch', 'changed', 'wrong-origin', 'service-redirect', 'another-tab', 'off']) {
         await t.test(scenario, () => run(browser, scenario));
       }

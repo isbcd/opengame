@@ -93,7 +93,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
     clearGuestStudioAutoSubmit();
     if (hostedPopupApi) {
       const attempt = beginStudioLogin({
-        returnTo, hookId: props.hookId, entryId: props.entryId,
+        returnTo, hookId: props.hookId, entryId: props.entryId, studioId: props.attribution?.studioId,
         beforeRedirect: () => { setRedirecting(true); saveForRedirect.current(); },
         cancel: () => latest.current.onClose(),
         disconnect: () => setRedirecting(false),
@@ -119,7 +119,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
         void completeGoogleAttempt('cancel', googleChallenge.current);
       }
     };
-  }, [attemptVersion, props.open, props.hookId, props.entryId, returnTo]);
+  }, [attemptVersion, props.open, props.hookId, props.entryId, props.attribution?.studioId, returnTo]);
 
   const preserveDraft = (saveRedirectIntent = true) => {
     clearGuestStudioAutoSubmit();

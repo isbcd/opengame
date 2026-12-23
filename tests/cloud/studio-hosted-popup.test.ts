@@ -74,3 +74,33 @@ it('keeps CSP unchanged on the selected top-level Studio document and partitions
     assert.equal((await app.request(path, { headers: { ...recheck.headers, 'x-od-public-origin': other } })).status, 200);
   }
 });
+
+it('returns a sessionless, origin-scoped dismissal page for provider cancellations and failures', async t => {
+  const root = await createMergedSiteTestRuntime();
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const app = createMergedSiteTestApp(root, enabled);
+  const path = '/studio/auth/popup-error/studio_current_attempt';
+  for (const [error, expected] of [['access_denied', 'cancelled'], ['user_cancelled_authorize', 'cancelled'], ['unknown', 'provider-error']]) {
+    const response = await app.request(path + '?error=' + error + '&error_description=private-detail&returnTo=/auth/login&status=success', {
+      headers: merged,
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.headers.get('referrer-policy'), 'no-referrer');
+    assert.equal(response.headers.get('set-cookie'), null);
+    assert.equal(response.headers.get('location'), null);
+    assert.match(response.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/);
+    const body = await response.text();
+    assert.ok(body.includes('status: "' + expected + '"'));
+    assert.ok(body.includes('attemptId: "studio_current_attempt"'));
+    assert.ok(body.includes('const targetOrigin = "' + MERGED_ORIGIN + '"'));
+    assert.match(body, /window\.close\(\)/);
+    assert.doesNotMatch(body, /private-detail|\/auth\/login|status: "success"/);
+  }
+  for (const response of [
+    await createMergedSiteTestApp(root, settings).request(path, { headers: merged }),
+    await app.request(path, { headers: { ...merged, 'x-od-public-origin': other } }),
+    await app.request(path.replace('studio_current_attempt', 'incorrect'), { headers: merged }),
+    await app.request('/auth/popup-error/studio_current_attempt', { headers: { host: new URL(PUBLIC_ORIGIN).host } }),
+  ]) assert.doesNotMatch(await response.text(), /om:auth-popup-result/);
+});

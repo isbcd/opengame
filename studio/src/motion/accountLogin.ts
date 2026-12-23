@@ -60,7 +60,10 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
     return;
   }
   if (hostedPopupApi && hasEntitlementModalListeners()) {
-    openEntitlementModal({ mode: 'guest', hookId: isEntitlementHookId(attribution.hookId) ? attribution.hookId : 'other_hook', entryId: attribution.entryId, returnTo });
+    openEntitlementModal({
+      mode: 'guest', hookId: isEntitlementHookId(attribution.hookId) ? attribution.hookId : 'other_hook',
+      entryId: attribution.entryId, attribution: { studioId: attribution.studioId }, returnTo,
+    });
     return;
   }
   window.location.assign(publicUrl(loginUrl));

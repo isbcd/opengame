@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import { sanitizeAuthPopupAttemptId } from '../../shared/auth-popup.ts';
+import { renderAuthPopupCallbackResponse } from './browser-handoff.ts';
 import { requestAppOrigin } from './merged-site-auth.ts';
 import type { AuthMiddlewareDeps } from './middleware.ts';
 import { finishOidcProbe } from './oidc-diagnostics.ts';
@@ -30,6 +31,18 @@ export function hostedPopup(deps: AuthMiddlewareDeps, origin: string, cookies: R
       return accepts(id) && await deps.cache?.getdel?.(key(id)) === userId;
     },
   };
+}
+
+/** Provider denial must never enter OIDC, even when a previous account is still signed in. */
+export function hostedPopupError(deps: AuthMiddlewareDeps, c: Context) {
+  const targetOrigin = requestAppOrigin(deps.config, c.req.raw);
+  const attemptId = c.req.param('attemptId');
+  if (!hostedPopup(deps, targetOrigin, {}).accepts(attemptId)) return c.notFound();
+  const error = c.req.query('error');
+  return renderAuthPopupCallbackResponse({
+    status: error === 'access_denied' || error === 'user_cancelled_authorize' ? 'cancelled' : 'provider-error',
+    attemptId, targetOrigin, returnTo: '/',
+  });
 }
 
 export async function browserSessionStatus(deps: AuthMiddlewareDeps, c: Context) {

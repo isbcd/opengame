@@ -151,3 +151,48 @@ it('ignores a late popup probe when the user chooses another method in the same 
   await attempt.exchange(email);
   expect(options.complete).toHaveBeenCalledOnce();
 });
+
+it('reserves one window and submits one provider request for rapid clicks, then saves once on 429', async () => {
+  const attempt = begin();
+  const popup = { closed: false, close: vi.fn(), focus: vi.fn() } as unknown as Window;
+  const open = vi.spyOn(window, 'open').mockReturnValue(popup);
+  read.mockResolvedValueOnce(new Response(null, { status: 429 }));
+  await Promise.all([attempt.popup('google'), attempt.popup('google'), attempt.popup('github')]);
+  expect(open).toHaveBeenCalledOnce();
+  expect(read).toHaveBeenCalledOnce();
+  expect(options.beforeRedirect).toHaveBeenCalledOnce();
+  expect(window.location.assign).toHaveBeenCalledOnce();
+  expect(odSilentSignInFrame.run).not.toHaveBeenCalled();
+});
+
+it('lets the user change providers after denial, keeping the entry but issuing a fresh attribution attempt', async () => {
+  const attempt = beginStudioLogin({ ...options, hookId: 'studio_generate', entryId: 'original', studioId: 'games' });
+  attempts.push(attempt);
+  const popup = { closed: false, close: vi.fn(), focus: vi.fn(), location: { replace: vi.fn() } } as unknown as Window;
+  const open = vi.spyOn(window, 'open').mockReturnValue(popup);
+  const ids = new Set<string>();
+  for (const provider of ['google', 'github'] as const) {
+    read.mockResolvedValueOnce(Response.json({ url: provider === 'google' ? 'https://accounts.google.com/' : 'https://github.com/' }));
+    const result = attempt.popup(provider);
+    await vi.advanceTimersByTimeAsync(1);
+    const attemptId = open.mock.calls.at(-1)![1]!.slice('om-auth-popup-'.length);
+    const [input, init] = vi.mocked(fetch).mock.calls.at(-1)!;
+    const params = new URL(String(input)).searchParams;
+    expect(Object.fromEntries(params)).toEqual({
+      hook_id: 'onboarding_signin', entry_id: 'original', studio: 'game', attempt_id: expect.stringMatching(/^[a-f0-9-]{36}$/),
+    });
+    ids.add(params.get('attempt_id')!);
+    const body = JSON.parse(String(init?.body));
+    expect(body.errorCallbackURL).toBe(window.location.origin + '/auth/popup-error/' + attemptId);
+    expect(new URL(body.callbackURL).searchParams.get('popup_id')).toBe(attemptId);
+    deliverBrowserEvent(window, new MessageEvent('message', {
+      origin: window.location.origin, source: popup,
+      data: { type: 'om:auth-popup-result', status: provider === 'google' ? 'cancelled' : 'provider-error', ts: Date.now(), attemptId },
+    }));
+    await result;
+  }
+  expect(ids.size).toBe(2);
+  expect(options.disconnect).toHaveBeenCalledTimes(2);
+  expect(window.location.assign).not.toHaveBeenCalled();
+  expect(odSilentSignInFrame.run).not.toHaveBeenCalled();
+});

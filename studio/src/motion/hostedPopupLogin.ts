@@ -4,12 +4,14 @@ import { buildLoginUrl } from './accountLogin';
 import { cancelAuthPendingIntent } from './authRecoveryStore';
 import { markOdSilentSignInResolved, odSilentSignInFrame, silentSignInFrameUrl } from './odSilentSignIn';
 import { createAuthPopupAttemptId, openAuthPopup } from './popupAuth';
+import { getV2ActivePageContext } from './trackingV2';
 import { dispatchPrivateAccountChanged, subscribePrivateAccountChanged } from './swrCache';
 
 interface Options {
   returnTo: string;
   hookId: string;
   entryId?: string;
+  studioId?: string;
   disconnect: () => void;
   beforeRedirect: () => void;
   complete: () => void;
@@ -59,7 +61,9 @@ export function beginStudioLogin(options: Options) {
   }
 
   let activePopup: AbortController | undefined;
+  let waitingForProvider = false;
   function retirePopup() {
+    waitingForProvider = false;
     activePopup?.abort();
     activePopup = undefined;
   }
@@ -93,27 +97,35 @@ export function beginStudioLogin(options: Options) {
   }
 
   async function popup(provider: Provider) {
-    if (!current() || exchanging) return;
+    if (!current() || exchanging || waitingForProvider) return;
     retirePopup();
+    waitingForProvider = true;
     activePopup = new AbortController();
     const popupSignal = AbortSignal.any([signal, activePopup.signal]);
     const providerClient = hostedPopupClient(popupSignal);
     const id = 'studio_' + createAuthPopupAttemptId();
     const owns = () => current() && !popupSignal.aborted;
-    const callback = new URL(buildLoginUrl(options.returnTo, { ...options, popup: true, popupAttemptId: id }), location.origin);
+    const callback = new URL(buildLoginUrl(options.returnTo, {
+      ...options, studio: options.studioId ?? getV2ActivePageContext()?.studio, popup: true, popupAttemptId: id,
+    }), location.origin);
     callback.searchParams.set('prompt', 'none');
     const ready = async () => owns() && await providerClient.ready(id) && owns();
     let disconnected = false;
+    const unlock = () => {
+      if (!owns()) return;
+      waitingForProvider = false;
+      options.disconnect();
+    };
     try {
       const outcome = await openAuthPopup(callback.href, {
         attemptId: id, signal: popupSignal, requireWindowSource: true, timeoutMs: 8 * 60_000,
-        prepareUrl: () => providerClient.authorization(provider, callback.href),
+        prepareUrl: () => providerClient.authorization(provider, callback, id),
         verifySessionOnClose: ready, focusVerifyCooldownMs: 0,
-        onPopupDisconnected: () => { disconnected = true; options.disconnect(); },
+        onPopupDisconnected: () => { disconnected = true; unlock(); },
       });
       if (!owns()) return;
       if (outcome.kind === 'cancelled' || outcome.kind === 'closed' || (outcome.kind === 'timeout' && disconnected)) {
-        options.disconnect();
+        unlock();
         return;
       }
       if (outcome.kind !== 'success') return fallback();
