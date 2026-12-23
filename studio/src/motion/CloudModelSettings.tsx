@@ -1,3 +1,4 @@
+import { redirectWithGuestDraft } from '../utils/guestDraftRedirect';
 import { Button } from 'open-design-ui/button';
 import { useState, type MouseEvent } from 'react';
 import type { DirectoryModel, ProviderConnection } from '../../../shared/provider-directory';
@@ -183,7 +184,7 @@ export function ModelSettingsSignInGuide({ openAccount }: { openAccount?: () => 
       void startDesktopBrowserLogin({ loginUrl });
       return;
     }
-    window.location.assign(publicUrl(loginUrl));
+    redirectWithGuestDraft(publicUrl(loginUrl));
   };
   return (
     <div className="om-empty om-asset-empty" data-guest-auth-guide="true">

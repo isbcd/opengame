@@ -8,7 +8,9 @@ import { designRoutes } from '../../../shared/design-project';
 import { SUPER_AGENT_API } from '../../../shared/super-agent-shell';
 import type { SuperAgentResourceCatalog } from '../../../shared/super-agent';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
-import { subscribeEntitlementModal } from '../motion/entitlementModalBus';
+import { startAccountLogin, startSignupGrantLogin } from '../motion/accountLogin';
+import { EntitlementModalHost, preloadEntitlementPromoModal } from '../motion/EntitlementModalHost';
+import { openEntitlementModal, subscribeEntitlementModal } from '../motion/entitlementModalBus';
 import { SuperAgentWorkspace } from './SuperAgentWorkspace';
 import { I18nProvider } from '../i18n/I18n';
 import { clearSuperAgentCache } from './superAgentClient';
@@ -345,12 +347,12 @@ it('recovers and displays templates when cold-start account summary hydrates cac
   expect(container.textContent).toContain(DESIGN_TEMPLATE_TITLE);
 });
 
-it.each([
-  { prefix: '', text: 'Keep my logo.', interrupted: true },
-  { prefix: '/studio', text: 'Keep my logo.', interrupted: true },
-  { prefix: '', text: 'Keep my logo.' },
-  { prefix: '/studio', text: 'Keep my logo.' },
-])('restores the template and draft "$text" through hosted sign-in on $prefix/design (interrupted: $interrupted)', async ({ prefix, text, interrupted }) => {
+it.each(['', '/studio'].flatMap(prefix =>
+  ['send', 'interrupted', 'sidebar', 'modal', 'redirect'].map(entry => ({ prefix, entry })),
+))('restores the template and draft through $entry sign-in on $prefix/design', async ({ prefix, entry }) => {
+  const text = 'Keep my logo.';
+  const interrupted = entry === 'interrupted';
+  const assign = vi.spyOn(location, 'assign').mockImplementation(() => {});
   setCloudFeatureOverridesForTest({ designStudio: true });
   setCloudAuthHint('guest');
   const originalUrl = location.href;
@@ -389,6 +391,7 @@ it.each([
   const render = async (mode: 'design' | 'motion' | null = 'design') => {
     await act(async () => root.render(
       <I18nProvider initialLocale="en">
+        {entry === 'modal' && <EntitlementModalHost />}
         <SuperAgentWorkspace active chatId={null} requestedMode={mode} requestedDesignModule={mode === 'design' ? 'prototype' : null}
           onChatIdChange={vi.fn()} onOpenDesignProject={vi.fn()} onOpenMotionProject={vi.fn()}
           onOpenAsset={vi.fn()} onOpenBrandKit={vi.fn()} onOpenAgentSettings={vi.fn()} onOpenMcp={vi.fn()} />
@@ -417,8 +420,25 @@ it.each([
     expect(chip()).toBe('Soft');
     const before = text;
     expect(editor().textContent).toBe(before);
-    await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
-    modal.mock.calls[0][0].onBeforeAuthRedirect();
+    if (entry === 'send' || interrupted) {
+      await act(async () => container.querySelector<HTMLButtonElement>('.om-sa-send-btn')!.click());
+      modal.mock.calls[0][0].onBeforeAuthRedirect();
+    } else {
+      if (entry === 'modal') {
+        await preloadEntitlementPromoModal();
+        await act(async () => openEntitlementModal({ mode: 'guest', hookId: 'header_signin' }));
+        expect(readStorage('session', 'om:sa-guest-send-draft')).toBeNull();
+        await act(async () => document.querySelector<HTMLButtonElement>('.om-epm-cta')!.click());
+      } else if (entry === 'sidebar') {
+        await startSignupGrantLogin('explore_grant_float_card', 'explore');
+      } else {
+        await startAccountLogin({ hookId: 'header_signin', entryId: 'header' });
+      }
+      expect(assign).toHaveBeenCalledOnce();
+      const url = new URL(String(assign.mock.calls[0]![0]), location.origin);
+      expect(url.pathname).toBe((prefix ? '/studio/_api/game' : '') + '/auth/login');
+      expect(url.searchParams.get('returnTo')).toBe('/design');
+    }
     expect(JSON.parse(readStorage('session', 'om:sa-guest-send-draft')!)).toMatchObject({ text: before, returnTo: '/design' });
     await act(async () => root.render(null));
     if (interrupted) history.replaceState(null, '', prefix + '/motion');
@@ -450,6 +470,7 @@ it.each([
     expect(chip()).toBe('Soft');
     expect(editor().textContent).toBe(before);
   } finally {
+    assign.mockRestore();
     unsubscribe();
     restore();
     writeStorage('session', 'om:sa-guest-send-draft', null);

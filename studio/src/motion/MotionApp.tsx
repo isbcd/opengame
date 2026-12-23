@@ -1,3 +1,4 @@
+import { redirectWithGuestDraft } from '../utils/guestDraftRedirect';
 import { reportSignInClick } from './pageTracking';
 import { buildLoginUrl } from './AccountSettings';
 import { type AuthRecoveryDetail } from './authRecoveryStore';
@@ -250,7 +251,7 @@ function ProjectAuthRequiredScreen({ sessionExpired }: { sessionExpired: boolean
       void startDesktopBrowserLogin({ loginUrl });
       return;
     }
-    window.location.assign(publicUrl(loginUrl));
+    redirectWithGuestDraft(publicUrl(loginUrl));
   };
   return (
     <>

@@ -1,3 +1,4 @@
+import { redirectWithGuestDraft } from '../utils/guestDraftRedirect';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -130,7 +131,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
       saveAuthPendingDraft({ ...pending, returnTo, autoResume: true });
     }
     // The hosted login route independently invalidates the embedded and One Tap attempts.
-    window.location.assign(publicUrl(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId })));
+    redirectWithGuestDraft(publicUrl(buildLoginUrl(returnTo, { hookId: props.hookId, entryId: props.entryId })), Boolean(props.onBeforeAuthRedirect));
   };
   const authenticated = async (options: { viaGoogle?: boolean } = {}) => {
     if (closed.current || committed.current) return;

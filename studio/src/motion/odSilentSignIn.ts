@@ -1,3 +1,4 @@
+import { redirectWithGuestDraft } from '../utils/guestDraftRedirect';
 import { beginLegacyHandoff } from '../utils/chunkLoadRecovery';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { dispatchPrivateAccountChanged } from './swrCache';
@@ -133,7 +134,7 @@ const OD_LEGACY_HANDOFF_START_PATH = '/auth/legacy-handoff/start' as const;
 
 export const odSilentSignInPage = {
   navigate(url: string): void {
-    window.location.assign(url);
+    redirectWithGuestDraft(url);
   },
 };
 

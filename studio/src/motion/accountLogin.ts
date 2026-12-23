@@ -1,3 +1,4 @@
+import { redirectWithGuestDraft } from '../utils/guestDraftRedirect';
 import type { AccountSummary } from '../../../shared/provider-directory';
 import { resolvePendingCloudDisklessMode } from '../utils/cloudRuntime';
 import { isDesktopApp, startDesktopBrowserLogin } from '../utils/platformHost';
@@ -56,7 +57,7 @@ export async function startAccountLogin(attribution: EntryAttribution & { workTy
     if (!result.ok) throw new Error(result.error || 'Could not start sign-in');
     return;
   }
-  window.location.assign(publicUrl(loginUrl));
+  redirectWithGuestDraft(publicUrl(loginUrl), attribution.hookId === 'studio_generate');
 }
 
 /** Create is the default workspace. Keep the offer off existing chats and editor modes. */

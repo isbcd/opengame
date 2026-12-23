@@ -167,6 +167,7 @@ import {
 } from './ModeComposerControls';
 import type { SuperAgentMotionHandoffOptions } from '../../../shared/capability-hub';
 import { CreationHome } from './CreationHome';
+import { registerGuestDraftSaver } from '../utils/guestDraftRedirect';
 import { saveGuestSendDraft, takeGuestSendDraft } from '../utils/guestSendDraftSession';
 import { guestAttachments, type GuestSendDraft } from './guestSendDraft';
 import { getCachedCloudDisklessMode, useIsKnownCloudGuest } from '../utils/cloudRuntime';
@@ -1451,6 +1452,28 @@ export function ConversationStream({
   const guestDraftIdentityRef = useRef(guestDraftIdentity);
   guestDraftIdentityRef.current = guestDraftIdentity;
   const pickerStudioId = resolvePickerStudioId(requestedMode, chat);
+  function guestRedirectDraft() {
+    const draft: GuestSendDraft = {
+      text,
+      example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
+      gameTemplate,
+      attachments: guestResources,
+      projectStarterId: homeProjectStarter?.id,
+      modeId: activeMode?.id ?? null,
+      ...(activeMode || gameTemplate ? { modeOptions } : {}),
+      ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
+    };
+    const hasSavedDraft = Boolean(draft.text.trim() || draft.attachments?.length || draft.gameTemplate || draft.projectStarterId || cloneUrl);
+    return hasSavedDraft ? draft : null;
+  }
+  useLayoutEffect(() => {
+    if (!active || !cloudGuest || editingQueuedId) return;
+    return registerGuestDraftSaver(() => {
+      const draft = guestRedirectDraft();
+      if (draft && !getPrivateSwrIdentity()) return saveGuestSendDraft(draft);
+    });
+  });
+
   async function startSignInToSend(pickerEntryId?: string) {
     const hookId = pickerEntryId ? 'model_picker_upgrade' : 'studio_generate';
     const entryId = pickerEntryId ?? newTrackingId();
@@ -1472,20 +1495,10 @@ export function ConversationStream({
         area: 'composer', element: 'sign_in', hook_id: 'onboarding_signin', entry_id: entryId,
       }, { studio: studioId ?? 'super_agent', workType: studioId === 'game' ? 'game' : 'none' });
     }
-    const draft: GuestSendDraft = {
-      text,
-      example: Boolean(text.trim()) && exampleDraftRef.current?.text === text,
-      gameTemplate,
-      attachments: guestResources,
-      projectStarterId: homeProjectStarter?.id,
-      modeId: activeMode?.id ?? null,
-      ...(activeMode || gameTemplate ? { modeOptions } : {}),
-      ...(appliedMoneyDefaultPortraitRef.current ? { appliedMoneyDefaultPortrait: true } : {}),
-    };
-    const hasSavedDraft = Boolean(draft.text.trim() || draft.attachments?.length || draft.gameTemplate || draft.projectStarterId || cloneUrl);
+    const draft = guestRedirectDraft();
     let cancelBackup: (() => void) | undefined;
     const saveRedirectDraft = () => {
-      if (hasSavedDraft) cancelBackup = saveGuestSendDraft(draft);
+      if (draft) cancelBackup = saveGuestSendDraft(draft);
     };
     if (pickerEntryId || mediaDraft || hasEntitlementModalListeners()) {
       guestSignInIntentRef.current = entryId;

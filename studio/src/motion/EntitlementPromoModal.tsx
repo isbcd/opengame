@@ -1,3 +1,4 @@
+import { redirectWithGuestDraft } from '../utils/guestDraftRedirect';
 import { motionLaneEnabled } from '../utils/motionLane';
 import { dispatchPrivateAccountChanged } from './swrCache';
 import { useEffect, useRef, useState } from 'react';
@@ -95,7 +96,7 @@ function EntitlementMarketingModal({
     // navigation, including when the browser blocks an attempted popup.
     flushSync(() => setRedirecting(true));
     try {
-      window.location.assign(publicUrl(url));
+      redirectWithGuestDraft(publicUrl(url), Boolean(onBeforeAuthRedirect));
     } catch {
       setRedirecting(false);
       setBusy(false);

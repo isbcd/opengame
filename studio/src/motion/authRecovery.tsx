@@ -1,3 +1,4 @@
+import { redirectWithGuestDraft } from '../utils/guestDraftRedirect';
 import { useCallback, useEffect, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { RemixIcon } from '../icons/RemixIcons';
@@ -121,7 +122,7 @@ export function AuthRecoveryNotice({
     } else if (isDesktopApp()) {
       void startDesktopBrowserLogin({ loginUrl: url, returnTo: targetReturnTo });
     } else {
-      window.location.assign(publicUrl(url));
+      redirectWithGuestDraft(publicUrl(url));
     }
   }, [recovery, pendingDraft, onLoginNavigate]);
 
