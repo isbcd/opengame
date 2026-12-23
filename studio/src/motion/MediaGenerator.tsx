@@ -1,5 +1,7 @@
 import type { ChatSubmission } from '../../../shared/chat-submission';
-import { useMediaSubmission, AcceptedChatOutsideScope, type MediaSubmission } from './useMediaSubmission';
+import { useMediaSubmission, type MediaSubmission } from './useMediaSubmission';
+import { useGeneratorBatch } from './useGeneratorBatch';
+import type { MediaTrigger } from './useMediaBatch';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
 import { useEffect, useRef, useState } from 'react';
@@ -98,7 +100,6 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const active = useArtifactViewActive();
   const popover = useMediaPopoverPosition(request.anchor, 640, active);
   const delivered = useRef(new Set<string>());
-  const submission = useRef<{ hash: string; id: string; next: number } | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -183,8 +184,12 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   );
   const supportsShape = model && (model.provider !== 'fal' || model.modelId.startsWith('fal-ai/flux/') || model.modelId === 'fal-ai/wan/v2.2-a14b/text-to-video');
   const captureMedia = useMediaSubmission();
+  const batch = useGeneratorBatch(request.id, count, [
+    projectId, kind, model?.id, prompt, ratio, duration, ratioTouched, durationTouched, params,
+    request.usage, request.target?.compositionId, editing && request.selection,
+  ]);
   const submitRef = useRef<(autoRetry?: MediaSubmission) => Promise<void>>(async () => {});
-  async function submit(autoRetry?: MediaSubmission) {
+  async function submit(autoRetry?: MediaSubmission, event?: MediaTrigger) {
     if (cloudGuest) {
       openEntitlementModal({
         mode: 'guest', hookId: 'studio_generate', preferPopup: true,
@@ -193,7 +198,8 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       return;
     }
     if (!model) return;
-    const media = autoRetry ?? captureMedia();
+    const activeBatch = batch.start(event, autoRetry);
+    if (!activeBatch) return;
     setBusy(true); setError('');
     try {
       const extra = JSON.parse(params);
@@ -205,19 +211,10 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       });
       if (!Number.isFinite(start) || start < 0 || start > 36000 || !Number.isFinite(submitControls.duration) || submitControls.duration < 0.1 || submitControls.duration > 600) throw new Error(t('Choose a start from 0–36000 seconds and a duration from 0.1–600 seconds'));
       const input = { modality: mediaKind, model: model.id, prompt, projectId, ...(editing ? { referenceAsset: request.selection!.path } : {}), parameters: generationParameters(model, submitControls.ratio, submitControls.duration, extra as Record<string, unknown>), usage: { ...request.usage, ...(request.target ? { compositionId: request.target.compositionId } : {}), ...(editing ? { elementId: request.selection!.elementId, property: 'src' } : {}) } };
-      const hash = JSON.stringify({ ...input, count });
-      if (submission.current?.hash !== hash || submission.current.next >= count) submission.current = { hash, next: 0, id: `${request.id}-${crypto.randomUUID()}` };
-      const batch = submission.current;
-      while (batch.next < count) {
-        if (!media.current()) return;
-        const { job } = await media.model({ ...input, idempotencyKey: `${batch.id}-${batch.next}` });
-        batch.next++;
-        if (!media.current()) return;
+      await activeBatch.run(input, job => {
         if (mountedRef.current) setJobs(prev => [job, ...prev.filter(j => j.id !== job.id)]);
-      }
-      submission.current = null;
+      });
     } catch (e) {
-      if (e instanceof AcceptedChatOutsideScope && submission.current) submission.current.next++;
       if (isAbortError(e)) return;
       const msg = e instanceof Error ? e.message : String(e);
       if (mountedRef.current) setError(msg);
@@ -231,7 +228,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
           provider: model.provider,
           onRecovered: () => {
             if (!mountedRef.current) return;
-            return submitRef.current(media);
+            return submitRef.current(activeBatch.media);
           },
         },
         { openModal: mountedRef.current },
@@ -335,8 +332,8 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     <label>{t('How many')}<select value={count} onChange={event => setCount(Number(event.target.value))}>{[1, 2, 3, 4].map(n => <option key={n}>{n}</option>)}</select></label></div>
     <div className="motion-media-columns motion-media-placement"><label>{t('Start (seconds)')}<input type="number" disabled={editing} min={0} max={36000} step={0.1} value={start} onChange={event => setStart(Math.max(0, Number(event.target.value)))} /></label><label>{t('Duration (seconds)')}{controls.durationChoices ? <select disabled={editing || Boolean(controls.durationOverridden)} title={controls.durationOverridden ? t('Overridden by advanced parameters (JSON)') : undefined} value={String(controls.duration)} onChange={event => { setDuration(Number(event.target.value)); setDurationTouched(true); }}>{controls.durationChoices.map(value => <option key={value} value={String(value)}>{value}s</option>)}</select> : <input type="number" disabled={editing || Boolean(controls.durationOverridden)} title={controls.durationOverridden ? t('Overridden by advanced parameters (JSON)') : undefined} min={controls.durationMin ?? 0.1} max={controls.durationMax ?? 600} step={controls.durationStep ?? 0.1} value={placementDuration} onChange={event => { setDuration(Math.max(0.1, Number(event.target.value))); setDurationTouched(true); }} />}</label></div>
     <details><summary>{t('Advanced parameters (JSON)')}</summary><textarea aria-label={t('Advanced parameters (JSON)')} value={params} rows={2} spellCheck={false} onChange={event => setParams(event.target.value)} /></details>
-    {error && <p role="alert" className="motion-media-error">{t(error)}</p>}
-    <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + placementDuration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || (!cloudGuest && (!projectId || !model || !available(model)))} onClick={() => void submit()}>{busy ? t('Working…') : t('Generate')}</Button></footer>
+    {(batch.notice || error) && <p role="alert" className="motion-media-error">{batch.notice || t(error)}</p>}
+    <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + placementDuration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || (!cloudGuest && (!projectId || !model || !available(model)))} {...batch.press} onClick={event => void submit(undefined, event)}>{busy ? t('Working…') : t('Generate')}</Button></footer>
     {accountNotIncluded ? (
       <StudioFreeGateCard
         pageName="studio"

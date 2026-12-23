@@ -226,20 +226,26 @@ export async function loadGateway(options?: { refresh?: boolean }): Promise<Load
     if (inflightGateway === run) inflightGateway = null;
   });
 }
+// Replay the exact resolved parameters when a serial write may already have been accepted.
+export type GenerationAttempt = { prepared?: GenerateInput };
+
 /** Shared entry point for future property panels and other editor consumers. */
 export async function generateAsset(input: GenerateInput, context?: {
   submission?: ChatSubmission;
   prepare: <T>(read: () => Promise<T>) => Promise<T>;
   assertCurrent: () => void;
+  attempt?: GenerationAttempt;
 }) {
   // Only parameter resolution can be repeated across first-time account hydration.
-  if (input.modality === 'video') {
+  if (context?.attempt?.prepared) input = context.attempt.prepared;
+  else if (input.modality === 'video') {
     const epoch = getPrivateCacheEpoch();
     const read = () => generateAssetInput(input);
     input = context ? await context.prepare(read) : await read();
     if (!context) assertGatewayAccount(epoch);
   }
   context?.assertCurrent();
+  if (context?.attempt) context.attempt.prepared = input;
   return gatewayRequest<{ job: GenerationJob }>('models/generate', 'POST', input, context && { submission: context.submission });
 }
 

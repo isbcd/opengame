@@ -74,8 +74,89 @@ it('keeps one owner through a serial batch and does not repeat successful items 
   expect(writes).toEqual(['first', 'first']);
   expect(capture).toHaveBeenCalledOnce();
   expect(document.querySelector('.motion-media-error')?.textContent).toContain('charge its credits');
+  act(() => vi.advanceTimersByTime(600));
   await act(async () => button('Generate').click());
   expect(writes).toEqual(['first', 'first', 'second', 'second']);
+});
+
+it.each(['lost', 'offline', 'busy', 'back'])('checks the same serial request as the confirmed owner after %s', async failure => {
+  await mount();
+  const capture = vi.spyOn(await import('./chatOwner'), 'captureChatSubmission')
+    .mockReturnValue({ binding: { owner: { user: 'first', workspace: 'shared' } } });
+  const writes: { user: string | null; requestId: string; idempotencyKey: string }[] = [];
+  const jobs = new Set<string>();
+  let session = 'first';
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (!url.endsWith('/models/generate')) return Response.json({ jobs: [] });
+    const user = new Headers(init.headers).get('x-studio-draft-user-id');
+    const body = JSON.parse(String(init.body));
+    writes.push({ user, ...body });
+    if (writes.length === 2) session = 'second';
+    if (session !== user) return Response.json({ code: 'DRAFT_OWNER_MISMATCH',
+      current: { user: session, workspace: 'shared', label: session === 'first' ? 'First' : 'Second' } }, { status: 409 });
+    if (writes.length === 3 && failure === 'busy') return Response.json({ error: 'Busy' }, { status: 503 });
+    if (writes.length === 3 && failure === 'offline') throw new TypeError('Offline');
+    jobs.add(body.requestId ?? crypto.randomUUID());
+    if (writes.length === 3) throw new TypeError('Lost response');
+    return Response.json({ job: { ...initialJob, id: 'job-' + jobs.size } });
+  });
+  const count = [...document.querySelectorAll('select')].find(node => node.parentElement?.textContent?.includes('How many'))!;
+  await act(async () => { count.value = '3'; count.dispatchEvent(new Event('change', { bubbles: true })); });
+  const click = async () => act(async () => button('Generate').click());
+  const confirm = async () => {
+    expect(document.querySelector('.motion-generator > .motion-media-error')?.textContent).toContain('Second');
+    act(() => vi.advanceTimersByTime(600));
+    await click();
+  };
+  await click();
+  await confirm();
+  expect(writes.map(w => w.user)).toEqual(['first', 'first', 'second']);
+  if (failure === 'back') session = 'first';
+  await confirm();
+  if (failure === 'back') {
+    expect(writes).toHaveLength(4);
+    expect(writes[3].user).toBe('second');
+    expect(document.querySelector('.motion-generator > .motion-media-error')?.textContent).toContain('Switch back');
+    session = 'second';
+    await confirm();
+  }
+  expect(writes.slice(2).every(w => w.user === 'second')).toBe(true);
+  expect(writes.every(w => w.requestId && w.requestId === w.idempotencyKey)).toBe(true);
+  expect(writes.slice(2, -1).every(w => JSON.stringify(w) === JSON.stringify(writes[2]))).toBe(true);
+  expect(jobs.size).toBe(3);
+  expect(capture).toHaveBeenCalledOnce();
+});
+
+it('requires a fresh visible step before confirming a serial retry, including after undo', async () => {
+  await mount();
+  vi.spyOn(await import('./chatOwner'), 'captureChatSubmission').mockReturnValue({ binding: { owner: { user: 'first', workspace: 'shared' } } });
+  const writes: (string | null)[] = [];
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    if (!url.endsWith('/models/generate')) return Response.json({ jobs: [] });
+    writes.push(new Headers(init.headers).get('x-studio-draft-user-id'));
+    if (writes.length === 1) return Response.json({ code: 'DRAFT_OWNER_MISMATCH',
+      current: { user: 'second', workspace: 'shared', label: 'Second' } }, { status: 409 });
+    return Response.json({ job: initialJob });
+  });
+  const click = async () => act(async () => button('Generate').click());
+  const edit = async (text: string) => act(async () => {
+    const prompt = document.querySelector<HTMLTextAreaElement>('[aria-label="Describe your media"]')!;
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(prompt, text);
+    prompt.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click();
+  await click();
+  expect(writes).toEqual(['first']);
+  act(() => vi.advanceTimersByTime(600));
+  await edit('Changed');
+  await edit('forest');
+  expect(document.body.textContent).not.toContain('Second');
+  await click();
+  expect(document.body.textContent).toContain('Second');
+  expect(writes).toEqual(['first']);
+  act(() => vi.advanceTimersByTime(600));
+  await click();
+  expect(writes).toEqual(['first', 'second']);
 });
 
 it.each(['user', 'workspace', 'logout'])('stops the serial batch after a late acceptance across %s and return', async change => {

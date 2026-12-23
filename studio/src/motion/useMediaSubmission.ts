@@ -5,7 +5,7 @@ import { useToast } from '../hooks/useToast';
 import { MediaNotice, mediaConflict } from './mediaBatch';
 import { AcceptedChatOutsideScope, captureChatResponseScope } from '../utils/chatResponseScope';
 import { assetRequest } from './assetClient';
-import { generateAsset, type GenerateInput, type GenerationJob } from './gatewayClient';
+import { generateAsset, type GenerateInput, type GenerationAttempt, type GenerationJob } from './gatewayClient';
 import { getPrivateCacheEpoch } from './swrCache';
 import { useStudioSubmission } from '../hooks/useStudioSubmission';
 
@@ -61,8 +61,11 @@ export function useMediaSubmission() {
       if (cancelled || !current()) throw new DOMException('The active workspace changed.', 'AbortError');
     }
     return {
-      current, prepare, assertCurrent,
-      model: (input: GenerateInput) => generateAsset(input, { submission, prepare, assertCurrent }).catch(fail),
+      current, prepare, assertCurrent, submission,
+      model: (input: GenerateInput, attempt?: GenerationAttempt) => {
+        const request = generateAsset(input, { submission, prepare, assertCurrent, attempt });
+        return attempt ? request : request.catch(fail);
+      },
       asset: (args: Record<string, unknown>) => {
         type Result = { job: GenerationJob };
         const request = submission ? assetRequest<Result>(args, submission) : assetRequest<Result>(args);

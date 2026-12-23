@@ -9,7 +9,7 @@ export type MediaBatch = ReturnType<typeof mediaBatchClick>;
 export type MediaTrigger = MouseEvent<HTMLButtonElement> | KeyboardEvent;
 const CONFIRMATION_DELAY_MS = 500;
 
-function useConfirmationPress(visible?: PendingBatch) {
+export function useConfirmationPress(visible?: object) {
   const readyAt = useRef(Infinity);
   type Press = HTMLButtonElement | 'blocked' | null;
   const pointer = useRef<Press>(null);
