@@ -58,14 +58,13 @@ export function PricingEntry({
     reportYearEndView(trackingPage, 'header', 'pricing_entry', { ...yearEnd, hook_id: 'header_pricing', entry_id: entryId });
   });
   // Retry only the V2 impression if the tracking config arrives after the account.
-  const accountReady = account !== null;
   useEffect(() => {
-    if (routeCtx.suppressed || !accountReady) return;
+    if (routeCtx.suppressed || readiness === 'pending') return;
     const report = () => reportYearEndViewV2(
       layout === 'sidebar' ? 'sidebar_card' : 'pricing_entry', routeCtx.page, entryId, {}, templateTrackingIds(),
     );
     if (report() === 'disabled') return onTrackingV2Activated(report);
-  }, [accountReady, routeCtx.suppressed, routeCtx.page, routeCtx.scene, layout, entryId]);
+  }, [readiness, routeCtx.suppressed, routeCtx.page, routeCtx.scene, layout, entryId]);
 
   if (readiness === 'pending') return null;
 

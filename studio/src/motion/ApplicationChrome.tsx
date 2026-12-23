@@ -71,7 +71,7 @@ export function ApplicationAccountMenu({
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const desktopApp = isDesktopApp();
   const silentSignInPending = useOdSilentSignInPending();
-  const { account, error, refresh } = useAccountSummary();
+  const { account, refresh } = useAccountSummary();
   const cloudWeb = useCloudWebMode();
   const showGuestAvatar = usesHostedStudioAccount(cloudWeb) && account?.state === 'signed-out';
   useEffect(() => {
@@ -308,8 +308,8 @@ export function ApplicationAccountMenu({
 
   // Not signed in: the avatar becomes the sign-in call to action. While the account loads the avatar stays, so it never flashes.
   if (trackingPage && account && account.state !== 'signed-in' && !silentSignInPending) return <StartEntry account={account} trackingPage={trackingPage} openAccount={() => openSettings('account')} />;
-  // Reserve the signed-in hit target while the hosted account summary is loading.
-  const pendingHeaderAccount = usesHostedStudioAccount(cloudWeb) && !account && !error;
+  // Reserve the signed-in hit target until the hosted account summary is available.
+  const pendingHeaderAccount = usesHostedStudioAccount(cloudWeb) && !account;
   const headerTooltip = signedIn && share !== null
     ? `${t('Plan quota')} · ${t('Remaining')} ${Math.round(share * 100)}%`
     : t('Account menu');

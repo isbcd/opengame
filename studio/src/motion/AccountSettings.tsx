@@ -702,7 +702,7 @@ export function useAccountSummary(options?: { eager?: boolean; enabled?: boolean
   const [localAccount, setLocalAccount] = useState<CloudAccountSummary | null>(null), [error, setError] = useState(false);
   const hostedAccount = useSyncExternalStore(
     useCallback((notify: () => void) => subscribeHostedAccount(initialReadFailed => {
-      if (cloud && initialReadFailed) setError(true);
+      if (cloud && (initialReadFailed || hostedAccountSummary)) setError(Boolean(initialReadFailed));
       notify();
     }), [cloud]),
     () => hostedAccountSummary ?? (cloud && cloudGuest ? DEFAULT_CLOUD_GUEST_ACCOUNT : null),

@@ -178,7 +178,12 @@ test('signed-in Studio preserves landing attribution on upgrade links and API re
   }
 });
 
-test('resolving the plan preserves the account menu hit target across banner layouts', { timeout: 90_000 }, async () => {
+test('resolving the plan preserves the account menu hit target across banner layouts', { timeout: 90_000 },
+  () => checkAccountMenu(false));
+test('a failed summary keeps the menu stable with the banner dismissed', { timeout: 90_000 },
+  () => checkAccountMenu(true));
+
+async function checkAccountMenu(unavailable) {
   const { html, browser } = await launchStudioBrowser();
   const origin = 'https://studio.invalid';
   try {
@@ -201,35 +206,45 @@ test('resolving the plan preserves the account menu hit target across banner lay
                 : new URL(pathname.slice('/design-system/'.length), designSystem);
               return route.fulfill({ path: fileURLToPath(file) }).catch(() => route.abort());
             }
-            if (pathname.endsWith('/account/summary')) return route.fulfill({ json: await summary.promise });
+            if (pathname.endsWith('/account/summary')) return route.fulfill({ status: unavailable ? 503 : 200, json: await summary.promise });
             return route.fulfill({ json: pathname === '/auth/session' ? { authenticated: true } : {
               items: [], games: [], projects: [], sessions: [], agents: [], conversations: [], total: 0,
             } });
           });
           const page = await context.newPage();
           await page.clock.setFixedTime(new Date('2026-12-15T12:00:00Z'));
+          if (unavailable) await page.addInitScript(() => {
+            localStorage.setItem('openmotion.black-friday-banner.dismissed-on', '2026-12-15');
+          });
           await page.goto(origin + '/motion', { waitUntil: 'domcontentloaded' });
           const trigger = page.locator('button.om-account-trigger:visible').last();
           const banner = page.locator('[data-bf-top-banner]');
           await trigger.waitFor();
-          await banner.locator('[role=timer]').waitFor({ state: 'attached' });
+          if (!unavailable) await banner.locator('[role=timer]').waitFor({ state: 'attached' });
           await page.evaluate(() => document.fonts.ready);
-          assert.equal(await banner.evaluate(node => node.inert && getComputedStyle(node).visibility === 'hidden'), true);
-          const height = await banner.evaluate(node => node.getBoundingClientRect().height);
-          assert.ok(height > 0);
+          if (!unavailable) assert.equal(await banner.evaluate(node => node.inert && getComputedStyle(node).visibility === 'hidden'), true);
+          const height = unavailable ? 0 : await banner.evaluate(node => node.getBoundingClientRect().height);
+          if (unavailable) assert.equal(await banner.count(), 0);
+          else assert.ok(height > 0);
           const before = await trigger.boundingBox();
           const x = before.x + before.width / 2;
           const y = before.y + before.height / 2;
           const hitsMenu = () => trigger.evaluate((node, point) =>
             node.contains(document.elementFromPoint(point.x, point.y)), { x, y });
           assert.ok(await hitsMenu());
+          const failed = unavailable && page.waitForResponse(res => res.url().includes('/account/summary') && res.status() === 503);
           summary.resolve({
             authenticated: true, authMode: 'oidc', user: { id: 'test', appUserId: 'usr_test' },
             activeWorkspace: { id: 'workspace', externalWorkspaceId: 'ws_test' },
             billing: { plan: 'pro', billingInterval: 'year' },
           });
-          await banner.locator('a').waitFor();
-          assert.equal(await banner.evaluate(node => node.getBoundingClientRect().height), height);
+          if (failed) {
+            await (await failed).finished();
+            await page.waitForLoadState('networkidle');
+          } else {
+            await banner.locator('a').waitFor();
+            assert.equal(await banner.evaluate(node => node.getBoundingClientRect().height), height);
+          }
           // Ignore fractional transform rounding while comparing the actual hit box.
           const after = await trigger.boundingBox();
           for (const key of ['x', 'y', 'width', 'height']) {
@@ -248,4 +263,4 @@ test('resolving the plan preserves the account menu hit target across banner lay
   } finally {
     await browser.close();
   }
-});
+}

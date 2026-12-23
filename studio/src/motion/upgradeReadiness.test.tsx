@@ -6,7 +6,8 @@ import { I18nProvider } from '../i18n/I18n';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { dispatchPrivateAccountChanged } from './swrCache';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
-import { resetAccountSummaryCacheForTest } from './AccountSettings';
+import * as yearEndTracking from './yearEndTracking';
+import { resetAccountSummaryCacheForTest, useAccountSummary } from './AccountSettings';
 import { BlackFridayTopBanner, resetBlackFridayImpression } from './BlackFridayTopBanner';
 import { PricingEntry } from './PricingEntry';
 import { SidebarUpgradeCard } from './SidebarUpgradeCard';
@@ -53,6 +54,11 @@ function expectBound(user: string, workspace: string) {
   }
 }
 
+function AccountObserver() {
+  const { account, error } = useAccountSummary({ enabled: false });
+  return <output>{error ? 'failed' : account?.state ?? 'waiting'}</output>;
+}
+
 beforeEach(async () => {
   await loadReportingTransport();
   storage.clear();
@@ -71,6 +77,7 @@ beforeEach(async () => {
   await act(async () => {
     openConcurrencyGate();
     root.render(<I18nProvider initialLocale="en">
+      <AccountObserver />
       <SidebarUpgradeCard trackingPage="explore" />
       <PricingEntry trackingPage="explore" />
       <BlackFridayTopBanner trackingPage="explore" onClose={() => {}} />
@@ -86,6 +93,7 @@ afterEach(() => {
   resetAccountSummaryCacheForTest();
   setCachedCloudDisklessMode(null);
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -177,9 +185,29 @@ it('stamps every checkout click with the active user and workspace', async () =>
 });
 
 it('never offers a checkout with only a partial hosted identity', async () => {
+  const report = vi.spyOn(yearEndTracking, 'reportYearEndViewV2');
+  const pricingViews = () => report.mock.calls.filter(([entry]) => entry === 'pricing_entry');
   await resolve(summary('pro', 'one', ''));
   expect(links()).toHaveLength(0);
   expect(views()).toHaveLength(0);
+  expect(pricingViews()).toHaveLength(0);
+  await refresh();
+  await resolve(summary());
+  expectBound('one', 'first');
+  expect(pricingViews()).toHaveLength(1);
+  await refresh();
+  await resolve(summary());
+  expect(pricingViews()).toHaveLength(1);
+});
+
+it('clears a sibling billing failure only when a working summary is published', async () => {
+  const status = () => host.querySelector('output')?.textContent;
+  await resolve(new Response(null, { status: 503 }));
+  expect(status()).toBe('failed');
+  await refresh();
+  expect(status()).toBe('failed');
+  await resolve(summary());
+  expect(status()).toBe('signed-in');
 });
 
 it('dismisses a pending gate without emitting an orphan click', async () => {
