@@ -87,6 +87,7 @@ interface LandingHomeHandoffRecord {
   createdAt: number;
   ownerKind?: 'authenticated' | 'guest' | 'unknown';
   ownerAccountId?: string | null;
+  ownerWorkspaceId?: unknown;
   rollout?: { autoSend?: unknown } | null;
   processingTabId?: string;
   processingAt?: number;
@@ -103,6 +104,7 @@ export interface ConsumedLandingHomeHandoff {
   createdAt?: number;
   ownerKind: LandingHandoffOwnerKind;
   ownerAccountId: string | null;
+  ownerWorkspaceId?: string;
   rolloutAutoSend: boolean;
   prompt: string;
   studio?: string;
@@ -343,6 +345,9 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
     ownerAccountId: typeof record.ownerAccountId === 'string' && record.ownerAccountId.trim()
       ? record.ownerAccountId.trim()
       : null,
+    // Keep malformed explicit workspaces distinct from legacy drafts with no workspace.
+    ownerWorkspaceId: record.ownerWorkspaceId === undefined ? undefined :
+      typeof record.ownerWorkspaceId === 'string' ? record.ownerWorkspaceId : '',
     rolloutAutoSend: isRolloutAutoSendEnabled(record.rollout),
     prompt,
     ...(typeof record.studio === 'string' && record.studio.trim() ? { studio: record.studio.trim() } : {}),
@@ -387,8 +392,11 @@ export async function readLandingHomeHandoff(id: string, observe?: (rollout: unk
   return toConsumedRecord(record);
 }
 
-export function isAuthenticatedLandingOwner(record: ConsumedLandingHomeHandoff, owner: HostedAccountIdentity | null) {
-  return record.ownerKind === 'authenticated' && !!owner?.appUserId && !!owner.workspaceId && record.ownerAccountId === owner.appUserId;
+export function landingOwnerAccess(record: ConsumedLandingHomeHandoff, owner: HostedAccountIdentity | null) {
+  if (owner && evaluateHandoffAccountMatch(record, owner.appUserId) === 'mismatch') return 'mismatch';
+  if (record.ownerWorkspaceId !== undefined && owner?.workspaceId && record.ownerWorkspaceId !== owner.workspaceId) return 'mismatch';
+  return record.ownerKind === 'authenticated' && owner?.appUserId && owner.workspaceId &&
+    record.ownerAccountId === owner.appUserId && record.ownerWorkspaceId === owner.workspaceId ? 'auto' : 'manual';
 }
 
 /**
@@ -444,12 +452,12 @@ export async function claimLandingHomeHandoff(
           outcome = { status: 'unverified-guest' };
           return;
         }
-        if (raw.processingOwner && !owner) {
+        if ((raw.processingOwner || parsed.ownerWorkspaceId !== undefined) && !owner) {
           outcome = { status: 'unavailable' };
           return;
         }
-        if ((raw.processingOwner && owner && conflictsWithLandingOwner(raw.processingOwner, owner)) ||
-            (owner && evaluateHandoffAccountMatch(parsed, owner.appUserId) === 'mismatch')) {
+        const access = landingOwnerAccess(parsed, owner);
+        if (access === 'mismatch' || (raw.processingOwner && owner && conflictsWithLandingOwner(raw.processingOwner, owner))) {
           outcome = { status: 'mismatch' };
           return;
         }
@@ -486,7 +494,7 @@ export async function claimLandingHomeHandoff(
           // A tab without persistent credentials can bind the owner but cannot own an exclusive lock.
           ...(tabId ? { processingTabId: tabId, processingAt: Date.now() } : { manualOnly: true }),
         });
-        const canAutoSend = isAuthenticatedLandingOwner(parsed, owner) && Boolean(tabId) && !raw.manualOnly && !raw.guestIdentityUncertain;
+        const canAutoSend = access === 'auto' && Boolean(tabId) && !raw.manualOnly && !raw.guestIdentityUncertain;
         outcome = { status: 'claimed', record: parsed, canAutoSend };
       };
       tx.oncomplete = () => { closeDbQuietly(db); resolve(outcome); };

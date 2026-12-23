@@ -12,11 +12,10 @@ import {
   claimLandingHomeHandoff,
   clearLandingHomeHandoffPointer,
   conflictsWithLandingOwner,
-  isAuthenticatedLandingOwner,
   isHandoffExpired,
   isKnownLandingMediaModel,
   deleteLandingHomeHandoff,
-  evaluateHandoffAccountMatch,
+  landingOwnerAccess,
   getOrCreateLandingTabId,
   isGuestHandoffAuthorizedInCurrentTab,
   peekLandingHomeHandoffId,
@@ -386,14 +385,14 @@ function useStudioLandingHomeHandoff({
           if (peeked.ownerKind === 'guest' && !isGuestHandoffAuthorizedInCurrentTab(peeked.id)) return explainGuestFailure();
 
           if (peeked.ownerKind === 'unknown' && !peeked.ownerAccountId) return stopForOwner(homeHandoffId, url.href);
-          const verifyOwner = tracksCloudAccountEpoch || peeked.ownerKind === 'unknown';
+          const verifyOwner = tracksCloudAccountEpoch || peeked.ownerKind === 'unknown' || peeked.ownerWorkspaceId !== undefined;
           const owner = verifyOwner ? await readHostedAccountIdentity() : null;
           if (!mounted.current || currentGameUrl().href !== url.href) return;
           if (owner === 'signed-out') { unavailable = true; return; }
           const prior = claimedRef.current?.id === homeHandoffId ? claimedRef.current : null;
           if (prior?.guestIdentityUncertain && !prior.owner) return explainGuestFailure();
           if ((prior?.owner && owner && conflictsWithLandingOwner(prior.owner, owner)) ||
-              (owner && evaluateHandoffAccountMatch(peeked, owner.appUserId) === 'mismatch')) {
+              landingOwnerAccess(peeked, owner) === 'mismatch') {
             stopForOwner(homeHandoffId, url.href);
             return;
           }
@@ -438,7 +437,7 @@ function useStudioLandingHomeHandoff({
           if (!mounted.current || currentGameUrl().href !== url.href) return;
           const reload = (performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
           let canAutoSend = !reload && !event.settled && claimed.canAutoSend && !attempt.claimed && !attempt.guestIdentityUncertain && record.rolloutAutoSend === true &&
-            tracksCloudAccountEpoch && Boolean(tabId) && explicitId === record.id && isAuthenticatedLandingOwner(record, owner);
+            tracksCloudAccountEpoch && Boolean(tabId) && explicitId === record.id && landingOwnerAccess(record, owner) === 'auto';
           attempt.claimed = true;
           if (accountEpochChanged()) { unavailable = true; return; }
 

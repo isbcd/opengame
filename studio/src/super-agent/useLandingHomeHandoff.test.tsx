@@ -255,7 +255,7 @@ describe('useLandingHomeHandoff', () => {
     }
   });
 
-  it.each(['explicit', 'queued account', 'queued workspace', 'queued pending', 'queued expired', 'queued url', 'pointer', 'local', 'upload pending', 'upload mismatch', 'model pending', 'model mismatch'])('dispatches once after model selection and upload for %s', async scenario => {
+  it.each(['explicit', 'no source workspace', 'wrong source workspace', 'queued account', 'queued workspace', 'queued pending', 'queued expired', 'queued url', 'pointer', 'local', 'upload pending', 'upload mismatch', 'model pending', 'model mismatch'])('dispatches once after model selection and upload for %s', async scenario => {
     mocks.cloud = scenario !== 'local';
     if (scenario === 'pointer') {
       mocks.currentHref = 'https://example.test/studio/agent';
@@ -267,6 +267,7 @@ describe('useLandingHomeHandoff', () => {
       createdAt: Date.now(),
       ownerKind: 'authenticated' as const,
       ownerAccountId: 'app-user-1',
+      ownerWorkspaceId: scenario === 'no source workspace' ? undefined : scenario === 'wrong source workspace' ? 'old' : 'workspace',
       rolloutAutoSend: true,
       prompt: '给我生成一个圣诞节礼物卡片',
       mode: 'media' as const,
@@ -337,7 +338,7 @@ describe('useLandingHomeHandoff', () => {
         agentsLoaded: true,
         chatId: null,
         cloudGuest: false,
-        onExpired,
+        onExpired, onNotice: mocks.notice,
         cloudAccountEpoch: epoch,
         selection,
         routedChatIdRef,
@@ -354,6 +355,14 @@ describe('useLandingHomeHandoff', () => {
     });
     await flush(12);
 
+    if (scenario === 'wrong source workspace') {
+      expect(mocks.claimLandingHomeHandoff).not.toHaveBeenCalled();
+      expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
+      expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+      expect(mocks.notice).toHaveBeenCalledWith('Switch back to the original account and workspace to retrieve your prompt.');
+      return;
+    }
     if (pending || mismatch) {
       expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
       expect(applyPendingHandoff).not.toHaveBeenCalled();
@@ -442,7 +451,8 @@ describe('useLandingHomeHandoff', () => {
     const id = 'h-model-1';
     safeSessionStorage()?.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id, createdAt: Date.now() }));
     if (scenario === 'mode') mocks.currentHref = 'https://example.test/agent?mode=game';
-    const record = { id, ownerKind: scenario === 'prefix' ? 'authenticated' : 'guest', ownerAccountId: scenario === 'prefix' ? 'first' : null, rolloutAutoSend: true,
+    const record = { id, ownerKind: scenario === 'prefix' ? 'authenticated' : 'guest', ownerAccountId: scenario === 'prefix' ? 'first' : null,
+      ownerWorkspaceId: scenario === 'prefix' ? 'original' : undefined, rolloutAutoSend: true,
       prompt: 'original', files: [new File(['a'], 'a.txt')], media: {}, model: 'wanted' };
     if (scenario === 'stale url') mocks.currentHref = 'https://example.test/agent?home_handoff=missing';
     const onExpired = vi.fn();
@@ -534,7 +544,7 @@ describe('useLandingHomeHandoff', () => {
   });
 
   it.each(['prefill', 'queued', 'submitted'])('keeps late input during %s without clearing the user draft', async phase => {
-    const record = { id: 'h-model-1', ownerKind: 'authenticated', ownerAccountId: 'first', prompt: 'incoming',
+    const record = { id: 'h-model-1', ownerKind: 'authenticated', ownerAccountId: 'first', prompt: 'incoming', ownerWorkspaceId: 'space',
       media: {}, files: [], rolloutAutoSend: phase !== 'prefill' };
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
@@ -560,7 +570,7 @@ describe('useLandingHomeHandoff', () => {
     'preserves user work at the landing boundary for %s', async scenario => {
       const id = 'conflict';
       const controls = {} as HandoffHarnessControls;
-      const record = { id, ownerKind: 'authenticated', ownerAccountId: 'first', createdAt: Date.now(),
+      const record = { id, ownerKind: 'authenticated', ownerAccountId: 'first', createdAt: Date.now(), ownerWorkspaceId: 'space',
         prompt: 'incoming', files: [], media: {}, rolloutAutoSend: scenario !== 'closed', model: scenario === 'model' ? 'waiting' : undefined };
       mocks.currentHref = 'https://example.test/agent?' + (scenario === 'legacy' ? 'prompt=legacy' : 'home_handoff=conflict&prompt=backup');
       const owner = { state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } };
@@ -613,7 +623,7 @@ describe('useLandingHomeHandoff', () => {
       const id = 'restore';
       const prompt = '  '+ '中'.repeat(7990) + '\n😀&%+  ';
       const auto = ['queued', 'sending', 'confirmed', 'disabled', 'corrupt', 'reload before claim'].includes(scenario);
-      const record = { id, createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'first',
+      const record = { id, createdAt: Date.now(), ownerKind: 'authenticated', ownerAccountId: 'first', ownerWorkspaceId: 'space',
         rolloutAutoSend: auto, prompt, files: [], media: {} };
       const account = { state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } };
       const storage = safeSessionStorage()!;
@@ -791,7 +801,7 @@ describe('useLandingHomeHandoff', () => {
     const record = {
       id: 'h-slow-agents',
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-1',
+      ownerAccountId: 'app-user-1', ownerWorkspaceId: 'workspace',
       rolloutAutoSend: true,
       prompt: '慢加载模型列表也要自动发',
       mode: 'website' as const,
@@ -871,7 +881,7 @@ describe('useLandingHomeHandoff', () => {
     const record = {
       id: 'h-pending-acct',
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-2',
+      ownerAccountId: 'app-user-2', ownerWorkspaceId: 'workspace',
       rolloutAutoSend: true,
       prompt: '账号晚到也要自动发',
       mode: 'website' as const,
@@ -1184,7 +1194,7 @@ describe('useLandingHomeHandoff', () => {
     const record = {
       id: 'h-inconclusive-account-read',
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-1',
+      ownerAccountId: 'app-user-1', ownerWorkspaceId: 'workspace-a',
       rolloutAutoSend: true,
       prompt: '账号复核暂时失败时保留草稿',
       mode: 'website' as const,
@@ -1313,7 +1323,7 @@ describe('useLandingHomeHandoff', () => {
     const record = {
       id: 'h-rollout-off',
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-1',
+      ownerAccountId: 'app-user-1', ownerWorkspaceId: 'workspace',
       rolloutAutoSend: false,
       prompt: '开关关闭时只预填不自动发',
       mode: 'website' as const,
@@ -1368,7 +1378,7 @@ describe('useLandingHomeHandoff', () => {
       id: 'h-media-seedance',
       createdAt: Date.now(),
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-1',
+      ownerAccountId: 'app-user-1', ownerWorkspaceId: 'workspace-a',
       rolloutAutoSend: true,
       prompt: '生成一段雪地电影镜头',
       mode: 'media' as const,
@@ -1430,7 +1440,7 @@ describe('useLandingHomeHandoff', () => {
       id: 'h-expire-during-upload',
       createdAt: Date.now() - 16 * 60 * 1000,
       ownerKind: 'authenticated' as const,
-      ownerAccountId: 'app-user-1',
+      ownerAccountId: 'app-user-1', ownerWorkspaceId: 'workspace-a',
       rolloutAutoSend: true,
       prompt: '上传太久已过期不能再发',
       mode: 'website' as const,
