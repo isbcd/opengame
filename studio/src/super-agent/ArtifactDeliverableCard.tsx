@@ -478,6 +478,8 @@ const DESIGN_PREVIEW_FALLBACK_RENEW_MS = 45 * 60_000;
 const DESIGN_PREVIEW_MIN_RENEW_MS = 60_000;
 const DESIGN_PREVIEW_POLL_INTERVAL_MS = 60_000;
 const MAX_DESIGN_PREVIEW_AUTH_RETRIES = 2;
+/** A new expiry at least this long after the last recovery starts a fresh retry-burst budget. */
+const DESIGN_PREVIEW_AUTH_RETRY_WINDOW_MS = 5 * 60_000;
 
 type CachedCloudDesignPreview = {
   previewBase: string;
@@ -564,7 +566,7 @@ function useDesignArtifactPreviewUrl(
     : '';
 
   const rejectedUrlsRef = useRef<Set<string>>(new Set());
-  const authRetryCountRef = useRef(0);
+  const authRetryStateRef = useRef({ count: 0, lastAttemptAt: 0 });
   const inFlightRef = useRef<{ scopeKey: string; promise: Promise<void> } | null>(null);
   const mountedRef = useRef(true);
   const scopeKeyRef = useRef(scopeKey);
@@ -628,7 +630,7 @@ function useDesignArtifactPreviewUrl(
 
   const fetchFreshPreview = useCallback(async (
     expectedScopeKey: string,
-    options: { rethrowTransient?: boolean } = {},
+    options: { rethrowTransient?: boolean; resetAuthRetries?: boolean } = {},
   ) => {
     if (!enabled || !projectId || !cloud || !expectedScopeKey) return;
     if (isKnownCloudGuest()) {
@@ -639,6 +641,7 @@ function useDesignArtifactPreviewUrl(
       return inFlightRef.current.promise;
     }
     let transientError: unknown = null;
+    let succeeded = false;
     const run = (async () => {
       try {
         const res = await designClient.getProject(projectId);
@@ -668,6 +671,7 @@ function useDesignArtifactPreviewUrl(
           },
           stopPolling: false,
         });
+        succeeded = true;
       } catch (error) {
         if (!mountedRef.current || scopeKeyRef.current !== expectedScopeKey) return;
         if (isPermanentDesignPreviewError(error)) {
@@ -684,13 +688,18 @@ function useDesignArtifactPreviewUrl(
     } finally {
       if (inFlightRef.current?.promise === run) inFlightRef.current = null;
     }
+    // Only a scheduled proactive renewal clears the burst budget; reactive recoveries keep counting
+    // so a preview host that rejects every newly minted token cannot trigger an infinite retry loop.
+    if (succeeded && options.resetAuthRetries) {
+      authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
+    }
     if (options.rethrowTransient && transientError) {
       throw transientError;
     }
   }, [enabled, projectId, cloud, entry, revision]);
 
   useEffect(() => {
-    authRetryCountRef.current = 0;
+    authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
     const sync = computeSync();
     const guest = cloud && isKnownCloudGuest();
     setResolution({ scopeKey, preview: sync, stopPolling: guest });
@@ -704,7 +713,7 @@ function useDesignArtifactPreviewUrl(
       // Reject the pre-switch artifact URL so an old-workspace token is never resurrected synchronously.
       const prevArtifactUrl = artifactUrlRef.current;
       rejectedUrlsRef.current = prevArtifactUrl ? new Set([prevArtifactUrl]) : new Set();
-      authRetryCountRef.current = 0;
+      authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
       setCacheEpoch(prev => Math.max(prev + 1, getPrivateCacheEpoch()));
     });
   }, [enabled, cloud]);
@@ -721,7 +730,6 @@ function useDesignArtifactPreviewUrl(
   useVisibilityPolling(
     async () => {
       if (!enabled || !projectId || !cloud || !scopeKey) return;
-      if (authRetryCountRef.current >= MAX_DESIGN_PREVIEW_AUTH_RETRIES) return;
       const current = resolutionRef.current;
       if (current.scopeKey === scopeKey && isPreviewEntryFresh(current.preview)) return;
       cachedCloudDesignPreviewUrls.delete(projectId);
@@ -730,7 +738,7 @@ function useDesignArtifactPreviewUrl(
           ? { ...prev, preview: null }
           : prev
       ));
-      await fetchFreshPreview(scopeKey, { rethrowTransient: true });
+      await fetchFreshPreview(scopeKey, { rethrowTransient: true, resetAuthRetries: true });
     },
     {
       enabled: pollingEnabled,
@@ -746,11 +754,22 @@ function useDesignArtifactPreviewUrl(
     if (currentUrl) rejectedUrlsRef.current.add(currentUrl);
     if (artifactUrlRef.current) rejectedUrlsRef.current.add(artifactUrlRef.current);
     cachedCloudDesignPreviewUrls.delete(projectId);
-    if (authRetryCountRef.current >= MAX_DESIGN_PREVIEW_AUTH_RETRIES) {
+    const now = Date.now();
+    if (
+      authRetryStateRef.current.count > 0
+      && now - authRetryStateRef.current.lastAttemptAt >= DESIGN_PREVIEW_AUTH_RETRY_WINDOW_MS
+    ) {
+      // The previous token stayed healthy long enough to be a new expiry cycle, not a tight failure burst.
+      authRetryStateRef.current = { count: 0, lastAttemptAt: 0 };
+    }
+    if (authRetryStateRef.current.count >= MAX_DESIGN_PREVIEW_AUTH_RETRIES) {
       setResolution({ scopeKey, preview: null, stopPolling: true });
       return;
     }
-    authRetryCountRef.current += 1;
+    authRetryStateRef.current = {
+      count: authRetryStateRef.current.count + 1,
+      lastAttemptAt: now,
+    };
     setResolution({ scopeKey, preview: null, stopPolling: false });
     void fetchFreshPreview(scopeKey);
   }, [enabled, projectId, cloud, scopeKey, fetchFreshPreview]);

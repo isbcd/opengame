@@ -27,6 +27,10 @@ import { RiAddLine, RiDeleteBinLine, RiDownload2Line, RiEditLine, RiFileCopyLine
 
 const DESIGN_GRID_MIN_COL = 276;
 const DESIGN_GRID_GAP = 16;
+const MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES = 2;
+const DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS = 10_000;
+/** A new expiry at least this long after the last attempt starts a fresh retry-burst budget. */
+const DESIGN_THUMB_AUTH_RETRY_WINDOW_MS = 5 * 60_000;
 
 type RenamingState = { id: string; draft: string; original: string } | null;
 
@@ -299,7 +303,8 @@ export function DesignProjectList({
     async () => {
       const renewAfter = Math.min(...projectsRef.current.map(project => designPreviewRenewAfterMs(project.previewBase) ?? Infinity));
       if (Number.isFinite(renewAfter) && Date.now() - loadedAt.current >= renewAfter) {
-        thumbAuthRefreshRef.current.lastAt = Date.now();
+        // A scheduled proactive renewal starts a new cycle, clearing any earlier auth-refresh burst count.
+        thumbAuthRefreshRef.current = { count: 0, lastAt: Date.now() };
         await load(true);
       }
     },
@@ -307,10 +312,15 @@ export function DesignProjectList({
   );
   const handleThumbAuthExpired = useCallback(() => {
     const now = Date.now();
-    if (thumbAuthRefreshRef.current.count >= 2) return;
-    if (now - thumbAuthRefreshRef.current.lastAt < 10_000) return;
-    thumbAuthRefreshRef.current.count += 1;
-    thumbAuthRefreshRef.current.lastAt = now;
+    const current = thumbAuthRefreshRef.current;
+    if (current.count > 0 && now - current.lastAt >= DESIGN_THUMB_AUTH_RETRY_WINDOW_MS) {
+      // The previous token stayed healthy long enough to be a new expiry cycle, not a tight failure burst.
+      thumbAuthRefreshRef.current = { count: 0, lastAt: 0 };
+    }
+    const state = thumbAuthRefreshRef.current;
+    if (state.count >= MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES) return;
+    if (now - state.lastAt < DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS) return;
+    thumbAuthRefreshRef.current = { count: state.count + 1, lastAt: now };
     void load(true);
   }, [load]);
 

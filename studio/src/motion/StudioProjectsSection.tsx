@@ -242,6 +242,8 @@ function useCloudProjectList<T>(
 
 const MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES = 2;
 const DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS = 10_000;
+/** A new expiry at least this long after the last attempt starts a fresh retry-burst budget. */
+const DESIGN_THUMB_AUTH_RETRY_WINDOW_MS = 5 * 60_000;
 
 function useBoundedThumbAuthRefresh(refresh: () => void, resetKey?: unknown): () => void {
   const stateRef = useRef({ count: 0, lastAt: 0 });
@@ -250,10 +252,15 @@ function useBoundedThumbAuthRefresh(refresh: () => void, resetKey?: unknown): ()
   }, [resetKey]);
   return useCallback(() => {
     const now = Date.now();
-    if (stateRef.current.count >= MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES) return;
-    if (now - stateRef.current.lastAt < DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS) return;
-    stateRef.current.count += 1;
-    stateRef.current.lastAt = now;
+    const current = stateRef.current;
+    if (current.count > 0 && now - current.lastAt >= DESIGN_THUMB_AUTH_RETRY_WINDOW_MS) {
+      // The previous token stayed healthy long enough to be a new expiry cycle, not a tight failure burst.
+      stateRef.current = { count: 0, lastAt: 0 };
+    }
+    const state = stateRef.current;
+    if (state.count >= MAX_DESIGN_THUMB_AUTH_REFRESH_RETRIES) return;
+    if (now - state.lastAt < DESIGN_THUMB_AUTH_REFRESH_COOLDOWN_MS) return;
+    stateRef.current = { count: state.count + 1, lastAt: now };
     refresh();
   }, [refresh]);
 }

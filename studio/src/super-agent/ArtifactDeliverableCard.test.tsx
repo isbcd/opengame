@@ -1613,6 +1613,200 @@ describe('ArtifactDeliverableCard', () => {
     }
   });
 
+  it('keeps renewing after two reactive recoveries: proactive renewal resets the burst and spaced expiries get a fresh budget (OPEND-8724)', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('IntersectionObserver', undefined);
+    setCachedCloudDisklessMode(true);
+    const makeToken = (iatSec: number, expSec: number, tag: string) =>
+      `om_dpt_${btoa(JSON.stringify({ iat: iatSec, exp: expSec })).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}.${tag}`;
+
+    const startMs = Date.now();
+    const startSec = Math.floor(startMs / 1000);
+    const projectId = 'cb02aaf6-648a-5198-819c-a149f809bc0b';
+
+    let call = 0;
+    const getProjectSpy = vi.spyOn(designClient, 'getProject').mockImplementation(async () => {
+      call += 1;
+      const iatSec = Math.floor(Date.now() / 1000);
+      return {
+        project: {
+          id: projectId,
+          title: 'Long-Lived Portfolio',
+          scenario: 'prototype',
+          entry: 'index.html',
+          revision: '1',
+          previewBase: `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${makeToken(iatSec, iatSec + 3600, `renew${call}`)}/`,
+        } as any,
+      };
+    });
+
+    const emitThumbAuthExpired = (source: MessageEventSource | null) => {
+      Reflect.apply(window.dispatchEvent, window, [
+        new MessageEvent('message', { data: { type: 'om:thumb-auth-expired' }, source }),
+      ]);
+    };
+    const settle = async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    };
+
+    try {
+      const initialToken = makeToken(startSec, startSec + 3600, 'initial');
+      const artifact: SuperAgentArtifact = {
+        id: `design:${projectId}`,
+        kind: 'design-project',
+        title: 'Long-Lived Portfolio',
+        scenario: 'prototype',
+        projectId,
+        entry: 'index.html',
+        revision: '1',
+        url: `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${initialToken}/index.html?rev=1`,
+        createdAt: 1,
+        updatedAt: 2,
+      };
+      const { container, root } = renderCard(artifact, { layout: 'hero' });
+      await settle();
+      expect(container.querySelector('iframe')?.getAttribute('src')).toContain(initialToken);
+
+      // Two reactive recoveries succeed within seconds: the burst count reaches its cap (2).
+      for (let i = 0; i < 2; i += 1) {
+        const frame = container.querySelector<HTMLIFrameElement>('iframe')!;
+        await act(async () => {
+          emitThumbAuthExpired(frame.contentWindow);
+          await Promise.resolve();
+        });
+        await settle();
+      }
+      expect(getProjectSpy).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('iframe')?.getAttribute('src')).toContain('renew2');
+
+      // ~55m later, proactive visibility polling still renews the token instead of returning early
+      // at the exhausted reactive burst cap; the successful renewal also clears that burst count.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(55 * 60_000);
+      });
+      expect(getProjectSpy).toHaveBeenCalledTimes(3);
+      expect(container.querySelector('iframe')?.getAttribute('src')).toContain('renew3');
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2 * 60_000);
+      });
+      expect(getProjectSpy).toHaveBeenCalledTimes(3);
+
+      // More than an hour after the reactive recoveries (and well past the 5-minute burst
+      // window), a new expiry still re-signs cleanly instead of hiding the preview permanently.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(53 * 60_000);
+      });
+      const freshFrame = container.querySelector<HTMLIFrameElement>('iframe')!;
+      expect(freshFrame).toBeTruthy();
+      const callsBeforeSpacedExpiry = getProjectSpy.mock.calls.length;
+      await act(async () => {
+        emitThumbAuthExpired(freshFrame.contentWindow);
+        await Promise.resolve();
+      });
+      await settle();
+      expect(getProjectSpy.mock.calls.length).toBe(callsBeforeSpacedExpiry + 1);
+      expect(container.querySelector('iframe')?.getAttribute('src')).toContain(`renew${callsBeforeSpacedExpiry + 1}`);
+
+      act(() => root.unmount());
+      container.remove();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('starts a fresh auth retry budget when an expiry arrives after the burst window (OPEND-8724)', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('IntersectionObserver', undefined);
+    setCachedCloudDisklessMode(true);
+    const makeToken = (iatSec: number, expSec: number, tag: string) =>
+      `om_dpt_${btoa(JSON.stringify({ iat: iatSec, exp: expSec })).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}.${tag}`;
+
+    const startMs = Date.now();
+    const startSec = Math.floor(startMs / 1000);
+    const projectId = 'cb02aaf6-648a-5198-819c-a149f809bc0c';
+
+    let call = 0;
+    const getProjectSpy = vi.spyOn(designClient, 'getProject').mockImplementation(async () => {
+      call += 1;
+      const iatSec = Math.floor(Date.now() / 1000);
+      return {
+        project: {
+          id: projectId,
+          title: 'Windowed Portfolio',
+          scenario: 'prototype',
+          entry: 'index.html',
+          revision: '1',
+          previewBase: `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${makeToken(iatSec, iatSec + 3600, `window${call}`)}/`,
+        } as any,
+      };
+    });
+
+    const emitThumbAuthExpired = (source: MessageEventSource | null) => {
+      Reflect.apply(window.dispatchEvent, window, [
+        new MessageEvent('message', { data: { type: 'om:thumb-auth-expired' }, source }),
+      ]);
+    };
+    const settle = async () => {
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0);
+      });
+    };
+
+    try {
+      const initialToken = makeToken(startSec, startSec + 3600, 'initial');
+      const artifact: SuperAgentArtifact = {
+        id: `design:${projectId}`,
+        kind: 'design-project',
+        title: 'Windowed Portfolio',
+        scenario: 'prototype',
+        projectId,
+        entry: 'index.html',
+        revision: '1',
+        url: `https://preview.example.test/motion-api/design/raw/${projectId}/~t/${initialToken}/index.html?rev=1`,
+        createdAt: 1,
+        updatedAt: 2,
+      };
+      const { container, root } = renderCard(artifact, { layout: 'hero' });
+      await settle();
+
+      // Two rapid recoveries exhaust the burst budget within seconds.
+      for (let i = 0; i < 2; i += 1) {
+        const frame = container.querySelector<HTMLIFrameElement>('iframe')!;
+        await act(async () => {
+          emitThumbAuthExpired(frame.contentWindow);
+          await Promise.resolve();
+        });
+        await settle();
+      }
+      expect(getProjectSpy).toHaveBeenCalledTimes(2);
+      expect(container.querySelector('iframe')?.getAttribute('src')).toContain('window2');
+
+      // Six minutes later (past the 5-minute burst window, before the 55-minute proactive renewal),
+      // the next expiry belongs to a new cycle and must still re-sign.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(6 * 60_000);
+      });
+      expect(getProjectSpy).toHaveBeenCalledTimes(2);
+      const laterFrame = container.querySelector<HTMLIFrameElement>('iframe')!;
+      await act(async () => {
+        emitThumbAuthExpired(laterFrame.contentWindow);
+        await Promise.resolve();
+      });
+      await settle();
+      expect(getProjectSpy).toHaveBeenCalledTimes(3);
+      expect(container.querySelector('iframe')?.getAttribute('src')).toContain('window3');
+
+      act(() => root.unmount());
+      container.remove();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('clears expired URL immediately on hidden tab return (>1h, even with clock skew) without remounting expired iframe (OPEND-8724)', async () => {
     vi.useFakeTimers();
     vi.stubGlobal('IntersectionObserver', undefined);
