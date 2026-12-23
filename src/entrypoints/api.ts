@@ -359,6 +359,7 @@ import type { NodeLensClient } from '@powerformer/lens/node';
 import { createLogger, type Logger } from '../infra/logger.ts';
 import {
   createCloudNodeLens,
+  createIdentityFetch,
   lensLogContextProvider,
   lensRequestContextProvider,
 } from '../infra/node-lens.ts';
@@ -3595,7 +3596,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
           config,
           authCache,
           logger,
-          lens.createFetch({ spanNamePrefix: 'amr-identity' }),
+          createIdentityFetch(lens),
         )
       : undefined);
   activeCloudBridgeAmrIdentity = amrIdentity;
