@@ -63,6 +63,7 @@ interface StoredHandoffFile {
 }
 
 interface LandingHomeHandoffRecord {
+  rollout?: unknown;
   id: string;
   createdAt: number;
   ownerKind?: 'authenticated' | 'guest' | 'unknown';
@@ -78,6 +79,7 @@ interface LandingHomeHandoffRecord {
 }
 
 export interface ConsumedLandingHomeHandoff {
+  rollout?: unknown;
   id: string;
   ownerKind: LandingHandoffOwnerKind;
   ownerAccountId: string | null;
@@ -275,6 +277,7 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
   const canonicalModel = normalizeLandingCloudModelId(record.model);
   return {
     id: record.id,
+    rollout: record.rollout,
     ownerKind: normalizeOwnerKind(record.ownerKind),
     ownerAccountId: typeof record.ownerAccountId === 'string' && record.ownerAccountId.trim()
       ? record.ownerAccountId.trim()
@@ -449,7 +452,7 @@ export function buildLandingHomeHandoffPayload(
     ...(contextTags.length > 0 ? { contextTags } : {}),
     ...(hiddenInstructions ? { hiddenInstructions } : {}),
     newChat: true,
-    autoSend: options?.autoSend ?? true,
+    autoSend: options?.autoSend === true,
     requestId: handoff.id,
   };
 }

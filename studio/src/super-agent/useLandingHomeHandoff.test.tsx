@@ -5,9 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LocalAgent } from '../../../shared/local-agents';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import type { AgentSelection } from './ConversationStream';
+import { LANDING_HOME_HANDOFF_POINTER_KEY } from './landingHomeHandoff';
 import { useLandingHomeHandoff } from './useLandingHomeHandoff';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const rollout = {
+  flowId: 'landing-prompt-to-studio', operationRef: '01234567-89ab-4cde-8012-3456789abcde',
+  variant: 'new', reason: 'bucket', revision: '12', autoSend: true,
+};
 
 const mocks = vi.hoisted(() => ({
   currentHref: 'https://open-design.ai/studio/agent?home_handoff=h-model-1&auto_send=1&prompt=fallback+prompt',
@@ -73,11 +79,27 @@ describe('useLandingHomeHandoff', () => {
       root.unmount();
     });
     container.remove();
+    sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
   });
 
-  it('dispatches exactly once with autoSend=true and uploaded attachment when switching models and URL also contains prompt', async () => {
+  it.each([
+    ['explicit opt-in', rollout, true],
+    ['pointer only', rollout, false],
+    ['no rollout', undefined, false],
+    ['missing flag', { ...rollout, autoSend: undefined }, false],
+    ['disabled', { ...rollout, autoSend: false }, false],
+    ['string flag', { ...rollout, autoSend: 'true' }, false],
+    ['invalid revision', { ...rollout, revision: 1 }, false],
+    ['missing reason', { ...rollout, reason: undefined }, false],
+    ['malformed reference', { ...rollout, operationRef: 'bad' }, false],
+  ] as const)('dispatches once after model selection and upload with %s', async (scenario, decision, enabled) => {
+    if (scenario === 'pointer only') {
+      mocks.currentHref = 'https://example.test/studio/agent';
+      sessionStorage.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id: 'h-model-1', createdAt: Date.now() }));
+    }
     const file = new File(['img-bytes'], 'card.png', { type: 'image/png' });
     const record = {
+      rollout: decision,
       id: 'h-model-1',
       ownerKind: 'authenticated' as const,
       ownerAccountId: 'app-user-1',
@@ -158,15 +180,33 @@ describe('useLandingHomeHandoff', () => {
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
     expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
     const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
-    expect(dispatched.autoSend).toBe(true);
+    expect(dispatched.autoSend).toBe(enabled);
     expect(dispatched.prompt).toBe('给我生成一个圣诞节礼物卡片');
     expect(dispatched.attachments).toEqual([{ id: 'att-1', kind: 'file', title: 'card.png' }]);
     expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith('h-model-1');
     expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['legacy decision', 'start timeout', 'disabled flow'])('ignores stale pointers after %s', async () => {
+    sessionStorage.setItem(LANDING_HOME_HANDOFF_POINTER_KEY, JSON.stringify({ id: 'old', createdAt: Date.now() }));
+    mocks.currentHref = 'https://example.test/studio/agent?prompt=legacy&auto_send=1';
+    mocks.readLandingHomeHandoff.mockResolvedValue({ id: 'old', rollout, prompt: 'other' });
+    function Harness() {
+      const [selection, setSelection] = useState<AgentSelection>({ engine: 'pilot', model: 'default', reasoning: 'default' });
+      useLandingHomeHandoff({ active: true, agents: [], agentsLoaded: true, chatId: null, cloudGuest: false,
+        cloudAccountEpoch: 1, selection, setSelection, routedChatIdRef: useRef(null),
+        onChatIdChange: vi.fn(), applyPendingHandoff: vi.fn() });
+      return null;
+    }
+    await act(async () => { root.render(<Harness />); });
+    await flush();
+    expect(mocks.readLandingHomeHandoff).not.toHaveBeenCalled();
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ prompt: 'legacy', autoSend: false }));
+  });
+
   it('does not stall when agentsLoaded becomes true while readHostedAccountSummary is in flight', async () => {
     const record = {
+      rollout,
       id: 'h-slow-agents',
       ownerKind: 'authenticated' as const,
       ownerAccountId: 'app-user-1',
@@ -245,6 +285,7 @@ describe('useLandingHomeHandoff', () => {
 
   it('retries and dispatches once when account transitions from pending to signed-in mid-flight', async () => {
     const record = {
+      rollout,
       id: 'h-pending-acct',
       ownerKind: 'authenticated' as const,
       ownerAccountId: 'app-user-2',

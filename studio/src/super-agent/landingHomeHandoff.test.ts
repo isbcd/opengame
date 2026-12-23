@@ -32,7 +32,7 @@ describe('landingHomeHandoff', () => {
     expect(sessionStorage.getItem(LANDING_HOME_HANDOFF_POINTER_KEY)).toBeNull();
   });
 
-  it('builds an autoSend SuperAgentHandoffPayload carrying model, media parameters, and uploaded attachments', () => {
+  it('defaults to a prefilled SuperAgentHandoffPayload carrying model, media parameters, and uploaded attachments', () => {
     const payload = buildLandingHomeHandoffPayload(
       {
         id: 'handoff-uuid-1',
@@ -54,7 +54,7 @@ describe('landingHomeHandoff', () => {
       ],
     );
 
-    expect(payload.autoSend).toBe(true);
+    expect(payload.autoSend).toBe(false);
     expect(payload.newChat).toBe(true);
     expect(payload.requestId).toBe('handoff-uuid-1');
     expect(payload.prompt).toBe('给我生成一个圣诞节礼物卡片');
