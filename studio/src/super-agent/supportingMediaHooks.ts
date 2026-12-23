@@ -48,7 +48,9 @@ export function useLiveImageThumbRetry(params: {
   useEffect(() => {
     if (!canRetry) return;
     const delayMs = LIVE_THUMB_RETRY_DELAYS_MS[retryCount]!;
-    const timer = window.setTimeout(onRetry, delayMs);
+    const timer = window.setTimeout(() => {
+      onRetry();
+    }, delayMs);
     return () => window.clearTimeout(timer);
   }, [canRetry, onRetry, retryCount]);
   return canRetry;
