@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { isShortFormTemplate, matchesTemplateCategory, type GalleryTemplate } from '../../shared/catalog.ts';
 import {
@@ -1330,9 +1331,6 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
       if (typeof input.projectId !== 'string' || !input.projectId.trim()) {
         throw new ToolInputError('projectId is required for opendesign_file_write.', 'projectId', 'missing');
       }
-      if (typeof input.requestId !== 'string' || !input.requestId.trim()) {
-        throw new ToolInputError('requestId is required for Motion opendesign_file_write.', 'requestId', 'missing');
-      }
       if (typeof input.expectedRevision !== 'string' || !input.expectedRevision.trim()) {
         throw new ToolInputError(
           'expectedRevision is required for Motion opendesign_file_write. Read the project with opendesign_project_read(studio="motion", action="get") first.',
@@ -1363,9 +1361,17 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
         throw new ToolInputError('Provide files (or params.edit) to update the Motion project.', 'files', 'missing');
       }
       const projectId = input.projectId;
-      const requestId = input.requestId;
       const expectedRevision = input.expectedRevision;
       const expectedVersionId = input.expectedVersionId;
+      // Synthesize a deterministic content-based idempotency key when omitted so a 30-40s LLM write
+      // never fails schema validation on a missing requestId (OPEND-8646).
+      const requestId =
+        typeof input.requestId === 'string' && input.requestId.trim()
+          ? input.requestId.trim()
+          : `auto-fw-${createHash('sha256')
+              .update(JSON.stringify({ projectId, expectedRevision, expectedVersionId, files: files ?? null, safeParams }))
+              .digest('hex')
+              .slice(0, 24)}`;
       const summary = typeof input.summary === 'string' ? input.summary : undefined;
 
       return {
