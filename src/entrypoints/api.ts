@@ -5937,7 +5937,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
       );
       const productScript = `<script>window.__OM_SOURCE_PRODUCT__=${JSON.stringify(runtimeProductId)};</script>`;
       const studioHtml = renderedHtml.replace('</head>',
-        `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
+        `${productScript}${preconnectHints}${routePreloadHints}${projectHints}<meta name="openmotion-runtime" content="cloud-diskless" data-editor-open="1" data-file-source="query"${config.APP_LANDING_AUTO_SEND ? ' data-landing-auto-send="1"' : ''}${motionLane ? ' data-motion-lane="1"' : ''}${config.APP_GAME_SHELL_ENABLED ? ' data-game-shell="1"' : ''}>${authMeta}${cloudFeaturesMeta}${previewOriginMeta}</head>`);
       const legacyDocument = config.APP_MERGED_SITE_PASSTHROUGH && publicOrigin === appOriginUrl.origin;
       const document = legacyDocument ? studioHtml : injectServerProductLibraryMeta(studioHtml, config);
       const bytes = Buffer.from(injectRuntimeCountry(renderMergedSiteDocument(document, config, c.req.raw), detectRequestCountry(c.req.raw)), 'utf8');

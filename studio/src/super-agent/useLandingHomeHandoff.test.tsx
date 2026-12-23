@@ -61,6 +61,7 @@ describe('useLandingHomeHandoff', () => {
   let root: Root;
 
   beforeEach(() => {
+    document.head.innerHTML = '<meta name="openmotion-runtime" data-landing-auto-send="1">';
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
@@ -73,9 +74,11 @@ describe('useLandingHomeHandoff', () => {
       root.unmount();
     });
     container.remove();
+    document.head.innerHTML = '';
   });
 
-  it('dispatches exactly once with autoSend=true and uploaded attachment when switching models and URL also contains prompt', async () => {
+  it.each([true, false])('dispatches once after a model switch with runtime auto-send %s', async enabled => {
+    if (!enabled) document.head.innerHTML = '';
     const file = new File(['img-bytes'], 'card.png', { type: 'image/png' });
     const record = {
       id: 'h-model-1',
@@ -158,7 +161,7 @@ describe('useLandingHomeHandoff', () => {
     expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
     expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
     const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
-    expect(dispatched.autoSend).toBe(true);
+    expect(dispatched.autoSend).toBe(enabled);
     expect(dispatched.prompt).toBe('给我生成一个圣诞节礼物卡片');
     expect(dispatched.attachments).toEqual([{ id: 'att-1', kind: 'file', title: 'card.png' }]);
     expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith('h-model-1');

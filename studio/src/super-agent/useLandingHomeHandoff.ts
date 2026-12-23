@@ -172,7 +172,9 @@ export function useLandingHomeHandoff({
           }
 
           const { record } = claimed;
-          let canAutoSend = claimed.canAutoSend;
+          let canAutoSend = claimed.canAutoSend && getCachedCloudDisklessMode() &&
+            url.searchParams.get('home_handoff') === record.id &&
+            document.head.querySelector('meta[name="openmotion-runtime"]')?.getAttribute('data-landing-auto-send') === '1';
           if (accountMatch === 'unverified') {
             canAutoSend = false;
           }

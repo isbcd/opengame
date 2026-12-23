@@ -217,6 +217,7 @@ const rawConfigSchema = z.object({
   PAT_AUTH_ENABLED: booleanEnv.default(false),
   APP_PILOT_ALLOW_EVAL_SKILL_OVERRIDE: booleanEnv.default(false),
   // Hand Game routes to the shell.
+  APP_LANDING_AUTO_SEND: booleanEnv.catch(false),
   APP_GAME_SHELL_ENABLED: booleanEnv.default(false),
   // OpenGame defaults to the Game shell setting unless the Motion mount is configured separately.
   APP_MOTION_LANE_ENABLED: booleanEnv.optional(),
