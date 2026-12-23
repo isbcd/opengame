@@ -35,7 +35,7 @@ import {
 } from '../../../shared/super-agent';
 import { Tooltip } from '../components/ui/Tooltip';
 import { useI18n, type Translate } from '../i18n/I18n';
-import { RemixIcon, Sparkle } from '../icons/RemixIcons';
+import { RemixIcon } from '../icons/RemixIcons';
 import { WorkingIndicator } from '../motion/AssetCreationVisuals';
 import { YEAR_END_CAMPAIGN, newCampaignEntryId, useBlackFridayActive } from '../motion/campaignAttribution';
 import { isMaxPlanTier, isProPlanTier, isUltraPlanTier } from '../motion/yearEndFlagships';
@@ -75,6 +75,7 @@ import {
 } from './tvStageQuote';
 import { ChoiceCard, type SuperAgentChoiceCardDraft, type SuperAgentChoiceCardSubmit } from './ChoiceCard';
 import type { SuperAgentTuningCard } from '../../../shared/game-tuning';
+import { RiArrowDownSLine, RiArrowRightUpLine, RiBookOpenLine, RiCheckLine, RiCheckboxCircleLine, RiCloseLine, RiErrorWarningLine, RiFileCopyLine, RiFlashlightFill, RiFlashlightLine, RiInformationLine, RiLoader4Line, RiLockLine, RiPauseLine, RiPlayFill, RiRefreshLine, RiRepeatLine, RiSparklingLine, RiTerminalBoxLine, RiThumbDownFill, RiThumbDownLine, RiThumbUpFill, RiThumbUpLine, RiTimeLine } from 'open-design-ui/icons';
 
 export type { SuperAgentChoiceCardDraft, SuperAgentChoiceCardSubmit };
 
@@ -1176,7 +1177,7 @@ function ToolStepRow({
         )}
         {hasBody && (
           <span className="om-sa-step-chevron" aria-hidden="true">
-            <RemixIcon name="arrow-down-s-line" size={14} />
+            <RiArrowDownSLine size={14} />
           </span>
         )}
       </span>
@@ -1213,7 +1214,7 @@ function ToolStepRow({
             }}
           >
             <span>{t('View in Viewer')}</span>
-            <RemixIcon name="arrow-right-up-line" size={13} />
+            <RiArrowRightUpLine size={13} />
           </Button>
         )}
       </div>
@@ -1241,7 +1242,7 @@ function ToolStepRow({
             <details className="om-sa-tool-raw-details" open={ev.category === 'command'}>
               <summary className="om-sa-tool-raw-summary">
                 <span>{t('View technical details')}</span>
-                <RemixIcon name="arrow-down-s-line" size={13} />
+                <RiArrowDownSLine size={13} />
               </summary>
               {ev.inputPreview && ev.category !== 'command' && diffFiles.length === 0 && (
                 <div className="om-sa-tool-section">
@@ -1334,7 +1335,7 @@ function CollapsibleStepsGroupRow({
         <span className="om-sa-step-trail">
           {showGroupDuration && <span className="om-sa-step-time">{formatElapsedDuration(totalMs)}</span>}
           <span className="om-sa-step-chevron" aria-hidden="true">
-            <RemixIcon name="arrow-down-s-line" size={14} />
+            <RiArrowDownSLine size={14} />
           </span>
         </span>
       </Button>
@@ -1414,7 +1415,7 @@ function ReasoningStepRow({
   const headerContent = (
     <>
       <span className="om-sa-reasoning-icon" data-streaming={isStreaming || undefined}>
-        <RemixIcon name={isStreaming ? 'loader-4-line' : 'sparkling-line'} size={14} />
+        {isStreaming ? <RiLoader4Line size={14} /> : <RiSparklingLine size={14} />}
       </span>
       <span className={isStreaming ? 'om-sa-reasoning-label om-sa-shimmer-text' : 'om-sa-reasoning-label'}>
         {durationLabel}
@@ -1425,7 +1426,7 @@ function ReasoningStepRow({
       {hasBody && (
         <span className="om-sa-step-trail">
           <span className="om-sa-step-chevron" aria-hidden="true">
-            <RemixIcon name="arrow-down-s-line" size={14} />
+            <RiArrowDownSLine size={14} />
           </span>
         </span>
       )}
@@ -1648,7 +1649,7 @@ function WorkLogSection({
             {summaryTitle}
           </span>
           <span className="om-sa-work-chevron" data-open={expanded || undefined}>
-            <RemixIcon name="arrow-down-s-line" size={14} />
+            <RiArrowDownSLine size={14} />
           </span>
         </span>
         <span className="om-sa-work-summary-right">
@@ -1697,7 +1698,7 @@ function WorkLogSection({
                 {block.items.map(milestone => (
                   <div key={milestone.id} className="om-sa-live-milestone-row">
                     <span className="om-sa-live-milestone-icon" aria-hidden="true">
-                      <RemixIcon name="check-line" size={14} />
+                      <RiCheckLine size={14} />
                     </span>
                     <span className="om-sa-live-milestone-label">{milestone.label}</span>
                     {milestone.artifactId && (
@@ -1708,7 +1709,7 @@ function WorkLogSection({
                         onClick={() => onOpenArtifactId(milestone.artifactId!)}
                       >
                         <span>{t('View in Viewer')}</span>
-                        <RemixIcon name="arrow-right-up-line" size={13} />
+                        <RiArrowRightUpLine size={13} />
                       </Button>
                     )}
                   </div>
@@ -1716,7 +1717,7 @@ function WorkLogSection({
                 {block.showPrepCompleted && (
                   <div className="om-sa-live-milestone-row" data-kind="prep">
                     <span className="om-sa-live-milestone-icon" aria-hidden="true">
-                      <RemixIcon name="book-open-line" size={14} />
+                      <RiBookOpenLine size={14} />
                     </span>
                     <span className="om-sa-live-milestone-label">
                       {t('Reviewed workflow guides & project context')}
@@ -2147,7 +2148,7 @@ function GameBriefBubble({ brief, instruction }: { brief: string; instruction: s
         <span className="om-sa-user-toggle-cta">
           <span>{t('Agent instructions')}</span>
           <span className="om-sa-user-toggle-chevron" data-open={expanded || undefined} aria-hidden="true">
-            <RemixIcon name="arrow-down-s-line" size={14} />
+            <RiArrowDownSLine size={14} />
           </span>
         </span>
       </Button>
@@ -2283,7 +2284,7 @@ function FullUserMessageBubble({
           >
             <span>{t('Collapse')}</span>
             <span className="om-sa-user-toggle-chevron" data-open aria-hidden="true">
-              <RemixIcon name="arrow-down-s-line" size={14} />
+              <RiArrowDownSLine size={14} />
             </span>
           </Button>
         </div>
@@ -2307,7 +2308,7 @@ function FullUserMessageBubble({
         <span className="om-sa-user-toggle-cta">
           <span>{expanded ? t('Collapse') : t('Show full prompt')}</span>
           <span className="om-sa-user-toggle-chevron" data-open={expanded || undefined} aria-hidden="true">
-            <RemixIcon name="arrow-down-s-line" size={14} />
+            <RiArrowDownSLine size={14} />
           </span>
         </span>
       </Button>
@@ -2942,7 +2943,7 @@ export function ExecutionTimeline({
                       role="status"
                       aria-live="polite"
                     >
-                      <Sparkle size={14} className="om-sa-choice-streaming-icon" aria-hidden="true" />
+                      <RiSparklingLine size={14} className="om-sa-choice-streaming-icon" aria-hidden="true" />
                       <span>{t('Preparing direction choices…')}</span>
                     </div>
                   )}
@@ -3076,7 +3077,7 @@ export function ExecutionTimeline({
                                   className="om-sa-turn-action-btn"
                                   aria-label={t('Copy response')}
                                   onClick={() => onCopyText(combinedAssistantText)}
-                                  icon={<RemixIcon name="file-copy-line" size={13} />}
+                                  icon={<RiFileCopyLine size={13} />}
                                 />
                               </Tooltip>
                             )}
@@ -3089,7 +3090,7 @@ export function ExecutionTimeline({
                                 aria-label={likeLabel}
                                 aria-pressed={activeRating === 'positive'}
                                 onClick={() => handleThumbClick(turn.id, 'positive', feedbackScene, primaryArtifactKind)}
-                                icon={<RemixIcon name={activeRating === 'positive' ? 'thumb-up-fill' : 'thumb-up-line'} size={13} />}
+                                icon={(activeRating === 'positive' ? <RiThumbUpFill size={13} /> : <RiThumbUpLine size={13} />)}
                               />
                             </Tooltip>
                             <Tooltip label={dislikeLabel}>
@@ -3101,7 +3102,7 @@ export function ExecutionTimeline({
                                 aria-label={dislikeLabel}
                                 aria-pressed={activeRating === 'negative'}
                                 onClick={() => handleThumbClick(turn.id, 'negative', feedbackScene, primaryArtifactKind)}
-                                icon={<RemixIcon name={activeRating === 'negative' ? 'thumb-down-fill' : 'thumb-down-line'} size={13} />}
+                                icon={(activeRating === 'negative' ? <RiThumbDownFill size={13} /> : <RiThumbDownLine size={13} />)}
                               />
                             </Tooltip>
                           </div>
@@ -3130,7 +3131,7 @@ export function ExecutionTimeline({
                                   className="om-sa-turn-feedback-close"
                                   aria-label={t('Close')}
                                   onClick={() => setOpenFeedback(null)}
-                                  icon={<RemixIcon name="close-line" size={14} />}
+                                  icon={<RiCloseLine size={14} />}
                                 />
                               </Tooltip>
                             </div>
@@ -3283,7 +3284,7 @@ export function ExecutionTimeline({
         return (
           <div className="om-sa-error-card" role="alert">
             <span className="om-sa-error-icon" aria-hidden="true">
-              <RemixIcon name="error-warning-line" size={18} />
+              <RiErrorWarningLine size={18} />
             </span>
             <div className="om-sa-error-copy">
               <strong>{quotaOrRateLimited === 'rate_limited' ? t('Request temporarily limited') : t('Conversation paused')}</strong>
@@ -3307,7 +3308,7 @@ export function ExecutionTimeline({
                 disabled={continueDisabled || busy || sending}
                 onClick={onContinue}
               >
-                <RemixIcon name="play-fill" size={14} />
+                <RiPlayFill size={14} />
                 <span>{t(quotaOrRateLimited === 'rate_limited' ? 'Retry' : 'Continue')}</span>
               </Button>
             )}
@@ -3318,7 +3319,7 @@ export function ExecutionTimeline({
       {showInterruptedCard && (
         <div className="om-sa-interrupted-card" role="status">
           <span className="om-sa-interrupted-icon" aria-hidden="true">
-            <RemixIcon name="pause-line" size={18} />
+            <RiPauseLine size={18} />
           </span>
           <div className="om-sa-interrupted-copy">
             <strong>{t(chat.state === 'cancelled' ? 'Stopped before finishing' : 'No final response yet')}</strong>
@@ -3335,7 +3336,7 @@ export function ExecutionTimeline({
               disabled={continueDisabled}
               onClick={onContinue}
             >
-              <RemixIcon name="play-fill" size={14} />
+              <RiPlayFill size={14} />
               <span>{t('Continue')}</span>
             </Button>
           )}
@@ -3536,7 +3537,7 @@ function AgentAuthErrorCard({
   return (
     <div className="om-sa-error-card om-sa-recovery-card" role="alert" data-recovery="auth">
       <span className="om-sa-error-icon" aria-hidden="true">
-        <RemixIcon name="lock-line" size={18} />
+        <RiLockLine size={18} />
       </span>
       <div className="om-sa-error-copy">
         <strong>{t('{agent} is not signed in', { agent })}</strong>
@@ -3553,7 +3554,7 @@ function AgentAuthErrorCard({
                 className="om-sa-recovery-copy"
                 aria-label={t('Copy command')}
                 onClick={() => onCopyText(recovery.loginCommand!)}
-                icon={<RemixIcon name="file-copy-line" size={14} />}
+                icon={<RiFileCopyLine size={14} />}
               />
             </Tooltip>
           </div>
@@ -3563,13 +3564,13 @@ function AgentAuthErrorCard({
         <div className="om-sa-recovery-actions">
           {onSignIn && (
             <Button variant="plain" className="om-sa-continue-btn" data-primary onClick={onSignIn}>
-              <RemixIcon name="terminal-box-line" size={14} />
+              <RiTerminalBoxLine size={14} />
               <span>{t('Sign in to {agent}', { agent })}</span>
             </Button>
           )}
           {onRetry && (
             <Button variant="plain" className="om-sa-continue-btn" disabled={disabled} onClick={onRetry}>
-              <RemixIcon name="refresh-line" size={14} />
+              <RiRefreshLine size={14} />
               <span>{t('Retry')}</span>
             </Button>
           )}
@@ -3582,7 +3583,7 @@ function AgentAuthErrorCard({
               disabled={switchDisabled}
               onClick={() => onSwitch(item.id)}
             >
-              <RemixIcon name="repeat-line" size={14} />
+              <RiRepeatLine size={14} />
               <span>{t('Use {agent} instead', { agent: item.label })}</span>
             </Button>
           ))}
@@ -3610,7 +3611,7 @@ function TurnTimeoutCard({
   return (
     <div className="om-sa-error-card om-sa-recovery-card" role="alert" data-recovery="timeout">
       <span className="om-sa-error-icon" aria-hidden="true">
-        <RemixIcon name="time-line" size={18} />
+        <RiTimeLine size={18} />
       </span>
       <div className="om-sa-error-copy">
         <strong>{t('This turn reached the {minutes}-minute limit', { minutes })}</strong>
@@ -3628,7 +3629,7 @@ function TurnTimeoutCard({
           disabled={disabled}
           onClick={onContinue}
         >
-          <RemixIcon name="play-fill" size={14} />
+          <RiPlayFill size={14} />
           <span>{t('Continue')}</span>
         </Button>
       )}
@@ -3739,7 +3740,7 @@ export function GateActionCard({
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
-              <RemixIcon name="checkbox-circle-line" size={15} />
+              <RiCheckboxCircleLine size={15} />
             </span>
             <strong>{recoveredTitle}</strong>
           </div>
@@ -3908,7 +3909,7 @@ export function GateActionCard({
         <div className="om-sa-action-card-body om-sa-action-card-copy">
           <p id={descriptionId}>{topUpDescription}</p>
           <div className="om-mg-status" data-tone="warn" role="status" data-testid="gate-action-contact-owner">
-            <RemixIcon name="information-line" size={14} />
+            <RiInformationLine size={14} />
             <span>
               {billingNotice.workspaceName
                 ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
@@ -3975,7 +3976,7 @@ export function GateActionCard({
           {showCampaignPromo && (
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
-                <RemixIcon name="flashlight-fill" size={12} />
+                <RiFlashlightFill size={12} />
                 <span>{t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
               </span>
               <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
@@ -4033,7 +4034,7 @@ export function GateActionCard({
         <div className="om-sa-action-card-head">
           <div className="om-sa-action-card-title">
             <span className="om-sa-action-card-icon" aria-hidden="true">
-              <RemixIcon name="flashlight-line" size={15} />
+              <RiFlashlightLine size={15} />
             </span>
             <strong>{tierTitle}</strong>
           </div>
@@ -4065,7 +4066,7 @@ export function GateActionCard({
           {showCampaignPromo && (
             <div className="om-sa-action-card-promo">
               <span className="om-sa-action-card-promo-copy">
-                <RemixIcon name="flashlight-fill" size={12} />
+                <RiFlashlightFill size={12} />
                 <span>{isUltraUpgrade ? t('Year-End 60% off · Ultra from $200/mo') : t('Year-End 60% off · Unlimited game assets up to 365 days')}</span>
               </span>
               <span className="om-sa-action-card-promo-badge" lang="en">-60%</span>
@@ -4141,7 +4142,7 @@ export function GateActionCard({
           <p id={descriptionId}>{billingDescription}</p>
           {isTeamMemberBillingCard && (
             <div className="om-mg-status" data-tone="warn" role="status" data-testid="gate-action-contact-owner">
-              <RemixIcon name="information-line" size={14} />
+              <RiInformationLine size={14} />
               <span>
                 {billingNotice.workspaceName
                   ? t('Only the owner of "{workspace}" can top up credits or update billing.', { workspace: billingNotice.workspaceName })
@@ -4282,7 +4283,7 @@ export function ApprovalCard({
         <details className="om-sa-approval-details">
           <summary className="om-sa-approval-details-toggle">
             <span>{t('View details')}</span>
-            <RemixIcon name="arrow-down-s-line" size={14} />
+            <RiArrowDownSLine size={14} />
           </summary>
           <pre className="om-sa-approval-pre">{display.technicalDetail}</pre>
         </details>
@@ -4307,7 +4308,7 @@ export function ApprovalCard({
             onApprove(approval.id, true);
           }}
         >
-          <RemixIcon name="check-line" size={15} />
+          <RiCheckLine size={15} />
           <span>{t('Approve')}</span>
         </Button>
         {!approval.singleUse && (

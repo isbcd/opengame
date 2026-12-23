@@ -4,7 +4,6 @@ import { Divider } from 'open-design-ui/divider';
 import { creativeStudios, type CreativeStudio, type MediaStudio } from '../../../shared/studio-catalog';
 import { BrandLogo } from '../../../packages/design-system/react/BrandLogo';
 import { brand } from '../../../packages/design-system/index.js';
-import { RemixIcon } from '../icons/RemixIcons';
 import { usesHostedStudioAccount, useCloudFeatureEnabled } from '../utils/cloudFeatures';
 import { useI18n } from '../i18n/I18n';
 import { useEffectiveStudioContext } from './useEffectiveStudioContext';
@@ -33,6 +32,7 @@ import { workspacePageHref } from './workspacePageRouting';
 import { useWorkspaceChrome } from './WorkspaceChromeContext';
 import { WorkspaceSearchTrigger } from './WorkspaceSearchTrigger';
 import './homeLanding.css';
+import { RiArrowDownSLine } from 'open-design-ui/icons';
 
 /**
  * The Community path. Built from the Explore link so it keeps what every workspace link keeps (embedding
@@ -343,7 +343,7 @@ export function HomeTopNav({
           <Popover open={moreOpen} onOpenChange={setMoreOpen} align="end" aria-label={t('More')}
             trigger={<Button variant="plain" type="button" className="om-home-topnav-link om-home-topnav-more"
               aria-current={onCommunityActive || onMcpActive || onPluginsActive ? 'page' : undefined}>
-              {t('More')}<RemixIcon name="arrow-down-s-line" size={14} />
+              {t('More')}<RiArrowDownSLine size={14} />
             </Button>}>
             <div className="om-home-topnav-more-links">{secondaryLinks}</div>
           </Popover>

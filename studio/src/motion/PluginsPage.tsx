@@ -3,7 +3,6 @@ import { useMemo, useRef, useState } from 'react';
 import { isStreamableHttpTransport } from '../../../shared/integration';
 import { sanitizeSnakeEnum } from '../../../tracking/v2/contract';
 import { useI18n } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { useV2RouteContext } from '../router/V2RouteContext';
 import { AgentConnectionDialog } from './AgentConnectionDialog';
 import { McpClientAvatar } from './McpClientAvatar';
@@ -14,6 +13,7 @@ import { trackV2ElementClicked } from './trackingV2';
 import { useIntegrationInfo } from './useIntegrationInfo';
 import '../../../packages/design-system/studio/mcp.css';
 import './PluginsPage.css';
+import { RiApps2Line, RiArrowRightLine, RiPlugLine } from 'open-design-ui/icons';
 
 const FEATURED_SKILL_IDS = [
   'motionmaxxing',
@@ -137,9 +137,9 @@ export function PluginsPage({
                   onOpenMcp();
                 }}
               >
-                <RemixIcon name="plug-line" size={16} />
+                <RiPlugLine size={16} />
                 {t('Full MCP guide')}
-                <RemixIcon name="arrow-right-line" size={15} />
+                <RiArrowRightLine size={15} />
               </Button>
             </header>
 
@@ -190,9 +190,9 @@ export function PluginsPage({
                   onOpenAllSkills();
                 }}
               >
-                <RemixIcon name="apps-2-line" size={16} />
+                <RiApps2Line size={16} />
                 {t('View all skills')}
-                <RemixIcon name="arrow-right-line" size={15} />
+                <RiArrowRightLine size={15} />
               </Button>
             </header>
 
@@ -224,7 +224,7 @@ export function PluginsPage({
               >
                 <span>{t('View all skills')}</span>
                 <span className="om-plugins-all-skills-arrow" aria-hidden="true">
-                  <RemixIcon name="arrow-right-line" size={16} />
+                  <RiArrowRightLine size={16} />
                 </span>
               </Button>
             </div>

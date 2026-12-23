@@ -6,7 +6,6 @@ import { rankSearchResults } from '../../../shared/fuzzy-search';
 import { designClient } from '../design/designClient';
 import { ScaledPreviewThumb } from '../design/ScaledPreviewThumb';
 import { useI18n, type Translate } from '../i18n/I18n';
-import { RemixIcon } from '../icons/RemixIcons';
 import { Skeleton } from '../components/ui/Skeleton';
 import { isKnownCloudGuest, useCloudDisklessMode } from '../utils/cloudRuntime';
 import { initializeWorkspaceHistory, workspaceHistoryIndex, writeWorkspaceHistory } from '../utils/workspaceHistory';
@@ -22,6 +21,7 @@ import {
 } from './ProjectCardPrimitives';
 import './assets.css';
 import './studioProjects.css';
+import { RiArrowGoBackLine, RiArrowRightSLine, RiClapperboardLine, RiDeleteBinLine, RiFilmLine, RiGroupLine, RiLayout2Line, RiLockLine } from 'open-design-ui/icons';
 
 export type StudioProjectCardActions<T> = {
   onToggleVisibility?: (project: T, nextVisibility: 'private' | 'team') => void;
@@ -372,7 +372,7 @@ export function DesignProjectsGrid({
   if (shown.length === 0) {
     return (
       <div className="om-empty om-asset-empty">
-        <RemixIcon name="layout-2-line" size={36} />
+        <RiLayout2Line size={36} />
         <h2 className="om-subtitle">{query.trim() ? t('No matching design projects') : t('No design projects yet')}</h2>
         {!query.trim() && (
           <Button size="sm" variant="primary" onClick={openDesignStudioHome}>
@@ -395,7 +395,7 @@ export function DesignProjectsGrid({
             <div key={project.id} className="om-asset-list-row om-card" role="listitem">
               <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => openDesignProject(project.id)}>
                 <span className="om-asset-list-thumb om-media-surface">
-                  <RemixIcon name="layout-2-line" size={18} />
+                  <RiLayout2Line size={18} />
                 </span>
                 <span className="om-asset-list-main">
                   <strong title={project.title}>{project.title}</strong>
@@ -410,7 +410,7 @@ export function DesignProjectsGrid({
                 </span>
                 {isTeamWorkspace && (
                   <span className="om-asset-visibility-pill">
-                    <RemixIcon name={isTeamItem ? 'group-line' : 'lock-line'} size={12} />
+                    {isTeamItem ? <RiGroupLine size={12} /> : <RiLockLine size={12} />}
                     {isTeamItem ? t('Team') : t('Private')}
                   </span>
                 )}
@@ -587,7 +587,7 @@ function MotionProjectThumb({
       ) : status === 'pending' ? (
         <Skeleton className="om-asset-poster-skeleton" />
       ) : (
-        <RemixIcon name="film-line" size={30} />
+        <RiFilmLine size={30} />
       )}
       <ProjectCoverVisibilityBadge visibility={project.visibility} isTeamWorkspace={isTeamWorkspace} />
     </span>
@@ -628,7 +628,7 @@ function DesignProjectTile({
               className="om-asset-design-thumb"
             />
           ) : (
-            <RemixIcon name="layout-2-line" size={30} />
+            <RiLayout2Line size={30} />
           )}
           <ProjectCoverVisibilityBadge visibility={project.visibility} isTeamWorkspace={isTeamWorkspace} />
         </span>
@@ -759,7 +759,7 @@ function TvProjectTile({
       <Button variant="plain" className="om-nav-item om-asset-open" onClick={() => openTvProject(project)}>
         <span className="om-asset-preview om-media-surface" data-kind="tv">
           <span className="om-project-tv-thumb" aria-hidden="true">
-            <RemixIcon name="clapperboard-line" size={30} />
+            <RiClapperboardLine size={30} />
             {project.aspectRatio && <span className="om-project-tv-ratio">{project.aspectRatio}</span>}
           </span>
           <ProjectCoverVisibilityBadge visibility={project.visibility} isTeamWorkspace={isTeamWorkspace} />
@@ -859,7 +859,7 @@ export function TrashedDesignProjectsSection({
             <div key={project.id} className="om-asset-list-row om-card" role="listitem">
               <div className="om-asset-list-open">
                 <span className="om-asset-list-thumb om-media-surface">
-                  <RemixIcon name="layout-2-line" size={18} />
+                  <RiLayout2Line size={18} />
                 </span>
                 <span className="om-asset-list-main">
                   <strong title={project.title}>{project.title}</strong>
@@ -870,11 +870,11 @@ export function TrashedDesignProjectsSection({
               {!readOnly && (
                 <div className="om-trashed-design-actions">
                   <Button size="xs" variant="secondary" onClick={() => onRestore(project)}>
-                    <RemixIcon name="arrow-go-back-line" size={14} />
+                    <RiArrowGoBackLine size={14} />
                     {t('Restore')}
                   </Button>
                   <Button size="xs" variant="danger" onClick={() => onDeletePermanently(project)}>
-                    <RemixIcon name="delete-bin-line" size={14} />
+                    <RiDeleteBinLine size={14} />
                     {t('Delete permanently')}
                   </Button>
                 </div>
@@ -904,7 +904,7 @@ function StudioProjectsShelfRow({
         <h2 className="om-subtitle">{heading}</h2>
         <Button variant="plain" className="om-nav-item" data-compact onClick={onViewAll}>
           {viewAllLabel}
-          <RemixIcon name="arrow-right-s-line" size={14} />
+          <RiArrowRightSLine size={14} />
         </Button>
       </header>
       <div className="om-asset-grid">{children}</div>
@@ -1106,7 +1106,7 @@ export function MotionProjectsGrid({
   if (shown.length === 0) {
     return (
       <div className="om-empty om-asset-empty">
-        <RemixIcon name="film-line" size={36} />
+        <RiFilmLine size={36} />
         <h2 className="om-subtitle">{query.trim() || visibilityFilter !== 'all' ? t('No matching Motion projects') : t('No Motion projects yet')}</h2>
         {!query.trim() && visibilityFilter === 'all' && (
           <Button size="sm" variant="primary" onClick={navigateToMotionStudioHome}>
@@ -1130,7 +1130,7 @@ export function MotionProjectsGrid({
             <div key={project.id} className="om-asset-list-row om-card" role="listitem">
               <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => navigateToMotionProject(project.id)}>
                 <span className="om-asset-list-thumb om-media-surface">
-                  <RemixIcon name="film-line" size={18} />
+                  <RiFilmLine size={18} />
                 </span>
                 <span className="om-asset-list-main">
                   <strong title={project.title}>{project.title}</strong>
@@ -1145,7 +1145,7 @@ export function MotionProjectsGrid({
                 </span>
                 {isTeamWorkspace && (
                   <span className="om-asset-visibility-pill">
-                    <RemixIcon name={isTeamItem ? 'group-line' : 'lock-line'} size={12} />
+                    {isTeamItem ? <RiGroupLine size={12} /> : <RiLockLine size={12} />}
                     {isTeamItem ? t('Team') : t('Private')}
                   </span>
                 )}
@@ -1248,7 +1248,7 @@ export function TvProjectsGrid({
   if (shown.length === 0) {
     return (
       <div className="om-empty om-asset-empty">
-        <RemixIcon name="clapperboard-line" size={36} />
+        <RiClapperboardLine size={36} />
         <h2 className="om-subtitle">
           {query.trim() || visibilityFilter !== 'all'
             ? (isZh ? '未找到匹配的 TV 项目' : 'No matching TV projects')
@@ -1274,7 +1274,7 @@ export function TvProjectsGrid({
             <div key={project.id} className="om-asset-list-row om-card" role="listitem">
               <Button variant="plain" className="om-nav-item om-asset-list-open" onClick={() => openTvProject(project)}>
                 <span className="om-asset-list-thumb om-media-surface">
-                  <RemixIcon name="clapperboard-line" size={18} />
+                  <RiClapperboardLine size={18} />
                 </span>
                 <span className="om-asset-list-main">
                   <strong title={project.title}>{project.title}</strong>
@@ -1289,7 +1289,7 @@ export function TvProjectsGrid({
                 </span>
                 {isTeamWorkspace && (
                   <span className="om-asset-visibility-pill">
-                    <RemixIcon name={isTeamItem ? 'group-line' : 'lock-line'} size={12} />
+                    {isTeamItem ? <RiGroupLine size={12} /> : <RiLockLine size={12} />}
                     {isTeamItem ? t('Team') : t('Private')}
                   </span>
                 )}
