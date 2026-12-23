@@ -1,6 +1,7 @@
 import type { ChatSend, ChatQueueEdit, NewChat } from './chatSend';
 import type { ChatSubmission } from '../../../shared/chat-submission';
 import { captureChatSubmission } from '../motion/chatOwner';
+import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
 import { chatConflict } from '../utils/chatConflict';
 import { artifactKindFromContentType } from './artifactContentType';
 import { SessionActionsInViewer } from '../contexts/SessionActions';
@@ -1939,7 +1940,7 @@ export function SuperAgentWorkspace({
           if (composerScopeRef.current.key === createScopeKey) setViewerOpen(true);
           return res.conversation;
         } catch (error) {
-          if ((error as { status?: number })?.status === 409) throw error;
+          if (error instanceof AcceptedChatOutsideScope || (error as { status?: number })?.status === 409) throw error;
         }
       }
       return activeChat;
@@ -2207,6 +2208,10 @@ export function SuperAgentWorkspace({
       if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
       return true;
     } catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) {
+        if (!meta?.keepDraftAttachments && scopeStillOwned()) setAttachments([]);
+        return true;
+      }
       if ((!scopeStillOwned() || meta?.keepDraftAttachments) && (error as { current?: unknown })?.current) {
         restoreRejectedText(route, error, submission, text);
         return !scopeStillOwned();
@@ -2270,6 +2275,7 @@ export function SuperAgentWorkspace({
       }
       applyChatSnapshot(result.conversation, false);
     } catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) return;
       if (!showConflict(error)) showToast(error instanceof Error ? error.message : t('Approval failed'));
     } finally {
       endSending();
@@ -2298,6 +2304,7 @@ export function SuperAgentWorkspace({
       showToast(t('Queued message updated'), 'info', 'feedback');
       return true;
     } catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) return true;
       if (!showConflict(error, submission, patch.text)) showToast(error instanceof Error ? error.message : t('Could not update queued message'));
       return false;
     } finally {
@@ -2325,6 +2332,7 @@ export function SuperAgentWorkspace({
       const res = await sendSuperAgentQueuedMessageNow(activeChat.id, queueId, captureChatSubmission());
       applyChatSnapshot(res.conversation, false);
     } catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) return;
       if (!showConflict(error)) showToast(error instanceof Error ? error.message : t('Could not send queued message'));
     } finally {
       endSending();
@@ -3400,6 +3408,7 @@ export function SuperAgentWorkspace({
         if (!overrides) showToast(t('Remix - edit in the left input box'), 'info', 'feedback');
         return copy;
       } catch (error) {
+        if (error instanceof AcceptedChatOutsideScope) return null;
         if (firstPrompt && (error as { current?: unknown })?.current) restoreRejectedText(route, error, submission, firstPrompt);
         else showToast(error instanceof Error ? error.message : t('Could not remix template'), 'error', 'feedback');
         return null;
@@ -3766,6 +3775,7 @@ export function SuperAgentWorkspace({
           if (publishArtifactId) bindGamePublishChatIfUnbound(publishArtifactId, conversation.id);
         }
       } catch (error) {
+        if (error instanceof AcceptedChatOutsideScope) return;
         if (!scopeStillOwned()) return restoreRejectedText(route, error, payload.submission, payload.prompt);
         const conflict = showConflict(error, payload.submission, payload.prompt);
         if (existingChatId && !conflict) { showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent')); return; }
