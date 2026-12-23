@@ -8,6 +8,7 @@ import type {
   FeishuRegistrationDomain,
   FeishuRegistrationPollResult,
 } from '../../../../shared/channels';
+import { Tooltip } from '../../components/ui/Tooltip';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { gatewayRequest } from '../gatewayClient';
@@ -217,12 +218,25 @@ export function FeishuQuickConnectCard({
   );
 
   const isLark = domain === 'lark';
+  const visibilityTooltip = isLark
+    ? t('Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.')
+    : t('Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.');
 
   return (
     <div className="om-channel-quick-connect" data-phase={phase} data-domain={domain}>
       <div className="om-channel-quick-head">
-        <div className="om-channel-quick-copy">
-          <strong>{t('Auto-create a personal bot, no console setup')}</strong>
+        <div className="om-channel-quick-title-row">
+          <strong>{t('Auto-create a personal bot')}</strong>
+          <Tooltip label={visibilityTooltip} wrap delay={120} side="top">
+            <Button
+              variant="plain"
+              type="button"
+              className="om-channel-info-trigger"
+            >
+              <span>{t('Visible to you only')}</span>
+              <RemixIcon name="information-line" size={13} />
+            </Button>
+          </Tooltip>
         </div>
         <div className="om-channel-region-segmented" role="radiogroup" aria-label={t('Service region')}>
           <Button

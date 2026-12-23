@@ -737,7 +737,7 @@ test('Slack prefilled manifest URL, auto-generated 24h owner claim code, non-sla
   assert.equal(bareClaimUnpaired.ignoredReason, 'pairing_required');
   assert.equal(bareClaimUnpaired.replies[0]?.text.includes('/join'), false);
 
-  // 5. Unpaired sender in GROUP chat cannot use bare 8-char code (strictly DM-scoped)
+  // 5. Unpaired sender in GROUP chat cannot redeem an OWNER claim code via bare 8-char code (owner claim stays DM-only)
   const groupBareAttempt = await router.handleInbound(
     slackChannel(),
     {
@@ -860,6 +860,68 @@ test('Slack prefilled manifest URL, auto-generated 24h owner claim code, non-sla
   assert.equal(collabClaim2.handled, true);
   assert.equal(slackChannel().config.allowedSenders.includes('U_COLLAB_2'), true);
   assert.equal((slackChannel().config.collaboratorSenders ?? []).includes('U_COLLAB_2'), true);
+
+  // 10. Unpaired collaborator in GROUP chat can redeem an invite via `@Bot <8-char code>` (and `@Bot join <code>`),
+  //     while unmentioned group messages remain ignored when groupRequireMention is true.
+  const inviteGroupBare = await service.createCollaboratorInvite(owner, created.channel.id, 'Group Teammate 1');
+  const groupUnmentioned = await router.handleInbound(
+    slackChannel(),
+    {
+      channelId: created.channel.id,
+      platform: 'slack',
+      eventId: 'ev-collab-group-unmentioned',
+      chatId: 'C_GROUP',
+      threadKey: 'C_GROUP',
+      senderId: 'U_COLLAB_G1',
+      chatType: 'group',
+      isMentioned: false,
+      text: inviteGroupBare.pairing.code,
+    },
+    { adapter: fakeAdapter },
+  );
+  assert.equal(groupUnmentioned.handled, false);
+  assert.equal(groupUnmentioned.ignoredReason, 'mention_required');
+  assert.equal(slackChannel().config.allowedSenders.includes('U_COLLAB_G1'), false);
+
+  const groupMentionedBare = await router.handleInbound(
+    slackChannel(),
+    {
+      channelId: created.channel.id,
+      platform: 'slack',
+      eventId: 'ev-collab-group-bare',
+      chatId: 'C_GROUP',
+      threadKey: 'C_GROUP',
+      senderId: 'U_COLLAB_G1',
+      chatType: 'group',
+      isMentioned: true,
+      text: inviteGroupBare.pairing.code.toLowerCase(),
+    },
+    { adapter: fakeAdapter },
+  );
+  assert.equal(groupMentionedBare.handled, true);
+  assert.equal(slackChannel().config.allowedSenders.includes('U_COLLAB_G1'), true);
+  assert.equal((slackChannel().config.collaboratorSenders ?? []).includes('U_COLLAB_G1'), true);
+  assert.equal((await store.findPairingById(created.channel.id, inviteGroupBare.pairing.id))?.status, 'used');
+
+  const inviteGroupJoin = await service.createCollaboratorInvite(owner, created.channel.id, 'Group Teammate 2');
+  const groupMentionedJoin = await router.handleInbound(
+    slackChannel(),
+    {
+      channelId: created.channel.id,
+      platform: 'slack',
+      eventId: 'ev-collab-group-join',
+      chatId: 'C_GROUP',
+      threadKey: 'C_GROUP',
+      senderId: 'U_COLLAB_G2',
+      chatType: 'group',
+      isMentioned: true,
+      text: `join ${inviteGroupJoin.pairing.code}`,
+    },
+    { adapter: fakeAdapter },
+  );
+  assert.equal(groupMentionedJoin.handled, true);
+  assert.equal(slackChannel().config.allowedSenders.includes('U_COLLAB_G2'), true);
+  assert.equal((slackChannel().config.collaboratorSenders ?? []).includes('U_COLLAB_G2'), true);
 
   // Creating a channel with non-empty allowedSenders or open policy must NOT create an ownerClaimCode
   const openCh = await service.create(owner, {

@@ -276,31 +276,38 @@ export function createChannelRouter(deps: ChannelRouterDeps) {
         dryRun,
         adapter,
       });
-    } else if (!parsed && event.chatType === 'dm' && !dryRun && !isAllowedSender) {
-      // Strictly scoped to unpaired DM senders so normal chats for paired users are unaffected.
-      const dmClaim = parseUnpairedDmClaimCommand(event.text);
-      if (dmClaim?.kind === 'explicit') {
-        return handleJoinOrClaimCommand({
-          deps,
-          fetchImpl,
-          owner,
-          channel,
-          event,
-          parsed: dmClaim.parsed,
-          dryRun,
-          adapter,
-        });
-      }
-      if (dmClaim?.kind === 'bare_code') {
-        const matchingPairing = await store.findPairingByCode(channel.id, dmClaim.code);
-        if (matchingPairing) {
+    } else if (!parsed && !dryRun && !isAllowedSender && (event.chatType === 'dm' || (event.chatType === 'group' && event.isMentioned))) {
+      // Strictly scoped to unpaired senders (in DM, or explicitly @mentioned in group for collaborator invites)
+      // so normal chats for paired users are unaffected and owner claim codes remain DM-only.
+      const claimCandidate = parseUnpairedDmClaimCommand(event.text);
+      if (claimCandidate?.kind === 'explicit') {
+        const allowExplicit = event.chatType === 'dm'
+          || (await store.findPairingByCode(channel.id, claimCandidate.parsed.args))?.kind === 'collaborator_invite';
+        if (allowExplicit) {
           return handleJoinOrClaimCommand({
             deps,
             fetchImpl,
             owner,
             channel,
             event,
-            parsed: { command: 'claim', args: dmClaim.code },
+            parsed: claimCandidate.parsed,
+            dryRun,
+            adapter,
+          });
+        }
+      }
+      if (claimCandidate?.kind === 'bare_code') {
+        const matchingPairing = await store.findPairingByCode(channel.id, claimCandidate.code);
+        const allowBare = matchingPairing
+          && (event.chatType === 'dm' || matchingPairing.kind === 'collaborator_invite');
+        if (allowBare) {
+          return handleJoinOrClaimCommand({
+            deps,
+            fetchImpl,
+            owner,
+            channel,
+            event,
+            parsed: { command: 'claim', args: claimCandidate.code },
             dryRun,
             adapter,
           });

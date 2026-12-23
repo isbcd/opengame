@@ -1,5 +1,6 @@
 import { Button } from 'open-design-ui/button';
 import type { ChannelPairingRecord, ChannelSummary } from '../../../../shared/channels';
+import { Tooltip } from '../../components/ui/Tooltip';
 import { useI18n } from '../../i18n/I18n';
 import { RemixIcon } from '../../icons/RemixIcons';
 import { ChannelPlatformIcon } from '../ChannelPlatformIcon';
@@ -264,9 +265,28 @@ export function ChannelSavedCard({
           <div className="om-channel-pairings-head">
             <div>
               <strong>{t('Pairings & invites')}</strong>
-              <p>
-                {t('Share an invite code — teammates send it to this bot in DM to join.')}
-              </p>
+              <div className="om-channel-pairings-subtitle-row">
+                <p>
+                  {t('Share an invite code — teammates send it to this bot in DM or @mention it in a group.')}
+                </p>
+                {channel.platform === 'feishu' && (
+                  <Tooltip
+                    label={
+                      channel.config.domain === 'lark'
+                        ? t('Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Lark Console.')
+                        : t('Auto-created bots are visible only to you by default. To share with teammates, expand availability and publish a new version in Feishu Console.')
+                    }
+                    wrap
+                    delay={120}
+                    side="top"
+                  >
+                    <Button variant="plain" type="button" className="om-channel-info-trigger">
+                      <span>{t("Teammates can't find it?")}</span>
+                      <RemixIcon name="information-line" size={13} />
+                    </Button>
+                  </Tooltip>
+                )}
+              </div>
             </div>
             <Button
               variant="plain"
