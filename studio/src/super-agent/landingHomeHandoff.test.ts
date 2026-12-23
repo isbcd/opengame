@@ -7,6 +7,7 @@ import {
   peekLandingHomeHandoffId,
 } from './landingHomeHandoff';
 import { withoutSuperAgentPromptLink } from './superAgentPromptLink';
+import { safeSessionStorage } from '../utils/safeStorage';
 
 describe('landingHomeHandoff', () => {
   afterEach(() => {
@@ -16,18 +17,18 @@ describe('landingHomeHandoff', () => {
   it('reads handoff ID from URL query or same-tab sessionStorage pointer and ignores expired pointers', () => {
     expect(peekLandingHomeHandoffId('?home_handoff=abc-123&auto_send=1')).toBe('abc-123');
 
-    sessionStorage.setItem(
+    safeSessionStorage()!.setItem(
       LANDING_HOME_HANDOFF_POINTER_KEY,
       JSON.stringify({ id: 'ptr-456', createdAt: Date.now() }),
     );
     expect(peekLandingHomeHandoffId('')).toBe('ptr-456');
 
-    sessionStorage.setItem(
+    safeSessionStorage()!.setItem(
       LANDING_HOME_HANDOFF_POINTER_KEY,
       JSON.stringify({ id: 'expired-789', createdAt: Date.now() - 20 * 60 * 1000 }),
     );
     expect(peekLandingHomeHandoffId('')).toBeNull();
-    expect(sessionStorage.getItem(LANDING_HOME_HANDOFF_POINTER_KEY)).toBeNull();
+    expect(safeSessionStorage()!.getItem(LANDING_HOME_HANDOFF_POINTER_KEY)).toBeNull();
   });
 
   it('builds an autoSend SuperAgentHandoffPayload carrying model, media parameters, and uploaded attachments', () => {

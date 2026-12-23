@@ -7,7 +7,7 @@ import { Dialog } from '@base-ui/react/dialog';
 import { gameFetch } from '../gameHostBoundary/api';
 import { modelCatalogAvailable } from '../gameHostBoundary/availability';
 import { downloadGameFile } from './gameDownload';
-import { currentGameUrl, gameArtifactPath, replaceGameUrl } from '../gameHostBoundary/chrome';
+import { gameArtifactPath } from '../gameHostBoundary/chrome';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { flushSync } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -68,12 +68,7 @@ import {
   type QueuedAutoSendHandoff,
   type SuperAgentDraftSeed,
 } from './optimisticHandoff';
-import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
-import {
-  buildLandingHomeHandoffPayload,
-  consumeLandingHomeHandoff,
-  peekLandingHomeHandoffId,
-} from './landingHomeHandoff';
+import { useLandingHomeHandoff } from './useLandingHomeHandoff';
 import { communityGames, gameApi, gameRemixIntent, gameTrialPath, loadBundledGames, mergeGameInteraction, prefetchPublicTrialFrame, recordsGamePlay, rememberInstruction } from '../motion/game/gameCatalogRuntime';
 import { openEntitlementModal } from '../motion/entitlementModalBus';
 import { handleMonetizationGateError } from '../motion/monetization/monetizationGateBus';
@@ -150,7 +145,6 @@ import {
   switchSuperAgentChatModel,
   updateSuperAgentChat,
   updateSuperAgentQueuedMessage,
-  uploadSuperAgentFile,
 } from './superAgentClient';
 import './superAgent.css';
 
@@ -1911,72 +1905,10 @@ export function SuperAgentWorkspace({
     }
   }, [active, chatId, composerScopeKey, attachments, createChat, onChatIdChange, showToast, t]);
 
-  // Same-origin landing homepage composer handoff (IndexedDB: prompt + attachments + model + media params -> auto-send)
-  // and `/agent?prompt=…` (external share link: prefilled, never auto-sent).
-  const consumingLandingHandoffRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!active || typeof window === 'undefined') return;
-    const url = currentGameUrl();
-    const homeHandoffId = peekLandingHomeHandoffId(url.search);
-    if (homeHandoffId) {
-      if (cloudGuest) return;
-      if (consumingLandingHandoffRef.current === homeHandoffId) return;
-      consumingLandingHandoffRef.current = homeHandoffId;
-      const fallbackLink = readSuperAgentPromptLink(url.search);
-      replaceGameUrl(withoutSuperAgentPromptLink(url.href));
-      void (async () => {
-        try {
-          const record = await consumeLandingHomeHandoff(homeHandoffId);
-          if (!record) {
-            if (fallbackLink) {
-              holdSuperAgentHandoff(fallbackLink);
-              if (routedChatIdRef.current) onChatIdChange(null, true, fallbackLink.mode ?? null);
-              else applyPendingHandoff();
-            }
-            return;
-          }
-          const uploadedAttachments: SuperAgentResourceAttachment[] = [];
-          if (record.files.length > 0) {
-            const results = await Promise.allSettled(
-              record.files.map(file => uploadSuperAgentFile(file)),
-            );
-            for (const res of results) {
-              if (res.status === 'fulfilled' && res.value) {
-                uploadedAttachments.push(res.value);
-              }
-            }
-          }
-          if (record.model) {
-            const wanted = record.model.trim().toLowerCase();
-            const currentAgent = agents.find(item => item.id === selection.engine);
-            const matched = currentAgent?.models?.find(
-              m => m.id.toLowerCase() === wanted || m.label.toLowerCase() === wanted,
-            );
-            if (matched) {
-              setSelection(prev => (prev.model === matched.id ? prev : { ...prev, model: matched.id }));
-            }
-          }
-          const payload = buildLandingHomeHandoffPayload(record, uploadedAttachments);
-          holdSuperAgentHandoff(payload);
-          if (routedChatIdRef.current) onChatIdChange(null, true, payload.mode ?? null);
-          else applyPendingHandoff();
-        } finally {
-          if (consumingLandingHandoffRef.current === homeHandoffId) {
-            consumingLandingHandoffRef.current = null;
-          }
-        }
-      })();
-      return;
-    }
-    const link = readSuperAgentPromptLink(url.search);
-    if (!link) return;
-    replaceGameUrl(withoutSuperAgentPromptLink(url.href));
-    // A prompt link always starts a new chat: leave any routed conversation first
-    // so its in-flight load is cancelled and cannot reclaim the composer.
-    holdSuperAgentHandoff(link);
-    if (chatId) onChatIdChange(null, true, link.mode ?? null);
-    else applyPendingHandoff();
-  }, [active, agents, chatId, cloudGuest, onChatIdChange, applyPendingHandoff, selection.engine]);
+  useLandingHomeHandoff({
+    active, agents, chatId, cloudGuest, selection, routedChatIdRef, setSelection,
+    onChatIdChange, applyPendingHandoff,
+  });
   useEffect(() => {
     applyPendingHandoff();
     return subscribeSuperAgentHandoff(applyPendingHandoff);

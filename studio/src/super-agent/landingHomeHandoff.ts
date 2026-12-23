@@ -1,10 +1,11 @@
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { safeSessionStorage } from '../utils/safeStorage';
 
-export const LANDING_HOME_HANDOFF_DB = 'opendesign.home-studio-handoff.v1';
-export const LANDING_HOME_HANDOFF_STORE = 'drafts';
+const LANDING_HOME_HANDOFF_DB = 'opendesign.home-studio-handoff.v1';
+const LANDING_HOME_HANDOFF_STORE = 'drafts';
 export const LANDING_HOME_HANDOFF_POINTER_KEY = 'opendesign.home-studio-handoff-id';
-export const LANDING_HOME_HANDOFF_TTL_MS = 15 * 60 * 1000;
+const LANDING_HOME_HANDOFF_TTL_MS = 15 * 60 * 1000;
 
 export const LANDING_HOME_QUERY_PARAMS = [
   'home_handoff',
@@ -67,30 +68,32 @@ export interface ConsumedLandingHomeHandoff {
 
 function readPointerId(): string | null {
   try {
-    if (typeof sessionStorage === 'undefined') return null;
-    const raw = sessionStorage.getItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+    const storage = safeSessionStorage();
+    if (!storage) return null;
+    const raw = storage.getItem(LANDING_HOME_HANDOFF_POINTER_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { id?: unknown; createdAt?: unknown } | null;
     if (!parsed || typeof parsed.id !== 'string' || !parsed.id.trim()) {
-      sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+      storage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
       return null;
     }
     if (typeof parsed.createdAt === 'number' && Date.now() - parsed.createdAt > LANDING_HOME_HANDOFF_TTL_MS) {
-      sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+      storage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
       return null;
     }
     return parsed.id.trim();
   } catch {
+    // fail-open: unavailable or malformed session storage is treated as no pending handoff.
     return null;
   }
 }
 
 export function clearLandingHomeHandoffPointer(): void {
   try {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
-    }
-  } catch { /* ignore storage errors */ }
+    safeSessionStorage()?.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+  } catch {
+    // fail-open: clearing the optional pointer must not block one-shot handoff cleanup.
+  }
 }
 
 /**
@@ -103,7 +106,9 @@ export function peekLandingHomeHandoffId(search: string): string | null {
     const params = new URLSearchParams(search);
     const fromUrl = params.get('home_handoff')?.trim();
     if (fromUrl) return fromUrl;
-  } catch { /* ignore malformed search */ }
+  } catch {
+    // fail-open: malformed query strings still fall back to the session pointer.
+  }
   return readPointerId();
 }
 
@@ -156,7 +161,9 @@ function reviveFiles(stored: unknown): File[] {
           lastModified: typeof rec.lastModified === 'number' ? rec.lastModified : Date.now(),
         }));
       }
-    } catch { /* skip unreadable blob */ }
+    } catch {
+      // fail-open: skip one unreadable stored blob while preserving the remaining attachments.
+    }
   }
   return files;
 }
