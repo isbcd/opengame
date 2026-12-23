@@ -1,11 +1,24 @@
 // @vitest-environment happy-dom
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   PREVIEW_RASTER_ATTR,
   RUNTIME_STAMPED_ATTR,
   STUDIO_PREVIEW_LAZY_ATTR,
 } from "@hyperframes/core/studio-preview-mark";
-import { liveMarkupWithoutPreviewMarks } from "./authoredSource";
+import { ensureHfIds as nativeIds } from "@hyperframes/parsers/hf-ids";
+import { ensureHfIds } from "../../../packages/edit-core/hf-ids.ts";
+import { liveMarkupWithoutPreviewMarks, parseSavedSource } from "./authoredSource";
+
+vi.mock("../../../packages/edit-core/hf-ids.ts", { spy: true });
+
+it("parses the exact native preview bytes for repeated elements and a reserved ID", () => {
+  const twins = "<div>item5448</div><div>item11942</div>".repeat(16);
+  const html = `${twins}<template data-composition-id="scene"><div data-hf-id="hf-fqbm"></div></template>`;
+  const expected = nativeIds(html);
+  const doc = parseSavedSource(html);
+  expect(ensureHfIds).toHaveReturnedWith(expected);
+  expect(doc.body.innerHTML).toBe(new DOMParser().parseFromString(expected, "text/html").body.innerHTML);
+});
 
 describe("liveMarkupWithoutPreviewMarks", () => {
   it("drops the preview's raster mark from an element and its descendants", () => {

@@ -212,7 +212,7 @@ export async function diffMountedPreview(previous: string, current: string, box:
   if (changes) return changes;
   const before = previous.split("data-hf-id=").length, after = current.split("data-hf-id=").length;
   if (before === after) return null;
-  const { ensureHfIds } = await import("@hyperframes/parsers/hf-ids");
+  const { ensureHfIds } = await import("../../../packages/edit-core/hf-ids.ts");
   return before < after ? diffPreviewChanges(ensureHfIds(previous), current, box)
     : diffPreviewChanges(previous, ensureHfIds(current), box);
 }
