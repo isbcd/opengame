@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { DEFAULT_CAPTION_SETTINGS, type CaptionSettings } from '../../../shared/caption-style';
 import type { TranscriptDocument } from '../../../shared/transcript';
 import { Button } from 'open-design-ui/button';
@@ -74,18 +74,18 @@ function CaptionControls() {
   }, [loading, failed, tracks, target]);
   useEffect(() => { if (visible && selection?.transcriptId) { setMode('style'); setSource(selection.transcriptId); setTarget(tracks.some(track => track.id === selection.transcriptId) ? selection.transcriptId : 'new'); } }, [visible, selection?.nonce]);
   useEffect(() => { if (current) { setSettings(current.settings); setSource(current.id); } }, [target, current?.id]);
-  const syncSelectedTrack = () => {
+  const syncSelectedTrack = useEffectEvent(() => {
     if (!visible || !selectedTrackId || pendingClip.current) return;
     // A late read must still target the selected track without unmounting a manual draft.
     setTarget(selectedTrackId);
     if (!manualForClip.current) setMode('style');
-  };
+  });
   useEffect(() => {
     if (!manualForClip.current) return;
     manualForClip.current = false;
     syncSelectedTrack();
   }, [selectedId]);
-  useEffect(syncSelectedTrack, [visible, selectedTrackId]);
+  useEffect(() => { syncSelectedTrack(); }, [visible, selectedTrackId]);
   useEffect(() => {
     if (!visible || !request || request.compositionPath !== (shell.activeCompPath || 'index.html') || appliedRequest.current === request.nonce) return;
     appliedRequest.current = request.nonce; initialMode.current = true;
