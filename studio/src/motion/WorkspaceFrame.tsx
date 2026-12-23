@@ -14,7 +14,7 @@ import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { parseProjectIdFromHash } from '../utils/projectRouting';
 import type { WorkspaceRoute } from './workspaceRouting';
 import { isCloudMotionWeb, type CloudMotionEntry } from './cloudMotionEntry';
-import isMobile from 'ismobilejs';
+import { useWorkspaceSidebars } from './useWorkspaceSidebars';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { SkillCategory } from './skillCategories';
 import { useProjectArchives } from './ProjectArchives';
@@ -97,7 +97,7 @@ import { useWorkspaceBlocker } from '../router/useWorkspaceBlocker';
 import { LazyDesktopUpdatePrompt, LazyMobileEditorDesktopGuide } from '../router/lazyPages';
 import { scheduleIdleRouteWarmup } from '../router/routePrefetch';
 
-import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent, type MotionWorkspaceTarget } from './WorkspaceChromeContext';
+import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent } from './WorkspaceChromeContext';
 export { WorkspaceGoogleOneTap };
 export type { WorkspaceSurfaceKey } from './WorkspaceChromeContext';
 
@@ -348,29 +348,11 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
     if (page.templateCollection === 'black-friday') collectionSkillTrigger.current?.focus({ preventScroll: true });
     collectionSkillTrigger.current = null;
   }, [page.templateCollection, page.skill]);
-  const [narrow, setNarrow] = useState(() => window.innerWidth < 768);
-  const [mobileViewport, setMobileViewport] = useState(() => window.innerWidth < 640);
-  const [phone] = useState(() => isMobile(window.navigator).phone);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [motionDrawer, setMotionDrawer] = useState<MotionWorkspaceTarget | null>(null);
-  const closeMotionDrawer = useCallback(() => setMotionDrawer(null), []);
-  useEffect(closeMotionDrawer, [routerLocation.key, closeMotionDrawer]);
-  const [appSidebarOpen, setAppSidebarOpen] = useState(() => {
-    try {
-      const saved = localStorage.getItem('openmotion.app-sidebar.open');
-      if (saved === '0' || saved === 'false') return false;
-      if (saved === '1' || saved === 'true') return true;
-    } catch { /* Ignore unavailable storage. */ }
-    return true;
-  });
-  const [appSidebarDrawerOpen, setAppSidebarDrawerOpen] = useState(false);
-  useEffect(() => setAppSidebarDrawerOpen(false), [routerLocation.key]);
-  const updateAppSidebarOpen = useCallback((next: boolean) => {
-    setAppSidebarOpen(next);
-    if (!narrow) {
-      try { localStorage.setItem('openmotion.app-sidebar.open', next ? '1' : '0'); } catch { /* Ignore unavailable storage. */ }
-    }
-  }, [narrow]);
+  const {
+    narrow, mobileViewport, phone, sidebarOpen, setSidebarOpen, toggleSidebar,
+    motionDrawer, setMotionDrawer, closeMotionDrawer, appSidebarOpen, updateAppSidebarOpen,
+    appSidebarDrawerOpen, setAppSidebarDrawerOpen,
+  } = useWorkspaceSidebars(routerLocation.key, editorRoute);
   const [bfBannerShown, setBfBannerShown] = useMinuteCondition(shouldShowBlackFridayBanner);
   const exploreCampaign = useExploreCampaign(lastExplore.current);
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
@@ -419,9 +401,7 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
     navigationToast.showToast(currentError, 'error', 'feedback');
     workspace.clearError();
   }, [motionTemplatesOpen, workspace.errorSource, workspace.error, workspace.clearError, navigationToast.showToast]);
-  useEffect(() => setSidebarOpen(false), [editorRoute]);
   const navigationCollapsed = !editorActive;
-  const toggleSidebar = useCallback(() => setSidebarOpen(open => !open), []);
   const openEditor = useCallback(() => { navigatePage({ motion: false, templates: false }); if (narrow) setSidebarOpen(false); }, [navigatePage, narrow]);
   const openAssets = useCallback(() => { navigatePage({ assets: true, assetId: null, assetVersion: null, templates: false }); }, [navigatePage]);
   const openAsset = useCallback((assetId: string, assetVersion: string | null) => { navigatePage({ assets: true, assetId, assetVersion, templates: false }); }, [navigatePage]);
@@ -462,25 +442,6 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
     window.addEventListener('motion:agents-open', open);
     return () => window.removeEventListener('motion:agents-open', open);
   }, [openSettings]);
-  useEffect(() => {
-    const query = window.matchMedia('(max-width: 767px)');
-    const mobileQuery = window.matchMedia('(max-width: 639px)');
-    const update = () => {
-      // Close the desktop list in the same render that enables the modal drawer.
-      if (query.matches) {
-        setSidebarOpen(false);
-      }
-      setAppSidebarDrawerOpen(false);
-      setNarrow(query.matches);
-      setMobileViewport(mobileQuery.matches);
-    };
-    query.addEventListener('change', update);
-    mobileQuery.addEventListener('change', update);
-    return () => {
-      query.removeEventListener('change', update);
-      mobileQuery.removeEventListener('change', update);
-    };
-  }, []);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key === ',') { event.preventDefault(); openSettings('general'); }
