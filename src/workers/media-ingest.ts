@@ -2902,7 +2902,7 @@ export async function handleLoudnessNormalizeJob(
 
     return summaryPayload;
   } catch (error) {
-    return failStudioIngest(deps, payload, claimToken, 'loudness_normalize', error);
+    return await failStudioIngest(deps, payload, claimToken, 'loudness_normalize', error);
   } finally {
     clearInterval(heartbeat);
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
@@ -3084,7 +3084,7 @@ export async function handleFreezeFrameJob(
 
     return resultPayload;
   } catch (error) {
-    return failStudioIngest(deps, payload, claimToken, 'freeze_frame', error);
+    return await failStudioIngest(deps, payload, claimToken, 'freeze_frame', error);
   } finally {
     clearInterval(heartbeat);
     await rm(workDir, { recursive: true, force: true }).catch(() => {});
