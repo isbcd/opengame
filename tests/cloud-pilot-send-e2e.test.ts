@@ -1079,6 +1079,7 @@ test('Pilot turn failures carry billing and model guidance through the live stre
       ['model_not_entitled', 'upgrade', 'MODEL_ERROR'],
       ['network', undefined, undefined],
       ['provider_error', undefined, undefined],
+      ['shelf_commit_failed', undefined, undefined],
     ] as const) {
       const snapshots: SuperAgentChat[] = [];
       const unsub = await observeChatStream(service, id, chat => snapshots.push(chat));
@@ -1087,6 +1088,10 @@ test('Pilot turn failures carry billing and model guidance through the live stre
         await service.start(id, { requestId: code, text: 'Add a new stage' }, runtime);
         finished = await service.waitForChat(id);
         assert.equal(finished.state, 'failed');
+        if (code === 'shelf_commit_failed') {
+          assert.equal(finished.error, 'We couldn’t confirm that the changes from this turn were saved. Check the latest version of your project first.');
+          assert.equal(snapshots.at(-1)?.error, finished.error);
+        }
         const expected = guidance && { code, canContinue: false, guidance };
         assert.deepEqual(finished.pilotFailure, expected);
         if (category) assert.equal(finished.errorCode, category);
@@ -1106,6 +1111,7 @@ test('Pilot turn failures carry billing and model guidance through the live stre
       await service.start(id, { requestId: `retry-${code}`, text: 'Continue after recovery' }, runtime);
       const resumed = await service.waitForChat(id);
       assert.equal(resumed.state, 'idle', resumed.error);
+      assert.equal(resumed.error, undefined);
       assert.equal(resumed.pilotFailure, undefined);
     }
   } finally {
