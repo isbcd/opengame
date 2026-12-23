@@ -210,6 +210,19 @@ it('clears a sibling billing failure only when a working summary is published', 
   expect(status()).toBe('signed-in');
 });
 
+it('keeps the last good offer across a transient refresh failure without repeating exposure', async () => {
+  const report = vi.spyOn(yearEndTracking, 'reportYearEndViewV2');
+  await resolve(summary());
+  expectBound('one', 'first');
+  await refresh();
+  await resolve(new Response(null, { status: 503 }));
+  expectBound('one', 'first');
+  await refresh();
+  await resolve(summary());
+  expectBound('one', 'first');
+  expect(report.mock.calls.filter(([entry]) => entry === 'pricing_entry')).toHaveLength(1);
+});
+
 it('dismisses a pending gate without emitting an orphan click', async () => {
   await act(async () => document.querySelector<HTMLButtonElement>('.om-mg-secondary')!.click());
   expect(document.querySelector('.om-mg-secondary')).toBeNull();
