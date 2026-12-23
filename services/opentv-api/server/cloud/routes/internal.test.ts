@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
-import type { Pool } from 'pg';
+import { Client, Pool } from 'pg';
 import {
   INTERNAL_SERVICE_TOKEN_HEADER,
   type TvCanvasGraphDocument,
@@ -20,6 +20,7 @@ import type { Transport } from '../workers/gen/queue.ts';
 import type { Plan } from '../workers/gen/plan.ts';
 import { dispatch as dispatchVideoOrder } from '../workers/gen/orders.ts';
 import type { Amr } from '../auth/amr.ts';
+import { migrate } from '../../db/migrate.ts';
 
 describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
   it('enforces auth, single-write canvas create, author normalization, quote/retake parity with 0 jobs on failure, honest sculta/adapt, canonical interactive stories, and legacy deprecation', async () => {
@@ -3040,3 +3041,99 @@ describe('confirmed conversation production', () => {
     }
   });
 });
+
+const testDatabaseUrl = process.env.OPENTV_TEST_DATABASE_URL;
+it('replays queued PostgreSQL orders with task_id or uncertain_since only while the original plan exists',
+  { skip: !testDatabaseUrl }, async t => {
+    const schema = 'produce_' + randomUUID().replaceAll('-', '');
+    const admin = new Client({ connectionString: testDatabaseUrl });
+    await admin.connect();
+    const pool = new Pool({ connectionString: testDatabaseUrl, options: `-c search_path=${schema}` });
+    try {
+      await admin.query(`CREATE SCHEMA ${schema}`);
+      await admin.query(`SET search_path TO ${schema}`);
+      await migrate(admin);
+
+      const request = {
+        workspaceId: 'ws', memberId: 'member', projectId: 'project', canvasId: 'canvas',
+        expectedRevision: '1', batchId: 'batch', quoteId: 'a'.repeat(64), requestId: 'request',
+      };
+      const graph = {
+        nodes: [{ id: 'shot', type: 'video', data: { model: 'opendesign:clip', prompt: 'Rain', durationSec: 5 } }],
+        edges: [],
+      };
+      await pool.query(`INSERT INTO tv_projects (workspace_id, project_id, owner_member_id, title)
+        VALUES ('ws', 'project', 'member', 'Test')`);
+      const { rows: [canvas] } = await pool.query(`INSERT INTO tv_canvases (workspace_id, project_id, canvas_id, graph)
+        VALUES ('ws', 'project', 'canvas', $1) RETURNING graph::text AS text`, [graph]);
+      const runId = pilotQuoteFingerprint(request.projectId, request, canvas.text);
+      const session = 'b'.repeat(64);
+      await pool.query(`INSERT INTO tv_auth_sessions (session_sha256, auth_user_id, app_user_id, workspace_id, expires_at)
+        VALUES ($1, 'auth', 'app', 'ws', now() + interval '1 hour')`, [session]);
+      await pool.query(`INSERT INTO tv_quote_confirmations (workspace_id, project_id, quote_id, member_id,
+        baseline_cost, expires_at, batch_id, input_fingerprint, execution_id, auth_user_id, session_sha256)
+        VALUES ('ws', 'project', $1, 'member', 100, now() + interval '1 hour', 'batch', $2, $2, 'auth', $3)`,
+        [request.quoteId, runId, session]);
+
+      const tickets: string[] = [];
+      let plan: Plan | undefined;
+      const bus = {
+        save: async (_ws: string, _run: string, value: Plan) => { plan = value; },
+        load: async () => plan,
+        enqueue: async (_ws: string, id: string) => { tickets.push(id); },
+        reserve: async () => true, release: async () => 1, client: { publish: async () => 1 },
+      } as unknown as Transport;
+      const token = randomUUID();
+      const app = internalSuperAgentRoutes(pool, token, { bus, listCloudModels: async () => [] });
+      const produce = () => app.request('/projects/project/produce', {
+        method: 'POST', headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+        body: JSON.stringify(request),
+      });
+      assert.equal((await produce()).status, 202);
+      assert.equal(tickets.length, 1);
+      const [jobId] = tickets;
+      const original = plan;
+      assert.ok(original);
+
+      const submit = t.mock.fn(async () => Response.json({ error: { code: 'rate_limit_exceeded' } },
+        { status: 429, headers: { 'Retry-After': '30' } }));
+      const api = {
+        membership: async () => ({ ...request, appUserId: 'app', role: 'editor', writable: true }), submit,
+      } as unknown as Amr;
+      await dispatchVideoOrder(pool, api, { bus } as Parameters<typeof dispatchVideoOrder>[2],
+        { workspaceId: request.workspaceId, jobId });
+      assert.equal(submit.mock.callCount(), 1);
+
+      const orders = async () => (await pool.query(`SELECT job_id, status, task_id, uncertain_since, inspect_at,
+        idempotency_key FROM tv_video_orders`)).rows;
+      for (const marker of ['uncertain_since', 'task_id']) {
+        await t.test(marker, async () => {
+          // The 429 leaves only uncertain_since. Exercise a known task ID independently.
+          if (marker === 'task_id') {
+            await pool.query(`UPDATE tv_video_orders SET task_id = 'known', uncertain_since = NULL WHERE job_id = $1`, [jobId]);
+          }
+          const before = await orders();
+          assert.equal(before.length, 1);
+          assert.equal(before[0].status, 'queued');
+          assert.ok(before[0][marker]);
+          assert.equal(before[0][marker === 'task_id' ? 'uncertain_since' : 'task_id'], null);
+          plan = original;
+          const replay = await produce();
+          assert.equal(replay.status, 202);
+          assert.deepEqual((await replay.json() as { jobIds: string[] }).jobIds, [jobId]);
+          plan = undefined;
+          const missing = await produce();
+          assert.equal(missing.status, 409);
+          assert.equal((await missing.json() as { error: string }).error, 'INVALID_GENERATION_PLAN');
+          assert.equal(plan, undefined);
+          assert.deepEqual(await orders(), before);
+          assert.deepEqual(tickets, [jobId]);
+          assert.equal(submit.mock.callCount(), 1);
+        });
+      }
+    } finally {
+      await pool.end();
+      await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`);
+      await admin.end();
+    }
+  });
