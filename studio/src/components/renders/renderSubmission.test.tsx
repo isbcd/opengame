@@ -166,3 +166,31 @@ it("distinguishes an uncertain request, a version conflict and a busy renderer",
   await act(async () => { await page.click(); });
   expect(page.error()).toContain("already in progress");
 });
+
+it.each(["same", "account", "workspace", "return"])("recovers a late receipt after a %s account remount without a second POST", async change => {
+  const pending = Promise.withResolvers<Response>();
+  const post = vi.fn(() => pending.promise);
+  let renders: unknown[] = [];
+  const history = vi.fn(() => Response.json({ renders }));
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.includes("/account/summary")) return summary();
+    if (init?.method === "POST") return post();
+    return history();
+  });
+  const original = mountRenderQueue(useRenderQueue, "shared");
+  await act(async () => { void original.api().startRender({ engine: "server" }); });
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  original.unmount();
+  if (change === "return") publish(second);
+  publish(change === "account" ? second : change === "workspace" ? other : first);
+  const replacement = mountRenderQueue(useRenderQueue, "shared");
+  cleanup = replacement.unmount;
+  await act(async () => {});
+  const before = history.mock.calls.length;
+  expect(replacement.api().jobs).toEqual([]);
+  renders = [{ id: "accepted", filename: "test.mp4", status: "rendering" }];
+  await act(async () => { pending.resolve(success()); });
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(history).toHaveBeenCalledTimes(before + Number(change === "same"));
+  expect(replacement.api().jobs.map(job => job.id)).toEqual(change === "same" ? ["accepted"] : []);
+});

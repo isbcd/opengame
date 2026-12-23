@@ -268,7 +268,16 @@ export function useRenderQueue(
     }
   }, [projectId, setJobs]);
 
-  useEffect(() => { void loadRenders(); }, [loadRenders]);
+  useEffect(() => {
+    void loadRenders();
+    // Initial account confirmation can remount the editor before the previous queue gets a receipt.
+    const recover = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId: string; requestId: string }>).detail;
+      if (detail?.projectId === projectId && !trackedExports.current.has(detail.requestId)) void loadRenders({ silent: true });
+    };
+    window.addEventListener("om:render-accepted", recover);
+    return () => window.removeEventListener("om:render-accepted", recover);
+  }, [loadRenders, projectId]);
 
   // Listen for manual retry/save triggers from RenderArchiveStatus so the row transitions to queued immediately
   // and restarts the single list-level merged refresh timer below (even if an earlier poll hit its limit).
@@ -394,9 +403,7 @@ export function useRenderQueue(
           else if (pending) pending.reported = true;
         }
       };
-      // The server would answer this with a 503 anyway. Refusing here keeps
-      // the reason and the fix in the message, and keeps a control that
-      // forgot to disable itself from producing a mystery failure.
+      // Refuse locally so every control reports the encoder fix instead of a 503.
       if (!useBrowserEngine && ffmpegMissing) {
         requestResult("rejected", ffmpeg?.runtime ? "RUNTIME_NOT_READY" : "FFMPEG_MISSING");
         if (ffmpeg?.runtime) return;
@@ -700,6 +707,7 @@ export function useRenderQueue(
         settings,
       };
       addSessionJob(job, settings);
+      if (parallelServerExportsRef.current) window.dispatchEvent(new CustomEvent("om:render-accepted", { detail: { projectId, requestId } }));
       return nativeJobId;
       } finally {
         if (requestKey && submission && !submission.current()) trackedExports.current.delete(requestKey);
