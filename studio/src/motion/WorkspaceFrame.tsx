@@ -14,7 +14,7 @@ import { useCloudDisklessMode } from '../utils/cloudRuntime';
 import { parseProjectIdFromHash } from '../utils/projectRouting';
 import type { WorkspaceRoute } from './workspaceRouting';
 import { isCloudMotionWeb, type CloudMotionEntry } from './cloudMotionEntry';
-import { useWorkspaceSidebars } from './useWorkspaceSidebars';
+import { useWorkspaceViewport } from './useWorkspaceViewport';
 import { IconButton } from 'open-design-ui/icon-button';
 import type { SkillCategory } from './skillCategories';
 import { useProjectArchives } from './ProjectArchives';
@@ -52,7 +52,7 @@ import {
 } from '../utils/platformHost';
 import { discord, feishu } from './CommunityLink';
 import { GITHUB_REPOSITORY } from './githubRepository';
-import { setObservabilityContext } from '@openmotion/observability/browser';
+import { useWorkspaceObservability } from './useWorkspaceObservability';
 import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
 import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
@@ -97,7 +97,7 @@ import { useWorkspaceBlocker } from '../router/useWorkspaceBlocker';
 import { LazyDesktopUpdatePrompt, LazyMobileEditorDesktopGuide } from '../router/lazyPages';
 import { scheduleIdleRouteWarmup } from '../router/routePrefetch';
 
-import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent } from './WorkspaceChromeContext';
+import { WorkspaceChromeContext, useWorkspaceChrome, type WorkspaceChrome, type EditorGuard, type GuestSignInIntent, type MotionWorkspaceTarget } from './WorkspaceChromeContext';
 export { WorkspaceGoogleOneTap };
 export type { WorkspaceSurfaceKey } from './WorkspaceChromeContext';
 
@@ -348,46 +348,33 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
     if (page.templateCollection === 'black-friday') collectionSkillTrigger.current?.focus({ preventScroll: true });
     collectionSkillTrigger.current = null;
   }, [page.templateCollection, page.skill]);
-  const {
-    narrow, mobileViewport, phone, sidebarOpen, setSidebarOpen, toggleSidebar,
-    motionDrawer, setMotionDrawer, closeMotionDrawer, appSidebarOpen, updateAppSidebarOpen,
-    appSidebarDrawerOpen, setAppSidebarDrawerOpen,
-  } = useWorkspaceSidebars(routerLocation.key, editorRoute);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [motionDrawer, setMotionDrawer] = useState<MotionWorkspaceTarget | null>(null);
+  const closeMotionDrawer = useCallback(() => setMotionDrawer(null), []);
+  useEffect(closeMotionDrawer, [routerLocation.key, closeMotionDrawer]);
+  const [appSidebarOpen, setAppSidebarOpen] = useState(() => {
+    try {
+      const saved = localStorage.getItem('openmotion.app-sidebar.open');
+      if (saved === '0' || saved === 'false') return false;
+      if (saved === '1' || saved === 'true') return true;
+    } catch { /* Ignore unavailable storage. */ }
+    return true;
+  });
+  const [appSidebarDrawerOpen, setAppSidebarDrawerOpen] = useState(false);
+  const { narrow, mobileViewport, phone } = useWorkspaceViewport(setSidebarOpen, setAppSidebarDrawerOpen);
+  useEffect(() => setAppSidebarDrawerOpen(false), [routerLocation.key]);
+  const updateAppSidebarOpen = useCallback((next: boolean) => {
+    setAppSidebarOpen(next);
+    if (!narrow) {
+      try { localStorage.setItem('openmotion.app-sidebar.open', next ? '1' : '0'); } catch { /* Ignore unavailable storage. */ }
+    }
+  }, [narrow]);
   const [bfBannerShown, setBfBannerShown] = useMinuteCondition(shouldShowBlackFridayBanner);
   const exploreCampaign = useExploreCampaign(lastExplore.current);
   const closeBfBanner = useCallback(() => { dismissBannerToday(); setBfBannerShown(false); }, [setBfBannerShown]);
   const expireBfBanner = useCallback(() => setBfBannerShown(false), [setBfBannerShown]);
   const [projectQuery, setProjectQuery] = useState('');
-  useEffect(() => {
-    const activePage = settings
-      ? `settings:${settings}`
-      : assetsOpen
-        ? 'assets'
-        : skillsOpen
-          ? 'skills'
-          : templatesPage
-            ? 'templates'
-            : page.notFound
-              ? 'not_found'
-              : page.motion
-              ? 'motion'
-              : page.explore
-                ? 'explore'
-                : page.modelOverview
-                  ? 'model_overview'
-                  : page.modelHub
-                    ? 'model_hub'
-                    : page.designScene
-                      ? 'design_scene'
-                      : page.studio || page.shortDrama
-                        ? 'creative_studio'
-                        : 'editor';
-    setObservabilityContext({
-      projectId: projectId ?? null,
-      sessionId: sessionId ?? null,
-      page: activePage,
-    });
-  }, [projectId, sessionId, settings, assetsOpen, skillsOpen, templatesPage, page.notFound, page.motion, page.explore, page.modelOverview, page.modelHub, page.designScene, page.studio, page.shortDrama]);
+  useWorkspaceObservability(page, templatesPage, projectId, sessionId);
   const editorActive = editorRoute && !connectionsOpen;
   const mobileEditorGate = phone && mobileViewport && editorRoute && !hostChrome;
   const desktopEditorVisible = editorRoute && !mobileEditorGate;
@@ -401,7 +388,9 @@ function WorkspaceFrameInner({ children, motionEntry, waitForSaves, projectId, s
     navigationToast.showToast(currentError, 'error', 'feedback');
     workspace.clearError();
   }, [motionTemplatesOpen, workspace.errorSource, workspace.error, workspace.clearError, navigationToast.showToast]);
+  useEffect(() => setSidebarOpen(false), [editorRoute]);
   const navigationCollapsed = !editorActive;
+  const toggleSidebar = useCallback(() => setSidebarOpen(open => !open), []);
   const openEditor = useCallback(() => { navigatePage({ motion: false, templates: false }); if (narrow) setSidebarOpen(false); }, [navigatePage, narrow]);
   const openAssets = useCallback(() => { navigatePage({ assets: true, assetId: null, assetVersion: null, templates: false }); }, [navigatePage]);
   const openAsset = useCallback((assetId: string, assetVersion: string | null) => { navigatePage({ assets: true, assetId, assetVersion, templates: false }); }, [navigatePage]);

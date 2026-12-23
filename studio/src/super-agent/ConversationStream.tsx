@@ -1,8 +1,10 @@
+import type { AgentSelection, ComposerDraft, DraftStudio, GuestSendDraft } from './composerDraftTypes';
+export type { AgentSelection, DraftStudio } from './composerDraftTypes';
 import { SuspenseMountSignal } from './SuspenseMountSignal';
 import { SessionActions } from '../contexts/SessionActions';
 import { ComposerAttachmentChip } from './ComposerAttachmentChip';
-import { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, keepLatestDesignTemplate, gameStarterOptions, canPreScaffoldForEngine, isExplicitNoCreateAdvisoryPrompt } from './composerCreation';
-export { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, canPreScaffoldForEngine, isExplicitNoCreateAdvisoryPrompt } from './composerCreation';
+import { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, keepLatestDesignTemplate, gameStarterOptions, canPreScaffoldForEngine } from './composerCreation';
+export { selectPrimaryDeliverableArtifact, resolveCreationModeEntry, canPreScaffoldForEngine } from './composerCreation';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
@@ -137,7 +139,6 @@ import {
 import {
   findSuperAgentMode,
   ModeResourceShowcase,
-  type MotionGallerySelection,
   type PickPromptMeta,
   type SuperAgentCreationModeId,
 } from './ModeResourceShowcase';
@@ -173,43 +174,34 @@ import { hasUntouchedExample, manualDraft, type ComposerExample } from './compos
 
 // A cloud guest's draft, kept across the sign-in page round trip started from the send button (OPEND-6277 / OPEND-6439 / OPEND-6463).
 const GUEST_SEND_DRAFT_KEY = 'om:sa-guest-send-draft';
-type GuestSendDraft = {
-  text: string;
-  example: boolean;
-  gameTemplate: GameCard | null;
-  projectStarterId?: string;
-  motionGallery?: MotionGallerySelection;
-  modeId?: SuperAgentCreationModeId | null;
-  modeOptions?: ModeComposerOptions;
-  appliedMoneyDefaultPortrait?: boolean;
-  returnTo?: string;
-  savedAt?: number;
-};
-
 const COMPOSER_MODES = (['research', 'visualization', 'coding', 'motion', 'audio', 'media'] satisfies SuperAgentCreationModeId[])
   .map(findSuperAgentMode)
   .filter(mode => mode !== null);
 
-export type DraftStudio = 'create' | 'game' | 'motion' | 'design';
+const ZH_NO_CREATE_VERB = '(?:创建|新建|生成|建立|建|修改|改动|编辑)';
+const ZH_NO_CREATE_QUALIFIER = '(?:任何|一个|个|空白|空|新的|新)';
+const EN_NO_CREATE_VERB = '(?:create|creating|scaffold|scaffolding|make|making|build|building|modify|modifying|edit|editing)';
+const EXPLICIT_NO_CREATE_ADVISORY_RE = new RegExp(
+  [
+    `(?:不要|别|勿|无需|不用|暂不|先不|先别|请勿)\\s*${ZH_NO_CREATE_VERB}(?:\\s*(?:或|或者|和|与|、|以及|并)\\s*${ZH_NO_CREATE_VERB})*\\s*(?:${ZH_NO_CREATE_QUALIFIER}\\s*)*(?:游戏|项目|工程|草稿|文件|模板|代码)`,
+    '(?:只|仅|只要|只需|仅仅)\\s*(?:给|提供|要|做|回答|聊聊?)\\s*(?:建议|方案|思路|咨询|问答|分析|对比|选项)',
+    `(?:do\\s+not|don['’]t|never|without)\\s+${EN_NO_CREATE_VERB}(?:\\s*(?:or|and|\\/)\\s*${EN_NO_CREATE_VERB})*\\s+(?:(?:a|an|any|the|new|empty|blank)\\s+)*(?:game|project|draft|repo|files?|code)\\b`,
+    '\\badvice\\s+only\\b',
+    '\\b(?:only|just)\\s+(?:give|provide|share)\\s+(?:advice|suggestions?|recommendations?|options?)\\b',
+  ].join('|'),
+  'i',
+);
 
-type ComposerDraft = ComposerSnapshot & {
-  attachments: SuperAgentResourceAttachment[];
-  hiddenInstructions?: string;
-  contextTags?: SuperAgentContextTag[];
-  modeId: SuperAgentCreationModeId | null;
-  modeOptions: ModeComposerOptions;
-  appliedMoneyDefaultPortrait: boolean;
-  editedKeys: string[];
-  starter: string | MotionGallerySelection | null;
-  example: ComposerExample | null;
-};
-
-export type AgentSelection = {
-  runtimeId?: string;
-  engine: SuperAgentEngine;
-  model: string;
-  reasoning: string;
-};
+/**
+ * True when the user's prompt explicitly asks for advice/Q&A only or explicitly instructs the
+ * Agent not to create or modify a project. In that case Studio must never pre-scaffold a draft
+ * or template copy before Turn 1.
+ */
+export function isExplicitNoCreateAdvisoryPrompt(text: string | null | undefined): boolean {
+  const trimmed = typeof text === 'string' ? text.trim() : '';
+  if (!trimmed) return false;
+  return EXPLICIT_NO_CREATE_ADVISORY_RE.test(trimmed);
+}
 
 export function ConversationStream({
   catalogComposerRef,
