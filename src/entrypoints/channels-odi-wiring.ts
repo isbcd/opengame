@@ -3,7 +3,7 @@ import type { Redis } from 'ioredis';
 import type { AmrIdentityClient } from '../auth/amr-identity.ts';
 import type { AmrPilotSession } from '../auth/amr-pilot-auth.ts';
 import type { AuthEnv } from '../auth/middleware.ts';
-import type { AuthStore } from '../auth/store.ts';
+import type { AuthKeyValueCache, AuthStore } from '../auth/store.ts';
 import {
   createCloudChannelAdapters,
   type CloudChannelBridgePort,
@@ -47,8 +47,37 @@ import { createPersonalAgentRoutes } from '../personal-agent/routes.ts';
 import { createPersonalAgentRuntime, type PersonalAgentRuntime } from '../personal-agent/runtime.ts';
 import type { PersonalAgentBrainPort, PersonalAgentStorePort } from '../personal-agent/types.ts';
 import type { AssetLibraryService } from '../services/asset-library-service.ts';
+import type { CloudDataOwner } from '../../shared/cloud-data-dir.ts';
+import { amrPilotSession } from '../auth/cloud-pilot-session.ts';
+import { PAT_PILOT_SESSION_PREFIX } from '../auth/session.ts';
+import { parseChannelPilotSessionKey } from '../channels/cloud-runtime-helpers.ts';
 
 export type { CloudChannelBridgePort };
+
+export function resolveCloudBridgePilotSession(
+  sessionKey: string,
+  owner: CloudDataOwner | undefined,
+  deps: {
+    authCache: Pick<AuthKeyValueCache, 'get'> & Partial<Pick<AuthKeyValueCache, 'set'>>;
+    authStore: AuthStore;
+    amrPilotPatSession: (tokenId: string) => AmrPilotSession;
+    authMode: AuthContext['authMode'];
+    amrIdentity?: Pick<AmrIdentityClient, 'lookupIdentity'>;
+  },
+): AmrPilotSession {
+  if (sessionKey.startsWith(PAT_PILOT_SESSION_PREFIX)) {
+    return deps.amrPilotPatSession(sessionKey.slice(PAT_PILOT_SESSION_PREFIX.length));
+  }
+  const channelOwner = parseChannelPilotSessionKey(sessionKey);
+  if (channelOwner) {
+    return createOwnerPilotSession(channelOwner, createOwnerAmrIdentityResolver({
+      authStore: deps.authStore,
+      authMode: deps.authMode,
+      amrIdentity: deps.amrIdentity,
+    }));
+  }
+  return amrPilotSession(sessionKey, deps.authCache, deps.authStore, owner ? { workspaceId: owner.workspaceId } : undefined);
+}
 
 export interface ChannelsOdiApiDeps {
   /** Optional Redis client used by the cloud Channels coordinator and durable turn-job port. */

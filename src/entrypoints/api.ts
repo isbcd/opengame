@@ -14,6 +14,7 @@ import { buildCompressedStaticResponse, encodeHtmlResponsePayload } from './stat
 import { cloudDesignStudioEnabled, isolatedPreviewOrigin, normalizeHostForOrigin, resolveApiCorsAllowedOrigins, resolveIncomingRequestHost } from './api-origins.ts';
 import { runCloudScenario, registerScenarioBundleRoutes } from './cloud-scenarios.ts';
 import { createCloudLibraryBridge, createDelegatedScenarioStores, type CloudLibraryBridge } from '../services/cloud-scenario-bridge.ts';
+import { resolveCloudBridgePilotSession } from './channels-odi-wiring.ts';
 export { mapScenarioErrorToCloudError } from './cloud-scenarios.ts';
 export { cloudDesignStudioEnabled, isolatedPreviewOrigin, resolveApiCorsAllowedOrigins };
 import { createTrailerDispatch, startTrailerCleanup } from '../services/trailer-dispatch.ts';
@@ -182,7 +183,6 @@ import {
   DEFAULT_PAT_AMR_PILOT_TTL_SEC,
   isMutatingMethod,
   parseCookies,
-  PAT_PILOT_SESSION_PREFIX,
 } from '../auth/session.ts';
 import { finishOidcProbe } from '../auth/oidc-diagnostics.ts';
 import { intersectScopesWithRole, timingSafeStringEqual } from '../auth/store.ts';
@@ -313,11 +313,6 @@ import { wechatPublishRoutes } from '../routes/games/wechat-publish.ts';
 import { pgGamePublications, type GamePublicationStore } from '../services/game-publication-store.ts';
 import { fleetRetireWorkspace } from '../../gateway/cloud/shelf/retire.ts';
 import { createChannelsAndOdiWiring, type ChannelsOdiApiDeps, type ChannelsOdiApiServices, type CloudChannelBridgePort } from './channels-odi-wiring.ts';
-import {
-  createOwnerAmrIdentityResolver,
-  createOwnerPilotSession,
-  parseChannelPilotSessionKey,
-} from '../channels/cloud-runtime-helpers.ts';
 import {
   DEFAULT_GAME_RUNTIME_TRACERT_UPSTREAM,
   GAME_RUNTIME_ANALYTICS_RELAY_PATH,
@@ -790,29 +785,13 @@ export function loadCloudBridge(config: Pick<AppConfig,
       ...(clusterDeps?.rateLimiter ? { rateLimiter: clusterDeps.rateLimiter } : {}),
       ...(config.OPENGAME_INTERNAL_API_TOKEN && authStore && authCache
         ? {
-            pilotSession: (sessionKey: string, owner?: CloudDataOwner) => {
-              if (sessionKey.startsWith(PAT_PILOT_SESSION_PREFIX)) {
-                return amrPilotPatSession(
-                  sessionKey.slice(PAT_PILOT_SESSION_PREFIX.length),
-                  authCache,
-                  authStore,
-                  amrPilotAuth,
-                  { patAuthEnabled: Boolean(config.PAT_AUTH_ENABLED) },
-                );
-              }
-              const channelOwner = parseChannelPilotSessionKey(sessionKey);
-              if (channelOwner) {
-                return createOwnerPilotSession(
-                  channelOwner,
-                  createOwnerAmrIdentityResolver({
-                    authStore,
-                    authMode: config.AUTH_MODE,
-                    amrIdentity: activeCloudBridgeAmrIdentity,
-                  }),
-                );
-              }
-              return amrPilotSession(sessionKey, authCache, authStore, owner ? { workspaceId: owner.workspaceId } : undefined);
-            },
+            pilotSession: (sessionKey: string, owner?: CloudDataOwner) => resolveCloudBridgePilotSession(sessionKey, owner, {
+              authCache,
+              authStore,
+              authMode: config.AUTH_MODE,
+              amrIdentity: activeCloudBridgeAmrIdentity,
+              amrPilotPatSession: tokenId => amrPilotPatSession(tokenId, authCache, authStore, amrPilotAuth, { patAuthEnabled: Boolean(config.PAT_AUTH_ENABLED) }),
+            }),
           }
         : {}),
       pilotTurnLimitMs: config.PILOT_TURN_TIMEOUT_MINUTES * 60_000,
