@@ -2663,7 +2663,9 @@ export function ConversationStream({
         };
         setEditingQueuedId(null);
         clearComposerAfterSubmit({ clearAttachments: true, resetMode: true });
-        const ok = await onUpdateQueued(targetQueuedId, patch, submission);
+        const ok = submission
+          ? await onUpdateQueued(targetQueuedId, patch, submission)
+          : await onUpdateQueued(targetQueuedId, patch);
         if (!ok) {
           restoreComposerDraft({ ...draftSnapshot, editingQueuedId: targetQueuedId });
         }
