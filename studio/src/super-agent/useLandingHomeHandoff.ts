@@ -79,11 +79,17 @@ export function useLandingHomeHandoff({
     if (selection.model !== queued.targetModel) return;
     pendingModelDispatchRef.current = null;
     void (async () => {
-      holdSuperAgentHandoff(queued.payload);
-      await deleteLandingHomeHandoff(queued.handoffId);
-      replaceGameUrl(withoutSuperAgentPromptLink(queued.urlHref));
-      if (routedChatIdRef.current) onChatIdChange(null, true, queued.payload.mode ?? null);
-      else applyPendingHandoff();
+      try {
+        holdSuperAgentHandoff(queued.payload);
+        await deleteLandingHomeHandoff(queued.handoffId);
+        replaceGameUrl(withoutSuperAgentPromptLink(queued.urlHref));
+        if (routedChatIdRef.current) onChatIdChange(null, true, queued.payload.mode ?? null);
+        else applyPendingHandoff();
+      } finally {
+        if (consumingLandingHandoffRef.current === queued.handoffId) {
+          consumingLandingHandoffRef.current = null;
+        }
+      }
     })();
   }, [active, applyPendingHandoff, onChatIdChange, routedChatIdRef, selection.model]);
 
@@ -185,7 +191,8 @@ export function useLandingHomeHandoff({
 
           const payload = buildLandingHomeHandoffPayload(record, uploadedAttachments, { autoSend: canAutoSend });
 
-          // 5. If switching models, wait for selection.model to commit before queuing auto-send.
+          // 5. If switching models, keep consumingLandingHandoffRef locked until the
+          // deferred dispatch deletes the draft and cleans the URL.
           if (matchedModelId && selection.model !== matchedModelId) {
             pendingModelDispatchRef.current = {
               handoffId: homeHandoffId,
@@ -203,7 +210,7 @@ export function useLandingHomeHandoff({
           if (routedChatIdRef.current) onChatIdChange(null, true, payload.mode ?? null);
           else applyPendingHandoff();
         } finally {
-          if (consumingLandingHandoffRef.current === homeHandoffId) {
+          if (!pendingModelDispatchRef.current && consumingLandingHandoffRef.current === homeHandoffId) {
             consumingLandingHandoffRef.current = null;
           }
         }
