@@ -131,6 +131,77 @@ describe('useLandingHomeHandoff', () => {
     mocks.cloud = true;
   });
 
+  it.each(['quota', 'readback', 'retyped'])('warns once per failed save and retries the same editor value after %s', async scenario => {
+    const id = 'h-model-1';
+    const record = { id, ownerKind: 'authenticated', ownerAccountId: 'first', prompt: 'original', files: [], media: {} };
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    const controls = {} as HandoffHarnessControls;
+    await act(async () => root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />));
+    await flush();
+    const storage = safeSessionStorage()!;
+    const key = 'om:studio:landing-draft:v1';
+    const edit = { requestId: id, prompt: 'new content', attachments: [], busy: false, occupied: true };
+    if (scenario === 'retyped') controls.onEdit?.({ ...edit, prompt: '', occupied: false });
+    vi.stubGlobal('sessionStorage', { getItem: () => '{}', setItem: () => {
+      if (scenario !== 'readback') throw new Error('full');
+    } });
+    controls.onEdit?.(edit);
+    controls.onEdit?.(edit);
+    expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('Your prompt was not saved. Copy it before leaving this page.');
+    vi.stubGlobal('sessionStorage', storage);
+    controls.onEdit?.(edit);
+    expect(JSON.parse(storage.getItem(key)!).payload.prompt).toBe(edit.prompt);
+    vi.stubGlobal('sessionStorage', null);
+    controls.onEdit?.({ ...edit, prompt: 'next' });
+    expect(mocks.notice).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['other', null, 'first'])('checks the account of an unrecognized record with owner %s', async ownerAccountId => {
+    const record = { id: 'h-model-1', ownerKind: 'unknown', ownerAccountId, prompt: 'original',
+      files: [new File(['a'], 'a.txt')], media: {}, rolloutAutoSend: true };
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.uploadSuperAgentFile.mockResolvedValue({ id: 'a', kind: 'file', title: 'a.txt' });
+    await act(async () => root.render(<HandoffHarness controls={{} as HandoffHarnessControls} applyPendingHandoff={vi.fn()} />));
+    await flush();
+    if (ownerAccountId === 'first') {
+      expect(mocks.readHostedAccountSummary).toHaveBeenCalled();
+      expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ autoSend: false, prompt: 'original' }));
+    } else {
+      expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
+      expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+      expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+      expect(mocks.notice).toHaveBeenCalledExactlyOnceWith('Switch back to the original account and workspace to retrieve your prompt.');
+    }
+  });
+
+  it('keeps edits and retries only the missing upload when reopening a partial draft', async () => {
+    const id = 'h-model-1';
+    const record = { id, ownerKind: 'authenticated', ownerAccountId: 'first', prompt: 'original',
+      files: [new File(['a'], 'a.txt'), new File(['b'], 'b.txt')], media: {} };
+    const first = { id: 'a', kind: 'file', title: 'a.txt' };
+    const next = { id: 'b', kind: 'file', title: 'b.txt' };
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: false, uploads: [first, null] });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.uploadSuperAgentFile.mockRejectedValueOnce(new Error('offline')).mockResolvedValue(next);
+    const controls = {} as HandoffHarnessControls;
+    const mount = async (key: number) => {
+      await act(async () => root.render(<HandoffHarness key={key} controls={controls} applyPendingHandoff={vi.fn()} />));
+      await flush();
+    };
+    await mount(1);
+    controls.onEdit?.({ requestId: id, prompt: 'updated', attachments: [first], busy: false, occupied: true });
+    await mount(2);
+    expect(mocks.uploadSuperAgentFile.mock.calls).toEqual([[record.files[1]], [record.files[1]]]);
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenLastCalledWith(expect.objectContaining({
+      autoSend: false, prompt: 'updated', attachments: [first, next],
+    }));
+  });
+
   it.each(['handoff', 'pointer', 'prompt'])('keeps Studio drafts private in mounted Game for %s', async entry => {
     vi.stubGlobal('__OD_MOUNTED_PRODUCT__', 'opengame');
     vi.resetModules();
@@ -1104,8 +1175,8 @@ describe('useLandingHomeHandoff', () => {
   it('prefills the URL fallback prompt when another tab consumes the draft before claiming', async () => {
     const record = {
       id: 'h-claim-missing',
-      ownerKind: 'unknown' as const,
-      ownerAccountId: null,
+      ownerKind: 'authenticated' as const,
+      ownerAccountId: 'first',
       rolloutAutoSend: true,
       prompt: '',
       mode: 'website' as const,
@@ -1114,6 +1185,7 @@ describe('useLandingHomeHandoff', () => {
     };
     mocks.currentHref = 'https://open-design.ai/studio/agent?home_handoff=h-claim-missing&prompt=fallback+prompt';
     mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
     mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'missing' });
     mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
 

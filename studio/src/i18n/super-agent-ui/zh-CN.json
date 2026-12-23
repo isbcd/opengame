@@ -462,6 +462,7 @@
   "Brand Kit": "品牌套件",
   "Could not load game files": "无法加载游戏文件",
   "Open in Game Studio": "在 Game Studio 中打开",
+  "Your prompt was not saved. Copy it before leaving this page.": "提示词未保存，离开此页前请先复制。",
   "Your prompt could not be transferred.": "提示词没能带过来。",
   "We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.": "没能确认账号，请在此标签页回官网首页重新提交。如有附件，请重新添加。",
   "Switch back to the original account and workspace to retrieve your prompt.": "请切回原账号和工作区，再取回提示词。",

@@ -58,6 +58,7 @@ interface PendingModelDispatch {
   handoffId: string;
   targetModel?: string;
   keepFiles: boolean;
+  temporary: boolean;
   createdAt?: number;
   epoch: number;
   owner: HostedAccountIdentity | null;
@@ -141,7 +142,7 @@ function useStudioLandingHomeHandoff({
   applyPendingHandoff,
 }: LandingHomeHandoffOptions) {
   const { remember, clear, onEditor } = useLandingDraft({
-    active, chatId, cloudGuest, cloudAccountEpoch, applyPendingHandoff, resetLandingEditor,
+    active, chatId, cloudGuest, cloudAccountEpoch, applyPendingHandoff, resetLandingEditor, onNotice,
   }, readHostedAccountIdentity);
   const pendingManual = useRef<string | null>(null);
   const consumingLandingHandoffRef = useRef<string | null>(null);
@@ -226,7 +227,7 @@ function useStudioLandingHomeHandoff({
     if (result === 'wait') return false;
     if (result === 'stop' || result === 'left') return true;
     if (result === 'prefill') payload.autoSend = false;
-    if (owner && !queued.keepFiles && !remember(owner, payload)) {
+    if (owner && !remember(owner, payload, queued.temporary)) {
       payload.autoSend = false;
       queued.keepFiles = true;
     }
@@ -340,7 +341,8 @@ function useStudioLandingHomeHandoff({
           };
           if (peeked.ownerKind === 'guest' && !isGuestHandoffAuthorizedInCurrentTab(peeked.id)) return explainGuestFailure();
 
-          const verifyOwner = tracksCloudAccountEpoch && peeked.ownerKind !== 'unknown';
+          if (peeked.ownerKind === 'unknown' && !peeked.ownerAccountId) return stopForOwner(homeHandoffId, url.href);
+          const verifyOwner = tracksCloudAccountEpoch || peeked.ownerKind === 'unknown';
           const owner = verifyOwner ? await readHostedAccountIdentity() : null;
           if (!mounted.current || currentGameUrl().href !== url.href) return;
           if (owner === 'signed-out') { unavailable = true; return; }
@@ -388,7 +390,7 @@ function useStudioLandingHomeHandoff({
           if (!mounted.current || currentGameUrl().href !== url.href) return;
           const reload = (performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
           let canAutoSend = !reload && claimed.canAutoSend && !attempt.claimed && !attempt.guestIdentityUncertain && record.rolloutAutoSend === true &&
-            Boolean(owner) && explicitId === record.id && record.ownerKind !== 'unknown';
+            tracksCloudAccountEpoch && Boolean(tabId && owner) && explicitId === record.id && record.ownerKind !== 'unknown';
           attempt.claimed = true;
           if (accountEpochChanged()) { unavailable = true; return; }
 
@@ -431,12 +433,12 @@ function useStudioLandingHomeHandoff({
             }
           }
 
-          if (owner && failedCount && uploadedAttachments.length) {
+          if (tabId && owner && failedCount && uploadedAttachments.length) {
             await rememberLandingUploads(record, tabId, owner, uploads);
           }
           const payload = buildLandingHomeHandoffPayload(record, uploadedAttachments, { autoSend: canAutoSend });
           const queued = { handoffId: homeHandoffId, owner, payload, urlHref: url.href,
-            createdAt: record.createdAt, keepFiles: failedCount > 0, epoch: attemptAccountEpoch };
+            createdAt: record.createdAt, temporary: !tabId, keepFiles: failedCount > 0, epoch: attemptAccountEpoch };
 
           // 5. If switching models, keep consumingLandingHandoffRef locked until the
           // deferred dispatch deletes the draft and cleans the URL.

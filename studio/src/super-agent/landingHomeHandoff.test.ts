@@ -85,7 +85,7 @@ describe('landingHomeHandoff', () => {
     expect(payload.hiddenInstructions).toContain('Resolution: 1080p');
   });
 
-  it('matches accounts strictly by appUserId, rejects missing ownerKind as unverified, and restricts guest auto-send to the originating tab', () => {
+  it('matches accounts strictly by appUserId, rejects missing owner identity, and restricts guest auto-send to the originating tab', () => {
     // Studio user.id ('studio-u1') differs from appUserId ('app-u1'); matching uses appUserId.
     expect(
       evaluateHandoffAccountMatch({ ownerKind: 'authenticated', ownerAccountId: 'app-u1' }, 'app-u1'),
@@ -99,7 +99,7 @@ describe('landingHomeHandoff', () => {
     // Missing/unknown ownerKind is never treated as guest.
     expect(
       evaluateHandoffAccountMatch({ ownerKind: 'unknown', ownerAccountId: null }, 'app-u1'),
-    ).toBe('unverified');
+    ).toBe('mismatch');
     expect(
       evaluateHandoffAccountMatch({ ownerKind: 'guest', ownerAccountId: null }, 'app-u2'),
     ).toBe('match');

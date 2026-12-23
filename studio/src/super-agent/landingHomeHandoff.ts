@@ -81,6 +81,7 @@ interface LandingHomeHandoffRecord {
   processingUploads?: LandingUploads;
   processingOwner?: HostedAccountIdentity;
   guestIdentityUncertain?: boolean;
+  manualOnly?: boolean;
   id: string;
   createdAt: number;
   ownerKind?: 'authenticated' | 'guest' | 'unknown';
@@ -110,7 +111,7 @@ export interface ConsumedLandingHomeHandoff {
   files: File[];
 }
 
-type HandoffAccountMatch = 'match' | 'mismatch' | 'pending' | 'unverified';
+type HandoffAccountMatch = 'match' | 'mismatch' | 'pending';
 
 type ClaimLandingHomeHandoffResult =
   | { status: 'missing' }
@@ -177,7 +178,7 @@ function readPointerId(): string | null {
   }
 }
 
-export function getOrCreateLandingTabId(): string {
+export function getOrCreateLandingTabId(): string | null {
   const storage = safeSessionStorage();
   if (storage) {
     try {
@@ -187,12 +188,12 @@ export function getOrCreateLandingTabId(): string {
         ? crypto.randomUUID()
         : `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
       storage.setItem(LANDING_HOME_TAB_ID_KEY, created);
-      return created;
+      return storage.getItem(LANDING_HOME_TAB_ID_KEY) === created ? created : null;
     } catch (error) {
       console.warn('[landingHomeHandoff] failed to persist tab id', error);
     }
   }
-  return `tab-${Date.now().toString(36)}`;
+  return null;
 }
 
 /**
@@ -243,14 +244,14 @@ export function peekLandingHomeHandoffId(search: string): string | null {
  * - Explicit `guest`: allowed (`'match'`).
  * - Explicit `authenticated`: waits (`'pending'`) until `currentAppUserId` is loaded,
  *   then requires exact equality with `ownerAccountId` (otherwise `'mismatch'`).
- * - Missing/unrecognized `ownerKind`: `'unverified'` (prefill only, never auto-send).
+ * - Missing/unrecognized `ownerKind`: also require an exact account match for manual prefill.
  */
 export function evaluateHandoffAccountMatch(
   handoff: Pick<ConsumedLandingHomeHandoff, 'ownerKind' | 'ownerAccountId'>,
   currentAppUserId: string | null | undefined,
 ): HandoffAccountMatch {
   if (handoff.ownerKind === 'guest') return 'match';
-  if (handoff.ownerKind === 'unknown') return 'unverified';
+  if (!handoff.ownerAccountId) return 'mismatch';
   const normalizedCurrent = typeof currentAppUserId === 'string' && currentAppUserId.trim()
     ? currentAppUserId.trim()
     : null;
@@ -399,7 +400,7 @@ export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandin
  */
 export async function claimLandingHomeHandoff(
   id: string,
-  tabId: string,
+  tabId: string | null,
   owner: HostedAccountIdentity | null,
   bindOnly = false,
 ): Promise<ClaimLandingHomeHandoffResult> {
@@ -479,10 +480,10 @@ export async function claimLandingHomeHandoff(
         store.put({
           ...raw,
           ...(owner ? { processingOwner: owner } : {}),
-          processingTabId: tabId,
-          processingAt: Date.now(),
+          // A tab without persistent credentials can bind the owner but cannot own an exclusive lock.
+          ...(tabId ? { processingTabId: tabId, processingAt: Date.now() } : { manualOnly: true }),
         });
-        outcome = { status: 'claimed', record: parsed, canAutoSend: !raw.guestIdentityUncertain };
+        outcome = { status: 'claimed', record: parsed, canAutoSend: Boolean(tabId) && !raw.manualOnly && !raw.guestIdentityUncertain };
       };
       tx.oncomplete = () => { closeDbQuietly(db); resolve(outcome); };
       tx.onerror = () => { closeDbQuietly(db); resolve({ status: 'unavailable' }); };

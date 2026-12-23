@@ -82,3 +82,11 @@ it('resumes partial uploads only on the original claim and ignores stale writes'
   expect(await claimLandingHomeHandoff('draft', 'other', owner)).toEqual({ status: 'claimed-by-other' });
   expect(await claimLandingHomeHandoff('draft', 'tab', owner)).toMatchObject({ status: 'claimed', uploads, canAutoSend: false });
 });
+
+it('binds the owner without taking an exclusive lock when a tab key cannot persist', async () => {
+  await seed('authenticated');
+  const owner = { appUserId: 'first', workspaceId: 'original' };
+  expect(await claimLandingHomeHandoff('draft', null, owner)).toMatchObject({ status: 'claimed', canAutoSend: false });
+  expect(await claimLandingHomeHandoff('draft', 'new', { ...owner, workspaceId: 'other' })).toEqual({ status: 'mismatch' });
+  expect(await claimLandingHomeHandoff('draft', 'new', owner)).toMatchObject({ status: 'claimed', canAutoSend: false });
+});

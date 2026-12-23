@@ -26,6 +26,7 @@ type DraftOptions = {
   chatId: string | null;
   applyPendingHandoff: () => void;
   resetLandingEditor?: () => void;
+  onNotice?: (message: string) => void;
 };
 const key = 'om:studio:landing-draft:v1';
 
@@ -107,16 +108,31 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
     return () => { cancelled = true; };
   }, [active, chatId, cloudAccountEpoch, cloudGuest, identify, leave]);
 
-  const remember = useCallback((owner: HostedAccountIdentity, payload: SuperAgentHandoffPayload) => {
-    try {
-      const draft = { owner, payload: { ...payload, autoSend: false }, revision: logoutRevision() };
-      current.current = draft;
-      return saveDraft(draft);
-    } catch {
-      // fail-open: leave the original in IndexedDB if the logout marker is unavailable.
-      return false;
-    }
+  const failed = useRef(false);
+  const persist = useCallback((draft: StoredDraft, temporary = false) => {
+    const saved = !temporary && saveDraft(draft);
+    if (!saved && !failed.current) latest.current.onNotice?.('Your prompt was not saved. Copy it before leaving this page.');
+    failed.current = !saved;
+    return saved;
   }, []);
+
+  const remember = useCallback((owner: HostedAccountIdentity, payload: SuperAgentHandoffPayload, temporary: boolean) => {
+    failed.current = false;
+    // A retained source supplies pending files. The verified tab's editor owns subsequent text edits.
+    const saved = !window.opener && readDraft();
+    if (saved && saved.payload.requestId === payload.requestId && sameHostedAccountIdentity(saved.owner, owner)) {
+      payload.prompt = saved.payload.prompt;
+      payload.autoSend = false;
+    }
+    let revision;
+    try { revision = logoutRevision(); } catch {
+      // fail-open: keep the original and warn if the logout marker cannot be checked.
+      temporary = true;
+    }
+    const draft = { owner, payload: { ...payload, autoSend: false }, revision: revision ?? null };
+    current.current = draft;
+    return persist(draft, temporary);
+  }, [persist]);
 
   const onEditor = useCallback((state: LandingEditor) => {
     editor.current = state;
@@ -128,10 +144,10 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
       return;
     }
     const { prompt, attachments } = state;
-    if (draft.payload.prompt === prompt && draft.payload.attachments === attachments) return;
+    if (!failed.current && draft.payload.prompt === prompt && draft.payload.attachments === attachments) return;
     draft.payload = { ...draft.payload, prompt, attachments };
-    saveDraft(draft);
-  }, []);
+    persist(draft);
+  }, [persist]);
 
   return { remember, clear, onEditor, editor };
 }
