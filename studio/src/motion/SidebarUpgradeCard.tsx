@@ -1,7 +1,7 @@
 import { LEGACY_STORAGE_NAMESPACE } from '../../../shared/product-identity';
 import { safeLocalStorage } from '../utils/safeStorage';
 import { Button } from 'open-design-ui/button';
-import { Fragment, useEffect, useState, type MouseEvent } from 'react';
+import { Fragment, useState, type MouseEvent } from 'react';
 import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { isDesktopApp } from '../utils/platformHost';

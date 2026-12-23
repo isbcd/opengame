@@ -1,4 +1,5 @@
-import { SessionActions } from './SessionActions';
+import { SuspenseMountSignal } from './SuspenseMountSignal';
+import { SessionActions } from '../motion/SessionActions';
 import { mergeSeededOptionTags } from './mergeSeededOptionTags';
 import { ComposerHandoff, useComposerHandoff } from './ComposerHandoff';
 import { gameOptionsDifferFrom } from './gameRemixOptions';
@@ -130,14 +131,6 @@ import { buildOptimisticDisplayChat, type SuperAgentPendingSubmission } from './
 const LazyExecutionTimeline = preloadableLazyWithChunkReload(loadExecutionTimelineComponent);
 const LazyApprovalCard = preloadableLazyWithChunkReload(loadApprovalCardComponent);
 
-function SuspenseMountSignal({ onMount }: { onMount: () => void }) {
-  const onMountRef = useRef(onMount);
-  onMountRef.current = onMount;
-  useEffect(() => {
-    onMountRef.current();
-  }, []);
-  return null;
-}
 import {
   ResourceThumbImage,
   resourceIcon,

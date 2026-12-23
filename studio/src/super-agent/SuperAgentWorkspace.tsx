@@ -1,4 +1,5 @@
-import { SessionActionsInViewer } from './SessionActions';
+import { artifactKindFromContentType } from './artifactContentType';
+import { SessionActionsInViewer } from '../motion/SessionActions';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';
@@ -336,16 +337,6 @@ export function resolveInternalArtifactRoute(
     return Boolean(itemPath && itemPath === normalizedTargetPath);
   });
   return directMatch ? { kind: 'artifact', artifactId: directMatch.id } : null;
-}
-
-function artifactKindFromContentType(contentType: string | null): 'asset-3d' | 'asset-audio' | 'asset-video' | 'asset-image' | null {
-  if (!contentType) return null;
-  const mime = contentType.split(';')[0]?.trim().toLowerCase() ?? '';
-  if (mime === 'model/gltf-binary' || mime === 'model/gltf+json') return 'asset-3d';
-  if (mime.startsWith('audio/')) return 'asset-audio';
-  if (mime.startsWith('video/')) return 'asset-video';
-  if (mime.startsWith('image/')) return 'asset-image';
-  return null;
 }
 
 function modeChatIntent(mode?: SuperAgentCreationModeId | null): SuperAgentIntent | undefined {

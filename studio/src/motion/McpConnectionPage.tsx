@@ -1,8 +1,9 @@
+import { buildCursorDeeplink, DSH_PLUGIN_URL } from './mcpInstallLinks';
 import { Collapsible } from '@base-ui/react/collapsible';
 import { Button } from 'open-design-ui/button';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { currentProductId } from '../../../shared/product-identity';
-import { claudeDesktopManualConnection, integrationConfig, isStreamableHttpTransport, manualConnection, setupGuideUrl, setupPrompt, transcriptExamplePrompt, type IntegrationInfo } from '../../../shared/integration';
+import { claudeDesktopManualConnection, integrationConfig, isStreamableHttpTransport, manualConnection, setupGuideUrl, setupPrompt, transcriptExamplePrompt } from '../../../shared/integration';
 import { clipMoveExample, projectEditExample } from '../../../shared/clip-move-guide';
 import { projectFileExample } from '../../../shared/project-file-guide';
 import { reviewCommentsPrompt } from '../../../shared/review-comments';
@@ -61,26 +62,6 @@ const cloudFaqQuestions = new Set<string>([
 const cloudQuickFaq = cloudMcpFaq
   .filter(([question]) => cloudFaqQuestions.has(question))
   .map(([questionKey, answerKey]) => ({ id: questionKey, questionKey, answerKey }));
-
-const DSH_PLUGIN_URL = 'https://github.com/nexu-io/openmotion/tree/main/integrations/dsh';
-
-function buildCursorDeeplink(info: IntegrationInfo | null): string | null {
-  if (!info || info.transport.type !== 'stdio' || info.deployment?.type === 'docker') return null;
-  const payload = {
-    command: info.transport.command,
-    args: info.transport.args,
-    env: info.transport.env,
-  };
-  try {
-    const json = JSON.stringify(payload);
-    const bytes = new TextEncoder().encode(json);
-    let binary = '';
-    for (const b of bytes) binary += String.fromCharCode(b);
-    return `cursor://anysphere.cursor-deeplink/mcp/install?name=openmotion&config=${encodeURIComponent(btoa(binary))}`;
-  } catch {
-    return null;
-  }
-}
 
 export function McpConnectionPage({
   openLibrary: openLibraryRaw,

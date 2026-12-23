@@ -1,3 +1,4 @@
+import { workspaceSearchTargets } from './workspaceSearchTargets';
 import { Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from 'open-design-ui/button';
 import { creativeStudios, type CreativeStudio, type MediaStudio } from '../../../shared/studio-catalog';
@@ -346,26 +347,11 @@ export function HomeTopNav({
       </nav>
       <div className="om-home-topnav-actions">
         <WorkspaceSearchTrigger
-          onSkill={onSkill}
-          destination={destination}
-          onLibrary={openAssets}
-          onAccount={() => openSettings('account')}
-          onAsset={openAsset}
-          onScene={onNavigate}
-          onStudio={onChooseStudio}
-          onCommunity={onCommunity}
-          onNewAgentChat={onNewTask}
-          onAgentChat={onSelectChat}
-          onOpenDesignScene={onOpenDesignScene}
-          onOpenDesignProject={onOpenDesignProject}
-          onOpenMotionProject={onOpenMotionProject}
-          onOpenGame={onOpenGame}
-          onOpenBrandKit={onOpenBrandKit}
-          onOpenMcp={onOpenMcp}
-          onOpenSettings={openSettings}
-          onOpenScenario={id => onOpenScenario?.(id)}
-          onOpenScenarioHub={onOpenScenarioHub}
-          onNotify={onNotify}
+          {...workspaceSearchTargets({
+            onSkill, destination, openAssets, openSettings, openAsset, onNavigate, onChooseStudio,
+            onCommunity, onNewTask, onSelectChat, onOpenDesignScene, onOpenDesignProject,
+            onOpenMotionProject, onOpenGame, onOpenBrandKit, onOpenMcp, onOpenScenario, onOpenScenarioHub, onNotify,
+          })}
         />
         <TopBarRouterLink trackingPage={trackingPage} />
         <TopBarGitHubLink trackingPage={trackingPage} />

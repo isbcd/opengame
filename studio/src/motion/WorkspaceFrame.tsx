@@ -1,3 +1,4 @@
+import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { preloadWorkspaceSurface } from './workspacePreload';
 import { motionLaneEnabled } from '../utils/motionLane';
@@ -14,14 +15,10 @@ import { parseProjectIdFromHash } from '../utils/projectRouting';
 import type { WorkspaceRoute } from './workspaceRouting';
 import isMobile from 'ismobilejs';
 import { IconButton } from 'open-design-ui/icon-button';
-import { Button } from 'open-design-ui/button';
 import type { SkillCategory } from './skillCategories';
-import { FieldInput } from "../components/ui/FormField";
-import { DisclosureRow } from "../../../packages/design-system/react/DisclosureRow";
-import { useProjectArchives, ProjectArchiveMenu, type ProjectArchiveActions } from './ProjectArchives';
+import { useProjectArchives } from './ProjectArchives';
 import type { GalleryTemplate } from '../../../shared/catalog';
 import type { EntitlementHookId } from '../../../shared/entitlement-hooks';
-import { rankSearchResults } from '../../../shared/fuzzy-search';
 import type { McpClient } from './mcpClients';
 import { creativeStudios, type CreativeStudio, type TechniqueStudio } from '../../../shared/studio-catalog';
 import type { Modality } from '../../../shared/gateway';
@@ -55,13 +52,12 @@ import {
 import { discord, feishu } from './CommunityLink';
 import { GITHUB_REPOSITORY } from './githubRepository';
 import { setObservabilityContext } from '@openmotion/observability/browser';
-import { trackMotion } from './tracking';
 import { captureV2AttributionFromLocation, isTrackingV2Active, clearV2ActivePageContext, onTrackingV2Activated, syncV2ActivePageContext, trackV2PageViewed } from './trackingV2';
-import { ApplicationAccountMenu, WorkspaceUtilityActions } from './ApplicationChrome';
+import { ApplicationAccountMenu } from './ApplicationChrome';
 import { AppCollapsedTopBar, AppSidebar, DesktopWindowControls, type AppNavigationProps } from './AppSidebar';
 import { HOME_COMMUNITY_PATH } from './homeRoutes';
 import { MediaTabsHost } from './MediaTabsHost';
-import { SessionActionsContext } from '../super-agent/SessionActions';
+import { SessionActionsContext } from './SessionActions';
 import { PricingEntry } from './PricingEntry';
 import { HelpMenu, StageTopRightBar } from './AppsCornerEntries';
 import { AgentTasksProvider } from '../super-agent/AgentTasksContext';
@@ -76,7 +72,6 @@ import { MonetizationGateModal } from './monetization/MonetizationGateModal';
 import { dismissBannerToday, shouldShowBlackFridayBanner, useExploreCampaign, useMinuteCondition } from './campaignAttribution';
 import { reportSignInClick, type McpEntry } from './pageTracking';
 import { WorkspaceProjectsButton } from './WorkspaceProjectsButton';
-import { Skeleton } from '../components/ui/Skeleton';
 import { changesWorkspaceDestination, defaultDesignScene, isLegacyWorkspaceHref, isUnsettledModelHubHref, readWorkspacePage, shouldDeferSuperAgentHandoffAnnounce, unresolvedCreateSceneId, workspacePageHref, type SettingsSection, type SuperAgentRouteMode, type WorkspacePage, type WorkspacePagePatch } from './workspacePageRouting';
 import { peekCachedGateway } from './gatewayClient';
 import { useCheckoutReturnRefresh } from './entitlementAttribution';
@@ -86,7 +81,7 @@ import type { SoundTabId } from './soundTabs';
 import { WORKSPACE_LOCATION_CHANGED, initializeWorkspaceHistory, navigateWorkspaceHistory, readLocationWorkspaceSource, restoreWorkspaceSource, workspaceHistoryIndex, workspaceHistorySource, workspaceSelectedAgentMode, workspaceSettingsSource, writeWorkspaceHistory } from '../utils/workspaceHistory';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
-import { clickMethod, searchStarted, trackStudioClick } from './editorTracking';
+import { clickMethod, trackStudioClick } from './editorTracking';
 import { reportCreativePageView } from './exploreTracking';
 import type { ScenarioId } from '../../../shared/scenarios';
 import { isWorkspacePageOpen, resolveNavTrackingPage, resolveRouteArrival, resolveV2PageArrival, resolveWorkspaceRouteRedirect, routeArrivalTarget } from '../router/routeRegistry';
@@ -1595,74 +1590,6 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
   </WorkspaceChromeContext.Provider>
   </V2RouteContext.Provider>
   </AgentTasksProvider>;
-}
-
-function WorkspaceSidebar({ archives, currentId, close, expand, query, setQuery, onNavigate, openSettings, openTemplates }: {
-  archives: ProjectArchiveActions; currentId?: string; close: () => void; expand?: () => void; query: string; setQuery: (query: string) => void; onNavigate?: () => void;
-  openSettings: (section: SettingsSection) => void;
-  openTemplates: (trigger?: HTMLElement) => void;
-}) {
-  const { t } = useI18n();
-  const { workspace, switchingDisabled, guestMode, startGuestSignIn } = useWorkspaceChrome();
-  const projects = workspace.projects;
-  const filtered = rankSearchResults(projects, query, project => ({ id: project.id, title: project.title })).map(r => r.item);
-  const loadingProjects = !guestMode && !workspace.status && !workspace.error && projects.length === 0;
-  return <aside className="motion-sidebar" aria-label={t('Workspace navigation')}>
-    <div className="motion-sidebar-brand">
-      <strong className="om-subtitle">{t('Workspace')}</strong>
-      {/* Collapsing the docked navigation toggles it back with the workspace menu button, so this icon-only control keeps a state-aware tooltip in both states. */}
-      <Tooltip label={t(expand ? 'Open project list' : 'Close project list')} wrap><IconButton variant="ghost" type="button" className="motion-icon-button" onClick={expand ?? close} aria-expanded={!expand} aria-controls="om-project-navigation" aria-label={t(expand ? 'Open project list' : 'Close project list')} icon={<MotionIcon name="sidebar" size={16} />} /></Tooltip>
-    </div>
-    <div className="motion-session-heading">
-      <span>{t('Projects')}</span>
-      <div className="motion-session-heading-actions">
-        <Tooltip label={t(archives.busy === 'import' ? 'Importing…' : 'Import projects')}>
-          <IconButton variant="ghost" type="button" className="motion-icon-button" disabled={archives.locked} onClick={archives.chooseImport} aria-label={t(archives.busy === 'import' ? 'Importing…' : 'Import projects')} icon={<RemixIcon name="upload-2-line" size={16} />} />
-        </Tooltip>
-        <Tooltip label={t('New project')}>
-          <IconButton variant="ghost" type="button" className="motion-icon-button" aria-label={t('New project')} disabled={switchingDisabled} onClick={event => {
-            void trackMotion('ui_click', { page_name: 'studio', area: 'workspace', element: 'new_creation', interaction_method: event.detail === 0 ? 'keyboard' : 'pointer' });
-            if (guestMode && startGuestSignIn && !motionLaneEnabled()) {
-              startGuestSignIn({ action: 'create_project' });
-            } else {
-              void workspace.create();
-            }
-            onNavigate?.();
-          }} icon={<MotionIcon name="plus-thin" size={20} />} />
-        </Tooltip>
-      </div>
-    </div>
-    <label data-form-field="regular" className="motion-session-search"><MotionIcon name="search" /><FieldInput appearance="embedded" type="search" value={query} onChange={event => { if (searchStarted(query, event.target.value)) trackStudioClick('project_drawer', 'project_search', currentId); setQuery(event.target.value); }} placeholder={t('Search projects…')} aria-label={t('Search projects')} /></label>
-    <nav className="motion-session-list" aria-label={t('Project list')} aria-busy={loadingProjects}>
-      {loadingProjects && ['75%', '55%', '65%'].map(width => <div key={width} className="motion-session pointer-events-none" data-testid="project-list-skeleton" aria-hidden="true">
-        <Skeleton style={{ width, height: 'var(--motion-space-16)' }} />
-      </div>)}
-      {guestMode && !filtered.length && <div className="motion-session-empty" data-testid="project-list-guest">
-        <p>{t('Sign in with OpenDesign to view your projects.')}</p>
-        {startGuestSignIn && <Button variant="ghost" type="button" className="om-button h-auto" data-primary onClick={() => { startGuestSignIn({ action: 'open_editor', hookId: 'other_hook' }); onNavigate?.(); }}>{t('Sign in with OpenDesign')}</Button>}
-      </div>}
-      {workspace.status && !filtered.length && <p className="motion-session-empty">{t(query ? 'No matching projects' : 'Create a project with your Agent to start editing.')}</p>}
-      {filtered.map(project => <DisclosureRow key={project.id} className="om-project-sidebar-row" active={currentId === project.id}
-        action={<ProjectArchiveMenu projectId={project.id} title={project.title} archives={archives} />}>
-        <Tooltip label={project.title} wrap><Button variant="plain" aria-label={project.title} className="motion-session om-disclosure-row-label" aria-current={currentId === project.id ? 'page' : undefined}
-        disabled={switchingDisabled} onClick={event => {
-          if (project.id === currentId) return;
-          void trackMotion('ui_click', { page_name: 'studio', area: 'workspace', element: 'open_project', interaction_method: event.detail === 0 ? 'keyboard' : 'pointer' });
-          void workspace.open('projects', project.id);
-          onNavigate?.();
-        }}>
-        <span className="motion-session-dot" aria-hidden="true" /><span><strong>{project.title}</strong></span>
-      </Button></Tooltip>
-      </DisclosureRow>)}
-    </nav>
-    <div className="motion-sidebar-footer">
-      <div className="motion-sidebar-footer-actions">
-        <Button variant="plain" type="button" className="om-nav-item" onClick={event => { openTemplates(event.currentTarget); onNavigate?.(); }}><RemixIcon name="movie-line" size={18} />{t('Motion templates')}</Button>
-        <Button variant="plain" className="om-nav-item" type="button" aria-expanded={archives.open} data-active={archives.open || undefined} onClick={archives.showManager}><RemixIcon name="folder-open-line" size={18} />{t('All projects')}</Button>
-      </div>
-      <WorkspaceUtilityActions openSettings={section => { close(); openSettings(section); }} />
-    </div>
-  </aside>;
 }
 
 export function WorkspaceMenuButton() {

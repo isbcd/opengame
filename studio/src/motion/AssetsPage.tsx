@@ -1,3 +1,4 @@
+import { useHubModelMatch } from './useHubModelMatch';
 import { hasUnseenJobOutput } from './unseenJobOutput';
 import { communityDraftSource } from './seedanceTracking';
 import { CategoryStrip } from './CategoryStrip';
@@ -11,13 +12,13 @@ import { Skeleton } from '../components/ui/Skeleton';
 import { ensureActiveLocaleNamespaces } from '../i18n/messages';
 import { assetMediaUrl, assetVersion, type AssetReferenceRole, type LibraryAsset } from '../../../shared/asset-library';
 import { findCapability } from '../../../shared/capability-registry';
-import { modelReferenceLimit, resumableJob, type GenerationJob } from '../../../shared/gateway';
+import { resumableJob, type GenerationJob } from '../../../shared/gateway';
 import { useI18n } from '../i18n/I18n';
 import { useVisibilityPolling } from '../hooks/useVisibilityPolling';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useToast } from '../hooks/useToast';
 import { StudioToastViewport } from '../components/StudioToastViewport';
-import { AssetBrowserContent, useAssetBrowser, AssetPicker, assetKinds, type AssetKind } from './AssetBrowser';
+import { AssetBrowserContent, useAssetBrowser, AssetPicker, type AssetKind } from './AssetBrowser';
 import { IconButton } from 'open-design-ui/icon-button';
 import { Tooltip } from '../components/ui/Tooltip';
 import { GameAssetsGrid, GameAssetsRow, openGameStudio, useMyGames } from './game/GameAssetsSection';
@@ -46,9 +47,9 @@ import { resolveAudioModelLabel, resolveSavedVoiceName } from './soundPresets';
 import { classifyAudioTrackTab } from './soundTabs';
 import { formatDuration } from '../components/sidebar/assetHelpers';
 import { useCreationModels } from './useCreationModels';
-import { attachableReferenceLimit, creationModels } from './creationModels';
-import { isFeatureScene, supportsScene, usesCreateVideoLayout } from './creativeStudios';
-import { resolveStudioModelForHub, type MediaShowcaseHubId } from './mediaHubTargets';
+import { attachableReferenceLimit } from './creationModels';
+import { isFeatureScene, usesCreateVideoLayout } from './creativeStudios';
+import { type MediaShowcaseHubId } from './mediaHubTargets';
 import { resolveCommunityRemixModelSelection, useUnavailableHubModelFallback } from './hubModelFallback';
 import type { ShowcaseCaseEntry, ShowcaseRemixMeta } from './ModelShowcaseGallery';
 import type { StudioRouteTab } from './workspacePageRouting';
@@ -251,24 +252,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     toast.showToast(t(studio?.destination.scene.id === 'speech' ? 'Script loaded into editor' : 'Prompt loaded into editor'), 'info');
   };
   const reusePrompt = (prompt: string) => applyPrompt(isFeatureScene(studio?.destination.scene) ? assetPromptForReuse(prompt, studio!.destination.scene.modality) : prompt);
-  const matchHubModelId = useCallback((
-    hubId: MediaShowcaseHubId,
-    targetDestination = studio?.destination,
-    referenceCount = draft.references.length,
-  ): string | undefined => {
-    const gateway = studio?.catalog.catalog;
-    if (!gateway || !studio || !targetDestination) return undefined;
-    const modality = targetDestination.scene.modality;
-    if (modality !== 'image' && modality !== 'video') return undefined;
-    const fitsReferenceCount = (model: (typeof gateway.models)[number]) => (
-      modality !== 'image' || referenceCount < 2 || modelReferenceLimit(model) >= referenceCount
-    );
-    const compatible = creationModels(gateway, modality, undefined, targetDestination, referenceCount).compatible.filter(fitsReferenceCount);
-    const fallbackPool = gateway.models.filter(model => (
-      supportsScene(model, targetDestination.scene) && fitsReferenceCount(model)
-    ));
-    return resolveStudioModelForHub(hubId, compatible, gateway.status.providers, fallbackPool)?.id;
-  }, [studio, draft.references.length]);
+  const matchHubModelId = useHubModelMatch(studio, draft.references.length);
   const lastObservedModelRef = useRef<string | null | undefined>(studio?.destination.model);
   const bannerArrivalHandledRef = useRef(false);
   useEffect(() => {

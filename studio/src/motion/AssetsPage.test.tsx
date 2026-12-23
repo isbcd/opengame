@@ -8,6 +8,7 @@ import { assetRequest, uploadLibraryAsset } from './assetClient';
 import { AssetUploadError } from './assetUploadError';
 import type { LibraryAsset } from '../../../shared/asset-library';
 import type { GameCard } from '../../../shared/game-contract';
+import { fixture, deferred, prepareGalleryVideos, hoverCard } from './assetPageFixtures';
 import { gameApi } from './game/gameCatalogRuntime';
 import { setCachedCloudDisklessMode } from '../utils/cloudRuntime';
 import { clearPersistedStudioDraft, readPersistedStudioDrafts, savePersistedStudioDraft } from './authRecoveryStore';
@@ -39,14 +40,6 @@ function game(id: string, changes: Partial<GameCard> = {}): GameCard {
     plays: 0, likes: 0, dislikes: 0, reaction: 0, favorite: false, source: 'mine', remixOf: null, controls: '', createdAt: '2026-11-20T00:00:00.000Z', updatedAt: '2026-11-20T00:00:00.000Z', ...changes };
 }
 
-function fixture(id: string): LibraryAsset {
-  return { id, name: `Picture ${id}`, modality: 'image', createdAt: 1, updatedAt: 1, currentVersionId: `${id}-v1`, versions: [{ id: `${id}-v1`, createdAt: 1, source: 'upload', filename: `${id}.png`, mimeType: 'image/png', bytes: 1024, sha256: id, references: [] }] };
-}
-function deferred<T>() {
-  let resolve!: (value: T) => void, reject!: (error: Error) => void;
-  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
 let root: Root, container: HTMLDivElement, records: Map<string, LibraryAsset>;
 let pendingWrite: ReturnType<typeof deferred<void>> | undefined;
 let pendingRead: ReturnType<typeof deferred<{ asset: LibraryAsset }>> | undefined;
@@ -669,28 +662,15 @@ it('extracts a gallery video cover from the current immutable version using the 
   expect(videos[0].getAttribute('src')).toBe('');
 });
 
-function prepareGalleryVideos() {
-  for (const asset of records.values()) {
-    asset.modality = 'video';
-    Object.assign(asset.versions[0], { filename: `${asset.id}.mp4`, mimeType: 'video/mp4', duration: 10 });
-  }
-  vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
-  const pause = vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
-  const play = vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue();
-  return { pause, play };
-}
-async function hoverCard(name: string, pointerType = 'mouse') {
-  await act(async () => button(name).dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType })));
-}
 const hoverVideo = () => container.querySelector<HTMLVideoElement>('.om-asset-hover-video');
 
 it('plays one silent gallery hover preview over the retained poster and preserves click-to-open', async () => {
-  const { play, pause } = prepareGalleryVideos();
+  const { play, pause } = prepareGalleryVideos(records);
   await render();
   expect(hoverVideo()).toBeNull();
   expect(play).not.toHaveBeenCalled();
   const poster = button('Picture A').querySelector('[data-thumbnail-loading]');
-  await hoverCard('Picture A');
+  await hoverCard(button('Picture A'));
   const first = hoverVideo()!;
   expect(first.src).toContain('/motion-api/assets/A/versions/A-v1/file');
   expect(first.muted).toBe(true);
@@ -701,7 +681,7 @@ it('plays one silent gallery hover preview over the retained poster and preserve
   await act(async () => first.dispatchEvent(new Event('playing')));
   expect(first.style.visibility).toBe('visible');
   expect(button('Picture A').querySelector('[data-thumbnail-loading]')).toBe(poster);
-  await hoverCard('Picture B');
+  await hoverCard(button('Picture B'));
   expect(container.querySelectorAll('.om-asset-hover-video')).toHaveLength(1);
   expect(first.getAttribute('src')).toBeNull();
   expect(pause.mock.instances).toContain(first);
@@ -709,35 +689,35 @@ it('plays one silent gallery hover preview over the retained poster and preserve
   await act(async () => button('Picture B').dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: document.body })));
   expect(hoverVideo()).toBeNull();
   expect(second.getAttribute('src')).toBeNull();
-  await hoverCard('Picture A');
+  await hoverCard(button('Picture A'));
   const clicked = hoverVideo()!;
   await click('Picture A');
   expect(previewName()).toBe('Picture A');
   expect(clicked.getAttribute('src')).toBeNull();
   expect(hoverVideo()).toBeNull();
   expect(container.querySelector('video[controls]')?.getAttribute('src')).toContain('/A/versions/A-v1/file');
-  await hoverCard('Picture B');
+  await hoverCard(button('Picture B'));
   expect(hoverVideo()).toBeNull();
 });
 
 it('releases gallery hover media on scrolling, backgrounding and leaving the Assets surface', async () => {
-  prepareGalleryVideos();
+  prepareGalleryVideos(records);
   await render();
-  await hoverCard('Picture A');
+  await hoverCard(button('Picture A'));
   const scrolling = hoverVideo()!;
   await act(async () => container.querySelector('.om-assets-main')!.dispatchEvent(new Event('scroll')));
   expect(hoverVideo()).toBeNull();
   expect(scrolling.getAttribute('src')).toBeNull();
-  await hoverCard('Picture A');
+  await hoverCard(button('Picture A'));
   const backgrounded = hoverVideo()!;
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
   await act(async () => document.dispatchEvent(new Event('visibilitychange')));
   expect(hoverVideo()).toBeNull();
   expect(backgrounded.getAttribute('src')).toBeNull();
-  await hoverCard('Picture A');
+  await hoverCard(button('Picture A'));
   expect(hoverVideo()).toBeNull();
   hidden.mockReturnValue(false);
-  await hoverCard('Picture A');
+  await hoverCard(button('Picture A'));
   const inactive = hoverVideo()!;
   await render(false);
   expect(hoverVideo()).toBeNull();
@@ -747,26 +727,26 @@ it('releases gallery hover media on scrolling, backgrounding and leaving the Ass
 });
 
 it('keeps gallery posters on touch, reduced motion and failed hover playback', async () => {
-  const { play } = prepareGalleryVideos();
+  const { play } = prepareGalleryVideos(records);
   await render();
-  await hoverCard('Picture A', 'touch');
+  await hoverCard(button('Picture A'), 'touch');
   expect(hoverVideo()).toBeNull();
   const preference = vi.spyOn(window, 'matchMedia').mockReturnValue({ matches: true } as MediaQueryList);
-  await hoverCard('Picture A');
+  await hoverCard(button('Picture A'));
   expect(hoverVideo()).toBeNull();
   preference.mockRestore();
   play.mockRejectedValueOnce(new Error('Playback unavailable'));
-  await hoverCard('Picture A');
+  await hoverCard(button('Picture A'));
   expect(hoverVideo()?.getAttribute('src')).toBeNull();
   expect(hoverVideo()?.style.visibility).toBe('hidden');
   expect(button('Picture A').querySelector('[data-thumbnail-loading]')).not.toBeNull();
-  await hoverCard('Picture B');
+  await hoverCard(button('Picture B'));
   const failed = hoverVideo()!;
   await act(async () => failed.dispatchEvent(new Event('playing')));
   await act(async () => failed.dispatchEvent(new Event('error')));
   expect(failed.getAttribute('src')).toBeNull();
   expect(failed.style.visibility).toBe('hidden');
-  await hoverCard('Picture A');
+  await hoverCard(button('Picture A'));
   const stalled = hoverVideo()!;
   await act(async () => { await vi.advanceTimersByTimeAsync(15000); });
   expect(stalled.getAttribute('src')).toBeNull();

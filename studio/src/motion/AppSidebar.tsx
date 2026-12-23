@@ -1,3 +1,4 @@
+import { workspaceSearchTargets } from './workspaceSearchTargets';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { Button } from 'open-design-ui/button';
 import { IconButton } from 'open-design-ui/icon-button';
@@ -65,6 +66,7 @@ import type { DesignSceneTarget, SettingsSection, SuperAgentRouteMode } from './
 import { WorkspaceSearchTrigger } from './WorkspaceSearchTrigger';
 import type { WorkspaceSearchProps } from './WorkspaceSearch';
 import './appSidebar.css';
+import './sidebarFlyout.css';
 import './appSidebarMotion.css';
 
 type SidebarFlyoutId = 'agent' | 'image' | 'video' | 'audio' | 'studios' | 'mcp';
@@ -1120,6 +1122,23 @@ export function AppSidebar({
     mcp: { label: 'Generate with Open Design MCP', className: 'om-creative-client-menu' },
   };
 
+  const studioItemProps = (studio: CreativeStudio, index: number, active: boolean) => {
+    const preloadTarget = studio.surface === 'techniques' ? 'skills' : studio.id;
+    return {
+      'data-active': active || undefined,
+      'aria-current': active ? 'page' as const : undefined,
+      onPointerEnter: () => {
+        scheduleCloseFlyout(70);
+        prefetchStudioTarget(preloadTarget);
+      },
+      onFocus: () => prefetchStudioTarget(preloadTarget),
+      onClick: () => {
+        reportCreativeClick(trackingPage, 'creative_nav', 'nav_studio', { navTarget: studio.id, studio: studio.id, inOverflow: false }, undefined, { rail: routeCtx, position: index + 1 });
+        navigateAndClose(() => onChooseStudio(studio));
+      },
+    };
+  };
+
   const flyoutPortal = !inDrawer && openFlyout && flyoutCoords && typeof document !== 'undefined'
     ? createPortal(
         <div
@@ -1179,118 +1198,46 @@ export function AppSidebar({
       aria-label={t('Application navigation')}
       onPointerLeave={() => scheduleCloseFlyout()}
     >
-      {!workspaceOnly ? (
-        <div className="om-app-sidebar-head" onPointerEnter={() => scheduleCloseFlyout(70)}>
-          <Button variant="plain" type="button" className="om-app-brand" ref={navView('brand_logo')} onClick={onBrandClick} aria-label={`OpenDesign · ${t('Create', undefined, 'sidebar')}`}>
-            <BrandLogo variant="editor" compact />
-            <BetaBadge />
-          </Button>
-          <div className="om-app-sidebar-head-actions">
-            <WorkspaceSearchTrigger
-              sidebar={{ visible, onOpen: closeFlyoutNow, onAfterNavigate }}
-              onSkill={onSkill}
-              destination={destination}
-              onLibrary={openAssets}
-              onAccount={() => openSettings('account')}
-              onAsset={openAsset}
-              onScene={onNavigate}
-              onStudio={onChooseStudio}
-              onCommunity={onCommunity}
-              onNewAgentChat={onNewTask}
-              onAgentChat={onSelectChat}
-              onOpenDesignScene={onOpenDesignScene}
-              onOpenDesignProject={onOpenDesignProject}
-              onOpenMotionProject={onOpenMotionProject}
-              onOpenGame={onOpenGame}
-              onOpenBrandKit={onOpenBrandKit}
-              onOpenMcp={onOpenMcp}
-              onOpenSettings={openSettings}
-              onOpenScenario={id => onOpenScenario?.(id)}
-              onOpenScenarioHub={onOpenScenarioHub}
-              onNotify={onNotify}
-              {...searchNavigation}
+      <div className={workspaceOnly ? "om-app-sidebar-head om-app-sidebar-head-workspace" : "om-app-sidebar-head"} onPointerEnter={() => scheduleCloseFlyout(70)}>
+        <Button variant="plain" type="button" className="om-app-brand" ref={navView('brand_logo')} onClick={onBrandClick} aria-label={`OpenDesign · ${t('Create', undefined, 'sidebar')}`}>
+          <BrandLogo variant="editor" compact={!workspaceOnly} />
+          {!workspaceOnly && <BetaBadge />}
+        </Button>
+        <div className="om-app-sidebar-head-actions">
+          <WorkspaceSearchTrigger
+            sidebar={{ visible, onOpen: closeFlyoutNow, onAfterNavigate }}
+            {...workspaceSearchTargets({
+              onSkill, destination, openAssets, openSettings, openAsset, onNavigate, onChooseStudio,
+              onCommunity, onNewTask, onSelectChat, onOpenDesignScene, onOpenDesignProject,
+              onOpenMotionProject, onOpenGame, onOpenBrandKit, onOpenMcp, onOpenScenario, onOpenScenarioHub, onNotify,
+            })}
+            {...searchNavigation}
+          />
+          <Tooltip label={t('Collapse sidebar')} side="bottom">
+            <IconButton
+              variant="ghost"
+              type="button"
+              className="motion-icon-button"
+              aria-label={t('Collapse sidebar')}
+              onClick={() => {
+                trackV2ElementClicked(
+                  {
+                    page: routeCtx.page,
+                    ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
+                    area: 'workspace_rail',
+                    element: 'toggle_sidebar',
+                    option_value: 'collapse',
+                  },
+                  { studio: routeCtx.studio },
+                );
+                closeFlyoutNow();
+                onCollapse();
+              }}
+              icon={<RemixIcon name="side-bar-line" size={16} />}
             />
-            <Tooltip label={t('Collapse sidebar')} side="bottom">
-              <IconButton
-                variant="ghost"
-                type="button"
-                className="motion-icon-button"
-                aria-label={t('Collapse sidebar')}
-                onClick={() => {
-                  trackV2ElementClicked(
-                    {
-                      page: routeCtx.page,
-                      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-                      area: 'workspace_rail',
-                      element: 'toggle_sidebar',
-                      option_value: 'collapse',
-                    },
-                    { studio: routeCtx.studio },
-                  );
-                  closeFlyoutNow();
-                  onCollapse();
-                }}
-                icon={<RemixIcon name="side-bar-line" size={16} />}
-              />
-            </Tooltip>
-          </div>
+          </Tooltip>
         </div>
-      ) : (
-        <div className="om-app-sidebar-head om-app-sidebar-head-workspace" onPointerEnter={() => scheduleCloseFlyout(70)}>
-          <Button variant="plain" type="button" className="om-app-brand" ref={navView('brand_logo')} onClick={onBrandClick} aria-label={`OpenDesign · ${t('Create', undefined, 'sidebar')}`}>
-            <BrandLogo variant="editor" />
-          </Button>
-          <div className="om-app-sidebar-head-actions">
-            <WorkspaceSearchTrigger
-              sidebar={{ visible, onOpen: closeFlyoutNow, onAfterNavigate }}
-              onSkill={onSkill}
-              destination={destination}
-              onLibrary={openAssets}
-              onAccount={() => openSettings('account')}
-              onAsset={openAsset}
-              onScene={onNavigate}
-              onStudio={onChooseStudio}
-              onCommunity={onCommunity}
-              onNewAgentChat={onNewTask}
-              onAgentChat={onSelectChat}
-              onOpenDesignScene={onOpenDesignScene}
-              onOpenDesignProject={onOpenDesignProject}
-              onOpenMotionProject={onOpenMotionProject}
-              onOpenGame={onOpenGame}
-              onOpenBrandKit={onOpenBrandKit}
-              onOpenMcp={onOpenMcp}
-              onOpenSettings={openSettings}
-              onOpenScenario={id => onOpenScenario?.(id)}
-              onOpenScenarioHub={onOpenScenarioHub}
-              onNotify={onNotify}
-              {...searchNavigation}
-            />
-            <Tooltip label={t('Collapse sidebar')} side="bottom">
-              <IconButton
-                variant="ghost"
-                type="button"
-                className="motion-icon-button"
-                aria-label={t('Collapse sidebar')}
-                onClick={() => {
-                  trackV2ElementClicked(
-                    {
-                      page: routeCtx.page,
-                      ...(routeCtx.scene ? { scene: routeCtx.scene } : {}),
-                      area: 'workspace_rail',
-                      element: 'toggle_sidebar',
-                      option_value: 'collapse',
-                    },
-                    { studio: routeCtx.studio },
-                  );
-                  closeFlyoutNow();
-                  onCollapse();
-                }}
-                icon={<RemixIcon name="side-bar-line" size={16} />}
-              />
-            </Tooltip>
-          </div>
-        </div>
-      )}
+      </div>
 
       <div className="om-app-sidebar-primary">
         {workspaceOnly ? (
@@ -1437,7 +1384,6 @@ export function AppSidebar({
               <h2 className="om-app-sidebar-section-title">{t('Studios')}</h2>
               {workspacePrimaryStudios.map((studio, index) => {
                 const active = isWorkspaceStudioActive(studio);
-                const preloadTarget = studio.id === 'game' ? 'game' : studio.surface === 'techniques' ? 'skills' : studio.id;
                 return (
                   <Button
                     key={studio.id}
@@ -1447,17 +1393,7 @@ export function AppSidebar({
                     ref={navView('nav_studio', index + 1)}
                     data-studio={studio.id}
                     data-badge={primaryStudioBadge(studio)}
-                    data-active={active || undefined}
-                    aria-current={active ? 'page' : undefined}
-                    onPointerEnter={() => {
-                      scheduleCloseFlyout(70);
-                      prefetchStudioTarget(preloadTarget);
-                    }}
-                    onFocus={() => prefetchStudioTarget(preloadTarget)}
-                    onClick={() => {
-                      reportCreativeClick(trackingPage, 'creative_nav', 'nav_studio', { navTarget: studio.id, studio: studio.id, inOverflow: false }, undefined, { rail: routeCtx, position: index + 1 });
-                      navigateAndClose(() => onChooseStudio(studio));
-                    }}
+                    {...studioItemProps(studio, index, active)}
                   >
                     <SidebarHoverIcon name={WORKSPACE_STUDIO_ICONS[studio.id] ?? studio.icon} filled={active} />
                     <span className="om-app-sidebar-item-label">{t(studio.title)}</span>
@@ -1642,7 +1578,6 @@ export function AppSidebar({
                 {orderedStudios.map((studio, index) => {
                   const active = isStudioActive(studio);
                   const badge = 'navBadge' in studio && studio.navBadge !== 'Coming soon' ? studio.navBadge : undefined;
-                  const preloadTarget = studio.surface === 'techniques' ? 'skills' : studio.id;
                   return (
                     <div key={studio.id} className="om-app-sidebar-subitem-wrap">
                       <Button
@@ -1650,17 +1585,7 @@ export function AppSidebar({
                         type="button"
                         ref={navView('nav_studio', index + 1)}
                         className="om-app-sidebar-item om-app-sidebar-subitem"
-                        data-active={active || undefined}
-                        aria-current={active ? 'page' : undefined}
-                        onPointerEnter={() => {
-                          scheduleCloseFlyout(70);
-                          prefetchStudioTarget(preloadTarget);
-                        }}
-                        onFocus={() => prefetchStudioTarget(preloadTarget)}
-                        onClick={() => {
-                          reportCreativeClick(trackingPage, 'creative_nav', 'nav_studio', { navTarget: studio.id, studio: studio.id, inOverflow: false }, undefined, { rail: routeCtx, position: index + 1 });
-                          navigateAndClose(() => onChooseStudio(studio));
-                        }}
+                        {...studioItemProps(studio, index, active)}
                       >
                         <span className="om-app-sidebar-item-icon" aria-hidden="true">
                           <RemixIcon name={studio.icon} size={15} />
