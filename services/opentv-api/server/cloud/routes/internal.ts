@@ -48,7 +48,8 @@ import {
   selectQuotedNodes,
   signQuoteCard,
 } from '../pilot/quotes.ts';
-import { orderKey, planSteps, type Step } from '../workers/gen/plan.ts';
+import { planSteps, type Step } from '../workers/gen/plan.ts';
+import { orderKey } from '../workers/gen/plan.ts';
 import { channel, transport, type Transport } from '../workers/gen/queue.ts';
 import {
   draftSchema as adaptDraftSchema,
