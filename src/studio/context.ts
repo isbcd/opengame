@@ -1,3 +1,4 @@
+import type { PublicBase } from '../../shared/public-base.ts';
 import type { Context } from 'hono';
 import {
   ROLE_RANK,
@@ -54,7 +55,9 @@ export interface StudioQueuesPort {
 
 export interface StudioVariables {
   auth: AuthContext;
+  previewStudioOrigin?: string;
   previewAssetBase?: string;
+  mergedSiteBase?: PublicBase;
 }
 
 export interface DisklessStudioDeps {

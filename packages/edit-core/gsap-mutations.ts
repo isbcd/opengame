@@ -45,7 +45,7 @@ import {
   updateMotionPathPointInScript,
   type ClipTweenRetime,
 } from '@hyperframes/parsers/gsap-writer-acorn';
-import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
+import { stampHfIdsInPlace } from './hf-ids.ts';
 import { findUnsafeMutationValues } from '@hyperframes/studio-server/finite-mutation';
 
 const HOLD_SYNC_MUTATION_TYPES = new Set([

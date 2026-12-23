@@ -1,3 +1,5 @@
+import { pricingFixture, registerPricingTicketTests } from './pricing-ticket-fixtures.ts';
+import { createPosthogSink, makeBrowserEvent } from './one-tap-tracking-fixtures.ts';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -86,30 +88,6 @@ const TRACKING_TEST_ENV: NodeJS.ProcessEnv = {
   APP_TRACKING_ENV: 'test',
   APP_TRACKING_TEST_RUN_ID: '44444444-4444-4444-8444-444444444444',
 };
-
-/** Captures what the cloud tracking pipeline sends to PostHog. */
-function createPosthogSink() {
-  const events: Array<{ event: string; uuid: string; properties: Record<string, unknown> }> = [];
-  const posthogFetch: typeof fetch = async (_input, init) => {
-    const parsed = JSON.parse(String(init?.body ?? '{}')) as { batch?: typeof events };
-    events.push(...(parsed.batch ?? []));
-    return Response.json({ status: 1 });
-  };
-  return { events, posthogFetch, propertiesById: () => new Map(events.map((item) => [item.uuid, item.properties])) };
-}
-
-function makeBrowserEvent(event: string, properties: Record<string, unknown>, extra: Record<string, unknown> = {}) {
-  return {
-    event,
-    event_id: crypto.randomUUID(),
-    occurred_at: new Date().toISOString(),
-    entrypoint: 'studio',
-    device_timezone: 'UTC',
-    utc_offset_minutes: 0,
-    properties,
-    ...extra,
-  };
-}
 
 const UPGRADE_NOTICE_CSP = "default-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'";
 
@@ -651,7 +629,9 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
       );
       assert.equal(okLocalePricing.status, 302);
       assert.equal(okLocalePricing.headers.get('location'), `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=ht_valid_123`);
-      assert.ok(String(capturedTicketBodies.at(-1)?.targetPath).startsWith(`${localePath}?`));
+      const localized = new URL(String(capturedTicketBodies.at(-1)?.targetPath), AMR_API_URL);
+      assert.equal(localized.pathname, '/pricing');
+      assert.equal(localized.searchParams.get('od_locale'), localePath.split('/')[1]);
     }
 
     // 4. AMR handoff-ticket unavailable -> same-origin 303 to session-bound 503 retryable HTML (never unbound Pricing!)
@@ -951,62 +931,19 @@ describe('Same-Origin Google One Tap & Upgrade Handoff Routes', () => {
     }
   });
 
-  it('binds signed-in Pricing handoffs to the active AMR workspace while guest Pricing stays public (OPEND-6737)', async () => {
-    const config = makeConfig({
+  function makePricingFixture(billingReturn: boolean) {
+    return pricingFixture(makeConfig({
       APP_PRODUCT: 'opengame',
-      OPENDESIGN_BILLING_RETURN_ENABLED: 'false',
+      OPENDESIGN_BILLING_RETURN_ENABLED: String(billingReturn),
       OPENDESIGN_CONSOLE_URL: 'https://test.console.example/cloud',
       OPENDESIGN_PRICING_URL: undefined,
-    });
-    const store = new InMemoryAuthStore();
-    const cache = new InMemoryAuthCache();
-    const profile = {
-      oidcSub: 'ba_pricing',
-      appUserId: 'usr_pricing',
-      email: 'pricing@example.com',
-      displayName: 'Pricing User',
-      avatarUrl: null,
-      role: 'owner' as const,
-    };
-    const personal = await store.projectAmrUserAndWorkspace({
-      ...profile, externalWorkspaceId: 'ws_default', workspaceName: 'Default',
-    });
-    const team = await store.projectAmrUserAndWorkspace({
-      ...profile, externalWorkspaceId: 'ws_active', workspaceName: 'Pro', workspaceType: 'team',
-    });
-    const session = await createBrowserSession(store, { userId: personal.user.id, workspaceId: personal.workspace.id });
-    await store.updateSessionWorkspace(session.sessionId, team.workspace.id);
-    await cache.set(oneTapSessionProofCacheKey(session.tokenHash), 'test-proof', 3600);
-    const headers = { Cookie: `${SESSION_COOKIE_NAME}=${session.token}` };
-    const destination = `${AMR_API_URL}/api/auth/one-tap/handoff?ticket=pricing-ticket`;
-    const tickets: { targetPath: string; billingReturnTo?: string }[] = [];
-    const amrIdentity = new AmrIdentityClient({
-      apiUrl: AMR_API_URL,
-      internalToken: INTERNAL_TOKEN,
-      oneTapApiUrl: AMR_INTERNAL_ONE_TAP_URL,
-      oneTapInternalToken: ONE_TAP_INTERNAL_TOKEN,
-      cache,
-      fetcher: async (input, init) => {
-        const url = new URL(String(input));
-        if (url.pathname === '/api/internal/identity/ba_pricing') {
-          const workspaceId = url.searchParams.get('workspaceId');
-          return Response.json({
-            active: true, status: 'active', authUserId: 'ba_pricing', appUserId: 'usr_pricing',
-            workspace: {
-              workspaceId, workspaceName: 'Pro', workspaceType: 'team', workspaceMemberId: 'wm_pricing',
-              role: 'owner', lifecycleState: 'active', effectiveWriteAccess: 'writable',
-            },
-          });
-        }
-        if (url.pathname === '/api/internal/auth/one-tap/handoff-ticket') {
-          tickets.push(JSON.parse(String(init?.body)));
-          return Response.json({ ticket: 'pricing-ticket', handoffUrl: destination, expiresAt: '2030-01-01T00:00:00.000Z' });
-        }
-        return new Response(null, { status: 404 });
-      },
-    });
-    const app = createAuthRoutes({ config, store, cache, amrIdentity });
+    }));
+  }
 
+  registerPricingTicketTests(makePricingFixture, PUBLIC_ORIGIN);
+
+  it('binds signed-in Pricing handoffs to the active AMR workspace while guest Pricing stays public (OPEND-6737)', async () => {
+    const { app, headers, tickets, destination } = await makePricingFixture(false);
     for (const pathname of ['/pricing', '/zh/pricing']) {
       const link = (extra: Record<string, string> = {}) => '/auth/upgrade-handoff?' + new URLSearchParams({
         targetPath: pathname,

@@ -109,7 +109,7 @@ export function McpConnectionPage({
   const { t, locale } = useI18n();
   const toast = useToast();
   const community = useCommunityLink();
-  const { info, failed, retry } = useIntegrationInfo();
+  const { info, setupHelpUrl, failed, retry } = useIntegrationInfo();
   const brandKitEnabled = useCloudFeatureEnabled('brandKit');
   const modelProvidersEnabled = useCloudFeatureEnabled('modelProviders');
   const httpTransport = isStreamableHttpTransport(info?.transport) ? info.transport : null;
@@ -228,11 +228,11 @@ export function McpConnectionPage({
 
   const supported = supportsConnection(client, info);
   const language = locale === 'zh-CN' ? 'zh-CN' : 'en';
-  const prompt = setupPrompt(info, client.host, language, t).replace('MCP / CLI', agent);
-  const taskSetupPrompt = setupPrompt(info, client.host, language, t, { waitForBrief: false }).replace('MCP / CLI', agent);
+  const prompt = setupPrompt(info, client.host, language, t, { setupHelpUrl }).replace('MCP / CLI', agent);
+  const taskSetupPrompt = setupPrompt(info, client.host, language, t, { waitForBrief: false, setupHelpUrl }).replace('MCP / CLI', agent);
   const examplePrompt = supported
     ? taskSetupPrompt
-    : setupPrompt(info, 'mcp', language, t, { waitForBrief: false }).replace('MCP / CLI', t('your Agent'));
+    : setupPrompt(info, 'mcp', language, t, { waitForBrief: false, setupHelpUrl }).replace('MCP / CLI', t('your Agent'));
   const manual = info
     ? desktop
       ? claudeDesktopManualConnection(info, language)
@@ -463,7 +463,7 @@ export function McpConnectionPage({
                   <span className="om-mcp-h1-logo om-mcp-h1-od" aria-hidden="true">
                     <img src={designSystemAsset(brand.loadingMark)} alt="" />
                   </span>
-                  <span>{hostedGame ? 'OpenGame' : 'OpenDesign'}</span>
+                  <span>OpenDesign</span>
                 </span>
                 {heroLine2After.trim() ? <span>{heroLine2After.trim()}</span> : null}
               </span>
