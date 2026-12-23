@@ -72,7 +72,9 @@ function preserveDraft(props: EntitlementPromoModalProps, returnTo: string, save
 
 async function resumeGameInteraction(props: EntitlementPromoModalProps) {
   if (!isGameInteraction(props.pendingRedirectDraft) || !props.onAuthSuccess) return;
-  try { await props.onAuthSuccess(); } catch { /* The interaction owns its error feedback. */ }
+  try { await props.onAuthSuccess(); } catch {
+    // fail-open: The interaction owns its error feedback and the account is already confirmed.
+  }
 }
 
 export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
@@ -146,7 +148,9 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
           committed.current = true;
           const current = latest.current;
           // Home composers provide their draft only through the save callback.
-          try { preserveDraft(current, returnTo); } catch { /* A draft storage error cannot undo a confirmed session. */ }
+          try { preserveDraft(current, returnTo); } catch {
+            // fail-open: A draft storage error cannot undo a confirmed session or block the original action.
+          }
           await resumeGameInteraction(current);
           if (!closed.current) (current.onCompleted ?? current.onClose)();
         },

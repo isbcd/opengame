@@ -156,7 +156,7 @@ async function run(browser, scenario, mobile) {
     if (privateValues.test(url.href) || (url.origin !== api && privateValues.test(request.postData() ?? ''))) errors.push('Unexpected destination');
     if (url.origin === studio) {
       if (path === STUDIO_CSP_REPORT_PATH) return route.fulfill({ status: 204 });
-      if (path === '/motion-api/tracking' && request.method() === 'GET') return route.fulfill({ json: {} });
+      if (path.endsWith('/tracking') && request.method() === 'GET') return route.fulfill({ json: {} });
       if (path === '/control') return html(inject, policy(false));
       if (path === '/agent') return html(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="od-public-base" content="/studio" data-origin="${studio}" data-api="/studio" data-auth="/studio" data-assets="/studio">
