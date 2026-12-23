@@ -80,6 +80,7 @@ describe('useLandingHomeHandoff', () => {
       root.unmount();
     });
     container.remove();
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     mocks.cloud = true;
@@ -163,6 +164,7 @@ describe('useLandingHomeHandoff', () => {
     ['claim read', 'failed', 'read_failed'], ['claim', 'failed', 'save_failed'], ['read', 'failed', 'read_failed'], ['guest', 'failed', 'read_failed'],
     ['upload', 'failed', 'unknown'], ['other', '', ''], ['consumed', '', ''], ['other owner', '', ''], ['legacy', '', ''],
   ])('reports the terminal state once without personal data for %s', async (scenario, result, reason_code) => {
+    vi.useFakeTimers();
     const send = vi.fn().mockResolvedValue(new Response(null, { status: 204 }));
     vi.stubGlobal('fetch', send);
     const id = 'h-model-1';
@@ -214,6 +216,8 @@ describe('useLandingHomeHandoff', () => {
     edit(record.prompt);
     edit(record.prompt);
     await act(async () => controls.setEpoch(2));
+    await flush();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     await flush();
     expect(send).toHaveBeenCalledTimes(result ? 1 : 0);
     if (!result) return;

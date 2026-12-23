@@ -32,6 +32,8 @@ import { uploadSuperAgentFile } from './superAgentClient';
 
 // Object spread keeps this guard through queueing. JSON serialization never carries it.
 const submissionCheck = Symbol('landing owner check');
+const retryDelay = 1000;
+type LandingRetry = { id: string; epoch: number; deadline: number; timer?: number; notified?: boolean };
 const transferFailed = 'Your prompt could not be transferred. Resubmit it from the homepage.';
 const accountUnverified = 'We could not verify your account. Return to the homepage in this tab and resubmit. Add any attachments again.';
 type GuardedPayload = LandingEntry & {
@@ -159,7 +161,7 @@ function useStudioLandingHomeHandoff({
   const pendingModelDispatchRef = useRef<PendingModelDispatch | null>(null);
   const retryQueuedRef = useRef(false);
   const [retryTick, setRetryTick] = useState(0);
-  const retry = useRef<{ id: string; timer: number; epoch: number; notified?: boolean } | null>(null);
+  const retry = useRef<LandingRetry | null>(null);
   const claimedRef = useRef<{
     id: string;
     owner: HostedAccountIdentity | null;
@@ -188,13 +190,27 @@ function useStudioLandingHomeHandoff({
     if (retryQueuedRef.current) {
       retryQueuedRef.current = false;
       setRetryTick(tick => tick + 1);
-    } else if (retry.current?.id !== id) {
-      retry.current = { id, epoch: lastAttemptEpoch.current, timer: window.setTimeout(() => setRetryTick(tick => tick + 1), 1000) };
-    } else if (onExhausted) {
-      if (retry.current.notified) return;
-      retry.current.notified = true;
-      onExhausted();
-    } else terminal(id).report(writeFailed ? 'save_failed' : 'read_failed');
+      return;
+    }
+    const previous = retry.current?.id === id ? retry.current : null;
+    if (previous?.notified || previous?.timer !== undefined) return;
+    const epoch = lastAttemptEpoch.current;
+    const now = Date.now();
+    // Give a refreshed identity its own retry, but cap repeated refreshes at two delay intervals.
+    if (!previous || (previous.epoch !== epoch && now < previous.deadline)) {
+      const deadline = previous?.deadline ?? now + 2 * retryDelay;
+      const next: LandingRetry = { id, epoch, deadline };
+      retry.current = next;
+      next.timer = window.setTimeout(() => {
+        if (retry.current !== next) return;
+        next.timer = undefined;
+        setRetryTick(tick => tick + 1);
+      }, Math.min(retryDelay, deadline - now));
+      return;
+    }
+    previous.epoch = epoch;
+    if (onExhausted) onExhausted();
+    else terminal(id).report(writeFailed ? 'save_failed' : 'read_failed');
   }, [terminal]);
 
   // Always read the latest readiness state inside async steps so mid-flight updates
@@ -333,6 +349,11 @@ function useStudioLandingHomeHandoff({
         if (lastAttemptEpoch.current !== cloudAccountEpoch || lastLoaded.current !== agentsLoaded) retryQueuedRef.current = true;
         return;
       }
+      const pending = retry.current;
+      if (pending && (pending.id !== homeHandoffId || pending.epoch !== cloudAccountEpoch)) {
+        window.clearTimeout(pending.timer);
+        retry.current = pending.id === homeHandoffId ? { ...pending, timer: undefined } : null;
+      }
       lastAttemptEpoch.current = cloudAccountEpoch;
       lastLoaded.current = agentsLoaded;
       consumingLandingHandoffRef.current = homeHandoffId;
@@ -354,10 +375,12 @@ function useStudioLandingHomeHandoff({
           if (!source || source === 'expired' || taken) return;
         }
         const latest = latestRef.current;
+        const current = retry.current;
         if (!mounted.current || !latest.active || latest.cloudGuest || currentGameUrl().href !== url.href ||
-          completed.current === homeHandoffId) return;
+          completed.current === homeHandoffId || current?.id !== homeHandoffId || current.notified ||
+          current.epoch !== latest.cloudAccountEpoch || attemptAccountEpoch !== latest.cloudAccountEpoch) return;
+        current.notified = true;
         event.report('read_failed');
-        if (retry.current?.epoch !== latest.cloudAccountEpoch || attemptAccountEpoch !== latest.cloudAccountEpoch) return;
         latest.onNotice?.(readFailure === 'account' ? accountUnverified : transferFailed);
       };
       const tracksCloudAccountEpoch = getCachedCloudDisklessMode();
