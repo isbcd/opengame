@@ -7,7 +7,9 @@ import { I18nProvider } from '../../i18n/I18n';
 import { AssetGenerationCard } from '../AssetCreationVisuals';
 import { BLACK_FRIDAY_STARTS_AT } from '../campaignAttribution';
 import { GenerationParameters, emptyParameters } from '../GenerationParameters';
+import { MediaGenerator } from '../MediaGenerator';
 import { MediaModelPopover } from '../MediaModelPopover';
+import { usePlayerStore } from '../../player/store/playerStore';
 import { TemplateUsageBadge } from '../TemplateUsageBadge';
 import {
   getTemplateUsageCount,
@@ -557,6 +559,67 @@ describe('Wave 2 Monetization Pack (E03, E19, E15, E20, E21, E22)', () => {
           );
         });
         expect(host.querySelector('[data-testid="e21-wait-upsell-bar"]')).toBeNull();
+      }
+    });
+
+    it('renders E21 inside the Motion MediaGenerator dialog for active jobs and suppresses it when concurrency queue banner is active', async () => {
+      const activeJobs: GenerationJob[] = [runningJob];
+      const fetchMock = vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        if (url.includes('models/capabilities')) return Response.json({ providers: [{ id: 'opendesign', available: true }], routes: {} });
+        if (url.includes('/models?')) return Response.json({ models: [runningJob.model], nextOffset: null });
+        if (url.includes('project/status')) return Response.json({ projectId: 'proj-1' });
+        if (url.includes('/generations?')) return Response.json({ jobs: activeJobs });
+        return Response.json({});
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      usePlayerStore.setState({ timelineProjectId: 'proj-1' });
+      try {
+        await act(async () => {
+          root.render(
+            <I18nProvider initialLocale="en">
+              <MediaGenerator
+                request={{ id: 'mg-e21-running', intent: 'generate', modality: 'video', prompt: 'sunrise' }}
+                onClose={vi.fn()}
+                onSettings={vi.fn()}
+              />
+            </I18nProvider>,
+          );
+        });
+        const bar = host.querySelector('[data-testid="e21-wait-upsell-bar"]');
+        expect(bar).not.toBeNull();
+        expect(bar!.getAttribute('data-target-plan')).toBe('plus');
+        expect(bar!.getAttribute('data-placement-id')).toBe('cloud_web__studio__motion__video__wait_upsell');
+        expect(host.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).toBeNull();
+
+        // Concurrency-limited queue job shows the concurrency banner and suppresses E21.
+        activeJobs.splice(0, activeJobs.length, {
+          ...runningJob,
+          id: 'job-mg-conc',
+          state: 'queued',
+          phase: 'queued_busy',
+          queueReason: 'concurrency_limit',
+          concurrencyLimit: 3,
+        });
+        await act(async () => { root.unmount(); });
+        root = createRoot(host);
+        resetGenerationWaitUpsellDismissal();
+        await act(async () => {
+          root.render(
+            <I18nProvider initialLocale="en">
+              <MediaGenerator
+                request={{ id: 'mg-e21-concurrency', intent: 'generate', modality: 'video', prompt: 'sunrise' }}
+                onClose={vi.fn()}
+                onSettings={vi.fn()}
+              />
+            </I18nProvider>,
+          );
+        });
+        expect(host.querySelector('[data-testid="concurrency-queue-upgrade-bar"]')).not.toBeNull();
+        expect(host.querySelector('[data-testid="e21-wait-upsell-bar"]')).toBeNull();
+      } finally {
+        usePlayerStore.getState().reset();
+        vi.unstubAllGlobals();
       }
     });
 

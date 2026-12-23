@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useI18n } from '../../i18n/I18n';
 import { mapCreativePageToV2Page } from '../../router/routeRegistry';
+import { useV2RouteContext } from '../../router/V2RouteContext';
 import { useAccountSummary } from '../AccountSettings';
 import type { CreativePage } from '../exploreTracking';
 import { getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../swrCache';
@@ -41,11 +42,12 @@ export function MonthlyToAnnualNudgeBar({
   const accountKey = resolveAccountStorageKey(account);
   const storageEpoch = getPrivateStorageEpoch();
   const studio = deliverableAnnualStudioId(artifactKind);
+  const routeCtx = useV2RouteContext({ page: mapCreativePageToV2Page(pageName) });
   const [mountToken] = useState(() => createAnnualNudgeMountToken(artifactId));
   const [allowed, setAllowed] = useState(false);
 
   useEffect(() => {
-    if (!currentPlan) {
+    if (!currentPlan || routeCtx.suppressed) {
       setAllowed(false);
       return;
     }
@@ -60,9 +62,9 @@ export function MonthlyToAnnualNudgeBar({
     return subscribeAnnualNudgeChange(() => {
       setAllowed(isAnnualNudgeSlotOwner(accountKey, mountToken));
     });
-  }, [currentPlan, accountKey, mountToken]);
+  }, [currentPlan, routeCtx.suppressed, accountKey, mountToken]);
 
-  if (!currentPlan || !allowed) return null;
+  if (!currentPlan || routeCtx.suppressed || !allowed) return null;
 
   return (
     <HighArpuInlineBar

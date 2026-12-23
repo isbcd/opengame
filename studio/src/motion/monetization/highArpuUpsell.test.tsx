@@ -382,6 +382,42 @@ describe('E25 + E26 high-ARPU upsell resolvers & components', () => {
       expect(host.querySelector('[data-testid="e25-monthly-to-annual-bar"]')).not.toBeNull();
     });
 
+    it('skips claiming the 7-day slot and writing shownAt while the keep-alive route is suppressed', async () => {
+      mocks.account = { state: 'signed-in', authMode: 'oidc', appUserId: 'usr_suppressed', plan: 'plus', billingInterval: 'month' };
+      const storageKey = 'opendesign.e25-annual-nudge.v1:usr_suppressed';
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <V2RouteContext.Provider value={{ arrival: null, suppressed: true }}>
+              <MonthlyToAnnualNudgeBar artifactId="suppressed-art-1" artifactKind="game-project" pageName="creative_studio" />
+            </V2RouteContext.Provider>
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="e25-monthly-to-annual-bar"]')).toBeNull();
+      expect(safeLocalStorage()?.getItem(storageKey)).toBeNull();
+      expect(mocks.trackV2ElementViewedWithEntryId).not.toHaveBeenCalled();
+
+      // Once the keep-alive route becomes active, the bar claims the slot and records a real impression.
+      await act(async () => {
+        root.render(
+          <I18nProvider initialLocale="zh-CN">
+            <V2RouteContext.Provider
+              value={{
+                arrival: { arrivalKey: 'chat:game', page: 'chat', scene: 'game', studio: 'game', workType: 'game' },
+                suppressed: false,
+              }}
+            >
+              <MonthlyToAnnualNudgeBar artifactId="suppressed-art-1" artifactKind="game-project" pageName="creative_studio" />
+            </V2RouteContext.Provider>
+          </I18nProvider>,
+        );
+      });
+      expect(host.querySelector('[data-testid="e25-monthly-to-annual-bar"]')).not.toBeNull();
+      expect(safeLocalStorage()?.getItem(storageKey)).toContain('shownAt');
+      expect(mocks.trackV2ElementViewedWithEntryId).toHaveBeenCalledTimes(1);
+    });
+
     it('forwards dedicated placementId into routeUpgradeClick across E25, E26 low-quota, and E03 picker footer in local/desktop mode', async () => {
       setCachedCloudDisklessMode(false);
       mocks.account = { state: 'signed-in', authMode: 'oidc', appUserId: 'usr_local', plan: 'plus', billingInterval: 'month' };
