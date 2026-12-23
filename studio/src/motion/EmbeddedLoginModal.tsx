@@ -19,6 +19,17 @@ import { directEmail } from '../api/directEmail';
 import { beginStudioLogin } from './hostedPopupLogin';
 import { publicUrl } from '../utils/publicBase';
 
+// Keep every direct sign-in control inside the same private surface.
+const directCaptureAttributes = hostedPopupApi ? {
+  'data-studio-auth-private': '',
+  'data-tracert-ignore': '',
+  'data-tracert-mask': '',
+  'data-ph-no-capture': '',
+  'data-sentry-block': '',
+  'data-sentry-mask': '',
+  'data-clarity-mask': 'true',
+} : undefined;
+
 type Begin = EmbeddedAuthFormProps['providers'] & { attemptId?: string; embeddedEmailEnabled: boolean };
 type Start = { kind: 'password' | 'register' | 'set_password' };
 type Verify = { stage: 'profile'; needsName: boolean };
@@ -191,10 +202,7 @@ export function EmbeddedLoginModal(props: EntitlementPromoModalProps) {
   };
   if (!props.open) return null;
   return <dialog ref={dialog} className="om-dialog om-embedded-auth" data-theme={theme}
-    data-studio-auth-private={hostedPopupApi ? '' : undefined} data-ph-no-capture={hostedPopupApi ? '' : undefined}
-    data-tracert-mask={hostedPopupApi ? '' : undefined}
-    data-tracert-ignore={hostedPopupApi ? '' : undefined} data-clarity-mask={hostedPopupApi ? 'true' : undefined}
-    data-sentry-block={hostedPopupApi ? '' : undefined} data-sentry-mask={hostedPopupApi ? '' : undefined}
+    {...directCaptureAttributes}
     data-challenge-required={configuration?.embeddedEmailEnabled && configuration.turnstile.enabled ? true : undefined} aria-label={t('Welcome to OpenDesign')}
     onCancel={event => { event.preventDefault(); close(); }}>
     <div className="om-embedded-auth-layout">
