@@ -193,3 +193,9 @@
     justify-content: center;
   }
 }
+
+.om-fable-hub-page > .om-gallery-sticky-header {
+  background: transparent;
+  -webkit-backdrop-filter: blur(22px);
+  backdrop-filter: blur(22px);
+}
