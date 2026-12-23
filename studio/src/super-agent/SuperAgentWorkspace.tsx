@@ -2135,6 +2135,7 @@ export function SuperAgentWorkspace({
       followUpBehavior?: SuperAgentFollowUpMode;
       /** Reuse a caller-owned requestId so retries of the same logical send are deduplicated by the gateway. */
       requestId?: string;
+      turnRequestId?: string;
       /** Told which conversation the message went to (the running one, or the one created for it). */
       onTargetChat?: (chatId: string) => void;
       /** Leave the composer's draft attachments untouched (system-initiated sends such as account resume). */
@@ -2154,7 +2155,7 @@ export function SuperAgentWorkspace({
     const scopeStillOwned = () => composerScopeRef.current.key === sendScopeKey;
     beginSending();
     try {
-      const requestId = meta?.requestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      const requestId = meta?.requestId ?? meta?.turnRequestId ?? (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `sa-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`);
       const outgoingAttachments = meta?.overrideAttachments ?? attachmentsRef.current;
