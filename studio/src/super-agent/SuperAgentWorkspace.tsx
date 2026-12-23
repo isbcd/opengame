@@ -3176,7 +3176,7 @@ export function SuperAgentWorkspace({
   const remixInFlightRef = useRef(false);
   const remixedCopyIdRef = useRef<string | null>(null);
   const gameSubmission = useGameSubmission();
-  const handleRemixGame = useCallback(async (game: GameCard, overrides?: GameRemixOverrides, submission = gameSubmission(game.id), feedback?: GameRemixFeedback): Promise<GameCard | null> => {
+  const handleRemixGame = useCallback(async (game: GameCard, overrides?: GameRemixOverrides, submission = gameSubmission(game.id), feedback?: GameRemixFeedback): Promise<GameCard | null | void> => {
     if (game.multiplayer || isExternalEmbedRemixBlocked(game.id) || remixInFlightRef.current) return null;
     remixInFlightRef.current = true;
     try {
@@ -3211,6 +3211,7 @@ export function SuperAgentWorkspace({
       await handlePlayGame(created.game);
       return created.game;
     } catch (error) {
+      if (error instanceof AcceptedChatOutsideScope) return;
       reportGameCreate('remix', { error: error instanceof TypeError ? 'service_unavailable' : 'rejected' }, { source: game });
       if (!showConflict(error, submission, undefined, feedback)) showToast(t('Could not remix template'), 'error');
       return null;
@@ -3410,7 +3411,7 @@ export function SuperAgentWorkspace({
         if (!overrides) showToast(t('Remix - edit in the left input box'), 'info', 'feedback');
         return copy;
       } catch (error) {
-        if (error instanceof AcceptedChatOutsideScope) return null;
+        if (error instanceof AcceptedChatOutsideScope) return;
         if (firstPrompt && (error as { current?: unknown })?.current) restoreRejectedText(route, error, submission, firstPrompt, undefined, feedback);
         else if (!showConflict(error, submission, undefined, feedback)) showToast(error instanceof Error ? error.message : t('Could not remix template'), 'error', 'feedback');
         return null;

@@ -1,3 +1,4 @@
+import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
 import type { ChatSend, ChatQueueEdit } from './chatSend';
 import { chatConflict, takeWorkspaceRetry } from '../utils/chatConflict';
 import { subscribeAccountChanged } from '../gameHostBoundary/account';
@@ -2418,6 +2419,7 @@ export function ConversationStream({
           }
           return;
         } catch (error) {
+          if (error instanceof AcceptedChatOutsideScope) return;
           if (pendingGameText || gameScaffoldSent) restoreComposerDraft(draftSnapshot);
           if (gameScaffoldSent) {
             if (createdGameId && deleteDraftOnSendFailure) {

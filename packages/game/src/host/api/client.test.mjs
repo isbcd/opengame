@@ -21,6 +21,7 @@ test('mounted clients route account operations to the host and isolate late tuni
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const entry = resolve(dir, 'entry.ts');
   writeFileSync(entry, `
+    export { AcceptedChatOutsideScope } from '../../../studio/src/utils/chatResponseScope';
     export * as chats from '../../../studio/src/super-agent/superAgentClient';
     export { buildHostedChannelPackage } from '../../../studio/src/super-agent/gamePublish/gamePackage';
     export { wechatClient } from '../../../studio/src/super-agent/gamePublish/wechatClient';
@@ -181,6 +182,10 @@ test('mounted clients route account operations to the host and isolate late tuni
     },
   });
   t.after(release);
+  const lateTrailer = ui.motionApi('/games/demo/trailer', { method: 'POST', headers: { 'x-studio-draft-user-id': 'first' } });
+  change();
+  await assert.rejects(lateTrailer, error => error instanceof ui.AcceptedChatOutsideScope);
+  calls.length = 0;
   const clip = { kind: 'motion-export', url: LEGACY_API_PREFIX + '/exports/one/file' };
   assert.equal(ui.resolveMotionExportPlayUrl(clip, true), base + '/exports/one/view');
   assert.equal(ui.resolveMotionExportDownloadUrl(clip, true), base + '/exports/one/download');

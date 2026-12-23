@@ -1,3 +1,4 @@
+import { AcceptedChatOutsideScope } from '../utils/chatResponseScope';
 import { submissionConflict, type ChatOwner } from '../../../shared/chat-submission';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { newMotionTarget } from '../utils/motionLane';
@@ -108,6 +109,7 @@ export async function motionApi<T>(path: string, init?: MotionApiRequestInit, pr
   // route's sign-in gate; they must not retire the current account again.
   const alreadyGuest = isKnownCloudGuest() || (!getCachedCloudDisklessMode() && !getPrivateSwrIdentity());
   if (!current && !publicCatalog && !currentAccount && !(response.status === 401 && alreadyGuest)) {
+    if (owner && isMutating && response.ok) throw new AcceptedChatOutsideScope();
     throw new DOMException('The active workspace changed.', 'AbortError');
   }
   if (!response.ok) {
