@@ -26,7 +26,11 @@ import {
   type WorkflowAppStepStatus,
 } from '../../shared/workflow-apps.ts';
 import type { Model } from '../../shared/gateway.ts';
-import { usesInputImageRatio } from '../../shared/generation-options.ts';
+import {
+  compatibleImageResolutions,
+  generationOptions,
+  usesInputImageRatio,
+} from '../../shared/generation-options.ts';
 import type { AuthContext } from '../contracts/auth.ts';
 import type { StoragePort } from '../contracts/storage.ts';
 import type { WorkflowAppActorSnapshot } from '../db/schema/workflow-apps.ts';
@@ -599,6 +603,83 @@ function runArtifactUrl(appSlug: string, runId: string, slot: string): string {
   );
 }
 
+const DEFAULT_IMAGE_FALLBACK_MODELS = [
+  'seedream-5.0-flash',
+  'nano-banana-3',
+  'nano-banana-2-lite',
+  'gpt-image-2.6-high',
+  'gpt-image-2.6',
+] as const;
+
+function resolveLiveImageModel(
+  preferredModelId: string,
+  liveModels: readonly Model[],
+  preferredRatio?: string,
+): { modelId: string; parameters: Record<string, unknown> } {
+  const liveImageModels = liveModels.filter((m) => m.modality === 'image');
+  const candidates = [preferredModelId, ...DEFAULT_IMAGE_FALLBACK_MODELS];
+  const matched =
+    candidates
+      .map((candidate) => liveImageModels.find((m) => m.modelId === candidate))
+      .find((m): m is Model => Boolean(m)) ?? liveImageModels[0];
+  const modelId = matched?.modelId ?? preferredModelId;
+
+  if (!matched) {
+    return {
+      modelId,
+      parameters: modelId.startsWith('seedream-') ? { size: '2K' } : {},
+    };
+  }
+
+  const opts = generationOptions(matched, false);
+  const ratioField = opts?.fields.find((f) => f.key === 'aspect_ratio');
+  const resolutionField = opts?.fields.find((f) => f.key === 'resolution');
+  const sizeField = opts?.fields.find((f) => f.key === 'size');
+
+  if (ratioField && resolutionField) {
+    const ratioChoices = (ratioField.choices ?? []).map((c) => String(c.value));
+    const chosenRatio =
+      (preferredRatio && ratioChoices.includes(preferredRatio) ? preferredRatio : undefined) ??
+      (typeof ratioField.default === 'string' && ratioChoices.includes(ratioField.default)
+        ? ratioField.default
+        : undefined) ??
+      ratioChoices[0];
+    const compatible = chosenRatio ? compatibleImageResolutions(matched, chosenRatio, false) : undefined;
+    const resolutionChoices =
+      compatible && compatible.length > 0
+        ? compatible
+        : (resolutionField.choices ?? []).map((c) => String(c.value));
+    const chosenResolution =
+      resolutionChoices.find((r) => /^2k$/i.test(r)) ??
+      resolutionChoices.find((r) => /^1k$/i.test(r)) ??
+      (typeof resolutionField.default === 'string' && resolutionChoices.includes(resolutionField.default)
+        ? resolutionField.default
+        : undefined) ??
+      resolutionChoices[0];
+    if (chosenRatio && chosenResolution) {
+      return {
+        modelId,
+        parameters: { aspect_ratio: chosenRatio, resolution: chosenResolution },
+      };
+    }
+  }
+
+  if (sizeField) {
+    const sizeChoices = (sizeField.choices ?? []).map((c) => String(c.value));
+    const chosenSize =
+      sizeChoices.find((s) => /^2k$/i.test(s)) ??
+      (typeof sizeField.default === 'string' && sizeChoices.includes(sizeField.default)
+        ? sizeField.default
+        : undefined) ??
+      sizeChoices[0];
+    if (chosenSize) {
+      return { modelId, parameters: { size: chosenSize } };
+    }
+  }
+
+  return { modelId, parameters: {} };
+}
+
 export class WorkflowAppRunner {
   private readonly store: WorkflowAppsStore;
   private readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'>;
@@ -862,6 +943,16 @@ export class WorkflowAppRunner {
       let turnaround = state.turnaround;
 
       if (!turnaround?.mediaJobId) {
+        let liveModels: readonly Model[] = [];
+        if (this.listModels) {
+          try {
+            liveModels = await this.listModels(actor);
+          } catch {
+            // fail-open: fall back to default model ID when live catalog lookup is unavailable.
+            liveModels = [];
+          }
+        }
+        const resolvedImage = resolveLiveImageModel(cfg.imageModel, liveModels, '3:2');
         const castDesc = state.plan.characters
           .map((c) => `${c.name}: ${c.appearance}; wardrobe: ${c.wardrobe}`)
           .join(' | ');
@@ -870,18 +961,15 @@ export class WorkflowAppRunner {
           run.input.adaptationNote?.trim() ? ` Adaptation note: ${run.input.adaptationNote.trim()}.` : ''
         }${adjustSuffix}`;
 
-        const imageParams: Record<string, unknown> = cfg.imageModel.startsWith('seedream-')
-          ? { size: '2K' }
-          : { aspect_ratio: '3:2' };
         const submitted = parseMediaJobPayload(
           await this.mediaJobs.submitGeneration(actor, {
             modality: 'image',
             mode: 'text-to-image',
-            model: cfg.imageModel,
+            model: resolvedImage.modelId,
             prompt,
             requestId,
             name: `${run.title} - Turnaround V${turnaroundVersion}`,
-            parameters: imageParams,
+            parameters: resolvedImage.parameters,
           }),
         );
 
@@ -913,7 +1001,7 @@ export class WorkflowAppRunner {
             id: `trace_${requestId}`,
             stepId: 'turnaround',
             operation: 'atomic_image',
-            model: cfg.imageModel,
+            model: resolvedImage.modelId,
             requestId,
             status:
               submitted.state === 'completed'
@@ -1405,10 +1493,31 @@ export class WorkflowAppRunner {
 
       if (spec.kind === 'image' || spec.kind === 'video') {
         const modality = spec.kind;
-        const model =
+        const requestedModel =
           spec.model ||
           (modality === 'image' ? DEFAULT_DRAMA_AD_CONFIG.imageModel : DEFAULT_DRAMA_AD_CONFIG.videoModel);
         const existingJobId = existingStep?.mediaJobIds?.[0];
+        let liveModels: readonly Model[] = [];
+        if (!existingJobId && this.listModels) {
+          try {
+            liveModels = await this.listModels(actor);
+          } catch {
+            liveModels = [];
+          }
+        }
+        const resolvedImage =
+          modality === 'image'
+            ? resolveLiveImageModel(requestedModel, liveModels, spec.aspectRatio)
+            : null;
+        const liveVideoModels = modality === 'video' ? liveModels.filter((m) => m.modality === 'video') : [];
+        const matchedVideo =
+          modality === 'video'
+            ? (liveVideoModels.find((m) => m.modelId === requestedModel) ?? liveVideoModels[0])
+            : undefined;
+        const model =
+          modality === 'image'
+            ? (resolvedImage?.modelId ?? requestedModel)
+            : (matchedVideo?.modelId ?? requestedModel);
         const refList =
           spec.usePreviousAssetRef && lastAsset
             ? [
@@ -1420,8 +1529,12 @@ export class WorkflowAppRunner {
               ]
             : [];
 
-        const supportsFixedRefRatio =
-          model === 'doubao-seedance-2-6-261215' || model === 'magi-2' || refList.length === 0;
+        const needsAdaptiveRatio =
+          modality === 'video' &&
+          refList.length > 0 &&
+          (matchedVideo
+            ? usesInputImageRatio(matchedVideo, refList, { ratio: spec.aspectRatio })
+            : model !== 'doubao-seedance-2-6-261215' && model !== 'magi-2');
         const result = parseMediaJobPayload(
           existingJobId
             ? await this.mediaJobs.getJob(actor, existingJobId)
@@ -1434,14 +1547,10 @@ export class WorkflowAppRunner {
                 name: `${run.title} - ${spec.label}`,
                 parameters:
                   modality === 'image'
-                    ? model.startsWith('seedream-')
-                      ? { size: '2K' }
-                      : spec.aspectRatio
-                        ? { aspect_ratio: spec.aspectRatio }
-                        : {}
+                    ? (resolvedImage?.parameters ?? {})
                     : {
                         ...(spec.aspectRatio
-                          ? { ratio: supportsFixedRefRatio ? spec.aspectRatio : 'adaptive' }
+                          ? { ratio: needsAdaptiveRatio ? 'adaptive' : spec.aspectRatio }
                           : {}),
                         ...(spec.durationSec
                           ? {

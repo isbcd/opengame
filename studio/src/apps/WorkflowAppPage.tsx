@@ -1427,6 +1427,19 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                             className="od-wa-cast-img"
                             onClick={() => setLightboxUrl(activeCastDisplayUrl)}
                           />
+                        ) : selectedRun.status === 'failed' || selectedRun.status === 'cancelled' ? (
+                          <div className="od-wa-stage-empty">
+                            <span className={statusTagClass(selectedRun.status)}>
+                              {statusLabel(selectedRun.status)}
+                            </span>
+                            <div className="od-wa-stage-empty-desc">
+                              {selectedRun.errorMessage ||
+                                selectedRun.state.turnaround?.error ||
+                                t('Current step: {step}. Persisted on server; closing this page will not interrupt the run.', {
+                                  step: stepLabel(selectedRun.currentStep),
+                                })}
+                            </div>
+                          </div>
                         ) : (
                           <div className="od-wa-stage-empty">
                             <RemixIcon name="loader-4-line" size={22} />
