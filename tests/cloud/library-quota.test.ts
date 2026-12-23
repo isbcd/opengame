@@ -57,7 +57,7 @@ test('tier overrides merge over defaults and ignore malformed JSON', () => {
   assert.equal(quotaForPlan('plus', broken), 5 * GIB);
 });
 
-test('config registry exposes safe observe-only defaults', () => {
+test('without quota environment variables, over-quota writes remain observe-only', async () => {
   const config = parseConfig({
     APP_PRODUCT: 'opengame',
     AUTH_MODE: 'dev',
@@ -69,6 +69,12 @@ test('config registry exposes safe observe-only defaults', () => {
   assert.equal(config.LIBRARY_QUOTA_WARNING_RATIO, 0.8);
   assert.equal(config.LIBRARY_QUOTA_CRITICAL_RATIO, 0.95);
   assert.equal(config.LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY, 'fail_open');
+  for (const input of [config, undefined]) {
+    const guard = createLibraryQuotaGuard({ db: noDb, config: input, gateway: billing('free') });
+    assert.equal(guard.settings.hardBlockEnabled, false);
+    await guard.assertCapacity(ctx, 2 * GIB);
+    assert.equal(await guard.reserve(ctx, 'upload:oversized', 2 * GIB), false);
+  }
 });
 
 test('warning levels use the 80/95/100 thresholds', () => {

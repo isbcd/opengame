@@ -67,7 +67,7 @@ import type { ExportJob } from './workspace.ts';
 import { cliPath, ensureRuntime, execute, HYPERFRAMES_VERSION, inspectProject, pluginRoot, runHyperframes, startStudio, stopCommands } from './hyperframes.ts';
 import type { Studio } from './hyperframes.ts';
 import { VERSION } from './preview.ts';
-import { templates } from './template-library.ts';
+import { lookupTemplate, templates } from './template-library.ts';
 import { templateRecipe } from './template-catalog.ts';
 import { templateCatalogFor } from './prism-templates.ts';
 import { upgradeTemplateGuidePage, compactNativeGuideStage, authoredTemplateGuide } from './shared/template-guide.ts';
@@ -938,15 +938,16 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
       }
       return json(res, 404, { error: 'MCP management endpoint not found' });
     }
+    const automationHostFor = (paidRunApproved: boolean) => createAutomationHost({
+      store: store.workspaceStore ?? store,
+      origin: () => originUrl,
+      phase1: () => ensurePhase1(store, context, originUrl),
+      runtimeRoot: context.runtimeRoot,
+      paidRunApproved,
+    });
     if (motionRequest && url.pathname.startsWith('/api/content-batches')) {
       const batches = contentBatchesFor(store);
-      const automationHost = createAutomationHost({
-        store: store.workspaceStore ?? store,
-        origin: () => originUrl,
-        phase1: () => ensurePhase1(store, context, originUrl),
-        runtimeRoot: context.runtimeRoot,
-        paidRunApproved: true,
-      });
+      const automationHost = automationHostFor(true);
       if (url.pathname === '/api/content-batches' && req.method === 'GET') {
         return json(res, 200, await batches.list(url.searchParams.has('limit') ? Number(url.searchParams.get('limit')) : undefined));
       }
@@ -1044,13 +1045,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
           const source = action === 'fire' ? 'webhook' : 'manual';
           // A webhook authenticates an unattended trigger, not an interactive
           // paid-media approval. Only a manual launch grants this execution.
-          const automationHost = createAutomationHost({
-            store: store.workspaceStore ?? store,
-            origin: () => originUrl,
-            phase1: () => ensurePhase1(store, context, originUrl),
-            runtimeRoot: context.runtimeRoot,
-            paidRunApproved: source === 'manual',
-          });
+          const automationHost = automationHostFor(source === 'manual');
           return json(res, 200, await triggers.fire(triggerId, payload, automationHost, source, { wait }));
         }
       }
@@ -2248,7 +2243,7 @@ export async function handler(req: IncomingMessage, res: ServerResponse, store =
     }
     const poster = url.pathname.match(/^\/api\/templates\/([a-z-]+)\/poster$/);
     if (poster && req.method === 'GET') {
-      if (!templates.some(item => item.id === poster[1])) return json(res, 404, { error: '模板不存在' });
+      if (!lookupTemplate(poster[1])) return json(res, 404, { error: '模板不存在' });
       const image = await readFile(path.join(pluginRoot, 'template-library', poster[1], 'poster.jpg'));
       res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': image.length }); res.end(image); return;
     }

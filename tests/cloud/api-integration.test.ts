@@ -1,4 +1,6 @@
+import { projectSessionRequest, verifyProjectSessionSwitch } from './session-recovery-api-cases.ts';
 import { registerMediaQueue100ApiCases } from './media-queue-100-api-cases.ts';
+import { registerMergedPreviewOriginCases } from './merged-preview-origin-cases.ts';
 import { registerPrismReadinessCases } from './prism-readiness-api-cases.ts';
 import { connectMcp, registerSignupGrantCases } from './signup-grant-api-cases.ts';
 import { registerSeedance26VideoCases } from './seedance26-api-cases.ts';
@@ -1389,18 +1391,14 @@ describe('Cloud read ownership', () => {
       assert.equal(foreign.status, 404);
     });
 
+    const fixture = { app, authStore, config };
+    const request = projectSessionRequest(fixture);
     const writeSelection = async (owner: typeof a, method: string, pathname: string, elementIds: string[]) => {
       const session = await createBrowserSession(authStore, owner.auth);
-      return app.request(new URL(pathname, config.APP_PUBLIC_ORIGIN), {
-        method,
-        headers: {
-          Cookie: `${SESSION_COOKIE_NAME}=${session.token}`,
-          Origin: config.APP_PUBLIC_ORIGIN,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ elementIds }),
-      });
+      return request(session, pathname, method, elementIds);
     };
+
+    await verifyProjectSessionSwitch(t, fixture, createOwner);
 
     await t.test('GET /api/projects/:id/selection rejects a project in another workspace', async () => {
       const pathname = `/api/projects/${b.project.projectId}/selection`;
@@ -3824,7 +3822,7 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
       const descriptions = [...spaHtml.matchAll(/<meta (?:name|property)="(?:description|og:description|twitter:description)" content="([^"]+)"/g)];
       assert.equal(descriptions.length, 3);
       assert.equal(new Set(descriptions.map(([, description]) => description)).size, 1);
-      assert.match(descriptions[0][1], /^AI 游戏与视频创作工作室/);
+      assert.match(descriptions[0][1], /^AI Game &amp; Video Studio/);
       assert.doesNotMatch(spaHtml, /open.source|开源/i);
       assert.match(spaHtml, /<link rel="preconnect" href="https:\/\/r\.open-design\.ai" crossorigin>/);
       assert.doesNotMatch(spaHtml, /cloud-features|data-game-shell/);
@@ -3833,7 +3831,7 @@ describe('Cloud API Entrypoint — Static Assets, Read-Only GSAP & API 404 vs SP
       assert.match(withGamesHtml, /<meta name="cloud-features" content="gameStudio">/);
       assert.match(withGamesHtml, /<meta name="openmotion-runtime" [^>]*data-game-shell="1">/);
       const spaEtag = spaRes.headers.get('etag') ?? '';
-      assert.match(spaEtag, /^"sha256:[a-f0-9]{64}"$/);
+      assert.match(spaEtag, new RegExp(`^"sha256:${createHash('sha256').update(spaHtml).digest('hex')}:[A-Za-z0-9_-]{43}"$`));
       const spaNotModified = await app.request('/editor/client-route', {
         headers: { 'If-None-Match': spaEtag },
       });
@@ -5137,11 +5135,8 @@ describe('Cloud API Entrypoint — Studio UI Wiring Parity (/preview/open, Works
   });
 });
 
-// ---------------------------------------------------------------------------
-// 7. Comment c5 — Cookie-less Preview Subdomain Isolation & Unified Config
-// ---------------------------------------------------------------------------
-
 describe('Cloud API Entrypoint — Unified Config & Cookie-less Preview Subdomain Isolation (c5)', () => {
+  registerMergedPreviewOriginCases(createApiFixture);
   it('validates c1/c2/c3/c4/c5 config defaults, trimming, bounds, and S3 CORS origin inclusion', () => {
     const defaults = makeConfig();
     assert.equal(defaults.BLOB_GC_GRACE_SECONDS, 604_800);

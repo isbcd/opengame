@@ -1,4 +1,6 @@
-import { INTERNAL_ARTIFACT_ADDRESS, normalizeBrowserAddress, sameBrowserUrl, artifactAddressDisplay, searchWebUrl } from './artifactBrowserAddress';
+import { INTERNAL_ARTIFACT_ADDRESS, normalizeBrowserAddress, artifactAddressDisplay, searchWebUrl } from './artifactBrowserAddress';
+import { sameBrowserUrl } from './browserUrlComparison';
+import { SessionActions } from '../contexts/SessionActions';
 import { embeddedEditors } from '../gameHostBoundary/editor';
 import { createPortal } from 'react-dom';
 import { Button } from 'open-design-ui/button';
@@ -5146,6 +5148,7 @@ export function ArtifactBrowserPane({
                   />
                 </Tooltip>
               )}
+              <SessionActions viewer />
             </div>
           </div>
 

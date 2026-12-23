@@ -1753,7 +1753,7 @@ export async function dispatchKernelTool(
       const params = (args.params && typeof args.params === 'object' ? args.params : {}) as Record<string, any>;
       const safeParams = rejectControlParams(params, `opendesign_automation(kind=${args.kind})`);
       const payload = { ...safeParams, command: args.command, ...(args.requestId ? { requestId: args.requestId } : {}) };
-      if (args.kind === 'batch') {
+      if (args.kind === 'batch' || args.kind === 'trigger') {
         const automationHost = createAutomationHost({
           store,
           origin: phase1.context.origin,
@@ -1761,17 +1761,9 @@ export async function dispatchKernelTool(
           runtimeRoot: phase1.runtimeRoot,
           paidRunApproved: options.automationPaidRunApproved ?? true,
         });
-        return contentBatchOperation(contentBatchesFor(store), payload, automationHost);
-      }
-      if (args.kind === 'trigger') {
-        const automationHost = createAutomationHost({
-          store,
-          origin: phase1.context.origin,
-          phase1: () => phase1,
-          runtimeRoot: phase1.runtimeRoot,
-          paidRunApproved: options.automationPaidRunApproved ?? true,
-        });
-        return triggerOperation(triggersFor(store), payload, automationHost);
+        return args.kind === 'batch'
+          ? contentBatchOperation(contentBatchesFor(store), payload, automationHost)
+          : triggerOperation(triggersFor(store), payload, automationHost);
       }
       return phase1.runSerialized(() => scenarioOperation(scenarioRunsFor(store, tracking), payload, {
         origin: () => phase1.context.origin(),

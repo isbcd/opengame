@@ -4,7 +4,7 @@
   width: 1px;
   flex: 0 0 1px;
   cursor: col-resize;
-  background: var(--motion-border-subtle);
+  background: var(--sa-divider);
   transition: background var(--motion-duration-fast) var(--motion-ease-out);
 }
 

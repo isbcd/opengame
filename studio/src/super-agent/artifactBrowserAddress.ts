@@ -23,22 +23,6 @@ export function normalizeBrowserAddress(raw: string): string | null {
   return parsed.hostname ? candidate : null;
 }
 
-/** Normalizes protocol/host casing and trailing slash while preserving case-sensitive path, query, and hash. */
-function normalizeUrlForComparison(raw: string): string | null {
-  if (!URL.canParse(raw)) return null;
-  const parsed = new URL(raw);
-  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
-  const pathname = parsed.pathname.length > 1 ? parsed.pathname.replace(/\/+$/, '') : '';
-  return `${parsed.origin}${pathname}${parsed.search}${parsed.hash}`;
-}
-
-export function sameBrowserUrl(a?: string | null, b?: string | null): boolean {
-  if (!a || !b) return false;
-  const na = normalizeUrlForComparison(a);
-  const nb = normalizeUrlForComparison(b);
-  return Boolean(na && nb && na === nb);
-}
-
 export function artifactAddressDisplay(artifact: SuperAgentArtifact): string {
   if (artifact.kind === 'game-project') {
     if (!artifact.projectId && artifact.url && /^https?:\/\//i.test(artifact.url)) {
