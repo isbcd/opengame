@@ -145,7 +145,7 @@ export async function reconcileMediaQueue(
       counts.scanned++;
       const target = await resolve(row);
       if (!target || target === 'unreadable') {
-        counts[target ?? 'skipped']++;
+        counts[target === 'unreadable' ? 'unreadable' : 'skipped']++;
         continue;
       }
       // Check the job hash regardless of state, including retained terminal records.
