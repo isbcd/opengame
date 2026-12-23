@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import type { LocalAgent } from '../../../shared/local-agents';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { currentGameUrl, replaceGameUrl } from '../gameHostBoundary/chrome';
@@ -26,12 +25,13 @@ import {
   type HostedAccountIdentity,
 } from './landingHomeHandoff';
 import { readSuperAgentPromptLink, withoutSuperAgentPromptLink } from './superAgentPromptLink';
+import { landingCommit, type LandingEntry } from './optimisticHandoff';
 import { useLandingDraft } from './useLandingDraft';
 import { uploadSuperAgentFile } from './superAgentClient';
 
 // Object spread keeps this guard through queueing. JSON serialization never carries it.
 const submissionCheck = Symbol('landing owner check');
-type GuardedPayload = SuperAgentHandoffPayload & { [submissionCheck]?: () => Promise<boolean> };
+type GuardedPayload = LandingEntry & { [submissionCheck]?: (prefill?: boolean) => Promise<boolean> };
 export function landingSubmissionGuard(payload: GuardedPayload) {
   return payload[submissionCheck];
 }
@@ -196,8 +196,8 @@ function useStudioLandingHomeHandoff({
     latestRef.current.onNotice?.('Switch back to the original account and workspace to retrieve your prompt.');
   }, [clear]);
 
-  const conflict = useCallback((id: string, href: string, owner: HostedAccountIdentity | null, queued = false) => {
-    if (!keepExisting(id, owner, queued)) return false;
+  const conflict = useCallback((id: string, href: string, owner: HostedAccountIdentity | null, queued = false, occupied = false) => {
+    if (!occupied && !keepExisting(id, owner, queued)) return false;
     completed.current = id;
     if (queued) clear(id);
     clearLandingHomeHandoffPointer(id);
@@ -242,16 +242,24 @@ function useStudioLandingHomeHandoff({
       payload.autoSend = false;
       queued.keepFiles = true;
     }
+    let submitted = false;
+    payload[landingCommit] = occupied => {
+      // After submission, any new input belongs to the next turn. Even a failed request must not replace it.
+      if (submitted) return !occupied;
+      if (occupied) return !conflict(handoffId, urlHref, owner, true, true);
+      if (!queued.keepFiles) retire();
+      return true;
+    };
     if (owner && payload.autoSend) {
       waitingForQueue.current = handoffId;
-      payload[submissionCheck] = async () => {
+      payload[submissionCheck] = async prefill => {
         if (waitingForQueue.current !== handoffId) return false;
         const decision = await verify(true);
         if (waitingForQueue.current !== handoffId) return false;
         waitingForQueue.current = null;
         if (decision === 'ready') {
           if (conflict(handoffId, urlHref, owner, true)) return false;
-          retire();
+          if (!prefill) { submitted = true; retire(); }
           return true;
         }
         if (decision === 'prefill' || decision === 'wait') {
@@ -261,11 +269,10 @@ function useStudioLandingHomeHandoff({
         }
         return false;
       };
-    } else if (queued.keepFiles) {
-      pendingManual.current = handoffId;
-      // Retain the original blobs and link for a reload. The claim prevents another automatic send.
+    } else {
+      if (queued.keepFiles) pendingManual.current = handoffId;
       completed.current = handoffId;
-    } else retire();
+    }
     holdSuperAgentHandoff(payload);
     if (routedChatIdRef.current) onChatIdChange(null, true, payload.mode ?? null);
     else applyPendingHandoff();

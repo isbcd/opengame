@@ -13,6 +13,7 @@ export type LandingEditor = {
   attachments: NonNullable<SuperAgentHandoffPayload['attachments']>;
   busy: boolean;
   occupied: boolean;
+  hasLandingInput?: () => boolean;
 };
 type StoredDraft = {
   owner: HostedAccountIdentity;
@@ -94,7 +95,7 @@ export function useLandingDraft(options: DraftOptions, identify: () => Promise<H
 
   const keepExisting = useCallback((id: string, owner: HostedAccountIdentity | null, queued: boolean) => {
     const snapshot = editor.current;
-    if (snapshot?.occupied || (!queued && snapshot?.busy)) return true;
+    if (snapshot?.occupied || snapshot?.hasLandingInput?.() || (!queued && snapshot?.busy)) return true;
     const stored = owner && !window.opener ? readDraft() : null;
     if (!stored || stored.payload.requestId === id || !sameHostedAccountIdentity(stored.owner, owner)) return false;
     // A previous visit can have a saved draft even before this page has rendered its text.

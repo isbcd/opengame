@@ -7,6 +7,7 @@ import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import { safeSessionStorage } from '../utils/safeStorage';
 import type { AgentSelection } from './ConversationStream';
 import { LANDING_HOME_HANDOFF_POINTER_KEY } from './landingHomeHandoff';
+import { landingCommit, type LandingEntry } from './optimisticHandoff';
 import { landingSubmissionGuard, useLandingHomeHandoff } from './useLandingHomeHandoff';
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -117,6 +118,9 @@ describe('useLandingHomeHandoff', () => {
     document.body.append(container);
     root = createRoot(container);
     vi.clearAllMocks();
+    mocks.holdSuperAgentHandoff.mockImplementation((entry: LandingEntry) => {
+      if (!entry.autoSend) entry[landingCommit]?.(false);
+    });
     safeSessionStorage()?.clear();
     mocks.currentHref = 'https://open-design.ai/studio/agent?home_handoff=h-model-1&auto_send=1&prompt=fallback+prompt';
   });
@@ -522,6 +526,29 @@ describe('useLandingHomeHandoff', () => {
       expect(mocks.uploadSuperAgentFile).toHaveBeenCalledTimes(1);
       if (scenario === 'silent') expect(mocks.readHostedAccountSummary.mock.calls.every(args => args[1] === false)).toBe(true);
     } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['prefill', 'queued', 'submitted'])('keeps late input during %s without clearing the user draft', async phase => {
+    const record = { id: 'h-model-1', ownerKind: 'authenticated', ownerAccountId: 'first', prompt: 'incoming',
+      media: {}, files: [], rolloutAutoSend: phase !== 'prefill' };
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+    mocks.readHostedAccountSummary.mockResolvedValue({ state: 'signed-in', appUserId: 'first', activeWorkspace: { id: 'space' } });
+    mocks.holdSuperAgentHandoff.mockImplementationOnce(() => {});
+    const controls = {} as HandoffHarnessControls;
+    await act(async () => root.render(<HandoffHarness controls={controls} applyPendingHandoff={vi.fn()} />));
+    await flush();
+    const entry = mocks.holdSuperAgentHandoff.mock.calls[0][0] as LandingEntry;
+    if (phase === 'queued') {
+      controls.onEdit?.({ prompt: '', attachments: [], occupied: false, busy: false, hasLandingInput: () => true });
+      expect(await landingSubmissionGuard(entry)!()).toBe(false);
+    } else {
+      if (phase === 'submitted') expect(await landingSubmissionGuard(entry)!()).toBe(true);
+      expect(entry[landingCommit]!(true)).toBe(false);
+    }
+    expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledTimes(phase === 'submitted' ? 1 : 0);
+    expect(mocks.notice).toHaveBeenCalledTimes(phase === 'submitted' ? 0 : 1);
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
   });
 
   it.each(['text', 'file', 'reference', 'upload', 'account', 'model', 'queue', 'closed', 'fallback', 'legacy'])(

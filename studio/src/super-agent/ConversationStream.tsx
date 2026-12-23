@@ -725,17 +725,14 @@ export function ConversationStream({
     mediaProvidersRef.current = cat.providers ?? [];
   }, []);
 
-  useEffect(() => {
-    setBrowsingEngine(selection.engine);
-  }, [selection.engine]);
+  useEffect(() => { setBrowsingEngine(selection.engine); }, [selection.engine]);
 
   const appliedDraftSeedRef = useRef<number | null>(null);
   const pendingDraftRequestIdRef = useRef<{ text: string; requestId: string } | null>(null);
   const pendingGameBrief = useRef<{ text: string; requestId: string } | null>(null);
   const pendingHiddenInstructionsRef = useRef<string | undefined>(undefined);
   const pendingContextTagsRef = useRef<SuperAgentContextTag[] | undefined>(undefined);
-  // Set when a draft seed lands in this commit, so a chat switch committed alongside it (a new-chat handoff
-  // leaving an open conversation) does not clear the prefill. Reset after every commit's effects.
+  // Preserve the prefill across a simultaneous chat switch. Reset after each commit.
   const seededThisCommitRef = useRef(false);
   const restoredStudioRef = useRef(false);
   const invalidatePendingUploads = useCallback(() => {
@@ -769,9 +766,15 @@ export function ConversationStream({
     };
   }, []);
 
+  const hasLandingInput = useCallback(() => Boolean(activeUploadIdRef.current !== null || pendingSampleUploadRef.current ||
+    attachmentsRef.current.length || composerRef.current?.hasLiveInput()), []);
   useEffect(() => {
     if (!draftSeed || appliedDraftSeedRef.current === draftSeed.id) return;
     appliedDraftSeedRef.current = draftSeed.id;
+    if (draftSeed.landing) {
+      if (!draftSeed.landing.accept(hasLandingInput())) return;
+      onAttachmentsChange(draftSeed.landing.attachments);
+    }
     invalidatePendingUploads();
     pendingDraftRequestIdRef.current = draftSeed.requestId ? { text: draftSeed.text, requestId: draftSeed.requestId } : null;
     pendingGameBrief.current = draftSeed.gameBriefRequestId ? { text: draftSeed.text, requestId: draftSeed.gameBriefRequestId } : null;
@@ -797,19 +800,16 @@ export function ConversationStream({
     }
     if (draftSeed.remix) triggerRemixAttention();
     requestAnimationFrame(() => composerRef.current?.focus());
-  }, [draftSeed, chat?.messages.length, enterMode, invalidatePendingUploads, resetModeOptions, triggerRemixAttention]);
+  }, [draftSeed, chat?.messages.length, hasLandingInput, onAttachmentsChange, enterMode, invalidatePendingUploads, resetModeOptions, triggerRemixAttention]);
 
-  // Runs after the `draftSeed` effect so a handoff switching chats in the same commit keeps its
-  // seeded prompt and attachments, while any ordinary task switch cancels in-flight uploads and
-  // clears stale composer draft attachments immediately.
+  // After applying seeds, clear stale uploads and attachments on ordinary task switches.
   useEffect(() => {
     if (prevScopeKeyRef.current === effectiveScopeKey) return;
     prevScopeKeyRef.current = effectiveScopeKey;
     invalidatePendingUploads();
     setPendingSubmission(null);
     setEditingQueuedId(null);
-    // A game scaffold (`copy` / `create`) belongs to the composer scope that started it: reset its locked sending
-    // state so the new scope can submit immediately instead of waiting for (or being blocked by) the old request.
+    // A new scope must not wait for the previous game scaffold.
     scaffoldTokenRef.current += 1;
     setScaffoldingGame(false);
     submittingRef.current = false;
@@ -1326,7 +1326,7 @@ export function ConversationStream({
   useGameDraftGuard(hasDraft || attachments.length > 0 || uploading);
   useLayoutEffect(() => {
     if (active && !chat && prevScopeKeyRef.current === effectiveScopeKey) onLandingEditor?.({
-      requestId: pendingDraftRequestIdRef.current?.requestId, prompt: text, attachments,
+      requestId: pendingDraftRequestIdRef.current?.requestId, prompt: text, attachments, hasLandingInput,
       busy: uploading || submittingRef.current || sending, occupied: Boolean(text || hasDraft || attachments.length || uploading || inlineMentions.length),
     });
   });

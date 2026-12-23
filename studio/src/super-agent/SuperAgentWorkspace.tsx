@@ -63,7 +63,7 @@ import {
 } from '../motion/superAgentHandoff';
 import {
   buildAutoSendTurnPayload,
-  buildHandoffDraftSeed,
+  buildHandoffDraftSeed, landingCommit, type LandingEntry,
   resolveExternalPendingSubmission,
   type QueuedAutoSendHandoff,
   type SuperAgentDraftSeed,
@@ -1878,7 +1878,7 @@ export function SuperAgentWorkspace({
       return;
     }
 
-    setAttachments(mergedAttachments);
+    if (!(payload as LandingEntry)[landingCommit]) setAttachments(mergedAttachments);
     if (payload.newChat !== false && !payload.initialArtifact) {
       latestSnapshot.current = null;
       pendingCreatedChatIdRef.current = null;
@@ -3724,11 +3724,11 @@ export function SuperAgentWorkspace({
     if (!existingChatId && !agentStatus.ready) {
       setPendingAutoSends(current => current.filter(entry => entry.id !== pendingAutoSend.id));
       const prefill = () => {
-        setAttachments(handoffAttachments);
+        if (!verify) setAttachments(handoffAttachments);
         setDraftSeed(buildHandoffDraftSeed(pendingAutoSend.id, payload));
       };
       if (verify) {
-        void verify().then(ok => { if (ok && composerScopeRef.current.key === pendingAutoSend.scopeKey) prefill(); });
+        void verify(true).then(ok => { if (ok && composerScopeRef.current.key === pendingAutoSend.scopeKey) prefill(); });
         return;
       }
       prefill();
@@ -3760,7 +3760,7 @@ export function SuperAgentWorkspace({
           payload, handoffAttachments, reuse, existingChatId, selection, turnModel, permissionMode,
         });
 
-        if (!existingChatId && scopeStillOwned()) {
+        if (!verify && !existingChatId && scopeStillOwned()) {
           setAttachments([]);
           setDraftSeed({ id: ++handoffSeqRef.current, text: '' });
         }
@@ -3783,7 +3783,7 @@ export function SuperAgentWorkspace({
       } catch (error) {
         if (!scopeStillOwned()) return;
         if (existingChatId) { showToast(error instanceof Error ? t(error.message) : t('Could not start Super Agent')); return; }
-        setAttachments(handoffAttachments);
+        if (!verify) setAttachments(handoffAttachments);
         setDraftSeed(buildHandoffDraftSeed(++handoffSeqRef.current, payload));
         const activeRunning = conversations.filter(item => item.state === 'running').length;
         const gateHandled = handleMonetizationGateError(error, {
