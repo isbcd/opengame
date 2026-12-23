@@ -19,7 +19,8 @@ export function indexProjectZip(length: number, read: (offset: number, size: num
   const end = pos + tailStart;
   const count = tail.readUInt16LE(pos + 10), size = tail.readUInt32LE(pos + 12), start = tail.readUInt32LE(pos + 16);
   if (tail.readUInt32LE(pos + 4) || tail.readUInt16LE(pos + 8) !== count || count > limits.files + 1000 || start + size !== end) return fail();
-  const entries = new Map<string, { payload: number; compressed: number; bytes: number; method: number; crc: number }>(), files = new Set<string>(), names = new Set<string>(), ranges: [number, number][] = [];
+  const entries = new Map<string, { payload: number; compressed: number; bytes: number; method: number; crc: number }>();
+  const files = new Set<string>(), names = new Set<string>(), ranges: [number, number][] = [];
   let offset = start, expanded = 0;
   for (let i = 0; i < count; i++) {
     if (offset + 46 > end) return fail();

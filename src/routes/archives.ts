@@ -167,13 +167,23 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
     }
   });
 
+  // A retry identified before body parsing must not queue behind its own pending receipt.
+  const activeImports = new Set<string>();
   // POST /motion-api/project-archives/import — Import a ZIP archive (multipart form or raw ZIP body).
   app.post(
     '/motion-api/project-archives/import',
-    (c, next) => withArchiveBudget(next, c.req.raw.signal),
     async (c) => {
       const auth = await requireAuth(c, deps, WRITE_REQ);
-      const { requestId, result } = await withArchiveDirectory(async dir => {
+      const earlyId = /^multipart\/form-data\b/i.test(c.req.header('content-type') ?? '')
+        ? undefined : c.req.query('requestId') ?? c.req.header('x-request-id');
+      const key = earlyId && JSON.stringify([auth.workspaceId, auth.userId, earlyId]);
+      if (key && activeImports.has(key)) {
+        throw new CloudError('REQUEST_ID_CONFLICT', 'Import is already in progress. Retry shortly with the same requestId.', {
+          status: 409, applied: 'unknown',
+        });
+      }
+      if (key) activeImports.add(key);
+      const { requestId, result } = await withArchiveBudget(() => withArchiveDirectory(async dir => {
         const { files, fields, multipart } = await spoolUpload(c.req.raw, dir);
         const zipBytes = files[0];
         if (!zipBytes) {
@@ -185,6 +195,8 @@ export function createArchivesRouter(deps: ArchivesRouterDeps): Hono<{ Variables
           ?? c.req.header('x-request-id') ?? randomUUID();
         const filename = multipart ? zipBytes.name || undefined : c.req.query('filename');
         return { requestId, result: await deps.archives.importProjects(auth, { requestId, zipBytes, filename }) };
+      }), c.req.raw.signal).finally(() => {
+        if (key) activeImports.delete(key);
       });
       if (!result.replayed) {
         const caller: V2Caller =

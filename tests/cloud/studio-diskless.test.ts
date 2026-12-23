@@ -532,7 +532,9 @@ class MockStorage implements StoragePort {
   presignGetCalls = 0;
 
   async putObject(key: string, body: Buffer | Uint8Array | Readable | string, contentType: string): Promise<void> {
-    const buf = Buffer.isBuffer(body) ? body : typeof body === 'string' ? Buffer.from(body) : body instanceof Uint8Array ? Buffer.from(body) : await body.toArray().then(parts => Buffer.concat(parts));
+    const buf = body instanceof Readable
+      ? Buffer.concat(await body.toArray())
+      : Buffer.isBuffer(body) ? body : Buffer.from(body);
     this.objects.set(key, { body: buf, contentType });
   }
   async putBlobIfAbsent(key: string, body: Buffer, contentType: string): Promise<{ uploaded: boolean }> {

@@ -36,6 +36,12 @@ function invalidForm() {
   return new CloudError('INVALID_ARGUMENT', 'Invalid multipart form.', { status: 400, applied: false });
 }
 
+function requestStream(request: Request) {
+  if (!request.body) return Readable.from([]);
+  const body = request.body as import('node:stream/web').ReadableStream<Uint8Array>;
+  return Readable.fromWeb(body, { signal: request.signal });
+}
+
 export async function spoolUpload(request: Request, dir: string, maxBytes: number = PROJECT_ARCHIVE_LIMITS.bytes) {
   if (Number(request.headers.get('content-length')) > maxBytes) throw tooLarge();
   const type = request.headers.get('content-type') ?? '';
@@ -43,7 +49,7 @@ export async function spoolUpload(request: Request, dir: string, maxBytes: numbe
   const fields = new Map<string, string>();
   const files: SpoolFile[] = [];
   const signal = request.signal;
-  const source = request.body ? Readable.fromWeb(request.body as import('node:stream/web').ReadableStream<Uint8Array>) : Readable.from([]);
+  const source = requestStream(request);
   let total = 0;
   const counter = new Transform({
     transform(chunk, _, done) {
@@ -79,7 +85,7 @@ export async function spoolUpload(request: Request, dir: string, maxBytes: numbe
     source.destroy();
     throw invalidForm();
   }
-  const writes: Promise<void>[] = [];
+  const writes = new Set<Promise<void>>();
   const active = new Set<Readable>();
   let failure: Error | undefined;
   const fail = (error: Error) => {
@@ -92,11 +98,15 @@ export async function spoolUpload(request: Request, dir: string, maxBytes: numbe
   });
   parser.on('file', (key, stream, name, _, mime) => {
     if (key !== 'file') {
-      stream.resume();
+      stream.on('error', fail).resume();
       return;
     }
     active.add(stream);
-    writes.push(save(stream, name ?? '', mime).catch(fail).finally(() => active.delete(stream)));
+    const write = save(stream, name ?? '', mime).catch(fail).finally(() => {
+      active.delete(stream);
+      writes.delete(write);
+    });
+    writes.add(write);
   });
   try {
     await pipeline(source, counter, parser, { signal });
@@ -114,7 +124,7 @@ export async function readExportMetadata(request: Request) {
   if (!request.body) return {};
   const chunks: Buffer[] = [];
   let size = 0;
-  for await (const chunk of Readable.fromWeb(request.body as import('node:stream/web').ReadableStream<Uint8Array>, { signal: request.signal })) {
+  for await (const chunk of requestStream(request)) {
     size += chunk.length;
     if (size > metadataLimit) {
       throw new CloudError('INVALID_ARGUMENT', 'Archive request exceeds 1 MiB.', { status: 413, applied: false });

@@ -460,7 +460,10 @@ export class ProjectArchiveService {
             row.blobScope,
             row.sha256,
             remainingBudget,
-          );
+          ).catch(error => {
+            aborted = true;
+            throw error;
+          });
           if (aborted) return;
           runningBytes += buf.byteLength;
           if (runningBytes > PROJECT_ARCHIVE_LIMITS.bytes) {
@@ -985,7 +988,7 @@ export class ProjectArchiveService {
       throw new CloudError('NOT_FOUND', `Project archive '${archiveId}' not found`, { status: 404, applied: false });
     }
     const s3Key = assertTenantScopedKey(ctx.workspaceId, archiveKey(ctx.workspaceId, archiveId));
-    return this.storage.getObjectBuffer(s3Key);
+    return withArchiveBudget(() => this.storage.getObjectBuffer(s3Key, PROJECT_ARCHIVE_LIMITS.bytes));
   }
 
   /** Generate a short-lived tenant-scoped Presigned GET URL for downloading a ZIP archive. */

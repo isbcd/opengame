@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { createReadStream, createWriteStream, readSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Readable } from 'node:stream';
+import type { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createInflateRaw, crc32 } from 'node:zlib';
 import { PROJECT_ARCHIVE_LIMITS } from '../../shared/project-archive.ts';
@@ -29,23 +29,36 @@ export async function readSpoolZip(path: string, verifyOnly = false) {
       }
       return data;
     });
+    const scratch = verifyOnly ? Buffer.allocUnsafe(256 * 1024) : undefined;
     for (const [name, entry] of entries) {
       signal?.throwIfAborted();
       const { payload, compressed, bytes, method, crc } = entry;
       const output = verifyOnly ? undefined : Buffer.allocUnsafe(bytes);
       let size = 0;
       let checksum = 0;
-      const consume = async (stream: AsyncIterable<Buffer>) => {
-        for await (const chunk of stream) {
-          if (size + chunk.length > bytes) invalid();
-          output?.set(chunk, size);
-          size += chunk.length;
-          checksum = crc32(chunk, checksum);
+      if (method === 0) {
+        // STORE entries can be read straight into the final buffer. Verification
+        // only needs one reusable block, regardless of the size of the ZIP.
+        while (size < bytes) {
+          signal?.throwIfAborted();
+          const block = scratch ?? output!.subarray(size, size + 256 * 1024);
+          const { bytesRead } = await handle.read(block, 0, Math.min(block.length, bytes - size), payload + size);
+          if (!bytesRead) invalid();
+          checksum = crc32(block.subarray(0, bytesRead), checksum);
+          size += bytesRead;
         }
-      };
-      const source = compressed ? createReadStream(path, { start: payload, end: payload + compressed - 1, signal }) : Readable.from([]);
-      if (method === 8) await pipeline(source, createInflateRaw(), consume, { signal });
-      else await consume(source);
+      } else {
+        if (!compressed) invalid();
+        const source = createReadStream(path, { start: payload, end: payload + compressed - 1, signal });
+        await pipeline(source, createInflateRaw(), async (stream: AsyncIterable<Buffer>) => {
+          for await (const chunk of stream) {
+            if (size + chunk.length > bytes) invalid();
+            output?.set(chunk, size);
+            size += chunk.length;
+            checksum = crc32(chunk, checksum);
+          }
+        }, { signal });
+      }
       if (size !== bytes || checksum !== crc) invalid();
       if (output && !name.endsWith('/')) files.set(name, output);
     }
