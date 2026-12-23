@@ -10,6 +10,7 @@ import { savePersistedStudioDraft, STUDIO_DRAFTS_STORAGE_KEY } from './authRecov
 import { PRIVATE_SCOPE_STORAGE_KEY } from './privateAccountStorage';
 import { installPrivateSession } from './privateSession';
 import { setPrivateSwrIdentity } from './swrCache';
+import { useStudioDraftBoundary } from './useStudioDraftBoundary';
 import { useCreationDraft } from './useCreationDraft';
 
 it.each([
@@ -73,3 +74,64 @@ it.each([
     vi.unstubAllGlobals();
   }
 });
+
+const scenes = ['design/text-to-image', 'cinema/text-to-video', 'sound/music', 'assets/create'];
+it.each(scenes.flatMap(key => ['one', 'two', 'guest'].map(next => ({ key, next }))))(
+  'keeps pending $key edits only when the verified owner remains the same ($next)', async ({ key, next }) => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    document.head.innerHTML = `<meta name="od-public-base" content="/studio" data-origin="${location.origin}"
+      data-auth="/studio/auth-api" data-api="/studio/site-api" data-assets="/studio/assets">`;
+    resetPublicBaseCache();
+    const reply = (id: string) => Response.json({ authenticated: true, user: { id }, activeWorkspaceId: 'ws' },
+      { headers: { 'X-Studio-Owner': id } });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(reply('one')).mockResolvedValueOnce(
+      next === 'guest' ? Response.json({ authenticated: false }) : reply(next)));
+    const dispose = installPrivateSession(({ account }) => setPrivateSwrIdentity(account
+      ? { userId: account.user?.id, workspaceId: account.activeWorkspaceId } : null));
+    const library = key === 'assets/create';
+    const root = createRoot(document.createElement('div'));
+    let form!: ReturnType<typeof useCreationDraft>;
+    function Composer({ seed }: { seed?: ReturnType<typeof useCreationDraft>['draft'] }) {
+      const studio = library ? undefined : {
+        draftKey: key, initialDraft: seed, destination: { scene: { modality: key.startsWith('sound') ? 'audio' : key.startsWith('cinema') ? 'video' : 'image' } },
+      } as StudioCreation;
+      const state = useCreationDraft(studio, true);
+      form = state;
+      useLayoutEffect(() => {
+        if (!library && state.canRemember) {
+          drafts.current.set(key, state.draft);
+          if (state.verified) savePersistedStudioDraft(key, state.draft);
+        }
+      });
+      return null;
+    }
+    let drafts!: ReturnType<typeof useStudioDraftBoundary>['studioDrafts'];
+    function Workspace() {
+      const boundary = useStudioDraftBoundary();
+      drafts = boundary.studioDrafts;
+      return <Composer key={library ? boundary.assetLibraryEpoch : boundary.studioVisit} seed={drafts.current.get(key)} />;
+    }
+    try {
+      await window.fetch('/motion-api/projects');
+      await act(async () => root.render(<Workspace />));
+      act(() => {
+        form.setCreating(true);
+        form.setDraft(value => ({ ...value, prompt: 'pending' }));
+      });
+      expect(form.draft.prompt).toBe('pending');
+      await act(async () => { await window.fetch('/motion-api/account/summary'); });
+      expect(form.draft.prompt).toBe(next === 'one' ? 'pending' : '');
+      if (next !== 'one') {
+        expect(drafts.current.get(key)?.prompt).not.toBe('pending');
+        expect(safeSessionStorage()!.getItem(STUDIO_DRAFTS_STORAGE_KEY) ?? '').not.toContain('pending');
+      }
+    } finally {
+      await act(async () => root.unmount());
+      setPrivateSwrIdentity(null);
+      dispose();
+      safeLocalStorage()!.clear();
+      safeSessionStorage()!.clear();
+      vi.unstubAllGlobals();
+    }
+  },
+);

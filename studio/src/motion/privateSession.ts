@@ -165,7 +165,8 @@ export function installPrivateSession(onResult: (result: SessionResult) => void,
       }
       if (stale()) throw new DOMException('Stale account request', 'AbortError');
       if (label && label !== owner) {
-        if (owner && (order < confirmed || generation !== signal)) {
+        if (generation !== signal || order < confirmed) {
+          // An inconclusive check cannot validate an earlier first response.
           // No revision changed on first binding, so no remount will repeat this read.
           // Never replay a write or fetch a private resource after a confirmed logout.
           const method = init?.method ?? (input instanceof Request ? input.method : 'GET');

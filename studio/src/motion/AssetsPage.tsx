@@ -303,9 +303,10 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const refresh = useCallback(() => setRevision(v => v + 1), []), onError = useCallback((message: string) => toast.showToast(message), [toast.showToast]), onInfo = useCallback((message: string) => toast.showToast(message, 'info'), [toast.showToast]);
   const missingVersion = t('Asset version unavailable');
-  const clearPreview = useCallback(() => {
+  const clearPreview = useCallback((resetComposer = true) => {
     selectionRequest.current++; assetReadRequest.current++; selectedAsset.current = undefined;
-    setSelectingTask(false); setSelected(undefined); setVersionId(''); setCreating(scoped && !studio?.openCreate);
+    setSelectingTask(false); setSelected(undefined); setVersionId(''); if (!resetComposer) return;
+    setCreating(scoped && !studio?.openCreate);
     setPromptAppliedToken(0);
     if (scoped) { setMode('direct'); setDraft(lastStudioDraft.current); setTaskIds({}); }
   }, [scoped, studio?.openCreate, setCreating, setDraft]);
@@ -348,8 +349,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
   const knownConversations = useRef<AssetChatSummary[]>(initialHistory?.conversations ?? []);
   knownConversations.current = conversations;
   useEffect(() => subscribePrivateCacheInvalidation(() => {
-    knownJobs.current = [];
-    knownConversations.current = [];
+    knownJobs.current = []; knownConversations.current = [];
     jobsHydrated.current = false;
     firstJobsPollFailed.current = false;
     setJobs([]);
@@ -359,7 +359,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     setHistoryError(undefined);
     setHistoryLoading(true);
     setHistoryRetry(value => value + 1);
-    clearPreview();
+    clearPreview(Boolean(selectedAsset.current));
   }), [clearPreview]);
   useVisibilityPolling(
     async signal => {

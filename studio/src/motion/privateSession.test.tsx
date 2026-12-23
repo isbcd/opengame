@@ -50,6 +50,23 @@ it('binds the first private payload before any summary and retires late imports 
   expect(readPrivateView().revision).toBe(1);
 });
 
+it.each(['GET', 'POST'])('never delivers a first %s from before an inconclusive session check', async method => {
+  const first = Promise.withResolvers<Response>();
+  network.mockReturnValueOnce(first.promise).mockResolvedValueOnce(response(undefined, {}, 503))
+    .mockResolvedValueOnce(response('two'));
+  const read = studioApiFetch(projects, { method });
+  verifyPrivateSession();
+  first.resolve(response('one'));
+  if (method === 'GET') {
+    expect((await read).headers.get('X-Studio-Owner')).toBe('two');
+    expect(network).toHaveBeenCalledTimes(3);
+  } else {
+    await expect(read).rejects.toMatchObject({ name: 'AbortError' });
+    expect(network).toHaveBeenCalledTimes(2);
+  }
+  expect(readPrivateView().masked).toBe(false);
+});
+
 it.each(['one', 'two'])('waits for a return check and reuses only a matching first read (%s)', async owner => {
   const first = Promise.withResolvers<Response>();
   const check = Promise.withResolvers<Response>();

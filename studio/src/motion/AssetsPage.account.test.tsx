@@ -22,6 +22,28 @@ vi.mock('./assetClient', () => ({ assetRequest: async () => ({ jobs: [], assets:
 vi.mock('./gatewayClient', () => ({ gatewayRequest: async () => ({}) }));
 vi.mock('../super-agent/GameBuildReadyNotice', () => ({ GameBuildReadyNotice: () => null }));
 
+it('keeps the active library composer mounted during the first identity binding', async () => {
+  const { AssetsPage } = await import('./AssetsPage');
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  setCachedCloudDisklessMode(true);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(<AssetsPage active />));
+    await act(async () => container.querySelector<HTMLButtonElement>('.om-assets-heading [data-primary]')!.click());
+    const field = container.querySelector('textarea')!;
+    expect(field).not.toBeNull();
+    await act(async () => { setPrivateSwrIdentity({ userId: 'one', workspaceId: 'ws' }); });
+    expect(container.querySelector('textarea')).toBe(field);
+  } finally {
+    await act(async () => root.unmount());
+    setPrivateSwrIdentity(null);
+    setCachedCloudDisklessMode(null);
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each([false, true])('retires the kept-alive /assets composer on account change (hidden: %s)', async hidden => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   const container = document.createElement('div');

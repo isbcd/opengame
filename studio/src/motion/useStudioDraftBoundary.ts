@@ -1,5 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AssetDraft } from './AssetComposer';
+import { readPrivateView, subscribePrivateView } from './privateSession';
 import { getPrivateSwrIdentity } from './swrCache';
 import { clearGuestStudioAutoSubmit, retireUnclaimedStudioIntent } from './authRecoveryStore';
 import { subscribeStudioDraftReset } from './studioDraftSession';
@@ -19,7 +20,10 @@ export function useStudioDraftBoundary(pathname = window.location.pathname) {
     window.addEventListener('pagehide', leaveSignedInPage);
     return () => window.removeEventListener('pagehide', leaveSignedInPage);
   }, []);
-  const studioDrafts = useRef(new Map<string, AssetDraft>());
+  // The first labelled response can establish an owner before cache hydration.
+  // Retire the map and both composers together, before any layout effect can save.
+  const revision = useSyncExternalStore(subscribePrivateView, () => readPrivateView().revision);
+  const studioDrafts = useMemo(() => ({ revision, current: new Map<string, AssetDraft>() }), [revision]);
   const [studioVisit, setStudioVisit] = useState(0);
   // Opening a seeded Studio scene changes studioVisit but must preserve the library draft.
   const [assetLibraryEpoch, setAssetLibraryEpoch] = useState(0);
@@ -27,6 +31,6 @@ export function useStudioDraftBoundary(pathname = window.location.pathname) {
     studioDrafts.current.clear();
     setAssetLibraryEpoch(epoch => epoch + 1);
     setStudioVisit(visit => visit + 1);
-  }, retireUnclaimedStudioIntent), []);
-  return { studioDrafts, studioVisit, setStudioVisit, assetLibraryEpoch };
+  }, retireUnclaimedStudioIntent), [studioDrafts]);
+  return { studioDrafts, studioVisit: studioVisit + revision, setStudioVisit, assetLibraryEpoch: assetLibraryEpoch + revision };
 }
