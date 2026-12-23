@@ -1,4 +1,4 @@
-import { useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import type { LocalAgent } from '../../../shared/local-agents';
 import type { SuperAgentResourceAttachment } from '../../../shared/super-agent';
@@ -56,6 +56,16 @@ async function uploadHandoffFiles(
   return { attachments, failedCount };
 }
 
+async function fetchHostedAppUserId(): Promise<string | null> {
+  try {
+    const account = await readHostedAccountSummary(false, true);
+    return account.state === 'signed-in' ? (account.appUserId ?? null) : null;
+  } catch (error) {
+    console.warn('[useLandingHomeHandoff] failed to read hosted account summary', error);
+    return null;
+  }
+}
+
 export function useLandingHomeHandoff({
   active,
   agents,
@@ -71,6 +81,13 @@ export function useLandingHomeHandoff({
 }: LandingHomeHandoffOptions): void {
   const consumingLandingHandoffRef = useRef<string | null>(null);
   const pendingModelDispatchRef = useRef<PendingModelDispatch | null>(null);
+  const retryQueuedRef = useRef(false);
+  const [retryTick, setRetryTick] = useState(0);
+
+  // Always read the latest readiness state inside async steps so mid-flight updates
+  // to `agentsLoaded` or account identity are never dropped by stale closures.
+  const latestRef = useRef({ agents, agentsLoaded, selection, cloudAccountEpoch });
+  latestRef.current = { agents, agentsLoaded, selection, cloudAccountEpoch };
 
   // Dispatch queued handoff once the selected model has taken effect in React state.
   useEffect(() => {
@@ -100,10 +117,17 @@ export function useLandingHomeHandoff({
     const homeHandoffId = peekLandingHomeHandoffId(url.search);
     if (homeHandoffId) {
       if (cloudGuest) return;
-      if (consumingLandingHandoffRef.current === homeHandoffId) return;
+      if (consumingLandingHandoffRef.current === homeHandoffId) {
+        // Readiness dependencies (agentsLoaded / cloudAccountEpoch) changed while a check
+        // was already in flight: schedule a re-run if the in-flight pass exits early.
+        retryQueuedRef.current = true;
+        return;
+      }
       consumingLandingHandoffRef.current = homeHandoffId;
+      retryQueuedRef.current = false;
       const fallbackLink = readSuperAgentPromptLink(url.search);
       const tabId = getOrCreateLandingTabId();
+      let completedOrSettled = false;
       void (async () => {
         try {
           // 1. Peek without claiming so we can verify account ownership (by appUserId)
@@ -112,6 +136,7 @@ export function useLandingHomeHandoff({
           if (!peeked) {
             await deleteLandingHomeHandoff(homeHandoffId);
             replaceGameUrl(withoutSuperAgentPromptLink(url.href));
+            completedOrSettled = true;
             if (fallbackLink) {
               holdSuperAgentHandoff(fallbackLink);
               if (routedChatIdRef.current) onChatIdChange(null, true, fallbackLink.mode ?? null);
@@ -122,30 +147,27 @@ export function useLandingHomeHandoff({
 
           let accountMatch: ReturnType<typeof evaluateHandoffAccountMatch> = 'match';
           if (getCachedCloudDisklessMode()) {
-            const account = await readHostedAccountSummary(false, true).catch(() => null);
-            const currentAppUserId = account?.state === 'signed-in' ? account.appUserId : null;
+            const currentAppUserId = await fetchHostedAppUserId();
             accountMatch = evaluateHandoffAccountMatch(peeked, currentAppUserId);
             if (accountMatch === 'pending') return;
             if (accountMatch === 'mismatch') {
               await deleteLandingHomeHandoff(homeHandoffId);
               replaceGameUrl(withoutSuperAgentPromptLink(url.href));
+              completedOrSettled = true;
               return;
             }
           } else {
             accountMatch = peeked.ownerKind === 'unknown' ? 'unverified' : 'match';
           }
 
-          // 2. If the homepage specified a model, wait for the Studio model catalog before claiming.
-          if (peeked.model && !agentsLoaded) return;
+          // 2. Check the latest `agentsLoaded` value after async reads so mid-flight loads are not missed.
+          if (peeked.model && !latestRef.current.agentsLoaded) return;
 
           // 3. Atomically claim in a single readwrite IndexedDB transaction (only 1 tab ever auto-sends).
           const claimed = await claimLandingHomeHandoff(homeHandoffId, tabId);
-          if (claimed.status === 'claimed-by-other') {
+          if (claimed.status === 'claimed-by-other' || claimed.status === 'missing') {
             replaceGameUrl(withoutSuperAgentPromptLink(url.href));
-            return;
-          }
-          if (claimed.status === 'missing') {
-            replaceGameUrl(withoutSuperAgentPromptLink(url.href));
+            completedOrSettled = true;
             return;
           }
 
@@ -159,9 +181,10 @@ export function useLandingHomeHandoff({
           }
 
           let matchedModelId: string | null = null;
+          const liveSelection = latestRef.current.selection;
           if (record.model) {
             const wanted = record.model.trim().toLowerCase();
-            const currentAgent = agents.find(item => item.id === selection.engine);
+            const currentAgent = latestRef.current.agents.find(item => item.id === liveSelection.engine);
             const matched = currentAgent?.models?.find(
               model => model.id.toLowerCase() === wanted || model.label.toLowerCase() === wanted,
             );
@@ -180,11 +203,11 @@ export function useLandingHomeHandoff({
 
           // Re-verify appUserId after async uploads in case the account switched mid-upload.
           if (getCachedCloudDisklessMode() && record.ownerKind === 'authenticated') {
-            const accountAfterUpload = await readHostedAccountSummary(false, true).catch(() => null);
-            const appUserIdAfter = accountAfterUpload?.state === 'signed-in' ? accountAfterUpload.appUserId : null;
+            const appUserIdAfter = await fetchHostedAppUserId();
             if (evaluateHandoffAccountMatch(record, appUserIdAfter) !== 'match') {
               await deleteLandingHomeHandoff(homeHandoffId);
               replaceGameUrl(withoutSuperAgentPromptLink(url.href));
+              completedOrSettled = true;
               return;
             }
           }
@@ -193,13 +216,14 @@ export function useLandingHomeHandoff({
 
           // 5. If switching models, keep consumingLandingHandoffRef locked until the
           // deferred dispatch deletes the draft and cleans the URL.
-          if (matchedModelId && selection.model !== matchedModelId) {
+          if (matchedModelId && latestRef.current.selection.model !== matchedModelId) {
             pendingModelDispatchRef.current = {
               handoffId: homeHandoffId,
               targetModel: matchedModelId,
               payload,
               urlHref: url.href,
             };
+            completedOrSettled = true;
             setSelection(prev => (prev.model === matchedModelId ? prev : { ...prev, model: matchedModelId }));
             return;
           }
@@ -207,11 +231,16 @@ export function useLandingHomeHandoff({
           holdSuperAgentHandoff(payload);
           await deleteLandingHomeHandoff(homeHandoffId);
           replaceGameUrl(withoutSuperAgentPromptLink(url.href));
+          completedOrSettled = true;
           if (routedChatIdRef.current) onChatIdChange(null, true, payload.mode ?? null);
           else applyPendingHandoff();
         } finally {
           if (!pendingModelDispatchRef.current && consumingLandingHandoffRef.current === homeHandoffId) {
             consumingLandingHandoffRef.current = null;
+            if (!completedOrSettled && retryQueuedRef.current) {
+              retryQueuedRef.current = false;
+              setRetryTick(tick => tick + 1);
+            }
           }
         }
       })();
@@ -220,10 +249,8 @@ export function useLandingHomeHandoff({
     const link = readSuperAgentPromptLink(url.search);
     if (!link) return;
     replaceGameUrl(withoutSuperAgentPromptLink(url.href));
-    // A prompt link always starts a new chat: leave any routed conversation first
-    // so its in-flight load is cancelled and cannot reclaim the composer.
     holdSuperAgentHandoff(link);
     if (chatId) onChatIdChange(null, true, link.mode ?? null);
     else applyPendingHandoff();
-  }, [active, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, onChatIdChange, applyPendingHandoff, routedChatIdRef, selection.engine, selection.model, setSelection]);
+  }, [active, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, onChatIdChange, applyPendingHandoff, retryTick, routedChatIdRef, selection.engine, selection.model, setSelection]);
 }

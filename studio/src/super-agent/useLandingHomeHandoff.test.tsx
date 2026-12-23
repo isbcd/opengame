@@ -164,4 +164,152 @@ describe('useLandingHomeHandoff', () => {
     expect(mocks.deleteLandingHomeHandoff).toHaveBeenCalledWith('h-model-1');
     expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
   });
+
+  it('does not stall when agentsLoaded becomes true while readHostedAccountSummary is in flight', async () => {
+    const record = {
+      id: 'h-slow-agents',
+      ownerKind: 'authenticated' as const,
+      ownerAccountId: 'app-user-1',
+      prompt: '慢加载模型列表也要自动发',
+      mode: 'website' as const,
+      model: 'gpt-6.3-astra',
+      media: {},
+      files: [],
+    };
+    mocks.currentHref = 'https://open-design.ai/studio/agent?home_handoff=h-slow-agents&auto_send=1';
+
+    let resolveAccount!: (val: unknown) => void;
+    mocks.readHostedAccountSummary
+      .mockImplementationOnce(() => new Promise(resolve => { resolveAccount = resolve; }))
+      .mockResolvedValue({ state: 'signed-in', userId: 'studio-u1', appUserId: 'app-user-1' });
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+    mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
+
+    const agents: LocalAgent[] = [
+      {
+        id: 'pilot',
+        name: 'Pilot',
+        installed: true,
+        models: [
+          { id: 'default', label: 'Default' },
+          { id: 'gpt-6.3-astra', label: 'GPT-6.3 Astra' },
+        ],
+      } as unknown as LocalAgent,
+    ];
+
+    const applyPendingHandoff = vi.fn();
+    let setLoadedExternal!: (v: boolean) => void;
+
+    function Harness() {
+      const [loaded, setLoaded] = useState(false);
+      setLoadedExternal = setLoaded;
+      const [selection, setSelection] = useState<AgentSelection>({
+        engine: 'pilot',
+        model: 'gpt-6.3-astra',
+        reasoning: 'default',
+      });
+      const routedChatIdRef = useRef<string | null>(null);
+      useLandingHomeHandoff({
+        active: true,
+        agents: loaded ? agents : [],
+        agentsLoaded: loaded,
+        chatId: null,
+        cloudGuest: false,
+        cloudAccountEpoch: 1,
+        selection,
+        routedChatIdRef,
+        setSelection,
+        onChatIdChange: vi.fn(),
+        applyPendingHandoff,
+      });
+      return null;
+    }
+
+    await act(async () => { root.render(<Harness />); });
+    await flush(4);
+    // Flip agentsLoaded to true while readHostedAccountSummary is still pending
+    await act(async () => { setLoadedExternal(true); });
+    await flush(4);
+    // Now resolve account summary
+    await act(async () => {
+      resolveAccount({ state: 'signed-in', userId: 'studio-u1', appUserId: 'app-user-1' });
+    });
+    await flush(10);
+
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
+    const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
+    expect(dispatched.autoSend).toBe(true);
+    expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries and dispatches once when account transitions from pending to signed-in mid-flight', async () => {
+    const record = {
+      id: 'h-pending-acct',
+      ownerKind: 'authenticated' as const,
+      ownerAccountId: 'app-user-2',
+      prompt: '账号晚到也要自动发',
+      mode: 'website' as const,
+      media: {},
+      files: [],
+    };
+    mocks.currentHref = 'https://open-design.ai/studio/agent?home_handoff=h-pending-acct&auto_send=1';
+
+    let resolveFirstAccount!: (val: unknown) => void;
+    let callCount = 0;
+    mocks.readHostedAccountSummary.mockImplementation(() => {
+      callCount += 1;
+      if (callCount === 1) {
+        return new Promise(resolve => { resolveFirstAccount = resolve; });
+      }
+      return Promise.resolve({ state: 'signed-in', userId: 'studio-u2', appUserId: 'app-user-2' });
+    });
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+    mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
+
+    const applyPendingHandoff = vi.fn();
+    let bumpEpoch!: () => void;
+
+    function Harness() {
+      const [epoch, setEpoch] = useState(1);
+      bumpEpoch = () => setEpoch(e => e + 1);
+      const [selection, setSelection] = useState<AgentSelection>({
+        engine: 'pilot',
+        model: 'default',
+        reasoning: 'default',
+      });
+      const routedChatIdRef = useRef<string | null>(null);
+      useLandingHomeHandoff({
+        active: true,
+        agents: [],
+        agentsLoaded: true,
+        chatId: null,
+        cloudGuest: false,
+        cloudAccountEpoch: epoch,
+        selection,
+        routedChatIdRef,
+        setSelection,
+        onChatIdChange: vi.fn(),
+        applyPendingHandoff,
+      });
+      return null;
+    }
+
+    await act(async () => { root.render(<Harness />); });
+    await flush(4);
+    // Account epoch updates while first readHostedAccountSummary is still in flight
+    await act(async () => { bumpEpoch(); });
+    await flush(4);
+    // First read resolves as signed-out (pending) -> triggers queued retry -> second read is signed-in
+    await act(async () => {
+      resolveFirstAccount({ state: 'signed-out' });
+    });
+    await flush(12);
+
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
+    const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
+    expect(dispatched.autoSend).toBe(true);
+    expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
+  });
 });

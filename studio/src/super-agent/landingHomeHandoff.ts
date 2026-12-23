@@ -1,11 +1,12 @@
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
+import { safeSessionStorage } from '../utils/safeStorage';
 
-export const LANDING_HOME_HANDOFF_DB = 'opendesign.home-studio-handoff.v1';
-export const LANDING_HOME_HANDOFF_STORE = 'drafts';
+const LANDING_HOME_HANDOFF_DB = 'opendesign.home-studio-handoff.v1';
+const LANDING_HOME_HANDOFF_STORE = 'drafts';
 export const LANDING_HOME_HANDOFF_POINTER_KEY = 'opendesign.home-studio-handoff-id';
-export const LANDING_HOME_TAB_ID_KEY = 'opendesign.home-studio-tab-id';
-export const LANDING_HOME_HANDOFF_TTL_MS = 15 * 60 * 1000;
+const LANDING_HOME_TAB_ID_KEY = 'opendesign.home-studio-tab-id';
+const LANDING_HOME_HANDOFF_TTL_MS = 15 * 60 * 1000;
 
 export const LANDING_HOME_QUERY_PARAMS = [
   'home_handoff',
@@ -52,16 +53,16 @@ const MEDIA_PARAM_LABELS: ReadonlyArray<readonly [string, string]> = [
   ['format', 'Format'],
 ];
 
-export type LandingHandoffOwnerKind = 'authenticated' | 'guest' | 'unknown';
+type LandingHandoffOwnerKind = 'authenticated' | 'guest' | 'unknown';
 
-export interface StoredHandoffFile {
+interface StoredHandoffFile {
   name: string;
   type?: string;
   lastModified?: number;
   blob: Blob;
 }
 
-export interface LandingHomeHandoffRecord {
+interface LandingHomeHandoffRecord {
   id: string;
   createdAt: number;
   ownerKind?: 'authenticated' | 'guest' | 'unknown';
@@ -88,45 +89,58 @@ export interface ConsumedLandingHomeHandoff {
   files: File[];
 }
 
-export type HandoffAccountMatch = 'match' | 'mismatch' | 'pending' | 'unverified';
+type HandoffAccountMatch = 'match' | 'mismatch' | 'pending' | 'unverified';
 
-export type ClaimLandingHomeHandoffResult =
+type ClaimLandingHomeHandoffResult =
   | { status: 'missing' }
   | { status: 'claimed-by-other' }
   | { status: 'claimed'; record: ConsumedLandingHomeHandoff; canAutoSend: boolean };
 
-function readPointerId(): string | null {
+function closeDbQuietly(db: IDBDatabase): void {
   try {
-    if (typeof sessionStorage === 'undefined') return null;
-    const raw = sessionStorage.getItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+    db.close();
+  } catch (error) {
+    console.warn('[landingHomeHandoff] failed to close IndexedDB handle', error);
+  }
+}
+
+function readPointerId(): string | null {
+  const storage = safeSessionStorage();
+  if (!storage) return null;
+  try {
+    const raw = storage.getItem(LANDING_HOME_HANDOFF_POINTER_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { id?: unknown; createdAt?: unknown } | null;
     if (!parsed || typeof parsed.id !== 'string' || !parsed.id.trim()) {
-      sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+      storage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
       return null;
     }
     if (typeof parsed.createdAt === 'number' && Date.now() - parsed.createdAt > LANDING_HOME_HANDOFF_TTL_MS) {
-      sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+      storage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
       return null;
     }
     return parsed.id.trim();
-  } catch {
+  } catch (error) {
+    console.warn('[landingHomeHandoff] failed to read handoff pointer', error);
     return null;
   }
 }
 
 export function getOrCreateLandingTabId(): string {
-  try {
-    if (typeof sessionStorage !== 'undefined') {
-      const existing = sessionStorage.getItem(LANDING_HOME_TAB_ID_KEY)?.trim();
+  const storage = safeSessionStorage();
+  if (storage) {
+    try {
+      const existing = storage.getItem(LANDING_HOME_TAB_ID_KEY)?.trim();
       if (existing) return existing;
       const created = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
         ? crypto.randomUUID()
         : `tab-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-      sessionStorage.setItem(LANDING_HOME_TAB_ID_KEY, created);
+      storage.setItem(LANDING_HOME_TAB_ID_KEY, created);
       return created;
+    } catch (error) {
+      console.warn('[landingHomeHandoff] failed to persist tab id', error);
     }
-  } catch { /* fallback below */ }
+  }
   return `tab-${Date.now().toString(36)}`;
 }
 
@@ -141,11 +155,13 @@ export function isGuestHandoffAuthorizedInCurrentTab(handoffId: string): boolean
 }
 
 export function clearLandingHomeHandoffPointer(): void {
+  const storage = safeSessionStorage();
+  if (!storage) return;
   try {
-    if (typeof sessionStorage !== 'undefined') {
-      sessionStorage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
-    }
-  } catch { /* ignore storage errors */ }
+    storage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
+  } catch (error) {
+    console.warn('[landingHomeHandoff] failed to clear handoff pointer', error);
+  }
 }
 
 /**
@@ -158,7 +174,9 @@ export function peekLandingHomeHandoffId(search: string): string | null {
     const params = new URLSearchParams(search);
     const fromUrl = params.get('home_handoff')?.trim();
     if (fromUrl) return fromUrl;
-  } catch { /* ignore malformed search */ }
+  } catch (error) {
+    console.warn('[landingHomeHandoff] failed to parse URL search', error);
+  }
   return readPointerId();
 }
 
@@ -201,7 +219,8 @@ function openHandoffDb(): Promise<IDBDatabase | null> {
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => resolve(null);
       req.onblocked = () => resolve(null);
-    } catch {
+    } catch (error) {
+      console.warn('[landingHomeHandoff] failed to open IndexedDB', error);
       resolve(null);
     }
   });
@@ -233,8 +252,8 @@ function reviveFiles(stored: unknown): File[] {
           lastModified: typeof rec.lastModified === 'number' ? rec.lastModified : Date.now(),
         }));
       }
-    } catch {
-      // fail-open: skip one unreadable stored blob while preserving remaining attachments.
+    } catch (error) {
+      console.warn('[landingHomeHandoff] skipped unreadable attachment blob', error);
     }
   }
   return files;
@@ -286,11 +305,12 @@ export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandin
       getReq.onsuccess = () => {
         found = (getReq.result as LandingHomeHandoffRecord | undefined) ?? null;
       };
-      tx.oncomplete = () => { db.close(); resolve(found); };
-      tx.onerror = () => { db.close(); resolve(null); };
-      tx.onabort = () => { db.close(); resolve(null); };
-    } catch {
-      try { db.close(); } catch { /* ignore */ }
+      tx.oncomplete = () => { closeDbQuietly(db); resolve(found); };
+      tx.onerror = () => { closeDbQuietly(db); resolve(null); };
+      tx.onabort = () => { closeDbQuietly(db); resolve(null); };
+    } catch (error) {
+      console.warn('[landingHomeHandoff] failed to read IndexedDB record', error);
+      closeDbQuietly(db);
       resolve(null);
     }
   });
@@ -346,7 +366,6 @@ export async function claimLandingHomeHandoff(
             outcome = { status: 'claimed-by-other' };
             return;
           }
-          // Same tab refreshed mid-processing: preserve content in composer without auto-sending again.
           outcome = { status: 'claimed', record: parsed, canAutoSend: false };
           return;
         }
@@ -357,11 +376,12 @@ export async function claimLandingHomeHandoff(
         });
         outcome = { status: 'claimed', record: parsed, canAutoSend: true };
       };
-      tx.oncomplete = () => { db.close(); resolve(outcome); };
-      tx.onerror = () => { db.close(); resolve({ status: 'missing' }); };
-      tx.onabort = () => { db.close(); resolve({ status: 'missing' }); };
-    } catch {
-      try { db.close(); } catch { /* ignore */ }
+      tx.oncomplete = () => { closeDbQuietly(db); resolve(outcome); };
+      tx.onerror = () => { closeDbQuietly(db); resolve({ status: 'missing' }); };
+      tx.onabort = () => { closeDbQuietly(db); resolve({ status: 'missing' }); };
+    } catch (error) {
+      console.warn('[landingHomeHandoff] failed to claim IndexedDB record', error);
+      closeDbQuietly(db);
       resolve({ status: 'missing' });
     }
   });
@@ -377,11 +397,12 @@ export async function deleteLandingHomeHandoff(id: string): Promise<void> {
     try {
       const tx = db.transaction(LANDING_HOME_HANDOFF_STORE, 'readwrite');
       tx.objectStore(LANDING_HOME_HANDOFF_STORE).delete(trimmedId);
-      tx.oncomplete = () => { db.close(); resolve(); };
-      tx.onerror = () => { db.close(); resolve(); };
-      tx.onabort = () => { db.close(); resolve(); };
-    } catch {
-      try { db.close(); } catch { /* ignore */ }
+      tx.oncomplete = () => { closeDbQuietly(db); resolve(); };
+      tx.onerror = () => { closeDbQuietly(db); resolve(); };
+      tx.onabort = () => { closeDbQuietly(db); resolve(); };
+    } catch (error) {
+      console.warn('[landingHomeHandoff] failed to delete IndexedDB record', error);
+      closeDbQuietly(db);
       resolve();
     }
   });
