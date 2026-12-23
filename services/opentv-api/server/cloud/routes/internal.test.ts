@@ -17,6 +17,7 @@ import { media as pilotMedia } from '../pilot/media.ts';
 import { pilot as openTvPilotRouter } from '../pilot/index.ts';
 import { storySchema } from './interactive/schema.ts';
 import type { Transport } from '../workers/gen/queue.ts';
+import type { Plan } from '../workers/gen/plan.ts';
 import { dispatch as dispatchVideoOrder } from '../workers/gen/orders.ts';
 import type { Amr } from '../auth/amr.ts';
 
@@ -149,6 +150,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
       },
     ];
 
+    let plan: Plan | null = null;
     const mockBus: Transport = {
       client: {
         async publish() {
@@ -156,9 +158,9 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
         },
       } as unknown as Transport['client'],
       queue: {} as unknown as Transport['queue'],
-      async save() {},
+      async save(_ws, _run, saved) { plan = saved; },
       async load() {
-        return null;
+        return plan;
       },
       async reserve() {
         return true;
@@ -235,9 +237,14 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
           reservedCost += cost;
           return { rows: [], rowCount: 1 };
         }
+        if (sql.includes('INSERT INTO tv_video_orders')) return { rows: [], rowCount: 1 };
         if (sql.includes('INSERT INTO tv_jobs')) {
           insertedJobs.push(String(params[1]));
           return { rows: [], rowCount: 1 };
+        }
+        if (sql.includes('SELECT j.job_id AS id')) {
+          const rows = insertedJobs.map(id => ({ id, nodeId: 'shot-2', status: 'queued' }));
+          return { rows, rowCount: rows.length };
         }
         if (sql.includes('SELECT j.job_id')) {
           return { rows: [], rowCount: 0 };
@@ -1388,6 +1395,7 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
           reservedCost += cost;
           return { rows: [], rowCount: 1 };
         }
+        if (sql.includes('INSERT INTO tv_video_orders')) return { rows: [], rowCount: 1 };
         if (sql.includes('INSERT INTO tv_jobs')) {
           dispatchedJobs.push({ jobId: String(params[1]), nodeId: String(params[3]) });
           return { rows: [], rowCount: 1 };
@@ -2699,5 +2707,211 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.deepEqual(preserved[0].data.takes, [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }]);
     assert.deepEqual(preserved[0].data.takeHistory, [{ id: 'take-1', outputAssets: [{ id: 'gen-kf1' }] }]);
     assert.equal(preserved[0].data.activeTakeIndex, 0);
+  });
+});
+
+describe('confirmed conversation production', () => {
+  function fixture(scope?: string, revokeDuringEstimate = false) {
+    const graph = {
+      nodes: [
+        { id: 'ref', type: 'image', data: { outputAssets: [{ id: 'portrait.png' }] } },
+        { id: 'shot', type: 'video', data: { model: 'opendesign:clip', prompt: 'Rain', generateAudio: false, outputAssets: [{ id: 'rain.mp4' }] } },
+        { id: 'voice', type: 'audio', data: { model: 'google/gemini-2.5-flash-tts', dialogueText: 'Hello', mode: 'tts', outputAssets: [{ id: 'hello.wav' }] } },
+        { id: 'edit', type: 'editor', data: { subtitles: [{ startSec: 0, endSec: 1, text: 'Hello' }] } },
+      ],
+      edges: [
+        { source: 'ref', target: 'shot' },
+        { source: 'shot', target: 'edit' },
+        { source: 'voice', target: 'edit' },
+      ],
+    };
+    const request = {
+      workspaceId: 'ws', memberId: 'member', projectId: 'project', canvasId: 'canvas',
+      expectedRevision: '1', batchId: 'batch', quoteId: 'a'.repeat(64), requestId: 'request',
+    };
+    const jobs: Array<{ job_id: string; node_id: string; has_order: boolean; status: string }> = [];
+    const orders: Array<{ node: string; modality: unknown; hash: unknown }> = [];
+    const plans: Plan[] = [];
+    const tickets: string[] = [];
+    const stitches: unknown[] = [];
+    const estimates: unknown[] = [];
+    const reserved: string[] = [];
+    const calls: string[] = [];
+    let confirmed = true;
+    const result = (rows: unknown[]) => ({ rows, rowCount: rows.length });
+    const client = {
+      async query(sql: string, p: unknown[] = []) {
+        const graphText = JSON.stringify(graph);
+        const fp = pilotQuoteFingerprint('project', { ...request, nodeId: scope }, graphText);
+        if (sql.includes('FROM tv_projects')) return result([{ owner_member_id: 'member', visibility: 'team' }]);
+        if (sql.includes('FROM tv_canvases')) return result([{ graph, graph_text: graphText, revision: '1' }]);
+        if (sql.includes('FROM tv_quote_confirmations')) return result(confirmed ? [{
+          quote_id: request.quoteId, node_id: scope, input_fingerprint: fp, execution_id: fp,
+          baseline_cost: '100', reserved_cost: '0', session_sha256: 'b'.repeat(64),
+        }] : []);
+        if (sql.includes('FROM tv_auth_sessions')) return result([{ session_sha256: 'b'.repeat(64), auth_user_id: 'auth', app_user_id: 'app' }]);
+        if (sql.includes('SELECT j.job_id AS id')) return result(jobs.map(j => ({ id: j.job_id, nodeId: j.node_id, status: j.status })));
+        if (sql.includes('SELECT j.job_id')) return result(jobs.map(j => ({ ...j })));
+        if (sql.includes('UPDATE tv_quote_confirmations')) reserved.push(String(p[4]));
+        if (sql.includes('INSERT INTO tv_jobs')) jobs.push({ job_id: String(p[1]), node_id: String(p[3]), has_order: false, status: 'queued' });
+        if (sql.includes('INSERT INTO tv_video_orders')) {
+          const job = jobs.find(j => j.job_id === p[1])!;
+          job.has_order = true;
+          orders.push({ node: job.node_id, modality: p[10], hash: p[7] });
+        }
+        if (sql.includes('FROM tv_video_orders o JOIN tv_jobs j')) {
+          const order = orders.find(o => o.node === 'edit')!;
+          return result([{ ...request, job_id: p[1], node_id: order.node, request_body_sha256: order.hash,
+            project_id: 'project', canvas_id: 'canvas', role: 'editor', status: 'queued' }]);
+        }
+        if (sql.includes('GROUP BY node_id')) {
+          return result(jobs.filter(j => (p[2] as string[]).includes(j.node_id) && j.status === 'succeeded'));
+        }
+        return result([{}]);
+      },
+      release() {},
+    };
+    const pool = { ...client, connect: async () => client } as unknown as Pool;
+    const bus = {
+      save: async (_ws: string, _id: string, plan: typeof plans[number]) => { plans.push(plan); },
+      load: async () => plans.at(-1),
+      enqueue: async (_ws: string, id: string) => { tickets.push(id); },
+      enqueueMedia: async (job: unknown) => { stitches.push(job); },
+      reserve: async () => true, release: async () => 1, client: { publish: async () => 1 },
+    } as unknown as Transport;
+    const token = 'local-test-service-only';
+    const app = internalSuperAgentRoutes(pool, token, {
+      bus,
+      listCloudModels: async () => {
+        calls.push('catalog');
+        return [{ id: 'elevenlabs-v3', modality: 'audio', voices: ['narrator'] }] as import('../pilot/media.ts').CloudCatalogModelEntry[];
+      },
+      estimateNodeCredits: async node => {
+        if (revokeDuringEstimate) confirmed = false;
+        estimates.push(node.data.batchCount);
+        return BigInt(Number(node.data.batchCount ?? 1) * 10);
+      },
+    });
+    const produce = (extra = {}) => app.request('/projects/project/produce', {
+      method: 'POST', headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({ ...request, ...extra }),
+    });
+    const runEditor = () => dispatchVideoOrder(pool, {
+      membership: async () => ({ ...request, appUserId: 'app', role: 'editor', writable: true }),
+      submit: async () => { calls.push('submit'); return Response.json({ id: 'unexpected', status: 'running' }); },
+    } as unknown as Amr, { bus, publish: async () => {} } as unknown as Parameters<typeof dispatchVideoOrder>[2],
+    { workspaceId: 'ws', jobId: jobs.find(j => j.node_id === 'edit')!.job_id });
+    return { graph, jobs, orders, plans, tickets, stitches, estimates, reserved, calls, produce, runEditor,
+      revoke: () => { confirmed = false; } };
+  }
+
+  for (const repair of [false, true]) {
+    it(`${repair ? 'repairs' : 'creates'} a local stitch with its full dependencies and never submits it to AMR`, async () => {
+      const f = fixture();
+      if (repair) {
+        for (const id of ['shot', 'voice', 'edit']) {
+          f.jobs.push({ node_id: id, job_id: id, has_order: id !== 'edit', status: 'running' });
+        }
+        f.jobs[2]!.status = 'queued';
+      }
+      assert.equal((await f.produce()).status, 202);
+      const steps = f.plans[0]!.steps;
+      const edit = steps.find(s => s.nodeId === 'edit')!;
+      assert.equal(f.tickets.includes(f.jobs.find(j => j.node_id === 'edit')!.job_id), false);
+      assert.deepEqual(new Set(edit.parents), new Set(['shot', 'voice']));
+      assert.equal(edit.modality, 'editor');
+      assert.deepEqual(edit.editorInputs, { videoNodeIds: ['shot'], audioNodeIds: ['voice'], subtitles: [{ start: 0, end: 1000, text: 'Hello' }] });
+      const shot = steps.find(s => s.nodeId === 'shot')!;
+      assert.equal(shot.mediaInputs?.[0]?.sourceNodeId, 'ref');
+      assert.equal(JSON.parse(shot.body).generate_audio, false);
+      const voice = steps.find(s => s.nodeId === 'voice')!;
+      assert.deepEqual(JSON.parse(voice.body), { model: 'elevenlabs-v3', voice: 'narrator', parameters: { text: 'Hello' } });
+      for (const order of f.orders) {
+        const step = steps.find(s => s.nodeId === order.node)!;
+        assert.equal(order.modality, step.modality);
+        assert.equal(order.hash, createHash('sha256').update(step.body).digest('hex'));
+      }
+      await f.runEditor();
+      assert.deepEqual(f.stitches, []);
+      for (const job of f.jobs) if (job.node_id !== 'edit') job.status = 'succeeded';
+      await f.runEditor();
+      assert.equal(f.stitches.length, 1);
+      assert.ok(!f.calls.includes('submit'));
+      assert.equal((await f.produce()).status, 202);
+      assert.equal(f.orders.length, repair ? 1 : 3);
+      assert.equal(f.plans.length, 1);
+    });
+  }
+
+  it('reserves and dispatches only one output on a multi-output retake', async () => {
+    const f = fixture();
+    Object.assign(f.graph.nodes[1]!.data, { batchCount: 4 });
+    assert.equal((await f.produce({ stage: 'retake', targetNodeId: 'shot' })).status, 202);
+    assert.equal((await f.produce({ stage: 'retake', targetNodeId: 'shot' })).status, 202);
+    assert.deepEqual(f.estimates, [1]);
+    assert.deepEqual(f.reserved, ['10']);
+    assert.equal(f.orders.length, 1);
+    assert.equal(f.orders[0]!.modality, 'video');
+    assert.equal(f.plans[0]!.steps.length, 1);
+    const step = f.plans[0]!.steps[0]!;
+    assert.equal(step.batchCount ?? 1, 1);
+    assert.equal(step.mediaInputs?.[0]?.sourceNodeId, 'ref');
+    assert.equal(JSON.parse(step.body).generate_audio, false);
+  });
+
+  it('keeps image output settings and static references on a single-node repair', async () => {
+    const f = fixture('ref');
+    f.graph.edges.length = 0;
+    Object.assign(f.graph.nodes[0]!.data, {
+      model: 'opendesign:picture', prompt: 'Fog', aspectRatio: '9:16',
+      inputAssets: [{ kind: 'image', id: 'source.png' }],
+    });
+    f.jobs.push({ job_id: 'frame', node_id: 'ref', has_order: false, status: 'queued' });
+    assert.equal((await f.produce({ nodeId: 'ref' })).status, 202);
+    assert.deepEqual(f.tickets, ['frame']);
+    assert.deepEqual(f.orders.map(order => order.modality), ['image']);
+    const step = f.plans[0]!.steps[0]!;
+    assert.deepEqual(step.staticAssets, [{ assetId: 'source', role: 'reference' }]);
+    assert.equal(JSON.parse(step.body).model, 'picture');
+    assert.equal(JSON.parse(step.body).output.aspect_ratio, '9:16');
+  });
+
+  it('rechecks confirmation after pricing and before reserving a retake', async () => {
+    const f = fixture('shot', true);
+    const result = await f.produce({ stage: 'retake', targetNodeId: 'shot' });
+    assert.equal(result.status, 409);
+    assert.deepEqual(f.estimates, [1]);
+    assert.deepEqual([f.jobs, f.orders, f.tickets, f.plans, f.reserved], [[], [], [], [], []]);
+  });
+
+  it('repairs only the missing output of a confirmed pair and keeps the shared parent step', async () => {
+    const f = fixture();
+    Object.assign(f.graph.nodes[1]!.data, { batchCount: 2 });
+    for (const id of ['shot', 'shot', 'voice', 'edit']) {
+      const missing = f.jobs.length === 1;
+      f.jobs.push({ node_id: id, job_id: String(f.jobs.length), has_order: !missing, status: missing ? 'queued' : 'running' });
+    }
+    assert.equal((await f.produce()).status, 202);
+    assert.deepEqual(f.orders.map(order => order.modality), ['video']);
+    assert.deepEqual(f.tickets, ['1']);
+    assert.equal(f.plans[0]!.steps.find(step => step.nodeId === 'shot')?.batchCount, 2);
+    assert.ok(f.plans[0]!.steps.find(step => step.nodeId === 'edit')?.parents.includes('shot'));
+  });
+
+  it('rejects unconfirmed, out-of-scope and surplus work before staging or dispatch', async () => {
+    for (const kind of ['missing', 'retake', 'foreign', 'surplus', 'missing-parent', 'invalid-graph']) {
+      const f = fixture('shot');
+      if (kind === 'missing') f.revoke();
+      if (kind === 'invalid-graph') f.graph.edges.push({ source: 'shot', target: 'shot' });
+      if (['foreign', 'surplus', 'missing-parent'].includes(kind)) {
+        if (kind !== 'missing-parent') f.jobs.push({ node_id: 'shot', job_id: 'first', has_order: false, status: 'queued' });
+        f.jobs.push({ node_id: kind === 'foreign' ? 'voice' : kind === 'surplus' ? 'shot' : 'edit', job_id: 'second', has_order: false, status: 'queued' });
+      }
+      const response = await f.produce(kind === 'retake' ? { stage: 'retake', targetNodeId: 'voice' } : {});
+      assert.ok([400, 409].includes(response.status), kind);
+      assert.deepEqual([f.orders, f.tickets, f.plans, f.stitches, f.estimates, f.reserved], [[], [], [], [], [], []], kind);
+      assert.ok(!f.calls.includes('submit'), kind);
+      if (kind !== 'invalid-graph') assert.deepEqual(f.calls, [], kind);
+    }
   });
 });
