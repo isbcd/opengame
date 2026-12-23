@@ -15,6 +15,7 @@ import type {
   ControlledInputOptions,
   ControlledMediaPolicy,
   PilotClient,
+  ModelList,
   SendInputOptions,
 } from '@powerformer-internal/pilot-sdk';
 import {
@@ -159,6 +160,24 @@ export function createPilotClient(
       return ticket;
     },
   }), beforeSend);
+}
+
+// SDK 0.8.3 listModels discards the HTTP status. Use its existing transport for
+// the same ticket, failover and retry handling until the public API exposes it.
+export async function readPilotModelCatalog(client: PilotClient, signal: AbortSignal) {
+  const { transport } = client as unknown as {
+    transport?: {
+      request<T>(request: { path: string; signal: AbortSignal }, consume: (response: Response) => Promise<T>): Promise<T>;
+    };
+  };
+  if (typeof transport?.request !== 'function') {
+    // A status-less client can provide models, but cannot confirm an empty grant.
+    return { status: undefined, catalog: await client.listModels(signal) };
+  }
+  return transport.request({ path: '/v1/models', signal }, async response => ({
+    status: response.status,
+    catalog: await response.json() as ModelList,
+  }));
 }
 
 let shared: PilotClient | null | undefined;

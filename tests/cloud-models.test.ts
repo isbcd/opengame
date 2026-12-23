@@ -299,6 +299,12 @@ describe('public cloud model catalog and fallback', () => {
           res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(malformedCatalog));
           return;
         }
+        if (req.headers.authorization === 'Bearer created-ticket' || req.headers.authorization === 'Bearer partial-ticket') {
+          const partial = req.headers.authorization === 'Bearer partial-ticket';
+          res.writeHead(partial ? 206 : 201, { 'content-type': 'application/json' })
+            .end(JSON.stringify({ models: partial ? [HAIKU] : [] }));
+          return;
+        }
         if (req.headers.authorization === 'Bearer empty-ticket') {
           res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ models: [] }));
           return;
@@ -401,6 +407,12 @@ describe('public cloud model catalog and fallback', () => {
         assert.equal(runtime?.emptyModelGrant, undefined);
         assert.equal(runtime?.agents[0]?.previewModels, undefined);
       }
+      const partial = (await registry.directory(origin, makeAccess('partial-ticket').access)).runtimes[0];
+      assert.deepEqual(partial?.agents[0]?.models, freeDir.runtimes[0]?.agents[0]?.models);
+      const created = (await quiet(() => registry.directory(origin, makeAccess('created-ticket').access))).runtimes[0];
+      assert.equal(created?.status, 'offline');
+      assert.equal(created?.emptyModelGrant, undefined);
+      assert.equal(created?.agents[0]?.previewModels, undefined);
       const empty = (await registry.directory(origin, makeAccess('empty-ticket').access)).runtimes[0];
       assert.equal(empty?.status, 'online');
       assert.equal(empty?.emptyModelGrant, true);
