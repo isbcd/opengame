@@ -15,6 +15,8 @@ import {
   evaluateHandoffAccountMatch,
   getOrCreateLandingTabId,
   isGuestHandoffAuthorizedInCurrentTab,
+  isHandoffExpired,
+  isKnownLandingMediaModel,
   peekLandingHomeHandoffId,
   readLandingHomeHandoff,
 } from './landingHomeHandoff';
@@ -91,15 +93,6 @@ async function readHostedAccountIdentity(): Promise<HostedAccountRead> {
 
 function sameHostedAccountIdentity(left: HostedAccountIdentity, right: HostedAccountIdentity): boolean {
   return left.appUserId === right.appUserId && left.workspaceId === right.workspaceId;
-}
-
-function modelMatchesLandingChoice(id: string, label: string, wanted: string): boolean {
-  const normalizedId = id.trim().toLowerCase();
-  const normalizedLabel = label.trim().toLowerCase();
-  if (normalizedId === wanted || normalizedLabel === wanted) return true;
-  const separator = normalizedId.indexOf('/') >= 0 ? '/' : ':';
-  const providerSeparator = normalizedId.indexOf(separator);
-  return providerSeparator > 0 && normalizedId.slice(providerSeparator + 1) === wanted;
 }
 
 export function useLandingHomeHandoff({
@@ -226,7 +219,18 @@ export function useLandingHomeHandoff({
           }
 
           // 2. Check the latest `agentsLoaded` value after async reads so mid-flight loads are not missed.
-          if (peeked.model && !latestRef.current.agentsLoaded) return;
+          // For media models (video/image/audio), the canonical media catalog is already bundled;
+          // for text models in non-cloud mode, wait until the active engine's own model list is present.
+          const peekedIsMediaModel = isKnownLandingMediaModel(peeked.model, peeked.mode);
+          if (peeked.model && !peekedIsMediaModel) {
+            if (!latestRef.current.agentsLoaded) return;
+            if (!getCachedCloudDisklessMode()) {
+              const selectedEngine = latestRef.current.agents.find(
+                item => item.id === latestRef.current.selection.engine,
+              );
+              if (!selectedEngine || !Array.isArray(selectedEngine.models)) return;
+            }
+          }
           if (accountEpochChanged()) {
             retryQueuedRef.current = true;
             return;
@@ -268,13 +272,13 @@ export function useLandingHomeHandoff({
             const availableAgents = latestRef.current.agents;
             const preferredAgent = availableAgents.find(item => item.id === liveSelection.engine);
             const matchModel = (agent: LocalAgent | undefined) => agent?.models?.find(
-              model => modelMatchesLandingChoice(model.id, model.label, wanted),
+              model => model.id.toLowerCase() === wanted || model.label.toLowerCase() === wanted,
             );
             const matched = matchModel(preferredAgent)
               ?? availableAgents.map(matchModel).find(Boolean);
             if (matched) {
               matchedModelId = matched.id;
-            } else {
+            } else if (!isKnownLandingMediaModel(record.model, record.mode)) {
               canAutoSend = false;
             }
           }
@@ -284,6 +288,11 @@ export function useLandingHomeHandoff({
           if (failedCount > 0) {
             canAutoSend = false;
           }
+          // Re-check 15-minute TTL after slow uploads so an expired draft is never auto-sent.
+          if (record.createdAt !== undefined && isHandoffExpired(record.createdAt)) {
+            await rejectStaleUpload();
+            return;
+          }
           if (accountEpochChanged()) {
             await rejectStaleUpload();
             return;
@@ -291,7 +300,7 @@ export function useLandingHomeHandoff({
 
           // Keep the handoff bound to the signed-in account and workspace that accepted its files.
           // A confirmed identity change aborts the transfer; an inconclusive read keeps the
-          // draft available so a later readiness retry can verify it before dispatching.
+          // draft available so a queued readiness retry can verify it before dispatching.
           if (signedInIdentityBeforeUpload) {
             const accountAfterUpload = await readHostedAccountIdentity();
             if (accountAfterUpload.status === 'unavailable') {

@@ -7,6 +7,7 @@ import {
   clearLandingHomeHandoffPointer,
   evaluateHandoffAccountMatch,
   isGuestHandoffAuthorizedInCurrentTab,
+  isKnownLandingMediaModel,
   isRolloutAutoSendEnabled,
   peekLandingHomeHandoffId,
 } from './landingHomeHandoff';
@@ -137,6 +138,40 @@ describe('landingHomeHandoff', () => {
     expect(buildLandingHomeHandoffPayload({ ...base, rolloutAutoSend: false }, [], { autoSend: true }).autoSend).toBe(false);
     // Only both true allows autoSend=true
     expect(buildLandingHomeHandoffPayload(base, [], { autoSend: true }).autoSend).toBe(true);
+  });
+
+  it('matches media models against the media catalog, blocks window.open opener clones, and preserves newer draft pointers on stale delete', () => {
+    expect(isKnownLandingMediaModel('seedance-2-5', 'media')).toBe(true);
+    expect(isKnownLandingMediaModel('doubao-seedance-2-5-260628', 'media')).toBe(true);
+    expect(isKnownLandingMediaModel('gpt-image-2-6-flare', 'image')).toBe(true);
+    expect(isKnownLandingMediaModel('wan-2-7', 'media')).toBe(true);
+    expect(isKnownLandingMediaModel('gpt-6.3-astra', 'website')).toBe(false);
+    expect(isKnownLandingMediaModel('unknown-video-99', 'media')).toBe(false);
+
+    // Clearing an expired/old handoff ID must NOT remove a newer draft's pointer.
+    safeSessionStorage()?.setItem(
+      LANDING_HOME_HANDOFF_POINTER_KEY,
+      JSON.stringify({ id: 'newer-draft-2', createdAt: Date.now() }),
+    );
+    clearLandingHomeHandoffPointer('stale-draft-1');
+    expect(peekLandingHomeHandoffId('')).toBe('newer-draft-2');
+    clearLandingHomeHandoffPointer('newer-draft-2');
+    expect(peekLandingHomeHandoffId('')).toBeNull();
+
+    // window.open with a live opener clones sessionStorage and must not authorize guest auto-send.
+    safeSessionStorage()?.setItem(
+      LANDING_HOME_HANDOFF_POINTER_KEY,
+      JSON.stringify({ id: 'guest-opener-1', createdAt: Date.now() }),
+    );
+    const originalOpener = Object.getOwnPropertyDescriptor(window, 'opener');
+    Object.defineProperty(window, 'opener', { value: {}, configurable: true });
+    try {
+      expect(isGuestHandoffAuthorizedInCurrentTab('guest-opener-1')).toBe(false);
+    } finally {
+      if (originalOpener) Object.defineProperty(window, 'opener', originalOpener);
+      else Object.defineProperty(window, 'opener', { value: null, configurable: true });
+    }
+    expect(isGuestHandoffAuthorizedInCurrentTab('guest-opener-1')).toBe(true);
   });
 
   it('strips one-shot landing home handoff query parameters from the Studio URL while keeping unrelated params', () => {

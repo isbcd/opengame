@@ -1,4 +1,5 @@
 import type { SuperAgentHandoffPayload } from '../../../shared/capability-hub';
+import { openDesignModels } from '../../../shared/opendesign-models';
 import type { SuperAgentContextTag, SuperAgentResourceAttachment } from '../../../shared/super-agent';
 import { safeSessionStorage } from '../utils/safeStorage';
 
@@ -80,6 +81,7 @@ interface LandingHomeHandoffRecord {
 
 export interface ConsumedLandingHomeHandoff {
   id: string;
+  createdAt?: number;
   ownerKind: LandingHandoffOwnerKind;
   ownerAccountId: string | null;
   rolloutAutoSend: boolean;
@@ -106,8 +108,29 @@ function closeDbQuietly(db: IDBDatabase): void {
   }
 }
 
-function isHandoffExpired(createdAt: unknown): boolean {
+export function isHandoffExpired(createdAt: unknown): boolean {
   return typeof createdAt !== 'number' || !Number.isFinite(createdAt) || Date.now() - createdAt >= LANDING_HOME_HANDOFF_TTL_MS;
+}
+
+/**
+ * Checks whether a landing-page model ID/label belongs to the media (image/video/audio)
+ * model catalog rather than a chat/text Agent model.
+ */
+export function isKnownLandingMediaModel(
+  model: string | undefined,
+  mode?: SuperAgentHandoffPayload['mode'],
+): boolean {
+  const canonical = normalizeLandingCloudModelId(model);
+  if (!canonical) return false;
+  const wanted = canonical.toLowerCase();
+  const matched = openDesignModels.find(
+    entry => entry.modelId.toLowerCase() === wanted || entry.label.toLowerCase() === wanted,
+  );
+  if (!matched) return false;
+  if (mode === 'image') return matched.modality === 'image';
+  if (mode === 'audio') return matched.modality === 'audio';
+  if (mode === 'media') return matched.modality === 'video' || matched.modality === 'image' || matched.modality === 'audio';
+  return true;
 }
 
 function readPointerId(): string | null {
@@ -156,14 +179,20 @@ export function getOrCreateLandingTabId(): string {
  * on a shared machine from auto-spending another user's credits).
  */
 export function isGuestHandoffAuthorizedInCurrentTab(handoffId: string): boolean {
+  // Reject tabs opened via `window.open` with a live opener, which clone sessionStorage.
+  if (typeof window !== 'undefined' && window.opener !== null) return false;
   const pointer = readPointerId();
   return Boolean(pointer && pointer === handoffId.trim());
 }
 
-export function clearLandingHomeHandoffPointer(): void {
+export function clearLandingHomeHandoffPointer(expectedId?: string): void {
   const storage = safeSessionStorage();
   if (!storage) return;
   try {
+    if (expectedId) {
+      const current = readPointerId();
+      if (current && current !== expectedId.trim()) return;
+    }
     storage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
   } catch (error) {
     console.warn('[landingHomeHandoff] failed to clear handoff pointer', error);
@@ -289,6 +318,7 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
   const canonicalModel = normalizeLandingCloudModelId(record.model);
   return {
     id: record.id,
+    createdAt: record.createdAt,
     ownerKind: normalizeOwnerKind(record.ownerKind),
     ownerAccountId: typeof record.ownerAccountId === 'string' && record.ownerAccountId.trim()
       ? record.ownerAccountId.trim()
@@ -403,8 +433,8 @@ export async function claimLandingHomeHandoff(
 }
 
 export async function deleteLandingHomeHandoff(id: string): Promise<void> {
-  clearLandingHomeHandoffPointer();
   const trimmedId = id.trim();
+  clearLandingHomeHandoffPointer(trimmedId || undefined);
   if (!trimmedId) return;
   const db = await openHandoffDb();
   if (!db) return;
