@@ -5,6 +5,7 @@ import { digest, type AmrMediaModality } from '../../auth/amr.ts';
 import { normalizeCloudMediaModel, type CloudCatalogModelEntry } from '../../pilot/media.ts';
 import {
   findCatalogModel,
+  reconcileCloudVideoMediaInputs,
   resolveCloudImageOutput,
   resolveCloudVideoAudioParam,
   resolveCloudVideoDuration,
@@ -39,14 +40,28 @@ export interface StepEditorInputs {
   subtitles?: StepSubtitleCue[];
 }
 
+export interface StepPromptSourceRef {
+  sourceNodeId: string;
+  fallbackText: string;
+}
+
+export interface StepPromptSources {
+  sources: StepPromptSourceRef[];
+  ownPrompt: string;
+  targetField: 'prompt' | 'audio_text' | 'audio_prompt' | 'chat_user';
+}
+
 export interface Step {
   nodeId: string;
   parents: string[];
   body: string;
   modality?: StepModality;
+  mode?: string;
+  maxInputImages?: number;
   batchCount?: number;
   mediaInputs?: StepMediaInput[];
   staticAssets?: StepStaticAsset[];
+  promptSources?: StepPromptSources;
   editorInputs?: StepEditorInputs;
 }
 
@@ -80,30 +95,15 @@ const IMAGE_SOURCE_KINDS = new Set(['image', 'character', 'scene', 'prop', 'medi
 const VIDEO_SOURCE_KINDS = new Set(['video']);
 const AUDIO_SOURCE_KINDS = new Set(['audio']);
 
-// Video models whose output geometry follows attached first_frame/last_frame inputs;
-// AMR rejects an explicit `ratio` unless omitted (or `adaptive`) when frame inputs are attached.
-export const FIRST_FRAME_RATIO_VIDEO_MODELS = new Set([
-  'wan-2.7',
-  'doubao-seedance-2-0-260128',
-  'doubao-seedance-2-0-fast-260128',
-  'doubao-seedance-2-0-mini-260615',
-  'doubao-seedance-2-5-260628',
-  'doubao-seedance-2-5-flash-261115',
-  'doubao-seedance-2-6-261215',
-  'doubao-seedance-2-6-flash-261215',
-  'kling-4.5-preview',
-]);
-
-export function followsFirstFrameRatio(bareModel: string): boolean {
-  const normalized = bareModel.trim().toLowerCase();
-  return FIRST_FRAME_RATIO_VIDEO_MODELS.has(normalized) || /^doubao-seedance-/.test(normalized);
+/**
+ * In AMR `/v1/media/videos/tasks`, frame-anchored video generation (`first_frame` / `last_frame`)
+ * follows the input frame's geometry; sending an explicit `ratio` causes HTTP 400 `invalid_request`
+ * on multiple families (Kling, Seedance, Wan, etc.). Omitting `ratio` whenever frame inputs are
+ * attached works uniformly across current and future dynamic AMR models without a hardcoded list.
+ */
+export function followsFirstFrameRatio(_bareModel?: string): boolean {
+  return true;
 }
-
-// Video models whose AMR schema does not accept `generate_audio`.
-const NO_AUDIO_PARAM_VIDEO_MODELS = new Set(['wan-2.7', 'kling-4.5-preview']);
-
-// Video models that always produce native audio and reject `generate_audio: false`.
-const ALWAYS_ON_AUDIO_VIDEO_MODELS = new Set(['magi-2']);
 
 export function buildCloudVideoBody(
   bareModel: string,
@@ -119,23 +119,20 @@ export function buildCloudVideoBody(
         ? data.duration
         : undefined;
   const duration = resolveCloudVideoDuration(rawDuration, capabilities);
-  const rawRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
-  const followsFrame = hasFrameInput && followsFirstFrameRatio(bareModel);
-  const ratio = followsFrame || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
+  const rawRatio =
+    typeof data.aspectRatio === 'string' && data.aspectRatio.trim()
+      ? data.aspectRatio.trim()
+      : typeof data.ratio === 'string' && data.ratio.trim()
+        ? data.ratio.trim()
+        : undefined;
+  const ratio = hasFrameInput || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
   const rawResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
   const resolution = rawResolution !== undefined
     ? resolveCloudVideoResolution(rawResolution, capabilities)
     : undefined;
   const requestedAudio = typeof data.generateAudio === 'boolean' ? data.generateAudio : undefined;
-  const dynamicAudio = resolveCloudVideoAudioParam(requestedAudio, capabilities);
-  let generateAudio = dynamicAudio.value;
-  if (!dynamicAudio.handled) {
-    if (NO_AUDIO_PARAM_VIDEO_MODELS.has(bareModel)) {
-      generateAudio = undefined;
-    } else if (ALWAYS_ON_AUDIO_VIDEO_MODELS.has(bareModel) && generateAudio === false) {
-      generateAudio = undefined;
-    }
-  }
+  const dynamicAudio = resolveCloudVideoAudioParam(requestedAudio, capabilities, bareModel);
+  const generateAudio = dynamicAudio.value;
   return {
     model: bareModel,
     prompt,
@@ -447,9 +444,13 @@ export function planSteps(
     const ownPrompt =
       rawKind === 'audio' && typeof data.dialogueText === 'string' && data.dialogueText.trim().length > 0
         ? data.dialogueText
-        : typeof data.prompt === 'string'
+        : typeof data.prompt === 'string' && data.prompt.trim().length > 0
           ? data.prompt
-          : '';
+          : rawKind === 'audio' && typeof data.text === 'string' && data.text.trim().length > 0
+            ? data.text
+            : typeof data.prompt === 'string'
+              ? data.prompt
+              : '';
     const hasOwnPrompt = ownPrompt.trim().length > 0;
     const mode = String(data.mode ?? '').trim().toLowerCase();
 
@@ -462,6 +463,8 @@ export function planSteps(
     const mediaInputs: StepMediaInput[] = [];
     const seenMediaKeys = new Set<string>();
     const seenPromptSources = new Set<string>();
+    const promptSourceRefs: StepPromptSourceRef[] = [];
+    let hasExecutableTextSource = false;
     let assignedFirstFrame = false;
 
     for (const edge of edges) {
@@ -483,7 +486,12 @@ export function planSteps(
             && handle !== 'prompt'
             && handle !== 'text';
           if (!skipFullScriptForAudio) {
-            prompts.push(String(srcData.outputText ?? srcData.prompt ?? ''));
+            const fallbackText = String(srcData.outputText ?? srcData.prompt ?? '');
+            prompts.push(fallbackText);
+            promptSourceRefs.push({ sourceNodeId: source, fallbackText });
+            if (typeof srcData.model === 'string' && srcData.model.trim().length > 0) {
+              hasExecutableTextSource = true;
+            }
           }
         }
         if (!target && steps.some(s => s.nodeId === source) && !parents.includes(source)) {
@@ -536,6 +544,11 @@ export function planSteps(
       ...(staticAssets.length > 0 ? { staticAssets } : {}),
     };
 
+    const promptSourcesFor = (targetField: StepPromptSources['targetField']): { promptSources?: StepPromptSources } =>
+      hasExecutableTextSource && promptSourceRefs.length > 0
+        ? { promptSources: { sources: promptSourceRefs, ownPrompt, targetField } }
+        : {};
+
     if (rawKind === 'image') {
       const requestedAspectRatio = typeof data.aspectRatio === 'string' && data.aspectRatio.trim() ? data.aspectRatio.trim() : undefined;
       const requestedResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
@@ -547,7 +560,7 @@ export function planSteps(
         prompt: joinedPrompt,
         output,
       });
-      steps.push({ nodeId: id, parents, body, modality: 'image', ...batchMeta, ...mediaMeta });
+      steps.push({ nodeId: id, parents, body, modality: 'image', ...batchMeta, ...mediaMeta, ...promptSourcesFor('prompt') });
       return;
     }
 
@@ -565,8 +578,19 @@ export function planSteps(
           })
         : kind === 'music'
           ? JSON.stringify({ model: bareModel, parameters: { prompt: joinedPrompt } })
-          : JSON.stringify({ model: bareModel, voice: speechVoice(bareModel, data.voiceId, catalog), parameters: { text: joinedPrompt } });
-      steps.push({ nodeId: id, parents, body, modality: 'audio', ...batchMeta });
+          : JSON.stringify({
+              model: bareModel,
+              voice: speechVoice(bareModel, data.voiceId ?? data.voice, catalog),
+              parameters: { text: joinedPrompt },
+            });
+      steps.push({
+        nodeId: id,
+        parents,
+        body,
+        modality: 'audio',
+        ...batchMeta,
+        ...promptSourcesFor(kind === 'music' ? 'audio_prompt' : 'audio_text'),
+      });
       return;
     }
 
@@ -575,18 +599,62 @@ export function planSteps(
         model: bareModel,
         messages: [{ role: 'user', content: joinedPrompt }],
       });
-      steps.push({ nodeId: id, parents, body, modality: 'text' });
+      steps.push({ nodeId: id, parents, body, modality: 'text', ...promptSourcesFor('chat_user') });
       return;
     }
 
-    const hasFrameInput = [...mediaInputs, ...staticAssets].some(
-      (item) => item.role === 'first_frame' || item.role === 'last_frame',
-    );
     const videoCatalogEntry = findCatalogModel(catalog, bareModel, 'video');
+    const maxInputImages = videoCatalogEntry?.capabilities?.maxInputImages;
+    const rawImageRefs = [
+      ...mediaInputs
+        .filter(item => item.role !== 'video_ref')
+        .map(item => ({ kind: 'dynamic' as const, item, role: item.role as 'first_frame' | 'last_frame' | 'reference', key: `node:${item.sourceNodeId}` })),
+      ...staticAssets
+        .filter(item => item.role !== 'video_ref')
+        .map(item => ({ kind: 'static' as const, item, role: item.role as 'first_frame' | 'last_frame' | 'reference', key: `asset:${item.assetId}` })),
+    ];
+    const rawVideoRefs = [
+      ...mediaInputs.filter(item => item.role === 'video_ref').map(item => ({ kind: 'dynamic' as const, item })),
+      ...staticAssets.filter(item => item.role === 'video_ref').map(item => ({ kind: 'static' as const, item })),
+    ];
+    const reconciled = reconcileCloudVideoMediaInputs(rawImageRefs, rawVideoRefs, {
+      mode,
+      maxInputImages,
+    });
+    const finalMediaInputs: StepMediaInput[] = [
+      ...reconciled.images
+        .filter(r => r.kind === 'dynamic')
+        .map(r => ({ ...r.item, role: r.role })),
+      ...reconciled.videos
+        .filter(r => r.kind === 'dynamic')
+        .map(r => r.item),
+    ];
+    const finalStaticAssets: StepStaticAsset[] = [
+      ...reconciled.images
+        .filter(r => r.kind === 'static')
+        .map(r => ({ ...r.item, role: r.role })),
+      ...reconciled.videos
+        .filter(r => r.kind === 'static')
+        .map(r => r.item),
+    ];
+    const finalMediaMeta = {
+      ...(finalMediaInputs.length > 0 ? { mediaInputs: finalMediaInputs } : {}),
+      ...(finalStaticAssets.length > 0 ? { staticAssets: finalStaticAssets } : {}),
+    };
     const body = JSON.stringify(
-      buildCloudVideoBody(bareModel, joinedPrompt, data, hasFrameInput, videoCatalogEntry?.capabilities),
+      buildCloudVideoBody(bareModel, joinedPrompt, data, reconciled.hasFrameInput, videoCatalogEntry?.capabilities),
     );
-    steps.push({ nodeId: id, parents, body, modality: 'video', ...batchMeta, ...mediaMeta });
+    steps.push({
+      nodeId: id,
+      parents,
+      body,
+      modality: 'video',
+      ...(mode ? { mode } : {}),
+      ...(maxInputImages !== undefined ? { maxInputImages } : {}),
+      ...batchMeta,
+      ...finalMediaMeta,
+      ...promptSourcesFor('prompt'),
+    });
   }
   if (target) visit(target);
   else for (const id of nodes.keys()) visit(id);

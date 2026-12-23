@@ -2043,6 +2043,54 @@ describe('cloud game tools', () => {
     assert.equal(refreshedDesign.designSystemId, 'stripe');
     assert.equal(refreshedDesign.versionLabel, 'v2');
 
+    // OPEND-8628 & OPEND-8629: applyDesignSystem triggers Pilot remount=true, and createDesign retries once on mount_conflict.
+    const mountCalls: Array<{ projectId: string; remount: boolean }> = [];
+    let conflictOnce = true;
+    const remountTools = createCloudGameTools({
+      storeFor,
+      shelf: shelf.client,
+      projects,
+      revisionWaitMs: WAIT_MS,
+      mountConflictRetryMs: 1,
+      tmpDir: snapshotDir,
+      mountProject: async (_owner, _claims, project, opts) => {
+        mountCalls.push({ projectId: project.projectId, remount: Boolean(opts?.remount) });
+        if (conflictOnce && !opts?.remount) {
+          conflictOnce = false;
+          throw new PilotSessionError('mount_conflict', 'sandbox busy mounting');
+        }
+        return {
+          name: project.projectId,
+          shelfProjectId: project.shelfProjectId ?? 'shelf-x',
+          path: `/workspace/projects/${project.projectId}/`,
+          writable: project.access === 'rw',
+        };
+      },
+    });
+    const createdWithRetry = await remountTools.createDesign(applyClaims(), {
+      requestId: 'req-create-mount-conflict-retry',
+      title: 'Conflict Retry Page',
+      scenario: 'prototype',
+    });
+    assert.equal(
+      mountCalls.filter(c => c.projectId === createdWithRetry.projectId && !c.remount).length,
+      2,
+      'createDesign should retry once after transient mount_conflict',
+    );
+    const createdShelfId = (await designs.shelfProject(createdWithRetry.projectId))!;
+    const rev1 = (await shelf.client.getRevision({ projectId: createdShelfId })).revision;
+    await remountTools.applyDesignSystem(applyClaims(), {
+      projectId: createdWithRetry.projectId,
+      designSystemId: 'linear',
+      requestId: 'req-apply-linear-remount',
+      revisions: { byProject: { [createdShelfId]: rev1 } },
+    });
+    assert.equal(
+      mountCalls.some(c => c.projectId === createdWithRetry.projectId && c.remount),
+      true,
+      'applyDesignSystem must remount Pilot sandbox after server-side Shelf commit',
+    );
+
     // Switching to a second design system updates DESIGN.md + tokens.css without duplicating the stylesheet link.
     const appliedApple = await tools.applyDesignSystem(applyClaims(), {
       projectId: design.id,

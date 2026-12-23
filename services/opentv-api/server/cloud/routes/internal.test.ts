@@ -2229,4 +2229,221 @@ describe('OpenTV Internal SuperAgent Contract #2 Routes & Hardening', () => {
     assert.equal(okRes.status, 200);
     assert.equal(updateCount, 2);
   });
+
+  it('normalizes interactive_story variables aliases (key/label/default/value) into canonical { id, name, type, initialValue }', async () => {
+    const token = 'test-token-interactive-vars';
+    const savedStories = new Map<string, Record<string, unknown>>();
+    const mockClient = {
+      async query(sql: string, params: unknown[] = []) {
+        if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') return { rows: [], rowCount: 0 };
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
+        }
+        if (sql.includes('FROM tv_interactive_stories') && sql.includes('FOR UPDATE')) {
+          const existing = savedStories.get(String(params[1]));
+          return { rows: existing ? [{ project_id: 'p-1', story_id: String(params[1]), draft: existing }] : [], rowCount: existing ? 1 : 0 };
+        }
+        if (sql.includes('INSERT INTO tv_interactive_stories')) {
+          const sid = String(params[2]);
+          savedStories.set(sid, params[3] as Record<string, unknown>);
+          return { rows: [{ story_id: sid }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      release() {},
+    };
+    const mockPool = { query: mockClient.query, async connect() { return mockClient; } } as unknown as Pool;
+    const app = internalSuperAgentRoutes(mockPool, token);
+
+    const res = await app.request('/projects/p-1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        subAction: 'create',
+        params: {
+          storyId: 'story-var-norm',
+          title: 'Last Takeout',
+          aspectRatio: '9:16',
+          story: {
+            startNodeId: 's1',
+            variables: [
+              { key: 'alert', default: 0 },
+              { id: 'hasKey', label: 'Key Found', value: false },
+              { key: 'trust', defaultValue: '2' },
+            ],
+            nodes: [
+              {
+                id: 's1',
+                title: 'Door',
+                role: 'main',
+                choices: [
+                  {
+                    id: 'c1',
+                    label: 'Open',
+                    targetNodeId: 'e1',
+                    condition: { variable: 'alert', op: '>=', value: 0 },
+                    effects: [{ key: 'trust', op: '+=', delta: 1 }],
+                  },
+                ],
+              },
+              { id: 'e1', title: 'End', role: 'ending', choices: [], ending: { id: 'end1', title: 'Safe', kind: 'good' } },
+            ],
+          },
+        },
+      }),
+    });
+    assert.equal(res.status, 201);
+    const body = (await res.json()) as {
+      story: {
+        variables: Array<Record<string, unknown>>;
+        nodes: Array<{ choices: Array<{ condition?: { mode: string; clauses: Array<Record<string, unknown>> }; effects?: Array<Record<string, unknown>> }> }>;
+      };
+    };
+    assert.deepEqual(
+      body.story.variables.map(v => ({ id: v.id, name: v.name, type: v.type, initialValue: v.initialValue })),
+      [
+        { id: 'alert', name: 'alert', type: 'number', initialValue: 0 },
+        { id: 'hasKey', name: 'Key Found', type: 'boolean', initialValue: false },
+        { id: 'trust', name: 'trust', type: 'number', initialValue: 2 },
+      ],
+    );
+    assert.deepEqual(body.story.nodes[0].choices[0].condition, {
+      mode: 'all',
+      clauses: [{ variableId: 'alert', op: 'gte', value: 0 }],
+    });
+    assert.deepEqual(body.story.nodes[0].choices[0].effects, [
+      { variableId: 'trust', op: 'add', value: 1 },
+    ]);
+
+    // Also verify extended interactive condition/effect aliases (varId/variable_id/target/name + object-map shorthand + delta inference)
+    const res2 = await app.request('/projects/p-1/interactive', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        workspaceId: 'ws-1',
+        memberId: 'm-1',
+        subAction: 'create',
+        params: {
+          storyId: 'story-var-norm-ext',
+          title: 'Last Takeout 2',
+          aspectRatio: '9:16',
+          story: {
+            startNodeId: 's1',
+            variables: [
+              { id: 'doorOpen', name: 'Door Open', type: 'boolean', initialValue: false },
+              { id: 'resolve', name: 'Resolve', type: 'number', initialValue: 1 },
+            ],
+            nodes: [
+              {
+                id: 's1',
+                title: 'Door',
+                role: 'branch',
+                choices: [
+                  {
+                    id: 'c1',
+                    label: 'Map shorthand',
+                    targetNodeId: 'e1',
+                    condition: { varId: 'doorOpen', value: false },
+                    effects: { doorOpen: true, resolve: '+2' },
+                  },
+                  {
+                    id: 'c2',
+                    label: 'Extended field aliases + delta',
+                    targetNodeId: 'e1',
+                    condition: { variable_id: 'resolve', op: '>=', value: 1 },
+                    effects: [
+                      { target: 'resolve', delta: -1 },
+                      { name: 'doorOpen', value: true },
+                      { resolve: '+1' },
+                    ],
+                  },
+                ],
+              },
+              { id: 'e1', title: 'End', role: 'ending', choices: [], ending: { id: 'end1', title: 'Safe', kind: 'good' } },
+            ],
+          },
+        },
+      }),
+    });
+    assert.equal(res2.status, 201);
+    const body2 = (await res2.json()) as {
+      story: {
+        nodes: Array<{ choices: Array<{ condition?: { mode: string; clauses: Array<Record<string, unknown>> }; effects?: Array<Record<string, unknown>> }> }>;
+      };
+    };
+    assert.deepEqual(body2.story.nodes[0].choices[0].condition, {
+      mode: 'all',
+      clauses: [{ variableId: 'doorOpen', op: 'eq', value: false }],
+    });
+    assert.deepEqual(body2.story.nodes[0].choices[0].effects, [
+      { variableId: 'doorOpen', op: 'set', value: true },
+      { variableId: 'resolve', op: 'add', value: 2 },
+    ]);
+    assert.deepEqual(body2.story.nodes[0].choices[1].condition, {
+      mode: 'all',
+      clauses: [{ variableId: 'resolve', op: 'gte', value: 1 }],
+    });
+    assert.deepEqual(body2.story.nodes[0].choices[1].effects, [
+      { variableId: 'resolve', op: 'sub', value: 1 },
+      { variableId: 'doorOpen', op: 'set', value: true },
+      { variableId: 'resolve', op: 'add', value: 1 },
+    ]);
+  });
+
+  it('normalizes camelCase/kebab-case/synonym canvas_author operations and strips redundant type keys', async () => {
+    const token = 't'.repeat(32);
+    let revision = 1;
+    let storedGraph: { nodes: Array<Record<string, unknown>>; edges: Array<Record<string, unknown>> } = {
+      nodes: [{ id: 'n-tts-1', type: 'audio', data: { label: 'VO', model: 'byteplus-tts-2', prompt: 'old' } }],
+      edges: [],
+    };
+    const mockClient = {
+      async query(sql: string, params?: unknown[]) {
+        if (sql.includes('SELECT p.owner_member_id, p.visibility FROM tv_projects')) {
+          return { rows: [{ owner_member_id: 'm-1', visibility: 'team' }], rowCount: 1 };
+        }
+        if (/SELECT canvas_id, graph, node_positions, revision::text FROM tv_canvases/i.test(sql)) {
+          return { rowCount: 1, rows: [{ canvas_id: 'c1', graph: storedGraph, node_positions: {}, revision: String(revision) }] };
+        }
+        if (/UPDATE tv_canvases SET graph/i.test(sql)) {
+          storedGraph = JSON.parse(String(params?.[4] ?? '{}'));
+          revision += 1;
+          return { rowCount: 1, rows: [{ revision: String(revision) }] };
+        }
+        return { rowCount: 0, rows: [] };
+      },
+      release() {},
+    };
+    const mockPool = { connect: async () => mockClient, query: mockClient.query.bind(mockClient) } as unknown as Pool;
+    const app = internalSuperAgentRoutes(mockPool, token);
+
+    const res = await app.request('/projects/p1/canvas/author', {
+      method: 'POST',
+      headers: { [INTERNAL_SERVICE_TOKEN_HEADER]: token, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        requestId: 'req-camel-ops-1',
+        workspaceId: 'ws-1',
+        projectId: 'p1',
+        canvasId: 'c1',
+        expectedRevision: '1',
+        operations: [
+          { type: 'updateNode', nodeId: 'n-tts-1', data: { prompt: 'new voiceover' } },
+          { action: 'add-node', id: 'n-vid-1', type: 'video', label: 'Shot 1', prompt: 'rain' },
+          { type: 'addEdge', source: 'n-tts-1', target: 'n-vid-1' },
+          { op: 'update_node_data', nodeId: 'n-vid-1', type: 'video', data: { prompt: 'rain updated' } },
+        ],
+      }),
+    });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as {
+      graph: { nodes: Array<{ id: string; data: Record<string, unknown> }>; edges: Array<{ source: string; target: string }> };
+    };
+    assert.equal(body.graph.nodes.find(n => n.id === 'n-tts-1')?.data.prompt, 'new voiceover');
+    assert.equal(body.graph.nodes.find(n => n.id === 'n-vid-1')?.data.prompt, 'rain updated');
+    assert.equal(body.graph.edges.length, 1);
+    assert.equal(body.graph.edges[0].source, 'n-tts-1');
+    assert.equal(body.graph.edges[0].target, 'n-vid-1');
+  });
 });

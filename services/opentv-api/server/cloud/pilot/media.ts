@@ -8,6 +8,7 @@ import { Denied, id, type DeniedStatus } from './access.ts';
 import {
   extractCloudModelCapabilities,
   resolveCloudImageOutput,
+  resolveCloudVideoAudioParam,
   resolveCloudVideoDuration,
   resolveCloudVideoResolution,
   type CloudModelCapabilities,
@@ -38,7 +39,7 @@ const mediaInput = z.object({
   nodeType: z.string().optional(),
   mode: z.string().optional(),
   resolution: z.string().min(1).max(32).optional(),
-  durationSec: z.number().int().positive().optional(),
+  durationSec: z.number().finite().positive().max(600).transform(v => Math.max(1, Math.round(v))).optional(),
   aspectRatio: z.string().optional(),
   generateAudio: z.boolean().optional(),
   prompt: z.string().max(16_000).optional(),
@@ -294,6 +295,36 @@ function inferModality(spec: z.infer<typeof mediaInput>, bareModel: string): 'im
 const NON_GENERATION_AUDIO_MODEL_RE =
   /(?:^|[-_/])(?:whisper|transcrib|transcription|recognition|asr|stt|realtime)(?:[-_/]|$)|seed-audio|gpt-(?:4o-)?audio/i;
 
+// Non-TV AMR modalities (e.g. 3D mesh generators like Hunyuan 3D 3.6, embeddings, moderation)
+// must never silently fall through into OpenTV's `image` catalog and fail on `/v1/media/images/generations`.
+const UNSUPPORTED_CATALOG_KIND_RE =
+  /(?:^|[-_/\s])(?:3d|4d|mesh|model[_-]?3d|gaussian|splat|embedding|embed|rerank|moderation|asr|stt|transcrib|ocr|cad|vector)(?:[-_/\s]|$)/i;
+const UNSUPPORTED_CATALOG_MODEL_RE =
+  /(?:^|[-_/])(?:hunyuan[-_]?3d|tripo[-_]?3d|meshy|rodin[-_]?3d|trellis[-_]?3d|instantmesh|text-embedding)(?:[-_/]|$)/i;
+
+export function resolveCatalogRowModality(
+  rawKind: string,
+  bareModel: string,
+  textId: string,
+): 'image' | 'video' | 'audio' | 'text' | null {
+  const kind = rawKind.trim().toLowerCase();
+  if (UNSUPPORTED_CATALOG_KIND_RE.test(kind) || UNSUPPORTED_CATALOG_MODEL_RE.test(bareModel)) {
+    return null;
+  }
+  if (kind.includes('video')) return 'video';
+  if (kind.includes('audio') || kind.includes('speech') || kind.includes('music') || kind.includes('sfx') || kind.includes('sound_effect') || kind.includes('tts')) {
+    return 'audio';
+  }
+  if (kind.includes('text') || kind.includes('chat') || kind.includes('llm') || DEFAULT_CLOUD_TEXT_MODELS.some(model => model.id === textId)) {
+    return 'text';
+  }
+  if (kind === '' || kind.includes('image') || kind.includes('photo') || kind.includes('picture')) {
+    return 'image';
+  }
+  // Fail-closed on future unrecognized AMR modalities rather than misclassifying them as image generation.
+  return null;
+}
+
 function catalogSpeechVoices(
   row: Record<string, unknown>,
   caps: Record<string, unknown>,
@@ -329,21 +360,36 @@ function catalogSpeechVoices(
   return { voices, ...(defaultVoice ? { defaultVoice } : {}) };
 }
 
-function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.ProcessEnv): CloudCatalogModelEntry | null {
+const NON_IMAGE_3D_OPERATION_RE = /^(?:text_to_model|image_to_model|multiview_to_model|retopology|texture|uv|rig)$/i;
+
+function isUnsupported3dCatalogRow(row: Record<string, unknown>, bare: string, kind: string): boolean {
+  if (/(?:^|[-_/\s])3d(?:[-_/\s]|$)|mesh|model_3d/.test(kind)) return true;
+  const endpoint = String(row.endpoint ?? row.path ?? '').trim().toLowerCase();
+  if (endpoint.includes('/3d/')) return true;
+  const ops = Array.isArray(row.operations)
+    ? row.operations
+    : Array.isArray((row.capabilities as Record<string, unknown> | undefined)?.operations)
+      ? ((row.capabilities as Record<string, unknown>).operations as unknown[])
+      : [];
+  if (ops.some(op => typeof op === 'string' && NON_IMAGE_3D_OPERATION_RE.test(op.trim()))) return true;
+  if (!kind && /(?:^|[-_/])3d(?:[-_/]|$)/i.test(bare)) return true;
+  return false;
+}
+
+export function normalizeCloudCatalogRow(row: Record<string, unknown>, env: NodeJS.ProcessEnv): CloudCatalogModelEntry | null {
   const rawCandidate = typeof row.model === 'string' ? row.model : typeof row.id === 'string' ? row.id : '';
   const rawModel = rawCandidate.trim();
   if (!rawModel) return null;
   const bare = rawModel.replace(/^opendesign:/, '');
-  const kind = String(row.kind ?? row.modality ?? '').toLowerCase();
+  const kind = String(row.kind ?? row.modality ?? row.type ?? row.task_type ?? '').trim().toLowerCase();
+  if (isUnsupported3dCatalogRow(row, bare, kind)) {
+    return null;
+  }
   const textId = normalizeCloudMediaModel(rawModel, env);
-  const modality: 'image' | 'video' | 'audio' | 'text' =
-    kind.includes('video')
-      ? 'video'
-      : kind.includes('audio') || kind.includes('speech') || kind.includes('music')
-        ? 'audio'
-        : kind.includes('text') || kind.includes('chat') || DEFAULT_CLOUD_TEXT_MODELS.some(model => model.id === textId)
-          ? 'text'
-          : 'image';
+  const modality = resolveCatalogRowModality(kind, bare, textId);
+  if (!modality) {
+    return null;
+  }
   // Exclude ASR / multimodal audio-understanding models (e.g. seed-audio-1.5) from audio generation catalog entries.
   if (modality === 'audio' && NON_GENERATION_AUDIO_MODEL_RE.test(bare)) {
     return null;
@@ -496,6 +542,12 @@ export function prepareMediaEstimateSpec(
       : isMusicModel || isSfxModel
         ? (spec.durationSec ?? 5)
         : spec.durationSec;
+  const resolvedVideoAudio =
+    modality === 'video' ? resolveCloudVideoAudioParam(spec.generateAudio, caps, bareModel) : undefined;
+  const effectiveVideoAudio =
+    modality === 'video'
+      ? (resolvedVideoAudio?.handled ? resolvedVideoAudio.value : spec.generateAudio)
+      : undefined;
   const amrBody: Record<string, unknown> = {
     mode: 'exact',
     model: bareModel,
@@ -503,8 +555,8 @@ export function prepareMediaEstimateSpec(
     ...(effectiveRatio ? { ratio: effectiveRatio } : {}),
     ...((modality === 'video' || modality === 'audio') && duration ? { duration } : {}),
     ...(modality === 'image' && resolution ? { size: resolution } : {}),
-    ...(modality === 'video' && spec.generateAudio !== undefined
-      ? { audio: spec.generateAudio ? 'on' : 'off' }
+    ...(modality === 'video' && effectiveVideoAudio !== undefined
+      ? { audio: effectiveVideoAudio ? 'on' : 'off' }
       : {}),
     ...(spec.inputImages && spec.inputImages > 0 ? { input_images: spec.inputImages } : {}),
     ...(modality === 'video' && spec.inputVideoSeconds && spec.inputVideoSeconds > 0

@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   adaptImageBodyFromAmrProfileError,
+  adaptVideoBodyFromAmrError,
   extractCloudModelCapabilities,
   parseAmrUnsupportedProfileError,
   pickBestImageOutputProfile,
+  reconcileCloudVideoMediaInputs,
   resolveCloudImageOutput,
   resolveCloudVideoAudioParam,
   resolveCloudVideoDuration,
@@ -225,5 +227,202 @@ describe('Dynamic AMR model capability extraction & parameter adaptation', () =>
       resolveCloudImageOutput('9:16', undefined, dynamicCatalog[0].capabilities, false),
       { aspect_ratio: '9:16', resolution: '2K' },
     );
+  });
+
+  it('reconciles mixed video frame + reference inputs dynamically from catalog maxInputImages without hardcoding', () => {
+    // 1. Multi-ref capable model (maxInputImages > 2) with first_frame + ref_image -> promotes first_frame to leading reference
+    const multiRef = reconcileCloudVideoMediaInputs(
+      [
+        { asset_id: 'a-keyframe', role: 'first_frame', key: 'n-img-2' },
+        { asset_id: 'a-style', role: 'reference', key: 'n-img-3' },
+      ],
+      [],
+      { mode: 'image-to-video', maxInputImages: 10 },
+    );
+    assert.equal(multiRef.hasFrameInput, false);
+    assert.deepEqual(
+      multiRef.images.map(({ asset_id, role }) => ({ asset_id, role })),
+      [
+        { asset_id: 'a-keyframe', role: 'reference' },
+        { asset_id: 'a-style', role: 'reference' },
+      ],
+    );
+
+    // 2. Explicit first_frame + last_frame + reference -> preserves FLF anchoring and drops conflicting reference
+    const flf = reconcileCloudVideoMediaInputs(
+      [
+        { asset_id: 'a-start', role: 'first_frame', key: 'start' },
+        { asset_id: 'a-end', role: 'last_frame', key: 'end' },
+        { asset_id: 'a-ref', role: 'reference', key: 'ref' },
+      ],
+      [],
+      { mode: 'first-last-frame', maxInputImages: 9 },
+    );
+    assert.equal(flf.hasFrameInput, true);
+    assert.deepEqual(
+      flf.images.map(({ asset_id, role }) => ({ asset_id, role })),
+      [
+        { asset_id: 'a-start', role: 'first_frame' },
+        { asset_id: 'a-end', role: 'last_frame' },
+      ],
+    );
+
+    // 3. Frame-only model (maxInputImages <= 2) with first_frame + ref -> preserves first_frame and drops ref
+    const frameOnly = reconcileCloudVideoMediaInputs(
+      [
+        { asset_id: 'a-start', role: 'first_frame', key: 'start' },
+        { asset_id: 'a-ref', role: 'reference', key: 'ref' },
+      ],
+      [],
+      { mode: 'image-to-video', maxInputImages: 2 },
+    );
+    assert.equal(frameOnly.hasFrameInput, true);
+    assert.deepEqual(frameOnly.images.map(({ asset_id, role }) => ({ asset_id, role })), [
+      { asset_id: 'a-start', role: 'first_frame' },
+    ]);
+
+    // 4. Video input + first_frame -> promotes first_frame to reference so video_ref survives
+    const v2v = reconcileCloudVideoMediaInputs(
+      [{ asset_id: 'a-style', role: 'first_frame', key: 'style' }],
+      [{ asset_id: 'v-src', role: 'reference' }],
+      { mode: 'image-to-video', maxInputImages: 5 },
+    );
+    assert.equal(v2v.hasFrameInput, false);
+    assert.equal(v2v.images[0].role, 'reference');
+    assert.equal(v2v.videos.length, 1);
+
+    // 5. Duplicate asset on both first_frame and reference -> deduplicates cleanly keeping first_frame
+    const dedup = reconcileCloudVideoMediaInputs(
+      [
+        { asset_id: 'same', role: 'reference', key: 'same' },
+        { asset_id: 'same', role: 'first_frame', key: 'same' },
+      ],
+      [],
+      { mode: 'image-to-video', maxInputImages: 5 },
+    );
+    assert.equal(dedup.hasFrameInput, true);
+    assert.deepEqual(dedup.images.map(({ asset_id, role }) => ({ asset_id, role })), [
+      { asset_id: 'same', role: 'first_frame' },
+    ]);
+  });
+
+  it('adapts video payload pre-billing from AMR 400 error text (Layer 2) and honors planSteps SuperAgent field aliases', () => {
+    const mixedBody = JSON.stringify({
+      model: 'future-vid-x',
+      prompt: 'pan',
+      ratio: '9:16',
+      images: [
+        { asset_id: 'a1', role: 'first_frame' },
+        { asset_id: 'a2', role: 'reference' },
+      ],
+    });
+    const fixedMixed = adaptVideoBodyFromAmrError(
+      mixedBody,
+      'first_frame and last_frame cannot be combined with reference images, videos, or audios',
+    );
+    assert.ok(fixedMixed);
+    assert.deepEqual(JSON.parse(fixedMixed!).images, [
+      { asset_id: 'a1', role: 'reference' },
+      { asset_id: 'a2', role: 'reference' },
+    ]);
+
+    const refRejected = adaptVideoBodyFromAmrError(
+      fixedMixed!,
+      'model does not support reference image role',
+    );
+    assert.ok(refRejected);
+    assert.deepEqual(JSON.parse(refRejected!).images, [{ asset_id: 'a1', role: 'first_frame' }]);
+
+    const badAudio = adaptVideoBodyFromAmrError(
+      JSON.stringify({ model: 'future-vid-y', prompt: 'cut', generate_audio: false }),
+      'generate_audio is not supported for this model',
+    );
+    assert.ok(badAudio);
+    assert.equal(JSON.parse(badAudio!).generate_audio, undefined);
+
+    const badRes = adaptVideoBodyFromAmrError(
+      JSON.stringify({ model: 'future-vid-z', prompt: 'cut', resolution: '720p' }),
+      'unsupported resolution 720p; supported resolutions: 480p, 1080p',
+    );
+    assert.ok(badRes);
+    assert.equal(JSON.parse(badRes!).resolution, '480p');
+
+    const opaqueFrameRatio = adaptVideoBodyFromAmrError(
+      JSON.stringify({ model: 'kling-4.0', prompt: 'pan', ratio: '16:9', images: [{ asset_id: 'a1', role: 'first_frame' }] }),
+      '[code=invalid_request] The request is invalid. Please check the request parameters.',
+    );
+    assert.ok(opaqueFrameRatio);
+    assert.equal(JSON.parse(opaqueFrameRatio!).ratio, undefined);
+
+    const requiredRatio = adaptVideoBodyFromAmrError(
+      JSON.stringify({ model: 'future-strict-ratio', prompt: 'pan', images: [{ asset_id: 'a1', role: 'first_frame' }] }),
+      'ratio is required for this model',
+    );
+    assert.ok(requiredRatio);
+    assert.equal(JSON.parse(requiredRatio!).ratio, 'adaptive');
+
+    const unsupportedVideos = adaptVideoBodyFromAmrError(
+      JSON.stringify({ model: 'future-no-v2v', prompt: 'pan', videos: [{ asset_id: 'v1', role: 'reference' }] }),
+      'model does not support videos input',
+    );
+    assert.ok(unsupportedVideos);
+    assert.equal(JSON.parse(unsupportedVideos!).videos, undefined);
+
+    // planSteps honors data.ratio, data.voice, data.text, and promotes mixed first_frame+ref_image on multi-ref video models
+    const multiRefCatalog: CloudCatalogModelEntry[] = [
+      {
+        id: 'opendesign:future-multiref-vid',
+        name: 'Future MultiRef',
+        displayName: 'Future MultiRef',
+        providerId: 'opendesign-account',
+        providerKind: 'opendesign-account',
+        modality: 'video',
+        categories: ['VIDEO'],
+        description: '',
+        supportedModes: ['image-to-video'],
+        capabilities: { maxInputImages: 10, resolutions: ['1080p'] },
+        source: 'live',
+      },
+    ];
+    const steps = planSteps(
+      {
+        nodes: [
+          { id: 'img-kf', type: 'image', position: { x: 0, y: 0 }, data: { model: 'nano-banana-3', prompt: 'kf' } } as never,
+          { id: 'img-ref', type: 'image', position: { x: 0, y: 100 }, data: { model: 'nano-banana-3', prompt: 'style' } } as never,
+          {
+            id: 'vid-1',
+            type: 'video',
+            position: { x: 200, y: 0 },
+            data: { model: 'future-multiref-vid', mode: 'image-to-video', ratio: '9:16', duration: 5, prompt: 'push in' },
+          } as never,
+          {
+            id: 'aud-1',
+            type: 'audio',
+            position: { x: 200, y: 200 },
+            data: { model: 'byteplus-tts-2', mode: 'text-to-speech', voice: 'zh_female_xiaohe_uranus_bigtts', text: '雨停了' },
+          } as never,
+        ],
+        edges: [
+          { id: 'e1', source: 'img-kf', target: 'vid-1', targetHandle: 'first_frame' },
+          { id: 'e2', source: 'img-ref', target: 'vid-1', targetHandle: 'ref_image' },
+        ],
+      },
+      undefined,
+      multiRefCatalog,
+    );
+    const vidStep = steps.find(s => s.nodeId === 'vid-1')!;
+    assert.deepEqual(
+      vidStep.mediaInputs?.map(m => [m.sourceNodeId, m.role]),
+      [['img-kf', 'reference'], ['img-ref', 'reference']],
+    );
+    assert.equal(JSON.parse(vidStep.body).ratio, '9:16');
+    const audStep = steps.find(s => s.nodeId === 'aud-1')!;
+    assert.equal(JSON.parse(audStep.body).voice, 'zh_female_xiaohe_uranus_bigtts');
+    assert.deepEqual(JSON.parse(audStep.body).parameters, { text: '雨停了' });
+
+    // Fractional durationSec (e.g. 2.5s / 3.5s) is accepted and snapped cleanly in estimate & offline duration fallback
+    const fracEst = prepareMediaEstimateSpec({ model: 'happywan', nodeType: 'video', durationSec: 2.5 });
+    assert.equal(fracEst.amrBody?.duration, 3);
+    assert.equal(resolveCloudVideoDuration(3.5, undefined), 4);
   });
 });

@@ -1,3 +1,4 @@
+import { WorkflowFailures } from './WorkflowFailures';
 import { useScopedTimeout } from '../common/useScopedTimeout';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -124,6 +125,8 @@ import {
 import { CanvasScrollbars } from './CanvasScrollbars';
 import { MediaLightbox } from './MediaLightbox';
 import { MultiSelectBar } from './MultiSelectBar';
+import { PortalContainer } from '@/productRoot';
+import { canDeleteCanvasSelection, guardCanvasDeletion } from './canvasDeletion';
 import { SaveSubgraphDialog } from './SaveSubgraphDialog';
 import { RunReviewDialog } from './RunReviewDialog';
 import { resolveUnsupportedMediaFallback, templateReferenceCount } from '@shared/account-models';
@@ -255,6 +258,10 @@ function getPointerClientCoords(ev: MouseEvent | TouchEvent): { clientX: number;
   return null;
 }
 
+function isEditableTarget(target: EventTarget | null) {
+  return target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable);
+}
+
 const CanvasInner: React.FC = () => {
   const locale = useAppStore((s) => s.locale);
   const bootstrapped = useAppStore((s) => s.bootstrapped);
@@ -321,6 +328,9 @@ const CanvasInner: React.FC = () => {
   const nodesInitialized = useNodesInitialized();
   const viewport = useViewport();
   const stageRef = useRef<HTMLDivElement>(null);
+  // Mounted products place the viewport and portal container under one private root.
+  const productRoot = React.use(PortalContainer)?.parentElement;
+  useEffect(() => guardCanvasDeletion(stageRef.current, useAppStore.getState, productRoot), [productRoot]);
   const spawnPickerRef = useRef<HTMLDivElement>(null);
   const spawnSearchInputRef = useRef<HTMLInputElement>(null);
   const spawnUploadInputRef = useRef<HTMLInputElement>(null);
@@ -615,9 +625,9 @@ const CanvasInner: React.FC = () => {
   const issue = workflowErrors?.issues[workflowErrors.index];
   const invalidNode = issue && nodesById.get(issue.nodeId);
 
-  React.useLayoutEffect(() => {
-    const notice = noticeRef.current;
-    const stage = stageRef.current;
+  const measureNotice = useCallback((notice: HTMLDivElement | null) => {
+    noticeRef.current = notice;
+    const stage = stageRef.current ?? notice?.parentElement;
     const app = notice?.closest<HTMLElement>('.otv-app');
     if (!notice || !stage || !app) return;
     const update = () => {
@@ -629,10 +639,11 @@ const CanvasInner: React.FC = () => {
     observer?.observe(notice);
     observer?.observe(stage);
     return () => {
+      noticeRef.current = null;
       observer?.disconnect();
       app.style.removeProperty('--otv-workflow-bottom');
     };
-  }, [invalidNode?.id]);
+  }, []);
 
   const staleIds = useMemo(() => getStaleNodeIds(canvasNodes), [canvasNodes]);
 
@@ -1602,16 +1613,7 @@ const CanvasInner: React.FC = () => {
 
     const onAutoLayoutEv = () => handleAutoLayout();
     const onKeyDown = (ev: KeyboardEvent) => {
-      const target = ev.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+      if (isEditableTarget(ev.target)) return;
       if (ev.code === 'Space' && !ev.metaKey && !ev.ctrlKey && !ev.altKey) {
         ev.preventDefault();
         setSpacePanning(true);
@@ -1709,16 +1711,7 @@ const CanvasInner: React.FC = () => {
     };
 
     const onPaste = (ev: ClipboardEvent) => {
-      const target = ev.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT' ||
-          target.isContentEditable)
-      ) {
-        return;
-      }
+      if (isEditableTarget(ev.target)) return;
       const files = Array.from(ev.clipboardData?.files ?? []);
       if (files.length === 0 || !stageRef.current) return;
       ev.preventDefault();
@@ -2385,8 +2378,7 @@ const CanvasInner: React.FC = () => {
         onDoubleClick={(e) => {
           const el = e.target as HTMLElement;
           if (
-            el.closest('.react-flow__node') ||
-            el.closest('.otv-param-dock-wrap') ||
+            el.closest('.react-flow__node, .react-flow__nodesselection-rect, .otv-param-dock-wrap') ||
             el.closest('.otv-dock-popover') ||
             el.closest('.otv-canvas-bottom-bar') ||
             el.closest('.otv-multiselect-bar') ||
@@ -2398,8 +2390,9 @@ const CanvasInner: React.FC = () => {
           openSpawnPickerAt(e.clientX, e.clientY);
         }}
       >
+        {!workflowErrors && <WorkflowFailures noticeRef={measureNotice} />}
         {workflowErrors && issue && invalidNode && (
-          <div ref={noticeRef} className="otv-toast-stack otv-workflow-errors" onDoubleClick={event => event.stopPropagation()}>
+          <div ref={measureNotice} className="otv-toast-stack otv-workflow-errors" onDoubleClick={event => event.stopPropagation()}>
             <Alert
               className="otv-toast"
               variant="error"
@@ -2453,6 +2446,8 @@ const CanvasInner: React.FC = () => {
           connectOnClick={false}
           connectionDragThreshold={5}
           deleteKeyCode={checkingDraft ? null : ['Backspace', 'Delete']}
+          // Keep listening for keyup when Enter opens the editor so the next canvas shortcut works.
+          onBeforeDelete={async () => canDeleteCanvasSelection(stageRef.current, useAppStore.getState(), productRoot)}
           onPaneClick={(e) => {
             dismissCanvasMenus();
             selectNode(null);
