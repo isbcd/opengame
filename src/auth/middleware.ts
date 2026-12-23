@@ -460,7 +460,6 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
           const selection = await resolveDesignSession(deps, amr, resolved, {
             allowRecovery: bootstrap,
             missingTeam,
-            bypassCache: bootstrap,
             onRevoked: revoked,
           });
           auth = selection.auth;

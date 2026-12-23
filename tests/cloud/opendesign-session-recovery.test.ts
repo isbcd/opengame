@@ -8,6 +8,7 @@ import { SESSION_COOKIE_NAME, hasActiveBrowserSessionToken, sessionCacheKey } fr
 import { InMemoryAuthStore, sha256Hex, type AuthKeyValueCache } from '../../src/auth/store.ts';
 import { parseConfig } from '../../src/infra/config.ts';
 import { createInternalSessionRoutes } from '../../src/routes/internal-session.ts';
+import { createProjectsRouter } from '../../src/routes/projects.ts';
 import { createAccountRoutes } from '../../src/routes/account.ts';
 import { createAuthRoutes } from '../../src/auth/routes.ts';
 import { createAuthMiddleware } from '../../src/auth/middleware.ts';
@@ -269,8 +270,8 @@ for (const [bootstrap, membership] of [
     if (membership === 'pruned') {
       assert.equal(await store.pruneStaleAmrMemberships(seeded.userId, [state.defaultWorkspaceId]), 1);
     } else {
-      // Expire only AMR's positive lookup, keeping the browser session cache warm.
-      await cache.del(amrIdentityCacheKey(state.authUserId, 'ws_team_1'));
+      // A member can lose access before the cached identity expires.
+      assert.ok(await cache.get(amrIdentityCacheKey(state.authUserId, 'ws_team_1')));
     }
     assert.equal(await hasActiveBrowserSessionToken(store, seeded.rawToken, { authMode: 'oidc', cache }), true);
     if (membership === 'stale') {
@@ -867,3 +868,37 @@ test('OPEND-8359: removing a member while their active browser session is on the
   });
   assert.equal(explicitTeamRes.status, 403);
 });
+
+for (const method of ['GET', 'PATCH']) {
+  test(`OPEND-8359: a cached team role cannot authorize project ${method} before recovery`, async () => {
+    const store = new InMemoryAuthStore();
+    const cache = createMemoryCache();
+    const state = teamMemberState();
+    const { client } = createMockAmrClient(state, cache);
+    const app = browserApp(store, cache, client);
+    const seeded = await seedDualWorkspaceUser(store, state, 'ws_team_1');
+    const calls: string[] = [];
+    app.use(apiUrl('projects') + '*', createAuthMiddleware({ config: oidcConfig(), store, cache, amrIdentity: client }));
+    app.route('/', createProjectsRouter({
+      workspace: {
+        async getCatalog() { calls.push('read'); return { projects: [] }; },
+        async renameProject() { calls.push('rename'); return { applied: true }; },
+      },
+    } as never));
+    const headers = { cookie: seeded.cookie, Origin: oidcConfig().APP_PUBLIC_ORIGIN };
+    const request = () => app.request(apiUrl(method === 'GET' ? 'projects' : 'projects/fixture'), {
+      method, headers, body: method === 'PATCH' ? JSON.stringify({ title: 'After' }) : undefined,
+    });
+    assert.equal((await request()).status, 200);
+    assert.deepEqual(calls, method === 'GET' ? ['read'] : ['rename', 'read']);
+    calls.length = 0;
+    assert.ok(await cache.get(amrIdentityCacheKey(state.authUserId, 'ws_team_1')));
+    state.workspaces.delete('ws_team_1');
+    const denied = await request();
+    assert.equal(denied.status, method === 'GET' ? 403 : 404);
+    assert.equal(denied.headers.get('X-Workspace-Revoked'), '1');
+    assert.equal((await store.findActiveSessionByTokenHash(seeded.tokenHash))?.workspaceId, seeded.session.workspaceId);
+    assert.equal((await app.request('/auth/me', { headers })).status, 200);
+    assert.deepEqual(calls, [], 'Do not execute or replay the revoked operation');
+  });
+}

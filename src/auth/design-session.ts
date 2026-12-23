@@ -14,7 +14,6 @@ export async function resolveDesignSession(
   options: {
     allowRecovery: boolean;
     missingTeam?: string;
-    bypassCache?: boolean;
     onRevoked?: (error: CloudError) => CloudError;
   },
 ): Promise<{ auth: AuthContext; identity: AmrIdentityLookupResponse; recoveredFromTeam?: true }> {
@@ -27,7 +26,8 @@ export async function resolveDesignSession(
     workspaceMismatch = false;
     const auth = await amr.verifyAndEnrichAuthContext(deps.store, local, {
       requestedExternalWorkspaceId: workspaceId,
-      bypassCache: allowRecovery || (options.bypassCache ?? true),
+      // A cached role can outlive membership even before the next account refresh.
+      bypassCache: true,
       validateIdentity(identity) {
         const ws = identity.workspace;
         if (
