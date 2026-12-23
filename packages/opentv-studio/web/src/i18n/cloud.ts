@@ -46,7 +46,12 @@ export const cloudEn = {
     reviewKind: { picture: 'Picture', motion: 'Motion', sound: 'Sound', story: 'Story' },
     reviewShot: (n: number) => 'Shot ' + n, reviewSeek: (time: string) => 'Go to ' + time + ' in the film',
     waiting: 'Pending', running: 'Generating video', queued: 'Queued', retry: 'Incomplete, retry available', stitching: 'Assembling film',
-    model: 'Choose video model', unsupported: 'Unsupported length or aspect ratio', choose: 'Choose a model that supports every shot.',
+    model: 'Choose video model', choose: 'Choose a model that supports every shot.',
+    modelMissing: 'The previous model is not on the current list. Choose another model to continue.',
+    unsupportedRatio: (ratio: string) => 'Does not support ' + ratio,
+    unsupportedDuration: (shot: number, seconds: number, max: number) => max > 0 && seconds > max
+      ? 'Shot ' + shot + ' needs ' + seconds + 's, max ' + max + 's'
+      : 'Shot ' + shot + ' needs an unsupported duration of ' + seconds + 's',
     notice: 'Generate video from the script with original audio. Assembly starts when all shots are ready.', draft: 'View script', canvas: 'Open canvas',
     confirm: 'Confirm cost and start', cancel: 'Cancel', wait: 'Working…',
     price: (n: number, cost: string, model: string) => model + ' · ' + n + ' shot(s) · estimated ' + cost + ' credits',
@@ -131,7 +136,12 @@ export const cloudZh = {
     reviewKind: { picture: '画面', motion: '动作', sound: '声音', story: '剧情' },
     reviewShot: (n: number) => '第 ' + n + ' 镜', reviewSeek: (time: string) => '回看成片 ' + time,
     waiting: '待拍', running: '正在生成视频', queued: '排队中', retry: '未完成，可重新提交', stitching: '正在合成成片',
-    model: '选择视频模型', unsupported: '不支持当前时长或画幅', choose: '当前模型无法覆盖所有分镜，请选择其他视频模型。',
+    model: '选择视频模型', choose: '当前模型无法覆盖所有分镜，请选择其他视频模型。',
+    modelMissing: '原模型不在当前可选列表中，请重新选择视频模型。',
+    unsupportedRatio: (ratio: string) => '不支持 ' + ratio + ' 画幅',
+    unsupportedDuration: (shot: number, seconds: number, max: number) => max > 0 && seconds > max
+      ? '第 ' + shot + ' 镜需要 ' + seconds + ' 秒，最长 ' + max + ' 秒'
+      : '不支持第 ' + shot + ' 镜所需的 ' + seconds + ' 秒时长',
     notice: '按剧本直接生成视频，保留模型原声。所有镜头完成后自动合成。', draft: '查看剧本', canvas: '打开画布',
     confirm: '确认费用并开拍', cancel: '取消', wait: '正在处理…',
     price: (n: number, cost: string, model: string) => model + ' · ' + n + ' 镜 · 预计 ' + cost + ' 点',
