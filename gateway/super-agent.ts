@@ -136,7 +136,6 @@ import {
   formatSuperAgentToolLabel,
   gameValidationPassed,
   generateSuperAgentTitle,
-  hasStreamingChoiceCardFence,
   hasSuperAgentPrimaryProject,
   inferSuperAgentIntent,
   isGenericSuperAgentTitle,
@@ -157,7 +156,6 @@ import {
   resolveTurnChatIntent,
   resolveTurnContextClarification,
   sanitizeChoiceCardSelections,
-  stripStreamingChoiceCardFence,
   summarizeSuperAgentChat,
   type CanonicalGameToolAction,
   type PaidGenerationPolicy,
@@ -208,7 +206,7 @@ import {
 } from '../shared/super-agent.ts';
 import { resolveProviderSetupEntry, type ProviderSetupEntry } from '../shared/workspace-url.ts';
 import { getWorkflow, readWorkflowResource, workflowNames, workflowResources, workflowSections } from '../shared/workflow.ts';
-import { stripWorkflowSummaryFence, stripWorkflowSummaryForDisplay } from '../shared/workflow-summary.ts';
+import { stripWorkflowSummaryFence } from '../shared/workflow-summary.ts';
 import type { WorkspaceStore } from '../workspace.ts';
 import { accountMediaState } from './account-media.ts';
 import { adoptAgentProcess, agentInvocation, claudeCliInvocation, normalizeAgentModels, withCallerSurfaceEnv } from './agent-discovery.ts';
@@ -334,7 +332,7 @@ import { AssetLibrary, assetHash } from './asset-library.ts';
 import { pilotTurnStoreFor } from './super-agent-turns.ts';
 export { setPilotTurnStore } from './super-agent-turns.ts';
 import { sha256Canonical } from '../shared/idempotency-key.ts';
-import { GameTaskStreams, isReplay, ownsPilotInput } from './game-task-stream.ts';
+import { GameTaskStreams, displaySnapshot, isReplay, pilotTurnResumable } from './game-task-stream.ts';
 import { conversationStoresFor } from './super-agent-stores.ts';
 export { setConversationStores } from './conversation-store-bindings.ts';
 import {
@@ -773,14 +771,6 @@ const PILOT_RESUME_RETRY_MS = 15_000;
  * starting in another process; it is revoked as stale only after this long (OPEND-6259).
  */
 const PILOT_GRANT_ADOPT_GRACE_MS = 2 * 60_000;
-
-/** A cloud turn whose input Pilot may still be running: it is picked up again instead of being marked failed. */
-function pilotTurnResumable(chat: SuperAgentChat, checkTask = false): boolean {
-  const receipt = checkTask && chat.intent === 'game' ? chat.requestReceipts?.at(-1) : undefined;
-  if (receipt && !ownsPilotInput(chat, receipt.requestId)) return false;
-  return Boolean(chat.remote?.activeInput) && (chat.state === 'running'
-    || (chat.state === 'waiting' && chat.approvals?.some(item => item.singleUse)));
-}
 
 const requiresNewerCodex = (model: unknown) => model === 'gpt-6.2-astra' || model === 'gpt-6.2-sol';
 
@@ -3814,24 +3804,8 @@ export class SuperAgentConversations {
     return chat;
   }
 
-  private prepareLiveDisplaySnapshot(snapshot: SuperAgentChat, isLiveTurn: boolean): SuperAgentChat {
-    if (!snapshot.messages.some(msg => msg.role === 'assistant' && msg.text)) return snapshot;
-    let mutated = false;
-    const messages = snapshot.messages.map(msg => {
-      if (msg.role !== 'assistant' || !msg.text) return msg;
-      let sanitized = this.sanitizeAssistantTextForChat(snapshot, msg.text);
-      let streamingCard = false;
-      const streaming = isLiveTurn || msg.status === 'streaming';
-      if (streaming) {
-        streamingCard = !msg.choiceCard && hasStreamingChoiceCardFence(sanitized);
-        sanitized = stripStreamingChoiceCardFence(sanitized);
-      }
-      sanitized = stripWorkflowSummaryForDisplay(sanitized, streaming);
-      if (sanitized === msg.text && !streamingCard) return msg;
-      mutated = true;
-      return { ...msg, text: sanitized, ...(streamingCard ? { choiceCardStreaming: true } : {}) };
-    });
-    return mutated ? { ...snapshot, messages } : snapshot;
+  private prepareLiveDisplaySnapshot(snapshot: SuperAgentChat, live: boolean) {
+    return displaySnapshot(text => this.sanitizeAssistantTextForChat(snapshot, text), snapshot, live);
   }
 
   async get(id: string): Promise<SuperAgentChat> {
