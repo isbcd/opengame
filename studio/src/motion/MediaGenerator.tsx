@@ -147,22 +147,29 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
   const configuredDefault = editing ? choices.find(m => m.id === data?.status.routes[mediaKind])?.id : data?.status.routes[mediaKind];
   const model = selected ? choices.find(m => m.id === selected) : configuredDefault ? choices.find(m => m.id === configuredDefault) : choices.find(available);
   let parsedExtra: Record<string, unknown> | undefined;
-  try {
-    const candidate = JSON.parse(params);
-    if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
-      parsedExtra = candidate as Record<string, unknown>;
+  if (kind === 'video') {
+    try {
+      const candidate = JSON.parse(params);
+      if (candidate && typeof candidate === 'object' && !Array.isArray(candidate)) {
+        parsedExtra = candidate as Record<string, unknown>;
+      }
+    } catch {
+      // fail-open: keep existing control display while Advanced JSON is edited; submit() reports syntax errors
     }
-  } catch {
-    // fail-open: keep existing control display while Advanced JSON is edited; submit() reports syntax errors
   }
-  const controls = resolveMediaGeneratorVideoControls(model, ratio, duration, { ratioTouched, durationTouched, extra: parsedExtra });
+  const controls = resolveMediaGeneratorVideoControls(model, ratio, duration, {
+    ratioTouched,
+    durationTouched,
+    extra: kind === 'video' ? parsedExtra : undefined,
+  });
+  const placementDuration = kind === 'video' ? controls.duration : duration;
   useEffect(() => {
     if (activeProjectId !== openingSession.current.projectId || activeSession !== openingSession.current.epoch) return;
     const previous = usePlayerStore.getState().rangeSelection;
-    const owned = { t0: start, t1: start + controls.duration };
+    const owned = { t0: start, t1: start + placementDuration };
     if (request.target?.projectId === activeProjectId) usePlayerStore.setState({ rangeSelection: owned });
     return () => { const now = usePlayerStore.getState(); if (now.timelineProjectId === openingSession.current.projectId && now.timelineSessionEpoch === openingSession.current.epoch && now.rangeSelection === owned) usePlayerStore.setState({ rangeSelection: previous }); };
-  }, [request.target, start, controls.duration, activeProjectId, activeSession]);
+  }, [request.target, start, placementDuration, activeProjectId, activeSession]);
   const accountProvider = data?.status.providers.find(p => p.id === 'account');
   const selectedProvider = model ? data?.status.providers.find(p => p.id === model.provider) : undefined;
   const accountNotIncluded = Boolean(
@@ -189,7 +196,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       const submitControls = resolveMediaGeneratorVideoControls(model, ratio, duration, {
         ratioTouched,
         durationTouched,
-        extra: extra as Record<string, unknown>,
+        extra: kind === 'video' ? (extra as Record<string, unknown>) : undefined,
       });
       if (!Number.isFinite(start) || start < 0 || start > 36000 || !Number.isFinite(submitControls.duration) || submitControls.duration < 0.1 || submitControls.duration > 600) throw new Error(t('Choose a start from 0–36000 seconds and a duration from 0.1–600 seconds'));
       const input = { modality: mediaKind, model: model.id, prompt, projectId, ...(editing ? { referenceAsset: request.selection!.path } : {}), parameters: generationParameters(model, submitControls.ratio, submitControls.duration, extra as Record<string, unknown>), usage: { ...request.usage, ...(request.target ? { compositionId: request.target.compositionId } : {}), ...(editing ? { elementId: request.selection!.elementId, property: 'src' } : {}) } };
@@ -284,7 +291,7 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
       if (current.projectId !== job.projectId || target.projectId !== job.projectId || activeProject && activeProject !== target.projectId) throw new TimelineMediaActionError('project-changed');
       dispatched = true;
       if (action === 'place') {
-        await target.place(asset, { start, duration: controls.duration, track: request.placement?.track ?? 0 });
+        await target.place(asset, { start, duration: placementDuration, track: request.placement?.track ?? 0 });
         setPlaced(previous => [...previous, asset]);
       } else {
         await target.replace!(asset, request.selection!);
@@ -330,12 +337,12 @@ export function MediaGenerator({ request, onClose, onSettings }: { request: Medi
     <textarea autoFocus aria-label={t('Describe your media')} placeholder={t(editing ? 'Describe how to change this image…' : 'Describe what goes here…')} maxLength={20000} value={prompt} onChange={event => setPrompt(event.target.value)} rows={3} />
     <div className="motion-media-columns"><label>{t('Model')}<select value={model?.id ?? ''} onChange={event => { setSelected(event.target.value); setRatioTouched(false); setDurationTouched(false); }} aria-label={t('Generation model')}>
       {!model && <option value="">{t('Choose a model')}</option>}{choices.map(m => <option key={m.id} value={m.id}>{m.label} · {m.provider}{available(m) ? '' : ` · ${t('Unavailable')}`}</option>)}
-    </select></label>{mediaKind !== 'audio' && <label>{t('Shape')}<select disabled={!supportsShape} title={supportsShape ? undefined : t('Set model-specific options in advanced parameters')} value={controls.ratio} onChange={event => { setRatio(event.target.value); setRatioTouched(true); }}>{controls.ratioOptions.map(option => <option key={option} value={option}>{option}</option>)}</select></label>}
+    </select></label>{mediaKind !== 'audio' && <label>{t('Shape')}<select disabled={!supportsShape || Boolean(controls.ratioOverridden)} title={controls.ratioOverridden ? t('Overridden by advanced parameters (JSON)') : supportsShape ? undefined : t('Set model-specific options in advanced parameters')} value={controls.ratio} onChange={event => { setRatio(event.target.value); setRatioTouched(true); }}>{controls.ratioOptions.map(option => <option key={option} value={option}>{option}</option>)}</select></label>}
     <label>{t('How many')}<select value={count} onChange={event => setCount(Number(event.target.value))}>{[1, 2, 3, 4].map(n => <option key={n}>{n}</option>)}</select></label></div>
-    <div className="motion-media-columns motion-media-placement"><label>{t('Start (seconds)')}<input type="number" disabled={editing} min={0} max={36000} step={0.1} value={start} onChange={event => setStart(Math.max(0, Number(event.target.value)))} /></label><label>{t('Duration (seconds)')}{controls.durationChoices ? <select disabled={editing} value={String(controls.duration)} onChange={event => { setDuration(Number(event.target.value)); setDurationTouched(true); }}>{controls.durationChoices.map(value => <option key={value} value={String(value)}>{value}s</option>)}</select> : <input type="number" disabled={editing} min={controls.durationMin ?? 0.1} max={controls.durationMax ?? 600} step={controls.durationStep ?? 0.1} value={controls.duration} onChange={event => { setDuration(Math.max(0.1, Number(event.target.value))); setDurationTouched(true); }} />}</label></div>
+    <div className="motion-media-columns motion-media-placement"><label>{t('Start (seconds)')}<input type="number" disabled={editing} min={0} max={36000} step={0.1} value={start} onChange={event => setStart(Math.max(0, Number(event.target.value)))} /></label><label>{t('Duration (seconds)')}{controls.durationChoices ? <select disabled={editing || Boolean(controls.durationOverridden)} title={controls.durationOverridden ? t('Overridden by advanced parameters (JSON)') : undefined} value={String(controls.duration)} onChange={event => { setDuration(Number(event.target.value)); setDurationTouched(true); }}>{controls.durationChoices.map(value => <option key={value} value={String(value)}>{value}s</option>)}</select> : <input type="number" disabled={editing || Boolean(controls.durationOverridden)} title={controls.durationOverridden ? t('Overridden by advanced parameters (JSON)') : undefined} min={controls.durationMin ?? 0.1} max={controls.durationMax ?? 600} step={controls.durationStep ?? 0.1} value={placementDuration} onChange={event => { setDuration(Math.max(0.1, Number(event.target.value))); setDurationTouched(true); }} />}</label></div>
     <details><summary>{t('Advanced parameters (JSON)')}</summary><textarea aria-label={t('Advanced parameters (JSON)')} value={params} rows={2} spellCheck={false} onChange={event => setParams(event.target.value)} /></details>
     {error && <p role="alert" className="motion-media-error">{t(error)}</p>}
-    <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + controls.duration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || (!cloudGuest && (!projectId || !model || !available(model)))} onClick={() => void submit()}>{busy ? t('Working…') : t('Generate')}</Button></footer>
+    <footer><span className="motion-media-muted">{model?.provider === 'codex' ? t('Uses your local Codex account') : t('Uses your provider account')}{request.target && ` · ${start.toFixed(1)}–${(start + placementDuration).toFixed(1)}s`}</span><Button variant="plain" className="motion-media-primary" disabled={busy || !prompt.trim() || (!cloudGuest && (!projectId || !model || !available(model)))} onClick={() => void submit()}>{busy ? t('Working…') : t('Generate')}</Button></footer>
     {accountNotIncluded ? (
       <StudioFreeGateCard
         pageName="studio"

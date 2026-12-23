@@ -143,6 +143,8 @@ export type MediaGeneratorVideoControls = {
   ratio: string;
   ratioOptions: string[];
   duration: number;
+  ratioOverridden?: boolean;
+  durationOverridden?: boolean;
   durationChoices?: number[];
   durationMin?: number;
   durationMax?: number;
@@ -161,6 +163,10 @@ export function resolveMediaGeneratorVideoControls(
   duration: number,
   options: { ratioTouched: boolean; durationTouched: boolean; extra?: Record<string, unknown> },
 ): MediaGeneratorVideoControls {
+  // Keep non-video (audio/image) placement and shape controls strictly independent of Advanced JSON.
+  if (!model || model.modality !== 'video') {
+    return { ratio, ratioOptions: DEFAULT_GENERATOR_RATIOS, duration };
+  }
   const extra = options.extra;
   const extraRatio = typeof extra?.ratio === 'string' && extra.ratio.trim()
     ? extra.ratio.trim()
@@ -170,14 +176,6 @@ export function resolveMediaGeneratorVideoControls(
   const extraPositiveDuration = typeof extra?.duration === 'number' && Number.isFinite(extra.duration) && extra.duration > 0
     ? extra.duration
     : undefined;
-
-  if (!model || model.modality !== 'video') {
-    const baseRatio = extraRatio ?? ratio;
-    const baseRatioOptions = extraRatio && !DEFAULT_GENERATOR_RATIOS.includes(extraRatio)
-      ? [...DEFAULT_GENERATOR_RATIOS, extraRatio]
-      : DEFAULT_GENERATOR_RATIOS;
-    return { ratio: baseRatio, ratioOptions: baseRatioOptions, duration: extraPositiveDuration ?? duration };
-  }
   const fields = (model.generationOptions ?? generationOptions(model, false))?.fields ?? [];
   const ratioField = fields.find(field => field.key === 'ratio' || field.key === 'aspect_ratio');
   const durationField = fields.find(field => field.key === 'duration');
@@ -247,6 +245,8 @@ export function resolveMediaGeneratorVideoControls(
     ratio: effectiveRatio,
     ratioOptions,
     duration: effectiveDuration,
+    ...(extraRatio !== undefined ? { ratioOverridden: true } : {}),
+    ...(extraPositiveDuration !== undefined ? { durationOverridden: true } : {}),
     ...(effectiveDurationChoices ? { durationChoices: effectiveDurationChoices } : {}),
     ...(durationField?.kind === 'number'
       ? { durationMin: durationField.min, durationMax: durationField.max, durationStep: durationField.step ?? 1 }

@@ -585,10 +585,15 @@ it('handles saved model.defaults.duration=-1, reflects Advanced JSON overrides i
       parameters: { ratio: '16:9', duration: 5, resolution: '720p' },
     });
 
-    // 2) Advanced JSON overriding ratio & duration keeps controls, footer, timeline rangeSelection, and submitted JSON strictly in sync.
+    // 2) Advanced JSON overriding ratio & duration keeps controls, footer, timeline rangeSelection, and submitted JSON strictly in sync,
+    //    and disables overridden controls with a clear tooltip without mutating user JSON.
     await act(async () => type('textarea[aria-label="Advanced parameters (JSON)"]', '{"ratio":"9:16","duration":10}'));
     expect(shapeSelect().value).toBe('9:16');
+    expect(shapeSelect().disabled).toBe(true);
+    expect(shapeSelect().title).toBe('Overridden by advanced parameters (JSON)');
     expect(durationControl().value).toBe('10');
+    expect(durationControl().disabled).toBe(true);
+    expect(durationControl().title).toBe('Overridden by advanced parameters (JSON)');
     expect(footerText()).toContain('0.0–10.0s');
     expect(usePlayerStore.getState().rangeSelection).toEqual({ t0: 0, t1: 10 });
     await act(async () => button('Generate').click());
@@ -598,6 +603,8 @@ it('handles saved model.defaults.duration=-1, reflects Advanced JSON overrides i
 
     // 3) Reference video with duration=-1 in Advanced JSON still submits duration=-1 without failing the positive placement guard.
     await act(async () => type('textarea[aria-label="Advanced parameters (JSON)"]', '{"duration":-1,"videos":[{"asset_id":"vid_ref_1"}]}'));
+    expect(shapeSelect().disabled).toBe(false);
+    expect(durationControl().disabled).toBe(false);
     await act(async () => button('Generate').click());
     expect(submittedPayloads[2]).toMatchObject({
       parameters: { duration: -1, videos: [{ asset_id: 'vid_ref_1' }], ratio: '16:9', resolution: '720p' },
@@ -605,6 +612,10 @@ it('handles saved model.defaults.duration=-1, reflects Advanced JSON overrides i
 
     // 4) Switching workspace mid-batch aborts remaining batch POSTs.
     await act(async () => type('textarea[aria-label="Advanced parameters (JSON)"]', '{}'));
+    expect(shapeSelect().disabled).toBe(false);
+    expect(shapeSelect().title).toBe('');
+    expect(durationControl().disabled).toBe(false);
+    expect(durationControl().title).toBe('');
     await act(async () => {
       countSelect().value = '2';
       countSelect().dispatchEvent(new Event('change', { bubbles: true }));
@@ -623,6 +634,98 @@ it('handles saved model.defaults.duration=-1, reflects Advanced JSON overrides i
     expect(submittedPayloads.length).toBe(postsBeforeBatch + 1);
   } finally {
     setPrivateSwrIdentity(null);
+    invalidateGatewayCache();
+  }
+});
+
+it('MediaGenerator keeps non-video timeline placement independent from Advanced JSON duration', async () => {
+  invalidateGatewayCache();
+  const musicModel: Model = {
+    id: 'opendesign:elevenlabs-music',
+    provider: 'opendesign',
+    modelId: 'elevenlabs-music',
+    label: 'ElevenLabs Music',
+    modality: 'audio',
+    mode: 'text-to-music',
+    supportsImageReference: false,
+  };
+  usePlayerStore.setState({ timelineProjectId: 'native-project', rangeSelection: { t0: 0, t1: 3 } });
+  const submittedPayloads: Record<string, unknown>[] = [];
+  const placedCalls: { path: string; placement: { start: number; duration: number; track?: number } }[] = [];
+
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes('models/capabilities')) {
+      return Response.json({ providers: [{ id: 'opendesign', available: true }], agents: [], routes: { audio: musicModel.id }, capabilities: [] });
+    }
+    if (url.includes('/models?')) return Response.json({ models: [musicModel], nextOffset: null });
+    if (url.includes('project/status')) return Response.json({ projectId: 'native-project' });
+    if (url.endsWith('/models/generate') && init?.method === 'POST') {
+      const body = JSON.parse(init.body as string) as Record<string, unknown>;
+      submittedPayloads.push(body);
+      return Response.json({
+        job: {
+          id: 'job-music-1',
+          projectId: 'native-project',
+          state: 'completed',
+          prompt: String(body.prompt ?? ''),
+          model: musicModel,
+          modality: 'audio',
+          parameters: (body.parameters as Record<string, unknown>) ?? {},
+          createdAt: 1,
+          updatedAt: 2,
+          requestHash: 'hash',
+          assets: [{ path: 'assets/music-1.mp3', mimeType: 'audio/mpeg', available: true }],
+        } as GenerationJob,
+      });
+    }
+    if (url.includes('/generations?')) return Response.json({ jobs: [] });
+    throw new Error('Unexpected request ' + url);
+  }));
+
+  function MusicHarness() {
+    const gateway = useMediaGateway();
+    return <button type="button" onClick={() => gateway?.openGenerator({
+      modality: 'audio',
+      placement: { start: 0, duration: 3, track: 1 },
+      target: {
+        projectId: 'native-project',
+        compositionId: 'main',
+        place: async (path, placement) => { placedCalls.push({ path, placement }); },
+      },
+    })}>Open music generator</button>;
+  }
+
+  try {
+    const host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root!.render(<I18nProvider initialLocale="en"><MediaGatewayProvider>
+      <MusicHarness />
+    </MediaGatewayProvider></I18nProvider>));
+    await act(async () => button('Open music generator').click());
+
+    const durationControl = () => [...document.querySelectorAll<HTMLLabelElement>('.motion-generator label')].find(l => l.textContent?.includes('Duration'))!.querySelector<HTMLInputElement>('input')!;
+    const footerText = () => document.querySelector('.motion-generator footer')?.textContent ?? '';
+
+    await act(async () => type('textarea[aria-label="Describe your media"]', 'Ambient synth pad'));
+    await act(async () => type('textarea[aria-label="Advanced parameters (JSON)"]', '{"duration":60}'));
+
+    expect(durationControl().value).toBe('3');
+    expect(durationControl().disabled).toBe(false);
+    expect(durationControl().title).toBe('');
+    expect(footerText()).toContain('0.0–3.0s');
+    expect(usePlayerStore.getState().rangeSelection).toEqual({ t0: 0, t1: 3 });
+
+    await act(async () => button('Generate').click());
+    expect(submittedPayloads[0]).toMatchObject({
+      modality: 'audio',
+      model: musicModel.id,
+      parameters: { duration: 60 },
+    });
+
+    await act(async () => button('Place on timeline').click());
+    expect(placedCalls).toEqual([{ path: 'assets/music-1.mp3', placement: { start: 0, duration: 3, track: 1 } }]);
+  } finally {
     invalidateGatewayCache();
   }
 });
