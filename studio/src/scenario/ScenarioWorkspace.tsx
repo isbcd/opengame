@@ -38,7 +38,7 @@ import { useI18n } from '../i18n/I18n';
 import { RemixIcon } from '../icons/RemixIcons';
 import { useIntegrationInfo } from '../motion/useIntegrationInfo';
 import { useOptionalWorkspaceChrome } from '../motion/WorkspaceChromeContext';
-import { chatConflict } from '../super-agent/chatConflict';
+import { chatConflict } from '../utils/chatConflict';
 import type { ChatSubmission } from '../../../shared/chat-submission';
 import { buildSuperAgentHandoff } from '../../../shared/capability-hub';
 import { startBackgroundSuperAgentTask } from '../super-agent/backgroundSuperAgentTask';
@@ -649,11 +649,6 @@ export function ScenarioWorkspace({
     [agentIntegrationBlocked, chrome, ensureRun, integration, locale, scenario, t, toast],
   );
 
-  const handleCopyAgentHandoff = useCallback(
-    () => handleCopyAgentPrompt(),
-    [handleCopyAgentPrompt],
-  );
-
   const {
     exportingBundle,
     exportReport,
@@ -1151,7 +1146,7 @@ export function ScenarioWorkspace({
           poolCount={poolItems.length}
           onTogglePool={togglePoolOpen}
           onTogglePoolCollapsed={togglePoolCollapsed}
-          onCopyAgentHandoff={() => void handleCopyAgentHandoff()}
+          onCopyAgentHandoff={() => void handleCopyAgentPrompt()}
           onExportBundle={() => void handleExportBundle()}
           onViewOutputs={handleViewOutputs}
           lifecycleStatus={syncedLifecycle}

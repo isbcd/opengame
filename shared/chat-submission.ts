@@ -1,3 +1,5 @@
+export const workspaceRetryKey = 'om:sa-workspace-retry';
+
 export type ChatOwner = { user: string; workspace?: string };
 type Binding = { owner?: ChatOwner };
 

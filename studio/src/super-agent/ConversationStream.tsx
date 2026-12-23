@@ -1,5 +1,5 @@
 import type { ChatSend, ChatQueueEdit } from './chatSend';
-import { takeWorkspaceRetry } from './chatConflict';
+import { takeWorkspaceRetry } from '../utils/chatConflict';
 import { subscribeAccountChanged } from '../gameHostBoundary/account';
 import { manualSubmission, type ChatSubmission } from '../../../shared/chat-submission';
 import { captureChatSubmission } from '../motion/chatOwner';

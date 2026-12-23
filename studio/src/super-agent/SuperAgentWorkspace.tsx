@@ -1,7 +1,7 @@
 import type { ChatSend, ChatQueueEdit, NewChat } from './chatSend';
 import type { ChatSubmission } from '../../../shared/chat-submission';
 import { captureChatSubmission } from '../motion/chatOwner';
-import { chatConflict } from './chatConflict';
+import { chatConflict } from '../utils/chatConflict';
 import { SectionErrorBoundary } from '../components/SectionErrorBoundary';
 import { useStudioPortalContainer } from '../components/ui/PortalContainer';
 import { getPrivateAccountLeaveEpoch, getPrivateStorageEpoch, isCurrentPrivateStorageEpoch } from '../motion/swrCache';

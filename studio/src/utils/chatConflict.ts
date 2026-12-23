@@ -1,21 +1,19 @@
 import { currentReturnToPath, matchesAuthReturnPath } from '../motion/authRecoveryStore';
 import { readStorage, writeStorage } from '../gameHostBoundary/storage';
 import { captureChatSubmission } from '../motion/chatOwner';
-import type { ChatOwner, ChatSubmission } from '../../../shared/chat-submission';
+import { workspaceRetryKey, type ChatOwner, type ChatSubmission } from '../../../shared/chat-submission';
 import type { Translate } from '../i18n/I18n';
-
-const storageKey = 'om:sa-workspace-retry';
 
 // Restore text only, never a command, an attachment or an automatic retry.
 export function takeWorkspaceRetry() {
   try {
-    const raw = readStorage('session', storageKey);
+    const raw = readStorage('session', workspaceRetryKey);
     if (!raw) return;
     const owner = captureChatSubmission()?.binding.owner;
     if (!owner) return;
     const saved = JSON.parse(raw);
     if (!matchesAuthReturnPath(saved.route)) return;
-    writeStorage('session', storageKey, null);
+    writeStorage('session', workspaceRetryKey, null);
     if (saved.user === owner.user && saved.workspace === owner.workspace && Date.now() < saved.expires &&
       typeof saved.text === 'string') return saved.text as string;
   } catch {
@@ -30,7 +28,7 @@ export function chatConflict(error: unknown, t: Translate, submission?: ChatSubm
   if (conflict.code === 'DRAFT_WORKSPACE_MISMATCH') {
     if (text && user === submission?.binding.owner?.user) {
       try {
-        writeStorage('session', storageKey, JSON.stringify({
+        writeStorage('session', workspaceRetryKey, JSON.stringify({
           user, workspace, text, route: currentReturnToPath(), expires: Date.now() + 15 * 60_000,
         }));
       } catch {

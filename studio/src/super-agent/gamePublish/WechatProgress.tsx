@@ -244,13 +244,11 @@ function WechatSetupCard({ session, status, onNotify }: {
       return;
     }
     if (pendingKey) {
-      const ok = await gamePublishActions.saveWechatKey(session.artifactId, pendingKey.content, trimmed);
-      if (!ok) return;
+      if (!await gamePublishActions.saveWechatKey(session.artifactId, pendingKey.content, trimmed)) return;
       setPendingKey(null);
     } else if (!matchesSavedAppId) {
       const saved = await gamePublishActions.saveWechatAppId(session.artifactId, trimmed);
-      if (!saved) return;
-      if (!saved.hasKey || saved.keyRejected) return;
+      if (!saved?.hasKey || saved.keyRejected) return;
     } else if (ipPassed) {
       gamePublishActions.setWechatStep(session.artifactId, 1);
       return;

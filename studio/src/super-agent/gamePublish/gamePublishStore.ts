@@ -7,7 +7,7 @@
  * packages, and WeChat local-service actions (gateway/wechat-minigame.ts).
  */
 import { captureChatSubmission } from '../../motion/chatOwner';
-import { chatConflict } from '../chatConflict';
+import { chatConflict } from '../../utils/chatConflict';
 import { useSyncExternalStore } from 'react';
 import type { AccountSummary } from '../../../../shared/provider-directory';
 import { buildHostedChannelPackage, buildPlatformPackage, buildPlayablePackage, buildTaptapPackage, gamePackageFetch, formatBytes, gameSlug, taptapFolderName, type GamePackageResult, type GamePackageTarget } from './gamePackage';
@@ -464,6 +464,10 @@ function say(key: string, vars?: Record<string, string | number>) {
   return translate(readLocale(), key, vars);
 }
 
+function isCleanPackage(pkg?: GamePublishPackageState) {
+  return pkg?.state === 'ready' && !pkg.result?.checks.some(check => check.tone === 'fail');
+}
+
 /** Makes step `index` current, builds its package if it has one and no clean build is cached. */
 function enterStep(
   artifactId: string,
@@ -473,13 +477,7 @@ function enterStep(
 ) {
   const current = sessions.get(artifactId);
   const step = platform.steps[index];
-  const hasCleanPackage = Boolean(
-    step.kind === 'package'
-    && step.packageTarget
-    && current?.package?.state === 'ready'
-    && current.package.target === step.packageTarget
-    && !current.package.result?.checks.some(c => c.tone === 'fail'),
-  );
+  const hasCleanPackage = isCleanPackage(current?.package) && current?.package?.target === step.packageTarget;
   update(artifactId, {
     stepIndex: index,
     maxStepIndex: Math.max(current?.maxStepIndex ?? 0, index),
@@ -845,7 +843,7 @@ export const gamePublishActions = {
             repairRevision = repair.revision;
           }
           update(artifactId, { package: undefined, status: WAITING });
-          void gamePublishActions.buildPackage(artifactId, { allowAutoFix: false, repairRevision });
+          void gamePublishActions.buildPackage(artifactId, { allowAutoFix: false, repairRevision }, submission);
         };
 
         const checkState = async () => {
@@ -994,16 +992,8 @@ export const gamePublishActions = {
     cancelAutoFix(artifactId);
     bumpPlatformRun(artifactId);
     const step = platform.steps[stepIndex];
-    const hasCleanPackage = Boolean(
-      session.package?.state === 'ready'
-      && !session.package.result?.checks.some(c => c.tone === 'fail'),
-    );
-    const targetHasCleanPackage = Boolean(
-      step.kind === 'package'
-      && step.packageTarget
-      && hasCleanPackage
-      && session.package?.target === step.packageTarget,
-    );
+    const hasCleanPackage = isCleanPackage(session.package);
+    const targetHasCleanPackage = hasCleanPackage && session.package?.target === step.packageTarget;
     update(artifactId, {
       view: 'step',
       stepIndex,
@@ -1596,12 +1586,13 @@ export const gamePublishActions = {
       return false;
     } catch (error) {
       if (!isCurrent()) return false;
+      const conflict = chatConflict(error, say);
       patchWechat(artifactId, {
         busyAction: undefined,
         portStatusKey: undefined,
         portStatusVars: undefined,
-        actionError: chatConflict(error, say),
-        portFailure: chatConflict(error, say) ? undefined : diagnoseWechatPortFailure(sessions.get(artifactId)?.wechat?.status, {
+        actionError: conflict,
+        portFailure: conflict ? undefined : diagnoseWechatPortFailure(sessions.get(artifactId)?.wechat?.status, {
           errorMessage: error instanceof Error ? error.message : String(error),
         }),
       });

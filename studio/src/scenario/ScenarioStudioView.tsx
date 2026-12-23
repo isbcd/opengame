@@ -831,13 +831,9 @@ export function ScenarioStudioView({
     if (retryingStepId) return;
     setRetryingStepId(stepId);
     try {
-      if (onRetryStep) {
-        await onRetryStep(stepId, iteration);
-      } else if (onOpenStepInManual) {
-        onOpenStepInManual(stepId);
-      } else if (onSwitchToManual) {
-        onSwitchToManual();
-      }
+      if (onRetryStep) await onRetryStep(stepId, iteration);
+      else if (onOpenStepInManual) onOpenStepInManual(stepId);
+      else onSwitchToManual?.();
     } finally {
       setRetryingStepId(null);
     }
