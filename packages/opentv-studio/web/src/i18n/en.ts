@@ -460,5 +460,64 @@ export const en = {
       ],
     },
   },
+  canvasAudit: {
+    scriptAnchorBlocked: (roleLabel: string) =>
+      `Cannot connect a script directly to ${roleLabel} — wiring full-episode text into an anchor pollutes base appearance. Connect the script to shot keyframes instead.`,
+    roleCharacter: 'a character anchor',
+    roleScene: 'a scene anchor',
+    pollutedEdgeLabel: 'Avoid script → anchor',
+    pollutedEdgeTooltip:
+      'Connecting a script directly to a character or scene anchor injects episode plot into the base sheet. Disconnect this edge.',
+    disconnectEdgeAria: (label: string) => `Disconnect "${label}"`,
+    disconnectEdgeFallbackAria: 'Disconnect edge',
+    aspectMismatchShort: (actual: string, expected: string) => `${actual} ≠ ${expected}`,
+    aspectMismatchTooltip: (actual: string, expected: string, width: number, height: number) =>
+      `Output is ${actual} (${width}×${height}), while target aspect ratio is ${expected}`,
+    aspectMismatchNotice: (actual: string, expected: string, width: number, height: number) =>
+      `Rendered output (${actual}, ${width}×${height}) mismatches target ${expected}. Switch ratio or regenerate.`,
+    inheritedFromCanvas: 'Inherited from canvas',
+    matchCanvasRatio: (ratio: string) => `Match canvas (${ratio})`,
+    triggerAria: (count: number) => `Canvas audit: ${count} checks`,
+    triggerLabel: (count: number) => `${count} checks`,
+    panelTitle: 'Canvas Audit',
+    errorBadge: (count: number) => `${count} blocking`,
+    warningBadge: (count: number) => `${count} warnings`,
+    issueScriptToAnchor: (sourceLabel: string, roleLabel: string) =>
+      `Script "${sourceLabel}" wired directly into ${roleLabel}`,
+    issueAspectMismatch: (actual: string, expected: string) =>
+      `Output ${actual} mismatches target ${expected}`,
+    issueMissingAnchor: (missingKind: 'anchor' | 'character' | 'scene') =>
+      missingKind === 'character'
+        ? 'Keyframe has no upstream character anchor connected'
+        : missingKind === 'scene'
+          ? 'Keyframe has no upstream scene anchor connected'
+          : 'Keyframe has no upstream character/scene anchor connected',
+    locateNode: 'Locate node',
+    disconnect: 'Disconnect',
+    disconnectedToast: 'Disconnected script-to-anchor edge',
+  },
+  editorGuardrails: {
+    safeZoneShow: 'Show safe zone guides',
+    safeZoneHide: 'Hide safe zone guides',
+    safeZoneTitle: 'Title safe · 15%',
+    safeZoneSubtitle: 'Subtitle safe · 20%',
+    safeZoneAction: 'Action safe',
+    syncUpstreamBtn: 'Sync Upstream Media',
+    syncUpstreamHint: (count: number) => `${count} upstream ready — open editor to sync`,
+    syncedToast: (visualCount: number, audioCount: number) =>
+      `Synced ${visualCount} visual and ${audioCount} audio clips from upstream`,
+    syncUnfinishedToast: (missingCount: number) =>
+      `${missingCount} connected upstream node(s) have no rendered output yet`,
+    syncEmptyToast: 'No rendered media found on canvas to sync',
+    templateAppliedToast: (name: string) => `Applied "${name}" preset`,
+    templateMontage: 'Montage',
+    templateTalkingHead: 'Subtitles',
+    templateDramaBatch: 'Short Drama',
+    defaultSubtitleSample: 'Opening talking-head subtitle',
+    defaultSubtitleStyleLabel: 'Subtitle Style',
+    subtitleStyleClassic: 'Classic',
+    subtitleStyleCinema: 'Cinema',
+    subtitleStyleVivid: 'Vivid',
+  },
   voiceCompanion: voiceCompanionEn, openskydive: openskydiveEn, telemetry: enTelemetry,
 } as const;

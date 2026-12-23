@@ -110,6 +110,8 @@ import { safeRechargeUrl, type LinkBilling } from '@shared/link-billing';
 import { pricingPageAreas, type OpenPricingPage } from '../tracking/pricing';
 import { api, ApiError, JobCancelledError, observeJobs, type AgentTurnInput, type HealthResponse, type McpConfigResponse } from '../api/client';
 import { matchLanguage, systemLocale, type LanguagePreference, type Locale } from '../i18n/locale';
+import { getTranslations } from '../i18n';
+import { getScriptToAnchorViolation } from '../components/canvas/canvasGuardrails';
 import { pricingUnavailable, workspaceUnavailable } from '../i18n/pricing';
 import { buildSettingsPath, buildWorkspacePath, homeTabToPath, type HomeTab, type ViewMode } from '../router/paths';
 import { navigateApp } from '../router/navigation';
@@ -2743,65 +2745,91 @@ function createAppStore(
     const nextEdges = [...current.edges];
     if (opts?.connectFromId) {
       const sourceNode = current.nodes.find((n) => n.id === opts.connectFromId);
-      const check = sourceNode
-        ? canConnectPorts(
-            sourceNode.type,
-            opts.sourceHandle,
-            newNode.type,
-            opts.targetHandle,
-            canvasPortMode(newNode),
-          )
-        : null;
-      nextEdges.push({
-        id: `edge-${opts.connectFromId}-${id}-${Date.now().toString(36)}`,
-        source: opts.connectFromId,
-        target: id,
-        sourceHandle: check?.resolvedSourceHandle ?? opts.sourceHandle ?? null,
-        targetHandle: check?.resolvedTargetHandle ?? opts.targetHandle ?? null,
-      });
+      const anchorViolation = getScriptToAnchorViolation(
+        sourceNode,
+        newNode,
+        current,
+        project?.entities,
+      );
+      if (anchorViolation) {
+        const auditCopy = getTranslations(locale).canvasAudit;
+        const roleLabel =
+          anchorViolation.targetRole === 'scene' ? auditCopy.roleScene : auditCopy.roleCharacter;
+        get().pushToast(auditCopy.scriptAnchorBlocked(roleLabel), 'warning');
+      } else {
+        const check = sourceNode
+          ? canConnectPorts(
+              sourceNode.type,
+              opts.sourceHandle,
+              newNode.type,
+              opts.targetHandle,
+              canvasPortMode(newNode),
+            )
+          : null;
+        nextEdges.push({
+          id: `edge-${opts.connectFromId}-${id}-${Date.now().toString(36)}`,
+          source: opts.connectFromId,
+          target: id,
+          sourceHandle: check?.resolvedSourceHandle ?? opts.sourceHandle ?? null,
+          targetHandle: check?.resolvedTargetHandle ?? opts.targetHandle ?? null,
+        });
+      }
     }
     if (opts?.connectToId) {
       const targetNode = current.nodes.find((n) => n.id === opts.connectToId);
-      const targetMode = targetNode && canvasPortMode(targetNode);
-      const check = targetNode
-        ? canConnectPorts(
-            newNode.type,
-            opts.sourceHandle,
-            targetNode.type,
-            opts.targetHandle,
-            targetMode,
-          )
-        : null;
-      const resolvedTargetHandle = check?.resolvedTargetHandle ?? opts.targetHandle ?? null;
-      if (targetNode && resolvedTargetHandle) {
-        const tgtPort = getNodeInputPorts(targetNode.type, targetMode).find(
-          (p) => p.id === resolvedTargetHandle,
-        );
-        if (tgtPort && !tgtPort.multiple) {
-          const plan = targetMode === 'lipsync'
-            ? resolveConnectionPlan(nextEdges, newNode, targetNode, opts.sourceHandle, resolvedTargetHandle,
-                new Map(nextNodes.map(node => [node.id, node])))
-            : undefined;
-          for (let index = nextEdges.length - 1; index >= 0; index--) {
-            const edge = nextEdges[index];
-            if (plan?.status === 'connect'
-              ? plan.replaceEdgeIds.includes(edge.id)
-              : edge.target === opts.connectToId && edge.targetHandle === resolvedTargetHandle) {
-              nextEdges.splice(index, 1);
+      const anchorViolation = getScriptToAnchorViolation(
+        newNode,
+        targetNode,
+        current,
+        project?.entities,
+      );
+      if (anchorViolation) {
+        const auditCopy = getTranslations(locale).canvasAudit;
+        const roleLabel =
+          anchorViolation.targetRole === 'scene' ? auditCopy.roleScene : auditCopy.roleCharacter;
+        get().pushToast(auditCopy.scriptAnchorBlocked(roleLabel), 'warning');
+      } else {
+        const targetMode = targetNode && canvasPortMode(targetNode);
+        const check = targetNode
+          ? canConnectPorts(
+              newNode.type,
+              opts.sourceHandle,
+              targetNode.type,
+              opts.targetHandle,
+              targetMode,
+            )
+          : null;
+        const resolvedTargetHandle = check?.resolvedTargetHandle ?? opts.targetHandle ?? null;
+        if (targetNode && resolvedTargetHandle) {
+          const tgtPort = getNodeInputPorts(targetNode.type, targetMode).find(
+            (p) => p.id === resolvedTargetHandle,
+          );
+          if (tgtPort && !tgtPort.multiple) {
+            const plan = targetMode === 'lipsync'
+              ? resolveConnectionPlan(nextEdges, newNode, targetNode, opts.sourceHandle, resolvedTargetHandle,
+                  new Map(nextNodes.map(node => [node.id, node])))
+              : undefined;
+            for (let index = nextEdges.length - 1; index >= 0; index--) {
+              const edge = nextEdges[index];
+              if (plan?.status === 'connect'
+                ? plan.replaceEdgeIds.includes(edge.id)
+                : edge.target === opts.connectToId && edge.targetHandle === resolvedTargetHandle) {
+                nextEdges.splice(index, 1);
+              }
             }
           }
         }
+        nextEdges.push({
+          id: `edge-${id}-${opts.connectToId}-${Date.now().toString(36)}`,
+          source: id,
+          target: opts.connectToId,
+          sourceHandle: check?.resolvedSourceHandle ?? opts.sourceHandle ?? null,
+          targetHandle: resolvedTargetHandle,
+        });
+        const reason = locale === 'zh-CN' ? '新增上游参考输入' : 'Upstream input connected';
+        const nowIso = new Date().toISOString();
+        nextNodes = markConnectionChanges(current, nextNodes, nextEdges, reason, nowIso);
       }
-      nextEdges.push({
-        id: `edge-${id}-${opts.connectToId}-${Date.now().toString(36)}`,
-        source: id,
-        target: opts.connectToId,
-        sourceHandle: check?.resolvedSourceHandle ?? opts.sourceHandle ?? null,
-        targetHandle: resolvedTargetHandle,
-      });
-      const reason = locale === 'zh-CN' ? '新增上游参考输入' : 'Upstream input connected';
-      const nowIso = new Date().toISOString();
-      nextNodes = markConnectionChanges(current, nextNodes, nextEdges, reason, nowIso);
     }
 
     const nextCanvasDoc: CanvasDocument = {
@@ -3220,6 +3248,21 @@ function createAppStore(
             : 'Please wait for asset upload to finish before connecting',
         'warning',
       );
+      return false;
+    }
+
+    const activeProject = get().getActiveProject();
+    const anchorViolation = getScriptToAnchorViolation(
+      srcNode,
+      tgtNode,
+      current,
+      activeProject?.entities,
+    );
+    if (anchorViolation) {
+      const auditCopy = getTranslations(locale).canvasAudit;
+      const roleLabel =
+        anchorViolation.targetRole === 'scene' ? auditCopy.roleScene : auditCopy.roleCharacter;
+      get().pushToast(auditCopy.scriptAnchorBlocked(roleLabel), 'warning');
       return false;
     }
 
