@@ -174,6 +174,7 @@ test('media dispatch after Redis promotion', { skip: !process.argv.includes('--d
           await age(id);
           const existing = await queues.enqueueMediaGenerate('generate_media', { jobId: id, workspaceId },
             state === 'delayed' ? { delay: 60_000 } : {});
+          assert.ok(existing);
           const active = ['active', 'completed', 'failed'].includes(state) ? await take(id) : null;
           if (state === 'completed') await active!.job.moveToCompleted({}, active!.token, false);
           if (state === 'failed') await active!.job.moveToFailed(new Error('Test failure'), active!.token, false);

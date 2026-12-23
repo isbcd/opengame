@@ -5,7 +5,9 @@ import type { Redis } from 'ioredis';
 import type { Database } from '../db/client.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { createLogger } from './logger.ts';
-import { RedisReplyLost } from './redis-client.ts';
+import { isDemotionReply, RedisReplyLost } from './redis-client.ts';
+
+const CHECK_BUDGET_MS = 3000;
 
 // These dispatches follow a committed job row. Their callers roll back receipts,
 // tickets or reservations on definite rejection. A lost response is not rejection.
@@ -23,20 +25,17 @@ type Admission = {
   options: JobsOptions;
 };
 
-async function inspectAdmission(
-  { db, client, queue }: Admission, id: string, workspaceId: string, jobId: string, signal: AbortSignal,
-) {
-  if (client.status !== 'ready') await once(client, 'ready', { signal });
-  const socket = client.stream;
-  const [existing, row, info] = await Promise.all([
-    queue.getJob(id),
-    db?.select({
-      state: jobs.state, kind: jobs.kind, remoteId: jobs.remoteId, claim: jobs.claimToken,
-      started: jobs.startedAt, deleted: jobs.deletedAt,
-    }).from(jobs).where(and(eq(jobs.workspaceId, workspaceId), eq(jobs.id, jobId))).limit(1).then(rows => rows[0]),
-    client.info('replication'),
-  ]);
-  return { existing, row, socket, primary: /^role:master\r?$/m.test(info) };
+// Read only after confirming the queue entry is missing. A worker may have
+// completed and removed it in the meantime. Only the worker can claim the row.
+async function stillQueued(db: Database, name: string, workspaceId: string, jobId: string) {
+  const [row] = await db.select({
+    state: jobs.state, kind: jobs.kind, stage: jobs.stage, remoteId: jobs.remoteId, claim: jobs.claimToken,
+    started: jobs.startedAt, deleted: jobs.deletedAt, terminal: jobs.terminalAt, savePending: jobs.savePending,
+  }).from(jobs).where(and(eq(jobs.workspaceId, workspaceId), eq(jobs.id, jobId))).limit(1);
+  // Older export and ingest workers can run a redelivery without claiming it.
+  return name === 'generate_media' && row?.kind === 'media_generate' && row.state === 'queued' &&
+    (row.stage === 'queued' || row.stage === 'queued_busy') && row.savePending === false &&
+    row.remoteId == null && row.claim == null && row.started == null && row.deleted == null && row.terminal == null;
 }
 
 export async function addQueueJob(input: Admission): Promise<Job | undefined> {
@@ -49,7 +48,8 @@ export async function addQueueJob(input: Admission): Promise<Job | undefined> {
   // A pending add may still reach Redis. Never repair it on a local timeout.
   const timeout = new Error('Queue admission is still pending');
   let pendingTimer: NodeJS.Timeout | undefined;
-  let canRepair: boolean;
+  const initial = client.stream;
+  let demoted: boolean;
   try {
     return await Promise.race([
       add(),
@@ -58,30 +58,41 @@ export async function addQueueJob(input: Admission): Promise<Job | undefined> {
       }),
     ]);
   } catch (error) {
-    canRepair = error instanceof RedisReplyLost;
-    if (!canRepair && error !== timeout) throw error;
+    if (error === timeout) return undefined;
+    demoted = isDemotionReply(error);
+    if (!demoted && !(error instanceof RedisReplyLost)) throw error;
   } finally {
     clearTimeout(pendingTimer);
   }
 
   // Bound the lookup and any single repair. Never schedule a write from a late lookup.
+  const id = options.jobId;
+  const { workspaceId, jobId } = data;
   const controller = new AbortController();
   const deadline = new Promise<undefined>(resolve => {
     controller.signal.addEventListener('abort', () => resolve(undefined), { once: true });
   });
-  const timer = setTimeout(() => controller.abort(), 3000);
-  try {
-    const result = await Promise.race([
-      inspectAdmission(input, options.jobId, data.workspaceId, data.jobId, controller.signal), deadline,
-    ]);
-    if (result?.existing) return result.existing;
-    const row = result?.row;
-    // Only initial generation has a tested durable claim fence after queue retention expires.
-    if (canRepair && name === 'generate_media' && options.jobId === data.jobId && row?.kind === 'media_generate' &&
-        row.state === 'queued' && !row.remoteId && !row.claim && !row.started && !row.deleted &&
-        result?.primary && client.stream === result.socket && client.status === 'ready') {
-      return await Promise.race([add(), deadline]);
+  const expires = performance.now() + CHECK_BUDGET_MS;
+  const timer = setTimeout(() => controller.abort(), CHECK_BUDGET_MS);
+  async function reconcile() {
+    // ioredis can reject READONLY just before the old socket actually closes.
+    if (client.status !== 'ready' || (demoted && client.stream === initial)) {
+      await once(client, 'ready', { signal: controller.signal });
     }
+    const socket = client.stream;
+    const current = () => !controller.signal.aborted && performance.now() < expires &&
+      socket && socket !== initial && !socket.destroyed && client.stream === socket && client.status === 'ready';
+    if (!current()) return;
+    const role = await client.info('replication');
+    if (!current() || !/^role:master\r?$/m.test(role)) return;
+    const existing = await queue.getJob(id);
+    if (existing !== undefined) return existing;
+    if (!current() || !input.db || id !== jobId) return;
+    if (!await stillQueued(input.db, name, workspaceId, jobId) || !current()) return;
+    return add();
+  }
+  try {
+    return await Promise.race([reconcile(), deadline]);
   } catch {
     createLogger().warn('Queue admission check failed. Preserving the durable job.', { name });
   } finally {
