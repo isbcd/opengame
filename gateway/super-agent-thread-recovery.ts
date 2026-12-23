@@ -43,7 +43,7 @@ export async function recoverClaudeThread(options: {
   staleHistoryTag: string;
   active: ClaudeThreadRecoveryTarget;
   digest: () => string;
-  persist: () => Promise<void>;
+  persist: () => Promise<unknown>;
   turnPrompt: string;
   retry: (fallbackPrompt: string) => Promise<void>;
 }): Promise<boolean> {
