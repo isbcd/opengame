@@ -17,6 +17,12 @@ import { currentProductId, type ProductId } from '../../shared/product-identity.
 import { buildAmrUpstreamHeaders } from './amr-upstream-headers.ts';
 import type { Modality, Model } from '../../shared/gateway.ts';
 import { classifyAudioKind } from '../../shared/audio-kind.ts';
+import {
+  AMR_VIDEO_ADAPTABLE_PARAMS,
+  adaptAmrVideoPayloadFromRejection,
+  reconcileAmrVideoMediaInputs,
+  type AmrVideoImageRole,
+} from '../../shared/amr-media-contract.ts';
 import { generationOptions, resolveGenerationParameters, validateGenerationOptions } from '../../shared/generation-options.ts';
 import { normalizeImageParameters } from './image-profile-compat.ts';
 import { buildAudioSubmitRequest } from './opendesign-audio-routing.ts';
@@ -134,6 +140,30 @@ function normalizeCapabilities(row: Record<string, unknown>): Partial<Model> {
   };
 }
 
+function readInvalidParams(body: Record<string, unknown>, error?: Record<string, unknown>): string[] {
+  const params = new Set<string>();
+  const add = (raw: unknown) => {
+    if (typeof raw !== 'string') return;
+    const key = raw.trim().toLowerCase();
+    if (AMR_VIDEO_ADAPTABLE_PARAMS.has(key)) params.add(key);
+  };
+  add(error?.param);
+  add(body.param);
+  const issues = Array.isArray(body.issues)
+    ? body.issues
+    : Array.isArray(error?.issues)
+      ? error.issues
+      : [];
+  for (const issue of issues) {
+    if (!issue || typeof issue !== 'object' || Array.isArray(issue)) continue;
+    const rec = issue as Record<string, unknown>;
+    if (Array.isArray(rec.path) && rec.path.length > 0) add(rec.path[0]);
+    add(rec.param);
+    add(rec.field);
+  }
+  return [...params];
+}
+
 function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: number) {
   const error = body.error && typeof body.error === 'object' && !Array.isArray(body.error)
     ? body.error as Record<string, unknown>
@@ -141,10 +171,12 @@ function readErrorDetails(body: Record<string, unknown>, headerRetryAfterMs?: nu
   const rawCode = [error?.code, error?.error_code, body.error_code, body.code, body.error].find(
     (code): code is string => typeof code === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(code),
   );
+  const invalidParams = readInvalidParams(body, error);
   const status = error?.status ?? body.status;
   const retryAfterMs = headerRetryAfterMs ?? readBodyRetryAfterMs(body, error);
   return {
     rawCode,
+    ...(invalidParams.length > 0 ? { invalidParams } : {}),
     status: typeof status === 'number' && Number.isInteger(status) && status >= 400 && status <= 599 ? status : undefined,
     retryable: typeof error?.retryable === 'boolean' ? error.retryable : undefined,
     ...(retryAfterMs !== undefined ? { retryAfterMs } : {}),
@@ -160,7 +192,11 @@ function httpGatewayError(status: number, body: Record<string, unknown> = {}, he
     status,
     retryable: details.retryable ?? (status === 408 || status === 429 || status >= 500),
   });
-  return new GatewayError(error.code, error.message, { ...error, status });
+  return new GatewayError(error.code, error.message, {
+    ...error,
+    status,
+    ...(details.invalidParams ? { invalidParams: details.invalidParams } : {}),
+  });
 }
 
 function isTimeoutErrorLike(error: unknown): boolean {
@@ -658,6 +694,20 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
     }
   }
 
+  private async hydrateVideoModel(
+    ctx: GatewayCallContext,
+    modelId: string,
+  ): Promise<Model | undefined> {
+    ctx.signal?.throwIfAborted();
+    try {
+      const models = await this.listMediaModels(ctx);
+      return models.find((m) => m.modelId === modelId && m.modality === 'video');
+    } catch (error) {
+      if (ctx.signal?.aborted) throw error;
+      return undefined;
+    }
+  }
+
   /**
    * Submit a paid generation task with stable `Idempotency-Key`.
    * NEVER wrapped in automatic retry to prevent silent double-billing.
@@ -732,39 +782,89 @@ export class OpenDesignModelGateway implements PlatformModelGateway {
       };
     } else {
       endpoint = '/videos/tasks';
-      const videoImages = input.inputs.map((entry) => ({
+      const rawVideoImages = input.inputs.map((entry) => ({
         asset_id: entry.remoteAssetId,
-        role: entry.role ?? (input.inputs.length === 1 ? 'first_frame' : 'reference'),
+        role: (entry.role ?? (input.inputs.length === 1 ? 'first_frame' : 'reference')) as AmrVideoImageRole,
       }));
-      payload = {
+      const hasRawFrame = rawVideoImages.some((i) => i.role === 'first_frame' || i.role === 'last_frame');
+      const hasRawRef = rawVideoImages.some((i) => i.role === 'reference');
+      const videoModelMeta =
+        modelForValidation.maxInputImages !== undefined || !(hasRawFrame && hasRawRef)
+          ? modelForValidation
+          : (await this.hydrateVideoModel(ctx, input.modelId)) ?? modelForValidation;
+      const reconciledMedia = reconcileAmrVideoMediaInputs(rawVideoImages, {
+        mode: input.mode,
+        maxInputImages: videoModelMeta.maxInputImages,
+        hasVideos: Array.isArray(resolved.videos) && resolved.videos.length > 0,
+      });
+      const videoPayload: Record<string, unknown> = {
         ...resolved,
         model: input.modelId,
         prompt: input.prompt,
-        ...(videoImages.length > 0 ? { images: videoImages } : {}),
+        ...(reconciledMedia.images.length > 0 ? { images: reconciledMedia.images } : {}),
       };
+      // Aligned with Cloud OpenTV (`plan.ts`): omit `ratio: "adaptive" | "auto"` when frame
+      // inputs are attached so AMR derives geometry cleanly across every model family.
+      if (
+        reconciledMedia.hasFrameInput
+        && typeof videoPayload.ratio === 'string'
+        && ['adaptive', 'auto'].includes(videoPayload.ratio.trim().toLowerCase())
+      ) {
+        delete videoPayload.ratio;
+      }
+      payload = videoPayload;
     }
 
-    const submitted = await this.requestJson(`${mediaApi}${endpoint}`, {
-      method: 'POST',
-      headers: this.buildHeaders(ctx, {
-        'Content-Type': 'application/json',
-        'Idempotency-Key': ctx.idempotencyKey ?? input.jobId,
-        ...(input.requireSignupGrant ? { 'x-vela-require-signup-grant': 'true' } : {}),
-        ...(this.apiUrl === 'https://amr-api.open-design.ai' && {
-          'X-Source-Product': 'openmotion',
-          'X-OpenMotion-Job-Id': input.jobId,
+    const baseIdempotencyKey = ctx.idempotencyKey ?? input.jobId;
+    const postSubmit = (submitPayload: Record<string, unknown>, idempotencyKey: string) =>
+      this.requestJson(`${mediaApi}${endpoint}`, {
+        method: 'POST',
+        headers: this.buildHeaders(ctx, {
+          'Content-Type': 'application/json',
+          'Idempotency-Key': idempotencyKey,
+          ...(input.requireSignupGrant ? { 'x-vela-require-signup-grant': 'true' } : {}),
+          ...(this.apiUrl === 'https://amr-api.open-design.ai' && {
+            'X-Source-Product': 'openmotion',
+            'X-OpenMotion-Job-Id': input.jobId,
+          }),
         }),
-      }),
-      body: JSON.stringify(payload),
-      signal: ctx.signal,
-    }).catch(async (error: unknown) => {
-      if (error instanceof MissingSignupOptionsError) {
-        const offer = await this.getSignupGrantOffer(ctx.signal);
-        error.message = signupRestrictionMessage(signupGrantImageModel(offer, input.modelId)?.parameters);
+        body: JSON.stringify(submitPayload),
+        signal: ctx.signal,
+      });
+
+    let submitted: Record<string, unknown>;
+    try {
+      submitted = await postSubmit(payload, baseIdempotencyKey);
+    } catch (error: unknown) {
+      // Defense-in-depth Layer 2 (pre-billing, synchronous HTTP 400), aligned with Cloud OpenTV
+      // `workers/gen/orders.ts`: if AMR rejects a video parameter/role pre-dispatch (e.g. waiver/tier
+      // duration cap, first-frame ratio, unsupported resolution/audio), adapt once pre-billing and
+      // resubmit with a rotated idempotency key.
+      if (
+        input.modality === 'video'
+        && error instanceof GatewayError
+        && error.status === 400
+        && error.code === 'invalid_request'
+        && !error.outcomeUnknown
+      ) {
+        const adapted = adaptAmrVideoPayloadFromRejection(payload, error.invalidParams ?? []);
+        if (adapted) {
+          submitted = await postSubmit(adapted, `${baseIdempotencyKey}:video-adapt`).catch(async (retryError: unknown) => {
+            if (ctx.signal?.aborted || !isTimeoutErrorLike(retryError)) throw retryError;
+            throw new GatewayError('upstream_timeout', undefined, { outcomeUnknown: true });
+          });
+        } else {
+          throw error;
+        }
+      } else {
+        if (error instanceof MissingSignupOptionsError) {
+          const offer = await this.getSignupGrantOffer(ctx.signal);
+          error.message = signupRestrictionMessage(signupGrantImageModel(offer, input.modelId)?.parameters);
+        }
+        if (ctx.signal?.aborted || !isTimeoutErrorLike(error)) throw error;
+        throw new GatewayError('upstream_timeout', undefined, { outcomeUnknown: true });
       }
-      if (ctx.signal?.aborted || !isTimeoutErrorLike(error)) throw error;
-      throw new GatewayError('upstream_timeout', undefined, { outcomeUnknown: true });
-    });
+    }
 
     if (typeof submitted.task_id !== 'string' || !VALID_REMOTE_ID_REGEX.test(submitted.task_id)) {
       const details = readErrorDetails(submitted);
