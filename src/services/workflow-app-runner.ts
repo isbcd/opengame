@@ -1193,10 +1193,24 @@ export class WorkflowAppRunner {
         ? ` User adjustment: ${state.turnaround.feedback.trim()}.`
         : '';
 
-      const durationsNode = nativeOpts.durations as { values?: unknown[] } | undefined;
-      const publishedDurations = Array.isArray(durationsNode?.values)
-        ? durationsNode.values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v))
-        : [];
+      const videoGenOpts = matchedVideoModel
+        ? generationOptions(matchedVideoModel, turnaroundRef.length > 0)
+        : undefined;
+      const ratioField = videoGenOpts?.fields.find((f) => f.key === 'ratio');
+      const resolutionField = videoGenOpts?.fields.find((f) => f.key === 'resolution');
+      const durationField = videoGenOpts?.fields.find((f) => f.key === 'duration');
+
+      const rawDurations = nativeOpts.durations;
+      const publishedDurations: number[] = Array.isArray(rawDurations)
+        ? rawDurations.filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0)
+        : rawDurations && typeof rawDurations === 'object' && Array.isArray((rawDurations as { values?: unknown[] }).values)
+          ? ((rawDurations as { values: unknown[] }).values).filter(
+              (v): v is number => typeof v === 'number' && Number.isFinite(v) && v > 0,
+            )
+          : (durationField?.choices ?? [])
+              .map((c) => Number(c.value))
+              .filter((v) => Number.isFinite(v) && v > 0);
+
       const pickShotDuration = (requested: number): number => {
         const target = Math.max(4, Math.min(12, Math.round(requested || 8)));
         if (publishedDurations.length > 0) {
@@ -1210,25 +1224,24 @@ export class WorkflowAppRunner {
         return resolvedVideoModelId === 'magi-2' ? Math.max(4, Math.min(5, target)) : target;
       };
 
+      // AMR/Link enforces that `first_frame` video requests follow the input image ratio
+      // (only `adaptive` or omitted `ratio` is accepted; fixed ratios like `9:16` fail 400).
+      const hasFirstFrameRef = turnaroundRef.length > 0;
       const needsAdaptiveRatio =
-        turnaroundRef.length > 0 &&
+        hasFirstFrameRef ||
         (matchedVideoModel
           ? usesInputImageRatio(matchedVideoModel, turnaroundRef, { ratio: cfg.aspectRatio })
-          : resolvedVideoModelId !== 'doubao-seedance-2-6-261215' && resolvedVideoModelId !== 'magi-2');
+          : false);
 
-      const videoGenOpts = matchedVideoModel
-        ? generationOptions(matchedVideoModel, turnaroundRef.length > 0)
-        : undefined;
-      const ratioField = videoGenOpts?.fields.find((f) => f.key === 'ratio');
-      const durationField = videoGenOpts?.fields.find((f) => f.key === 'duration');
       const pickShotRatio = (): string | undefined => {
-        const desired = needsAdaptiveRatio ? 'adaptive' : cfg.aspectRatio;
-        if (!matchedVideoModel) return desired;
+        const choices = (ratioField?.choices ?? []).map((c) => String(c.value));
+        if (needsAdaptiveRatio) {
+          if (!matchedVideoModel) return 'adaptive';
+          return choices.includes('adaptive') ? 'adaptive' : undefined;
+        }
+        if (!matchedVideoModel) return cfg.aspectRatio;
         if (!ratioField) return undefined;
-        const choices = (ratioField.choices ?? []).map((c) => String(c.value));
-        if (choices.length === 0) return desired;
-        if (choices.includes(desired)) return desired;
-        if (needsAdaptiveRatio && choices.includes('adaptive')) return 'adaptive';
+        if (choices.length === 0) return cfg.aspectRatio;
         if (choices.includes(cfg.aspectRatio)) return cfg.aspectRatio;
         if (typeof ratioField.default === 'string' && choices.includes(ratioField.default)) {
           return ratioField.default;
@@ -1236,6 +1249,18 @@ export class WorkflowAppRunner {
         return choices[0];
       };
       const resolvedRatio = pickShotRatio();
+
+      const pickShotResolution = (): string | undefined => {
+        if (!resolutionField) {
+          return resolvedVideoModelId === 'magi-2' ? '1080p' : undefined;
+        }
+        const choices = (resolutionField.choices ?? []).map((c) => String(c.value));
+        if (typeof resolutionField.default === 'string' && (!choices.length || choices.includes(resolutionField.default))) {
+          return resolutionField.default;
+        }
+        return choices[0];
+      };
+      const resolvedResolution = pickShotResolution();
 
       const updatedShots: WorkflowAppShotState[] = [];
       let traces = state.traces;
@@ -1249,14 +1274,17 @@ export class WorkflowAppRunner {
         const shotVersion = shot.version || 1;
         const requestId = `${run.runId}_vid_${shot.slot}_v${shotVersion}`;
         let result: ParsedMediaJobResult;
+        let effectiveDurationSec = shot.durationSec;
         if (!shot.mediaJobId) {
           const rawClampedDuration = pickShotDuration(shot.durationSec);
           const clampedDuration =
             durationField?.kind === 'number' && typeof durationField.min === 'number' && typeof durationField.max === 'number'
               ? Math.max(durationField.min, Math.min(durationField.max, rawClampedDuration))
               : rawClampedDuration;
+          effectiveDurationSec = clampedDuration;
           const videoParams: Record<string, unknown> = {};
           if (resolvedRatio) videoParams.ratio = resolvedRatio;
+          if (resolvedResolution) videoParams.resolution = resolvedResolution;
           if (!matchedVideoModel || durationField) videoParams.duration = clampedDuration;
           result = parseMediaJobPayload(
             await this.mediaJobs.submitGeneration(actor, {
@@ -1300,6 +1328,7 @@ export class WorkflowAppRunner {
 
         updatedShots.push({
           ...shot,
+          durationSec: effectiveDurationSec,
           version: shotVersion,
           mediaJobId: result.jobId || shot.mediaJobId,
           assetId,
@@ -1327,7 +1356,7 @@ export class WorkflowAppRunner {
           startedAt: nowIso,
           ...(result.state === 'completed' || result.state === 'failed' ? { finishedAt: nowIso } : {}),
           mediaJobId: result.jobId || shot.mediaJobId,
-          detail: result.error ?? `${shot.label} (${shot.durationSec}s)`,
+          detail: result.error ?? `${shot.label} (${effectiveDurationSec}s)`,
         });
 
         if (shotStatus === 'succeeded') {
@@ -1339,12 +1368,14 @@ export class WorkflowAppRunner {
             assetId,
             versionId,
             url: url ?? runArtifactUrl(run.appSlug, run.runId, shot.slot),
-            summary: `${shot.durationSec}s`,
+            summary: `${effectiveDurationSec}s`,
           };
         }
       }
 
-      const failedShot = updatedShots.find((s) => s.status === 'failed');
+      const failedShots = updatedShots.filter((s) => s.status === 'failed');
+      const failedShot = failedShots[0];
+      const anyActive = updatedShots.some((s) => s.status === 'running' || s.status === 'pending');
       const doneCount = updatedShots.filter((s) => s.status === 'succeeded').length;
       const allCompleted = updatedShots.length > 0 && doneCount === updatedShots.length;
 
@@ -1354,16 +1385,16 @@ export class WorkflowAppRunner {
         outputs,
         traces,
         steps: upsertStep(state.steps, 'shots', {
-          status: failedShot ? 'failed' : allCompleted ? 'succeeded' : 'running',
+          status: allCompleted ? 'succeeded' : !anyActive && failedShot ? 'failed' : 'running',
           startedAt: state.steps.find((s) => s.id === 'shots')?.startedAt ?? nowIso,
-          ...(failedShot || allCompleted ? { finishedAt: nowIso } : {}),
+          ...((!anyActive && failedShot) || allCompleted ? { finishedAt: nowIso } : {}),
           mediaJobIds: updatedShots.map((s) => s.mediaJobId).filter((id): id is string => Boolean(id)),
           summary: `${doneCount}/${updatedShots.length} clips ready`,
           ...(failedShot ? { error: failedShot.error || `${failedShot.label} failed` } : {}),
         }),
       };
 
-      if (failedShot) {
+      if (!anyActive && failedShot) {
         await this.store.updateRunProgress(run.workspaceId, run.runId, {
           status: 'failed',
           currentStep: 'shots',
@@ -1563,12 +1594,18 @@ export class WorkflowAppRunner {
               ]
             : [];
 
-        const needsAdaptiveRatio =
-          modality === 'video' &&
-          refList.length > 0 &&
-          (matchedVideo
-            ? usesInputImageRatio(matchedVideo, refList, { ratio: spec.aspectRatio })
-            : model !== 'doubao-seedance-2-6-261215' && model !== 'magi-2');
+        const chainVideoOpts =
+          modality === 'video' && matchedVideo ? generationOptions(matchedVideo, refList.length > 0) : undefined;
+        const chainResolutionField = chainVideoOpts?.fields.find((f) => f.key === 'resolution');
+        const chainResolution =
+          typeof chainResolutionField?.default === 'string'
+            ? chainResolutionField.default
+            : chainResolutionField?.choices?.[0]
+              ? String(chainResolutionField.choices[0].value)
+              : model === 'magi-2'
+                ? '1080p'
+                : undefined;
+        const needsAdaptiveRatio = modality === 'video' && refList.length > 0;
         const result = parseMediaJobPayload(
           existingJobId
             ? await this.mediaJobs.getJob(actor, existingJobId)
@@ -1583,9 +1620,12 @@ export class WorkflowAppRunner {
                   modality === 'image'
                     ? (resolvedImage?.parameters ?? {})
                     : {
-                        ...(spec.aspectRatio
-                          ? { ratio: needsAdaptiveRatio ? 'adaptive' : spec.aspectRatio }
-                          : {}),
+                        ...(needsAdaptiveRatio
+                          ? { ratio: 'adaptive' }
+                          : spec.aspectRatio
+                            ? { ratio: spec.aspectRatio }
+                            : {}),
+                        ...(chainResolution ? { resolution: chainResolution } : {}),
                         ...(spec.durationSec
                           ? {
                               duration:
