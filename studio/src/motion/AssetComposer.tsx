@@ -1016,8 +1016,8 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         preferPopup: true,
         draftPreserved: savedDraft && Boolean(draft.prompt.trim()),
         returnTo: currentReturnToPath(),
-        attribution: { studioId: effectiveStudioId, modality: draft.modality, signInClickReported: true },
-      });
+        attribution: { studioId: effectiveStudioId, modality: draft.modality },
+      }, { signInClickReported: true });
       return;
     }
     openBalanceGate({
