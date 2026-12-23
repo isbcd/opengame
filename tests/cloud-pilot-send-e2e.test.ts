@@ -1075,7 +1075,7 @@ test('Pilot turn failures carry billing and model guidance through the live stre
       pilotAccess: testPilotAccess(createPilotClient()!),
     } as any;
     const { id } = await service.create({});
-    for (const [code, guidance, category, message] of failureCases) {
+    for (const { id: code, reason, nested, expected, category, message } of failureCases) {
       const snapshots: SuperAgentChat[] = [];
       const unsub = await observeChatStream(service, id, chat => snapshots.push(chat));
       let finished: SuperAgentChat;
@@ -1083,9 +1083,8 @@ test('Pilot turn failures carry billing and model guidance through the live stre
         await service.start(id, { requestId: code, text: 'Add a new stage' }, runtime);
         finished = await service.waitForChat(id);
         assert.equal(finished.state, 'failed');
-        assert.equal(finished.error, message);
+        assert.equal(finished.error, message, `${reason} / ${nested}`);
         assert.equal(snapshots.at(-1)?.error, finished.error);
-        const expected = guidance && { code, canContinue: false, guidance };
         assert.deepEqual(finished.pilotFailure, expected);
         if (category) assert.equal(finished.errorCode, category);
         assert.equal(snapshots.at(-1)?.state, 'failed');
