@@ -34,11 +34,18 @@ const retake = batch.extend({ requestId: id, targetNodeId: id });
 const quotePath = '/projects/:project/quote-confirmations';
 
 const GENERATABLE_QUOTED_NODE_TYPES = new Set(['video', 'image', 'audio', 'text', 'script']);
-const NON_BILLABLE_QUOTED_NODE_TYPES = new Set(['editor', 'director', 'note', 'comment', 'group']);
+const NON_BILLABLE_QUOTED_NODE_TYPES = new Set(['editor', 'director', 'note', 'comment', 'group', 'stage3d']);
+
+export function isStaticMediaAnchorNode(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
+  if (typeof node.data?.model === 'string' && node.data.model.trim().length > 0) return false;
+  const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
+  if (rawKind !== 'image' && rawKind !== 'video' && rawKind !== 'audio') return false;
+  return Array.isArray(node.data?.outputAssets) && node.data.outputAssets.length > 0;
+}
 
 export function isNonBillableQuotedNode(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
   const rawKind = String(node.type ?? node.data?.nodeType ?? '').trim().toLowerCase();
-  return rawKind.length > 0 && NON_BILLABLE_QUOTED_NODE_TYPES.has(rawKind);
+  return (rawKind.length > 0 && NON_BILLABLE_QUOTED_NODE_TYPES.has(rawKind)) || isStaticMediaAnchorNode(node);
 }
 
 export function hasPricedModel(node: { type?: unknown; data?: Record<string, unknown> }): boolean {
@@ -339,7 +346,7 @@ export function resolveQuoteBatchSelection<T extends { id: string; type?: unknow
 
   if (remainingIds.length === 0 && skippedNonBillableIds.length > 0) {
     throw new Denied(400, 'INVALID_BATCH', {
-      detail: `INVALID_BATCH: node(s) ${skippedNonBillableIds.join(', ')} are non-billable structural/editor nodes and do not require a media quote (omit them from nodeIds or run stitch directly).`,
+      detail: `INVALID_BATCH: node(s) ${skippedNonBillableIds.join(', ')} are non-billable structural/editor or already-bound static asset nodes and do not require a media quote (omit them from nodeIds or run stitch directly).`,
       unpricedNodeIds: skippedNonBillableIds,
     });
   }

@@ -1370,3 +1370,58 @@ test('design review browser-annotations validate design project membership, emit
     (error: unknown) => error instanceof CloudTurnError && error.status === 400 && error.code === 'design_project_not_found',
   );
 });
+
+test('OPEND-8595: uploaded-file entries expose uploadId and readChatUploadBytes enforces strict lowercase chatId ownership', () => fixture(async store => {
+  const saved = { ...process.env };
+  const shelf = fakeShelf();
+  setGameShelfForTesting(shelf.client);
+  try {
+    process.env.APP_DEPLOYMENT_MODE = 'cloud';
+    const service = new SuperAgentConversations(store);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x01, 0x02]);
+
+    const chatA = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+    const chatB = await service.create({ engine: 'codex', permissionMode: 'on-request' });
+
+    // 1. Upload explicitly scoped to chatA (e.g. uploaded inside an existing conversation)
+    const scopedUpload = await service.saveUploadedFile('F018.png', png, 'image/png', undefined, chatA.id);
+    const prepared = await preparePilotAttachments([scopedUpload], {
+      upload: async id => (id === scopedUpload.id ? { relativePath: 'F018.png', mimeType: 'image/png', sizeBytes: png.length, shelf: null } : null),
+      screenshot: async () => null,
+      hasGame: async () => false,
+      copyToGame: async () => {},
+    });
+    assert.ok(prepared);
+    const entries = parse((await prepared.handOver({ showImages: false })).text);
+    assert.equal(entries[0].type, 'uploaded-file');
+    assert.equal(entries[0].uploadId, scopedUpload.id);
+
+    // Same conversation (even uppercase chatId) reads bytes cleanly
+    const okScoped = await service.readChatUploadBytes(chatA.id.toUpperCase(), scopedUpload.id);
+    assert.equal(okScoped.uploadId, scopedUpload.id);
+    assert.equal(okScoped.filename, 'F018.png');
+    assert.deepEqual(okScoped.bytes, png);
+
+    // Different conversation is rejected with 403 ATTACHMENT_CHAT_MISMATCH
+    await assert.rejects(
+      () => service.readChatUploadBytes(chatB.id, scopedUpload.id),
+      (err: unknown) => err instanceof CloudTurnError && err.status === 403 && err.code === 'ATTACHMENT_CHAT_MISMATCH',
+    );
+
+    // Missing chatId is rejected with 403 UPLOAD_CHAT_REQUIRED
+    await assert.rejects(
+      () => service.readChatUploadBytes('   ', scopedUpload.id),
+      (err: unknown) => err instanceof CloudTurnError && err.status === 403 && err.code === 'UPLOAD_CHAT_REQUIRED',
+    );
+
+    // 2. Draft upload created on landing composer before chatId existed: rejected until attached to chat message history
+    const draftUpload = await service.saveUploadedFile('hero.png', png, 'image/png');
+    await assert.rejects(
+      () => service.readChatUploadBytes(chatB.id, draftUpload.id),
+      (err: unknown) => err instanceof CloudTurnError && err.status === 403 && err.code === 'ATTACHMENT_CHAT_MISMATCH',
+    );
+  } finally {
+    process.env = saved;
+    setGameShelfForTesting(undefined);
+  }
+}));

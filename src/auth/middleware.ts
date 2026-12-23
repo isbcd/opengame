@@ -5,7 +5,7 @@ import { cloudMcpPostAuthorizationInstructions } from '../../shared/integration.
 import {
   hasMinRole,
   hasScope,
-  normalizeEffectiveWriteAccess,
+  resolveEffectiveWriteAccess,
   ROLE_RANK,
   type AuthContext,
   type AuthEntry,
@@ -253,7 +253,10 @@ async function resolvePilotTurnAuth(
         // AMR has no viewer role, so the lower of the two roles counts.
         const amrRole = mapAmrRoleToMotionRole(lookup.data.workspace.role);
         if (ROLE_RANK[amrRole] < ROLE_RANK[role]) role = amrRole;
-        effectiveWriteAccess = normalizeEffectiveWriteAccess(lookup.data.workspace.effectiveWriteAccess);
+        effectiveWriteAccess = resolveEffectiveWriteAccess(
+          lookup.data.workspace.effectiveWriteAccess,
+          lookup.data.workspace.lifecycleState,
+        );
         if (effectiveWriteAccess !== 'writable') {
           writeAccessBlockedReason =
             effectiveWriteAccess === 'read_only' ? 'workspace_read_only' : 'workspace_write_access_unknown';
@@ -418,8 +421,12 @@ export function createAuthMiddleware(deps: AuthMiddlewareDeps): MiddlewareHandle
         const revoked = (error?: CloudError) => {
           if (!requestedWorkspaceId) {
             c.header('X-Workspace-Revoked', '1');
-            // Keep the original AMR not-found response on writes. Never retry in Personal.
-            if (isMutatingMethod(c.req.method) && error?.code === 'PROJECT_NOT_FOUND') return error;
+            // A switch denies membership with 403. Keep AMR's 404 for writes to the former team's resources.
+            const switching = c.req.method === 'POST' && (
+              c.req.path === `${accountPaths.globalRoot}/workspaces/switch` ||
+              apiRelativePath(c.req.path) === '/account/workspaces/switch'
+            );
+            if (!switching && isMutatingMethod(c.req.method) && error?.code === 'PROJECT_NOT_FOUND') return error;
           }
           return new CloudError('WORKSPACE_FORBIDDEN', 'Workspace membership unavailable.', { status: 403 });
         };

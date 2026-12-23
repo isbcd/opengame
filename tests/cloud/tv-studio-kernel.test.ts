@@ -583,10 +583,12 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
       { graph: { nodes: [{ id: 'img-1', type: 'image', data: { prompt: 'hero', outputUrl: 'https://cdn.example/fake.png' } }], edges: [] } },
       { graph: { nodes: [{ id: 'vid-1', type: 'video', data: { prompt: 'shot', outputAssets: [{ id: 'a1', kind: 'video' }] } }], edges: [] } },
       { graph: { nodes: [{ id: 'vid-2', type: 'video', data: { prompt: 'shot', takeHistory: [{ id: 'take-1', outputAssets: [{ id: 'a1', kind: 'video' }] }] } }], edges: [] } },
+      { graph: { nodes: [{ id: 'vid-takes', type: 'video', data: { prompt: 'shot', takes: [] } }], edges: [] } },
       { graph: { nodes: [{ id: 'vid-3', type: 'video', data: { prompt: 'shot', activeTakeIndex: 0, lastJobId: 'job-fake', lastCostUsd: 0.42 } }], edges: [] } },
       { graph: { nodes: [{ id: 'scr-1', type: 'script', data: { prompt: 'scene', outputText: 'forged output text' } }], edges: [] } },
       { graph: { nodes: [{ id: 'vid-4', type: 'video', data: { prompt: 'shot', meta: { history: [{ outputAssets: [{ id: 'nested-a1' }] }] } } }], edges: [] } },
       { operations: [{ op: 'update_node', nodeId: 'img-hero', data: { status: 'completed' } }] },
+      { operations: [{ op: 'update_node', nodeId: 'img-hero', data: { takes: [] } }] },
       { operations: [{ op: 'update_node', nodeId: 'img-hero', data: { activeTakeId: 'take-forged' } }] },
       { operations: [{ op: 'add_node', node: { id: 'aud-1', type: 'audio', data: { audioUrl: 'https://cdn.example/fake.mp3' } } }] },
     ];
@@ -2210,5 +2212,378 @@ describe('Cloud TV Kernel Bridge: Read Projections, Safety & Billing Redlines', 
     assert.equal(badDup.isError, true);
     const badDupMsg = (badDup.structuredContent?.error as { message?: string })?.message ?? '';
     assert.match(badDupMsg, /action="create"/);
+  });
+
+  it('OPEND-8595: binds active chat uploadId with strict chatId isolation, blocks dryRun:null billing bypass, aligns static-anchor quote fingerprints, and serves prompt-free 105-node summaries', async () => {
+    const mock = createMockTvPort();
+    const chatUploadId = '77777777-8888-4999-8aaa-bbbbbbbbbbbb';
+    const otherChatUploadId = 'cccccccc-dddd-4eee-8fff-000000000000';
+    const ingestedAssetId = '12121212-3434-4567-89ab-cdef01234567';
+    const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x01]);
+
+    let ingestCalls = 0;
+    let executeProduceCalls = 0;
+    let getQuoteStatusCalls = 0;
+
+    // Build a 105-node canvas containing 1 static bound upload anchor + 104 priced nodes with verbose prompts
+    const bigNodes = [
+      {
+        id: 'n-prod-anchor',
+        type: 'image',
+        data: {
+          label: 'Uploaded F018 Cream',
+          status: 'completed',
+          outputAssets: [{ id: ingestedAssetId, kind: 'image', relativePath: `${ingestedAssetId}.png` }],
+        },
+      },
+      ...Array.from({ length: 104 }, (_, idx) => ({
+        id: `n-shot-${idx + 1}`,
+        type: idx % 2 === 0 ? 'image' : 'video',
+        data: {
+          label: `Shot ${idx + 1}`,
+          mode: idx % 2 === 0 ? 'image-to-image' : 'image-to-video',
+          model: idx % 2 === 0 ? 'nano-banana-3' : 'happywan',
+          aspectRatio: '9:16',
+          durationSec: idx % 2 === 0 ? undefined : 3,
+          prompt: `Detailed camera choreography prompt for shot ${idx + 1} `.repeat(5),
+        },
+      })),
+    ];
+    const bigCanvasGraph = {
+      aspectRatio: '9:16',
+      nodes: bigNodes,
+      edges: [{ id: 'e-ref-1', source: 'n-prod-anchor', target: 'n-shot-1', targetHandle: 'ref_image' }, { id: 'e-ff-2', source: 'n-shot-1', target: 'n-shot-2', targetHandle: 'first_frame' }],
+    };
+
+    const { computeTvQuoteFingerprint } = await import('../../src/mcp/pilot-tv-kernel.ts');
+    const { runTvCanvasAudit } = await import('../../src/mcp/pilot-tv-verifiers.ts');
+
+    // Confirmed quote fingerprint computed for subset ['n-shot-1'] (after filtering static anchor 'n-prod-anchor')
+    const expectedSubsetFingerprint = computeTvQuoteFingerprint({
+      projectId: 'tv-proj-1',
+      canvasId: 'canvas-1',
+      expectedRevision: '5',
+      batchId: 'stage-keyframes',
+      nodeId: 'n-shot-1',
+      graph: bigCanvasGraph as never,
+    });
+    const expectedMultiSubsetFingerprint = computeTvQuoteFingerprint({
+      projectId: 'tv-proj-1',
+      canvasId: 'canvas-1',
+      expectedRevision: '5',
+      batchId: 'stage-keyframes',
+      nodeId: 'subset:n-shot-1,n-shot-2',
+      graph: bigCanvasGraph as never,
+    });
+    let lastProduceInput: { nodeId?: string; nodeIds?: string[] } | undefined;
+
+    const customPort: PilotTvPort = {
+      ...mock.port,
+      getCanvas: async () => ({
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        name: '105-Node Commercial',
+        revision: '5',
+        aspectRatio: '9:16',
+        graph: bigCanvasGraph as never,
+        embedPath: '/opentv-app/projects/tv-proj-1/canvas/canvas-1?cloud=1&embed=studio',
+      }),
+      ingestProjectAsset: async (_actor, input) => {
+        ingestCalls += 1;
+        assert.deepEqual(Buffer.from(input.bytes), pngBytes);
+        return {
+          projectId: input.projectId,
+          assetId: ingestedAssetId,
+          blobSha256: input.expectedSha256 ?? 'a'.repeat(64),
+          kind: 'image',
+          sizeBytes: pngBytes.byteLength,
+          deduplicated: false,
+        };
+      },
+      bindNodeAsset: async (_actor, input) => {
+        if (input.assetId !== ingestedAssetId) {
+          throw new CloudError('NOT_FOUND', 'Referenced asset was not found in this workspace.', {
+            status: 404,
+            applied: false,
+            details: { legacyCode: 'WORKSPACE_ASSET_NOT_FOUND' },
+          });
+        }
+        return {
+          projectId: input.projectId,
+          canvasId: input.canvasId,
+          nodeId: input.nodeId,
+          revision: '5',
+          assetId: ingestedAssetId,
+          kind: 'image',
+          activeTakeIndex: 0,
+          embedPath: `/opentv-app/projects/${input.projectId}/canvas/${input.canvasId}?cloud=1&embed=studio`,
+        };
+      },
+      getQuoteStatus: async (_actor, input) => {
+        getQuoteStatusCalls += 1;
+        if (input.quoteId === 'q-confirmed-multi') {
+          return {
+            quoteId: input.quoteId,
+            inputFingerprint: expectedMultiSubsetFingerprint,
+            baselineCost: '100',
+            retakeCap: '20',
+            reservedCost: '0',
+            confirmed: true,
+            canvasId: 'canvas-1',
+            expectedRevision: '5',
+            batchId: 'stage-keyframes',
+            nodeIds: ['n-shot-1', 'n-shot-2'],
+            pricedNodeIds: ['n-shot-1', 'n-shot-2'],
+          };
+        }
+        return {
+          quoteId: input.quoteId,
+          inputFingerprint: expectedSubsetFingerprint,
+          baselineCost: '50',
+          retakeCap: '10',
+          reservedCost: '0',
+          confirmed: true,
+          canvasId: 'canvas-1',
+          expectedRevision: '5',
+          batchId: 'stage-keyframes',
+          nodeId: 'n-shot-1',
+          pricedNodeIds: ['n-shot-1'],
+        };
+      },
+      executeStageProduce: async (_actor, input) => {
+        executeProduceCalls += 1;
+        lastProduceInput = { nodeId: input.nodeId, nodeIds: input.nodeIds };
+        return {
+          executedRunId: 'run-8595',
+          quoteId: input.quoteId,
+          projectId: input.projectId,
+          canvasId: input.canvasId,
+          revision: input.expectedRevision,
+          jobIds: ['job-shot-1'],
+        };
+      },
+    };
+
+    const dispatcher = new McpToolDispatcher(makeCloudConfig(), {
+      pilotTv: customPort,
+      assets: {
+        handleAssetsUse: async () => ({}),
+        readAssetBytes: async () => {
+          throw new CloudError('ASSET_NOT_FOUND', 'Not in library yet', { status: 404, applied: false });
+        },
+      },
+      pilotGames: {
+        callGameTool: async () => ({}),
+        createGame: async () => ({}) as never,
+        createDesign: async () => ({}) as never,
+        listGames: async () => ({}),
+        listDesigns: async () => ({}),
+        getGameVersions: async () => ({}),
+        getDesign: async () => ({}),
+        applyDesignSystem: async () => ({}) as never,
+        indexGameAssets: async () => ({}),
+        readChatUploadBytes: async (claims, input) => {
+          assert.equal(claims.chatId, 'chat-tv-1');
+          if (input.uploadId === otherChatUploadId) {
+            throw new CloudError('FORBIDDEN', 'Uploaded file belongs to another conversation.', {
+              status: 403,
+              applied: false,
+            });
+          }
+          if (input.uploadId !== chatUploadId) {
+            throw new CloudError('NOT_FOUND', 'Upload not found', { status: 404, applied: false });
+          }
+          return {
+            uploadId: chatUploadId,
+            filename: 'F018.png',
+            mimeType: 'image/png',
+            sizeBytes: pngBytes.byteLength,
+            bytes: pngBytes,
+          };
+        },
+      },
+    });
+
+    const pilotAuth = makePilotAuth();
+
+    // 1. Direct params.uploadId binds in 1 call with 0 opendesign_asset_read calls (even with expectedRevision: null stripped)
+    const directUploadBind = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        action: 'bind_node_asset',
+        params: { nodeId: 'n-prod-anchor', uploadId: chatUploadId, expectedRevision: null },
+      },
+      { auth: pilotAuth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(directUploadBind.isError, true, JSON.stringify(directUploadBind.structuredContent));
+    assert.equal(ingestCalls, 1);
+
+    // 2. Fallback when model passes chat uploadId inside params.assetId while library indexing is still pending
+    const fallbackUploadBind = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        action: 'bind_node_asset',
+        params: { nodeId: 'n-prod-anchor', assetId: chatUploadId },
+      },
+      { auth: pilotAuth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(fallbackUploadBind.isError, true, JSON.stringify(fallbackUploadBind.structuredContent));
+    assert.equal(ingestCalls, 2);
+
+    // 3. Cross-conversation uploadId -> 403 FORBIDDEN with 0 additional ingestProjectAsset calls
+    const crossChatRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        action: 'bind_node_asset',
+        params: { nodeId: 'n-prod-anchor', uploadId: otherChatUploadId },
+      },
+      { auth: pilotAuth, supportsMcpAppsUi: false },
+    );
+    assert.equal(crossChatRes.isError, true);
+    assert.equal((crossChatRes.structuredContent?.error as { status?: number })?.status, 403);
+    assert.equal(ingestCalls, 2, 'cross-chat uploadId must invoke ingestProjectAsset 0 times');
+
+    // 4. Non-Pilot external PAT caller passing uploadId -> 403 FORBIDDEN with 0 ingestProjectAsset calls
+    const patAuth: AuthContext = {
+      ...pilotAuth,
+      authMethod: 'pat',
+      pilotTurn: undefined,
+    };
+    await assert.rejects(
+      () =>
+        dispatchPilotTvTool(
+          'opendesign_studio_action',
+          {
+            studio: 'tv',
+            projectId: 'tv-proj-1',
+            canvasId: 'canvas-1',
+            action: 'bind_node_asset',
+            params: { nodeId: 'n-prod-anchor', uploadId: chatUploadId },
+          },
+          patAuth,
+          customPort,
+          {
+            readChatUploadBytes: async () => {
+              throw new Error('must not be called without active Pilot chatId');
+            },
+          },
+        ),
+      (err: unknown) => err instanceof CloudError && err.status === 403,
+    );
+    assert.equal(ingestCalls, 2);
+
+    // 5. Billing hard guard: { dryRun: null, quoteId } MUST fail validation with 0 downstream quote/produce calls
+    const nullDryRunRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        requestId: 'req-null-dryrun',
+        action: 'stage_produce',
+        params: {
+          dryRun: null,
+          quoteId: 'q-confirmed',
+          expectedRevision: '5',
+          batchId: 'stage-keyframes',
+        },
+      },
+      { auth: pilotAuth, supportsMcpAppsUi: false },
+    );
+    assert.equal(nullDryRunRes.isError, true);
+    assert.equal(getQuoteStatusCalls, 0, 'dryRun:null must be blocked before reading quote status');
+    assert.equal(executeProduceCalls, 0, 'dryRun:null must never slip into live paid execution');
+
+    // 6. Paid stage_produce(dryRun=false, nodeIds=['n-prod-anchor', 'n-shot-1']) filters static anchor for exact fingerprint parity
+    const paidSubsetRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        requestId: 'req-paid-subset',
+        action: 'stage_produce',
+        params: {
+          dryRun: false,
+          quoteId: 'q-confirmed',
+          expectedRevision: '5',
+          batchId: 'stage-keyframes',
+          nodeIds: ['n-prod-anchor', 'n-shot-1'],
+        },
+      },
+      { auth: pilotAuth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(paidSubsetRes.isError, true, JSON.stringify(paidSubsetRes.structuredContent));
+    assert.equal(executeProduceCalls, 1);
+    assert.equal(lastProduceInput?.nodeId, 'n-shot-1');
+    assert.equal(
+      lastProduceInput?.nodeIds,
+      undefined,
+      'single-node mixed static-anchor submission must send only nodeId and never unfiltered nodeIds',
+    );
+
+    // 6b. Multi-node mixed static-anchor submission forwards only filtered priced nodeIds
+    const paidMultiSubsetRes = await dispatcher.dispatch(
+      'opendesign_studio_action',
+      {
+        studio: 'tv',
+        projectId: 'tv-proj-1',
+        canvasId: 'canvas-1',
+        requestId: 'req-paid-multi-subset',
+        action: 'stage_produce',
+        params: {
+          dryRun: false,
+          quoteId: 'q-confirmed-multi',
+          expectedRevision: '5',
+          batchId: 'stage-keyframes',
+          nodeIds: ['n-prod-anchor', 'n-shot-1', 'n-shot-2'],
+        },
+      },
+      { auth: pilotAuth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(paidMultiSubsetRes.isError, true, JSON.stringify(paidMultiSubsetRes.structuredContent));
+    assert.equal(executeProduceCalls, 2);
+    assert.equal(lastProduceInput?.nodeId, undefined);
+    assert.deepEqual(lastProduceInput?.nodeIds, ['n-shot-1', 'n-shot-2']);
+
+    // 7. Tri-modal static bound anchors (no prompt, no model, outputAssets bound) + string durationSec pass runTvCanvasAudit
+    const auditReport = runTvCanvasAudit({
+      aspectRatio: '9:16',
+      nodes: [
+        { id: 'anc-img', type: 'image', data: { label: 'Product Photo', outputAssets: [{ id: 'a1' }] } },
+        { id: 'anc-vid', type: 'video', data: { label: 'Gameplay Capture', aspectRatio: '9:16', durationSec: '2.5', outputAssets: [{ id: 'a2' }] } },
+        { id: 'anc-aud', type: 'audio', data: { label: 'Brand Jingle', outputAssets: [{ id: 'a3' }] } },
+        { id: 'ed-1', type: 'editor', data: { label: 'Final Cut', aspectRatio: '9:16' } },
+      ],
+      edges: [
+        { source: 'anc-vid', target: 'ed-1' },
+        { source: 'anc-aud', target: 'ed-1' },
+      ],
+    });
+    assert.equal(auditReport.passed, true, JSON.stringify(auditReport.issues));
+    assert.equal(auditReport.stats.totalVideoDurationSec, 3);
+
+    // 8. 105-node summary view returns all 105 nodes with model & durationSec preserved and zero promptPreview bloat
+    const summaryRead = await dispatcher.dispatch(
+      'opendesign_project_read',
+      { studio: 'tv', action: 'get', projectId: 'tv-proj-1' },
+      { auth: pilotAuth, supportsMcpAppsUi: false },
+    );
+    assert.notEqual(summaryRead.isError, true);
+    const nodeIndex = (summaryRead.structuredContent as { nodeIndex: Array<Record<string, unknown>> }).nodeIndex;
+    assert.equal(nodeIndex.length, 105);
+    assert.equal('promptPreview' in nodeIndex[1], false);
+    assert.equal(nodeIndex[1].model, 'nano-banana-3');
+    assert.equal(nodeIndex[2].durationSec, 3);
+    assert.equal(nodeIndex[104].id, 'n-shot-104');
   });
 });

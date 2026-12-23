@@ -589,6 +589,17 @@ interface CloudBridge extends CloudBridgeRequestHandler {
     claims: PilotTurnClaims,
     call: Parameters<NonNullable<PilotGamesPort['indexGameAssets']>>[1],
   ): Promise<Record<string, unknown>>;
+  /** Reads raw bytes of an upload attached to the active Pilot conversation for TV node binding (OPEND-8595). */
+  readChatUploadBytes(
+    claims: PilotTurnClaims,
+    input: { uploadId: string; maxBytes?: number },
+  ): Promise<{
+    uploadId: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    bytes: Buffer;
+  }>;
   /** Stops picking up other servers' conversation turns and ends open event streams; requests are still served. */
   drain(): void;
   /** Refuses further conversation requests and hands running turns over. */
@@ -3707,6 +3718,10 @@ export function createApiApp(deps: CreateApiAppDeps): {
               claims: PilotTurnClaims,
               call: Parameters<NonNullable<PilotGamesPort['indexGameAssets']>>[1],
             ) => (await loadCloudBridge(config, authStore)).indexGameAssets(claims, call),
+            readChatUploadBytes: async (
+              claims: PilotTurnClaims,
+              input: { uploadId: string; maxBytes?: number },
+            ) => (await loadCloudBridge(config, authStore)).readChatUploadBytes(claims, input),
           },
         }
       : {}) },
@@ -6000,7 +6015,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   // The design routes the cloud serves: projects, their files, versions, edits, asset imports, comments, exports and
   // export downloads. Comment preview images, verification and desktop-only actions stay deferred, and so does all of
   // Design Studio without its storage (OPEND-6489).
-  const CLOUD_DESIGN_ROUTE_RE = /^\/motion-api\/design\/(?:catalog\/.+|projects|exports\/[^/]+|projects\/[^/]+(?:\/(?:state|duplicate|trash|restore|versions|versions\/[^/]+\/restore|files\/.+|write|import-asset|comments|comments\/[^/]+|export|exports\/[^/]+))?)$/;
+  const CLOUD_DESIGN_ROUTE_RE = /^\/motion-api\/design\/(?:catalog\/.+|projects|exports\/[^/]+|projects\/[^/]+(?:\/(?:state|visibility|duplicate|trash|restore|versions|versions\/[^/]+\/restore|files\/.+|write|import-asset|comments|comments\/[^/]+|export|exports\/[^/]+))?)$/;
   app.all('/motion-api/design', authMiddleware, sendDeferredP2('design_studio'));
   app.all('/motion-api/design/*', authMiddleware, async c => (
     designStudioEnabled && CLOUD_DESIGN_ROUTE_RE.test(c.req.path) ? guardedCloudBridge(c) : sendDeferredP2('design_studio')(c)

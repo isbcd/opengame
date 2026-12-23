@@ -489,6 +489,56 @@ export interface PreparedMediaEstimateSpec {
   cacheKey: string;
 }
 
+function coercePositiveRoundedDuration(raw: unknown): number | undefined {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
+    return Math.max(1, Math.round(raw));
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      const parsed = Number(trimmed);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return Math.max(1, Math.round(parsed));
+      }
+    }
+  }
+  return undefined;
+}
+
+function preprocessMediaEstimateInput(raw: unknown): unknown {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
+  const cleaned: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  for (const key of [
+    'nodeType',
+    'mode',
+    'resolution',
+    'durationSec',
+    'duration',
+    'aspectRatio',
+    'generateAudio',
+    'prompt',
+    'dialogueText',
+    'text',
+    'inputImages',
+    'inputVideoSeconds',
+    'batchCount',
+  ]) {
+    if (cleaned[key] === null) {
+      delete cleaned[key];
+    }
+  }
+  const normalizedDurationSec = coercePositiveRoundedDuration(cleaned.durationSec);
+  if (normalizedDurationSec !== undefined) {
+    cleaned.durationSec = normalizedDurationSec;
+  } else if (cleaned.durationSec === undefined) {
+    const fallbackDuration = coercePositiveRoundedDuration(cleaned.duration);
+    if (fallbackDuration !== undefined) {
+      cleaned.durationSec = fallbackDuration;
+    }
+  }
+  return cleaned;
+}
+
 /**
  * Pure SSOT builder for AMR `pricing/estimate` request bodies and exact deduplication keys.
  * Guarantees two nodes share a cached estimate if and only if their AMR payload is byte-identical.
@@ -500,7 +550,7 @@ export function prepareMediaEstimateSpec(
   env: NodeJS.ProcessEnv = process.env,
   catalogEntry?: Pick<CloudCatalogModelEntry, 'capabilities' | 'audioSubKind'>,
 ): PreparedMediaEstimateSpec {
-  const spec = mediaInput.parse(data);
+  const spec = mediaInput.parse(preprocessMediaEstimateInput(data));
   const batchCount = spec.batchCount ?? 1;
   const bareModel = normalizeCloudMediaModel(spec.model, env);
   const modality = inferModality(spec, bareModel);

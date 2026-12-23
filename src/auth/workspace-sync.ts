@@ -1,19 +1,8 @@
 import { isUuid } from '../../shared/project-validation.ts';
-import {
-  normalizeEffectiveWriteAccess,
-  type AuthContext,
-  type AuthMode,
-  type EffectiveWriteAccess,
-  type WorkspaceRole,
-} from '../contracts/auth.ts';
+import type { AuthContext, AuthMode, EffectiveWriteAccess } from '../contracts/auth.ts';
 import { CloudError, isCloudError } from '../contracts/errors.ts';
 import { amrPilotIdentitySchema } from './amr-pilot-auth.ts';
-import {
-  mapAmrRoleToMotionRole,
-  type AmrIdentityClient,
-  type AmrWorkspaceDirectoryEntry,
-  type AmrWorkspaceSnapshot,
-} from './amr-identity.ts';
+import { collectLiveAmrWorkspaces, type AmrIdentityClient } from './amr-identity.ts';
 import { amrPilotSessionCacheKey, DEFAULT_SESSION_TTL_SEC, sessionCacheKey } from './session.ts';
 import type {
   AuthKeyValueCache,
@@ -27,42 +16,6 @@ export interface WorkspaceSyncDeps {
   readonly store: AuthStore;
   readonly amrIdentity?: AmrIdentityClient;
   readonly cache?: AuthKeyValueCache;
-}
-
-interface LiveAmrWorkspaceMeta {
-  readonly externalWorkspaceId: string;
-  readonly workspaceName: string;
-  readonly workspaceType: 'personal' | 'team';
-  readonly role: WorkspaceRole;
-  readonly effectiveWriteAccess?: EffectiveWriteAccess;
-}
-
-function collectLiveAmrWorkspaces(
-  active: AmrWorkspaceSnapshot | null | undefined,
-  directory: readonly AmrWorkspaceDirectoryEntry[] | undefined,
-): Map<string, LiveAmrWorkspaceMeta> {
-  const live = new Map<string, LiveAmrWorkspaceMeta>();
-  if (directory) {
-    for (const entry of directory) {
-      if (!entry?.workspaceId || entry.lifecycleState === 'deleted') continue;
-      live.set(entry.workspaceId, {
-        externalWorkspaceId: entry.workspaceId,
-        workspaceName: entry.workspaceName,
-        workspaceType: entry.workspaceType === 'team' ? 'team' : 'personal',
-        role: mapAmrRoleToMotionRole(entry.role),
-      });
-    }
-  }
-  if (active?.workspaceId && active.lifecycleState !== 'deleted') {
-    live.set(active.workspaceId, {
-      externalWorkspaceId: active.workspaceId,
-      workspaceName: active.workspaceName,
-      workspaceType: active.workspaceType === 'team' ? 'team' : 'personal',
-      role: mapAmrRoleToMotionRole(active.role),
-      effectiveWriteAccess: normalizeEffectiveWriteAccess(active.effectiveWriteAccess),
-    });
-  }
-  return live;
 }
 
 /**
@@ -159,10 +112,20 @@ export async function syncAmrWorkspacesForUser(
   }
 
   const refreshed = projectedAny ? await deps.store.listUserWorkspaces(auth.userId) : localBefore;
-  // Filter out stale local projections that no longer exist in the user's live AMR directory.
-  return refreshed.filter(
-    (ws) => Boolean(ws.externalWorkspaceId && liveByExternalId.has(ws.externalWorkspaceId)),
-  );
+  // Filter out stale local projections that no longer exist in the user's live AMR directory,
+  // and attach fresh AMR lifecycle/write-access metadata so callers (like GET /account/summary?refresh=true)
+  // immediately observe workspace locks without waiting for middleware cache TTL expiry.
+  return refreshed
+    .filter((ws) => Boolean(ws.externalWorkspaceId && liveByExternalId.has(ws.externalWorkspaceId)))
+    .map((ws) => {
+      const live = liveByExternalId.get(ws.externalWorkspaceId!);
+      if (!live) return ws;
+      return {
+        ...ws,
+        ...(live.lifecycleState ? { lifecycleState: live.lifecycleState } : {}),
+        ...(live.effectiveWriteAccess ? { effectiveWriteAccess: live.effectiveWriteAccess } : {}),
+      };
+    });
 }
 
 /**
@@ -177,6 +140,7 @@ export async function resolveWorkspaceSwitchTarget(
 ): Promise<{
   membership: MembershipResolution;
   effectiveWriteAccess?: EffectiveWriteAccess;
+  lifecycleState?: string;
 }> {
   const target = requestedWorkspaceId.trim();
   if (!target || target.length > 128) {
@@ -239,6 +203,7 @@ export async function resolveWorkspaceSwitchTarget(
     return {
       membership: { ...membership, role: verified.role },
       effectiveWriteAccess: verified.effectiveWriteAccess,
+      ...(verified.amrWorkspaceLifecycleState ? { lifecycleState: verified.amrWorkspaceLifecycleState } : {}),
     };
   } catch (error) {
     if (isCloudError(error) && (error.code === 'PROJECT_NOT_FOUND' || error.code === 'WORKSPACE_FORBIDDEN')) {

@@ -4,6 +4,7 @@ import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, notExists, notInArra
 import {
   DEFAULT_PAT_SCOPES,
   PAT_SCOPES,
+  type EffectiveWriteAccess,
   type PatScope,
   type WorkspaceRole,
 } from '../contracts/auth.ts';
@@ -115,6 +116,8 @@ export interface UserWorkspaceSummary {
   role: WorkspaceRole;
   externalWorkspaceId: string | null;
   workspaceType?: 'personal' | 'team';
+  lifecycleState?: string;
+  effectiveWriteAccess?: EffectiveWriteAccess;
 }
 
 export interface MembershipResolution {
@@ -232,6 +235,7 @@ export interface AuthStore {
   // Users & workspaces
   findUserById(userId: string): Promise<UserRecord | null>;
   findUsersByAppUserId(appUserId: string, options: { limit: 2 }): Promise<UserRecord[]>;
+  findUsersByAppUserIds?(ids: readonly string[]): Promise<UserRecord[]>;
   findUserByOidcSub(oidcSub: string): Promise<UserRecord | null>;
   upsertOidcUserAndWorkspace(input: {
     oidcSub: string;
@@ -458,6 +462,14 @@ export class InMemoryAuthStore implements AuthStore {
 
   async findUsersByAppUserId(appUserId: string, { limit }: { limit: 2 }) {
     return [...this.users.values()].filter(user => user.appUserId === appUserId).slice(0, limit);
+  }
+
+  async findUsersByAppUserIds(ids: readonly string[]): Promise<UserRecord[]> {
+    const wanted = new Set(ids.map(id => id.trim()).filter(Boolean));
+    if (!wanted.size) return [];
+    return [...this.users.values()].filter(
+      user => wanted.has(user.id) || (user.appUserId ? wanted.has(user.appUserId) : false),
+    );
   }
 
   async findUserByOidcSub(oidcSub: string): Promise<UserRecord | null> {
@@ -1140,6 +1152,17 @@ export function createPgAuthStore(db: Database): AuthStore {
 
     async findUsersByAppUserId(appUserId, { limit }) {
       return db.select().from(users).where(eq(users.appUserId, appUserId)).limit(limit);
+    },
+
+    async findUsersByAppUserIds(ids) {
+      const uniqueIds = [...new Set(ids.map(id => id.trim()).filter(Boolean))];
+      if (!uniqueIds.length) return [];
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      const uuidIds = uniqueIds.filter(id => uuidRe.test(id));
+      const condition = uuidIds.length > 0
+        ? or(inArray(users.appUserId, uniqueIds), inArray(users.id, uuidIds))
+        : inArray(users.appUserId, uniqueIds);
+      return db.select().from(users).where(condition);
     },
 
     async findUserByOidcSub(oidcSub) {

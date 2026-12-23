@@ -330,7 +330,7 @@ type ResolvedWorkflowPoolFile = {
 };
 
 type Resolved =
-  | { kind: 'upload'; name: string; file: Stored & { sizeBytes: number } }
+  | { kind: 'upload'; uploadId: string; name: string; file: Stored & { sizeBytes: number } }
   | { kind: 'asset'; name: string; assetId: string; versionId: string; file: Stored & { sizeBytes: number } }
   | { kind: 'project'; type: 'project-file' | 'project-folder'; gameId: string; path: string }
   | { kind: 'motion-project'; projectId: string; title?: string; checked: boolean }
@@ -515,7 +515,7 @@ async function resolve(attachments: readonly SuperAgentResourceAttachment[], sou
       if (attachment.kind !== 'file') throw unsupported();
       const file = await sources.upload(attachment.id);
       if (!file) throw missing();
-      resolved.push({ kind: 'upload', name: file.relativePath, file });
+      resolved.push({ kind: 'upload', uploadId: attachment.id, name: file.relativePath, file });
       continue;
     }
     const gameId = projectGameId(attachment);
@@ -548,6 +548,7 @@ function render(resolved: Resolved[], placed: Placed, max: number): string {
     if (item.kind === 'upload') {
       return {
         type: 'uploaded-file',
+        uploadId: item.uploadId,
         name: item.name,
         mimeType: item.file.mimeType,
         sizeBytes: item.file.sizeBytes,

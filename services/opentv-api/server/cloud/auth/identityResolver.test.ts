@@ -110,7 +110,7 @@ test('createOpengameSessionResolver parses canonical unified Contract 1 OpenGame
             appUserId: 'app-u2',
             displayName: 'Unified User',
             email: 'u2@example.test',
-            avatarUrl: null,
+            avatarUrl: 'https://cdn.example.test/u2.png',
           },
           activeWorkspaceId: 'ws-team-1',
           workspaces: [
@@ -161,6 +161,8 @@ test('createOpengameSessionResolver parses canonical unified Contract 1 OpenGame
       memberId: 'mem-team-1',
       role: 'member',
       writable: true,
+      displayName: 'Unified User',
+      avatarUrl: 'https://cdn.example.test/u2.png',
     },
     authUserId: 'auth-u2',
     sessionSecret: 'om-session:sess-canonical-1',
@@ -177,6 +179,8 @@ test('createOpengameSessionResolver parses canonical unified Contract 1 OpenGame
       memberId: 'mem-locked-1',
       role: 'owner',
       writable: false,
+      displayName: 'Unified User',
+      avatarUrl: 'https://cdn.example.test/u2.png',
     },
     authUserId: 'auth-u2',
     sessionSecret: 'om-session:sess-canonical-1',
@@ -635,6 +639,7 @@ test('read-only browser om_session GET preserves sessionSecret binding for cooki
     ),
   );
   app.get('/session-bound', c => c.json({ secret: resolveSessionSecret(c), writable: c.get('actor').writable }));
+  app.post('/projects', c => c.json({ ok: true }, 201));
 
   const res = await app.request('https://apps.example.test/session-bound', {
     method: 'GET',
@@ -643,4 +648,16 @@ test('read-only browser om_session GET preserves sessionSecret binding for cooki
   assert.equal(res.status, 200);
   assert.deepEqual(await res.json(), { secret: 'om-session:sess-ro-1', writable: false });
   assert.equal(insertedSessions.length, 1);
+
+  const writeRes = await app.request('https://apps.example.test/projects', {
+    method: 'POST',
+    headers: {
+      cookie: 'om_session=browser-ro-cookie',
+      origin: 'https://apps.example.test',
+    },
+  });
+  assert.equal(writeRes.status, 403);
+  const writeBody = (await writeRes.json()) as { error?: string; code?: string };
+  assert.equal(writeBody.error, 'read_only');
+  assert.equal(writeBody.code, 'WORKSPACE_READ_ONLY');
 });
