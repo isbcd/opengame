@@ -44,11 +44,41 @@ function parseBalanceNumber(balance: string | null | undefined): number | null {
 }
 
 function captureBaselineFromSummary(summary: AccountSummary): BalanceBaseline {
+  const plan = readAccountPlan(summary);
+  const balance = parseBalanceNumber(summary.balance);
+  const quota = quotaShare(summary.quota);
   return {
-    plan: readAccountPlan(summary),
-    balance: parseBalanceNumber(summary.balance),
-    quota: quotaShare(summary.quota),
-    captured: true,
+    plan,
+    balance,
+    quota,
+    captured: plan !== undefined || balance !== null || quota !== null,
+  };
+}
+
+function mergeBaselineFromSummary(
+  prev: BalanceBaseline,
+  summary: AccountSummary,
+  takeMin = false,
+): BalanceBaseline {
+  const fresh = captureBaselineFromSummary(summary);
+  const plan = prev.plan ?? fresh.plan;
+  const balance =
+    prev.balance === null
+      ? fresh.balance
+      : takeMin && fresh.balance !== null
+        ? Math.min(prev.balance, fresh.balance)
+        : prev.balance;
+  const quota =
+    prev.quota === null
+      ? fresh.quota
+      : takeMin && fresh.quota !== null
+        ? Math.min(prev.quota, fresh.quota)
+        : prev.quota;
+  return {
+    plan,
+    balance,
+    quota,
+    captured: plan !== undefined || balance !== null || quota !== null,
   };
 }
 
@@ -61,12 +91,9 @@ export function hasBalanceRecovered(
   const nextPlan = readAccountPlan(updated);
   if (baseline.plan && nextPlan && nextPlan !== baseline.plan) return true;
   const nextBalance = parseBalanceNumber(updated.balance);
-  if (nextBalance !== null) {
-    if (baseline.balance !== null && nextBalance > baseline.balance) return true;
-    if (baseline.balance === null && nextBalance > 0) return true;
-  }
+  if (baseline.balance !== null && nextBalance !== null && nextBalance > baseline.balance) return true;
   const nextQuota = quotaShare(updated.quota);
-  if (nextQuota !== null && baseline.quota !== null && nextQuota > baseline.quota) return true;
+  if (baseline.quota !== null && nextQuota !== null && nextQuota > baseline.quota) return true;
   return false;
 }
 
@@ -181,13 +208,11 @@ export function PilotFailureCard({
   useEffect(() => {
     if (!topUp || readyToContinue || resumed) return;
     if (!account || account.state !== 'signed-in' || account.billingUnavailable) return;
-    if (!baselineRef.current.captured) {
-      baselineRef.current = captureBaselineFromSummary(account);
-      return;
-    }
     if (hasBalanceRecovered(baselineRef.current, account)) {
       markRecovered();
+      return;
     }
+    baselineRef.current = mergeBaselineFromSummary(baselineRef.current, account);
   }, [account, markRecovered, readyToContinue, resumed, topUp]);
 
   // Fetch a fresh baseline on mount so pre-recharge state is accurate even if cached state is stale.
@@ -197,28 +222,14 @@ export function PilotFailureCard({
     void refresh(true).then(summary => {
       if (cancelled || !mountedRef.current || recoveredNotifiedRef.current) return;
       if (!summary || summary.state !== 'signed-in' || summary.billingUnavailable) return;
-      const fresh = captureBaselineFromSummary(summary);
-      if (!baselineRef.current.captured || !checkoutOpenedRef.current) {
-        baselineRef.current = fresh;
+      if (!checkoutOpenedRef.current) {
+        const fresh = captureBaselineFromSummary(summary);
+        baselineRef.current = fresh.captured
+          ? fresh
+          : mergeBaselineFromSummary(baselineRef.current, summary);
         return;
       }
-      const prev = baselineRef.current;
-      baselineRef.current = {
-        plan: prev.plan ?? fresh.plan,
-        balance:
-          prev.balance === null
-            ? fresh.balance
-            : fresh.balance !== null
-              ? Math.min(prev.balance, fresh.balance)
-              : prev.balance,
-        quota:
-          prev.quota === null
-            ? fresh.quota
-            : fresh.quota !== null
-              ? Math.min(prev.quota, fresh.quota)
-              : prev.quota,
-        captured: true,
-      };
+      baselineRef.current = mergeBaselineFromSummary(baselineRef.current, summary, true);
     }).catch(() => {});
     return () => {
       cancelled = true;
@@ -232,14 +243,12 @@ export function PilotFailureCard({
     try {
       const updated = await refresh(true);
       if (!mountedRef.current) return;
-      if (!baselineRef.current.captured) {
-        if (updated && updated.state === 'signed-in' && !updated.billingUnavailable) {
-          baselineRef.current = captureBaselineFromSummary(updated);
-        }
-        return;
-      }
       if (hasBalanceRecovered(baselineRef.current, updated)) {
         markRecovered();
+        return;
+      }
+      if (updated && updated.state === 'signed-in' && !updated.billingUnavailable) {
+        baselineRef.current = mergeBaselineFromSummary(baselineRef.current, updated);
       }
     } catch {
       // Transient refresh errors leave the card actionable so the user can retry or switch back again.
@@ -353,15 +362,16 @@ export function PilotFailureCard({
       },
       { studio: resolvedStudio },
     );
-    // Capture pre-checkout baseline if mount refresh hasn't settled or failed before click.
-    if (!baselineRef.current.captured) {
+    // Capture pre-checkout baseline if mount refresh hasn't settled, failed, or lacked numeric balance.
+    if (!baselineRef.current.captured || baselineRef.current.balance === null) {
       if (account && account.state === 'signed-in' && !account.billingUnavailable) {
-        baselineRef.current = captureBaselineFromSummary(account);
-      } else {
+        baselineRef.current = mergeBaselineFromSummary(baselineRef.current, account);
+      }
+      if (!baselineRef.current.captured || baselineRef.current.balance === null) {
         void refresh(true).then(summary => {
-          if (!mountedRef.current || baselineRef.current.captured) return;
+          if (!mountedRef.current || recoveredNotifiedRef.current) return;
           if (!summary || summary.state !== 'signed-in' || summary.billingUnavailable) return;
-          baselineRef.current = captureBaselineFromSummary(summary);
+          baselineRef.current = mergeBaselineFromSummary(baselineRef.current, summary, true);
         }).catch(() => {});
       }
     }

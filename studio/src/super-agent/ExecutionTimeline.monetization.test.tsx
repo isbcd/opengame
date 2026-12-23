@@ -756,6 +756,18 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
     ).toBe(false);
     expect(
       hasBalanceRecovered(
+        { plan: 'free', balance: null, quota: null, captured: true },
+        { state: 'signed-in', plan: 'free', balance: '0.05', consoleUrl: 'https://open-design.ai' },
+      ),
+    ).toBe(false);
+    expect(
+      hasBalanceRecovered(
+        { plan: 'free', balance: null, quota: null, captured: true },
+        { state: 'signed-in', plan: 'plus', balance: '0.05', consoleUrl: 'https://open-design.ai' },
+      ),
+    ).toBe(true);
+    expect(
+      hasBalanceRecovered(
         { plan: 'free', balance: 0.05, quota: null, captured: true },
         { state: 'signed-in', plan: 'free', balance: '0.05', consoleUrl: 'https://open-design.ai' },
       ),
@@ -772,8 +784,14 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
     let liveBalance = '0.05';
     const refreshMock = vi.fn(async () => {
       callCount += 1;
-      // Initial mount baseline fetch and click-time baseline fetch both fail transiently.
-      if (callCount <= 2) throw new Error('network error');
+      // Mount and click-time refreshes return signed-in account without numeric balance yet.
+      if (callCount <= 2) {
+        return {
+          state: 'signed-in' as const,
+          plan: 'free',
+          consoleUrl: 'https://open-design.ai',
+        };
+      }
       return {
         state: 'signed-in' as const,
         plan: 'free',
@@ -782,7 +800,11 @@ describe('E07 monetization gate card full coverage, audience split, and studio a
       };
     });
     vi.spyOn(accountSettings, 'useAccountSummary').mockImplementation(() => ({
-      account: null,
+      account: {
+        state: 'signed-in' as const,
+        plan: 'free',
+        consoleUrl: 'https://open-design.ai',
+      },
       loading: false,
       refresh: refreshMock,
     } as ReturnType<typeof accountSettings.useAccountSummary>));
