@@ -81,7 +81,7 @@
 }
 
 .om-channel-brand-badge[data-platform='feishu'] {
-  background: color-mix(in srgb, var(--motion-accent) 12%, var(--motion-inset));
+  background: color-mix(in srgb, var(--color-blue-500) 12%, var(--motion-inset));
 }
 
 .om-channel-brand-badge[data-platform='discord'] {
