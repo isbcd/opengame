@@ -44,9 +44,11 @@ async function mount(action: typeof actions[number]) {
   const read = vi.fn(async () => summary());
   const post = vi.fn(async (_headers: Headers) => success());
   const wait = vi.fn(async () => {});
+  const access = vi.fn(async (_url: string, _headers: Headers) => Response.json({ canWrite: true }));
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url.includes("/account/summary")) return read();
     if (init?.method === "POST") return post(new Headers(init.headers));
+    if (url.includes("checkWrite=")) return access(url, new Headers(init?.headers));
     return Response.json({ renders: [] });
   });
   const onError = vi.fn();
@@ -57,7 +59,7 @@ async function mount(action: typeof actions[number]) {
   window.addEventListener(RENDER_ARCHIVE_UPDATED_EVENT, updated);
   const queue = mountRenderQueue((id, ref) => useRenderQueue(id, ref, wait), "shared");
   await act(async () => {
-    if (archive) root.render(<RenderArchiveStatus jobId="job" onError={onError}
+    if (archive) root.render(<RenderArchiveStatus jobId="job" projectId="shared" onError={onError}
       archive={action === "save" ? null : { state: "failed", updatedAt: 1 }} />);
   });
   cleanup = () => {
@@ -66,7 +68,7 @@ async function mount(action: typeof actions[number]) {
     act(() => root.unmount());
   };
   return {
-    read, post, wait,
+    read, post, wait, access,
     click: () => archive ? host.querySelector("button")!.click() : queue.api().startRender({ origin: action, engine: "server" }),
     error: () => archive ? onError.mock.calls[0]?.[0] : queue.api().actionError,
     results: () => archive ? updated.mock.calls.length : queue.api().jobs.length,
@@ -120,13 +122,35 @@ for (const action of actions) {
     page.post.mockResolvedValueOnce(Response.json({ code, current }, { status: 409 }));
     await act(async () => { await page.click(); });
     expect(page.results()).toBe(0);
-    expect(page.error()).toContain(current === second ? "Bob" : "Refresh");
+    expect(page.error()).toContain(current === second ? "Bob" : "Switch back");
     expect(page.post).toHaveBeenCalledTimes(1);
     if (current === second) {
+      expect(page.error()).toContain("Sending again");
+      const [url, headers] = page.access.mock.calls[0];
+      expect(url).toContain(["save", "retry"].includes(action) ? "checkWrite=archive&jobId=job" : "checkWrite=render");
+      expect(headers.get("x-studio-draft-user-id")).toBe(second.user);
       await act(async () => { await page.click(); });
       expect(page.post.mock.calls[1][0].get("x-studio-draft-user-id")).toBe("bob");
       expect(page.post).toHaveBeenCalledTimes(2);
+      expect(page.queued()).toBe(true);
     }
+  });
+  it.each(["private", "denied", "unknown", "offline"])(action + " keeps the original owner for %s resources", async reason => {
+    const page = await mount(action);
+    publish(first);
+    const current = reason === "private" ? { ...second, workspace: other.workspace } : second;
+    page.post.mockImplementation(async () => Response.json({ code: "DRAFT_OWNER_MISMATCH", current }, { status: 409 }));
+    if (reason === "offline") page.access.mockRejectedValue(new Error("offline"));
+    if (reason === "denied") page.access.mockResolvedValue(Response.json({}, { status: 403 }));
+    if (reason === "unknown") page.access.mockResolvedValue(Response.json({ renders: [] }));
+    await act(async () => { await page.click(); });
+    expect(page.error()).toContain("Bob");
+    expect(page.error()).toContain("Switch back");
+    expect(page.error()).not.toContain("charge");
+    expect(page.post).toHaveBeenCalledTimes(1);
+    if (reason === "private") expect(page.access).not.toHaveBeenCalled();
+    await act(async () => { await page.click(); });
+    expect(page.post.mock.calls[1][0].get("x-studio-draft-user-id")).toBe(first.user);
   });
   it(action + " blocks an unreadable summary even when a subsequent read succeeds", async () => {
     const page = await mount(action);
@@ -193,4 +217,34 @@ it.each(["same", "account", "workspace", "return"])("recovers a late receipt aft
   expect(post).toHaveBeenCalledTimes(1);
   expect(history).toHaveBeenCalledTimes(before + Number(change === "same"));
   expect(replacement.api().jobs.map(job => job.id)).toEqual(change === "same" ? ["accepted"] : []);
+});
+
+it.each(["lost", "unreadable", "503", "empty"])("keeps an identifiable pending export across remount and %s", async failure => {
+  const pending = Promise.withResolvers<Response>();
+  const post = vi.fn((_body: string) => pending.promise);
+  let history = () => Response.json({ renders: [] });
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url.includes("/account/summary")) return summary();
+    if (init?.method === "POST") return post(String(init.body));
+    return history();
+  });
+  const original = mountRenderQueue(useRenderQueue, "shared");
+  await act(async () => { void original.api().startRender({ engine: "server" }); });
+  await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  const { requestId } = JSON.parse(post.mock.calls[0][0]);
+  original.unmount();
+  publish(first);
+  const replacement = mountRenderQueue(useRenderQueue, "shared");
+  cleanup = replacement.unmount;
+  await act(async () => {});
+  if (failure !== "empty") history = () => new Response("", { status: 503 });
+  await act(async () => {
+    if (failure === "lost") pending.reject(new Error("disconnected"));
+    else pending.resolve(failure === "unreadable" ? new Response("") : success());
+  });
+  expect(replacement.api().jobs).toEqual([expect.objectContaining({ status: "unknown", requestId })]);
+  history = () => Response.json({ renders: [{ id: "accepted", filename: "test.mp4", requestId, status: "rendering" }] });
+  await act(async () => { await replacement.api().recheckRender(replacement.api().jobs[0].id); });
+  expect(replacement.api().jobs.map(job => job.id)).toEqual(["accepted"]);
+  expect(post).toHaveBeenCalledTimes(1);
 });

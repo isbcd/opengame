@@ -473,6 +473,7 @@ export const RenderQueueItem = memo(function RenderQueueItem({
         {showDiagnostic && <pre id={diagnosticId} tabIndex={0} aria-label={t('Diagnostic information')} className="mt-1 p-2 rounded-md bg-input text-step-11 text-text-3 whitespace-pre-wrap break-all max-h-40 overflow-auto">{diagnostic}</pre>}
       </div>}
       {isComplete && !job.browserLocal && <RenderArchiveStatus
+        projectId={projectId}
         jobId={job.nativeJobId ?? job.id}
         archive={job.archive}
         onError={message => toast.showToast(message, 'error', 'feedback')}

@@ -184,3 +184,41 @@ describe("browser export composition & isolation gates", () => {
     );
   });
 });
+
+it.each(["selection", "preview", "both", "neither"])("checks the clicked browser target after saving when %s changes", async change => {
+  vi.stubGlobal("VideoEncoder", class {});
+  vi.stubGlobal("VideoFrame", class {});
+  const meta = document.createElement("meta");
+  meta.name = "openmotion-preview-origin";
+  meta.content = "https://preview.example.com";
+  document.head.append(meta);
+  const frame = document.createElement("iframe");
+  const preview = meta.content + "/api/projects/demo/preview/comp/";
+  frame.src = preview + "a.html";
+  frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+  usePreviewIframeStore.getState().setIframe(frame);
+  usePlayerStore.setState({
+    duration: 2, timelineReady: true,
+    elements: [{ id: "text", tag: "p", start: 0, duration: 2, track: 0, text: { value: "Hello" } }],
+  });
+  const path = { current: "a.html" };
+  const saved = Promise.withResolvers<void>();
+  const fetchMock = stubRenderFetch();
+  const notify = vi.fn();
+  queue = mountRenderQueue(id => useRenderQueue(id, path, () => saved.promise, notify));
+  let pending!: Promise<void>;
+  await act(async () => {
+    pending = queue!.api().startRender({ composition: "a.html", engine: "browser", origin: "export_panel" });
+  });
+  if (change === "selection" || change === "both") path.current = "b.html";
+  if (change === "preview" || change === "both") frame.src = preview + "b.html";
+  await act(async () => { saved.resolve(); await pending; });
+  expect(renderPosts(fetchMock)).toHaveLength(0);
+  if (change === "neither") {
+    expect(runIsolatedBrowserExportMock).toHaveBeenCalledWith(expect.objectContaining({ activeCompPath: "a.html" }));
+    expect(notify).not.toHaveBeenCalled();
+  } else {
+    expect(runIsolatedBrowserExportMock).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("preview changed"), "error", "feedback");
+  }
+});

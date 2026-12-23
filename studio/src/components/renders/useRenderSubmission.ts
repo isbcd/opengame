@@ -1,11 +1,27 @@
 import { useCallback } from "react";
-import { chatHeaders, submissionConflict } from "../../../../shared/chat-submission";
+import { chatHeaders, submissionConflict, type ChatOwner } from "../../../../shared/chat-submission";
 import { useI18n } from "../../i18n/I18n";
 import { useTaskSubmission } from "../../hooks/useTaskSubmission";
 import { getPrivateStorageEpoch, getPrivateSwrIdentity, isCurrentPrivateStorageEpoch } from "../../motion/swrCache";
 import { chatConflict } from "../../utils/chatConflict";
+import { buildProjectApiPath } from "../../utils/projectRouting";
+import { studioApiFetch } from "../../utils/studioApiFetch";
 
-export function useRenderSubmission() {
+async function canRetry(projectId: string, account: ChatOwner, jobId?: string) {
+  const action = jobId ? "archive&jobId=" + encodeURIComponent(jobId) : "render";
+  try {
+    const headers = await chatHeaders({ binding: { owner: account } });
+    const res = await studioApiFetch(buildProjectApiPath(projectId, "/renders?checkWrite=" + action), {
+      headers, cache: "no-store",
+    });
+    return res.ok && (await res.json()).canWrite === true;
+  } catch {
+    // An unavailable permission check cannot authorize a change of owner.
+    return false;
+  }
+}
+
+export function useRenderSubmission(projectId?: string | null, jobId?: string) {
   const capture = useTaskSubmission();
   const { t } = useI18n();
   return useCallback((key: string) => {
@@ -33,10 +49,15 @@ export function useRenderSubmission() {
           return t("Could not update account");
         }
       },
-      conflict(status: number, body: { code?: unknown; current?: unknown } | null) {
-        const account = body && submissionConflict(status, body);
-        if (account) return chatConflict({ status, code: body?.code, current: account }, t, submission);
+      async conflict(status: number, body: { code?: unknown; current?: unknown } | null) {
+        const account = body && submissionConflict(status, body) as (ChatOwner & { label: string }) | undefined;
+        if (!account) return;
+        if (body?.code === "DRAFT_OWNER_MISMATCH" && projectId && account.user && account.workspace &&
+            account.workspace === submission?.binding.owner?.workspace && await canRetry(projectId, account, jobId)) {
+          return chatConflict({ status, code: body.code, current: account }, t, submission);
+        }
+        return t("You are signed in as {account}. This project or task is still in the original workspace. Switch back to the original account and workspace to continue, or start over.", { account: account.label });
       },
     };
-  }, [capture, t]);
+  }, [capture, projectId, jobId, t]);
 }

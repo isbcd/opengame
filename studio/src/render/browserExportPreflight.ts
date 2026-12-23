@@ -1,5 +1,6 @@
 import type { TimelineElement } from "../player/store/timelineElement";
 import { authoredSrcPath, resolveMediaPreviewUrl } from "../player/components/thumbnailUtils";
+import { projectCompositionPath } from "../utils/projectCompositionPath";
 import { buildProjectApiPath } from "../utils/projectRouting";
 
 function resolvePreviewAssetLeasePrefix(
@@ -133,6 +134,19 @@ function readIframeCandidateUrl(iframe: HTMLIFrameElement): string | null {
     /* cross-origin access throws; handled by caller */
   }
   return null;
+}
+
+export function previewMatchesComposition(iframe: HTMLIFrameElement, projectId: string, composition: string) {
+  const source = readIframeCandidateUrl(iframe);
+  if (!source) return false;
+  try {
+    const url = new URL(source, location.href);
+    const root = buildProjectApiPath(projectId, "/preview");
+    if (url.pathname === root || url.pathname === root + "/") return composition === "index.html";
+    return projectCompositionPath(url.href, projectId, url.origin) === composition;
+  } catch {
+    return false;
+  }
 }
 
 export function isOpaqueSandboxedIframe(iframe: HTMLIFrameElement | null | undefined): boolean {

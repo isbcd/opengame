@@ -26,6 +26,7 @@ import {
   isBrowserWebCodecsSupported,
   isIsolatedPreviewIframe,
   isPreviewExportBlockedByIsolation,
+  previewMatchesComposition,
 } from "../../render/browserExportPreflight";
 import { isolatedPreviewOrigin } from "../../player/lib/previewLease";
 import { getBrowserExportEnabled } from "./renderSettings";
@@ -120,7 +121,7 @@ function sanitizeExportFilename(title: string | null | undefined): string {
     .slice(0, 80);
 }
 
-const renderReceipts = new Set<(projectId: string, requestId: string) => void>();
+const renderReceipts = new Set<(projectId: string, job: RenderJob) => void>();
 
 export function useRenderQueue(
   projectId: string | null,
@@ -131,7 +132,7 @@ export function useRenderQueue(
   waitForPendingDomEditSaves?: () => Promise<void>,
   showToast?: (message: string, tone: "error", presentation: "feedback") => void,
 ) {
-  const capture = useRenderSubmission();
+  const capture = useRenderSubmission(projectId);
   const mvp = useMvpEditor();
   const workspaceChrome = useOptionalWorkspaceChrome();
   const projectTitleRef = useRef<string | undefined>(undefined);
@@ -169,15 +170,8 @@ export function useRenderQueue(
   // History fetch failure — distinguished from "no renders yet" so the panel
   // never shows a false empty state.
   const [loadError, setLoadError] = useState<string | null>(null);
-  // Failure of a user action (delete/cancel), surfaced inline in the panel.
   const [actionError, setActionError] = useState<string | null>(null);
-  // Owned here rather than in the panel: Studio renders from three places —
-  // the panel's Export button, the header's, and each composition card in the
-  // left sidebar — and a check living in one of them leaves the rest free to
-  // start a render this machine cannot finish. Every caller routes through
-  // `startRender`, so that is where the refusal belongs. Call sites still
-  // read `ffmpegMissing` to put the prompt on screen, because a refusal the
-  // user cannot see reads as a broken button.
+  // All three controls must apply the same encoder check before starting an export.
   const { status: ffmpeg, checking: ffmpegChecking, recheck: recheckFfmpeg } = useFfmpegStatus();
   // A null status means the probe gave no answer (older server, failed
   // request), which is not evidence of a missing encoder. Unknown fails open.
@@ -273,12 +267,16 @@ export function useRenderQueue(
   useEffect(() => {
     void loadRenders();
     // Initial account confirmation can remount the editor before the previous queue gets a receipt.
-    const recover = (project: string, requestId: string) => {
-      if (project === projectId && !trackedExports.current.has(requestId)) void loadRenders({ silent: true });
+    const recover = (project: string, { id, requestId, createdAt }: RenderJob) => {
+      if (project !== projectId || !requestId || trackedExports.current.has(requestId)) return;
+      setJobs(previous => previous.some(job => job.id === id || job.requestId === requestId) ? previous : [
+        ...previous, { id, requestId, createdAt, status: "unknown", progress: 0, filename: "Export result pending" },
+      ]);
+      void loadRenders({ silent: true });
     };
     renderReceipts.add(recover);
     return () => { renderReceipts.delete(recover); };
-  }, [loadRenders, projectId]);
+  }, [loadRenders, projectId, setJobs]);
 
   // Listen for manual retry/save triggers from RenderArchiveStatus so the row transitions to queued immediately
   // and restarts the single list-level merged refresh timer below (even if an earlier poll hit its limit).
@@ -360,8 +358,9 @@ export function useRenderQueue(
     // fallow-ignore-next-line complexity
     async (opts: StartRenderOptions = {}) => {
       if (!projectId) return;
-      const openComposition =
-        !opts.composition || opts.composition === (activeCompPathRef.current || "index.html");
+      const composition = opts.composition ?? activeCompPathRef.current ?? undefined;
+      const target = composition || "index.html";
+      const openComposition = target === (activeCompPathRef.current || "index.html");
       const requestedFormat = opts.format ?? "mp4";
       const previewIframe = usePreviewIframeStore.getState().iframe;
       const previewOrigin = isolatedPreviewOrigin();
@@ -377,7 +376,7 @@ export function useRenderQueue(
             !isPreviewExportBlockedByIsolation(previewIframe, previewOrigin) &&
             (requestedFormat === "mp4" || requestedFormat === "webm")));
 
-      const submission = useBrowserEngine ? undefined : capture(JSON.stringify([projectId, opts.origin, opts.composition ?? activeCompPathRef.current]));
+      const submission = useBrowserEngine ? undefined : capture(JSON.stringify([projectId, opts.origin, composition]));
       if (waitForPendingDomEditSaves) await waitForPendingDomEditSaves();
       if (currentProject.current !== projectId) return;
       if (emptyComposition && (!opts.composition || opts.composition === activeCompPathRef.current)) {
@@ -460,6 +459,13 @@ export function useRenderQueue(
         return;
       }
       if (currentProject.current !== projectId) return;
+      const iframe = usePreviewIframeStore.getState().iframe;
+      if (useBrowserEngine && (target !== (activeCompPathRef.current || "index.html") ||
+        (iframe ? !previewMatchesComposition(iframe, projectId, target) : Boolean(previewIframe)))) {
+        requestResult("rejected", "REQUEST_REJECTED");
+        notify("The preview changed. Open the original composition and export again.");
+        return;
+      }
       const requestId = generateId();
       requestKey = requestId;
       trackedExports.current.set(requestId, { exportId, reported: false, settings: tracked });
@@ -467,14 +473,6 @@ export function useRenderQueue(
       const quality = opts.quality ?? "standard";
       const format = opts.format ?? "mp4";
       const resolution = opts.resolution;
-      // Which composition a render targets belongs here, with the same
-      // argument the FFmpeg gate above makes: Studio starts renders from three
-      // controls, and a default living in one of them leaves the others
-      // exporting a file the user is not looking at. The header's Export
-      // passed no options at all, so every render it started went to
-      // index.html no matter which composition was selected (#3549).
-      const composition = opts.composition ?? activeCompPathRef.current ?? undefined;
-
       trackStudioRenderStart({
         fps,
         quality,
@@ -496,7 +494,6 @@ export function useRenderQueue(
       };
 
       if (useBrowserEngine) {
-        const iframe = previewIframe;
         const eligibility = evaluateBrowserExportEligibility({
           format,
           elements: player.elements,
@@ -563,11 +560,13 @@ export function useRenderQueue(
               },
             };
             const useIsolatedBridge = Boolean(previewOrigin && (!iframe || isIsolatedPreviewIframe(iframe)));
+            // The isolated encoder reads the source after awaiting a grant. Freeze its URL and dimensions.
+            if (useIsolatedBridge && iframe) commonOptions.iframe = iframe.cloneNode(false) as HTMLIFrameElement;
             const result = useIsolatedBridge
               ? await import("../../render/isolatedBrowserExport").then(({ runIsolatedBrowserExport }) => runIsolatedBrowserExport({
                   ...commonOptions,
                   previewOrigin: previewOrigin!,
-                  activeCompPath: activeCompPathRef.current,
+                  activeCompPath: composition,
                 }))
               : await import("../../render/browserExport").then(({ runBrowserExport }) => runBrowserExport(commonOptions));
             blobUrlsRef.current.add(result.blobUrl);
@@ -634,6 +633,7 @@ export function useRenderQueue(
           settings,
         };
         if (currentProject.current === projectId) addSessionJob(pendingJob, settings);
+        if (parallelServerExportsRef.current) for (const receive of renderReceipts) receive(projectId, pendingJob);
       };
       let res: Response;
       try {
@@ -649,7 +649,7 @@ export function useRenderQueue(
       if (currentProject.current !== projectId) return;
       if (!res.ok) {
         const refusal = await res.clone().json().catch(() => null);
-        const conflict = submission?.conflict(res.status, refusal);
+        const conflict = await submission?.conflict(res.status, refusal);
         if (conflict) {
           requestResult("rejected", "REQUEST_REJECTED");
           notify(conflict);
@@ -708,7 +708,7 @@ export function useRenderQueue(
         settings,
       };
       addSessionJob(job, settings);
-      if (parallelServerExportsRef.current) for (const receive of renderReceipts) receive(projectId, requestId);
+      if (parallelServerExportsRef.current) for (const receive of renderReceipts) receive(projectId, job);
       return nativeJobId;
       } finally {
         if (requestKey && submission && !submission.current()) trackedExports.current.delete(requestKey);

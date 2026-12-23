@@ -20,7 +20,8 @@ export const RENDER_ARCHIVE_UPDATED_EVENT = "om:render-archive-updated";
  * displays the status pushed from the render list (which runs a single merged refresh timer for pending rows) and lets
  * the user retry a failed save or save an older export.
  */
-export function RenderArchiveStatus({ jobId, archive, onError, onNavigate }: {
+export function RenderArchiveStatus({ projectId, jobId, archive, onError, onNavigate }: {
+  projectId?: string;
   jobId: string;
   /** Undefined when not reported yet; null when the server reported the video was never saved. */
   archive?: RenderArchive | null;
@@ -29,7 +30,7 @@ export function RenderArchiveStatus({ jobId, archive, onError, onNavigate }: {
   onNavigate?: () => void;
 }) {
   const { t } = useI18n();
-  const capture = useRenderSubmission();
+  const capture = useRenderSubmission(projectId, jobId);
   const cloud = useCloudDisklessMode();
   const chrome = useOptionalWorkspaceChrome();
   const [current, setCurrent] = useState(archive ?? undefined);
@@ -57,7 +58,7 @@ export function RenderArchiveStatus({ jobId, archive, onError, onNavigate }: {
         credentials: "same-origin",
       });
       const body = await res.json() as { archive?: unknown; code?: string; current?: unknown };
-      const conflict = submission.conflict(res.status, body);
+      const conflict = await submission.conflict(res.status, body);
       if (conflict) return onError(conflict);
       if (!submission.current()) return;
       const next = res.ok ? readRenderArchive(body.archive) : undefined;
