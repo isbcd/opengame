@@ -120,6 +120,7 @@ import {
 
 export interface McpToolCallMeta {
   readonly clientName?: string;
+  readonly synthetic?: boolean;
 }
 
 export type CloudAssetIndexCall = { revisions: PilotShelfRevisions; checkJobId?: string } & (
@@ -147,8 +148,8 @@ export interface McpDomainPorts {
     restoreVersion(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
   };
   exports?: {
-    exportRequest(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
-    exportCancel(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+    exportRequest(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
+    exportCancel(auth: AuthContext, args: Record<string, unknown>, meta?: McpToolCallMeta): Promise<Record<string, unknown>>;
   };
   catalog?: {
     listTemplates(auth: AuthContext, args: Record<string, unknown>): Promise<Record<string, unknown>>;
@@ -256,6 +257,16 @@ export interface McpDomainPorts {
       claims: PilotTurnClaims,
       call: CloudAssetIndexCall,
     ): Promise<Record<string, unknown>>;
+    readChatUploadBytes?(
+      claims: PilotTurnClaims,
+      input: { uploadId: string; maxBytes?: number },
+    ): Promise<{
+      uploadId: string;
+      filename: string;
+      mimeType: string;
+      sizeBytes: number;
+      bytes: Buffer;
+    }>;
   };
   /** In-repo OpenTV cloud bridge port (`studio === 'tv'`, Contract ② `/api/internal/opentv/*`). */
   pilotTv?: PilotTvPort;
@@ -272,7 +283,7 @@ export interface McpDispatchContext {
   skipMcpToolTracking?: boolean;
   clientName?: string;
   isInternalProbe?: boolean;
-  isSynthetic?: boolean;
+  synthetic?: boolean;
   traceId?: string;
   externalGame?: { definition: typeof externalGameTools[number]; call?: ExternalGameProjectTool };
   templatePresentation?: McpTemplatePresentation | null;
@@ -708,17 +719,33 @@ export class McpToolDispatcher {
           const tvInput = normalizeTvKernelArgs(argsObj);
           validateInput(definition.inputSchema, tvInput);
           accepted = true;
+          const readAssetBytes = this.ports.assets?.readAssetBytes;
+          const readChatUploadBytes = this.ports.pilotGames?.readChatUploadBytes;
           const { result: rawResult, workId } = await dispatchPilotTvTool(
             name,
             tvInput,
             ctx.auth,
             this.ports.pilotTv,
-            this.ports.assets?.readAssetBytes
-              ? {
-                  readWorkspaceAssetBytes: (authCtx, input) =>
-                    this.ports.assets!.readAssetBytes!(authCtx, input),
-                }
-              : undefined,
+            {
+              ...(readAssetBytes
+                ? {
+                    readWorkspaceAssetBytes: (authCtx, input) => readAssetBytes(authCtx, input),
+                  }
+                : {}),
+              ...(readChatUploadBytes
+                ? {
+                    readChatUploadBytes: (_authCtx, input) => {
+                      if (!claims?.chatId?.trim()) {
+                        throw new CloudError('FORBIDDEN', 'Chat upload binding requires an active Pilot conversation.', {
+                          status: 403,
+                          applied: false,
+                        });
+                      }
+                      return readChatUploadBytes(claims, input);
+                    },
+                  }
+                : {}),
+            },
           );
           const result = publicToolResult(rawResult) as Record<string, unknown>;
           emitToolFinished('success', workId ? { workId } : undefined);
@@ -740,7 +767,10 @@ export class McpToolDispatcher {
             throw new CloudError('FORBIDDEN', 'This workspace is read-only.', { status: 403, applied: false });
           }
           accepted = true;
-          const rawResult = await prepared.execute(ctx.auth, this.ports, ctx.boundSessionId);
+          const rawResult = await prepared.execute(ctx.auth, this.ports, ctx.boundSessionId, {
+            clientName: ctx.clientName ?? ctx.clientInfo?.name,
+            ...(ctx.synthetic ? { synthetic: true } : {}),
+          });
           if (
             typeof rawResult.projectId === 'string'
             && typeof rawResult.sessionId === 'string'
@@ -1076,7 +1106,10 @@ export class McpToolDispatcher {
     };
 
     try {
-      if (inputSchema) argsObj = normalizeToolArguments(name, inputSchema, rawArgs);
+      if (inputSchema) {
+        const normalized = normalizeToolArguments(name, inputSchema, rawArgs);
+        argsObj = pilotTurn ? inferPilotToolStudio(name, normalized) : normalized;
+      }
       return await runWithMcpToolTimeout(
         name,
         argsObj,
@@ -1235,7 +1268,10 @@ export class McpToolDispatcher {
         if (!this.ports.exports) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });
         }
-        return this.ports.exports.exportRequest(auth, args);
+        return this.ports.exports.exportRequest(auth, args, {
+          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+          ...(ctx.synthetic ? { synthetic: true } : {}),
+        });
       }
 
       case 'openmotion_export_cancel': {
@@ -1243,7 +1279,10 @@ export class McpToolDispatcher {
         if (!this.ports.exports) {
           throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });
         }
-        return this.ports.exports.exportCancel(auth, args);
+        return this.ports.exports.exportCancel(auth, args, {
+          clientName: ctx.clientName ?? ctx.clientInfo?.name,
+          ...(ctx.synthetic ? { synthetic: true } : {}),
+        });
       }
 
       case 'openmotion_game_community':
@@ -1345,7 +1384,7 @@ export class McpToolDispatcher {
           auth,
           args,
           ctx.clientInfo ? identifyHost(ctx.clientInfo) : undefined,
-          ctx.isSynthetic,
+          ctx.synthetic,
         );
       }
 
@@ -1363,7 +1402,7 @@ export class McpToolDispatcher {
           {
             clientName: resolveAuthClientAppRaw(auth, explicitClientName),
             traceId: ctx.traceId,
-            ...(ctx.isSynthetic ? { isSynthetic: true } : {}),
+            ...(ctx.synthetic ? { isSynthetic: true } : {}),
           },
         );
       }
@@ -1411,7 +1450,7 @@ export class McpToolDispatcher {
         ? {
             plan: billing.plan,
             mediaEntitlement: billing.mediaEntitlement,
-            ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}),
+            ...(billing.hasBalance !== undefined ? { hasBalance: billing.hasBalance } : {}), ...(billing.hasWalletBalance !== undefined ? { hasWalletBalance: billing.hasWalletBalance } : {}),
             ...(billing.unavailable ? { unavailable: true } : {}),
             ...(billing.signupGrantUsage ? { signupGrantUsage: billing.signupGrantUsage } : {}),
             ...(billing.signupGrant !== undefined ? { signupGrant: billing.signupGrant } : {}),

@@ -26,6 +26,7 @@ import { RemixIcon } from '../../icons/RemixIcons';
 import { openEntitlementModal, useCloudWebMode, type EntitlementHookId } from '../entitlementModalBus';
 import { currentReturnToPath } from '../authRecoveryStore';
 import { markHostedAccountSignedOut, upgradePlan, useAccountSignIn } from '../AccountSettings';
+import { ProjectPresenceBar, ProjectVisibilityControl } from '../ProjectCollabControls';
 import {
   YEAR_END_CAMPAIGN,
   campaignPricingUrl,
@@ -1362,6 +1363,7 @@ function GameProject({
   const [reload, setReload] = useState(0);
   const [sharePopoverAutoOpen, setSharePopoverAutoOpen] = useState(false);
   const [shareStatus, setShareStatus] = useState<WebPublishStatusResponse | null>(null);
+  const [visibilityBusy, setVisibilityBusy] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null), close = useRef<HTMLButtonElement>(null), stage = useRef<HTMLDivElement>(null);
   useEffect(() => {
     setShareStatus(null);
@@ -1853,6 +1855,36 @@ function GameProject({
           {trailerReady && <Button variant="plain" role="tab" className="om-nav-item" aria-selected={view === 'trailer'} onClick={() => { if (view !== 'trailer') reportGameClick('game_detail', 'game_tab', game, { game_view: 'trailer' }); setView('trailer'); }}><RemixIcon name="film-line" size={15} />{t('Trailer')}</Button>}
         </div> : <span />}
         <span className="om-game-preview-tools">
+          {mine && (
+            <>
+              <ProjectPresenceBar
+                kind="game"
+                projectId={game.id}
+                visibility={game.visibility}
+              />
+              <ProjectVisibilityControl
+                visibility={game.visibility}
+                isOwner={game.isOwner !== false}
+                busy={visibilityBusy}
+                onChangeVisibility={async (next) => {
+                  if (visibilityBusy) return;
+                  setVisibilityBusy(true);
+                  try {
+                    await gameApi.updateVisibility(game.id, next);
+                    onChange({ ...game, visibility: next });
+                    notify(next === 'team' ? t('Shared with team') : t('Set to private'), 'info');
+                  } catch (error) {
+                    notify(
+                      error instanceof Error ? error.message : t('Could not update visibility.'),
+                      'error',
+                    );
+                  } finally {
+                    setVisibilityBusy(false);
+                  }
+                }}
+              />
+            </>
+          )}
           {playable && !game.external && !offline && !cloud && (
             <WebPublishPopover
               targetKind="game"

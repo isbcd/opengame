@@ -35,7 +35,7 @@ import { IconButton } from 'open-design-ui/icon-button';
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from 'open-design-ui/popover';
 import { useLocation, useNavigate } from 'react-router';
 import { buildWorkspacePath, parseWorkspacePath } from '../../router/paths';
-import { canOpenExport, confirmCanvasLeave, useAppStore, useCanvasSaveStatus } from '../../store/useAppStore';
+import { canOpenExport, confirmCanvasLeave, isCloudWorkspaceReadOnly, useAppStore, useCanvasSaveStatus } from '../../store/useAppStore';
 import { useI18n } from '../../store/useI18n';
 import { trackUiClick } from '../../tracking/tracert';
 import { useElementViewed } from '../../tracking/useElementViewed';
@@ -44,6 +44,7 @@ import { ConfirmDialog } from '../common/ConfirmDialog';
 import { OpenTvMark } from '../common/OpenTvMark';
 import { SelectDropdown } from '../common/SelectDropdown';
 import { RenameCanvasDialog } from './RenameCanvasDialog';
+import { TvProjectCollabControls } from './TvProjectCollabControls';
 import { LazyStyle } from '../common/LazyStyle';
 import canvasSubbarCss from './canvas-subbar.css?inline';
 
@@ -81,6 +82,7 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
   const project = useAppStore((s) => s.getActiveProject());
   const activeProjectId = project?.id;
   const createProject = useAppStore((s) => s.createProject);
+  const workspaceReadOnly = useAppStore((s) => isCloudWorkspaceReadOnly(s.accountStatus));
   const activeCanvasId = useAppStore((s) => s.activeCanvasId);
   const exportEnabled = useAppStore(canOpenExport);
   const loadedCanvases = useAppStore((s) => s.canvases);
@@ -371,11 +373,12 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
               type="button"
               variant="ghost"
               size="xs"
+              disabled={workspaceReadOnly}
               title={copy.newProject}
               aria-label={copy.newProject}
               icon={<RiAddLine size={13} aria-hidden="true" />}
               onClick={async () => {
-                if (!await confirmCanvasLeave()) return;
+                if (workspaceReadOnly || !await confirmCanvasLeave()) return;
                 trackUiClick('project_create', 'create_blank', { trigger: 'host_subbar' });
                 const created = await createProject({
                   name: copy.projectName(projects.length + 1),
@@ -402,8 +405,10 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
           icon={<RiAddLine size={16} aria-hidden="true" />}
           aria-label={t.workspace.addCanvas}
           data-testid="add-canvas-btn"
+          disabled={workspaceReadOnly}
           loading={creatingCanvas}
           onClick={async () => {
+            if (workspaceReadOnly) return;
             setCanvasMenuOpen(false);
             trackUiClick('canvas_header', 'create_canvas', {
               work_id: project.id,
@@ -1031,6 +1036,8 @@ export function CanvasSubBar({ hostChrome = false, inert = false }: { hostChrome
             </div>
           </PopoverContent>
         </Popover>
+
+        <TvProjectCollabControls project={project} isZh={isZh} />
 
         {!hostChrome && (
           <Button

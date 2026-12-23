@@ -1,12 +1,13 @@
 import { requiresPlatformResolver } from '../../../../packages/opentv-shared/remake-link.ts';
 import { resolver } from './resolver.ts';
+import { platformFailureDetail, platformFormats } from './platform-import.ts';
 import { runCommand } from '../child-processes.ts';
 import { lookup } from 'node:dns/promises';
 import { createWriteStream } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
-import { BlockList, connect, isIP, type Socket } from 'node:net';
+import { BlockList, connect, isIP, type Socket, type TcpNetConnectOpts } from 'node:net';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
@@ -79,12 +80,16 @@ globalV6.addSubnet('2000::', 3, 'ipv6');
 blocked.addSubnet('2001::', 23, 'ipv6');
 blocked.addSubnet('2001:db8::', 32, 'ipv6');
 blocked.addSubnet('2002::', 16, 'ipv6');
+blocked.addSubnet('3fff::', 20, 'ipv6');
 
 function unsafeUrl() {
   return new RemakeError(400, 'UNSAFE_URL', 'Provide a public HTTP or HTTPS video URL.');
 }
 
-export async function resolvePublicUrl(raw: string, resolve = lookup) {
+type Resolve = (host: string, options: { all: true; order: 'ipv4first' }) =>
+  Promise<Array<{ address: string; family: number }>>;
+
+async function resolveDestination(raw: string, resolve: Resolve) {
   let url: URL;
   try { url = new URL(raw); } catch { throw unsafeUrl(); }
   const host = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '').toLowerCase();
@@ -100,7 +105,28 @@ export async function resolvePublicUrl(raw: string, resolve = lookup) {
     isIP(address) === 4 ? blocked.check(address) :
       isIP(address) !== 6 || !globalV6.check(address, 'ipv6') || blocked.check(address, 'ipv6')
   )) throw unsafeUrl();
+  return { url, addresses };
+}
+
+export async function resolvePublicUrl(raw: string, resolve = lookup) {
+  const { url, addresses } = await resolveDestination(raw, resolve);
   return { url, address: addresses[0].address };
+}
+
+// A CDN can return several addresses and its first edge can be unreachable.
+// Race TCP connections only, using the same checked DNS answer. No new lookup
+// and no alternate attempts after a connection (including any HTTP rejection).
+export async function platformTunnel(authority: string, resolve: Resolve = lookup): Promise<TcpNetConnectOpts> {
+  const { url, addresses } = await resolveDestination('https://' + authority, resolve);
+  const records = addresses.slice(0, 4);
+  return {
+    host: url.hostname.replace(/^\[|\]$/g, ''), port: Number(url.port || 443),
+    autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 1500,
+    lookup: (_host, options, done) => {
+      if (options.all) done(null, records);
+      else done(null, records[0].address, records[0].family);
+    },
+  };
 }
 
 export async function videoLinkCapabilities() {
@@ -147,7 +173,7 @@ async function downloadPage(url: URL, dir: string, signal: AbortSignal, progress
       upstream.on('error', () => res.destroy());
       res.on('close', () => upstream.destroy());
       req.pipe(upstream);
-    } catch { res.writeHead(403).end(); }
+    } catch { res.writeHead(403, 'OpenTV URL blocked').end(); }
   });
   proxy.on('connection', socket => {
     sockets.add(socket);
@@ -156,9 +182,10 @@ async function downloadPage(url: URL, dir: string, signal: AbortSignal, progress
   });
   proxy.on('connect', async (req, socket, head) => {
     try {
-      const { url: target, address } = await resolvePublicUrl('https://' + req.url);
+      if (!req.url) throw unsafeUrl();
+      const target = await platformTunnel(req.url);
       if (socket.destroyed || signal.aborted) throw unsafeUrl();
-      const upstream = connect(Number(target.port || 443), address, () => {
+      const upstream = connect(target, () => {
         socket.write('HTTP/1.1 200 Connection Established\r\n\r\n');
         if (head.length) upstream.write(head);
         socket.pipe(upstream);
@@ -189,11 +216,7 @@ async function downloadPage(url: URL, dir: string, signal: AbortSignal, progress
       '--retries', String(YTDLP_RETRIES),
       '--extractor-retries', String(YTDLP_EXTRACTOR_RETRIES),
       '--fragment-retries', String(YTDLP_RETRIES),
-      '--max-filesize', '500M', '-f',
-      // The bundled FFmpeg has no software AV1 decoder. Prefer a decodable MP4 at the same size.
-      '(bestvideo[height<=1080][ext=mp4][vcodec^=avc]+bestaudio[ext=m4a]/best[ext=mp4][vcodec^=avc]/' +
-        'bestvideo[height<=1080][ext=mp4][vcodec!^=av01]+bestaudio[ext=m4a]/best[ext=mp4]/best)' +
-        '[protocol~="^(https?|m3u8_native|http_dash_segments)$"]',
+      '--max-filesize', '500M', '-f', platformFormats,
       '--merge-output-format', 'mp4', '-o', 'source.%(ext)s', '--', url.href,
     ], { cwd: dir, signal, killSignal: 'SIGKILL',
       env: resolverEnvironment(process.env, dir) });
@@ -275,14 +298,23 @@ export async function downloadVideo(raw: string, dir: string, options?: {
     if (error instanceof RemakeError) throw error;
     if (signal.aborted) throw new RemakeError(504, 'DOWNLOAD_TIMEOUT', 'The video download timed out.');
     const reason = error instanceof Error && 'stderr' in error ? String(error.stderr) : '';
-    if (/login required|log in|sign in|cookies|private video|HTTP Error 403|HTTP Error 429|too many requests|rate[- ]?limit|guest token|nsfw|age[- ]?restricted|protected tweets|authentication|unable to extract.*(?:twitter|x\.com)/i.test(reason)) {
-      throw new RemakeError(422, 'VIDEO_RESTRICTED', 'Video requires access.');
-    }
-    if (/no video could be found|not found|deleted|suspended|does not exist|HTTP Error 404|status.*unavailable/i.test(reason)) {
-      throw new RemakeError(422, 'VIDEO_GONE', 'Video unavailable.');
-    }
-    if (/unsupported url/i.test(reason)) throw new RemakeError(422, 'VIDEO_UNSUPPORTED', 'Unsupported link.');
-    throw new RemakeError(422, 'DOWNLOAD_FAILED', 'Could not download the video. Try a direct MP4 URL or local upload.');
+    const detail = platformFailureDetail(reason);
+    const { code } = detail;
+    const message = {
+      DOWNLOAD_TIMEOUT: 'The video download timed out.',
+      UNSAFE_URL: 'Blocked video URL.',
+      VIDEO_RATE_LIMITED: 'Too many requests. Try again later.',
+      VIDEO_LOGIN_REQUIRED: 'The video platform requires sign-in.',
+      VIDEO_RESTRICTED: 'The platform declined this request.',
+      VIDEO_GONE: 'Video unavailable.',
+      VIDEO_UNSUPPORTED: 'Unsupported link.',
+      VIDEO_FORMAT_UNAVAILABLE: 'No compatible video format is available.',
+      VIDEO_NETWORK_ERROR: 'Could not reach the video site.',
+      MEDIA_PROCESSING_FAILED: 'Could not process the downloaded streams.',
+      DOWNLOAD_FAILED: 'Could not download the video. Try a direct MP4 URL or local upload.',
+    }[code];
+    const failure = new RemakeError(code === 'DOWNLOAD_TIMEOUT' ? 504 : 422, code, message);
+    throw reason ? Object.assign(failure, detail) : failure;
   } finally {
     dispose();
   }

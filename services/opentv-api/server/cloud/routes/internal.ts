@@ -76,6 +76,7 @@ import {
   assignDefaultDagPositions,
   ensureNodeLabel,
   normalizeAuthorGraph,
+  normalizeCanonicalNodeType,
   normalizeNodeDataFields,
   preprocessAuthorRequestBody,
 } from './internal-canvas-normalize.ts';
@@ -271,8 +272,10 @@ const FORBIDDEN_OUTPUT_KEYS = new Set([
   'outputs',
   'outputText',
   'takeHistory',
+  'takes',
   'activeTakeIndex',
   'activeTakeId',
+  'activeOrderSeq',
   'lastJobId',
   'lastCostUsd',
   'generatedUrl',
@@ -355,6 +358,90 @@ function scanValueForForbiddenOutputWrites(value: unknown, depth: number): strin
     }
   }
   return null;
+}
+
+const PRESERVED_SERVER_OUTPUT_KEYS = [
+  'outputAssets',
+  'outputText',
+  'takeHistory',
+  'takes',
+  'activeTakeIndex',
+  'activeTakeId',
+  'activeOrderSeq',
+  'lastJobId',
+  'lastCostUsd',
+  'generatedAt',
+  'generationRunId',
+] as const;
+
+/**
+ * Carries forward server-owned bound/generated output slots (`outputAssets`, `takeHistory`, etc.)
+ * across whole-graph replacements (`input.graph` / `replace_graph`) when a node keeps the same
+ * `(id, canonicalType)`. Prevents full-graph rewrites from silently wiping bound uploaded photos
+ * or paid media history while callers remain blocked from forging output slots directly.
+ */
+export function preserveServerNodeOutputs<
+  T extends { id: string; type?: string; position?: { x: number; y: number }; data: Record<string, unknown> },
+>(
+  prevNodes: readonly { id: string; type?: string; position?: { x: number; y: number }; data?: Record<string, unknown> }[] | undefined,
+  nextNodes: readonly T[],
+): T[] {
+  if (!Array.isArray(prevNodes) || prevNodes.length === 0) return [...nextNodes];
+  const prevById = new Map(prevNodes.map(n => [n.id, n]));
+  return nextNodes.map(nextNode => {
+    const prevNode = prevById.get(nextNode.id);
+    if (!prevNode) return nextNode;
+    const prevData = prevNode.data && typeof prevNode.data === 'object' ? prevNode.data : {};
+    const nextData = nextNode.data && typeof nextNode.data === 'object' ? nextNode.data : {};
+    const prevType = normalizeCanonicalNodeType(prevNode.type, prevData);
+    const nextType = normalizeCanonicalNodeType(nextNode.type, nextData);
+    if (prevType !== nextType) return nextNode;
+
+    const inheritedSlots: Record<string, unknown> = {};
+    for (const key of PRESERVED_SERVER_OUTPUT_KEYS) {
+      if (prevData[key] !== undefined) {
+        inheritedSlots[key] = prevData[key];
+      }
+    }
+    const hasExistingOutput =
+      (Array.isArray(prevData.outputAssets) && prevData.outputAssets.length > 0)
+      || (typeof prevData.outputText === 'string' && prevData.outputText.length > 0);
+    if (Object.keys(inheritedSlots).length === 0 && !hasExistingOutput && (nextNode.position || !prevNode.position)) {
+      return nextNode;
+    }
+
+    // Server-owned output slots always take precedence over caller-supplied fields.
+    const mergedData: Record<string, unknown> = {
+      ...nextData,
+      ...inheritedSlots,
+    };
+    if (hasExistingOutput) {
+      if (mergedData.status === undefined && typeof prevData.status === 'string') {
+        mergedData.status = prevData.status;
+      }
+      const hasNextModel = typeof mergedData.model === 'string' && mergedData.model.trim().length > 0;
+      const genInputsChanged =
+        hasNextModel
+        && (
+          String(prevData.prompt ?? '') !== String(mergedData.prompt ?? '')
+          || String(prevData.model ?? '') !== String(mergedData.model ?? '')
+          || String(prevData.mode ?? '') !== String(mergedData.mode ?? '')
+        );
+      if (genInputsChanged) {
+        mergedData.stale = true;
+      } else if (mergedData.stale === undefined && typeof prevData.stale === 'boolean') {
+        mergedData.stale = prevData.stale;
+        if (prevData.stale === true && prevData.staleReason !== undefined && mergedData.staleReason === undefined) {
+          mergedData.staleReason = prevData.staleReason;
+        }
+      }
+    }
+    return {
+      ...nextNode,
+      ...(!nextNode.position && prevNode.position ? { position: prevNode.position } : {}),
+      data: mergedData,
+    };
+  });
 }
 
 function hasForbiddenOutputWrites(data: Record<string, unknown> | undefined): string | null {
@@ -1081,7 +1168,10 @@ export function internalSuperAgentRoutes(
             ...(current.graph?.aspectRatio && !input.graph.aspectRatio ? { aspectRatio: current.graph.aspectRatio } : {}),
             ...input.graph,
             nodes: assignDefaultDagPositions(
-              input.graph.nodes.map(n => ensureNodeLabel(n)),
+              preserveServerNodeOutputs(
+                current.graph?.nodes,
+                input.graph.nodes.map(n => ensureNodeLabel(n)),
+              ),
               input.graph.edges,
             ),
             edges: [...input.graph.edges],
@@ -1112,7 +1202,10 @@ export function internalSuperAgentRoutes(
               ...(nextGraph.aspectRatio && !op.graph.aspectRatio ? { aspectRatio: nextGraph.aspectRatio } : {}),
               ...op.graph,
               nodes: assignDefaultDagPositions(
-                op.graph.nodes.map(n => ensureNodeLabel(n)),
+                preserveServerNodeOutputs(
+                  nextGraph.nodes,
+                  op.graph.nodes.map(n => ensureNodeLabel(n)),
+                ),
                 op.graph.edges,
               ),
               edges: [...op.graph.edges],
@@ -1134,7 +1227,14 @@ export function internalSuperAgentRoutes(
               };
             }
             if (nextGraph.nodes.some(n => n.id === op.node!.id)) {
-              return { status: 409 as const, body: { error: 'DUPLICATE_NODE', nodeId: op.node.id } };
+              return {
+                status: 409 as const,
+                body: {
+                  error: 'DUPLICATE_NODE',
+                  nodeId: op.node.id,
+                  message: `DUPLICATE_NODE: Node "${op.node.id}" already exists on canvas; use update_node to modify it instead of add_node.`,
+                },
+              };
             }
             const normalized = ensureNodeLabel(op.node);
             if (!normalized.position) {
@@ -1179,8 +1279,18 @@ export function internalSuperAgentRoutes(
           }
           case 'connect_nodes': {
             if (!op.edge) return { status: 400 as const, body: { error: 'INVALID_EDGE' } };
-            if (!nextGraph.nodes.some(n => n.id === op.edge!.source) || !nextGraph.nodes.some(n => n.id === op.edge!.target)) {
-              return { status: 404 as const, body: { error: 'NODE_NOT_FOUND' } };
+            const missingNodeIds = [op.edge.source, op.edge.target].filter(
+              endpointId => !nextGraph.nodes.some(n => n.id === endpointId),
+            );
+            if (missingNodeIds.length > 0) {
+              return {
+                status: 404 as const,
+                body: {
+                  error: 'NODE_NOT_FOUND',
+                  missingNodeIds,
+                  message: `NODE_NOT_FOUND: connect_nodes references missing node(s): ${missingNodeIds.join(', ')}.`,
+                },
+              };
             }
             nextGraph.edges.push(op.edge);
             break;
@@ -1198,9 +1308,44 @@ export function internalSuperAgentRoutes(
 
       nextGraph = normalizeAuthorGraph(nextGraph);
 
-      const ids = new Set(nextGraph.nodes.map(n => n.id));
-      if (ids.size !== nextGraph.nodes.length || nextGraph.edges.some(e => !ids.has(e.source) || !ids.has(e.target))) {
-        return { status: 400 as const, body: { error: 'INVALID_GRAPH' } };
+      const ids = new Set<string>();
+      const duplicateNodeIds: string[] = [];
+      for (const n of nextGraph.nodes) {
+        if (ids.has(n.id)) {
+          if (!duplicateNodeIds.includes(n.id)) duplicateNodeIds.push(n.id);
+        } else {
+          ids.add(n.id);
+        }
+      }
+      const danglingEdges = nextGraph.edges
+        .filter(e => !ids.has(e.source) || !ids.has(e.target))
+        .map(e => ({
+          ...(e.id ? { edgeId: e.id } : {}),
+          source: e.source,
+          target: e.target,
+          missingNodeIds: [e.source, e.target].filter(endpointId => !ids.has(endpointId)),
+        }));
+      if (duplicateNodeIds.length > 0 || danglingEdges.length > 0) {
+        const reasons: string[] = [];
+        if (duplicateNodeIds.length > 0) {
+          reasons.push(`duplicate node ID(s): ${duplicateNodeIds.join(', ')}`);
+        }
+        if (danglingEdges.length > 0) {
+          const summary = danglingEdges
+            .slice(0, 8)
+            .map(e => `${e.source}->${e.target} (missing ${e.missingNodeIds.join(', ')})`)
+            .join('; ');
+          reasons.push(`dangling edge(s): ${summary}`);
+        }
+        return {
+          status: 400 as const,
+          body: {
+            error: 'INVALID_GRAPH',
+            message: `INVALID_GRAPH: ${reasons.join(' | ')}.`,
+            ...(duplicateNodeIds.length > 0 ? { duplicateNodeIds } : {}),
+            ...(danglingEdges.length > 0 ? { danglingEdges } : {}),
+          },
+        };
       }
 
       if (shouldCheckCatalog) {
@@ -2184,6 +2329,26 @@ export function internalSuperAgentRoutes(
     throw new Denied(400, 'INVALID_ASPECT_RATIO');
   }
 
+  function pickInteractiveVariableId(rec: Record<string, unknown>): string | undefined {
+    const candidate = [
+      rec.variableId,
+      rec.variable_id,
+      rec.varId,
+      rec.var_id,
+      rec.variable,
+      rec.variableName,
+      rec.varName,
+      rec.key,
+      rec.var,
+      rec.name,
+      rec.target,
+      rec.field,
+      rec.flag,
+      rec.id,
+    ].find(v => typeof v === 'string' && v.trim().length > 0) as string | undefined;
+    return candidate?.trim();
+  }
+
   function normalizeInteractiveCondition(raw: unknown): unknown {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
     const cond = raw as Record<string, unknown>;
@@ -2191,7 +2356,7 @@ export function internalSuperAgentRoutes(
       ? cond.clauses
       : Array.isArray(cond.conditions)
         ? cond.conditions
-        : (cond.variableId ?? cond.variable ?? cond.key ?? cond.var)
+        : pickInteractiveVariableId(cond)
           ? [cond]
           : undefined;
     if (!rawClauses) return raw;
@@ -2203,22 +2368,51 @@ export function internalSuperAgentRoutes(
     const clauses = rawClauses.map(entry => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
       const c = entry as Record<string, unknown>;
-      const varId = [c.variableId, c.variable, c.key, c.var, c.id].find(
-        v => typeof v === 'string' && v.trim().length > 0,
-      ) as string | undefined;
+      const varId = pickInteractiveVariableId(c);
       const rawOp = typeof c.op === 'string' ? c.op.trim().toLowerCase()
         : typeof c.operator === 'string' ? c.operator.trim().toLowerCase() : '';
+      const mappedOp = rawOp ? (opAlias[rawOp] ?? rawOp) : (c.value !== undefined ? 'eq' : '');
       return {
         ...c,
-        ...(varId ? { variableId: varId.trim() } : {}),
-        ...(rawOp ? { op: opAlias[rawOp] ?? rawOp } : {}),
+        ...(varId ? { variableId: varId } : {}),
+        ...(mappedOp ? { op: mappedOp } : {}),
       };
     });
     const mode = cond.mode === 'any' || cond.mode === 'all' ? cond.mode : 'all';
     return { mode, clauses };
   }
 
+  function parseShorthandEffectValue(varId: string, rawVal: unknown): Record<string, unknown> {
+    if (typeof rawVal === 'string') {
+      const m = /^([+-])\s*(\d+(?:\.\d+)?)$/.exec(rawVal.trim());
+      if (m) {
+        return { variableId: varId, op: m[1] === '-' ? 'sub' : 'add', value: Number(m[2]) };
+      }
+      if (rawVal.trim().toLowerCase() === 'toggle') {
+        return { variableId: varId, op: 'toggle' };
+      }
+    }
+    return { variableId: varId, op: 'set', value: rawVal };
+  }
+
+  const EFFECT_META_KEYS = new Set([
+    'variableId', 'variable_id', 'varId', 'var_id', 'variable', 'variableName', 'varName',
+    'key', 'var', 'name', 'target', 'field', 'flag', 'id',
+    'op', 'operator', 'action', 'value', 'delta', 'amount', 'type',
+  ]);
+
   function normalizeInteractiveEffects(raw: unknown): unknown {
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      const mapObj = raw as Record<string, unknown>;
+      if (pickInteractiveVariableId(mapObj)) {
+        return normalizeInteractiveEffects([mapObj]);
+      }
+      const entries = Object.entries(mapObj).filter(([k]) => k.trim().length > 0 && !EFFECT_META_KEYS.has(k));
+      if (entries.length > 0) {
+        return entries.map(([k, v]) => parseShorthandEffectValue(k.trim(), v));
+      }
+      return raw;
+    }
     if (!Array.isArray(raw)) return raw;
     const opAlias: Record<string, string> = {
       '=': 'set', assign: 'set',
@@ -2229,17 +2423,33 @@ export function internalSuperAgentRoutes(
     return raw.map(entry => {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return entry;
       const e = entry as Record<string, unknown>;
-      const varId = [e.variableId, e.variable, e.key, e.var, e.id].find(
-        v => typeof v === 'string' && v.trim().length > 0,
-      ) as string | undefined;
+      const varId = pickInteractiveVariableId(e);
+      if (!varId) {
+        const kv = Object.entries(e).filter(([k]) => k.trim().length > 0 && !EFFECT_META_KEYS.has(k));
+        if (kv.length === 1) {
+          return parseShorthandEffectValue(kv[0][0].trim(), kv[0][1]);
+        }
+      }
       const rawOp = typeof e.op === 'string' ? e.op.trim().toLowerCase()
         : typeof e.operator === 'string' ? e.operator.trim().toLowerCase()
           : typeof e.action === 'string' ? e.action.trim().toLowerCase() : '';
-      const mappedOp = opAlias[rawOp] ?? rawOp;
-      const val = e.value ?? e.delta ?? e.amount;
+      let mappedOp = opAlias[rawOp] ?? rawOp;
+      let val = e.value ?? e.delta ?? e.amount;
+      if (!mappedOp) {
+        if (e.delta !== undefined) {
+          if (typeof e.delta === 'number' && Number.isFinite(e.delta) && e.delta < 0) {
+            mappedOp = 'sub';
+            val = Math.abs(e.delta);
+          } else {
+            mappedOp = 'add';
+          }
+        } else if (val !== undefined) {
+          mappedOp = 'set';
+        }
+      }
       return {
         ...e,
-        ...(varId ? { variableId: varId.trim() } : {}),
+        ...(varId ? { variableId: varId } : {}),
         ...(mappedOp ? { op: mappedOp } : {}),
         ...(val !== undefined ? { value: val } : {}),
       };

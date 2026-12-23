@@ -114,6 +114,10 @@ export interface ProjectMetadata {
   tags?: string[];
   adaptationMeta?: ProjectAdaptationMeta;
   sourceTemplateId?: string;
+  visibility?: 'private' | 'team';
+  isOwner?: boolean;
+  ownerName?: string | null;
+  ownerAvatarUrl?: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -806,6 +810,8 @@ export interface AccountStatus {
   workspaceName?: string;
   workspaceType?: OpenDesignWorkspaceType;
   workspaceRole?: string;
+  writable?: boolean;
+  effectiveWriteAccess?: 'writable' | 'read_only' | 'unknown';
   activeWorkspace?: OpenDesignWorkspaceSummary;
   /** An available fallback is only a proposal until the user selects it. */
   workspaceConfirmationRequired?: boolean;

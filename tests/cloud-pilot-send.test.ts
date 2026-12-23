@@ -225,6 +225,9 @@ function setup(options: {
     async mountAttachments(_turn, session, shelfProjectId) {
       calls.push(`mount-attachments:${session.sessionId}:${shelfProjectId}`);
     },
+    async remountProject(_turn, session, project) {
+      calls.push(`remount-project:${session.sessionId}:${project.projectId}:${project.shelfProjectId}:${project.access}`);
+    },
   };
   const controller = new AbortController();
   pilot.persisted = () => structuredClone(writes.at(-1));
@@ -735,10 +738,15 @@ test('pilot turn: neutral cross-modality and bugfix prompts keep entry_mode supe
     });
     (run.turn as { turnUserMessageId?: string }).turnUserMessageId = msgId;
     await runPilotTurn(run.turn, { requestId: `req-neutral-${idx}`, text: prompt }, run.deps);
-    assert.equal(
-      run.pilot.sends[0].text,
-      `${prompt}\n\n<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>`,
+    assert.ok(
+      run.pilot.sends[0].text.startsWith(
+        `${prompt}\n\n<opendesign_turn_context><entry_mode>super-agent</entry_mode></opendesign_turn_context>`,
+      ),
       `neutral prompt should keep super-agent with omitted clarification: ${prompt}`,
+    );
+    assert.match(
+      run.pilot.sends[0].text,
+      /<opendesign_design_runtime_guidance>[\s\S]*Non-creation questions & consultation[\s\S]*Never call `prototype_verify`[\s\S]*\/tmp\/\*[\s\S]*allorigins/,
     );
 
     // Simulating Turn 1 completing without an artifact (e.g. Choice Card reply) must keep intent neutral on Turn 2.
@@ -1271,6 +1279,45 @@ test('pilot turn: attachments are handed over to the game\'s project before the 
   assert.deepEqual(await runPilotTurn(failing.turn, turnInput, failing.deps), { state: 'failed', error: ATTACHMENT_MESSAGES.unavailable });
   assert.equal(failing.pilot.sends.length, 0);
   assert.equal(failing.record.remote?.activeInput, undefined);
+
+  // OPEND-8585 (Category B1): copying new attachments into a mounted writable game remounts the game slot
+  // on both warm and fresh/restarted sessions (ensureSession mounts the game before handOver copies files),
+  // while idempotent no-op handovers skip remount.
+  const warmCopied = setup({ session: { fresh: false, game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
+  warmCopied.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => { throw new Error('not used for writable game'); },
+    handOver: async () => ({ text: '', attachments: [image], copiedToShelf: true }),
+  };
+  assert.equal((await runPilotTurn(warmCopied.turn, turnInput, warmCopied.deps)).state, 'idle');
+  assert.ok(warmCopied.calls.includes('remount-project:s-1:g-1:game-project-1:rw'));
+
+  const freshCopied = setup({ session: { fresh: true, game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
+  freshCopied.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => { throw new Error('not used for writable game'); },
+    handOver: async () => ({ text: '', attachments: [image], copiedToShelf: true }),
+  };
+  assert.equal((await runPilotTurn(freshCopied.turn, turnInput, freshCopied.deps)).state, 'idle');
+  assert.ok(freshCopied.calls.includes('remount-project:s-1:g-1:game-project-1:rw'));
+
+  const warmNoop = setup({ session: { fresh: false, game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
+  warmNoop.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => { throw new Error('not used for writable game'); },
+    handOver: async () => ({ text: '', attachments: [image] }),
+  };
+  assert.equal((await runPilotTurn(warmNoop.turn, turnInput, warmNoop.deps)).state, 'idle');
+  assert.ok(!warmNoop.calls.some(call => call.startsWith('remount-project:')));
+
+  const freshNoop = setup({ session: { fresh: true, game: { gameId: 'g-1', shelfProjectId: 'game-project-1' } } });
+  freshNoop.deps.attachments = {
+    hasFiles: true,
+    conversationProject: async () => { throw new Error('not used for writable game'); },
+    handOver: async () => ({ text: '', attachments: [image], copiedToShelf: false }),
+  };
+  assert.equal((await runPilotTurn(freshNoop.turn, turnInput, freshNoop.deps)).state, 'idle');
+  assert.ok(!freshNoop.calls.some(call => call.startsWith('remount-project:')));
 });
 
 test('pilot turn: without a game, the files go to the conversation\'s attachments project, mounted read-only after they are copied (OPEND-6562)', async () => {
@@ -1754,6 +1801,47 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
     undefined,
   );
 
+  // Neutral homepage super-agent receives universal cloud sandbox/delivery guardrails (OPEND-8627),
+  // unless a game project or publish flow is active.
+  const neutralHome = pilotDesignRuntimeGuidance({
+    entryMode: 'super-agent',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(neutralHome);
+  assert.match(neutralHome, /Non-creation questions & consultation/);
+  assert.match(neutralHome, /Never call `prototype_verify`/);
+  assert.match(neutralHome, /≤ 18 KB/);
+  assert.match(neutralHome, /mount_conflict/);
+  assert.match(neutralHome, /allorigins/);
+  assert.equal(
+    pilotDesignRuntimeGuidance({
+      entryMode: 'super-agent',
+      hasWritableDesignProject: false,
+      hasReadOnlyDesignProject: false,
+      hasGameProject: true,
+      isFollowUpTurn: false,
+      isSlidesDeck: false,
+      attachedTemplateIds: [],
+    }),
+    undefined,
+  );
+  assert.equal(
+    pilotDesignRuntimeGuidance({
+      entryMode: 'super-agent',
+      hasWritableDesignProject: false,
+      hasReadOnlyDesignProject: false,
+      hasPublishInstructions: true,
+      isFollowUpTurn: false,
+      isSlidesDeck: false,
+      attachedTemplateIds: [],
+    }),
+    undefined,
+  );
+
   const followUp = pilotDesignRuntimeGuidance({
     entryMode: 'website',
     hasWritableDesignProject: true,
@@ -1766,10 +1854,15 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
   assert.match(followUp, /Fast follow-up edits/);
   assert.match(followUp, /do NOT call `prototype_verify` or launch headless Chromium/);
   assert.match(followUp, /never call `write`\/`read`\/`edit` on `\/tmp\/\*`/);
+  assert.match(followUp, /instead of `\/workspace\/projects\/_outputs\/`/);
+  assert.match(followUp, /Python has no `PIL` or `numpy`/);
   assert.match(followUp, /batch independent `write` calls for distinct files/);
   assert.doesNotMatch(followUp, /沙箱工作区正忙/);
   assert.match(followUp, /strictly mutually exclusive/);
+  assert.match(followUp, /published `\{ aspect_ratio, resolution \}` combination/);
   assert.match(followUp, /at most ONCE/);
+  assert.match(followUp, /short 8–12s waits/);
+  assert.match(followUp, /omit `requestId`/);
 
   const deckWithTpl = pilotDesignRuntimeGuidance({
     entryMode: 'slides',
@@ -1853,6 +1946,26 @@ test('pilotDesignRuntimeGuidance emits fast verification, template direct-create
 
   const wrapped = buildPilotInput({ text: 'Edit title', designGuidance: followUp });
   assert.match(wrapped, /<opendesign_design_runtime_guidance>[\s\S]*Fast follow-up edits[\s\S]*<\/opendesign_design_runtime_guidance>$/);
+
+  // OPEND-8685: Pre-selected prototype/design entryMode must declare Query Discovery > manual mode
+  // BEFORE the HTML Design project creation rule, and enforce the raster-vs-HTML image dual-route boundary.
+  const preselectedPrototype = pilotDesignRuntimeGuidance({
+    entryMode: 'design',
+    designScenario: 'prototype',
+    hasWritableDesignProject: false,
+    hasReadOnlyDesignProject: false,
+    isFollowUpTurn: false,
+    isSlidesDeck: false,
+    attachedTemplateIds: [],
+  });
+  assert.ok(preselectedPrototype);
+  const queryPrecedenceIdx = preselectedPrototype.indexOf('Query Discovery > manual composer selection');
+  const designCreateIdx = preselectedPrototype.indexOf('Create & mount a Design project FIRST (HARD RULE)');
+  assert.ok(queryPrecedenceIdx >= 0, 'Must emit Query Discovery > manual mode precedence rule');
+  assert.ok(designCreateIdx > queryPrecedenceIdx, 'Query precedence rule must appear BEFORE Design project creation rule');
+  assert.match(preselectedPrototype, /<option key="designScenario">/);
+  assert.match(preselectedPrototype, /NEVER create a `studio="design"` HTML project/);
+  assert.match(preselectedPrototype, /NEVER wrap a standalone requested poster\/image inside an HTML Design project/);
 });
 
 test('collectToolChangedFiles ignores failed or blocked out-of-workspace file writes', () => {

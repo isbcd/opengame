@@ -349,6 +349,7 @@ export const exportRenderPayloadSchema = z.object({
   workId: uuidSchema.optional(),
   exportRoute: z.enum(['mcp', 'studio']).optional(),
   skipArchive: z.boolean().optional(),
+  isSynthetic: z.boolean().optional(),
   telemetryOptOut: z.boolean().optional(),
   settings: z.record(z.string(), z.unknown()).optional(),
   expected: z

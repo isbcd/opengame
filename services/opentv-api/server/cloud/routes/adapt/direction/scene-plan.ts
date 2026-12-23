@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { episodeLimitWarning, runtimeSec } from '../../../../../../../packages/opentv-shared/adapt-timing.ts';
 import { dialogueText, prepareSceneDialogue } from '../../../../../../../packages/opentv-shared/scene-dialogue.ts';
 import copy from './scene-plan-copy.json' with { type: 'json' };
+import { motionAtCut } from './continuity.ts';
 import { loadCreativeSopBundle } from './creative-sop.ts';
 import { alignRehearsal, cleanScreenplay, rehearseScene, speechTail, sceneDialogueProblem, sceneWritingDirection } from './scene-writing.ts';
 
@@ -273,10 +274,11 @@ function joinPieces(pieces: Take[]) {
     const start = offset;
     lines.push(...p.lines.map(l => ({ ...l, startSec: l.startSec + start, endSec: l.endSec + start })));
     offset += p.durationSec;
+    const motion = motionAtCut(pieces[k - 1], p)?.motion ?? p.motionPrompt;
     const opening = p.handoff === 'reverse' ? '换机位，状态接前一刻' :
       p.handoff === 'continue' ? '同机位接动作' : '接续上节';
     return '全段第' + start + '–' + offset + '秒（以下动作从本小节0秒算起）：' +
-      (k ? p.camera + '。' + opening + '：' + p.visualPrompt + '。' : '') + p.motionPrompt;
+      (k ? p.camera + '。' + opening + '：' + p.visualPrompt + '。' : '') + motion;
   }).join('\n');
   return { ...pieces[0], joinedDurations: pieces.map(p => p.durationSec), title: pieces.map(p => p.title).join(' · ').slice(0, 240),
     characterIds: [...new Set(pieces.flatMap(p => p.characterIds))], durationSec: offset, motionPrompt, lines };

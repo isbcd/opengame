@@ -1,4 +1,12 @@
 import { readFile } from 'node:fs/promises';
+import {
+  defaultMotionWriteCoordinator,
+  enrichMotionMutationError,
+  extractDisjointFileWritePaths,
+  normalizeMotionTrackedPath,
+  synthesizeMotionRequestId,
+  type MotionWriteCoordinator,
+} from './motion-write-coordinator.ts';
 import { isShortFormTemplate, matchesTemplateCategory, type GalleryTemplate } from '../../shared/catalog.ts';
 import {
   buildDesignSystemMcpDetail,
@@ -25,7 +33,7 @@ import { CloudError } from '../contracts/errors.ts';
 import { BuiltinTemplateGameSource, createGameTemplateRootResolver } from '../services/game-play-service.ts';
 import type { TvInternalTemplateItem } from '../../packages/opentv-contracts/index.ts';
 import { tvActorFromAuth } from './pilot-tv-kernel.ts';
-import type { McpDomainPorts } from './tool-dispatcher.ts';
+import type { McpDomainPorts, McpToolCallMeta } from './tool-dispatcher.ts';
 
 type Args = Record<string, unknown>;
 
@@ -951,7 +959,7 @@ function resolveSubAction(
 export interface PreparedPilotMotionCall {
   readonly write: boolean;
   readonly scopes: readonly PatScope[];
-  execute(auth: AuthContext, ports: McpDomainPorts, boundSessionId?: string): Promise<Args>;
+  execute(auth: AuthContext, ports: McpDomainPorts, boundSessionId?: string, meta?: McpToolCallMeta): Promise<Args>;
 }
 
 /**
@@ -960,7 +968,12 @@ export interface PreparedPilotMotionCall {
  */
 const HEX64_REVISION_RE = /^[a-f0-9]{64}$/;
 
-export function preparePilotMotionOperation(name: string, input: Args): PreparedPilotMotionCall {
+export function preparePilotMotionOperation(
+  name: string,
+  input: Args,
+  options: { coordinator?: MotionWriteCoordinator } = {},
+): PreparedPilotMotionCall {
+  const coordinator = options.coordinator ?? defaultMotionWriteCoordinator;
   const motionSpec = getStudioSpec('motion')!;
   const params = isPlainRecord(input.params) ? input.params : {};
   const revCandidate = input.expectedRevision ?? params.expectedRevision;
@@ -1307,13 +1320,19 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
             if (!ports.versions) {
               throw new CloudError('SERVICE_UNAVAILABLE', 'Version service is not wired', { status: 503, applied: false });
             }
-            const res = await ports.versions.restoreVersion(auth, {
+            const res = await coordinator.runCoordinatedWrite({
               projectId,
-              requestId,
-              versionId,
-              expectedRevision,
-              expectedVersionId,
-              ...(typeof safeParams.presentation === 'string' ? { presentation: safeParams.presentation } : {}),
+              locks: { expectedRevision, expectedVersionId },
+              targetPaths: null,
+              execute: (resolvedLocks) =>
+                ports.versions!.restoreVersion(auth, {
+                  projectId,
+                  requestId,
+                  versionId,
+                  expectedRevision: resolvedLocks.expectedRevision,
+                  expectedVersionId: resolvedLocks.expectedVersionId,
+                  ...(typeof safeParams.presentation === 'string' ? { presentation: safeParams.presentation } : {}),
+                }),
             });
             return { studio: 'motion', ...res };
           },
@@ -1329,9 +1348,6 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
       }
       if (typeof input.projectId !== 'string' || !input.projectId.trim()) {
         throw new ToolInputError('projectId is required for opendesign_file_write.', 'projectId', 'missing');
-      }
-      if (typeof input.requestId !== 'string' || !input.requestId.trim()) {
-        throw new ToolInputError('requestId is required for Motion opendesign_file_write.', 'requestId', 'missing');
       }
       if (typeof input.expectedRevision !== 'string' || !input.expectedRevision.trim()) {
         throw new ToolInputError(
@@ -1363,10 +1379,29 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
         throw new ToolInputError('Provide files (or params.edit) to update the Motion project.', 'files', 'missing');
       }
       const projectId = input.projectId;
-      const requestId = input.requestId;
       const expectedRevision = input.expectedRevision;
       const expectedVersionId = input.expectedVersionId;
+      // Synthesize a deterministic content-based idempotency key when omitted so a 30-40s LLM write
+      // never fails schema validation on a missing requestId (OPEND-8646 / OPEND-8678).
+      const requestId =
+        typeof input.requestId === 'string' && input.requestId.trim()
+          ? input.requestId.trim()
+          : synthesizeMotionRequestId('auto-fw', {
+              projectId,
+              expectedRevision,
+              expectedVersionId,
+              files: files ?? null,
+              safeParams,
+            });
       const summary = typeof input.summary === 'string' ? input.summary : undefined;
+      const hasOpaqueMutation =
+        safeParams.edit !== undefined
+        || safeParams.textEdits !== undefined
+        || safeParams.canvas !== undefined
+        || safeParams.assetNames !== undefined
+        || safeParams.requirements !== undefined
+        || safeParams.namingLanguage !== undefined;
+      const targetPaths = extractDisjointFileWritePaths(files, hasOpaqueMutation);
 
       return {
         write: true,
@@ -1375,14 +1410,20 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
           if (!ports.projects) {
             throw new CloudError('SERVICE_UNAVAILABLE', 'Project service is not wired', { status: 503, applied: false });
           }
-          const res = await ports.projects.editProject(auth, {
-            ...safeParams,
+          const res = await coordinator.runCoordinatedWrite({
             projectId,
-            requestId,
-            expectedRevision,
-            expectedVersionId,
-            ...(files ? { files } : {}),
-            ...(summary !== undefined ? { summary } : {}),
+            locks: { expectedRevision, expectedVersionId },
+            targetPaths,
+            execute: (resolvedLocks) =>
+              ports.projects!.editProject(auth, {
+                ...safeParams,
+                projectId,
+                requestId,
+                expectedRevision: resolvedLocks.expectedRevision,
+                expectedVersionId: resolvedLocks.expectedVersionId,
+                ...(files ? { files } : {}),
+                ...(summary !== undefined ? { summary } : {}),
+              }),
           });
           return { ...res, studio: 'motion', filePolicy: motionSpec.filePolicy };
         },
@@ -1403,42 +1444,81 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
           defaultValue: 'request',
           context: 'opendesign_studio_action(studio="motion", action="export")',
         });
+        const exportArgs: Args = { ...rest };
+        if (typeof exportArgs.expectedVersionId === 'string' && exportArgs.expectedVersionId.trim()) {
+          const normalizedExpectedVersionId = exportArgs.expectedVersionId.trim();
+          if (
+            typeof exportArgs.versionId === 'string'
+            && exportArgs.versionId.trim()
+            && exportArgs.versionId.trim() !== normalizedExpectedVersionId
+          ) {
+            throw new ToolInputError(
+              'params.versionId and params.expectedVersionId cannot specify different version IDs.',
+              'params',
+              'invalid_combination',
+            );
+          }
+          exportArgs.versionId = normalizedExpectedVersionId;
+          delete exportArgs.expectedVersionId;
+        }
         if (subAction === 'cancel') {
           if (!requestId) {
             throw new ToolInputError('requestId is required to cancel a Motion export.', 'requestId', 'missing');
           }
-          if (typeof rest.jobId !== 'string' || !rest.jobId.trim()) {
+          if (typeof exportArgs.jobId !== 'string' || !exportArgs.jobId.trim()) {
             throw new ToolInputError('params.jobId is required to cancel a Motion export.', 'params', 'missing');
           }
           return {
             write: true,
             scopes: ['exports:write'],
-            async execute(auth, ports) {
+            async execute(auth, ports, _boundSessionId, meta) {
               if (!ports.exports) {
                 throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });
               }
-              const res = await ports.exports.exportCancel(auth, { projectId, requestId, jobId: rest.jobId });
+              const res = await ports.exports.exportCancel(
+                auth,
+                {
+                  projectId,
+                  requestId,
+                  jobId: exportArgs.jobId,
+                  ...(exportArgs.cancel_reason !== undefined ? { cancel_reason: exportArgs.cancel_reason } : {}),
+                  ...(exportArgs.cancelReason !== undefined ? { cancelReason: exportArgs.cancelReason } : {}),
+                },
+                meta,
+              );
               return { studio: 'motion', ...res };
             },
           };
         }
-        if (subAction === 'request' && !requestId) {
-          throw new ToolInputError('requestId is required to request a Motion export.', 'requestId', 'missing');
-        }
+        const resolvedExportRequestId =
+          requestId
+          ?? (subAction === 'request'
+            ? synthesizeMotionRequestId('auto-exp', { projectId, subAction, exportArgs })
+            : undefined);
         return {
           write: true,
           scopes: subAction === 'record_review' ? ['projects:write'] : ['exports:write'],
-          async execute(auth, ports) {
+          async execute(auth, ports, _boundSessionId, meta) {
             if (!ports.exports) {
               throw new CloudError('SERVICE_UNAVAILABLE', 'Export service is not wired', { status: 503, applied: false });
             }
-            const res = await ports.exports.exportRequest(auth, {
-              ...rest,
-              action: subAction,
-              projectId,
-              ...(requestId ? { requestId } : {}),
+            return coordinator.enqueue(projectId, async () => {
+              try {
+                const res = await ports.exports!.exportRequest(
+                  auth,
+                  {
+                    ...exportArgs,
+                    action: subAction,
+                    projectId,
+                    ...(resolvedExportRequestId ? { requestId: resolvedExportRequestId } : {}),
+                  },
+                  meta,
+                );
+                return { studio: 'motion', ...res };
+              } catch (error) {
+                throw enrichMotionMutationError(error);
+              }
             });
-            return { studio: 'motion', ...res };
           },
         };
       }
@@ -1446,9 +1526,6 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
       if (action === 'canvas') {
         if (!projectId) {
           throw new ToolInputError('projectId is required for Motion canvas reframing.', 'projectId', 'missing');
-        }
-        if (!requestId) {
-          throw new ToolInputError('requestId is required for Motion canvas reframing.', 'requestId', 'missing');
         }
         const safeParams = assertNoNestedIdentityOrControls(params, {
           context: 'opendesign_studio_action(studio="motion", action="canvas")',
@@ -1458,6 +1535,20 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
             throw new ToolInputError(`params.${requiredKey} is required for Motion canvas reframing.`, 'params', 'missing');
           }
         }
+        const expectedRevision = String(safeParams.expectedRevision);
+        const expectedVersionId = String(safeParams.expectedVersionId);
+        const compositionPath = String(safeParams.compositionPath);
+        const resolvedCanvasRequestId =
+          requestId
+          ?? synthesizeMotionRequestId('auto-cv', {
+            projectId,
+            expectedRevision,
+            expectedVersionId,
+            compositionPath,
+            ratio: safeParams.ratio,
+            fit: safeParams.fit,
+          });
+        const canvasPaths = new Set([normalizeMotionTrackedPath(compositionPath)]);
         return {
           write: true,
           scopes: ['projects:write'],
@@ -1465,17 +1556,23 @@ export function preparePilotMotionOperation(name: string, input: Args): Prepared
             if (!ports.projects) {
               throw new CloudError('SERVICE_UNAVAILABLE', 'Project service is not wired', { status: 503, applied: false });
             }
-            const res = await ports.projects.editProject(auth, {
+            const res = await coordinator.runCoordinatedWrite({
               projectId,
-              requestId,
-              expectedRevision: safeParams.expectedRevision,
-              expectedVersionId: safeParams.expectedVersionId,
-              ...(typeof safeParams.summary === 'string' ? { summary: safeParams.summary } : {}),
-              canvas: {
-                compositionPath: safeParams.compositionPath,
-                ratio: safeParams.ratio,
-                fit: safeParams.fit,
-              },
+              locks: { expectedRevision, expectedVersionId },
+              targetPaths: canvasPaths,
+              execute: (resolvedLocks) =>
+                ports.projects!.editProject(auth, {
+                  projectId,
+                  requestId: resolvedCanvasRequestId,
+                  expectedRevision: resolvedLocks.expectedRevision,
+                  expectedVersionId: resolvedLocks.expectedVersionId,
+                  ...(typeof safeParams.summary === 'string' ? { summary: safeParams.summary } : {}),
+                  canvas: {
+                    compositionPath,
+                    ratio: safeParams.ratio,
+                    fit: safeParams.fit,
+                  },
+                }),
             });
             return { studio: 'motion', ...res };
           },

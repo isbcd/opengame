@@ -520,7 +520,171 @@ function initializeTurnCounters(): void {
 }
 initializeTurnCounters();
 
+export type StabilitySurface = 'cloud' | 'desktop';
 const STABILITY_SURFACES = new Set<string>(['cloud', 'desktop']);
+
+export function normalizeStabilitySurface(surface: string | undefined): StabilitySurface {
+  return surface === 'desktop' ? 'desktop' : 'cloud';
+}
+
+export const MOTION_RENDER_QUEUE_WAIT_BUCKETS_SECONDS = [
+  1, 5, 10, 30, 60, 120, 180, 300, 600, 900, 1800,
+] as const;
+
+export const MOTION_EXPORT_OUTCOMES = [
+  'completed',
+  'user_cancelled',
+  'system_cancelled',
+  'failed',
+  'timeout',
+] as const;
+export type MotionExportOutcome = (typeof MOTION_EXPORT_OUTCOMES)[number];
+const MOTION_EXPORT_OUTCOME_SET = new Set<string>(MOTION_EXPORT_OUTCOMES);
+
+export const MOTION_EXPORT_CANCEL_REASONS = [
+  'user_cancelled',
+  'system_timeout',
+  'page_unload',
+  'system_cancelled',
+] as const;
+export type MotionExportCancelReason = (typeof MOTION_EXPORT_CANCEL_REASONS)[number];
+const MOTION_EXPORT_CANCEL_REASON_SET = new Set<string>(MOTION_EXPORT_CANCEL_REASONS);
+
+export const motionRenderQueueWaitSeconds = new Histogram({
+  name: `${METRIC_NAME_PREFIX}motion_render_queue_wait_seconds`,
+  help: 'Seconds a Motion export render job waited in queue from enqueue to worker claim.',
+  labelNames: ['surface'] as const,
+  buckets: [...MOTION_RENDER_QUEUE_WAIT_BUCKETS_SECONDS],
+  registers: [metricsRegistry],
+});
+
+export const motionExportOutcomesTotal = new Counter({
+  name: `${METRIC_NAME_PREFIX}motion_export_outcomes_total`,
+  help: 'Total Motion export render terminal outcomes by outcome and surface.',
+  labelNames: ['outcome', 'surface'] as const,
+  registers: [metricsRegistry],
+});
+
+export function normalizeMotionExportCancelReason(
+  raw: unknown,
+  fallback: MotionExportCancelReason = 'user_cancelled',
+): MotionExportCancelReason {
+  if (typeof raw !== 'string') return fallback;
+  const normalized = raw.trim().toLowerCase();
+  return MOTION_EXPORT_CANCEL_REASON_SET.has(normalized)
+    ? (normalized as MotionExportCancelReason)
+    : fallback;
+}
+
+export function motionExportCancelOutcome(reason: MotionExportCancelReason): MotionExportOutcome {
+  if (reason === 'system_timeout') return 'timeout';
+  if (reason === 'page_unload' || reason === 'system_cancelled') return 'system_cancelled';
+  return 'user_cancelled';
+}
+
+export function resolvePersistedCancelReason(
+  resultJson: unknown,
+  fallback: MotionExportCancelReason = 'user_cancelled',
+): MotionExportCancelReason {
+  if (!resultJson || typeof resultJson !== 'object' || Array.isArray(resultJson)) {
+    return fallback;
+  }
+  return normalizeMotionExportCancelReason((resultJson as Record<string, unknown>).cancelReason, fallback);
+}
+
+export function mergeCancelReasonIntoResultJson(
+  existing: unknown,
+  cancelReason: MotionExportCancelReason,
+): Record<string, unknown> {
+  const base =
+    existing && typeof existing === 'object' && !Array.isArray(existing)
+      ? (existing as Record<string, unknown>)
+      : {};
+  return { ...base, cancelReason };
+}
+
+export function isJobInputSynthetic(inputPayload: unknown): boolean {
+  return Boolean(
+    inputPayload &&
+      typeof inputPayload === 'object' &&
+      !Array.isArray(inputPayload) &&
+      (inputPayload as Record<string, unknown>).isSynthetic === true,
+  );
+}
+
+function toEpochMs(value: Date | string | number | null | undefined): number | null {
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) && ms > 0 ? ms : null;
+  }
+  return null;
+}
+
+/**
+ * Computes non-negative queue wait seconds (`startedAt - queuedAt`), clamping producer/worker
+ * clock skew or rollback to 0. Returns `null` if either timestamp is missing or invalid.
+ */
+export function computeQueueWaitSeconds(
+  queuedAt: Date | string | number | null | undefined,
+  startedAt: Date | string | number | null | undefined,
+): number | null {
+  const queuedMs = toEpochMs(queuedAt);
+  const startedMs = toEpochMs(startedAt);
+  if (queuedMs === null || startedMs === null) return null;
+  return Math.max(0, (startedMs - queuedMs) / 1000);
+}
+
+/**
+ * Pre-initializes Motion export counters (and optionally the render queue wait histogram on
+ * worker-render) to 0 so Prometheus increase()/rate() does not drop the first event after boot.
+ */
+export function initMotionExportMetrics(
+  surface: string = 'cloud',
+  options: { includeQueueWait?: boolean } = {},
+): void {
+  const normalizedSurface = normalizeStabilitySurface(surface);
+  for (const outcome of MOTION_EXPORT_OUTCOMES) {
+    motionExportOutcomesTotal.inc({ outcome, surface: normalizedSurface }, 0);
+  }
+  if (options.includeQueueWait) {
+    motionRenderQueueWaitSeconds.zero({ surface: normalizedSurface });
+  }
+}
+
+export function recordMotionRenderQueueWait(params: {
+  waitSeconds: number;
+  surface?: string;
+  synthetic?: boolean;
+}): boolean {
+  if (params.synthetic) return false;
+  if (!Number.isFinite(params.waitSeconds)) return false;
+  motionRenderQueueWaitSeconds.observe(
+    { surface: normalizeStabilitySurface(params.surface) },
+    Math.max(0, params.waitSeconds),
+  );
+  return true;
+}
+
+export function recordMotionExportOutcome(params: {
+  outcome: MotionExportOutcome;
+  surface?: string;
+  synthetic?: boolean;
+}): boolean {
+  if (params.synthetic) return false;
+  if (!MOTION_EXPORT_OUTCOME_SET.has(params.outcome)) return false;
+  motionExportOutcomesTotal.inc({
+    outcome: params.outcome,
+    surface: normalizeStabilitySurface(params.surface),
+  });
+  return true;
+}
 
 export const BROWSER_STABILITY_SIGNALS = [
   'auth_return_matched',

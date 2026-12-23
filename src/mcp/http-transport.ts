@@ -383,7 +383,7 @@ export class McpStreamableHttpHandler {
     return state;
   }
 
-  async handle(request: Request, auth: AuthContext, options?: { isSynthetic?: boolean }): Promise<Response> {
+  async handle(request: Request, auth: AuthContext, options?: { synthetic?: boolean }): Promise<Response> {
     const headerRejection = this.validateHeaders(request);
     if (headerRejection) return headerRejection;
 
@@ -413,7 +413,7 @@ export class McpStreamableHttpHandler {
     }
 
     if (parsedBody instanceof Response) return parsedBody;
-    if (method === 'POST') return this.handlePost(request, auth, parsedBody, options);
+    if (method === 'POST') return this.handlePost(request, auth, parsedBody, options?.synthetic === true);
     if (method === 'GET') return this.handleGet(request, auth);
     if (method === 'DELETE') return this.handleDelete(request, auth);
 
@@ -452,7 +452,7 @@ export class McpStreamableHttpHandler {
     request: Request,
     auth: AuthContext,
     parsedBody: unknown,
-    options?: { isSynthetic?: boolean },
+    synthetic = false,
   ): Promise<Response> {
     const shelfRevisions = readShelfRevisions(request, auth);
     if (shelfRevisions === null) {
@@ -523,7 +523,7 @@ export class McpStreamableHttpHandler {
       logger: this.deps.logger,
       templatePresentation,
       onBindSelection,
-      ...(options?.isSynthetic ? { isSynthetic: true } : {}),
+      ...(synthetic ? { synthetic: true } : {}),
       ...(shelfRevisions ? { shelfRevisions } : {}),
     });
 
@@ -693,6 +693,7 @@ export class McpStreamableHttpHandler {
 
 export interface McpRoutesDeps extends McpHttpTransportDeps {
   auth: AuthMiddlewareDeps;
+  isSynthetic?: (c: import('hono').Context<AuthEnv>) => boolean;
 }
 
 /**
@@ -706,7 +707,7 @@ export function createMcpHttpRoutes(deps: McpRoutesDeps): Hono<AuthEnv> {
 
   app.all('/mcp', bearerOnly, async (c) => {
     const auth = getAuthContext(c);
-    return handler.handle(c.req.raw, auth, { isSynthetic: Boolean(c.get('isSynthetic')) });
+    return handler.handle(c.req.raw, auth, { synthetic: deps.isSynthetic?.(c) === true || Boolean(c.get('isSynthetic')) });
   });
 
   return app;

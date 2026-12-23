@@ -760,6 +760,8 @@ export interface AppState extends ConfirmationState {
   projectAssets: Record<string, AssetItem[]>;
   canvasMediaHealth: Record<string, MediaHealthMap>;
   allAssets: AssetItem[];
+  allAssetsLoading: boolean;
+  allAssetsLoaded: boolean;
   userPresets: MaterialPreset[];
 
   providers: ProviderConfig[];
@@ -1132,6 +1134,14 @@ interface StoreHost {
 export const canOpenExport = (state: AppState) => Boolean(state.getActiveCanvas()?.nodes.length);
 export const showPricing = (state: AppState) => !isCloud() && (state.standalone
   ? state.runtimeConfig.featureFlags.pricingPageEnabled : state.billing.available);
+export function isCloudWorkspaceReadOnly(accountStatus: AccountStatus | null | undefined): boolean {
+  if (!isCloud()) return false;
+  if (accountStatus?.writable === false) return true;
+  if (accountStatus?.effectiveWriteAccess === 'read_only') return true;
+  if ((accountStatus?.workspaceRole ?? '').trim().toLowerCase() === 'viewer') return true;
+  return false;
+}
+
 export const showAccountAction = (state: AppState) => state.accountStatus?.signedIn ? state.canLogout : state.canLogin;
 export const planLabel = (state: AppState) =>
   state.standalone ? state.accountStatus?.plan ?? state.accountStatus?.billing?.planTier
@@ -1247,6 +1257,7 @@ function createAppStore(
   let accountLifetime = new AbortController();
   let setupLifetime = new AbortController();
   const sessionLoadSeq = new Map<string, number>();
+  let allAssetsSeq = 0;
 
   function bumpSessionLoadSeq(key: string): number {
     const next = (sessionLoadSeq.get(key) ?? 0) + 1;
@@ -1754,6 +1765,8 @@ function createAppStore(
   projectAssets: {},
   canvasMediaHealth: {},
   allAssets: [],
+  allAssetsLoading: false,
+  allAssetsLoaded: false,
   userPresets: readStoredPresets(preferences),
 
   providers: [],
@@ -1839,8 +1852,56 @@ function createAppStore(
         } else {
           // The features request has already verified the OIDC cookie and membership.
           const wsId = cloudScope()?.id;
-          set({ accountStatus: { mode: 'opendesign', signedIn: true, connectorInstalled: false,
-            workspaceId: wsId, accountScope: wsId, checkedAt: new Date().toISOString() }, canLogin: false, canLogout: false });
+          set((state) => ({
+            accountStatus: {
+              mode: 'opendesign',
+              signedIn: true,
+              connectorInstalled: false,
+              workspaceId: wsId,
+              accountScope: wsId,
+              ...(state.accountStatus?.workspaceId === wsId && state.accountStatus?.effectiveWriteAccess
+                ? {
+                    effectiveWriteAccess: state.accountStatus.effectiveWriteAccess,
+                    writable: state.accountStatus.writable,
+                  }
+                : {}),
+              checkedAt: new Date().toISOString(),
+            },
+            canLogin: false,
+            canLogout: false,
+          }));
+          void api.getAccountStatus().then((live) => {
+            if (signal.aborted || !live) return;
+            set((state) => {
+              const prev = state.accountStatus;
+              const nextWritable =
+                typeof live.writable === 'boolean'
+                  ? live.writable
+                  : live.effectiveWriteAccess
+                    ? live.effectiveWriteAccess === 'writable'
+                    : prev?.writable;
+              const nextEffectiveWriteAccess =
+                live.effectiveWriteAccess ??
+                (typeof nextWritable === 'boolean' ? (nextWritable ? 'writable' : 'read_only') : prev?.effectiveWriteAccess);
+              return {
+                accountStatus: {
+                  ...prev,
+                  ...live,
+                  mode: live.mode ?? prev?.mode ?? 'opendesign',
+                  signedIn: live.signedIn ?? true,
+                  connectorInstalled: live.connectorInstalled ?? prev?.connectorInstalled ?? false,
+                  workspaceId: live.workspaceId ?? prev?.workspaceId ?? wsId,
+                  accountScope: live.accountScope ?? live.workspaceId ?? prev?.accountScope ?? wsId,
+                  ...(nextWritable !== undefined ? { writable: nextWritable } : {}),
+                  ...(nextEffectiveWriteAccess ? { effectiveWriteAccess: nextEffectiveWriteAccess } : {}),
+                  checkedAt: new Date().toISOString(),
+                },
+              };
+            });
+          }).catch((error) => {
+            // fail-open for status hydration: server write routes still enforce 403 read_only
+            console.warn('[opentv] Failed to hydrate cloud account write access', error);
+          });
         }
         if (!mountedBuild) {
           void initWebTracking({
@@ -3846,11 +3907,27 @@ function createAppStore(
   },
 
   refreshAllAssets: async () => {
+    const seq = ++allAssetsSeq;
+    set({ allAssetsLoading: true });
     try {
       const assets = await api.listAssets();
-      set({ allAssets: assets });
-    } catch {
-      // fallback: aggregate across known projects
+      if (!signal.aborted && seq === allAssetsSeq) {
+        set({ allAssets: assets, allAssetsLoading: false, allAssetsLoaded: true });
+      }
+    } catch (err) {
+      if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        if (!signal.aborted && seq === allAssetsSeq) {
+          set({ allAssetsLoading: false });
+        }
+        return;
+      }
+      if (isCloud()) {
+        if (!signal.aborted && seq === allAssetsSeq) {
+          set({ allAssetsLoading: false });
+        }
+        return;
+      }
+      // fallback: aggregate across known local projects
       const { projects } = get();
       const collected: AssetItem[] = [];
       for (const proj of projects.slice(0, 12)) {
@@ -3861,7 +3938,9 @@ function createAppStore(
           // ignore
         }
       }
-      set({ allAssets: collected });
+      if (!signal.aborted && seq === allAssetsSeq) {
+        set({ allAssets: collected, allAssetsLoading: false, allAssetsLoaded: true });
+      }
     }
   },
 
