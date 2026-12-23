@@ -1,3 +1,4 @@
+import { apiPath } from '../../../shared/public-base';
 import { Button } from 'open-design-ui/button';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { designPreviewHref, type DesignProject } from '../../../shared/design-project';
@@ -259,7 +260,7 @@ export function useMyMotionProjects(active: boolean, workspaceKey = ''): MyMotio
 async function fetchMyTvProjects(tvWorkspaceId?: string): Promise<TvProjectSummary[]> {
   const headers: Record<string, string> = {};
   if (tvWorkspaceId) headers['x-od-workspace-id'] = tvWorkspaceId;
-  const res = await fetch('/api/opentv/projects', { credentials: 'include', headers });
+  const res = await fetch(apiPath('/api/opentv/projects'), { credentials: 'include', headers });
   if (res.status === 401) {
     throw Object.assign(new Error('Unauthorized'), { status: 401 });
   }

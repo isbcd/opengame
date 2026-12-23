@@ -55,6 +55,7 @@ export interface DesignRuntime extends CatalogDeps {
   archiveStorage?: ArchiveDependencies['storage'];
   archiveQuotas?: Partial<ArchiveQuotas>;
   appPublicOrigin?: string;
+  mergedOrigins?: readonly string[];
   sharePublicOrigin?: string;
   shareAuth?: ShareAuthService;
   shareWebDistDir?: string;
@@ -402,7 +403,8 @@ export function createApp(
           res.once('close', () => { if (!res.writableFinished) controller.abort(); });
           try {
             const asset = await design.integration.preview.verify(path.slice('/private/'.length));
-            await serveSnapshotFile(req, res, design.shelf, asset, new URL(design.appPublicOrigin).origin, controller.signal);
+            await serveSnapshotFile(req, res, design.shelf, asset,
+              [new URL(design.appPublicOrigin).origin, ...(design.mergedOrigins ?? [])].join(' '), controller.signal);
           } catch (error) {
             if (controller.signal.aborted) return;
             if (res.headersSent) {
@@ -601,6 +603,7 @@ export function createApp(
               await dispatchMcpManagement(req, url, { design, auth: resolver ?? auth, readJsonBody, send })) return;
           const run = await dispatchPilot(req, url, {
             auth, service: design.pilotRuns, appPublicOrigin: mounted?.origin ?? design.appPublicOrigin, readJsonBody,
+            ...(!mounted && design.mergedOrigins && { mergedOrigins: design.mergedOrigins }),
           });
           if (run) return send(200, run);
           const issuePreview = /^\/api\/design\/projects\/([^/]+)\/preview-token$/.exec(path);
