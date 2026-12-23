@@ -10,14 +10,28 @@ import { runMigrations } from '../../src/db/migrate.ts';
 import { createCloudMediaJobsPort } from '../../src/entrypoints/api.ts';
 import { QueueService, validateMediaGeneratePayload } from '../../src/infra/queues.ts';
 import { createRedisClient } from '../../src/infra/redis.ts';
+import { DEFAULT_LIBRARY_QUOTA_SETTINGS } from '../../src/services/library-quota-config.ts';
+import { reserveLibraryCapacity } from '../../src/services/library-quota-ledger.ts';
 import { processMediaGenerateJob, type MediaGenerateDeps, type PlatformModelGateway } from '../../src/workers/media-generate.ts';
 import { MEDIA_RECONCILE_BATCH_SIZE, reconcileMediaQueue } from '../../src/workers/media-queue-reconciliation.ts';
 import { FakeLibraryFileStore } from './fake-library-store.ts';
 import { SILENT_LOGGER as logger } from './media-queue-test-helpers.ts';
 import { InMemoryStorage } from './worker-media-fixtures.ts';
 
-// RUN_MEDIA_FAILOVER_TEST=1 node --test tests/cloud/media-queue-reconciliation.test.ts
-test('media dispatch after Redis promotion', { skip: process.env.RUN_MEDIA_FAILOVER_TEST !== '1' }, async (t) => {
+test('all media workers register a single recurring recovery schedule', async () => {
+  const schedules = new Map<string, { every: number; name: string; attempts: number }>();
+  const blobGc = {
+    async upsertJobScheduler(id: string, repeat: { every: number }, job: { name: string; opts?: { attempts: number } }) {
+      schedules.set(id, { every: repeat.every, name: job.name, attempts: job.opts?.attempts ?? 0 });
+    },
+  };
+  await QueueService.prototype.scheduleBlobGcRepeatable.call({ blobGc } as unknown as QueueService);
+  assert.deepEqual(schedules.get('reconcile-media-queue'), { every: 60_000, name: 'reconcile_media_queue', attempts: 1 });
+});
+
+// Run explicitly with Docker Compose on an isolated network.
+// node tests/cloud/media-queue-reconciliation.test.ts --docker
+test('media dispatch after Redis promotion', { skip: !process.argv.includes('--docker') }, async (t) => {
   const project = 'media-' + randomUUID();
   const compose = (...args: string[]) => execFileSync('docker', [
     'compose', '-p', project, '-f', 'tests/cloud/fixtures/media-failover.yml', ...args,
@@ -64,14 +78,21 @@ test('media dispatch after Redis promotion', { skip: process.env.RUN_MEDIA_FAILO
     };
     const eventBus = { publish: async () => 1, subscribe: async () => async () => {} };
     const deps: MediaGenerateDeps = {
+      libraryQuotaHardBlockEnabled: true, libraryQuotaLimitBytes: 1024 ** 3,
       db, gateway, eventBus, logger, workerId: randomUUID(), storage: new InMemoryStorage(), library: new FakeLibraryFileStore(),
       probeMedia: async () => ({ modality: 'image', mimeType: 'image/png', extension: 'png', sizeBytes: 4, width: 16, height: 16 }),
     };
     const port = createCloudMediaJobsPort({
       db, gateway, eventBus, queues: old, consoleUrl: '',
       assets: { libraryQuota: {
-        settings: { hardBlockEnabled: false },
-        async reserveGeneration() { calls.reserve++; return false; },
+        settings: { hardBlockEnabled: true },
+        async reserveGeneration(_: unknown, id: string) {
+          calls.reserve++;
+          return Boolean(await reserveLibraryCapacity(db, {
+            workspaceId, requestId: `generation:${id}`, plan: 'free', sizeBytes: 100,
+            settings: { ...DEFAULT_LIBRARY_QUOTA_SETTINGS, hardBlockEnabled: true },
+          }));
+        },
       } } as unknown as Parameters<typeof createCloudMediaJobsPort>[0]['assets'],
     });
     const input = () => ({
@@ -80,6 +101,9 @@ test('media dispatch after Redis promotion', { skip: process.env.RUN_MEDIA_FAILO
     const submit = async (request = input()) => ((await port.submitGeneration(auth, request)).job as { id: string }).id;
     const age = async (id: string) => pool.query("update jobs set updated_at = now() - interval '3 hours' where id = $1", [id]);
     const read = async (id: string) => (await pool.query('select state, remote_id, deleted_at from jobs where id = $1', [id])).rows[0];
+    const reservations = async (id: string) => (await pool.query(
+      'select state from library_quota_reservations where workspace_id = $1 and request_id = $2', [workspaceId, `generation:${id}`],
+    )).rows;
     const sweep = (service = queues) => reconcileMediaQueue(db, service.mediaGenerate, logger);
     const take = async (id: string) => {
       const token = randomUUID();
@@ -104,6 +128,7 @@ test('media dispatch after Redis promotion', { skip: process.env.RUN_MEDIA_FAILO
         assert.equal(await queue.getJob(id), undefined);
         assert.equal((await sweep()).scanned, 0);
         await age(id);
+        await pool.query("update library_quota_reservations set state = 'expired', expires_at = now() where workspace_id = $1", [workspaceId]);
         const results = await Promise.all([sweep(), sweep(peer), sweep()]);
         assert.equal(results.reduce((n, r) => n + r.requeued, 0), 1);
         assert.equal((await sweep()).present, 1);
@@ -113,8 +138,134 @@ test('media dispatch after Redis promotion', { skip: process.env.RUN_MEDIA_FAILO
         assert.equal((await read(id)).state, 'completed');
         assert.equal((await sweep()).scanned, 0);
         assert.equal(calls.reserve, 1);
+        assert.deepEqual(await reservations(id), [{ state: 'committed' }]);
         assert.equal(calls.submit, 1);
         assert.equal(calls.polls.length, 1);
+      });
+
+      await t.test('resume and retry-save restore the exact delivery and only poll the billed task', async () => {
+        for (const action of ['resume', 'retry_save']) {
+          const id = await submit();
+          const remoteId = randomUUID();
+          const requestId = randomUUID();
+          const token = randomUUID();
+          const saving = action === 'retry_save';
+          await pool.query(`update jobs set state = 'failed', remote_id = $2, claim_token = $3,
+            save_pending = $4, terminal_at = now() where id = $1`, [id, remoteId, token, saving]);
+          await port.handleMediaAction(auth, { action, jobId: id, requestId });
+          const key = saving ? `${id}__retry_save__${token}__${requestId}` : `${id}__resume__${requestId}`;
+          assert.ok(await old.mediaGenerate.getJob(key));
+          await age(id);
+          assert.equal((await sweep()).requeued, 1);
+          assert.equal((await sweep(peer)).present, 1);
+          assert.equal(await queue.getJob(id), undefined);
+          const delivery = await take(key);
+          assert.equal(delivery.job.name, saving ? 'retry_save_generation' : 'resume_generation');
+          await delivery.run();
+          assert.equal((await read(id)).state, 'completed');
+          assert.equal(calls.polls.at(-1), remoteId);
+          assert.equal(calls.submit, 1);
+        }
+      });
+
+      await t.test('retained jobs are untouched regardless of BullMQ state', async () => {
+        for (const state of ['waiting', 'delayed', 'active', 'completed', 'failed']) {
+          const id = await submit();
+          await age(id);
+          const existing = await queues.enqueueMediaGenerate('generate_media', { jobId: id, workspaceId },
+            state === 'delayed' ? { delay: 60_000 } : {});
+          const active = ['active', 'completed', 'failed'].includes(state) ? await take(id) : null;
+          if (state === 'completed') await active!.job.moveToCompleted({}, active!.token, false);
+          if (state === 'failed') await active!.job.moveToFailed(new Error('Test failure'), active!.token, false);
+          assert.equal(await existing.getState(), state);
+          const before = await replica.hgetall(queue.toKey(id));
+          assert.equal((await sweep()).present, 1);
+          assert.deepEqual(await replica.hgetall(queue.toKey(id)), before);
+          assert.equal(await existing.getState(), state);
+          if (state === 'active') await active!.job.moveToCompleted({}, active!.token, false);
+          await existing.remove();
+          await port.cancelJob(auth, id);
+        }
+      });
+
+      await t.test('an unreadable queue and a closed connection defer recovery', async () => {
+        const id = await submit();
+        await age(id);
+        const key = queue.toKey(id);
+        await replica.set(key, 'unreadable');
+        assert.equal((await sweep()).errors, 1);
+        assert.equal(await replica.get(key), 'unreadable');
+        await replica.del(key);
+        const offline = new QueueService(promotedUrl);
+        await offline.mediaGenerate.waitUntilReady();
+        await offline.close();
+        assert.equal((await sweep(offline)).errors, 1);
+        assert.equal(await queue.getJob(id), undefined);
+        assert.equal((await read(id)).state, 'queued');
+        assert.equal((await sweep()).requeued, 1);
+        await port.cancelJob(auth, id);
+        assert.equal((await (await take(id)).run()).skipped, true);
+        assert.equal((await read(id)).state, 'cancelled');
+      });
+
+      await t.test('ten rounds of competing recoveries, old-primary claims and terminal transitions', async () => {
+        for (let round = 0; round < 10; round++) {
+          const before = calls.submit;
+          const id = await submit();
+          await age(id);
+          const results = await Promise.all([sweep(), sweep(peer), sweep()]);
+          assert.equal(results.reduce((n, r) => n + r.requeued, 0), 1);
+          const delivery = await take(id);
+          const oldJob = await old.mediaGenerate.getJob(id);
+          assert.ok(oldJob);
+          const outcomes = await Promise.all([
+            delivery.run(), processMediaGenerateJob({ ...deps, workerId: randomUUID() }, 'generate_media', oldJob.data),
+          ]);
+          assert.equal(outcomes.filter(outcome => outcome.skipped).length, 1);
+          assert.equal((await read(id)).state, 'completed');
+          assert.equal(calls.submit, before + 1);
+          assert.deepEqual(await reservations(id), [{ state: 'committed' }]);
+
+          for (const change of ['cancelled', 'deleted', 'completed', 'running']) {
+            const other = await submit();
+            await age(other);
+            const connection = await pool.connect();
+            try {
+              await connection.query('begin');
+              if (change === 'deleted') await connection.query('update jobs set deleted_at = now() where id = $1', [other]);
+              else await connection.query('update jobs set state = $2 where id = $1', [other, change]);
+              // The scan sees the previous queued snapshot. The locked recheck must skip it.
+              const raced = await sweep();
+              assert.equal(raced.skipped, 1);
+              assert.equal(raced.requeued, 0);
+              await connection.query('commit');
+            } finally {
+              await connection.query('rollback');
+              connection.release();
+            }
+            assert.equal((await sweep()).scanned, 0);
+            assert.equal(await queue.getJob(other), undefined);
+            if (change === 'deleted') {
+              assert.ok((await read(other)).deleted_at);
+              const stale = await processMediaGenerateJob(deps, 'generate_media', { jobId: other, workspaceId });
+              assert.equal(stale.skipped, true);
+            } else assert.equal((await read(other)).state, change);
+          }
+          assert.equal(calls.submit, before + 1);
+        }
+      });
+
+      await t.test('a page of healthy records cannot hide a later missing job', async () => {
+        const ids = Array.from({ length: MEDIA_RECONCILE_BATCH_SIZE + 1 }, () => randomUUID()).sort();
+        await pool.query(`insert into jobs(id, workspace_id, kind, state, stage, updated_at)
+          select id, $1, 'media_generate', 'queued', 'queued', now() - interval '2 days' from unnest($2::uuid[]) as id`,
+          [workspaceId, ids]);
+        for (const id of ids.slice(0, -1)) await queues.enqueueMediaGenerate('generate_media', { jobId: id, workspaceId });
+        const first = await sweep();
+        assert.equal(first.present, MEDIA_RECONCILE_BATCH_SIZE);
+        assert.equal(first.scanned, MEDIA_RECONCILE_BATCH_SIZE);
+        assert.equal((await sweep(peer)).requeued, 1);
+        assert.ok(await queue.getJob(ids.at(-1)!));
       });
     } finally {
       await worker.close();
