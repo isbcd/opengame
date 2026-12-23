@@ -414,12 +414,22 @@ function inlineLocalStylesheets(document: Document, project: VirtualProjectReade
   return changed;
 }
 
-function joinJsChunks(chunks: readonly string[]): string {
-  return chunks
+// Merging is optional. A dense script can require many times its source size as an AST.
+const MAX_SCRIPT_MERGE_BYTES = 256 * 1024;
+
+function mergeScripts(chunks: readonly string[]): string | null {
+  if (chunks.length < 2) return null;
+  let bytes = 0;
+  for (const chunk of chunks) {
+    bytes += Buffer.byteLength(chunk) + 3;
+    if (bytes > MAX_SCRIPT_MERGE_BYTES) return null;
+  }
+  const joined = chunks
     .map((chunk) => chunk.trim())
     .filter((chunk) => chunk.length > 0)
     .map((chunk) => (chunk.endsWith(';') ? chunk : `${chunk}\n;`))
     .join('\n');
+  return joined && parsesAsScript(joined) ? joined : null;
 }
 
 function withRootImportMap(html: string, base: string): string {
@@ -931,10 +941,10 @@ export async function bundlePreviewInMemory(
   }
 
   const seenExternalScripts = new Set<string>();
-  const scriptRuns: Array<{ scene?: string; chunks: string[] }> = [];
+  const scriptRuns: Array<{ scene?: string; chunks: string[] } | { external: Element }> = [];
   function appendScript(content: string, scene?: string) {
     const last = scriptRuns.at(-1);
-    if (last && last.scene === scene) last.chunks.push(content);
+    if (last && 'chunks' in last && last.scene === scene) last.chunks.push(content);
     else scriptRuns.push({ scene, chunks: [content] });
   }
   const sourceOwners = new Map<string, string | undefined>();
@@ -957,9 +967,21 @@ export async function bundlePreviewInMemory(
     seenExternalScripts.add(item.src);
     if (isRelativeUrl(item.src) && item.type !== 'module') {
       const resolved = resolveVirtualPath(sourceDir, decodedUrlPath(item.src));
+      const scene = sourceOwners.get(item.src);
+      if (resolved && options.cacheProjectScripts) {
+        const script = document.createElement('script');
+        script.setAttribute('src', item.src);
+        if (versionLargeScript(script, project, resolved, baseHref)) {
+          if (scene) script.setAttribute('data-hf-scene', scene);
+          if (item.crossorigin !== undefined) script.setAttribute('crossorigin', item.crossorigin);
+          // Keep the file between its surrounding inline runs, including after the font gate.
+          scriptRuns.push({ external: script });
+          continue;
+        }
+      }
       const js = resolved ? project.readText(resolved) : null;
       if (js !== null) {
-        appendScript(js, sourceOwners.get(item.src));
+        appendScript(js, scene);
         continue;
       }
     }
@@ -975,9 +997,14 @@ export async function bundlePreviewInMemory(
     }
   }
 
-  for (const { scene, chunks } of scriptRuns) {
-    const joined = joinJsChunks(chunks);
-    const pieces = parsesAsScript(joined) ? [joined] : chunks;
+  for (const run of scriptRuns) {
+    if ('external' in run) {
+      document.body.appendChild(run.external);
+      continue;
+    }
+    const { scene, chunks } = run;
+    const joined = mergeScripts(chunks);
+    const pieces = joined ? [joined] : chunks;
     for (const piece of pieces) {
       const script = document.createElement('script');
       if (scene) script.setAttribute('data-hf-scene', scene);
@@ -1004,8 +1031,8 @@ export async function bundlePreviewInMemory(
   // Coalesce inline body scripts safely
   const isPinned = (el: Element) => el.hasAttribute(RUNTIME_BOOTSTRAP_ATTR) || el.hasAttribute('data-hf-scene');
   for (const { members, anchor } of inlineScriptRuns([...document.querySelectorAll('body script')], isPinned)) {
-    const mergedJs = joinJsChunks(members.map((el) => el.textContent || ''));
-    if (!mergedJs || !parsesAsScript(mergedJs)) continue;
+    const mergedJs = mergeScripts(members.map((el) => el.textContent || ''));
+    if (!mergedJs) continue;
     for (const el of members) el.remove();
     const inlineScript = document.createElement('script');
     inlineScript.textContent = escapeInlineScriptSource(mergedJs);

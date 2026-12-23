@@ -756,6 +756,47 @@ describe('Pure In-Memory Hyperframes Engines (Bundle, Lint, Info, Timeline)', ()
     assert.ok((await bundlePreviewInMemory(project, options))?.includes(script));
   });
 
+  it('keeps versioned scene scripts in order between inline runs without copying their contents', async () => {
+    const data = 'window.frames = [' + '12,'.repeat(16000) + '];';
+    const sources = {
+      'index.html': '<html><body><div data-composition-id="main"><div data-composition-id="clip" data-composition-src="scenes/clip.html"></div></div></body></html>',
+      'scenes/clip.html': '<template><div data-composition-id="clip"></div><script>beforeFrames()</script><script src="../frames.js"></script><script>afterFrames()</script></template>',
+      'frames.js': data,
+    };
+    const project = new InMemoryVirtualProject({
+      projectId: 'scene', projectName: 'Scene', revision: 'a'.repeat(64), textContents: sources,
+      files: Object.entries(sources).map(([path, content]) => ({
+        path, blobScope: 'workspace', sha256: sha256Hex(content), sizeBytes: Buffer.byteLength(content),
+        mimeType: path.endsWith('.js') ? 'text/javascript' : 'text/html', isText: true, updatedAt: new Date(),
+      })),
+    });
+    const baseHref = 'https://preview.example/authorized/';
+    const html = await bundlePreviewInMemory(project, { baseHref, cacheProjectScripts: true, skipDeterministicFonts: true });
+    assert.ok(html);
+    const scripts = Array.from(parseHTMLContent(html).querySelectorAll('script[data-hf-scene="clip"]'));
+    assert.equal(scripts.length, 3);
+    assert.match(scripts[0].textContent!, /beforeFrames/);
+    assert.equal(scripts[1].getAttribute('src'), baseHref + 'frames.js?om-script=' + sha256Hex(data));
+    assert.equal(scripts[1].getAttribute('type'), 'text/hf-after-fonts');
+    assert.match(scripts[2].textContent!, /afterFrames/);
+    assert.ok(!html.includes(data));
+  });
+
+  it('keeps separate scripts when the combined source exceeds the syntax check budget', async () => {
+    const chunk = '/*' + 'x'.repeat(160 * 1024) + '*/';
+    const entry = '<html><body><script>' + chunk + 'first()</script><script>' + chunk + 'second()</script></body></html>';
+    const project = new InMemoryVirtualProject({
+      projectId: 'inline', projectName: 'Inline', revision: 'a'.repeat(64),
+      textContents: { 'index.html': entry }, files: [],
+    });
+    const html = await bundlePreviewInMemory(project, { skipDeterministicFonts: true });
+    assert.ok(html);
+    const scripts = Array.from(parseHTMLContent(html).querySelectorAll('body script[type="text/hf-after-fonts"]'));
+    assert.equal(scripts.length, 2);
+    assert.ok(scripts[0].textContent?.includes('first()'));
+    assert.ok(scripts[1].textContent?.includes('second()'));
+  });
+
   it('keeps deferred composition scripts with the scene that mounts their DOM', async () => {
     const sources = {
       'index.html': '<html><body><div data-composition-id="main"><div data-composition-id="later" data-composition-src="later.html" data-start="15" data-duration="3"></div></div><script>window.rootReady = true;</script></body></html>',
