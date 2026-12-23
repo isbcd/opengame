@@ -783,7 +783,7 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                     icon={<RemixIcon name="add-line" size={13} />}
                     onClick={addBlankDraft}
                   >
-                    {t('New')}
+                    {t('New script')}
                   </Button>
                 </div>
               </div>

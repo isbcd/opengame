@@ -4,29 +4,29 @@
 .od-wa-dialog-popup,
 .od-wa-drawer-popup,
 .od-wa-lightbox-popup {
-  --wa-bg: var(--motion-bg, #0d0e11);
-  --wa-panel: var(--motion-panel, #131519);
-  --wa-raised: var(--motion-raised, #1a1d23);
-  --wa-inset: var(--motion-inset, #090a0d);
-  --wa-hover: var(--motion-hover, #22262f);
-  --wa-border: var(--motion-border, rgba(255, 255, 255, 0.08));
-  --wa-border-strong: var(--motion-border-strong, rgba(255, 255, 255, 0.16));
-  --wa-strong: var(--motion-strong, #f4f5f7);
-  --wa-text: var(--motion-text, #d6d9e0);
-  --wa-muted: var(--motion-muted, #9499a6);
-  --wa-dim: var(--motion-dim, #6b707c);
-  --wa-accent: var(--motion-accent, #63fe13);
-  --wa-accent-soft: var(--motion-accent-soft, rgba(99, 254, 19, 0.12));
+  --wa-bg: var(--motion-bg);
+  --wa-panel: var(--motion-panel);
+  --wa-raised: var(--motion-raised);
+  --wa-inset: var(--motion-inset);
+  --wa-hover: var(--motion-hover);
+  --wa-border: var(--motion-border);
+  --wa-border-strong: var(--motion-border-strong);
+  --wa-strong: var(--motion-strong);
+  --wa-text: var(--motion-text);
+  --wa-muted: var(--motion-muted);
+  --wa-dim: var(--motion-dim);
+  --wa-accent: var(--motion-accent);
+  --wa-accent-soft: var(--motion-accent-soft);
   --wa-accent-border: color-mix(in srgb, var(--wa-accent) 36%, transparent);
-  --wa-warn: var(--motion-warning, #f59e0b);
-  --wa-warn-soft: var(--motion-warning-soft, rgba(245, 158, 11, 0.14));
+  --wa-warn: var(--motion-warning);
+  --wa-warn-soft: var(--motion-warning-soft);
   --wa-warn-border: color-mix(in srgb, var(--wa-warn) 36%, transparent);
-  --wa-danger: var(--motion-danger, #f87171);
-  --wa-danger-soft: rgba(248, 113, 113, 0.14);
-  --wa-danger-border: rgba(248, 113, 113, 0.34);
-  --wa-blue: #60a5fa;
-  --wa-blue-soft: rgba(96, 165, 250, 0.14);
-  --wa-stage-bg: #08090c;
+  --wa-danger: var(--motion-danger);
+  --wa-danger-soft: color-mix(in srgb, var(--wa-danger) 14%, transparent);
+  --wa-danger-border: color-mix(in srgb, var(--wa-danger) 34%, transparent);
+  --wa-blue: var(--motion-info, var(--motion-accent));
+  --wa-blue-soft: color-mix(in srgb, var(--wa-blue) 14%, transparent);
+  --wa-stage-bg: var(--motion-inset);
   font-family: inherit;
   font-size: 13px;
   line-height: 1.5;
@@ -852,9 +852,9 @@
   max-height: 460px;
   border-radius: 10px;
   background:
-    radial-gradient(ellipse at 50% 35%, rgba(99, 254, 19, 0.05) 0%, transparent 62%),
-    #060709;
-  border: 1px solid rgba(255, 255, 255, 0.05);
+    radial-gradient(ellipse at 50% 35%, color-mix(in srgb, var(--wa-accent) 6%, transparent) 0%, transparent 62%),
+    var(--wa-inset);
+  border: 1px solid var(--wa-border);
   overflow: hidden;
   position: relative;
 }
@@ -863,7 +863,7 @@
   max-height: 440px;
   max-width: 100%;
   border-radius: 10px;
-  background: #000;
+  background: black;
 }
 
 .od-wa-cast-img {
@@ -890,7 +890,7 @@
   height: 104px;
   border-radius: 14px;
   border: 1.5px solid var(--wa-border-strong);
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.04) 0%, rgba(255, 255, 255, 0.01) 100%);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--wa-strong) 5%, transparent) 0%, color-mix(in srgb, var(--wa-strong) 1%, transparent) 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1159,7 +1159,7 @@
 .od-wa-dialog-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.72);
+  background: color-mix(in srgb, black 72%, transparent);
   backdrop-filter: blur(4px);
   z-index: 999;
 }
@@ -1178,7 +1178,7 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+  box-shadow: 0 24px 64px color-mix(in srgb, black 65%, transparent);
   z-index: 1000;
   outline: none;
 }
@@ -1194,7 +1194,7 @@
   border-left: 1px solid var(--wa-border-strong);
   display: flex;
   flex-direction: column;
-  box-shadow: -20px 0 48px rgba(0, 0, 0, 0.55);
+  box-shadow: -20px 0 48px color-mix(in srgb, black 55%, transparent);
   z-index: 1000;
   outline: none;
 }
@@ -1313,7 +1313,7 @@
   max-width: 90vw;
   max-height: 88vh;
   border-radius: 12px;
-  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.72);
+  box-shadow: 0 24px 72px color-mix(in srgb, black 72%, transparent);
 }
 
 @media (max-width: 1020px) {
