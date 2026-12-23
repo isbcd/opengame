@@ -95,30 +95,23 @@ const IMAGE_SOURCE_KINDS = new Set(['image', 'character', 'scene', 'prop', 'medi
 const VIDEO_SOURCE_KINDS = new Set(['video']);
 const AUDIO_SOURCE_KINDS = new Set(['audio']);
 
-// Video models whose output geometry follows attached first_frame/last_frame inputs;
-// AMR rejects an explicit `ratio` unless omitted (or `adaptive`) when frame inputs are attached.
-export const FIRST_FRAME_RATIO_VIDEO_MODELS = new Set([
-  'wan-2.7',
-  'doubao-seedance-2-0-260128',
-  'doubao-seedance-2-0-fast-260128',
-  'doubao-seedance-2-0-mini-260615',
-  'doubao-seedance-2-5-260628',
-  'doubao-seedance-2-5-flash-261115',
-  'doubao-seedance-2-6-261215',
-  'doubao-seedance-2-6-flash-261215',
-  'kling-4.5-preview',
-]);
-
-export function followsFirstFrameRatio(bareModel: string): boolean {
-  const normalized = bareModel.trim().toLowerCase();
-  return FIRST_FRAME_RATIO_VIDEO_MODELS.has(normalized) || /^doubao-seedance-/.test(normalized);
-}
-
-// Video models whose AMR schema does not accept `generate_audio`.
+// Video models whose AMR schema does not accept `generate_audio` (fallback only when
+// live AMR catalog capabilities are unavailable).
 const NO_AUDIO_PARAM_VIDEO_MODELS = new Set(['wan-2.7', 'kling-4.5-preview']);
 
-// Video models that always produce native audio and reject `generate_audio: false`.
+// Video models that always produce native audio and reject `generate_audio: false`
+// (fallback only when live AMR catalog capabilities are unavailable).
 const ALWAYS_ON_AUDIO_VIDEO_MODELS = new Set(['magi-2']);
+
+/**
+ * In AMR `/v1/media/videos/tasks`, frame-anchored video generation (`first_frame` / `last_frame`)
+ * follows the input frame's geometry; sending an explicit `ratio` causes HTTP 400 `invalid_request`
+ * on multiple families (Kling, Seedance, Wan, etc.). Omitting `ratio` whenever frame inputs are
+ * attached works uniformly across current and future dynamic AMR models without a hardcoded list.
+ */
+export function followsFirstFrameRatio(_bareModel?: string): boolean {
+  return true;
+}
 
 export function buildCloudVideoBody(
   bareModel: string,
@@ -140,8 +133,7 @@ export function buildCloudVideoBody(
       : typeof data.ratio === 'string' && data.ratio.trim()
         ? data.ratio.trim()
         : undefined;
-  const followsFrame = hasFrameInput && followsFirstFrameRatio(bareModel);
-  const ratio = followsFrame || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
+  const ratio = hasFrameInput || rawRatio === 'auto' || rawRatio === 'adaptive' ? undefined : rawRatio;
   const rawResolution = typeof data.resolution === 'string' && data.resolution.trim() ? data.resolution.trim() : undefined;
   const resolution = rawResolution !== undefined
     ? resolveCloudVideoResolution(rawResolution, capabilities)

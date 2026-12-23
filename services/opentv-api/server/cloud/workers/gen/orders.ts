@@ -10,7 +10,7 @@ import {
 import { chatTimeoutMs, digest, TransientAmrError, type Amr, type AmrMediaModality, type Attribution } from '../../auth/amr.ts';
 import type { OpenTvTraceCarrier } from '../../metrics.ts';
 import { resolveNodeOutputAssetId, writeTake, writeTextTake, type BlobInfo, type Media } from './media.ts';
-import { followsFirstFrameRatio, orderKey, transaction, type Step, type StepModality } from './plan.ts';
+import { orderKey, transaction, type Step, type StepModality } from './plan.ts';
 import { advance, channel, type StoredPlan, type Ticket, type Transport } from './queue.ts';
 
 interface Order extends Attribution {
@@ -402,8 +402,7 @@ async function buildRuntimeMediaBody(
     });
     if (reconciled.images.length > 0) {
       parsed.images = reconciled.images.map(({ asset_id, role }) => ({ asset_id, role }));
-      const modelId = typeof parsed.model === 'string' ? parsed.model.trim() : '';
-      if (reconciled.hasFrameInput && followsFirstFrameRatio(modelId)) {
+      if (reconciled.hasFrameInput) {
         delete parsed.ratio;
       }
       bodyMutated = true;

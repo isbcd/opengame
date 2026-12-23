@@ -662,17 +662,28 @@ export function adaptVideoBodyFromAmrError(bodyStr: string, errorMessage: string
     changed = true;
   }
 
-  // 5. Ratio rejected when frame inputs are attached (or must be omitted / adaptive)
+  // 5. Ratio rejected when frame inputs are attached (or must be omitted / adaptive),
+  //    or conversely required when omitted on a future provider.
   if (
     'ratio' in next
-    && lower.includes('ratio')
-    && (lower.includes('first_frame') || lower.includes('last_frame') || lower.includes('adaptive') || lower.includes('not supported') || lower.includes('unsupported'))
+    && (
+      (lower.includes('ratio')
+        && (lower.includes('first_frame') || lower.includes('last_frame') || lower.includes('adaptive') || lower.includes('not supported') || lower.includes('unsupported') || lower.includes('invalid')))
+      || (!changed && Array.isArray(parsed.images) && parsed.images.length > 0 && /invalid_request|check the request parameters/i.test(errorMessage))
+    )
   ) {
     if (lower.includes('adaptive') && next.ratio !== 'adaptive') {
       next.ratio = 'adaptive';
     } else {
       delete next.ratio;
     }
+    changed = true;
+  } else if (
+    !('ratio' in next)
+    && lower.includes('ratio')
+    && /(required|missing|must be)/i.test(errorMessage)
+  ) {
+    next.ratio = 'adaptive';
     changed = true;
   }
 
@@ -688,6 +699,17 @@ export function adaptVideoBodyFromAmrError(bodyStr: string, errorMessage: string
         changed = true;
       }
     }
+  }
+
+  // 7. Unsupported video reference input on a model that does not accept `videos`
+  if (
+    !changed
+    && Array.isArray(parsed.videos)
+    && parsed.videos.length > 0
+    && /videos?.*(?:not supported|unsupported)|does not support.*videos?/i.test(errorMessage)
+  ) {
+    delete next.videos;
+    changed = true;
   }
 
   if (!changed) return null;

@@ -347,6 +347,27 @@ describe('Dynamic AMR model capability extraction & parameter adaptation', () =>
     assert.ok(badRes);
     assert.equal(JSON.parse(badRes!).resolution, '480p');
 
+    const opaqueFrameRatio = adaptVideoBodyFromAmrError(
+      JSON.stringify({ model: 'kling-4.0', prompt: 'pan', ratio: '16:9', images: [{ asset_id: 'a1', role: 'first_frame' }] }),
+      '[code=invalid_request] The request is invalid. Please check the request parameters.',
+    );
+    assert.ok(opaqueFrameRatio);
+    assert.equal(JSON.parse(opaqueFrameRatio!).ratio, undefined);
+
+    const requiredRatio = adaptVideoBodyFromAmrError(
+      JSON.stringify({ model: 'future-strict-ratio', prompt: 'pan', images: [{ asset_id: 'a1', role: 'first_frame' }] }),
+      'ratio is required for this model',
+    );
+    assert.ok(requiredRatio);
+    assert.equal(JSON.parse(requiredRatio!).ratio, 'adaptive');
+
+    const unsupportedVideos = adaptVideoBodyFromAmrError(
+      JSON.stringify({ model: 'future-no-v2v', prompt: 'pan', videos: [{ asset_id: 'v1', role: 'reference' }] }),
+      'model does not support videos input',
+    );
+    assert.ok(unsupportedVideos);
+    assert.equal(JSON.parse(unsupportedVideos!).videos, undefined);
+
     // planSteps honors data.ratio, data.voice, data.text, and promotes mixed first_frame+ref_image on multi-ref video models
     const multiRefCatalog: CloudCatalogModelEntry[] = [
       {
