@@ -179,7 +179,7 @@ export function useLandingHomeHandoff({
           }
 
           const { record } = claimed;
-          let canAutoSend = claimed.canAutoSend;
+          let canAutoSend = claimed.canAutoSend && record.rolloutAutoSend === true;
           if (accountMatch === 'unverified') {
             canAutoSend = false;
           }

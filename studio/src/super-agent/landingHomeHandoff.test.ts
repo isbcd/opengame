@@ -7,6 +7,7 @@ import {
   clearLandingHomeHandoffPointer,
   evaluateHandoffAccountMatch,
   isGuestHandoffAuthorizedInCurrentTab,
+  isRolloutAutoSendEnabled,
   peekLandingHomeHandoffId,
 } from './landingHomeHandoff';
 import { withoutSuperAgentPromptLink } from './superAgentPromptLink';
@@ -46,6 +47,7 @@ describe('landingHomeHandoff', () => {
         id: 'handoff-uuid-1',
         ownerKind: 'authenticated',
         ownerAccountId: 'app-user-a',
+        rolloutAutoSend: true,
         prompt: '给我生成一个圣诞节礼物卡片',
         studio: 'video',
         mode: 'media',
@@ -60,6 +62,7 @@ describe('landingHomeHandoff', () => {
           title: 'gift-card.png',
         },
       ],
+      { autoSend: true },
     );
 
     expect(payload.autoSend).toBe(true);
@@ -108,6 +111,32 @@ describe('landingHomeHandoff', () => {
     );
     expect(isGuestHandoffAuthorizedInCurrentTab('guest-handoff-1')).toBe(true);
     expect(isGuestHandoffAuthorizedInCurrentTab('other-handoff-2')).toBe(false);
+  });
+
+  it('enforces strict rollout.autoSend === true kill-switch and defaults payload autoSend to false', () => {
+    expect(isRolloutAutoSendEnabled(undefined)).toBe(false);
+    expect(isRolloutAutoSendEnabled(null)).toBe(false);
+    expect(isRolloutAutoSendEnabled({})).toBe(false);
+    expect(isRolloutAutoSendEnabled({ autoSend: 'true' })).toBe(false);
+    expect(isRolloutAutoSendEnabled({ autoSend: 1 })).toBe(false);
+    expect(isRolloutAutoSendEnabled({ autoSend: false })).toBe(false);
+    expect(isRolloutAutoSendEnabled({ autoSend: true })).toBe(true);
+
+    const base = {
+      id: 'handoff-ks-1',
+      ownerKind: 'authenticated' as const,
+      ownerAccountId: 'app-u1',
+      rolloutAutoSend: true,
+      prompt: '测试开关',
+      media: {},
+      files: [],
+    };
+    // Omitting options.autoSend defaults to false
+    expect(buildLandingHomeHandoffPayload(base, []).autoSend).toBe(false);
+    // Even if options.autoSend=true, rolloutAutoSend=false forces autoSend=false
+    expect(buildLandingHomeHandoffPayload({ ...base, rolloutAutoSend: false }, [], { autoSend: true }).autoSend).toBe(false);
+    // Only both true allows autoSend=true
+    expect(buildLandingHomeHandoffPayload(base, [], { autoSend: true }).autoSend).toBe(true);
   });
 
   it('strips one-shot landing home handoff query parameters from the Studio URL while keeping unrelated params', () => {

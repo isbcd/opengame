@@ -67,6 +67,7 @@ interface LandingHomeHandoffRecord {
   createdAt: number;
   ownerKind?: 'authenticated' | 'guest' | 'unknown';
   ownerAccountId?: string | null;
+  rollout?: { autoSend?: unknown } | null;
   processingTabId?: string;
   processingAt?: number;
   prompt: string;
@@ -81,6 +82,7 @@ export interface ConsumedLandingHomeHandoff {
   id: string;
   ownerKind: LandingHandoffOwnerKind;
   ownerAccountId: string | null;
+  rolloutAutoSend: boolean;
   prompt: string;
   studio?: string;
   mode?: SuperAgentHandoffPayload['mode'];
@@ -269,6 +271,14 @@ function normalizeOwnerKind(raw: unknown): LandingHandoffOwnerKind {
   return 'unknown';
 }
 
+export function isRolloutAutoSendEnabled(rollout: unknown): boolean {
+  return Boolean(
+    rollout !== null &&
+    typeof rollout === 'object' &&
+    (rollout as { autoSend?: unknown }).autoSend === true,
+  );
+}
+
 function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHomeHandoff | null {
   const prompt = typeof record.prompt === 'string' ? record.prompt : '';
   const files = reviveFiles(record.files);
@@ -283,6 +293,7 @@ function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHome
     ownerAccountId: typeof record.ownerAccountId === 'string' && record.ownerAccountId.trim()
       ? record.ownerAccountId.trim()
       : null,
+    rolloutAutoSend: isRolloutAutoSendEnabled(record.rollout),
     prompt,
     ...(typeof record.studio === 'string' && record.studio.trim() ? { studio: record.studio.trim() } : {}),
     ...(mode ? { mode } : {}),
@@ -453,7 +464,7 @@ export function buildLandingHomeHandoffPayload(
     ...(contextTags.length > 0 ? { contextTags } : {}),
     ...(hiddenInstructions ? { hiddenInstructions } : {}),
     newChat: true,
-    autoSend: options?.autoSend ?? true,
+    autoSend: options?.autoSend === true && handoff.rolloutAutoSend === true,
     requestId: handoff.id,
   };
 }

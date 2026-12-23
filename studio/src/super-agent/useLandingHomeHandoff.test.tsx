@@ -81,6 +81,7 @@ describe('useLandingHomeHandoff', () => {
       id: 'h-model-1',
       ownerKind: 'authenticated' as const,
       ownerAccountId: 'app-user-1',
+      rolloutAutoSend: true,
       prompt: '给我生成一个圣诞节礼物卡片',
       mode: 'website' as const,
       model: 'gpt-6.3-astra',
@@ -170,6 +171,7 @@ describe('useLandingHomeHandoff', () => {
       id: 'h-slow-agents',
       ownerKind: 'authenticated' as const,
       ownerAccountId: 'app-user-1',
+      rolloutAutoSend: true,
       prompt: '慢加载模型列表也要自动发',
       mode: 'website' as const,
       model: 'gpt-6.3-astra',
@@ -248,6 +250,7 @@ describe('useLandingHomeHandoff', () => {
       id: 'h-pending-acct',
       ownerKind: 'authenticated' as const,
       ownerAccountId: 'app-user-2',
+      rolloutAutoSend: true,
       prompt: '账号晚到也要自动发',
       mode: 'website' as const,
       media: {},
@@ -319,6 +322,7 @@ describe('useLandingHomeHandoff', () => {
       id: 'h-guest-other-tab',
       ownerKind: 'guest' as const,
       ownerAccountId: null,
+      rolloutAutoSend: true,
       prompt: '游客在别的标签页不能偷看或上传',
       mode: 'website' as const,
       media: {},
@@ -359,5 +363,59 @@ describe('useLandingHomeHandoff', () => {
     expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
     expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
     expect(applyPendingHandoff).not.toHaveBeenCalled();
+  });
+
+  it('prefills without auto-sending when rollout.autoSend is not strictly true even if URL has auto_send=1', async () => {
+    const record = {
+      id: 'h-rollout-off',
+      ownerKind: 'authenticated' as const,
+      ownerAccountId: 'app-user-1',
+      rolloutAutoSend: false,
+      prompt: '开关关闭时只预填不自动发',
+      mode: 'website' as const,
+      media: {},
+      files: [],
+    };
+    mocks.currentHref = 'https://open-design.ai/studio/agent?home_handoff=h-rollout-off&auto_send=1';
+    mocks.readHostedAccountSummary.mockResolvedValue({
+      state: 'signed-in',
+      userId: 'studio-u1',
+      appUserId: 'app-user-1',
+    });
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+    mocks.claimLandingHomeHandoff.mockResolvedValue({ status: 'claimed', record, canAutoSend: true });
+    mocks.deleteLandingHomeHandoff.mockResolvedValue(undefined);
+
+    const applyPendingHandoff = vi.fn();
+    function Harness() {
+      const [selection, setSelection] = useState<AgentSelection>({
+        engine: 'pilot',
+        model: 'default',
+        reasoning: 'default',
+      });
+      const routedChatIdRef = useRef<string | null>(null);
+      useLandingHomeHandoff({
+        active: true,
+        agents: [],
+        agentsLoaded: true,
+        chatId: null,
+        cloudGuest: false,
+        cloudAccountEpoch: 1,
+        selection,
+        routedChatIdRef,
+        setSelection,
+        onChatIdChange: vi.fn(),
+        applyPendingHandoff,
+      });
+      return null;
+    }
+
+    await act(async () => { root.render(<Harness />); });
+    await flush(10);
+
+    expect(mocks.holdSuperAgentHandoff).toHaveBeenCalledTimes(1);
+    const dispatched = mocks.holdSuperAgentHandoff.mock.calls[0]?.[0] as SuperAgentHandoffPayload;
+    expect(dispatched.autoSend).toBe(false);
+    expect(dispatched.prompt).toBe('开关关闭时只预填不自动发');
   });
 });
