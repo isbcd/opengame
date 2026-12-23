@@ -8,6 +8,7 @@
  * - Allowlist HTML + inline CSS sanitizer for safe `open` Shadow DOM rendering.
  */
 import { useEffect, useState } from 'react';
+import { CLICK_ID_KEYS, filterPlacementClickIds, isPlacementHost } from './placementClickIds';
 import { captureLandingAttribution } from '../../../tracking/browser-attribution';
 import { LOCALIZED_PRICING_PREFIXES } from '../../../shared/pricing-locales';
 
@@ -184,11 +185,7 @@ const ATTRIBUTION_KEYS = [
   'utm_content',
   'utm_term',
   'ref',
-  'gclid',
-  'gbraid',
-  'wbraid',
-  'twclid',
-  'fbclid',
+  ...CLICK_ID_KEYS,
 ] as const;
 
 const OD_ATTR_SHORT_MAP: Record<string, string> = {
@@ -647,10 +644,21 @@ export function mergeAttributedPlacementHref(
   } = {},
 ): string {
   const trimmed = (rawHref ?? '').trim();
-  if (!trimmed) return options.fallbackAttributedUrl ?? '#';
   const currentUrl = options.currentUrl ?? (typeof window !== 'undefined' ? window.location.href : 'https://apps.open-design.ai/');
   const cookieHeader = options.cookieHeader ?? (typeof document !== 'undefined' ? document.cookie : '');
 
+  const fallback = () => {
+    const href = options.fallbackAttributedUrl;
+    if (!href) return '#';
+    try {
+      const base = new URL(currentUrl);
+      const target = new URL(href, base.origin);
+      return filterPlacementClickIds(target, base, cookieHeader) ? target.href : href;
+    } catch {
+      return '#';
+    }
+  };
+  if (!trimmed) return fallback();
   try {
     const base = new URL(currentUrl);
     const cmsTarget = new URL(trimmed, base.origin);
@@ -662,10 +670,8 @@ export function mergeAttributedPlacementHref(
         const refUrl = new URL(options.fallbackAttributedUrl, base.origin);
         const isHostedUpgradeHandoff =
           refUrl.origin === base.origin && refUrl.pathname === '/auth/upgrade-handoff';
-        const isOpenDesignHost =
-          cmsTarget.origin === base.origin || /(^|\.)open-design\.ai$/i.test(cmsTarget.hostname);
 
-        if (isHostedUpgradeHandoff && isOpenDesignHost && isUpgradeHandoffAllowedPath(cmsTarget.pathname)) {
+        if (isHostedUpgradeHandoff && isPlacementHost(cmsTarget, base) && isUpgradeHandoffAllowedPath(cmsTarget.pathname)) {
           // Preserve hosted cloud `/auth/upgrade-handoff` as the navigation target for server-accepted
           // billing/pricing/dashboard paths so account/workspace binding and guest sign-in handoff stay intact.
           target = refUrl;
@@ -718,9 +724,11 @@ export function mergeAttributedPlacementHref(
       }
     }
 
+    // Filter last so CMS parameters, defaults and fallback attribution cannot reintroduce click IDs.
+    filterPlacementClickIds(target, base, cookieHeader);
     return target.href;
   } catch {
-    return options.fallbackAttributedUrl ?? '#';
+    return fallback();
   }
 }
 

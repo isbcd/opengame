@@ -19,6 +19,7 @@ import {
   resolvePrismDeliveryEnv,
   sanitizePlacementHtml,
 } from './globalPlacementsClient';
+import { resetTrackingV2ForTests, setTrackingV2Enabled } from './trackingV2';
 import { PlacementShadowHtml } from './PlacementShadowHtml';
 
 const captureTracertSpy = vi.hoisted(() => vi.fn());
@@ -130,6 +131,72 @@ describe('opengame globalPlacementsClient', () => {
       'opengame',
     );
     expect(ov?.links.go.href).toBe('https://open-design.ai/pricing/');
+  });
+
+  const clickIds = { gclid: 'g_1', gbraid: 'b_1', wbraid: 'w_1', twclid: 't_1', fbclid: 'f_1' };
+  const placement = (path: string, cookieHeader = '', hosted = false) => new URL(mergeAttributedPlacementHref(path, {
+    currentUrl: 'https://app.example.com/explore?utm_source=google&' + new URLSearchParams(clickIds),
+    fallbackAttributedUrl: hosted ? '/auth/upgrade-handoff?targetPath=/ja/pricing&gbraid=stale&requireAuth=1' : undefined,
+    defaultQuery: { twclid: 'default' }, cookieHeader,
+  }));
+
+  it.each(['/plans', '/blog', 'https://partner.example.org/landing', 'https://partner.example.org/pricing'])(
+    'keeps click IDs off non-pricing placement %s including hosted links', (path) => {
+      for (const hosted of [false, true]) {
+        const url = placement(path + '?gclid=cms', '', hosted);
+        expect(url.searchParams.get('utm_source')).toBe('google');
+        if (hosted && path === '/plans') {
+          expect(url.pathname).toBe('/auth/upgrade-handoff');
+          expect(url.searchParams.get('targetPath')).toBe('/plans');
+          expect(url.searchParams.get('requireAuth')).toBe('1');
+        }
+        for (const key of Object.keys(clickIds)) expect(url.searchParams.has(key)).toBe(false);
+      }
+    },
+  );
+
+  it.each([
+    ['DNT', { doNotTrack: '1' }, ''],
+    ['GPC', { globalPrivacyControl: true }, ''],
+    ['ads opt-out', {}, 'od_ads_opt_out=1'],
+    ['ads denied', {}, 'od_ads_consent=denied'],
+    ['consent denied', {}, 'od_consent=%7B%22ads%22%3Afalse%7D'],
+    ['malformed consent', {}, 'od_consent=%'],
+  ] as const)('removes placement click IDs after CMS and fallback merging under %s', (_, signal, cookies) => {
+    vi.stubGlobal('navigator', signal);
+    for (const path of ['/plans', '/blog', 'https://partner.example.org/landing', '/ja/pricing/']) {
+      for (const hosted of [false, true]) {
+        const url = placement(path + '?gclid=cms', cookies, hosted);
+        expect(url.searchParams.get('utm_source')).toBe('google');
+        for (const key of Object.keys(clickIds)) expect(url.searchParams.has(key)).toBe(false);
+      }
+    }
+  });
+
+  it('filters an opted-out fallback even without a usable CMS URL', () => {
+    for (const raw of ['', 'https://[']) {
+      const url = new URL(mergeAttributedPlacementHref(raw, {
+        fallbackAttributedUrl: 'https://app.example.com/blog?gclid=fallback&utm_source=studio',
+        cookieHeader: 'od_ads_opt_out=1',
+      }));
+      expect(url.searchParams.has('gclid')).toBe(false);
+      expect(url.searchParams.get('utm_source')).toBe('studio');
+    }
+  });
+
+  it('respects a Studio opt-out while preserving permitted pricing attribution', () => {
+    try {
+      for (const hosted of [false, true]) {
+        setTrackingV2Enabled(true);
+        const allowed = placement('/ja/pricing/', '', hosted);
+        for (const [key, value] of Object.entries(clickIds)) expect(allowed.searchParams.get(key)).toBe(value);
+        setTrackingV2Enabled(false);
+        const denied = placement('/ja/pricing/', '', hosted);
+        for (const key of Object.keys(clickIds)) expect(denied.searchParams.has(key)).toBe(false);
+      }
+    } finally {
+      resetTrackingV2ForTests();
+    }
   });
 
   it('preserves inbound UTM/gclid over CMS defaultQuery and fixed href while retaining Studio handoff params', () => {
