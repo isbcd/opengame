@@ -78,6 +78,13 @@ describe('TvAssetsSection (OPEND-8412)', () => {
         createdAt: '2026-12-23T04:10:00.000Z',
       },
       {
+        assetId: 'script-1',
+        projectId: 'proj-private-2',
+        name: 'pilot.fountain',
+        kind: 'script',
+        canvasId: 'canvas-1',
+      },
+      {
         assetId: 'aud-1',
         projectId: 'proj-private-2',
         projectName: 'Private Comic Draft',
@@ -111,6 +118,7 @@ describe('TvAssetsSection (OPEND-8412)', () => {
     expect(container.textContent).toContain('Private Comic Draft');
     expect(container.textContent).not.toContain('hero-shot.png');
     expect(container.textContent).not.toContain('opening-cut.mp4');
+    expect(container.textContent).not.toContain('pilot.fountain');
     expect(container.textContent).not.toContain('voiceover.mp3');
     const coverImg = container.querySelector<HTMLImageElement>('img.om-asset-tv-thumb');
     expect(coverImg?.getAttribute('src')).toBe('https://cdn.example.test/hero-shot.png');
