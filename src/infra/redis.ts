@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Redis, type RedisOptions } from 'ioredis';
+import { closeBusConnection, monitorPublisher } from './redis-publisher.ts';
 import { CloudError } from '../contracts/errors.ts';
 import type { RenderWorkerHealth } from '../contracts/events.ts';
 import { observeDependencyOp } from '../observability/metrics.ts';
@@ -167,6 +168,7 @@ export type EventBusListener = (payload: unknown, channel: string) => void;
 
 export class RedisEventBus {
   private readonly pub: Redis;
+  private readonly stopMonitoring: () => void;
   private readonly sub: Redis;
   private readonly channels = new Map<string, {
     ready: Promise<unknown>;
@@ -178,6 +180,7 @@ export class RedisEventBus {
   constructor(redisUrl: string) {
     this.pub = createRedisClient(redisUrl, 'command');
     this.sub = createRedisClient(redisUrl, 'pubsub');
+    this.stopMonitoring = monitorPublisher(this.pub, this.sub);
     this.sub.on('ready', () => {
       // ioredis subscribes the channels again after a reconnect, but messages published while it was
       // disconnected are gone; listeners use this to read what they missed.
@@ -303,8 +306,9 @@ export class RedisEventBus {
   }
 
   async close(): Promise<void> {
+    this.stopMonitoring();
     this.channels.clear();
-    await Promise.allSettled([this.sub.quit(), this.pub.quit()]);
+    await Promise.allSettled([closeBusConnection(this.sub), closeBusConnection(this.pub)]);
   }
 }
 
