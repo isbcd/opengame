@@ -18,15 +18,15 @@ export function reportMediaError(report: (message: string, presentation?: 'feedb
 }
 
 export function useMediaToast() {
-  const toast = useToast();
+  const { toasts, showToast, dismissToast } = useToast();
   const conflictToast = useRef<number | undefined>(undefined);
   const onError = useCallback((message: string, presentation?: 'feedback') => {
-    if (presentation && conflictToast.current !== undefined) toast.dismissToast(conflictToast.current);
-    const id = toast.showToast(message, 'error', presentation);
+    if (presentation && conflictToast.current !== undefined) dismissToast(conflictToast.current);
+    const id = showToast(message, 'error', presentation);
     if (presentation) conflictToast.current = id;
-  }, [toast.showToast, toast.dismissToast]);
-  const onInfo = useCallback((message: string) => toast.showToast(message, 'info'), [toast.showToast]);
-  return { ...toast, onError, onInfo };
+  }, [showToast, dismissToast]);
+  const onInfo = useCallback((message: string) => showToast(message, 'info'), [showToast]);
+  return { toasts, showToast, dismissToast, onError, onInfo };
 }
 
 export function useMediaSubmission() {
