@@ -1905,10 +1905,6 @@ export function SuperAgentWorkspace({
     }
   }, [active, chatId, composerScopeKey, attachments, createChat, onChatIdChange, showToast, t]);
 
-  useLandingHomeHandoff({
-    active, agents, agentsLoaded, chatId, cloudAccountEpoch, cloudGuest, selection,
-    routedChatIdRef, setSelection, onChatIdChange, applyPendingHandoff,
-  });
   useEffect(() => {
     applyPendingHandoff();
     return subscribeSuperAgentHandoff(applyPendingHandoff);
@@ -3598,6 +3594,12 @@ export function SuperAgentWorkspace({
   };
 
   const agentsLoaded = agentDir !== null || runtimesDir !== null;
+  const handoffModelAgents = availableRuntimes.find(rt => rt.id === (selection.runtimeId ?? (isCloudOnly ? PILOT_RUNTIME_ID : undefined)))?.agents;
+  useLandingHomeHandoff({
+    active, agents: handoffModelAgents?.length ? handoffModelAgents : agents,
+    agentsLoaded: isCloudOnly ? runtimesDir !== null : agentsLoaded,
+    chatId, cloudAccountEpoch, cloudGuest, selection, routedChatIdRef, setSelection, onChatIdChange, applyPendingHandoff,
+  });
   const openRuntimes = useCallback(() => {
     openAgentRuntimesSettings();
     onOpenAgentSettings();

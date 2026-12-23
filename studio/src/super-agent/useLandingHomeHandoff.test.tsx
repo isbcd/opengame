@@ -312,4 +312,52 @@ describe('useLandingHomeHandoff', () => {
     expect(dispatched.autoSend).toBe(true);
     expect(applyPendingHandoff).toHaveBeenCalledTimes(1);
   });
+
+  it('ignores a guest handoff opened in another tab without claiming, uploading, displaying, or deleting the draft', async () => {
+    const file = new File(['guest-secret'], 'secret.png', { type: 'image/png' });
+    const record = {
+      id: 'h-guest-other-tab',
+      ownerKind: 'guest' as const,
+      ownerAccountId: null,
+      prompt: '游客在别的标签页不能偷看或上传',
+      mode: 'website' as const,
+      media: {},
+      files: [file],
+    };
+    mocks.currentHref = 'https://open-design.ai/studio/agent?home_handoff=h-guest-other-tab&auto_send=1';
+    mocks.readLandingHomeHandoff.mockResolvedValue(record);
+
+    const applyPendingHandoff = vi.fn();
+    function Harness() {
+      const [selection, setSelection] = useState<AgentSelection>({
+        engine: 'pilot',
+        model: 'default',
+        reasoning: 'default',
+      });
+      const routedChatIdRef = useRef<string | null>(null);
+      useLandingHomeHandoff({
+        active: true,
+        agents: [],
+        agentsLoaded: true,
+        chatId: null,
+        cloudGuest: false,
+        cloudAccountEpoch: 1,
+        selection,
+        routedChatIdRef,
+        setSelection,
+        onChatIdChange: vi.fn(),
+        applyPendingHandoff,
+      });
+      return null;
+    }
+
+    await act(async () => { root.render(<Harness />); });
+    await flush(8);
+
+    expect(mocks.claimLandingHomeHandoff).not.toHaveBeenCalled();
+    expect(mocks.uploadSuperAgentFile).not.toHaveBeenCalled();
+    expect(mocks.holdSuperAgentHandoff).not.toHaveBeenCalled();
+    expect(mocks.deleteLandingHomeHandoff).not.toHaveBeenCalled();
+    expect(applyPendingHandoff).not.toHaveBeenCalled();
+  });
 });

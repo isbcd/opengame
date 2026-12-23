@@ -104,6 +104,10 @@ function closeDbQuietly(db: IDBDatabase): void {
   }
 }
 
+function isHandoffExpired(createdAt: unknown): boolean {
+  return typeof createdAt !== 'number' || !Number.isFinite(createdAt) || Date.now() - createdAt >= LANDING_HOME_HANDOFF_TTL_MS;
+}
+
 function readPointerId(): string | null {
   const storage = safeSessionStorage();
   if (!storage) return null;
@@ -115,7 +119,7 @@ function readPointerId(): string | null {
       storage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
       return null;
     }
-    if (typeof parsed.createdAt === 'number' && Date.now() - parsed.createdAt > LANDING_HOME_HANDOFF_TTL_MS) {
+    if (isHandoffExpired(parsed.createdAt)) {
       storage.removeItem(LANDING_HOME_HANDOFF_POINTER_KEY);
       return null;
     }
@@ -266,9 +270,9 @@ function normalizeOwnerKind(raw: unknown): LandingHandoffOwnerKind {
 }
 
 function toConsumedRecord(record: LandingHomeHandoffRecord): ConsumedLandingHomeHandoff | null {
-  const prompt = typeof record.prompt === 'string' ? record.prompt.trim() : '';
+  const prompt = typeof record.prompt === 'string' ? record.prompt : '';
   const files = reviveFiles(record.files);
-  if (!prompt && files.length === 0) return null;
+  if (!prompt.trim() && files.length === 0) return null;
   const mode = typeof record.mode === 'string' && VALID_MODES.has(record.mode as NonNullable<SuperAgentHandoffPayload['mode']>)
     ? record.mode as NonNullable<SuperAgentHandoffPayload['mode']>
     : undefined;
@@ -315,7 +319,7 @@ export async function readLandingHomeHandoff(id: string): Promise<ConsumedLandin
     }
   });
   if (!record) return null;
-  if (typeof record.createdAt === 'number' && Date.now() - record.createdAt > LANDING_HOME_HANDOFF_TTL_MS) {
+  if (isHandoffExpired(record.createdAt)) {
     await deleteLandingHomeHandoff(trimmedId);
     return null;
   }
@@ -350,7 +354,7 @@ export async function claimLandingHomeHandoff(
           outcome = { status: 'missing' };
           return;
         }
-        if (typeof raw.createdAt === 'number' && Date.now() - raw.createdAt > LANDING_HOME_HANDOFF_TTL_MS) {
+        if (isHandoffExpired(raw.createdAt)) {
           store.delete(trimmedId);
           outcome = { status: 'missing' };
           return;

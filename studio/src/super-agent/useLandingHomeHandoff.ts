@@ -145,6 +145,13 @@ export function useLandingHomeHandoff({
             return;
           }
 
+          // 1b. Guest handoffs belong strictly to the originating tab: if opened in
+          // another tab, do nothing and leave the draft untouched for the original tab.
+          if (peeked.ownerKind === 'guest' && !isGuestHandoffAuthorizedInCurrentTab(peeked.id)) {
+            completedOrSettled = true;
+            return;
+          }
+
           let accountMatch: ReturnType<typeof evaluateHandoffAccountMatch> = 'match';
           if (getCachedCloudDisklessMode()) {
             const currentAppUserId = await fetchHostedAppUserId();
@@ -176,18 +183,18 @@ export function useLandingHomeHandoff({
           if (accountMatch === 'unverified') {
             canAutoSend = false;
           }
-          if (record.ownerKind === 'guest' && !isGuestHandoffAuthorizedInCurrentTab(record.id)) {
-            canAutoSend = false;
-          }
 
           let matchedModelId: string | null = null;
           const liveSelection = latestRef.current.selection;
           if (record.model) {
             const wanted = record.model.trim().toLowerCase();
-            const currentAgent = latestRef.current.agents.find(item => item.id === liveSelection.engine);
-            const matched = currentAgent?.models?.find(
+            const availableAgents = latestRef.current.agents;
+            const preferredAgent = availableAgents.find(item => item.id === liveSelection.engine);
+            const matchModel = (agent: LocalAgent | undefined) => agent?.models?.find(
               model => model.id.toLowerCase() === wanted || model.label.toLowerCase() === wanted,
             );
+            const matched = matchModel(preferredAgent)
+              ?? availableAgents.map(matchModel).find(Boolean);
             if (matched) {
               matchedModelId = matched.id;
             } else {
@@ -201,14 +208,19 @@ export function useLandingHomeHandoff({
             canAutoSend = false;
           }
 
-          // Re-verify appUserId after async uploads in case the account switched mid-upload.
+          // Re-verify appUserId after async uploads: only delete the draft on confirmed mismatch;
+          // on transient account-read failure keep the draft and degrade to manual review.
           if (getCachedCloudDisklessMode() && record.ownerKind === 'authenticated') {
             const appUserIdAfter = await fetchHostedAppUserId();
-            if (evaluateHandoffAccountMatch(record, appUserIdAfter) !== 'match') {
+            const postUploadMatch = evaluateHandoffAccountMatch(record, appUserIdAfter);
+            if (postUploadMatch === 'mismatch') {
               await deleteLandingHomeHandoff(homeHandoffId);
               replaceGameUrl(withoutSuperAgentPromptLink(url.href));
               completedOrSettled = true;
               return;
+            }
+            if (postUploadMatch !== 'match') {
+              canAutoSend = false;
             }
           }
 

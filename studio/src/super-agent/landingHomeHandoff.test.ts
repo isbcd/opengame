@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from 'vitest';
+import { safeSessionStorage } from '../utils/safeStorage';
 import {
   LANDING_HOME_HANDOFF_POINTER_KEY,
   buildLandingHomeHandoffPayload,
@@ -8,7 +9,6 @@ import {
   isGuestHandoffAuthorizedInCurrentTab,
   peekLandingHomeHandoffId,
 } from './landingHomeHandoff';
-import { safeSessionStorage } from '../utils/safeStorage';
 import { withoutSuperAgentPromptLink } from './superAgentPromptLink';
 
 describe('landingHomeHandoff', () => {
@@ -19,18 +19,25 @@ describe('landingHomeHandoff', () => {
   it('reads handoff ID from URL query or same-tab sessionStorage pointer and ignores expired pointers', () => {
     expect(peekLandingHomeHandoffId('?home_handoff=abc-123&auto_send=1')).toBe('abc-123');
 
-    safeSessionStorage()!.setItem(
+    safeSessionStorage()?.setItem(
       LANDING_HOME_HANDOFF_POINTER_KEY,
       JSON.stringify({ id: 'ptr-456', createdAt: Date.now() }),
     );
     expect(peekLandingHomeHandoffId('')).toBe('ptr-456');
 
-    safeSessionStorage()!.setItem(
+    safeSessionStorage()?.setItem(
       LANDING_HOME_HANDOFF_POINTER_KEY,
-      JSON.stringify({ id: 'expired-789', createdAt: Date.now() - 20 * 60 * 1000 }),
+      JSON.stringify({ id: 'expired-789', createdAt: Date.now() - 15 * 60 * 1000 }),
     );
     expect(peekLandingHomeHandoffId('')).toBeNull();
-    expect(safeSessionStorage()!.getItem(LANDING_HOME_HANDOFF_POINTER_KEY)).toBeNull();
+    expect(safeSessionStorage()?.getItem(LANDING_HOME_HANDOFF_POINTER_KEY)).toBeNull();
+
+    // Missing createdAt is treated as expired.
+    safeSessionStorage()?.setItem(
+      LANDING_HOME_HANDOFF_POINTER_KEY,
+      JSON.stringify({ id: 'no-ts' }),
+    );
+    expect(peekLandingHomeHandoffId('')).toBeNull();
   });
 
   it('builds an autoSend SuperAgentHandoffPayload carrying model, media parameters, and uploaded attachments', () => {
@@ -95,7 +102,7 @@ describe('landingHomeHandoff', () => {
 
     // Guest handoff is only authorized for auto-send in the tab whose sessionStorage pointer matches.
     expect(isGuestHandoffAuthorizedInCurrentTab('guest-handoff-1')).toBe(false);
-    safeSessionStorage()!.setItem(
+    safeSessionStorage()?.setItem(
       LANDING_HOME_HANDOFF_POINTER_KEY,
       JSON.stringify({ id: 'guest-handoff-1', createdAt: Date.now() }),
     );
