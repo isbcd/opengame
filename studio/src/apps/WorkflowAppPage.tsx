@@ -765,15 +765,47 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
     }
   };
 
-  const handleRerollShot = async (run: WorkflowAppRunRecord, shotIndex: number) => {
+  const handleRerollShot = async (
+    run: WorkflowAppRunRecord,
+    shotIndex: number,
+    retryAllFailed = false,
+  ) => {
+    if (
+      selectedVideoModel &&
+      catalogProviders.length > 0 &&
+      !isModelRunnableOnProvider(selectedVideoModel, catalogProviders)
+    ) {
+      openLockedModelGate(selectedVideoModel, 'video');
+      return;
+    }
+    const nextVideoModel = selectedVideoModel?.modelId;
+    const modelChanged = Boolean(nextVideoModel && nextVideoModel !== run.input.videoModel);
     try {
-      const updated = await rerollWorkflowAppShot(activeSlug, run.runId, shotIndex);
+      const updated = await rerollWorkflowAppShot(activeSlug, run.runId, shotIndex, {
+        videoModel: nextVideoModel,
+        retryAllFailed,
+      });
       applyRunChanges([updated]);
-      notify(
-        t('Rerolling clip {idx} only (other clips preserved; auto re-stitch on completion).', {
-          idx: String(shotIndex).padStart(2, '0'),
-        }),
-      );
+      if (retryAllFailed) {
+        notify(
+          modelChanged && selectedVideoModel
+            ? t('Retrying all failed clips with {model}...', { model: selectedVideoModel.label })
+            : t('Retrying all failed clips...'),
+        );
+      } else if (modelChanged && selectedVideoModel) {
+        notify(
+          t('Rerolling clip {idx} with {model} (other clips preserved; auto re-stitch on completion).', {
+            idx: String(shotIndex).padStart(2, '0'),
+            model: selectedVideoModel.label,
+          }),
+        );
+      } else {
+        notify(
+          t('Rerolling clip {idx} only (other clips preserved; auto re-stitch on completion).', {
+            idx: String(shotIndex).padStart(2, '0'),
+          }),
+        );
+      }
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error));
     }
@@ -1791,6 +1823,11 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                       const errCount = allShots.filter((s) => s.status === 'failed').length;
                       const pct = allShots.length > 0 ? Math.round((doneCount / allShots.length) * 100) : 0;
                       const showBanner = allShots.length > 0 && (busyCount > 0 || errCount > 0 || selectedRun.status === 'failed');
+                      const firstFailedShot = allShots.find((s) => s.status === 'failed');
+                      const switchedVideoModel =
+                        selectedVideoModel && selectedVideoModel.modelId !== selectedRun.input.videoModel
+                          ? selectedVideoModel
+                          : null;
                       return showBanner ? (
                         <div className="od-wa-shots-progress">
                           <div className="od-wa-shots-progress-head">
@@ -1799,7 +1836,26 @@ export function WorkflowAppPage({ slug }: WorkflowAppPageProps) {
                               {busyCount > 0 ? ` · ${t('{count} rendering', { count: busyCount })}` : ''}
                               {errCount > 0 ? ` · ${t('{count} failed', { count: errCount })}` : ''}
                             </span>
-                            <span className="od-wa-mono">{`${pct}%`}</span>
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                              {errCount > 0 && firstFailedShot && (
+                                <Button
+                                  variant="secondary"
+                                  size="sm"
+                                  type="button"
+                                  icon={<RemixIcon name="refresh-line" size={12} />}
+                                  disabled={busyCount > 0 || selectedRun.status === 'queued'}
+                                  onClick={() => void handleRerollShot(selectedRun, firstFailedShot.index, true)}
+                                >
+                                  {switchedVideoModel
+                                    ? t('Retry failed with {model} ({count})', {
+                                        model: switchedVideoModel.label,
+                                        count: errCount,
+                                      })
+                                    : t('Retry all failed ({count})', { count: errCount })}
+                                </Button>
+                              )}
+                              <span className="od-wa-mono">{`${pct}%`}</span>
+                            </div>
                           </div>
                           <div className="od-wa-q-bar">
                             <div

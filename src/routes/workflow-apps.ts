@@ -532,12 +532,16 @@ export function createWorkflowAppRoutes(deps: WorkflowAppRoutesDeps): Hono {
     }
     const body = await readOptionalJson(c);
     const adjustPrompt = typeof body.adjustPrompt === 'string' ? body.adjustPrompt : undefined;
+    const rawVideoModel = typeof body.videoModel === 'string' ? body.videoModel.trim().slice(0, 120) : '';
+    const videoModel = rawVideoModel || undefined;
+    const retryAllFailed = body.retryAllFailed === true;
     const updated = await deps.store.rerollShot(
       owner(auth),
       c.req.param('slug'),
       c.req.param('runId'),
       shotIndex,
       adjustPrompt,
+      videoModel || retryAllFailed ? { videoModel, retryAllFailed } : undefined,
     );
     if (!updated) throw new CloudError('NOT_FOUND', 'Workflow run not found', { status: 404 });
     deps.runner.nudge();
