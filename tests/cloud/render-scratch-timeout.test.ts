@@ -27,9 +27,10 @@ function fixture() {
   const tracked: unknown[] = [];
   const removed: string[] = [];
   const cooldowns: unknown[] = [];
-  const row = { state: 'queued' };
+  const row = { state: 'queued', status: 'recording' };
   const deps = {
     db: {
+      select: () => ({ from: () => ({ where: () => ({ limit: async () => row.state === 'removed' ? [] : [row] }) }) }),
       update: () => ({
         set: (patch: object) => ({ where: () => ({
           returning: async () => {
@@ -81,6 +82,30 @@ test('recording cleanup and catalog cooldown run only at timeout', async () => {
   assert.deepEqual(removed, [`workspaces/${workspaceId}/trailers/${runId}/`]);
   assert.deepEqual(events, [{ state: 'failed' }]);
   assert.equal(cooldowns.length, 1);
+});
+
+test('obsolete recordings clean up cancelled and missing runs without disturbing composition', async () => {
+  for (const state of ['cancelled', 'removed', 'running']) {
+    const { deps, row, events, removed, bake } = fixture();
+    row.state = state;
+    if (state === 'running') row.status = 'composing';
+    const job = { name: 'game_trailer_record', data: { workspaceId, runId, gameId: 'game' } };
+    assert.equal(await handleLowRenderSpace(deps, bake, job, true, limit), false);
+    assert.equal(removed.length, state === 'running' ? 0 : 1);
+    assert.deepEqual(events, []);
+  }
+});
+
+test('a healthy catalog delivery may yield but does not restart the total disk budget', async () => {
+  const job = {
+    name: 'bake_catalog_filmstrips', data: { scratchDeferredAt: 100 },
+    async updateData() { assert.fail('unexpected timer reset'); }, async moveToDelayed() { assert.fail(); },
+  };
+  const deliver = (healthy: boolean) => runWithRenderScratch(job, 'lease', 1, logger, async () => RENDER_DELAYED, false, {
+    measure: async () => ({ ...await low(), low: !healthy }), now: () => 100 + limit,
+  });
+  assert.equal(await deliver(true), RENDER_DELAYED);
+  await assert.rejects(deliver(false), /Export render failed/);
 });
 
 test('scoped recordings use the journal clock and keep their strict delivery intact', async () => {

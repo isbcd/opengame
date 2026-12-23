@@ -2,7 +2,7 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { asUpdate } from '../db/helpers.ts';
 import { jobs } from '../db/schema/jobs.ts';
 import { normalizeClientApp, sanitizeV2EntityId } from '../../tracking/v2/contract.ts';
-import { finishGameTrailerRecording } from '../services/game-trailer-store.ts';
+import { finishGameTrailerRecording, readGameTrailerRun } from '../services/game-trailer-store.ts';
 import { recording, pgTrailerJournal } from '../services/trailer-journal.ts';
 import { gameTrailerRecordJobId, validateRenderExportPayload } from '../infra/queues.ts';
 import { jobChannel, projectChannel, gameTrailerRecordChannel } from '../infra/redis.ts';
@@ -100,6 +100,7 @@ export async function runWithRenderScratch<T>(
     await job.moveToDelayed(current + Math.min(30_000, maxScratchWaitMs - waitedMs), token);
     return RENDER_DELAYED;
   }
+  // Catalog bakes can yield and return. The total budget starts at the job's first disk deferral.
   logger.info(Number.isSafeInteger(first) ? 'Starting render after scratch space recovered' : 'Starting render with scratch space', context);
   return withRenderScratch(base, logger, runJob);
 }
@@ -147,7 +148,17 @@ export async function handleLowRenderSpace(
   }
   if (job.name === 'game_trailer_record' && expired) {
     const payload = validateRenderExportPayload(job.name, job.data);
-    if (!await finishGameTrailerRecording(db, payload, { error: 'Recording failed or expired' })) return false;
+    if (!await finishGameTrailerRecording(db, payload, { error: 'Recording failed or expired' })) {
+      // A cancelled or removed run no longer needs its staged copy. A concurrent
+      // successful recording still needs those files for composition and export.
+      const run = await readGameTrailerRun(db, payload);
+      if (!run || run.deleted || run.state === 'failed' || run.state === 'cancelled') {
+        await storage.deletePrefix(gameTrailerStagingPrefix(payload.workspaceId, payload.runId)).catch(() => {
+          deps.logger.warn('Could not clean up abandoned trailer staging', { bullJobId: job.id });
+        });
+      }
+      return false;
+    }
     await Promise.allSettled([
       storage.deletePrefix(gameTrailerStagingPrefix(payload.workspaceId, payload.runId)),
       eventBus.publish(gameTrailerRecordChannel(payload.runId), { state: 'failed' }),
