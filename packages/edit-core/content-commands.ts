@@ -2,7 +2,7 @@ import { setBlockParameter } from './composition-variable.ts';
 import { clipboardMarkupForFile } from './clipboard-paths.ts';
 import { parseSourceDocument, findTargetElement } from '@hyperframes/studio-server/source-mutation';
 import { encodeUrlPath } from '@hyperframes/parsers';
-import { stampHfIdsInPlace } from '@hyperframes/parsers/hf-ids';
+import { stampHfIdsInPlace } from './hf-ids.ts';
 import { applyPatchByTarget, readTagSnippetByTarget } from './source-patcher.ts';
 import { applyAssetTrackLayout } from './asset-track-layout.ts';
 import { buildTimelineAssetId } from '@hyperframes/core/timeline-asset-id';
