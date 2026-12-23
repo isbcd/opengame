@@ -67,7 +67,7 @@ export function sessionStateLabel(
   if (state === 'waiting') return t('Waiting');
   if (state === 'failed') return t('Failed');
   if (state === 'cancelled') return t('Cancelled');
-  return t('Idle');
+  return t('Session idle');
 }
 
 export type MainView = 'chat' | 'briefs' | 'schedules' | 'about';

@@ -587,7 +587,6 @@
     "Design a landing page and visual kit: ": "设计一套落地页与视觉物料：",
     "Cancelled": "已取消",
     "Game": "游戏",
-    "Idle": "空闲",
     "Creative design": "设计",
     "/schedule daily …": "/schedule 每天 …",
     "/remember key=value": "/remember 键=值",
@@ -601,7 +600,8 @@
     "Owner": "所有者",
     "Collaborator": "协作者",
     "Member": "成员",
-    "Copy invite command": "复制邀请指令"
+    "Copy invite command": "复制邀请指令",
+    "Session idle": "空闲"
   },
   "ja": {
     "Channels": "チャネル",
@@ -1191,7 +1191,6 @@
     "Design a landing page and visual kit: ": "ランディングページとビジュアルキットをデザイン：",
     "Cancelled": "キャンセル済み",
     "Game": "ゲーム",
-    "Idle": "待機中",
     "Creative design": "デザイン",
     "/schedule daily …": "/schedule 毎日 …",
     "/remember key=value": "/remember キー=値",
@@ -1205,7 +1204,8 @@
     "Owner": "オーナー",
     "Collaborator": "コラボレーター",
     "Member": "メンバー",
-    "Copy invite command": "招待コマンドをコピー"
+    "Copy invite command": "招待コマンドをコピー",
+    "Session idle": "待機中"
   },
   "ko": {
     "Channels": "채널",
@@ -1795,7 +1795,6 @@
     "Design a landing page and visual kit: ": "랜딩 페이지와 비주얼 키트 디자인: ",
     "Cancelled": "취소됨",
     "Game": "게임",
-    "Idle": "대기 중",
     "Creative design": "디자인",
     "/schedule daily …": "/schedule 매일 …",
     "/remember key=value": "/remember 키=값",
@@ -1809,7 +1808,8 @@
     "Owner": "소유자",
     "Collaborator": "협업자",
     "Member": "멤버",
-    "Copy invite command": "초대 명령 복사"
+    "Copy invite command": "초대 명령 복사",
+    "Session idle": "대기 중"
   },
   "de": {
     "Channels": "Kanäle",
@@ -2399,7 +2399,6 @@
     "Design a landing page and visual kit: ": "Gestalte eine Landingpage und ein Visual-Kit: ",
     "Cancelled": "Abgebrochen",
     "Game": "Spiel",
-    "Idle": "Inaktiv",
     "Creative design": "Design",
     "/schedule daily …": "/schedule täglich …",
     "/remember key=value": "/remember schlüssel=wert",
@@ -2413,7 +2412,8 @@
     "Owner": "Eigentümer",
     "Collaborator": "Mitarbeiter",
     "Member": "Mitglied",
-    "Copy invite command": "Einladungsbefehl kopieren"
+    "Copy invite command": "Einladungsbefehl kopieren",
+    "Session idle": "Inaktiv"
   },
   "fr": {
     "Channels": "Canaux",
@@ -3003,7 +3003,6 @@
     "Design a landing page and visual kit: ": "Concevoir une page d'atterrissage et un kit visuel : ",
     "Cancelled": "Annulé",
     "Game": "Jeu",
-    "Idle": "Inactif",
     "Creative design": "Design",
     "/schedule daily …": "/schedule quotidien …",
     "/remember key=value": "/remember clé=valeur",
@@ -3017,7 +3016,8 @@
     "Owner": "Propriétaire",
     "Collaborator": "Collaborateur",
     "Member": "Membre",
-    "Copy invite command": "Copier la commande d'invitation"
+    "Copy invite command": "Copier la commande d'invitation",
+    "Session idle": "Inactif"
   },
   "ru": {
     "Channels": "Каналы",
@@ -3607,7 +3607,6 @@
     "Design a landing page and visual kit: ": "Разработай лендинг и визуальный набор: ",
     "Cancelled": "Отменено",
     "Game": "Игра",
-    "Idle": "Ожидание",
     "Creative design": "Дизайн",
     "/schedule daily …": "/schedule ежедневно …",
     "/remember key=value": "/remember ключ=значение",
@@ -3621,7 +3620,8 @@
     "Owner": "Владелец",
     "Collaborator": "Участник",
     "Member": "Участник",
-    "Copy invite command": "Скопировать команду приглашения"
+    "Copy invite command": "Скопировать команду приглашения",
+    "Session idle": "Ожидание"
   },
   "es": {
     "Channels": "Canales",
@@ -4211,7 +4211,6 @@
     "Design a landing page and visual kit: ": "Diseña una landing page y un kit visual: ",
     "Cancelled": "Cancelado",
     "Game": "Juego",
-    "Idle": "Inactivo",
     "Creative design": "Diseño",
     "/schedule daily …": "/schedule diario …",
     "/remember key=value": "/remember clave=valor",
@@ -4225,7 +4224,8 @@
     "Owner": "Propietario",
     "Collaborator": "Colaborador",
     "Member": "Miembro",
-    "Copy invite command": "Copiar comando de invitación"
+    "Copy invite command": "Copiar comando de invitación",
+    "Session idle": "Inactivo"
   },
   "pt-BR": {
     "Channels": "Canais",
@@ -4815,7 +4815,6 @@
     "Design a landing page and visual kit: ": "Crie uma landing page e um kit visual: ",
     "Cancelled": "Cancelado",
     "Game": "Jogo",
-    "Idle": "Ocioso",
     "Creative design": "Design",
     "/schedule daily …": "/schedule diário …",
     "/remember key=value": "/remember chave=valor",
@@ -4829,7 +4828,8 @@
     "Owner": "Proprietário",
     "Collaborator": "Colaborador",
     "Member": "Membro",
-    "Copy invite command": "Copiar comando de convite"
+    "Copy invite command": "Copiar comando de convite",
+    "Session idle": "Ocioso"
   },
   "it": {
     "Channels": "Canali",
@@ -5419,7 +5419,6 @@
     "Design a landing page and visual kit: ": "Progetta una landing page e un kit visivo: ",
     "Cancelled": "Annullato",
     "Game": "Gioco",
-    "Idle": "Inattivo",
     "Creative design": "Design",
     "/schedule daily …": "/schedule giornaliero …",
     "/remember key=value": "/remember chiave=valore",
@@ -5433,7 +5432,8 @@
     "Owner": "Proprietario",
     "Collaborator": "Collaboratore",
     "Member": "Membro",
-    "Copy invite command": "Copia comando di invito"
+    "Copy invite command": "Copia comando di invito",
+    "Session idle": "Inattivo"
   },
   "tr": {
     "Channels": "Kanallar",
@@ -6023,7 +6023,6 @@
     "Design a landing page and visual kit: ": "Bir açılış sayfası ve görsel kit tasarla: ",
     "Cancelled": "İptal edildi",
     "Game": "Oyun",
-    "Idle": "Boşta",
     "Creative design": "Tasarım",
     "/schedule daily …": "/schedule günlük …",
     "/remember key=value": "/remember anahtar=değer",
@@ -6037,6 +6036,7 @@
     "Owner": "Sahip",
     "Collaborator": "İş birlikçi",
     "Member": "Üye",
-    "Copy invite command": "Davet komutunu kopyala"
+    "Copy invite command": "Davet komutunu kopyala",
+    "Session idle": "Boşta"
   }
 }
