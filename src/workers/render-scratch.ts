@@ -10,7 +10,19 @@ import type { Logger } from '../infra/logger.ts';
 
 const run = promisify(execFile);
 const GiB = 1024 ** 3;
-export const scratchPrefix = 'om-worker-render-';
+// Linux Chromium appends its own directory and SingletonSocket to TMPDIR.
+export const scratchPrefix = 'om-wr-';
+
+// Shared volumes may still contain live attempts from either generation of workers.
+export function isRenderScratchDir(name: string): boolean {
+  return name.startsWith('om-worker-render-') ||
+    (name.startsWith(scratchPrefix) && /^[a-zA-Z0-9]{6}$/.test(name.slice(scratchPrefix.length))) ||
+    /^om-(?:render|thumb|filmstrip)-[a-zA-Z0-9]{6}$/.test(name);
+}
+
+export function createRenderRoot(base: string, kind: 'render' | 'thumb' | 'filmstrip') {
+  return mkdtemp(path.join(base, `om-${kind}-`));
+}
 
 export async function removeScratch(dir: string, logger?: Logger): Promise<boolean> {
   try {
