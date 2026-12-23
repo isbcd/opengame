@@ -1,4 +1,7 @@
-import { and, eq, inArray, lte, sql } from 'drizzle-orm';
+import { cleanupPending, cleanRejectedUpload, markForCleanup } from '../services/upload-cleanup.ts';
+import type { LibraryFileStore } from '../services/shelf-asset-store.ts';
+import { jobs } from '../db/schema/jobs.ts';
+import { and, eq, inArray, lte, or, sql } from 'drizzle-orm';
 import {
   DEFAULT_BLOB_GC_GRACE_SECONDS,
   type BlobGcJobName,
@@ -43,6 +46,8 @@ export interface BlobGcDeps {
   readonly storage: Pick<StoragePort, 'deleteObject' | 'deletePrefix' | 'ensureTextCheckpoint'>;
   readonly logger: Logger;
   readonly casOps?: BlobGcCasOps;
+  readonly libraryQuotaHardBlockEnabled?: boolean;
+  readonly library?: LibraryFileStore | null;
 }
 
 export interface SweepUnreferencedBlobsResult {
@@ -176,7 +181,10 @@ export async function sweepExpiredUploads(
   const expiredTickets = await deps.db
     .select()
     .from(uploadTickets)
-    .where(and(inArray(uploadTickets.state, ['issued', 'uploaded']), lte(uploadTickets.expiresAt, now)))
+    .where(or(
+      and(inArray(uploadTickets.state, ['issued', 'uploaded']), lte(uploadTickets.expiresAt, now)),
+      and(inArray(uploadTickets.state, ['failed', 'expired']), cleanupPending),
+    ))
     .limit(payload.batchSize);
 
   let swept = 0;
@@ -184,6 +192,26 @@ export async function sweepExpiredUploads(
 
   for (const ticket of expiredTickets) {
     try {
+      if (ticket.purpose === 'library_asset' && (deps.libraryQuotaHardBlockEnabled || ticket.resultPayload?.cleanup)) {
+        const expired = ticket.resultPayload?.cleanup ? ticket : await deps.db.transaction(async tx => {
+          const [row] = await tx.update(uploadTickets).set(asUpdate(uploadTickets, {
+            state: 'expired', updatedAt: now, resultPayload: markForCleanup(),
+          })).where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, ticket.workspaceId),
+            inArray(uploadTickets.state, ['issued', 'uploaded']), lte(uploadTickets.expiresAt, sql`clock_timestamp()`))).returning();
+          if (typeof row?.resultPayload?.jobId === 'string') {
+            await tx.update(jobs).set(asUpdate(jobs, {
+              state: 'failed', stage: 'failed', errorCode: 'INVALID_ARGUMENT', errorMessage: 'Upload ticket has expired',
+              terminalAt: now, updatedAt: now, failureStage: 'upload_commit',
+            })).where(and(eq(jobs.workspaceId, row.workspaceId), eq(jobs.id, row.resultPayload.jobId),
+              eq(jobs.state, 'queued'), sql`${jobs.inputPayload}->>'uploadId' = ${row.id}`));
+          }
+          return row;
+        });
+        if (!expired) continue;
+        await cleanRejectedUpload(deps, expired);
+        swept++;
+        continue;
+      }
       await deps.storage.deleteObject(ticket.s3StagingKey).catch(() => {});
       if (ticket.licenseS3StagingKey) {
         await deps.storage.deleteObject(ticket.licenseS3StagingKey).catch(() => {});

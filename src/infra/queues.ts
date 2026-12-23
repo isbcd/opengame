@@ -546,6 +546,10 @@ export class QueueService {
     return (await job.waitUntilFinished(this.mediaIngestEvents.events, ttlMs)) as T;
   }
 
+  async hasUploadCommit(jobId: string): Promise<boolean> {
+    return (await this.mediaIngest.getJob(jobId))?.name === 'upload_commit';
+  }
+
   async shelfIndexPayload(jobId: string): Promise<MediaIngestPayloadMap['shelf_index'] | undefined> {
     const job = await this.mediaIngest.getJob(jobId);
     if (job?.name !== 'shelf_index') return undefined;

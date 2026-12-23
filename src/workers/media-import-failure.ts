@@ -1,5 +1,6 @@
 import { TerminalMediaJobError } from './media-job-failure.ts';
-import { and, eq } from 'drizzle-orm';
+import { cleanRejectedUpload, markForCleanup, type RejectedFile } from '../services/upload-cleanup.ts';
+import { and, eq, isNull, sql } from 'drizzle-orm';
 import { isTransientNetworkError } from '../../gateway/network.ts';
 import { isCloudError } from '../contracts/errors.ts';
 import type { JobProgressEvent, ProjectEvent } from '../contracts/events.ts';
@@ -59,47 +60,55 @@ function classifyImportFailure(error: unknown, downloading: boolean): ImportFail
 }
 
 export async function failMediaImport(
-  deps: Pick<MediaIngestDeps, 'db' | 'eventBus' | 'isFinalAttempt'>,
+  deps: MediaIngestDeps,
   payload: MediaIngestPayloadMap['upload_commit' | 'url_fetch'],
   error: unknown,
   downloading = false,
+  claim?: { token: string; file?: RejectedFile },
 ): Promise<never> {
   const kind = classifyImportFailure(error, downloading);
   const now = new Date();
-  const jobScope = and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId));
+  const upload = 'uploadId' in payload;
+  const jobScope = and(eq(jobs.id, payload.jobId), eq(jobs.workspaceId, payload.workspaceId),
+    upload ? and(eq(jobs.kind, 'media_ingest'), sql`${jobs.inputPayload}->>'uploadId' = ${payload.uploadId}`,
+      claim ? and(eq(jobs.state, 'running'), eq(jobs.claimToken, claim.token))
+        : and(eq(jobs.state, 'queued'), isNull(jobs.claimToken))) : undefined);
   if (kind === 'transient' && deps.isFinalAttempt === false) {
     // Do not fail the ticket or notify clients while BullMQ still has attempts left.
     await deps.db.update(jobs)
-      .set(asUpdate(jobs, { state: 'queued', stage: 'queued', updatedAt: now }))
+      .set(asUpdate(jobs, { state: 'queued', stage: 'queued', updatedAt: now, ...(upload ? { claimToken: null, workerId: null } : {}) }))
       .where(jobScope);
     throw error;
   }
 
-  const upload = 'uploadId' in payload;
   const message = error instanceof Error ? error.message : upload ? 'Upload commit failed' : 'URL import failed';
   const errorCode = isCloudError(error) ? error.code : upload ? 'UPLOAD_COMMIT_FAILED' : 'URL_FETCH_FAILED';
-  await Promise.all([
-    ...(upload ? [
-      deps.db
-        .update(uploadTickets)
-        .set(asUpdate(uploadTickets, { state: 'failed', error: message, updatedAt: now }))
-        .where(and(eq(uploadTickets.id, payload.uploadId), eq(uploadTickets.workspaceId, payload.workspaceId))),
-    ] : []),
-    deps.db
-      .update(jobs)
-      .set(
-        asUpdate(jobs, {
-          state: 'failed',
-          stage: 'failed',
-          failureStage: upload ? 'upload_commit' : 'url_fetch',
-          errorCode,
-          errorMessage: message,
-          terminalAt: now,
-          updatedAt: now,
-        }),
-      )
-      .where(jobScope),
-  ]);
+  const failure = asUpdate(jobs, {
+    state: 'failed', stage: 'failed', failureStage: upload ? 'upload_commit' : 'url_fetch',
+    errorCode, errorMessage: message, terminalAt: now, updatedAt: now,
+  });
+  if (upload) {
+    const cleanup = deps.libraryQuotaHardBlockEnabled && payload.purpose === 'library_asset';
+    const terminal = await deps.db.transaction(async tx => {
+      await tx.execute(sql`SELECT id FROM upload_tickets WHERE workspace_id = ${payload.workspaceId}
+        AND id = ${payload.uploadId} FOR UPDATE`);
+      const [failed] = await tx.update(jobs).set(failure).where(jobScope).returning({ id: jobs.id });
+      if (!failed) return;
+      const [ticket] = await tx.update(uploadTickets).set(asUpdate(uploadTickets, {
+        state: cleanup && isCloudError(error) && error.status === 410 ? 'expired' : 'failed',
+        error: message, updatedAt: now,
+        ...(cleanup ? { resultPayload: markForCleanup(claim?.file) } : {}),
+      })).where(and(eq(uploadTickets.id, payload.uploadId), eq(uploadTickets.workspaceId, payload.workspaceId),
+        cleanup ? sql`${uploadTickets.resultPayload}->>'jobId' = ${payload.jobId}` : undefined)).returning();
+      return ticket;
+    });
+    if (!terminal) throw error;
+    if (cleanup) await cleanRejectedUpload(deps, terminal).catch(() => {
+      deps.logger.warn('Upload cleanup deferred to sweep', { uploadId: payload.uploadId });
+    });
+  } else {
+    await deps.db.update(jobs).set(failure).where(jobScope);
+  }
   // A notification outage must not retry a job whose terminal state is already committed.
   await Promise.allSettled([
     deps.eventBus.publish(jobChannel(payload.jobId), {

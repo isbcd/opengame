@@ -57,6 +57,7 @@ import {
   type GatewayTaskPollResult,
   type PlatformModelGateway,
 } from './media-generate.ts';
+import { mediaIngestAttempt } from './upload-claim.ts';
 import { processMediaIngestJob } from './media-ingest.ts';
 import {
   attachMediaWorkerFailureHandlers,
@@ -354,7 +355,7 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
               workerId,
               allowDohFakeIpFallback: config.ALLOW_DOH_FAKEIP_FALLBACK,
               libraryQuotaReservationTtlSec: config.LIBRARY_QUOTA_RESERVATION_TTL_SEC, libraryQuotaHardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED, libraryQuotaFailOpen: config.LIBRARY_QUOTA_BILLING_UNAVAILABLE_POLICY === 'fail_open',
-              isFinalAttempt: (job.attemptsMade + 1) >= (job.opts?.attempts ?? 1),
+              ...mediaIngestAttempt(job),
             },
             name,
             validated,
@@ -429,6 +430,8 @@ export async function startMediaWorker(deps: MediaWorkerDeps): Promise<Worker[]>
             {
               db,
               storage,
+              library,
+              libraryQuotaHardBlockEnabled: config.LIBRARY_QUOTA_HARD_BLOCK_ENABLED,
               logger: logger.child({ queue: QUEUE_NAMES.blobGc, bullJobId: job.id, jobName: name }),
             },
             name,

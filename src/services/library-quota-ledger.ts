@@ -746,6 +746,7 @@ export async function enforceLibraryQuotaAtCommit(
   quotaLimitBytes?: number,
   hardBlockEnabled = false,
   failOpen = true,
+  reservationRequestId?: string,
 ): Promise<void> {
   await lockWorkspaceLibraryQuota(tx, workspaceId);
   const allowed = await refreshLibraryCopyReservation(
@@ -757,6 +758,7 @@ export async function enforceLibraryQuotaAtCommit(
     quotaLimitBytes,
     hardBlockEnabled,
     failOpen,
+    reservationRequestId,
   );
   if (!allowed && hardBlockEnabled) {
     throw new CloudError('LIBRARY_QUOTA_EXCEEDED', 'Library quota is full', { status: 413 });

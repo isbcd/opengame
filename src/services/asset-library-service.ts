@@ -18,7 +18,8 @@ import type { ProjectEvent } from '../contracts/events.ts';
 import type { BlobMetadata, MultipartPartInfo, StoragePort } from '../contracts/storage.ts';
 import { applyWorkspaceBlobRefDeltas, type BlobRefDelta } from '../db/cas.ts';
 import type { Database, DbTransaction } from '../db/client.ts';
-import { createLibraryQuotaGuard, type LibraryQuotaGuard } from './library-quota-ledger.ts';
+import { cleanRejectedUpload, markForCleanup } from './upload-cleanup.ts';
+import { createLibraryQuotaGuard, settleLibraryQuotaReservation, type LibraryQuotaGuard } from './library-quota-ledger.ts';
 import { requireUuid, validateMimeType, validateSafeFilename } from './asset-library-validation.ts';
 import { asInsert, asUpdate } from '../db/helpers.ts';
 import {
@@ -93,7 +94,7 @@ const UPLOAD_PURPOSE_SET: ReadonlySet<string> = new Set(['library_asset', 'proje
 export interface AssetLibraryServiceDeps {
   readonly db: Database;
   readonly storage: StoragePort;
-  readonly queues: Pick<QueueService, 'enqueueMediaIngest'> & Partial<Pick<QueueService, 'shelfIndexState' | 'shelfIndexPayload'>>;
+  readonly queues: Pick<QueueService, 'enqueueMediaIngest'> & Partial<Pick<QueueService, 'shelfIndexState' | 'shelfIndexPayload' | 'hasUploadCommit'>>;
   readonly eventBus?: Pick<RedisEventBus, 'publish'>;
   readonly presignPutTtlSec?: number;
   /** Shelf store of library files; versions without a Shelf location are read from S3. */
@@ -667,6 +668,11 @@ export class AssetLibraryService {
     }
 
     const uploadId = randomUUID();
+    const enforce = purpose === 'library_asset' && this.libraryQuota.settings.hardBlockEnabled;
+    const release = async (error: unknown): Promise<never> => {
+      if (enforce) await settleLibraryQuotaReservation(this.db, ctx.workspaceId, `upload:${uploadId}`, 'released');
+      throw error;
+    };
     await this.libraryQuota.gateUpload(ctx, uploadId, {
       purpose,
       mimeType,
@@ -940,12 +946,12 @@ export class AssetLibraryService {
       );
       const totalParts = Math.max(1, Math.ceil(input.sizeBytes / partSize));
       if (totalParts > 10_000) {
-        throw new CloudError('INVALID_ARGUMENT', 'Multipart upload exceeds S3 10,000-part limit', {
+        return release(new CloudError('INVALID_ARGUMENT', 'Multipart upload exceeds S3 10,000-part limit', {
           status: 400,
-        });
+        }));
       }
-      const mp = await this.storage.createMultipartUpload!(s3StagingKey, mimeType);
-      await this.db.insert(uploadTickets).values(
+      const mp = await this.storage.createMultipartUpload!(s3StagingKey, mimeType).catch(release);
+      await Promise.resolve(this.db.insert(uploadTickets).values(
         asInsert(uploadTickets, {
           id: uploadId,
           workspaceId: ctx.workspaceId,
@@ -970,7 +976,10 @@ export class AssetLibraryService {
           },
           expiresAt,
         }),
-      );
+      )).catch(async error => {
+        if (enforce) await this.storage.abortMultipartUpload?.(s3StagingKey, mp.uploadId).catch(() => {});
+        return release(error);
+      });
       return {
         ticketId: uploadId,
         uploadId,
@@ -1002,9 +1011,9 @@ export class AssetLibraryService {
             expiresInSec: this.presignPutTtlSec,
           })
         : Promise.resolve(null),
-    ]);
+    ]).catch(release);
 
-    await this.db.insert(uploadTickets).values(
+    await Promise.resolve(this.db.insert(uploadTickets).values(
       asInsert(uploadTickets, {
         id: uploadId,
         workspaceId: ctx.workspaceId,
@@ -1026,7 +1035,7 @@ export class AssetLibraryService {
         requestId: input.requestId ?? null,
         expiresAt,
       }),
-    );
+    )).catch(release);
 
     return {
       ticketId: uploadId,
@@ -1272,18 +1281,20 @@ export class AssetLibraryService {
 
     await this.storage.completeMultipartUpload(ticket.s3StagingKey, mp.s3UploadId, ordered);
 
-    await this.db
-      .update(uploadTickets)
-      .set(
-        asUpdate(uploadTickets, {
-          resultPayload: {
-            ...mp,
-            multipartCompleted: true,
-          },
-          updatedAt: new Date(),
-        }),
-      )
-      .where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, ctx.workspaceId)));
+    // A parallel HEAD can already have transferred ownership to a job.
+    const enforce = this.libraryQuota.settings.hardBlockEnabled && ticket.purpose === 'library_asset';
+    const receipt = this.db.update(uploadTickets).set(asUpdate(uploadTickets, {
+      resultPayload: enforce ? sql`${uploadTickets.resultPayload} || '{"multipartCompleted":true}'::jsonb`
+        : { ...mp, multipartCompleted: true },
+      updatedAt: new Date(),
+    })).where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, ctx.workspaceId),
+      enforce ? inArray(uploadTickets.state, ['issued', 'uploaded', 'processing']) : undefined));
+    if (enforce) {
+      const [written] = await receipt.returning({ id: uploadTickets.id });
+      if (!written) await this.storage.deleteObject(ticket.s3StagingKey).catch(() => {});
+    } else {
+      await receipt;
+    }
 
     return {
       uploadId: ticket.id,
@@ -1316,6 +1327,20 @@ export class AssetLibraryService {
         status: 403,
         applied: false,
       });
+    }
+    if (this.libraryQuota.settings.hardBlockEnabled && ticket.purpose === 'library_asset') {
+      const [expired] = await this.db.update(uploadTickets).set(asUpdate(uploadTickets, {
+        state: 'expired', updatedAt: new Date(), resultPayload: markForCleanup(),
+      })).where(and(eq(uploadTickets.id, ticket.id), eq(uploadTickets.workspaceId, ctx.workspaceId),
+        eq(uploadTickets.state, 'issued'))).returning();
+      if (!expired) return { uploadId: ticket.id, aborted: false };
+      const mp = expired.resultPayload;
+      if (mp?.mode === 'multipart' && typeof mp.s3UploadId === 'string') {
+        assertTenantScopedKey(ctx.workspaceId, ticket.s3StagingKey);
+        await this.storage.abortMultipartUpload?.(ticket.s3StagingKey, mp.s3UploadId).catch(() => {});
+      }
+      await cleanRejectedUpload({ db: this.db, storage: this.storage }, expired).catch(() => {});
+      return { uploadId: ticket.id, aborted: true };
     }
     if (ticket.state === 'committed') {
       return { uploadId: ticket.id, aborted: false };
@@ -1400,10 +1425,12 @@ export class AssetLibraryService {
       };
     }
 
+    const enforce = this.libraryQuota.settings.hardBlockEnabled && ticket.purpose === 'library_asset';
     if (ticket.state === 'expired' || ticket.expiresAt.getTime() <= Date.now()) {
       await this.db
         .update(uploadTickets)
-        .set(asUpdate(uploadTickets, { state: 'expired', updatedAt: new Date() }))
+        .set(asUpdate(uploadTickets, { state: 'expired', updatedAt: new Date(),
+          ...(enforce ? { resultPayload: markForCleanup() } : {}) }))
         .where(
           and(
             eq(uploadTickets.id, ticket.id),
@@ -1563,6 +1590,23 @@ export class AssetLibraryService {
         ...(effectiveExpectedSha256 ? { expectedSha256: effectiveExpectedSha256 } : {}),
       });
     } catch (error) {
+      if (enforce) {
+        // A lost acknowledgement may still have a live queue entry. A delayed
+        // delivery after rollback cannot claim a failed job or another job's ticket.
+        const jobId = txOutcome.jobId;
+        if (!await this.queues.hasUploadCommit?.(jobId).catch(() => false)) {
+          await this.db.transaction(async tx => {
+            const [reset] = await tx.update(uploadTickets).set(asUpdate(uploadTickets, {
+              state: 'issued', resultPayload: sql`${uploadTickets.resultPayload} - 'jobId'`, updatedAt: new Date(),
+            })).where(and(eq(uploadTickets.id, uploadId), eq(uploadTickets.workspaceId, ctx.workspaceId),
+              eq(uploadTickets.state, 'uploaded'), sql`${uploadTickets.resultPayload}->>'jobId' = ${jobId}`)).returning();
+            if (reset) await tx.update(jobs).set(asUpdate(jobs, {
+              state: 'failed', stage: 'failed', errorCode: 'QUEUE_ENQUEUE_FAILED', terminalAt: new Date(), updatedAt: new Date(),
+            })).where(and(eq(jobs.id, jobId), eq(jobs.workspaceId, ctx.workspaceId), eq(jobs.state, 'queued')));
+          });
+        }
+        throw error;
+      }
       // Revert ticket back to issued and mark job failed if queue dispatch fails.
       await this.db
         .update(jobs)

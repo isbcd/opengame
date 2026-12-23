@@ -245,7 +245,9 @@ describe('worker-media: upload_commit, SDR PNG stripping, Upload-Before-Referenc
       assert.equal(result.thumbnailKey, undefined);
       // Write-Before-Reference: the Shelf write happens before the PG transaction, and no CAS reference is taken.
       const shelfPutIdx = orderTrace.findIndex((entry) => entry.startsWith('shelf:put:'));
-      const txBeginIdx = orderTrace.indexOf('db:tx:begin');
+      const claimEndIdx = orderTrace.indexOf('db:tx:commit');
+      const txBeginIdx = orderTrace.lastIndexOf('db:tx:begin');
+      assert.ok(claimEndIdx >= 0 && claimEndIdx < shelfPutIdx);
       assert.ok(shelfPutIdx >= 0 && txBeginIdx > shelfPutIdx);
       assert.equal(orderTrace.includes('cas:applyDeltas'), false);
 
@@ -3226,6 +3228,7 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
             },
           };
         },
+        execute: async () => ({ rowCount: 1 }),
         update(table: unknown) {
           return {
             set(values: Record<string, unknown>) {
@@ -3234,10 +3237,10 @@ describe('MCP CloudImportAssetsService -> worker-media end-to-end project_asset 
                   Object.assign(projectRow, values);
                 } else if (table === uploadTickets && activeTicketId) {
                   const row = ticketMap.get(activeTicketId);
-                  if (row) Object.assign(row, values);
+                  if (row) return Promise.resolve([Object.assign(row, values)]);
                 } else if (table === jobs && activeJobId) {
                   const row = jobMap.get(activeJobId);
-                  if (row) Object.assign(row, values);
+                  if (row) return Promise.resolve([Object.assign(row, values)]);
                 }
                 return Promise.resolve([]);
               };

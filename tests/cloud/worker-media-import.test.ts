@@ -37,7 +37,7 @@ describe('worker-media: import failures', () => {
       selectQueue: [[{ id: UID_A, maxBytes: 1024 }]],
       onUpdate(table, values) {
         (table === jobs ? updates : tickets).push(values as Record<string, unknown>);
-        return [];
+        return [{ id: JID_A }];
       },
     });
     const logger = createLogger({ sink: (_, line) => logs.push(JSON.parse(line)) });
