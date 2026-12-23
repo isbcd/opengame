@@ -516,7 +516,7 @@ export function AssetsPage({ active, hasProject = false, studio, routeId, routeV
     tracking.reportAssetsClick('asset_tasks', action === 'resume' ? 'resume_task' : action, { modality: job.modality });
     const requestId = (action === 'resume' ? 'resume-' : 'save-') + job.id;
     try {
-      const { job: next } = await captureMedia(requestId).asset({ action, jobId: job.id, requestId });
+      const { job: next } = await captureMedia('recover:' + job.id, undefined, true).asset({ action, jobId: job.id, requestId });
       knownJobs.current = mergeAssetJobs(knownJobs.current, [next]); setJobs(knownJobs.current);
     } catch (error) {
       if (action === 'retry_save' && (error as Error).message.startsWith('SAVE_NOT_AVAILABLE:')) onError(t('The retained files are missing, changed or unreadable. Saving cannot be retried. No new generation was requested.'));

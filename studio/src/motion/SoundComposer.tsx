@@ -302,9 +302,8 @@ export function SoundComposer({
       const submittedPrompt = activeCapability
         ? buildCapabilityPrompt(activeCapability.id, draft.prompt, effectiveCapabilityOptions, runtimeCapabilities) || activeCapability.title
         : draft.prompt;
-      const result = await media.asset({
+      const { createdJobs: [job], conflict, rejectedReasons } = await media.batch({
         action: 'generate',
-        requestId: crypto.randomUUID(),
         modality: 'audio',
         prompt: submittedPrompt,
         model: selected.id,
@@ -313,10 +312,11 @@ export function SoundComposer({
         ...(activeCapability ? { capabilityId: activeCapability.id } : {}),
         ...(Object.keys(effectiveCapabilityOptions).length ? { capabilityOptions: effectiveCapabilityOptions } : {}),
         references: draft.references.map(item => item.reference),
-      });
-      if (mounted.current) {
+      }, 1);
+      if (conflict || rejectedReasons.length) throw conflict ?? rejectedReasons[0];
+      if (job && mounted.current && media.current()) {
         setDraft(current => current === draft ? { ...current, model: selected.id, parameters: submitParams } : current);
-        onCreated(result.job);
+        onCreated(job);
       }
       tracking.reportAssetGenerationSubmit('audio', 'success', draft.references.length, false, studioContext);
     } catch (error) {

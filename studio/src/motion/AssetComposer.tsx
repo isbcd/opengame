@@ -1,4 +1,4 @@
-import { reportMediaError, useMediaSubmission, AcceptedChatOutsideScope, type MediaSubmission } from './useMediaSubmission';
+import { reportMediaError, useMediaSubmission, type MediaSubmission } from './useMediaSubmission';
 import { studioDefaultValues } from './generationDefaults';
 import { useComposerGrant } from './useComposerGrant';
 import { useComposerUploads } from './useComposerUploads';
@@ -442,7 +442,6 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
   }, [grantJob, refreshAccount]);
   const promptOptional = Boolean(featureRule?.promptOptional || (activeCapability && !activeCapability.input.promptRequired));
   const promptReady = Boolean(draft.prompt.trim() || promptOptional);
-  const partial = useRef<{ key: string; remaining: number } | null>(null);
   const captureMedia = useMediaSubmission();
   const submitRef = useRef<(autoRetry?: MediaSubmission) => Promise<void>>(async () => {});
   const submit = async (autoRetry?: MediaSubmission) => {
@@ -521,20 +520,9 @@ export function AssetComposer({ active, studio, composerLayout, dockHeader, dock
         ...(draft.target ? { assetId: draft.target.asset.id, parentVersionId: draft.target.versionId } : {}),
         references: submittedReferences,
       };
-      const key = JSON.stringify([baseRequest, runCount]);
-      const remaining = partial.current?.key === key ? partial.current.remaining : runCount;
-      partial.current = null;
-      const requestIds = Array.from({ length: remaining }, () => crypto.randomUUID());
-      if (!autoRetry && draft.modality === 'video') reportSeedanceRequests(requestIds, selected.modelId, sourceContext, v2Page, v2Scene, v2StudioCtx);
-      const createJob = (requestId: string) => media.asset({ ...baseRequest, requestId });
-      const settled = await Promise.allSettled(requestIds.map(createJob));
-      const createdJobs = settled
-        .filter((item): item is PromiseFulfilledResult<{ job: GenerationJob }> => item.status === 'fulfilled')
-        .map(item => item.value.job);
-      const rejectedReasons = settled.flatMap(item =>
-        item.status === 'rejected' && !(item.reason instanceof AcceptedChatOutsideScope) ? [item.reason] : []);
-      if (rejectedReasons.length) partial.current = { key, remaining: rejectedReasons.length };
-      const conflict = rejectedReasons.find(reason => reason?.current);
+      const { createdJobs, rejectedReasons, conflict } = await media.batch(baseRequest, runCount, requestIds => {
+        if (!autoRetry && draft.modality === 'video') reportSeedanceRequests(requestIds, selected.modelId, sourceContext, v2Page, v2Scene, v2StudioCtx);
+      });
       if (media.current()) {
         const primaryFailure = conflict ?? rejectedReasons.find(reason => Boolean(detectMonetizationGateFromError(reason, { provider: selected.provider }))) ?? rejectedReasons[0];
         if (createdJobs.length > 0) {
