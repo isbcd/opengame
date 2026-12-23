@@ -513,11 +513,7 @@ function WorkspaceFrameInner({ children, waitForSaves, projectId, sessionId, blo
     const hookId: EntitlementHookId = intent.hookId
       ?? (intent.action === 'use_template' || intent.action === 'open_template_project' ? 'template_use' : intent.action === 'open_editor' ? 'other_hook' : 'studio_generate');
     const persistDraft = () => saveAuthPendingDraft({
-      action: intent.action,
-      templateId: intent.templateId,
-      projectId: intent.projectId,
-      instruction: intent.instruction,
-      idempotencyKey: intent.idempotencyKey,
+      ...intent,
       returnTo,
       autoResume: !draftOnly,
     });

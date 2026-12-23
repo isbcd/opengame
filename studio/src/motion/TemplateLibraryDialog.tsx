@@ -109,6 +109,8 @@ export function TemplateLibraryDialog(props: Props) {
   const cloudWeb = useCloudWebMode();
   const externalAgentSetup = useExternalAgentSetupAvailable();
   const { account } = useAccountSummary({ eager: cloudWeb });
+  const guest = props.guestMode || (cloudWeb && account?.state === 'signed-out');
+  const promptSignIn = props.onGuestTemplateSignIn ?? (() => openEntitlementModal({ mode: 'guest', hookId: 'template_use' }));
   const { detailOnly = false, initialTemplate } = props;
   const [discoverySeed] = useState(() => Math.floor(Math.random() * 4294967296));
   const [brandStory, setBrandStory] = useState<{ series: BrandSeries; view: SeriesView } | null>(null);
@@ -237,11 +239,7 @@ export function TemplateLibraryDialog(props: Props) {
     setProjectProgress(progressRef.current);
   };
   async function revealProject(template: GalleryTemplate, result: PreparedTemplateProject, view = detailView.current) {
-    if (props.guestMode || (cloudWeb && account?.state === 'signed-out')) {
-      if (props.onGuestTemplateSignIn) props.onGuestTemplateSignIn(template.id, result.requestId, result.projectId);
-      else openEntitlementModal({ mode: 'guest', hookId: 'template_use' });
-      return;
-    }
+    if (guest) return promptSignIn(template.id, result.requestId, result.projectId);
     const attemptId = tracking.newTrackingId();
     const progress = { requestId: result.requestId, result };
     writeProgress(template.id, { ...progress, state: 'opening' });
@@ -257,10 +255,7 @@ export function TemplateLibraryDialog(props: Props) {
     const requestId = previous?.requestId ?? crypto.randomUUID();
     tracking.reportUseClicked(template, 'open_edit', detailView.current, undefined, requestId);
     if (previous?.result) { void revealProject(template, previous.result); return; }
-    if (props.guestMode && props.onGuestTemplateSignIn) {
-      props.onGuestTemplateSignIn(template.id, requestId);
-      return;
-    }
+    if (guest) return promptSignIn(template.id, requestId);
     if (!props.onPrepareTemplate) return;
     const attemptId = tracking.newTrackingId(), view = detailView.current;
     rememberTemplateRequest({ templateId: template.id, originalProjectId: props.projectId, requestId });
