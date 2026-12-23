@@ -441,6 +441,9 @@ import { createArchivesRouter, emitMotionArchiveExportFinished } from '../routes
 import { mountCloudBridgeRoutes } from '../routes/cloud-bridge.ts';
 import { createAssetRoutes } from '../routes/assets.ts';
 import { injectServerProductLibraryMeta, mountStudioProductRoutes } from '../routes/studio-products.ts';
+import { mountWorkflowAppRoutes } from '../routes/workflow-apps.ts';
+import { assetVersions } from '../db/schema/blobs-assets.ts';
+import { workspaceBlobKey } from '../infra/storage.ts';
 import { createCatalogRoutes } from '../routes/catalog.ts';
 import { createExportRoutes } from '../routes/exports.ts';
 import { createModelRoutes, type MediaJobPort, type MediaJobSubmissionContext } from '../routes/models.ts';
@@ -953,6 +956,7 @@ export interface CreateApiAppDeps {
   readonly pilotSkillBundleStore?: PilotSkillBundleStore;
   readonly welcomeBootstrap?: WelcomeBootstrapService;
   readonly disableWelcomeBootstrap?: boolean;
+  readonly startWorkflowAppRunner?: boolean;
   readonly requireBearerOnDevMcp?: boolean;
   readonly logger?: Logger;
   readonly lens?: NodeLensClient;
@@ -2933,6 +2937,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
   lens: NodeLensClient;
   sentryWebEnabled: boolean;
   unregisterShelfBridge: () => void;
+  stopWorkflowAppRunner: () => Promise<void>;
 } {
   const { config, db, storage, queues, eventBus } = deps;
   let resolvedLogger: Logger | undefined = deps.logger;
@@ -5472,6 +5477,32 @@ export function createApiApp(deps: CreateApiAppDeps): {
   app.route('/', createArchivesRouter({ archives, cloudTracking, workUsableMilestones }));
   app.route('/motion-api/assets', createAssetRoutes({ assetService: assets }));
   mountStudioProductRoutes(app, { config, authenticate: authWithWelcome, db });
+  const workflowAppsRuntime = mountWorkflowAppRoutes(app, {
+    authenticate: authWithWelcome,
+    db,
+    mediaJobs,
+    storage,
+    logger,
+    startBackgroundLoop: Boolean(deps.startWorkflowAppRunner),
+    readAssetBytes: async ({ workspaceId, assetId, versionId }) => {
+      const [row] = await db
+        .select({ sha256: assetVersions.sha256, sizeBytes: assetVersions.sizeBytes })
+        .from(assetVersions)
+        .where(
+          and(
+            eq(assetVersions.workspaceId, workspaceId),
+            eq(assetVersions.assetId, assetId),
+            eq(assetVersions.id, versionId),
+          ),
+        )
+        .limit(1);
+      if (!row?.sha256) return null;
+      return storage.getObjectBuffer(
+        workspaceBlobKey(workspaceId, row.sha256),
+        Math.max(64 * 1024 * 1024, Number(row.sizeBytes ?? 0)),
+      );
+    },
+  });
   app.route('/', createLibraryUsageRoutes({ db, guard: assets.libraryQuota, auth: authWithWelcome }));
   app.route('/motion-api', createExportRoutes({ exportService: exportsService }));
   app.route(
@@ -6436,6 +6467,7 @@ export function createApiApp(deps: CreateApiAppDeps): {
     lens,
     sentryWebEnabled: Boolean(browserObservabilityConfig),
     unregisterShelfBridge,
+    stopWorkflowAppRunner: workflowAppsRuntime.stopRunner,
   };
 }
 
@@ -6567,10 +6599,11 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
   const stopMcpRecoveryOutbox = mcpRecovery
     ? await mcpRecovery.startOutboxDrainer({ eventBus })
     : undefined;
-  const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge } = createApiApp({
+  const { app, services, cloudTracking, sentryWebEnabled, unregisterShelfBridge, stopWorkflowAppRunner } = createApiApp({
     trailerRuntime,
     config,
     db: dbHandle.db,
+    startWorkflowAppRunner: true,
     gameReplayStore,
     balanceCircuitRedis: redisCmd,
     mcpRecovery,
@@ -6594,6 +6627,7 @@ export async function startApiServer(options: StartApiServerOptions = {}): Promi
       observeDependencyOp('redis', 'ping', async () => (await redisCmd.ping()) === 'PONG'),
     isShuttingDown: () => shutdown.isShuttingDown(),
   });
+  shutdown.register('workflow-app-runner', () => stopWorkflowAppRunner());
   shutdown.register('node-lens', async () => {
     unregisterShelfBridge();
     await lens.shutdown(3000);

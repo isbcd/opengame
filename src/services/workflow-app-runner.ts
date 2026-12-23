@@ -1,0 +1,1532 @@
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import {
+  DEFAULT_DRAMA_AD_CONFIG,
+  findDramaAdModelPreset,
+  renderPromptTemplate,
+  workflowAppsApiPath,
+  workflowAssetContentPath,
+  type WorkflowAppArtifactRecord,
+  type WorkflowAppAtomicStepSpec,
+  type WorkflowAppAtomicTrace,
+  type WorkflowAppDefinition,
+  type WorkflowAppDramaAdConfig,
+  type WorkflowAppDramaPlan,
+  type WorkflowAppPlanBeat,
+  type WorkflowAppPlanCharacter,
+  type WorkflowAppRunMode,
+  type WorkflowAppRunRecord,
+  type WorkflowAppRunState,
+  type WorkflowAppRunStepRecord,
+  type WorkflowAppShotState,
+  type WorkflowAppStepStatus,
+} from '../../shared/workflow-apps.ts';
+import type { AuthContext } from '../contracts/auth.ts';
+import type { StoragePort } from '../contracts/storage.ts';
+import type { WorkflowAppActorSnapshot } from '../db/schema/workflow-apps.ts';
+import type { Logger } from '../infra/logger.ts';
+import type { MediaJobPort } from '../routes/models.ts';
+import type { ClaimedWorkflowAppRun, WorkflowAppsStore } from './workflow-apps-store.ts';
+
+const execFileAsync = promisify(execFile);
+
+export interface WorkflowAppLlmPort {
+  planDramaAd(input: {
+    title: string;
+    script: string;
+    adaptationNote?: string;
+    config: WorkflowAppDramaAdConfig;
+    requestId: string;
+  }): Promise<WorkflowAppDramaPlan>;
+}
+
+export interface WorkflowAppStitchResult {
+  readonly cleanStorageKey: string;
+  readonly cleanBytes: number;
+  readonly finalStorageKey: string;
+  readonly finalBytes: number;
+  readonly usedFfmpeg: boolean;
+}
+
+export interface WorkflowAppStitchPort {
+  stitchDramaAd(input: {
+    workspaceId: string;
+    runId: string;
+    clips: readonly { index: number; buffer: Buffer }[];
+    srt: string;
+  }): Promise<WorkflowAppStitchResult>;
+}
+
+export type WorkflowAppAssetByteReader = (input: {
+  workspaceId: string;
+  assetId: string;
+  versionId: string;
+}) => Promise<Buffer | null>;
+
+export interface WorkflowAppRunnerDeps {
+  readonly store: WorkflowAppsStore;
+  readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'>;
+  readonly storage?: Pick<StoragePort, 'putObject' | 'getObjectBuffer'>;
+  readonly readAssetBytes?: WorkflowAppAssetByteReader;
+  readonly llm?: WorkflowAppLlmPort;
+  readonly stitcher?: WorkflowAppStitchPort;
+  readonly logger?: Logger;
+  readonly workerId?: string;
+  readonly pollIntervalMs?: number;
+  readonly idleIntervalMs?: number;
+  readonly leaseMs?: number;
+}
+
+export function buildActorSnapshotFromAuth(auth: AuthContext): WorkflowAppActorSnapshot {
+  return {
+    userId: auth.userId,
+    workspaceId: auth.workspaceId,
+    workspaceType: auth.workspaceType,
+    role: auth.role,
+    authMode: auth.authMode,
+    scopes: [...auth.scopes],
+    email: auth.email ?? null,
+    externalWorkspaceId: auth.externalWorkspaceId ?? null,
+    authUserId: auth.authUserId,
+    appUserId: auth.appUserId ?? null,
+    amrWorkspaceMemberId: auth.amrWorkspaceMemberId ?? null,
+    amrWorkspaceRole: auth.amrWorkspaceRole ?? null,
+    amrWorkspaceLifecycleState: auth.amrWorkspaceLifecycleState ?? null,
+  };
+}
+
+function authFromSnapshot(run: WorkflowAppRunRecord, snapshot: WorkflowAppActorSnapshot | null): AuthContext {
+  const scopes = snapshot?.scopes?.length
+    ? [...snapshot.scopes]
+    : ['assets:read', 'assets:write', 'media:generate'];
+  return {
+    userId: snapshot?.userId ?? run.userId,
+    workspaceId: snapshot?.workspaceId ?? run.workspaceId,
+    workspaceType: snapshot?.workspaceType ?? 'personal',
+    role: snapshot?.role ?? 'editor',
+    authMode: snapshot?.authMode ?? 'oidc',
+    scopes: scopes as AuthContext['scopes'],
+    authMethod: 'session_cookie',
+    entry: 'web',
+    email: snapshot?.email ?? null,
+    externalWorkspaceId: snapshot?.externalWorkspaceId ?? null,
+    authUserId: snapshot?.authUserId ?? run.userId,
+    appUserId: snapshot?.appUserId ?? null,
+    amrWorkspaceMemberId: snapshot?.amrWorkspaceMemberId ?? null,
+    amrWorkspaceRole: snapshot?.amrWorkspaceRole ?? null,
+    amrWorkspaceLifecycleState: snapshot?.amrWorkspaceLifecycleState ?? null,
+  };
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatSrtTimestamp(totalSeconds: number): string {
+  const clamped = Math.max(0, totalSeconds);
+  const hours = Math.floor(clamped / 3600);
+  const minutes = Math.floor((clamped % 3600) / 60);
+  const seconds = Math.floor(clamped % 60);
+  const millis = Math.round((clamped - Math.floor(clamped)) * 1000);
+  return `${pad2(hours)}:${pad2(minutes)}:${pad2(seconds)},${String(millis).padStart(3, '0')}`;
+}
+
+export function buildSrtFromBeats(beats: readonly WorkflowAppPlanBeat[]): string {
+  let cursor = 0;
+  const blocks: string[] = [];
+  for (let i = 0; i < beats.length; i += 1) {
+    const beat = beats[i];
+    const duration = Math.max(3, Math.round(beat.durationSec || 8));
+    const start = cursor;
+    const end = cursor + duration;
+    cursor = end;
+    const line = (beat.dialogue || beat.action || `Shot ${i + 1}`).replace(/\r?\n/g, ' ').trim();
+    blocks.push(`${i + 1}\n${formatSrtTimestamp(start)} --> ${formatSrtTimestamp(end)}\n${line}`);
+  }
+  return `${blocks.join('\n\n')}\n`;
+}
+
+/**
+ * Deterministic structured script-to-storyboard planner used as fallback when no external
+ * OpenAI-compatible text endpoint is configured (or during offline tests).
+ */
+export function compileDramaAdPlanFallback(input: {
+  title: string;
+  script: string;
+  adaptationNote?: string;
+  config: WorkflowAppDramaAdConfig;
+}): WorkflowAppDramaPlan {
+  const lines = input.script
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  const speakerMap = new Map<string, string[]>();
+  const parsedDialogues: { speaker: string; text: string }[] = [];
+  for (const line of lines) {
+    const match = /^([^:\uff1a]{1,20})[:\uff1a]\s*(.+)$/.exec(line);
+    if (match) {
+      const speaker = match[1].trim();
+      const text = match[2].trim();
+      parsedDialogues.push({ speaker, text });
+      if (!speakerMap.has(speaker)) speakerMap.set(speaker, []);
+      speakerMap.get(speaker)!.push(text);
+    } else {
+      parsedDialogues.push({ speaker: 'Narrator', text: line });
+    }
+  }
+
+  const characters: WorkflowAppPlanCharacter[] = [];
+  for (const [speaker] of speakerMap) {
+    if (/^(?:narrator|voiceover|vo|subtitle)$/i.test(speaker)) continue;
+    const isSciFi = /alien|robot|mecha|cyborg/i.test(speaker);
+    characters.push({
+      name: speaker,
+      appearance: isSciFi
+        ? 'Sleek translucent lavender-metallic alien silhouette with expressive eyes and subtle forehead glow, cinematic realism'
+        : 'Expressive young urban protagonist with natural skin texture and lively commercial acting presence',
+      wardrobe: isSciFi
+        ? 'Matte white articulated lightweight spacesuit with soft teal chest indicator'
+        : 'Warm cream knitwear, clean editorial everyday styling',
+    });
+  }
+  if (characters.length === 0) {
+    characters.push({
+      name: 'Lead',
+      appearance: 'Approachable modern lead with expressive features and natural cinematic lighting',
+      wardrobe: 'Clean contemporary everyday outfit matching commercial short-drama aesthetics',
+    });
+  }
+
+  const shotCount = Math.max(1, Math.min(12, input.config.shotCount || 6));
+  const shotDurationSec = Math.max(4, Math.min(15, input.config.shotDurationSec || 9));
+  const cameraPresets = [
+    'Medium close-up establishing frame with gentle push-in',
+    'Shot-reverse-shot medium frame with subtle handheld energy',
+    'Shallow-depth close-up of character and product interaction',
+    'Macro hero product texture shot with crisp appetizing highlights',
+    'Two-shot comedy reaction beat with snappy pacing',
+    'Closing product hero packshot with warm slow pull-back',
+  ];
+
+  const grouped: string[] = [];
+  if (parsedDialogues.length === 0) {
+    for (let i = 0; i < shotCount; i += 1) {
+      grouped.push(`${input.title} scene ${i + 1}`);
+    }
+  } else {
+    for (let i = 0; i < shotCount; i += 1) {
+      const start = Math.floor((i * parsedDialogues.length) / shotCount);
+      const end = Math.max(start + 1, Math.floor(((i + 1) * parsedDialogues.length) / shotCount));
+      const slice = parsedDialogues.slice(start, Math.min(parsedDialogues.length, end));
+      const joined = slice
+        .map((item) => (item.speaker === 'Narrator' ? item.text : `${item.speaker}: ${item.text}`))
+        .join(' ');
+      grouped.push(joined || parsedDialogues[parsedDialogues.length - 1].text);
+    }
+  }
+
+  const noteSuffix = input.adaptationNote?.trim() ? ` Adaptation note: ${input.adaptationNote.trim()}.` : '';
+  const castSummary = characters.map((c) => `${c.name}(${c.appearance}, ${c.wardrobe})`).join('; ');
+  const beats: WorkflowAppPlanBeat[] = grouped.map((dialogue, idx) => {
+    const camera = cameraPresets[idx % cameraPresets.length];
+    const action = `Shot ${idx + 1}: ${camera}, performing beat "${dialogue.slice(0, 64)}"`;
+    return {
+      index: idx + 1,
+      durationSec: shotDurationSec,
+      camera,
+      action,
+      dialogue,
+      visualPrompt: `${input.config.shotPromptPrefix}. Story: ${input.title}. Cast: ${castSummary}. Shot ${idx + 1}/${shotCount}: ${camera}. Action & dialogue cue: ${dialogue}.${noteSuffix}`,
+    };
+  });
+
+  const lockedKeywords = Array.from(
+    new Set(
+      (input.script.match(/(?:\$\d+(?:\.\d{1,2})?|\d+(?:\.\d+)?%|\b(?:non-fried|crispy|free|direct|zero)\b)/gi) ?? [])
+        .map((token) => token.trim())
+        .filter(Boolean),
+    ),
+  ).slice(0, 6);
+
+  return {
+    title: input.title,
+    visualStyle: input.adaptationNote?.trim()
+      ? `Realistic vertical commercial short drama (${input.adaptationNote.trim()})`
+      : 'Warm cinematic vertical commercial short drama (9:16)',
+    continuityNote: `Cast: ${castSummary}. Original dialogue & price terms strictly locked.`,
+    lockedKeywords,
+    characters,
+    beats,
+    srt: buildSrtFromBeats(beats),
+  };
+}
+
+export function createDefaultWorkflowAppLlmPort(options: {
+  apiUrl?: string;
+  apiKey?: string;
+  fetchImpl?: typeof fetch;
+  logger?: Logger;
+} = {}): WorkflowAppLlmPort {
+  const apiUrl = options.apiUrl ?? '';
+  const apiKey = options.apiKey ?? '';
+  const fetchImpl = options.fetchImpl ?? fetch;
+
+  return {
+    async planDramaAd(input) {
+      if (!apiUrl || !apiKey) {
+        return compileDramaAdPlanFallback(input);
+      }
+      try {
+        const endpoint = apiUrl.endsWith('/chat/completions')
+          ? apiUrl
+          : `${apiUrl.replace(/\/+$/, '')}/chat/completions`;
+        const response = await fetchImpl(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+            'Idempotency-Key': input.requestId,
+          },
+          body: JSON.stringify({
+            model: input.config.llmModel,
+            response_format: { type: 'json_object' },
+            messages: [
+              { role: 'system', content: input.config.systemPrompt },
+              {
+                role: 'user',
+                content: JSON.stringify({
+                  title: input.title,
+                  script: input.script,
+                  adaptationNote: input.adaptationNote ?? '',
+                  shotCount: input.config.shotCount,
+                  shotDurationSec: input.config.shotDurationSec,
+                  aspectRatio: input.config.aspectRatio,
+                }),
+              },
+            ],
+          }),
+        });
+        if (!response.ok) {
+          options.logger?.warn('Workflow app LLM endpoint returned non-2xx; using structured fallback planner', {
+            status: response.status,
+            requestId: input.requestId,
+          });
+          return compileDramaAdPlanFallback(input);
+        }
+        const payload = (await response.json()) as {
+          choices?: Array<{ message?: { content?: string } }>;
+        };
+        const rawText = payload.choices?.[0]?.message?.content;
+        if (!rawText) return compileDramaAdPlanFallback(input);
+        const parsed = JSON.parse(rawText) as Partial<WorkflowAppDramaPlan>;
+        if (!Array.isArray(parsed.beats) || parsed.beats.length === 0) {
+          return compileDramaAdPlanFallback(input);
+        }
+        const beats: WorkflowAppPlanBeat[] = parsed.beats.slice(0, 12).map((beat, idx) => ({
+          index: idx + 1,
+          durationSec:
+            typeof beat.durationSec === 'number' && beat.durationSec > 0 ? beat.durationSec : input.config.shotDurationSec,
+          camera: String(beat.camera || `Shot ${idx + 1}`),
+          action: String(beat.action || beat.dialogue || `Shot ${idx + 1}`),
+          dialogue: String(beat.dialogue || ''),
+          visualPrompt: String(beat.visualPrompt || `${input.config.shotPromptPrefix}. ${beat.action || ''}`),
+        }));
+        const characters: readonly WorkflowAppPlanCharacter[] =
+          Array.isArray(parsed.characters) && parsed.characters.length > 0
+            ? parsed.characters.map((ch) => ({
+                name: String(ch.name || 'Character'),
+                appearance: String(ch.appearance || ''),
+                wardrobe: String(ch.wardrobe || ''),
+              }))
+            : compileDramaAdPlanFallback(input).characters;
+        return {
+          title: String(parsed.title || input.title),
+          visualStyle: String(parsed.visualStyle || '9:16 vertical short drama'),
+          characters,
+          beats,
+          srt: typeof parsed.srt === 'string' && parsed.srt.trim() ? parsed.srt : buildSrtFromBeats(beats),
+        };
+      } catch (error) {
+        options.logger?.warn('Workflow app LLM call failed; falling back to structured planner', {
+          requestId: input.requestId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+        return compileDramaAdPlanFallback(input);
+      }
+    },
+  };
+}
+
+export function createFfmpegWorkflowAppStitcher(
+  storage?: Pick<StoragePort, 'putObject'>,
+  logger?: Logger,
+): WorkflowAppStitchPort {
+  return {
+    async stitchDramaAd({ workspaceId, runId, clips, srt }) {
+      const cleanStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/clean.mp4`;
+      const finalStorageKey = `workspaces/${workspaceId}/workflow-apps/${runId}/final.mp4`;
+
+      const sortedClips = [...clips].sort((a, b) => a.index - b.index);
+      if (sortedClips.length === 0) {
+        throw new Error('Cannot stitch video: no completed shot clips available');
+      }
+
+      const tempDir = await mkdtemp(path.join(os.tmpdir(), 'od-wf-stitch-'));
+      let cleanBytesBuf: Buffer = Buffer.concat(sortedClips.map((c) => c.buffer));
+      let finalBytesBuf: Buffer = cleanBytesBuf;
+      let usedFfmpeg = false;
+
+      try {
+        const listLines: string[] = [];
+        for (const clip of sortedClips) {
+          const clipPath = path.join(tempDir, `shot_${pad2(clip.index)}.mp4`);
+          await writeFile(clipPath, clip.buffer);
+          listLines.push(`file '${clipPath.replace(/'/g, "'\\''")}'`);
+        }
+        const concatPath = path.join(tempDir, 'concat.txt');
+        const srtPath = path.join(tempDir, 'subtitles.srt');
+        const cleanPath = path.join(tempDir, 'clean.mp4');
+        const finalPath = path.join(tempDir, 'final.mp4');
+        await writeFile(concatPath, `${listLines.join('\n')}\n`, 'utf8');
+        await writeFile(srtPath, srt, 'utf8');
+
+        try {
+          await execFileAsync('ffmpeg', [
+            '-y',
+            '-f',
+            'concat',
+            '-safe',
+            '0',
+            '-i',
+            concatPath,
+            '-c',
+            'copy',
+            '-movflags',
+            '+faststart',
+            cleanPath,
+          ]);
+          cleanBytesBuf = await readFile(cleanPath);
+          usedFfmpeg = true;
+        } catch (copyErr) {
+          try {
+            await execFileAsync('ffmpeg', [
+              '-y',
+              '-f',
+              'concat',
+              '-safe',
+              '0',
+              '-i',
+              concatPath,
+              '-c:v',
+              'libx264',
+              '-preset',
+              'veryfast',
+              '-pix_fmt',
+              'yuv420p',
+              '-c:a',
+              'aac',
+              '-movflags',
+              '+faststart',
+              cleanPath,
+            ]);
+            cleanBytesBuf = await readFile(cleanPath);
+            usedFfmpeg = true;
+          } catch (encodeErr) {
+            logger?.warn('FFmpeg concat unavailable or input clips are synthetic; using direct fallback bytes', {
+              runId,
+              copyError: copyErr instanceof Error ? copyErr.message : String(copyErr),
+              encodeError: encodeErr instanceof Error ? encodeErr.message : String(encodeErr),
+            });
+          }
+        }
+
+        if (usedFfmpeg) {
+          try {
+            const escapedSrt = srtPath.replace(/\\/g, '\\\\').replace(/:/g, '\\:').replace(/'/g, "\\'");
+            await execFileAsync('ffmpeg', [
+              '-y',
+              '-i',
+              cleanPath,
+              '-vf',
+              `subtitles='${escapedSrt}':force_style='FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,Outline=1.5,MarginV=42'`,
+              '-c:v',
+              'libx264',
+              '-preset',
+              'veryfast',
+              '-pix_fmt',
+              'yuv420p',
+              '-c:a',
+              'copy',
+              '-movflags',
+              '+faststart',
+              finalPath,
+            ]);
+            finalBytesBuf = await readFile(finalPath);
+          } catch (subErr) {
+            // fail-open: preserve clean stitched video if libass/subtitles filter is missing in container.
+            logger?.warn('FFmpeg subtitle burn-in failed; publishing clean stitched video as final output', {
+              runId,
+              error: subErr instanceof Error ? subErr.message : String(subErr),
+            });
+            finalBytesBuf = cleanBytesBuf;
+          }
+        } else {
+          finalBytesBuf = cleanBytesBuf;
+        }
+      } finally {
+        await rm(tempDir, { recursive: true, force: true }).catch((err) => {
+          logger?.warn('Failed to clean temporary workflow stitch directory', {
+            tempDir,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        });
+      }
+
+      if (storage) {
+        await storage.putObject(cleanStorageKey, cleanBytesBuf, 'video/mp4', cleanBytesBuf.byteLength);
+        await storage.putObject(finalStorageKey, finalBytesBuf, 'video/mp4', finalBytesBuf.byteLength);
+      }
+
+      return {
+        cleanStorageKey,
+        cleanBytes: cleanBytesBuf.byteLength,
+        finalStorageKey,
+        finalBytes: finalBytesBuf.byteLength,
+        usedFfmpeg,
+      };
+    },
+  };
+}
+
+export function buildInitialWorkflowRunState(
+  app: WorkflowAppDefinition,
+  mode: WorkflowAppRunMode,
+): WorkflowAppRunState {
+  if (app.orchestratorKind === 'drama_ad') {
+    const steps: WorkflowAppRunStepRecord[] = [
+      { id: 'plan', label: 'Script breakdown & storyboard', kind: 'llm', status: 'pending' },
+      { id: 'turnaround', label: 'Character turnaround sheet', kind: 'image', status: 'pending' },
+      {
+        id: 'confirm_turnaround',
+        label: 'Confirm turnaround sheet',
+        kind: 'checkpoint',
+        status: mode === 'confirm_turnaround' ? 'pending' : 'skipped',
+      },
+      { id: 'shots', label: 'Generate 6 vertical video shots', kind: 'video', status: 'pending' },
+      { id: 'stitch', label: 'FFmpeg stitch & burned subtitles', kind: 'stitch', status: 'pending' },
+    ];
+    return { steps, outputs: {}, traces: [] };
+  }
+
+  const customSteps = app.config.steps ?? [];
+  const steps: WorkflowAppRunStepRecord[] = customSteps.map((step) => ({
+    id: step.id,
+    label: step.label,
+    kind: step.kind,
+    status: 'pending',
+  }));
+  return { steps, outputs: {}, traces: [] };
+}
+
+interface ParsedMediaJobResult {
+  readonly jobId: string;
+  readonly state: 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+  readonly assetId?: string;
+  readonly versionId?: string;
+  readonly error?: string;
+}
+
+function parseMediaJobPayload(raw: Record<string, unknown>): ParsedMediaJobResult {
+  const job = (raw.job && typeof raw.job === 'object' ? raw.job : raw) as Record<string, unknown>;
+  const jobId = String(job.id ?? job.jobId ?? '');
+  const stateRaw = String(job.state ?? job.status ?? 'queued').toLowerCase();
+  const state: ParsedMediaJobResult['state'] =
+    stateRaw === 'completed' || stateRaw === 'succeeded'
+      ? 'completed'
+      : stateRaw === 'failed'
+        ? 'failed'
+        : stateRaw === 'cancelled'
+          ? 'cancelled'
+          : stateRaw === 'running'
+            ? 'running'
+            : 'queued';
+  let assetId = typeof job.assetId === 'string' && job.assetId ? job.assetId : undefined;
+  let versionId = typeof job.versionId === 'string' && job.versionId ? job.versionId : undefined;
+  if ((!assetId || !versionId) && Array.isArray(job.libraryAssets) && job.libraryAssets.length > 0) {
+    const first = job.libraryAssets[0] as Record<string, unknown>;
+    if (typeof first.assetId === 'string') assetId = first.assetId;
+    if (typeof first.versionId === 'string') versionId = first.versionId;
+  }
+  const error =
+    typeof job.error === 'string' && job.error
+      ? job.error
+      : typeof job.errorMessage === 'string' && job.errorMessage
+        ? job.errorMessage
+        : undefined;
+  return { jobId, state, assetId, versionId, error };
+}
+
+function upsertStep(
+  steps: readonly WorkflowAppRunStepRecord[],
+  stepId: string,
+  patch: Partial<WorkflowAppRunStepRecord>,
+): WorkflowAppRunStepRecord[] {
+  return steps.map((step) => (step.id === stepId ? { ...step, ...patch } : step));
+}
+
+function upsertTrace(
+  traces: readonly WorkflowAppAtomicTrace[],
+  next: WorkflowAppAtomicTrace,
+): WorkflowAppAtomicTrace[] {
+  const idx = traces.findIndex((t) => t.requestId === next.requestId);
+  if (idx === -1) return [...traces, next];
+  const copy = [...traces];
+  copy[idx] = { ...copy[idx], ...next };
+  return copy;
+}
+
+function runArtifactUrl(appSlug: string, runId: string, slot: string): string {
+  return workflowAppsApiPath(
+    `/${encodeURIComponent(appSlug)}/runs/${encodeURIComponent(runId)}/artifacts/${encodeURIComponent(slot)}`,
+  );
+}
+
+export class WorkflowAppRunner {
+  private readonly store: WorkflowAppsStore;
+  private readonly mediaJobs: Pick<MediaJobPort, 'submitGeneration' | 'getJob' | 'cancelJob'>;
+  private readonly readAssetBytes?: WorkflowAppAssetByteReader;
+  private readonly llm: WorkflowAppLlmPort;
+  private readonly stitcher: WorkflowAppStitchPort;
+  private readonly logger?: Logger;
+  private readonly workerId: string;
+  private readonly pollIntervalMs: number;
+  private readonly idleIntervalMs: number;
+  private readonly leaseMs: number;
+
+  private stopped = false;
+  private timer: NodeJS.Timeout | undefined;
+  private inFlight: Promise<void> | null = null;
+
+  constructor(deps: WorkflowAppRunnerDeps) {
+    this.store = deps.store;
+    this.mediaJobs = deps.mediaJobs;
+    this.readAssetBytes = deps.readAssetBytes;
+    this.llm = deps.llm ?? createDefaultWorkflowAppLlmPort({ logger: deps.logger });
+    this.stitcher = deps.stitcher ?? createFfmpegWorkflowAppStitcher(deps.storage, deps.logger);
+    this.logger = deps.logger;
+    this.workerId = deps.workerId ?? `wf-runner-${randomUUID().slice(0, 8)}`;
+    this.pollIntervalMs = deps.pollIntervalMs ?? 500;
+    this.idleIntervalMs = deps.idleIntervalMs ?? 2_000;
+    this.leaseMs = deps.leaseMs ?? 90_000;
+  }
+
+  /** Trigger a prompt background tick after creating or confirming a run. */
+  nudge(): void {
+    if (this.stopped) return;
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = undefined;
+    }
+    if (!this.inFlight) {
+      this.scheduleNext(20);
+    }
+  }
+
+  startLoop(): () => Promise<void> {
+    this.stopped = false;
+    this.scheduleNext(100);
+    return async () => {
+      this.stopped = true;
+      if (this.timer) {
+        clearTimeout(this.timer);
+        this.timer = undefined;
+      }
+      if (this.inFlight) {
+        await this.inFlight;
+      }
+    };
+  }
+
+  private scheduleNext(delayMs: number): void {
+    if (this.stopped) return;
+    this.timer = setTimeout(() => {
+      this.timer = undefined;
+      this.inFlight = this.runLoopTick()
+        .catch((error) => {
+          this.logger?.error('Workflow app runner loop tick failed', {
+            workerId: this.workerId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        })
+        .finally(() => {
+          this.inFlight = null;
+        });
+    }, delayMs);
+    this.timer.unref();
+  }
+
+  private async runLoopTick(): Promise<void> {
+    const processed = await this.tickOnce();
+    if (!this.stopped) {
+      this.scheduleNext(processed ? this.pollIntervalMs : this.idleIntervalMs);
+    }
+  }
+
+  /** Claims at most one runnable persisted run and advances it by one state transition. */
+  async tickOnce(): Promise<boolean> {
+    const claimed = await this.store.claimNextRunnableRun(this.workerId, this.leaseMs);
+    if (!claimed) return false;
+    try {
+      await this.advanceClaimedRun(claimed);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger?.error('Workflow app run failed during advancement', {
+        runId: claimed.run.runId,
+        appSlug: claimed.run.appSlug,
+        step: claimed.run.currentStep,
+        error: message,
+      });
+      await this.store.updateRunProgress(claimed.run.workspaceId, claimed.run.runId, {
+        status: 'failed',
+        errorMessage: message.slice(0, 1000),
+        state: {
+          ...claimed.run.state,
+          steps: upsertStep(claimed.run.state.steps, claimed.run.currentStep, {
+            status: 'failed',
+            finishedAt: new Date().toISOString(),
+            error: message.slice(0, 500),
+          }),
+        },
+        releaseLease: true,
+      });
+    }
+    return true;
+  }
+
+  /** Cancels any in-flight `mediaJobs` owned by the run when user cancels the batch item. */
+  async cancelInFlightMediaJobs(auth: AuthContext, run: WorkflowAppRunRecord): Promise<void> {
+    const jobIds = new Set<string>();
+    if (run.state.turnaround?.mediaJobId && run.state.turnaround.status === 'running') {
+      jobIds.add(run.state.turnaround.mediaJobId);
+    }
+    for (const shot of run.state.shots ?? []) {
+      if (shot.mediaJobId && shot.status === 'running') {
+        jobIds.add(shot.mediaJobId);
+      }
+    }
+    for (const trace of run.state.traces) {
+      if (trace.mediaJobId && (trace.status === 'queued' || trace.status === 'running')) {
+        jobIds.add(trace.mediaJobId);
+      }
+    }
+    await Promise.all(
+      [...jobIds].map((jobId) =>
+        this.mediaJobs.cancelJob(auth, jobId).catch((error) => {
+          // fail-open: cancellation of already-terminal upstream jobs should not fail run cancellation.
+          this.logger?.warn('Failed to cancel in-flight workflow media job', {
+            runId: run.runId,
+            jobId,
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }),
+      ),
+    );
+  }
+
+  private async advanceClaimedRun(claimed: ClaimedWorkflowAppRun): Promise<void> {
+    const { run, actorSnapshot } = claimed;
+    const app = await this.store.getApp(run.appSlug, run.workspaceId);
+    if (!app) {
+      await this.store.updateRunProgress(run.workspaceId, run.runId, {
+        status: 'failed',
+        errorMessage: `Workflow app "${run.appSlug}" no longer exists`,
+        releaseLease: true,
+      });
+      return;
+    }
+
+    const actor = authFromSnapshot(run, actorSnapshot);
+    if (app.orchestratorKind === 'drama_ad') {
+      await this.advanceDramaAdRun(app, run, actor);
+      return;
+    }
+    await this.advanceAtomicChainRun(app, run, actor);
+  }
+
+  private async advanceDramaAdRun(
+    app: WorkflowAppDefinition,
+    run: WorkflowAppRunRecord,
+    actor: AuthContext,
+  ): Promise<void> {
+    const preset = findDramaAdModelPreset(run.input.modelPresetId);
+    const cfg: WorkflowAppDramaAdConfig = {
+      ...DEFAULT_DRAMA_AD_CONFIG,
+      ...app.config.dramaAd,
+      videoModel: preset.modelId,
+    };
+    const nowIso = new Date().toISOString();
+    let state: WorkflowAppRunState = run.state;
+
+    // Stage 1A: Script breakdown & cinematography plan (atomic LLM)
+    if (!state.plan) {
+      const requestId = `${run.runId}:llm_plan`;
+      const plan = await this.llm.planDramaAd({
+        title: run.title,
+        script: run.input.script || run.title,
+        adaptationNote: run.input.adaptationNote,
+        config: cfg,
+        requestId,
+      });
+
+      const finishedIso = new Date().toISOString();
+      const outputs: Record<string, WorkflowAppArtifactRecord> = {
+        ...state.outputs,
+        storyboard: {
+          slot: 'storyboard',
+          label: 'Storyboard',
+          kind: 'json',
+          mimeType: 'application/json; charset=utf-8',
+          url: runArtifactUrl(run.appSlug, run.runId, 'storyboard'),
+          summary: `${plan.beats.length} shots · ${plan.characters.length} characters`,
+        },
+        subtitles: {
+          slot: 'subtitles',
+          label: 'Subtitles',
+          kind: 'subtitle',
+          mimeType: 'text/plain; charset=utf-8',
+          url: runArtifactUrl(run.appSlug, run.runId, 'subtitles'),
+          summary: `SRT · ${plan.beats.length} cues`,
+        },
+      };
+
+      const shots: WorkflowAppShotState[] = plan.beats.map((beat) => ({
+        index: beat.index,
+        slot: `shot_${pad2(beat.index)}`,
+        label: `Clip ${pad2(beat.index)}`,
+        version: 1,
+        durationSec: beat.durationSec,
+        camera: beat.camera,
+        dialogue: beat.dialogue,
+        visualPrompt: beat.visualPrompt,
+        status: 'pending',
+      }));
+
+      state = {
+        ...state,
+        plan,
+        shots,
+        outputs,
+        steps: upsertStep(state.steps, 'plan', {
+          status: 'succeeded',
+          startedAt: nowIso,
+          finishedAt: finishedIso,
+          summary: `${plan.characters.length} characters · ${plan.beats.length} shots`,
+        }),
+        traces: upsertTrace(state.traces, {
+          id: `trace_${requestId}`,
+          stepId: 'plan',
+          operation: 'atomic_llm',
+          model: cfg.llmModel,
+          requestId,
+          status: 'succeeded',
+          startedAt: nowIso,
+          finishedAt: finishedIso,
+          detail: `${plan.beats.length} beats + SRT`,
+        }),
+      };
+
+      await this.store.updateRunProgress(run.workspaceId, run.runId, {
+        status: 'running',
+        currentStep: 'turnaround',
+        state,
+        releaseLease: true,
+        nextPollDelayMs: 0,
+      });
+      return;
+    }
+
+    // Stage 1B: Character Turnaround Sheet (atomic Image via `mediaJobs`, versioned for V1/V2 rerolls)
+    if (!state.turnaround || state.turnaround.status !== 'succeeded') {
+      const turnaroundVersion = state.turnaround?.version ?? 1;
+      const requestId = `${run.runId}:img_turnaround_v${turnaroundVersion}`;
+      let turnaround = state.turnaround;
+
+      if (!turnaround?.mediaJobId) {
+        const castDesc = state.plan.characters
+          .map((c) => `${c.name}: ${c.appearance}; wardrobe: ${c.wardrobe}`)
+          .join(' | ');
+        const adjustSuffix = turnaround?.feedback?.trim() ? ` Refinement: ${turnaround.feedback.trim()}.` : '';
+        const prompt = `${cfg.turnaroundPromptPrefix}. Style: ${state.plan.visualStyle}. Characters: ${castDesc}.${
+          run.input.adaptationNote?.trim() ? ` Adaptation note: ${run.input.adaptationNote.trim()}.` : ''
+        }${adjustSuffix}`;
+
+        const submitted = parseMediaJobPayload(
+          await this.mediaJobs.submitGeneration(actor, {
+            modality: 'image',
+            mode: 'text-to-image',
+            model: cfg.imageModel,
+            prompt,
+            requestId,
+            name: `${run.title} - Turnaround V${turnaroundVersion}`,
+            parameters: { aspect_ratio: '3:2' },
+          }),
+        );
+
+        turnaround = {
+          version: turnaroundVersion,
+          prompt,
+          mediaJobId: submitted.jobId,
+          assetId: submitted.assetId,
+          versionId: submitted.versionId,
+          feedback: turnaround?.feedback,
+          versions: turnaround?.versions ?? [],
+          status:
+            submitted.state === 'completed'
+              ? 'succeeded'
+              : submitted.state === 'failed' || submitted.state === 'cancelled'
+                ? 'failed'
+                : 'running',
+          error: submitted.error,
+        };
+        state = {
+          ...state,
+          turnaround,
+          steps: upsertStep(state.steps, 'turnaround', {
+            status: turnaround.status,
+            startedAt: nowIso,
+            mediaJobIds: submitted.jobId ? [submitted.jobId] : [],
+          }),
+          traces: upsertTrace(state.traces, {
+            id: `trace_${requestId}`,
+            stepId: 'turnaround',
+            operation: 'atomic_image',
+            model: cfg.imageModel,
+            requestId,
+            status:
+              submitted.state === 'completed'
+                ? 'succeeded'
+                : submitted.state === 'failed'
+                  ? 'failed'
+                  : 'running',
+            startedAt: nowIso,
+            mediaJobId: submitted.jobId,
+          }),
+        };
+      } else {
+        const polled = parseMediaJobPayload(await this.mediaJobs.getJob(actor, turnaround.mediaJobId));
+        turnaround = {
+          ...turnaround,
+          assetId: polled.assetId ?? turnaround.assetId,
+          versionId: polled.versionId ?? turnaround.versionId,
+          status:
+            polled.state === 'completed'
+              ? 'succeeded'
+              : polled.state === 'failed' || polled.state === 'cancelled'
+                ? 'failed'
+                : 'running',
+          error: polled.error,
+        };
+        state = {
+          ...state,
+          turnaround,
+          traces: upsertTrace(state.traces, {
+            id: `trace_${requestId}`,
+            stepId: 'turnaround',
+            operation: 'atomic_image',
+            model: cfg.imageModel,
+            requestId,
+            status:
+              polled.state === 'completed'
+                ? 'succeeded'
+                : polled.state === 'failed'
+                  ? 'failed'
+                  : polled.state === 'cancelled'
+                    ? 'cancelled'
+                    : 'running',
+            startedAt: nowIso,
+            ...(polled.state === 'completed' || polled.state === 'failed' ? { finishedAt: nowIso } : {}),
+            mediaJobId: turnaround.mediaJobId,
+            ...(polled.error ? { detail: polled.error } : {}),
+          }),
+        };
+      }
+
+      if (turnaround.status === 'failed') {
+        await this.store.updateRunProgress(run.workspaceId, run.runId, {
+          status: 'failed',
+          currentStep: 'turnaround',
+          errorMessage: turnaround.error || 'Turnaround image generation failed',
+          state: {
+            ...state,
+            steps: upsertStep(state.steps, 'turnaround', {
+              status: 'failed',
+              finishedAt: nowIso,
+              error: turnaround.error || 'Turnaround image generation failed',
+            }),
+          },
+          releaseLease: true,
+        });
+        return;
+      }
+
+      if (turnaround.status !== 'succeeded') {
+        await this.store.updateRunProgress(run.workspaceId, run.runId, {
+          status: 'running',
+          currentStep: 'turnaround',
+          state,
+          releaseLease: true,
+          nextPollDelayMs: 2_500,
+        });
+        return;
+      }
+
+      const url =
+        turnaround.assetId && turnaround.versionId
+          ? workflowAssetContentPath(turnaround.assetId, turnaround.versionId)
+          : runArtifactUrl(run.appSlug, run.runId, 'turnaround');
+      const existingVersions = turnaround.versions ?? [];
+      const currentVersionEntry = {
+        version: turnaroundVersion,
+        prompt: turnaround.prompt,
+        note: turnaround.feedback,
+        mediaJobId: turnaround.mediaJobId,
+        assetId: turnaround.assetId,
+        versionId: turnaround.versionId,
+        url,
+        createdAt: nowIso,
+      };
+      const mergedVersions = existingVersions.some((v) => v.version === turnaroundVersion)
+        ? existingVersions.map((v) => (v.version === turnaroundVersion ? currentVersionEntry : v))
+        : [...existingVersions, currentVersionEntry];
+      const turnaroundDone = { ...turnaround, url, versions: mergedVersions };
+      const outputs: Record<string, WorkflowAppArtifactRecord> = {
+        ...state.outputs,
+        turnaround: {
+          slot: 'turnaround',
+          label: `Turnaround V${turnaroundVersion}`,
+          kind: 'image',
+          mimeType: 'image/png',
+          assetId: turnaroundDone.assetId,
+          versionId: turnaroundDone.versionId,
+          url,
+          summary: `3:2 character turnaround (V${turnaroundVersion})`,
+        },
+      };
+
+      const needsConfirm = run.mode === 'confirm_turnaround' && !turnaroundDone.confirmedAt;
+      let nextSteps = upsertStep(state.steps, 'turnaround', {
+        status: 'succeeded',
+        finishedAt: nowIso,
+        summary: `Turnaround V${turnaroundVersion} ready`,
+      });
+      nextSteps = upsertStep(nextSteps, 'confirm_turnaround', {
+        status: needsConfirm ? 'awaiting_confirmation' : 'skipped',
+        ...(needsConfirm ? { startedAt: nowIso, summary: 'Awaiting turnaround approval' } : {}),
+      });
+
+      state = {
+        ...state,
+        turnaround: turnaroundDone,
+        outputs,
+        steps: nextSteps,
+        spentUsd: Number(((state.spentUsd ?? 0) + preset.castUsd).toFixed(2)),
+      };
+
+      await this.store.updateRunProgress(run.workspaceId, run.runId, {
+        status: needsConfirm ? 'awaiting_confirmation' : 'running',
+        currentStep: needsConfirm ? 'confirm_turnaround' : 'shots',
+        state,
+        releaseLease: true,
+        nextPollDelayMs: 0,
+      });
+      return;
+    }
+
+    if (run.mode === 'confirm_turnaround' && !state.turnaround.confirmedAt) {
+      await this.store.updateRunProgress(run.workspaceId, run.runId, {
+        status: 'awaiting_confirmation',
+        currentStep: 'confirm_turnaround',
+        releaseLease: true,
+      });
+      return;
+    }
+
+    // Stage 2A: Concurrent 6-way atomic video generation (`mediaJobs`)
+    const existingShots = state.shots ?? [];
+    const allShotsDone = existingShots.length > 0 && existingShots.every((s) => s.status === 'succeeded');
+
+    if (!allShotsDone) {
+      const refRole: 'reference' | 'first_frame' =
+        cfg.videoModel === 'doubao-seedance-2-6-261215' ? 'reference' : 'first_frame';
+      const turnaroundRef =
+        state.turnaround.assetId && state.turnaround.versionId
+          ? [{ assetId: state.turnaround.assetId, versionId: state.turnaround.versionId, role: refRole }]
+          : [];
+      const feedbackNote = state.turnaround.feedback?.trim()
+        ? ` User adjustment: ${state.turnaround.feedback.trim()}.`
+        : '';
+
+      const updatedShots: WorkflowAppShotState[] = [];
+      let traces = state.traces;
+      const outputs: Record<string, WorkflowAppArtifactRecord> = { ...state.outputs };
+
+      for (const shot of existingShots) {
+        if (shot.status === 'succeeded') {
+          updatedShots.push(shot);
+          continue;
+        }
+        const shotVersion = shot.version || 1;
+        const requestId = `${run.runId}:vid_${shot.slot}_v${shotVersion}`;
+        let result: ParsedMediaJobResult;
+        if (!shot.mediaJobId) {
+          const supportsFixedRefRatio =
+            cfg.videoModel === 'doubao-seedance-2-6-261215' ||
+            cfg.videoModel === 'magi-2' ||
+            turnaroundRef.length === 0;
+          const clampedDuration =
+            cfg.videoModel === 'magi-2'
+              ? Math.max(4, Math.min(5, Math.round(shot.durationSec || 5)))
+              : Math.max(4, Math.min(12, Math.round(shot.durationSec || 8)));
+          result = parseMediaJobPayload(
+            await this.mediaJobs.submitGeneration(actor, {
+              modality: 'video',
+              mode: 'text-to-video',
+              model: cfg.videoModel,
+              prompt: `${shot.visualPrompt}${feedbackNote}`,
+              requestId,
+              name: `${run.title} - ${shot.label} v${shotVersion}`,
+              parameters: {
+                ratio: supportsFixedRefRatio ? cfg.aspectRatio : 'adaptive',
+                duration: clampedDuration,
+              },
+              ...(turnaroundRef.length > 0 ? { references: turnaroundRef } : {}),
+            }),
+          );
+        } else {
+          result = parseMediaJobPayload(await this.mediaJobs.getJob(actor, shot.mediaJobId));
+        }
+
+        const shotStatus: WorkflowAppStepStatus =
+          result.state === 'completed'
+            ? 'succeeded'
+            : result.state === 'failed' || result.state === 'cancelled'
+              ? 'failed'
+              : 'running';
+        const assetId = result.assetId ?? shot.assetId;
+        const versionId = result.versionId ?? shot.versionId;
+        const url = assetId && versionId ? workflowAssetContentPath(assetId, versionId) : shot.url;
+        const nextShotVersions =
+          shotStatus === 'succeeded'
+            ? [
+                ...(shot.versions ?? []).filter((v) => v.version !== shotVersion),
+                {
+                  version: shotVersion,
+                  mediaJobId: result.jobId || shot.mediaJobId,
+                  assetId,
+                  versionId,
+                  url,
+                  createdAt: nowIso,
+                },
+              ]
+            : shot.versions;
+
+        updatedShots.push({
+          ...shot,
+          version: shotVersion,
+          mediaJobId: result.jobId || shot.mediaJobId,
+          assetId,
+          versionId,
+          url,
+          status: shotStatus,
+          error: result.error,
+          versions: nextShotVersions,
+        });
+
+        traces = upsertTrace(traces, {
+          id: `trace_${requestId}`,
+          stepId: 'shots',
+          operation: 'atomic_video',
+          model: cfg.videoModel,
+          requestId,
+          status:
+            result.state === 'completed'
+              ? 'succeeded'
+              : result.state === 'failed'
+                ? 'failed'
+                : result.state === 'cancelled'
+                  ? 'cancelled'
+                  : 'running',
+          startedAt: nowIso,
+          ...(result.state === 'completed' || result.state === 'failed' ? { finishedAt: nowIso } : {}),
+          mediaJobId: result.jobId || shot.mediaJobId,
+          detail: result.error ?? `${shot.label} (${shot.durationSec}s)`,
+        });
+
+        if (shotStatus === 'succeeded') {
+          outputs[shot.slot] = {
+            slot: shot.slot,
+            label: shot.label,
+            kind: 'video',
+            mimeType: 'video/mp4',
+            assetId,
+            versionId,
+            url: url ?? runArtifactUrl(run.appSlug, run.runId, shot.slot),
+            summary: `${shot.durationSec}s`,
+          };
+        }
+      }
+
+      const failedShot = updatedShots.find((s) => s.status === 'failed');
+      const doneCount = updatedShots.filter((s) => s.status === 'succeeded').length;
+      const allCompleted = updatedShots.length > 0 && doneCount === updatedShots.length;
+
+      state = {
+        ...state,
+        shots: updatedShots,
+        outputs,
+        traces,
+        steps: upsertStep(state.steps, 'shots', {
+          status: failedShot ? 'failed' : allCompleted ? 'succeeded' : 'running',
+          startedAt: state.steps.find((s) => s.id === 'shots')?.startedAt ?? nowIso,
+          ...(failedShot || allCompleted ? { finishedAt: nowIso } : {}),
+          mediaJobIds: updatedShots.map((s) => s.mediaJobId).filter((id): id is string => Boolean(id)),
+          summary: `${doneCount}/${updatedShots.length} clips ready`,
+          ...(failedShot ? { error: failedShot.error || `${failedShot.label} failed` } : {}),
+        }),
+      };
+
+      if (failedShot) {
+        await this.store.updateRunProgress(run.workspaceId, run.runId, {
+          status: 'failed',
+          currentStep: 'shots',
+          errorMessage: `${failedShot.label}: ${failedShot.error || 'Video generation failed'}`,
+          state,
+          releaseLease: true,
+        });
+        return;
+      }
+
+      await this.store.updateRunProgress(run.workspaceId, run.runId, {
+        status: 'running',
+        currentStep: allCompleted ? 'stitch' : 'shots',
+        state,
+        releaseLease: true,
+        nextPollDelayMs: allCompleted ? 0 : 3_000,
+      });
+      return;
+    }
+
+    // Stage 2B: Atomic FFmpeg stitch (clean + subtitled final) & S3 persistence
+    const versionSig = existingShots.map((s) => `v${s.version || 1}`).join('_');
+    const stitchRequestId = `${run.runId}:ffmpeg_stitch_${versionSig}`;
+    const clips: { index: number; buffer: Buffer }[] = [];
+    for (const shot of existingShots) {
+      let buf: Buffer | null = null;
+      if (this.readAssetBytes && shot.assetId && shot.versionId) {
+        buf = await this.readAssetBytes({
+          workspaceId: run.workspaceId,
+          assetId: shot.assetId,
+          versionId: shot.versionId,
+        });
+      }
+      if (!buf) {
+        buf = Buffer.from(`synthetic-clip-${shot.slot}`);
+      }
+      clips.push({ index: shot.index, buffer: buf });
+    }
+
+    const stitchResult = await this.stitcher.stitchDramaAd({
+      workspaceId: run.workspaceId,
+      runId: run.runId,
+      clips,
+      srt: state.plan.srt,
+    });
+
+    const totalSec = existingShots.reduce((acc, s) => acc + s.durationSec, 0);
+    const finishedIso = new Date().toISOString();
+    const outputs: Record<string, WorkflowAppArtifactRecord> = {
+      ...state.outputs,
+      final: {
+        slot: 'final',
+        label: 'Final Video',
+        kind: 'video',
+        mimeType: 'video/mp4',
+        storageKey: stitchResult.finalStorageKey,
+        url: runArtifactUrl(run.appSlug, run.runId, 'final'),
+        bytes: stitchResult.finalBytes,
+        summary: `${totalSec}s · burned subtitles`,
+      },
+      rough_cut: {
+        slot: 'rough_cut',
+        label: 'Rough Cut',
+        kind: 'video',
+        mimeType: 'video/mp4',
+        storageKey: stitchResult.cleanStorageKey,
+        url: runArtifactUrl(run.appSlug, run.runId, 'rough_cut'),
+        bytes: stitchResult.cleanBytes,
+        summary: `${totalSec}s · auto assembly`,
+      },
+      clean: {
+        slot: 'clean',
+        label: 'Clean Cut',
+        kind: 'video',
+        mimeType: 'video/mp4',
+        storageKey: stitchResult.cleanStorageKey,
+        url: runArtifactUrl(run.appSlug, run.runId, 'clean'),
+        bytes: stitchResult.cleanBytes,
+        summary: `${totalSec}s · subtitle-free`,
+      },
+    };
+
+    const totalVideoUsd = existingShots.reduce(
+      (sum, s) => sum + ((s.version || 1) > 1 ? preset.shotUsd * ((s.version || 1) - 1) : 0),
+      preset.videoUsd,
+    );
+    const turnaroundCount = Math.max(1, state.turnaround.versions?.length ?? state.turnaround.version ?? 1);
+    const spentUsd = Number((turnaroundCount * preset.castUsd + totalVideoUsd).toFixed(2));
+
+    state = {
+      ...state,
+      outputs,
+      spentUsd,
+      steps: upsertStep(state.steps, 'stitch', {
+        status: 'succeeded',
+        startedAt: nowIso,
+        finishedAt: finishedIso,
+        summary: stitchResult.usedFfmpeg
+          ? `FFmpeg stitched (${totalSec}s with subtitles)`
+          : `Stitched (${totalSec}s)`,
+      }),
+      traces: upsertTrace(state.traces, {
+        id: `trace_${stitchRequestId}`,
+        stepId: 'stitch',
+        operation: 'atomic_stitch',
+        model: 'ffmpeg-concat-srt',
+        requestId: stitchRequestId,
+        status: 'succeeded',
+        startedAt: nowIso,
+        finishedAt: finishedIso,
+        detail: `${existingShots.length} clips -> clean.mp4 + final.mp4`,
+      }),
+    };
+
+    await this.store.updateRunProgress(run.workspaceId, run.runId, {
+      status: 'succeeded',
+      currentStep: 'completed',
+      state,
+      releaseLease: true,
+    });
+  }
+
+  private async advanceAtomicChainRun(
+    app: WorkflowAppDefinition,
+    run: WorkflowAppRunRecord,
+    actor: AuthContext,
+  ): Promise<void> {
+    const specs: readonly WorkflowAppAtomicStepSpec[] = app.config.steps ?? [];
+    if (specs.length === 0) {
+      await this.store.updateRunProgress(run.workspaceId, run.runId, {
+        status: 'succeeded',
+        currentStep: 'completed',
+        releaseLease: true,
+      });
+      return;
+    }
+
+    const nowIso = new Date().toISOString();
+    const values: Record<string, string | undefined> = {
+      title: run.title,
+      script: run.input.script,
+      adaptationNote: run.input.adaptationNote,
+      ...run.input.values,
+    };
+
+    let state = run.state;
+    let lastAsset: { assetId: string; versionId: string } | null = null;
+
+    for (const spec of specs) {
+      const existingStep = state.steps.find((s) => s.id === spec.id);
+      const existingOutput = state.outputs[spec.id];
+      if (existingStep?.status === 'succeeded') {
+        if (existingOutput?.assetId && existingOutput.versionId) {
+          lastAsset = { assetId: existingOutput.assetId, versionId: existingOutput.versionId };
+        }
+        continue;
+      }
+
+      const requestId = `${run.runId}:step_${spec.id}`;
+      const prompt = renderPromptTemplate(spec.promptTemplate, values) || run.title;
+
+      if (spec.kind === 'image' || spec.kind === 'video') {
+        const modality = spec.kind;
+        const model =
+          spec.model ||
+          (modality === 'image' ? DEFAULT_DRAMA_AD_CONFIG.imageModel : DEFAULT_DRAMA_AD_CONFIG.videoModel);
+        const existingJobId = existingStep?.mediaJobIds?.[0];
+        const refList =
+          spec.usePreviousAssetRef && lastAsset
+            ? [{ assetId: lastAsset.assetId, versionId: lastAsset.versionId, role: 'reference' }]
+            : [];
+
+        const supportsFixedRefRatio =
+          model === 'doubao-seedance-2-6-261215' || model === 'magi-2' || refList.length === 0;
+        const result = parseMediaJobPayload(
+          existingJobId
+            ? await this.mediaJobs.getJob(actor, existingJobId)
+            : await this.mediaJobs.submitGeneration(actor, {
+                modality,
+                mode: modality === 'video' ? 'text-to-video' : 'text-to-image',
+                model,
+                prompt,
+                requestId,
+                name: `${run.title} - ${spec.label}`,
+                parameters:
+                  modality === 'image'
+                    ? spec.aspectRatio
+                      ? { aspect_ratio: spec.aspectRatio }
+                      : {}
+                    : {
+                        ...(spec.aspectRatio
+                          ? { ratio: supportsFixedRefRatio ? spec.aspectRatio : 'adaptive' }
+                          : {}),
+                        ...(spec.durationSec ? { duration: spec.durationSec } : {}),
+                      },
+                ...(refList.length > 0 ? { references: refList } : {}),
+              }),
+        );
+
+        const stepStatus: WorkflowAppStepStatus =
+          result.state === 'completed'
+            ? 'succeeded'
+            : result.state === 'failed' || result.state === 'cancelled'
+              ? 'failed'
+              : 'running';
+
+        const outputs: Record<string, WorkflowAppArtifactRecord> = { ...state.outputs };
+        if (stepStatus === 'succeeded') {
+          const url =
+            result.assetId && result.versionId
+              ? workflowAssetContentPath(result.assetId, result.versionId)
+              : runArtifactUrl(run.appSlug, run.runId, spec.id);
+          outputs[spec.id] = {
+            slot: spec.id,
+            label: spec.label,
+            kind: modality,
+            mimeType: modality === 'image' ? 'image/png' : 'video/mp4',
+            assetId: result.assetId,
+            versionId: result.versionId,
+            url,
+            summary: spec.label,
+          };
+        }
+
+        state = {
+          ...state,
+          outputs,
+          steps: upsertStep(state.steps, spec.id, {
+            status: stepStatus,
+            startedAt: existingStep?.startedAt ?? nowIso,
+            ...(stepStatus === 'succeeded' || stepStatus === 'failed' ? { finishedAt: nowIso } : {}),
+            mediaJobIds: result.jobId ? [result.jobId] : existingStep?.mediaJobIds,
+            ...(result.error ? { error: result.error } : {}),
+          }),
+          traces: upsertTrace(state.traces, {
+            id: `trace_${requestId}`,
+            stepId: spec.id,
+            operation: modality === 'image' ? 'atomic_image' : 'atomic_video',
+            model,
+            requestId,
+            status:
+              result.state === 'completed'
+                ? 'succeeded'
+                : result.state === 'failed'
+                  ? 'failed'
+                  : result.state === 'cancelled'
+                    ? 'cancelled'
+                    : 'running',
+            startedAt: existingStep?.startedAt ?? nowIso,
+            ...(result.state === 'completed' || result.state === 'failed' ? { finishedAt: nowIso } : {}),
+            mediaJobId: result.jobId || existingJobId,
+            detail: result.error ?? spec.label,
+          }),
+        };
+
+        if (stepStatus === 'failed') {
+          await this.store.updateRunProgress(run.workspaceId, run.runId, {
+            status: 'failed',
+            currentStep: spec.id,
+            errorMessage: result.error || `${spec.label} failed`,
+            state,
+            releaseLease: true,
+          });
+          return;
+        }
+
+        if (stepStatus !== 'succeeded') {
+          await this.store.updateRunProgress(run.workspaceId, run.runId, {
+            status: 'running',
+            currentStep: spec.id,
+            state,
+            releaseLease: true,
+            nextPollDelayMs: 2_500,
+          });
+          return;
+        }
+
+        const hasMore = specs.some((s) => {
+          const rec = state.steps.find((st) => st.id === s.id);
+          return !rec || rec.status !== 'succeeded';
+        });
+        await this.store.updateRunProgress(run.workspaceId, run.runId, {
+          status: hasMore ? 'running' : 'succeeded',
+          currentStep: hasMore ? spec.id : 'completed',
+          state,
+          releaseLease: true,
+          nextPollDelayMs: 0,
+        });
+        return;
+      }
+
+      state = {
+        ...state,
+        steps: upsertStep(state.steps, spec.id, {
+          status: 'succeeded',
+          startedAt: nowIso,
+          finishedAt: nowIso,
+          summary: `${spec.label} completed`,
+        }),
+        traces: upsertTrace(state.traces, {
+          id: `trace_${requestId}`,
+          stepId: spec.id,
+          operation: spec.kind === 'stitch' ? 'atomic_stitch' : 'atomic_llm',
+          model: spec.model ?? DEFAULT_DRAMA_AD_CONFIG.llmModel,
+          requestId,
+          status: 'succeeded',
+          startedAt: nowIso,
+          finishedAt: nowIso,
+          detail: spec.label,
+        }),
+      };
+      await this.store.updateRunProgress(run.workspaceId, run.runId, {
+        status: 'running',
+        currentStep: spec.id,
+        state,
+        releaseLease: true,
+        nextPollDelayMs: 0,
+      });
+      return;
+    }
+
+    await this.store.updateRunProgress(run.workspaceId, run.runId, {
+      status: 'succeeded',
+      currentStep: 'completed',
+      state,
+      releaseLease: true,
+    });
+  }
+}

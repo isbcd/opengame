@@ -58,6 +58,7 @@ import {
   LazySettingsCenter,
   LazySkillsPage,
   LazyTvStudioPage,
+  LazyWorkflowAppPage,
 } from './lazyPages';
 import { KeepAliveSlot, useKeepAliveVisited } from './KeepAliveOutlet';
 import { RouteErrorBoundary } from './RouteErrorBoundary';
@@ -401,6 +402,18 @@ export function RouteViewport({
               onCreate={openStudioFromPage}
               skillBriefs={skillBriefs.current}
               hasProject={Boolean(projectId)}
+            />
+          </RouteSurface>
+        </div>
+      )}
+
+      {page.workflowApps && !templatesPage && !settings && (
+        <div className="om-assets-host om-route-surface" style={{ padding: 0 }}>
+          <RouteSurface>
+            <LazyWorkflowAppPage
+              slug={page.workflowAppSlug ?? null}
+              onSelectApp={slug => navigatePage({ workflowApps: true, workflowAppSlug: slug, templates: false })}
+              onBack={openHome}
             />
           </RouteSurface>
         </div>

@@ -513,6 +513,7 @@
     "{count} games": "{count} 个游戏",
     "Hide instruction": "收起指令内容",
     "TV Studio": "TV 工作室",
+    "Drama Ad Workbench": "剧情广告工坊",
     "Delete \"{title}\"? This cannot be undone.": "确定删除「{title}」吗？此操作无法撤销。",
     "Move \"{title}\" to trash?": "确定将「{title}」移至回收站吗？",
     "This conversation is unavailable or belongs to another workspace.": "该会话不存在，或当前工作区无权访问。"
