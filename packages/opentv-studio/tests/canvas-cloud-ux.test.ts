@@ -758,3 +758,17 @@ it('uses saved batch totals verbatim and multiplies draft unit prices only once'
   assert.equal(cloudDockLabel({ saved: false }, 12, 4, 'Est.'), 'Est. ⚡48');
   assert.equal(cloudDockLabel({ saved: false }, 0, 4, '预估'), '预估 ⚡0');
 });
+
+it('keeps reference assets for image targets even on a frame handle', async () => {
+  const { draftImageCount } = await import('../../opentv-shared/media-estimate.ts');
+  const source = makeNode('source', 'image', {
+    inputAssets: ['a', 'b'].map(id => ({
+      id, relativePath: id + '.png', kind: 'image', role: 'reference', name: id, createdAt: '',
+    })),
+  });
+  const target = makeNode('target', 'image');
+  const canvas = makeCanvas([source, target], [
+    { id: 'e', source: source.id, target: target.id, targetHandle: 'first_frame' },
+  ]);
+  assert.equal(draftImageCount(target, canvas), 2);
+});

@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { CanvasDocument, CanvasNode, ModelDescriptor } from '../../../opentv-shared/types.ts';
 import { rememberCanvasBase } from '../../web/src/store/canvasBase.ts';
+import { ApiError } from '../../web/src/api/job-poll.ts';
 import { useDockCostLabel } from '../../web/src/components/canvas/useDockCostLabel.ts';
 
 const mocks = vi.hoisted(() => ({
@@ -218,3 +219,63 @@ it('invalidates a saved quote when the batch size changes', async () => {
   await tick();
   expect(mocks.preview).toHaveBeenCalledTimes(2);
 });
+
+const conflict = () => new ApiError('Canvas changed', 409, { error: 'REVISION_CONFLICT' });
+
+it('recovers a conflicted preview once the saved revision advances', async () => {
+  mocks.preview.mockRejectedValueOnce(conflict());
+  render(snapshot());
+  await tick();
+  expect(container.textContent).toBe('');
+  await tick();
+  expect(mocks.preview).toHaveBeenCalledTimes(1);
+  render(snapshot([image], '2'));
+  await tick();
+  expect(mocks.preview).toHaveBeenCalledTimes(2);
+  expect(mocks.preview).toHaveBeenLastCalledWith('p', expect.objectContaining({ expectedRevision: '2' }), expect.anything());
+  expect(container.textContent).toBe('⚡40');
+});
+
+it('recovers when a newer revision arrives before the old request rejects', async () => {
+  const pending = Promise.withResolvers<{ baselineCost: string }>();
+  mocks.preview.mockReturnValueOnce(pending.promise);
+  render(snapshot([image], '9'));
+  await tick();
+  render(snapshot([image], '10'));
+  await tick();
+  expect(mocks.preview).toHaveBeenCalledTimes(1);
+  await act(async () => pending.reject(conflict()));
+  await tick();
+  expect(mocks.preview).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toBe('⚡40');
+});
+
+it('keeps a successful price across revision changes without a new request', async () => {
+  render(snapshot());
+  await tick();
+  render(snapshot([image], '2'));
+  expect(container.textContent).toBe('⚡40');
+  await tick();
+  expect(mocks.preview).toHaveBeenCalledTimes(1);
+});
+
+it('limits repeated revision conflicts to one retry per preview', async () => {
+  mocks.preview.mockRejectedValue(conflict());
+  for (const revision of ['1', '2', '3', '4']) {
+    render(snapshot([image], revision));
+    await tick();
+  }
+  expect(mocks.preview).toHaveBeenCalledTimes(2);
+  expect(container.textContent).toBe('');
+});
+
+it.each([new ApiError('Other conflict', 409, { error: 'QUOTE_CHANGED' }), new ApiError('Unavailable', 503)])
+  ('does not retry %s on revision changes', async error => {
+    mocks.preview.mockRejectedValue(error);
+    render(snapshot());
+    await tick();
+    render(snapshot([image], '2'));
+    await tick();
+    expect(mocks.preview).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toBe('');
+  });

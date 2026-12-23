@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useState } from 'react';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import {
   buildMediaEstimateRequest, draftImageCount, isVideoConditionedEstimate,
   MAX_ESTIMATE_INPUT_IMAGES, MAX_ESTIMATE_INPUT_VIDEO_SECONDS,
@@ -8,6 +8,8 @@ import { isLocalCodingAgentModel } from '@shared/local-agent-models';
 import { audioGenerationPrompt } from '@shared/node-validation';
 import type { CanvasDocument, CanvasNode, ModelDescriptor } from '@shared/types';
 import { api } from '@/api/client';
+import { extractApiErrorCode } from '@/api/apiError';
+import { ApiError } from '@/api/job-poll';
 import { cloudDockLabel, dockPricingKey, savedDockQuote } from '@/store/cloudQuotePlan';
 import { cloudScope, isCloud } from '@/api/cloud';
 import { tvMembership } from '@/i18n/tvMembership';
@@ -57,7 +59,7 @@ function buildCloudEstimatePayload(
 }
 
 const previewLifetime = 30_000;
-type Preview = { until: number; credits: Promise<string> };
+type Preview = { revision: string; until: number; credits: Promise<string> };
 const previews = new WeakMap<NonNullable<ReturnType<typeof cloudScope>>, Map<string, Preview>>();
 
 function useSavedDockTotal(canvas: CanvasDocument | undefined, node: CanvasNode) {
@@ -80,18 +82,29 @@ function useSavedDockTotal(canvas: CanvasDocument | undefined, node: CanvasNode)
     if (cache.size >= 32) cache.delete(cache.keys().next().value!);
     const credits = api.previewQuote(project, { ...saved, batchId: crypto.randomUUID() }, scope.controller.signal)
       .then(card => card.baselineCost);
-    const entry = { until: now + previewLifetime, credits };
+    const entry = { revision: saved.expectedRevision, until: now + previewLifetime, credits };
     cache.set(key, entry);
     void credits.catch(() => { if (cache.get(key) === entry) cache.delete(key); });
     return entry;
   });
+  // A save and its 409 can arrive in either order. Only a failed preview waits for a
+  // newer revision; successful prices and pending requests survive unrelated saves.
+  const revision = saved?.expectedRevision;
+  const pendingRetry = useRef<{ revision: string; run: () => void } | undefined>(undefined);
+  const retryIfNewer = useEffectEvent(() => {
+    const pending = pendingRetry.current;
+    if (!pending || !revision || BigInt(revision) <= BigInt(pending.revision)) return;
+    pendingRetry.current = undefined;
+    pending.run();
+  });
+  useEffect(() => { retryIfNewer(); }, [revision]);
   useEffect(() => {
     setTotal(undefined);
     if (!key) return;
     const requestKey = key;
     let active = true;
     let timer = window.setTimeout(refresh, 150);
-    async function refresh() {
+    async function refresh(retried = false) {
       const entry = request();
       if (!entry) return;
       timer = window.setTimeout(() => {
@@ -101,12 +114,19 @@ function useSavedDockTotal(canvas: CanvasDocument | undefined, node: CanvasNode)
       try {
         const credits = await entry.credits;
         if (active && entry.until > Date.now()) setTotal({ key: requestKey, credits });
-      } catch {
-        if (active && entry.until > Date.now()) window.clearTimeout(timer);
+      } catch (error) {
+        if (!active || entry.until <= Date.now()) return;
+        window.clearTimeout(timer);
+        if (!retried && error instanceof ApiError && error.status === 409 &&
+            extractApiErrorCode(error.body) === 'REVISION_CONFLICT') {
+          pendingRetry.current = { revision: entry.revision, run: () => { void refresh(true); } };
+          retryIfNewer();
+        }
       }
     }
     return () => {
       active = false;
+      pendingRetry.current = undefined;
       window.clearTimeout(timer);
     };
   }, [key]);
