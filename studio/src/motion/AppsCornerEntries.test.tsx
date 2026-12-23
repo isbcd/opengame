@@ -42,6 +42,8 @@ vi.mock('./yearEndTracking', () => ({
 
 vi.mock('./trackingV2', () => ({
   trackV2ElementClicked: vi.fn(),
+  trackV2ElementViewed: vi.fn(),
+  readActiveV2PageContext: () => null,
 }));
 
 vi.mock('./tracking', () => ({
