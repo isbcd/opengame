@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { build } from 'esbuild';
+import { buildStudioDocumentSecurityHeaders } from '../src/entrypoints/studio-document-headers.ts';
 import { chromium, firefox, webkit } from 'playwright';
 
 const studio = 'https://studio.example.test';
@@ -91,6 +92,15 @@ async function run(browser, scenario, mobile) {
   }, { pattern: privateValues.source, api });
   const page = await context.newPage();
   page.setDefaultTimeout(12000);
+  const beacon = 'https://static.cloudflareinsights.com/beacon.min.js';
+  const inject = '<script src="' + beacon + '"></script>';
+  const policy = directEmail => buildStudioDocumentSecurityHeaders({ appOrigin: studio, enforce: true, directEmail });
+  if (scenario === 'beacon') await page.addInitScript(() => {
+    window.violations = [];
+    document.addEventListener('securitypolicyviolation', event => {
+      window.violations.push([event.disposition, event.effectiveDirective, new URL(event.blockedURI).hostname]);
+    });
+  });
   const errors = [], posts = [], challenges = new Set();
   let redirects = 0, resolutions = 0, starts = 0, submissions = 0, release;
   page.on('pageerror', () => errors.push('uncaught'));
@@ -109,13 +119,17 @@ async function run(browser, scenario, mobile) {
     const request = route.request();
     const url = new URL(request.url());
     const path = url.pathname.replace(/^\/studio\//, '/');
-    const html = body => route.fulfill({ contentType: 'text/html', body });
+    const html = (body, headers) => route.fulfill({ contentType: 'text/html', body, headers });
+    if (url.href === beacon) return route.fulfill({ contentType: 'text/javascript', body: 'window.beaconExecuted = true;' });
+    if (path === '/api/security/csp-report') return route.fulfill({ status: 204 });
     if (privateValues.test(url.href) || (url.origin !== api && privateValues.test(request.postData() ?? ''))) errors.push('Unexpected destination');
     if (url.origin === studio) {
+      if (path === '/control') return html(inject, policy(false));
       if (path === '/agent') return html(`<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1">
         <meta name="od-public-base" content="/studio" data-origin="${studio}" data-api="/studio" data-auth="/studio" data-assets="/studio">
         <meta name="auth-fixture" data-hosted-popup-issuer="${api}" ${origin ? 'data-hosted-popup-origin="' + origin + '"' : ''}>
-        <textarea>my draft</textarea><main></main><script type="module" src="/app.js"></script>`);
+        ${scenario === 'beacon' ? inject : ''}<textarea>my draft</textarea><main></main><script type="module" src="/app.js"></script>`,
+        scenario === 'beacon' ? policy(true) : undefined);
       if (path === '/app.js') return route.fulfill({ contentType: 'text/javascript', body: outputFiles[0].text });
       if (path === '/auth/login') {
         if (url.searchParams.get('prompt') === 'none') {
@@ -196,6 +210,11 @@ async function run(browser, scenario, mobile) {
     return route.abort();
   });
   try {
+    if (scenario === 'beacon') {
+      await page.goto(studio + '/control');
+      assert.equal(await page.evaluate(() => window.beaconExecuted), true);
+      assert.deepEqual(await page.evaluate(() => window.violations), []);
+    }
     await page.goto(studio + '/studio/agent');
     if (!disabled) {
       const submit = page.locator('button[type=submit]');
@@ -269,6 +288,10 @@ async function run(browser, scenario, mobile) {
     const leaked = await page.evaluate(pattern => new RegExp(pattern).test(JSON.stringify([
       window.storageProbe.safeSessionStorage(), window.storageProbe.safeLocalStorage(),
     ])), privateValues.source);
+    if (scenario === 'beacon') {
+      assert.equal(await page.evaluate(() => !!window.beaconExecuted), false);
+      assert.deepEqual(await page.evaluate(() => window.violations), [['enforce', 'script-src-elem', 'static.cloudflareinsights.com']]);
+    }
     assert.equal(leaked, false);
     assert.equal(redirected, false);
     if (scenario.startsWith('redirect-')) assert.equal(posts.length, 2);
@@ -285,7 +308,7 @@ for (const engine of [chromium, firefox, webkit]) {
   test(engine.name(), async t => {
     const browser = await engine.launch();
     try {
-      for (const scenario of ['password', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
+      for (const scenario of ['beacon', 'password', 'register', 'set_password', 'expired', 'wrong', 'challenge', 'limited', 'close',
         'unavailable', 'silent-miss', 'wrong-email', 'mismatch', 'changed', 'redirect-password', 'redirect-code', ...Object.keys(badOrigins)]) {
         await t.test(scenario, () => run(browser, scenario, ['register', 'wrong', 'limited'].includes(scenario)));
       }

@@ -73,7 +73,14 @@ it('grants the challenge only on the selected top-level Studio document and part
     const challenge = 'https://challenges.cloudflare.com';
     const changes = policy.split('; ').filter(value => value.includes(challenge)).map(value => value.split(' ')[0]);
     assert.deepEqual(changes, direct ? ['script-src', 'frame-src'] : [], path);
-    assert.equal(policy.replaceAll(' ' + challenge, ''), old.headers.get('content-security-policy') ?? '', path);
+    const previous = old.headers.get('content-security-policy') ?? '';
+    const beacon = ' https://static.cloudflareinsights.com/beacon.min.js';
+    if (direct) {
+      assert.ok(previous.includes(beacon + ' ') && previous.includes(beacon + '/'), path);
+      assert.equal(policy.includes('static.cloudflareinsights.com'), false, path);
+    }
+    const expected = direct ? previous.replace(beacon + '/', '').replace(beacon, '') : previous;
+    assert.equal(policy.replaceAll(' ' + challenge, ''), expected, path);
     assert.equal(res.headers.get('content-security-policy-report-only'), old.headers.get('content-security-policy-report-only'));
     if (!direct) {
       assert.equal(body, await old.text());

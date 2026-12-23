@@ -84,15 +84,19 @@ export function buildStudioDocumentSecurityHeaders(
   const amrSessionSyncOrigin = normalizeCspOrigin(options.amrSessionSyncOrigin) ?? '';
   const challenge = 'https://challenges.cloudflare.com';
   const challengeOrigin = options.embeddedAuth && options.enforce ? challenge : '';
-  const widgetOrigin = options.directEmail && options.enforce && !options.allowSameOriginEmbed ? challenge : challengeOrigin;
+  const direct = options.directEmail && options.enforce && !options.allowSameOriginEmbed;
+  const widgetOrigin = direct ? challenge : challengeOrigin;
   const uniqueSources = (sources: string[]) => [...new Set(sources.filter(Boolean))].join(' ');
   const scriptSrc = uniqueSources([
     "'self'",
     "'unsafe-inline'",
     "'wasm-unsafe-eval'",
     'https://accounts.google.com/gsi/client',
-    'https://static.cloudflareinsights.com/beacon.min.js',
-    'https://static.cloudflareinsights.com/beacon.min.js/',
+    // Exclude the edge-injected analytics script from documents that can collect credentials.
+    ...(direct ? [] : [
+      'https://static.cloudflareinsights.com/beacon.min.js',
+      'https://static.cloudflareinsights.com/beacon.min.js/',
+    ]),
     widgetOrigin,
     ...(options.clarityEnabled ? ['https://www.clarity.ms', 'https://scripts.clarity.ms'] : []),
   ]);
@@ -131,8 +135,6 @@ export function buildStudioDocumentSecurityHeaders(
     ...(!options.enforce ? { 'Content-Security-Policy': frameAncestors } : {}),
     [options.enforce ? 'Content-Security-Policy' : 'Content-Security-Policy-Report-Only']: [
       "default-src 'self'",
-      // Cloudflare injects this existing Web Analytics beacon at the edge. It posts
-      // to the same-origin /cdn-cgi/rum endpoint; remove the source if injection is disabled.
       // Local model-viewer Draco/Basis decoders require Wasm compilation, not JavaScript eval.
       `script-src ${scriptSrc}`,
       "style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style",
