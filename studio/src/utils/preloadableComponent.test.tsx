@@ -3,6 +3,7 @@ import { act, Suspense } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { installReactActEnvironment, mountReactHarness } from "../hooks/domSelectionTestHarness";
 import { preloadableComponent } from "./preloadableComponent";
+import { preloadableLazyWithChunkReload } from "./chunkReload";
 
 installReactActEnvironment();
 afterEach(() => { document.body.innerHTML = ""; });
@@ -31,4 +32,29 @@ it("uses Suspense for a cold view and keeps its contents when the parent rerende
   expect(document.querySelector("input")).toBe(input);
   expect(input.value).toBe("in progress");
   act(() => root.unmount());
+});
+
+const retryStyle = vi.fn(async (_url: string) => {});
+vi.doMock("../router/retryPageStyle", () => ({ retryPageStyle: retryStyle }));
+
+it.each(["panel", "lazy"])("restores the %s stylesheet before showing the component", async kind => {
+  const url = new URL("/panel.css", location.href).href;
+  const importer = vi.fn(async () => ({ default: () => <b>ready</b> }))
+    .mockRejectedValueOnce(new Error("Unable to preload CSS for " + url));
+  const { load, Component } = kind === "panel" ? preloadableComponent(importer) : (() => {
+    const Lazy = preloadableLazyWithChunkReload(importer);
+    return { Component: Lazy, load: () => Lazy.preload() };
+  })();
+  retryStyle.mockClear();
+  if (kind === "panel") await expect(load()).rejects.toThrow("Unable to preload CSS");
+  else await load();
+  expect(retryStyle).not.toHaveBeenCalled();
+  const root = mountReactHarness(<Suspense fallback="loading"><Component /></Suspense>);
+  try {
+    await act(async () => vi.dynamicImportSettled());
+    expect(retryStyle).toHaveBeenCalledExactlyOnceWith(url);
+    expect(document.body.textContent).toBe("ready");
+  } finally {
+    act(() => root.unmount());
+  }
 });

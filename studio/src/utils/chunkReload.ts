@@ -1,3 +1,4 @@
+import { cachedImport } from './cachedImport';
 import { createElement, lazy, type ComponentProps, type ComponentType, type LazyExoticComponent } from 'react';
 import { attemptChunkReload, isChunkLoadError, warmModule, type ReloadDeps } from './chunkLoadRecovery';
 export { attemptChunkReload, bindVitePreloadErrorReload, isChunkLoadError } from './chunkLoadRecovery';
@@ -26,25 +27,11 @@ export function preloadableLazyWithChunkReload<T extends ComponentType<any>>(
   deps?: ReloadDeps,
 ): PreloadableLazyComponent<T> {
   let loaded: T | null = null;
-  let pending: Promise<{ default: T }> | null = null;
-
-  const load = (mode?: 'warm') => {
-    if (loaded) return Promise.resolve({ default: loaded });
-    if (!pending) {
-      pending = importer(mode)
-        .then(mod => {
-          loaded = mod.default;
-          return mod;
-        })
-        .catch((error: unknown) => {
-          pending = null;
-          throw error;
-        });
-    }
-    return pending;
-  };
-
-  const Lazy = lazyWithChunkReload(load, deps);
+  const load = cachedImport(mode => importer(mode).then(mod => {
+    loaded = mod.default;
+    return mod;
+  }));
+  const Lazy = lazyWithChunkReload(load.open, deps);
 
   const Preloadable = ((props: ComponentProps<T>) =>
     loaded
