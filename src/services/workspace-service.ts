@@ -41,6 +41,7 @@ import {
   type CreativeSession,
   type SessionDetail,
 } from '../../shared/session.ts';
+import { bundledGsap, PROJECT_GSAP_PATH } from './project-gsap.ts';
 import { getMimeType, sha256Hex } from '../studio/etag.ts';
 import { prepareFullBaseline } from './text-patch-boundaries.ts';
 import {
@@ -195,6 +196,7 @@ export function buildBlankProjectFiles(title: string, namingLanguage?: string | 
     { path: 'hyperframes.json', content: hyperframesJson, mimeType: 'application/json; charset=utf-8' },
     { path: 'motion-project.json', content: motionProjectJson, mimeType: 'application/json; charset=utf-8' },
     { path: 'motion-assets.json', content: motionAssetsJson, mimeType: 'application/json; charset=utf-8' },
+    { path: PROJECT_GSAP_PATH, content: bundledGsap() },
   ];
 }
 
@@ -442,7 +444,9 @@ export class WorkspaceService {
           title,
           templateId: input.templateId ?? null,
           sessionId: input.sessionId ?? null,
-          files: prepared.map((f) => ({ path: f.path, sha256: f.sha256, sizeBytes: f.sizeBytes })),
+          // Existing blank-project receipts predate the server-supplied library.
+          files: prepared.filter(f => input.initialFiles?.length || f.path !== PROJECT_GSAP_PATH)
+            .map((f) => ({ path: f.path, sha256: f.sha256, sizeBytes: f.sizeBytes })),
         })
       : null;
 
