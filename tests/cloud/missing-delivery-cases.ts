@@ -1,23 +1,37 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { writeFile } from 'node:fs/promises';
+import { Worker } from 'bullmq';
+import { Redis } from 'ioredis';
 import type { TestContext } from 'node:test';
 import type { AuthContext } from '../../src/contracts/auth.ts';
 import type { DbHandle } from '../../src/db/client.ts';
-import type { QueueService } from '../../src/infra/queues.ts';
+import { QueueService } from '../../src/infra/queues.ts';
 import { jobChannel, projectChannel } from '../../src/infra/redis.ts';
 import { createStudioRenderRoutes } from '../../src/studio/routes/render.ts';
+import { workspaceBlobKey } from '../../src/infra/storage.ts';
+import { reconcileMediaQueue } from '../../src/workers/media-queue-reconciliation.ts';
+import { processExportRenderJob, type RenderExportDeps } from '../../src/workers/render-export.ts';
 import { processBlobGcJob } from '../../src/workers/blob-gc.ts';
 import { SILENT_LOGGER as logger } from './media-queue-test-helpers.ts';
 import { InMemoryStorage } from './worker-media-fixtures.ts';
 
 export async function testMissingDeliveries(t: TestContext, handle: DbHandle, auth: AuthContext,
-  old: QueueService, queues: QueueService, peer: QueueService) {
+  old: QueueService, queues: QueueService, peer: QueueService, promotedUrl: string) {
   const { db, pool } = handle;
   const { workspaceId, userId } = auth;
   const sessionId = randomUUID(), projectId = randomUUID(), versionId = randomUUID();
+  const storage = new InMemoryStorage();
+  const html = '<html><body><div data-composition-id="main">Test</div></body></html>';
+  const revision = createHash('sha256').update(html).digest('hex');
+  await storage.putObject(workspaceBlobKey(workspaceId, revision), html, 'text/html');
   await pool.query("insert into sessions(id,workspace_id,title) values($1,$2,'test')", [sessionId, workspaceId]);
   await pool.query(`insert into projects(id,workspace_id,session_id,title,revision,current_version_id,owner_user_id)
-    values($1,$2,$3,'test',$4,$5,$6)`, [projectId, workspaceId, sessionId, 'b'.repeat(64), versionId, userId]);
+    values($1,$2,$3,'test',$4,$5,$6)`, [projectId, workspaceId, sessionId, revision, versionId, userId]);
+  await pool.query(`insert into project_versions(id,workspace_id,project_id,version_number,revision,source,summary)
+    values($1,$2,$3,1,$4,'studio','test')`, [versionId, workspaceId, projectId, revision]);
+  await pool.query(`insert into project_version_files(version_id,workspace_id,project_id,path,blob_scope,sha256,size_bytes,mime_type)
+    values($1,$2,$3,'index.html','workspace',$4,$5,'text/html')`, [versionId, workspaceId, projectId, revision, html.length]);
   const read = async (id: string) => (await pool.query(
     'select state,error_code,failure_stage,terminal_at,xmin::text from jobs where id=$1', [id],
   )).rows[0];
@@ -26,17 +40,36 @@ export async function testMissingDeliveries(t: TestContext, handle: DbHandle, au
       ...auth, scopes: ['exports:write', 'projects:read'],
     }) } as unknown as Parameters<typeof createStudioRenderRoutes>[0]);
     const response = await app.request('/api/projects/' + projectId + '/render', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId, format: 'mp4' }),
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId, format: 'mov' }),
     });
     assert.equal(response.status, 200);
     return await response.json() as { id: string; state: string; replayed?: boolean };
+  };
+  const queue = queues.renderExport;
+  const redis = queue.opts.connection;
+  assert.ok(redis instanceof Redis);
+  const sweep = () => reconcileMediaQueue(db, queue, logger);
+  const stale = async (id = randomUUID()) => {
+    await pool.query(`insert into jobs(id,workspace_id,project_id,kind,state,stage,updated_at)
+      values($1,$2,$3,'export_render','queued','queued',now()-interval '61 minutes')`, [id, workspaceId, projectId]);
+    return id;
+  };
+  let renders = 0;
+  const deps: RenderExportDeps = {
+    db, storage, workerId: randomUUID(), logger, captureWorkers: 1,
+    eventBus: { publish: async () => 1, subscribe: async () => async () => {}, publishRenderWorkerHealth: async () => {} },
+    runRenderCommand: async (_, _dir, args) => {
+      renders++;
+      await writeFile(args[args.indexOf('--output') + 1], Buffer.concat([Buffer.from('0000ftyp'), Buffer.alloc(40, 1)]));
+      return { code: 0, stdout: '', stderr: '' };
+    },
   };
   await t.test('a missing export fails once and a new Studio request can export again', async () => {
     const notices: string[] = [];
     const request = randomUUID();
     const { id } = await post(old, request);
     const scan = async (service: QueueService) => {
-      const deps = { db, storage: new InMemoryStorage(), queues: service, mediaGenerate: service.mediaGenerate, logger,
+      const deps = { db, storage, queues: service, logger,
         eventBus: { async publish(channel: string) {
           notices.push(channel + ':' + (await read(id)).state);
           return 1;
@@ -62,6 +95,140 @@ export async function testMissingDeliveries(t: TestContext, handle: DbHandle, au
     const retry = await post(queues, randomUUID());
     assert.notEqual(retry.id, id);
     assert.equal(await queues.renderExport.getJobState(retry.id), 'prioritized');
-    await (await queues.renderExport.getJob(retry.id))!.remove();
+    const previous = await old.renderExport.getJob(id);
+    assert.ok(previous);
+    assert.equal((await processExportRenderJob(deps, previous.data)).skipped, true);
+    assert.deepEqual(await read(id), failed);
+    const worker = new Worker(queue.name, null, { connection: { url: promotedUrl }, autorun: false });
+    try {
+      const token = randomUUID();
+      const job = await worker.getNextJob(token, { block: false });
+      assert.ok(job);
+      assert.equal(job.id, retry.id);
+      const result = await processExportRenderJob(deps, job.data);
+      await job.moveToCompleted(result, token, false);
+      assert.equal((await read(retry.id)).state, 'completed');
+      assert.ok(await storage.headObject(String(result.s3Key)));
+      assert.equal(renders, 1);
+    } finally {
+      await worker.close();
+    }
+  });
+
+  await t.test('ten concurrent scans and claims always leave exactly one winner', async () => {
+    for (let i = 0; i < 10; i++) {
+      const id = await stale();
+      const [attempt, other, claim] = await Promise.all([
+        sweep(), reconcileMediaQueue(db, peer.renderExport, logger),
+        pool.query("update jobs set state='running' where id=$1 and workspace_id=$2 and state='queued'", [id, workspaceId]),
+      ]);
+      assert.equal(attempt.failed + other.failed + Number(claim.rowCount), 1);
+      assert.equal((await read(id)).state, claim.rowCount ? 'running' : 'failed');
+      assert.equal((await sweep()).scanned, 0);
+    }
+    for (const change of ["state='cancelled'", "state='completed'", 'deleted_at=now()']) {
+      const id = await stale();
+      const client = await pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('update jobs set ' + change + ' where id=$1', [id]);
+        assert.equal((await sweep()).skipped, 1);
+        await client.query('commit');
+        assert.equal((await sweep()).scanned, 0);
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
+    }
+  });
+
+  await t.test('retained queue entries, partial indexes and locks protect an overdue export', async () => {
+    for (const state of ['waiting', 'delayed', 'prioritized', 'active', 'completed', 'failed']) {
+      const id = await stale();
+      const job = await queue.add('export_render', { jobId: id }, { jobId: id,
+        priority: state === 'prioritized' ? 1 : 0, delay: state === 'delayed' ? 60_000 : 0 });
+      const worker = new Worker(queue.name, null, { connection: { url: promotedUrl }, autorun: false });
+      try {
+        if (['active', 'completed', 'failed'].includes(state)) {
+          const token = randomUUID();
+          const active = await worker.getNextJob(token, { block: false });
+          assert.ok(active);
+          if (state === 'completed') await active.moveToCompleted({}, token, false);
+          if (state === 'failed') await active.moveToFailed(new Error('test'), token, false);
+        }
+        assert.equal(await job.getState(), state);
+        assert.equal((await sweep()).present, 1);
+        assert.equal((await read(id)).state, 'queued');
+        await pool.query("update jobs set state='cancelled' where id=$1", [id]);
+      } finally {
+        await worker.close();
+        if (state !== 'active') await job.remove();
+      }
+    }
+    const id = await stale();
+    await redis.zadd(queue.toKey('delayed'), 1, id);
+    assert.equal((await sweep()).present, 1);
+    await redis.zrem(queue.toKey('delayed'), id);
+    await redis.set(queue.toKey(id) + ':lock', 'active');
+    assert.equal((await sweep()).present, 1);
+    await redis.del(queue.toKey(id) + ':lock');
+    assert.equal((await sweep()).failed, 1);
+  });
+
+  await t.test('missing imports are reported without changing jobs or re-enqueuing work', async () => {
+    const ids = [];
+    for (const [stage, input] of [
+      ['queued', { operation: 'url_fetch' }], ['queued', { kind: 'upload_ticket' }],
+      ['freeze_frame', {}], ['loudness_normalize', {}], ['export_archive', {}],
+    ] as const) {
+      const id = randomUUID();
+      await pool.query(`insert into jobs(id,workspace_id,kind,state,stage,updated_at,input_payload)
+        values($1,$2,'media_ingest','queued',$3,now()-interval '11 minutes',$4)`, [id, workspaceId, stage, input]);
+      ids.push(id);
+    }
+    const before = await Promise.all(ids.map(read));
+    const scan = () => reconcileMediaQueue(db, queues.mediaIngest, logger);
+    const result = await scan();
+    assert.equal(result.scanned, 4);
+    assert.equal(result.missingIngest, 4);
+    assert.equal(result.failed + result.requeued, 0);
+    const retry = await queues.mediaIngest.add('url_fetch', {}, { jobId: ids[0], attempts: 3, backoff: 60_000 });
+    const worker = new Worker(queues.mediaIngest.name, null, { connection: { url: promotedUrl }, autorun: false });
+    try {
+      const token = randomUUID();
+      const job = await worker.getNextJob(token, { block: false });
+      assert.ok(job);
+      await job.moveToFailed(new Error('transient'), token, false);
+      assert.equal(await retry.getState(), 'delayed');
+      assert.equal((await scan()).present, 1);
+      assert.deepEqual(await Promise.all(ids.map(read)), before);
+    } finally { await worker.close(); }
+  });
+
+  await t.test('one bad hash cannot block later exports and uncertain Redis reads defer failure', async () => {
+    const [bad, good] = [randomUUID(), randomUUID()].sort();
+    await stale(bad);
+    await stale(good);
+    await redis.set(queue.toKey(bad), 'invalid');
+    const result = await sweep();
+    assert.equal(result.unreadable, 1);
+    assert.equal(result.failed, 1);
+    assert.equal((await read(good)).state, 'failed');
+    await redis.del(queue.toKey(bad));
+    const before = await read(bad);
+    const disconnected = new QueueService(promotedUrl);
+    await disconnected.renderExport.waitUntilReady();
+    await disconnected.close();
+    assert.equal((await reconcileMediaQueue(db, disconnected.renderExport, logger)).failed, 0);
+    await redis.call('CLIENT', 'PAUSE', '2300', 'ALL');
+    assert.equal((await sweep()).errors, 1);
+    assert.deepEqual(await read(bad), before);
+    const former = old.renderExport.opts.connection;
+    assert.ok(former instanceof Redis);
+    await former.replicaof('replica', 6379);
+    assert.equal((await former.role())[0], 'slave');
+    assert.equal((await reconcileMediaQueue(db, old.renderExport, logger)).failed, 0);
+    assert.deepEqual(await read(bad), before);
+    assert.equal((await sweep()).failed, 1);
   });
 }
