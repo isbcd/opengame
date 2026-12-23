@@ -6,7 +6,7 @@ import { isKnownCloudGuest } from '../utils/cloudRuntime';
 import { pendingGameLogout } from './odSilentSignIn';
 import { dispatchPrivateAccountChanged, subscribePrivateAccountChanged } from './swrCache';
 import { apiUrl } from '../../../shared/api-paths';
-import { HOST_WORKSPACE_PATH } from '../../../gateway/account-paths';
+import { hostAccountPaths } from '../../../gateway/account-paths';
 import type { CloudAccountSummary, CloudSummaryApiResponse, CloudWorkspaceSummary } from './cloudAccountTypes';
 
 type StudioSession = {
@@ -15,6 +15,7 @@ type StudioSession = {
   authMethod: string;
   user: { id: string; appUserId: string };
   authUserId: string;
+  workspaceMemberId: string;
   activeWorkspaceId: string;
   workspaces: CloudWorkspaceSummary[];
 };
@@ -100,6 +101,7 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
   const { signal } = lifetime;
   let pending = workspaceBlocked();
   let revision = 0;
+  let checkedDraft = -1;
   let running = false;
   let signingOut = false;
   let navigating = false;
@@ -127,16 +129,18 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
     retry = window.setTimeout(() => {
       navigating = false;
       run();
-    }, 3000);
+    }, Math.max(3000, delay));
+    delay = Math.min(Math.max(3000, delay) * 2, 30_000);
     location.reload();
   }
 
   async function reconcile(exclusive: boolean) {
     if (signal.aborted || (!pending && !workspaceBlocked())) return;
     const idle = canChangeWorkspace();
-    if (!workspaceBlocked() && (!account() || !idle || !exclusive || signingOut)) return;
-    preflight = !workspaceBlocked();
-    freeze();
+    const deferred = !workspaceBlocked() && (!idle || !exclusive);
+    if (!workspaceBlocked() && (!account() || signingOut || (deferred && checkedDraft === revision))) return;
+    preflight = !workspaceBlocked() && !deferred;
+    if (!deferred) freeze();
     const start = revision;
     const read = AbortSignal.any([signal, AbortSignal.timeout(12_000)]);
     const current = () => !read.aborted && start === revision;
@@ -144,7 +148,14 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
     if (!current() || !session.authenticated || session.authMethod !== 'session_cookie' ||
         session.authMode !== 'oidc' || !identifier(session.user?.id) || !identifier(session.user.appUserId) ||
         !identifier(session.authUserId) || !identifier(session.activeWorkspaceId)) return;
-    const selection = await request<CloudSelection>(HOST_WORKSPACE_PATH, read);
+    if (deferred) {
+      // A draft can stay writable only while the session still belongs to its editor.
+      const editor = account();
+      checkedDraft = start;
+      if (editor?.userId !== session.user.id || editor.activeWorkspace?.id !== session.activeWorkspaceId) freeze();
+      return;
+    }
+    const selection = await request<CloudSelection>(hostAccountPaths.currentWorkspace, read);
     const target = selectedWorkspace(session, selection);
     if (!current() || !target) return;
     const owner = account();
@@ -153,6 +164,7 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
       return;
     }
     const previousWorkspaceId = session.activeWorkspaceId;
+    if (target.id === previousWorkspaceId && selection.workspaceMemberId !== session.workspaceMemberId) return;
     const failure = JSON.stringify([session.user.id, previousWorkspaceId, target.id, selection.activeWorkspaceVersion]);
     const marker = storage.getItem(WORKSPACE_TRANSITION);
     // A failed switch may leave the old workspace active. Never retry the same
@@ -172,7 +184,7 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
             workspaceMemberId, workspaceType, memberStatus, role, lifecycleState, previousWorkspaceId });
         switched = result.ok === true && result.activeWorkspaceId === target.id;
         if (switched && current()) {
-          const after = await request<CloudSelection>(HOST_WORKSPACE_PATH, read);
+          const after = await request<CloudSelection>(hostAccountPaths.currentWorkspace, read);
           if (after.activeWorkspaceVersion > selection.activeWorkspaceVersion) revision++;
         }
       } finally {
@@ -213,6 +225,7 @@ export function watchCloudWorkspace(account: () => CloudAccountSummary | null) {
       })
       .finally(() => {
         running = false;
+        preflight = false;
         if (signal.aborted || navigating || (!pending && !workspaceBlocked())) return;
         if (start !== revision) return run();
         retry = window.setTimeout(run, delay);

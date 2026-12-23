@@ -1,4 +1,4 @@
-import { HOST_WORKSPACE_PATH } from '../../../gateway/account-paths';
+import { hostAccountPaths } from '../../../gateway/account-paths';
 import { internalStudioPath, isStudioHome, mergedStudioPath } from '../../../shared/merged-studio-path';
 import {
   apiPath,
@@ -68,7 +68,7 @@ export function publicUrl(input: string, base: PublicBase | null = readPublicBas
   const end = input.search(/[?#]/);
   const pathname = end < 0 ? input : input.slice(0, end);
   // The account-wide selection belongs to the host, even when Studio owns /api.
-  if (pathname === HOST_WORKSPACE_PATH) return input;
+  if (pathname === hostAccountPaths.currentWorkspace) return input;
   if (within(pathname, base.pagePrefix)) return base.pagePrefix + mergedStudioPath(input.slice(base.pagePrefix.length));
   if ([base.apiPrefix, base.authPrefix, base.assetPrefix].some(prefix => within(pathname, prefix))) return input;
   const canonical = mergedStudioPath(input);

@@ -1,6 +1,8 @@
 // Host endpoints must remain at the origin root on a prefixed Studio deployment.
-export const HOST_WORKSPACE_PATH = '/api/v1/workspaces/current';
-export const HOST_IDENTITY_PATH = '/api/internal/identity';
+export const hostAccountPaths = {
+  currentWorkspace: '/api/v1/workspaces/current',
+  identity: '/api/internal/identity',
+} as const;
 
 export const accountPaths = {
   root: '/motion-api/account',

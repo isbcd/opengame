@@ -1,4 +1,4 @@
-import { HOST_IDENTITY_PATH } from '../../gateway/account-paths.ts';
+import { hostAccountPaths } from '../../gateway/account-paths.ts';
 import { apiUrl } from '../../shared/api-paths.ts';
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
@@ -20,7 +20,7 @@ export function registerWorkspaceSyncCases(fixture: typeof createApiFixture) {
       apiUrl: 'https://identity.example.test', internalToken: 'fixture',
       fetcher: async (input, init) => {
         const url = new URL(String(input));
-        assert.equal(url.pathname, HOST_IDENTITY_PATH + '/subject');
+        assert.equal(url.pathname, hostAccountPaths.identity + '/subject');
         const explicit = url.searchParams.get('workspaceId');
         if (!explicit) {
           assert.equal(url.search, '?includeWorkspaces=false');
